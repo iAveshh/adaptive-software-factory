@@ -41,7 +41,7 @@ Scratch setup: `mkdir -p $TMPDIR/c0 && cd $TMPDIR/c0 && git init -q && git -c us
 
 | # | Assumption | Command | Expected | Done |
 |---|---|---|---|---|
-| 0.1 (conformance: c) | Node minimum for `@github/copilot` (research open item 1) | `npm view @github/copilot@V engines` | records a Node range that includes the `node-version: 20` the workflow sets up (else change `setupNode` in `src/ci/workflow.ts`) | [ ] |
+| 0.1 (conformance: c) | Node minimum for `@github/copilot` (research open item 1) | `npm view @github/copilot@V engines` | records a Node range that includes the `node-version: 22` the workflow sets up (else change `setupNode` in `src/ci/workflow.ts`) | [ ] |
 | 0.2 (conformance: e) | The pinned version exists | `npm view @github/copilot@V version` | prints `V` | [ ] |
 | 0.3 (conformance: c) | `copilot version` output (and whether `--version` works) | `copilot version; copilot --version; echo $?` | record both outputs and exit codes; `ciSetup` runs `copilot version` under `set -e`, so it must exit 0 | [ ] |
 | 0.4 (conformance: b) | Every flag the adapter passes exists in `V` | `copilot --help \| grep -E -e '--(output-format\|no-ask-user\|no-auto-update\|allow-tool\|deny-tool\|model)'` | all six listed | [ ] |
