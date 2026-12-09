@@ -9,6 +9,7 @@ export interface CoreBundle {
 }
 
 export interface HeadlessOpts {
+  /** The caller applies this when spawning; the adapter does not use it. */
   cwd: string;
   model?: string;
   advisorEnabled: boolean;

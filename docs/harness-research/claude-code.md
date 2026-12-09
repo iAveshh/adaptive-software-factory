@@ -162,6 +162,8 @@ General rule (headless): user-invoked skills and custom commands work when the p
 - Headless `/ship`, `/steward`, `/simplify`, `/security-review` behavior: UNVERIFIED.
 - CLI `--output-format json` exact object: UNVERIFIED beyond `result`, `session_id`, `total_cost_usd` (confirmed by headless/cost pages).
 - Version check output format string: UNVERIFIED against docs.
+- Permission-rule path syntax for `Edit`/`Write` (needed for `--disallowedTools` denying `.claude/settings.json`, `.claude/**`, `.factory/**`): UNVERIFIED, not in the researched sections; not emitted.
+- Hook `timeout` units and `stop_hook_active` field: UNVERIFIED.
 
 ---
 
@@ -174,3 +176,13 @@ Recorded 2026-12-09 (controller rulings for Task 10).
 - `minVersion` is 2.1.300 (docs version for the `advisorModel` setting), not 2.1.260 (the `/advisor` command).
 - Headless does not pass `--bare` (it would skip hooks, skills, agents and CLAUDE.md). Uses `--permission-mode dontAsk` with an explicit `--allowedTools` list, `--max-turns` and `--max-budget-usd`. No secret is placed in the adapter env; the CI workflow supplies `ANTHROPIC_API_KEY`.
 - `total_cost_usd` and the top-level result shape are confirmed by a real 2.1.319 error run (fixture `claude-run-real-error.json`); a successful-run value remains unseen.
+
+---
+
+## Hook contract (implemented in Task 13)
+
+- `node .factory/factory.mjs hook stop` and `... hook pre-deploy` read the hook JSON from stdin.
+- Exit code 2 with a stderr message blocks; exit 0 allows. Exit 1 is NON-blocking per the docs (section 4), so the contract must use 2.
+- `hook stop` honours `stop_hook_active` when present (UNVERIFIED in the docs: the field is not confirmed there) AND allows the stop after 2 blocks per change, using a counter file in the evidence dir, so it can never loop.
+- `hook pre-deploy` is scoped by the hook `if` field to `Bash(node .factory/factory.mjs deploy *)`, so it does not run on other Bash calls.
+- Hook `timeout`: the config shape shows `"timeout": 30` but the units are not documented (UNVERIFIED); it is omitted from the emitted settings.

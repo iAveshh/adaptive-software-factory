@@ -6,8 +6,21 @@ export const FACTORY_CLI = 'node .factory/factory.mjs';
 
 const BASE_ALLOWED = [
   'Read', 'Edit', 'Write', 'Glob', 'Grep',
-  'Bash(git *)', 'Bash(gh *)', `Bash(${FACTORY_CLI} *)`,
+  'Bash(git status *)', 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)',
+  'Bash(git add *)', 'Bash(git commit *)', 'Bash(git checkout *)', 'Bash(git switch *)',
+  'Bash(git branch *)', 'Bash(git push origin HEAD)',
+  'Bash(gh pr create *)', 'Bash(gh pr view *)', 'Bash(gh pr checks *)',
+  'Bash(gh pr comment *)', 'Bash(gh pr edit *)',
+  `Bash(${FACTORY_CLI} *)`,
 ];
+// UNVERIFIED: --disallowedTools entries denying Edit/Write of .claude/settings.json,
+// .claude/** and .factory/** are NOT emitted, because the research file does not
+// document the path syntax for Edit/Write permission rules. See Open items.
+
+function validatePrefix(p: string): string {
+  if (p.trim() === '' || /[,()]/.test(p)) throw new Error(`invalid allowedBashPrefixes entry: ${JSON.stringify(p)}`);
+  return p;
+}
 
 export const claudeCodeAdapter: HarnessAdapter = {
   id: 'claude-code',
@@ -16,7 +29,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
   ciSecretName: 'ANTHROPIC_API_KEY',
 
   headless(prompt, opts) {
-    const allowed = [...BASE_ALLOWED, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${p} *)`)];
+    const allowed = [...BASE_ALLOWED, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
     const args = [
       '-p', prompt,
       '--output-format', 'json',
@@ -45,20 +58,24 @@ export const claudeCodeAdapter: HarnessAdapter = {
   installFiles(core, config) {
     const settings: Record<string, unknown> = {
       hooks: {
-        Stop: [{ hooks: [{ type: 'command', command: `${FACTORY_CLI} checkpoint check --before done` }] }],
+        // Hook `timeout` units are undocumented in the research file (UNVERIFIED), so it is omitted.
+        Stop: [{ hooks: [{ type: 'command', command: `${FACTORY_CLI} hook stop` }] }],
         PreToolUse: [
-          { matcher: 'Bash', hooks: [{ type: 'command', command: `${FACTORY_CLI} checkpoint check --before deploy` }] },
+          {
+            matcher: 'Bash',
+            hooks: [{ type: 'command', if: `Bash(${FACTORY_CLI} deploy *)`, command: `${FACTORY_CLI} hook pre-deploy` }],
+          },
         ],
       },
     };
     if (config.advisor.enabled && config.advisor.model) settings['advisorModel'] = config.advisor.model;
-    const files: InstallFile[] = [
+    // Merging with a client's existing .claude/settings.json and CLAUDE.md is the installer's job (Task 15).
+    return [
       ...core.skills.map((s) => ({ path: `.claude/skills/${s.name}/SKILL.md`, content: s.content })),
       ...core.agents.map((a) => ({ path: `.claude/agents/${a.name}.md`, content: a.content })),
       { path: '.claude/settings.json', content: JSON.stringify(settings, null, 2) + '\n' },
       { path: 'CLAUDE.md', content: '@AGENTS.md\n' },
       { path: 'AGENTS.md', content: core.agentsMd },
-    ];
-    return files;
+    ] satisfies InstallFile[];
   },
 };

@@ -68,8 +68,11 @@ describe('headless', () => {
     expect(r.args.slice(0, 6)).toEqual(['-p', prompt, '--output-format', 'json', '--permission-mode', 'dontAsk']);
     expect(r.args).not.toContain('--bare');
     const allowed = r.args[r.args.indexOf('--allowedTools') + 1]!;
-    for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git *)', 'Bash(gh *)', 'Bash(node .factory/factory.mjs *)', 'Bash(npm test *)']) {
-      expect(allowed).toContain(t);
+    for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git status *)', 'Bash(git commit *)', 'Bash(git push origin HEAD)', 'Bash(gh pr create *)', 'Bash(gh pr comment *)', 'Bash(node .factory/factory.mjs *)', 'Bash(npm test *)']) {
+      expect(allowed.split(',')).toContain(t);
+    }
+    for (const bad of ['git push --force', 'Bash(git *)', 'Bash(gh *)', 'gh pr merge', 'gh api', 'gh secret', 'git reset', 'git config']) {
+      expect(allowed).not.toContain(bad);
     }
     expect(r.args[r.args.indexOf('--max-turns') + 1]).toBe('60');
     expect(r.args[r.args.indexOf('--max-budget-usd') + 1]).toBe('10');
@@ -84,6 +87,12 @@ describe('headless', () => {
     expect(r.args[r.args.indexOf('--max-turns') + 1]).toBe('5');
     expect(r.args[r.args.indexOf('--max-budget-usd') + 1]).toBe('2');
     expect(JSON.stringify(r.env)).not.toMatch(/ANTHROPIC_API_KEY/);
+  });
+});
+
+describe('allowedBashPrefixes validation', () => {
+  it.each([[''], ['  '], ['a,b'], ['a(b'], ['a)b']])('rejects %j', (bad) => {
+    expect(() => adapter.headless('p', { cwd: '/x', advisorEnabled: true, allowedBashPrefixes: [bad] })).toThrow();
   });
 });
 
@@ -115,8 +124,10 @@ describe('installFiles', () => {
     const s = JSON.parse(get('.claude/settings.json')!);
     expect(s.advisorModel).toBe('opus');
     expect(FACTORY_CLI).toBe('node .factory/factory.mjs');
-    expect(s.hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: `${FACTORY_CLI} checkpoint check --before done` }] }]);
-    expect(s.hooks.PreToolUse).toEqual([{ matcher: 'Bash', hooks: [{ type: 'command', command: `${FACTORY_CLI} checkpoint check --before deploy` }] }]);
+    expect(s.hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: 'node .factory/factory.mjs hook stop' }] }]);
+    expect(s.hooks.PreToolUse).toEqual([
+      { matcher: 'Bash', hooks: [{ type: 'command', if: 'Bash(node .factory/factory.mjs deploy *)', command: 'node .factory/factory.mjs hook pre-deploy' }] },
+    ]);
   });
   it('omits advisorModel when disabled or unset', () => {
     for (const advisor of [{ enabled: false, model: 'opus' }, { enabled: true }]) {
