@@ -1,0 +1,24 @@
+client: acme
+harness: claude-code
+stack:
+  language: typescript
+  testCommand: npm test
+  buildCommand: npm run build
+codeHost:
+  kind: github
+  defaultBranch: main
+deploy:
+  adapter: command
+  command: ./scripts/deploy.sh
+  environment: staging
+tiers:
+  rules:
+    - tier: high
+      paths:
+        - "src/payments/**"
+thirdParty:
+  - name: superpowers
+    version: 7.0.2
+    license: MIT
+    reviewedAt: "2026-12-09"
+    source: https://github.com/obra/superpowers
