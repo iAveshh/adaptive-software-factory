@@ -22,7 +22,13 @@ const FORBIDDEN = [
   '/ship', '/steward', 'gh pr merge', 'git push --force', 'git push -f', 'git reset', 'git config',
   'gh api', 'gh secret', '--no-verify', 'gh pr ready', 'gh pr review', '--add-label', '--remove-label',
   'git push origin HEAD:', 'git push --delete',
+  'git worktree', 'git fetch', 'git pull', 'git merge', 'git rebase', 'git stash', 'git restore', 'git clean',
 ];
+
+const hit = (line: string, f: string): number => {
+  const m = new RegExp(`(?<![\\w/-])${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).exec(line);
+  return m ? m.index : -1;
+};
 
 // Split into [heading, text] sections; text before the first heading has heading ''.
 function sections(content: string): { heading: string; lines: string[] }[] {
@@ -40,9 +46,9 @@ function forbiddenViolations(content: string): string[] {
   for (const sec of sections(content))
     for (const line of sec.lines)
       for (const f of FORBIDDEN) {
-        const at = line.indexOf(f);
+        const at = hit(line, f);
         if (at < 0) continue;
-        const never = /^- Never\b/.test(line) ? line.search(/\bNever\b/) : -1;
+        const never = /^- Never /.test(line) && !/^- Never mind\b/i.test(line) ? line.search(/\bNever\b/) : -1;
         if (!(sec.heading === '## Never' && never >= 0 && at > never)) bad.push(`${f} in: ${line}`);
       }
   return bad;
@@ -114,9 +120,11 @@ describe('core skills lint', () => {
     expect(c).toContain('--before plan');
   });
 
-  it('factory-build enforces worktree, tests first, stuck, next-stage and forbidden edits', () => {
+  it('factory-build enforces isolation, branch guard, tests first, stuck, next-stage and forbidden edits', () => {
     const c = skill('factory-build');
-    expect(c).toMatch(/worktree/i);
+    expect(c).toMatch(/isolated/i);
+    expect(c).toContain('factory/<change-id>');
+    expect(c).toMatch(/Never create worktrees/);
     expect(c).toMatch(/tests? first/i);
     expect(c).toContain('stuck');
     expect(c).toContain('next-stage');
@@ -267,7 +275,11 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     expect(forbiddenViolations('## Never\n\nNever mind `git reset`').length).toBe(1);
     expect(forbiddenViolations('## Never\n\n- Run `git reset` never').length).toBe(1);
     expect(forbiddenViolations('## Never\n\n- Never run `git reset --hard` or `gh api`\n\n## Other\n\n- Never `gh api`').length).toBe(1);
+    expect(forbiddenViolations('## Never\n\n- Never mind `gh api`').length).toBe(1);
     expect(forbiddenViolations('## Never\n\n- Never run `git reset --hard` or `gh api`\n')).toEqual([]);
+    for (const w of ['ugh api', '/shipping', 'git resets', '--add-labels', 'git configure', 'git pulled'])
+      expect(forbiddenViolations(`see ${w} here`), w).toEqual([]);
+    expect(forbiddenViolations('run git stash now').length).toBe(1);
   });
 
   it('every backticked git/gh command outside a Never section is on the allow list', () => {
@@ -276,9 +288,14 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
       /^git push origin HEAD$/,
       /^gh pr (create|view|checks|comment|edit)\b/,
     ];
-    for (const sk of bundle.skills)
-      for (const cmd of backtickedCommands(sk.content))
-        expect(allowed.some((r) => r.test(cmd)), `${sk.name}: bad command: ${cmd}`).toBe(true);
+    let total = 0;
+    for (const sk of bundle.skills) {
+      const cmds = backtickedCommands(sk.content);
+      total += cmds.length;
+      for (const cmd of cmds) expect(allowed.some((r) => r.test(cmd)), `${sk.name}: bad command: ${cmd}`).toBe(true);
+    }
+    expect(total).toBeGreaterThan(0);
+    expect(backtickedCommands(skill('factory-ship')).length).toBeGreaterThan(0);
   });
 
   it('no skill or AGENTS.md says to mark a PR ready', () => {
@@ -299,5 +316,19 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
 
   it('factory-checkpoint uses the strongest model the harness plan allows', () => {
     expect(skill('factory-checkpoint')).toContain('advisor.model');
+  });
+
+  it('plan, build and intake guard the branch with git status', () => {
+    for (const n of ['factory-plan', 'factory-build', 'factory-intake']) {
+      const c = skill(n);
+      expect(c, n).toContain('git status');
+      expect(c, n).toContain('factory/<change-id>');
+    }
+    for (const n of ['factory-plan', 'factory-build']) expect(skill(n), n).toMatch(/never commit on the wrong branch/i);
+  });
+
+  it('factory-ship no-reviewer path does not call gh pr view', () => {
+    const l = skill('factory-ship').split('\n').find((x) => x.startsWith('4. '))!;
+    expect(l).not.toContain('gh pr view');
   });
 });

@@ -14,7 +14,7 @@ Follow `superpowers:finishing-a-development-branch`, but only its push and pull-
 1. At the start call `node .factory/factory.mjs next-stage --pr <n> --tier <tier> --facts <json>`; continue only if it prints `verify` and `node .factory/factory.mjs evidence verify --change <id> --exclude deploy.json` passes (see `factory-verify`). Check `git status` and `git log` so only intended commits are on the PR branch.
 2. The current branch must be the PR branch (`factory/<change-id>`), never the default branch; read it from the first line of `git status` output. Push with `git push origin HEAD`.
 3. Check CI with `gh pr checks`. If a check fails, comment the failure with `gh pr comment`, fix it through the build skill, and do not request review yet.
-4. The PR was opened non-draft, so there is nothing to undraft. Request the human reviewer with `gh pr edit --add-reviewer <login>`, using the reviewer logins from the run prompt. If none are given and the tier is high, comment that a human reviewer is required and end the run. For low or medium tier with none given, do nothing and list the human steps in the PR comment. Use `gh pr view` to confirm.
+4. The PR was opened non-draft, so there is nothing to undraft. Request the human reviewer with `gh pr edit --add-reviewer <login>`, using the reviewer logins from the run prompt. If none are given and the tier is high, comment that a human reviewer is required and end the run. For low or medium tier with none given, do nothing and list the human steps in the PR comment.
 5. Post one PR comment listing the remaining human steps: approve the PR, merge it, and approve the environment for deploy. Then end the run.
 
 ## Allowed commands
