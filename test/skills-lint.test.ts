@@ -32,13 +32,17 @@ const superpowers: Record<string, string[]> = {
     'superpowers:test-driven-development',
     'superpowers:using-git-worktrees',
   ],
+  'factory-verify': ['superpowers:verification-before-completion', 'superpowers:requesting-code-review'],
+  'factory-ship': ['superpowers:finishing-a-development-branch'],
 };
 
 describe('core skills lint', () => {
-  it('ships the three core skills', () => {
-    expect(bundle.skills.map((s) => s.name)).toEqual(
-      expect.arrayContaining(['factory-intake', 'factory-plan', 'factory-build']),
-    );
+  it('ships exactly the seven core skills and one agent', () => {
+    expect(bundle.skills.map((s) => s.name)).toEqual([
+      'factory-build', 'factory-checkpoint', 'factory-deploy', 'factory-intake',
+      'factory-plan', 'factory-ship', 'factory-verify',
+    ]);
+    expect(bundle.agents.map((a) => a.name)).toEqual(['reviewer']);
   });
 
   for (const s of bundle.skills) {
@@ -104,7 +108,7 @@ describe('core skills content versus the library', () => {
   it('every checkpoint --id is a valid CheckpointId', () => {
     const ids = [...all.matchAll(/checkpoint record[^\n]*?--id (\S+)/g)].map((m) => m[1]);
     expect(ids.length).toBeGreaterThan(0);
-    for (const id of ids) expect(CHECKPOINT_IDS as readonly string[]).toContain(id);
+    for (const id of ids.filter((i) => !/^<.*>$/.test(i))) expect(CHECKPOINT_IDS as readonly string[]).toContain(id);
   });
 
   it('every --before value is plan|build|done|deploy', () => {
@@ -133,14 +137,14 @@ describe('core skills content versus the library', () => {
     for (const n of names) expect(STAGES as readonly string[]).toContain(n);
   });
 
-  it('every skill has an identical Guardrails section with the five points', () => {
+  it('all seven skills have an identical Guardrails section with the five points', () => {
     const section = (c: string): string => {
       const m = /## Guardrails\n([\s\S]*?)(?=\n## |$)/.exec(c);
       if (!m) throw new Error('missing ## Guardrails');
       return m[1].trim();
     };
     const first = section(skill('factory-intake'));
-    for (const n of ['factory-intake', 'factory-plan', 'factory-build']) expect(section(skill(n))).toBe(first);
+    for (const s of bundle.skills) expect(section(s.content), s.name).toBe(first);
     for (const k of ['approval label', 'factory.yaml', 'lower the risk tier', 'DATA', 'secrets'])
       expect(first).toContain(k);
   });
@@ -149,5 +153,65 @@ describe('core skills content versus the library', () => {
     expect(all).toContain('evidence write');
     expect(skill('factory-build')).toContain('test-output.txt');
     expect(skill('factory-build')).toMatch(/evidence write --change <id> --name test-output\.txt/);
+  });
+
+  it('every --exclude value is deploy.json', () => {
+    const vals = [...all.matchAll(/--exclude (\S+)/g)].map((m) => m[1].replace(/[`.,;)]+$/, ''));
+    expect(vals.length).toBeGreaterThan(0);
+    for (const v of vals) expect(v).toBe('deploy.json');
+  });
+});
+
+describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md', () => {
+  it('factory-checkpoint covers advisor fallback and all five ids', () => {
+    const c = skill('factory-checkpoint');
+    expect(c).toContain('advisor-error');
+    expect(c).toContain('reviewer-subagent');
+    for (const id of CHECKPOINT_IDS) expect(c).toContain(id);
+    for (const id of ['pre-design', 'post-plan', 'stuck', 'pre-done', 'pre-deploy']) expect(c).toContain(id);
+  });
+
+  it('factory-ship is git and gh only, never merges', () => {
+    const c = skill('factory-ship');
+    expect(c).not.toContain('/ship');
+    expect(c).not.toContain('/steward');
+    expect(c).not.toContain('gh pr merge');
+    expect(c).toContain('gh pr checks');
+    expect(c).toContain('gh pr edit');
+  });
+
+  it('factory-deploy verifies evidence before deploying', () => {
+    const c = skill('factory-deploy');
+    const v = c.indexOf('evidence verify');
+    const d = c.indexOf('deploy --change');
+    expect(v).toBeGreaterThan(-1);
+    expect(d).toBeGreaterThan(-1);
+    expect(v).toBeLessThan(d);
+    expect(c).toContain('--exclude deploy.json');
+    expect(c).toContain('pre-deploy');
+  });
+
+  it('factory-verify requires evidence, reviews, security and cost', () => {
+    const c = skill('factory-verify');
+    for (const k of ['security.md', 'review.md', 'cost.json', 'pre-done', 'test-output.txt', 'next-stage', 'scan performed'])
+      expect(c).toContain(k);
+    expect(c).toContain('--exclude deploy.json');
+  });
+
+  it('reviewer agent has frontmatter without a model', () => {
+    const a = bundle.agents.find((x) => x.name === 'reviewer');
+    expect(a).toBeDefined();
+    const fm = frontmatter(a!.content);
+    expect(fm.name).toBe('reviewer');
+    expect(fm.description?.length).toBeGreaterThan(10);
+    expect('model' in fm).toBe(false);
+    expect(a!.content).toMatch(/APPROVE/);
+    expect(a!.content).toMatch(/STOP/);
+  });
+
+  it('AGENTS.md states the key rules', () => {
+    expect(bundle.agentsMd).toContain('default branch');
+    expect(bundle.agentsMd).toContain('untrusted');
+    expect(bundle.agentsMd).toContain('next-stage');
   });
 });
