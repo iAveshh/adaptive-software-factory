@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { loadConfig } from '../config/load.js';
+import { configProblems } from '../cli/stage.js';
 import { factoryConfigSchema, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
 import { getAdapter, loadCoreBundle } from '../harness/index.js';
 import { checkRegistry, loadRegistry } from '../third-party/registry.js';
@@ -301,6 +302,8 @@ harnessVersion: "TODO-pin-the-version"
   language: typescript   # TODO: the client's primary language
   testCommand: npm test  # TODO: the command that runs the full test suite
   # buildCommand: npm run build   # TODO: optional build command
+  # Dependency install, run by the workflow's trusted deps step with NO secrets (install scripts run repo code).
+  installCommand: npm ci
 codeHost:
   kind: github
   defaultBranch: ${q(branch)}
@@ -311,6 +314,9 @@ deploy:
   timeoutSeconds: 600
   # TODO: must match a protected GitHub environment with required reviewers (see docs/onboarding.md).
   environment: staging
+# TODO: GitHub logins of the human reviewers requested for high-tier changes. validate-config fails while this is
+# empty and a high tier is configured (the example rule below).
+reviewers: []
 tiers:
   default: medium
   rules:
@@ -394,6 +400,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
       result.warnings.push('factory.yaml: harnessVersion is a placeholder; validate-config fails until you pin the Copilot CLI version you tested, then re-run the install (the generated workflow installs @github/copilot@0.0.0 until then and fails)');
     }
     config = factoryConfigSchema.parse(parsed);
+    for (const p of configProblems(config)) result.warnings.push(`factory.yaml: ${p}; validate-config fails until you add them`);
     ops.push({ path: 'factory.yaml', content: Buffer.from(text), managed: false });
   } else {
     config = loadConfig(cfgAbs);

@@ -315,3 +315,34 @@ describe('A6 approver authority', async () => {
     expect(run(['next-stage', '--tier', 'medium', '--facts', facts, '--pr', '7', '--repo', 'o/r'], { env: { PATH } }).out).toBe('draft-plan\n');
   });
 });
+
+// ---------------------------------------------------------------- A2/A4 scaffold, A3 registry
+describe('scaffold and registry for the new config fields', async () => {
+  const { installFactory } = await import('../src/install/install.js');
+  const { freshRegistry } = await import('./helpers/fresh-fixture.js');
+  const { PINNED_ACTIONS } = await import('../src/ci/workflow.js');
+  it('scaffolds installCommand npm ci and an empty reviewers list that validate-config rejects until set (high example rule)', () => {
+    const t = join(dir, 'target');
+    mkdirSync(t);
+    spawnSync('git', ['init', '-q', t]);
+    const cli = join(dir, 'factory.mjs');
+    writeFileSync(cli, '// cli');
+    const r = installFactory({ target: t, harness: 'claude-code', client: 'acme', cliPath: cli, registryPath: freshRegistry(dir) });
+    const y = readFileSync(join(t, 'factory.yaml'), 'utf8');
+    expect(y).toContain('installCommand: npm ci');
+    expect(y).toMatch(/reviewers: \[\]/);
+    expect(r.warnings.join('\n')).toMatch(/reviewers/);
+    expect(readFileSync(join(t, '.github/workflows/factory.yml'), 'utf8')).toContain('id: deps');
+    const v = run(['validate-config', '--config', join(t, 'factory.yaml')]);
+    expect(v.code).toBe(1);
+    expect(v.err).toContain('reviewers');
+  });
+  it('third-party.json records every pinned action, incl. actions/upload-artifact', () => {
+    const reg = JSON.parse(readFileSync(resolve('third-party.json'), 'utf8')) as { name: string; version: string; license: string }[];
+    for (const ref of Object.values(PINNED_ACTIONS)) {
+      const [name, version] = ref.split('@');
+      expect(reg.find((e) => e.name === name && e.version === version), ref).toBeDefined();
+    }
+    expect(reg.find((e) => e.name === 'actions/upload-artifact')?.license).toBe('MIT');
+  });
+});
