@@ -1,0 +1,153 @@
+import { stringify } from 'yaml';
+import type { FactoryConfig } from '../config/schema.js';
+import type { HarnessAdapter } from '../harness/types.js';
+import {
+  CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESOLVE_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT,
+  deployHarnessScript, harnessCommand, runHarnessScript,
+} from './script.js';
+
+/**
+ * Every third-party action the workflow uses, with its ref. These are MAJOR-VERSION TAGS, which a tag move can
+ * silently change. The installer / onboarding MUST replace them with full commit SHAs (a SHA cannot be fabricated
+ * here); a test asserts every `uses:` is listed here with an explicit ref.
+ */
+export const PINNED_ACTIONS = {
+  'actions/checkout': 'actions/checkout@v4',
+  'actions/setup-node': 'actions/setup-node@v4',
+} as const;
+
+type Step = Record<string, unknown>;
+
+const TEMP = '${{ runner.temp }}';
+const SKIP_GUARD = "env.FACTORY_SKIP != '1'";
+
+// Expressions live only in `if:` and `env:` (never in `run:`), see script.ts.
+const RUN_IF = [
+  "(github.event_name == 'issues' && github.event.label.name == 'factory' && github.event.sender.type != 'Bot')",
+  "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository" +
+    " && github.event.sender.type != 'Bot'" +
+    " && (github.event.action == 'synchronize' || startsWith(github.event.label.name, 'factory:')))",
+  "(github.event_name == 'issue_comment' && github.event.issue.pull_request" +
+    " && github.event.sender.type != 'Bot'" +
+    " && startsWith(github.event.comment.body, '/factory')" +
+    " && (github.event.comment.author_association == 'OWNER'" +
+    " || github.event.comment.author_association == 'MEMBER'" +
+    " || github.event.comment.author_association == 'COLLABORATOR'))",
+].join(' || ');
+
+const checkout = (): Step => ({ uses: PINNED_ACTIONS['actions/checkout'], with: { 'fetch-depth': 0 } });
+const setupNode = (): Step => ({ uses: PINNED_ACTIONS['actions/setup-node'], with: { 'node-version': 20 } });
+
+const EVENT_ENV = {
+  EVENT_NAME: '${{ github.event_name }}',
+  ISSUE_NUMBER: '${{ github.event.issue.number }}',
+};
+
+/** Steps shared by the run and deploy jobs, up to (not including) the harness step. */
+function prepSteps(adapter: HarnessAdapter, withStale: boolean): Step[] {
+  const steps: Step[] = [
+    checkout(),
+    setupNode(),
+    {
+      id: 'config', name: 'Take factory.yaml from the default branch',
+      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' },
+      run: CONFIG_SCRIPT,
+    },
+    {
+      id: 'resolve', name: 'Resolve change id and check out factory branch',
+      env: {
+        ...EVENT_ENV,
+        PR_NUMBER: '${{ github.event.pull_request.number }}',
+        PR_HEAD_REF: '${{ github.event.pull_request.head.ref }}',
+        DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
+        GH_TOKEN: '${{ github.token }}',
+      },
+      run: RESOLVE_SCRIPT,
+    },
+    {
+      id: 'ticket', name: 'Fetch ticket text to a file', if: SKIP_GUARD,
+      env: { ...EVENT_ENV, FACTORY_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}' },
+      run: TICKET_SCRIPT,
+    },
+  ];
+  if (withStale) {
+    steps.push({
+      id: 'stale', name: 'Remove stale approval labels',
+      if: `${SKIP_GUARD} && github.event_name == 'pull_request' && github.event.action == 'synchronize'`,
+      env: { BEFORE_SHA: '${{ github.event.before }}', AFTER_SHA: '${{ github.event.after }}', GH_TOKEN: '${{ github.token }}' },
+      run: STALE_SCRIPT,
+    });
+  }
+  if (adapter.ciSetup && adapter.ciSetup.length > 0) {
+    steps.push({
+      id: 'harness-setup', name: 'Install and check the harness', if: SKIP_GUARD,
+      run: ['set -euo pipefail', ...adapter.ciSetup].join('\n') + '\n',
+    });
+  }
+  return steps;
+}
+
+function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, script: (cmd: string) => string): Step {
+  // Throws for adapters without a headless implementation; the error propagates to the caller.
+  const h = adapter.headless(PROMPT_PLACEHOLDER, { cwd: '.', advisorEnabled: config.advisor.enabled });
+  return {
+    id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD,
+    env: {
+      // The only places the API key and the token appear: this step, in the run and deploy jobs. The key is
+      // exposed under the secret's own name (ANTHROPIC_API_KEY for claude-code).
+      [adapter.ciSecretName]: `\${{ secrets.${adapter.ciSecretName} }}`,
+      GH_TOKEN: '${{ github.token }}',
+      FACTORY_CONFIG: `${TEMP}/factory.yaml`,
+      FACTORY_STATE_DIR: TEMP,
+      FACTORY_TICKET: `${TEMP}/ticket.md`,
+      ...h.env,
+    },
+    run: script(harnessCommand(h)),
+  };
+}
+
+/** Render .github/workflows/factory.yml. Throws if the adapter cannot run headless. */
+export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter): string {
+  const run = harnessStep(config, adapter, runHarnessScript);
+  const deploy = harnessStep(config, adapter, deployHarnessScript);
+  const doc = {
+    name: 'factory',
+    on: {
+      issues: { types: ['labeled'] },
+      pull_request: { types: ['labeled', 'synchronize'] },
+      issue_comment: { types: ['created'] },
+      schedule: [{ cron: '17 5 * * 1' }],
+    },
+    permissions: { contents: 'write', 'pull-requests': 'write', issues: 'write' },
+    concurrency: {
+      group: "factory-${{ github.event.issue.number || github.event.pull_request.number || 'health' }}",
+      'cancel-in-progress': false,
+    },
+    jobs: {
+      run: {
+        if: RUN_IF,
+        'runs-on': 'ubuntu-latest',
+        'timeout-minutes': 60,
+        outputs: { stage: '${{ steps.harness.outputs.stage }}' },
+        steps: [...prepSteps(adapter, true), run],
+      },
+      deploy: {
+        needs: 'run',
+        if: "needs.run.outputs.stage == 'deploy'",
+        // The protected environment's required reviewers are the production-approval gate.
+        environment: config.deploy.environment,
+        'runs-on': 'ubuntu-latest',
+        'timeout-minutes': 30,
+        steps: [...prepSteps(adapter, false), deploy],
+      },
+      health: {
+        if: "github.event_name == 'schedule'",
+        permissions: { contents: 'read' },
+        'runs-on': 'ubuntu-latest',
+        'timeout-minutes': 5,
+        steps: [checkout(), setupNode(), { name: 'Validate factory config', run: HEALTH_SCRIPT }],
+      },
+    },
+  };
+  return stringify(doc, { lineWidth: 0 });
+}
