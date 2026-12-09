@@ -53,11 +53,21 @@ export function verifyEvidence(
 
   // Never trust the caller's tier alone: meta.json records the tier the change
   // was created with. Verify against the stricter of the two.
+  let allGates: Gate[] = gates;
   const metaText = readNonEmpty(folder, 'meta.json');
   if (metaText !== undefined) {
     let metaTier: Tier | undefined;
     try {
-      const t = (JSON.parse(metaText) as { tier?: unknown } | null)?.tier;
+      const parsed = JSON.parse(metaText) as { tier?: unknown; gates?: unknown } | null;
+      const t = parsed?.tier;
+      if (Array.isArray(parsed?.gates)) {
+        // Gates recorded at init can never be dropped by the caller: require the union.
+        const metaGates = (parsed.gates as unknown[]).filter(
+          (g): g is Gate => g === 'spec' || g === 'plan' || g === 'deploy',
+        );
+        if (metaGates.some((g) => !gates.includes(g))) missing.add('meta.json (gates mismatch)');
+        allGates = [...new Set([...gates, ...metaGates])];
+      }
       if (t === 'low' || t === 'medium' || t === 'high') metaTier = t;
     } catch {
       /* fall through */
@@ -70,7 +80,7 @@ export function verifyEvidence(
     }
   }
 
-  for (const name of requiredEvidence(tier, gates)) {
+  for (const name of requiredEvidence(tier, allGates)) {
     if (exclude.has(name)) continue;
     const text = readNonEmpty(folder, name);
     if (text === undefined) {

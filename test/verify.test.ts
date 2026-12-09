@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createEvidenceFolder, writeEvidence, type EvidenceFolder } from '../src/evidence/folder.js';
 import { recordCheckpoint, requiredCheckpointsBefore } from '../src/checkpoints/checkpoints.js';
 import { requiredEvidence, verifyEvidence } from '../src/evidence/verify.js';
-import type { Tier } from '../src/config/schema.js';
+import type { Gate, Tier } from '../src/config/schema.js';
 
 let dir: string;
 beforeEach(() => {
@@ -130,5 +130,32 @@ describe('fix round 1', () => {
     const f = fill('low');
     writeFileSync(join(f.root, 'cost.json'), '{"costUsd":-1}');
     expect(verifyEvidence(f, 'low', []).missing).toEqual(['cost.json']);
+  });
+});
+
+describe('meta gates', () => {
+  function fillGates(metaGates: Gate[], tier: Tier = 'low'): EvidenceFolder {
+    const f = createEvidenceFolder(dir, 'cg', { factoryVersion: '1', harness: 'claude-code', tier, gates: metaGates });
+    for (const n of ['spec.md', 'plan.md', 'test-output.txt', 'review.md']) writeEvidence(f, n, 'content');
+    writeEvidence(f, 'cost.json', JSON.stringify({ costUsd: 1 }));
+    for (const id of requiredCheckpointsBefore('done', tier)) {
+      recordCheckpoint(f, { id, source: 'reviewer-subagent', summary: 's', at: 'now' });
+    }
+    return f;
+  }
+  it('argument cannot drop a gate recorded at init (downgrade)', () => {
+    const f = fillGates(['spec', 'plan', 'deploy']);
+    const r = verifyEvidence(f, 'low', ['spec']);
+    expect(r.complete).toBe(false);
+    expect(r.missing).toEqual(['deploy.json', 'meta.json (gates mismatch)']);
+  });
+  it('extra gate in argument is not an error and is still required', () => {
+    const f = fillGates(['spec']);
+    expect(verifyEvidence(f, 'low', ['spec', 'deploy']).missing).toEqual(['deploy.json']);
+  });
+  it('matching gates are complete', () => {
+    const f = fillGates(['spec', 'deploy']);
+    writeEvidence(f, 'deploy.json', JSON.stringify({ success: true }));
+    expect(verifyEvidence(f, 'low', ['spec', 'deploy'])).toEqual({ complete: true, missing: [] });
   });
 });

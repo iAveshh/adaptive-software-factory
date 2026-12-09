@@ -1,6 +1,6 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve, dirname, sep } from 'node:path';
-import type { Harness, Tier } from '../config/schema.js';
+import type { Gate, Harness, Tier } from '../config/schema.js';
 import { scrubSecrets } from './scrub.js';
 
 export interface EvidenceFolder {
@@ -20,7 +20,7 @@ function within(base: string, target: string): string {
 export function createEvidenceFolder(
   baseDir: string,
   changeId: string,
-  meta: { factoryVersion: string; harness: Harness; tier: Tier },
+  meta: { factoryVersion: string; harness: Harness; tier: Tier; gates?: Gate[] },
 ): EvidenceFolder {
   if (/[\\/]/.test(changeId)) throw new Error(`Invalid changeId: ${changeId}`);
   const root = within(baseDir, changeId);
@@ -37,6 +37,19 @@ export function writeEvidence(
   secretValues: string[] = [],
 ): string {
   const path = within(folder.root, name);
+  // Symlink escape check: the deepest existing ancestor of the target's parent must
+  // resolve inside the folder root (checked before mkdir so nothing is created outside).
+  let anc = dirname(path);
+  while (!existsSync(anc)) anc = dirname(anc);
+  const realRoot = realpathSync(folder.root);
+  const realAnc = realpathSync(anc);
+  const rel = relative(realRoot, realAnc);
+  if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
+    throw new Error(`Path escapes evidence folder: ${name}`);
+  }
+  if (existsSync(path) && lstatSync(path).isSymbolicLink()) {
+    throw new Error(`Path escapes evidence folder: ${name}`);
+  }
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, scrubSecrets(content, secretValues));
   return path;

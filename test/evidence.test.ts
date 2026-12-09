@@ -3,7 +3,7 @@
 // (the claude CLI was not installed when this was written). Confirm both during
 // the owner-run Phase 1 acceptance.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../src/evidence/scrub.js';
@@ -122,6 +122,25 @@ describe('evidence folder', () => {
     expect(() => writeEvidence(f, '../x', 'y')).toThrow();
     expect(() => writeEvidence(f, '/tmp/abs-evidence-x', 'y')).toThrow();
     expect(existsSync(join(f.root, '..', 'x'))).toBe(false);
+  });
+
+  it('records gates in meta.json', () => {
+    const f = createEvidenceFolder(dir, 'chg-g', { ...meta, gates: ['spec', 'deploy'] });
+    expect(JSON.parse(readFileSync(join(f.root, 'meta.json'), 'utf8')).gates).toEqual(['spec', 'deploy']);
+  });
+
+  it('rejects writes through a symlinked directory pointing outside the folder', () => {
+    const f = createEvidenceFolder(dir, 'chg-sym', meta);
+    const outside = mkdtempSync(join(tmpdir(), 'outside-'));
+    try {
+      symlinkSync(outside, join(f.root, 'link'));
+      expect(() => writeEvidence(f, 'link/x.txt', 'y')).toThrow(/escapes/);
+      expect(() => writeEvidence(f, 'link/new/x.txt', 'y')).toThrow(/escapes/);
+      expect(existsSync(join(outside, 'x.txt'))).toBe(false);
+      expect(existsSync(join(outside, 'new'))).toBe(false);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it('rejects changeIds escaping the base dir', () => {
