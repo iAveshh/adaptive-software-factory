@@ -13,6 +13,19 @@
  */
 const CLI = 'node $RUNNER_TEMP/factory-trusted.mjs';
 
+/**
+ * Hardened git for every TRUSTED git call. The agent can write .git/config, hooks, info/* and ~/.gitconfig, so a
+ * trusted call must not read any of them: no global/system config, no replace refs, no fsmonitor, hooks or ssh
+ * command, and an explicit credential helper (the token comes from GH_TOKEN at use time).
+ */
+const TGIT = `tgit() {
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
+    git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.sshCommand=false -c core.pager=cat \\
+    -c core.editor=true -c core.fileMode=true -c core.symlinks=true -c credential.helper= \\
+    -c 'credential.helper=!gh auth git-credential' -c protocol.ext.allow=never "$@"
+}
+`;
+
 /** Best-effort generic failure comment on exit; never masks the exit code, carries no untrusted data. */
 const TRAP = `COMMENTED=""
 on_exit() {
@@ -131,12 +144,12 @@ fi
  */
 export const STALE_SCRIPT = `set -euo pipefail
 PR="$FACTORY_PR"
-${TRAP}ID="$FACTORY_CHANGE_ID"
+${TRAP}${TGIT}ID="$FACTORY_CHANGE_ID"
 remove() {
   gh pr edit "$FACTORY_PR" --remove-label "$1" || echo "::notice::label $1 not removed (absent?)"
 }
-if git cat-file -e "$BEFORE_SHA^{commit}" 2> /dev/null && git cat-file -e "$AFTER_SHA^{commit}" 2> /dev/null; then
-  CHANGED="$(git diff --name-only "$BEFORE_SHA" "$AFTER_SHA")"
+if tgit cat-file -e "$BEFORE_SHA^{commit}" 2> /dev/null && tgit cat-file -e "$AFTER_SHA^{commit}" 2> /dev/null; then
+  CHANGED="$(tgit diff --name-only "$BEFORE_SHA" "$AFTER_SHA")"
   if grep -qxF "factory-evidence/$ID/spec.md" <<< "$CHANGED"; then remove factory:spec-approved; fi
   if grep -qxF "factory-evidence/$ID/plan.md" <<< "$CHANGED"; then remove factory:plan-approved; fi
 else
@@ -171,20 +184,38 @@ export function harnessCommand(h: { command: string; args: string[] }): string {
  */
 function prelude(command: string): string {
   return `set -euo pipefail
-# env: DEFAULT_BRANCH too. gh is the git credential helper; nothing is written to .git/config.
+# env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
 gh auth setup-git
-CLI="${CLI}"
 ID="$FACTORY_CHANGE_ID"
 PR="\${FACTORY_PR:-}"
-${TRAP}EV="factory-evidence/$ID"
+${TRAP}${TGIT}EV="factory-evidence/$ID"
 RUNS="$RUNNER_TEMP/factory-runs"
 mkdir -p "$RUNS"
 ITER=0
 TIER=""
 FACTS=""
 PRE_HEAD=""
-# Paths the agent must never change (nonexistent ones are fine as pathspecs).
-PROTECTED=(.factory .claude .github/workflows factory.yaml CODEOWNERS .github/CODEOWNERS)
+# Paths the agent must never change; nonexistent ones are fine as pathspecs.
+PROTECTED=(.factory .claude .github/workflows factory.yaml CODEOWNERS .github/CODEOWNERS .npmrc .gitattributes .gitmodules '.yarnrc*' bunfig.toml)
+# Trust anchors, captured BEFORE any agent run and kept only in shell variables (never in a file the agent can write):
+# the default-branch commit, the git dir, and the contents of .git/config.
+BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"
+GITDIR="$(tgit rev-parse --absolute-git-dir)"
+SNAP_CFG="$(cat "$GITDIR/config"; echo x)"
+TDIR=""
+CLI=""
+# Fresh copy of the trusted CLI and config from BASE_SHA in a new read-only dir; called at the start of every
+# iteration and again right after each run, so a file from an earlier point is never trusted.
+extract_trusted() {
+  TDIR="$(mktemp -d "$RUNNER_TEMP/factory-trusted.XXXXXX")"
+  tgit cat-file blob "$BASE_SHA:.factory/factory.mjs" > "$TDIR/factory-trusted.mjs"
+  tgit cat-file blob "$BASE_SHA:factory.yaml" > "$TDIR/factory.yaml"
+  chmod 0444 "$TDIR/factory-trusted.mjs" "$TDIR/factory.yaml"
+  chmod 0555 "$TDIR"
+  CLI="node $TDIR/factory-trusted.mjs"
+  export FACTORY_CONFIG="$TDIR/factory.yaml"
+}
+extract_trusted
 tier_from_meta() {
   node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).tier))' "$EV/meta.json"
 }
@@ -192,10 +223,26 @@ comment() {
   COMMENTED=1
   if [ -n "$PR" ]; then gh pr comment "$PR" --body "$1" || echo "::warning::could not post PR comment"; fi
 }
-# Identical to the default branch: no diff (staged, unstaged or committed) and no untracked file (ignored ones too).
+# Remove git-side code hooks the agent could plant: hooks dir and info/attributes.
+scrub_git() {
+  rm -rf "$GITDIR/hooks"
+  mkdir "$GITDIR/hooks"
+  rm -f "$GITDIR/info/attributes"
+}
+# Identical to BASE_SHA: compare against a throwaway index built from the tree (no stat cache, no skip-worktree flags)
+# so staged, unstaged, committed, mode-only, symlink and untracked changes under the protected paths all show.
 protected_clean() {
-  git diff --quiet "origin/$DEFAULT_BRANCH" -- "\${PROTECTED[@]}" || return 1
-  [ -z "$(git ls-files --others -- "\${PROTECTED[@]}")" ]
+  local idx rc=0
+  idx="$(mktemp -u "$RUNNER_TEMP/idx.XXXXXX")"
+  GIT_INDEX_FILE="$idx" tgit read-tree "$BASE_SHA" || return 1
+  GIT_INDEX_FILE="$idx" tgit update-index -q --refresh || true
+  GIT_INDEX_FILE="$idx" tgit diff --quiet -- "\${PROTECTED[@]}" || rc=1
+  [ -z "$(GIT_INDEX_FILE="$idx" tgit ls-files --others -- "\${PROTECTED[@]}")" ] || rc=1
+  rm -f "$idx"
+  return $rc
+}
+no_replace_refs() {
+  [ -z "$(tgit for-each-ref refs/replace)" ]
 }
 lock_protected() {
   for p in .factory .claude; do
@@ -208,24 +255,41 @@ unlock_protected() {
   done
 }
 guard_before() {
+  scrub_git
+  if ! no_replace_refs; then
+    tgit for-each-ref --format='%(refname)' refs/replace | while read -r r; do tgit update-ref -d "$r"; done
+    comment "Factory stopped: unexpected replace refs were found and removed. The agent was not run."
+    return 1
+  fi
   if ! protected_clean; then
     comment "Factory stopped: protected files differ from the default branch. The agent was not run."
     return 1
   fi
-  PRE_HEAD="$(git rev-parse HEAD)"
+  PRE_HEAD="$(tgit rev-parse HEAD)"
   lock_protected
 }
-# After the run: unlock, re-check; on violation rewind the checkout and the (validated) remote branch.
+# After the run: unlock, restore git-side state, re-check; on violation rewind the checkout and the validated branch.
 guard_after() {
+  local viol=0 cfg
   unlock_protected
-  if protected_clean; then return 0; fi
-  echo "::error::protected files were modified during the run; rewinding"
-  git reset --hard "$PRE_HEAD"
-  git clean -fd -- "\${PROTECTED[@]}"
-  if git ls-remote --exit-code --heads origin "factory/$ID" > /dev/null 2>&1; then
-    git push --force-with-lease origin HEAD:"refs/heads/factory/$ID" || echo "::error::could not rewind the remote branch"
+  cfg="$(cat "$GITDIR/config"; echo x)"
+  if [ "$cfg" != "$SNAP_CFG" ]; then viol=1; fi
+  printf '%s' "\${SNAP_CFG%x}" > "$GITDIR/config"
+  scrub_git
+  if ! no_replace_refs; then
+    viol=1
+    tgit for-each-ref --format='%(refname)' refs/replace | while read -r r; do tgit update-ref -d "$r"; done
   fi
-  comment "Factory stopped: the agent modified protected files (.factory, .claude, workflows, factory.yaml or CODEOWNERS). The changes were rewound."
+  if ! protected_clean; then viol=1; fi
+  if [ "$viol" -eq 0 ]; then return 0; fi
+  echo "::error::protected files or git state were modified during the run; rewinding"
+  tgit reset --hard "$PRE_HEAD"
+  tgit clean -fd -- "\${PROTECTED[@]}"
+  # Plain force to the validated branch name only: the remote-tracking refs a lease relies on are forgeable.
+  if tgit ls-remote --exit-code --heads origin "factory/$ID" > /dev/null 2>&1; then
+    tgit push --force origin HEAD:"refs/heads/factory/$ID" || echo "::error::could not rewind the remote branch"
+  fi
+  comment "Factory stopped: the agent modified protected files or git state (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config or .git). The changes were rewound."
   return 1
 }
 run_harness() {
@@ -239,6 +303,7 @@ run_harness() {
   rc=$?
   set -e
   guard_after || viol=1
+  extract_trusted
   if [ "$rc" -ne 0 ]; then bad=1; fi
   if ! node -e 'if (JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).is_error === true) process.exit(1)' "$result" 2> /dev/null; then bad=1; fi
   if ! $CLI cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
@@ -287,6 +352,7 @@ DONE=0
 LAST=""
 for i in 1 2 3 4 5 6; do
   ITER="$i"
+  extract_trusted
   if [ -z "$PR" ]; then
     PR="$(gh pr list --head "factory/$ID" --state open --json number --jq '.[0].number // empty')"
   fi

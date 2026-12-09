@@ -86,6 +86,14 @@ describe('headless', () => {
       'Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git switch *),Bash(git branch *),Bash(git push origin HEAD),Bash(gh pr create *),Bash(gh pr view *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh pr edit *),Bash(node .factory/factory.mjs *)',
     );
   });
+  it('default disallowedTools is exactly the protected-path deny list (one comma-joined element)', () => {
+    const r = adapter.headless('p', { cwd: '/x', advisorEnabled: true });
+    const i = r.args.indexOf('--disallowedTools');
+    expect(i).toBe(r.args.indexOf('--allowedTools') + 2);
+    expect(r.args[i + 1]).toBe(
+      'Edit(.git/**),Edit(./.claude/**),Edit(./.factory/**),Edit(./.github/workflows/**),Edit(./factory.yaml),Edit(./CODEOWNERS),Edit(./.github/CODEOWNERS),Edit(./.npmrc),Edit(./.gitattributes),Edit(./.gitmodules),Edit(~/.gitconfig),Edit(~/.config/git/**),Edit(~/.npmrc),Read(~/.ssh/**),Read(~/.config/gh/**),Read(//proc/**)',
+    );
+  });
   it('overrides and advisor off', () => {
     const r = adapter.headless('p', { cwd: '/x', advisorEnabled: false, maxTurns: 5, maxBudgetUsd: 2 });
     expect(r.env).toEqual({ CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' });

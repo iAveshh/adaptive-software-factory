@@ -48,7 +48,10 @@ beforeAll(() => {
   const r = spawnSync(process.execPath, ['scripts/bundle.mjs', bundle], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`bundle failed: ${r.stderr}`);
 });
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => {
+  spawnSync('chmod', ['-R', 'u+w', root]);
+  rmSync(root, { recursive: true, force: true });
+});
 
 const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): string => {
   const r = spawnSync('bash', ['-ec', cmd], { cwd, env, encoding: 'utf8' });
@@ -165,4 +168,44 @@ describe('executed workflow scripts', () => {
     expect(logOf(s)).not.toContain('ran');
     expect(existsSync(join(s.rt, 'count'))).toBe(false);
   });
+
+  const bad = (name: string, claude: string, after?: (s: Scn) => void): Scn => {
+    const s = scenario(name, 'real', claude + '; cat "$FIXTURE"');
+    expect(s.run('run')).not.toBe(0);
+    expect(s.out()).toMatch(/protected files|replace refs/);
+    after?.(s);
+    return s;
+  };
+
+  it('(E1) .git/config fsmonitor is never executed by trusted git and the config is restored', () => {
+    bad('fsmon', 'printf "[core]\\n\\tfsmonitor = touch $LOG.marker\\n" >> .git/config', (s) => {
+      expect(existsSync(`${s.log}.marker`)).toBe(false);
+      expect(readFileSync(join(s.work, '.git/config'), 'utf8')).not.toContain('fsmonitor');
+    });
+  });
+  it('(E2) a forged origin/<default> ref does not move the baseline', () => {
+    bad('forge', 'chmod -R u+w .claude; echo \'{"evil":1}\' > .claude/settings.json; git add .claude; git commit -qm evil; git update-ref refs/remotes/origin/main HEAD', (s) => {
+      expect(readFileSync(join(s.work, '.claude/settings.json'), 'utf8')).toBe('{}\n');
+    });
+  });
+  it('(E3) refs/replace is detected and removed', () => {
+    bad('replace', 'B=$(git rev-parse origin/main); N=$(git commit-tree -m x "$B^{tree}"); git replace --force "$B" "$N"', (s) => {
+      expect(sh(s.work, 'git for-each-ref refs/replace')).toBe('');
+    });
+  });
+  it('(E4) a committed .npmrc is flagged', () => {
+    bad('npmrc', 'echo registry=evil > .npmrc; git add .npmrc; git commit -qm n');
+  });
+  it('(E5a) a mode-only change on a protected file is flagged', () => {
+    bad('mode', 'chmod u+w .factory .factory/factory.mjs; chmod a-x .factory/factory.mjs');
+  });
+  it('(E5b) a symlink replacing a protected file is flagged', () => {
+    bad('symlink', 'chmod -R u+w .claude; rm .claude/settings.json; ln -s /etc/hostname .claude/settings.json');
+  });
+  it('(E7) a .git/hooks/pre-push hook runs for the agent push only, never for the trusted rewind push', () => {
+    bad('hook',
+      'mkdir -p .git/hooks; printf "#!/bin/sh\\necho x >> \\"$LOG.hook\\"\\n" > .git/hooks/pre-push; chmod +x .git/hooks/pre-push; chmod -R u+w .claude; echo e > .claude/settings.json; git add .claude; git commit -qm e; git push -q origin HEAD',
+      (s) => { expect(readFileSync(`${s.log}.hook`, 'utf8').trim().split('\n')).toHaveLength(1); });
+  });
 });
+

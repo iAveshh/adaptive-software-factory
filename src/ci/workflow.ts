@@ -79,9 +79,12 @@ function prepSteps(adapter: HarnessAdapter, withStale: boolean): Step[] {
     });
   }
   if (adapter.ciSetup && adapter.ciSetup.length > 0) {
-    steps.push({
-      id: 'harness-setup', name: 'Install and check the harness', if: SKIP_GUARD,
-      run: ['set -euo pipefail', ...adapter.ciSetup].join('\n') + '\n',
+    // Runs BEFORE resolve (before the PR branch is checked out), from RUNNER_TEMP with npm config neutralised, so an
+    // agent-committed .npmrc or package.json cannot redirect the registry or script shell.
+    steps.splice(3, 0, {
+      id: 'harness-setup', name: 'Install and check the harness',
+      env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/dev/null' },
+      run: ['set -euo pipefail', 'cd "$RUNNER_TEMP"', ...adapter.ciSetup].join('\n') + '\n',
     });
   }
   return steps;

@@ -33,9 +33,22 @@ const BASE_ALLOWED = [
   'Bash(gh pr comment *)', 'Bash(gh pr edit *)',
   `Bash(${FACTORY_CLI} *)`,
 ];
-// UNVERIFIED: --disallowedTools entries denying Edit/Write of .claude/settings.json,
-// .claude/** and .factory/** are NOT emitted, because the research file does not
-// document the path syntax for Edit/Write permission rules. See Open items.
+/**
+ * Deny rules, VERIFIED syntax (https://code.claude.com/docs/en/permissions.md and cli-reference.md, retrieved
+ * 2026-12-09): gitignore-style paths; an `Edit(...)` deny applies to all built-in file-editing tools (Write,
+ * NotebookEdit); deny is evaluated before allow; `./path` is relative to the cwd, `~/` the home dir, `//abs` absolute.
+ * UNVERIFIED: the separator for --disallowedTools (the docs show space-separated quoted rules; we emit ONE
+ * comma-joined element, consistent with --allowedTools), and whether `Read(//proc/**)` blocks /proc/self/environ.
+ * Bash writes (redirections, tee, sed) are only partly covered by Edit rules, so the workflow's protected-path guard
+ * remains the backstop.
+ */
+const DENIED = [
+  'Edit(.git/**)', 'Edit(./.claude/**)', 'Edit(./.factory/**)', 'Edit(./.github/workflows/**)',
+  'Edit(./factory.yaml)', 'Edit(./CODEOWNERS)', 'Edit(./.github/CODEOWNERS)',
+  'Edit(./.npmrc)', 'Edit(./.gitattributes)', 'Edit(./.gitmodules)',
+  'Edit(~/.gitconfig)', 'Edit(~/.config/git/**)', 'Edit(~/.npmrc)',
+  'Read(~/.ssh/**)', 'Read(~/.config/gh/**)', 'Read(//proc/**)',
+];
 
 function validatePrefix(p: string): string {
   if (p.trim() === '' || /[,()*]/.test(p)) throw new Error(`invalid allowedBashPrefixes entry: ${JSON.stringify(p)}`);
@@ -56,6 +69,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
       '--output-format', 'json',
       '--permission-mode', 'dontAsk',
       '--allowedTools', allowed.join(','),
+      '--disallowedTools', DENIED.join(','),
       '--max-turns', String(opts.maxTurns ?? 60),
       '--max-budget-usd', String(opts.maxBudgetUsd ?? 10),
     ];

@@ -162,7 +162,8 @@ General rule (headless): user-invoked skills and custom commands work when the p
 - Headless `/ship`, `/steward`, `/simplify`, `/security-review` behavior: UNVERIFIED.
 - CLI `--output-format json` exact object: UNVERIFIED beyond `result`, `session_id`, `total_cost_usd` (confirmed by headless/cost pages).
 - Version check output format string: UNVERIFIED against docs.
-- Permission-rule path syntax for `Edit`/`Write` (needed for `--disallowedTools` denying `.claude/settings.json`, `.claude/**`, `.factory/**`): UNVERIFIED, not in the researched sections; not emitted.
+- `--disallowedTools` argument separator: UNVERIFIED. The docs example shows space-separated quoted rules; the adapter emits ONE comma-joined element, consistent with `--allowedTools`. The workflow's protected-path guard is the backstop.
+- `Read(//proc/**)` deny actually blocking `/proc/self/environ`: UNVERIFIED (emitted as a best-effort deny).
 - Hook `timeout` units and `stop_hook_active` field: UNVERIFIED.
 - Exact-match semantics of the allow rule `Bash(git push origin HEAD)` (whether it blocks `git push --force origin HEAD`): UNVERIFIED.
 - Task 15 precondition: client default-branch protection must block direct pushes, because `git push origin HEAD` plus checkout/commit could otherwise reach the default branch.
@@ -189,3 +190,7 @@ Recorded 2026-12-09 (controller rulings for Task 10).
 - `hook pre-deploy` is scoped by the hook `if` field to `Bash(node .factory/factory.mjs deploy *)`, so it does not run on other Bash calls.
 - Hook `timeout`: the config shape shows `"timeout": 30` but the units are not documented (UNVERIFIED); it is omitted from the emitted settings.
 - CI install line `npm install -g @anthropic-ai/claude-code@2.1.319` (used by the workflow renderer's `ciSetup`): the npm package name and the version are **UNVERIFIED** against official docs in this repo; 2.1.319 is only the version observed locally on 2026-12-09. Confirm before shipping.
+
+## Verified 2026-12-09: permission-rule path syntax (deny rules)
+
+Source: https://code.claude.com/docs/en/permissions.md and https://code.claude.com/docs/en/cli-reference.md. Deny rules use gitignore-style paths; an `Edit(...)` deny applies to ALL built-in file-editing tools (Write, NotebookEdit); deny is evaluated before allow and an allow cannot override a deny. Patterns: `path` or `./path` relative to the cwd (a bare pattern matches at any depth in deny rules), `/path` anchored to the project root in project settings, `~/path` home, `//abs` absolute. Bash file writes (redirections, tee, sed) are only partly covered by Edit rules per the docs. The adapter emits the deny list via `--disallowedTools` (see `src/harness/claude-code.ts`).

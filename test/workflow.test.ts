@@ -295,22 +295,45 @@ describe('trusted CLI and protected paths (static)', () => {
       const c = steps(job).find((x) => x['id'] === 'config')!['run'] as string;
       expect(c).toContain('git show "origin/$DEFAULT_BRANCH:.factory/factory.mjs" > "$RUNNER_TEMP/factory-trusted.mjs"');
       expect(c).toContain('factory-trusted.mjs validate-config');
-      expect(harnessStep(job)['run']).toContain('CLI="node $RUNNER_TEMP/factory-trusted.mjs"');
+      expect(harnessStep(job)['run']).toContain('CLI="node $TDIR/factory-trusted.mjs"');
     }
   });
-  it('guards protected paths before and after every harness run and rewinds on violation', () => {
+  it('guards protected paths against a captured BASE_SHA, with hardened git', () => {
     for (const job of ['run', 'deploy']) {
       const r = harnessStep(job)['run'] as string;
-      for (const p of ['.factory', '.claude', '.github/workflows', 'factory.yaml', 'CODEOWNERS', '.github/CODEOWNERS']) expect(r).toContain(p);
-      expect(r).toContain('git diff --quiet "origin/$DEFAULT_BRANCH"');
+      for (const p of ['.factory', '.claude', '.github/workflows', 'factory.yaml', 'CODEOWNERS', '.github/CODEOWNERS', '.npmrc', '.gitattributes', '.gitmodules', '.yarnrc*', 'bunfig.toml']) expect(r).toContain(p);
+      expect(r).toContain('BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"');
+      expect(r).toContain('tgit cat-file blob "$BASE_SHA:.factory/factory.mjs"');
+      expect(r).toContain('tgit cat-file blob "$BASE_SHA:factory.yaml"');
       expect(r).toContain('git ls-files --others');
-      expect(r).toContain('PRE_HEAD="$(git rev-parse HEAD)"');
+      expect(r).toContain('PRE_HEAD="$(tgit rev-parse HEAD)"');
       expect(r).toContain('chmod -R a-w');
       expect(r).toContain('chmod -R u+w');
-      expect(r).toContain('git reset --hard "$PRE_HEAD"');
-      expect(r).toContain('git clean -fd');
-      expect(r).toContain('git push --force-with-lease origin HEAD:"refs/heads/factory/$ID"');
+      expect(r).toContain('tgit reset --hard "$PRE_HEAD"');
+      expect(r).toContain('tgit clean -fd');
+      expect(r).toContain('tgit push --force origin HEAD:"refs/heads/factory/$ID"');
+      expect(r).not.toContain('force-with-lease');
+      expect(r).not.toContain('origin/$DEFAULT_BRANCH" --');
+      for (const f of ['GIT_CONFIG_GLOBAL=/dev/null', 'GIT_CONFIG_SYSTEM=/dev/null', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_NO_REPLACE_OBJECTS=1', 'core.fsmonitor=false', 'core.hooksPath=/dev/null', 'core.sshCommand=false', 'credential.helper=!gh auth git-credential', 'protocol.ext.allow=never', 'refs/replace', 'rm -rf "$GITDIR/hooks"', 'info/attributes'])
+        expect(r, f).toContain(f);
       expect(harnessStep(job)['env']['DEFAULT_BRANCH']).toBe('${{ github.event.repository.default_branch }}');
+    }
+  });
+  it('trusted git calls all go through tgit', () => {
+    const bodies = [harnessStep('run')['run'], harnessStep('deploy')['run'], steps('run').find((x) => x['id'] === 'stale')!['run']] as string[];
+    for (const b of bodies) {
+      const noDef = b.replace(/tgit\(\) \{[\s\S]*?\n\}\n/, '').replace(/'[^']*Bash\([^']*'/g, '');
+      expect(noDef.match(/(^|[^\w-])git (diff|ls-files|reset|clean|push|rev-parse|ls-remote|cat-file|read-tree|update-ref|for-each-ref|update-index)/m)?.[0]).toBeUndefined();
+    }
+  });
+  it('ciSetup runs before resolve, outside the checkout, with npm config neutralised', () => {
+    for (const job of ['run', 'deploy']) {
+      const ss = steps(job);
+      const setup = ss.find((x) => x['id'] === 'harness-setup')!;
+      expect(ss.indexOf(setup)).toBeLessThan(ss.findIndex((x) => x['id'] === 'resolve'));
+      expect(setup['run']).toContain('cd "$RUNNER_TEMP"');
+      expect(setup['env']['NPM_CONFIG_USERCONFIG']).toBe('/dev/null');
+      expect(setup['env']['NPM_CONFIG_GLOBALCONFIG']).toBe('/dev/null');
     }
   });
   it('reports the iteration cap and traps early failures', () => {
