@@ -214,9 +214,15 @@ function pipeline(name: string, opts: { failTests?: boolean } = {}): Pipe {
     dir, origin, log, state, n: 0,
     gh: () => JSON.parse(readFileSync(state, 'utf8')) as Obj,
     setGh: (f) => { const s = p.gh(); f(s); writeFileSync(state, JSON.stringify(s, null, 1)); },
-    approve: (gate, login = 'alice') => p.setGh((s) => {
-      s.events.push({ id: s.events.length + 1, event: 'labeled', label: { name: `factory:${gate}-approved` }, actor: { login }, created_at: new Date().toISOString() });
-    }),
+    approve: (gate, login = 'alice') => {
+      // Deterministic clock: the approval is strictly later (1 s) than now AND than the newest commit on origin, so
+      // a same-second evidence commit never makes it stale by chance (approvals at the same second are stale).
+      const newest = Number(sh(dir, `git --git-dir="${origin}" log --all --format=%ct | sort -n | tail -1`) || '0') * 1000;
+      const at = new Date(Math.floor(Math.max(Date.now(), newest) / 1000) * 1000 + 1000).toISOString().replace('.000Z', 'Z');
+      p.setGh((s) => {
+        s.events.push({ id: s.events.length + 1, event: 'labeled', label: { name: `factory:${gate}-approved` }, actor: { login }, created_at: at });
+      });
+    },
     remoteFile: (path) => sh(dir, `git --git-dir="${origin}" show refs/heads/factory/issue-1:${path}`),
     job: (kind, event, extra = {}) => {
       p.n += 1;
