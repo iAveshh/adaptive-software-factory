@@ -87,4 +87,51 @@ describe('nextStage', () => {
     const f = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: true };
     expect(nextStage([...med], [human, planHuman], bots, f)).toBe('done');
   });
+
+  it('bot comparison is case-insensitive', () => {
+    expect(
+      nextStage([...med], [{ gate: 'spec', actor: 'Factory-Bot' }], bots, { ...fresh, specDrafted: true }),
+    ).toBe('await-spec-approval');
+  });
+  it('deployed but not verified => verify', () => {
+    const f = { specDrafted: true, planDrafted: true, built: true, verified: false, deployed: true };
+    expect(nextStage([...med], [human, planHuman], bots, f)).toBe('verify');
+  });
+  it('config where low requires plan => await-plan-approval', () => {
+    const c = factoryConfigSchema.parse({
+      ...parse(readFileSync(path, 'utf8')),
+      gates: { low: ['spec', 'plan'] },
+    });
+    const f = { ...fresh, specDrafted: true, planDrafted: true };
+    expect(nextStage(requiredGates(c, 'low'), [human], bots, f)).toBe('await-plan-approval');
+  });
+  it('plan approval before spec approval => await-spec-approval', () => {
+    const f = { ...fresh, specDrafted: true, planDrafted: true };
+    expect(nextStage([...med], [planHuman], bots, f)).toBe('await-spec-approval');
+  });
+});
+
+describe('approvals vs redraft', () => {
+  const med = ['spec', 'plan', 'deploy'] as const;
+  const f = { ...fresh, specDrafted: true };
+  it('approval older than specUpdatedAt stays at await-spec-approval', () => {
+    const a = { ...human, at: '2026-01-01T00:00:00Z' };
+    expect(nextStage([...med], [a], bots, { ...f, specUpdatedAt: '2026-01-02T00:00:00Z' })).toBe('await-spec-approval');
+  });
+  it('approval newer than specUpdatedAt proceeds', () => {
+    const a = { ...human, at: '2026-01-03T00:00:00Z' };
+    expect(nextStage([...med], [a], bots, { ...f, specUpdatedAt: '2026-01-02T00:00:00Z' })).toBe('draft-plan');
+  });
+  it('missing at with updatedAt present is stale', () => {
+    expect(nextStage([...med], [human], bots, { ...f, specUpdatedAt: '2026-01-02T00:00:00Z' })).toBe('await-spec-approval');
+  });
+  it('no updatedAt leaves behaviour unchanged', () => {
+    expect(nextStage([...med], [human], bots, f)).toBe('draft-plan');
+  });
+  it('stale plan approval stays at await-plan-approval', () => {
+    const g = { ...f, planDrafted: true, planUpdatedAt: '2026-01-02T00:00:00Z' };
+    const p = { ...planHuman, at: '2026-01-01T00:00:00Z' };
+    expect(nextStage([...med], [human, p], bots, g)).toBe('await-plan-approval');
+    expect(nextStage([...med], [human, { ...p, at: '2026-01-02T00:00:00Z' }], bots, g)).toBe('build');
+  });
 });

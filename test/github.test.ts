@@ -123,3 +123,46 @@ describe('approvalsFromEvents', () => {
     expect(nextStage(['spec', 'plan'], approvals, [], facts)).toBe('draft-plan');
   });
 });
+
+describe('hardening H1', () => {
+  it('approvalsFromEvents populates at from createdAt', () => {
+    const e: LabelEvent = { label: 'factory:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T00:00:00Z' };
+    expect(approvalsFromEvents([e])).toEqual([{ gate: 'spec', actor: 'a', at: '2026-01-01T00:00:00Z' }]);
+  });
+
+  it('error text scrubs secrets from stdout and truncates to 500 chars', async () => {
+    const tok = 'ghp_' + 'a'.repeat(30);
+    const err = await new GhCliClient(fake(`${tok} ${'z'.repeat(2000)}`, 1).run, 'o/r').labels(3).catch((e) => e);
+    expect(err.message).not.toContain(tok);
+    expect(err.message).toContain('[REDACTED]');
+    expect(err.message).not.toContain('z'.repeat(501));
+  });
+
+  it.each(['./x', 'a/..', '../x', 'a/.', './.'])('rejects repo %s', (r) => {
+    expect(() => new GhCliClient(fake('').run, r)).toThrow(/invalid repo/);
+  });
+
+  it('carries event id and uses it as tie-breaker on equal createdAt', async () => {
+    const t = '2026-01-01T00:00:00Z';
+    const page = [[
+      { id: 2, event: 'unlabeled', label: { name: 'factory:spec-approved' }, actor: { login: 'a' }, created_at: t },
+      { id: 1, event: 'labeled', label: { name: 'factory:spec-approved' }, actor: { login: 'a' }, created_at: t },
+    ]];
+    const events = await new GhCliClient(fake(JSON.stringify(page)).run, 'o/r').labelEvents(1);
+    expect(events.map((e) => e.id)).toEqual([2, 1]);
+    expect(approvalsFromEvents(events)).toEqual([]);
+  });
+
+  it('mixed createdAt presence does not throw and keeps equal-time order', () => {
+    const t = '2026-01-01T00:00:00Z';
+    const events: LabelEvent[] = [
+      { label: 'factory:spec-approved', actor: 'a', action: 'labeled' },
+      { label: 'factory:spec-approved', actor: 'b', action: 'labeled', createdAt: t },
+      { label: 'factory:spec-approved', actor: 'c', action: 'labeled', createdAt: t },
+      { label: 'factory:plan-approved', actor: 'd', action: 'labeled' },
+    ];
+    expect(() => approvalsFromEvents(events)).not.toThrow();
+    // equal-time events keep input order: c is last for spec
+    expect(approvalsFromEvents(events).find((a) => a.gate === 'spec')?.actor).toBe('c');
+  });
+});

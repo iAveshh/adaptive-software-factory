@@ -3,6 +3,8 @@ import type { FactoryConfig, Gate, Tier } from '../config/schema.js';
 export interface Approval {
   gate: 'spec' | 'plan';
   actor: string;
+  /** ISO timestamp of the approval; compared against the artifact's updatedAt. */
+  at?: string;
 }
 
 export interface RunFacts {
@@ -11,6 +13,9 @@ export interface RunFacts {
   built: boolean;
   verified: boolean;
   deployed: boolean;
+  /** ISO time the spec/plan was last (re)drafted; approvals older than this are stale. */
+  specUpdatedAt?: string;
+  planUpdatedAt?: string;
 }
 
 export type Stage =
@@ -37,8 +42,16 @@ export function nextStage(
   botActors: string[],
   facts: RunFacts,
 ): Stage {
-  const approved = (gate: 'spec' | 'plan'): boolean =>
-    approvals.some((a) => a.gate === gate && !botActors.includes(a.actor));
+  const bots = new Set(botActors.map((b) => b.toLowerCase()));
+  const approved = (gate: 'spec' | 'plan'): boolean => {
+    const updatedAt = gate === 'spec' ? facts.specUpdatedAt : facts.planUpdatedAt;
+    return approvals.some((a) => {
+      if (a.gate !== gate || bots.has(a.actor.toLowerCase())) return false;
+      if (updatedAt === undefined) return true;
+      // Fail closed: an approval with no timestamp cannot prove it post-dates the redraft.
+      return a.at !== undefined && Date.parse(a.at) >= Date.parse(updatedAt);
+    });
+  };
 
   if (!facts.specDrafted) return 'draft-spec';
   if (required.includes('spec') && !approved('spec')) return 'await-spec-approval';
