@@ -1,0 +1,55 @@
+# factory.yaml for the sample app. This file is protected: the workflow always reads it
+# from the default branch, never from a PR.
+client: "sample-app"   # TODO: the client's name
+harness: claude-code
+stack:
+  language: typescript
+  testCommand: npm test            # TODO: the command that runs the full test suite
+  buildCommand: npm run build      # TODO: optional build command
+codeHost:
+  kind: github
+  defaultBranch: "main"
+deploy:
+  adapter: command
+  # TODO: replace the sandbox deploy with the client's real deploy command.
+  command: node scripts/deploy-sandbox.mjs
+  timeoutSeconds: 300
+  # TODO: must match a protected GitHub environment with required reviewers (see docs/onboarding.md).
+  environment: staging
+tiers:
+  default: medium
+  rules:
+    # TODO: replace with the client's high-risk and low-risk areas.
+    - tier: high
+      paths:
+        - "src/auth/**"
+    - tier: low
+      paths:
+        - "docs/**"
+advisor:
+  enabled: true
+telemetry:
+  optIn: false
+# Registry entries the installer ships (from the factory's third-party.json). Re-review dates
+# go stale; `factory install` regenerates them, so do not edit by hand.
+thirdParty:
+  - name: superpowers
+    version: 7.0.2
+    license: MIT
+    reviewedAt: "2026-12-09"
+    source: https://github.com/obra/superpowers
+  - name: zod
+    version: 4.6.7
+    license: MIT
+    reviewedAt: "2026-12-09"
+    source: https://www.npmjs.com/package/zod/v/4.6.7
+  - name: yaml
+    version: 2.9.1
+    license: ISC
+    reviewedAt: "2026-12-09"
+    source: https://www.npmjs.com/package/yaml/v/2.9.1
+  - name: picomatch
+    version: 4.0.7
+    license: MIT
+    reviewedAt: "2026-12-09"
+    source: https://www.npmjs.com/package/picomatch/v/4.0.7
