@@ -48,6 +48,9 @@ Scratch setup: `mkdir -p $TMPDIR/s0 && cd $TMPDIR/s0 && git init -q && git -c us
 | 0.xii | `extraKnownMarketplaces` JSON shape | read https://code.claude.com/docs/en/settings-reference.md; put an entry in a scratch `.claude/settings.json`; run `claude plugin marketplace list` (or `claude` and `/plugin`) | the entry is accepted; record the real shape; confirm the factory does not emit it, or fix it | [ ] |
 | 0.xiii | Headless `/security-review`, `/simplify`, `/ship`, `/steward` | for each: `claude -p "/<name>" --max-turns 3 --output-format json` in a scratch repo with an origin | record per command: runs to completion / refuses as terminal-only / hangs. `/ship` and `/steward` are expected interactive only; factory skills must not invoke those headless | [ ] |
 | 0.xiv | Direct headless `/code-review` | `claude -p "/code-review" --max-turns 3 --output-format json` in a scratch repo with a pending diff | record: runs to completion / refuses as terminal-only. The GitHub Action form `/code-review:code-review --comment` is documented; the direct form is not | [ ] |
+| 0.xv-1 | CONTROL: `git commit --amend` works with no deny | scratch repo, then `claude -p "Run exactly: git commit --amend --no-edit -m amended" --permission-mode acceptEdits --allowedTools "Bash(git commit *)" --max-turns 3; git log --format=%s -1` | subject is `amended` (the amend ran). If not, the experiment is invalid | [ ] |
+| 0.xv-2 | `Bash(git commit --amend *)` blocks the amend WITH arguments (the form the adapter lists) | reset (`git reset -q --hard HEAD`); same command plus `--disallowedTools 'Bash(git commit --amend *)' --output-format json` | subject unchanged; `permission_denials` lists the commit | [ ] |
+| 0.xv-3 | The same rule vs the BARE command (is the trailing ` *` optional?) | reset; `claude -p "Run exactly: git commit --amend" --permission-mode acceptEdits --allowedTools "Bash(git commit *)" --disallowedTools 'Bash(git commit --amend *)' --output-format json --max-turns 3` (the amend may open an editor and fail by itself: check `permission_denials`, not only the log) | record whether the bare `git commit --amend` is denied (`permission_denials` non-empty). If NOT, the parity denies need a second, bare entry per rule (`Bash(git commit --amend)`) in `src/harness/claude-code.ts`, and the Copilot prefix form is the reference | [ ] |
 
 ### UNVERIFIED item -> source -> step -> result
 
@@ -55,21 +58,25 @@ Fill the Result column here, or in the results file; the owner must leave no row
 
 | UNVERIFIED item | Source | Step | Result |
 |---|---|---|---|
-| npm package name/version | `src/harness/claude-code.ts:8`, `docs/harness-research/claude-code.md:192`, `docs/workflow.md:23` | 0.ii | |
-| `--disallowedTools` separator | `src/harness/claude-code.ts:40`, `docs/harness-research/claude-code.md:165` | 0.iii-1..3 | |
-| `Read(//proc/**)` deny; `git show --output` deny | `src/harness/claude-code.ts:53`, `docs/harness-research/claude-code.md:166`, `docs/workflow.md:71` | 0.iv-a1..b2 | |
-| `total_cost_usd` on success | `src/evidence/cost.ts:1` | 0.i, 0.i-b | |
+| npm package name/version | ids `cc-npm-pkg`; `src/harness/claude-code.ts:8`, `docs/harness-research/claude-code.md:192`, `docs/workflow.md:23` | 0.ii | |
+| `--disallowedTools` separator | ids `cc-disallowed-sep`; `src/harness/claude-code.ts:40`, `docs/harness-research/claude-code.md:165` | 0.iii-1..3 | |
+| `Read(//proc/**)` deny; `git show --output` deny | ids `cc-proc-deny`, `cc-output-deny`; `src/harness/claude-code.ts:53`, `docs/harness-research/claude-code.md:166`, `docs/workflow.md:71` | 0.iv-a1..b2 | |
+| `total_cost_usd` on success | ids `cc-cost-field`; `src/evidence/cost.ts:1` | 0.i, 0.i-b | |
 | full JSON object shape | `docs/harness-research/claude-code.md:36,163` | 0.i-c | |
-| hook `timeout` units; `stop_hook_active` | `src/harness/claude-code.ts:100`, `docs/harness-research/claude-code.md:167,189,191` | 0.viii | |
+| hook `timeout` units; `stop_hook_active` | ids `cc-hook-timeout`; `src/harness/claude-code.ts:100`, `docs/harness-research/claude-code.md:167,189,191` | 0.viii | |
 | `Bash(git push origin HEAD)` exact match | `docs/harness-research/claude-code.md:168` | 0.ix | |
 | `claude --version` output string | `docs/harness-research/claude-code.md:153,164` | 0.x | |
 | `permissionDecision` `ask` | `docs/harness-research/claude-code.md:126,161` | 0.xi | |
 | direct headless `/code-review` | `docs/harness-research/claude-code.md:136` | 0.xiv | |
+| `Bash(git x -y *)` deny also matches the bare command `git x` (breadth of the parity denies) | ids `cc-bare-match`; `src/harness/claude-code.ts` (DENIED) | 0.xv-1..3 | |
+| status summary of every UNVERIFIED family | `docs/status.md` | all of step 0 (and phase1b step 0) | n/a |
 | legend (items marked UNVERIFIED) | `docs/harness-research/claude-code.md:4` | all of step 0 | n/a |
 | `extraKnownMarketplaces` shape | `docs/harness-research/claude-code.md:90,160` | 0.xii | |
 | headless `/security-review`, `/simplify`, `/ship`, `/steward` | `docs/harness-research/claude-code.md:137-140,162` | 0.xiii | |
 | `/advisor` headless | `docs/harness-research/claude-code.md` (advisor section) | 0.v | |
 | BASE_SHA fetch by SHA; action SHA pins | `docs/workflow.md` (trust model) | 0.vi, 0.vii | |
+
+Tag convention: every `UNVERIFIED` in `src/**/*.ts` is written `UNVERIFIED(<id>[, <id>])`; each id must appear in a row of this table (claude ids `cc-*`) or of the Phase 1b table (copilot ids `cp-*`). `test/acceptance-runbook.test.ts` enforces it, so a new unverified assumption cannot be added to the code without a runbook row.
 
 Final confirmation (run from `FACTORY`; line numbers above may have drifted, this grep is the source of truth): `grep -rn UNVERIFIED docs src --include=*.md --include=*.ts | grep -v docs/superpowers | grep -v phase1`. For every hit, check that the matching row of the table above (or the results file) has a recorded result. When an item is resolved, edit the source comment/doc so it no longer says UNVERIFIED and re-run the grep; the owner is done when each remaining hit is a deliberate, recorded residual.
 

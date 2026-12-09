@@ -37,4 +37,70 @@ describe('acceptance runbook coverage', () => {
     expect(readFileSync('acceptance/phase1b.md', 'utf8')).toContain('NOT YET EXECUTED');
     expect(readFileSync('acceptance/phase1b-results.md', 'utf8')).toContain('NOT YET EXECUTED');
   });
+
+  /**
+   * Tag convention: every UNVERIFIED in src/**\/*.ts is `UNVERIFIED(<id>[, <id>])`, ids `cc-*` (Claude, phase1.md) or
+   * `cp-*` (Copilot, phase1b.md). A per-line id was chosen over matching the free text after UNVERIFIED: that text is
+   * prose that gets reworded, so a phrase match is either noisy or brittle, while an id is stable, greppable and forces
+   * a runbook row to exist for each new assumption.
+   */
+  const srcLines = (): { file: string; n: number; line: string }[] => {
+    const r = spawnSync('grep', ['-rn', 'UNVERIFIED', 'src', '--include=*.ts'], { encoding: 'utf8' });
+    return r.stdout.split('\n').filter(Boolean).map((l) => {
+      const m = /^([^:]+):(\d+):(.*)$/.exec(l)!;
+      return { file: m[1]!, n: Number(m[2]), line: m[3]! };
+    });
+  };
+  const idsOf = (line: string): string[] => [...line.matchAll(/UNVERIFIED\(([a-z0-9, -]+)\)/g)].flatMap((m) => m[1]!.split(',').map((x) => x.trim()));
+
+  it('every UNVERIFIED in src/**/*.ts carries an id and the id is in the matching runbook table', () => {
+    const hits = srcLines();
+    expect(hits.length).toBeGreaterThan(10);
+    const problems: string[] = [];
+    for (const h of hits) {
+      const bare = h.line.replace(/UNVERIFIED\([a-z0-9, -]+\)/g, '').includes('UNVERIFIED');
+      if (bare) problems.push(`${h.file}:${h.n} has an UNVERIFIED without an id`);
+      for (const id of idsOf(h.line)) {
+        const table = id.startsWith('cc-') ? tables[0]! : id.startsWith('cp-') ? tables[1]! : '';
+        if (!table) problems.push(`${h.file}:${h.n} id ${id} must start with cc- or cp-`);
+        else if (!table.includes(`\`${id}\``)) problems.push(`${h.file}:${h.n} id ${id} has no row in the ${id.startsWith('cc-') ? 'phase1' : 'phase1b'} mapping table`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('no runbook table row cites an id that no source line carries (stale rows)', () => {
+    const used = new Set(srcLines().flatMap((h) => idsOf(h.line)));
+    for (const t of tables) for (const m of t.matchAll(/`((?:cc|cp)-[a-z0-9-]+)`/g)) expect(used.has(m[1]!), m[1]).toBe(true);
+  });
+
+  it('phase1.md step 0 has the git-x-y bare-command rows 0.xv-1..3', () => {
+    const t = readFileSync('acceptance/phase1.md', 'utf8');
+    for (const r of ['0.xv-1', '0.xv-2', '0.xv-3']) expect(t).toContain(`| ${r} |`);
+    expect(tables[0]).toContain('`cc-bare-match`');
+  });
+
+  it('phase1b.md: every step-0 row and scenario cites a shared conformance guarantee, Cursor is DEFERRED, results stay empty', () => {
+    const t = readFileSync('acceptance/phase1b.md', 'utf8');
+    const rows = t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \(conformance: [a-g](,[a-g])*\) \|/.test(l));
+    expect(rows).toHaveLength(22 + 12);
+    expect(t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \|/.test(l))).toEqual([]);
+    expect(t).toContain('## Cursor: DEFERRED (owner decision)');
+    expect(t).toContain('docs/harness-research/cursor.md#verification-checklist');
+    expect(readFileSync('docs/harness-research/cursor.md', 'utf8')).toContain('## Verification checklist');
+    for (const f of ['acceptance/phase1-results.md', 'acceptance/phase1b-results.md']) {
+      const r = readFileSync(f, 'utf8');
+      expect(r).toContain('NOT YET EXECUTED');
+      // results templates stay empty: no table row has a filled Observed/Result cell
+      for (const l of r.split('\n').filter((x) => /^\| (0\.|P1|[a-k]|[a-k][12]) /.test(x))) expect(l.split('|').slice(3, -1).every((c) => c.trim() === ''), l).toBe(true);
+    }
+  });
+
+  it('docs/status.md is linked from onboarding, names every UNVERIFIED id and the owner actions, and marks Cursor deferred', () => {
+    const st = readFileSync('docs/status.md', 'utf8');
+    expect(readFileSync('docs/onboarding.md', 'utf8')).toContain('status.md');
+    for (const id of new Set(srcLines().flatMap((h) => idsOf(h.line)))) expect(st, id).toContain(`\`${id}\``);
+    for (const k of ['DEFERRED (owner decision)', 'Owner actions', 'ephemeral', '180-day', 'Copilot', 'AGENTS.md', 'acceptance/phase1.md', 'acceptance/phase1b.md', 'harnessVersion', 'license']) expect(st, k).toContain(k);
+    expect(st).toMatch(/\d+ tests/);
+  });
 });

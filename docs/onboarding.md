@@ -89,6 +89,8 @@ Comment `/factory` on a PR to re-run the current stage. Pushing to `spec.md` or 
 
 ## Proving the install
 
+What is built, what is tested offline, what is still unverified and what the owner must do: `docs/status.md`.
+
 Before onboarding a real client on Copilot, run `acceptance/phase1b.md` and record it in `acceptance/phase1b-results.md`. Before onboarding a real client, run the owner acceptance runbook in `acceptance/phase1.md` (verifies the assumptions flagged as unverified, then drives the sample app through the full flow) and record the outcome in `acceptance/phase1-results.md`. `scripts/acceptance-check.ts` checks a finished change's evidence folder: `node --import tsx scripts/acceptance-check.ts --change issue-<n> [--evidence-dir factory-evidence] [--config factory.yaml]` (exit 0 and `ACCEPTANCE: PASS` only if all evidence, checkpoints, a successful deploy and a cost above zero (or, for a harness without cost reporting, `reported:false`) are present).
 
 ## When the guard fails

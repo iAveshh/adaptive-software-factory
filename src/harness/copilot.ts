@@ -4,14 +4,14 @@ import type { HarnessAdapter, InstallFile } from './types.js';
 
 /**
  * GitHub Copilot CLI adapter. Source: docs/harness-research/copilot.md (official docs, retrieved 2026-12-09).
- * Everything marked UNVERIFIED there stays UNVERIFIED here and is NOT relied on for security; the workflow's
+ * Everything the research marks as unverified stays unverified here (UNVERIFIED(cp-legend)) and is NOT relied on for security; the workflow's
  * protected-path guard (identity check, chmod lock, rewind) is the enforcement. The step-0 table in
  * acceptance/phase1b.md lists every item below to verify before a real client run.
  */
 
 /**
  * Allow rules. Syntax is only what the research documents: `read`, `write`, `shell(git show:*)` (subcommand prefix
- * wildcard, the only documented shell wildcard form) and `shell(npm test)` (exact). UNVERIFIED: how the shell
+ * wildcard, the only documented shell wildcard form) and `shell(npm test)` (exact). UNVERIFIED(cp-shell-match, cp-allow-sep): how the shell
  * matcher tokenises (a prefix rule such as `shell(git commit:*)` is as broad as every `git commit ...` invocation,
  * including `git commit --amend`; accepted, the guard is the backstop), and whether the comma-joined single
  * `--allow-tool` argument is accepted in this space-separated form (the docs show `--allow-tool=T`).
@@ -34,7 +34,7 @@ const BASE_ALLOWED = [
 /**
  * Deny rules (`--deny-tool` overrides `--allow-tool`, documented). In `-p` mode anything not allowed is already
  * auto-denied, so these mainly protect against a broader allow rule being added through allowedShellPrefixes.
- * UNVERIFIED: prefix matching is by leading tokens, so `git push origin --force` is not matched by
+ * UNVERIFIED(cp-shell-match): prefix matching is by leading tokens, so `git push origin --force` is not matched by
  * `shell(git push --force:*)`; that case is covered because the allow rule is the exact `git push origin HEAD`.
  * The `--output` rules only match when the flag directly follows the subcommand (mid-pattern wildcards are not
  * documented), and `git show/diff/log` stay allowed otherwise, so `git show HEAD --output=x` is not blocked here:
@@ -84,7 +84,7 @@ export const copilotAdapter: HarnessAdapter = {
 
   /**
    * The version must be pinned by the client in factory.yaml (`harnessVersion`); the research names none. The
-   * `copilot version` output format is UNVERIFIED, so it is printed but never compared numerically.
+   * `copilot version` output format is UNVERIFIED(cp-version-output), so it is printed but never compared numerically.
    */
   ciSetup(config) {
     const v = config.harnessVersion;
@@ -97,7 +97,7 @@ export const copilotAdapter: HarnessAdapter = {
   headless(prompt, opts) {
     const allowed = [...BASE_ALLOWED, ...(opts.allowedShellPrefixes ?? []).map((p) => `shell(${validatePrefix(p)}:*)`)];
     // `--trust-folder` is deliberately NOT passed: it would admit workspace hooks, MCP servers and plugins, which
-    // the agent can write. No max-turns or budget flag is documented (UNVERIFIED), so none is passed; the workflow's
+    // the agent can write. No max-turns or budget flag is documented (UNVERIFIED(cp-no-budget-flag)), so none is passed; the workflow's
     // `timeout` bounds a run. The token is never placed in args or env here: the workflow supplies
     // COPILOT_GITHUB_TOKEN through the harness step's env only.
     const args = [
@@ -113,7 +113,7 @@ export const copilotAdapter: HarnessAdapter = {
   },
 
   /**
-   * The JSONL event schema of `--output-format json` is undocumented (UNVERIFIED), so this is defensive: an error
+   * The JSONL event schema of `--output-format json` is undocumented (UNVERIFIED(cp-jsonl-schema)), so this is defensive: an error
    * when no line parses as a JSON object, or when any parsed object has `type` or `level` equal to `error`. No USD
    * cost is documented either, so costUsd is always null.
    */
@@ -131,7 +131,7 @@ export const copilotAdapter: HarnessAdapter = {
     if (objects.length === 0) take(stdout); // a single pretty-printed object
     const isErr = (o: Record<string, unknown>): boolean => {
       const f = (x: unknown): boolean => typeof x === 'string' && x.toLowerCase() === 'error';
-      // UNVERIFIED shapes, defensive: a top-level `error` (non-empty string or object) or `"status":"error"`.
+      // UNVERIFIED(cp-jsonl-schema) shapes, defensive: a top-level `error` (non-empty string or object) or `"status":"error"`.
       const e = o['error'];
       const hasErr = (typeof e === 'string' && e !== '') || (typeof e === 'object' && e !== null);
       return f(o['type']) || f(o['level']) || f(o['status']) || hasErr;
@@ -140,7 +140,7 @@ export const copilotAdapter: HarnessAdapter = {
   },
 
   /**
-   * No hooks file and no `.github/copilot/settings.json`: the hook payload shape and matcher support are UNVERIFIED.
+   * No hooks file and no `.github/copilot/settings.json`: the hook payload shape and matcher support are UNVERIFIED(cp-hooks).
    * Documented gap: checkpoints are enforced by the skills' `checkpoint check` calls, by `factory deploy` itself and
    * by the workflow guard, not by agent-side hooks. Skills are the same bytes as the Claude install.
    */

@@ -5,6 +5,8 @@ export type Tier = 'low' | 'medium' | 'high';
 export type Gate = 'spec' | 'plan' | 'deploy';
 
 const harness = z.enum(['claude-code', 'copilot', 'cursor']);
+/** Every harness id the config accepts (implemented or not; see IMPLEMENTED_HARNESSES in src/harness/index.ts). */
+export const HARNESS_IDS = harness.options;
 const tier = z.enum(['low', 'medium', 'high']);
 const gate = z.enum(['spec', 'plan', 'deploy']);
 

@@ -187,6 +187,41 @@ describe('executed workflow scripts', () => {
     expect(statSync(join(s.work, 'AGENTS.md')).mode & 0o200).not.toBe(0);
   });
 
+  it('(L4) a failing chmod on ONE protected file fails the lock closed: the harness never starts, a PR comment is posted, nothing stays locked', () => {
+    const s = scenario('lockfail', 'fake', 'echo RAN >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-spec' }, { setup: POLICY });
+    // chmod shim: fails only for the read-only lock (a-w) of AGENTS.md; every other call, incl. the unlock, is the real chmod.
+    const shim = join(s.dir, 'shim');
+    mkdirSync(shim);
+    writeFileSync(join(shim, 'chmod'), '#!/bin/bash\nif [ "$1" = a-w ]; then for a in "$@"; do case "$a" in *AGENTS.md) exit 1;; esac; done; fi\nexec /bin/chmod "$@"\n');
+    chmodSync(join(shim, 'chmod'), 0o755);
+    s.env['PATH'] = `${shim}:${s.env['PATH']}`;
+    expect(s.run('run')).not.toBe(0);
+    expect(logOf(s)).not.toContain('RAN');
+    expect(logOf(s)).toContain('gh pr comment 42');
+    expect(logOf(s)).toContain('could not lock the protected paths');
+    for (const f of ['AGENTS.md', 'CLAUDE.md', 'factory.yaml', '.mcp.json', '.agents/run.sh']) expect(statSync(join(s.work, f)).mode & 0o200, f).not.toBe(0);
+  });
+
+  it('(L5) an exit between the lock and the launch unlocks the protected paths (trap), and the trap is a no-op when nothing was locked', () => {
+    const s = scenario('lockexit', 'fake', 'echo RAN >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-spec' }, { setup: POLICY });
+    let changed = false;
+    const rc = s.run('run', {}, (x) => {
+      const y = x.replace('  export FACTORY_STAGE="$stage"\n', '  export FACTORY_STAGE="$stage"\n  exit 7\n');
+      changed = y !== x;
+      return y;
+    });
+    expect(changed).toBe(true);
+    expect(rc).toBe(7);
+    expect(logOf(s)).not.toContain('RAN');
+    for (const f of ['AGENTS.md', 'CLAUDE.md', 'factory.yaml', '.mcp.json', '.agents/run.sh']) expect(statSync(join(s.work, f)).mode & 0o200, f).not.toBe(0);
+    expect(statSync(join(s.work, '.agents')).mode & 0o200).not.toBe(0);
+
+    // Nothing locked yet (unknown stage fails before guard_before): the trap must not touch modes.
+    const t = scenario('nolock', 'fake', 'echo RAN >> "$LOG"', { STUB_PR: '42', STAGES: 'bogus' }, { setup: POLICY + '; chmod a-w AGENTS.md' });
+    expect(t.run('run')).not.toBe(0);
+    expect(statSync(join(t.work, 'AGENTS.md')).mode & 0o200).toBe(0);
+  });
+
   it('(L2) an agent editing AGENTS.md (after unlocking it) is rewound and fails the job', () => {
     const s = scenario('agentsmd', 'real', 'chmod u+w AGENTS.md; echo evil >> AGENTS.md; cat "$FIXTURE"', {}, { setup: POLICY });
     expect(s.run('run')).not.toBe(0);

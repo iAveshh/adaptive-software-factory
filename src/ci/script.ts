@@ -70,9 +70,13 @@ const TCLI = `tcli() {
 
 /** Best-effort generic failure comment on exit; never masks the exit code, carries no untrusted data. */
 const TRAP = `COMMENTED=""
+LOCKED=""
 on_exit() {
   local rc=$?
   trap - EXIT
+  # An exit between the chmod lock and the end of guard_after must not leave the protected paths read-only (no-op when
+  # nothing is locked). Best effort: it never changes the exit code.
+  if [ -n "\${LOCKED:-}" ]; then chmod_protected u+w > /dev/null 2>&1 || true; fi
   if [ "$rc" -ne 0 ] && [ -z "$COMMENTED" ] && [ -n "\${PR:-}" ]; then
     gh pr comment "$PR" --body "Factory run failed; see workflow logs." > /dev/null 2>&1 || true
   fi
@@ -352,16 +356,18 @@ no_replace_refs() {
 }
 # find -P never follows symlinks; only real dirs and files are touched, and a symlinked top-level path is skipped.
 chmod_protected() {
-  local mode="$1" p
-  # Locks EVERY protected path (files too): the same PROTECTED array the identity check uses.
+  local mode="$1" p rc=0
+  # Locks EVERY protected path (files too): the same PROTECTED array the identity check uses. Any failing chmod or
+  # find makes the whole call fail (rc accumulator): the caller fails closed instead of running with a partial lock.
   for p in "\${PROTECTED[@]}"; do
     if [ "$p" = '.yarnrc*' ]; then
-      find -P . -maxdepth 1 -name '.yarnrc*' -type f -exec chmod "$mode" {} +
+      find -P . -maxdepth 1 -name '.yarnrc*' -type f -exec chmod "$mode" {} + || rc=1
     elif [ -e "$p" ] && [ ! -L "$p" ]; then
-      find -P "$p" -type d -exec chmod "$mode" {} +
-      find -P "$p" -type f -exec chmod "$mode" {} +
+      find -P "$p" -type d -exec chmod "$mode" {} + || rc=1
+      find -P "$p" -type f -exec chmod "$mode" {} + || rc=1
     fi
   done
+  return "$rc"
 }
 # After the run: kill every process of the agent's session; none may survive into the trusted steps.
 kill_session() {
@@ -397,7 +403,14 @@ guard_before() {
   REFS_BEFORE="$(remote_refs)" || return 1
   PRE_REMOTE_TIP="$(ref_sha "$REFS_BEFORE" "refs/heads/factory/$ID")"
   PRE_HEAD="$(tgit rev-parse HEAD)" || return 1
-  chmod_protected a-w
+  # Set before locking: a partial lock is undone by the EXIT trap (and by this failure path) as well.
+  LOCKED=1
+  if ! chmod_protected a-w; then
+    chmod_protected u+w || true
+    LOCKED=""
+    comment "Factory stopped: could not lock the protected paths read-only. The agent was not run."
+    return 1
+  fi
 }
 # Make a commit (or tag) object available in the fresh repo: by SHA, else by fetching the ref's history.
 fetch_obj() {
@@ -497,7 +510,7 @@ rewind() {
 guard_after() {
   local viol=0 soft=0 cfg
   export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
-  chmod_protected u+w || viol=1
+  if chmod_protected u+w; then LOCKED=""; else viol=1; fi
   rm_locks
   scrub_git || viol=1
   cfg="$(cat "$GITDIR/config"; echo x)"

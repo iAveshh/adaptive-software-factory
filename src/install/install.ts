@@ -29,6 +29,8 @@ export const PROTECTED_OWNED_PATHS = [
   '/.github/instructions/', '/.github/mcp.json', '/.mcp.json', '/.agents/',
   // The agent's own instruction files are policy.
   '/AGENTS.md', '/CLAUDE.md',
+  // The rest of the workflow's PROTECTED array (src/ci/script.ts): test/conformance.test.ts keeps the lists identical.
+  '/.github/dependabot.yml', '/.github/dependabot.yaml', '/.npmrc', '/.gitattributes', '/.gitmodules', '/.yarnrc*', '/bunfig.toml',
 ] as const;
 
 /** In-memory stand-in for the unpinned scaffold placeholder, so the install can still render. The CI install of it fails loudly. */

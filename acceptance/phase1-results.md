@@ -47,3 +47,4 @@ Run date: ______  Executed by: ______  Repository: ______  Factory version: ____
 | 0.xii | `extraKnownMarketplaces` shape | | | |
 | 0.xiii | headless `/security-review`, `/simplify`, `/ship`, `/steward` | | | |
 | 0.xiv | direct headless `/code-review` | | | |
+| 0.xv | `Bash(git x -y *)` deny also matches the bare command | | | |

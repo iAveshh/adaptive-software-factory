@@ -6,6 +6,13 @@ import type { HarnessAdapter } from './types.js';
 export * from './types.js';
 export { loadCoreBundle } from './bundle.js';
 
+/**
+ * Harnesses with an adapter. Cursor is DEFERRED by owner decision (official docs unreachable; see
+ * docs/harness-research/cursor.md), so `getAdapter('cursor')` refuses. test/conformance.test.ts runs every shared
+ * guarantee over this list.
+ */
+export const IMPLEMENTED_HARNESSES = ['claude-code', 'copilot'] as const satisfies readonly Harness[];
+
 export function getAdapter(id: Harness): HarnessAdapter {
   if (id === 'claude-code') return claudeCodeAdapter;
   if (id === 'copilot') return copilotAdapter;

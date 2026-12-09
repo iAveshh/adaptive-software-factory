@@ -5,7 +5,7 @@ import type { HarnessAdapter, InstallFile } from './types.js';
 export const FACTORY_CLI = 'node .factory/factory.mjs';
 
 /**
- * UNVERIFIED: the npm package name `@anthropic-ai/claude-code` and this version are NOT confirmed from official
+ * UNVERIFIED(cc-npm-pkg): the npm package name `@anthropic-ai/claude-code` and this version are NOT confirmed from official
  * docs in this repo; 2.1.319 is only the version observed locally on 2026-12-09 (see docs/harness-research/claude-code.md).
  * Confirm before relying on the install line.
  */
@@ -37,7 +37,7 @@ const BASE_ALLOWED = [
  * Deny rules, VERIFIED syntax (https://code.claude.com/docs/en/permissions.md and cli-reference.md, retrieved
  * 2026-12-09): gitignore-style paths; an `Edit(...)` deny applies to all built-in file-editing tools (Write,
  * NotebookEdit); deny is evaluated before allow; `./path` is relative to the cwd, `~/` the home dir, `//abs` absolute.
- * UNVERIFIED: the separator for --disallowedTools (the docs show space-separated quoted rules; we emit ONE
+ * UNVERIFIED(cc-disallowed-sep, cc-proc-deny): the separator for --disallowedTools (the docs show space-separated quoted rules; we emit ONE
  * comma-joined element, consistent with --allowedTools), and whether `Read(//proc/**)` blocks /proc/self/environ.
  * Bash writes (redirections, tee, sed) are only partly covered by Edit rules, so the workflow's protected-path guard
  * remains the backstop.
@@ -50,14 +50,18 @@ const DENIED = [
   'Edit(~/.config/gh/**)', 'Edit(~/.config/npm/**)', 'Edit(~/.bashrc)', 'Edit(~/.profile)', 'Edit(~/.bash_profile)', 'Edit(~/.zshrc)',
   'Read(~/.ssh/**)', 'Read(~/.config/gh/**)', 'Read(//proc/**)',
   // `git show/diff/log --output=<path>` writes arbitrary files past the Edit rules. A mid-pattern `*` in a Bash rule
-  // is documented; that this blocks the flag is UNVERIFIED. The workflow guard is the backstop.
+  // is documented; that this blocks the flag is UNVERIFIED(cc-output-deny). The workflow guard is the backstop.
   'Bash(git show *--output*)', 'Bash(git diff *--output*)', 'Bash(git log *--output*)',
   // Parity with the Copilot deny list: history rewriting, branch deletion/renaming and branch creation. Deny is
   // evaluated before allow, so these do not conflict with the `Bash(git branch *)`, `git commit *`, `git checkout *`
-  // and `git switch *` allow entries. Whether `Bash(git x -y *)` also matches the bare command is UNVERIFIED.
+  // and `git switch *` allow entries. Whether `Bash(git x -y *)` also matches the bare command is UNVERIFIED(cc-bare-match).
   'Bash(git branch -D *)', 'Bash(git branch -d *)', 'Bash(git branch -m *)', 'Bash(git branch --delete *)',
   'Bash(git commit --amend *)', 'Bash(git checkout -- *)', 'Bash(git push --delete *)',
   'Bash(git switch -c *)', 'Bash(git checkout -b *)', 'Bash(git switch --create *)',
+  // Shared dangerous commands every adapter denies explicitly (test/conformance.test.ts), even though `dontAsk` mode
+  // already refuses anything not allowed: defence against a broader allow rule added through allowedBashPrefixes.
+  'Bash(git push --force *)', 'Bash(git reset *)', 'Bash(git config *)', 'Bash(gh pr merge *)',
+  'Bash(gh api *)', 'Bash(gh secret *)', 'Bash(git worktree *)',
 ];
 
 function validatePrefix(p: string): string {
@@ -104,7 +108,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
   installFiles(core, config) {
     const settings: Record<string, unknown> = {
       hooks: {
-        // Hook `timeout` units are undocumented in the research file (UNVERIFIED), so it is omitted.
+        // Hook `timeout` units are undocumented in the research file (UNVERIFIED(cc-hook-timeout)), so it is omitted.
         Stop: [{ hooks: [{ type: 'command', command: `${FACTORY_CLI} hook stop` }] }],
         PreToolUse: [
           {
