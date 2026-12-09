@@ -18,15 +18,17 @@ export interface RunFacts {
   planUpdatedAt?: string;
 }
 
-export type Stage =
-  | 'draft-spec'
-  | 'await-spec-approval'
-  | 'draft-plan'
-  | 'await-plan-approval'
-  | 'build'
-  | 'verify'
-  | 'deploy'
-  | 'done';
+export const STAGES = [
+  'draft-spec',
+  'await-spec-approval',
+  'draft-plan',
+  'await-plan-approval',
+  'build',
+  'verify',
+  'deploy',
+  'done',
+] as const;
+export type Stage = (typeof STAGES)[number];
 
 export function requiredGates(config: FactoryConfig, tier: Tier): Gate[] {
   return [...config.gates[tier]];

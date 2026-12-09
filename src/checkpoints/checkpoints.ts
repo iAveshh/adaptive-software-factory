@@ -4,7 +4,8 @@ import type { Tier } from '../config/schema.js';
 import { writeEvidence, type EvidenceFolder } from '../evidence/folder.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 
-export type CheckpointId = 'pre-design' | 'post-plan' | 'stuck' | 'pre-done' | 'pre-deploy';
+export const CHECKPOINT_IDS = ['pre-design', 'post-plan', 'stuck', 'pre-done', 'pre-deploy'] as const;
+export type CheckpointId = (typeof CHECKPOINT_IDS)[number];
 
 export interface CheckpointRecord {
   id: CheckpointId;

@@ -1,5 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { CHECKPOINT_IDS, requiredCheckpointsBefore } from '../src/checkpoints/checkpoints.js';
+import { STAGES } from '../src/gates/gates.js';
 import { loadCoreBundle } from '../src/harness/bundle.js';
 
 const coreDir = fileURLToPath(new URL('../core', import.meta.url));
@@ -80,5 +82,72 @@ describe('core skills lint', () => {
     expect(c).toContain('--before build');
     expect(c).toMatch(/never push(es)? to the default branch/i);
     expect(c).toContain('.claude/settings.json');
+  });
+
+  it('factory-plan references pre-design and untrusted-input rules in factory-intake cover review comments and repo files', () => {
+    expect(skill('factory-plan')).toContain('pre-design');
+    const c = skill('factory-intake');
+    expect(c).toMatch(/review-comment/);
+    expect(c).toMatch(/repository-file/);
+  });
+});
+
+describe('core skills content versus the library', () => {
+  const all = bundle.skills.map((s) => s.content).join('\n');
+
+  it('CHECKPOINT_IDS covers every id requiredCheckpointsBefore can return', () => {
+    for (const stage of ['plan', 'build', 'done', 'deploy'] as const)
+      for (const tier of ['low', 'medium', 'high'] as const)
+        for (const id of requiredCheckpointsBefore(stage, tier)) expect(CHECKPOINT_IDS).toContain(id);
+  });
+
+  it('every checkpoint --id is a valid CheckpointId', () => {
+    const ids = [...all.matchAll(/checkpoint record[^\n]*?--id (\S+)/g)].map((m) => m[1]);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) expect(CHECKPOINT_IDS as readonly string[]).toContain(id);
+  });
+
+  it('every --before value is plan|build|done|deploy', () => {
+    const vals = [...all.matchAll(/--before (\S+)/g)].map((m) => m[1].replace(/[`.,;)]+$/, ''));
+    expect(vals.length).toBeGreaterThan(0);
+    for (const v of vals) expect(['plan', 'build', 'done', 'deploy']).toContain(v);
+  });
+
+  it('every CLI call uses an allowlisted subcommand', () => {
+    const allow = [
+      'next-stage', 'classify', 'evidence init', 'evidence write', 'evidence verify',
+      'checkpoint record', 'checkpoint check', 'deploy', 'hook stop', 'hook pre-deploy',
+    ];
+    const calls = [...all.matchAll(/node \.factory\/factory\.mjs ([a-z-]+)(?: ([a-z-]+))?/g)];
+    expect(calls.length).toBeGreaterThan(0);
+    for (const m of calls) {
+      const one = m[1];
+      const two = m[2] ? `${one} ${m[2]}` : one;
+      expect(allow.includes(one) || allow.includes(two), `bad subcommand: ${m[0]}`).toBe(true);
+    }
+  });
+
+  it('every stage name mentioned in backticks is a known Stage', () => {
+    const names = [...all.matchAll(/`((?:draft|await)-[a-z-]+|build|verify|done)`/g)].map((m) => m[1]);
+    expect(names.length).toBeGreaterThan(0);
+    for (const n of names) expect(STAGES as readonly string[]).toContain(n);
+  });
+
+  it('every skill has an identical Guardrails section with the five points', () => {
+    const section = (c: string): string => {
+      const m = /## Guardrails\n([\s\S]*?)(?=\n## |$)/.exec(c);
+      if (!m) throw new Error('missing ## Guardrails');
+      return m[1].trim();
+    };
+    const first = section(skill('factory-intake'));
+    for (const n of ['factory-intake', 'factory-plan', 'factory-build']) expect(section(skill(n))).toBe(first);
+    for (const k of ['approval label', 'factory.yaml', 'lower the risk tier', 'DATA', 'secrets'])
+      expect(first).toContain(k);
+  });
+
+  it('evidence is written through the CLI', () => {
+    expect(all).toContain('evidence write');
+    expect(skill('factory-build')).toContain('test-output.txt');
+    expect(skill('factory-build')).toMatch(/evidence write --change <id> --name test-output\.txt/);
   });
 });
