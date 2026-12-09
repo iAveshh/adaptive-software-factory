@@ -4,6 +4,7 @@ import { CHECKPOINT_IDS, requiredCheckpointsBefore } from '../src/checkpoints/ch
 import { STAGES } from '../src/gates/gates.js';
 import { SUBCOMMANDS } from '../src/cli/subcommands.js';
 import { loadCoreBundle } from '../src/harness/bundle.js';
+import { AGENT_CLI_SUBCOMMANDS } from '../src/harness/claude-code.js';
 
 const coreDir = fileURLToPath(new URL('../core', import.meta.url));
 const bundle = loadCoreBundle(coreDir);
@@ -82,14 +83,13 @@ const superpowers: Record<string, string[]> = {
     'superpowers:using-git-worktrees',
   ],
   'factory-verify': ['superpowers:verification-before-completion', 'superpowers:requesting-code-review'],
-  'factory-ship': ['superpowers:finishing-a-development-branch'],
 };
 
 describe('core skills lint', () => {
-  it('ships exactly the seven core skills and one agent', () => {
+  it('ships exactly the six core skills and one agent (factory-ship deleted: reviewer request and human-steps comment are trusted workflow code)', () => {
     expect(bundle.skills.map((s) => s.name)).toEqual([
       'factory-build', 'factory-checkpoint', 'factory-deploy', 'factory-intake',
-      'factory-plan', 'factory-ship', 'factory-verify',
+      'factory-plan', 'factory-verify',
     ]);
     expect(bundle.agents.map((a) => a.name)).toEqual(['reviewer']);
   });
@@ -117,7 +117,7 @@ describe('core skills lint', () => {
     expect(c).toMatch(/PR\/issue comments?/);
     expect(c).toMatch(/never interactive prompts/i);
     expect(c).toContain('pre-design');
-    expect(c).toContain('classify');
+    expect(c).toContain('The workflow classifies the risk tier');
   });
 
   it('factory-plan requires pre-design and records post-plan', () => {
@@ -133,7 +133,7 @@ describe('core skills lint', () => {
     expect(c).toMatch(/Never create worktrees/);
     expect(c).toMatch(/tests? first/i);
     expect(c).toContain('stuck');
-    expect(c).toContain('next-stage');
+    expect(c).toContain('Stage: <stage>');
     expect(c).toContain('--before build');
     expect(c).toMatch(/never push(es)? to the default branch/i);
     expect(c).toContain('.claude/settings.json');
@@ -188,7 +188,7 @@ describe('core skills content versus the library', () => {
     for (const n of names) expect(STAGES as readonly string[]).toContain(n);
   });
 
-  it('all seven skills have an identical Guardrails section with the five points', () => {
+  it('all six skills have an identical Guardrails section with the five points', () => {
     const section = (c: string): string => {
       const m = /## Guardrails\n([\s\S]*?)(?=\n## |$)/.exec(c);
       if (!m) throw new Error('missing ## Guardrails');
@@ -200,10 +200,31 @@ describe('core skills content versus the library', () => {
       expect(first).toContain(k);
   });
 
-  it('evidence is written through the CLI', () => {
+  it('evidence is written through the CLI; test-output.txt / test-result.json are never written by the agent (A2)', () => {
     expect(all).toContain('evidence write');
     expect(skill('factory-build')).toContain('test-output.txt');
-    expect(skill('factory-build')).toMatch(/evidence write --change <id> --name test-output\.txt/);
+    expect(all).not.toMatch(/--name (test-output\.txt|test-result\.json|cost\.json|meta\.json|deploy\.json|checkpoints\.json)/);
+    expect(skill('factory-build')).toMatch(/Never write `test-output\.txt` or `test-result\.json`/);
+  });
+
+  it('every factory CLI call in a skill or AGENTS.md is one the adapters allow the agent (A5)', () => {
+    const texts = [...bundle.skills.map((s) => [s.name, s.content] as const), ['AGENTS.md', bundle.agentsMd] as const];
+    let n = 0;
+    for (const [name, text] of texts) {
+      for (const m of text.matchAll(/node \.factory\/factory\.mjs ([a-z-]+)(?: ([a-z-]+))?/g)) {
+        n += 1;
+        const two = m[2] ? `${m[1]} ${m[2]}` : m[1];
+        expect((AGENT_CLI_SUBCOMMANDS as readonly string[]).includes(two!), `${name}: ${m[0]}`).toBe(true);
+      }
+    }
+    expect(n).toBeGreaterThan(10);
+  });
+
+  it('no skill tells the agent to commit or push the evidence folder, or to write root spec.md/plan.md (A3, B6)', () => {
+    expect(all).not.toMatch(/git add factory-evidence/);
+    expect(all).not.toMatch(/--from (spec|plan)\.md/);
+    expect(skill('factory-intake')).toContain('there is no `spec.md` in the repository root');
+    expect(skill('factory-plan')).toContain('there is no `plan.md` in the repository root');
   });
 
   it('every --exclude value is deploy.json', () => {
@@ -222,26 +243,18 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     for (const id of ['pre-design', 'post-plan', 'stuck', 'pre-done', 'pre-deploy']) expect(c).toContain(id);
   });
 
-  it('factory-ship is git and gh only, never merges', () => {
-    const c = skill('factory-ship');
-    expect(c).toMatch(/never[^\n]*`\/ship`[^\n]*`\/steward`/i);
-    expect(c).toMatch(/never[^\n]*gh pr merge/i);
-    expect(c).not.toMatch(/mark(ed)? (the PR )?ready/i);
-    expect(c).toContain('--add-reviewer');
-    expect(c).toContain('gh pr checks');
-    expect(c).toContain('gh pr edit');
+  it('no skill or AGENTS.md references the deleted factory-ship skill', () => {
+    for (const [n, c] of [...bundle.skills.map((x) => [x.name, x.content] as const), ['AGENTS.md', bundle.agentsMd] as const])
+      expect(c, n).not.toContain('factory-ship');
   });
 
-  it('factory-deploy verifies evidence before deploying', () => {
+  it('factory-deploy verifies evidence and records pre-deploy, and never runs the deploy (A5)', () => {
     const c = skill('factory-deploy');
-    // First occurrence of each: the verify gate (step 3) must precede the real deploy command (step 4).
-    const v = c.indexOf('evidence verify --change <id> --exclude deploy.json');
-    const d = c.indexOf('node .factory/factory.mjs deploy --change');
-    expect(v).toBeGreaterThan(-1);
-    expect(d).toBeGreaterThan(-1);
-    expect(v).toBeLessThan(d);
-    expect(c).toContain('--exclude deploy.json');
+    expect(c).toContain('evidence verify --change <id> --exclude deploy.json');
+    expect(c).toContain('--before deploy');
     expect(c).toContain('pre-deploy');
+    expect(c).not.toMatch(/factory\.mjs deploy/);
+    expect(c).not.toMatch(/merged factory change|after (the )?merge/i);
   });
 
   it('factory-verify requires evidence, reviews, security and cost', () => {
@@ -312,7 +325,6 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
       for (const cmd of cmds) expect(allowed.some((r) => r.test(cmd)), `${sk.name}: bad command: ${cmd}`).toBe(true);
     }
     expect(total).toBeGreaterThan(0);
-    expect(backtickedCommands(skill('factory-ship')).length).toBeGreaterThan(0);
   });
 
   it('no skill or AGENTS.md says to mark a PR ready', () => {
@@ -344,21 +356,12 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     for (const n of ['factory-plan', 'factory-build']) expect(skill(n), n).toMatch(/never commit on the wrong branch/i);
   });
 
-  it('factory-ship no-reviewer path does not call gh pr view', () => {
-    const l = skill('factory-ship').split('\n').find((x) => x.startsWith('4. '))!;
-    expect(l).not.toContain('gh pr view');
-  });
-
-  it('factory-intake says the workflow creates the branch and orders commit, push, PR', () => {
+  it('factory-intake says the workflow creates the branch, persists the evidence and opens the PR (A3)', () => {
     const c = skill('factory-intake');
     expect(c).toContain('workflow creates');
     expect(c).toContain('must not create or switch branches');
-    const a = c.indexOf('git commit');
-    const b = c.indexOf('git push origin HEAD');
-    const d = c.indexOf('gh pr create');
-    expect(a).toBeGreaterThan(-1);
-    expect(a).toBeLessThan(b);
-    expect(b).toBeLessThan(d);
+    expect(c).toContain('opens a non-draft pull request');
+    for (const x of ['git commit', 'git push', 'gh pr create', 'evidence init', 'factory.mjs classify']) expect(c, x).not.toContain(x);
   });
 
   it('evidence paths are factory-evidence/<change-id>, never <evidence-folder>', () => {
@@ -367,18 +370,13 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     expect(skill('factory-intake')).toContain('factory-evidence/<change-id>');
   });
 
-  it('factory-intake records the checkpoint before git add of the whole evidence folder', () => {
+  it('factory-intake stores the spec, records pre-design, then stores the revised spec', () => {
     const c = skill('factory-intake');
+    const w1 = c.indexOf('evidence write --change <id> --name spec.md');
     const ck = c.indexOf('checkpoint record --change <id> --id pre-design');
-    const add = c.indexOf('git add factory-evidence/<change-id>');
-    const commit = c.indexOf('git commit');
-    const cl = c.indexOf('factory.mjs classify');
-    const ei = c.indexOf('evidence init');
-    expect(cl).toBeGreaterThan(-1);
-    expect(cl).toBeLessThan(ei);
-    expect(ei).toBeLessThan(ck);
-    expect(ck).toBeLessThan(add);
-    expect(add).toBeLessThan(commit);
-    expect(c.indexOf('git push origin HEAD')).toBeGreaterThan(commit);
+    const w2 = c.indexOf('evidence write --change <id> --name spec.md', ck);
+    expect(w1).toBeGreaterThan(-1);
+    expect(w1).toBeLessThan(ck);
+    expect(w2).toBeGreaterThan(ck);
   });
 });
