@@ -83,6 +83,7 @@ function prepSteps(adapter: HarnessAdapter, withStale: boolean): Step[] {
     // agent-committed .npmrc or package.json cannot redirect the registry or script shell.
     steps.splice(3, 0, {
       id: 'harness-setup', name: 'Install and check the harness',
+      if: "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'factory/')",
       env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/dev/null' },
       run: ['set -euo pipefail', 'cd "$RUNNER_TEMP"', ...adapter.ciSetup].join('\n') + '\n',
     });

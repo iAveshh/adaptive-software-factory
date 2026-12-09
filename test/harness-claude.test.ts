@@ -91,7 +91,7 @@ describe('headless', () => {
     const i = r.args.indexOf('--disallowedTools');
     expect(i).toBe(r.args.indexOf('--allowedTools') + 2);
     expect(r.args[i + 1]).toBe(
-      'Edit(.git/**),Edit(./.claude/**),Edit(./.factory/**),Edit(./.github/workflows/**),Edit(./factory.yaml),Edit(./CODEOWNERS),Edit(./.github/CODEOWNERS),Edit(./.npmrc),Edit(./.gitattributes),Edit(./.gitmodules),Edit(~/.gitconfig),Edit(~/.config/git/**),Edit(~/.npmrc),Read(~/.ssh/**),Read(~/.config/gh/**),Read(//proc/**)',
+      'Edit(.git/**),Edit(./.claude/**),Edit(./.factory/**),Edit(./.github/workflows/**),Edit(./factory.yaml),Edit(./CODEOWNERS),Edit(./.github/CODEOWNERS),Edit(./.npmrc),Edit(./.gitattributes),Edit(./.gitmodules),Edit(~/.gitconfig),Edit(~/.config/git/**),Edit(~/.npmrc),Edit(~/.config/gh/**),Edit(~/.config/npm/**),Edit(~/.bashrc),Edit(~/.profile),Edit(~/.bash_profile),Edit(~/.zshrc),Read(~/.ssh/**),Read(~/.config/gh/**),Read(//proc/**),Bash(git show *--output*),Bash(git diff *--output*),Bash(git log *--output*)',
     );
   });
   it('overrides and advisor off', () => {

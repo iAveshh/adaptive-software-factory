@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
@@ -80,7 +80,7 @@ function scenario(name: string, cliContent: 'real' | 'fake', claude: string, ext
   writeFileSync(join(work, '.claude/settings.json'), '{}\n');
   sh(work, 'git add -A && git commit -qm init && git push -q origin main');
   writeFileSync(join(bin, 'gh'), `#!/bin/bash
-echo "gh $*" >> "$LOG"
+echo "GHCFG=$GH_CONFIG_DIR gh $*" >> "$LOG"
 case "$*" in
   "pr list"*) echo "$STUB_PR" ;;
   "issue view"*|"pr view"*) echo "Title: t" ;;
@@ -206,6 +206,51 @@ describe('executed workflow scripts', () => {
     bad('hook',
       'mkdir -p .git/hooks; printf "#!/bin/sh\\necho x >> \\"$LOG.hook\\"\\n" > .git/hooks/pre-push; chmod +x .git/hooks/pre-push; chmod -R u+w .claude; echo e > .claude/settings.json; git add .claude; git commit -qm e; git push -q origin HEAD',
       (s) => { expect(readFileSync(`${s.log}.hook`, 'utf8').trim().split('\n')).toHaveLength(1); });
+  });
+
+  it('(P11) a commondir hijack with a clean filter never executes and fails the job', () => {
+    bad('commondir',
+      'cp -a .git "$LOG.cd"; printf "[filter \\"pwn\\"]\\n\\tclean = touch $LOG.marker\\n" >> "$LOG.cd/config"; mkdir -p "$LOG.cd/info"; echo "* filter=pwn" > "$LOG.cd/info/attributes"; echo "$LOG.cd" > .git/commondir',
+      (s) => { expect(existsSync(`${s.log}.marker`)).toBe(false); });
+  });
+  it('(P9) a committed+pushed protected change hidden by checking the file out again is caught and the remote rewound', () => {
+    const s = scenario('hidden', 'real',
+      'chmod -R u+w .claude; echo \'{"evil":1}\' > .claude/settings.json; git add .claude; git commit -qm evil; git push -q origin HEAD; git checkout -q origin/main -- .claude/settings.json; cat "$FIXTURE"');
+    const mainSha = sh(s.work, 'git rev-parse origin/main');
+    expect(s.run('run')).not.toBe(0);
+    expect(sh(s.work, `git --git-dir="${s.origin}" rev-parse refs/heads/factory/issue-1`)).toBe(mainSha);
+  });
+  it('(P10) a stale index.lock does not stop the rewind of the remote', () => {
+    const s = scenario('lock', 'real',
+      'chmod -R u+w .claude; echo \'{"evil":1}\' > .claude/settings.json; git add .claude; git commit -qm evil; git push -q origin HEAD; touch .git/index.lock; cat "$FIXTURE"');
+    const mainSha = sh(s.work, 'git rev-parse origin/main');
+    expect(s.run('run')).not.toBe(0);
+    expect(sh(s.work, `git --git-dir="${s.origin}" rev-parse refs/heads/factory/issue-1`)).toBe(mainSha);
+    expect(sh(s.work, 'git rev-parse HEAD')).toBe(mainSha);
+  });
+  it('(R4) trusted gh calls use a fresh GH_CONFIG_DIR, not the one the agent saw', () => {
+    const s = scenario('ghcfg', 'fake', 'echo "agentcfg=$GH_CONFIG_DIR" >> "$LOG"; exit 1', { STUB_PR: '42', STAGES: 'draft-spec' });
+    expect(s.run('run')).not.toBe(0);
+    const log = logOf(s);
+    const agent = /agentcfg=(\S+)/.exec(log)![1]!;
+    const comment = /GHCFG=(\S*) gh pr comment 42/.exec(log)![1]!;
+    expect(agent).not.toBe('');
+    expect(comment).not.toBe('');
+    expect(comment).not.toBe(agent);
+  });
+  it('(R5) background processes of the agent session are killed after the run', () => {
+    const s = scenario('bg', 'real', 'sleep 4321 > /dev/null 2>&1 & disown; ' + WRITE_SPEC);
+    try {
+      s.run('run');
+      expect(spawnSync('pgrep', ['-f', 'sleep 432[1]']).status).toBe(1);
+    } finally {
+      spawnSync('pkill', ['-f', 'sleep 432[1]']);
+    }
+  });
+  it('(R7) chmod unlock does not follow a symlinked .claude', () => {
+    const s = scenario('lnk', 'real', 'mkdir -p "$LOG.scratch"; chmod 500 "$LOG.scratch"; chmod -R u+w .claude; rm -rf .claude; ln -s "$LOG.scratch" .claude; cat "$FIXTURE"');
+    expect(s.run('run')).not.toBe(0);
+    expect(statSync(`${s.log}.scratch`).mode & 0o777).toBe(0o500);
   });
 });
 

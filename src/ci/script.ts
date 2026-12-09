@@ -19,11 +19,21 @@ const CLI = 'node $RUNNER_TEMP/factory-trusted.mjs';
  * command, and an explicit credential helper (the token comes from GH_TOKEN at use time).
  */
 const TGIT = `tgit() {
-  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
+  GIT_DIR="$GITDIR" GIT_COMMON_DIR="$GITDIR" GIT_WORK_TREE="$WORKTREE" XDG_CONFIG_HOME=/nonexistent \\
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
     git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.sshCommand=false -c core.pager=cat \\
-    -c core.editor=true -c core.fileMode=true -c core.symlinks=true -c credential.helper= \\
-    -c 'credential.helper=!gh auth git-credential' -c protocol.ext.allow=never "$@"
+    -c core.editor=true -c core.fileMode=true -c core.symlinks=true -c core.attributesFile=/dev/null -c diff.external= \\
+    -c credential.helper= -c 'credential.helper=!gh auth git-credential' -c protocol.ext.allow=never "$@"
 }
+`;
+
+/**
+ * Absolute real git dir and work tree, captured with plain git BEFORE any agent run and kept in shell variables.
+ * tgit pins GIT_DIR and GIT_COMMON_DIR to them, which also neutralises an agent-written .git/commondir file.
+ */
+const GIT_ROOTS = `GITDIR="$(git rev-parse --absolute-git-dir)"
+GITDIR="$(cd "$GITDIR" && pwd -P)"
+WORKTREE="$(pwd -P)"
 `;
 
 /** Best-effort generic failure comment on exit; never masks the exit code, carries no untrusted data. */
@@ -144,7 +154,7 @@ fi
  */
 export const STALE_SCRIPT = `set -euo pipefail
 PR="$FACTORY_PR"
-${TRAP}${TGIT}ID="$FACTORY_CHANGE_ID"
+${TRAP}${GIT_ROOTS}${TGIT}ID="$FACTORY_CHANGE_ID"
 remove() {
   gh pr edit "$FACTORY_PR" --remove-label "$1" || echo "::notice::label $1 not removed (absent?)"
 }
@@ -185,22 +195,24 @@ export function harnessCommand(h: { command: string; args: string[] }): string {
 function prelude(command: string): string {
   return `set -euo pipefail
 # env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
+# Trusted gh calls use a fresh config dir (auth comes from GH_TOKEN), renewed after every agent run.
+export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
 gh auth setup-git
 ID="$FACTORY_CHANGE_ID"
 PR="\${FACTORY_PR:-}"
-${TRAP}${TGIT}EV="factory-evidence/$ID"
+${TRAP}${GIT_ROOTS}${TGIT}EV="factory-evidence/$ID"
 RUNS="$RUNNER_TEMP/factory-runs"
 mkdir -p "$RUNS"
 ITER=0
 TIER=""
 FACTS=""
 PRE_HEAD=""
+HARNESS_TIMEOUT=1800
 # Paths the agent must never change; nonexistent ones are fine as pathspecs.
 PROTECTED=(.factory .claude .github/workflows factory.yaml CODEOWNERS .github/CODEOWNERS .npmrc .gitattributes .gitmodules '.yarnrc*' bunfig.toml)
 # Trust anchors, captured BEFORE any agent run and kept only in shell variables (never in a file the agent can write):
-# the default-branch commit, the git dir, and the contents of .git/config.
+# the default-branch commit and the contents of .git/config.
 BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"
-GITDIR="$(tgit rev-parse --absolute-git-dir)"
 SNAP_CFG="$(cat "$GITDIR/config"; echo x)"
 TDIR=""
 CLI=""
@@ -223,14 +235,25 @@ comment() {
   COMMENTED=1
   if [ -n "$PR" ]; then gh pr comment "$PR" --body "$1" || echo "::warning::could not post PR comment"; fi
 }
-# Remove git-side code hooks the agent could plant: hooks dir and info/attributes.
+# Git-side state the agent could abuse. Always cleaned; returns 1 if a forbidden file was present.
 scrub_git() {
-  rm -rf "$GITDIR/hooks"
-  mkdir "$GITDIR/hooks"
-  rm -f "$GITDIR/info/attributes"
+  local found=0 f
+  for f in commondir gitdir config.worktree objects/info/alternates shallow info/grafts info/attributes; do
+    if [ -e "\${GITDIR:?}/$f" ] || [ -L "\${GITDIR:?}/$f" ]; then
+      found=1
+      rm -rf "\${GITDIR:?}/\${f:?}"
+    fi
+  done
+  rm -rf "\${GITDIR:?}/hooks" "\${GITDIR:?}/info"
+  mkdir "$GITDIR/hooks" "$GITDIR/info"
+  return $found
+}
+# Stale lock files would make the rewind fail.
+rm_locks() {
+  find "$GITDIR" -name '*.lock' -type f -delete
 }
 # Identical to BASE_SHA: compare against a throwaway index built from the tree (no stat cache, no skip-worktree flags)
-# so staged, unstaged, committed, mode-only, symlink and untracked changes under the protected paths all show.
+# so staged, unstaged, mode-only, symlink and untracked changes under the protected paths all show.
 protected_clean() {
   local idx rc=0
   idx="$(mktemp -u "$RUNNER_TEMP/idx.XXXXXX")"
@@ -244,18 +267,30 @@ protected_clean() {
 no_replace_refs() {
   [ -z "$(tgit for-each-ref refs/replace)" ]
 }
-lock_protected() {
+# find -P never follows symlinks; only real dirs and files are touched, and a symlinked top-level path is skipped.
+chmod_protected() {
+  local mode="$1" p
   for p in .factory .claude; do
-    if [ -e "$p" ]; then chmod -R a-w "$p"; fi
+    if [ -e "$p" ] && [ ! -L "$p" ]; then
+      find -P "$p" -type d -exec chmod "$mode" {} +
+      find -P "$p" -type f -exec chmod "$mode" {} +
+    fi
   done
 }
-unlock_protected() {
-  for p in .factory .claude; do
-    if [ -e "$p" ]; then chmod -R u+w "$p"; fi
+# After the run: kill every process of the agent's session; none may survive into the trusted steps.
+kill_session() {
+  local sid="$1" n
+  for n in 1 2 3; do
+    pkill -KILL -s "$sid" 2> /dev/null || true
+    sleep 0.2
+    if ! pgrep -s "$sid" > /dev/null 2>&1; then return 0; fi
   done
+  echo "::error::processes of the agent session survived"
+  return 1
 }
 guard_before() {
-  scrub_git
+  scrub_git || true
+  rm_locks
   if ! no_replace_refs; then
     tgit for-each-ref --format='%(refname)' refs/replace | while read -r r; do tgit update-ref -d "$r"; done
     comment "Factory stopped: unexpected replace refs were found and removed. The agent was not run."
@@ -265,43 +300,80 @@ guard_before() {
     comment "Factory stopped: protected files differ from the default branch. The agent was not run."
     return 1
   fi
-  PRE_HEAD="$(tgit rev-parse HEAD)"
-  lock_protected
+  PRE_HEAD="$(tgit rev-parse HEAD)" || return 1
+  chmod_protected a-w
 }
-# After the run: unlock, restore git-side state, re-check; on violation rewind the checkout and the validated branch.
+# True when the protected paths of the local branch and of the REMOTE tip all equal BASE_SHA.
+committed_clean() {
+  local ok=0
+  [ "$(tgit symbolic-ref -q HEAD || true)" = "refs/heads/factory/$ID" ] || ok=1
+  tgit diff --quiet "$BASE_SHA" HEAD -- "\${PROTECTED[@]}" || ok=1
+  [ -z "$(tgit log --name-only --format= "$PRE_HEAD..HEAD" -- "\${PROTECTED[@]}")" ] || ok=1
+  if tgit ls-remote --exit-code --heads origin "refs/heads/factory/$ID" > /dev/null 2>&1; then
+    if tgit fetch -q origin "+refs/heads/factory/$ID:refs/factory-check/tip"; then
+      tgit diff --quiet "$BASE_SHA" refs/factory-check/tip -- "\${PROTECTED[@]}" || ok=1
+      tgit update-ref -d refs/factory-check/tip || true
+    else
+      ok=1
+    fi
+  fi
+  return $ok
+}
+# Rewind the checkout and the validated remote branch to PRE_HEAD. No errexit reliance: every step is checked.
+rewind() {
+  local fail=0
+  rm_locks
+  tgit symbolic-ref HEAD "refs/heads/factory/$ID" || fail=1
+  tgit reset --hard "$PRE_HEAD" || fail=1
+  tgit clean -fd -- "\${PROTECTED[@]}" || fail=1
+  [ "$(tgit rev-parse HEAD)" = "$PRE_HEAD" ] || fail=1
+  # Plain force to the validated branch name only, pushing PRE_HEAD (never HEAD): lease refs are forgeable.
+  if tgit ls-remote --exit-code --heads origin "factory/$ID" > /dev/null 2>&1; then
+    tgit push --force origin "$PRE_HEAD":"refs/heads/factory/$ID" || fail=1
+    [ "$(tgit ls-remote origin "refs/heads/factory/$ID" | cut -f1)" = "$PRE_HEAD" ] || fail=1
+  fi
+  return $fail
+}
+# After the run (agent already finished): unlock, restore git-side state, re-check; on violation rewind and fail.
 guard_after() {
   local viol=0 cfg
-  unlock_protected
+  export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
+  chmod_protected u+w || viol=1
+  rm_locks
+  scrub_git || viol=1
   cfg="$(cat "$GITDIR/config"; echo x)"
   if [ "$cfg" != "$SNAP_CFG" ]; then viol=1; fi
-  printf '%s' "\${SNAP_CFG%x}" > "$GITDIR/config"
-  scrub_git
+  printf '%s' "\${SNAP_CFG%x}" > "$GITDIR/config" || viol=1
   if ! no_replace_refs; then
     viol=1
     tgit for-each-ref --format='%(refname)' refs/replace | while read -r r; do tgit update-ref -d "$r"; done
   fi
-  if ! protected_clean; then viol=1; fi
+  protected_clean || viol=1
+  committed_clean || viol=1
   if [ "$viol" -eq 0 ]; then return 0; fi
   echo "::error::protected files or git state were modified during the run; rewinding"
-  tgit reset --hard "$PRE_HEAD"
-  tgit clean -fd -- "\${PROTECTED[@]}"
-  # Plain force to the validated branch name only: the remote-tracking refs a lease relies on are forgeable.
-  if tgit ls-remote --exit-code --heads origin "factory/$ID" > /dev/null 2>&1; then
-    tgit push --force origin HEAD:"refs/heads/factory/$ID" || echo "::error::could not rewind the remote branch"
+  if rewind; then
+    comment "Factory stopped: the agent modified protected files or git state (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config or .git). The changes were rewound."
+  else
+    echo "::error::REWIND FAILED"
+    comment "Factory stopped: the agent modified protected files or git state and the automatic rewind FAILED. Treat the branch as untrusted and review it manually."
   fi
-  comment "Factory stopped: the agent modified protected files or git state (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config or .git). The changes were rewound."
   return 1
 }
 run_harness() {
-  local stage="$1" skill="$2" result rc=0 bad=0 viol=0
+  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid
   result="$RUNS/run-$ITER-$stage.json"
   guard_before || return 1
   export FACTORY_STAGE="$stage"
   FACTORY_PROMPT="Run the $skill skill for change $ID. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: $FACTORY_TICKET. Facts: $FACTS"
+  # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
   set +e
-  ${command} > "$result"
+  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
+  pid=$!
+  wait "$pid"
   rc=$?
   set -e
+  kill_session "$pid" || viol=1
   guard_after || viol=1
   extract_trusted
   if [ "$rc" -ne 0 ]; then bad=1; fi

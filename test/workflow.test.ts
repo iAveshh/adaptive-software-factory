@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -307,14 +308,16 @@ describe('trusted CLI and protected paths (static)', () => {
       expect(r).toContain('tgit cat-file blob "$BASE_SHA:factory.yaml"');
       expect(r).toContain('git ls-files --others');
       expect(r).toContain('PRE_HEAD="$(tgit rev-parse HEAD)"');
-      expect(r).toContain('chmod -R a-w');
-      expect(r).toContain('chmod -R u+w');
       expect(r).toContain('tgit reset --hard "$PRE_HEAD"');
       expect(r).toContain('tgit clean -fd');
-      expect(r).toContain('tgit push --force origin HEAD:"refs/heads/factory/$ID"');
+      expect(r).toContain('tgit push --force origin "$PRE_HEAD":"refs/heads/factory/$ID"');
       expect(r).not.toContain('force-with-lease');
+      expect(r).not.toMatch(/chmod -R/);
       expect(r).not.toContain('origin/$DEFAULT_BRANCH" --');
-      for (const f of ['GIT_CONFIG_GLOBAL=/dev/null', 'GIT_CONFIG_SYSTEM=/dev/null', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_NO_REPLACE_OBJECTS=1', 'core.fsmonitor=false', 'core.hooksPath=/dev/null', 'core.sshCommand=false', 'credential.helper=!gh auth git-credential', 'protocol.ext.allow=never', 'refs/replace', 'rm -rf "$GITDIR/hooks"', 'info/attributes'])
+      for (const f of ['GIT_CONFIG_GLOBAL=/dev/null', 'GIT_CONFIG_SYSTEM=/dev/null', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_NO_REPLACE_OBJECTS=1', 'core.fsmonitor=false', 'core.hooksPath=/dev/null', 'core.sshCommand=false', 'credential.helper=!gh auth git-credential', 'protocol.ext.allow=never', 'refs/replace', 'rm -rf "${GITDIR:?}/hooks"', 'info/attributes',
+        'GIT_DIR="$GITDIR"', 'GIT_COMMON_DIR="$GITDIR"', 'XDG_CONFIG_HOME=/nonexistent', 'core.attributesFile=/dev/null', 'diff.external=',
+        'commondir', 'config.worktree', 'alternates', 'grafts', '*.lock', 'GH_CONFIG_DIR="$(mktemp -d', 'setsid', 'timeout -k', 'pkill -KILL -s',
+        'tgit push --force origin "$PRE_HEAD":"refs/heads/factory/$ID"', 'tgit diff --quiet "$BASE_SHA" HEAD --', 'refs/factory-check/tip', 'find -P'])
         expect(r, f).toContain(f);
       expect(harnessStep(job)['env']['DEFAULT_BRANCH']).toBe('${{ github.event.repository.default_branch }}');
     }
@@ -322,7 +325,7 @@ describe('trusted CLI and protected paths (static)', () => {
   it('trusted git calls all go through tgit', () => {
     const bodies = [harnessStep('run')['run'], harnessStep('deploy')['run'], steps('run').find((x) => x['id'] === 'stale')!['run']] as string[];
     for (const b of bodies) {
-      const noDef = b.replace(/tgit\(\) \{[\s\S]*?\n\}\n/, '').replace(/'[^']*Bash\([^']*'/g, '');
+      const noDef = b.replace(/tgit\(\) \{[\s\S]*?\n\}\n/, '').replace(/'[^']*Bash\([^']*'/g, '').replace('$(git rev-parse --absolute-git-dir)', '');
       expect(noDef.match(/(^|[^\w-])git (diff|ls-files|reset|clean|push|rev-parse|ls-remote|cat-file|read-tree|update-ref|for-each-ref|update-index)/m)?.[0]).toBeUndefined();
     }
   });
@@ -356,5 +359,18 @@ describe('credentials', () => {
       expect(harnessStep(job)['run']).toContain('gh auth setup-git');
       expect(steps(job).find((x) => x['id'] === 'config')!['run']).toContain('gh auth setup-git');
     }
+  });
+});
+
+describe('R5/R8 static', () => {
+  it('the docs warn that non-ephemeral self-hosted runners are not sufficient', () => {
+    const d = readFileSync(new URL('../docs/workflow.md', import.meta.url), 'utf8');
+    expect(d).toContain('NOT sufficient');
+    expect(d).toMatch(/ephemeral/);
+  });
+  it('harness-setup only runs for factory/ PR head refs (or non-PR events)', () => {
+    const c = steps('run').find((x) => x['id'] === 'harness-setup')!['if'];
+    expect(c).toContain("github.event_name != 'pull_request'");
+    expect(c).toContain("startsWith(github.event.pull_request.head.ref, 'factory/')");
   });
 });

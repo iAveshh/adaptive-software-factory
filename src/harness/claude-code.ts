@@ -47,7 +47,11 @@ const DENIED = [
   'Edit(./factory.yaml)', 'Edit(./CODEOWNERS)', 'Edit(./.github/CODEOWNERS)',
   'Edit(./.npmrc)', 'Edit(./.gitattributes)', 'Edit(./.gitmodules)',
   'Edit(~/.gitconfig)', 'Edit(~/.config/git/**)', 'Edit(~/.npmrc)',
+  'Edit(~/.config/gh/**)', 'Edit(~/.config/npm/**)', 'Edit(~/.bashrc)', 'Edit(~/.profile)', 'Edit(~/.bash_profile)', 'Edit(~/.zshrc)',
   'Read(~/.ssh/**)', 'Read(~/.config/gh/**)', 'Read(//proc/**)',
+  // `git show/diff/log --output=<path>` writes arbitrary files past the Edit rules. A mid-pattern `*` in a Bash rule
+  // is documented; that this blocks the flag is UNVERIFIED. The workflow guard is the backstop.
+  'Bash(git show *--output*)', 'Bash(git diff *--output*)', 'Bash(git log *--output*)',
 ];
 
 function validatePrefix(p: string): string {
