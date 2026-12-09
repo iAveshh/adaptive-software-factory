@@ -53,7 +53,7 @@ export function recordCheckpoint(folder: EvidenceFolder, rec: CheckpointRecord):
 
 /** An advisor record with advisorError is a failure, never a satisfaction. */
 function satisfies(r: CheckpointRecord): boolean {
-  return r.source === 'reviewer-subagent' || r.advisorError === undefined;
+  return r.source === 'reviewer-subagent' || (r.source === 'advisor' && r.advisorError === undefined);
 }
 
 export function missingCheckpoints(folder: EvidenceFolder, required: CheckpointId[]): CheckpointId[] {

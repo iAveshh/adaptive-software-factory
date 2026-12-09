@@ -1,12 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkAcceptance, type CheckResult } from '../src/acceptance/check.js';
 import { loadConfig } from '../src/config/load.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 
+const SCRIPT = fileURLToPath(new URL('../scripts/acceptance-check.ts', import.meta.url));
 let tmp: string;
 let cfgPath: string;
 const cfg = () => loadConfig(cfgPath);
@@ -67,10 +69,24 @@ describe('checkAcceptance', () => {
     writeFileSync(join(d, 'deploy.json'), '{"success":false}');
     expect(failing(run(d)).some((x) => x.name === 'deploy.json success')).toBe(true);
   });
-  it.each(['{"costUsd":0}', '{"costUsd":null}', 'nope'])('fails cost %s', (c) => {
+  it.each(['{"costUsd":0}', '{"costUsd":null}', '{"costUsd":"5"}', 'nope'])('fails cost %s', (c) => {
     const d = complete('medium');
     writeFileSync(join(d, 'cost.json'), c);
     expect(failing(run(d)).some((x) => x.name === 'cost.json > 0')).toBe(true);
+  });
+  it('fails success "true" (truthy but not true)', () => {
+    const d = complete('medium');
+    writeFileSync(join(d, 'deploy.json'), '{"success":"true"}');
+    expect(failing(run(d)).some((x) => x.name === 'deploy.json success')).toBe(true);
+  });
+  it('rejects a checkpoint record with a bogus source', () => {
+    const d = complete('medium');
+    const recs = JSON.parse(readFileSync(join(d, 'checkpoints.json'), 'utf8'));
+    recs.forEach((r: { id: string; source: string }) => { if (r.id === 'pre-done') r.source = 'trust-me'; });
+    writeFileSync(join(d, 'checkpoints.json'), JSON.stringify(recs));
+    const bad = failing(run(d));
+    expect(bad.map((x) => x.name)).toContain('checkpoint pre-done');
+    expect(bad.map((x) => x.name)).toContain('verifyEvidence');
   });
   it('fails a missing checkpoint, and an advisor error without fallback; shows source', () => {
     const d = complete('medium');
@@ -114,7 +130,7 @@ function cli(cwd: string, args: string[], input = '') {
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 function accept(cwd: string, change: string) {
-  const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), resolve('scripts/acceptance-check.ts'), '--change', change], { cwd, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), SCRIPT, '--change', change], { cwd, encoding: 'utf8' });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
@@ -155,6 +171,7 @@ describe('acceptance-check end to end (real CLI)', () => {
   it('complete medium change passes, then each mutation fails', () => {
     const p = build('m1', 'medium');
     const ev = (f: string) => join(p, 'factory-evidence', 'm1', f);
+    expect(existsSync(join(p, 'deployed.marker'))).toBe(true);
     const good = accept(p, 'm1');
     expect(good.out, good.err).toContain('ACCEPTANCE: PASS');
     expect(good.code).toBe(0);
@@ -194,7 +211,7 @@ describe('acceptance-check end to end (real CLI)', () => {
 
   it('usage errors exit 2', () => {
     expect(accept(tmp, '').code).toBe(2);
-    const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), resolve('scripts/acceptance-check.ts')], { cwd: tmp, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), SCRIPT], { cwd: tmp, encoding: 'utf8' });
     expect(r.status).toBe(2);
   });
 });

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FactoryConfig, Gate, Tier } from '../config/schema.js';
-import { requiredCheckpointsBefore, type CheckpointRecord } from '../checkpoints/checkpoints.js';
+import { missingCheckpoints, requiredCheckpointsBefore, type CheckpointRecord } from '../checkpoints/checkpoints.js';
 import { requiredEvidence, verifyEvidence } from '../evidence/verify.js';
 import { requiredGates } from '../gates/gates.js';
 
@@ -85,10 +85,16 @@ export function checkAcceptance(input: AcceptanceInput): CheckResult[] {
   })();
   const deployApplies = gates.includes('deploy');
   const required = requiredCheckpointsBefore(deployApplies ? 'deploy' : 'done', tier);
+  let missingIds: string[];
+  try {
+    missingIds = missingCheckpoints({ root: folder, changeId: '' }, required);
+  } catch {
+    missingIds = [...required];
+  }
   for (const id of required) {
     const mine = (records ?? []).filter((r) => r?.id === id);
     const errors = mine.filter((r) => r.advisorError !== undefined).map((r) => r.advisorError as string);
-    const good = mine.find((r) => r.source === 'reviewer-subagent' || r.advisorError === undefined);
+    const good = missingIds.includes(id) ? undefined : mine.find((r) => r.source === 'reviewer-subagent' || (r.source === 'advisor' && r.advisorError === undefined));
     const errText = errors.length > 0 ? `; advisor error: ${errors.join(' | ')}` : '';
     if (good !== undefined) add(`checkpoint ${id}`, true, `source ${good.source}${errText}`);
     else add(`checkpoint ${id}`, false, `${records === undefined ? 'checkpoints.json missing or unreadable' : 'not recorded (or advisor error without fallback)'}${errText}`);
