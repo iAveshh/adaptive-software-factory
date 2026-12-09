@@ -15,12 +15,15 @@ export function configProblems(cfg: FactoryConfig): string[] {
   return [];
 }
 
+/** Everything validate-config checks beyond the schema; `now` is injectable so tests never depend on the wall clock. */
+export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date()): string[] {
+  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg)];
+}
+
 export async function validateConfig(argv: string[]): Promise<number> {
   const v = parse(argv, { reviewers: { type: 'boolean' } });
   const cfg = config(v);
-  const reg = checkRegistry(cfg.thirdParty);
-  if (!reg.ok) throw new Blocked('invalid thirdParty', reg.problems.map((p) => `thirdParty: ${p}`));
-  const problems = configProblems(cfg);
+  const problems = validateConfigProblems(cfg);
   if (problems.length > 0) throw new Blocked('invalid config', problems);
   // --reviewers: print the configured reviewer logins (comma-separated) for the trusted workflow.
   process.stdout.write(v['reviewers'] === true ? `${cfg.reviewers.join(',')}\n` : 'ok\n');

@@ -378,3 +378,31 @@ describe('docs stay honest', () => {
     expect(ob).toMatch(/NO repository permissions beyond Copilot Requests/);
   });
 });
+
+// ---------------------------------------------------------------- B1 clock
+describe('B1 the 180-day rule is clock-injectable and committed fixtures never depend on the wall clock', async () => {
+  const { validateConfigProblems } = await import('../src/cli/stage.js');
+  const { loadConfig } = await import('../src/config/load.js');
+  const DAY = 86_400_000;
+  it('fresh fixtures pass today and fail 400 days later (the failure mode is understood)', () => {
+    const cfg = loadConfig(join(dir, 'factory.yaml'));
+    expect(validateConfigProblems(cfg, new Date())).toEqual([]);
+    const later = validateConfigProblems(cfg, new Date(Date.now() + 400 * DAY));
+    expect(later.length).toBeGreaterThan(0);
+    expect(later.every((p) => p.startsWith('thirdParty: '))).toBe(true);
+  });
+  it('the committed fixture passes at its own review date and fails 400 days after it', () => {
+    const cfg = loadConfig(resolve('test/fixtures/factory.valid.yaml'));
+    const at = Date.parse(cfg.thirdParty[0]!.reviewedAt);
+    expect(validateConfigProblems(cfg, new Date(at + DAY))).toEqual([]);
+    expect(validateConfigProblems(cfg, new Date(at + 400 * DAY)).length).toBeGreaterThan(0);
+  });
+  it('freshFixture refuses to silently replace nothing', async () => {
+    const src = readFileSync(resolve('test/helpers/fresh-fixture.ts'), 'utf8');
+    expect(src).toContain("throw new Error('freshFixture: no reviewedAt replaced");
+    expect(src).toContain("throw new Error('freshRegistry: no reviewedAt to replace");
+  });
+  it('no test copies the committed fixture into a place where validate-config or install reads it', () => {
+    for (const f of ['test/workflow-exec.test.ts']) expect(readFileSync(resolve(f), 'utf8'), f).not.toMatch(/copyFileSync\(FACTORY_YAML/);
+  });
+});

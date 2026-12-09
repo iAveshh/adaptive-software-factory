@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
+import { freshFixture } from './helpers/fresh-fixture.js';
 
 type Obj = Record<string, any>;
 const config = factoryConfigSchema.parse({
@@ -81,8 +82,10 @@ function scenario(name: string, cliContent: 'real' | 'fake', claude: string, ext
   mkdirSync(join(work, '.claude'));
   if (cliContent === 'real') copyFileSync(bundle, join(work, '.factory/factory.mjs'));
   else writeFileSync(join(work, '.factory/factory.mjs'), FAKE_CLI);
-  if (opts.copilot) writeFileSync(join(work, 'factory.yaml'), readFileSync(FACTORY_YAML, 'utf8').replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
-  else copyFileSync(FACTORY_YAML, join(work, 'factory.yaml'));
+  // The config step runs validate-config (180-day registry rule): always a fixture with reviewedAt = today (B1).
+  const fresh = readFileSync(freshFixture(dir, 'fresh-factory.yaml'), 'utf8');
+  if (opts.copilot) writeFileSync(join(work, 'factory.yaml'), fresh.replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
+  else writeFileSync(join(work, 'factory.yaml'), fresh);
   writeFileSync(join(work, '.claude/settings.json'), '{}\n');
   sh(work, 'git add -A && git commit -qm init && git push -q origin main');
   if (opts.setup) sh(work, opts.setup);
