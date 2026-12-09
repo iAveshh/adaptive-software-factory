@@ -382,14 +382,39 @@ describe('(g) skills never instruct a command an adapter denies (deadlock guard)
       .map((x) => x.replace(/(:\*|\s\*)$/, '').trim())
       .filter((x) => x !== '' && !x.includes('*'));
   }
-  /** Backticked commands in the skill, excluding `## Never` sections and any line that is itself a prohibition. */
+  /**
+   * Commands a skill instructs. Scans backticked spans AND fenced code blocks. Exempt: text inside a `## Never` section,
+   * and ONLY the single backticked span that DIRECTLY follows a prohibition word (never, must not, do not, don't),
+   * optionally after one verb (run, use, call, execute, invoke, type): "Never run `git reset`" is exempt, "do not forget
+   * to run `git reset`" is not. Compound commands are split on `&&`, `||`, `;` and `|`; `git -C <dir> <sub>` is
+   * normalised to `git <sub>`.
+   */
   function instructed(md: string): string[] {
     const out: string[] = [];
     let inNever = false;
+    let inFence = false;
+    const PROHIBITED_SPAN = /\b(?:never|must not|do not|don't)\s+(?:(?:run|use|call|execute|invoke|type)\s+)?$/i;
+    const add = (cmd: string): void => {
+      for (const part of cmd.split(/&&|\|\||;|\|/)) {
+        const c = part.trim().replace(/^git\s+-C\s+\S+\s+/, 'git ');
+        if (c !== '') out.push(c);
+      }
+    };
     for (const line of md.split('\n')) {
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) {
+        if (!inNever) add(line);
+        continue;
+      }
       if (/^#{1,6}\s/.test(line)) inNever = /^#{1,6}\s+Never\b/.test(line);
-      if (inNever || /\b(never|must not|do not|don't)\b/i.test(line)) continue;
-      for (const m of line.matchAll(/`([^`]+)`/g)) out.push(m[1]!.trim());
+      if (inNever) continue;
+      for (const m of line.matchAll(/`([^`]+)`/g)) {
+        if (PROHIBITED_SPAN.test(line.slice(0, m.index))) continue;
+        add(m[1]!);
+      }
     }
     return out;
   }
@@ -401,6 +426,24 @@ describe('(g) skills never instruct a command an adapter denies (deadlock guard)
     expect(cmds.some((c) => c.startsWith('node .factory/factory.mjs'))).toBe(true);
     expect(instructed('## Never\n- `git reset`\n## Do\n- `git reset --hard`\n- Never run `git config x`')).toEqual(['git reset --hard']);
     for (const id of IMPLEMENTED_HARNESSES) expect(denyPrefixes(id)).toContain('git reset');
+  });
+  it('the checker exempts only the span a prohibition applies to (C1)', () => {
+    const flagged = (md: string): boolean => {
+      const prefixes = denyPrefixes('claude-code');
+      return instructed(md).some((c) => prefixes.some((p) => denies(c, p)));
+    };
+    expect(flagged('do not forget to run `git reset`')).toBe(true);
+    expect(flagged('Never run `git reset`')).toBe(false);
+    expect(flagged('Never `git reset`')).toBe(false);
+    expect(flagged('Never run `git status` and then run `git reset`')).toBe(true);
+    expect(flagged('run `cd x && git reset --hard`')).toBe(true);
+    expect(flagged('run `git status; git config user.name x`')).toBe(true);
+    expect(flagged('run `git log | git reset`')).toBe(true);
+    expect(flagged('run `git -C . reset --hard`')).toBe(true);
+    expect(flagged('Steps:\n```\ngit status\ngit reset --hard\n```')).toBe(true);
+    expect(flagged('## Never\n```\ngit reset --hard\n```')).toBe(false);
+    expect(flagged('## Never\n- do not forget `git reset`')).toBe(false);
+    expect(flagged('run `git status`')).toBe(false);
   });
   it.each(IMPLEMENTED_HARNESSES)('%s: no core skill instructs a denied command', (id) => {
     const prefixes = denyPrefixes(id);
