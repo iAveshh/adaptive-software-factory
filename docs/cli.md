@@ -1,6 +1,6 @@
 # factory CLI
 
-Entry: `node --import tsx src/cli.ts <subcommand> [flags]`. All commands accept `--config <path>` (default `./factory.yaml`). Evidence commands accept `--evidence-dir <dir>` (default `factory-evidence`); a change lives in `<evidence-dir>/<change-id>/`. Change ids match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
+Entry (source): `node --import tsx src/cli.ts <subcommand> [flags]`. Installed form: the single-file bundle `node .factory/factory.mjs <subcommand> [flags]` (build it with `npm run bundle`, which writes `dist/factory.mjs`; `factory install` copies it to `.factory/factory.mjs` in the target repo, and skills and hooks always call that path). The bundle has no runtime dependencies. `dist/` is not committed. All commands accept `--config <path>` (default `./factory.yaml`). Evidence commands accept `--evidence-dir <dir>` (default `factory-evidence`); a change lives in `<evidence-dir>/<change-id>/`. Change ids match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`.
 
 **CI must pass `--config` pointing at a file extracted from the BASE branch** (for example `git show origin/main:factory.yaml > $RUNNER_TEMP/factory.yaml`), never the working-tree copy, which the agent can edit. Tier, gates and policy never come from flags after `evidence init`.
 
@@ -17,7 +17,12 @@ Exit codes: 0 ok; 1 blocked/invalid/missing (reasons on stderr, `{"ok":false,"re
 | `checkpoint record` | `--change id --id ckpt --source advisor\|reviewer-subagent [--advisor-error msg] --summary text` | `--advisor-error` only with `advisor`, non-empty; an advisor error never satisfies a checkpoint |
 | `checkpoint check` | `--change id --before plan\|build\|done\|deploy` | prints `checkpoint:<id>` per missing item |
 | `deploy` | `--change id [--environment name]` | needs complete evidence (excluding `deploy.json`) and the `pre-deploy` checkpoint; refuses a second deploy after success; writes `deploy.json` |
-| `hook stop`, `hook pre-deploy` | | registered, not implemented yet (exit 1) |
+| `hook stop` | stdin: hook JSON | env `FACTORY_CHANGE_ID`, `FACTORY_STAGE` (`draft-spec`, `draft-plan`, `build`, `verify`, `deploy`), optional `FACTORY_EVIDENCE_DIR`. Blocks (exit 2) listing `checkpoint:<id>` for the checkpoints required before the next stage (`draft-spec` before plan, `draft-plan` before build, `build` none, `verify` before done, `deploy` before deploy; tier from `meta.json`). Loop guard: allows when `stop_hook_active` is true or `<evidence>/<change>/.stop-blocks` already holds 2 (each block increments it) |
+| `hook pre-deploy` | stdin: hook JSON | env as above plus `FACTORY_CONFIG` (default `./factory.yaml`). If `tool_input.command` invokes `node .factory/factory.mjs deploy` (also inside `&&`, `;`, `\|`, newline compounds or `bash -c '...'`), requires complete evidence (excluding `deploy.json`) and the `pre-deploy` checkpoint, else blocks; any other command is allowed |
+
+Hook exit codes follow Claude Code: 0 allows, 2 blocks (message on stderr, seen by the agent); exit 1 is non-blocking and is never used. Any internal error or unparseable stdin fails closed with exit 2, except that an unset `FACTORY_CHANGE_ID` (not a factory run) always allows with exit 0.
+
+`evidence write` and `checkpoint record` refuse with exit 1 and `change not initialised: run evidence init` when the change has no `meta.json`.
 
 `--from` must be a regular file inside the working directory or the OS temp dir (after resolving symlinks), with no hidden or `.git` path component, outside the evidence dir, at most 5 MiB.
 

@@ -25,11 +25,11 @@ The run never waits. Questions for the requester are posted as PR/issue comments
 4. Branch guard: the workflow creates and checks out `factory/<change-id>` from the base ref before the run; intake only verifies it and must not create or switch branches. Run `git status`; the first line must name the branch `factory/<change-id>`, otherwise stop and comment on the PR. Never push to the default branch.
 5. Classify risk: `node .factory/factory.mjs classify --paths <a,b> --labels <x,y>` with the paths the change is expected to touch and the ticket labels. It prints the tier (`low`, `medium` or `high`). You may only raise the tier, never lower it.
 6. Initialise evidence: `node .factory/factory.mjs evidence init --change <id> --tier <tier>`. Store the spec as evidence: `node .factory/factory.mjs evidence write --change <id> --name spec.md --from spec.md`. Evidence files are never written any other way; the command scrubs secrets.
-7. Publish the spec: `git add spec.md`, `git add <evidence-folder>` (the folder the CLI wrote to), `git commit`, then `git push origin HEAD`, then open the PR with `gh pr create` (non-draft: never use `--draft`) with the tier in the description.
-8. Record checkpoint `pre-design` BEFORE moving on. Consult the advisor with `/advisor` where the harness supports it, giving it the spec and the risks.
+7. Record checkpoint `pre-design` BEFORE publishing. Consult the advisor with `/advisor` where the harness supports it, giving it the spec and the risks.
    - Advisor answered: `node .factory/factory.mjs checkpoint record --change <id> --id pre-design --source advisor --summary "<advice and what you changed>"`.
    - Any advisor error or unavailability: run the `reviewer` subagent on the spec, then `node .factory/factory.mjs checkpoint record --change <id> --id pre-design --source reviewer-subagent --advisor-error "<error message>" --summary "<review and what you changed>"`.
-9. Apply the advice to `spec.md`, commit, push to the PR branch.
+8. Publish the spec, after the checkpoint is recorded: `git add spec.md`, `git add factory-evidence/<change-id>` (the whole folder, so `checkpoints.json` is included), `git commit`, then `git push origin HEAD`, then open the PR with `gh pr create` (non-draft: never use `--draft`) with the tier in the description.
+9. Apply the advice to `spec.md` and store it again with `evidence write --change <id> --name spec.md --from spec.md`, then `git add spec.md`, `git add factory-evidence/<change-id>`, `git commit` and `git push origin HEAD` to the PR branch.
 10. Post a PR comment: the tier, any open questions, and "spec ready for approval".
 11. Stop. The run ends at the spec gate; a human label re-triggers the factory, which resumes at plan via `next-stage`.
 

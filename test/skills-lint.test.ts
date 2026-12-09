@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CHECKPOINT_IDS, requiredCheckpointsBefore } from '../src/checkpoints/checkpoints.js';
 import { STAGES } from '../src/gates/gates.js';
+import { SUBCOMMANDS } from '../src/cli/subcommands.js';
 import { loadCoreBundle } from '../src/harness/bundle.js';
 
 const coreDir = fileURLToPath(new URL('../core', import.meta.url));
@@ -171,10 +172,7 @@ describe('core skills content versus the library', () => {
   });
 
   it('every CLI call uses an allowlisted subcommand', () => {
-    const allow = [
-      'next-stage', 'classify', 'evidence init', 'evidence write', 'evidence verify',
-      'checkpoint record', 'checkpoint check', 'deploy', 'hook stop', 'hook pre-deploy',
-    ];
+    const allow: readonly string[] = SUBCOMMANDS;
     const calls = [...all.matchAll(/node \.factory\/factory\.mjs ([a-z-]+)(?: ([a-z-]+))?/g)];
     expect(calls.length).toBeGreaterThan(0);
     for (const m of calls) {
@@ -353,5 +351,26 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     expect(a).toBeGreaterThan(-1);
     expect(a).toBeLessThan(b);
     expect(b).toBeLessThan(d);
+  });
+
+  it('evidence paths are factory-evidence/<change-id>, never <evidence-folder>', () => {
+    const all = bundle.skills.map((x) => x.content).join('\n');
+    expect(all).not.toContain('<evidence-folder>');
+    expect(skill('factory-intake')).toContain('factory-evidence/<change-id>');
+  });
+
+  it('factory-intake records the checkpoint before git add of the whole evidence folder', () => {
+    const c = skill('factory-intake');
+    const ck = c.indexOf('checkpoint record --change <id> --id pre-design');
+    const add = c.indexOf('git add factory-evidence/<change-id>');
+    const commit = c.indexOf('git commit');
+    const cl = c.indexOf('factory.mjs classify');
+    const ei = c.indexOf('evidence init');
+    expect(cl).toBeGreaterThan(-1);
+    expect(cl).toBeLessThan(ei);
+    expect(ei).toBeLessThan(ck);
+    expect(ck).toBeLessThan(add);
+    expect(add).toBeLessThan(commit);
+    expect(c.indexOf('git push origin HEAD')).toBeGreaterThan(commit);
   });
 });
