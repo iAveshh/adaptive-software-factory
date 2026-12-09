@@ -3,7 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { claudeCodeAdapter } from '../src/harness/claude-code.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
 import { loadConfig } from '../src/config/load.js';
 import { getAdapter } from '../src/harness/index.js';
@@ -54,7 +55,7 @@ describe('installFactory: fresh repo', () => {
     expect(parse(read(d, '.github/workflows/factory.yml')).name).toBe('factory');
     expect(read(d, 'AGENTS.md')).toContain('<!-- BEGIN adaptive-factory -->');
     expect(read(d, '.github/CODEOWNERS')).toContain('/.factory/ @acme/security');
-    expect(r.warnings.join('\n')).toContain('commit SHAs');
+    expect(r.warnings.join('\n')).toContain('pinned by tag');
     expect(r.warnings.join('\n')).not.toContain('CODEOWNERS');
   });
 
@@ -250,6 +251,137 @@ describe('installFactory: refusals', () => {
     const d = repo('badblock');
     writeFileSync(join(d, 'AGENTS.md'), '<!-- BEGIN adaptive-factory -->\nno end\n');
     expect(() => installFactory(base(d))).toThrow(/malformed/);
+  });
+});
+
+describe('installFactory: review round 1', () => {
+  const PRE = 'node .factory/factory.mjs hook pre-deploy';
+  const sha = (c: string): string => c.repeat(40);
+
+  it('adds our hook when the client has the same command under another matcher, with a warning', () => {
+    const d = repo('hk1');
+    mkdirSync(join(d, '.claude'));
+    const mine = { hooks: { PreToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: PRE }] }] } };
+    writeFileSync(join(d, '.claude/settings.json'), JSON.stringify(mine));
+    const r = installFactory(base(d));
+    const s = JSON.parse(read(d, '.claude/settings.json'));
+    expect(s.hooks.PreToolUse).toHaveLength(2);
+    expect(s.hooks.PreToolUse[0]).toEqual(mine.hooks.PreToolUse[0]);
+    expect(s.hooks.PreToolUse[1].matcher).toBe('Bash');
+    expect(r.warnings.join('\n')).toContain(PRE);
+    const again = installFactory(base(d));
+    expect(again.written).toEqual([]);
+    expect(JSON.parse(read(d, '.claude/settings.json')).hooks.PreToolUse).toHaveLength(2);
+  });
+
+  it('does not duplicate an exact (matcher, command, if) duplicate', () => {
+    const d = repo('hk2');
+    installFactory(base(d));
+    const before = read(d, '.claude/settings.json');
+    const r = installFactory(base(d));
+    expect(read(d, '.claude/settings.json')).toBe(before);
+    expect(r.warnings.join('\n')).not.toContain(PRE);
+  });
+
+  it('unions arrays, merges objects recursively, client scalars win', () => {
+    const d = repo('arr');
+    mkdirSync(join(d, '.claude'));
+    writeFileSync(join(d, '.claude/settings.json'), JSON.stringify({ permissions: { deny: ['Read(.env)', 'X'], mode: 'client' }, model: 'm' }));
+    const spy = vi.spyOn(claudeCodeAdapter, 'installFiles').mockImplementation((core, cfg) => {
+      return [{ path: '.claude/settings.json', content: JSON.stringify({ permissions: { deny: ['X', 'Edit(./.factory/**)'], mode: 'ours', extra: { a: 1 } }, model: 'ours', hooks: {} }) }];
+    });
+    try {
+      installFactory(base(d));
+      installFactory(base(d));
+    } finally {
+      spy.mockRestore();
+    }
+    const s = JSON.parse(read(d, '.claude/settings.json'));
+    expect(s.permissions.deny).toEqual(['Read(.env)', 'X', 'Edit(./.factory/**)']);
+    expect(s.permissions.mode).toBe('client');
+    expect(s.permissions.extra).toEqual({ a: 1 });
+    expect(s.model).toBe('m');
+  });
+
+  it('moves the CODEOWNERS block to the end, warns, keeps the rest', () => {
+    const d = repo('co');
+    mkdirSync(join(d, '.github'));
+    const o = { ...base(d), owner: '@acme/security' };
+    installFactory(o);
+    const blk = read(d, '.github/CODEOWNERS');
+    writeFileSync(join(d, '.github/CODEOWNERS'), `* @acme/all\n\n${blk}\n/factory.yaml @someone\n`);
+    const r = installFactory(o);
+    const t = read(d, '.github/CODEOWNERS');
+    expect(t.startsWith('* @acme/all\n')).toBe(true);
+    expect(t.endsWith(blk)).toBe(true);
+    expect(t.indexOf('/factory.yaml @someone')).toBeLessThan(t.indexOf('# BEGIN adaptive-factory'));
+    expect(t.match(/BEGIN adaptive-factory/g)).toHaveLength(1);
+    expect(r.warnings.join('\n')).toContain('moved above it');
+    expect(installFactory(o).unchanged).toContain('.github/CODEOWNERS');
+  });
+
+  it('preserves CRLF in CODEOWNERS and AGENTS.md', () => {
+    const d = repo('crlf');
+    mkdirSync(join(d, '.github'));
+    writeFileSync(join(d, '.github/CODEOWNERS'), '* @a\r\n/x @b\r\n');
+    writeFileSync(join(d, 'AGENTS.md'), '# A\r\ntext\r\n');
+    writeFileSync(join(d, 'CLAUDE.md'), '# C\r\n');
+    const o = { ...base(d), owner: '@acme/security' };
+    installFactory(o);
+    for (const f of ['.github/CODEOWNERS', 'AGENTS.md', 'CLAUDE.md']) expect(read(d, f).replace(/\r\n/g, '').includes('\n'), f).toBe(false);
+    expect(installFactory(o).written).toEqual([]);
+  });
+
+  it('installs with pins, idempotently, with no local-edit skip', () => {
+    const d = repo('pins');
+    const pins = { 'actions/checkout@v4': sha('a'), 'actions/setup-node@v4': sha('b') };
+    const r = installFactory({ ...base(d), pins });
+    expect(read(d, '.github/workflows/factory.yml')).toContain(`actions/checkout@${sha('a')}`);
+    expect(r.warnings.join('\n')).not.toContain('pinned by tag');
+    const again = installFactory({ ...base(d), pins });
+    expect(again.skipped).toEqual([]);
+    expect(again.written).toEqual([]);
+    const partial = installFactory({ ...base(repo('pins2')), pins: { 'actions/checkout@v4': sha('a') } });
+    expect(partial.warnings.join('\n')).toContain('actions/setup-node@v4');
+    expect(partial.warnings.join('\n')).not.toContain('actions/checkout@v4');
+  });
+
+  it('refuses malformed pins', () => {
+    expect(() => installFactory({ ...base(repo('pins3')), pins: { 'actions/checkout@v4': 'nope' } })).toThrow(/40/);
+  });
+
+  it('refuses when a parent component is a file, before writing anything', () => {
+    const d = repo('parentfile');
+    mkdirSync(join(d, '.github'));
+    writeFileSync(join(d, '.github/workflows'), 'x');
+    expect(() => installFactory(base(d))).toThrow(/not a directory/);
+    expect(existsSync(join(d, 'factory.yaml'))).toBe(false);
+    expect(existsSync(join(d, '.factory'))).toBe(false);
+  });
+
+  it('validates defaultBranch and client', () => {
+    for (const b of ['a..b', 'a//b', '/a', 'a/', '.a', 'a.', 'a@{b', 'x.lock', 'a b']) {
+      expect(() => installFactory({ ...base(repo('br')), defaultBranch: b }), b).toThrow(/default branch/);
+    }
+    expect(() => installFactory({ ...base(repo('cl')), client: 'a\nb' })).toThrow(/client/);
+    expect(() => installFactory({ ...base(repo('cl2')), client: 'x'.repeat(101) })).toThrow(/client/);
+    expect(() => installFactory({ ...base(repo('ok')), defaultBranch: 'release/1.x' })).not.toThrow();
+  });
+
+  it('removes stale temp files for the files it writes', () => {
+    const d = repo('tmpclean');
+    writeFileSync(join(d, '.AGENTS.md.factory-tmp-999'), 'junk');
+    installFactory(base(d));
+    expect(existsSync(join(d, '.AGENTS.md.factory-tmp-999'))).toBe(false);
+  });
+
+  it('CLI --pins reads a JSON file', () => {
+    const d = repo('clipins');
+    const f = join(tmp, 'pins.json');
+    writeFileSync(f, JSON.stringify({ 'actions/checkout@v4': sha('c') }));
+    const r = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'install', '--harness', 'claude-code', '--target', d, '--client', 'a', '--cli', cli, '--registry', registry, '--pins', f], { encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+    expect(read(d, '.github/workflows/factory.yml')).toContain(`actions/checkout@${sha('c')}`);
   });
 });
 

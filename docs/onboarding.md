@@ -23,13 +23,13 @@ git -C <client-repo> status            # a clean checkout on a new branch, e.g. 
 node dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>
 ```
 
-Flags: `--default-branch main`, `--cli <path>` (default `dist/factory.mjs`), `--core <dir>`, `--registry <path>`, `--force`. Each path is printed as `written`, `unchanged` or `skipped`; warnings go to stderr. Exit 1 means refusal (stale registry, unimplemented harness such as `copilot`/`cursor`, missing bundle, invalid `.claude/settings.json`, symlinked path, ...) and nothing is written.
+Flags: `--pins <file.json>` (action SHA pins, see below), `--default-branch main`, `--cli <path>` (default `dist/factory.mjs`), `--core <dir>`, `--registry <path>`, `--force`. Each path is printed as `written`, `unchanged` or `skipped`; warnings go to stderr. Exit 1 means refusal (stale registry, unimplemented harness such as `copilot`/`cursor`, missing bundle, invalid `.claude/settings.json`, symlinked path, ...) and nothing is written.
 
 What it does:
 
 - `factory.yaml` (scaffold, only if absent; never overwritten), `.github/workflows/factory.yml`, `.factory/factory.mjs` (0755), `.factory/MANIFEST.json` (factory version, hashes, shipped third-party entries).
-- Harness files: `.claude/skills/*`, `.claude/agents/*` are factory-managed (hash-tracked). `.claude/settings.json` is merged (the client's keys and hooks are kept; our hooks are added once). `CLAUDE.md` gets one `@AGENTS.md` line; `AGENTS.md` gets a block between `<!-- BEGIN adaptive-factory -->` and `<!-- END adaptive-factory -->`.
-- With `--owner`, `.github/CODEOWNERS` gets a managed block (`# BEGIN/END adaptive-factory`, appended last so it takes precedence) assigning the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
+- Harness files: `.claude/skills/*`, `.claude/agents/*` are factory-managed (hash-tracked). `.claude/settings.json` is merged and re-serialised with 2-space indentation (the client's scalar values win, arrays are unioned with the client's entries first, objects merge recursively; each of our hooks is added unless the exact event, matcher, command and `if` already exist, and a warning is printed if the client has our command under a different matcher). `CLAUDE.md` gets one `@AGENTS.md` line; `AGENTS.md` gets a block between `<!-- BEGIN adaptive-factory -->` and `<!-- END adaptive-factory -->`.
+- With `--owner`, `.github/CODEOWNERS` gets a managed block (`# BEGIN/END adaptive-factory`; CODEOWNERS is last-match-wins, so every install moves the block to the end of the file and warns if client entries followed it) assigning the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
 
 ## Fill in factory.yaml
 
@@ -44,15 +44,22 @@ Then validate: `node .factory/factory.mjs validate-config` (run in the client re
 
 ## Pin the actions to commit SHAs
 
-The generated workflow references two actions by tag (a tag can move). Replace them with full commit SHAs before the first run:
+The generated workflow references two actions by tag, which can move. Pin them with commit SHAs by giving the installer a pins file. Look the SHAs up yourself (the installer cannot fabricate them) and create `actions.pins.json` in the factory repo (or anywhere outside the client repo):
 
 ```
 gh api repos/actions/checkout/commits/v4 --jq .sha
 gh api repos/actions/setup-node/commits/v4 --jq .sha
-sed -i -e 's|actions/checkout@v4|actions/checkout@<sha> # v4|' -e 's|actions/setup-node@v4|actions/setup-node@<sha> # v4|' .github/workflows/factory.yml
+```
+```json
+{
+  "actions/checkout@v4": "<40-hex sha from the first command>",
+  "actions/setup-node@v4": "<40-hex sha from the second command>"
+}
 ```
 
-Edit `.github/workflows/factory.yml` only on the onboarding PR, which the code owner reviews. Commit everything on a branch and open a PR; merge it into the default branch (the workflow reads `factory.yaml` and `.factory/factory.mjs` from the default branch).
+Re-run the install with `--pins actions.pins.json`. The workflow is then rendered with `uses: actions/checkout@<sha>`; keys must be exactly the tag refs above, values 40-character lowercase hex. The installer warns for every action still pinned by tag. Because the pins file is passed on each run, later re-installs stay idempotent and the workflow is never treated as locally edited. Do not edit the generated workflow by hand.
+
+Commit everything on a branch and open a PR that the code owner reviews; merge it into the default branch (the workflow reads `factory.yaml` and `.factory/factory.mjs` from the default branch).
 
 ## First run
 
@@ -75,4 +82,4 @@ The deploy job deploys the PR branch to the environment named in `deploy.environ
 
 ## Updating
 
-Pull the factory repo, `npm run bundle`, and re-run the same `install` command against the client repo. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those. After a re-install that rewrites the workflow, re-apply the SHA pins (or reconcile the skipped file by hand), and re-review the 180-day registry rule.
+Pull the factory repo, `npm run bundle`, and re-run the same `install` command against the client repo. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those. After a re-install that rewrites the workflow, pass the same `--pins` file again, and re-review the 180-day registry rule.

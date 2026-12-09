@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-import { renderWorkflow } from '../ci/workflow.js';
+import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { loadConfig } from '../config/load.js';
 import { factoryConfigSchema, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
 import { getAdapter, loadCoreBundle } from '../harness/index.js';
@@ -37,6 +37,8 @@ export interface InstallOptions {
   force?: boolean;
   now?: Date;
   registryPath?: string;
+  /** `owner/repo@tag` -> 40-hex commit SHA for the workflow's actions (see renderWorkflow). */
+  pins?: Record<string, string>;
 }
 
 export interface InstallResult {
@@ -83,8 +85,6 @@ function sortKeys(v: unknown): unknown {
   return v;
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-
 // ---------- path safety ----------
 
 /** Resolves `rel` inside `realRoot`, rejecting `..`, absolute paths and any symlink component. */
@@ -93,7 +93,8 @@ function safePath(realRoot: string, rel: string): string {
     throw new Error(`refusing unsafe install path: ${JSON.stringify(rel)}`);
   }
   let cur = realRoot;
-  for (const part of rel.split('/')) {
+  const parts = rel.split('/');
+  for (const [i, part] of parts.entries()) {
     cur = join(cur, part);
     let st;
     try {
@@ -103,6 +104,7 @@ function safePath(realRoot: string, rel: string): string {
       throw e;
     }
     if (st.isSymbolicLink()) throw new Error(`refusing to write through a symlink: ${rel} (at ${cur})`);
+    if (i < parts.length - 1 && !st.isDirectory()) throw new Error(`cannot install ${rel}: ${cur} exists and is not a directory`);
   }
   return join(realRoot, rel);
 }
@@ -121,7 +123,17 @@ function readExisting(abs: string, rel: string): Buffer | undefined {
 
 function atomicWrite(abs: string, content: Buffer, mode: number): void {
   mkdirSync(dirname(abs), { recursive: true });
-  const tmp = join(dirname(abs), `.${abs.split('/').pop()}.factory-tmp-${process.pid}`);
+  const name = abs.split('/').pop()!;
+  for (const f of readdirSync(dirname(abs))) {
+    if (f.startsWith(`.${name}.factory-tmp-`)) {
+      try {
+        unlinkSync(join(dirname(abs), f));
+      } catch {
+        /* best effort */
+      }
+    }
+  }
+  const tmp = join(dirname(abs), `.${name}.factory-tmp-${process.pid}`);
   try {
     writeFileSync(tmp, content, { flag: 'wx', mode });
     chmodSync(tmp, mode);
@@ -138,34 +150,92 @@ function atomicWrite(abs: string, content: Buffer, mode: number): void {
 
 // ---------- merge helpers ----------
 
-/** Replaces the managed block in `existing` (between begin/end marker lines) or appends one. */
-export function applyBlock(existing: string | undefined, begin: string, end: string, bodyLines: string[], label: string): string {
-  const block = [begin, ...bodyLines, end];
-  if (existing === undefined || existing === '') return block.join('\n') + '\n';
-  const lines = existing.split('\n');
+const isCrlf = (t: string): boolean => t.includes('\r\n') && !/(^|[^\r])\n/.test(t);
+const toLf = (t: string): string => (isCrlf(t) ? t.replace(/\r\n/g, '\n') : t);
+const fromLf = (t: string, crlf: boolean): string => (crlf ? t.replace(/\n/g, '\r\n') : t);
+
+function findBlock(lines: string[], begin: string, end: string, label: string): [number, number] | undefined {
   const bs = lines.flatMap((l, i) => (l.trim() === begin ? [i] : []));
   const es = lines.flatMap((l, i) => (l.trim() === end ? [i] : []));
-  if (bs.length === 0 && es.length === 0) {
-    const base = existing.endsWith('\n') ? existing : existing + '\n';
-    return base + (base.endsWith('\n\n') ? '' : '\n') + block.join('\n') + '\n';
-  }
+  if (bs.length === 0 && es.length === 0) return undefined;
   if (bs.length !== 1 || es.length !== 1 || es[0]! < bs[0]!) {
     throw new Error(`${label}: malformed adaptive-factory managed block (need exactly one BEGIN followed by one END marker); fix it by hand`);
   }
-  return [...lines.slice(0, bs[0]!), ...block, ...lines.slice(es[0]! + 1)].join('\n');
+  return [bs[0]!, es[0]!];
 }
 
-function hookCommands(groups: unknown[]): Set<string> {
-  const out = new Set<string>();
-  for (const g of groups) {
-    if (!isObj(g) || !Array.isArray(g['hooks'])) continue;
-    for (const h of g['hooks']) if (isObj(h) && typeof h['command'] === 'string') out.add(h['command']);
+/** Replaces the managed block in `existing` (between begin/end marker lines) in place, or appends one. CRLF files stay CRLF. */
+export function applyBlock(existing: string | undefined, begin: string, end: string, bodyLines: string[], label: string): string {
+  const block = [begin, ...bodyLines, end];
+  if (existing === undefined || existing === '') return block.join('\n') + '\n';
+  const crlf = isCrlf(existing);
+  const text = toLf(existing);
+  const lines = text.split('\n');
+  const at = findBlock(lines, begin, end, label);
+  if (!at) {
+    const base = text.endsWith('\n') ? text : text + '\n';
+    return fromLf(base + (base.endsWith('\n\n') ? '' : '\n') + block.join('\n') + '\n', crlf);
   }
-  return out;
+  return fromLf([...lines.slice(0, at[0]), ...block, ...lines.slice(at[1] + 1)].join('\n'), crlf);
 }
 
-/** Deep-merges our settings into the client's: keeps every existing key, unions hooks by exact command. */
-export function mergeSettings(existing: Record<string, unknown>, ours: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Like applyBlock, but the block always ends up LAST (CODEOWNERS is last-match-wins). Returns `moved` when
+ * non-blank lines used to follow the block.
+ */
+export function placeBlockLast(existing: string | undefined, begin: string, end: string, bodyLines: string[], label: string): { text: string; moved: boolean } {
+  const block = [begin, ...bodyLines, end];
+  if (existing === undefined || existing === '') return { text: block.join('\n') + '\n', moved: false };
+  const crlf = isCrlf(existing);
+  const lines = toLf(existing).split('\n');
+  const at = findBlock(lines, begin, end, label);
+  if (!at) {
+    const base = toLf(existing);
+    const t = (base.endsWith('\n') ? base : base + '\n');
+    return { text: fromLf(t + (t.endsWith('\n\n') ? '' : '\n') + block.join('\n') + '\n', crlf), moved: false };
+  }
+  const before = lines.slice(0, at[0]);
+  const after = lines.slice(at[1] + 1);
+  const moved = after.some((l) => l.trim() !== '');
+  if (!moved) return { text: fromLf([...before, ...block].join('\n') + '\n', crlf), moved: false };
+  const rest = [...before, ...after];
+  while (rest.length > 0 && rest[rest.length - 1]!.trim() === '') rest.pop();
+  return { text: fromLf([...rest, '', ...block].join('\n') + '\n', crlf), moved: true };
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Generic merge: client scalars win, arrays are unioned (client first, deep-equal dedupe), objects merge recursively. */
+function mergeValue(client: unknown, ours: unknown): unknown {
+  if (Array.isArray(client) && Array.isArray(ours)) {
+    const out = [...client];
+    const seen = new Set(client.map((x) => JSON.stringify(x)));
+    for (const x of ours) {
+      const k = JSON.stringify(x);
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(structuredClone(x));
+      }
+    }
+    return out;
+  }
+  if (isObj(client) && isObj(ours)) {
+    const out: Record<string, unknown> = { ...client };
+    for (const [k, v] of Object.entries(ours)) out[k] = k in client ? mergeValue(client[k], v) : structuredClone(v);
+    return out;
+  }
+  return client;
+}
+
+const sameMatcher = (a: unknown, b: unknown): boolean => (a ?? null) === (b ?? null);
+
+/**
+ * Merges our settings into the client's. Keeps every existing key (see mergeValue). `hooks`: each of our hook entries
+ * is added unless the exact (event, matcher, command, if) tuple already exists; the same command under a different
+ * matcher or `if` does not count (the guard would not fire as intended) and is reported in `warnings`.
+ * `advisorModel` is only set when absent.
+ */
+export function mergeSettings(existing: Record<string, unknown>, ours: Record<string, unknown>, warnings: string[] = []): Record<string, unknown> {
   const out: Record<string, unknown> = structuredClone(existing);
   for (const [k, v] of Object.entries(ours)) {
     if (k === 'hooks' && isObj(v)) {
@@ -178,23 +248,29 @@ export function mergeSettings(existing: Record<string, unknown>, ours: Record<st
           throw new Error(`.claude/settings.json: hooks.${event} is not an array; fix it by hand`);
         }
         const list: unknown[] = existingGroups ?? [];
-        const have = hookCommands(list);
+        const entries = list.flatMap((g) => (isObj(g) && Array.isArray(g['hooks']) ? (g['hooks'] as unknown[]).filter(isObj).map((h) => ({ g, h })) : []));
         for (const g of groups as Record<string, unknown>[]) {
-          const missing = (g['hooks'] as Record<string, unknown>[]).filter((h) => !have.has(h['command'] as string));
-          if (missing.length > 0) {
-            list.push({ ...g, hooks: missing });
-            for (const h of missing) have.add(h['command'] as string);
+          const missing: Record<string, unknown>[] = [];
+          for (const h of g['hooks'] as Record<string, unknown>[]) {
+            const exact = entries.some((e) => sameMatcher(e.g['matcher'], g['matcher']) && e.h['command'] === h['command'] && (e.h['if'] ?? null) === (h['if'] ?? null));
+            if (exact) continue;
+            missing.push(h);
+            if (entries.some((e) => e.h['command'] === h['command'])) {
+              warnings.push(`.claude/settings.json: the client already has hook command ${JSON.stringify(h['command'])} in ${event} under a different matcher or "if"; ours was added as well`);
+            }
           }
+          if (missing.length > 0) list.push({ ...g, hooks: missing });
         }
         hooks[event] = list;
       }
       out['hooks'] = hooks;
+    } else if (k === 'advisorModel') {
+      if (!(k in out)) out[k] = structuredClone(v);
     } else if (!(k in out)) {
       out[k] = structuredClone(v);
-    } else if (isObj(out[k]) && isObj(v) && k !== 'advisorModel') {
-      out[k] = mergeSettings(out[k] as Record<string, unknown>, v);
+    } else {
+      out[k] = mergeValue(out[k], v);
     }
-    // otherwise: the client's value wins (advisorModel is only set when absent)
   }
   return out;
 }
@@ -246,8 +322,15 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const now = opts.now ?? new Date();
   const result: InstallResult = { written: [], unchanged: [], skipped: [], warnings: [] };
   const branch = opts.defaultBranch ?? 'main';
-  if (!opts.client.trim()) throw new Error('--client must not be empty');
-  if (!/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(branch)) throw new Error(`invalid default branch: ${JSON.stringify(branch)}`);
+  if (opts.client.length < 1 || opts.client.length > 100 || !opts.client.trim() || /[\x00-\x1f\x7f]/.test(opts.client)) {
+    throw new Error('invalid client: 1-100 characters, no control characters or newlines');
+  }
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(branch) || branch.includes('..') || branch.includes('//') || branch.includes('@{') ||
+    /[\/.]$/.test(branch) || branch.endsWith('.lock') || branch.split('/').some((c) => c.startsWith('.') || c.endsWith('.lock'))
+  ) {
+    throw new Error(`invalid default branch: ${JSON.stringify(branch)} (must be a valid git branch name)`);
+  }
   if (opts.owner !== undefined && !/^@[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(opts.owner)) {
     throw new Error(`invalid owner ${JSON.stringify(opts.owner)}: expected @user or @org/team`);
   }
@@ -332,7 +415,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
           throw new Error(`.claude/settings.json is not valid JSON, refusing to touch it: ${(e as Error).message}`);
         }
         if (!isObj(parsed)) throw new Error('.claude/settings.json is not a JSON object, refusing to touch it');
-        const merged = mergeSettings(parsed, JSON.parse(f.content) as Record<string, unknown>);
+        const merged = mergeSettings(parsed, JSON.parse(f.content) as Record<string, unknown>, result.warnings);
         content = JSON.stringify(merged) === JSON.stringify(parsed) ? existing.toString('utf8') : JSON.stringify(merged, null, 2) + '\n';
       }
       ops.push({ path: f.path, content: Buffer.from(content), managed: false });
@@ -341,7 +424,11 @@ export function installFactory(opts: InstallOptions): InstallResult {
       let content = f.content;
       if (existing !== undefined) {
         const text = existing.toString('utf8');
-        content = text.split('\n').some((l) => l.trim() === line) ? text : (text.endsWith('\n') || text === '' ? text : text + '\n') + f.content;
+        if (text.split('\n').some((l) => l.trim() === line)) content = text;
+        else {
+          const crlf = isCrlf(text);
+          content = (text.endsWith('\n') || text === '' ? text : text + (crlf ? '\r\n' : '\n')) + fromLf(f.content, crlf);
+        }
       }
       ops.push({ path: f.path, content: Buffer.from(content), managed: false });
     } else if (f.path === 'AGENTS.md') {
@@ -356,7 +443,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   // 4. workflow
   const wfPath = '.github/workflows/factory.yml';
   safePath(root, wfPath);
-  ops.push({ path: wfPath, content: Buffer.from(renderWorkflow(config, adapter)), managed: true, prevHash: prevFiles[wfPath] });
+  ops.push({ path: wfPath, content: Buffer.from(renderWorkflow(config, adapter, { pins: opts.pins })), managed: true, prevHash: prevFiles[wfPath] });
   managedPaths.push(wfPath);
 
   // 5. CLI bundle
@@ -367,7 +454,9 @@ export function installFactory(opts: InstallOptions): InstallResult {
     const coPath = '.github/CODEOWNERS';
     const existing = readExisting(safePath(root, coPath), coPath);
     const body = PROTECTED_OWNED_PATHS.map((p) => `${p} ${opts.owner}`);
-    ops.push({ path: coPath, content: Buffer.from(applyBlock(existing?.toString('utf8'), BEGIN_HASH, END_HASH, body, coPath)), managed: false });
+    const placed = placeBlockLast(existing?.toString('utf8'), BEGIN_HASH, END_HASH, body, coPath);
+    if (placed.moved) result.warnings.push(`${coPath}: client CODEOWNERS entries after the managed block were moved above it (CODEOWNERS is last-match-wins, the managed block must be last)`);
+    ops.push({ path: coPath, content: Buffer.from(placed.text), managed: false });
   } else {
     result.warnings.push('no --owner given: no CODEOWNERS written, protected paths (.factory, .claude, workflows, factory.yaml) rely on the workflow guard alone; add CODEOWNERS and require code-owner review');
   }
@@ -405,8 +494,9 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const mExisting = readExisting(manAbs, manifestOp.path);
   decided.push({ op: manifestOp, action: mExisting?.equals(manifestOp.content) ? 'unchanged' : 'write', abs: manAbs });
 
-  if (decided.some((d) => d.op.path === wfPath && d.action !== 'skip') && /uses: [\w./-]+@v\d/.test(decided.find((d) => d.op.path === wfPath)!.op.content.toString('utf8'))) {
-    result.warnings.push('workflow actions are pinned by tag: replace actions/checkout and actions/setup-node with full commit SHAs before production use (docs/onboarding.md)');
+  const stillTags = Object.values(PINNED_ACTIONS).filter((ref) => opts.pins?.[ref] === undefined);
+  if (stillTags.length > 0) {
+    result.warnings.push(`workflow actions are pinned by tag, not commit SHA: ${stillTags.join(', ')}; supply --pins <file.json> (docs/onboarding.md) before production use`);
   }
 
   // All validation is done; write.
