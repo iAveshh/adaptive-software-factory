@@ -5,6 +5,8 @@ import type { EvidenceFolder } from './folder.js';
 import { missingCheckpoints, requiredCheckpointsBefore } from '../checkpoints/checkpoints.js';
 import type { DeployRecord } from '../deploy/adapter.js';
 
+const RANK: Record<Tier, number> = { low: 0, medium: 1, high: 2 };
+
 export function requiredEvidence(tier: Tier, gates: Gate[]): string[] {
   const out = ['meta.json', 'spec.md', 'plan.md', 'test-output.txt', 'review.md', 'cost.json', 'checkpoints.json'];
   if (tier !== 'low') out.push('security.md');
@@ -17,7 +19,8 @@ function readNonEmpty(folder: EvidenceFolder, name: string): string | undefined 
   const p = join(folder.root, name);
   try {
     if (!existsSync(p) || statSync(p).size === 0) return undefined;
-    return readFileSync(p, 'utf8');
+    const text = readFileSync(p, 'utf8');
+    return text.trim() === '' ? undefined : text;
   } catch {
     return undefined;
   }
@@ -30,7 +33,7 @@ function readNonEmpty(folder: EvidenceFolder, name: string): string | undefined 
 function costOk(text: string): boolean {
   try {
     const v = JSON.parse(text) as { costUsd?: unknown } | null;
-    return typeof v?.costUsd === 'number' && Number.isFinite(v.costUsd);
+    return typeof v?.costUsd === 'number' && Number.isFinite(v.costUsd) && v.costUsd >= 0;
   } catch {
     return false;
   }
@@ -43,7 +46,29 @@ export function verifyEvidence(
   opts?: { exclude?: string[] },
 ): { complete: boolean; missing: string[] } {
   const exclude = new Set(opts?.exclude ?? []);
+  for (const n of exclude) {
+    if (n !== 'deploy.json') throw new Error(`verifyEvidence: only 'deploy.json' may be excluded, got '${n}'`);
+  }
   const missing = new Set<string>();
+
+  // Never trust the caller's tier alone: meta.json records the tier the change
+  // was created with. Verify against the stricter of the two.
+  const metaText = readNonEmpty(folder, 'meta.json');
+  if (metaText !== undefined) {
+    let metaTier: Tier | undefined;
+    try {
+      const t = (JSON.parse(metaText) as { tier?: unknown } | null)?.tier;
+      if (t === 'low' || t === 'medium' || t === 'high') metaTier = t;
+    } catch {
+      /* fall through */
+    }
+    if (metaTier === undefined) {
+      missing.add('meta.json (unreadable)');
+    } else if (metaTier !== tier) {
+      missing.add('meta.json (tier mismatch)');
+      if (RANK[metaTier] > RANK[tier]) tier = metaTier;
+    }
+  }
 
   for (const name of requiredEvidence(tier, gates)) {
     if (exclude.has(name)) continue;

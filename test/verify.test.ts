@@ -97,3 +97,38 @@ describe('requiredEvidence', () => {
     expect(requiredEvidence('low', ['deploy'])).toContain('deploy.json');
   });
 });
+
+describe('fix round 1', () => {
+  it('exclude only allows deploy.json', () => {
+    expect(() => verifyEvidence(fill('low'), 'low', [], { exclude: ['checkpoints.json'] })).toThrow(/deploy\.json/);
+    expect(() => verifyEvidence(fill('medium'), 'medium', [], { exclude: ['security.md'] })).toThrow(/deploy\.json/);
+  });
+  it('tier downgrade cannot pass', () => {
+    const f = fill('high', { skip: ['security.md'] });
+    const r = verifyEvidence(f, 'low', []);
+    expect(r.complete).toBe(false);
+    expect(r.missing).toEqual(['meta.json (tier mismatch)', 'security.md']);
+  });
+  it('arg stricter than meta also verified strictly', () => {
+    const r = verifyEvidence(fill('low'), 'high', []);
+    expect(r.missing).toContain('meta.json (tier mismatch)');
+    expect(r.missing).toContain('security.md');
+  });
+  it('corrupt meta.json is unreadable, no throw', () => {
+    const f = fill('low');
+    writeFileSync(join(f.root, 'meta.json'), '{bad');
+    expect(verifyEvidence(f, 'low', []).missing).toEqual(['meta.json (unreadable)']);
+    writeFileSync(join(f.root, 'meta.json'), '{"tier":"bogus"}');
+    expect(verifyEvidence(f, 'low', []).missing).toEqual(['meta.json (unreadable)']);
+  });
+  it('whitespace-only file is missing', () => {
+    const f = fill('low');
+    writeFileSync(join(f.root, 'plan.md'), ' \n\t ');
+    expect(verifyEvidence(f, 'low', []).missing).toEqual(['plan.md']);
+  });
+  it('negative costUsd is incomplete', () => {
+    const f = fill('low');
+    writeFileSync(join(f.root, 'cost.json'), '{"costUsd":-1}');
+    expect(verifyEvidence(f, 'low', []).missing).toEqual(['cost.json']);
+  });
+});
