@@ -14,7 +14,7 @@ Every ruling and decision taken while building Phase 1 and 1b, in the order they
 
 1. Work on branch `build/phase1` with a repo-local git identity; `main` holds docs only. Cost: rename the branch if wrong.
 2. The root `vitest.config.ts` excludes `sample-app/**` (avoids the root and sample-app suites colliding). Cost: none.
-3. The real `claude` JSON capture was replaced by a hand-written fixture using `total_cost_usd`, marked UNVERIFIED; verification is part of the owner acceptance run. Cost: `extractCost` returns null and acceptance fails loudly if the field name is wrong.
+3. The real `claude` JSON capture was replaced by a hand-written fixture using `total_cost_usd`, marked as not yet verified; verification is part of the owner acceptance run. Cost: `extractCost` returns null and acceptance fails loudly if the field name is wrong.
 4. The acceptance runbooks are written and their code parts (acceptance check, conformance) built and tested; EXECUTING them needs owner infrastructure and is an owner action. Cost: the "proven" claim waits on the owner run.
 5. `evidence verify` gets `--exclude deploy.json` so `deploy` can pre-check without `deploy.json`. Cost: a small API addition.
 6. Commits carry the `Co-Authored-By` trailer of the implementing model. Cost: none.
@@ -36,7 +36,7 @@ Every ruling and decision taken while building Phase 1 and 1b, in the order they
 22. Workflow rulings: config from the DEFAULT branch; the workflow creates and checks out `factory/<change-id>`; ticket text is fetched to a file and referenced by path; no `${{ }}` inside `run:`; secrets only in the harness step env; the deploy job runs on the PR branch in the protected environment (staging semantics; post-merge production is out of scope); a schedule trigger runs only the health job; adapters gain `ciSetup`. Cost: Phase 1 deploys before merge.
 23. The workflow never deletes or rewrites any ref except the run's own `refs/heads/factory/<id>`; every other suspicious ref is REPORT-ONLY (fail plus a comment); a failed post-run `ls-remote` fails closed. Cost: a stray agent branch stays on origin until a human deletes it.
 24. The third-party registry was built before the installer, so the installer pins from `third-party.json`. Cost: none.
-25. The acceptance runbook round 2 was accepted without a third re-review because a new lint guards the previously missed class (uncovered UNVERIFIED items). Cost: a wrong runbook command surfaces at execution.
+25. The acceptance runbook round 2 was accepted without a third re-review because a new lint guards the previously missed class (uncovered unverified items). Cost: a wrong runbook command surfaces at execution.
 26. Copilot adapter: no hooks shipped (payload shape unverified), no `--trust-folder`, no cost reporting (`{costUsd:0, reported:false}`), `harnessVersion` required, `ciSetup` as a function of the config, and the Copilot customisation paths protected for every harness. Cost: weaker posture than Claude Code; the guard is the enforcement.
 27. Final review: ONE fix wave by ONE fixer with designs decided by the controller, then ONE scoped re-review; no second wave; residual findings surface to the owner. Cost: the size of the wave; anything unfinished is reported, not hidden.
 
