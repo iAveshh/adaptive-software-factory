@@ -246,8 +246,8 @@ FR=""
 TDIR=""
 HARNESS_TIMEOUT=1800
 # Paths the agent must never change; nonexistent ones are fine as pathspecs.
-PROTECTED=(.factory .claude .github/workflows .github/actions factory.yaml CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS .github/dependabot.yml .github/dependabot.yaml .npmrc .gitattributes .gitmodules '.yarnrc*' bunfig.toml)
-PROTECTED_RE=$'\\t(\\\\.factory/|\\\\.claude/|\\\\.github/workflows/|\\\\.github/actions/|factory\\\\.yaml$|CODEOWNERS$|\\\\.github/CODEOWNERS$|docs/CODEOWNERS$|\\\\.github/dependabot\\\\.ya?ml$|\\\\.npmrc$|\\\\.gitattributes$|\\\\.gitmodules$|bunfig\\\\.toml$|\\\\.yarnrc[^/]*$)'
+PROTECTED=(.factory .claude .github/workflows .github/actions .github/skills .github/agents .github/hooks .github/copilot .github/instructions .agents .github/copilot-instructions.md .github/mcp.json .mcp.json factory.yaml CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS .github/dependabot.yml .github/dependabot.yaml .npmrc .gitattributes .gitmodules '.yarnrc*' bunfig.toml)
+PROTECTED_RE=$'\\t(\\\\.factory/|\\\\.claude/|\\\\.github/workflows/|\\\\.github/actions/|\\\\.github/(skills|agents|hooks|copilot|instructions)/|\\\\.agents/|\\\\.github/copilot-instructions\\\\.md$|\\\\.github/mcp\\\\.json$|\\\\.mcp\\\\.json$|factory\\\\.yaml$|CODEOWNERS$|\\\\.github/CODEOWNERS$|docs/CODEOWNERS$|\\\\.github/dependabot\\\\.ya?ml$|\\\\.npmrc$|\\\\.gitattributes$|\\\\.gitmodules$|bunfig\\\\.toml$|\\\\.yarnrc[^/]*$)'
 # TRUST MODEL: the workspace .git object database is untrusted after the first agent run. Trust anchors are captured
 # BEFORE any agent run, in shell variables only: the default-branch commit, the origin URL, .git/config, and the
 # blob ids of the protected files at BASE_SHA. Every later trusted read comes from an authenticated fresh repo.
@@ -313,10 +313,10 @@ rm_locks() {
 list_protected_files() {
   local p
   {
-    for p in .factory .claude .github/workflows .github/actions; do
+    for p in .factory .claude .github/workflows .github/actions .github/skills .github/agents .github/hooks .github/copilot .github/instructions .agents; do
       if [ -e "$p" ] || [ -L "$p" ]; then find -P "$p" \\( -type f -o -type l \\) -print0; fi
     done
-    for p in factory.yaml CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS .github/dependabot.yml .github/dependabot.yaml .npmrc .gitattributes .gitmodules bunfig.toml; do
+    for p in .github/copilot-instructions.md .github/mcp.json .mcp.json factory.yaml CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS .github/dependabot.yml .github/dependabot.yaml .npmrc .gitattributes .gitmodules bunfig.toml; do
       if [ -e "$p" ] || [ -L "$p" ]; then printf '%s\\0' "$p"; fi
     done
     find -P . -maxdepth 1 -name '.yarnrc*' \\( -type f -o -type l \\) -print0 | sed -z 's|^\\./||'
@@ -353,7 +353,7 @@ no_replace_refs() {
 # find -P never follows symlinks; only real dirs and files are touched, and a symlinked top-level path is skipped.
 chmod_protected() {
   local mode="$1" p
-  for p in .factory .claude; do
+  for p in .factory .claude .github/skills .github/agents .github/hooks .github/copilot .github/instructions .agents; do
     if [ -e "$p" ] && [ ! -L "$p" ]; then
       find -P "$p" -type d -exec chmod "$mode" {} +
       find -P "$p" -type f -exec chmod "$mode" {} +
@@ -549,7 +549,8 @@ run_harness() {
   guard_after || viol=1
   extract_trusted
   if [ "$rc" -ne 0 ]; then bad=1; fi
-  if ! node -e 'if (JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).is_error === true) process.exit(1)' "$result" 2> /dev/null; then bad=1; fi
+  # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
+  if ! node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");let o;try{o=[JSON.parse(t)]}catch{o=t.split("\\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));if(o.length===0||o.some((x)=>x.is_error===true||x.type==="error"||x.level==="error"))process.exit(1)' "$result" 2> /dev/null; then bad=1; fi
   if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
     if [ "$bad" -eq 0 ] && [ "$viol" -eq 0 ]; then
       echo "::error::cost record failed after a successful run"

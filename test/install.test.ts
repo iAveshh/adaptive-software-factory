@@ -6,7 +6,7 @@ import { parse } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { claudeCodeAdapter } from '../src/harness/claude-code.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
-import { loadConfig } from '../src/config/load.js';
+import { ConfigError, loadConfig } from '../src/config/load.js';
 import { getAdapter } from '../src/harness/index.js';
 import { installFactory } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
@@ -200,10 +200,8 @@ describe('installFactory: managed files', () => {
 });
 
 describe('installFactory: refusals', () => {
-  it('refuses copilot and cursor', () => {
-    for (const h of ['copilot', 'cursor'] as const) {
-      expect(() => installFactory({ ...base(repo(h)), harness: h })).toThrow(/adapter not implemented/);
-    }
+  it('refuses cursor', () => {
+    expect(() => installFactory({ ...base(repo('cursor')), harness: 'cursor' })).toThrow(/adapter not implemented/);
   });
 
   it('refuses a stale registry', () => {
@@ -409,5 +407,59 @@ describe('factory install CLI', () => {
     expect(r.stderr).toContain('adapter not implemented');
     expect(run(['--harness', 'claude-code', '--client', 'acme']).status).toBe(2);
     expect(run(['--harness', 'nope', '--target', d, '--client', 'a']).status).toBe(2);
+  });
+});
+
+describe('installFactory: copilot', () => {
+  const cp = (d: string) => ({ ...base(d), harness: 'copilot' as const });
+  it('succeeds with an unpinned placeholder that fails validation loudly, and warns', () => {
+    const d = repo('cp');
+    const r = installFactory({ ...cp(d), owner: '@acme/security' });
+    const text = read(d, 'factory.yaml');
+    expect(text).toContain('# TODO: pin the Copilot CLI version you tested');
+    expect(text).toContain('harnessVersion: "TODO-pin-the-version"');
+    expect(() => loadConfig(join(d, 'factory.yaml'))).toThrow(ConfigError);
+    expect(() => loadConfig(join(d, 'factory.yaml'))).toThrow(/harnessVersion/);
+    expect(r.warnings.join('\n')).toMatch(/harnessVersion is a placeholder; validate-config fails/);
+    const expected = ['.github/agents/reviewer.agent.md', '.github/copilot-instructions.md', 'AGENTS.md', ...readdirSync(join(CORE, 'skills')).map((s) => `.github/skills/${s}/SKILL.md`)];
+    for (const f of expected) expect(r.written, f).toContain(f);
+    expect(existsSync(join(d, '.claude'))).toBe(false);
+    expect(existsSync(join(d, '.github/hooks'))).toBe(false);
+    expect(existsSync(join(d, '.github/copilot'))).toBe(false);
+    const wf = read(d, '.github/workflows/factory.yml');
+    expect(wf).toContain('npm install -g @github/copilot@0.0.0');
+    expect(wf).toContain('COPILOT_GITHUB_TOKEN');
+  });
+  it('re-install after pinning renders the pinned version', () => {
+    const d = repo('cp2');
+    installFactory(cp(d));
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace('"TODO-pin-the-version"', '"1.2.3"'));
+    expect(loadConfig(join(d, 'factory.yaml')).harnessVersion).toBe('1.2.3');
+    const r = installFactory(cp(d));
+    expect(read(d, '.github/workflows/factory.yml')).toContain('npm install -g @github/copilot@1.2.3\n');
+    expect(r.warnings.join('\n')).not.toMatch(/placeholder/);
+  });
+  it('keeps a client copilot-instructions.md and appends the pointer once', () => {
+    const d = repo('cp3');
+    mkdirSync(join(d, '.github'), { recursive: true });
+    writeFileSync(join(d, '.github/copilot-instructions.md'), 'Client rules.\n');
+    installFactory(cp(d));
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace('"TODO-pin-the-version"', '"1.2.3"'));
+    installFactory(cp(d));
+    const t = read(d, '.github/copilot-instructions.md');
+    expect(t.startsWith('Client rules.\n')).toBe(true);
+    expect(t.match(/AGENTS\.md/g)).toHaveLength(1);
+  });
+  it('CODEOWNERS covers the copilot customisation paths for every harness; claude install writes none of them', () => {
+    const paths = ['/.github/skills/', '/.github/agents/', '/.github/hooks/', '/.github/copilot/', '/.github/copilot-instructions.md', '/.github/instructions/', '/.github/mcp.json', '/.mcp.json', '/.agents/'];
+    for (const h of ['copilot', 'claude-code'] as const) {
+      const d = repo(`co-${h}`);
+      installFactory({ ...base(d), harness: h, owner: '@acme/security' });
+      for (const p of paths) expect(read(d, '.github/CODEOWNERS'), p).toContain(`${p} @acme/security`);
+    }
+    const d = repo('co-claude');
+    installFactory(base(d));
+    expect(existsSync(join(d, '.github/skills'))).toBe(false);
+    expect(existsSync(join(d, '.github/agents'))).toBe(false);
   });
 });

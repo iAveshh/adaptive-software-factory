@@ -16,12 +16,17 @@ const config = factoryConfigSchema.parse({
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
 });
 const wf = parse(renderWorkflow(config, getAdapter('claude-code'))) as Obj;
-const stepRun = (job: string, id: string): string => (wf['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
+const stepRunIn = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
+const stepRun = (job: string, id: string): string => stepRunIn(wf, job, id);
 
 let root: string;
 let bundle: string;
 const FIXTURE = join(process.cwd(), 'test/fixtures/claude-run.json');
 const FACTORY_YAML = join(process.cwd(), 'test/fixtures/factory.valid.yaml');
+const wfCopilot = parse(renderWorkflow(
+  factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), harness: 'copilot', harnessVersion: '1.2.3' }),
+  getAdapter('copilot'),
+)) as Obj;
 
 /** Fake trusted CLI: logs calls, cycles next-stage over $STAGES. Used where the real CLI would need GitHub. */
 const FAKE_CLI = `
@@ -61,7 +66,7 @@ const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): str
 
 interface Scn { dir: string; work: string; origin: string; rt: string; log: string; env: NodeJS.ProcessEnv; run: (id: string, extra?: NodeJS.ProcessEnv, mutate?: (script: string) => string) => number; out: () => string }
 
-function scenario(name: string, cliContent: 'real' | 'fake', claude: string, extraEnv: NodeJS.ProcessEnv = {}, opts: { preBranch?: boolean; setup?: string } = {}): Scn {
+function scenario(name: string, cliContent: 'real' | 'fake', claude: string, extraEnv: NodeJS.ProcessEnv = {}, opts: { preBranch?: boolean; setup?: string; copilot?: boolean } = {}): Scn {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const work = join(dir, 'work');
@@ -76,7 +81,8 @@ function scenario(name: string, cliContent: 'real' | 'fake', claude: string, ext
   mkdirSync(join(work, '.claude'));
   if (cliContent === 'real') copyFileSync(bundle, join(work, '.factory/factory.mjs'));
   else writeFileSync(join(work, '.factory/factory.mjs'), FAKE_CLI);
-  copyFileSync(FACTORY_YAML, join(work, 'factory.yaml'));
+  if (opts.copilot) writeFileSync(join(work, 'factory.yaml'), readFileSync(FACTORY_YAML, 'utf8').replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
+  else copyFileSync(FACTORY_YAML, join(work, 'factory.yaml'));
   writeFileSync(join(work, '.claude/settings.json'), '{}\n');
   sh(work, 'git add -A && git commit -qm init && git push -q origin main');
   if (opts.setup) sh(work, opts.setup);
@@ -89,9 +95,9 @@ case "$*" in
 esac
 exit 0
 `);
-  writeFileSync(join(bin, 'claude'), `#!/bin/bash\n${claude}\n`);
+  writeFileSync(join(bin, opts.copilot ? 'copilot' : 'claude'), `#!/bin/bash\n${claude}\n`);
   chmodSync(join(bin, 'gh'), 0o755);
-  chmodSync(join(bin, 'claude'), 0o755);
+  chmodSync(join(bin, opts.copilot ? 'copilot' : 'claude'), 0o755);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${bin}:${process.env['PATH']}`,
@@ -109,7 +115,7 @@ exit 0
       const cur = { ...env, ...over };
       for (const l of readFileSync(env['GITHUB_ENV']!, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) cur[l.slice(0, i)] = l.slice(i + 1); }
       if (cur['FACTORY_SKIP'] === '1' && step !== 'config' && step !== 'resolve') return 0;
-      const r = spawnSync('bash', ['-c', step === 'harness' ? mutate(stepRun(id, step)) : stepRun(id, step)], { cwd: work, env: cur, encoding: 'utf8' });
+      const r = spawnSync('bash', ['-c', step === 'harness' ? mutate(stepRunIn(opts.copilot ? wfCopilot : wf, id, step)) : stepRunIn(opts.copilot ? wfCopilot : wf, id, step)], { cwd: work, env: cur, encoding: 'utf8' });
       writeFileSync(join(dir, `${step}.out`), r.stdout + r.stderr);
       if (r.status !== 0) { if (process.env['WFDEBUG']) console.log(step, r.stdout, r.stderr); return r.status ?? 99; }
     }
@@ -130,6 +136,35 @@ describe('executed workflow scripts', () => {
     expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123 });
     expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('stage=deploy');
     expect(logOf(s)).toContain('gh auth setup-git');
+  });
+
+  it('(i-copilot) a stub copilot prints one JSONL line: job passes, cost recorded as unreported', () => {
+    const s = scenario('fresh-cp', 'real',
+      'echo "copilot $*" >> "$LOG"; mkdir -p factory-evidence/issue-1; echo spec > factory-evidence/issue-1/spec.md; echo \'{"type":"assistant.message","content":"ok"}\'',
+      {}, { copilot: true });
+    expect(s.run('run')).toBe(0);
+    expect(s.out()).toContain('stage await-spec-approval');
+    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0, reported: false });
+    const log = logOf(s);
+    expect(log).toContain('--no-ask-user');
+    expect(log).toContain('--deny-tool shell(git push --force:*)');
+    expect(log).toContain('shell(gh pr merge:*)');
+    expect(log).not.toContain('--trust-folder');
+  });
+
+  it('(i-copilot-b) a copilot run whose stdout is not JSONL fails the job', () => {
+    const s = scenario('bad-cp', 'real', 'echo "Segmentation fault"', {}, { copilot: true });
+    expect(s.run('run')).not.toBe(0);
+  });
+
+  it('(i-copilot-c) a protected copilot skills dir edited by the agent is rewound and fails the job', () => {
+    const s = scenario('tamper-cp', 'real',
+      'mkdir -p .github/skills/x; echo evil > .github/skills/x/SKILL.md; git add .github; git commit -qm evil; git push -q origin HEAD; echo \'{"type":"a"}\'',
+      {}, { copilot: true });
+    expect(s.run('run')).not.toBe(0);
+    expect(s.out()).toContain('protected');
+    expect(remoteRef(s)).toBe('');
+    expect(existsSync(join(s.work, '.github/skills/x'))).toBe(false);
   });
 
   it('(ii) agent editing the in-tree CLI is rewound and fails the job', () => {

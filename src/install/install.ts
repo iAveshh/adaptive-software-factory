@@ -24,7 +24,13 @@ export const END_HASH = '# END adaptive-factory';
 export const PROTECTED_OWNED_PATHS = [
   '/.factory/', '/.claude/', '/.github/workflows/', '/.github/actions/', '/.github/CODEOWNERS',
   '/factory.yaml', '/CODEOWNERS', '/docs/CODEOWNERS',
+  // Workspace-writable customisation a Copilot (or other) run loads: skills, agents, hooks, instructions, MCP.
+  '/.github/skills/', '/.github/agents/', '/.github/hooks/', '/.github/copilot/', '/.github/copilot-instructions.md',
+  '/.github/instructions/', '/.github/mcp.json', '/.mcp.json', '/.agents/',
 ] as const;
+
+/** In-memory stand-in for the unpinned scaffold placeholder, so the install can still render. The CI install of it fails loudly. */
+const UNPINNED_VERSION = '0.0.0';
 
 export interface InstallOptions {
   target: string;
@@ -285,7 +291,9 @@ function scaffold(client: string, harness: Harness, branch: string, entries: Thi
 # This file is protected: the workflow always reads it from the default branch, never from a PR.
 client: ${q(client)}
 harness: ${harness}
-stack:
+${harness === 'copilot' ? `# TODO: pin the Copilot CLI version you tested (exact semver). validate-config fails until you do; then re-run \`factory install\` to refresh the workflow.
+harnessVersion: "TODO-pin-the-version"
+` : ''}stack:
   language: typescript   # TODO: the client's primary language
   testCommand: npm test  # TODO: the command that runs the full test suite
   # buildCommand: npm run build   # TODO: optional build command
@@ -350,7 +358,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
     result.warnings.push('target is not a git work tree; run git init (or point --target at a checkout) before committing');
   }
 
-  const adapter = getAdapter(opts.harness); // throws for copilot/cursor
+  const adapter = getAdapter(opts.harness); // throws for cursor
 
   const registryPath = opts.registryPath ?? join(factoryRoot(), 'third-party.json');
   const registry = loadRegistry(registryPath);
@@ -376,7 +384,12 @@ export function installFactory(opts: InstallOptions): InstallResult {
   let config: FactoryConfig;
   if (cfgExisting === undefined) {
     const text = scaffold(opts.client, opts.harness, branch, shipped);
-    config = factoryConfigSchema.parse(parseYaml(text));
+    const parsed = parseYaml(text) as Record<string, unknown>;
+    if (opts.harness === 'copilot') {
+      parsed['harnessVersion'] = UNPINNED_VERSION;
+      result.warnings.push('factory.yaml: harnessVersion is a placeholder; validate-config fails until you pin the Copilot CLI version you tested, then re-run the install (the generated workflow installs @github/copilot@0.0.0 until then and fails)');
+    }
+    config = factoryConfigSchema.parse(parsed);
     ops.push({ path: 'factory.yaml', content: Buffer.from(text), managed: false });
   } else {
     config = loadConfig(cfgAbs);
@@ -419,7 +432,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
         content = JSON.stringify(merged) === JSON.stringify(parsed) ? existing.toString('utf8') : JSON.stringify(merged, null, 2) + '\n';
       }
       ops.push({ path: f.path, content: Buffer.from(content), managed: false });
-    } else if (f.path === 'CLAUDE.md') {
+    } else if (f.path === 'CLAUDE.md' || f.path === '.github/copilot-instructions.md') {
       const line = f.content.trim();
       let content = f.content;
       if (existing !== undefined) {
@@ -458,7 +471,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
     if (placed.moved) result.warnings.push(`${coPath}: client CODEOWNERS entries after the managed block were moved above it (CODEOWNERS is last-match-wins, the managed block must be last)`);
     ops.push({ path: coPath, content: Buffer.from(placed.text), managed: false });
   } else {
-    result.warnings.push('no --owner given: no CODEOWNERS written, protected paths (.factory, .claude, workflows, factory.yaml) rely on the workflow guard alone; add CODEOWNERS and require code-owner review');
+    result.warnings.push('no --owner given: no CODEOWNERS written, protected paths (.factory, .claude, workflows, factory.yaml, harness customisation dirs) rely on the workflow guard alone; add CODEOWNERS and require code-owner review');
   }
 
   // Decide skip/write per op (local-edit detection for managed files), then build the manifest.

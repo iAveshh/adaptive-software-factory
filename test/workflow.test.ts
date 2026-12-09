@@ -242,11 +242,11 @@ describe('harness step', () => {
     }
   });
   it('claude-code ciSetup pins the install and checks the minimum version', () => {
-    expect(claudeCodeAdapter.ciSetup![0]).toBe(`npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`);
+    expect((claudeCodeAdapter.ciSetup as string[])[0]).toBe(`npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`);
     expect(CLAUDE_CODE_VERSION).toBe('2.1.319');
   });
   it('version check line passes at/above and fails below minVersion', () => {
-    const line = claudeCodeAdapter.ciSetup![1]!;
+    const line = (claudeCodeAdapter.ciSetup as string[])[1]!;
     const dir = mkdtempSync(join(tmpdir(), 'fakeclaude-'));
     const run = (v: string): number => {
       const f = join(dir, 'claude');
@@ -328,7 +328,12 @@ describe('trusted CLI and protected paths (static)', () => {
   it('guards protected paths against a captured BASE_SHA, with hardened git', () => {
     for (const job of ['run', 'deploy']) {
       const r = harnessStep(job)['run'] as string;
-      for (const p of ['.factory', '.claude', '.github/workflows', 'factory.yaml', 'CODEOWNERS', '.github/CODEOWNERS', '.npmrc', '.gitattributes', '.gitmodules', '.yarnrc*', 'bunfig.toml', '.github/actions', '.github/dependabot.yml', 'docs/CODEOWNERS']) expect(r).toContain(p);
+      for (const p of ['.factory', '.claude', '.github/workflows', 'factory.yaml', 'CODEOWNERS', '.github/CODEOWNERS', '.npmrc', '.gitattributes', '.gitmodules', '.yarnrc*', 'bunfig.toml', '.github/actions', '.github/dependabot.yml', 'docs/CODEOWNERS', '.github/skills', '.github/agents', '.github/hooks', '.github/copilot', '.github/copilot-instructions.md', '.github/instructions', '.github/mcp.json', '.mcp.json', '.agents']) expect(r).toContain(p);
+      // the tree-listing regex and the lock/list loops cover the same paths
+      expect(r).toContain('(skills|agents|hooks|copilot|instructions)/');
+      expect(r).toContain('copilot-instructions\\\\.md$');
+      expect(r).toContain('\\\\.mcp\\\\.json$');
+      expect(r).toContain('for p in .factory .claude .github/skills .github/agents .github/hooks .github/copilot .github/instructions .agents; do');
       expect(r).toContain('BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"');
       expect(r).toContain('fgit cat-file blob "$BASE_SHA:.factory/factory.mjs"');
       expect(r).toContain('fgit cat-file blob "$BASE_SHA:factory.yaml"');
