@@ -35,7 +35,7 @@ const RUN_IF = [
     " || github.event.comment.author_association == 'COLLABORATOR'))",
 ].join(' || ');
 
-const checkout = (): Step => ({ uses: PINNED_ACTIONS['actions/checkout'], with: { 'fetch-depth': 0 } });
+const checkout = (): Step => ({ uses: PINNED_ACTIONS['actions/checkout'], with: { 'fetch-depth': 0, 'persist-credentials': false } });
 const setupNode = (): Step => ({ uses: PINNED_ACTIONS['actions/setup-node'], with: { 'node-version': 20 } });
 
 const EVENT_ENV = {
@@ -50,7 +50,7 @@ function prepSteps(adapter: HarnessAdapter, withStale: boolean): Step[] {
     setupNode(),
     {
       id: 'config', name: 'Take factory.yaml from the default branch',
-      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' },
+      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}' },
       run: CONFIG_SCRIPT,
     },
     {
@@ -97,6 +97,7 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, script: (cm
       // exposed under the secret's own name (ANTHROPIC_API_KEY for claude-code).
       [adapter.ciSecretName]: `\${{ secrets.${adapter.ciSecretName} }}`,
       GH_TOKEN: '${{ github.token }}',
+      DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
       FACTORY_CONFIG: `${TEMP}/factory.yaml`,
       FACTORY_STATE_DIR: TEMP,
       FACTORY_TICKET: `${TEMP}/ticket.md`,
@@ -120,7 +121,12 @@ export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter): 
     },
     permissions: { contents: 'write', 'pull-requests': 'write', issues: 'write' },
     concurrency: {
-      group: "factory-${{ github.event.issue.number || github.event.pull_request.number || 'health' }}",
+      // Keyed on the change id. issue_comment payloads do not carry the PR head ref, so there the group is the PR
+      // number (pr-<n>) and may not serialise against runs keyed on the head ref; see docs/workflow.md.
+      group:
+        "factory-${{ github.event_name == 'schedule' && 'health' || github.event.pull_request.head.ref || " +
+        "(github.event.issue.pull_request && format('pr-{0}', github.event.issue.number)) || " +
+        "format('factory/issue-{0}', github.event.issue.number) }}",
       'cancel-in-progress': false,
     },
     jobs: {
@@ -145,7 +151,10 @@ export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter): 
         permissions: { contents: 'read' },
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 5,
-        steps: [checkout(), setupNode(), { name: 'Validate factory config', run: HEALTH_SCRIPT }],
+        steps: [
+          checkout(), setupNode(),
+          { name: 'Validate factory config', env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' }, run: HEALTH_SCRIPT },
+        ],
       },
     },
   };

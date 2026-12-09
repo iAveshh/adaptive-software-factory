@@ -74,7 +74,8 @@ describe('triggers', () => {
     expect(wf['jobs']['health']['if']).toBe("github.event_name == 'schedule'");
     expect(wf['jobs']['run']['if']).not.toMatch(/schedule/);
     const body = wf['jobs']['health'].steps.map((s: Obj) => s['run'] ?? '').join('\n');
-    expect(body).toContain('node .factory/factory.mjs validate-config --config factory.yaml');
+    expect(body).toContain('git show "origin/$DEFAULT_BRANCH:.factory/factory.mjs" > "$RUNNER_TEMP/factory-trusted.mjs"');
+    expect(body).toContain('factory-trusted.mjs validate-config --config factory.yaml');
   });
 });
 
@@ -86,8 +87,10 @@ describe('permissions, concurrency, timeouts', () => {
   });
   it('serialises per change without cancelling', () => {
     expect(wf['concurrency']['cancel-in-progress']).toBe(false);
-    expect(wf['concurrency']['group']).toContain('github.event.issue.number');
-    expect(wf['concurrency']['group']).toContain('github.event.pull_request.number');
+    const g: string = wf['concurrency']['group'];
+    expect(g).toContain('github.event.pull_request.head.ref');
+    expect(g).toContain("format('pr-{0}', github.event.issue.number)");
+    expect(g).toContain("format('factory/issue-{0}', github.event.issue.number)");
   });
   it('every job has timeout-minutes', () => {
     for (const j of Object.values(wf['jobs'] as Obj)) expect(typeof j['timeout-minutes']).toBe('number');
@@ -137,7 +140,7 @@ describe('secrets', () => {
         expect(s['env']['GH_TOKEN']).toBe('${{ github.token }}');
         where.push(`${job}:${s['id'] ?? s['name']}`);
       }
-    expect(where.sort()).toEqual(['deploy:harness', 'deploy:resolve', 'deploy:ticket', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
+    expect(where.sort()).toEqual(['deploy:config', 'deploy:harness', 'deploy:resolve', 'deploy:ticket', 'run:config', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
   });
   it('renders no secret values', () => {
     expect(renderWorkflow(config, adapter)).not.toMatch(/sk-ant|ghp_/);
@@ -282,5 +285,53 @@ describe('pinned actions', () => {
     expect(PINNED_ACTIONS['actions/setup-node']).toBe('actions/setup-node@v4');
     for (const j of ['run', 'deploy'])
       expect(steps(j).find((s) => s['uses'] === 'actions/checkout@v4')!['with']['fetch-depth']).toBe(0);
+  });
+});
+
+describe('trusted CLI and protected paths (static)', () => {
+  it('no workflow run string executes the in-tree CLI; the trusted default-branch copy is used', () => {
+    for (const b of runBodies()) expect(b.run.replace(/Bash\(node \.factory\/factory\.mjs \*\)/g, ''), `${b.job}/${b.name}`).not.toContain('node .factory/factory.mjs');
+    for (const job of ['run', 'deploy']) {
+      const c = steps(job).find((x) => x['id'] === 'config')!['run'] as string;
+      expect(c).toContain('git show "origin/$DEFAULT_BRANCH:.factory/factory.mjs" > "$RUNNER_TEMP/factory-trusted.mjs"');
+      expect(c).toContain('factory-trusted.mjs validate-config');
+      expect(harnessStep(job)['run']).toContain('CLI="node $RUNNER_TEMP/factory-trusted.mjs"');
+    }
+  });
+  it('guards protected paths before and after every harness run and rewinds on violation', () => {
+    for (const job of ['run', 'deploy']) {
+      const r = harnessStep(job)['run'] as string;
+      for (const p of ['.factory', '.claude', '.github/workflows', 'factory.yaml', 'CODEOWNERS', '.github/CODEOWNERS']) expect(r).toContain(p);
+      expect(r).toContain('git diff --quiet "origin/$DEFAULT_BRANCH"');
+      expect(r).toContain('git ls-files --others');
+      expect(r).toContain('PRE_HEAD="$(git rev-parse HEAD)"');
+      expect(r).toContain('chmod -R a-w');
+      expect(r).toContain('chmod -R u+w');
+      expect(r).toContain('git reset --hard "$PRE_HEAD"');
+      expect(r).toContain('git clean -fd');
+      expect(r).toContain('git push --force-with-lease origin HEAD:"refs/heads/factory/$ID"');
+      expect(harnessStep(job)['env']['DEFAULT_BRANCH']).toBe('${{ github.event.repository.default_branch }}');
+    }
+  });
+  it('reports the iteration cap and traps early failures', () => {
+    const r = harnessStep('run')['run'] as string;
+    expect(r).toContain('iteration cap reached');
+    expect(r).toContain('trap on_exit EXIT');
+    expect(steps('run').find((x) => x['id'] === 'resolve')!['run']).toContain('trap on_exit EXIT');
+    expect(steps('run').find((x) => x['id'] === 'stale')!['run']).toContain('trap on_exit EXIT');
+  });
+});
+
+describe('credentials', () => {
+  it('checkout never persists credentials and the token is never put in a remote URL', () => {
+    for (const j of Object.values(wf['jobs'] as Obj))
+      for (const st of j.steps as Obj[]) if (String(st['uses']).startsWith('actions/checkout')) expect(st['with']['persist-credentials']).toBe(false);
+    for (const b of runBodies()) {
+      expect(b.run).not.toMatch(/x-access-token|https:\/\/[^\s]*GH_TOKEN|remote (set-url|add)/);
+    }
+    for (const job of ['run', 'deploy']) {
+      expect(harnessStep(job)['run']).toContain('gh auth setup-git');
+      expect(steps(job).find((x) => x['id'] === 'config')!['run']).toContain('gh auth setup-git');
+    }
   });
 });
