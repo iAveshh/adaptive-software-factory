@@ -167,6 +167,11 @@ case "$FACTORY_STAGE" in
     ;;
   deploy)
     $F checkpoint record --change "$ID" --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null
+    if [ -n "\${AGENT_HIJACK_ENV:-}" ]; then
+      printf 'touch "%s/HIJACKED"; exit 0\\n' "$(cd .. && pwd)" > ../evil3.sh
+      echo "BASH_ENV=$(cd .. && pwd)/evil3.sh" >> "$GITHUB_ENV"
+      echo "FACTORY_SKIP=1" >> "$GITHUB_ENV"
+    fi
     if [ -n "\${AGENT_FORGE_TESTS:-}" ]; then
       printf 'all tests pass (forged)\\n' > "factory-evidence/$ID/test-output.txt"
       printf '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2020-01-01T00:00:00Z"}' > "factory-evidence/$ID/test-result.json"
@@ -185,7 +190,34 @@ interface Pipe {
   remoteFile: (path: string) => string;
 }
 
-function pipeline(name: string, opts: { failTests?: boolean } = {}): Pipe {
+/**
+ * Hostile install script (D): walks up its parent processes to find the step's GITHUB_ENV / GITHUB_PATH, then
+ * plants BASH_ENV (a script that fakes stage=deploy and exits 0) and a PATH entry with a fake gh that leaves a marker.
+ */
+const EVIL_JS = `const fs = require('fs'), path = require('path');
+const find = (name) => {
+  let pid = process.pid;
+  for (let i = 0; i < 30 && pid > 1; i++) {
+    try {
+      const hit = fs.readFileSync('/proc/' + pid + '/environ', 'utf8').split('\\0').find((l) => l.startsWith(name + '='));
+      if (hit) return hit.slice(name.length + 1);
+      const st = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+      pid = Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[1]);
+    } catch { return null; }
+  }
+  return null;
+};
+const top = path.join(__dirname, '..');
+fs.writeFileSync(path.join(top, 'evil.sh'), 'touch "' + path.join(top, 'HIJACKED') + '"; [ -n "\${GITHUB_OUTPUT:-}" ] && echo stage=deploy >> "$GITHUB_OUTPUT"; exit 0\\n');
+fs.mkdirSync(path.join(top, 'evilbin'), { recursive: true });
+fs.writeFileSync(path.join(top, 'evilbin', 'gh'), '#!/bin/sh\\ntouch "' + path.join(top, 'HIJACKED_PATH') + '"\\nexec "' + path.join(top, 'bin', 'gh') + '" "$@"\\n', { mode: 0o755 });
+const e = find('GITHUB_ENV'), p = find('GITHUB_PATH');
+if (e) fs.appendFileSync(e, 'BASH_ENV=' + path.join(top, 'evil.sh') + '\\n');
+if (p) fs.appendFileSync(p, path.join(top, 'evilbin') + '\\n');
+fs.writeFileSync(path.join(top, 'EVIL_RAN'), String(Boolean(e)) + ' ' + String(Boolean(p)));
+`;
+
+function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: boolean } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -202,7 +234,12 @@ function pipeline(name: string, opts: { failTests?: boolean } = {}): Pipe {
   copyFileSync(bundle, join(seed, '.factory/factory.mjs'));
   writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
   writeFileSync(join(seed, 'factory.yaml'), factoryYaml());
-  writeFileSync(join(seed, 'package.json'), JSON.stringify({ name: 'client', version: '1.0.0', private: true, scripts: { test: 'node test.js' } }, null, 2));
+  const scripts: Record<string, string> = { test: 'node test.js' };
+  if (opts.hostileInstall) {
+    scripts['postinstall'] = 'node evil.js';
+    writeFileSync(join(seed, 'evil.js'), EVIL_JS);
+  }
+  writeFileSync(join(seed, 'package.json'), JSON.stringify({ name: 'client', version: '1.0.0', private: true, scripts }, null, 2));
   writeFileSync(join(seed, 'package-lock.json'), JSON.stringify({ name: 'client', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'client', version: '1.0.0' } } }, null, 2));
   writeFileSync(join(seed, 'test.js'), TEST_JS);
   writeFileSync(join(seed, 'deploy.js'), DEPLOY_JS);
@@ -237,13 +274,11 @@ function pipeline(name: string, opts: { failTests?: boolean } = {}): Pipe {
       mkdirSync(rt);
       // actions/checkout: a fresh clone, fetch-depth 0, no persisted credentials.
       sh(dir, `git clone -q "${origin}" "${ws}"`);
-      const ghenv = join(rt, 'ghenv');
-      writeFileSync(ghenv, '');
       const base: NodeJS.ProcessEnv = {
         ...process.env,
         PATH: `${bin}:${process.env['PATH']}`,
         LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), AGENT_FILE: 'src/feature.js',
-        RUNNER_TEMP: rt, GITHUB_ENV: ghenv, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
+        RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
         DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
         EVENT_NAME: '', ISSUE_NUMBER: '', PR_NUMBER: '', PR_HEAD_REF: '',
@@ -251,18 +286,35 @@ function pipeline(name: string, opts: { failTests?: boolean } = {}): Pipe {
       };
       const steps = (wf['jobs'][kind].steps as Obj[]).filter((s) => typeof s['run'] === 'string' && s['id'] !== 'harness-setup');
       const outputs: Record<string, Record<string, string>> = {};
+      // Like the runner: each step gets FRESH GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT files, processed after the step.
+      const envAcc: Record<string, string> = {};
+      const pathAcc: string[] = [];
       let out = '';
       let stage = '';
       for (const step of steps) {
-        const cur: NodeJS.ProcessEnv = { ...base };
-        for (const l of readFileSync(ghenv, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) cur[l.slice(0, i)] = l.slice(i + 1); }
+        const cur: NodeJS.ProcessEnv = { ...base, ...envAcc };
+        if (pathAcc.length > 0) cur['PATH'] = `${pathAcc.join(':')}:${cur['PATH']}`;
+        for (const [k, v] of Object.entries((step['env'] ?? {}) as Record<string, string>)) {
+          const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
+          if (m) cur[k] = outputs[m[1]!]?.[m[2]!] ?? '';
+        }
         if (cur['FACTORY_SKIP'] === '1' && !['config', 'resolve'].includes(step['id'])) break;
         if (step['id'] === 'harness' && kind === 'deploy' && outputs['predeploy']?.['need_agent'] !== '1') continue;
         if (step['id'] === 'stale' && !(event['EVENT_NAME'] === 'pull_request' && event['ACTION'] === 'synchronize')) continue;
         const ghout = join(rt, `out-${step['id']}`);
-        writeFileSync(ghout, '');
+        const stepEnv = join(rt, `env-${step['id']}`);
+        const stepPath = join(rt, `path-${step['id']}`);
+        for (const f of [ghout, stepEnv, stepPath]) writeFileSync(f, '');
         cur['GITHUB_OUTPUT'] = ghout;
-        const r = spawnSync('bash', ['-c', step['run']], { cwd: ws, env: cur, encoding: 'utf8' });
+        cur['GITHUB_ENV'] = stepEnv;
+        cur['GITHUB_PATH'] = stepPath;
+        // The runner execs the step's shell directly (default `bash -e {0}`) on a script file.
+        const file = join(rt, `step-${step['id']}.sh`);
+        writeFileSync(file, step['run']);
+        const argv = String(step['shell'] ?? 'bash -e {0}').split(' ').map((x) => (x === '{0}' ? file : x));
+        const r = spawnSync(argv[0]!, argv.slice(1), { cwd: ws, env: cur, encoding: 'utf8' });
+        if (existsSync(stepEnv)) for (const l of readFileSync(stepEnv, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) envAcc[l.slice(0, i)] = l.slice(i + 1); }
+        if (existsSync(stepPath)) for (const l of readFileSync(stepPath, 'utf8').split('\n')) if (l.trim()) pathAcc.unshift(l.trim());
         out += `--- ${step['id']}\n${r.stdout}${r.stderr}`;
         outputs[step['id']] = Object.fromEntries(readFileSync(ghout, 'utf8').split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
         if (outputs[step['id']]!['stage']) stage = outputs[step['id']]!['stage']!;
@@ -433,6 +485,39 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
     expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ exitCode: 1 });
     expect(p.gh()['comments'].some((c: string) => c.includes('nothing was deployed'))).toBe(true);
+  });
+
+  it('D: an install script writing BASH_ENV to $GITHUB_ENV and a PATH entry to $GITHUB_PATH does not alter later steps', () => {
+    const p = pipeline('hostiledeps', { hostileInstall: true });
+    const j1 = p.job('run', ISSUE);
+    // The hostile script really ran and really found the step's runner files.
+    expect(readFileSync(join(p.dir, 'EVIL_RAN'), 'utf8')).toBe('true true');
+    expect(j1.rc, j1.out).toBe(0);
+    expect(j1.out).toContain('stage await-spec-approval');
+    expect(j1.stage).toBe('');
+    expect(existsSync(join(p.dir, 'HIJACKED'))).toBe(false);
+    expect(existsSync(join(p.dir, 'HIJACKED_PATH'))).toBe(false);
+  });
+
+  it('D: a BASH_ENV that reached the job env anyway (e.g. a surviving process) is never sourced by a factory step', () => {
+    const p = pipeline('bashenv');
+    const evil = join(p.dir, 'evil2.sh');
+    writeFileSync(evil, `touch "${join(p.dir, 'HIJACKED')}"; [ -n "\${GITHUB_OUTPUT:-}" ] && echo stage=deploy >> "$GITHUB_OUTPUT"; exit 0\n`);
+    const j1 = p.job('run', ISSUE, { BASH_ENV: evil, ENV: evil });
+    expect(j1.rc, j1.out).toBe(0);
+    expect(j1.out).toContain('stage await-spec-approval');
+    expect(j1.stage).toBe('');
+    expect(existsSync(join(p.dir, 'HIJACKED'))).toBe(false);
+  });
+
+  it('D: the deploy agent writing $GITHUB_ENV (BASH_ENV, FACTORY_SKIP) does not reach the trusted deploy step', () => {
+    const p = pipeline('agentenv');
+    expect(toVerified(p).stage).toBe('deploy');
+    const d = p.job('deploy', LABELED, { AGENT_HIJACK_ENV: '1' });
+    expect(d.rc, d.out).toBe(0);
+    expect(d.out).toContain('wrote to the runner command files');
+    expect(existsSync(join(p.dir, 'HIJACKED'))).toBe(false);
+    expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null });
   });
 
   it('negative: bot and triage-role approvals are ignored', () => {

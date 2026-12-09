@@ -68,6 +68,37 @@ const TCLI = `tcli() {
 }
 `;
 
+/**
+ * The runner's per-step command files. Untrusted code (the agent, install scripts, tests, the deploy command) runs
+ * inside our steps with the same UID and can find these paths (e.g. in /proc/<parent>/environ) even when they are
+ * removed from its own env. A line such as BASH_ENV=..., LD_PRELOAD=... or a GITHUB_PATH entry would hijack every
+ * LATER step. So each untrusted execution is bracketed: rf_snap stores the files' contents in shell variables, and
+ * rf_restore replaces each file (new inode) with that content. Returns 1 when a file had been changed.
+ */
+const RUNNER_FILES = `RF_VARS=(GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY)
+declare -A RF_SNAP=()
+rf_snap() {
+  local v p
+  for v in "\${RF_VARS[@]}"; do
+    p="\${!v:-}"
+    if [ -n "$p" ] && [ -f "$p" ] && [ ! -L "$p" ]; then RF_SNAP[$v]="$(cat -- "$p"; echo x)"; else RF_SNAP[$v]="x"; fi
+  done
+}
+rf_restore() {
+  local v p was changed=0
+  for v in "\${RF_VARS[@]}"; do
+    p="\${!v:-}"
+    [ -n "$p" ] || continue
+    was="\${RF_SNAP[$v]-x}"
+    if [ -L "$p" ] || [ "$(cat -- "$p" 2> /dev/null; echo x)" != "$was" ]; then changed=1; fi
+    rm -f -- "$p"
+    printf '%s' "\${was%x}" > "$p"
+  done
+  if [ "$changed" -ne 0 ]; then echo "::warning::untrusted code wrote to the runner command files; they were restored"; fi
+  return "$changed"
+}
+`;
+
 /** Best-effort generic failure comment on exit; never masks the exit code, carries no untrusted data. */
 const TRAP = `COMMENTED=""
 LOCKED=""
@@ -239,7 +270,7 @@ export GH_REPO="$GITHUB_REPOSITORY"
 gh auth setup-git
 ID="$FACTORY_CHANGE_ID"
 PR="\${FACTORY_PR:-}"
-${TRAP}${GIT_ROOTS}${TGIT}${FGIT}${TCLI}EV="factory-evidence/$ID"
+${TRAP}${RUNNER_FILES}${GIT_ROOTS}${TGIT}${FGIT}${TCLI}EV="factory-evidence/$ID"
 RUNS="$RUNNER_TEMP/factory-runs"
 mkdir -p "$RUNS"
 ITER=0
@@ -427,7 +458,9 @@ trusted_tests() {
     return 1
   fi
   rm -f -- "$EV/test-output.txt" "$EV/test-result.json"
+  rf_snap
   ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests --change "$ID" --config "$FACTORY_CONFIG" ) || rc=1
+  rf_restore || true
   if [ -L "$EV/test-result.json" ] || [ ! -f "$EV/test-result.json" ] || [ -L "$EV/test-output.txt" ] || [ ! -f "$EV/test-output.txt" ]; then
     rm -f -- "$EV/test-output.txt" "$EV/test-result.json"
     printf 'the trusted test run produced no result\\n' > "$EV/test-output.txt"
@@ -704,6 +737,7 @@ run_harness() {
   export FACTORY_STAGE="$stage"
   FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: $FACTORY_TICKET. Facts: $FACTS"
   # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
+  rf_snap
   set +e
   setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
   pid=$!
@@ -711,6 +745,8 @@ run_harness() {
   rc=$?
   set -e
   kill_session "$pid" || viol=1
+  # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
+  rf_restore || true
   guard_after || viol=1
   extract_trusted
   if [ "$rc" -ne 0 ]; then bad=1; fi
@@ -906,15 +942,50 @@ if ! trusted_tests; then
   comment "Factory stopped: the trusted test run immediately before the deploy failed or produced no result; nothing was deployed."
   exit 1
 fi
+rf_snap
 set +e
 ( unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR; FACTORY_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --config "$FACTORY_CONFIG" )
 DRC=$?
 set -e
+rf_restore || true
 if ! persist_evidence deploy ""; then
   comment "Factory: the deploy ran (exit $DRC) but deploy.json could not be persisted. See the workflow logs."
   exit 1
 fi
 if [ "$DRC" -eq 0 ]; then comment "Factory: deployed (see factory-evidence/$ID/deploy.json)."; else comment "Factory: the deploy failed (exit $DRC); see factory-evidence/$ID/deploy.json."; fi
 exit "$DRC"
+`;
+}
+
+/**
+ * The trusted shell of every `run:` step: BASH_ENV and ENV (startup files a non-interactive bash or sh would source)
+ * are removed before bash starts, so an env line planted for a later step cannot inject code into a factory step.
+ */
+export const STEP_SHELL = 'env -u BASH_ENV -u ENV bash --noprofile --norc -eo pipefail {0}';
+
+/**
+ * Step `deps`: the dependency install (install scripts run repository code the agent can change). NO secrets and no
+ * token in the step env. The command runs in its own session with the runner command-file variables, BASH_ENV and
+ * ENV removed from its env; afterwards every process of that session is killed and the step's command files are
+ * restored (rf_restore), so nothing it writes there (BASH_ENV, LD_PRELOAD, PATH entries, outputs) reaches a later
+ * step even when it found the file paths through /proc.
+ */
+export function depsScript(cmd: string): string {
+  return `set -euo pipefail
+${RUNNER_FILES}rf_snap
+set +e
+env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE -u BASH_ENV -u ENV setsid ${cmd} < /dev/null &
+pid=$!
+wait "$pid"
+rc=$?
+set -e
+for n in 1 2 3; do
+  pkill -KILL -s "$pid" 2> /dev/null || true
+  sleep 0.2
+  if ! pgrep -s "$pid" > /dev/null 2>&1; then break; fi
+done
+if pgrep -s "$pid" > /dev/null 2>&1; then echo "::error::processes of the install survived"; rc=1; fi
+rf_restore || true
+exit "$rc"
 `;
 }

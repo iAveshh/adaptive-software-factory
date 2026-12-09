@@ -392,6 +392,16 @@ describe('trusted CLI and protected paths (static)', () => {
       expect(noDef.match(/(^|[^\w-])git (diff|ls-files|reset|clean|push|rev-parse|ls-remote|cat-file|read-tree|update-ref|for-each-ref|update-index)/m)?.[0]).toBeUndefined();
     }
   });
+  it('D: every run step uses the trusted shell that drops BASH_ENV and ENV before bash starts', () => {
+    for (const [job, j] of Object.entries(wf['jobs'] as Obj)) {
+      for (const st of j.steps as Obj[]) {
+        if (typeof st['run'] !== 'string') continue;
+        expect(st['shell'], `${job}/${st['id'] ?? st['name']}`).toBe('env -u BASH_ENV -u ENV bash --noprofile --norc -eo pipefail {0}');
+      }
+    }
+    const out = execFileSync('env', ['-u', 'BASH_ENV', '-u', 'ENV', 'bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', 'echo "${BASH_ENV:-none}"'], { env: { ...process.env, BASH_ENV: '/nonexistent/evil' }, encoding: 'utf8' });
+    expect(out.trim()).toBe('none');
+  });
   it('ciSetup runs before resolve, outside the checkout, with npm config neutralised', () => {
     for (const job of ['run', 'deploy']) {
       const ss = steps(job);

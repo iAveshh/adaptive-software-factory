@@ -3,7 +3,7 @@ import type { FactoryConfig } from '../config/schema.js';
 import type { HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESOLVE_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT,
-  deployHarnessScript, deployStepScript, harnessCommand, predeployScript, runHarnessScript,
+  STEP_SHELL, deployHarnessScript, deployStepScript, depsScript, harnessCommand, predeployScript, runHarnessScript,
 } from './script.js';
 
 /**
@@ -166,7 +166,7 @@ function depsStep(config: FactoryConfig): Step[] {
   const cmd = config.stack.installCommand;
   if (cmd === undefined) return [];
   stackCommandPrefixes(config);
-  return [{ id: 'deps', name: 'Install dependencies (no secrets)', if: SKIP_GUARD, run: `set -euo pipefail\n${cmd}\n` }];
+  return [{ id: 'deps', name: 'Install dependencies (no secrets, isolated from later steps)', if: SKIP_GUARD, run: depsScript(cmd) }];
 }
 
 /** Uploads the evidence files the trusted persist step staged (never the agent-writable workspace folder). */
@@ -266,5 +266,9 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
       },
     },
   };
+  // Every run step uses the trusted shell (no BASH_ENV / ENV startup file); see STEP_SHELL.
+  for (const job of Object.values(doc.jobs) as { steps: Step[] }[]) {
+    job.steps = job.steps.map((st) => (typeof st['run'] === 'string' ? { ...st, shell: STEP_SHELL } : st));
+  }
   return stringify(doc, { lineWidth: 0 });
 }
