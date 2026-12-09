@@ -1,0 +1,93 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { loadConfig } from '../config/load.js';
+import type { FactoryConfig, Tier } from '../config/schema.js';
+import type { EvidenceFolder } from '../evidence/folder.js';
+
+export class UsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UsageError';
+  }
+}
+
+/** A blocked/invalid/missing result: reasons go to stderr, exit 1. */
+export class Blocked extends Error {
+  constructor(
+    message: string,
+    readonly lines: string[] = [],
+  ) {
+    super(message);
+    this.name = 'Blocked';
+  }
+}
+
+export type OptSpec = Record<string, { type: 'string' | 'boolean' }>;
+
+export function parse(argv: string[], options: OptSpec): Record<string, string | boolean | undefined> {
+  try {
+    const { values, positionals } = parseArgs({
+      args: argv,
+      options: { config: { type: 'string' }, ...options },
+      allowPositionals: true,
+      strict: true,
+    });
+    if (positionals.length > 0) throw new UsageError(`unexpected argument: ${positionals[0]}`);
+    return values as Record<string, string | boolean | undefined>;
+  } catch (e) {
+    if (e instanceof UsageError) throw e;
+    throw new UsageError((e as Error).message);
+  }
+}
+
+export function required(values: Record<string, unknown>, name: string): string {
+  const v = values[name];
+  if (typeof v !== 'string' || v === '') throw new UsageError(`--${name} is required`);
+  return v;
+}
+
+export function parseTier(v: string, flag = 'tier'): Tier {
+  if (v === 'low' || v === 'medium' || v === 'high') return v;
+  throw new UsageError(`--${flag} must be low, medium or high`);
+}
+
+export function parseChangeId(v: string): string {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(v)) throw new UsageError(`invalid --change id "${v}"`);
+  return v;
+}
+
+export function parsePr(v: string): number {
+  if (!/^[1-9][0-9]*$/.test(v)) throw new UsageError(`--pr must be a positive integer`);
+  return Number(v);
+}
+
+export function csv(v: unknown): string[] {
+  return typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : [];
+}
+
+export function config(values: Record<string, unknown>): FactoryConfig {
+  return loadConfig(typeof values['config'] === 'string' ? values['config'] : './factory.yaml');
+}
+
+export function folderFor(values: Record<string, unknown>): EvidenceFolder {
+  const changeId = parseChangeId(required(values, 'change'));
+  const base = typeof values['evidence-dir'] === 'string' ? values['evidence-dir'] : 'factory-evidence';
+  return { root: resolve(base, changeId), changeId };
+}
+
+/** The tier recorded at `evidence init`; never taken from a flag afterwards. */
+export function tierFromMeta(folder: EvidenceFolder): Tier {
+  try {
+    const t = (JSON.parse(readFileSync(resolve(folder.root, 'meta.json'), 'utf8')) as { tier?: unknown } | null)?.tier;
+    if (t === 'low' || t === 'medium' || t === 'high') return t;
+  } catch {
+    /* fall through */
+  }
+  throw new Blocked('meta.json (unreadable)', ['meta.json (unreadable)']);
+}
+
+export const COMMON_OPTS: OptSpec = {
+  change: { type: 'string' },
+  'evidence-dir': { type: 'string' },
+};
