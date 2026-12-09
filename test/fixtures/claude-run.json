@@ -1,0 +1,10 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "result": "ok",
+  "session_id": "00000000-0000-0000-0000-000000000000",
+  "duration_ms": 1234,
+  "num_turns": 1,
+  "total_cost_usd": 0.0123
+}
