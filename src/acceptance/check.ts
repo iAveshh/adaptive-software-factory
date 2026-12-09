@@ -4,6 +4,7 @@ import type { FactoryConfig, Gate, Tier } from '../config/schema.js';
 import { missingCheckpoints, requiredCheckpointsBefore, type CheckpointRecord } from '../checkpoints/checkpoints.js';
 import { requiredEvidence, verifyEvidence } from '../evidence/verify.js';
 import { requiredGates } from '../gates/gates.js';
+import { getAdapter } from '../harness/index.js';
 
 export interface CheckResult {
   name: string;
@@ -40,14 +41,15 @@ function json(text: string | undefined): unknown {
 }
 
 /** The tier comes from meta.json ONLY. Returns undefined when unreadable. */
-function readMeta(folder: string): { tier: Tier; gates?: Gate[] } | undefined {
-  const m = json(readText(folder, 'meta.json')) as { tier?: unknown; gates?: unknown } | null | undefined;
+function readMeta(folder: string): { tier: Tier; gates?: Gate[]; harness?: string } | undefined {
+  const m = json(readText(folder, 'meta.json')) as { tier?: unknown; gates?: unknown; harness?: unknown } | null | undefined;
   const t = m?.tier;
   if (t !== 'low' && t !== 'medium' && t !== 'high') return undefined;
   const g = m?.gates;
-  if (g === undefined) return { tier: t };
+  const harness = typeof m?.harness === 'string' ? { harness: m.harness } : {};
+  if (g === undefined) return { tier: t, ...harness };
   if (!Array.isArray(g) || !g.every((x): x is Gate => GATE_NAMES.includes(x as Gate))) return undefined;
-  return { tier: t, gates: g };
+  return { tier: t, gates: g, ...harness };
 }
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x)) && b.every((x) => a.includes(x));
@@ -106,9 +108,24 @@ export function checkAcceptance(input: AcceptanceInput): CheckResult[] {
     add('deploy.json success', ok, ok ? 'success: true' : 'deploy.json missing, unreadable or success is not true');
   }
 
-  const c = (json(readText(folder, 'cost.json')) as { costUsd?: unknown } | null | undefined)?.costUsd;
-  const costOk = typeof c === 'number' && Number.isFinite(c) && c > 0;
-  add('cost.json > 0', costOk, costOk ? `costUsd ${c}` : `costUsd is ${typeof c === 'number' ? c : 'missing or not a number'}; a real run must have spent money`);
+  const costJson = json(readText(folder, 'cost.json')) as { costUsd?: unknown; reported?: unknown } | null | undefined;
+  const c = costJson?.costUsd;
+  // The harness comes from meta.json; unknown, missing or unimplemented harnesses are treated as cost-reporting (stricter).
+  const harness = meta?.harness;
+  const reports = ((): boolean => {
+    try {
+      return harness === undefined || getAdapter(harness as FactoryConfig['harness']).costReporting;
+    } catch {
+      return true;
+    }
+  })();
+  if (reports) {
+    const costOk = typeof c === 'number' && Number.isFinite(c) && c > 0;
+    add('cost.json > 0', costOk, costOk ? `costUsd ${c}` : `costUsd is ${typeof c === 'number' ? c : 'missing or not a number'}; a real run must have spent money`);
+  } else {
+    const ok = typeof c === 'number' && Number.isFinite(c) && c >= 0 && costJson?.reported === false;
+    add('cost.json > 0', ok, ok ? `cost not reported by ${harness}; record usage from the provider billing UI` : `cost.json must be a finite costUsd >= 0 with reported:false for ${harness}`);
+  }
 
   const v = verifyEvidence({ root: folder, changeId: '' }, tier, gates);
   add('verifyEvidence', v.complete, v.complete ? 'complete' : `missing: ${v.missing.join(', ')}`);

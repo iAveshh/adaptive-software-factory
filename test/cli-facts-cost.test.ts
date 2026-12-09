@@ -170,13 +170,51 @@ describe('cost record', () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain('change not initialised');
   });
-  it('copilot harness: exit 1 with not-implemented, no stack trace', () => {
-    init('c5');
-    writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot'));
-    const r = rec('c5', OK_RUN);
-    expect(r.code).toBe(1);
-    expect(r.err).toContain('adapter not implemented');
-    expect(r.err).not.toMatch(/\n\s+at /);
+  describe('copilot (no cost reporting)', () => {
+    const COPILOT_RUN = 'copilot-run.jsonl';
+    const useCopilot = () => {
+      writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
+      writeFileSync(join(dir, COPILOT_RUN), '{"type":"assistant.message","content":"ok"}\n');
+    };
+    const raw = (id: string) => readFileSync(ev(id, 'cost.json'), 'utf8');
+    it('records costUsd 0 and reported false, and keeps reported false across runs', () => {
+      useCopilot(); init('p1');
+      const r = rec('p1', COPILOT_RUN);
+      expect(r.code, r.err).toBe(0);
+      expect(JSON.parse(raw('p1'))).toEqual({ costUsd: 0, reported: false });
+      expect(rec('p1', COPILOT_RUN).code).toBe(0);
+      expect(JSON.parse(raw('p1'))).toEqual({ costUsd: 0, reported: false });
+    });
+    it('an error run still fails with exit 1 and writes nothing', () => {
+      useCopilot(); init('p2');
+      writeFileSync(join(dir, 'bad.jsonl'), '{"type":"error","message":"x"}\n');
+      expect(rec('p2', 'bad.jsonl').code).toBe(1);
+      writeFileSync(join(dir, 'empty.jsonl'), '');
+      expect(rec('p2', 'empty.jsonl').code).toBe(1);
+      expect(existsSync(ev('p2', 'cost.json'))).toBe(false);
+    });
+    it('a prior reported cost keeps reporting; a corrupt reported flag fails closed', () => {
+      useCopilot(); init('p3');
+      writeFileSync(ev('p3', 'cost.json'), '{"costUsd":2}');
+      expect(rec('p3', COPILOT_RUN).code).toBe(0);
+      expect(JSON.parse(raw('p3'))).toEqual({ costUsd: 2 });
+      writeFileSync(ev('p3', 'cost.json'), '{"costUsd":0,"reported":"no"}');
+      const r = rec('p3', COPILOT_RUN);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain('cost.json is corrupt');
+    });
+    it('a later reporting run after an unreported one drops the flag', () => {
+      init('p4');
+      writeFileSync(ev('p4', 'cost.json'), '{"costUsd":0,"reported":false}');
+      expect(rec('p4', OK_RUN).code).toBe(0);
+      expect(JSON.parse(raw('p4'))).toEqual({ costUsd: 0.0123 });
+    });
+    it('a copilot config without harnessVersion is a config error (exit 1)', () => {
+      init('p5');
+      writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8').replace('harness: claude-code', 'harness: copilot'));
+      const r = rec('p5', OK_RUN);
+      expect(r.code).toBe(1);
+    });
   });
   it('fails closed on a corrupt existing cost.json, file untouched', () => {
     for (const [i, bad] of ['{nope', '{"costUsd":-1}', '{"costUsd":"1"}', '[1]'].entries()) {

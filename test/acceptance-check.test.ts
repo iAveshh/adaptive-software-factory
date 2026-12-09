@@ -42,6 +42,39 @@ function complete(tier: Tier): string {
 const failing = (r: CheckResult[]) => r.filter((x) => !x.ok);
 const run = (dir: string) => checkAcceptance({ folder: dir, config: cfg() });
 
+describe('checkAcceptance: cost for a harness without cost reporting', () => {
+  const copilot = (cost: string): string => {
+    const d = complete('medium');
+    const m = JSON.parse(readFileSync(join(d, 'meta.json'), 'utf8'));
+    writeFileSync(join(d, 'meta.json'), JSON.stringify({ ...m, harness: 'copilot' }));
+    writeFileSync(join(d, 'cost.json'), cost);
+    return d;
+  };
+  it('passes with reported:false and says where to find the cost', () => {
+    const r = run(copilot('{"costUsd":0,"reported":false}'));
+    expect(failing(r)).toEqual([]);
+    expect(r.find((x) => x.name === 'cost.json > 0')!.detail).toBe('cost not reported by copilot; record usage from the provider billing UI');
+  });
+  it('still fails when cost.json is missing, malformed or lacks reported:false', () => {
+    for (const c of ['{"costUsd":0}', '{"costUsd":"0","reported":false}', '{"costUsd":-1,"reported":false}', 'nope', '{"reported":false}']) {
+      expect(failing(run(copilot(c))).some((x) => x.name === 'cost.json > 0'), c).toBe(true);
+    }
+  });
+  it('claude-code still needs cost > 0, and reported:false does not rescue it', () => {
+    const d = complete('medium');
+    writeFileSync(join(d, 'cost.json'), '{"costUsd":0,"reported":false}');
+    expect(failing(run(d)).some((x) => x.name === 'cost.json > 0')).toBe(true);
+  });
+  it('an unknown or missing harness in meta.json is treated as cost-reporting', () => {
+    const d = complete('medium');
+    const m = JSON.parse(readFileSync(join(d, 'meta.json'), 'utf8'));
+    delete m.harness;
+    writeFileSync(join(d, 'meta.json'), JSON.stringify(m));
+    writeFileSync(join(d, 'cost.json'), '{"costUsd":0,"reported":false}');
+    expect(failing(run(d)).some((x) => x.name === 'cost.json > 0')).toBe(true);
+  });
+});
+
 describe('checkAcceptance', () => {
   it('passes a complete medium and low folder', () => {
     expect(failing(run(complete('medium')))).toEqual([]);

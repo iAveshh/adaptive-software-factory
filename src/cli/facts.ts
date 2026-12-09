@@ -78,21 +78,32 @@ export async function costRecord(argv: string[]): Promise<number> {
   const text = readFromFile(from, join(folder.root, '..'));
   const run = adapter.parseRun(text);
   if (run.isError) throw new Blocked('run result is an error; cost not recorded');
-  if (run.costUsd === null) throw new Blocked('run result has no cost; cost not recorded');
+  // A harness without cost reporting (Copilot) records 0 and reported:false; summing keeps reported:false unless some run reported.
+  const reports = adapter.costReporting;
+  if (reports && run.costUsd === null) throw new Blocked('run result has no cost; cost not recorded');
   let prior = 0;
+  let priorReported = true;
+  let hadPrior = false;
   const costPath = join(folder.root, 'cost.json');
   if (existsSync(costPath)) {
-    let c: unknown;
+    let c: { costUsd?: unknown; reported?: unknown } | null | undefined;
     try {
-      c = (JSON.parse(readFileSync(costPath, 'utf8')) as { costUsd?: unknown } | null)?.costUsd;
+      c = JSON.parse(readFileSync(costPath, 'utf8')) as typeof c;
     } catch {
       c = undefined;
     }
-    if (typeof c !== 'number' || !Number.isFinite(c) || c < 0) throw new Blocked('cost.json is corrupt', ['cost.json is corrupt']);
-    prior = c;
+    const v = c?.costUsd;
+    const rep = c?.reported;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (rep !== undefined && typeof rep !== 'boolean')) {
+      throw new Blocked('cost.json is corrupt', ['cost.json is corrupt']);
+    }
+    prior = v;
+    priorReported = rep !== false;
+    hadPrior = true;
   }
-  const total = Math.round((prior + run.costUsd) * 1e6) / 1e6;
-  writeEvidence(folder, 'cost.json', JSON.stringify({ costUsd: total }), secretValuesFrom());
+  const total = Math.round((prior + (reports ? (run.costUsd as number) : 0)) * 1e6) / 1e6;
+  const reported = reports || (hadPrior && priorReported);
+  writeEvidence(folder, 'cost.json', JSON.stringify(reported ? { costUsd: total } : { costUsd: total, reported: false }), secretValuesFrom());
   process.stdout.write(`${total}\n`);
   return 0;
 }
