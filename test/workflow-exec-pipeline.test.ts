@@ -163,12 +163,18 @@ case "$FACTORY_STAGE" in
       $F evidence write --change "$ID" --name plan.md --from "$T" > /dev/null
     fi
     if [ -n "\${AGENT_ADD_LABEL:-}" ]; then gh pr edit 5 --add-label factory:plan-approved; fi
+    if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
     ;;
   deploy)
     $F checkpoint record --change "$ID" --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null
+    if [ -n "\${AGENT_FORGE_TESTS:-}" ]; then
+      printf 'all tests pass (forged)\\n' > "factory-evidence/$ID/test-output.txt"
+      printf '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2020-01-01T00:00:00Z"}' > "factory-evidence/$ID/test-result.json"
+    fi
     ;;
 esac
 cat "$FIXTURE"
+if [ "$FACTORY_STAGE" = "\${AGENT_EXIT_FAIL_AT:-none}" ]; then exit 1; fi
 `;
 
 interface Pipe {
@@ -397,6 +403,36 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(j3.out).toMatch(/stage verify did not advance|repeated without progress/);
     expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ exitCode: 1 });
     expect(p.remoteFile(`${EV}/test-output.txt`)).toContain('1 failing');
+  });
+
+  it('E: a failing agent run that forges a passing test-result.json still gets the trusted test run; deploy is refused', () => {
+    const p = pipeline('failforge');
+    const j3 = toVerified(p, { AGENT_FORGE_TESTS: '1', AGENT_BREAK_TESTS: '1', AGENT_EXIT_FAIL_AT: 'verify' });
+    expect(j3.rc, j3.out).not.toBe(0);
+    // The persisted result is the trusted one (the committed FAIL_TESTS breaks the tests), never the forgery.
+    expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ exitCode: 1 });
+    expect(p.remoteFile(`${EV}/test-output.txt`)).toContain('1 failing');
+    const j4 = p.job('run', COMMENT);
+    expect(j4.stage).toBe('');
+    // Even a deploy job started anyway (e.g. a forged stage output) refuses.
+    const d = p.job('deploy', LABELED, { AGENT_FORGE_TESTS: '1' });
+    expect(d.rc, d.out).not.toBe(0);
+    expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
+  });
+
+  it('E: the deploy step re-runs the trusted tests on the deployed tree; failing tests (and a forged result) refuse the deploy', () => {
+    const p = pipeline('redeploytests');
+    const j3 = toVerified(p);
+    expect(j3.stage).toBe('deploy');
+    // The code on the branch breaks after verification; the deploy agent forges a passing result.
+    const h = join(p.dir, 'human');
+    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" human && cd human && git config user.email h@h && git config user.name human && touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm break && git push -q origin HEAD`);
+    expect(existsSync(h)).toBe(true);
+    const d = p.job('deploy', LABELED, { AGENT_FORGE_TESTS: '1' });
+    expect(d.rc, d.out).not.toBe(0);
+    expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
+    expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ exitCode: 1 });
+    expect(p.gh()['comments'].some((c: string) => c.includes('nothing was deployed'))).toBe(true);
   });
 
   it('negative: bot and triage-role approvals are ignored', () => {

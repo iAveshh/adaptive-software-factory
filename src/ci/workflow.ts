@@ -249,7 +249,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
             // Environment secrets reach ONLY this trusted step (deploy.secrets), never the agent step.
             id: 'deploy', name: 'Deploy (trusted)', if: SKIP_GUARD,
             env: { ...TRUSTED_ENV(), ...deploySecrets },
-            run: deployStepScript(),
+            run: deployStepScript(config.deploy.secrets),
           },
           artifactStep(),
         ],

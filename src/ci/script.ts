@@ -250,6 +250,7 @@ PRE_REMOTE_TIP=""
 SPEC_AT=""
 PLAN_AT=""
 PERSISTED=""
+TESTS_RAN=""
 STAGE=""
 # Trusted commits (evidence persistence) always carry the real current date.
 unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
@@ -386,6 +387,10 @@ persist_evidence() {
       echo "::warning::evidence $name skipped (not a regular file)"
       continue
     fi
+    if { [ "$name" = test-output.txt ] || [ "$name" = test-result.json ]; } && [ -z "$TESTS_RAN" ]; then
+      echo "::notice::evidence $name not persisted (only a trusted test run's result is)"
+      continue
+    fi
     if [ "$(stat -c %s -- "$f")" -gt 5242880 ]; then
       echo "::warning::evidence $name skipped (larger than 5 MiB)"
       continue
@@ -410,6 +415,27 @@ persist_evidence() {
   tgit fetch -q --no-tags "$FR" "$commit" || return 1
   tgit update-ref "refs/remotes/origin/factory/$ID" "$commit" || return 1
   tgit reset -q --mixed "$commit" || return 1
+}
+# Trusted test run (stack.testCommand, then stack.buildCommand): the agent's test files are removed first, so a
+# missing result can never leave a forged one behind; if run-tests writes no result, a FAILED record is written.
+# Sets TESTS_RAN=1 (persist_evidence persists test-output.txt / test-result.json only then). 0 iff the tests passed.
+trusted_tests() {
+  local rc=0
+  TESTS_RAN=""
+  if [ -L factory-evidence ] || [ -L "$EV" ] || [ ! -d "$EV" ]; then
+    echo "::error::the evidence folder is missing or a symlink; no trusted test run"
+    return 1
+  fi
+  rm -f -- "$EV/test-output.txt" "$EV/test-result.json"
+  ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests --change "$ID" --config "$FACTORY_CONFIG" ) || rc=1
+  if [ -L "$EV/test-result.json" ] || [ ! -f "$EV/test-result.json" ] || [ -L "$EV/test-output.txt" ] || [ ! -f "$EV/test-output.txt" ]; then
+    rm -f -- "$EV/test-output.txt" "$EV/test-result.json"
+    printf 'the trusted test run produced no result\\n' > "$EV/test-output.txt"
+    printf '{"command":"run-tests","exitCode":-1,"error":"the trusted test run produced no result"}\\n' > "$EV/test-result.json"
+    rc=1
+  fi
+  TESTS_RAN=1
+  return "$rc"
 }
 comment() {
   COMMENTED=1
@@ -699,10 +725,12 @@ run_harness() {
     fi
   fi
   if [ "$viol" -ne 0 ]; then return 1; fi
-  # The AUTHORITATIVE test-output.txt / test-result.json: the trusted CLI runs the configured test (and build)
-  # command with a minimal environment, overwriting anything the agent wrote. A failing test is recorded, not fatal.
-  if [ "$bad" -eq 0 ] && { [ "$stage" = build ] || [ "$stage" = verify ]; }; then
-    tcli run-tests --change "$ID" --config "$FACTORY_CONFIG" || echo "::warning::tests failed; recorded in test-result.json"
+  # The AUTHORITATIVE test-output.txt / test-result.json: after EVERY build or verify run, whatever the agent's exit
+  # status, the trusted CLI runs the configured test (and build) command with a minimal environment. Only a result of
+  # this run is ever persisted (TESTS_RAN). A failing test is recorded, not fatal.
+  TESTS_RAN=""
+  if [ "$stage" = build ] || [ "$stage" = verify ]; then
+    trusted_tests || echo "::warning::tests failed or produced no result; recorded in test-result.json"
   fi
   if ! persist_evidence "$stage" "$PRE_REMOTE_TIP"; then
     echo "::error::could not persist the evidence"
@@ -866,9 +894,18 @@ fi
  * Step \`deploy\` of the deploy job (trusted): re-checks, then runs the trusted \`deploy\` with FACTORY_DEPLOY_ALLOWED=1
  * and without GH_TOKEN (the deploy command sees only the deploy.secrets environment secrets), then persists deploy.json.
  */
-export function deployStepScript(): string {
+export function deployStepScript(secretNames: string[] = []): string {
+  const unset = secretNames.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)).join(' ');
   return `${prelude('false')}
 ${DEPLOY_CHECKS}tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CONFIG"
+# The trusted tests run AGAIN, immediately before the deploy, on the exact tree being deployed; any agent-written
+# test-result.json is discarded first. A failing or missing result refuses the deploy (and is persisted as failed).
+UNSET_FOR_TESTS="${unset}"
+if ! trusted_tests; then
+  persist_evidence deploy "" || echo "::error::could not persist the failed test result"
+  comment "Factory stopped: the trusted test run immediately before the deploy failed or produced no result; nothing was deployed."
+  exit 1
+fi
 set +e
 ( unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR; FACTORY_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --config "$FACTORY_CONFIG" )
 DRC=$?
