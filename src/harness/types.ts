@@ -23,6 +23,8 @@ export interface HarnessAdapter {
   advisor: 'native' | 'fallback';
   minVersion: string | null;
   ciSecretName: string;
+  /** Shell lines the CI workflow runs before the harness step (install, version check). */
+  ciSetup?: string[];
   headless(prompt: string, opts: HeadlessOpts): { command: string; args: string[]; env: Record<string, string> };
   parseRun(stdout: string): { costUsd: number | null; raw: string; isError: boolean };
   installFiles(core: CoreBundle, config: FactoryConfig): InstallFile[];

@@ -4,6 +4,26 @@ import type { HarnessAdapter, InstallFile } from './types.js';
 /** Fixed path convention for the factory CLI inside a client repo (built in a later task). */
 export const FACTORY_CLI = 'node .factory/factory.mjs';
 
+/**
+ * UNVERIFIED: the npm package name `@anthropic-ai/claude-code` and this version are NOT confirmed from official
+ * docs in this repo; 2.1.319 is only the version observed locally on 2026-12-09 (see docs/harness-research/claude-code.md).
+ * Confirm before relying on the install line.
+ */
+export const CLAUDE_CODE_VERSION = '2.1.319';
+const MIN_VERSION = '2.1.300';
+
+/**
+ * Shell line failing the job when `claude --version` is below the minimum. A small inline numeric compare in
+ * `node -e` (the bundled CLI is not available at install time); fails closed on unparseable output.
+ */
+export function versionCheckLine(min: string): string {
+  const js =
+    'const p=s=>/(\\d+)\\.(\\d+)\\.(\\d+)/.exec(s).slice(1).map(Number);' +
+    'const a=p(process.argv[1]),b=p(process.argv[2]);' +
+    'for(let i=0;i<3;i++){if(a[i]!==b[i])process.exit(a[i]>b[i]?0:1)}';
+  return `node -e '${js}' "$(claude --version)" "${min}" || { echo "::error::claude version is below the minimum ${min}"; exit 1; }`;
+}
+
 const BASE_ALLOWED = [
   'Read', 'Edit', 'Write', 'Glob', 'Grep',
   'Bash(git status *)', 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)',
@@ -25,8 +45,9 @@ function validatePrefix(p: string): string {
 export const claudeCodeAdapter: HarnessAdapter = {
   id: 'claude-code',
   advisor: 'native',
-  minVersion: '2.1.300',
+  minVersion: MIN_VERSION,
   ciSecretName: 'ANTHROPIC_API_KEY',
+  ciSetup: [`npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`, versionCheckLine(MIN_VERSION)],
 
   headless(prompt, opts) {
     const allowed = [...BASE_ALLOWED, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
