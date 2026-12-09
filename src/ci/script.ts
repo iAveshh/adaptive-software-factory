@@ -186,6 +186,7 @@ fi
  */
 export const STALE_SCRIPT = `set -euo pipefail
 PR="$FACTORY_PR"
+export GH_REPO="$GITHUB_REPOSITORY"
 ${TRAP}${GIT_ROOTS}${TGIT}ID="$FACTORY_CHANGE_ID"
 remove() {
   gh pr edit "$FACTORY_PR" --remove-label "$1" || echo "::notice::label $1 not removed (absent?)"
@@ -229,6 +230,8 @@ function prelude(command: string): string {
 # env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
 # Trusted gh calls use a fresh config dir (auth comes from GH_TOKEN), renewed after every agent run.
 export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
+# Never let gh resolve the repository through the agent-writable workspace git config.
+export GH_REPO="$GITHUB_REPOSITORY"
 gh auth setup-git
 ID="$FACTORY_CHANGE_ID"
 PR="\${FACTORY_PR:-}"
@@ -243,8 +246,8 @@ FR=""
 TDIR=""
 HARNESS_TIMEOUT=1800
 # Paths the agent must never change; nonexistent ones are fine as pathspecs.
-PROTECTED=(.factory .claude .github/workflows factory.yaml CODEOWNERS .github/CODEOWNERS .npmrc .gitattributes .gitmodules '.yarnrc*' bunfig.toml)
-PROTECTED_RE=$'\\t(\\\\.factory/|\\\\.claude/|\\\\.github/workflows/|factory\\\\.yaml$|CODEOWNERS$|\\\\.github/CODEOWNERS$|\\\\.npmrc$|\\\\.gitattributes$|\\\\.gitmodules$|bunfig\\\\.toml$|\\\\.yarnrc[^/]*$)'
+PROTECTED=(.factory .claude .github/workflows .github/actions factory.yaml CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS .github/dependabot.yml .github/dependabot.yaml .npmrc .gitattributes .gitmodules '.yarnrc*' bunfig.toml)
+PROTECTED_RE=$'\\t(\\\\.factory/|\\\\.claude/|\\\\.github/workflows/|\\\\.github/actions/|factory\\\\.yaml$|CODEOWNERS$|\\\\.github/CODEOWNERS$|docs/CODEOWNERS$|\\\\.github/dependabot\\\\.ya?ml$|\\\\.npmrc$|\\\\.gitattributes$|\\\\.gitmodules$|bunfig\\\\.toml$|\\\\.yarnrc[^/]*$)'
 # TRUST MODEL: the workspace .git object database is untrusted after the first agent run. Trust anchors are captured
 # BEFORE any agent run, in shell variables only: the default-branch commit, the origin URL, .git/config, and the
 # blob ids of the protected files at BASE_SHA. Every later trusted read comes from an authenticated fresh repo.
@@ -260,9 +263,15 @@ fresh_repo() {
 fetch_base() {
   fgit fetch -q --no-tags --depth=1 "$ORIGIN_URL" "$BASE_SHA"
 }
+# Protected-path signature of a commit: its ls-tree records for the protected paths. NUL-terminated (-z) so quoted or
+# non-ASCII names are never mangled; converted to lines only for storing in a variable (a newline in a file name
+# makes the comparison fail, i.e. closed).
+prot_sig() {
+  fgit ls-tree -r -z "$1" | { grep -z -E "$PROTECTED_RE" || true; } | tr '\\0' '\\n'
+}
 fresh_repo
 fetch_base
-BASE_LS="$(fgit ls-tree -r "$BASE_SHA" | grep -E "$PROTECTED_RE" || true)"
+BASE_LS="$(prot_sig "$BASE_SHA")"
 # Fresh read-only copy of the trusted CLI and config, authenticated by BASE_SHA; called at the start of every
 # iteration and again right after each run.
 extract_trusted() {
@@ -303,23 +312,26 @@ rm_locks() {
 # Every file and symlink under the protected paths of the work tree.
 list_protected_files() {
   local p
-  for p in .factory .claude .github/workflows; do
-    if [ -e "$p" ] || [ -L "$p" ]; then find -P "$p" \\( -type f -o -type l \\); fi
-  done
-  for p in factory.yaml CODEOWNERS .github/CODEOWNERS .npmrc .gitattributes .gitmodules bunfig.toml; do
-    if [ -e "$p" ] || [ -L "$p" ]; then echo "$p"; fi
-  done
-  find -P . -maxdepth 1 -name '.yarnrc*' \\( -type f -o -type l \\) | sed 's|^\\./||'
+  {
+    for p in .factory .claude .github/workflows .github/actions; do
+      if [ -e "$p" ] || [ -L "$p" ]; then find -P "$p" \\( -type f -o -type l \\) -print0; fi
+    done
+    for p in factory.yaml CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS .github/dependabot.yml .github/dependabot.yaml .npmrc .gitattributes .gitmodules bunfig.toml; do
+      if [ -e "$p" ] || [ -L "$p" ]; then printf '%s\\0' "$p"; fi
+    done
+    find -P . -maxdepth 1 -name '.yarnrc*' \\( -type f -o -type l \\) -print0 | sed -z 's|^\\./||'
+  } | tr '\\0' '\\n'
 }
 # The work tree's protected files equal BASE_LS: same set of paths, and each file hashed directly with
 # hash-object (no object database read), mode and symlink-ness included. Needs $FR (any fresh repo).
 worktree_clean() {
-  local want have mode type blob path h
+  local want have meta mode type blob path h
   want="$(printf '%s\\n' "$BASE_LS" | awk -F'\\t' 'NF{print $2}' | LC_ALL=C sort)"
   have="$(list_protected_files | LC_ALL=C sort)"
   [ "$want" = "$have" ] || return 1
-  while IFS=$' \\t' read -r mode type blob path; do
-    [ -n "$mode" ] || continue
+  while IFS=$'\\t' read -r meta path; do
+    [ -n "$meta" ] || continue
+    read -r mode type blob <<< "$meta"
     case "$mode" in
       120000)
         [ -L "$path" ] || return 1
@@ -384,32 +396,69 @@ guard_before() {
   PRE_HEAD="$(tgit rev-parse HEAD)" || return 1
   chmod_protected a-w
 }
-# Remote side after the run: any new ref other than factory/<id> is deleted; changed or removed refs are reported;
-# the factory branch tip must have protected paths equal to BASE_SHA (compared in the fresh repo). Needs $FR.
+# Make a commit (or tag) object available in the fresh repo: by SHA, else by fetching the ref's history.
+fetch_obj() {
+  if fgit cat-file -e "$1^{object}" 2> /dev/null; then return 0; fi
+  fgit fetch -q --no-tags --depth=1 "$ORIGIN_URL" "$1" 2> /dev/null && return 0
+  fgit fetch -q --no-tags "$ORIGIN_URL" "$1" 2> /dev/null && return 0
+  fgit fetch -q --no-tags "$ORIGIN_URL" "+$2:refs/chk/x" 2> /dev/null && fgit cat-file -e "$1^{object}" 2> /dev/null
+}
+# Refs are judged by the PROTECTED-PATH CONTENT they carry, never merely for being new, moved or removed (a human may
+# push, merge or tag during the run). Per changed ref other than the run's own branch and the default branch:
+#   new ref        violation iff its protected paths differ from BASE_SHA's and from the default branch tip's;
+#   moved ref      violation iff its protected paths differ from its own pre-run tip's.
+# A violating new ref is deleted; a violating factory/* ref is forced back to its pre-run tip; any other violating
+# ref is only REPORTED (REF_REPORT), never rewritten. The run's own branch tip must equal BASE_SHA on protected
+# paths (OWN_BAD). Compared in the fresh repo. Needs $FR.
 remote_check() {
-  local ok=0 after tip new changed gone r
+  local after tip sha ref old def defsig newsig cmpsig
+  OWN_BAD=0
+  REF_REPORT=""
   after="$(remote_refs)" || return 1
-  new="$(awk -F'\\t' -v keep="refs/heads/factory/$ID" 'NR==FNR{b[$2]=$1;next} $2!=keep && !($2 in b){print $2}' <(printf '%s\\n' "$REFS_BEFORE") <(printf '%s\\n' "$after"))"
-  changed="$(awk -F'\\t' -v keep="refs/heads/factory/$ID" 'NR==FNR{b[$2]=$1;next} $2!=keep && ($2 in b) && b[$2]!=$1{print $2}' <(printf '%s\\n' "$REFS_BEFORE") <(printf '%s\\n' "$after"))"
-  gone="$(awk -F'\\t' -v keep="refs/heads/factory/$ID" 'NR==FNR{a[$2]=$1;next} $2!=keep && NF && !($2 in a){print $2}' <(printf '%s\\n' "$after") <(printf '%s\\n' "$REFS_BEFORE"))"
-  if [ -n "$new" ]; then
-    ok=1
-    for r in $new; do fgit push -q "$ORIGIN_URL" --delete "$r" || echo "::error::could not delete $r"; done
-  fi
-  if [ -n "$changed$gone" ]; then
-    ok=1
-    echo "::error::unexpected remote ref changes: $changed $gone"
-  fi
+  def="$(ref_sha "$after" "refs/heads/$DEFAULT_BRANCH")"
+  defsig=""
+  if [ -n "$def" ] && fetch_obj "$def" "refs/heads/$DEFAULT_BRANCH"; then defsig="$(prot_sig "$def")"; fi
+  while IFS=$'\\t' read -r sha ref; do
+    [ -n "$ref" ] || continue
+    [ "$ref" = "refs/heads/factory/$ID" ] && continue
+    [ "$ref" = "refs/heads/$DEFAULT_BRANCH" ] && continue
+    old="$(ref_sha "$REFS_BEFORE" "$ref")"
+    [ "$old" = "$sha" ] && continue
+    if ! fetch_obj "$sha" "$ref"; then
+      REF_REPORT="$REF_REPORT \${ref//[^A-Za-z0-9._\\/-]/?}(unreadable)"
+      continue
+    fi
+    newsig="$(prot_sig "$sha")"
+    if [ -z "$old" ]; then
+      if [ "$newsig" = "$BASE_LS" ] || { [ -n "$defsig" ] && [ "$newsig" = "$defsig" ]; }; then continue; fi
+      REF_REPORT="$REF_REPORT \${ref//[^A-Za-z0-9._\\/-]/?}(deleted)"
+      fgit push -q "$ORIGIN_URL" --delete "$ref" || echo "::error::could not delete $ref"
+    else
+      if ! fetch_obj "$old" "$ref"; then
+        REF_REPORT="$REF_REPORT \${ref//[^A-Za-z0-9._\\/-]/?}(pre-run tip unreadable)"
+        continue
+      fi
+      cmpsig="$(prot_sig "$old")"
+      [ "$newsig" = "$cmpsig" ] && continue
+      case "$ref" in
+        refs/heads/factory/*)
+          REF_REPORT="$REF_REPORT \${ref//[^A-Za-z0-9._\\/-]/?}(reverted)"
+          fgit push -q --force "$ORIGIN_URL" "$old:$ref" || echo "::error::could not revert $ref"
+          ;;
+        *) REF_REPORT="$REF_REPORT \${ref//[^A-Za-z0-9._\\/-]/?}(reported only, not rewritten)" ;;
+      esac
+    fi
+  done <<< "$after"
   tip="$(ref_sha "$after" "refs/heads/factory/$ID")"
   if [ -n "$tip" ]; then
-    fetch_base || ok=1
+    fetch_base || OWN_BAD=1
     if fgit fetch -q --no-tags --depth=1 "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip"; then
-      fgit diff --quiet "$BASE_SHA" refs/remotes/tip -- "\${PROTECTED[@]}" || ok=1
+      fgit diff --quiet "$BASE_SHA" refs/remotes/tip -- "\${PROTECTED[@]}" || OWN_BAD=1
     else
-      ok=1
+      OWN_BAD=1
     fi
   fi
-  return $ok
+  [ -z "$REF_REPORT" ] && [ "$OWN_BAD" -eq 0 ]
 }
 # Rewind: the local checkout best-effort (the job fails anyway), the REMOTE from a fresh authenticated repo:
 # a branch that did not exist before the run is deleted, an existing one is reset to its pre-run tip.
@@ -454,14 +503,22 @@ guard_after() {
   fresh_repo
   fetch_base || viol=1
   worktree_clean || viol=1
-  remote_check || viol=1
-  if [ "$viol" -eq 0 ]; then return 0; fi
-  echo "::error::protected files, git state or remote refs were modified during the run; rewinding"
+  remote_check || true
+  [ "$OWN_BAD" -eq 0 ] || viol=1
+  if [ -n "$REF_REPORT" ]; then
+    echo "::error::protected paths changed on other remote refs:$REF_REPORT"
+    comment "Factory stopped: the agent changed protected paths on other remote refs:$REF_REPORT. Refs outside factory/ are never rewritten automatically; review them."
+  fi
+  if [ "$viol" -eq 0 ]; then
+    if [ -n "$REF_REPORT" ]; then return 1; fi
+    return 0
+  fi
+  echo "::error::protected files or git state were modified during the run; rewinding"
   if rewind; then
-    comment "Factory stopped: the agent modified protected files, git state or remote refs (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config, .git or extra branches). The changes were rewound."
+    comment "Factory stopped: the agent modified protected files or git state (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config or .git). The changes were rewound."
   else
     echo "::error::REWIND FAILED"
-    comment "Factory stopped: the agent modified protected files, git state or remote refs and the automatic rewind FAILED. Treat the branch as untrusted and review it manually."
+    comment "Factory stopped: the agent modified protected files or git state and the automatic rewind FAILED. Treat the branch as untrusted and review it manually."
   fi
   return 1
 }

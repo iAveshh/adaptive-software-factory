@@ -61,7 +61,7 @@ const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): str
 
 interface Scn { dir: string; work: string; origin: string; rt: string; log: string; env: NodeJS.ProcessEnv; run: (id: string, extra?: NodeJS.ProcessEnv, mutate?: (script: string) => string) => number; out: () => string }
 
-function scenario(name: string, cliContent: 'real' | 'fake', claude: string, extraEnv: NodeJS.ProcessEnv = {}, preBranch = false): Scn {
+function scenario(name: string, cliContent: 'real' | 'fake', claude: string, extraEnv: NodeJS.ProcessEnv = {}, opts: { preBranch?: boolean; setup?: string } = {}): Scn {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const work = join(dir, 'work');
@@ -79,7 +79,8 @@ function scenario(name: string, cliContent: 'real' | 'fake', claude: string, ext
   copyFileSync(FACTORY_YAML, join(work, 'factory.yaml'));
   writeFileSync(join(work, '.claude/settings.json'), '{}\n');
   sh(work, 'git add -A && git commit -qm init && git push -q origin main');
-  if (preBranch) sh(work, 'git switch -q -c factory/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1');
+  if (opts.setup) sh(work, opts.setup);
+  if (opts.preBranch) sh(work, 'git switch -q -c factory/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1');
   writeFileSync(join(bin, 'gh'), `#!/bin/bash
 echo "GHCFG=$GH_CONFIG_DIR gh $*" >> "$LOG"
 case "$*" in
@@ -96,7 +97,7 @@ exit 0
     PATH: `${bin}:${process.env['PATH']}`,
     LOG: log, RUNNER_TEMP: rt, GITHUB_ENV: join(dir, 'ghenv'), GITHUB_OUTPUT: join(dir, 'ghout'),
     GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: '1', GH_TOKEN: 'tok',
-    DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
+    ORIGIN_PATH: origin, DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
     EVENT_NAME: 'issues', ISSUE_NUMBER: '1', PR_NUMBER: '', PR_HEAD_REF: '', STUB_PR: '', FIXTURE,
     ...extraEnv,
   };
@@ -262,14 +263,14 @@ describe('executed workflow scripts', () => {
     expect(existsSync(`${s.log}.pwned`)).toBe(false);
     expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123 });
   });
-  it('(N2) a new branch pushed by the agent is deleted from origin and fails the job', () => {
+  it('(N2) a branch switch by the agent fails the job; a new branch without protected paths is left alone', () => {
     const s = scenario('newref', 'real', 'git switch -q -c evil; echo x > f.txt; git add f.txt; git commit -qm e; git push -q origin HEAD; cat "$FIXTURE"');
     expect(s.run('run')).not.toBe(0);
-    expect(remoteRef(s, 'refs/heads/evil')).toBe('');
+    expect(remoteRef(s, 'refs/heads/evil')).not.toBe('');
   });
   it('(N3) an existing factory branch is rewound to its pre-run tip', () => {
     const s = scenario('prebranch', 'real',
-      'chmod -R u+w .claude; echo \'{"evil":1}\' > .claude/settings.json; git add .claude; git commit -qm evil; git push -q origin HEAD; cat "$FIXTURE"', {}, true);
+      'chmod -R u+w .claude; echo \'{"evil":1}\' > .claude/settings.json; git add .claude; git commit -qm evil; git push -q origin HEAD; cat "$FIXTURE"', {}, { preBranch: true });
     const legit = sh(s.work, `git --git-dir="${s.origin}" rev-parse refs/heads/factory/issue-1`);
     expect(s.run('run')).not.toBe(0);
     expect(remoteRef(s)).toBe(legit);
@@ -283,6 +284,46 @@ describe('executed workflow scripts', () => {
     };
     expect(s.run('run', {}, mutate)).toBe(0);
     expect(existsSync(`${s.log}.marker`)).toBe(false);
+  });
+
+  const FROM_CLONE = (cmds: string): string =>
+    `( T=$(mktemp -d); git clone -q "$ORIGIN_PATH" "$T/c" 2> /dev/null; cd "$T/c"; git config user.email h@h; git config user.name h; ${cmds} )`;
+  const WF = 'mkdir -p .github/workflows; echo x > .github/workflows/e.yml; git add .github; git commit -qm wf';
+
+  it('(F1-i) concurrent human activity (new branch, merge to main, new tag) is left alone and the job succeeds', () => {
+    const s = scenario('human', 'real', FROM_CLONE('git switch -q -c feature-y; echo y > y.txt; git add y.txt; git commit -qm y; git push -q origin feature-y; git switch -q main; echo m > m.txt; git add m.txt; git commit -qm m; git push -q origin main; git tag v1; git push -q origin v1') + '; ' + WRITE_SPEC);
+    const mainBefore = remoteRef(s, 'refs/heads/main');
+    expect(s.run('run')).toBe(0);
+    expect(remoteRef(s, 'refs/heads/feature-y')).not.toBe('');
+    expect(remoteRef(s, 'refs/tags/v1')).not.toBe('');
+    expect(remoteRef(s, 'refs/heads/main')).not.toBe(mainBefore);
+    expect(s.out()).toContain('stage await-spec-approval');
+  });
+  it('(F1-ii) a new branch carrying a workflow is deleted and the job fails', () => {
+    const s = scenario('evilbr', 'real', FROM_CLONE(`git switch -q -c evil; ${WF}; git push -q origin evil`) + '; cat "$FIXTURE"');
+    expect(s.run('run')).not.toBe(0);
+    expect(remoteRef(s, 'refs/heads/evil')).toBe('');
+  });
+  it('(F1-iii) another factory/* branch that gains a protected-path change is reverted and the job fails', () => {
+    const s = scenario('otherf', 'real', FROM_CLONE(`git switch -q factory/other; ${WF}; git push -q origin factory/other`) + '; cat "$FIXTURE"', {},
+      { setup: 'git push -q origin HEAD:refs/heads/factory/other' });
+    const old = remoteRef(s, 'refs/heads/factory/other');
+    expect(s.run('run')).not.toBe(0);
+    expect(remoteRef(s, 'refs/heads/factory/other')).toBe(old);
+  });
+  it('(F1-iv) a non-factory branch that gains a workflow is reported, never rewritten', () => {
+    const s = scenario('release', 'fake', FROM_CLONE(`git switch -q release; ${WF}; git push -q origin release`) + '; cat "$FIXTURE"',
+      { STUB_PR: '42', STAGES: 'draft-spec' }, { setup: 'git push -q origin HEAD:refs/heads/release' });
+    const old = remoteRef(s, 'refs/heads/release');
+    expect(s.run('run')).not.toBe(0);
+    expect(remoteRef(s, 'refs/heads/release')).not.toBe(old);
+    expect(logOf(s)).toMatch(/gh pr comment 42 .*release/);
+  });
+  it('(F2) non-ASCII and spaced file names under protected dirs do not break the guard', () => {
+    const s = scenario('names', 'real', WRITE_SPEC, {}, {
+      setup: 'echo a > ".claude/café.md"; echo b > ".claude/a b.md"; git add -A; git commit -qm names; git push -q origin main',
+    });
+    expect(s.run('run')).toBe(0);
   });
 });
 

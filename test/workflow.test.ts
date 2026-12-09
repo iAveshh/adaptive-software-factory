@@ -304,7 +304,7 @@ describe('trusted CLI and protected paths (static)', () => {
   it('guards protected paths against a captured BASE_SHA, with hardened git', () => {
     for (const job of ['run', 'deploy']) {
       const r = harnessStep(job)['run'] as string;
-      for (const p of ['.factory', '.claude', '.github/workflows', 'factory.yaml', 'CODEOWNERS', '.github/CODEOWNERS', '.npmrc', '.gitattributes', '.gitmodules', '.yarnrc*', 'bunfig.toml']) expect(r).toContain(p);
+      for (const p of ['.factory', '.claude', '.github/workflows', 'factory.yaml', 'CODEOWNERS', '.github/CODEOWNERS', '.npmrc', '.gitattributes', '.gitmodules', '.yarnrc*', 'bunfig.toml', '.github/actions', '.github/dependabot.yml', 'docs/CODEOWNERS']) expect(r).toContain(p);
       expect(r).toContain('BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"');
       expect(r).toContain('fgit cat-file blob "$BASE_SHA:.factory/factory.mjs"');
       expect(r).toContain('fgit cat-file blob "$BASE_SHA:factory.yaml"');
@@ -315,6 +315,8 @@ describe('trusted CLI and protected paths (static)', () => {
       expect(r).not.toContain('read-tree');
       expect(r).toContain('PRE_HEAD="$(tgit rev-parse HEAD)"');
       expect(r).toContain('fresh_repo');
+      expect(r).toContain('export GH_REPO="$GITHUB_REPOSITORY"');
+      expect(r).toContain('ls-tree -r -z');
       expect(r).toContain('tgit reset --hard "$PRE_HEAD"');
       expect(r).toContain('tgit clean -fd');
 
