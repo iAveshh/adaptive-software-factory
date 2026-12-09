@@ -13,5 +13,6 @@ export const SUBCOMMANDS = [
   'facts',
   'cost record',
   'third-party check',
+  'install',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

@@ -3,6 +3,7 @@ import { checkpointCheck, checkpointRecord } from './checkpoint.js';
 import { Blocked, UsageError } from './context.js';
 import { costRecord, factsCmd } from './facts.js';
 import { deployCmd } from './deploy.js';
+import { installCmd } from './install.js';
 import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceVerify, evidenceWrite } from './evidence.js';
 import { classify, nextStageCmd, validateConfig } from './stage.js';
@@ -26,6 +27,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   facts: factsCmd,
   'cost record': costRecord,
   'third-party check': thirdPartyCheck,
+  install: installCmd,
 };
 
 export async function main(argv: string[]): Promise<number> {
