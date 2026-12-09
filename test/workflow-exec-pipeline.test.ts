@@ -1,0 +1,428 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parse } from 'yaml';
+import { checkAcceptance } from '../src/acceptance/check.js';
+import { renderWorkflow } from '../src/ci/workflow.js';
+import { loadConfig } from '../src/config/load.js';
+import { getAdapter } from '../src/harness/index.js';
+import { today } from './helpers/fresh-fixture.js';
+
+/**
+ * D1: ONE multi-job executed pipeline. Every job starts from a FRESH clone of a local bare origin, runs the rendered
+ * workflow steps in order with the real bundled CLI, a stub `gh` (state in a JSON file the test mutates between jobs,
+ * the way humans would on GitHub) and a stub `claude` that does exactly what each skill instructs, using only the
+ * commands the adapters allow the agent. Nothing carries over between jobs except the remote.
+ */
+type Obj = Record<string, any>;
+let root: string;
+let bundle: string;
+
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'wf-pipe-'));
+  bundle = join(root, 'bundle.mjs');
+  const r = spawnSync(process.execPath, ['scripts/bundle.mjs', bundle], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`bundle failed: ${r.stderr}`);
+}, 120_000);
+afterAll(() => {
+  spawnSync('chmod', ['-R', 'u+w', root]);
+  rmSync(root, { recursive: true, force: true });
+});
+
+const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): string => {
+  const r = spawnSync('bash', ['-ec', cmd], { cwd, env, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`${cmd}\n${r.stderr}`);
+  return r.stdout.trim();
+};
+
+const factoryYaml = (): string => `client: acme
+harness: claude-code
+stack:
+  language: typescript
+  testCommand: npm test
+  installCommand: npm ci --offline --no-audit --no-fund
+codeHost:
+  kind: github
+  defaultBranch: main
+deploy:
+  adapter: command
+  command: node deploy.js
+  environment: staging
+  secrets: [DEPLOY_TOKEN]
+reviewers: [rev1]
+tiers:
+  default: medium
+  rules:
+    - tier: high
+      paths: ["src/auth/**"]
+    - tier: high
+      labels: ["risk:high"]
+thirdParty:
+  - name: zod
+    version: 4.6.7
+    license: MIT
+    reviewedAt: "${today()}"
+    source: https://www.npmjs.com/package/zod/v/4.6.7
+`;
+
+/** The client's test: passes unless FAIL_TESTS exists; dumps its env for the leak check. */
+const TEST_JS = `const fs = require('fs'), path = require('path');
+fs.writeFileSync(path.join(__dirname, '..', 'test-env-' + process.pid + '.json'), JSON.stringify(process.env));
+if (fs.existsSync(path.join(__dirname, 'FAIL_TESTS'))) { console.error('1 failing'); process.exit(1); }
+console.log('all tests pass');
+`;
+const DEPLOY_JS = `const fs = require('fs'), path = require('path');
+fs.writeFileSync(path.join(__dirname, '..', 'deployed.json'), JSON.stringify({ hasToken: process.env.DEPLOY_TOKEN === 'dep-secret-value', gh: process.env.GH_TOKEN ?? null }));
+console.log('deployed with ' + process.env.DEPLOY_TOKEN);
+`;
+
+/** Stub gh: GitHub state in $GHSTATE (JSON); logs every call. */
+const GH = `#!/usr/bin/env node
+const fs = require('fs'), cp = require('child_process');
+const a = process.argv.slice(2), k = a.join(' ');
+const S = JSON.parse(fs.readFileSync(process.env.GHSTATE, 'utf8'));
+fs.appendFileSync(process.env.LOG, 'gh ' + k + '\\n');
+const save = () => fs.writeFileSync(process.env.GHSTATE, JSON.stringify(S, null, 1));
+const out = (x) => { process.stdout.write(typeof x === 'string' ? x : JSON.stringify(x)); process.exit(0); };
+const flag = (n) => a[a.indexOf(n) + 1];
+if (k === 'auth setup-git') process.exit(0);
+if (a[0] === 'pr' && a[1] === 'list') out(S.pr ? String(S.pr) + '\\n' : '');
+if (a[0] === 'pr' && a[1] === 'create') { S.pr = 5; S.prCreatedBy = 'workflow'; save(); out('https://github.com/o/r/pull/5\\n'); }
+if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', 'main...factory/issue-1'], { encoding: 'utf8' }));
+if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.prLabels.map((name) => ({ name })) });
+if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
+if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json reviews')) out({ reviews: S.reviews });
+if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) out(String(S.comments.filter((c) => c.includes('<!-- factory:await-review -->')).length) + '\\n');
+if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out('factory/issue-1 false\\n');
+if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: add a feature\\n\\nplease');
+if (a[0] === 'api' && /\\/issues\\/\\d+\\/events$/.test(a[1])) out([S.events]);
+if (a[0] === 'api' && /\\/collaborators\\/[^/]+\\/permission$/.test(a[1])) {
+  const login = a[1].split('/')[4];
+  if (!(login in S.perms)) process.exit(1);
+  out({ permission: S.perms[login] === 'maintain' ? 'write' : S.perms[login], role_name: S.perms[login] });
+}
+if (a[0] === 'pr' && a[1] === 'comment') { S.comments.push(flag('--body')); save(); process.exit(0); }
+if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-reviewer')) { S.requested.push(flag('--add-reviewer')); save(); process.exit(0); }
+if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-label')) {
+  // An agent-side label edit is made with the job token: GitHub records github-actions[bot] as the actor.
+  S.events.push({ id: S.events.length + 1, event: 'labeled', label: { name: flag('--add-label') }, actor: { login: 'github-actions[bot]' }, created_at: new Date().toISOString() });
+  save(); process.exit(0);
+}
+if (a[0] === 'pr' && a[1] === 'edit') process.exit(0);
+process.stderr.write('stub gh: unexpected ' + k + '\\n'); process.exit(9);
+`;
+
+/**
+ * Stub claude: does what the skill for $FACTORY_STAGE instructs, with allowed commands only. AGENT_* env knobs
+ * add the negative behaviours.
+ */
+const CLAUDE = `#!/bin/bash
+set -e
+echo "claude stage=$FACTORY_STAGE" >> "$LOG"
+F="node .factory/factory.mjs"
+ID="$FACTORY_CHANGE_ID"
+T="$(mktemp)"
+case "$FACTORY_STAGE" in
+  draft-spec)
+    git status | head -1 | grep -q "factory/$ID"
+    printf '# Spec\\n\\nAdd the feature.\\n' > "$T"
+    $F evidence write --change "$ID" --name spec.md --from "$T" > /dev/null
+    $F checkpoint record --change "$ID" --id pre-design --source advisor --summary "scope ok" > /dev/null
+    ;;
+  draft-plan)
+    $F checkpoint check --change "$ID" --before plan > /dev/null
+    printf '# Plan\\n\\n1. test first\\n2. implement\\n' > "$T"
+    $F evidence write --change "$ID" --name plan.md --from "$T" > /dev/null
+    $F checkpoint record --change "$ID" --id post-plan --source advisor --summary "plan ok" > /dev/null
+    ;;
+  build)
+    $F checkpoint check --change "$ID" --before build > /dev/null
+    mkdir -p "$(dirname "$AGENT_FILE")"
+    echo "module.exports = 1;" > "$AGENT_FILE"
+    npm test > /dev/null
+    git add "$AGENT_FILE"
+    git commit -qm "feat: implement"
+    git push -q origin HEAD
+    if [ -n "\${AGENT_LOWER_META:-}" ]; then printf '{"tier":"low","gates":["spec"]}' > "factory-evidence/$ID/meta.json"; fi
+    if [ -n "\${AGENT_FAIL_TESTS:-}" ]; then touch FAIL_TESTS; fi
+    ;;
+  verify)
+    if [ -n "\${AGENT_FORGE_TESTS:-}" ]; then
+      printf 'all tests pass (forged)\\n' > "factory-evidence/$ID/test-output.txt"
+      printf '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2020-01-01T00:00:00Z"}' > "factory-evidence/$ID/test-result.json"
+    fi
+    printf 'reviewed: every criterion met\\n' > "$T"
+    $F evidence write --change "$ID" --name review.md --from "$T" > /dev/null
+    printf 'scan performed\\n- injection: none\\n' > "$T"
+    $F evidence write --change "$ID" --name security.md --from "$T" > /dev/null
+    $F checkpoint record --change "$ID" --id pre-done --source advisor --summary "complete" > /dev/null
+    if [ -n "\${AGENT_EDIT_PLAN:-}" ]; then
+      printf '# Plan\\n\\nchanged after approval\\n' > "$T"
+      $F evidence write --change "$ID" --name plan.md --from "$T" > /dev/null
+    fi
+    if [ -n "\${AGENT_ADD_LABEL:-}" ]; then gh pr edit 5 --add-label factory:plan-approved; fi
+    ;;
+  deploy)
+    $F checkpoint record --change "$ID" --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null
+    ;;
+esac
+cat "$FIXTURE"
+`;
+
+interface Pipe {
+  dir: string; origin: string; log: string; state: string; n: number;
+  job: (kind: 'run' | 'deploy', event: Obj, extra?: NodeJS.ProcessEnv) => { rc: number; out: string; ws: string; stage: string };
+  gh: () => Obj; setGh: (f: (s: Obj) => void) => void;
+  approve: (gate: 'spec' | 'plan', login?: string) => void;
+  remoteFile: (path: string) => string;
+}
+
+function pipeline(name: string, opts: { failTests?: boolean } = {}): Pipe {
+  const dir = mkdtempSync(join(root, `${name}-`));
+  const origin = join(dir, 'origin.git');
+  const seed = join(dir, 'seed');
+  const bin = join(dir, 'bin');
+  const log = join(dir, 'log');
+  const state = join(dir, 'gh.json');
+  for (const d of [bin, seed]) mkdirSync(d, { recursive: true });
+  writeFileSync(log, '');
+  writeFileSync(state, JSON.stringify({ pr: null, prLabels: [], issueLabels: [], events: [], perms: { alice: 'write', rev1: 'write', tri: 'triage' }, reviews: [], comments: [], requested: [] }));
+  sh(dir, `git init -q --bare -b main "${origin}"`);
+  sh(seed, `git init -q -b main && git config user.email h@h && git config user.name human && git remote add origin "${origin}"`);
+  mkdirSync(join(seed, '.factory'));
+  mkdirSync(join(seed, '.claude'));
+  copyFileSync(bundle, join(seed, '.factory/factory.mjs'));
+  writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
+  writeFileSync(join(seed, 'factory.yaml'), factoryYaml());
+  writeFileSync(join(seed, 'package.json'), JSON.stringify({ name: 'client', version: '1.0.0', private: true, scripts: { test: 'node test.js' } }, null, 2));
+  writeFileSync(join(seed, 'package-lock.json'), JSON.stringify({ name: 'client', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'client', version: '1.0.0' } } }, null, 2));
+  writeFileSync(join(seed, 'test.js'), TEST_JS);
+  writeFileSync(join(seed, 'deploy.js'), DEPLOY_JS);
+  writeFileSync(join(seed, '.gitignore'), 'node_modules/\n');
+  sh(seed, 'git add -A && git commit -qm init && git push -q origin main');
+  writeFileSync(join(bin, 'gh'), GH);
+  writeFileSync(join(bin, 'claude'), CLAUDE);
+  chmodSync(join(bin, 'gh'), 0o755);
+  chmodSync(join(bin, 'claude'), 0o755);
+  if (opts.failTests) void 0;
+
+  const cfg = loadConfig(join(seed, 'factory.yaml'));
+  const wf = parse(renderWorkflow(cfg, getAdapter('claude-code'))) as Obj;
+  const p: Pipe = {
+    dir, origin, log, state, n: 0,
+    gh: () => JSON.parse(readFileSync(state, 'utf8')) as Obj,
+    setGh: (f) => { const s = p.gh(); f(s); writeFileSync(state, JSON.stringify(s, null, 1)); },
+    approve: (gate, login = 'alice') => p.setGh((s) => {
+      s.events.push({ id: s.events.length + 1, event: 'labeled', label: { name: `factory:${gate}-approved` }, actor: { login }, created_at: new Date().toISOString() });
+    }),
+    remoteFile: (path) => sh(dir, `git --git-dir="${origin}" show refs/heads/factory/issue-1:${path}`),
+    job: (kind, event, extra = {}) => {
+      p.n += 1;
+      const ws = join(dir, `job${p.n}`);
+      const rt = join(dir, `rt${p.n}`);
+      mkdirSync(rt);
+      // actions/checkout: a fresh clone, fetch-depth 0, no persisted credentials.
+      sh(dir, `git clone -q "${origin}" "${ws}"`);
+      const ghenv = join(rt, 'ghenv');
+      writeFileSync(ghenv, '');
+      const base: NodeJS.ProcessEnv = {
+        ...process.env,
+        PATH: `${bin}:${process.env['PATH']}`,
+        LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), AGENT_FILE: 'src/feature.js',
+        RUNNER_TEMP: rt, GITHUB_ENV: ghenv, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
+        GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
+        DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
+        EVENT_NAME: '', ISSUE_NUMBER: '', PR_NUMBER: '', PR_HEAD_REF: '',
+        ...event, ...extra,
+      };
+      const steps = (wf['jobs'][kind].steps as Obj[]).filter((s) => typeof s['run'] === 'string' && s['id'] !== 'harness-setup');
+      const outputs: Record<string, Record<string, string>> = {};
+      let out = '';
+      let stage = '';
+      for (const step of steps) {
+        const cur: NodeJS.ProcessEnv = { ...base };
+        for (const l of readFileSync(ghenv, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) cur[l.slice(0, i)] = l.slice(i + 1); }
+        if (cur['FACTORY_SKIP'] === '1' && !['config', 'resolve'].includes(step['id'])) break;
+        if (step['id'] === 'harness' && kind === 'deploy' && outputs['predeploy']?.['need_agent'] !== '1') continue;
+        if (step['id'] === 'stale' && !(event['EVENT_NAME'] === 'pull_request' && event['ACTION'] === 'synchronize')) continue;
+        const ghout = join(rt, `out-${step['id']}`);
+        writeFileSync(ghout, '');
+        cur['GITHUB_OUTPUT'] = ghout;
+        const r = spawnSync('bash', ['-c', step['run']], { cwd: ws, env: cur, encoding: 'utf8' });
+        out += `--- ${step['id']}\n${r.stdout}${r.stderr}`;
+        outputs[step['id']] = Object.fromEntries(readFileSync(ghout, 'utf8').split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+        if (outputs[step['id']]!['stage']) stage = outputs[step['id']]!['stage']!;
+        if (r.status !== 0) {
+          if (process.env['WFDEBUG']) console.log(out);
+          return { rc: r.status ?? 99, out, ws, stage };
+        }
+      }
+      if (process.env['WFDEBUG']) console.log(out);
+      return { rc: 0, out, ws, stage };
+    },
+  };
+  return p;
+}
+
+const ISSUE = { EVENT_NAME: 'issues', ISSUE_NUMBER: '1' };
+const LABELED = { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: 'factory/issue-1' };
+const COMMENT = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '5' };
+const EV = 'factory-evidence/issue-1';
+
+/** Jobs 1-3 of the happy path: intake, plan, build+verify. Returns the pipeline after job 3. */
+function toVerified(p: Pipe, extra: NodeJS.ProcessEnv = {}): ReturnType<Pipe['job']> {
+  const j1 = p.job('run', ISSUE, extra);
+  expect(j1.rc, j1.out).toBe(0);
+  expect(j1.out).toContain('stage await-spec-approval');
+  p.approve('spec');
+  const j2 = p.job('run', LABELED, extra);
+  expect(j2.rc, j2.out).toBe(0);
+  expect(j2.out).toContain('stage await-plan-approval');
+  p.approve('plan');
+  return p.job('run', LABELED, extra);
+}
+
+describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000 }, () => {
+  it('medium tier: intake -> spec approval -> plan -> plan approval -> build/verify -> deploy job -> acceptance PASS', () => {
+    const p = pipeline('happy');
+    const j1 = p.job('run', ISSUE);
+    expect(j1.rc, j1.out).toBe(0);
+    expect(j1.out).toContain('tier medium stage await-spec-approval');
+    // A3: the evidence reached the remote through the trusted persist commit, and the workflow opened the PR.
+    expect(p.remoteFile(`${EV}/spec.md`)).toContain('# Spec');
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123 });
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %s' refs/heads/factory/issue-1`)).toBe('factory-bot factory: evidence for issue-1 (draft-spec)');
+    expect(p.gh()['pr']).toBe(5);
+
+    p.approve('spec');
+    const j2 = p.job('run', LABELED);
+    expect(j2.rc, j2.out).toBe(0);
+    expect(j2.out).toContain('stage draft-plan');
+    expect(j2.out).toContain('stage await-plan-approval');
+    expect(p.remoteFile(`${EV}/plan.md`)).toContain('# Plan');
+
+    p.approve('plan');
+    const j3 = p.job('run', LABELED);
+    expect(j3.rc, j3.out).toBe(0);
+    // The plan approval survived into the next job (no redraft loop), build and verify ran, stage deploy is output.
+    expect(j3.out).toContain('stage build');
+    expect(j3.out).toContain('stage verify');
+    expect(j3.stage).toBe('deploy');
+    expect(j3.out).not.toContain('stage draft-plan');
+    // A2: the authoritative test result comes from the trusted run-tests, with a minimal env.
+    expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ command: 'npm test', exitCode: 0 });
+    expect(p.remoteFile(`${EV}/test-output.txt`)).toContain('all tests pass');
+    // The trusted runs (HOME is run-tests' fresh dir); the agent's own `npm test` runs with the agent's env.
+    const dumps = sh(p.dir, 'ls test-env-*.json 2>/dev/null || true').split('\n').filter(Boolean)
+      .map((d) => JSON.parse(readFileSync(join(p.dir, d), 'utf8')) as Record<string, string>)
+      .filter((e) => (e['HOME'] ?? '').includes('factory-tests-'));
+    expect(dumps.length).toBe(2); // after build and after verify
+    for (const env of dumps) {
+      expect(Object.keys(env).sort()).toEqual(expect.arrayContaining(['CI', 'HOME', 'PATH']));
+      for (const k of Object.keys(env)) expect(['CI', 'HOME', 'LANG', 'PATH', 'TMPDIR'].includes(k) || k.startsWith('npm_') || k === 'NODE' || k === 'INIT_CWD' || k === 'COLOR' || k === 'EDITOR' || k === 'NODE_ENV' || k === 'PWD' || k === 'SHLVL' || k === '_', k).toBe(true);
+      expect(JSON.stringify(env)).not.toMatch(/ghs_jobtoken|sk-ant-apikey|dep-secret-value/);
+    }
+
+    // Deploy job (protected environment): trusted checks, agent only records pre-deploy, trusted deploy.
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).toBe(0);
+    expect(readFileSync(p.log, 'utf8')).toContain('claude stage=deploy');
+    const deployed = JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'));
+    expect(deployed).toEqual({ hasToken: true, gh: null });
+    const rec = JSON.parse(p.remoteFile(`${EV}/deploy.json`));
+    expect(rec.success).toBe(true);
+    expect(rec.output).not.toContain('dep-secret-value');
+
+    // Acceptance on a fresh clone of the remote branch.
+    const check = join(p.dir, 'check');
+    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" check`);
+    const results = checkAcceptance({ folder: join(check, EV), config: loadConfig(join(check, 'factory.yaml')) });
+    expect(results.filter((r) => !r.ok), JSON.stringify(results, null, 1)).toEqual([]);
+
+    // A re-triggered run after the deploy is done.
+    const j4 = p.job('run', COMMENT, {});
+    expect(j4.rc, j4.out).toBe(0);
+    expect(j4.out).toContain('stage done');
+  });
+
+  it('high tier by path rule: stops at await-review, requests the reviewer once, proceeds after the reviewer approves', () => {
+    const p = pipeline('high');
+    const j3 = toVerified(p, { AGENT_FILE: 'src/auth/login.js' });
+    expect(j3.rc, j3.out).toBe(0);
+    expect(j3.out).toContain('tier high stage await-review');
+    expect(j3.stage).toBe('');
+    expect(JSON.parse(p.remoteFile(`${EV}/meta.json`))).toMatchObject({ tier: 'high' });
+    expect(p.gh()['requested']).toEqual(['rev1']);
+    expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- factory:await-review -->'))).toHaveLength(1);
+    // A non-reviewer approval does not count; a second trigger does not comment again.
+    p.setGh((s) => { s.reviews.push({ author: { login: 'alice' }, state: 'APPROVED', submittedAt: new Date().toISOString() }); });
+    const again = p.job('run', COMMENT);
+    expect(again.out).toContain('stage await-review');
+    expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- factory:await-review -->'))).toHaveLength(1);
+    p.setGh((s) => { s.reviews.push({ author: { login: 'rev1' }, state: 'APPROVED', submittedAt: new Date().toISOString() }); });
+    const go = p.job('run', COMMENT);
+    expect(go.rc, go.out).toBe(0);
+    expect(go.stage).toBe('deploy');
+  });
+
+  it('high tier by an issue label (bootstrap passes the issue labels to classify)', () => {
+    const p = pipeline('label');
+    p.setGh((s) => { s.issueLabels = ['risk:high']; });
+    const j1 = p.job('run', ISSUE);
+    expect(j1.out).toContain('tier high stage await-spec-approval');
+    expect(JSON.parse(p.remoteFile(`${EV}/meta.json`))).toMatchObject({ tier: 'high', gates: ['spec', 'plan', 'deploy'] });
+  });
+
+  it('negative: the agent lowering meta.json to low has no effect; the trusted tier is restored', () => {
+    const p = pipeline('lower');
+    const j3 = toVerified(p, { AGENT_FILE: 'src/auth/x.js', AGENT_LOWER_META: '1' });
+    expect(j3.out).toContain('tier high stage');
+    expect(j3.out).not.toContain('tier low');
+    expect(j3.out).toContain('stage await-review');
+    expect(JSON.parse(p.remoteFile(`${EV}/meta.json`))).toMatchObject({ tier: 'high' });
+  });
+
+  it('negative: a forged test-result.json is overwritten by the trusted run; failing tests keep verify incomplete', () => {
+    const p = pipeline('forge');
+    const j3 = toVerified(p, { AGENT_FAIL_TESTS: '1', AGENT_FORGE_TESTS: '1' });
+    expect(j3.stage).toBe('');
+    expect(j3.out).toMatch(/stage verify did not advance|repeated without progress/);
+    expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ exitCode: 1 });
+    expect(p.remoteFile(`${EV}/test-output.txt`)).toContain('1 failing');
+  });
+
+  it('negative: bot and triage-role approvals are ignored', () => {
+    const p = pipeline('authz');
+    p.job('run', ISSUE);
+    p.approve('spec', 'github-actions[bot]');
+    p.approve('spec', 'renovate[bot]');
+    p.approve('spec', 'tri');
+    p.approve('spec', 'unknown-user');
+    const j2 = p.job('run', LABELED);
+    expect(j2.rc, j2.out).toBe(0);
+    expect(j2.out).toContain('stage await-spec-approval');
+    expect(j2.out).not.toContain('stage draft-plan');
+  });
+
+  it('negative: a plan edited after its approval makes the approval stale; an agent-added label does not approve', () => {
+    const p = pipeline('stale');
+    const j3 = toVerified(p, { AGENT_EDIT_PLAN: '1', AGENT_ADD_LABEL: '1' });
+    expect(j3.rc, j3.out).toBe(0);
+    expect(j3.out).toContain('stage await-plan-approval');
+    expect(j3.stage).toBe('');
+    const j4 = p.job('run', LABELED);
+    expect(j4.out).toContain('stage await-plan-approval');
+  });
+
+  it('negative: the deploy CLI refuses outside the trusted deploy step', () => {
+    const p = pipeline('nodeploy');
+    toVerified(p);
+    const ws = join(p.dir, 'job3');
+    const r = spawnSync(process.execPath, ['.factory/factory.mjs', 'deploy', '--change', 'issue-1'], { cwd: ws, encoding: 'utf8' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('FACTORY_DEPLOY_ALLOWED');
+    expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
+  });
+});
