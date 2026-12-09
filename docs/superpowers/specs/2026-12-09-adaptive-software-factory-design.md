@@ -1,7 +1,7 @@
 # Adaptive Software Factory: Design
 
 Date: 2026-12-09
-Status: draft, awaiting approval
+Status: approved; implemented in Phase 1/1b (see docs/status.md)
 
 ## 1. Intent and why
 

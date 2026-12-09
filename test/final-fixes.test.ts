@@ -406,3 +406,15 @@ describe('B1 the 180-day rule is clock-injectable and committed fixtures never d
     for (const f of ['test/workflow-exec.test.ts']) expect(readFileSync(resolve(f), 'utf8'), f).not.toMatch(/copyFileSync\(FACTORY_YAML/);
   });
 });
+
+// ---------------------------------------------------------------- B2
+describe('B2 README, decisions and spec status', () => {
+  it('README links the docs and acceptance; decisions.md has every ruling and the owner decisions; spec status updated', () => {
+    const rd = readFileSync(resolve('README.md'), 'utf8');
+    for (const l of ['docs/onboarding.md', 'docs/workflow.md', 'docs/cli.md', 'docs/status.md', 'acceptance/', 'npm run bundle', 'npm test']) expect(rd, l).toContain(l);
+    const dec = readFileSync(resolve('docs/decisions.md'), 'utf8');
+    for (const k of ['Approach C', 'API key', 'TypeScript', 'Cursor adapter DEFERRED', '~/.local', 'Cost']) expect(dec, k).toContain(k);
+    expect((dec.match(/^\d+\. /gm) ?? []).length).toBeGreaterThanOrEqual(30);
+    expect(readFileSync(resolve('docs/superpowers/specs/2026-12-09-adaptive-software-factory-design.md'), 'utf8')).toContain('Status: approved; implemented in Phase 1/1b (see docs/status.md)');
+  });
+});
