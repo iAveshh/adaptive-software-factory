@@ -1,6 +1,7 @@
 import { ConfigError } from '../config/load.js';
 import { checkpointCheck, checkpointRecord } from './checkpoint.js';
 import { Blocked, UsageError } from './context.js';
+import { costRecord, factsCmd } from './facts.js';
 import { deployCmd } from './deploy.js';
 import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceVerify, evidenceWrite } from './evidence.js';
@@ -21,6 +22,8 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   deploy: deployCmd,
   'hook stop': hookStop,
   'hook pre-deploy': hookPreDeploy,
+  facts: factsCmd,
+  'cost record': costRecord,
 };
 
 export async function main(argv: string[]): Promise<number> {
