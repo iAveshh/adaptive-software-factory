@@ -27,7 +27,7 @@ The Copilot adapter is held to the same offline guarantees as every implemented 
 |---|---|
 | (a) | `installFiles` has all seven core skills and the reviewer agent (same content), `AGENTS.md`, only relative POSIX paths, no duplicates, deterministic order |
 | (b) | `headless`: the prompt is ONE argv element; no secret in args or env; no blanket-permission flag (`--bare`, `--trust-folder`, `--dangerously-*`, `--allow-all*`, `--yolo`, `--force`); the deny list always contains `git push --force`, `git reset`, `git config`, `gh pr merge`, `gh api`, `gh secret`, `git worktree`; the allow list has no blanket `git`/`gh`/`*` entry |
-| (c) | `renderWorkflow`: no `pull_request_target`/`workflow_run`, explicit permissions, concurrency, timeouts, no `${{` in any `run`, the secret only in the harness step env, pinned actions, deploy `needs: run` with `environment`, trusted CLI only, `bash -n` clean |
+| (c) | `renderWorkflow`: no `pull_request_target`/`workflow_run`, explicit permissions, concurrency, timeouts, no `${{` in any `run`, the harness secret only in the harness step env (the `deploy.secrets` sit only in the trusted deploy step, but they reach agent-authored code there: the deploy command and the re-run tests come from the PR branch), pinned actions, deploy `needs: run` with `environment`, trusted CLI only, `bash -n` clean |
 | (d) | `parseRun`: empty or garbage output is an error, a success fixture is not, `costUsd` is null exactly when `costReporting` is false |
 | (e) | install into a temp repo: idempotent, `factory.yaml` kept, `AGENTS.md` and CODEOWNERS blocks present |
 | (f) | the PROTECTED path list is identical in the workflow script, the installer CODEOWNERS block and `docs/workflow.md` |

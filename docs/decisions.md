@@ -48,3 +48,12 @@ Every ruling and decision taken while building Phase 1 and 1b, in the order they
 - A4: `reviewers` config, `await-review` stage, `factory-ship` deleted (its duties are trusted workflow code). Cost: high tier needs a configured reviewer and a `/factory` comment after the review.
 - A5: the agent may call only `evidence write/verify` and `checkpoint record/check`; `deploy` needs `FACTORY_DEPLOY_ALLOWED=1` (trusted deploy step only) and gets only `deploy.secrets`; evidence files are documented as records, not gates. Cost: none.
 - A6: approvals ignore any `[bot]` login and need write, maintain or admin permission (failed lookup: not an approver). Cost: one API call per approver per run.
+
+## Second fix wave (owner-authorised; designs per the wave-2 brief)
+
+- E: the trusted `run-tests` runs after every build/verify run regardless of the agent's exit status (agent copies deleted first, a missing result recorded as failed, only trusted results persisted) and again in the deploy step immediately before the deploy, refusing on failure. Cost: one more test run per deploy.
+- D: untrusted code inside a step (install, agent, tests, deploy command) is bracketed by a snapshot/restore of the step's runner command files; `deps` runs in its own killed session without the runner-file variables; every `run:` step uses `shell: env -u BASH_ENV -u ENV bash --noprofile --norc -eo pipefail {0}`. Cost: a daemon escaping the session can still write a later step's file (documented).
+- B: chosen design is clean tree plus SHA check plus record (not dropping the deploy agent): predeploy outputs the verified tip, the tree is rewritten from the authenticated tip after the deploy agent, `deps` moved after the agent in the deploy job, and `deploy --commit` records the SHA. Cost: evidence-only commits after the verified tip are allowed; ignored files created by `deps`/tests are not inspected.
+- C: persist trailers name remote evidence changes too; symlinked/non-regular/oversized spec/plan fail persist and fail `evidence_times`; a symlinked evidence folder fails persist. Cost: a legitimately huge spec/plan (over 5 MiB) stops the factory.
+- A: the trusted test run is documented as a quality control, not a security gate; `/proc` token exposure, surviving daemons and `deploy.secrets` reaching agent-authored code are documented residuals.
+- Minor: an approval in the same second as the trusted spec/plan timestamp is stale (strict comparison); the pipeline test's approval clock is deterministic.

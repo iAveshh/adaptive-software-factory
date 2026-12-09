@@ -384,6 +384,18 @@ describe('docs stay honest', () => {
     expect(doc('docs/workflow.md')).toMatch(/TRUSTED timestamp/);
     expect(doc('docs/onboarding.md')).toMatch(/trusted persisted commit date/);
   });
+  it('A (wave 2): the trusted test run is documented as a quality control, not a security gate, with its honest limits', () => {
+    for (const p of ['docs/workflow.md', 'docs/status.md', 'docs/cli.md', 'README.md']) {
+      expect(doc(p), p).toMatch(/trusted test run is a QUALITY CONTROL, not a security gate/);
+      expect(doc(p), p).not.toMatch(/security gates? (are|is)[^.]*trusted test run/i);
+    }
+    const wfd = doc('docs/workflow.md');
+    expect(wfd).toMatch(/\/proc\/<pid>\/environ/);
+    expect(wfd).toMatch(/daemon/);
+    expect(wfd).toMatch(/deploy\.secrets[^.]*reach agent-authored code/);
+    expect(doc('README.md')).toMatch(/deploy\.secrets[^.]*reach agent-authored code/);
+    expect(doc('acceptance/phase1b.md')).toMatch(/deploy\.secrets[^.]*reach agent-authored code/);
+  });
   it('B4: onboarding covers the PR-creation setting, GITHUB_TOKEN not triggering CI, and deploy secrets', () => {
     const ob = doc('docs/onboarding.md');
     expect(ob).toContain('Allow GitHub Actions to create and approve pull requests');
