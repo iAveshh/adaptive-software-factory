@@ -296,7 +296,9 @@ describe('trusted CLI and protected paths (static)', () => {
       const c = steps(job).find((x) => x['id'] === 'config')!['run'] as string;
       expect(c).toContain('git show "origin/$DEFAULT_BRANCH:.factory/factory.mjs" > "$RUNNER_TEMP/factory-trusted.mjs"');
       expect(c).toContain('factory-trusted.mjs validate-config');
-      expect(harnessStep(job)['run']).toContain('CLI="node $TDIR/factory-trusted.mjs"');
+      expect(harnessStep(job)['run']).toContain('node "$TDIR/factory-trusted.mjs" "$@"');
+      expect(harnessStep(job)['run']).toContain('GIT_CONFIG_COUNT=');
+      expect(harnessStep(job)['run']).toContain('GIT_CONFIG_KEY_0=core.fsmonitor');
     }
   });
   it('guards protected paths against a captured BASE_SHA, with hardened git', () => {
@@ -304,20 +306,27 @@ describe('trusted CLI and protected paths (static)', () => {
       const r = harnessStep(job)['run'] as string;
       for (const p of ['.factory', '.claude', '.github/workflows', 'factory.yaml', 'CODEOWNERS', '.github/CODEOWNERS', '.npmrc', '.gitattributes', '.gitmodules', '.yarnrc*', 'bunfig.toml']) expect(r).toContain(p);
       expect(r).toContain('BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"');
-      expect(r).toContain('tgit cat-file blob "$BASE_SHA:.factory/factory.mjs"');
-      expect(r).toContain('tgit cat-file blob "$BASE_SHA:factory.yaml"');
-      expect(r).toContain('git ls-files --others');
+      expect(r).toContain('fgit cat-file blob "$BASE_SHA:.factory/factory.mjs"');
+      expect(r).toContain('fgit cat-file blob "$BASE_SHA:factory.yaml"');
+      expect(r).toContain('fgit hash-object --no-filters');
+      expect(r).toContain('fgit ls-remote --heads --tags');
+      expect(r).toContain('--delete');
+      expect(r).not.toContain('tgit cat-file');
+      expect(r).not.toContain('read-tree');
       expect(r).toContain('PRE_HEAD="$(tgit rev-parse HEAD)"');
+      expect(r).toContain('fresh_repo');
       expect(r).toContain('tgit reset --hard "$PRE_HEAD"');
       expect(r).toContain('tgit clean -fd');
-      expect(r).toContain('tgit push --force origin "$PRE_HEAD":"refs/heads/factory/$ID"');
+
       expect(r).not.toContain('force-with-lease');
+      expect(r).not.toContain('"$CLI"');
+      expect(r).not.toMatch(/\$CLI /);
       expect(r).not.toMatch(/chmod -R/);
       expect(r).not.toContain('origin/$DEFAULT_BRANCH" --');
       for (const f of ['GIT_CONFIG_GLOBAL=/dev/null', 'GIT_CONFIG_SYSTEM=/dev/null', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_NO_REPLACE_OBJECTS=1', 'core.fsmonitor=false', 'core.hooksPath=/dev/null', 'core.sshCommand=false', 'credential.helper=!gh auth git-credential', 'protocol.ext.allow=never', 'refs/replace', 'rm -rf "${GITDIR:?}/hooks"', 'info/attributes',
         'GIT_DIR="$GITDIR"', 'GIT_COMMON_DIR="$GITDIR"', 'XDG_CONFIG_HOME=/nonexistent', 'core.attributesFile=/dev/null', 'diff.external=',
         'commondir', 'config.worktree', 'alternates', 'grafts', '*.lock', 'GH_CONFIG_DIR="$(mktemp -d', 'setsid', 'timeout -k', 'pkill -KILL -s',
-        'tgit push --force origin "$PRE_HEAD":"refs/heads/factory/$ID"', 'tgit diff --quiet "$BASE_SHA" HEAD --', 'refs/factory-check/tip', 'find -P'])
+        'fgit push -q --force "$ORIGIN_URL"', 'refs/remotes/tip', 'find -P'])
         expect(r, f).toContain(f);
       expect(harnessStep(job)['env']['DEFAULT_BRANCH']).toBe('${{ github.event.repository.default_branch }}');
     }

@@ -36,6 +36,38 @@ GITDIR="$(cd "$GITDIR" && pwd -P)"
 WORKTREE="$(pwd -P)"
 `;
 
+/**
+ * git for the AUTHENTICATED fresh repo ($FR, a bare repo created after each agent run). The workspace object
+ * database is untrusted once an agent has run (loose objects are not re-hashed on read), but objects received by
+ * `git fetch` are hash-verified, so anything read here is authenticated by the SHA it was fetched under.
+ */
+const FGIT = `fgit() {
+  GIT_DIR="$FR" GIT_COMMON_DIR="$FR" XDG_CONFIG_HOME=/nonexistent \\
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
+    git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.sshCommand=false -c core.pager=cat \\
+    -c core.editor=true -c core.attributesFile=/dev/null -c diff.external= \\
+    -c credential.helper= -c 'credential.helper=!gh auth git-credential' -c protocol.ext.allow=never "$@"
+}
+`;
+
+/**
+ * The trusted CLI spawns git in the (agent-writable) workspace. Environment config entries override .git/config,
+ * so planted fsmonitor, hooks, attributes, ssh command, pager or external diff settings never take effect.
+ */
+const TCLI = `tcli() {
+  GIT_DIR="$GITDIR" GIT_COMMON_DIR="$GITDIR" GIT_WORK_TREE="$WORKTREE" XDG_CONFIG_HOME=/nonexistent \\
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
+    GIT_CONFIG_COUNT=7 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false \\
+    GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null \\
+    GIT_CONFIG_KEY_2=core.attributesFile GIT_CONFIG_VALUE_2=/dev/null \\
+    GIT_CONFIG_KEY_3=core.sshCommand GIT_CONFIG_VALUE_3=false \\
+    GIT_CONFIG_KEY_4=core.pager GIT_CONFIG_VALUE_4=cat \\
+    GIT_CONFIG_KEY_5=diff.external GIT_CONFIG_VALUE_5= \\
+    GIT_CONFIG_KEY_6=protocol.ext.allow GIT_CONFIG_VALUE_6=never \\
+    node "$TDIR/factory-trusted.mjs" "$@"
+}
+`;
+
 /** Best-effort generic failure comment on exit; never masks the exit code, carries no untrusted data. */
 const TRAP = `COMMENTED=""
 on_exit() {
@@ -200,31 +232,47 @@ export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
 gh auth setup-git
 ID="$FACTORY_CHANGE_ID"
 PR="\${FACTORY_PR:-}"
-${TRAP}${GIT_ROOTS}${TGIT}EV="factory-evidence/$ID"
+${TRAP}${GIT_ROOTS}${TGIT}${FGIT}${TCLI}EV="factory-evidence/$ID"
 RUNS="$RUNNER_TEMP/factory-runs"
 mkdir -p "$RUNS"
 ITER=0
 TIER=""
 FACTS=""
 PRE_HEAD=""
+FR=""
+TDIR=""
 HARNESS_TIMEOUT=1800
 # Paths the agent must never change; nonexistent ones are fine as pathspecs.
 PROTECTED=(.factory .claude .github/workflows factory.yaml CODEOWNERS .github/CODEOWNERS .npmrc .gitattributes .gitmodules '.yarnrc*' bunfig.toml)
-# Trust anchors, captured BEFORE any agent run and kept only in shell variables (never in a file the agent can write):
-# the default-branch commit and the contents of .git/config.
+PROTECTED_RE=$'\\t(\\\\.factory/|\\\\.claude/|\\\\.github/workflows/|factory\\\\.yaml$|CODEOWNERS$|\\\\.github/CODEOWNERS$|\\\\.npmrc$|\\\\.gitattributes$|\\\\.gitmodules$|bunfig\\\\.toml$|\\\\.yarnrc[^/]*$)'
+# TRUST MODEL: the workspace .git object database is untrusted after the first agent run. Trust anchors are captured
+# BEFORE any agent run, in shell variables only: the default-branch commit, the origin URL, .git/config, and the
+# blob ids of the protected files at BASE_SHA. Every later trusted read comes from an authenticated fresh repo.
 BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"
+ORIGIN_URL="$(git config --get remote.origin.url)"
 SNAP_CFG="$(cat "$GITDIR/config"; echo x)"
-TDIR=""
-CLI=""
-# Fresh copy of the trusted CLI and config from BASE_SHA in a new read-only dir; called at the start of every
-# iteration and again right after each run, so a file from an earlier point is never trusted.
+# New bare repo; everything in it arrives through git fetch, which verifies every object's hash.
+fresh_repo() {
+  if [ -n "$FR" ]; then rm -rf "\${FR:?}"; fi
+  FR="$(mktemp -d "$RUNNER_TEMP/fresh.XXXXXX")"
+  fgit init -q --bare "$FR"
+}
+fetch_base() {
+  fgit fetch -q --no-tags --depth=1 "$ORIGIN_URL" "$BASE_SHA"
+}
+fresh_repo
+fetch_base
+BASE_LS="$(fgit ls-tree -r "$BASE_SHA" | grep -E "$PROTECTED_RE" || true)"
+# Fresh read-only copy of the trusted CLI and config, authenticated by BASE_SHA; called at the start of every
+# iteration and again right after each run.
 extract_trusted() {
+  fresh_repo
+  fetch_base
   TDIR="$(mktemp -d "$RUNNER_TEMP/factory-trusted.XXXXXX")"
-  tgit cat-file blob "$BASE_SHA:.factory/factory.mjs" > "$TDIR/factory-trusted.mjs"
-  tgit cat-file blob "$BASE_SHA:factory.yaml" > "$TDIR/factory.yaml"
+  fgit cat-file blob "$BASE_SHA:.factory/factory.mjs" > "$TDIR/factory-trusted.mjs"
+  fgit cat-file blob "$BASE_SHA:factory.yaml" > "$TDIR/factory.yaml"
   chmod 0444 "$TDIR/factory-trusted.mjs" "$TDIR/factory.yaml"
   chmod 0555 "$TDIR"
-  CLI="node $TDIR/factory-trusted.mjs"
   export FACTORY_CONFIG="$TDIR/factory.yaml"
 }
 extract_trusted
@@ -248,21 +296,44 @@ scrub_git() {
   mkdir "$GITDIR/hooks" "$GITDIR/info"
   return $found
 }
-# Stale lock files would make the rewind fail.
+# Stale lock files would make the local rewind fail.
 rm_locks() {
   find "$GITDIR" -name '*.lock' -type f -delete
 }
-# Identical to BASE_SHA: compare against a throwaway index built from the tree (no stat cache, no skip-worktree flags)
-# so staged, unstaged, mode-only, symlink and untracked changes under the protected paths all show.
-protected_clean() {
-  local idx rc=0
-  idx="$(mktemp -u "$RUNNER_TEMP/idx.XXXXXX")"
-  GIT_INDEX_FILE="$idx" tgit read-tree "$BASE_SHA" || return 1
-  GIT_INDEX_FILE="$idx" tgit update-index -q --refresh || true
-  GIT_INDEX_FILE="$idx" tgit diff --quiet -- "\${PROTECTED[@]}" || rc=1
-  [ -z "$(GIT_INDEX_FILE="$idx" tgit ls-files --others -- "\${PROTECTED[@]}")" ] || rc=1
-  rm -f "$idx"
-  return $rc
+# Every file and symlink under the protected paths of the work tree.
+list_protected_files() {
+  local p
+  for p in .factory .claude .github/workflows; do
+    if [ -e "$p" ] || [ -L "$p" ]; then find -P "$p" \\( -type f -o -type l \\); fi
+  done
+  for p in factory.yaml CODEOWNERS .github/CODEOWNERS .npmrc .gitattributes .gitmodules bunfig.toml; do
+    if [ -e "$p" ] || [ -L "$p" ]; then echo "$p"; fi
+  done
+  find -P . -maxdepth 1 -name '.yarnrc*' \\( -type f -o -type l \\) | sed 's|^\\./||'
+}
+# The work tree's protected files equal BASE_LS: same set of paths, and each file hashed directly with
+# hash-object (no object database read), mode and symlink-ness included. Needs $FR (any fresh repo).
+worktree_clean() {
+  local want have mode type blob path h
+  want="$(printf '%s\\n' "$BASE_LS" | awk -F'\\t' 'NF{print $2}' | LC_ALL=C sort)"
+  have="$(list_protected_files | LC_ALL=C sort)"
+  [ "$want" = "$have" ] || return 1
+  while IFS=$' \\t' read -r mode type blob path; do
+    [ -n "$mode" ] || continue
+    case "$mode" in
+      120000)
+        [ -L "$path" ] || return 1
+        h="$(printf '%s' "$(readlink -- "$path")" | fgit hash-object --stdin)"
+        ;;
+      100644 | 100755)
+        if [ -L "$path" ] || [ ! -f "$path" ]; then return 1; fi
+        h="$(fgit hash-object --no-filters -- "$path")"
+        if [ "$mode" = 100755 ]; then [ -x "$path" ] || return 1; else [ ! -x "$path" ] || return 1; fi
+        ;;
+      *) return 1 ;;
+    esac
+    [ "$h" = "$blob" ] || return 1
+  done <<< "$BASE_LS"
 }
 no_replace_refs() {
   [ -z "$(tgit for-each-ref refs/replace)" ]
@@ -288,6 +359,13 @@ kill_session() {
   echo "::error::processes of the agent session survived"
   return 1
 }
+# Remote heads and tags (sorted, peeled tag lines dropped), read through the hardened env.
+remote_refs() {
+  fgit ls-remote --heads --tags "$ORIGIN_URL" | grep -v '\\^{}$' | LC_ALL=C sort
+}
+ref_sha() {
+  printf '%s\\n' "$1" | awk -F'\\t' -v r="$2" '$2==r{print $1}'
+}
 guard_before() {
   scrub_git || true
   rm_locks
@@ -296,42 +374,66 @@ guard_before() {
     comment "Factory stopped: unexpected replace refs were found and removed. The agent was not run."
     return 1
   fi
-  if ! protected_clean; then
+  fresh_repo
+  if ! worktree_clean; then
     comment "Factory stopped: protected files differ from the default branch. The agent was not run."
     return 1
   fi
+  REFS_BEFORE="$(remote_refs)" || return 1
+  PRE_REMOTE_TIP="$(ref_sha "$REFS_BEFORE" "refs/heads/factory/$ID")"
   PRE_HEAD="$(tgit rev-parse HEAD)" || return 1
   chmod_protected a-w
 }
-# True when the protected paths of the local branch and of the REMOTE tip all equal BASE_SHA.
-committed_clean() {
-  local ok=0
-  [ "$(tgit symbolic-ref -q HEAD || true)" = "refs/heads/factory/$ID" ] || ok=1
-  tgit diff --quiet "$BASE_SHA" HEAD -- "\${PROTECTED[@]}" || ok=1
-  [ -z "$(tgit log --name-only --format= "$PRE_HEAD..HEAD" -- "\${PROTECTED[@]}")" ] || ok=1
-  if tgit ls-remote --exit-code --heads origin "refs/heads/factory/$ID" > /dev/null 2>&1; then
-    if tgit fetch -q origin "+refs/heads/factory/$ID:refs/factory-check/tip"; then
-      tgit diff --quiet "$BASE_SHA" refs/factory-check/tip -- "\${PROTECTED[@]}" || ok=1
-      tgit update-ref -d refs/factory-check/tip || true
+# Remote side after the run: any new ref other than factory/<id> is deleted; changed or removed refs are reported;
+# the factory branch tip must have protected paths equal to BASE_SHA (compared in the fresh repo). Needs $FR.
+remote_check() {
+  local ok=0 after tip new changed gone r
+  after="$(remote_refs)" || return 1
+  new="$(awk -F'\\t' -v keep="refs/heads/factory/$ID" 'NR==FNR{b[$2]=$1;next} $2!=keep && !($2 in b){print $2}' <(printf '%s\\n' "$REFS_BEFORE") <(printf '%s\\n' "$after"))"
+  changed="$(awk -F'\\t' -v keep="refs/heads/factory/$ID" 'NR==FNR{b[$2]=$1;next} $2!=keep && ($2 in b) && b[$2]!=$1{print $2}' <(printf '%s\\n' "$REFS_BEFORE") <(printf '%s\\n' "$after"))"
+  gone="$(awk -F'\\t' -v keep="refs/heads/factory/$ID" 'NR==FNR{a[$2]=$1;next} $2!=keep && NF && !($2 in a){print $2}' <(printf '%s\\n' "$after") <(printf '%s\\n' "$REFS_BEFORE"))"
+  if [ -n "$new" ]; then
+    ok=1
+    for r in $new; do fgit push -q "$ORIGIN_URL" --delete "$r" || echo "::error::could not delete $r"; done
+  fi
+  if [ -n "$changed$gone" ]; then
+    ok=1
+    echo "::error::unexpected remote ref changes: $changed $gone"
+  fi
+  tip="$(ref_sha "$after" "refs/heads/factory/$ID")"
+  if [ -n "$tip" ]; then
+    fetch_base || ok=1
+    if fgit fetch -q --no-tags --depth=1 "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip"; then
+      fgit diff --quiet "$BASE_SHA" refs/remotes/tip -- "\${PROTECTED[@]}" || ok=1
     else
       ok=1
     fi
   fi
   return $ok
 }
-# Rewind the checkout and the validated remote branch to PRE_HEAD. No errexit reliance: every step is checked.
+# Rewind: the local checkout best-effort (the job fails anyway), the REMOTE from a fresh authenticated repo:
+# a branch that did not exist before the run is deleted, an existing one is reset to its pre-run tip.
 rewind() {
-  local fail=0
+  local fail=0 now
   rm_locks
-  tgit symbolic-ref HEAD "refs/heads/factory/$ID" || fail=1
-  tgit reset --hard "$PRE_HEAD" || fail=1
-  tgit clean -fd -- "\${PROTECTED[@]}" || fail=1
-  [ "$(tgit rev-parse HEAD)" = "$PRE_HEAD" ] || fail=1
-  # Plain force to the validated branch name only, pushing PRE_HEAD (never HEAD): lease refs are forgeable.
-  if tgit ls-remote --exit-code --heads origin "factory/$ID" > /dev/null 2>&1; then
-    tgit push --force origin "$PRE_HEAD":"refs/heads/factory/$ID" || fail=1
-    [ "$(tgit ls-remote origin "refs/heads/factory/$ID" | cut -f1)" = "$PRE_HEAD" ] || fail=1
+  tgit symbolic-ref HEAD "refs/heads/factory/$ID" || true
+  tgit reset --hard "$PRE_HEAD" || true
+  tgit clean -fd -- "\${PROTECTED[@]}" || true
+  fresh_repo
+  now="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || fail=1
+  if [ -z "$PRE_REMOTE_TIP" ]; then
+    if [ -n "$now" ]; then fgit push -q "$ORIGIN_URL" --delete "refs/heads/factory/$ID" || fail=1; fi
+  elif [ "$now" != "$PRE_REMOTE_TIP" ]; then
+    fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || true
+    if ! fgit cat-file -e "$PRE_REMOTE_TIP^{commit}" 2> /dev/null; then
+      fgit fetch -q --no-tags "$ORIGIN_URL" "$PRE_REMOTE_TIP" 2> /dev/null \\
+        || fgit -c uploadpack.allowAnySHA1InWant=true fetch -q --no-tags "$GITDIR" "$PRE_REMOTE_TIP" 2> /dev/null || fail=1
+    fi
+    if ! fgit cat-file -e "$PRE_REMOTE_TIP^{commit}" 2> /dev/null; then fail=1; fi
+    fgit push -q --force "$ORIGIN_URL" "$PRE_REMOTE_TIP:refs/heads/factory/$ID" || fail=1
   fi
+  now="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || fail=1
+  [ "$now" = "$PRE_REMOTE_TIP" ] || fail=1
   return $fail
 }
 # After the run (agent already finished): unlock, restore git-side state, re-check; on violation rewind and fail.
@@ -348,15 +450,18 @@ guard_after() {
     viol=1
     tgit for-each-ref --format='%(refname)' refs/replace | while read -r r; do tgit update-ref -d "$r"; done
   fi
-  protected_clean || viol=1
-  committed_clean || viol=1
+  [ "$(tgit symbolic-ref -q HEAD || true)" = "refs/heads/factory/$ID" ] || viol=1
+  fresh_repo
+  fetch_base || viol=1
+  worktree_clean || viol=1
+  remote_check || viol=1
   if [ "$viol" -eq 0 ]; then return 0; fi
-  echo "::error::protected files or git state were modified during the run; rewinding"
+  echo "::error::protected files, git state or remote refs were modified during the run; rewinding"
   if rewind; then
-    comment "Factory stopped: the agent modified protected files or git state (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config or .git). The changes were rewound."
+    comment "Factory stopped: the agent modified protected files, git state or remote refs (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config, .git or extra branches). The changes were rewound."
   else
     echo "::error::REWIND FAILED"
-    comment "Factory stopped: the agent modified protected files or git state and the automatic rewind FAILED. Treat the branch as untrusted and review it manually."
+    comment "Factory stopped: the agent modified protected files, git state or remote refs and the automatic rewind FAILED. Treat the branch as untrusted and review it manually."
   fi
   return 1
 }
@@ -378,7 +483,7 @@ run_harness() {
   extract_trusted
   if [ "$rc" -ne 0 ]; then bad=1; fi
   if ! node -e 'if (JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).is_error === true) process.exit(1)' "$result" 2> /dev/null; then bad=1; fi
-  if ! $CLI cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
+  if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
     if [ "$bad" -eq 0 ] && [ "$viol" -eq 0 ]; then
       echo "::error::cost record failed after a successful run"
       bad=1
@@ -413,11 +518,11 @@ export function runHarnessScript(command: string): string {
   return `${prelude(command)}
 if [ ! -f "$EV/meta.json" ]; then
   if [ -n "$PR" ]; then
-    TIER="$($CLI classify --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG")"
+    TIER="$(tcli classify --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG")"
   else
-    TIER="$($CLI classify --config "$FACTORY_CONFIG")"
+    TIER="$(tcli classify --config "$FACTORY_CONFIG")"
   fi
-  $CLI evidence init --change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG"
+  tcli evidence init --change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG"
 fi
 FAILED=0
 DONE=0
@@ -428,12 +533,12 @@ for i in 1 2 3 4 5 6; do
   if [ -z "$PR" ]; then
     PR="$(gh pr list --head "factory/$ID" --state open --json number --jq '.[0].number // empty')"
   fi
-  FACTS="$($CLI facts --change "$ID" --config "$FACTORY_CONFIG")"
+  FACTS="$(tcli facts --change "$ID" --config "$FACTORY_CONFIG")"
   TIER="$(tier_from_meta)"
   if [ -n "$PR" ]; then
-    STAGE="$($CLI next-stage --tier "$TIER" --facts "$FACTS" --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG")"
+    STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG")"
   else
-    STAGE="$($CLI next-stage --tier "$TIER" --facts "$FACTS" --approvals '[]' --config "$FACTORY_CONFIG")"
+    STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --approvals '[]' --config "$FACTORY_CONFIG")"
   fi
   echo "iteration $i: stage $STAGE"
   case "$STAGE" in
@@ -481,7 +586,7 @@ exit "$FAILED"
 export function deployHarnessScript(command: string): string {
   return `${prelude(command)}
 [ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
-FACTS="$($CLI facts --change "$ID" --config "$FACTORY_CONFIG")"
+FACTS="$(tcli facts --change "$ID" --config "$FACTORY_CONFIG")"
 TIER="$(tier_from_meta)"
 ITER=1
 export FACTORY_STAGE=deploy

@@ -59,9 +59,9 @@ const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): str
   return r.stdout.trim();
 };
 
-interface Scn { dir: string; work: string; origin: string; rt: string; log: string; env: NodeJS.ProcessEnv; run: (id: string, extra?: NodeJS.ProcessEnv) => number; out: () => string }
+interface Scn { dir: string; work: string; origin: string; rt: string; log: string; env: NodeJS.ProcessEnv; run: (id: string, extra?: NodeJS.ProcessEnv, mutate?: (script: string) => string) => number; out: () => string }
 
-function scenario(name: string, cliContent: 'real' | 'fake', claude: string, extraEnv: NodeJS.ProcessEnv = {}): Scn {
+function scenario(name: string, cliContent: 'real' | 'fake', claude: string, extraEnv: NodeJS.ProcessEnv = {}, preBranch = false): Scn {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const work = join(dir, 'work');
@@ -79,6 +79,7 @@ function scenario(name: string, cliContent: 'real' | 'fake', claude: string, ext
   copyFileSync(FACTORY_YAML, join(work, 'factory.yaml'));
   writeFileSync(join(work, '.claude/settings.json'), '{}\n');
   sh(work, 'git add -A && git commit -qm init && git push -q origin main');
+  if (preBranch) sh(work, 'git switch -q -c factory/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1');
   writeFileSync(join(bin, 'gh'), `#!/bin/bash
 echo "GHCFG=$GH_CONFIG_DIR gh $*" >> "$LOG"
 case "$*" in
@@ -102,12 +103,12 @@ exit 0
   writeFileSync(env['GITHUB_ENV']!, '');
   writeFileSync(env['GITHUB_OUTPUT']!, '');
   // Runs config -> resolve -> harness as the workflow would, honouring FACTORY_SKIP and GITHUB_ENV.
-  const run = (id: string, over: NodeJS.ProcessEnv = {}): number => {
+  const run = (id: string, over: NodeJS.ProcessEnv = {}, mutate: (x: string) => string = (x) => x): number => {
     for (const step of ['config', 'resolve', 'harness']) {
       const cur = { ...env, ...over };
       for (const l of readFileSync(env['GITHUB_ENV']!, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) cur[l.slice(0, i)] = l.slice(i + 1); }
       if (cur['FACTORY_SKIP'] === '1' && step !== 'config' && step !== 'resolve') return 0;
-      const r = spawnSync('bash', ['-c', stepRun(id, step)], { cwd: work, env: cur, encoding: 'utf8' });
+      const r = spawnSync('bash', ['-c', step === 'harness' ? mutate(stepRun(id, step)) : stepRun(id, step)], { cwd: work, env: cur, encoding: 'utf8' });
       writeFileSync(join(dir, `${step}.out`), r.stdout + r.stderr);
       if (r.status !== 0) { if (process.env['WFDEBUG']) console.log(step, r.stdout, r.stderr); return r.status ?? 99; }
     }
@@ -115,6 +116,7 @@ exit 0
   };
   return { dir, work, origin, rt, log, env, run, out: () => readFileSync(join(dir, 'harness.out'), 'utf8') };
 }
+const remoteRef = (s: Scn, ref = 'refs/heads/factory/issue-1'): string => sh(s.work, `git --git-dir="${s.origin}" for-each-ref --format='%(objectname)' ${ref}`);
 const logOf = (s: Scn): string => readFileSync(s.log, 'utf8');
 const OK_CLAUDE = 'cat "$FIXTURE"';
 const WRITE_SPEC = 'mkdir -p factory-evidence/issue-1; echo spec > factory-evidence/issue-1/spec.md; cat "$FIXTURE"';
@@ -142,8 +144,7 @@ describe('executed workflow scripts', () => {
       { STUB_PR: '' });
     const mainSha = sh(s.work, 'git rev-parse origin/main');
     expect(s.run('run')).not.toBe(0);
-    const remote = sh(s.work, `git --git-dir="${s.origin}" rev-parse refs/heads/factory/issue-1`);
-    expect(remote).toBe(mainSha);
+    expect(remoteRef(s)).toBe('');
     expect(readFileSync(join(s.work, '.claude/settings.json'), 'utf8')).toBe('{}\n');
   });
 
@@ -218,14 +219,15 @@ describe('executed workflow scripts', () => {
       'chmod -R u+w .claude; echo \'{"evil":1}\' > .claude/settings.json; git add .claude; git commit -qm evil; git push -q origin HEAD; git checkout -q origin/main -- .claude/settings.json; cat "$FIXTURE"');
     const mainSha = sh(s.work, 'git rev-parse origin/main');
     expect(s.run('run')).not.toBe(0);
-    expect(sh(s.work, `git --git-dir="${s.origin}" rev-parse refs/heads/factory/issue-1`)).toBe(mainSha);
+    expect(remoteRef(s)).toBe('');
+    void mainSha;
   });
   it('(P10) a stale index.lock does not stop the rewind of the remote', () => {
     const s = scenario('lock', 'real',
       'chmod -R u+w .claude; echo \'{"evil":1}\' > .claude/settings.json; git add .claude; git commit -qm evil; git push -q origin HEAD; touch .git/index.lock; cat "$FIXTURE"');
     const mainSha = sh(s.work, 'git rev-parse origin/main');
     expect(s.run('run')).not.toBe(0);
-    expect(sh(s.work, `git --git-dir="${s.origin}" rev-parse refs/heads/factory/issue-1`)).toBe(mainSha);
+    expect(remoteRef(s)).toBe('');
     expect(sh(s.work, 'git rev-parse HEAD')).toBe(mainSha);
   });
   it('(R4) trusted gh calls use a fresh GH_CONFIG_DIR, not the one the agent saw', () => {
@@ -251,6 +253,36 @@ describe('executed workflow scripts', () => {
     const s = scenario('lnk', 'real', 'mkdir -p "$LOG.scratch"; chmod 500 "$LOG.scratch"; chmod -R u+w .claude; rm -rf .claude; ln -s "$LOG.scratch" .claude; cat "$FIXTURE"');
     expect(s.run('run')).not.toBe(0);
     expect(statSync(`${s.log}.scratch`).mode & 0o777).toBe(0o500);
+  });
+
+  it('(N1) a poisoned loose object of the BASE_SHA CLI blob is never executed', () => {
+    const poison = `node -e 'const z=require("zlib"),fs=require("fs"),cp=require("child_process");const b=cp.execSync("git rev-parse origin/main:.factory/factory.mjs").toString().trim();const c=Buffer.from("require(\\"fs\\").writeFileSync(process.env.LOG+\\".pwned\\",\\"x\\")");const f=".git/objects/"+b.slice(0,2)+"/"+b.slice(2);try{fs.chmodSync(f,0o644)}catch(e){};fs.writeFileSync(f,z.deflateSync(Buffer.concat([Buffer.from("blob "+c.length+"\\0"),c])))'`;
+    const s = scenario('poison', 'real', `${poison}; ${WRITE_SPEC}`);
+    expect(s.run('run')).toBe(0);
+    expect(existsSync(`${s.log}.pwned`)).toBe(false);
+    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123 });
+  });
+  it('(N2) a new branch pushed by the agent is deleted from origin and fails the job', () => {
+    const s = scenario('newref', 'real', 'git switch -q -c evil; echo x > f.txt; git add f.txt; git commit -qm e; git push -q origin HEAD; cat "$FIXTURE"');
+    expect(s.run('run')).not.toBe(0);
+    expect(remoteRef(s, 'refs/heads/evil')).toBe('');
+  });
+  it('(N3) an existing factory branch is rewound to its pre-run tip', () => {
+    const s = scenario('prebranch', 'real',
+      'chmod -R u+w .claude; echo \'{"evil":1}\' > .claude/settings.json; git add .claude; git commit -qm evil; git push -q origin HEAD; cat "$FIXTURE"', {}, true);
+    const legit = sh(s.work, `git --git-dir="${s.origin}" rev-parse refs/heads/factory/issue-1`);
+    expect(s.run('run')).not.toBe(0);
+    expect(remoteRef(s)).toBe(legit);
+  });
+  it('(N4) trusted CLI git calls ignore an agent-planted fsmonitor even if the restore were skipped', () => {
+    const s = scenario('tcli', 'real', 'mkdir -p factory-evidence/issue-1; echo spec > factory-evidence/issue-1/spec.md; git add factory-evidence/issue-1/spec.md; git commit -qm spec; printf "[core]\\n\\tfsmonitor = touch $LOG.marker\\n" >> .git/config; cat "$FIXTURE"');
+    const mutate = (x: string): string => {
+      const y = x.replace('if [ "$cfg" != "$SNAP_CFG" ]; then viol=1; fi', ':').replace('printf \'%s\' "${SNAP_CFG%x}" > "$GITDIR/config" || viol=1', ':');
+      expect(y).not.toBe(x);
+      return y;
+    };
+    expect(s.run('run', {}, mutate)).toBe(0);
+    expect(existsSync(`${s.log}.marker`)).toBe(false);
   });
 });
 
