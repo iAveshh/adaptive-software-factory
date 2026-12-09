@@ -43,6 +43,7 @@ function load(folder: EvidenceFolder): CheckpointRecord[] {
   return parsed as CheckpointRecord[];
 }
 
+// Read-modify-write: assumes checkpoints are recorded sequentially (one CI job at a time).
 export function recordCheckpoint(folder: EvidenceFolder, rec: CheckpointRecord): void {
   const records = load(folder);
   records.push({ ...rec, summary: scrubSecrets(rec.summary) });
@@ -51,7 +52,7 @@ export function recordCheckpoint(folder: EvidenceFolder, rec: CheckpointRecord):
 
 /** An advisor record with advisorError is a failure, never a satisfaction. */
 function satisfies(r: CheckpointRecord): boolean {
-  return r.source === 'reviewer-subagent' || !r.advisorError;
+  return r.source === 'reviewer-subagent' || r.advisorError === undefined;
 }
 
 export function missingCheckpoints(folder: EvidenceFolder, required: CheckpointId[]): CheckpointId[] {
@@ -60,5 +61,5 @@ export function missingCheckpoints(folder: EvidenceFolder, required: CheckpointI
 }
 
 export function fallbackNeeded(rec: CheckpointRecord): boolean {
-  return rec.source === 'advisor' && !!rec.advisorError;
+  return rec.source === 'advisor' && rec.advisorError !== undefined;
 }

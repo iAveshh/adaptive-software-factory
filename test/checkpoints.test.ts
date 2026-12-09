@@ -86,4 +86,15 @@ describe('checkpoint records', () => {
     expect(() => missingCheckpoints(folder, ['pre-design'])).toThrow(/array/);
     expect(readFileSync(p, 'utf8')).toBe('{"a":1}');
   });
+  it("empty-string advisorError counts as an error", () => {
+    const bad = rec({ advisorError: '' });
+    expect(fallbackNeeded(bad)).toBe(true);
+    recordCheckpoint(folder, bad);
+    expect(missingCheckpoints(folder, ['pre-design'])).toEqual(['pre-design']);
+  });
+  it('fallback then error ordering is still satisfied', () => {
+    recordCheckpoint(folder, rec({ source: 'reviewer-subagent' }));
+    recordCheckpoint(folder, rec({ advisorError: 'late' }));
+    expect(missingCheckpoints(folder, ['pre-design'])).toEqual([]);
+  });
 });
