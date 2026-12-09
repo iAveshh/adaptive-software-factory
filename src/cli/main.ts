@@ -2,17 +2,12 @@ import { ConfigError } from '../config/load.js';
 import { checkpointCheck, checkpointRecord } from './checkpoint.js';
 import { Blocked, UsageError } from './context.js';
 import { deployCmd } from './deploy.js';
+import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceVerify, evidenceWrite } from './evidence.js';
 import { classify, nextStageCmd, validateConfig } from './stage.js';
 import { SUBCOMMANDS } from './subcommands.js';
 
 type Handler = (argv: string[]) => Promise<number>;
-
-// hook stop / hook pre-deploy are registered here and implemented by task 13B (which replaces these stubs).
-const notImplemented: Handler = async () => {
-  process.stderr.write('not implemented\n');
-  return 1;
-};
 
 const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'validate-config': validateConfig,
@@ -24,8 +19,8 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'checkpoint record': checkpointRecord,
   'checkpoint check': checkpointCheck,
   deploy: deployCmd,
-  'hook stop': notImplemented,
-  'hook pre-deploy': notImplemented,
+  'hook stop': hookStop,
+  'hook pre-deploy': hookPreDeploy,
 };
 
 export async function main(argv: string[]): Promise<number> {

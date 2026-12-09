@@ -50,9 +50,10 @@ describe('usage', () => {
     expect(run(['evidence', 'init', '--change', '../x', '--tier', 'low']).code).toBe(2);
     expect(run(['evidence', 'init', '--change', 'a', '--tier', 'huge']).code).toBe(2);
   });
-  it('hook commands are registered but not implemented (exit 1)', () => {
-    expect(run(['hook', 'stop']).code).toBe(1);
-    expect(run(['hook', 'pre-deploy']).code).toBe(1);
+  it('hook commands are registered and allow outside a factory run (see hooks.test.ts)', () => {
+    const env = { FACTORY_CHANGE_ID: '' };
+    expect(run(['hook', 'stop'], { env }).code).toBe(0);
+    expect(run(['hook', 'pre-deploy'], { env }).code).toBe(0);
   });
 });
 

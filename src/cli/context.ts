@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadConfig } from '../config/load.js';
@@ -85,6 +85,14 @@ export function tierFromMeta(folder: EvidenceFolder): Tier {
     /* fall through */
   }
   throw new Blocked('meta.json (unreadable)', ['meta.json (unreadable)']);
+}
+
+/** Refuses to write into a change that was never initialised (no meta.json). */
+export function requireInitialised(folder: EvidenceFolder): void {
+  if (!existsSync(resolve(folder.root, 'meta.json'))) {
+    const m = 'change not initialised: run evidence init';
+    throw new Blocked(m, [m]);
+  }
 }
 
 export const COMMON_OPTS: OptSpec = {

@@ -2,7 +2,7 @@ import { CHECKPOINT_IDS, recordCheckpoint, type CheckpointId, type CheckpointRec
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { missingBefore } from './checkpoints-shared.js';
-import { Blocked, COMMON_OPTS, folderFor, parse, required, tierFromMeta, UsageError } from './context.js';
+import { Blocked, COMMON_OPTS, folderFor, parse, required, requireInitialised, tierFromMeta, UsageError } from './context.js';
 
 export async function checkpointRecord(argv: string[]): Promise<number> {
   const v = parse(argv, {
@@ -32,7 +32,8 @@ export async function checkpointRecord(argv: string[]): Promise<number> {
     at: new Date().toISOString(),
   };
   if (typeof advErr === 'string') rec.advisorError = scrubSecrets(advErr, secrets);
-  tierFromMeta(folder); // the change must have been initialised
+  requireInitialised(folder);
+  tierFromMeta(folder); // meta.json must also be readable
   recordCheckpoint(folder, rec);
   process.stdout.write(`recorded ${id}${rec.advisorError !== undefined ? ' (advisor error: still missing)' : ''}\n`);
   return 0;

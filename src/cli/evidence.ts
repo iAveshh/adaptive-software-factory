@@ -5,7 +5,7 @@ import { secretValuesFrom } from '../evidence/secrets.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { requiredGates } from '../gates/gates.js';
 import { FACTORY_VERSION } from '../version.js';
-import { Blocked, COMMON_OPTS, config, folderFor, parse, parseTier, required, tierFromMeta, UsageError } from './context.js';
+import { Blocked, COMMON_OPTS, config, folderFor, parse, parseTier, required, requireInitialised, tierFromMeta, UsageError } from './context.js';
 import { resolve } from 'node:path';
 
 const FLAT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -46,6 +46,7 @@ export async function evidenceWrite(argv: string[]): Promise<number> {
   const folder = folderFor(v);
   const rawName = required(v, 'name');
   const name = validateEvidenceName(rawName);
+  requireInitialised(folder);
   const content =
     typeof v['from'] === 'string' ? readFromFile(v['from'], resolve(folder.root, '..')) : await readStdin();
   const path = writeEvidence(folder, name, content, secretValuesFrom());
