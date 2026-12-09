@@ -1,3 +1,5 @@
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { ConfigError } from './config/load.js';
 import { checkpointCheck, checkpointRecord } from './cli/checkpoint.js';
 import { Blocked, UsageError } from './cli/context.js';
@@ -51,4 +53,11 @@ export async function main(argv: string[]): Promise<number> {
   }
 }
 
-process.exitCode = await main(process.argv.slice(2));
+function isEntry(): boolean {
+  try {
+    return !!process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+if (isEntry()) process.exitCode = await main(process.argv.slice(2));

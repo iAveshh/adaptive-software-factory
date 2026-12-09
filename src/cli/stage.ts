@@ -92,6 +92,7 @@ export async function nextStageCmd(argv: string[]): Promise<number> {
   const tier = parseTier(required(v, 'tier'));
   const facts = parseFacts(required(v, 'facts'));
   let approvals: Approval[];
+  if (typeof v['approvals'] === 'string' && typeof v['pr'] === 'string') throw new UsageError('--approvals cannot be combined with --pr');
   if (typeof v['approvals'] === 'string') {
     approvals = parseApprovals(v['approvals']);
   } else if (typeof v['pr'] === 'string') {

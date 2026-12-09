@@ -1,6 +1,7 @@
-import { CHECKPOINT_IDS, missingCheckpoints, recordCheckpoint, requiredCheckpointsBefore, type CheckpointId, type CheckpointRecord } from '../checkpoints/checkpoints.js';
+import { CHECKPOINT_IDS, recordCheckpoint, type CheckpointId, type CheckpointRecord } from '../checkpoints/checkpoints.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
+import { missingBefore } from './checkpoints-shared.js';
 import { Blocked, COMMON_OPTS, folderFor, parse, required, tierFromMeta, UsageError } from './context.js';
 
 export async function checkpointRecord(argv: string[]): Promise<number> {
@@ -37,18 +38,10 @@ export async function checkpointRecord(argv: string[]): Promise<number> {
   return 0;
 }
 
-export function missingBefore(argv: string[], stage: unknown, folder: ReturnType<typeof folderFor>): string[] {
-  if (stage !== 'plan' && stage !== 'build' && stage !== 'done' && stage !== 'deploy') {
-    throw new UsageError('--before must be plan, build, done or deploy');
-  }
-  void argv;
-  return missingCheckpoints(folder, requiredCheckpointsBefore(stage, tierFromMeta(folder))).map((id) => `checkpoint:${id}`);
-}
-
 export async function checkpointCheck(argv: string[]): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS, before: { type: 'string' } });
   const folder = folderFor(v);
-  const missing = missingBefore(argv, required(v, 'before'), folder);
+  const missing = missingBefore(required(v, 'before'), folder);
   if (missing.length > 0) throw new Blocked('checkpoints missing', missing);
   process.stdout.write('ok\n');
   return 0;
