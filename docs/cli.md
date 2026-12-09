@@ -12,7 +12,7 @@ Exit codes: 0 ok; 1 blocked/invalid/missing (reasons on stderr, `{"ok":false,"re
 | `classify` | `--paths a,b --labels x,y` or `--pr n [--repo o/r]`; `--floor tier` | prints only the tier; floor can only raise; repo defaults to `GITHUB_REPOSITORY` |
 | `next-stage` | `--tier t --facts json` and `--approvals json` or `--pr n [--repo o/r]`; `--bots a,b` | prints only the stage; `--approvals` with `--pr` is a usage error; bots default `github-actions[bot]` |
 | `evidence init` | `--change id --tier t` | writes `meta.json` (version, harness, tier, gates); refuses if already initialised |
-| `evidence write` | `--change id --name file [--from path]` | secrets scrubbed (token patterns and secret-named env values); stdin if no `--from`, capped at 5 MiB; `meta.json`, `checkpoints.json`, `deploy.json` are reserved |
+| `evidence write` | `--change id --name file [--from path]` | secrets scrubbed (token patterns and secret-named env values); stdin if no `--from`, capped at 5 MiB; `--name` must be a flat file name (`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`, no slashes, no `..`, not ending in `.`); `meta.json`, `checkpoints.json`, `deploy.json` are reserved (case-insensitive) |
 | `evidence verify` | `--change id [--exclude deploy.json]` | exit 1 lists each missing item; tier from `meta.json` |
 | `checkpoint record` | `--change id --id ckpt --source advisor\|reviewer-subagent [--advisor-error msg] --summary text` | `--advisor-error` only with `advisor`, non-empty; an advisor error never satisfies a checkpoint |
 | `checkpoint check` | `--change id --before plan\|build\|done\|deploy` | prints `checkpoint:<id>` per missing item |

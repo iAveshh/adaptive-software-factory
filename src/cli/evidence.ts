@@ -1,5 +1,4 @@
 import { existsSync } from 'node:fs';
-import { posix } from 'node:path';
 import { readFromFile, readStdin } from './input.js';
 import { createEvidenceFolder, writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
@@ -8,6 +7,20 @@ import { requiredGates } from '../gates/gates.js';
 import { FACTORY_VERSION } from '../version.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parseTier, required, tierFromMeta, UsageError } from './context.js';
 import { resolve } from 'node:path';
+
+const FLAT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const RESERVED = new Set(['meta.json', 'checkpoints.json', 'deploy.json']);
+
+/** Evidence names are flat file names; reserved trust-anchor files are written only by their own commands. */
+export function validateEvidenceName(name: string): string {
+  if (!FLAT_NAME.test(name) || name.endsWith('.') || name.includes('..')) {
+    throw new Blocked(`invalid evidence name "${name}": use a flat file name such as spec.md`);
+  }
+  if (RESERVED.has(name.toLowerCase())) {
+    throw new Blocked(`${name} is reserved: written only by evidence init, checkpoint record or deploy`);
+  }
+  return name;
+}
 
 export async function evidenceInit(argv: string[]): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS, tier: { type: 'string' } });
@@ -31,11 +44,8 @@ export async function evidenceInit(argv: string[]): Promise<number> {
 export async function evidenceWrite(argv: string[]): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS, name: { type: 'string' }, from: { type: 'string' } });
   const folder = folderFor(v);
-  const name = required(v, 'name');
-  const reserved = new Set(['meta.json', 'checkpoints.json', 'deploy.json']);
-  if (reserved.has(posix.normalize(name.replace(/\\/g, '/')).replace(/^(\.\/)+/, '').toLowerCase())) {
-    throw new Blocked(`${name} is reserved: written only by evidence init, checkpoint record or deploy`);
-  }
+  const rawName = required(v, 'name');
+  const name = validateEvidenceName(rawName);
   const content =
     typeof v['from'] === 'string' ? readFromFile(v['from'], resolve(folder.root, '..')) : await readStdin();
   const path = writeEvidence(folder, name, content, secretValuesFrom());
