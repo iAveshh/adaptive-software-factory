@@ -62,4 +62,40 @@ describe('CommandDeployAdapter', () => {
     expect(r.output.length).toBeLessThanOrEqual(70000);
     expect(r.output).toContain('END');
   });
+
+  it('scrubs secret env values that match no token pattern', async () => {
+    process.env.MY_DEPLOY_SECRET = 'hunter2-not-a-real-pattern-value';
+    try {
+      const r = await mk(`node -e "console.log(process.env.MY_DEPLOY_SECRET)"; echo hunter2-not-a-real-pattern-value`).deploy({ environment: 'staging', cwd: cwd() });
+      expect(r.output).not.toContain('hunter2');
+      expect(r.command).not.toContain('hunter2');
+      expect(r.output).toContain('[REDACTED]');
+    } finally {
+      delete process.env.MY_DEPLOY_SECRET;
+    }
+  });
+
+  it('a token straddling the output cut leaves no fragment', async () => {
+    const r = await mk(
+      `node -e "process.stdout.write('x'.repeat(100000)+'ghp_'+'a'.repeat(30)+'y'.repeat(65526))"`,
+    ).deploy({ environment: 'staging', cwd: cwd() });
+    expect(r.output).not.toContain('aaaaaaaa');
+    expect(r.output).not.toContain('ghp_');
+    expect(r.output.length).toBeLessThanOrEqual(65536);
+  });
+
+  it('decodes multibyte characters split across writes', async () => {
+    const r = await mk(
+      `node -e "process.stdout.write(Buffer.from([0xe2,0x82]));setTimeout(()=>process.stdout.write(Buffer.from([0xac])),150)"`,
+    ).deploy({ environment: 'staging', cwd: cwd() });
+    expect(r.output).toContain('\u20ac');
+    expect(r.output).not.toContain('\ufffd');
+  });
+
+  it('reports signal death', async () => {
+    const r = await mk('kill -9 $$').deploy({ environment: 'staging', cwd: cwd() });
+    expect(r.success).toBe(false);
+    expect(r.exitCode).toBeNull();
+    expect(r.output).toContain('killed by SIGKILL');
+  });
 });
