@@ -1,18 +1,14 @@
 {
   "name": "adaptive-software-factory",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "directories": {
-    "doc": "docs"
-  },
+  "description": "Adaptive software factory: risk-tiered gates, evidence and deploy tooling for AI-assisted delivery",
   "scripts": {
     "test": "vitest run",
     "build": "tsc -p tsconfig.build.json"
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "UNLICENSED",
   "type": "module",
   "devDependencies": {
     "@types/node": "^26.6.11",
@@ -25,5 +21,9 @@
     "picomatch": "^4.0.7",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=20"
   }
 }
