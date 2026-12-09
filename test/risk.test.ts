@@ -39,6 +39,25 @@ describe('classifyRisk', () => {
   });
 });
 
+describe('classifyRisk edge cases', () => {
+  it('a rule with neither paths nor labels never matches', () => {
+    const c = cfg({ default: 'medium', rules: [{ tier: 'high' }] });
+    expect(classifyRisk(c, { changedPaths: ['a.ts'], labels: ['x'] })).toBe('medium');
+  });
+  it('dotfile paths match dot globs', () => {
+    const c = cfg({ default: 'medium', rules: [{ tier: 'high', paths: ['.github/**'] }] });
+    expect(classifyRisk(c, { changedPaths: ['.github/workflows/x.yml'], labels: [] })).toBe('high');
+  });
+  it('nested globs match', () => {
+    const c = cfg({ default: 'medium', rules: [{ tier: 'high', paths: ['src/**/secrets/*.ts'] }] });
+    expect(classifyRisk(c, { changedPaths: ['src/a/b/secrets/k.ts'], labels: [] })).toBe('high');
+  });
+  it('returns tiers.default low when nothing matches', () => {
+    const c = cfg({ default: 'low', rules });
+    expect(classifyRisk(c, { changedPaths: ['docs/x.md'], labels: [] })).toBe('low');
+  });
+});
+
 describe('raiseOnly', () => {
   it('returns the higher tier', () => {
     expect(raiseOnly('high', 'low')).toBe('high');

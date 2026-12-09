@@ -8,7 +8,7 @@ const harness = z.enum(['claude-code', 'copilot', 'cursor']);
 const tier = z.enum(['low', 'medium', 'high']);
 const gate = z.enum(['spec', 'plan', 'deploy']);
 
-const thirdPartyEntry = z.object({
+const thirdPartyEntry = z.strictObject({
   name: z.string().min(1),
   version: z.string().min(1),
   license: z.string().min(1),
@@ -16,19 +16,19 @@ const thirdPartyEntry = z.object({
   source: z.string().min(1),
 });
 
-export const factoryConfigSchema = z.object({
+export const factoryConfigSchema = z.strictObject({
   client: z.string().min(1),
   harness,
-  stack: z.object({
+  stack: z.strictObject({
     language: z.string().min(1),
     testCommand: z.string().min(1),
     buildCommand: z.string().min(1).optional(),
   }),
-  codeHost: z.object({
+  codeHost: z.strictObject({
     kind: z.literal('github'),
     defaultBranch: z.string().min(1),
   }),
-  deploy: z.object({
+  deploy: z.strictObject({
     adapter: z.literal('command'),
     command: z.string().min(1),
     timeoutSeconds: z.number().int().positive().default(600),
@@ -39,7 +39,7 @@ export const factoryConfigSchema = z.object({
       default: tier.default('medium'),
       rules: z
         .array(
-          z.object({
+          z.strictObject({
             tier,
             paths: z.array(z.string()).optional(),
             labels: z.array(z.string()).optional(),
@@ -61,7 +61,7 @@ export const factoryConfigSchema = z.object({
       model: z.string().optional(),
     })
     .prefault({}),
-  telemetry: z.object({ optIn: z.boolean().default(false) }).prefault({}),
+  telemetry: z.strictObject({ optIn: z.boolean().default(false) }).prefault({}),
   thirdParty: z.array(thirdPartyEntry).default([]),
 });
 

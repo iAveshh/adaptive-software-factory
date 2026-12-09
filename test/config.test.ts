@@ -2,13 +2,16 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import { loadConfig, ConfigError } from '../src/config/load.js';
 
-const FIXTURE = 'test/fixtures/factory.valid.yaml';
+const FIXTURE = fileURLToPath(new URL('./fixtures/factory.valid.yaml', import.meta.url));
 
-function writeVariant(mutate: (o: any) => void): string {
-  const obj = parse(readFileSync(FIXTURE, 'utf8'));
+type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+function writeVariant(mutate: (o: Obj) => void): string {
+  const obj = parse(readFileSync(FIXTURE, 'utf8')) as Obj;
   mutate(obj);
   const p = join(mkdtempSync(join(tmpdir(), 'cfg-')), 'factory.yaml');
   writeFileSync(p, stringify(obj));
@@ -50,5 +53,18 @@ describe('loadConfig', () => {
   it('defaults telemetry.optIn to false', () => {
     const p = writeVariant((o) => { o.telemetry = {}; });
     expect(loadConfig(p).telemetry.optIn).toBe(false);
+  });
+
+  it('rejects a misspelled top-level key, naming it', () => {
+    const p = writeVariant((o) => { o.harnes = 'claude-code'; });
+    expect(() => loadConfig(p)).toThrow(ConfigError);
+    expect(() => loadConfig(p)).toThrow(/harnes/);
+  });
+
+  it('rejects a misspelled nested key with its path', () => {
+    const p = writeVariant((o) => { o.telemetry = { optin: true }; });
+    expect(() => loadConfig(p)).toThrow(/optin/);
+    const q = writeVariant((o) => { o.deploy.comand = 'x'; });
+    expect(() => loadConfig(q)).toThrow(/deploy.*comand|comand/);
   });
 });
