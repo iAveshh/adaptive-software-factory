@@ -6,8 +6,7 @@ export const MAX_AGE_DAYS = 180;
 const DAY_MS = 86_400_000;
 const ACTIONS_SOURCE = 'https://github.com/actions/';
 
-const isRangeOrTag = (v: string): boolean =>
-  /^[\^~><*]/.test(v) || /^(latest|next)$/i.test(v) || v.split(/[.\-+]/).some((seg) => /^[xX*]$/.test(seg));
+const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
 
 /** Parses a strict YYYY-MM-DD date to UTC midnight ms, or undefined if malformed/impossible. */
 function parseDate(s: string): number | undefined {
@@ -23,8 +22,8 @@ export function checkRegistry(entries: ThirdPartyEntry[], now: Date = new Date()
   for (const e of entries) {
     const id = `${e.name}@${e.version}`;
     const actionsTag = e.source.startsWith(ACTIONS_SOURCE) && /^v\d+(\.\d+)*$/.test(e.version);
-    if (!actionsTag && (isRangeOrTag(e.version) || !/^\d/.test(e.version))) {
-      problems.push(`${id}: version must be an exact pin, not a range or tag`);
+    if (!actionsTag && !SEMVER.test(e.version)) {
+      problems.push(`${id}: version must be an exact semver pin (X.Y.Z), not a range or tag`);
     }
     const lic = e.license.trim();
     if (!lic) problems.push(`${id}: license is missing`);

@@ -5,7 +5,8 @@
   "scripts": {
     "test": "vitest run",
     "build": "tsc -p tsconfig.build.json",
-    "bundle": "node scripts/bundle.mjs"
+    "bundle": "node scripts/bundle.mjs",
+    "check:third-party": "node dist/factory.mjs third-party check"
   },
   "keywords": [],
   "author": "",

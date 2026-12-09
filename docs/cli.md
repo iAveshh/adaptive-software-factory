@@ -8,7 +8,7 @@ Exit codes: 0 ok; 1 blocked/invalid/missing (reasons on stderr, `{"ok":false,"re
 
 | Subcommand | Flags | Notes |
 |---|---|---|
-| `validate-config` | | prints `ok` or the config error; also runs the third-party registry check on `thirdParty` (exit 1, one `thirdParty: <problem>` line each) |
+| `validate-config` | | prints `ok` or the config error; also runs the third-party registry check on `thirdParty` (exit 1, one `thirdParty: <problem>` line each). The check uses the wall clock: 180 days after an entry's `reviewedAt` this command fails (including in the generated workflow's every-run and weekly health jobs) until the owner re-reviews and bumps `reviewedAt`; this is intended |
 | `classify` | `--paths a,b --labels x,y` or `--pr n [--repo o/r]`; `--floor tier` | prints only the tier; floor can only raise; repo defaults to `GITHUB_REPOSITORY` |
 | `next-stage` | `--tier t --facts json` and `--approvals json` or `--pr n [--repo o/r]`; `--bots a,b` | prints only the stage; `--approvals` with `--pr` is a usage error; bots default `github-actions[bot]` |
 | `evidence init` | `--change id --tier t` | writes `meta.json` (version, harness, tier, gates); refuses if already initialised |

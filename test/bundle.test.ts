@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { freshFixture } from './helpers/fresh-fixture.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
@@ -37,7 +38,7 @@ describe('single-file bundle', () => {
   });
 
   it('validate-config exits 0', () => {
-    const r = node(['validate-config', '--config', FIXTURE], process.cwd());
+    const r = node(['validate-config', '--config', freshFixture(tmp, 'fresh.yaml')], process.cwd());
     expect(r.code, r.err).toBe(0);
   });
 
@@ -55,6 +56,6 @@ describe('single-file bundle', () => {
     const r = node(['classify', '--config', FIXTURE, '--paths', 'src/payments/a.ts'], elsewhere, { NODE_PATH: undefined });
     expect(r.code, r.err).toBe(0);
     expect(r.out.trim()).toBe('high');
-    expect(node(['validate-config', '--config', FIXTURE], elsewhere, { NODE_PATH: undefined }).code).toBe(0);
+    expect(node(['validate-config', '--config', freshFixture(tmp, 'fresh.yaml')], elsewhere, { NODE_PATH: undefined }).code).toBe(0);
   });
 });

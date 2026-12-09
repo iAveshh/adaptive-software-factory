@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { freshFixture } from './helpers/fresh-fixture.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const CLI = resolve('src/cli.ts');
@@ -20,7 +21,7 @@ function run(args: string[], opts: { env?: Record<string, string>; input?: strin
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'factory-cli-'));
-  copyFileSync(FIXTURE, join(dir, 'factory.yaml'));
+  freshFixture(dir);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 

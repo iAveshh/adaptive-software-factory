@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ThirdPartyEntry } from '../src/config/schema.js';
+import { freshFixture, freshRegistry } from './helpers/fresh-fixture.js';
 import { checkRegistry, loadRegistry } from '../src/third-party/registry.js';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
@@ -39,6 +40,17 @@ describe('checkRegistry', () => {
   it('flags a stale entry at exactly 181 days', () => {
     expect(problems(e({ reviewedAt: '2026-06-13' }), e({ name: 'y', reviewedAt: '2026-06-12' })).length).toBe(1);
   });
+  it.each(['1.2', '1', '1.2.3 || 1.2.4', '1.2.3 - 2.0.0', '1.2.3 <2', '2026.1', 'latest', '1.x', 'v1.2.3'])('rejects non-semver pin %s', (v) => {
+    expect(problems(e({ version: v })).length).toBeGreaterThan(0);
+  });
+  it.each(['1.2.3-rc.1', '7.0.2+build', '0.28.2', '1.0.0-beta.2+exp.sha.5114f85'])('accepts semver pin %s', (v) => {
+    expect(problems(e({ version: v }))).toEqual([]);
+  });
+  it('handles leap-year dates', () => {
+    const at = new Date('2028-03-01T00:00:00Z');
+    expect(checkRegistry([e({ reviewedAt: '2028-02-29' })], at).problems).toEqual([]);
+    expect(checkRegistry([e({ reviewedAt: '2027-02-29' })], at).problems.length).toBe(1);
+  });
   it('rejects non-https source', () => {
     expect(problems(e({ source: 'http://example.com' })).length).toBe(1);
     expect(problems(e({ source: 'git@github.com:a/b' })).length).toBe(1);
@@ -72,6 +84,20 @@ describe('committed third-party.json', () => {
   });
 });
 
+describe('license cross-check and enforcement script', () => {
+  it('npm entry licenses equal the installed package.json license', () => {
+    for (const x of loadRegistry(resolve('third-party.json')).filter((y) => y.source.startsWith('https://www.npmjs.com/'))) {
+      const p = resolve('node_modules', x.name, 'package.json');
+      if (!existsSync(p)) continue;
+      expect(x.license, x.name).toBe(JSON.parse(readFileSync(p, 'utf8')).license);
+    }
+  });
+  it('package.json has the check:third-party script', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+    expect(pkg.scripts['check:third-party']).toContain('third-party check');
+  });
+});
+
 describe('CLI', () => {
   const CLI = resolve('src/cli.ts');
   let dir: string;
@@ -81,13 +107,13 @@ describe('CLI', () => {
   };
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'factory-tp-'));
-    copyFileSync(resolve('test/fixtures/factory.valid.yaml'), join(dir, 'factory.yaml'));
-    copyFileSync(resolve('third-party.json'), join(dir, 'third-party.json'));
+    freshFixture(dir);
+    freshRegistry(dir);
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it('third-party check exits 0 on the committed file', () => {
-    expect(run(['third-party', 'check', '--file', resolve('third-party.json')]).code).toBe(0);
+    expect(run(['third-party', 'check', '--file', 'third-party.json']).code).toBe(0);
   });
   it('third-party check exits 1 on a ranged copy', () => {
     const list = JSON.parse(readFileSync(join(dir, 'third-party.json'), 'utf8'));
