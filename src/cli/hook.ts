@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { missingCheckpoints, requiredCheckpointsBefore, type CheckpointId } from '../checkpoints/checkpoints.js';
 import { loadConfig } from '../config/load.js';
@@ -78,22 +79,36 @@ export async function hookStop(_argv: string[]): Promise<number> {
     const before = STAGE_BEFORE[stage as keyof typeof STAGE_BEFORE];
     const required: CheckpointId[] = requiredCheckpointsBefore(before, tierFromMeta(folder));
     const missing = missingCheckpoints(folder, required).map((id) => `checkpoint:${id}`);
-    if (missing.length === 0) return [];
-    const counter = join(folder.root, '.stop-blocks');
+    // Loop-guard state lives outside the evidence folder (which is committed and agent-writable), one file per stage.
+    const counter = join(process.env['FACTORY_STATE_DIR'] || tmpdir(), 'factory-stop-blocks', folder.changeId, stage);
+    if (missing.length === 0) {
+      rmSync(counter, { force: true });
+      return [];
+    }
     const blocks = readCounter(counter);
     if (blocks >= MAX_BLOCKS) return [];
+    mkdirSync(join(counter, '..'), { recursive: true });
     writeFileSync(counter, String(blocks + 1));
     return [`cannot stop at stage ${stage}: missing checkpoints (record them with checkpoint record):`, ...missing];
   });
 }
 
-// `node [path/]...factory.mjs deploy` anywhere in the command, including inside compounds and bash -c '...'.
-const DEPLOY_RE = /(?:^|[\s'"`(){};&|])(?:\S*\/)?node\s+(?:\S*\/)?\.factory\/factory\.mjs\s+deploy(?=[\s'"`(){};&|]|$)/;
-
+/**
+ * True when any segment of the command may invoke the factory `deploy` subcommand. Deliberately over-approximate:
+ * a false positive only demands the checkpoint, a false negative would skip it. A segment counts when it has the
+ * word `deploy` and either mentions "factory" anywhere (path, bin name, quoted or not) or has a `$VAR`/`${VAR}`
+ * or script (`.mjs`/`.js`/`.cjs`) token before it (indirection such as `node $F deploy`).
+ */
 export function invokesDeploy(command: string): boolean {
   return command
-    .split(/&&|\|\||[;&|\n\r]/)
-    .some((seg) => DEPLOY_RE.test(seg.trim()));
+    .split(/&&|\|\||\$\(|[;&|\n\r`()]/)
+    .some((seg) => {
+      const tokens = seg.replace(/["'{}]/g, ' ').split(/\s+/).filter(Boolean);
+      const at = tokens.indexOf('deploy');
+      if (at < 0) return false;
+      if (/factory/i.test(seg)) return true;
+      return tokens.slice(0, at).some((t) => t.startsWith('$') || /\.(mjs|cjs|js)$/.test(t));
+    });
 }
 
 export async function hookPreDeploy(_argv: string[]): Promise<number> {
