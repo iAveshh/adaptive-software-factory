@@ -27,7 +27,9 @@ export class CommandDeployAdapter implements DeployAdapter {
     const command = scrubSecrets(this.cfg.command, secrets);
     return new Promise((resolve) => {
       let tail = '';
-      const decoder = new StringDecoder('utf8');
+      // One decoder per stream so a partial multibyte sequence on one never corrupts the other.
+      const outDecoder = new StringDecoder('utf8');
+      const errDecoder = new StringDecoder('utf8');
       let timedOut = false;
       let settled = false;
       let timer: NodeJS.Timeout | undefined;
@@ -36,13 +38,14 @@ export class CommandDeployAdapter implements DeployAdapter {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
-        tail += decoder.end();
+        tail += outDecoder.end() + errDecoder.end();
         // Scrub the whole working buffer first, then cut, so no token fragment survives the cut.
         let output = scrubSecrets(tail + extra, secrets);
         if (output.length > MAX_OUTPUT) {
           output = output.slice(-MAX_OUTPUT);
           const nl = output.indexOf('\n');
-          if (nl >= 0) output = output.slice(nl + 1);
+          // Drop the leading partial line, but never empty the output.
+          if (nl >= 0 && nl < output.length - 1) output = output.slice(nl + 1);
         }
         resolve({
           adapter: this.name,
@@ -56,7 +59,7 @@ export class CommandDeployAdapter implements DeployAdapter {
         });
       };
 
-      const append = (chunk: Buffer) => {
+      const append = (decoder: StringDecoder) => (chunk: Buffer) => {
         tail += decoder.write(chunk);
         if (tail.length > WORK_BUF * 2) tail = tail.slice(-WORK_BUF);
       };
@@ -73,8 +76,8 @@ export class CommandDeployAdapter implements DeployAdapter {
         finish(null, `spawn failed: ${(e as Error).message}`);
         return;
       }
-      child.stdout.on('data', append);
-      child.stderr.on('data', append);
+      child.stdout.on('data', append(outDecoder));
+      child.stderr.on('data', append(errDecoder));
       child.on('error', (e) => finish(null, `spawn failed: ${e.message}`));
       // 'exit' may fire while grandchildren still hold the pipes; resolve on close,
       // but the timeout path force-resolves after killing the group.

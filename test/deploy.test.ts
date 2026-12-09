@@ -98,4 +98,40 @@ describe('CommandDeployAdapter', () => {
     expect(r.exitCode).toBeNull();
     expect(r.output).toContain('killed by SIGKILL');
   });
+
+  it('keeps separate decoders per stream for interleaved partial multibyte output', async () => {
+    const r = await mk(
+      `node -e "process.stdout.write(Buffer.from([0xe2,0x82]));setTimeout(()=>{process.stderr.write('caf\u00e9');setTimeout(()=>process.stdout.write(Buffer.from([0xac])),150)},150)"`,
+    ).deploy({ environment: 'staging', cwd: cwd() });
+    expect(r.output).toContain('\u20ac');
+    expect(r.output).toContain('caf\u00e9');
+    expect(r.output).not.toContain('\ufffd');
+  });
+
+  it('never empties output when the only newline is the last char', async () => {
+    const r = await mk(`node -e "process.stdout.write('x'.repeat(500000)+'\\n')"`).deploy({ environment: 'staging', cwd: cwd() });
+    expect(r.output.length).toBeGreaterThan(0);
+  });
+
+  it('short secret-named env value does not crash and is not redacted', async () => {
+    process.env.SHORT_KEY = 'ab';
+    try {
+      const r = await mk(`node -e "console.log('tab is ab')"`).deploy({ environment: 'staging', cwd: cwd() });
+      expect(r.success).toBe(true);
+      expect(r.output).toContain('tab is ab');
+    } finally {
+      delete process.env.SHORT_KEY;
+    }
+  });
+
+  it('scrubs a secret echoed on stderr', async () => {
+    process.env.ERR_DEPLOY_SECRET = 'stderr-secret-value-123';
+    try {
+      const r = await mk(`node -e "console.error(process.env.ERR_DEPLOY_SECRET)"`).deploy({ environment: 'staging', cwd: cwd() });
+      expect(r.output).not.toContain('stderr-secret-value-123');
+      expect(r.output).toContain('[REDACTED]');
+    } finally {
+      delete process.env.ERR_DEPLOY_SECRET;
+    }
+  });
 });
