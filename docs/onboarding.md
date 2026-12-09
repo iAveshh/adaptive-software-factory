@@ -72,6 +72,10 @@ Commit everything on a branch and open a PR that the code owner reviews; merge i
 
 Comment `/factory` on a PR to re-run the current stage. Pushing to `spec.md` or `plan.md` removes the matching approval label; re-approve after reviewing the change.
 
+## Proving the install
+
+Before onboarding a real client, run the owner acceptance runbook in `acceptance/phase1.md` (verifies the assumptions flagged UNVERIFIED, then drives the sample app through the full flow) and record the outcome in `acceptance/phase1-results.md`. `scripts/acceptance-check.ts` checks a finished change's evidence folder: `node --import tsx scripts/acceptance-check.ts --change issue-<n> [--evidence-dir factory-evidence] [--config factory.yaml]` (exit 0 and `ACCEPTANCE: PASS` only if all evidence, checkpoints, a successful deploy and a cost above zero are present).
+
 ## When the guard fails
 
 If a run changes a protected path (`.factory`, `.claude`, workflows, `factory.yaml`, CODEOWNERS, ...) the workflow resets the checkout, rewinds the remote `factory/<id>` branch (deleting it if it did not exist before), comments on the PR and fails. Recover: read the PR comment and the run log, decide whether the change was legitimate. If it was, a human makes it on the default branch through a reviewed PR, then re-trigger (`/factory` comment or relabel). If not, fix the ticket or skill that led the agent there, delete any stray branch and re-trigger. Refs outside `factory/<id>` are report-only and never touched by the workflow.

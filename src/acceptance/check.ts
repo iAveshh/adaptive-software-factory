@@ -1,0 +1,110 @@
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import type { FactoryConfig, Gate, Tier } from '../config/schema.js';
+import { requiredCheckpointsBefore, type CheckpointRecord } from '../checkpoints/checkpoints.js';
+import { requiredEvidence, verifyEvidence } from '../evidence/verify.js';
+import { requiredGates } from '../gates/gates.js';
+
+export interface CheckResult {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface AcceptanceInput {
+  /** Path of the change's evidence folder, e.g. factory-evidence/issue-7. */
+  folder: string;
+  config: FactoryConfig;
+}
+
+const GATE_NAMES: Gate[] = ['spec', 'plan', 'deploy'];
+
+function readText(folder: string, name: string): string | undefined {
+  const p = join(folder, name);
+  try {
+    if (!existsSync(p) || statSync(p).size === 0) return undefined;
+    const t = readFileSync(p, 'utf8');
+    return t.trim() === '' ? undefined : t;
+  } catch {
+    return undefined;
+  }
+}
+
+function json(text: string | undefined): unknown {
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The tier comes from meta.json ONLY. Returns undefined when unreadable. */
+function readMeta(folder: string): { tier: Tier; gates?: Gate[] } | undefined {
+  const m = json(readText(folder, 'meta.json')) as { tier?: unknown; gates?: unknown } | null | undefined;
+  const t = m?.tier;
+  if (t !== 'low' && t !== 'medium' && t !== 'high') return undefined;
+  const g = m?.gates;
+  if (g === undefined) return { tier: t };
+  if (!Array.isArray(g) || !g.every((x): x is Gate => GATE_NAMES.includes(x as Gate))) return undefined;
+  return { tier: t, gates: g };
+}
+
+const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x)) && b.every((x) => a.includes(x));
+
+export function checkAcceptance(input: AcceptanceInput): CheckResult[] {
+  const { folder, config } = input;
+  const out: CheckResult[] = [];
+  const add = (name: string, ok: boolean, detail: string) => out.push({ name, ok, detail });
+
+  const meta = readMeta(folder);
+  // Unreadable meta: fail, and verify against the strictest tier so nothing is waived.
+  const tier: Tier = meta?.tier ?? 'high';
+  const cfgGates = requiredGates(config, tier);
+  if (meta === undefined) {
+    add('meta.json tier/gates', false, 'meta.json missing, empty or unreadable');
+  } else if (meta.gates === undefined) {
+    add('meta.json tier/gates', false, `tier ${tier}; meta.json records no gates`);
+  } else if (!same(meta.gates, cfgGates)) {
+    add('meta.json tier/gates', false, `tier ${tier}; meta.json gates [${meta.gates.join(', ')}] differ from config gates [${cfgGates.join(', ')}]`);
+  } else {
+    add('meta.json tier/gates', true, `tier ${tier}; gates [${cfgGates.join(', ')}]`);
+  }
+  // Never let a tampered meta.json shrink the requirements: union of config and recorded gates.
+  const gates = [...new Set<Gate>([...cfgGates, ...(meta?.gates ?? [])])];
+
+  for (const f of requiredEvidence(tier, gates)) {
+    if (f === 'meta.json') continue;
+    const present = readText(folder, f) !== undefined;
+    add(`evidence ${f}`, present, present ? 'present' : 'missing or empty');
+  }
+
+  const records = ((): CheckpointRecord[] | undefined => {
+    const v = json(readText(folder, 'checkpoints.json'));
+    return Array.isArray(v) ? (v as CheckpointRecord[]) : undefined;
+  })();
+  const deployApplies = gates.includes('deploy');
+  const required = requiredCheckpointsBefore(deployApplies ? 'deploy' : 'done', tier);
+  for (const id of required) {
+    const mine = (records ?? []).filter((r) => r?.id === id);
+    const errors = mine.filter((r) => r.advisorError !== undefined).map((r) => r.advisorError as string);
+    const good = mine.find((r) => r.source === 'reviewer-subagent' || r.advisorError === undefined);
+    const errText = errors.length > 0 ? `; advisor error: ${errors.join(' | ')}` : '';
+    if (good !== undefined) add(`checkpoint ${id}`, true, `source ${good.source}${errText}`);
+    else add(`checkpoint ${id}`, false, `${records === undefined ? 'checkpoints.json missing or unreadable' : 'not recorded (or advisor error without fallback)'}${errText}`);
+  }
+
+  if (deployApplies) {
+    const d = json(readText(folder, 'deploy.json')) as { success?: unknown } | null | undefined;
+    const ok = d?.success === true;
+    add('deploy.json success', ok, ok ? 'success: true' : 'deploy.json missing, unreadable or success is not true');
+  }
+
+  const c = (json(readText(folder, 'cost.json')) as { costUsd?: unknown } | null | undefined)?.costUsd;
+  const costOk = typeof c === 'number' && Number.isFinite(c) && c > 0;
+  add('cost.json > 0', costOk, costOk ? `costUsd ${c}` : `costUsd is ${typeof c === 'number' ? c : 'missing or not a number'}; a real run must have spent money`);
+
+  const v = verifyEvidence({ root: folder, changeId: '' }, tier, gates);
+  add('verifyEvidence', v.complete, v.complete ? 'complete' : `missing: ${v.missing.join(', ')}`);
+  return out;
+}
