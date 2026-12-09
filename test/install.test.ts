@@ -47,7 +47,9 @@ describe('installFactory: fresh repo', () => {
     const cfg = loadConfig(join(d, 'factory.yaml'));
     expect(cfg.client).toBe('acme');
     expect(cfg.deploy.command).toContain('TODO');
-    expect(cfg.thirdParty.map((e) => e.name)).toEqual(['superpowers', 'zod', 'yaml', 'picomatch']);
+    // B5: superpowers is referenced by the skills, never installed, so it is not part of the shipped bill of materials.
+    expect(cfg.thirdParty.map((e) => e.name)).toEqual(['zod', 'yaml', 'picomatch']);
+    expect(JSON.parse(read(d, '.factory/MANIFEST.json')).thirdParty.map((e: { name: string }) => e.name)).toEqual(['zod', 'yaml', 'picomatch']);
     expect(read(d, 'factory.yaml')).toContain('# TODO');
     expect(readFileSync(join(d, '.factory/factory.mjs')).equals(readFileSync(cli))).toBe(true);
     expect(statSync(join(d, '.factory/factory.mjs')).mode & 0o111).not.toBe(0);

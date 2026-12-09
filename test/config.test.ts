@@ -33,7 +33,7 @@ describe('loadConfig', () => {
     expect(c.advisor.enabled).toBe(true);
     expect(c.telemetry.optIn).toBe(false);
     expect(c.deploy.timeoutSeconds).toBe(600);
-    expect(c.thirdParty[0].version).toBe('7.0.2');
+    expect(c.thirdParty[0].version).toBe('4.6.7');
   });
 
   it('rejects an unknown harness', () => {

@@ -15,7 +15,11 @@ import { checkRegistry, loadRegistry } from '../third-party/registry.js';
 import { FACTORY_VERSION } from '../version.js';
 
 /** Registry entries the install ships into a client repo (looked up by name in third-party.json). */
-export const SHIPPED_ENTRIES = ['superpowers', 'zod', 'yaml', 'picomatch'] as const;
+/**
+ * Registry entries an install ships (bundled in `.factory/factory.mjs`). superpowers is NOT shipped: the skills only
+ * reference it "where available" and fall back to inline steps (it stays in third-party.json as a reviewed reference).
+ */
+export const SHIPPED_ENTRIES = ['zod', 'yaml', 'picomatch'] as const;
 
 export const BEGIN_MD = '<!-- BEGIN adaptive-factory -->';
 export const END_MD = '<!-- END adaptive-factory -->';

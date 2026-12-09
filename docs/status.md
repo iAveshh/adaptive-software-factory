@@ -83,3 +83,4 @@ The design spec (`docs/superpowers/specs/2026-12-09-adaptive-software-factory-de
 - 180-day registry rule: a third-party registry entry not re-reviewed within 180 days fails `third-party check` and blocks install and `validate-config`. Someone must re-read the license and changes and update `reviewedAt` on schedule.
 - Phase 1 deploys the PR branch to a staging or sandbox environment. Post-merge production deployment is out of scope.
 - Deny and allow rule matching in both CLIs is partly unverified (table above); the workflow guard is the backstop and is the only enforcement for Copilot.
+- superpowers is referenced, not installed: skills say "where available" and fall back to inline steps; `third-party.json` keeps the reviewed entry, but it is not in the shipped bill of materials (`SHIPPED_ENTRIES`, the scaffold, `MANIFEST.json`).

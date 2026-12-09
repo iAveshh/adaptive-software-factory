@@ -36,11 +36,6 @@ telemetry:
 # Registry entries the installer ships (from the factory's third-party.json). Re-review dates
 # go stale; `factory install` regenerates them, so do not edit by hand.
 thirdParty:
-  - name: superpowers
-    version: 7.0.2
-    license: MIT
-    reviewedAt: "2026-12-09"
-    source: https://github.com/obra/superpowers
   - name: zod
     version: 4.6.7
     license: MIT

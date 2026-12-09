@@ -128,7 +128,7 @@ describe('CLI', () => {
     expect(run(['third-party', 'check', '--file', 'bad.json']).code).toBe(1);
   });
   it('validate-config exits 1 with a bad thirdParty entry', () => {
-    const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('version: 7.0.2', 'version: "^7.0.0"');
+    const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('version: 4.6.7', 'version: "^4.6.7"');
     writeFileSync(join(dir, 'factory.yaml'), y);
     const r = run(['validate-config']);
     expect(r.code).toBe(1);
