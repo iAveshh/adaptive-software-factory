@@ -74,6 +74,21 @@ describe('stdin', () => {
   });
 });
 
+describe('flat evidence names', { timeout: 60000 }, () => {
+  it('rejects every non-flat or reserved probe; anchors byte-identical', () => {
+    init('n1');
+    run(['checkpoint', 'record', '--change', 'n1', '--id', 'pre-design', '--source', 'advisor', '--summary', 's']);
+    writeFileSync(ev('n1', 'deploy.json'), '{"success":false}');
+    const files = ['meta.json', 'checkpoints.json', 'deploy.json'];
+    const before = files.map((f) => readFileSync(ev('n1', f), 'utf8'));
+    const probes = ['meta.json/', 'deploy.json/', 'checkpoints.json//', './meta.json/', 'meta.json/.', 'META.JSON', 'sub/x.md', 'x\\y', 'meta.json.', 'meta.json ', '..', '.hidden', 'a..b.'];
+    for (const n of probes) expect(wr('n1', ['--name', n], '{"tier":"low"}').code, n).toBe(1);
+    expect(run(['evidence', 'write', '--change', 'n1', '--name', ''], { input: 'x' }).code).not.toBe(0);
+    expect(files.map((f) => readFileSync(ev('n1', f), 'utf8'))).toEqual(before);
+    for (const n of ['spec.md', 'test-output.txt', 'cost.json']) expect(wr('n1', ['--name', n]).code, n).toBe(0);
+  });
+});
+
 describe('trust anchor', () => {
   it('rejects reserved names in any spelling and leaves files unchanged', () => {
     init('t1');
@@ -162,7 +177,7 @@ esac
 
 describe('main is importable', () => {
   it('exports main and does not auto-run on import', async () => {
-    const mod = await import('../src/cli.js');
+    const mod = await import('../src/cli/main.js');
     expect(typeof mod.main).toBe('function');
     expect(await mod.main(['bogus'])).toBe(2);
   });
