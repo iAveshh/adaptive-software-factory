@@ -40,7 +40,7 @@ No `${{ ... }}` appears inside any `run:` block. Event data enters only through 
 - CODEOWNERS covering `factory.yaml`, `.factory/**`, `.claude/**` and `.github/workflows/**`.
 - A protected environment named as `deploy.environment` with required reviewers.
 - A repository secret named as the adapter's `ciSecretName` (`ANTHROPIC_API_KEY` for Claude Code).
-- Replace the action tags (`actions/checkout@v4`, `actions/setup-node@v4`, see `PINNED_ACTIONS`) with commit SHAs. This is REQUIRED before production use; the installer/onboarding must do it (SHAs cannot be fabricated by the renderer).
+- Replace the action tags (`actions/checkout@v4`, `actions/setup-node@v4`, see `PINNED_ACTIONS`) with commit SHAs. This is REQUIRED before production use; supply them with `factory install --pins <file.json>` (`renderWorkflow` option `pins`; SHAs cannot be fabricated by the renderer).
 
 ## Defence layers around the agent run
 

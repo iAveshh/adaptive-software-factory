@@ -289,6 +289,30 @@ describe('pinned actions', () => {
   });
 });
 
+describe('action pins option', () => {
+  const A = 'a'.repeat(40);
+  const B = 'b'.repeat(40);
+  const uses = (w: Obj): string[] => Object.values(w['jobs'] as Obj).flatMap((j: Obj) => (j.steps as Obj[]).filter((s) => s['uses']).map((s) => s['uses'] as string));
+
+  it('replaces the tag refs with the supplied SHAs', () => {
+    const w = parse(renderWorkflow(config, adapter, { pins: { [PINNED_ACTIONS['actions/checkout']]: A, [PINNED_ACTIONS['actions/setup-node']]: B } })) as Obj;
+    const u = uses(w);
+    expect(u.length).toBeGreaterThan(0);
+    for (const x of u) expect([`actions/checkout@${A}`, `actions/setup-node@${B}`]).toContain(x);
+  });
+
+  it('pins only what is supplied; others stay tag refs', () => {
+    const u = uses(parse(renderWorkflow(config, adapter, { pins: { [PINNED_ACTIONS['actions/checkout']]: A } })) as Obj);
+    expect(new Set(u)).toEqual(new Set([`actions/checkout@${A}`, PINNED_ACTIONS['actions/setup-node']]));
+  });
+
+  it('rejects malformed SHAs and unknown keys', () => {
+    expect(() => renderWorkflow(config, adapter, { pins: { 'actions/checkout@v4': 'abc' } })).toThrow(/40/);
+    expect(() => renderWorkflow(config, adapter, { pins: { 'actions/checkout@v4': 'A'.repeat(40) } })).toThrow(/40/);
+    expect(() => renderWorkflow(config, adapter, { pins: { 'evil/action@v1': A } })).toThrow(/unknown/);
+  });
+});
+
 describe('trusted CLI and protected paths (static)', () => {
   it('no workflow run string executes the in-tree CLI; the trusted default-branch copy is used', () => {
     for (const b of runBodies()) expect(b.run.replace(/Bash\(node \.factory\/factory\.mjs \*\)/g, ''), `${b.job}/${b.name}`).not.toContain('node .factory/factory.mjs');

@@ -35,8 +35,27 @@ const RUN_IF = [
     " || github.event.comment.author_association == 'COLLABORATOR'))",
 ].join(' || ');
 
-const checkout = (): Step => ({ uses: PINNED_ACTIONS['actions/checkout'], with: { 'fetch-depth': 0, 'persist-credentials': false } });
-const setupNode = (): Step => ({ uses: PINNED_ACTIONS['actions/setup-node'], with: { 'node-version': 20 } });
+export interface RenderOptions {
+  /** Maps a PINNED_ACTIONS ref (`owner/repo@tag`) to a 40-hex commit SHA; that action is then rendered as `owner/repo@<sha>`. */
+  pins?: Record<string, string> | undefined;
+}
+
+let activePins: Record<string, string> = {};
+const pinned = (ref: string): string => {
+  const sha = activePins[ref];
+  return sha === undefined ? ref : `${ref.slice(0, ref.indexOf('@'))}@${sha}`;
+};
+
+function validatePins(pins: Record<string, string>): void {
+  const known = new Set<string>(Object.values(PINNED_ACTIONS));
+  for (const [k, v] of Object.entries(pins)) {
+    if (!known.has(k)) throw new Error(`unknown action pin key ${JSON.stringify(k)}; expected one of ${[...known].join(', ')}`);
+    if (typeof v !== 'string' || !/^[0-9a-f]{40}$/.test(v)) throw new Error(`pin for ${k} must be a 40-character lowercase hex commit SHA`);
+  }
+}
+
+const checkout = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/checkout']), with: { 'fetch-depth': 0, 'persist-credentials': false } });
+const setupNode = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/setup-node']), with: { 'node-version': 20 } });
 
 const EVENT_ENV = {
   EVENT_NAME: '${{ github.event_name }}',
@@ -112,7 +131,18 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, script: (cm
 }
 
 /** Render .github/workflows/factory.yml. Throws if the adapter cannot run headless. */
-export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter): string {
+export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, opts: RenderOptions = {}): string {
+  const pins = opts.pins ?? {};
+  validatePins(pins);
+  activePins = pins;
+  try {
+    return renderDoc(config, adapter);
+  } finally {
+    activePins = {};
+  }
+}
+
+function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
   const run = harnessStep(config, adapter, runHarnessScript);
   const deploy = harnessStep(config, adapter, deployHarnessScript);
   const doc = {
