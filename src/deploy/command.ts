@@ -2,19 +2,12 @@ import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import type { FactoryConfig } from '../config/schema.js';
 import { scrubSecrets } from '../evidence/scrub.js';
+import { secretValuesFrom } from '../evidence/secrets.js';
 import type { DeployAdapter, DeployRecord } from './adapter.js';
 
 const MAX_OUTPUT = 64 * 1024;
 // Working buffer is larger than the stored cap so scrubbing sees whole tokens before the cut.
 const WORK_BUF = 128 * 1024;
-const SECRET_KEY = /(TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL)/i;
-
-function secretValuesFrom(env: NodeJS.ProcessEnv): string[] {
-  return Object.entries(env)
-    .filter(([k, v]) => SECRET_KEY.test(k) && typeof v === 'string' && v.length >= 4)
-    .map(([, v]) => v as string);
-}
-
 export class CommandDeployAdapter implements DeployAdapter {
   readonly name = 'command';
 
