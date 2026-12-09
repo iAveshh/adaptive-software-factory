@@ -52,6 +52,12 @@ const DENIED = [
   // `git show/diff/log --output=<path>` writes arbitrary files past the Edit rules. A mid-pattern `*` in a Bash rule
   // is documented; that this blocks the flag is UNVERIFIED. The workflow guard is the backstop.
   'Bash(git show *--output*)', 'Bash(git diff *--output*)', 'Bash(git log *--output*)',
+  // Parity with the Copilot deny list: history rewriting, branch deletion/renaming and branch creation. Deny is
+  // evaluated before allow, so these do not conflict with the `Bash(git branch *)`, `git commit *`, `git checkout *`
+  // and `git switch *` allow entries. Whether `Bash(git x -y *)` also matches the bare command is UNVERIFIED.
+  'Bash(git branch -D *)', 'Bash(git branch -d *)', 'Bash(git branch -m *)', 'Bash(git branch --delete *)',
+  'Bash(git commit --amend *)', 'Bash(git checkout -- *)', 'Bash(git push --delete *)',
+  'Bash(git switch -c *)', 'Bash(git checkout -b *)', 'Bash(git switch --create *)',
 ];
 
 function validatePrefix(p: string): string {

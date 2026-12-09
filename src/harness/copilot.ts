@@ -38,7 +38,7 @@ const BASE_ALLOWED = [
  * `shell(git push --force:*)`; that case is covered because the allow rule is the exact `git push origin HEAD`.
  * The `--output` rules only match when the flag directly follows the subcommand (mid-pattern wildcards are not
  * documented), and `git show/diff/log` stay allowed otherwise, so `git show HEAD --output=x` is not blocked here:
- * the workflow guard is the backstop. No `--deny-url` or `--allow-url` rules are emitted (none documented as needed).
+ * the workflow guard is the backstop; next to the unscoped `write` tool this rule is nearly irrelevant. No `--deny-url` or `--allow-url` rules are emitted (none documented as needed).
  */
 const DENIED = [
   'shell(git push --force:*)', 'shell(git push -f:*)', 'shell(git reset:*)', 'shell(git config:*)',
@@ -46,6 +46,10 @@ const DENIED = [
   'shell(git worktree:*)', 'shell(git fetch:*)', 'shell(git pull:*)', 'shell(git merge:*)',
   'shell(git rebase:*)', 'shell(git stash:*)', 'shell(git restore:*)', 'shell(git clean:*)',
   'shell(git show --output:*)', 'shell(git diff --output:*)', 'shell(git log --output:*)',
+  // Parity with the Claude deny list: branch deletion/renaming/creation and history rewriting. Prefix matching only.
+  'shell(git branch -D:*)', 'shell(git branch -d:*)', 'shell(git branch -m:*)', 'shell(git branch --delete:*)',
+  'shell(git commit --amend:*)', 'shell(git checkout --:*)', 'shell(git push --delete:*)',
+  'shell(git switch -c:*)', 'shell(git checkout -b:*)', 'shell(git switch --create:*)',
 ];
 
 function validatePrefix(p: string): string {
@@ -127,7 +131,10 @@ export const copilotAdapter: HarnessAdapter = {
     if (objects.length === 0) take(stdout); // a single pretty-printed object
     const isErr = (o: Record<string, unknown>): boolean => {
       const f = (x: unknown): boolean => typeof x === 'string' && x.toLowerCase() === 'error';
-      return f(o['type']) || f(o['level']);
+      // UNVERIFIED shapes, defensive: a top-level `error` (non-empty string or object) or `"status":"error"`.
+      const e = o['error'];
+      const hasErr = (typeof e === 'string' && e !== '') || (typeof e === 'object' && e !== null);
+      return f(o['type']) || f(o['level']) || f(o['status']) || hasErr;
     };
     return { costUsd: null, raw: stdout, isError: objects.length === 0 || objects.some(isErr) };
   },

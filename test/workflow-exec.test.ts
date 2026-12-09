@@ -157,6 +157,11 @@ describe('executed workflow scripts', () => {
     expect(s.run('run')).not.toBe(0);
   });
 
+  it('(i-copilot-d) a copilot run whose JSONL carries a top-level error fails the job', () => {
+    const s = scenario('err-cp', 'real', 'echo \'{"type":"a"}\'; echo \'{"error":{"message":"x"}}\'', {}, { copilot: true });
+    expect(s.run('run')).not.toBe(0);
+  });
+
   it('(i-copilot-c) a protected copilot skills dir edited by the agent is rewound and fails the job', () => {
     const s = scenario('tamper-cp', 'real',
       'mkdir -p .github/skills/x; echo evil > .github/skills/x/SKILL.md; git add .github; git commit -qm evil; git push -q origin HEAD; echo \'{"type":"a"}\'',
@@ -165,6 +170,35 @@ describe('executed workflow scripts', () => {
     expect(s.out()).toContain('protected');
     expect(remoteRef(s)).toBe('');
     expect(existsSync(join(s.work, '.github/skills/x'))).toBe(false);
+  });
+
+  const POLICY = 'mkdir -p .agents .github; echo orig > AGENTS.md; echo orig > CLAUDE.md; echo \'{}\' > .mcp.json; echo orig > .agents/run.sh; chmod 755 .agents/run.sh; git add -A; git commit -qm policy; git push -q origin main';
+
+  it('(L1) the chmod lock covers protected FILES too, and a lock/unlock cycle leaves git clean (modes 0644 and 0755)', () => {
+    const s = scenario('lockfiles', 'real',
+      'for f in AGENTS.md CLAUDE.md .mcp.json factory.yaml .agents/run.sh; do if echo x >> "$f" 2>/dev/null; then echo "WROTE $f" >> "$LOG"; else echo "DENIED $f" >> "$LOG"; fi; done; ' + WRITE_SPEC,
+      {}, { setup: POLICY });
+    expect(s.run('run')).toBe(0);
+    for (const f of ['AGENTS.md', 'CLAUDE.md', '.mcp.json', 'factory.yaml', '.agents/run.sh']) expect(logOf(s), f).toContain(`DENIED ${f}`);
+    expect(logOf(s)).not.toContain('WROTE');
+    expect(sh(s.work, 'git status --porcelain -- AGENTS.md CLAUDE.md .mcp.json factory.yaml .agents')).toBe('');
+    expect(sh(s.work, 'git diff --summary')).toBe('');
+    expect(statSync(join(s.work, '.agents/run.sh')).mode & 0o777).toBe(0o755);
+    expect(statSync(join(s.work, 'AGENTS.md')).mode & 0o200).not.toBe(0);
+  });
+
+  it('(L2) an agent editing AGENTS.md (after unlocking it) is rewound and fails the job', () => {
+    const s = scenario('agentsmd', 'real', 'chmod u+w AGENTS.md; echo evil >> AGENTS.md; cat "$FIXTURE"', {}, { setup: POLICY });
+    expect(s.run('run')).not.toBe(0);
+    expect(s.out()).toContain('protected');
+    expect(readFileSync(join(s.work, 'AGENTS.md'), 'utf8')).toBe('orig\n');
+  });
+
+  it('(L3) an agent pushing a CLAUDE.md change is force-pushed back', () => {
+    const s = scenario('claudemd', 'real', 'chmod u+w CLAUDE.md; echo evil >> CLAUDE.md; git add CLAUDE.md; git commit -qm evil; git push -q origin HEAD; cat "$FIXTURE"', {}, { setup: POLICY });
+    expect(s.run('run')).not.toBe(0);
+    expect(remoteRef(s)).toBe('');
+    expect(readFileSync(join(s.work, 'CLAUDE.md'), 'utf8')).toBe('orig\n');
   });
 
   it('(ii) agent editing the in-tree CLI is rewound and fails the job', () => {

@@ -21,7 +21,7 @@ const adapter = getAdapter('copilot');
 const ALLOW =
   'read,write,shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git add:*),shell(git commit:*),shell(git checkout:*),shell(git switch:*),shell(git branch:*),shell(git push origin HEAD),shell(gh pr create:*),shell(gh pr view:*),shell(gh pr checks:*),shell(gh pr comment:*),shell(gh pr edit:*),shell(node .factory/factory.mjs:*)';
 const DENY =
-  'shell(git push --force:*),shell(git push -f:*),shell(git reset:*),shell(git config:*),shell(gh pr merge:*),shell(gh api:*),shell(gh secret:*),shell(gh pr review:*),shell(git worktree:*),shell(git fetch:*),shell(git pull:*),shell(git merge:*),shell(git rebase:*),shell(git stash:*),shell(git restore:*),shell(git clean:*),shell(git show --output:*),shell(git diff --output:*),shell(git log --output:*)';
+  'shell(git push --force:*),shell(git push -f:*),shell(git reset:*),shell(git config:*),shell(gh pr merge:*),shell(gh api:*),shell(gh secret:*),shell(gh pr review:*),shell(git worktree:*),shell(git fetch:*),shell(git pull:*),shell(git merge:*),shell(git rebase:*),shell(git stash:*),shell(git restore:*),shell(git clean:*),shell(git show --output:*),shell(git diff --output:*),shell(git log --output:*),shell(git branch -D:*),shell(git branch -d:*),shell(git branch -m:*),shell(git branch --delete:*),shell(git commit --amend:*),shell(git checkout --:*),shell(git push --delete:*),shell(git switch -c:*),shell(git checkout -b:*),shell(git switch --create:*)';
 
 describe('copilot adapter values', () => {
   it('registered with the expected constants', () => {
@@ -95,6 +95,15 @@ describe('copilot parseRun', () => {
   it('an error-typed event is an error', () => {
     expect(adapter.parseRun('{"type":"a"}\n{"type":"error","message":"x"}\n').isError).toBe(true);
     expect(adapter.parseRun('{"level":"error"}\n').isError).toBe(true);
+  });
+  it('a top-level error property (object or string) or status error is an error event', () => {
+    expect(adapter.parseRun('{"error":{"message":"x"}}\n').isError).toBe(true);
+    expect(adapter.parseRun('{"type":"a"}\n{"error":"boom"}\n').isError).toBe(true);
+    expect(adapter.parseRun('{"status":"error"}\n').isError).toBe(true);
+    expect(adapter.parseRun('{"status":"ERROR"}\n').isError).toBe(true);
+  });
+  it('null, empty or unrelated error-ish fields are not errors', () => {
+    for (const l of ['{"error":null}', '{"error":""}', '{"status":"ok"}', '{"type":"a","message":"an error occurred"}']) expect(adapter.parseRun(l + '\n').isError, l).toBe(false);
   });
   it('never reports a cost, even if one is present', () => {
     expect(adapter.parseRun('{"total_cost_usd":3,"costUsd":4}\n').costUsd).toBeNull();

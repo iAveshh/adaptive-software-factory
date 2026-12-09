@@ -325,15 +325,33 @@ describe('trusted CLI and protected paths (static)', () => {
       expect(harnessStep(job)['run']).toContain('GIT_CONFIG_KEY_0=core.fsmonitor');
     }
   });
+  it('the tree-listing regex covers every PROTECTED entry (file or directory)', () => {
+    const r = harnessStep('run')['run'] as string;
+    const arr = /PROTECTED=\((.*)\)\n/.exec(r)![1]!.split(' ').map((x) => x.replace(/^'|'$/g, ''));
+    const m = /PROTECTED_RE=\$'(.*)'\n/.exec(r)![1]!.replace(/\\\\/g, '\\').replace('\\t', '\t');
+    const re = new RegExp(m);
+    expect(arr.length).toBeGreaterThan(20);
+    for (const e of arr) {
+      const probes = e === '.yarnrc*' ? ['\t.yarnrc.yml'] : [`\t${e}`, `\t${e}/x`];
+      expect(probes.some((p) => re.test(p)), e).toBe(true);
+    }
+  });
   it('guards protected paths against a captured BASE_SHA, with hardened git', () => {
     for (const job of ['run', 'deploy']) {
       const r = harnessStep(job)['run'] as string;
-      for (const p of ['.factory', '.claude', '.github/workflows', 'factory.yaml', 'CODEOWNERS', '.github/CODEOWNERS', '.npmrc', '.gitattributes', '.gitmodules', '.yarnrc*', 'bunfig.toml', '.github/actions', '.github/dependabot.yml', 'docs/CODEOWNERS', '.github/skills', '.github/agents', '.github/hooks', '.github/copilot', '.github/copilot-instructions.md', '.github/instructions', '.github/mcp.json', '.mcp.json', '.agents']) expect(r).toContain(p);
+      for (const p of ['.factory', '.claude', '.github/workflows', 'factory.yaml', 'CODEOWNERS', '.github/CODEOWNERS', '.npmrc', '.gitattributes', '.gitmodules', '.yarnrc*', 'bunfig.toml', '.github/actions', '.github/dependabot.yml', 'docs/CODEOWNERS', '.github/skills', '.github/agents', '.github/hooks', '.github/copilot', '.github/copilot-instructions.md', '.github/instructions', '.github/mcp.json', '.mcp.json', '.agents', 'AGENTS.md', 'CLAUDE.md']) expect(r).toContain(p);
+      expect(r).toContain('AGENTS\\\\.md$');
+      expect(r).toContain('CLAUDE\\\\.md$');
       // the tree-listing regex and the lock/list loops cover the same paths
       expect(r).toContain('(skills|agents|hooks|copilot|instructions)/');
       expect(r).toContain('copilot-instructions\\\\.md$');
       expect(r).toContain('\\\\.mcp\\\\.json$');
-      expect(r).toContain('for p in .factory .claude .github/skills .github/agents .github/hooks .github/copilot .github/instructions .agents; do');
+      // single source of truth: lock and tree listing iterate the PROTECTED array, no second hand-written list
+      expect(r).not.toMatch(/for p in \.factory/);
+      const bodies = (name: string): string => r.slice(r.indexOf(`${name}() {`), r.indexOf('\n}\n', r.indexOf(`${name}() {`)));
+      expect(bodies('chmod_protected')).toContain('for p in "${PROTECTED[@]}"; do');
+      expect(bodies('list_protected_files')).toContain('for p in "${PROTECTED[@]}"; do');
+      expect(bodies('chmod_protected')).toContain(".yarnrc*");
       expect(r).toContain('BASE_SHA="$(tgit rev-parse "origin/$DEFAULT_BRANCH")"');
       expect(r).toContain('fgit cat-file blob "$BASE_SHA:.factory/factory.mjs"');
       expect(r).toContain('fgit cat-file blob "$BASE_SHA:factory.yaml"');

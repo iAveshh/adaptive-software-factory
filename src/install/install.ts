@@ -27,6 +27,8 @@ export const PROTECTED_OWNED_PATHS = [
   // Workspace-writable customisation a Copilot (or other) run loads: skills, agents, hooks, instructions, MCP.
   '/.github/skills/', '/.github/agents/', '/.github/hooks/', '/.github/copilot/', '/.github/copilot-instructions.md',
   '/.github/instructions/', '/.github/mcp.json', '/.mcp.json', '/.agents/',
+  // The agent's own instruction files are policy.
+  '/AGENTS.md', '/CLAUDE.md',
 ] as const;
 
 /** In-memory stand-in for the unpinned scaffold placeholder, so the install can still render. The CI install of it fails loudly. */

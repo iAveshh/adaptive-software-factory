@@ -410,6 +410,18 @@ describe('factory install CLI', () => {
   });
 });
 
+describe('installFactory: instruction files are protected', () => {
+  it('idempotent claude install with CODEOWNERS keeps AGENTS.md/CLAUDE.md owned and is stable', () => {
+    const d = repo('policy');
+    installFactory({ ...base(d), owner: '@acme/security' });
+    expect(read(d, '.github/CODEOWNERS')).toContain('/AGENTS.md @acme/security');
+    expect(read(d, '.github/CODEOWNERS')).toContain('/CLAUDE.md @acme/security');
+    const r = installFactory({ ...base(d), owner: '@acme/security' });
+    expect(r.written).toEqual([]);
+    expect(r.skipped).toEqual([]);
+  });
+});
+
 describe('installFactory: copilot', () => {
   const cp = (d: string) => ({ ...base(d), harness: 'copilot' as const });
   it('succeeds with an unpinned placeholder that fails validation loudly, and warns', () => {
@@ -451,7 +463,7 @@ describe('installFactory: copilot', () => {
     expect(t.match(/AGENTS\.md/g)).toHaveLength(1);
   });
   it('CODEOWNERS covers the copilot customisation paths for every harness; claude install writes none of them', () => {
-    const paths = ['/.github/skills/', '/.github/agents/', '/.github/hooks/', '/.github/copilot/', '/.github/copilot-instructions.md', '/.github/instructions/', '/.github/mcp.json', '/.mcp.json', '/.agents/'];
+    const paths = ['/.github/skills/', '/.github/agents/', '/.github/hooks/', '/.github/copilot/', '/.github/copilot-instructions.md', '/.github/instructions/', '/.github/mcp.json', '/.mcp.json', '/.agents/', '/AGENTS.md', '/CLAUDE.md'];
     for (const h of ['copilot', 'claude-code'] as const) {
       const d = repo(`co-${h}`);
       installFactory({ ...base(d), harness: h, owner: '@acme/security' });
