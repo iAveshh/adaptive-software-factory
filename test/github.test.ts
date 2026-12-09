@@ -55,6 +55,34 @@ describe('GhCliClient', () => {
   });
 });
 
+describe('hardening', () => {
+  it('null actor on a labeled event yields no approval nextStage accepts', async () => {
+    const page = [[{ event: 'labeled', label: { name: 'factory:spec-approved' }, actor: null }]];
+    const events = await new GhCliClient(fake(JSON.stringify(page)).run, 'o/r').labelEvents(1);
+    const approvals = approvalsFromEvents(events);
+    const facts = { specDrafted: true, planDrafted: false, built: false, verified: false, deployed: false };
+    expect(nextStage(['spec'], approvals, ['github-actions[bot]'], facts)).toBe('await-spec-approval');
+  });
+
+  it('orders events by createdAt, not input order', () => {
+    const events: LabelEvent[] = [
+      { label: 'factory:spec-approved', actor: 'a', action: 'unlabeled', createdAt: '2026-01-02T00:00:00Z' },
+      { label: 'factory:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T00:00:00Z' },
+    ];
+    expect(approvalsFromEvents(events)).toEqual([]);
+  });
+
+  it('rejects an invalid repo', () => {
+    expect(() => new GhCliClient(fake('').run, 'bad repo; rm')).toThrow(/invalid repo/);
+  });
+
+  it('does not echo the comment body in errors', async () => {
+    const err = await new GhCliClient(fake('', 1).run, 'o/r').comment(3, 'SECRET-BODY').catch((e) => e);
+    expect(String(err.message)).toContain('gh pr comment 3');
+    expect(String(err.message)).not.toContain('SECRET-BODY');
+  });
+});
+
 describe('approvalsFromEvents', () => {
   it('returns spec approval from a labeled event', () => {
     expect(approvalsFromEvents([ev('labeled', 'factory:spec-approved', 'alice')])).toEqual([

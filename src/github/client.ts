@@ -6,6 +6,8 @@ export interface LabelEvent {
   label: string;
   actor: string;
   action: 'labeled' | 'unlabeled';
+  /** ISO timestamp from the API; used to order events when present. */
+  createdAt?: string;
 }
 
 export interface GithubClient {
@@ -26,12 +28,16 @@ export class GhCliClient implements GithubClient {
   constructor(
     private readonly run: CommandRunner,
     private readonly repo: string,
-  ) {}
+  ) {
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(`invalid repo "${repo}", expected owner/name`);
+  }
 
   private async gh(args: string[]): Promise<string> {
     const { stdout, exitCode } = await this.run('gh', args);
     if (exitCode !== 0) {
-      throw new Error(`command failed (exit ${exitCode}): gh ${args.join(' ')}\n${stdout}`);
+      // Redact the comment body so it is not echoed into error messages.
+      const shown = args.map((a, i) => (args[i - 1] === '--body' ? '<redacted>' : a));
+      throw new Error(`command failed (exit ${exitCode}): gh ${shown.join(' ')}\n${stdout}`);
     }
     return stdout;
   }
@@ -43,11 +49,15 @@ export class GhCliClient implements GithubClient {
       event?: string;
       label?: { name?: string };
       actor?: { login?: string } | null;
+      created_at?: string;
     }>;
     const events: LabelEvent[] = [];
     for (const e of raw) {
       if ((e.event === 'labeled' || e.event === 'unlabeled') && e.label?.name) {
-        events.push({ label: e.label.name, actor: e.actor?.login ?? '', action: e.event });
+        // A missing actor (deleted/ghost account) becomes '' and never counts as an approval.
+        const ev: LabelEvent = { label: e.label.name, actor: e.actor?.login ?? '', action: e.event };
+        if (e.created_at) ev.createdAt = e.created_at;
+        events.push(ev);
       }
     }
     return events;
@@ -76,11 +86,22 @@ const GATE_LABELS: Record<string, 'spec' | 'plan'> = {
 // A label counts only if its last event is 'labeled'. The actor is preserved so
 // nextStage() can discard approvals made by bot accounts (human-only approvals).
 export function approvalsFromEvents(events: LabelEvent[]): Approval[] {
+  // Stable sort by timestamp when both have one; otherwise keep input order.
+  const ordered = events
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => {
+      if (a.e.createdAt && b.e.createdAt && a.e.createdAt !== b.e.createdAt) {
+        return a.e.createdAt < b.e.createdAt ? -1 : 1;
+      }
+      return a.i - b.i;
+    })
+    .map((x) => x.e);
   const last = new Map<string, LabelEvent>();
-  for (const e of events) if (e.label in GATE_LABELS) last.set(e.label, e);
+  for (const e of ordered) if (e.label in GATE_LABELS) last.set(e.label, e);
   const approvals: Approval[] = [];
   for (const [label, e] of last) {
-    if (e.action === 'labeled') approvals.push({ gate: GATE_LABELS[label]!, actor: e.actor });
+    // Fail closed: an approval with no known actor is never returned.
+    if (e.action === 'labeled' && e.actor) approvals.push({ gate: GATE_LABELS[label]!, actor: e.actor });
   }
   return approvals;
 }
