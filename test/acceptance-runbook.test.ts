@@ -101,6 +101,7 @@ describe('acceptance runbook coverage', () => {
     expect(readFileSync('docs/onboarding.md', 'utf8')).toContain('status.md');
     for (const id of new Set(srcLines().flatMap((h) => idsOf(h.line)))) expect(st, id).toContain(`\`${id}\``);
     for (const k of ['DEFERRED (owner decision)', 'Owner actions', 'ephemeral', '180-day', 'Copilot', 'AGENTS.md', 'acceptance/phase1.md', 'acceptance/phase1b.md', 'harnessVersion', 'license']) expect(st, k).toContain(k);
-    expect(st).toMatch(/\d+ tests/);
+    // C2: counts are not hard-coded (they rot); the page names the command that produces them.
+    expect(st).toContain('Run `npm test` for the current file and test counts');
   });
 });

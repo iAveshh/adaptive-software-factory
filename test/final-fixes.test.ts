@@ -346,3 +346,35 @@ describe('scaffold and registry for the new config fields', async () => {
     expect(reg.find((e) => e.name === 'actions/upload-artifact')?.license).toBe('MIT');
   });
 });
+
+// ---------------------------------------------------------------- docs guards (B3, B4, B6, C2, A5d)
+describe('docs stay honest', () => {
+  const doc = (p: string) => readFileSync(resolve(p), 'utf8');
+  it('C2: docs/status.md names the commands and records no hard-coded test counts', () => {
+    const st = doc('docs/status.md');
+    expect(st).toContain('npm test');
+    expect(st).toContain('npx tsc --noEmit');
+    expect(st).toContain('npm run bundle');
+    expect(st).not.toMatch(/\b\d+ (tests|test files)\b/);
+    expect(st).toContain('## Deviations from the spec');
+  });
+  it('B6: onboarding lists every PROTECTED_OWNED_PATHS entry for CODEOWNERS', async () => {
+    const { PROTECTED_OWNED_PATHS } = await import('../src/install/install.js');
+    const ob = doc('docs/onboarding.md');
+    for (const p of PROTECTED_OWNED_PATHS) expect(ob, p).toContain(`\`${p}\``);
+  });
+  it('A5d/B3: no doc claims a non-forgeable evidence gate; stale approvals are described by the trusted commit date', () => {
+    for (const p of ['docs/cli.md', 'docs/workflow.md', 'docs/onboarding.md', 'docs/status.md']) expect(doc(p), p).not.toMatch(/non-forgeable/i);
+    expect(doc('docs/workflow.md')).toContain('## Evidence records versus security gates');
+    expect(doc('docs/workflow.md')).toMatch(/TRUSTED timestamp/);
+    expect(doc('docs/onboarding.md')).toMatch(/trusted persisted commit date/);
+  });
+  it('B4: onboarding covers the PR-creation setting, GITHUB_TOKEN not triggering CI, and deploy secrets', () => {
+    const ob = doc('docs/onboarding.md');
+    expect(ob).toContain('Allow GitHub Actions to create and approve pull requests');
+    expect(ob).toMatch(/do NOT trigger the client's own CI/);
+    expect(ob).toMatch(/RECOMMENDED: \(a\)/);
+    expect(ob).toContain('deploy.secrets');
+    expect(ob).toMatch(/NO repository permissions beyond Copilot Requests/);
+  });
+});

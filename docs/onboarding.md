@@ -7,14 +7,16 @@ Consultant-side procedure. `factory install` runs from the factory repo against 
 1. **API key.** Create a dedicated, low-limit Anthropic key and store it as a repository secret named after the adapter's `ciSecretName` (`ANTHROPIC_API_KEY` for `claude-code`): `gh secret set ANTHROPIC_API_KEY --repo <owner>/<repo>`. For `copilot` see "Using Copilot" below.
 2. **Branch protection on the default branch.** Require pull request reviews including code-owner review, require status checks, and block direct pushes (including for admins). This is mandatory: the agent allow list contains `git push origin HEAD`, and the workflow relies on branch protection for the default branch.
 3. **Protected environment.** Create a GitHub environment named exactly as `deploy.environment` in `factory.yaml` (default `staging`) with required reviewers. Its approval is the deploy gate.
-4. **Ephemeral runners only.** GitHub-hosted runners are fine. Self-hosted runners must be ephemeral or just-in-time; non-ephemeral self-hosted runners are NOT sufficient (see "Runner isolation" in `docs/workflow.md`).
-5. **Labels.**
+4. **Allow GitHub Actions to create pull requests.** Repository (or organisation) Settings, Actions, General, Workflow permissions: enable "Allow GitHub Actions to create and approve pull requests". Without it the workflow's `gh pr create` after intake fails.
+5. **Your own CI and the factory's pushes.** Pushes and pull requests made with `GITHUB_TOKEN` (the agent's commits, the evidence persistence commits and the PR the workflow opens) do NOT trigger the client's own CI workflows, so required status checks are never satisfied on `factory/*` PRs by themselves. Options: (a) a human re-triggers CI once the change is ready (push an empty commit to the PR branch, or close and reopen the PR); (b) the consultant configures a dedicated GitHub App or PAT for the factory's pushes and PR creation; (c) do not require CI checks for `factory/*` branches. RECOMMENDED: (a). It keeps the factory on the least-privilege job token (no extra long-lived credential an agent could reach), the human who merges looks at the PR anyway, and the factory already runs the configured tests itself (trusted `run-tests`). Note that a human push to the branch also removes approval labels when it touches the spec or plan evidence.
+6. **Ephemeral runners only.** GitHub-hosted runners are fine. Self-hosted runners must be ephemeral or just-in-time; non-ephemeral self-hosted runners are NOT sufficient (see "Runner isolation" in `docs/workflow.md`).
+7. **Labels.**
    ```
    gh label create factory --repo <owner>/<repo>
    gh label create factory:spec-approved --repo <owner>/<repo>
    gh label create factory:plan-approved --repo <owner>/<repo>
    ```
-6. **Factory repo ready.** `npm ci && npm run bundle` (writes `dist/factory.mjs`), and `npm run check:third-party` passes. Registry entries older than 180 days fail the check and make `factory install` refuse: re-review the entries, then bump `reviewedAt` in `third-party.json` (see `docs/third-party.md`). Before onboarding a client, also close the open TODO in `docs/third-party.md`: review the Claude Code license and add its registry entry.
+8. **Factory repo ready.** `npm ci && npm run bundle` (writes `dist/factory.mjs`), and `npm run check:third-party` passes. Registry entries older than 180 days fail the check and make `factory install` refuse: re-review the entries, then bump `reviewedAt` in `third-party.json` (see `docs/third-party.md`). Before onboarding a client, also close the open TODO in `docs/third-party.md`: review the Claude Code license and add its registry entry.
 
 ## Install
 
@@ -29,13 +31,13 @@ What it does:
 
 - `factory.yaml` (scaffold, only if absent; never overwritten), `.github/workflows/factory.yml`, `.factory/factory.mjs` (0755), `.factory/MANIFEST.json` (factory version, hashes, shipped third-party entries).
 - Harness files: `.claude/skills/*`, `.claude/agents/*` are factory-managed (hash-tracked). `.claude/settings.json` is merged and re-serialised with 2-space indentation (the client's scalar values win, arrays are unioned with the client's entries first, objects merge recursively; each of our hooks is added unless the exact event, matcher, command and `if` already exist, and a warning is printed if the client has our command under a different matcher). `CLAUDE.md` gets one `@AGENTS.md` line; `AGENTS.md` gets a block between `<!-- BEGIN adaptive-factory -->` and `<!-- END adaptive-factory -->`.
-- With `--owner`, `.github/CODEOWNERS` gets a managed block (`# BEGIN/END adaptive-factory`; CODEOWNERS is last-match-wins, so every install moves the block to the end of the file and warns if client entries followed it) assigning the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`, and the harness customisation paths `/.github/skills/`, `/.github/agents/`, `/.github/hooks/`, `/.github/copilot/`, `/.github/copilot-instructions.md`, `/.github/instructions/`, `/.github/mcp.json`, `/.mcp.json`, `/.agents/`, `/AGENTS.md`, `/CLAUDE.md`. Instruction files are policy: a PR that edits them stops the factory until a human merges it; the installer rewrites only the managed block between the BEGIN/END markers, which is a consultant action outside the workflow. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
+- With `--owner`, `.github/CODEOWNERS` gets a managed block (`# BEGIN/END adaptive-factory`; CODEOWNERS is last-match-wins, so every install moves the block to the end of the file and warns if client entries followed it) assigning the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`, the harness customisation paths `/.github/skills/`, `/.github/agents/`, `/.github/hooks/`, `/.github/copilot/`, `/.github/copilot-instructions.md`, `/.github/instructions/`, `/.github/mcp.json`, `/.mcp.json`, `/.agents/`, `/AGENTS.md`, `/CLAUDE.md`, and the dependency and git configuration `/.github/dependabot.yml`, `/.github/dependabot.yaml`, `/.npmrc`, `/.gitattributes`, `/.gitmodules`, `/.yarnrc*`, `/bunfig.toml` (exactly `PROTECTED_OWNED_PATHS`, the same list the workflow guard protects). Instruction files are policy: a PR that edits them stops the factory until a human merges it; the installer rewrites only the managed block between the BEGIN/END markers, which is a consultant action outside the workflow. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
 
 ## Using Copilot
 
 `--harness copilot` installs the GitHub Copilot CLI adapter (research and open items: `docs/harness-research/copilot.md`; every open assumption listed there is a step-0 row in `acceptance/phase1b.md`, to be run before a real client).
 
-1. **Token.** The client's own Copilot licence is used. Create a fine-grained personal access token with the **Copilot Requests** permission and store it as the repository secret `COPILOT_GITHUB_TOKEN`: `gh secret set COPILOT_GITHUB_TOKEN --repo <owner>/<repo>`. Classic `ghp_` tokens are NOT supported by the Copilot CLI. The workflow exposes the secret only in the `harness` steps; `COPILOT_GITHUB_TOKEN` takes precedence over `GH_TOKEN`. Use a dedicated token and rotate it.
+1. **Token.** The client's own Copilot licence is used. Create a fine-grained personal access token with the **Copilot Requests** permission and store it as the repository secret `COPILOT_GITHUB_TOKEN`: `gh secret set COPILOT_GITHUB_TOKEN --repo <owner>/<repo>`. Classic `ghp_` tokens are NOT supported by the Copilot CLI. The workflow exposes the secret only in the `harness` steps; `COPILOT_GITHUB_TOKEN` takes precedence over `GH_TOKEN`. Use a dedicated token and rotate it. The PAT must have NO repository permissions beyond Copilot Requests: the agent can read it from its environment, and a token with issues or pull-request write access would let the agent add an approval label AS THAT HUMAN, which the approver-authority check (non-bot login with write permission) would then accept.
 2. **Pin the CLI version.** The installer writes `harnessVersion: "TODO-pin-the-version"` into `factory.yaml` and prints a warning. Until you replace it with the exact version you tested (e.g. `1.2.3`, no ranges, no `v`), `validate-config` fails and the generated workflow installs a nonexistent version on purpose. Then re-run the same `install` command so the workflow is re-rendered with the pin (`harnessVersion` is rendered into the workflow; `factory.yaml` is read from the default branch). For `claude-code` the field is optional and ignored.
 3. **Files.** Skills go to `.github/skills/<name>/SKILL.md` (same bytes as the Claude install), agents to `.github/agents/<name>.agent.md`, `AGENTS.md` gets the managed block, `.github/copilot-instructions.md` gets one line pointing at it. No hooks file and no `.github/copilot/settings.json` are written.
 4. **Limits to accept.**
@@ -49,7 +51,9 @@ What it does:
 
 Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 
-- `stack.testCommand` (and optionally `buildCommand`): the client's real commands.
+- `stack.testCommand` (and optionally `buildCommand`, `installCommand`, scaffolded as `npm ci`): the client's real commands. Each must be a plain command line without shell metacharacters (`; | & $ \` < > ( ) * ,`); the workflow refuses to render otherwise. The agent may run exactly these commands; the workflow runs `installCommand` in a no-secrets step before the agent and runs the test and build commands itself after build and verify (`run-tests`).
+- `reviewers`: GitHub logins of the human reviewers requested for high-tier changes. `validate-config` fails while it is empty and a high tier is configured.
+- `deploy.secrets`: names of GitHub ENVIRONMENT secrets (defined on the protected environment) that `deploy.command` needs, e.g. `[DEPLOY_TOKEN]`. Each is rendered into the deploy job's trusted deploy step only (`DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}`) and reaches the deploy command as an environment variable; it never reaches the agent step, and its value is scrubbed from `deploy.json`. Re-run the install after changing it.
 - `deploy.command`: the scaffold's `echo "TODO..." && exit 1` fails loudly on purpose. Replace it with the real deploy command; set `deploy.environment` to the environment from the prerequisites.
 - `tiers.rules`: paths and labels that raise the risk tier (`low`, `medium`, `high`; default `medium`).
 - For `copilot`: `harnessVersion` (see "Using Copilot").
@@ -59,16 +63,18 @@ Then validate: `node .factory/factory.mjs validate-config` (run in the client re
 
 ## Pin the actions to commit SHAs
 
-The generated workflow references two actions by tag, which can move. Pin them with commit SHAs by giving the installer a pins file. Look the SHAs up yourself (the installer cannot fabricate them) and create `actions.pins.json` in the factory repo (or anywhere outside the client repo):
+The generated workflow references three actions by tag, which can move. Pin them with commit SHAs by giving the installer a pins file. Look the SHAs up yourself (the installer cannot fabricate them) and create `actions.pins.json` in the factory repo (or anywhere outside the client repo):
 
 ```
 gh api repos/actions/checkout/commits/v4 --jq .sha
 gh api repos/actions/setup-node/commits/v4 --jq .sha
+gh api repos/actions/upload-artifact/commits/v4 --jq .sha
 ```
 ```json
 {
   "actions/checkout@v4": "<40-hex sha from the first command>",
-  "actions/setup-node@v4": "<40-hex sha from the second command>"
+  "actions/setup-node@v4": "<40-hex sha from the second command>",
+  "actions/upload-artifact@v4": "<40-hex sha from the third command>"
 }
 ```
 
@@ -78,20 +84,21 @@ Commit everything on a branch and open a PR that the code owner reviews; merge i
 
 ## First run
 
-1. Create an issue and label it `factory`. The workflow opens a branch `factory/issue-<n>` and a PR with `factory-evidence/issue-<n>/spec.md`.
-2. Review the spec; apply the label `factory:spec-approved` (a human, not the agent).
-3. The agent drafts `plan.md`; review it and apply `factory:plan-approved`.
-4. The agent builds and verifies (tests, review, security notes; cost is recorded). Evidence lands in `factory-evidence/issue-<n>/`.
-5. For tiers that include the deploy gate, the `deploy` job waits for approval on the protected environment; a required reviewer approves it in the Actions run.
-6. Merge the PR through normal branch protection.
+1. Create an issue and label it `factory`. The agent drafts the spec; the workflow persists it to `factory-evidence/issue-<n>/spec.md` on the branch `factory/issue-<n>` and opens the PR itself.
+2. Review the spec; apply the label `factory:spec-approved` (a human with write access, not the agent).
+3. The agent drafts the plan (`factory-evidence/issue-<n>/plan.md`); review it and apply `factory:plan-approved`.
+4. The agent builds and verifies; the workflow runs the tests itself and records `test-output.txt` and `test-result.json`, and records cost. Evidence lands in `factory-evidence/issue-<n>/` and as a workflow artifact.
+5. High tier only: the workflow requests the configured `reviewers` and comments; a reviewer approves the PR, then someone comments `/factory`.
+6. For tiers that include the deploy gate, the `deploy` job waits for approval on the protected environment; a required reviewer approves it in the Actions run. Phase 1 deploys the PR branch BEFORE merge.
+7. Merge the PR through normal branch protection (re-trigger your own CI first, see prerequisite 5).
 
-Comment `/factory` on a PR to re-run the current stage. Pushing to `spec.md` or `plan.md` removes the matching approval label; re-approve after reviewing the change.
+Comment `/factory` on a PR to re-run the current stage. Approvals go stale when the trusted persisted commit date of `factory-evidence/<id>/spec.md` or `plan.md` is later than the approval label; in addition a HUMAN push touching those files removes the matching label (agent pushes start no workflow, so the timestamp rule covers them). Re-approve after reviewing the change.
 
 ## Proving the install
 
 What is built, what is tested offline, what is still unverified and what the owner must do: `docs/status.md`.
 
-Before onboarding a real client on Copilot, run `acceptance/phase1b.md` and record it in `acceptance/phase1b-results.md`. Before onboarding a real client, run the owner acceptance runbook in `acceptance/phase1.md` (verifies the assumptions flagged as unverified, then drives the sample app through the full flow) and record the outcome in `acceptance/phase1-results.md`. `scripts/acceptance-check.ts` checks a finished change's evidence folder: `node --import tsx scripts/acceptance-check.ts --change issue-<n> [--evidence-dir factory-evidence] [--config factory.yaml]` (exit 0 and `ACCEPTANCE: PASS` only if all evidence, checkpoints, a successful deploy and a cost above zero (or, for a harness without cost reporting, `reported:false`) are present).
+Before onboarding a real client on Copilot, run `acceptance/phase1b.md` and record it in `acceptance/phase1b-results.md`. Before onboarding a real client, run the owner acceptance runbook in `acceptance/phase1.md` (verifies the assumptions flagged as unverified, then drives the sample app through the full flow) and record the outcome in `acceptance/phase1-results.md`. `scripts/acceptance-check.ts` checks a finished change's evidence folder: `node --import tsx scripts/acceptance-check.ts --change issue-<n> [--evidence-dir factory-evidence] [--config factory.yaml]` (exit 0 and `ACCEPTANCE: PASS` only if all evidence, checkpoints, a passing trusted test result (`test-result.json` exit code 0), a successful deploy and a cost above zero (or, for a harness without cost reporting, `reported:false`) are present).
 
 ## When the guard fails
 
