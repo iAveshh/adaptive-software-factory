@@ -403,51 +403,56 @@ fetch_obj() {
   fgit fetch -q --no-tags "$ORIGIN_URL" "$1" 2> /dev/null && return 0
   fgit fetch -q --no-tags "$ORIGIN_URL" "+$2:refs/chk/x" 2> /dev/null && fgit cat-file -e "$1^{object}" 2> /dev/null
 }
-# Refs are judged by the PROTECTED-PATH CONTENT they carry, never merely for being new, moved or removed (a human may
-# push, merge or tag during the run). Per changed ref other than the run's own branch and the default branch:
-#   new ref        violation iff its protected paths differ from BASE_SHA's and from the default branch tip's;
-#   moved ref      violation iff its protected paths differ from its own pre-run tip's.
-# A violating new ref is deleted; a violating factory/* ref is forced back to its pre-run tip; any other violating
-# ref is only REPORTED (REF_REPORT), never rewritten. The run's own branch tip must equal BASE_SHA on protected
-# paths (OWN_BAD). Compared in the fresh repo. Needs $FR.
+sig_hash() {
+  printf '%s' "$1" | sha1sum | cut -d' ' -f1
+}
+# Hashes of the protected-path signatures of BASE_SHA and of the last 200 commits reachable from the default branch
+# tip: content that merely matches an earlier (or current) state of the default branch is benign.
+build_history() {
+  local c
+  HIST_HASHES=" $(sig_hash "$BASE_LS") "
+  if fgit fetch -q --no-tags --depth=200 "$ORIGIN_URL" "+refs/heads/$DEFAULT_BRANCH:refs/remotes/def"; then
+    while read -r c; do
+      [ -n "$c" ] || continue
+      HIST_HASHES="$HIST_HASHES$(sig_hash "$(prot_sig "$c")") "
+    done < <(fgit log --format=%H -200 refs/remotes/def)
+  else
+    REMOTE_UNREADABLE=1
+  fi
+  HIST_READY=1
+}
+in_history() {
+  [ "$HIST_READY" -eq 1 ] || build_history
+  case "$HIST_HASHES" in *" $(sig_hash "$1") "*) return 0 ;; esac
+  return 1
+}
+# REPORT-ONLY for every ref except the run's own factory/<id> branch: this workflow never deletes or rewrites any
+# other ref. A changed ref (new or moved, default branch skipped, removed refs not examined) whose protected paths
+# equal BASE_SHA's, its own pre-run tip's, or any recent default-branch state is benign; otherwise it is named in
+# REF_REPORT. A failing ls-remote or fetch sets REMOTE_UNREADABLE (fail closed). The own branch tip must equal
+# BASE_SHA on protected paths (OWN_BAD). Compared in the fresh repo. Needs $FR.
 remote_check() {
-  local after tip sha ref old def defsig newsig cmpsig
+  local after tip sha ref old newsig name
   OWN_BAD=0
   REF_REPORT=""
-  after="$(remote_refs)" || return 1
-  def="$(ref_sha "$after" "refs/heads/$DEFAULT_BRANCH")"
-  defsig=""
-  if [ -n "$def" ] && fetch_obj "$def" "refs/heads/$DEFAULT_BRANCH"; then defsig="$(prot_sig "$def")"; fi
+  REMOTE_UNREADABLE=0
+  HIST_READY=0
+  after="$(remote_refs)" || { REMOTE_UNREADABLE=1; return 1; }
   while IFS=$'\\t' read -r sha ref; do
     [ -n "$ref" ] || continue
     [ "$ref" = "refs/heads/factory/$ID" ] && continue
     [ "$ref" = "refs/heads/$DEFAULT_BRANCH" ] && continue
     old="$(ref_sha "$REFS_BEFORE" "$ref")"
     [ "$old" = "$sha" ] && continue
-    if ! fetch_obj "$sha" "$ref"; then
-      REF_REPORT="$REF_REPORT \${ref//[^A-Za-z0-9._\\/-]/?}(unreadable)"
-      continue
-    fi
+    if ! fetch_obj "$sha" "$ref"; then REMOTE_UNREADABLE=1; continue; fi
     newsig="$(prot_sig "$sha")"
-    if [ -z "$old" ]; then
-      if [ "$newsig" = "$BASE_LS" ] || { [ -n "$defsig" ] && [ "$newsig" = "$defsig" ]; }; then continue; fi
-      REF_REPORT="$REF_REPORT \${ref//[^A-Za-z0-9._\\/-]/?}(deleted)"
-      fgit push -q "$ORIGIN_URL" --delete "$ref" || echo "::error::could not delete $ref"
-    else
-      if ! fetch_obj "$old" "$ref"; then
-        REF_REPORT="$REF_REPORT \${ref//[^A-Za-z0-9._\\/-]/?}(pre-run tip unreadable)"
-        continue
-      fi
-      cmpsig="$(prot_sig "$old")"
-      [ "$newsig" = "$cmpsig" ] && continue
-      case "$ref" in
-        refs/heads/factory/*)
-          REF_REPORT="$REF_REPORT \${ref//[^A-Za-z0-9._\\/-]/?}(reverted)"
-          fgit push -q --force "$ORIGIN_URL" "$old:$ref" || echo "::error::could not revert $ref"
-          ;;
-        *) REF_REPORT="$REF_REPORT \${ref//[^A-Za-z0-9._\\/-]/?}(reported only, not rewritten)" ;;
-      esac
+    if [ -n "$old" ]; then
+      if ! fetch_obj "$old" "$ref"; then REMOTE_UNREADABLE=1; continue; fi
+      [ "$newsig" = "$(prot_sig "$old")" ] && continue
     fi
+    if in_history "$newsig"; then continue; fi
+    name="\${ref//[^A-Za-z0-9._\\/-]/?}"
+    REF_REPORT="$REF_REPORT $name"
   done <<< "$after"
   tip="$(ref_sha "$after" "refs/heads/factory/$ID")"
   if [ -n "$tip" ]; then
@@ -458,7 +463,7 @@ remote_check() {
       OWN_BAD=1
     fi
   fi
-  [ -z "$REF_REPORT" ] && [ "$OWN_BAD" -eq 0 ]
+  [ -z "$REF_REPORT" ] && [ "$OWN_BAD" -eq 0 ] && [ "$REMOTE_UNREADABLE" -eq 0 ]
 }
 # Rewind: the local checkout best-effort (the job fails anyway), the REMOTE from a fresh authenticated repo:
 # a branch that did not exist before the run is deleted, an existing one is reset to its pre-run tip.
@@ -471,7 +476,7 @@ rewind() {
   fresh_repo
   now="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || fail=1
   if [ -z "$PRE_REMOTE_TIP" ]; then
-    if [ -n "$now" ]; then fgit push -q "$ORIGIN_URL" --delete "refs/heads/factory/$ID" || fail=1; fi
+    if [ -n "$now" ]; then fgit push -q --force-with-lease="refs/heads/factory/$ID:$now" "$ORIGIN_URL" --delete "refs/heads/factory/$ID" || fail=1; fi
   elif [ "$now" != "$PRE_REMOTE_TIP" ]; then
     fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || true
     if ! fgit cat-file -e "$PRE_REMOTE_TIP^{commit}" 2> /dev/null; then
@@ -479,7 +484,7 @@ rewind() {
         || fgit -c uploadpack.allowAnySHA1InWant=true fetch -q --no-tags "$GITDIR" "$PRE_REMOTE_TIP" 2> /dev/null || fail=1
     fi
     if ! fgit cat-file -e "$PRE_REMOTE_TIP^{commit}" 2> /dev/null; then fail=1; fi
-    fgit push -q --force "$ORIGIN_URL" "$PRE_REMOTE_TIP:refs/heads/factory/$ID" || fail=1
+    fgit push -q --force-with-lease="refs/heads/factory/$ID:$now" "$ORIGIN_URL" "$PRE_REMOTE_TIP:refs/heads/factory/$ID" || fail=1
   fi
   now="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || fail=1
   [ "$now" = "$PRE_REMOTE_TIP" ] || fail=1
@@ -487,7 +492,7 @@ rewind() {
 }
 # After the run (agent already finished): unlock, restore git-side state, re-check; on violation rewind and fail.
 guard_after() {
-  local viol=0 cfg
+  local viol=0 soft=0 cfg
   export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
   chmod_protected u+w || viol=1
   rm_locks
@@ -505,13 +510,18 @@ guard_after() {
   worktree_clean || viol=1
   remote_check || true
   [ "$OWN_BAD" -eq 0 ] || viol=1
+  if [ "$REMOTE_UNREADABLE" -ne 0 ]; then
+    soft=1
+    echo "::error::could not read the remote refs after the run"
+    comment "Factory stopped: could not read the remote refs after the run; failing closed."
+  fi
   if [ -n "$REF_REPORT" ]; then
+    soft=1
     echo "::error::protected paths changed on other remote refs:$REF_REPORT"
-    comment "Factory stopped: the agent changed protected paths on other remote refs:$REF_REPORT. Refs outside factory/ are never rewritten automatically; review them."
+    comment "Factory stopped: refs$REF_REPORT changed protected paths during this run; this may be concurrent human activity or the agent; no ref outside factory/<id> was modified by this workflow."
   fi
   if [ "$viol" -eq 0 ]; then
-    if [ -n "$REF_REPORT" ]; then return 1; fi
-    return 0
+    return $soft
   fi
   echo "::error::protected files or git state were modified during the run; rewinding"
   if rewind; then

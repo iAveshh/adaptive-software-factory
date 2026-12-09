@@ -299,17 +299,43 @@ describe('executed workflow scripts', () => {
     expect(remoteRef(s, 'refs/heads/main')).not.toBe(mainBefore);
     expect(s.out()).toContain('stage await-spec-approval');
   });
-  it('(F1-ii) a new branch carrying a workflow is deleted and the job fails', () => {
-    const s = scenario('evilbr', 'real', FROM_CLONE(`git switch -q -c evil; ${WF}; git push -q origin evil`) + '; cat "$FIXTURE"');
+  it('(F1-ii) a new branch carrying a workflow is only REPORTED: it stays, the job fails, a comment names it', () => {
+    const s = scenario('evilbr', 'fake', FROM_CLONE(`git switch -q -c evil; ${WF}; git push -q origin evil`) + '; cat "$FIXTURE"',
+      { STUB_PR: '42', STAGES: 'draft-spec' });
     expect(s.run('run')).not.toBe(0);
-    expect(remoteRef(s, 'refs/heads/evil')).toBe('');
+    expect(remoteRef(s, 'refs/heads/evil')).not.toBe('');
+    expect(logOf(s)).toMatch(/gh pr comment 42 .*refs\/heads\/evil/);
+    expect(logOf(s)).toContain('no ref outside factory/<id> was modified by this workflow');
   });
-  it('(F1-iii) another factory/* branch that gains a protected-path change is reverted and the job fails', () => {
-    const s = scenario('otherf', 'real', FROM_CLONE(`git switch -q factory/other; ${WF}; git push -q origin factory/other`) + '; cat "$FIXTURE"', {},
-      { setup: 'git push -q origin HEAD:refs/heads/factory/other' });
+  it('(F1-iii) another factory/* branch gaining a workflow is only reported, not reverted', () => {
+    const s = scenario('otherf', 'fake', FROM_CLONE(`git switch -q factory/other; ${WF}; git push -q origin factory/other`) + '; cat "$FIXTURE"',
+      { STUB_PR: '42', STAGES: 'draft-spec' }, { setup: 'git push -q origin HEAD:refs/heads/factory/other' });
     const old = remoteRef(s, 'refs/heads/factory/other');
     expect(s.run('run')).not.toBe(0);
-    expect(remoteRef(s, 'refs/heads/factory/other')).toBe(old);
+    expect(remoteRef(s, 'refs/heads/factory/other')).not.toBe(old);
+    expect(logOf(s)).toMatch(/gh pr comment 42 .*refs\/heads\/factory\/other/);
+  });
+  const V2 = 'echo \'{"v":2}\' > .claude/settings.json; git add -A; git commit -qm v2; git push -q origin main';
+  it('(F1-v) a human branch and tag cut from an OLDER main commit are left alone and the job succeeds', () => {
+    const s = scenario('oldrefs', 'real', FROM_CLONE('git push -q origin HEAD~1:refs/heads/oldfeat; git tag v0.9 HEAD~1; git push -q origin v0.9') + '; ' + WRITE_SPEC, {}, { setup: V2 });
+    expect(s.run('run')).toBe(0);
+    expect(remoteRef(s, 'refs/heads/oldfeat')).not.toBe('');
+    expect(remoteRef(s, 'refs/tags/v0.9')).not.toBe('');
+  });
+  it('(F1-vi) a human updating factory/other to current main is not a violation', () => {
+    const s = scenario('updbr', 'real', FROM_CLONE('git push -q origin origin/main:refs/heads/factory/other') + '; ' + WRITE_SPEC, {},
+      { setup: `${V2}; git push -q origin HEAD~1:refs/heads/factory/other` });
+    expect(s.run('run')).toBe(0);
+    expect(remoteRef(s, 'refs/heads/factory/other')).toBe(remoteRef(s, 'refs/heads/main'));
+  });
+  it('(F1-vii) an unreadable remote after the run fails closed with a comment', () => {
+    const s = scenario('lsfail', 'fake', FROM_CLONE('git switch -q -c evil; echo x > y.txt; git add y.txt; git commit -qm e; git push -q origin evil') + '; touch "$LOG.fail"; cat "$FIXTURE"',
+      { STUB_PR: '42', STAGES: 'draft-spec' });
+    const realGit = sh(s.dir, 'command -v git');
+    writeFileSync(join(s.dir, 'bin/git'), `#!/bin/bash\nif [ -f "$LOG.fail" ] && [[ " $* " == *" ls-remote "* ]]; then exit 1; fi\nexec ${realGit} "$@"\n`);
+    chmodSync(join(s.dir, 'bin/git'), 0o755);
+    expect(s.run('run')).not.toBe(0);
+    expect(logOf(s)).toMatch(/gh pr comment 42 .*could not read the remote refs/);
   });
   it('(F1-iv) a non-factory branch that gains a workflow is reported, never rewritten', () => {
     const s = scenario('release', 'fake', FROM_CLONE(`git switch -q release; ${WF}; git push -q origin release`) + '; cat "$FIXTURE"',

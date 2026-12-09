@@ -320,7 +320,6 @@ describe('trusted CLI and protected paths (static)', () => {
       expect(r).toContain('tgit reset --hard "$PRE_HEAD"');
       expect(r).toContain('tgit clean -fd');
 
-      expect(r).not.toContain('force-with-lease');
       expect(r).not.toContain('"$CLI"');
       expect(r).not.toMatch(/\$CLI /);
       expect(r).not.toMatch(/chmod -R/);
@@ -328,7 +327,7 @@ describe('trusted CLI and protected paths (static)', () => {
       for (const f of ['GIT_CONFIG_GLOBAL=/dev/null', 'GIT_CONFIG_SYSTEM=/dev/null', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_NO_REPLACE_OBJECTS=1', 'core.fsmonitor=false', 'core.hooksPath=/dev/null', 'core.sshCommand=false', 'credential.helper=!gh auth git-credential', 'protocol.ext.allow=never', 'refs/replace', 'rm -rf "${GITDIR:?}/hooks"', 'info/attributes',
         'GIT_DIR="$GITDIR"', 'GIT_COMMON_DIR="$GITDIR"', 'XDG_CONFIG_HOME=/nonexistent', 'core.attributesFile=/dev/null', 'diff.external=',
         'commondir', 'config.worktree', 'alternates', 'grafts', '*.lock', 'GH_CONFIG_DIR="$(mktemp -d', 'setsid', 'timeout -k', 'pkill -KILL -s',
-        'fgit push -q --force "$ORIGIN_URL"', 'refs/remotes/tip', 'find -P'])
+        'fgit push -q --force-with-lease="refs/heads/factory/$ID:$now"', 'refs/remotes/tip', 'find -P'])
         expect(r, f).toContain(f);
       expect(harnessStep(job)['env']['DEFAULT_BRANCH']).toBe('${{ github.event.repository.default_branch }}');
     }
