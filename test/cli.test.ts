@@ -1,0 +1,217 @@
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+const CLI = resolve('src/cli.ts');
+const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
+let dir: string;
+
+function run(args: string[], opts: { env?: Record<string, string>; input?: string } = {}) {
+  const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), CLI, ...args], {
+    cwd: dir,
+    encoding: 'utf8',
+    input: opts.input ?? '',
+    env: { ...process.env, ...opts.env },
+  });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'factory-cli-'));
+  copyFileSync(FIXTURE, join(dir, 'factory.yaml'));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const ev = (id: string, f: string) => join(dir, 'factory-evidence', id, f);
+const FACTS = '{"specDrafted":true,"planDrafted":false,"built":false,"verified":false,"deployed":false}';
+
+function setDeploy(command: string) {
+  const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('./scripts/deploy.sh', command);
+  writeFileSync(join(dir, 'factory.yaml'), y);
+}
+function fillEvidence(id: string, tier: string) {
+  expect(run(['evidence', 'init', '--change', id, '--tier', tier]).code).toBe(0);
+  for (const n of ['spec.md', 'plan.md', 'test-output.txt', 'review.md', 'security.md']) {
+    expect(run(['evidence', 'write', '--change', id, '--name', n], { input: 'content\n' }).code).toBe(0);
+  }
+  expect(run(['evidence', 'write', '--change', id, '--name', 'cost.json'], { input: '{"costUsd":1.5}' }).code).toBe(0);
+}
+function ckpt(id: string, c: string) {
+  return run(['checkpoint', 'record', '--change', id, '--id', c, '--source', 'reviewer-subagent', '--summary', 'ok']);
+}
+
+describe('usage', () => {
+  it('exits 2 on unknown subcommand and on bad flags', () => {
+    expect(run(['bogus']).code).toBe(2);
+    expect(run([]).code).toBe(2);
+    expect(run(['classify', '--nope']).code).toBe(2);
+    expect(run(['evidence', 'init', '--change', '../x', '--tier', 'low']).code).toBe(2);
+    expect(run(['evidence', 'init', '--change', 'a', '--tier', 'huge']).code).toBe(2);
+  });
+  it('hook commands are registered but not implemented (exit 1)', () => {
+    expect(run(['hook', 'stop']).code).toBe(1);
+    expect(run(['hook', 'pre-deploy']).code).toBe(1);
+  });
+});
+
+describe('validate-config', () => {
+  it('ok on valid', () => expect(run(['validate-config']).code).toBe(0));
+  it('exit 1 naming the field path on bad config', () => {
+    writeFileSync(join(dir, 'bad.yaml'), readFileSync(FIXTURE, 'utf8').replace('adapter: command', 'adapter: ssh'));
+    const r = run(['validate-config', '--config', 'bad.yaml']);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('deploy.adapter');
+  });
+});
+
+describe('classify', () => {
+  it('by path, by default and --floor', () => {
+    expect(run(['classify', '--paths', 'src/payments/x.ts']).out).toBe('high\n');
+    expect(run(['classify', '--paths', 'README.md']).out).toBe('medium\n');
+    expect(run(['classify', '--paths', 'README.md', '--floor', 'high']).out).toBe('high\n');
+    expect(run(['classify', '--paths', 'src/payments/x.ts', '--floor', 'low']).out).toBe('high\n');
+    expect(run(['classify', '--floor', 'x']).code).toBe(2);
+  });
+  it('by labels (no rule match gives default)', () => {
+    expect(run(['classify', '--labels', 'a,b']).out).toBe('medium\n');
+  });
+});
+
+describe('next-stage', () => {
+  const ap = (actor: string, at?: string) => JSON.stringify([{ gate: 'spec', actor, ...(at ? { at } : {}) }]);
+  it('human approval advances, bot ignored', () => {
+    expect(run(['next-stage', '--tier', 'medium', '--facts', FACTS, '--approvals', ap('alice')]).out).toBe('draft-plan\n');
+    expect(run(['next-stage', '--tier', 'medium', '--facts', FACTS, '--approvals', ap('github-actions[bot]')]).out).toBe('await-spec-approval\n');
+    expect(run(['next-stage', '--tier', 'medium', '--facts', FACTS, '--approvals', ap('mybot'), '--bots', 'mybot']).out).toBe('await-spec-approval\n');
+  });
+  it('stale approval is not accepted', () => {
+    const facts = JSON.stringify({ ...JSON.parse(FACTS), specUpdatedAt: '2026-01-02T00:00:00Z' });
+    expect(run(['next-stage', '--tier', 'medium', '--facts', facts, '--approvals', ap('alice', '2026-01-01T00:00:00Z')]).out).toBe('await-spec-approval\n');
+    expect(run(['next-stage', '--tier', 'medium', '--facts', facts, '--approvals', ap('alice', '2026-01-03T00:00:00Z')]).out).toBe('draft-plan\n');
+  });
+  it('invalid facts/approvals exit 2', () => {
+    expect(run(['next-stage', '--tier', 'medium', '--facts', '{"specDrafted":"yes"}', '--approvals', '[]']).code).toBe(2);
+    expect(run(['next-stage', '--tier', 'medium', '--facts', 'nope', '--approvals', '[]']).code).toBe(2);
+    expect(run(['next-stage', '--tier', 'medium', '--facts', FACTS, '--approvals', '[{"gate":"x"}]']).code).toBe(2);
+    expect(run(['next-stage', '--tier', 'medium', '--facts', FACTS]).code).toBe(2);
+  });
+});
+
+describe('evidence', () => {
+  it('init records tier and gates; verify lists missing', () => {
+    expect(run(['evidence', 'init', '--change', 'c1', '--tier', 'high']).code).toBe(0);
+    const meta = JSON.parse(readFileSync(ev('c1', 'meta.json'), 'utf8'));
+    expect(meta).toMatchObject({ factoryVersion: '1.0.0', harness: 'claude-code', tier: 'high', gates: ['spec', 'plan', 'deploy'] });
+    const r = run(['evidence', 'verify', '--change', 'c1']);
+    expect(r.code).toBe(1);
+    const lines = r.err.trim().split('\n');
+    expect(lines).toContain('spec.md');
+    expect(lines).toContain('checkpoint:pre-design');
+  });
+  it('verify without meta fails with meta.json (unreadable)', () => {
+    const r = run(['evidence', 'verify', '--change', 'nope']);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('meta.json (unreadable)');
+  });
+  it('write scrubs token and env secret value matching no pattern', () => {
+    run(['evidence', 'init', '--change', 'c2', '--tier', 'low']);
+    const r = run(['evidence', 'write', '--change', 'c2', '--name', 'spec.md'], {
+      env: { MY_API_SECRET: 'hunter2-value-xyz' },
+      input: 'tok ghp_abcdefghijklmnopqrstuvwx pw hunter2-value-xyz end',
+    });
+    expect(r.code).toBe(0);
+    expect(r.out.trim()).toBe(ev('c2', 'spec.md'));
+    const disk = readFileSync(ev('c2', 'spec.md'), 'utf8');
+    expect(disk).not.toContain('ghp_abc');
+    expect(disk).not.toContain('hunter2-value-xyz');
+    expect(disk).toContain('[REDACTED]');
+    expect(r.out + r.err).not.toContain('hunter2');
+  });
+  it('write --from and path escape rejection', () => {
+    run(['evidence', 'init', '--change', 'c3', '--tier', 'low']);
+    writeFileSync(join(dir, 'in.txt'), 'hello');
+    expect(run(['evidence', 'write', '--change', 'c3', '--name', 'a.txt', '--from', 'in.txt']).code).toBe(0);
+    expect(readFileSync(ev('c3', 'a.txt'), 'utf8')).toBe('hello');
+    expect(run(['evidence', 'write', '--change', 'c3', '--name', '../escape.txt'], { input: 'x' }).code).toBe(1);
+    expect(existsSync(ev('c3', '../escape.txt'))).toBe(false);
+  });
+  it('--evidence-dir is honoured', () => {
+    run(['evidence', 'init', '--change', 'c4', '--tier', 'low', '--evidence-dir', 'out']);
+    expect(existsSync(join(dir, 'out', 'c4', 'meta.json'))).toBe(true);
+  });
+});
+
+describe('checkpoint', () => {
+  it('record/check round trip incl. advisor error then fallback', () => {
+    run(['evidence', 'init', '--change', 'k', '--tier', 'medium']);
+    let r = run(['checkpoint', 'check', '--change', 'k', '--before', 'plan']);
+    expect(r.code).toBe(1);
+    expect(r.err.trim()).toBe('checkpoint:pre-design');
+    // error-only record leaves it missing
+    r = run(['checkpoint', 'record', '--change', 'k', '--id', 'pre-design', '--source', 'advisor', '--advisor-error', 'timeout']);
+    expect(r.code).toBe(0);
+    expect(run(['checkpoint', 'check', '--change', 'k', '--before', 'plan']).code).toBe(1);
+    expect(run(['checkpoint', 'record', '--change', 'k', '--id', 'pre-design', '--source', 'reviewer-subagent', '--summary', 'fine']).code).toBe(0);
+    expect(run(['checkpoint', 'check', '--change', 'k', '--before', 'plan']).code).toBe(0);
+    r = run(['checkpoint', 'check', '--change', 'k', '--before', 'build']);
+    expect(r.code).toBe(1);
+    expect(r.err.trim()).toBe('checkpoint:post-plan');
+    expect(run(['checkpoint', 'check', '--change', 'k', '--before', 'nope']).code).toBe(2);
+  });
+  it('summary is scrubbed with env secrets', () => {
+    run(['evidence', 'init', '--change', 'k2', '--tier', 'low']);
+    run(['checkpoint', 'record', '--change', 'k2', '--id', 'pre-design', '--source', 'advisor', '--summary', 'used hunter2-value-xyz'], { env: { MY_API_SECRET: 'hunter2-value-xyz' } });
+    expect(readFileSync(ev('k2', 'checkpoints.json'), 'utf8')).not.toContain('hunter2');
+  });
+  it('rejects bad id, source, empty or misplaced advisor-error', () => {
+    run(['evidence', 'init', '--change', 'k3', '--tier', 'low']);
+    const base = ['checkpoint', 'record', '--change', 'k3', '--summary', 's'];
+    expect(run([...base, '--id', 'bad', '--source', 'advisor']).code).toBe(2);
+    expect(run([...base, '--id', 'stuck', '--source', 'human']).code).toBe(2);
+    expect(run([...base, '--id', 'stuck', '--source', 'advisor', '--advisor-error', '']).code).toBe(2);
+    expect(run([...base, '--id', 'stuck', '--source', 'reviewer-subagent', '--advisor-error', 'x']).code).toBe(2);
+    expect(run(['checkpoint', 'record', '--change', 'k3', '--id', 'stuck', '--source', 'advisor']).code).toBe(2);
+  });
+});
+
+describe('deploy', () => {
+  it('refuses when evidence incomplete and does not run the command', () => {
+    setDeploy('touch marker');
+    run(['evidence', 'init', '--change', 'd1', '--tier', 'low']);
+    const r = run(['deploy', '--change', 'd1']);
+    expect(r.code).toBe(1);
+    expect(existsSync(join(dir, 'marker'))).toBe(false);
+    expect(existsSync(ev('d1', 'deploy.json'))).toBe(false);
+  });
+  it('refuses when pre-deploy checkpoint missing', () => {
+    setDeploy('touch marker');
+    fillEvidence('d2', 'low');
+    ckpt('d2', 'pre-design');
+    ckpt('d2', 'pre-done');
+    expect(run(['evidence', 'verify', '--change', 'd2', '--exclude', 'deploy.json']).code).toBe(0);
+    const r = run(['deploy', '--change', 'd2']);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('checkpoint:pre-deploy');
+    expect(existsSync(join(dir, 'marker'))).toBe(false);
+  });
+  it('runs and writes deploy.json when complete; full verify then passes', () => {
+    setDeploy('touch marker');
+    fillEvidence('d3', 'low');
+    for (const c of ['pre-design', 'pre-done', 'pre-deploy']) ckpt('d3', c);
+    // low tier gates default ['spec'], so deploy.json is not required by verify
+    const r = run(['deploy', '--change', 'd3', '--environment', 'prod']);
+    expect(r.code).toBe(0);
+    expect(existsSync(join(dir, 'marker'))).toBe(true);
+    expect(JSON.parse(readFileSync(ev('d3', 'deploy.json'), 'utf8')).success).toBe(true);
+  });
+  it('exit 1 when the command fails and deploy.json records failure', () => {
+    setDeploy('exit 3');
+    fillEvidence('d4', 'low');
+    for (const c of ['pre-design', 'pre-done', 'pre-deploy']) ckpt('d4', c);
+    const r = run(['deploy', '--change', 'd4']);
+    expect(r.code).toBe(1);
+    expect(JSON.parse(readFileSync(ev('d4', 'deploy.json'), 'utf8')).exitCode).toBe(3);
+  });
+});
