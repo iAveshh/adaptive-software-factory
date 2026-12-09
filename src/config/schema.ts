@@ -35,7 +35,7 @@ export const factoryConfigSchema = z.strictObject({
     environment: z.string().min(1),
   }),
   tiers: z
-    .object({
+    .strictObject({
       default: tier.default('medium'),
       rules: z
         .array(
@@ -49,14 +49,14 @@ export const factoryConfigSchema = z.strictObject({
     })
     .prefault({}),
   gates: z
-    .object({
+    .strictObject({
       low: z.array(gate).default(['spec']),
       medium: z.array(gate).default(['spec', 'plan', 'deploy']),
       high: z.array(gate).default(['spec', 'plan', 'deploy']),
     })
     .prefault({}),
   advisor: z
-    .object({
+    .strictObject({
       enabled: z.boolean().default(true),
       model: z.string().optional(),
     })

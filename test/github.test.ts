@@ -165,4 +165,18 @@ describe('hardening H1', () => {
     // equal-time events keep input order: c is last for spec
     expect(approvalsFromEvents(events).find((a) => a.gate === 'spec')?.actor).toBe('c');
   });
+
+  it('compares createdAt as instants: +00:00 and Z forms are equal, id breaks the tie', () => {
+    const events: LabelEvent[] = [
+      { label: 'factory:spec-approved', actor: 'a', action: 'unlabeled', createdAt: '2026-01-01T00:00:00+00:00', id: 2 },
+      { label: 'factory:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T00:00:00Z', id: 1 },
+    ];
+    expect(approvalsFromEvents(events)).toEqual([]);
+    const later: LabelEvent[] = [
+      { label: 'factory:spec-approved', actor: 'a', action: 'unlabeled', createdAt: '2026-01-01T01:00:00+00:00' },
+      { label: 'factory:spec-approved', actor: 'a', action: 'labeled', createdAt: '2026-01-01T02:00:00+01:00' },
+    ];
+    // 02:00+01:00 is 01:00Z: equal instants, input order => labeled last => approved
+    expect(approvalsFromEvents(later)).toHaveLength(1);
+  });
 });

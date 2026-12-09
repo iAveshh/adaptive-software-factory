@@ -8,7 +8,9 @@ import { loadConfig, ConfigError } from '../src/config/load.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/factory.valid.yaml', import.meta.url));
 
-type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Obj = Record<string, unknown>;
+const sub = (o: Obj, k: string): Obj => o[k] as Obj;
+const first = (o: Obj, k: string): Obj => (o[k] as Obj[])[0]!;
 
 function writeVariant(mutate: (o: Obj) => void): string {
   const obj = parse(readFileSync(FIXTURE, 'utf8')) as Obj;
@@ -41,12 +43,12 @@ describe('loadConfig', () => {
   });
 
   it('rejects missing deploy.command', () => {
-    const p = writeVariant((o) => { delete o.deploy.command; });
+    const p = writeVariant((o) => { delete sub(o, 'deploy').command; });
     expect(() => loadConfig(p)).toThrow(/deploy\.command/);
   });
 
   it('rejects thirdParty entry without version', () => {
-    const p = writeVariant((o) => { delete o.thirdParty[0].version; });
+    const p = writeVariant((o) => { delete first(o, 'thirdParty').version; });
     expect(() => loadConfig(p)).toThrow(/thirdParty\.0\.version/);
   });
 
@@ -64,7 +66,31 @@ describe('loadConfig', () => {
   it('rejects a misspelled nested key with its path', () => {
     const p = writeVariant((o) => { o.telemetry = { optin: true }; });
     expect(() => loadConfig(p)).toThrow(/optin/);
-    const q = writeVariant((o) => { o.deploy.comand = 'x'; });
+    const q = writeVariant((o) => { sub(o, 'deploy').comand = 'x'; });
     expect(() => loadConfig(q)).toThrow(/deploy.*comand|comand/);
+  });
+
+  it.each([
+    ['gates.hgih', (o: Obj) => { o.gates = { hgih: ['spec'] }; }],
+    ['tiers.defualt', (o: Obj) => { sub(o, 'tiers').defualt = 'low'; }],
+    ['advisor.modle', (o: Obj) => { o.advisor = { modle: 'x' }; }],
+    ['tiers.rules.0.pths', (o: Obj) => { first(sub(o, 'tiers'), 'rules').pths = ['a']; }],
+    ['thirdParty.0.licence', (o: Obj) => { first(o, 'thirdParty').licence = 'MIT'; }],
+    ['stack.testComand', (o: Obj) => { sub(o, 'stack').testComand = 'x'; }],
+    ['codeHost.kinds', (o: Obj) => { sub(o, 'codeHost').kinds = 'x'; }],
+  ])('rejects typo %s naming the key path', (key, mutate) => {
+    const p = writeVariant(mutate);
+    const leaf = key.split('.').pop()!;
+    expect(() => loadConfig(p)).toThrow(ConfigError);
+    expect(() => loadConfig(p)).toThrow(new RegExp(leaf));
+    expect(() => loadConfig(p)).toThrow(new RegExp(key.replace(/\./g, '\\.').split('\\.').slice(0, -1).join('\\.')));
+  });
+
+  it('defaults still apply under strict for empty gates/advisor/tiers', () => {
+    const p = writeVariant((o) => { o.gates = {}; o.advisor = {}; o.tiers = {}; });
+    const c = loadConfig(p);
+    expect(c.gates.low).toEqual(['spec']);
+    expect(c.advisor.enabled).toBe(true);
+    expect(c.tiers.default).toBe('medium');
   });
 });

@@ -158,4 +158,11 @@ describe('meta gates', () => {
     writeEvidence(f, 'deploy.json', JSON.stringify({ success: true }));
     expect(verifyEvidence(f, 'low', ['spec', 'deploy'])).toEqual({ complete: true, missing: [] });
   });
+  it.each([['"spec"'], ['["spec","bogus"]'], ['{"a":1}'], ['[1]']])('malformed meta.gates %s is unreadable', (g) => {
+    const f = fillGates(['spec']);
+    writeFileSync(join(f.root, 'meta.json'), `{"tier":"low","gates":${g}}`);
+    const r = verifyEvidence(f, 'low', ['spec']);
+    expect(r.complete).toBe(false);
+    expect(r.missing).toContain('meta.json (unreadable)');
+  });
 });

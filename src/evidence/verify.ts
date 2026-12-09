@@ -60,13 +60,16 @@ export function verifyEvidence(
     try {
       const parsed = JSON.parse(metaText) as { tier?: unknown; gates?: unknown } | null;
       const t = parsed?.tier;
-      if (Array.isArray(parsed?.gates)) {
+      const g = parsed?.gates;
+      if (g !== undefined) {
+        const valid = (x: unknown): x is Gate => x === 'spec' || x === 'plan' || x === 'deploy';
+        if (!Array.isArray(g) || !g.every(valid)) {
+          metaTier = undefined;
+          throw new Error('malformed meta.gates'); // fail closed: reported as unreadable below
+        }
         // Gates recorded at init can never be dropped by the caller: require the union.
-        const metaGates = (parsed.gates as unknown[]).filter(
-          (g): g is Gate => g === 'spec' || g === 'plan' || g === 'deploy',
-        );
-        if (metaGates.some((g) => !gates.includes(g))) missing.add('meta.json (gates mismatch)');
-        allGates = [...new Set([...gates, ...metaGates])];
+        if (g.some((x) => !gates.includes(x))) missing.add('meta.json (gates mismatch)');
+        allGates = [...new Set([...gates, ...g])];
       }
       if (t === 'low' || t === 'medium' || t === 'high') metaTier = t;
     } catch {

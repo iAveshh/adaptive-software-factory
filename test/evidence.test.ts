@@ -143,6 +143,19 @@ describe('evidence folder', () => {
     }
   });
 
+  it('rejects a dangling symlink as the final component', () => {
+    const f = createEvidenceFolder(dir, 'chg-dangle', meta);
+    const outside = mkdtempSync(join(tmpdir(), 'outside-'));
+    try {
+      const target = join(outside, 'pwned.txt');
+      symlinkSync(target, join(f.root, 'dangling.txt'));
+      expect(() => writeEvidence(f, 'dangling.txt', 'y')).toThrow(/escapes/);
+      expect(existsSync(target)).toBe(false);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it('rejects changeIds escaping the base dir', () => {
     expect(() => createEvidenceFolder(dir, '../evil', meta)).toThrow();
   });

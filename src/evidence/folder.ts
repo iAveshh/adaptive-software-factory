@@ -47,8 +47,11 @@ export function writeEvidence(
   if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) {
     throw new Error(`Path escapes evidence folder: ${name}`);
   }
-  if (existsSync(path) && lstatSync(path).isSymbolicLink()) {
-    throw new Error(`Path escapes evidence folder: ${name}`);
+  // lstat (not existsSync) so a dangling symlink is caught too. Check-then-write is racy; assumes no concurrent attacker.
+  try {
+    if (lstatSync(path).isSymbolicLink()) throw new Error(`Path escapes evidence folder: ${name}`);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
   }
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, scrubSecrets(content, secretValues));

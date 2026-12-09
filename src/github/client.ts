@@ -101,7 +101,14 @@ export function approvalsFromEvents(events: LabelEvent[]): Approval[] {
       if (!ca && !cb) return a.i - b.i;
       if (!ca) return -1;
       if (!cb) return 1;
-      if (ca !== cb) return ca < cb ? -1 : 1;
+      // Compare as instants (+00:00 and Z are the same time); string compare only if neither parses.
+      const ta = Date.parse(ca);
+      const tb = Date.parse(cb);
+      if (Number.isNaN(ta) && Number.isNaN(tb)) {
+        if (ca !== cb) return ca < cb ? -1 : 1;
+      } else if (ta !== tb) {
+        return Number.isNaN(ta) ? -1 : Number.isNaN(tb) ? 1 : ta - tb;
+      }
       const ia = a.e.id ?? 0;
       const ib = b.e.id ?? 0;
       if (ia !== ib) return ia - ib;
