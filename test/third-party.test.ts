@@ -1,0 +1,114 @@
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ThirdPartyEntry } from '../src/config/schema.js';
+import { checkRegistry, loadRegistry } from '../src/third-party/registry.js';
+
+const NOW = new Date('2026-12-10T00:00:00Z');
+const e = (o: Partial<ThirdPartyEntry> = {}): ThirdPartyEntry => ({
+  name: 'x', version: '1.2.3', license: 'MIT', reviewedAt: '2026-12-09', source: 'https://example.com/x', ...o,
+});
+const problems = (...es: ThirdPartyEntry[]) => checkRegistry(es, NOW).problems;
+
+describe('checkRegistry', () => {
+  it('passes a pinned entry', () => expect(checkRegistry([e()], NOW)).toEqual({ ok: true, problems: [] }));
+  it.each(['^7.0.0', '~1.2', 'latest', 'next', '1.x', '1.X.0', '*', '>=1', '<2'])('rejects version %s', (v) => {
+    expect(problems(e({ version: v })).length).toBeGreaterThan(0);
+  });
+  it('allows a vN tag only for actions/', () => {
+    expect(problems(e({ name: 'actions/checkout', version: 'v4', source: 'https://github.com/actions/checkout' }))).toEqual([]);
+    expect(problems(e({ version: 'v4' })).length).toBeGreaterThan(0);
+    expect(problems(e({ version: 'v4', source: 'https://github.com/obra/superpowers' })).length).toBeGreaterThan(0);
+  });
+  it('rejects missing/blank and unverified licenses', () => {
+    expect(problems(e({ license: '' })).length).toBe(1);
+    expect(problems(e({ license: '  ' })).length).toBe(1);
+    expect(problems(e({ license: 'UNVERIFIED' })).length).toBe(1);
+    expect(problems(e({ license: 'unknown' })).length).toBe(1);
+  });
+  it('checks reviewedAt', () => {
+    expect(problems(e({ reviewedAt: '2026-06-13' }))).toEqual([]); // 180 days
+    expect(problems(e({ reviewedAt: '2026-06-12' })).length).toBe(1); // 181 days
+    expect(problems(e({ reviewedAt: '2026-12-12' })).length).toBe(1);
+    expect(problems(e({ reviewedAt: '2026-13-01' })).length).toBe(1);
+    expect(problems(e({ reviewedAt: '2026-02-30' })).length).toBe(1);
+    expect(problems(e({ reviewedAt: 'yesterday' })).length).toBe(1);
+  });
+  it('flags a stale entry at exactly 181 days', () => {
+    expect(problems(e({ reviewedAt: '2026-06-13' }), e({ name: 'y', reviewedAt: '2026-06-12' })).length).toBe(1);
+  });
+  it('rejects non-https source', () => {
+    expect(problems(e({ source: 'http://example.com' })).length).toBe(1);
+    expect(problems(e({ source: 'git@github.com:a/b' })).length).toBe(1);
+  });
+  it('rejects duplicate (name, version)', () => {
+    expect(problems(e(), e()).length).toBe(1);
+    expect(problems(e(), e({ version: '1.2.4' }))).toEqual([]);
+  });
+});
+
+describe('committed third-party.json', () => {
+  const file = resolve('third-party.json');
+  const entries = loadRegistry(file);
+  it('passes with freshness relative to its newest reviewedAt', () => {
+    const newest = Math.max(...entries.map((x) => Date.parse(x.reviewedAt)));
+    expect(checkRegistry(entries, new Date(newest + 100 * 86400000)).problems).toEqual([]);
+  });
+  it('passes with an injected now of 2026-12-10', () => {
+    expect(checkRegistry(entries, NOW)).toEqual({ ok: true, problems: [] });
+  });
+  it('npm versions equal package-lock.json', () => {
+    const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages as Record<string, { version: string }>;
+    const npm = entries.filter((x) => x.source.startsWith('https://www.npmjs.com/'));
+    expect(npm.map((x) => x.name).sort()).toEqual(['esbuild', 'picomatch', 'yaml', 'zod']);
+    for (const x of npm) expect(lock[`node_modules/${x.name}`]?.version).toBe(x.version);
+  });
+  const plugin = `${process.env['HOME']}/.claude/plugins/cache/superpowers-marketplace/superpowers/7.0.2/.claude-plugin/plugin.json`;
+  it.skipIf(!existsSync(plugin))('superpowers equals cached plugin.json', () => {
+    const v = JSON.parse(readFileSync(plugin, 'utf8')).version;
+    expect(entries.find((x) => x.name === 'superpowers')?.version).toBe(v);
+  });
+});
+
+describe('CLI', () => {
+  const CLI = resolve('src/cli.ts');
+  let dir: string;
+  const run = (args: string[]) => {
+    const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), CLI, ...args], { cwd: dir, encoding: 'utf8' });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'factory-tp-'));
+    copyFileSync(resolve('test/fixtures/factory.valid.yaml'), join(dir, 'factory.yaml'));
+    copyFileSync(resolve('third-party.json'), join(dir, 'third-party.json'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('third-party check exits 0 on the committed file', () => {
+    expect(run(['third-party', 'check', '--file', resolve('third-party.json')]).code).toBe(0);
+  });
+  it('third-party check exits 1 on a ranged copy', () => {
+    const list = JSON.parse(readFileSync(join(dir, 'third-party.json'), 'utf8'));
+    list[1].version = '^4.6.7';
+    writeFileSync(join(dir, 'bad.json'), JSON.stringify(list));
+    const r = run(['third-party', 'check', '--file', 'bad.json']);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('zod');
+  });
+  it('third-party check exits 1 on a malformed file', () => {
+    writeFileSync(join(dir, 'bad.json'), '[{"name":"a"}]');
+    expect(run(['third-party', 'check', '--file', 'bad.json']).code).toBe(1);
+  });
+  it('validate-config exits 1 with a bad thirdParty entry', () => {
+    const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('version: 7.0.2', 'version: "^7.0.0"');
+    writeFileSync(join(dir, 'factory.yaml'), y);
+    const r = run(['validate-config']);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('thirdParty: ');
+  });
+  it('validate-config still passes on the fixture', () => {
+    expect(run(['validate-config']).code).toBe(0);
+  });
+});

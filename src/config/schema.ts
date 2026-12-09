@@ -8,7 +8,7 @@ const harness = z.enum(['claude-code', 'copilot', 'cursor']);
 const tier = z.enum(['low', 'medium', 'high']);
 const gate = z.enum(['spec', 'plan', 'deploy']);
 
-const thirdPartyEntry = z.strictObject({
+export const thirdPartyEntry = z.strictObject({
   name: z.string().min(1),
   version: z.string().min(1),
   license: z.string().min(1),
