@@ -2,11 +2,14 @@ import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
 import { approvalsFromEvents, GhCliClient } from '../github/client.js';
 import { spawnRunner } from './runner.js';
-import { config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
+import { checkRegistry } from '../third-party/registry.js';
+import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
 
 export async function validateConfig(argv: string[]): Promise<number> {
   const v = parse(argv, {});
-  config(v);
+  const cfg = config(v);
+  const reg = checkRegistry(cfg.thirdParty);
+  if (!reg.ok) throw new Blocked('invalid thirdParty', reg.problems.map((p) => `thirdParty: ${p}`));
   process.stdout.write('ok\n');
   return 0;
 }

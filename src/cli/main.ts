@@ -6,6 +6,7 @@ import { deployCmd } from './deploy.js';
 import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceVerify, evidenceWrite } from './evidence.js';
 import { classify, nextStageCmd, validateConfig } from './stage.js';
+import { thirdPartyCheck } from './third-party.js';
 import { SUBCOMMANDS } from './subcommands.js';
 
 type Handler = (argv: string[]) => Promise<number>;
@@ -24,6 +25,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'hook pre-deploy': hookPreDeploy,
   facts: factsCmd,
   'cost record': costRecord,
+  'third-party check': thirdPartyCheck,
 };
 
 export async function main(argv: string[]): Promise<number> {

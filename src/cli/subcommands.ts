@@ -12,5 +12,6 @@ export const SUBCOMMANDS = [
   'hook pre-deploy',
   'facts',
   'cost record',
+  'third-party check',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];
