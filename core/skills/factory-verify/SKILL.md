@@ -16,12 +16,13 @@ Follow `superpowers:verification-before-completion` and `superpowers:requesting-
 3. Review the diff against the base branch for spec compliance (every acceptance criterion in `spec.md` is met), correctness and code quality. Where the harness has `/code-review` and `/simplify`, use them. Otherwise read `git diff` and check: each requirement has a test, edge cases and error paths are handled, no dead code, no unrelated changes. Write the findings, and how each was resolved, to `review.md` with `evidence write --change <id> --name review.md`.
 4. For medium and high tier also run a security review (use `/security-review` where available). Examine injection, authorization and authentication, secrets in code or logs, dependency changes, and unsafe deserialization or command execution. Write `security.md` via `evidence write --change <id> --name security.md`: state explicitly "scan performed", list what was examined and the result for each item. Never write an empty or placeholder file.
 5. Record checkpoint `pre-done` by following `factory-checkpoint`: ask whether the change is complete and safe for human review, given the test output, `review.md` and `security.md`.
-6. Record the run cost. Take the cost from the run result given in the prompt and write `{"costUsd": <number>}` with `node .factory/factory.mjs evidence write --change <id> --name cost.json`. If no cost is given in the run prompt, comment on the PR that the cost is missing and end the run; never guess a number.
+6. Confirm cost evidence. The workflow records the run cost after every harness run, so `factory-evidence/<change-id>/cost.json` must already exist and reflects the earlier runs; do not write it yourself. If it is missing, comment on the PR that cost evidence is missing and end the run; never guess a number.
 7. Run `node .factory/factory.mjs evidence verify --change <id> --exclude deploy.json`. It must exit 0; if not, fix what it names and run it again. Once it passes, the PR is left as is; `factory-ship` handles the push and reviewer request.
 
 ## Never
 
 - Never claim done, passing or safe without command output showing it.
+- Never write or edit `cost.json`.
 - Never write placeholder evidence, or evidence files any way other than the CLI.
 - Never hand off to `factory-ship` while `evidence verify` fails.
 - Never skip the security review on medium or high tier.

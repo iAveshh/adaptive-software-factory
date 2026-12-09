@@ -251,6 +251,14 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     expect(c).toContain('--exclude deploy.json');
   });
 
+  it('factory-verify does not write cost.json; the workflow records it', () => {
+    const c = skill('factory-verify');
+    expect(c).not.toContain('--name cost.json');
+    expect(c).toMatch(/workflow records the run cost/);
+    expect(c).toContain('cost.json');
+    expect(c).not.toContain('cost record');
+  });
+
   it('reviewer agent has frontmatter without a model', () => {
     const a = bundle.agents.find((x) => x.name === 'reviewer');
     expect(a).toBeDefined();
@@ -315,7 +323,7 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
   it('factory-verify handles deploy/done by stopping and missing cost by ending', () => {
     const c = skill('factory-verify');
     expect(c).toMatch(/factory-deploy handles `deploy`/);
-    expect(c).toMatch(/cost is missing/);
+    expect(c).toMatch(/cost evidence is missing/);
     expect(c).not.toMatch(/mark(ed)? (the PR )?ready/i);
   });
 
