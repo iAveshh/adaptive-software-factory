@@ -119,14 +119,15 @@ describe('deploy idempotency and missing folder', { timeout: 30000 }, () => {
     init(id);
     for (const n of ['spec.md', 'plan.md', 'test-output.txt', 'review.md', 'security.md']) wr(id, ['--name', n], 'c');
     wr(id, ['--name', 'cost.json'], '{"costUsd":1}');
+    writeFileSync(ev(id, 'test-result.json'), '{"exitCode":0}');
     for (const c of ['pre-design', 'pre-done', 'pre-deploy']) {
       run(['checkpoint', 'record', '--change', id, '--id', c, '--source', 'reviewer-subagent', '--summary', 'ok']);
     }
   }
   it('refuses a second deploy after success', () => {
     ready('i1');
-    expect(run(['deploy', '--change', 'i1']).code).toBe(0);
-    const r = run(['deploy', '--change', 'i1']);
+    expect(run(['deploy', '--change', 'i1'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } }).code).toBe(0);
+    const r = run(['deploy', '--change', 'i1'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
     expect(r.code).toBe(1);
     expect(r.err).toContain('already deployed');
     expect(readFileSync(join(dir, 'marker'), 'utf8')).toBe('run\n');
@@ -134,11 +135,11 @@ describe('deploy idempotency and missing folder', { timeout: 30000 }, () => {
   it('allows retry after a failed deploy', () => {
     ready('i2');
     writeFileSync(ev('i2', 'deploy.json'), JSON.stringify({ success: false }));
-    expect(run(['deploy', '--change', 'i2']).code).toBe(0);
+    expect(run(['deploy', '--change', 'i2'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } }).code).toBe(0);
     expect(JSON.parse(readFileSync(ev('i2', 'deploy.json'), 'utf8')).success).toBe(true);
   });
   it('missing change folder exits 1', () => {
-    expect(run(['deploy', '--change', 'nope']).code).toBe(1);
+    expect(run(['deploy', '--change', 'nope'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } }).code).toBe(1);
   });
 });
 
@@ -155,6 +156,7 @@ case "$*" in
   "pr diff 7 --repo o/r --name-only") printf 'src/payments/a.ts\\nREADME.md\\n';;
   "pr view 7 --repo o/r --json labels") echo '{"labels":[{"name":"x"}]}';;
   "api repos/o/r/issues/7/events --paginate --slurp") echo '${JSON.stringify(events)}';;
+  "api repos/o/r/collaborators/alice/permission") echo '{"permission":"write","role_name":"write"}';;
   *) echo "unexpected: $*" >&2; exit 9;;
 esac
 `,

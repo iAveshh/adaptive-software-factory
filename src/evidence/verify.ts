@@ -8,7 +8,7 @@ import type { DeployRecord } from '../deploy/adapter.js';
 const RANK: Record<Tier, number> = { low: 0, medium: 1, high: 2 };
 
 export function requiredEvidence(tier: Tier, gates: Gate[]): string[] {
-  const out = ['meta.json', 'spec.md', 'plan.md', 'test-output.txt', 'review.md', 'cost.json', 'checkpoints.json'];
+  const out = ['meta.json', 'spec.md', 'plan.md', 'test-output.txt', 'test-result.json', 'review.md', 'cost.json', 'checkpoints.json'];
   if (tier !== 'low') out.push('security.md');
   if (gates.includes('deploy')) out.push('deploy.json');
   return out;
@@ -91,6 +91,15 @@ export function verifyEvidence(
       continue;
     }
     if (name === 'cost.json' && !costOk(text)) missing.add(name);
+    if (name === 'test-result.json') {
+      // Written only by the trusted `run-tests`: the test (and build) command must have exited 0.
+      try {
+        const rec = JSON.parse(text) as { exitCode?: unknown } | null;
+        if (rec?.exitCode !== 0) missing.add('test-result.json (failed)');
+      } catch {
+        missing.add('test-result.json (unreadable)');
+      }
+    }
     if (name === 'deploy.json') {
       try {
         const rec = JSON.parse(text) as Partial<DeployRecord> | null;

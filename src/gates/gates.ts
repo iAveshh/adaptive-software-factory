@@ -16,6 +16,8 @@ export interface RunFacts {
   /** ISO time the spec/plan was last (re)drafted; approvals older than this are stale. */
   specUpdatedAt?: string;
   planUpdatedAt?: string;
+  /** A configured human reviewer approved the PR (trusted, from the PR reviews). Required for the high tier. */
+  reviewApproved?: boolean;
 }
 
 export const STAGES = [
@@ -25,6 +27,7 @@ export const STAGES = [
   'await-plan-approval',
   'build',
   'verify',
+  'await-review',
   'deploy',
   'done',
 ] as const;
@@ -43,12 +46,13 @@ export function nextStage(
   approvals: Approval[],
   botActors: string[],
   facts: RunFacts,
+  tier?: Tier,
 ): Stage {
   const bots = new Set(botActors.map((b) => b.toLowerCase()));
   const approved = (gate: 'spec' | 'plan'): boolean => {
     const updatedAt = gate === 'spec' ? facts.specUpdatedAt : facts.planUpdatedAt;
     return approvals.some((a) => {
-      if (a.gate !== gate || bots.has(a.actor.toLowerCase())) return false;
+      if (a.gate !== gate || bots.has(a.actor.toLowerCase()) || /\[bot\]$/i.test(a.actor)) return false;
       if (updatedAt === undefined) return true;
       // Fail closed: an approval with no timestamp cannot prove it post-dates the redraft.
       return a.at !== undefined && Date.parse(a.at) >= Date.parse(updatedAt);
@@ -61,6 +65,8 @@ export function nextStage(
   if (required.includes('plan') && !approved('plan')) return 'await-plan-approval';
   if (!facts.built) return 'build';
   if (!facts.verified) return 'verify';
+  // High tier: a configured human reviewer must approve the verified change before deploy or done.
+  if (tier !== undefined && humanReviewerRequired(tier) && facts.reviewApproved !== true) return 'await-review';
   // The deploy gate is enforced by the CI environment protection rule.
   if (required.includes('deploy') && !facts.deployed) return 'deploy';
   return 'done';

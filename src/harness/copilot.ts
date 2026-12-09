@@ -1,5 +1,5 @@
 import { EXACT_SEMVER } from '../config/schema.js';
-import { FACTORY_CLI } from './claude-code.js';
+import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI } from './claude-code.js';
 import type { HarnessAdapter, InstallFile } from './types.js';
 
 /**
@@ -28,7 +28,7 @@ const BASE_ALLOWED = [
   'shell(git branch:*)', 'shell(git push origin HEAD)',
   'shell(gh pr create:*)', 'shell(gh pr view:*)', 'shell(gh pr checks:*)',
   'shell(gh pr comment:*)', 'shell(gh pr edit:*)',
-  `shell(${FACTORY_CLI}:*)`,
+  ...AGENT_CLI_SUBCOMMANDS.map((s) => `shell(${FACTORY_CLI} ${s}:*)`),
 ];
 
 /**

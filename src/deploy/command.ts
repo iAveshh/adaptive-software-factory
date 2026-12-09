@@ -11,12 +11,13 @@ const WORK_BUF = 128 * 1024;
 export class CommandDeployAdapter implements DeployAdapter {
   readonly name = 'command';
 
-  constructor(private readonly cfg: FactoryConfig['deploy']) {}
+  constructor(private readonly cfg: Omit<FactoryConfig['deploy'], 'secrets'> & { secrets?: string[] }) {}
 
   deploy(ctx: { environment: string; cwd: string }): Promise<DeployRecord> {
     const startedAt = new Date().toISOString();
     const env = { ...process.env, FACTORY_ENVIRONMENT: ctx.environment };
-    const secrets = secretValuesFrom(env);
+    // Values of the configured deploy secrets are scrubbed whatever their names.
+    const secrets = [...secretValuesFrom(env), ...(this.cfg.secrets ?? []).map((n) => (env as NodeJS.ProcessEnv)[n] ?? '').filter((x) => x.length >= 4)];
     const command = scrubSecrets(this.cfg.command, secrets);
     return new Promise((resolve) => {
       let tail = '';

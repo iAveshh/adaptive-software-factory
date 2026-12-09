@@ -7,7 +7,10 @@ import { requiredGates, type RunFacts } from '../gates/gates.js';
 import { getAdapter } from '../harness/index.js';
 import { readFromFile } from './input.js';
 import { spawnRunner } from './runner.js';
-import { Blocked, COMMON_OPTS, config, folderFor, parse, required, requireInitialised, tierFromMeta } from './context.js';
+import { raiseOnly } from '../risk/tier.js';
+import { reviewApproved } from '../github/client.js';
+import { ghClient as ghClientFor } from './stage.js';
+import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, parseTier, required, requireInitialised, tierFromMeta, UsageError } from './context.js';
 
 function nonBlank(path: string): boolean {
   try {
@@ -41,10 +44,39 @@ async function updatedAt(path: string): Promise<string | undefined> {
   return d;
 }
 
+function isoFlag(v: Record<string, unknown>, name: string): string | undefined {
+  const x = v[name];
+  if (x === undefined) return undefined;
+  if (typeof x !== 'string' || Number.isNaN(Date.parse(x))) throw new UsageError(`--${name} must be an ISO timestamp`);
+  return new Date(Date.parse(x)).toISOString();
+}
+
+function later(a: string | undefined, b: string | undefined): string | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  return Date.parse(a) >= Date.parse(b) ? a : b;
+}
+
 export async function factsCmd(argv: string[]): Promise<number> {
-  const v = parse(argv, COMMON_OPTS);
+  const v = parse(argv, {
+    ...COMMON_OPTS,
+    tier: { type: 'string' },
+    pr: { type: 'string' },
+    repo: { type: 'string' },
+    'spec-updated-at': { type: 'string' },
+    'plan-updated-at': { type: 'string' },
+  });
   const folder = folderFor(v);
-  const tier = tierFromMeta(folder);
+  // --tier is the trusted effective tier (workflow): a floor over meta.json, which the agent can write.
+  const floor = typeof v['tier'] === 'string' ? parseTier(v['tier']) : undefined;
+  let tier: ReturnType<typeof tierFromMeta>;
+  try {
+    tier = tierFromMeta(folder);
+  } catch (e) {
+    if (floor === undefined) throw e;
+    tier = floor;
+  }
+  if (floor !== undefined) tier = raiseOnly(tier, floor);
   const cfg = config(v);
   const p = (n: string): string => join(folder.root, n);
   let deployed = false;
@@ -60,10 +92,16 @@ export async function factsCmd(argv: string[]): Promise<number> {
     verified: verifyEvidence(folder, tier, requiredGates(cfg, tier), { exclude: ['deploy.json'] }).complete,
     deployed,
   };
-  const s = await updatedAt(p('spec.md'));
-  const pl = await updatedAt(p('plan.md'));
+  // Trusted timestamps (the workflow reads them from the persisted commits on the remote branch) win when later.
+  const s = later(await updatedAt(p('spec.md')), isoFlag(v, 'spec-updated-at'));
+  const pl = later(await updatedAt(p('plan.md')), isoFlag(v, 'plan-updated-at'));
   if (s !== undefined) facts.specUpdatedAt = s;
   if (pl !== undefined) facts.planUpdatedAt = pl;
+  if (typeof v['pr'] === 'string') {
+    // Trusted review state for the high-tier human reviewer (A4): only configured, non-bot reviewers count.
+    const gh = ghClientFor(v);
+    facts.reviewApproved = reviewApproved(await gh.reviews(parsePr(v['pr'])), cfg.reviewers);
+  }
   process.stdout.write(JSON.stringify(facts) + '\n');
   return 0;
 }

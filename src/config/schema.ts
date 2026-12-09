@@ -30,6 +30,8 @@ export const factoryConfigSchema = z.strictObject({
     language: z.string().min(1),
     testCommand: z.string().min(1),
     buildCommand: z.string().min(1).optional(),
+    /** Dependency install, run by the trusted `deps` workflow step with NO secrets in its env (e.g. `npm ci`). */
+    installCommand: z.string().min(1).optional(),
   }),
   codeHost: z.strictObject({
     kind: z.literal('github'),
@@ -40,6 +42,8 @@ export const factoryConfigSchema = z.strictObject({
     command: z.string().min(1),
     timeoutSeconds: z.number().int().positive().default(600),
     environment: z.string().min(1),
+    /** Names of GitHub ENVIRONMENT secrets passed to the trusted deploy step only (never to the agent step). */
+    secrets: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'must be an environment variable name such as DEPLOY_TOKEN')).default([]),
   }),
   tiers: z
     .strictObject({
@@ -68,6 +72,8 @@ export const factoryConfigSchema = z.strictObject({
       model: z.string().optional(),
     })
     .prefault({}),
+  /** GitHub logins of the human reviewers requested for high-tier changes (validate-config requires one when high is configured). */
+  reviewers: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/, 'must be a GitHub login')).default([]),
   telemetry: z.strictObject({ optIn: z.boolean().default(false) }).prefault({}),
   thirdParty: z.array(thirdPartyEntry).default([]),
 }).superRefine((c, ctx) => {

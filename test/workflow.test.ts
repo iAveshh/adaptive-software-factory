@@ -9,7 +9,7 @@ import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js
 import { getAdapter } from '../src/harness/index.js';
 import { claudeCodeAdapter, CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
 import type { HarnessAdapter } from '../src/harness/types.js';
-import { PINNED_ACTIONS, renderWorkflow } from '../src/ci/workflow.js';
+import { PINNED_ACTIONS, renderWorkflow, stackCommandPrefixes } from '../src/ci/workflow.js';
 
 const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
   factoryConfigSchema.parse({
@@ -141,7 +141,8 @@ describe('secrets', () => {
         expect(s['env']['GH_TOKEN']).toBe('${{ github.token }}');
         where.push(`${job}:${s['id'] ?? s['name']}`);
       }
-    expect(where.sort()).toEqual(['deploy:config', 'deploy:harness', 'deploy:resolve', 'deploy:ticket', 'run:config', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
+    // predeploy and deploy are the trusted deploy-job steps (A5): they read PR labels/events and persist deploy.json.
+    expect(where.sort()).toEqual(['deploy:config', 'deploy:deploy', 'deploy:harness', 'deploy:predeploy', 'deploy:resolve', 'deploy:ticket', 'run:config', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
   });
   it('renders no secret values', () => {
     expect(renderWorkflow(config, adapter)).not.toMatch(/sk-ant|ghp_/);
@@ -198,7 +199,8 @@ describe('jobs', () => {
 });
 
 describe('harness step', () => {
-  const placeholder = adapter.headless('__FACTORY_PROMPT__', { cwd: '.', advisorEnabled: true });
+  // The rendered harness step allows the stack commands (A2).
+  const placeholder = adapter.headless('__FACTORY_PROMPT__', { cwd: '.', advisorEnabled: true, allowedBashPrefixes: stackCommandPrefixes(config), allowedShellPrefixes: stackCommandPrefixes(config) });
   it('runs the adapter headless command with the prompt variable and records cost', () => {
     const run = harnessStep('run')['run'] as string;
     expect(run).toContain('claude ');
@@ -229,7 +231,8 @@ describe('harness step', () => {
   it('deploy harness runs factory-deploy with FACTORY_STAGE=deploy', () => {
     const d = harnessStep('deploy');
     expect(d['run']).toContain('factory-deploy');
-    expect(d['run']).toContain('FACTORY_STAGE=deploy');
+    expect(d['run']).toContain('run_harness deploy factory-deploy');
+    expect(d['run']).toContain('export FACTORY_STAGE="$stage"');
     expect(d['run']).toContain('cost record');
   });
   it('emits ciSetup lines before the harness step', () => {
@@ -295,15 +298,16 @@ describe('action pins option', () => {
   const uses = (w: Obj): string[] => Object.values(w['jobs'] as Obj).flatMap((j: Obj) => (j.steps as Obj[]).filter((s) => s['uses']).map((s) => s['uses'] as string));
 
   it('replaces the tag refs with the supplied SHAs', () => {
-    const w = parse(renderWorkflow(config, adapter, { pins: { [PINNED_ACTIONS['actions/checkout']]: A, [PINNED_ACTIONS['actions/setup-node']]: B } })) as Obj;
+    const C = 'c'.repeat(40);
+    const w = parse(renderWorkflow(config, adapter, { pins: { [PINNED_ACTIONS['actions/checkout']]: A, [PINNED_ACTIONS['actions/setup-node']]: B, [PINNED_ACTIONS['actions/upload-artifact']]: C } })) as Obj;
     const u = uses(w);
     expect(u.length).toBeGreaterThan(0);
-    for (const x of u) expect([`actions/checkout@${A}`, `actions/setup-node@${B}`]).toContain(x);
+    for (const x of u) expect([`actions/checkout@${A}`, `actions/setup-node@${B}`, `actions/upload-artifact@${C}`]).toContain(x);
   });
 
   it('pins only what is supplied; others stay tag refs', () => {
     const u = uses(parse(renderWorkflow(config, adapter, { pins: { [PINNED_ACTIONS['actions/checkout']]: A } })) as Obj);
-    expect(new Set(u)).toEqual(new Set([`actions/checkout@${A}`, PINNED_ACTIONS['actions/setup-node']]));
+    expect(new Set(u)).toEqual(new Set([`actions/checkout@${A}`, PINNED_ACTIONS['actions/setup-node'], PINNED_ACTIONS['actions/upload-artifact']]));
   });
 
   it('rejects malformed SHAs and unknown keys', () => {
@@ -315,7 +319,7 @@ describe('action pins option', () => {
 
 describe('trusted CLI and protected paths (static)', () => {
   it('no workflow run string executes the in-tree CLI; the trusted default-branch copy is used', () => {
-    for (const b of runBodies()) expect(b.run.replace(/Bash\(node \.factory\/factory\.mjs \*\)/g, ''), `${b.job}/${b.name}`).not.toContain('node .factory/factory.mjs');
+    for (const b of runBodies()) expect(b.run.replace(/Bash\(node \.factory\/factory\.mjs [a-z -]+ \*\)/g, ''), `${b.job}/${b.name}`).not.toContain('node .factory/factory.mjs');
     for (const job of ['run', 'deploy']) {
       const c = steps(job).find((x) => x['id'] === 'config')!['run'] as string;
       expect(c).toContain('git show "origin/$DEFAULT_BRANCH:.factory/factory.mjs" > "$RUNNER_TEMP/factory-trusted.mjs"');
@@ -359,7 +363,9 @@ describe('trusted CLI and protected paths (static)', () => {
       expect(r).toContain('fgit ls-remote --heads --tags');
       expect(r).toContain('--delete');
       expect(r).not.toContain('tgit cat-file');
-      expect(r).not.toContain('read-tree');
+      // read-tree only ever runs in the fresh authenticated repo with a temporary index (evidence persistence).
+      expect(r).not.toMatch(/tgit read-tree/);
+      expect(r).toContain('GIT_INDEX_FILE="$idx" fgit read-tree "$base"');
       expect(r).toContain('PRE_HEAD="$(tgit rev-parse HEAD)"');
       expect(r).toContain('fresh_repo');
       expect(r).toContain('export GH_REPO="$GITHUB_REPOSITORY"');

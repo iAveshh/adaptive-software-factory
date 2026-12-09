@@ -19,7 +19,7 @@ const config = factoryConfigSchema.parse({ ...base, harness: 'copilot', harnessV
 const adapter = getAdapter('copilot');
 
 const ALLOW =
-  'read,write,shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git add:*),shell(git commit:*),shell(git checkout:*),shell(git switch:*),shell(git branch:*),shell(git push origin HEAD),shell(gh pr create:*),shell(gh pr view:*),shell(gh pr checks:*),shell(gh pr comment:*),shell(gh pr edit:*),shell(node .factory/factory.mjs:*)';
+  'read,write,shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git add:*),shell(git commit:*),shell(git checkout:*),shell(git switch:*),shell(git branch:*),shell(git push origin HEAD),shell(gh pr create:*),shell(gh pr view:*),shell(gh pr checks:*),shell(gh pr comment:*),shell(gh pr edit:*),shell(node .factory/factory.mjs evidence write:*),shell(node .factory/factory.mjs evidence verify:*),shell(node .factory/factory.mjs checkpoint record:*),shell(node .factory/factory.mjs checkpoint check:*)';
 const DENY =
   'shell(git push --force:*),shell(git push -f:*),shell(git reset:*),shell(git config:*),shell(gh pr merge:*),shell(gh api:*),shell(gh secret:*),shell(gh pr review:*),shell(git worktree:*),shell(git fetch:*),shell(git pull:*),shell(git merge:*),shell(git rebase:*),shell(git stash:*),shell(git restore:*),shell(git clean:*),shell(git show --output:*),shell(git diff --output:*),shell(git log --output:*),shell(git branch -D:*),shell(git branch -d:*),shell(git branch -m:*),shell(git branch --delete:*),shell(git commit --amend:*),shell(git checkout --:*),shell(git push --delete:*),shell(git switch -c:*),shell(git checkout -b:*),shell(git switch --create:*)';
 
@@ -152,9 +152,9 @@ describe('copilot installFiles', () => {
   it('is deterministic', () => {
     expect(adapter.installFiles(core, config)).toEqual(files);
   });
-  it('carries all seven real skills byte-identical to the claude install', () => {
+  it('carries all six real skills byte-identical to the claude install', () => {
     const real = loadCoreBundle(resolve('core'));
-    expect(real.skills).toHaveLength(7);
+    expect(real.skills).toHaveLength(6);
     const cp = adapter.installFiles(real, config);
     const cl = getAdapter('claude-code').installFiles(real, config);
     for (const s of real.skills) {

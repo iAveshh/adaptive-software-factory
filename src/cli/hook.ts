@@ -100,7 +100,9 @@ export async function hookStop(_argv: string[]): Promise<number> {
  * or script (`.mjs`/`.js`/`.cjs`) token before it (indirection such as `node $F deploy`).
  */
 export function invokesDeploy(command: string): boolean {
+  // A backslash-newline is a line continuation, not a command separator: join it before splitting.
   return command
+    .replace(/\\\r?\n/g, ' ')
     .split(/&&|\|\||\$\(|[;&|\n\r`()]/)
     .some((seg) => {
       const tokens = seg.replace(/["'{}]/g, ' ').split(/\s+/).filter(Boolean);

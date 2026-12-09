@@ -1,0 +1,317 @@
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { freshFixture } from './helpers/fresh-fixture.js';
+
+/** Final-review fix wave: CLI-level tests (the end-to-end proof is test/workflow-exec-pipeline.test.ts). */
+const CLI = resolve('src/cli.ts');
+let dir: string;
+
+function run(args: string[], opts: { env?: Record<string, string | undefined>; input?: string } = {}) {
+  const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), CLI, ...args], {
+    cwd: dir, encoding: 'utf8', input: opts.input ?? '', env: { ...process.env, ...opts.env },
+  });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+const ev = (id: string, f: string) => join(dir, 'factory-evidence', id, f);
+const meta = (id: string) => JSON.parse(readFileSync(ev(id, 'meta.json'), 'utf8')) as Record<string, unknown>;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'factory-final-'));
+  const p = freshFixture(dir);
+  // a label rule and a low default so raise/label behaviour is observable
+  writeFileSync(p, readFileSync(p, 'utf8').replace('tiers:\n  rules:', 'tiers:\n  rules:\n    - tier: high\n      labels: ["risk:high"]'));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+/** A stub gh answering from a JSON map of "args" -> stdout; unknown calls exit 9. */
+function stubGh(map: Record<string, string>): string {
+  const d = join(dir, 'ghbin');
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, 'map.json'), JSON.stringify(map));
+  writeFileSync(join(d, 'gh'), `#!/usr/bin/env node
+const m = JSON.parse(require('fs').readFileSync(${JSON.stringify(join(d, 'map.json'))}, 'utf8'));
+const k = process.argv.slice(2).join(' ');
+if (k in m) { process.stdout.write(m[k]); process.exit(0); }
+process.stderr.write('unexpected: ' + k + '\\n'); process.exit(9);
+`);
+  chmodSync(join(d, 'gh'), 0o755);
+  return `${d}:${process.env['PATH']}`;
+}
+
+describe('A1 evidence raise-tier', () => {
+  it('raises the tier and rewrites gates from the config; refuses lowering or equal', () => {
+    expect(run(['evidence', 'init', '--change', 'r1', '--tier', 'low']).code).toBe(0);
+    expect(meta('r1')).toMatchObject({ tier: 'low', gates: ['spec'] });
+    const r = run(['evidence', 'raise-tier', '--change', 'r1', '--tier', 'high']);
+    expect(r.code, r.err).toBe(0);
+    expect(meta('r1')).toMatchObject({ tier: 'high', gates: ['spec', 'plan', 'deploy'], harness: 'claude-code' });
+    expect(run(['evidence', 'raise-tier', '--change', 'r1', '--tier', 'medium']).code).toBe(1);
+    expect(run(['evidence', 'raise-tier', '--change', 'r1', '--tier', 'high']).code).toBe(1);
+    expect(meta('r1')['tier']).toBe('high');
+  });
+  it('refuses an uninitialised change and a bad tier', () => {
+    expect(run(['evidence', 'raise-tier', '--change', 'nope', '--tier', 'high']).code).toBe(1);
+    expect(run(['evidence', 'raise-tier', '--change', 'nope', '--tier', 'huge']).code).toBe(2);
+  });
+  it('meta.json stays reserved for evidence write', () => {
+    run(['evidence', 'init', '--change', 'r2', '--tier', 'medium']);
+    expect(run(['evidence', 'write', '--change', 'r2', '--name', 'meta.json'], { input: '{"tier":"low"}' }).code).toBe(1);
+  });
+});
+
+describe('A1 classify from trusted sources', () => {
+  it('--issue reads the issue labels (bootstrap)', () => {
+    const PATH = stubGh({ 'issue view 4 --repo o/r --json labels': '{"labels":[{"name":"risk:high"}]}' });
+    const r = run(['classify', '--issue', '4', '--repo', 'o/r'], { env: { PATH } });
+    expect(r.out, r.err).toBe('high\n');
+  });
+  it('--pr unions current labels with every label ever added, plus --issue labels and --floor', () => {
+    const events = [[{ id: 1, event: 'labeled', label: { name: 'risk:high' }, actor: { login: 'alice' }, created_at: '2026-01-01T00:00:00Z' },
+      { id: 2, event: 'unlabeled', label: { name: 'risk:high' }, actor: { login: 'github-actions[bot]' }, created_at: '2026-01-02T00:00:00Z' }]];
+    const PATH = stubGh({
+      'pr diff 7 --repo o/r --name-only': 'README.md\n',
+      'pr view 7 --repo o/r --json labels': '{"labels":[]}',
+      'api repos/o/r/issues/7/events --paginate --slurp': JSON.stringify(events),
+      'issue view 4 --repo o/r --json labels': '{"labels":[]}',
+    });
+    expect(run(['classify', '--pr', '7', '--repo', 'o/r'], { env: { PATH } }).out).toBe('high\n');
+    expect(run(['classify', '--pr', '7', '--issue', '4', '--repo', 'o/r', '--floor', 'low'], { env: { PATH } }).out).toBe('high\n');
+  });
+  it('a path rule applies once the PR exists; --floor never lowers', () => {
+    const PATH = stubGh({
+      'pr diff 8 --repo o/r --name-only': 'src/payments/pay.ts\n',
+      'pr view 8 --repo o/r --json labels': '{"labels":[]}',
+      'api repos/o/r/issues/8/events --paginate --slurp': '[[]]',
+    });
+    expect(run(['classify', '--pr', '8', '--repo', 'o/r', '--floor', 'low'], { env: { PATH } }).out).toBe('high\n');
+  });
+});
+
+describe('A1 facts --tier is a floor over meta.json', () => {
+  it('an agent lowering meta.json does not lower the tier facts verify against', () => {
+    run(['evidence', 'init', '--change', 'f1', '--tier', 'medium']);
+    writeFileSync(ev('f1', 'meta.json'), JSON.stringify({ factoryVersion: '1', harness: 'claude-code', tier: 'low', gates: ['spec'] }));
+    const r = run(['facts', '--change', 'f1', '--tier', 'medium']);
+    expect(r.code, r.err).toBe(0);
+    expect(JSON.parse(r.out)['verified']).toBe(false);
+    expect(run(['facts', '--change', 'f1', '--tier', 'x']).code).toBe(2);
+  });
+});
+
+// ---------------------------------------------------------------- A2 run-tests
+describe('A2 run-tests (trusted test run with a minimal env)', () => {
+  const setStack = (test: string, build?: string) => {
+    const p = join(dir, 'factory.yaml');
+    let y = readFileSync(p, 'utf8').replace('testCommand: npm test', `testCommand: ${test}`);
+    y = build === undefined ? y.replace(/  buildCommand: .*\n/, '') : y.replace(/buildCommand: .*/, `buildCommand: ${build}`);
+    writeFileSync(p, y);
+  };
+  it('passes: writes test-output.txt and test-result.json, child env has no token', () => {
+    writeFileSync(join(dir, 't.js'), "require('fs').writeFileSync('env.json', JSON.stringify(process.env)); console.log('ok ' + (process.env.GH_TOKEN || 'none'))");
+    setStack('node t.js');
+    run(['evidence', 'init', '--change', 't1', '--tier', 'low']);
+    const r = run(['run-tests', '--change', 't1'], { env: { GH_TOKEN: 'ghs_secret_token_value_123456', ANTHROPIC_API_KEY: 'sk-ant-zzzzzzzzzzzz', MY_SECRET: 'hunter2hunter2' } });
+    expect(r.code, r.err).toBe(0);
+    const env = JSON.parse(readFileSync(join(dir, 'env.json'), 'utf8')) as Record<string, string>;
+    expect(Object.keys(env).filter((k) => !['PATH', 'HOME', 'TMPDIR', 'CI', 'LANG', 'PWD', 'SHLVL', '_'].includes(k))).toEqual([]);
+    expect(env['CI']).toBe('1');
+    expect(JSON.stringify(env)).not.toMatch(/ghs_secret|sk-ant|hunter2/);
+    expect(readFileSync(ev('t1', 'test-output.txt'), 'utf8')).toContain('ok none');
+    const rec = JSON.parse(readFileSync(ev('t1', 'test-result.json'), 'utf8'));
+    expect(rec).toMatchObject({ command: 'node t.js', exitCode: 0 });
+    expect(typeof rec.durationMs).toBe('number');
+    expect(typeof rec.at).toBe('string');
+  });
+  it('a failing test exits 1 and verify reports test-result.json (failed); a failing build after passing tests too', () => {
+    writeFileSync(join(dir, 'fail.js'), 'process.exit(3)');
+    setStack('node fail.js');
+    run(['evidence', 'init', '--change', 't2', '--tier', 'low']);
+    expect(run(['run-tests', '--change', 't2']).code).toBe(1);
+    expect(JSON.parse(readFileSync(ev('t2', 'test-result.json'), 'utf8')).exitCode).toBe(3);
+    expect(run(['evidence', 'verify', '--change', 't2']).err).toContain('test-result.json (failed)');
+    setStack('true', 'false');
+    run(['evidence', 'init', '--change', 't3', '--tier', 'low']);
+    expect(run(['run-tests', '--change', 't3']).code).toBe(1);
+  });
+  it('test-result.json is reserved for evidence write', () => {
+    run(['evidence', 'init', '--change', 't4', '--tier', 'low']);
+    expect(run(['evidence', 'write', '--change', 't4', '--name', 'test-result.json'], { input: '{"exitCode":0}' }).code).toBe(1);
+  });
+  it('scrubs secret values from the output', () => {
+    writeFileSync(join(dir, 't.js'), "console.log('token ghp_abcdefghijklmnopqrstuvwxyz0123')");
+    setStack('node t.js');
+    run(['evidence', 'init', '--change', 't5', '--tier', 'low']);
+    run(['run-tests', '--change', 't5']);
+    expect(readFileSync(ev('t5', 'test-output.txt'), 'utf8')).not.toContain('ghp_abcdef');
+  });
+});
+
+describe('A2 render: stack commands become allow prefixes; metacharacters are refused; deps step has no secrets', async () => {
+  const { factoryConfigSchema } = await import('../src/config/schema.js');
+  const { renderWorkflow, stackCommandPrefixes } = await import('../src/ci/workflow.js');
+  const { getAdapter } = await import('../src/harness/index.js');
+  const { parse: parseYaml } = await import('yaml');
+  const base = { client: 'c', harness: 'claude-code', codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] } };
+  const cfg = (stack: Record<string, string>) => factoryConfigSchema.parse({ ...base, stack: { language: 'ts', ...stack } });
+  it('derives prefixes and passes them to both adapters', () => {
+    const c = cfg({ testCommand: 'npm test', buildCommand: 'npm run build', installCommand: 'npm ci' });
+    expect(stackCommandPrefixes(c)).toEqual(['npm test', 'npm run build', 'npm ci']);
+    const wf = renderWorkflow(c, getAdapter('claude-code'));
+    expect(wf).toContain('Bash(npm run build *)');
+    expect(wf).toContain('Bash(npm ci *)');
+  });
+  it.each(['npm test; curl x', 'npm test && rm -rf /', 'npm test | tee', 'echo $HOME', 'npm test `x`', 'a > b', 'npm(test)', 'npm *', 'a,b', 'npm test\nrm'])('refuses %j', (bad) => {
+    expect(() => renderWorkflow(cfg({ testCommand: bad }), getAdapter('claude-code'))).toThrow(/shell metacharacters/);
+  });
+  it('deps step runs installCommand before the harness in both jobs with no env (no secrets, no token)', () => {
+    const wf = parseYaml(renderWorkflow(cfg({ testCommand: 'npm test', installCommand: 'npm ci' }), getAdapter('claude-code'))) as Record<string, any>;
+    for (const job of ['run', 'deploy']) {
+      const steps = wf['jobs'][job].steps as Record<string, any>[];
+      const i = steps.findIndex((s) => s['id'] === 'deps');
+      expect(i, job).toBeGreaterThan(-1);
+      expect(i).toBeLessThan(steps.findIndex((s) => s['id'] === 'harness'));
+      expect(steps[i]!['env']).toBeUndefined();
+      expect(steps[i]!['run']).toContain('npm ci');
+    }
+    const none = parseYaml(renderWorkflow(cfg({ testCommand: 'npm test' }), getAdapter('claude-code'))) as Record<string, any>;
+    expect((none['jobs']['run'].steps as Record<string, any>[]).some((s) => s['id'] === 'deps')).toBe(false);
+  });
+  it('A5: deploy.secrets reach ONLY the trusted deploy step; the artifact step uploads the staged evidence (no secrets)', () => {
+    const wf = parseYaml(renderWorkflow(cfg({ testCommand: 'npm test' }), getAdapter('claude-code'))) as Record<string, any>;
+    const text = JSON.stringify(wf);
+    expect(text.match(/secrets\.DEPLOY_TOKEN/g)).toHaveLength(1);
+    const deploy = (wf['jobs']['deploy'].steps as Record<string, any>[]).find((s) => s['id'] === 'deploy')!;
+    expect(deploy['env']['DEPLOY_TOKEN']).toBe('${{ secrets.DEPLOY_TOKEN }}');
+    expect(deploy['run']).toContain('FACTORY_DEPLOY_ALLOWED=1 tcli deploy');
+    expect(deploy['run']).toContain('unset GH_TOKEN');
+    const agent = (wf['jobs']['deploy'].steps as Record<string, any>[]).find((s) => s['id'] === 'harness')!;
+    expect(agent['if']).toContain("steps.predeploy.outputs.need_agent == '1'");
+    expect(JSON.stringify(agent)).not.toContain('DEPLOY_TOKEN');
+    expect(JSON.stringify(agent)).not.toContain('FACTORY_DEPLOY_ALLOWED');
+    const ids = (wf['jobs']['deploy'].steps as Record<string, any>[]).map((s) => s['id'] ?? s['name']);
+    expect(ids.indexOf('predeploy')).toBeLessThan(ids.indexOf('harness'));
+    expect(ids.indexOf('harness')).toBeLessThan(ids.indexOf('deploy'));
+    for (const job of ['run', 'deploy']) {
+      const art = (wf['jobs'][job].steps as Record<string, any>[]).find((s) => typeof s['uses'] === 'string' && s['uses'].startsWith('actions/upload-artifact'))!;
+      expect(art['if']).toBe('always()');
+      expect(art['env']).toBeUndefined();
+      expect(art['with']['path']).toBe('${{ runner.temp }}/factory-evidence-artifact');
+    }
+  });
+});
+
+// ---------------------------------------------------------------- A4 reviewers and await-review
+describe('A4 high-tier human reviewer', async () => {
+  const { nextStage, STAGES } = await import('../src/gates/gates.js');
+  const { reviewApproved } = await import('../src/github/client.js');
+  const facts = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false };
+  it('await-review is a stage between verify and deploy; only the high tier needs it', () => {
+    expect(STAGES.indexOf('await-review')).toBe(STAGES.indexOf('verify') + 1);
+    const ap = [{ gate: 'spec' as const, actor: 'a' }, { gate: 'plan' as const, actor: 'a' }];
+    const gates = ['spec', 'plan', 'deploy'] as ('spec' | 'plan' | 'deploy')[];
+    expect(nextStage(gates, ap, [], facts, 'high')).toBe('await-review');
+    expect(nextStage(gates, ap, [], { ...facts, reviewApproved: true }, 'high')).toBe('deploy');
+    expect(nextStage(gates, ap, [], facts, 'medium')).toBe('deploy');
+    expect(nextStage(gates, ap, [], { ...facts, verified: false }, 'high')).toBe('verify');
+  });
+  it('reviewApproved: configured non-bot reviewer, last decisive state wins, changes-requested blocks', () => {
+    const r = (login: string, state: string, at: string) => ({ login, state, submittedAt: `2026-01-0${at}T00:00:00Z` });
+    expect(reviewApproved([r('rev1', 'APPROVED', '1')], ['rev1'])).toBe(true);
+    expect(reviewApproved([r('REV1', 'APPROVED', '1')], ['rev1'])).toBe(true);
+    expect(reviewApproved([r('alice', 'APPROVED', '1')], ['rev1'])).toBe(false);
+    expect(reviewApproved([r('rev1[bot]', 'APPROVED', '1')], ['rev1[bot]'])).toBe(false);
+    expect(reviewApproved([r('rev1', 'APPROVED', '1'), r('rev1', 'DISMISSED', '2')], ['rev1'])).toBe(false);
+    expect(reviewApproved([r('rev1', 'APPROVED', '1'), r('rev1', 'COMMENTED', '2')], ['rev1'])).toBe(true);
+    expect(reviewApproved([r('rev1', 'APPROVED', '2'), r('rev2', 'CHANGES_REQUESTED', '1')], ['rev1', 'rev2'])).toBe(false);
+    expect(reviewApproved([], ['rev1'])).toBe(false);
+  });
+  it('validate-config fails when the high tier is configured and reviewers is empty', () => {
+    const p = join(dir, 'factory.yaml');
+    expect(run(['validate-config']).code).toBe(0);
+    writeFileSync(p, readFileSync(p, 'utf8').replace('reviewers:\n  - octocat\n', ''));
+    const r = run(['validate-config']);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('reviewers');
+    const noHigh = readFileSync(p, 'utf8').replace(/tiers:\n  rules:[\s\S]*?(?=\nthirdParty:)/, 'tiers:\n  rules: []');
+    writeFileSync(p, noHigh);
+    expect(run(['validate-config']).code, run(['validate-config']).err).toBe(0);
+    writeFileSync(p, noHigh.replace('tiers:\n', 'tiers:\n  default: high\n'));
+    expect(run(['validate-config']).code).toBe(1);
+  });
+  it('validate-config --reviewers prints the logins; bad logins are schema errors', () => {
+    expect(run(['validate-config', '--reviewers']).out).toBe('octocat\n');
+    const p = join(dir, 'factory.yaml');
+    writeFileSync(p, readFileSync(p, 'utf8').replace('  - octocat', '  - "bad login;"'));
+    expect(run(['validate-config']).code).toBe(1);
+  });
+  it('facts --pr computes reviewApproved from the configured reviewers', () => {
+    run(['evidence', 'init', '--change', 'v1', '--tier', 'high']);
+    const PATH = stubGh({ 'pr view 9 --repo o/r --json reviews': JSON.stringify({ reviews: [{ author: { login: 'octocat' }, state: 'APPROVED', submittedAt: '2026-01-01T00:00:00Z' }] }) });
+    const r = run(['facts', '--change', 'v1', '--pr', '9', '--repo', 'o/r'], { env: { PATH } });
+    expect(r.code, r.err).toBe(0);
+    expect(JSON.parse(r.out)['reviewApproved']).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------- A5 deploy refusal and hook
+describe('A5 deploy hardening', async () => {
+  const { invokesDeploy } = await import('../src/cli/hook.js');
+  it('deploy refuses without FACTORY_DEPLOY_ALLOWED=1', () => {
+    run(['evidence', 'init', '--change', 'd1', '--tier', 'low']);
+    const r = run(['deploy', '--change', 'd1'], { env: { FACTORY_DEPLOY_ALLOWED: undefined } });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('FACTORY_DEPLOY_ALLOWED');
+    expect(run(['deploy', '--change', 'd1'], { env: { FACTORY_DEPLOY_ALLOWED: 'yes' } }).err).toContain('FACTORY_DEPLOY_ALLOWED');
+  });
+  it('the pre-deploy hook matcher sees through a backslash-newline continuation', () => {
+    expect(invokesDeploy('node .factory/factory.mjs \\\ndeploy --change x')).toBe(true);
+    expect(invokesDeploy('node .factory/factory.mjs \\\r\n  deploy --change x')).toBe(true);
+    expect(invokesDeploy('node .factory/factory.mjs evidence verify \\\n --change x')).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------- A6 approver authority
+describe('A6 approver authority', async () => {
+  const { authorisedApprovals, GhCliClient } = await import('../src/github/client.js');
+  const fake = (answers: Record<string, { stdout: string; exitCode: number }>) => {
+    const calls: string[] = [];
+    const runner = async (_c: string, args: string[]) => { calls.push(args.join(' ')); return answers[args.join(' ')] ?? { stdout: '', exitCode: 1 }; };
+    return { runner, calls };
+  };
+  it('GhCliClient.permission reads role_name (else permission); failures are null', async () => {
+    const { runner } = fake({
+      'api repos/o/r/collaborators/w/permission': { stdout: '{"permission":"write","role_name":"write"}', exitCode: 0 },
+      'api repos/o/r/collaborators/m/permission': { stdout: '{"permission":"write","role_name":"maintain"}', exitCode: 0 },
+      'api repos/o/r/collaborators/t/permission': { stdout: '{"permission":"read","role_name":"triage"}', exitCode: 0 },
+      'api repos/o/r/collaborators/x/permission': { stdout: 'not json', exitCode: 0 },
+    });
+    const gh = new GhCliClient(runner, 'o/r');
+    expect(await gh.permission('w')).toBe('write');
+    expect(await gh.permission('m')).toBe('maintain');
+    expect(await gh.permission('t')).toBe('triage');
+    expect(await gh.permission('x')).toBeNull();
+    expect(await gh.permission('gone')).toBeNull();
+    expect(await gh.permission('bad/login')).toBeNull();
+  });
+  it('authorisedApprovals: bots ([bot] and --bots) ignored, triage/read ignored, write/maintain/admin count, one lookup per login', async () => {
+    const roles: Record<string, string> = { w: 'write', m: 'maintain', a: 'admin', t: 'triage', r: 'read' };
+    const asked: string[] = [];
+    const perm = async (l: string) => { asked.push(l); return roles[l] ?? null; };
+    const ap = (actor: string) => ({ gate: 'spec' as const, actor });
+    const out = await authorisedApprovals([ap('w'), ap('m'), ap('a'), ap('t'), ap('r'), ap('nobody'), ap('dependabot[bot]'), ap('mybot'), ap('w')], perm, ['mybot']);
+    expect(out.map((x) => x.actor)).toEqual(['w', 'm', 'a', 'w']);
+    expect(asked).toEqual(['w', 'm', 'a', 't', 'r', 'nobody']);
+  });
+  it('next-stage --pr ignores a triage-role approver and counts a maintainer', () => {
+    run(['evidence', 'init', '--change', 'n1', '--tier', 'medium']);
+    const facts = '{"specDrafted":true,"planDrafted":false,"built":false,"verified":false,"deployed":false}';
+    const ev1 = (login: string) => JSON.stringify([[{ id: 1, event: 'labeled', label: { name: 'factory:spec-approved' }, actor: { login }, created_at: '2026-01-01T00:00:00Z' }]]);
+    let PATH = stubGh({ 'api repos/o/r/issues/7/events --paginate --slurp': ev1('tri'), 'api repos/o/r/collaborators/tri/permission': '{"permission":"read","role_name":"triage"}' });
+    expect(run(['next-stage', '--tier', 'medium', '--facts', facts, '--pr', '7', '--repo', 'o/r'], { env: { PATH } }).out).toBe('await-spec-approval\n');
+    PATH = stubGh({ 'api repos/o/r/issues/7/events --paginate --slurp': ev1('mai'), 'api repos/o/r/collaborators/mai/permission': '{"permission":"write","role_name":"maintain"}' });
+    expect(run(['next-stage', '--tier', 'medium', '--facts', facts, '--pr', '7', '--repo', 'o/r'], { env: { PATH } }).out).toBe('draft-plan\n');
+  });
+});

@@ -214,6 +214,7 @@ describe('hook pre-deploy', () => {
     for (const [n, c] of [['spec.md', 's'], ['plan.md', 'p'], ['test-output.txt', 't'], ['review.md', 'r'], ['cost.json', '{"costUsd":1}']]) {
       expect(run(['evidence', 'write', '--change', 'c1', '--name', n], { input: c }).code).toBe(0);
     }
+    writeFileSync(join(dir, 'factory-evidence', 'c1', 'test-result.json'), '{"exitCode":0}');
     for (const c of ['pre-design', 'pre-done', 'pre-deploy']) ckpt('c1', c);
     expect(hook('pre-deploy', 'deploy', bash(DEPLOY)).code).toBe(0);
   });

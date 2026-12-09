@@ -11,6 +11,8 @@ deploy:
   adapter: command
   command: ./scripts/deploy.sh
   environment: staging
+reviewers:
+  - octocat
 tiers:
   rules:
     - tier: high

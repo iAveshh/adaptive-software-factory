@@ -1,15 +1,16 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFromFile, readStdin } from './input.js';
 import { createEvidenceFolder, writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { requiredGates } from '../gates/gates.js';
+import { raiseOnly } from '../risk/tier.js';
 import { FACTORY_VERSION } from '../version.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parseTier, required, requireInitialised, tierFromMeta, UsageError } from './context.js';
 import { resolve } from 'node:path';
 
 const FLAT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-const RESERVED = new Set(['meta.json', 'checkpoints.json', 'deploy.json']);
+const RESERVED = new Set(['meta.json', 'checkpoints.json', 'deploy.json', 'test-result.json']);
 
 /** Evidence names are flat file names; reserved trust-anchor files are written only by their own commands. */
 export function validateEvidenceName(name: string): string {
@@ -17,7 +18,7 @@ export function validateEvidenceName(name: string): string {
     throw new Blocked(`invalid evidence name "${name}": use a flat file name such as spec.md`);
   }
   if (RESERVED.has(name.toLowerCase())) {
-    throw new Blocked(`${name} is reserved: written only by evidence init, checkpoint record or deploy`);
+    throw new Blocked(`${name} is reserved: written only by evidence init/raise-tier, checkpoint record, deploy or run-tests`);
   }
   return name;
 }
@@ -64,5 +65,38 @@ export async function evidenceVerify(argv: string[]): Promise<number> {
   const r = verifyEvidence(folder, tier, requiredGates(cfg, tier), ex ? { exclude: ['deploy.json'] } : undefined);
   if (!r.complete) throw new Blocked('evidence incomplete', r.missing);
   process.stdout.write('complete\n');
+  return 0;
+}
+
+/**
+ * Raise-only rewrite of meta.json's tier and gates (gates = requiredGates(config, newTier)). The only writer of
+ * meta.json after `evidence init`; called by the trusted workflow when the re-derived effective tier is higher.
+ * Refuses lowering and equal tiers. An unreadable meta.json counts as the lowest tier (it is rewritten).
+ */
+export async function evidenceRaiseTier(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, tier: { type: 'string' } });
+  const folder = folderFor(v);
+  const tier = parseTier(required(v, 'tier'));
+  const cfg = config(v);
+  requireInitialised(folder);
+  let old: Record<string, unknown> = {};
+  let current: 'low' | 'medium' | 'high' | undefined;
+  try {
+    old = JSON.parse(readFileSync(resolve(folder.root, 'meta.json'), 'utf8')) as Record<string, unknown>;
+    current = tierFromMeta(folder);
+  } catch {
+    current = undefined;
+  }
+  if (current !== undefined && raiseOnly(current, tier) === current) {
+    throw new Blocked(`refusing to change tier ${current} to ${tier}: raise-tier only raises`, [`tier ${current} not raised to ${tier}`]);
+  }
+  const meta = {
+    factoryVersion: typeof old['factoryVersion'] === 'string' ? old['factoryVersion'] : FACTORY_VERSION,
+    harness: cfg.harness,
+    tier,
+    gates: requiredGates(cfg, tier),
+  };
+  writeEvidence(folder, 'meta.json', JSON.stringify(meta, null, 2));
+  process.stdout.write(`${tier}\n`);
   return 0;
 }

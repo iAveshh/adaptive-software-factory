@@ -5,7 +5,8 @@ import { costRecord, factsCmd } from './facts.js';
 import { deployCmd } from './deploy.js';
 import { installCmd } from './install.js';
 import { hookPreDeploy, hookStop } from './hook.js';
-import { evidenceInit, evidenceVerify, evidenceWrite } from './evidence.js';
+import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
+import { runTestsCmd } from './run-tests.js';
 import { classify, nextStageCmd, validateConfig } from './stage.js';
 import { thirdPartyCheck } from './third-party.js';
 import { SUBCOMMANDS } from './subcommands.js';
@@ -19,6 +20,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'evidence init': evidenceInit,
   'evidence write': evidenceWrite,
   'evidence verify': evidenceVerify,
+  'evidence raise-tier': evidenceRaiseTier,
   'checkpoint record': checkpointRecord,
   'checkpoint check': checkpointCheck,
   deploy: deployCmd,
@@ -28,6 +30,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'cost record': costRecord,
   'third-party check': thirdPartyCheck,
   install: installCmd,
+  'run-tests': runTestsCmd,
 };
 
 export async function main(argv: string[]): Promise<number> {

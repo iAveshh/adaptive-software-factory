@@ -10,6 +10,11 @@ import { Blocked, COMMON_OPTS, config, folderFor, parse, tierFromMeta } from './
 
 export async function deployCmd(argv: string[]): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS, environment: { type: 'string' } });
+  // Only the deploy job's trusted step sets this; the agent's allow list never includes `deploy` either.
+  if (process.env['FACTORY_DEPLOY_ALLOWED'] !== '1') {
+    const m = 'deploy refused: FACTORY_DEPLOY_ALLOWED=1 is set only by the trusted deploy step of the deploy job';
+    throw new Blocked(m, [m]);
+  }
   const folder = folderFor(v);
   const cfg = config(v);
   const tier = tierFromMeta(folder);
@@ -32,7 +37,7 @@ export async function deployCmd(argv: string[]): Promise<number> {
   if (reasons.length > 0) throw new Blocked('deploy refused', reasons);
   const environment = typeof v['environment'] === 'string' ? v['environment'] : cfg.deploy.environment;
   const record = await new CommandDeployAdapter(cfg.deploy).deploy({ environment, cwd: process.cwd() });
-  writeEvidence(folder, 'deploy.json', JSON.stringify(record, null, 2), secretValuesFrom());
+  writeEvidence(folder, 'deploy.json', JSON.stringify(record, null, 2), [...secretValuesFrom(), ...cfg.deploy.secrets.map((n) => process.env[n] ?? '')]);
   process.stdout.write(`deploy ${record.success ? 'succeeded' : 'failed'} (environment ${environment}, exit ${record.exitCode ?? 'none'}${record.timedOut ? ', timed out' : ''})\n`);
   if (!record.success) process.stderr.write(`deploy failed; see deploy.json\n`);
   return record.success ? 0 : 1;

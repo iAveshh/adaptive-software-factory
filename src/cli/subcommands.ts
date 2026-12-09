@@ -5,6 +5,7 @@ export const SUBCOMMANDS = [
   'evidence init',
   'evidence write',
   'evidence verify',
+  'evidence raise-tier',
   'checkpoint record',
   'checkpoint check',
   'deploy',
@@ -14,5 +15,6 @@ export const SUBCOMMANDS = [
   'cost record',
   'third-party check',
   'install',
+  'run-tests',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

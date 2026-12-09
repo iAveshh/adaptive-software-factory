@@ -120,7 +120,9 @@ describe('approvalsFromEvents', () => {
     expect(approvals).toEqual([{ gate: 'spec', actor: 'github-actions[bot]' }]);
     const facts = { specDrafted: true, planDrafted: false, built: false, verified: false, deployed: false };
     expect(nextStage(['spec', 'plan'], approvals, ['github-actions[bot]'], facts)).toBe('await-spec-approval');
-    expect(nextStage(['spec', 'plan'], approvals, [], facts)).toBe('draft-plan');
+    // A6: any [bot] login is ignored even when it is not in the bots list.
+    expect(nextStage(['spec', 'plan'], approvals, [], facts)).toBe('await-spec-approval');
+    expect(nextStage(['spec', 'plan'], [{ gate: 'spec', actor: 'alice' }], [], facts)).toBe('draft-plan');
   });
 });
 

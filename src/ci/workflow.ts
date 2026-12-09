@@ -3,7 +3,7 @@ import type { FactoryConfig } from '../config/schema.js';
 import type { HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESOLVE_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT,
-  deployHarnessScript, harnessCommand, runHarnessScript,
+  deployHarnessScript, deployStepScript, harnessCommand, predeployScript, runHarnessScript,
 } from './script.js';
 
 /**
@@ -14,6 +14,7 @@ import {
 export const PINNED_ACTIONS = {
   'actions/checkout': 'actions/checkout@v4',
   'actions/setup-node': 'actions/setup-node@v4',
+  'actions/upload-artifact': 'actions/upload-artifact@v4',
 } as const;
 
 type Step = Record<string, unknown>;
@@ -111,11 +112,40 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
   return steps;
 }
 
-function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, script: (cmd: string) => string): Step {
+/** Characters that make a stack command more than a plain command line; refused at render time. */
+const SHELL_META = /[;|&$`<>()*,\n\r]/;
+
+/**
+ * The stack commands (test, build, install) the agent may run to iterate, as allow-list prefixes. Each must be a
+ * plain command line: shell metacharacters are refused with a clear error, because an allow rule built from them
+ * could admit arbitrary commands.
+ */
+export function stackCommandPrefixes(config: FactoryConfig): string[] {
+  const named: [string, string | undefined][] = [
+    ['stack.testCommand', config.stack.testCommand],
+    ['stack.buildCommand', config.stack.buildCommand],
+    ['stack.installCommand', config.stack.installCommand],
+  ];
+  const out: string[] = [];
+  for (const [name, cmd] of named) {
+    if (cmd === undefined) continue;
+    if (SHELL_META.test(cmd) || cmd.trim() === '') {
+      throw new Error(`${name} ${JSON.stringify(cmd)} must be a plain command without shell metacharacters (; | & $ \` < > ( ) * , newline); put complex logic in a package script`);
+    }
+    const c = cmd.trim().replace(/\s+/g, ' ');
+    if (!out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
+function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, script: (cmd: string) => string, extraIf = ''): Step {
   // Throws for adapters without a headless implementation; the error propagates to the caller.
-  const h = adapter.headless(PROMPT_PLACEHOLDER, { cwd: '.', advisorEnabled: config.advisor.enabled });
+  const prefixes = stackCommandPrefixes(config);
+  const h = adapter.headless(PROMPT_PLACEHOLDER, {
+    cwd: '.', advisorEnabled: config.advisor.enabled, allowedBashPrefixes: prefixes, allowedShellPrefixes: prefixes,
+  });
   return {
-    id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD,
+    id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD + extraIf,
     env: {
       // The only places the API key and the token appear: this step, in the run and deploy jobs. The key is
       // exposed under the secret's own name (ANTHROPIC_API_KEY for claude-code).
@@ -131,6 +161,33 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, script: (cm
   };
 }
 
+/** Trusted dependency install BEFORE the harness: NO secrets and no token in its env (install scripts run repo code). */
+function depsStep(config: FactoryConfig): Step[] {
+  const cmd = config.stack.installCommand;
+  if (cmd === undefined) return [];
+  stackCommandPrefixes(config);
+  return [{ id: 'deps', name: 'Install dependencies (no secrets)', if: SKIP_GUARD, run: `set -euo pipefail\n${cmd}\n` }];
+}
+
+/** Uploads the evidence files the trusted persist step staged (never the agent-writable workspace folder). */
+const artifactStep = (): Step => ({
+  name: 'Upload the evidence artifact', if: 'always()',
+  uses: pinned(PINNED_ACTIONS['actions/upload-artifact']),
+  with: {
+    name: 'factory-evidence-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}',
+    path: `${TEMP}/factory-evidence-artifact`,
+    'if-no-files-found': 'ignore',
+  },
+});
+
+const TRUSTED_ENV = (): Record<string, string> => ({
+  GH_TOKEN: '${{ github.token }}',
+  DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
+  FACTORY_CONFIG: `${TEMP}/factory.yaml`,
+  FACTORY_STATE_DIR: TEMP,
+  FACTORY_TICKET: `${TEMP}/ticket.md`,
+});
+
 /** Render .github/workflows/factory.yml. Throws if the adapter cannot run headless. */
 export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, opts: RenderOptions = {}): string {
   const pins = opts.pins ?? {};
@@ -145,7 +202,9 @@ export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, o
 
 function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
   const run = harnessStep(config, adapter, runHarnessScript);
-  const deploy = harnessStep(config, adapter, deployHarnessScript);
+  const deployAgent = harnessStep(config, adapter, deployHarnessScript, " && steps.predeploy.outputs.need_agent == '1'");
+  const deploySecrets: Record<string, string> = {};
+  for (const n of config.deploy.secrets) deploySecrets[n] = `\${{ secrets.${n} }}`;
   const doc = {
     name: 'factory',
     on: {
@@ -170,7 +229,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 60,
         outputs: { stage: '${{ steps.harness.outputs.stage }}' },
-        steps: [...prepSteps(config, adapter, true), run],
+        steps: [...prepSteps(config, adapter, true), ...depsStep(config), run, artifactStep()],
       },
       deploy: {
         needs: 'run',
@@ -179,7 +238,21 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
         environment: config.deploy.environment,
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 30,
-        steps: [...prepSteps(config, adapter, false), deploy],
+        steps: [
+          ...prepSteps(config, adapter, false),
+          ...depsStep(config),
+          // Trusted checks FIRST (no secrets): the stage must be deploy and the evidence complete.
+          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: TRUSTED_ENV(), run: predeployScript() },
+          // The agent runs only to record a missing pre-deploy checkpoint; it never runs the deploy.
+          deployAgent,
+          {
+            // Environment secrets reach ONLY this trusted step (deploy.secrets), never the agent step.
+            id: 'deploy', name: 'Deploy (trusted)', if: SKIP_GUARD,
+            env: { ...TRUSTED_ENV(), ...deploySecrets },
+            run: deployStepScript(),
+          },
+          artifactStep(),
+        ],
       },
       health: {
         if: "github.event_name == 'schedule'",

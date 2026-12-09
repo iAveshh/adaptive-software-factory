@@ -91,6 +91,11 @@ function scenario(name: string, cliContent: 'real' | 'fake', claude: string, ext
 echo "GHCFG=$GH_CONFIG_DIR gh $*" >> "$LOG"
 case "$*" in
   "pr list"*) echo "$STUB_PR" ;;
+  *"--json labels"*) echo '{"labels":[]}' ;;
+  *"--json reviews"*) echo '{"reviews":[]}' ;;
+  "api repos/"*"/events"*) echo '[[]]' ;;
+  "api repos/"*"/permission") echo '{"permission":"write"}' ;;
+  "pr diff"*) echo "" ;;
   "issue view"*|"pr view"*) echo "Title: t" ;;
 esac
 exit 0

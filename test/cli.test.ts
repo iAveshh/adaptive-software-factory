@@ -38,6 +38,7 @@ function fillEvidence(id: string, tier: string) {
     expect(run(['evidence', 'write', '--change', id, '--name', n], { input: 'content\n' }).code).toBe(0);
   }
   expect(run(['evidence', 'write', '--change', id, '--name', 'cost.json'], { input: '{"costUsd":1.5}' }).code).toBe(0);
+  writeFileSync(ev(id, 'test-result.json'), '{"exitCode":0}');
 }
 function ckpt(id: string, c: string) {
   return run(['checkpoint', 'record', '--change', id, '--id', c, '--source', 'reviewer-subagent', '--summary', 'ok']);
@@ -182,7 +183,7 @@ describe('deploy', () => {
   it('refuses when evidence incomplete and does not run the command', () => {
     setDeploy('touch marker');
     run(['evidence', 'init', '--change', 'd1', '--tier', 'low']);
-    const r = run(['deploy', '--change', 'd1']);
+    const r = run(['deploy', '--change', 'd1'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
     expect(r.code).toBe(1);
     expect(existsSync(join(dir, 'marker'))).toBe(false);
     expect(existsSync(ev('d1', 'deploy.json'))).toBe(false);
@@ -193,7 +194,7 @@ describe('deploy', () => {
     ckpt('d2', 'pre-design');
     ckpt('d2', 'pre-done');
     expect(run(['evidence', 'verify', '--change', 'd2', '--exclude', 'deploy.json']).code).toBe(0);
-    const r = run(['deploy', '--change', 'd2']);
+    const r = run(['deploy', '--change', 'd2'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
     expect(r.code).toBe(1);
     expect(r.err).toContain('checkpoint:pre-deploy');
     expect(existsSync(join(dir, 'marker'))).toBe(false);
@@ -203,7 +204,7 @@ describe('deploy', () => {
     fillEvidence('d3', 'low');
     for (const c of ['pre-design', 'pre-done', 'pre-deploy']) ckpt('d3', c);
     // low tier gates default ['spec'], so deploy.json is not required by verify
-    const r = run(['deploy', '--change', 'd3', '--environment', 'prod']);
+    const r = run(['deploy', '--change', 'd3', '--environment', 'prod'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
     expect(r.code).toBe(0);
     expect(existsSync(join(dir, 'marker'))).toBe(true);
     expect(JSON.parse(readFileSync(ev('d3', 'deploy.json'), 'utf8')).success).toBe(true);
@@ -212,7 +213,7 @@ describe('deploy', () => {
     setDeploy('exit 3');
     fillEvidence('d4', 'low');
     for (const c of ['pre-design', 'pre-done', 'pre-deploy']) ckpt('d4', c);
-    const r = run(['deploy', '--change', 'd4']);
+    const r = run(['deploy', '--change', 'd4'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
     expect(r.code).toBe(1);
     expect(JSON.parse(readFileSync(ev('d4', 'deploy.json'), 'utf8')).exitCode).toBe(3);
   });

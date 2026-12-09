@@ -108,6 +108,11 @@ export function checkAcceptance(input: AcceptanceInput): CheckResult[] {
     add('deploy.json success', ok, ok ? 'success: true' : 'deploy.json missing, unreadable or success is not true');
   }
 
+  // The trusted run-tests result (written by the workflow after build and verify): the commands must have passed.
+  const tr = json(readText(folder, 'test-result.json')) as { exitCode?: unknown; command?: unknown } | null | undefined;
+  const testsOk = tr?.exitCode === 0;
+  add('test-result.json exitCode 0', testsOk, testsOk ? `${String(tr?.command ?? 'tests')} passed` : 'test-result.json missing, unreadable or exitCode is not 0');
+
   const costJson = json(readText(folder, 'cost.json')) as { costUsd?: unknown; reported?: unknown } | null | undefined;
   const c = costJson?.costUsd;
   // The harness comes from meta.json; unknown, missing or unimplemented harnesses are treated as cost-reporting (stricter).

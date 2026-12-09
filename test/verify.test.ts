@@ -18,6 +18,7 @@ function fill(tier: Tier, opts: { skip?: string[]; deploy?: boolean } = {}): Evi
   const files = ['spec.md', 'plan.md', 'test-output.txt', 'review.md', ...(tier === 'low' ? [] : ['security.md'])];
   for (const n of files) if (!opts.skip?.includes(n)) writeEvidence(f, n, 'content');
   writeEvidence(f, 'cost.json', JSON.stringify({ costUsd: 1.5 }));
+  if (!opts.skip?.includes('test-result.json')) writeEvidence(f, 'test-result.json', JSON.stringify({ exitCode: 0 }));
   for (const id of requiredCheckpointsBefore('done', tier)) {
     if (opts.skip?.includes('checkpoint:' + id)) continue;
     recordCheckpoint(f, { id, source: 'reviewer-subagent', summary: 's', at: 'now' });
@@ -138,6 +139,7 @@ describe('meta gates', () => {
     const f = createEvidenceFolder(dir, 'cg', { factoryVersion: '1', harness: 'claude-code', tier, gates: metaGates });
     for (const n of ['spec.md', 'plan.md', 'test-output.txt', 'review.md']) writeEvidence(f, n, 'content');
     writeEvidence(f, 'cost.json', JSON.stringify({ costUsd: 1 }));
+    writeEvidence(f, 'test-result.json', JSON.stringify({ exitCode: 0 }));
     for (const id of requiredCheckpointsBefore('done', tier)) {
       recordCheckpoint(f, { id, source: 'reviewer-subagent', summary: 's', at: 'now' });
     }

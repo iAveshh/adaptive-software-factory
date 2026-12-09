@@ -16,6 +16,9 @@ deploy:
   timeoutSeconds: 300
   # TODO: must match a protected GitHub environment with required reviewers (see docs/onboarding.md).
   environment: staging
+# Human reviewers requested for high-tier changes (required because a high rule exists below).
+reviewers:
+  - octocat
 tiers:
   default: medium
   rules:

@@ -31,6 +31,7 @@ function complete(tier: Tier): string {
   w('meta.json', JSON.stringify({ factoryVersion: '1', harness: 'claude-code', tier, gates: GATES[tier] }));
   for (const f of ['spec.md', 'plan.md', 'test-output.txt', 'review.md']) w(f, 'content');
   w('cost.json', '{"costUsd":0.5}');
+  w('test-result.json', '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2026-12-09T00:00:00Z"}');
   const ids = tier === 'low' ? ['pre-design', 'pre-done'] : ['pre-design', 'post-plan', 'pre-done', 'pre-deploy'];
   w('checkpoints.json', JSON.stringify(ids.map((id) => ({ id, source: 'advisor', summary: 's', at: 'x' }))));
   if (tier !== 'low') {
@@ -91,6 +92,16 @@ describe('checkAcceptance', () => {
     const bad = failing(run(d));
     expect(bad.some((x) => x.name.includes(f))).toBe(true);
     expect(bad.some((x) => x.name === 'verifyEvidence')).toBe(true);
+  });
+  it('reports the trusted test result: missing or a non-zero exitCode fails (A2)', () => {
+    const d = complete('medium');
+    expect(run(d).find((x) => x.name === 'test-result.json exitCode 0')?.ok).toBe(true);
+    writeFileSync(join(d, 'test-result.json'), JSON.stringify({ command: 'npm test', exitCode: 1 }));
+    const bad = failing(run(d));
+    expect(bad.some((x) => x.name === 'test-result.json exitCode 0')).toBe(true);
+    expect(bad.some((x) => x.name === 'verifyEvidence' && x.detail.includes('test-result.json (failed)'))).toBe(true);
+    rmSync(join(d, 'test-result.json'));
+    expect(failing(run(d)).some((x) => x.name === 'evidence test-result.json')).toBe(true);
   });
   it('fails on empty evidence file', () => {
     const d = complete('medium');
@@ -159,7 +170,8 @@ describe('checkAcceptance', () => {
 // ---------- end-to-end through the real bundle ----------
 let bundle: string;
 function cli(cwd: string, args: string[], input = '') {
-  const r = spawnSync(process.execPath, [bundle, ...args], { cwd, encoding: 'utf8', input });
+  // FACTORY_DEPLOY_ALLOWED: this test plays the deploy job's trusted step.
+  const r = spawnSync(process.execPath, [bundle, ...args], { cwd, encoding: 'utf8', input, env: { ...process.env, FACTORY_DEPLOY_ALLOWED: '1' } });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 function accept(cwd: string, change: string) {
@@ -186,6 +198,8 @@ describe('acceptance-check end to end (real CLI)', () => {
     ok(['evidence', 'init', '--change', id, '--tier', tier]);
     const wr = (name: string, c: string) => ok(['evidence', 'write', '--change', id, '--name', name], c);
     wr('spec.md', '# spec'); wr('test-output.txt', 'all pass'); wr('review.md', 'reviewed');
+    // test-result.json is reserved (written only by the trusted run-tests): written directly here.
+    writeFileSync(join(proj, 'factory-evidence', id, 'test-result.json'), '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2026-12-09T00:00:00Z"}');
     ok(['checkpoint', 'record', '--change', id, '--id', 'pre-design', '--source', 'advisor', '--summary', 'fine']);
     if (tier === 'medium') {
       wr('plan.md', '# plan'); wr('security.md', 'scan performed\n- no findings');

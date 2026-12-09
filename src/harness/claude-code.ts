@@ -5,6 +5,12 @@ import type { HarnessAdapter, InstallFile } from './types.js';
 export const FACTORY_CLI = 'node .factory/factory.mjs';
 
 /**
+ * The ONLY factory CLI subcommands the agent may call (A5). Everything else (deploy, install, cost record, run-tests,
+ * evidence init/raise-tier, facts, next-stage, classify, third-party, hook, validate-config) is trusted workflow code.
+ */
+export const AGENT_CLI_SUBCOMMANDS = ['evidence write', 'evidence verify', 'checkpoint record', 'checkpoint check'] as const;
+
+/**
  * UNVERIFIED(cc-npm-pkg): the npm package name `@anthropic-ai/claude-code` and this version are NOT confirmed from official
  * docs in this repo; 2.1.319 is only the version observed locally on 2026-12-09 (see docs/harness-research/claude-code.md).
  * Confirm before relying on the install line.
@@ -31,7 +37,7 @@ const BASE_ALLOWED = [
   'Bash(git branch *)', 'Bash(git push origin HEAD)',
   'Bash(gh pr create *)', 'Bash(gh pr view *)', 'Bash(gh pr checks *)',
   'Bash(gh pr comment *)', 'Bash(gh pr edit *)',
-  `Bash(${FACTORY_CLI} *)`,
+  ...AGENT_CLI_SUBCOMMANDS.map((s) => `Bash(${FACTORY_CLI} ${s} *)`),
 ];
 /**
  * Deny rules, VERIFIED syntax (https://code.claude.com/docs/en/permissions.md and cli-reference.md, retrieved

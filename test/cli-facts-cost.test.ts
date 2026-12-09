@@ -112,6 +112,7 @@ describe('facts', () => {
     gitInit(); init('v');
     wr('v', 'spec.md'); wr('v', 'plan.md'); wr('v', 'test-output.txt'); wr('v', 'review.md');
     wr('v', 'cost.json', '{"costUsd":1}');
+    writeFileSync(ev('v', 'test-result.json'), '{"exitCode":0}');
     expect(facts('v')['verified']).toBe(false);
     expect(run(['checkpoint', 'record', '--change', 'v', '--id', 'pre-design', '--source', 'reviewer-subagent', '--summary', 's']).code).toBe(0);
     expect(run(['checkpoint', 'record', '--change', 'v', '--id', 'pre-done', '--source', 'reviewer-subagent', '--summary', 's']).code).toBe(0);

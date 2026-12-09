@@ -332,7 +332,7 @@ describe('installFactory: review round 1', () => {
 
   it('installs with pins, idempotently, with no local-edit skip', () => {
     const d = repo('pins');
-    const pins = { 'actions/checkout@v4': sha('a'), 'actions/setup-node@v4': sha('b') };
+    const pins = { 'actions/checkout@v4': sha('a'), 'actions/setup-node@v4': sha('b'), 'actions/upload-artifact@v4': sha('c') };
     const r = installFactory({ ...base(d), pins });
     expect(read(d, '.github/workflows/factory.yml')).toContain(`actions/checkout@${sha('a')}`);
     expect(r.warnings.join('\n')).not.toContain('pinned by tag');

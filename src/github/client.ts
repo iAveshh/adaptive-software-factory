@@ -17,7 +17,19 @@ export interface GithubClient {
   labelEvents(pr: number): Promise<LabelEvent[]>;
   changedPaths(pr: number): Promise<string[]>;
   labels(pr: number): Promise<string[]>;
+  /** Labels of the ISSUE the change came from (gh issue view). */
+  issueLabels(issue: number): Promise<string[]>;
+  /** The login's repository role (admin, maintain, write, triage, read, none), or null when it cannot be determined. */
+  permission(login: string): Promise<string | null>;
+  /** Pull request reviews, oldest first. */
+  reviews(pr: number): Promise<Review[]>;
   comment(pr: number, body: string): Promise<void>;
+}
+
+export interface Review {
+  login: string;
+  state: string;
+  submittedAt?: string;
 }
 
 /*
@@ -25,6 +37,9 @@ export interface GithubClient {
  *   labelEvents:  gh api repos/<repo>/issues/<n>/events --paginate --slurp   (slurp => array of pages)
  *   changedPaths: gh pr diff <n> --repo <repo> --name-only
  *   labels:       gh pr view <n> --repo <repo> --json labels
+ *   issueLabels:  gh issue view <n> --repo <repo> --json labels
+ *   permission:   gh api repos/<repo>/collaborators/<login>/permission
+ *   reviews:      gh pr view <n> --repo <repo> --json reviews
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
  */
 export class GhCliClient implements GithubClient {
@@ -78,6 +93,34 @@ export class GhCliClient implements GithubClient {
     return (JSON.parse(out) as { labels: { name: string }[] }).labels.map((l) => l.name);
   }
 
+  async issueLabels(issue: number): Promise<string[]> {
+    const out = await this.gh(['issue', 'view', String(issue), '--repo', this.repo, '--json', 'labels']);
+    return (JSON.parse(out) as { labels: { name: string }[] }).labels.map((l) => l.name);
+  }
+
+  /** Fail closed: any error, an unexpected login or an unparseable answer yields null (never an approver). */
+  async permission(login: string): Promise<string | null> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) return null;
+    try {
+      const out = await this.gh(['api', `repos/${this.repo}/collaborators/${login}/permission`]);
+      const o = JSON.parse(out) as { permission?: unknown; role_name?: unknown } | null;
+      const role = typeof o?.role_name === 'string' && o.role_name !== '' ? o.role_name : o?.permission;
+      return typeof role === 'string' ? role.toLowerCase() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async reviews(pr: number): Promise<Review[]> {
+    const out = await this.gh(['pr', 'view', String(pr), '--repo', this.repo, '--json', 'reviews']);
+    const raw = (JSON.parse(out) as { reviews?: Array<{ author?: { login?: string } | null; state?: string; submittedAt?: string }> }).reviews ?? [];
+    return raw.map((r) => {
+      const v: Review = { login: r.author?.login ?? '', state: String(r.state ?? '') };
+      if (r.submittedAt) v.submittedAt = r.submittedAt;
+      return v;
+    });
+  }
+
   async comment(pr: number, body: string): Promise<void> {
     await this.gh(['pr', 'comment', String(pr), '--repo', this.repo, '--body', body]);
   }
@@ -127,4 +170,63 @@ export function approvalsFromEvents(events: LabelEvent[]): Approval[] {
     }
   }
   return approvals;
+}
+
+/** Repository roles that may approve a gate: write, maintain or admin. */
+export const APPROVER_ROLES = new Set(['write', 'maintain', 'admin']);
+
+/** True for any GitHub App / bot account login (`name[bot]`), case-insensitive. */
+export function isBotLogin(login: string): boolean {
+  return /\[bot\]$/i.test(login);
+}
+
+/**
+ * Drops approvals by bots (any `[bot]` login or a name in `extraBots`) and by actors whose repository role is not
+ * write, maintain or admin. One permission lookup per login; a failed lookup means not an approver (fail closed).
+ */
+export async function authorisedApprovals(
+  approvals: Approval[],
+  permission: (login: string) => Promise<string | null>,
+  extraBots: string[] = [],
+): Promise<Approval[]> {
+  const extra = new Set(extraBots.map((b) => b.toLowerCase()));
+  const cache = new Map<string, boolean>();
+  const out: Approval[] = [];
+  for (const a of approvals) {
+    const key = a.actor.toLowerCase();
+    if (a.actor === '' || isBotLogin(a.actor) || extra.has(key)) continue;
+    if (!cache.has(key)) {
+      const role = await permission(a.actor).catch(() => null);
+      cache.set(key, role !== null && APPROVER_ROLES.has(role));
+    }
+    if (cache.get(key)) out.push(a);
+  }
+  return out;
+}
+
+/**
+ * True when a configured human reviewer approved: per login (non-bot, in `reviewers`, case-insensitive) the LAST
+ * decisive review state counts (APPROVED, CHANGES_REQUESTED or DISMISSED; COMMENTED/PENDING ignored). Approved iff
+ * at least one configured reviewer's last state is APPROVED and none is CHANGES_REQUESTED.
+ */
+export function reviewApproved(reviews: Review[], reviewers: string[]): boolean {
+  const allowed = new Set(reviewers.map((r) => r.toLowerCase()));
+  const last = new Map<string, string>();
+  const ordered = reviews
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => {
+      const ta = a.r.submittedAt ? Date.parse(a.r.submittedAt) : NaN;
+      const tb = b.r.submittedAt ? Date.parse(b.r.submittedAt) : NaN;
+      if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) return ta - tb;
+      return a.i - b.i;
+    })
+    .map((x) => x.r);
+  for (const r of ordered) {
+    const login = r.login.toLowerCase();
+    if (r.login === '' || isBotLogin(r.login) || !allowed.has(login)) continue;
+    const st = r.state.toUpperCase();
+    if (st === 'APPROVED' || st === 'CHANGES_REQUESTED' || st === 'DISMISSED') last.set(login, st);
+  }
+  const states = [...last.values()];
+  return states.includes('APPROVED') && !states.includes('CHANGES_REQUESTED');
 }

@@ -1,20 +1,33 @@
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
-import { nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
-import { approvalsFromEvents, GhCliClient } from '../github/client.js';
+import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
+import type { FactoryConfig } from '../config/schema.js';
+import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
 import { spawnRunner } from './runner.js';
 import { checkRegistry } from '../third-party/registry.js';
 import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
 
+/** Problems beyond the schema: a configured high tier needs at least one human reviewer (A4). */
+export function configProblems(cfg: FactoryConfig): string[] {
+  const highUsed = cfg.tiers.default === 'high' || cfg.tiers.rules.some((r) => r.tier === 'high');
+  if (highUsed && humanReviewerRequired('high') && cfg.reviewers.length === 0) {
+    return ['reviewers: the high tier is configured (tiers.default or a rule), so at least one human reviewer login is required'];
+  }
+  return [];
+}
+
 export async function validateConfig(argv: string[]): Promise<number> {
-  const v = parse(argv, {});
+  const v = parse(argv, { reviewers: { type: 'boolean' } });
   const cfg = config(v);
   const reg = checkRegistry(cfg.thirdParty);
   if (!reg.ok) throw new Blocked('invalid thirdParty', reg.problems.map((p) => `thirdParty: ${p}`));
-  process.stdout.write('ok\n');
+  const problems = configProblems(cfg);
+  if (problems.length > 0) throw new Blocked('invalid config', problems);
+  // --reviewers: print the configured reviewer logins (comma-separated) for the trusted workflow.
+  process.stdout.write(v['reviewers'] === true ? `${cfg.reviewers.join(',')}\n` : 'ok\n');
   return 0;
 }
 
-function ghClient(v: Record<string, unknown>): GhCliClient {
+export function ghClient(v: Record<string, unknown>): GhCliClient {
   const repo = typeof v['repo'] === 'string' ? v['repo'] : process.env['GITHUB_REPOSITORY'];
   if (!repo) throw new UsageError('--repo or GITHUB_REPOSITORY is required with --pr');
   try {
@@ -31,6 +44,7 @@ export async function classify(argv: string[]): Promise<number> {
     paths: { type: 'string' },
     labels: { type: 'string' },
     floor: { type: 'string' },
+    issue: { type: 'string' },
   });
   const cfg = config(v);
   let changedPaths = csv(v['paths']);
@@ -40,7 +54,13 @@ export async function classify(argv: string[]): Promise<number> {
     const pr = parsePr(v['pr']);
     const gh = ghClient(v);
     changedPaths = await gh.changedPaths(pr);
-    labels = await gh.labels(pr);
+    // Current labels plus every label ever added: removing a risk label (e.g. by the agent's gh pr edit) never lowers.
+    const added = (await gh.labelEvents(pr)).filter((e) => e.action === 'labeled').map((e) => e.label);
+    labels = [...new Set([...(await gh.labels(pr)), ...added])];
+  }
+  if (typeof v['issue'] === 'string') {
+    if (v['paths'] !== undefined || v['labels'] !== undefined) throw new UsageError('--issue cannot be combined with --paths/--labels');
+    labels = [...new Set([...labels, ...(await ghClient(v).issueLabels(parsePr(v['issue'])))])];
   }
   let tier = classifyRisk(cfg, { changedPaths, labels });
   if (typeof v['floor'] === 'string') tier = raiseOnly(tier, parseTier(v['floor'], 'floor'));
@@ -63,6 +83,7 @@ export function parseFacts(text: string): RunFacts {
   if (typeof o !== 'object' || o === null || Array.isArray(o)) throw new UsageError('--facts must be a JSON object');
   const r = o as Record<string, unknown>;
   for (const k of BOOLS) if (typeof r[k] !== 'boolean') throw new UsageError(`--facts.${k} must be a boolean`);
+  if (r['reviewApproved'] !== undefined && typeof r['reviewApproved'] !== 'boolean') throw new UsageError('--facts.reviewApproved must be a boolean');
   for (const k of ['specUpdatedAt', 'planUpdatedAt']) {
     if (r[k] !== undefined && (typeof r[k] !== 'string' || Number.isNaN(Date.parse(r[k])))) {
       throw new UsageError(`--facts.${k} must be an ISO timestamp string`);
@@ -83,6 +104,10 @@ export function parseApprovals(text: string): Approval[] {
   });
 }
 
+function extraBots(v: Record<string, unknown>): string[] {
+  return typeof v['bots'] === 'string' ? csv(v['bots']) : [];
+}
+
 export async function nextStageCmd(argv: string[]): Promise<number> {
   const v = parse(argv, {
     tier: { type: 'string' },
@@ -100,12 +125,13 @@ export async function nextStageCmd(argv: string[]): Promise<number> {
     approvals = parseApprovals(v['approvals']);
   } else if (typeof v['pr'] === 'string') {
     const pr = parsePr(v['pr']);
-    approvals = approvalsFromEvents(await ghClient(v).labelEvents(pr));
+    const gh = ghClient(v);
+    // Approver authority (A6): no [bot] login, and write, maintain or admin on the repository (failed lookup: ignored).
+    approvals = await authorisedApprovals(approvalsFromEvents(await gh.labelEvents(pr)), (l) => gh.permission(l), extraBots(v));
   } else {
     throw new UsageError('--pr or --approvals is required');
   }
-  const bots = typeof v['bots'] === 'string' ? csv(v['bots']) : ['github-actions[bot]'];
   const cfg = config(v);
-  process.stdout.write(nextStage(requiredGates(cfg, tier), approvals, bots, facts) + '\n');
+  process.stdout.write(nextStage(requiredGates(cfg, tier), approvals, ['github-actions[bot]', ...extraBots(v)], facts, tier) + '\n');
   return 0;
 }

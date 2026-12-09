@@ -246,6 +246,13 @@ ITER=0
 TIER=""
 FACTS=""
 PRE_HEAD=""
+PRE_REMOTE_TIP=""
+SPEC_AT=""
+PLAN_AT=""
+PERSISTED=""
+STAGE=""
+# Trusted commits (evidence persistence) always carry the real current date.
+unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
 FR=""
 TDIR=""
 HARNESS_TIMEOUT=1800
@@ -289,8 +296,120 @@ extract_trusted() {
   export FACTORY_CONFIG="$TDIR/factory.yaml"
 }
 extract_trusted
-tier_from_meta() {
-  node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).tier))' "$EV/meta.json"
+# meta.json's tier, or low when it is missing or unreadable. Only ever used as a FLOOR: meta.json is a record the
+# agent can write, so the effective tier is always re-derived from trusted sources (effective_tier).
+meta_tier() {
+  node -e 'let t;try{t=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).tier}catch{}process.stdout.write(["low","medium","high"].includes(t)?t:"low")' "$EV/meta.json"
+}
+# A change id issue-<n> names the issue it came from; its labels are a trusted classification input.
+ISSUE=""
+if [[ "$ID" =~ ^issue-([0-9]+)$ ]]; then ISSUE="\${BASH_REMATCH[1]}"; fi
+# Effective tier = max(meta.json tier, trusted classify of the PR's changed paths + labels (current and ever added)
+# + the issue's labels), recomputed every iteration with the trusted CLI and gh. When it is higher than meta.json's,
+# the trusted raise-tier rewrites meta.json (tier + gates from the config). Sets TIER.
+effective_tier() {
+  local m args=()
+  m="$(meta_tier)"
+  if [ -n "$PR" ]; then args+=(--pr "$PR"); fi
+  if [ -n "$ISSUE" ]; then args+=(--issue "$ISSUE"); fi
+  TIER="$(tcli classify "\${args[@]}" --repo "$GITHUB_REPOSITORY" --floor "$m" --config "$FACTORY_CONFIG")" || return 1
+  if [ "$TIER" != "$m" ] || [ ! -f "$EV/meta.json" ]; then
+    if [ -f "$EV/meta.json" ]; then
+      tcli evidence raise-tier --change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" > /dev/null || return 1
+    else
+      tcli evidence init --change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" > /dev/null || return 1
+    fi
+  fi
+}
+# Trusted spec/plan timestamps: the newest committer date among the commits on the REMOTE factory/<id> branch (read
+# in a fresh authenticated repo) that touched the file or that a trusted persist commit names in its
+# Factory-Evidence-Changed trailer. Sets SPEC_AT and PLAN_AT (ISO, empty when unknown). The guard refuses history
+# rewrites of the own branch, so a later backdated commit cannot hide an earlier trusted one.
+path_time() {
+  local t
+  t="$({ fgit log --format=%ct refs/remotes/tip -- "$EV/$1"; fgit log -E --format=%ct --grep="^Factory-Evidence-Changed:.* $1( |\$)" refs/remotes/tip; } | sort -n | tail -1)"
+  if [ -n "$t" ]; then date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ; fi
+}
+evidence_times() {
+  SPEC_AT=""
+  PLAN_AT=""
+  fresh_repo
+  if [ -n "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" ]; then
+    fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
+    SPEC_AT="$(path_time spec.md)"
+    PLAN_AT="$(path_time plan.md)"
+  fi
+}
+# Trusted run facts for the current iteration. Sets FACTS.
+compute_facts() {
+  local args=(--change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG")
+  if [ -n "$PR" ]; then args+=(--pr "$PR" --repo "$GITHUB_REPOSITORY"); fi
+  if [ -n "$SPEC_AT" ]; then args+=(--spec-updated-at "$SPEC_AT"); fi
+  if [ -n "$PLAN_AT" ]; then args+=(--plan-updated-at "$PLAN_AT"); fi
+  FACTS="$(tcli facts "\${args[@]}")"
+}
+# EVIDENCE PERSISTENCE (the only way trusted evidence reaches the remote). In a fresh authenticated repo: start
+# from the remote factory/<id> tip (or BASE_SHA when the branch does not exist), add every flat regular file of the
+# WORKSPACE evidence folder (no symlinks, no subdirectories, names matching the evidence-name rule, at most 5 MiB
+# each) via hash-object + update-index, write the tree and, when it differs (or a file changed since $2, the pre-run
+# tip), commit it as factory-bot with the real current date and push with a lease on the observed tip. The
+# workspace branch is then moved (mixed reset: work tree untouched) to the pushed commit, so the agent's next
+# next push of the PR branch fast-forwards. Each persisted file is also staged for the evidence artifact.
+FLAT_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'
+persist_evidence() {
+  local stage="$1" ref="$2" tip base idx tree commit f name blob old changed="" art msg
+  [ -d "$EV" ] && [ ! -L "$EV" ] || return 0
+  fresh_repo
+  tip="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
+  if [ -n "$tip" ]; then
+    fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
+    [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
+    base="$tip"
+  else
+    fetch_base || return 1
+    base="$BASE_SHA"
+  fi
+  if [ -z "$ref" ]; then ref="$base"; fi
+  fgit cat-file -e "$ref^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$ref" 2> /dev/null || ref="$base"
+  idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
+  art="$RUNNER_TEMP/factory-evidence-artifact/$ID"
+  mkdir -p "$art"
+  GIT_INDEX_FILE="$idx" fgit read-tree "$base" || return 1
+  for f in "$EV"/*; do
+    name="\${f##*/}"
+    if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
+    if ! [[ "$name" =~ $FLAT_RE ]] || [[ "$name" == *. ]] || [[ "$name" == *..* ]]; then
+      echo "::warning::evidence file skipped (invalid name)"
+      continue
+    fi
+    if [ -L "$f" ] || [ ! -f "$f" ]; then
+      echo "::warning::evidence $name skipped (not a regular file)"
+      continue
+    fi
+    if [ "$(stat -c %s -- "$f")" -gt 5242880 ]; then
+      echo "::warning::evidence $name skipped (larger than 5 MiB)"
+      continue
+    fi
+    blob="$(fgit hash-object -w --no-filters --stdin < "$f")" || return 1
+    GIT_INDEX_FILE="$idx" fgit update-index --add --cacheinfo "100644,$blob,$EV/$name" || return 1
+    cp -- "$f" "$art/$name" || true
+    old="$(fgit rev-parse -q --verify "$ref:$EV/$name" 2> /dev/null || true)"
+    if [ "$old" != "$blob" ]; then changed="$changed $name"; fi
+  done
+  tree="$(GIT_INDEX_FILE="$idx" fgit write-tree)" || return 1
+  if [ "$tree" = "$(fgit rev-parse "$base^{tree}")" ] && [ -z "$changed" ]; then
+    PERSISTED="$base"
+    return 0
+  fi
+  msg="factory: evidence for $ID ($stage)"
+  if [ -n "$changed" ]; then msg="$msg"$'\n\n'"Factory-Evidence-Changed:$changed"; fi
+  commit="$(printf '%s\n' "$msg" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \
+    GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tree" -p "$base")" || return 1
+  fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID" || return 1
+  PERSISTED="$commit"
+  tgit fetch -q --no-tags "$FR" "$commit" || return 1
+  tgit update-ref "refs/remotes/origin/factory/$ID" "$commit" || return 1
+  tgit reset -q --mixed "$commit" || return 1
 }
 comment() {
   COMMENTED=1
@@ -473,11 +592,15 @@ remote_check() {
   tip="$(ref_sha "$after" "refs/heads/factory/$ID")"
   if [ -n "$tip" ]; then
     fetch_base || OWN_BAD=1
-    if fgit fetch -q --no-tags --depth=1 "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip"; then
+    if fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip"; then
       fgit diff --quiet "$BASE_SHA" refs/remotes/tip -- "\${PROTECTED[@]}" || OWN_BAD=1
+      # The own branch only moves forward: a rewrite could drop trusted evidence commits (spec/plan timestamps).
+      if [ -n "$PRE_REMOTE_TIP" ] && ! fgit merge-base --is-ancestor "$PRE_REMOTE_TIP" refs/remotes/tip 2> /dev/null; then OWN_BAD=1; fi
     else
       OWN_BAD=1
     fi
+  elif [ -n "$PRE_REMOTE_TIP" ]; then
+    OWN_BAD=1
   fi
   [ -z "$REF_REPORT" ] && [ "$OWN_BAD" -eq 0 ] && [ "$REMOTE_UNREADABLE" -eq 0 ]
 }
@@ -553,7 +676,7 @@ run_harness() {
   result="$RUNS/run-$ITER-$stage.json"
   guard_before || return 1
   export FACTORY_STAGE="$stage"
-  FACTORY_PROMPT="Run the $skill skill for change $ID. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: $FACTORY_TICKET. Facts: $FACTS"
+  FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: $FACTORY_TICKET. Facts: $FACTS"
   # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
   set +e
   setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
@@ -576,9 +699,27 @@ run_harness() {
     fi
   fi
   if [ "$viol" -ne 0 ]; then return 1; fi
+  # The AUTHORITATIVE test-output.txt / test-result.json: the trusted CLI runs the configured test (and build)
+  # command with a minimal environment, overwriting anything the agent wrote. A failing test is recorded, not fatal.
+  if [ "$bad" -eq 0 ] && { [ "$stage" = build ] || [ "$stage" = verify ]; }; then
+    tcli run-tests --change "$ID" --config "$FACTORY_CONFIG" || echo "::warning::tests failed; recorded in test-result.json"
+  fi
+  if ! persist_evidence "$stage" "$PRE_REMOTE_TIP"; then
+    echo "::error::could not persist the evidence"
+    comment "Factory stopped: could not persist the evidence of stage $stage."
+    return 1
+  fi
   if [ "$bad" -ne 0 ]; then
     comment "Factory run failed at stage $stage (iteration $ITER). See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
     return 1
+  fi
+}
+# Trusted next-stage for the current facts. Sets STAGE.
+compute_stage() {
+  if [ -n "$PR" ]; then
+    STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG")"
+  else
+    STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --approvals '[]' --config "$FACTORY_CONFIG")"
   fi
 }
 `;
@@ -587,27 +728,34 @@ run_harness() {
 /**
  * Step `harness` of the run job: ONE step, a bounded loop (at most 6 iterations).
  *
- * Bootstrap (first iteration of a new change): \`facts\` and \`next-stage\` need meta.json, which only
- * \`evidence init\` writes. When it is absent the workflow classifies the change (paths/labels from the PR when one
- * exists, otherwise none, which yields the default tier; the agent can only raise it later) and runs
- * \`evidence init\` itself, so the tier comes from the default-branch config, not from the agent. Intake then
- * skips its own init (see factory-intake). With no PR yet, \`next-stage\` gets \`--approvals '[]'\`, which is
- * correct: nothing can be approved before a PR exists.
- *
- * Each iteration: find the PR (intake opens it), compute facts, ask next-stage, map the stage to a skill. The
- * await-* stages and done end the loop, deploy sets the job output stage=deploy and ends it. A stage that repeats
- * back to back made no progress and fails the job rather than burning budget.
+ * Each iteration: refresh the trusted CLI, find the PR, re-derive the effective tier (effective_tier: the first
+ * iteration of a new change runs `evidence init` with it), read the trusted spec/plan timestamps from the remote
+ * branch, compute facts and ask next-stage, then map the stage to a skill. After a run the workflow persists the
+ * evidence (persist_evidence) and, after an intake run with no PR yet, opens the PR itself. await-review requests the
+ * configured reviewers and posts one comment; the other await-* stages and done end the loop; deploy sets the job
+ * output stage=deploy. A stage that repeats back to back made no progress and fails the job.
  */
 export function runHarnessScript(command: string): string {
   return `${prelude(command)}
-if [ ! -f "$EV/meta.json" ]; then
-  if [ -n "$PR" ]; then
-    TIER="$(tcli classify --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG")"
-  else
-    TIER="$(tcli classify --config "$FACTORY_CONFIG")"
+# Opens the pull request after intake (trusted; the agent never needs gh pr create). Fixed title and body only.
+open_pr() {
+  [ -n "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" ] || return 0
+  gh pr create --head "factory/$ID" --base "$DEFAULT_BRANCH" --title "Factory change $ID" \
+    --body "Factory change $ID\${ISSUE:+ for #$ISSUE}. Tier: $TIER. Evidence: factory-evidence/$ID/." > /dev/null || return 1
+  PR="$(gh pr list --head "factory/$ID" --state open --json number --jq '.[0].number // empty')"
+  comment "Spec drafted (tier $TIER). A human with write access approves it by adding the label factory:spec-approved."
+}
+# await-review: request the configured reviewers (idempotent) and post the remaining human steps once.
+request_review() {
+  local who n
+  who="$(tcli validate-config --reviewers --config "$FACTORY_CONFIG")"
+  if [ -n "$who" ]; then gh pr edit "$PR" --add-reviewer "$who" > /dev/null || echo "::warning::could not request reviewers"; fi
+  n="$(gh pr view "$PR" --json comments --jq '[.comments[].body | select(contains("<!-- factory:await-review -->"))] | length' || echo 0)"
+  if [ "\${n:-0}" = "0" ]; then
+    comment "<!-- factory:await-review -->
+High-risk change verified. Remaining human steps: (1) a configured reviewer ($who) approves this pull request; (2) comment /factory to resume; (3) approve the protected environment for the deploy."
   fi
-  tcli evidence init --change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG"
-fi
+}
 FAILED=0
 DONE=0
 LAST=""
@@ -617,19 +765,21 @@ for i in 1 2 3 4 5 6; do
   if [ -z "$PR" ]; then
     PR="$(gh pr list --head "factory/$ID" --state open --json number --jq '.[0].number // empty')"
   fi
-  FACTS="$(tcli facts --change "$ID" --config "$FACTORY_CONFIG")"
-  TIER="$(tier_from_meta)"
-  if [ -n "$PR" ]; then
-    STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG")"
-  else
-    STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --approvals '[]' --config "$FACTORY_CONFIG")"
-  fi
-  echo "iteration $i: stage $STAGE"
+  effective_tier
+  evidence_times
+  compute_facts
+  compute_stage
+  echo "iteration $i: tier $TIER stage $STAGE"
   case "$STAGE" in
     draft-spec) SKILL=factory-intake ;;
     draft-plan) SKILL=factory-plan ;;
     build) SKILL=factory-build ;;
     verify) SKILL=factory-verify ;;
+    await-review)
+      request_review
+      DONE=1
+      break
+      ;;
     await-spec-approval | await-plan-approval | done)
       DONE=1
       break
@@ -656,6 +806,7 @@ for i in 1 2 3 4 5 6; do
     FAILED=1
     break
   fi
+  if [ "$STAGE" = draft-spec ] && [ -z "$PR" ]; then open_pr || { echo "::error::could not open the pull request"; FAILED=1; break; }; fi
 done
 if [ "$DONE" -eq 0 ] && [ "$FAILED" -eq 0 ]; then
   echo "::error::iteration cap reached"
@@ -666,14 +817,67 @@ exit "$FAILED"
 `;
 }
 
-/** Step `harness` of the deploy job: one run of factory-deploy inside the protected environment. */
+/** Trusted pre-deploy checks shared by the deploy job's steps: the stage must be deploy and the evidence complete. */
+const DEPLOY_CHECKS = `[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
+extract_trusted
+effective_tier
+evidence_times
+compute_facts
+compute_stage
+if [ "$STAGE" != deploy ]; then
+  echo "::error::next-stage is $STAGE, not deploy; refusing"
+  exit 1
+fi
+tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CONFIG"
+`;
+
+/**
+ * Step `predeploy` of the deploy job (trusted, no secrets): stage and evidence checks first; sets the step output
+ * need_agent=1 when the pre-deploy checkpoint is missing, so the agent step runs only to record it.
+ */
+export function predeployScript(): string {
+  return `${prelude('false')}
+${DEPLOY_CHECKS}if tcli checkpoint check --change "$ID" --before deploy > /dev/null; then
+  echo "need_agent=0" >> "$GITHUB_OUTPUT"
+else
+  echo "need_agent=1" >> "$GITHUB_OUTPUT"
+fi
+`;
+}
+
+/** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
 export function deployHarnessScript(command: string): string {
   return `${prelude(command)}
 [ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
-FACTS="$(tcli facts --change "$ID" --config "$FACTORY_CONFIG")"
-TIER="$(tier_from_meta)"
+effective_tier
+evidence_times
+compute_facts
 ITER=1
-export FACTORY_STAGE=deploy
 run_harness deploy factory-deploy
+extract_trusted
+if ! tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CONFIG"; then
+  comment "Factory stopped: the pre-deploy checkpoint was not recorded."
+  exit 1
+fi
+`;
+}
+
+/**
+ * Step \`deploy\` of the deploy job (trusted): re-checks, then runs the trusted \`deploy\` with FACTORY_DEPLOY_ALLOWED=1
+ * and without GH_TOKEN (the deploy command sees only the deploy.secrets environment secrets), then persists deploy.json.
+ */
+export function deployStepScript(): string {
+  return `${prelude('false')}
+${DEPLOY_CHECKS}tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CONFIG"
+set +e
+( unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR; FACTORY_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --config "$FACTORY_CONFIG" )
+DRC=$?
+set -e
+if ! persist_evidence deploy ""; then
+  comment "Factory: the deploy ran (exit $DRC) but deploy.json could not be persisted. See the workflow logs."
+  exit 1
+fi
+if [ "$DRC" -eq 0 ]; then comment "Factory: deployed (see factory-evidence/$ID/deploy.json)."; else comment "Factory: the deploy failed (exit $DRC); see factory-evidence/$ID/deploy.json."; fi
+exit "$DRC"
 `;
 }
