@@ -22,7 +22,7 @@ The run never waits. Questions for the requester are posted as PR/issue comments
 1. Resume check. The workflow passes the PR number (`<n>`), change id (`<id>`) and run facts (`<json>`) in the run prompt. A brand-new ticket has no PR yet: skip `next-stage` and start at draft-spec. Otherwise run `node .factory/factory.mjs next-stage --pr <n> --tier <tier> --facts <json>`; if the stage is not `draft-spec`, stop and follow the skill for that stage.
 2. Read the ticket, linked issues and repo context (README, AGENTS.md, existing specs).
 3. Draft `spec.md`: problem, goals, non-goals, acceptance criteria written as testable statements, assumptions, open questions, risks.
-4. Open a PR on a new branch named `factory/<change-id>` containing `spec.md` (use `gh pr create`). Never push to the default branch.
+4. Open a PR on a new branch named `factory/<change-id>` containing `spec.md` (use `gh pr create`, without `--draft`: the PR is opened non-draft). Never push to the default branch.
 5. Classify risk: `node .factory/factory.mjs classify --paths <a,b> --labels <x,y>` with the paths the change is expected to touch and the ticket labels. It prints the tier (`low`, `medium` or `high`). Put the tier in the PR description. You may only raise the tier, never lower it.
 6. Initialise evidence: `node .factory/factory.mjs evidence init --change <id> --tier <tier>`. Store the spec as evidence: `node .factory/factory.mjs evidence write --change <id> --name spec.md --from spec.md`. Evidence files are never written any other way; the command scrubs secrets.
 7. Record checkpoint `pre-design` BEFORE moving on. Consult the advisor with `/advisor` where the harness supports it, giving it the spec and the risks.

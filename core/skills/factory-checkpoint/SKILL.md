@@ -14,14 +14,14 @@ Follow `superpowers:requesting-code-review` for the reviewer fallback. Use it wh
 - `pre-design`: is the problem understood and the proposed spec scope right, with nothing important missing or assumed?
 - `post-plan`: does `plan.md` cover every spec requirement in a sensible order, with tests first and no risky gaps?
 - `stuck`: given this failure and the two fixes tried, what is the likely cause and the next thing to try?
-- `pre-done`: given the test output, `review.md` and `security.md`, is this change complete and safe to mark ready?
+- `pre-done`: given the test output, `review.md` and `security.md`, is this change complete and safe for human review?
 - `pre-deploy`: is the verified evidence complete and is anything about this deploy risky or irreversible?
 
 ## Steps
 
 1. On a harness with native advisor support, consult `/advisor` with the specific question for this checkpoint plus the artefact (spec, plan, diff summary or failure), nothing more.
 2. Record the answer: `node .factory/factory.mjs checkpoint record --change <id> --id <ckpt> --source advisor --summary "<text>"`.
-3. On any advisor error, timeout, unavailability or empty answer, first record `node .factory/factory.mjs checkpoint record --change <id> --id <ckpt> --source advisor --advisor-error "<message>"` with a non-empty message. Then run the `reviewer` subagent on the strongest model the plan allows, give it the same question and artefact, and record `node .factory/factory.mjs checkpoint record --change <id> --id <ckpt> --source reviewer-subagent --summary "<text>"`.
+3. On any advisor error, timeout, unavailability or empty answer, first record `node .factory/factory.mjs checkpoint record --change <id> --id <ckpt> --source advisor --advisor-error "<message>"` with a non-empty message. Then run the `reviewer` subagent on the strongest model the harness plan allows (`factory.yaml` advisor.model if set), give it the same question and artefact, and record `node .factory/factory.mjs checkpoint record --change <id> --id <ckpt> --source reviewer-subagent --summary "<text>"`.
 4. An advisor error is never a silent skip: the checkpoint stays unsatisfied until the advisor or the reviewer subagent has answered and been recorded.
 5. If the advisor or reviewer says STOP or raises a blocking concern, do not proceed: comment on the PR with the concern and end the run.
 6. On harnesses without a native advisor (Copilot, Cursor) go straight to the `reviewer` subagent and record `--source reviewer-subagent`.

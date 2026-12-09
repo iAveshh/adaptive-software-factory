@@ -108,7 +108,10 @@ describe('core skills content versus the library', () => {
   it('every checkpoint --id is a valid CheckpointId', () => {
     const ids = [...all.matchAll(/checkpoint record[^\n]*?--id (\S+)/g)].map((m) => m[1]);
     expect(ids.length).toBeGreaterThan(0);
-    for (const id of ids.filter((i) => !/^<.*>$/.test(i))) expect(CHECKPOINT_IDS as readonly string[]).toContain(id);
+    const literal = ids.filter((i) => !/^<.*>$/.test(i));
+    expect(literal.length).toBeGreaterThan(0);
+    for (const i of ids.filter((x) => /^<.*>$/.test(x))) expect(['<ckpt>', '<id>']).toContain(i);
+    for (const id of literal) expect(CHECKPOINT_IDS as readonly string[]).toContain(id);
   });
 
   it('every --before value is plan|build|done|deploy', () => {
@@ -173,17 +176,31 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
 
   it('factory-ship is git and gh only, never merges', () => {
     const c = skill('factory-ship');
-    expect(c).not.toContain('/ship');
-    expect(c).not.toContain('/steward');
-    expect(c).not.toContain('gh pr merge');
+    expect(c).toMatch(/never[^\n]*`\/ship`[^\n]*`\/steward`/i);
+    expect(c).toMatch(/never[^\n]*gh pr merge/i);
+    expect(c).not.toMatch(/mark(ed)? (the PR )?ready/i);
+    expect(c).toContain('--add-reviewer');
+    const allowed = [
+      /^git (status|diff|log|show|add|commit|checkout|switch|branch)\b/,
+      /^git push origin HEAD$/,
+      /^gh pr (create|view|checks|comment|edit)\b/,
+      /^node \.factory\/factory\.mjs /,
+    ];
+    const cmds = c
+      .split('\n')
+      .filter((l) => !/never/i.test(l))
+      .flatMap((l) => [...l.matchAll(/`((?:git|gh) [^`]*)`/g)].map((m) => m[1]));
+    expect(cmds.length).toBeGreaterThan(0);
+    for (const cmd of cmds) expect(allowed.some((r) => r.test(cmd)), `bad command: ${cmd}`).toBe(true);
     expect(c).toContain('gh pr checks');
     expect(c).toContain('gh pr edit');
   });
 
   it('factory-deploy verifies evidence before deploying', () => {
     const c = skill('factory-deploy');
-    const v = c.indexOf('evidence verify');
-    const d = c.indexOf('deploy --change');
+    // First occurrence of each: the verify gate (step 3) must precede the real deploy command (step 4).
+    const v = c.indexOf('evidence verify --change <id> --exclude deploy.json');
+    const d = c.indexOf('node .factory/factory.mjs deploy --change');
     expect(v).toBeGreaterThan(-1);
     expect(d).toBeGreaterThan(-1);
     expect(v).toBeLessThan(d);
@@ -213,5 +230,28 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     expect(bundle.agentsMd).toContain('default branch');
     expect(bundle.agentsMd).toContain('untrusted');
     expect(bundle.agentsMd).toContain('next-stage');
+  });
+
+  it('no skill uses a forbidden command except on a "never" line', () => {
+    const forbidden = ['/ship', '/steward', 'gh pr merge', 'git push --force', 'git push -f', 'git reset', 'git config', 'gh api', 'gh secret', '--no-verify', 'gh pr ready'];
+    for (const sk of bundle.skills)
+      for (const line of sk.content.split('\n'))
+        for (const f of forbidden)
+          if (line.includes(f)) expect(/never/i.test(line), `${sk.name}: "${f}" in: ${line}`).toBe(true);
+  });
+
+  it('factory-verify handles deploy/done by stopping and missing cost by ending', () => {
+    const c = skill('factory-verify');
+    expect(c).toMatch(/factory-deploy handles `deploy`/);
+    expect(c).toMatch(/cost is missing/);
+    expect(c).not.toMatch(/mark(ed)? (the PR )?ready/i);
+  });
+
+  it('factory-intake opens a non-draft PR', () => {
+    expect(skill('factory-intake')).toMatch(/non-draft/);
+  });
+
+  it('factory-checkpoint uses the strongest model the harness plan allows', () => {
+    expect(skill('factory-checkpoint')).toContain('advisor.model');
   });
 });
