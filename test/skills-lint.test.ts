@@ -18,6 +18,43 @@ function frontmatter(content: string): Record<string, string> {
   return out;
 }
 
+const FORBIDDEN = [
+  '/ship', '/steward', 'gh pr merge', 'git push --force', 'git push -f', 'git reset', 'git config',
+  'gh api', 'gh secret', '--no-verify', 'gh pr ready', 'gh pr review', '--add-label', '--remove-label',
+  'git push origin HEAD:', 'git push --delete',
+];
+
+// Split into [heading, text] sections; text before the first heading has heading ''.
+function sections(content: string): { heading: string; lines: string[] }[] {
+  const out = [{ heading: '', lines: [] as string[] }];
+  for (const line of content.split('\n')) {
+    if (/^## /.test(line)) out.push({ heading: line.trim(), lines: [] });
+    else out[out.length - 1].lines.push(line);
+  }
+  return out;
+}
+
+// A forbidden string is allowed only on a "- Never ..." bullet inside "## Never", after the word Never.
+function forbiddenViolations(content: string): string[] {
+  const bad: string[] = [];
+  for (const sec of sections(content))
+    for (const line of sec.lines)
+      for (const f of FORBIDDEN) {
+        const at = line.indexOf(f);
+        if (at < 0) continue;
+        const never = /^- Never\b/.test(line) ? line.search(/\bNever\b/) : -1;
+        if (!(sec.heading === '## Never' && never >= 0 && at > never)) bad.push(`${f} in: ${line}`);
+      }
+  return bad;
+}
+
+function backtickedCommands(content: string): string[] {
+  return sections(content)
+    .filter((sec) => sec.heading !== '## Never')
+    .flatMap((sec) => sec.lines)
+    .flatMap((l) => [...l.matchAll(/`((?:git|gh) [^`]*)`/g)].map((m) => m[1]));
+}
+
 const skill = (name: string): string => {
   const s = bundle.skills.find((x) => x.name === name);
   if (!s) throw new Error(`missing skill ${name}`);
@@ -180,18 +217,6 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     expect(c).toMatch(/never[^\n]*gh pr merge/i);
     expect(c).not.toMatch(/mark(ed)? (the PR )?ready/i);
     expect(c).toContain('--add-reviewer');
-    const allowed = [
-      /^git (status|diff|log|show|add|commit|checkout|switch|branch)\b/,
-      /^git push origin HEAD$/,
-      /^gh pr (create|view|checks|comment|edit)\b/,
-      /^node \.factory\/factory\.mjs /,
-    ];
-    const cmds = c
-      .split('\n')
-      .filter((l) => !/never/i.test(l))
-      .flatMap((l) => [...l.matchAll(/`((?:git|gh) [^`]*)`/g)].map((m) => m[1]));
-    expect(cmds.length).toBeGreaterThan(0);
-    for (const cmd of cmds) expect(allowed.some((r) => r.test(cmd)), `bad command: ${cmd}`).toBe(true);
     expect(c).toContain('gh pr checks');
     expect(c).toContain('gh pr edit');
   });
@@ -232,12 +257,33 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     expect(bundle.agentsMd).toContain('next-stage');
   });
 
-  it('no skill uses a forbidden command except on a "never" line', () => {
-    const forbidden = ['/ship', '/steward', 'gh pr merge', 'git push --force', 'git push -f', 'git reset', 'git config', 'gh api', 'gh secret', '--no-verify', 'gh pr ready'];
+  it('no skill uses a forbidden command outside a Never bullet', () => {
+    for (const sk of bundle.skills) expect(forbiddenViolations(sk.content), sk.name).toEqual([]);
+  });
+
+  it('the forbidden-command checker is strict', () => {
+    expect(forbiddenViolations('Never mind; run `git reset --hard`').length).toBe(1);
+    expect(forbiddenViolations('nevertheless `gh api`').length).toBe(1);
+    expect(forbiddenViolations('## Never\n\nNever mind `git reset`').length).toBe(1);
+    expect(forbiddenViolations('## Never\n\n- Run `git reset` never').length).toBe(1);
+    expect(forbiddenViolations('## Never\n\n- Never run `git reset --hard` or `gh api`\n\n## Other\n\n- Never `gh api`').length).toBe(1);
+    expect(forbiddenViolations('## Never\n\n- Never run `git reset --hard` or `gh api`\n')).toEqual([]);
+  });
+
+  it('every backticked git/gh command outside a Never section is on the allow list', () => {
+    const allowed = [
+      /^git (status|diff|log|show|add|commit|checkout|switch|branch)\b/,
+      /^git push origin HEAD$/,
+      /^gh pr (create|view|checks|comment|edit)\b/,
+    ];
     for (const sk of bundle.skills)
-      for (const line of sk.content.split('\n'))
-        for (const f of forbidden)
-          if (line.includes(f)) expect(/never/i.test(line), `${sk.name}: "${f}" in: ${line}`).toBe(true);
+      for (const cmd of backtickedCommands(sk.content))
+        expect(allowed.some((r) => r.test(cmd)), `${sk.name}: bad command: ${cmd}`).toBe(true);
+  });
+
+  it('no skill or AGENTS.md says to mark a PR ready', () => {
+    for (const [n, c] of [...bundle.skills.map((x) => [x.name, x.content] as const), ['AGENTS.md', bundle.agentsMd] as const])
+      expect(c, n).not.toMatch(/mark the PR ready|mark ready|ready for review/i);
   });
 
   it('factory-verify handles deploy/done by stopping and missing cost by ending', () => {

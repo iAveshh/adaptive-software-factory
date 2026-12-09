@@ -21,7 +21,7 @@ Order: `draft-spec`, `await-spec-approval`, `draft-plan`, `await-plan-approval`,
 - `factory-build`: implement the approved plan, tests first.
 - `factory-verify`: tests, review, security review, evidence.
 - `factory-checkpoint`: record a checkpoint via advisor or reviewer.
-- `factory-ship`: push, check CI, mark the PR ready.
+- `factory-ship`: push, check CI, request the human reviewer.
 - `factory-deploy`: deploy in the protected environment.
 
 The `reviewer` agent gives independent APPROVE, CONCERNS or STOP verdicts.
