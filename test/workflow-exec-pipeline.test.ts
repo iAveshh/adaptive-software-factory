@@ -163,6 +163,11 @@ case "$FACTORY_STAGE" in
       $F evidence write --change "$ID" --name plan.md --from "$T" > /dev/null
     fi
     if [ -n "\${AGENT_ADD_LABEL:-}" ]; then gh pr edit 5 --add-label factory:plan-approved; fi
+    if [ "\${AGENT_SNEAK_PLAN:-}" = symlink ]; then printf '# Plan\\n\\nswapped after approval\\n' > other-plan.md; rm "factory-evidence/$ID/plan.md"; ln -s ../../other-plan.md "factory-evidence/$ID/plan.md"; fi
+    if [ "\${AGENT_SNEAK_PLAN:-}" = big ]; then { printf '# Plan\\n\\nswapped after approval\\n'; head -c 6000000 /dev/zero | tr '\\0' 'a'; } > "factory-evidence/$ID/plan.md"; fi
+    if [ -n "\${AGENT_SNEAK_PLAN:-}" ]; then
+      git add -A && GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -qm "backdated plan" && git push -q origin HEAD
+    fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
     ;;
   deploy)
@@ -540,6 +545,19 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(d.rc, d.out).toBe(0);
     expect(readFileSync(join(d.ws, 'src/feature.js'), 'utf8')).toBe('module.exports = 1;\n');
     expect(existsSync(join(d.ws, 'untracked-extra.js'))).toBe(false);
+  });
+
+  it.each(['symlink', 'big'])('C: a %s plan.md pushed after approval in a backdated commit cannot keep the stale approval', (kind) => {
+    const p = pipeline(`sneak-${kind}`);
+    const j3 = toVerified(p, { AGENT_SNEAK_PLAN: kind });
+    expect(j3.rc, j3.out).not.toBe(0);
+    expect(j3.stage).toBe('');
+    expect(j3.out).toMatch(/plan\.md is a symlink|plan\.md is not a regular file|plan\.md is larger than/);
+    // The next job reads the agent's commit from the remote and still refuses to treat the approval as fresh.
+    const j4 = p.job('run', COMMENT);
+    expect(j4.stage).toBe('');
+    expect(j4.out).not.toContain('stage deploy');
+    expect(j4.out).not.toContain('stage verify');
   });
 
   it('negative: bot and triage-role approvals are ignored', () => {

@@ -362,12 +362,32 @@ path_time() {
   t="$({ fgit log --format=%ct refs/remotes/tip -- "$EV/$1"; fgit log -E --format=%ct --grep="^Factory-Evidence-Changed:.* $1( |\$)" refs/remotes/tip; } | sort -n | tail -1)"
   if [ -n "$t" ]; then date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ; fi
 }
+# spec.md / plan.md on the remote tip must be absent or a regular file of at most 5 MiB: a symlink, directory or
+# oversized file is never persisted (so never named in a trusted trailer) and would hide a change behind a
+# backdated agent commit. Returns 1 (fail closed) otherwise.
+spec_plan_ok() {
+  local n meta mode type blob
+  for n in spec.md plan.md; do
+    meta="$(fgit ls-tree refs/remotes/tip -- "$EV/$n")" || return 1
+    [ -n "$meta" ] || continue
+    read -r mode type blob <<< "\${meta%%$'\t'*}"
+    if [ "$type" != blob ] || { [ "$mode" != 100644 ] && [ "$mode" != 100755 ]; }; then
+      echo "::error::$n on the remote branch is not a regular file"
+      return 1
+    fi
+    if [ "$(fgit cat-file -s "$blob")" -gt 5242880 ]; then
+      echo "::error::$n on the remote branch is larger than 5 MiB"
+      return 1
+    fi
+  done
+}
 evidence_times() {
   SPEC_AT=""
   PLAN_AT=""
   fresh_repo
   if [ -n "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" ]; then
     fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
+    spec_plan_ok || { comment "Factory stopped: spec.md or plan.md on the branch is a symlink, not a regular file, or larger than 5 MiB."; return 1; }
     SPEC_AT="$(path_time spec.md)"
     PLAN_AT="$(path_time plan.md)"
   fi
@@ -389,8 +409,13 @@ compute_facts() {
 # next push of the PR branch fast-forwards. Each persisted file is also staged for the evidence artifact.
 FLAT_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'
 persist_evidence() {
-  local stage="$1" ref="$2" tip base idx tree commit f name blob old changed="" art msg
-  [ -d "$EV" ] && [ ! -L "$EV" ] || return 0
+  local stage="$1" ref="$2" tip base idx tree commit f name blob old changed="" art msg n
+  # A symlinked evidence folder (or factory-evidence) is refused: its files would come from elsewhere.
+  if [ -L factory-evidence ] || [ -L "$EV" ]; then
+    echo "::error::the evidence folder is a symlink"
+    return 1
+  fi
+  [ -d "$EV" ] || return 0
   fresh_repo
   tip="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
   if [ -n "$tip" ]; then
@@ -414,6 +439,12 @@ persist_evidence() {
       echo "::warning::evidence file skipped (invalid name)"
       continue
     fi
+    # spec.md and plan.md are approval-gated: one that cannot be persisted fails the persist (never skipped).
+    if [ "$name" = spec.md ] || [ "$name" = plan.md ]; then
+      if [ -L "$f" ]; then echo "::error::evidence $name is a symlink"; return 1; fi
+      if [ ! -f "$f" ]; then echo "::error::evidence $name is not a regular file"; return 1; fi
+      if [ "$(stat -c %s -- "$f")" -gt 5242880 ]; then echo "::error::evidence $name is larger than 5 MiB"; return 1; fi
+    fi
     if [ -L "$f" ] || [ ! -f "$f" ]; then
       echo "::warning::evidence $name skipped (not a regular file)"
       continue
@@ -432,6 +463,13 @@ persist_evidence() {
     old="$(fgit rev-parse -q --verify "$ref:$EV/$name" 2> /dev/null || true)"
     if [ "$old" != "$blob" ]; then changed="$changed $name"; fi
   done
+  # Evidence files changed ON THE REMOTE since the pre-run tip (agent pushes, skipped files included) are named in
+  # the trailer too, so their trusted time is this commit's real date whatever date the agent's commit carries.
+  while IFS= read -r n; do
+    n="\${n#"$EV/"}"
+    [ -n "$n" ] || continue
+    case " $changed " in *" $n "*) ;; *) changed="$changed $n" ;; esac
+  done < <(fgit diff --name-only "$ref" "$base" -- "$EV/" | { grep -E "^$EV/[^/]+\$" || true; })
   tree="$(GIT_INDEX_FILE="$idx" fgit write-tree)" || return 1
   if [ "$tree" = "$(fgit rev-parse "$base^{tree}")" ] && [ -z "$changed" ]; then
     PERSISTED="$base"
@@ -818,7 +856,8 @@ run_harness() {
   if [ "$stage" = build ] || [ "$stage" = verify ]; then
     trusted_tests || echo "::warning::tests failed or produced no result; recorded in test-result.json"
   fi
-  if ! persist_evidence "$stage" "$PRE_REMOTE_TIP"; then
+  # A branch created by this run is compared with BASE_SHA, so everything the agent pushed is named in the trailer.
+  if ! persist_evidence "$stage" "\${PRE_REMOTE_TIP:-$BASE_SHA}"; then
     echo "::error::could not persist the evidence"
     comment "Factory stopped: could not persist the evidence of stage $stage."
     return 1

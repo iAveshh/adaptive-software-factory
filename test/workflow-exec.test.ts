@@ -146,6 +146,13 @@ describe('executed workflow scripts', () => {
     expect(logOf(s)).toContain('gh auth setup-git');
   });
 
+  it('(C) persist fails on a symlinked evidence folder; nothing is pushed from it', () => {
+    const s = scenario('evlink', 'real', 'mkdir -p "$RUNNER_TEMP/elsewhere"; cp -r factory-evidence/issue-1/. "$RUNNER_TEMP/elsewhere/"; echo spec > "$RUNNER_TEMP/elsewhere/spec.md"; rm -rf factory-evidence/issue-1; ln -s "$RUNNER_TEMP/elsewhere" factory-evidence/issue-1; cat "$FIXTURE"');
+    expect(s.run('run')).not.toBe(0);
+    expect(s.out()).toContain('the evidence folder is a symlink');
+    expect(remoteRef(s)).toBe('');
+  });
+
   it('(i-copilot) a stub copilot prints one JSONL line: job passes, cost recorded as unreported', () => {
     const s = scenario('fresh-cp', 'real',
       'echo "copilot $*" >> "$LOG"; mkdir -p factory-evidence/issue-1; echo spec > factory-evidence/issue-1/spec.md; echo \'{"type":"assistant.message","content":"ok"}\'',
