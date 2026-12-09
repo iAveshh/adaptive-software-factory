@@ -1,0 +1,28 @@
+import type { FactoryConfig, Harness } from '../config/schema.js';
+
+export interface InstallFile { path: string; content: string }
+
+export interface CoreBundle {
+  skills: { name: string; content: string }[];
+  agents: { name: string; content: string }[];
+  agentsMd: string;
+}
+
+export interface HeadlessOpts {
+  cwd: string;
+  model?: string;
+  advisorEnabled: boolean;
+  maxTurns?: number;
+  maxBudgetUsd?: number;
+  allowedBashPrefixes?: string[];
+}
+
+export interface HarnessAdapter {
+  id: Harness;
+  advisor: 'native' | 'fallback';
+  minVersion: string | null;
+  ciSecretName: string;
+  headless(prompt: string, opts: HeadlessOpts): { command: string; args: string[]; env: Record<string, string> };
+  parseRun(stdout: string): { costUsd: number | null; raw: string; isError: boolean };
+  installFiles(core: CoreBundle, config: FactoryConfig): InstallFile[];
+}

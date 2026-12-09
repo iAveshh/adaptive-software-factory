@@ -1,7 +1,7 @@
-// NOTE: test/fixtures/claude-run.json is HAND-WRITTEN, and the `total_cost_usd`
-// field name is UNVERIFIED against a real `claude -p --output-format json` run
-// (the claude CLI was not installed when this was written). Confirm both during
-// the owner-run Phase 1 acceptance.
+// NOTE: test/fixtures/claude-run.json is HAND-WRITTEN. The field name
+// `total_cost_usd` and the top-level result-object shape are CONFIRMED against a
+// real claude 2.1.319 error-run (fixture claude-run-real-error.json); a
+// successful-run value remains unseen.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';

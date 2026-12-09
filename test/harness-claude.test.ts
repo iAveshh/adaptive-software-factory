@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadCoreBundle } from '../src/harness/bundle.js';
+import { getAdapter, compareVersions } from '../src/harness/index.js';
+import { FACTORY_CLI } from '../src/harness/claude-code.js';
+import { factoryConfigSchema } from '../src/config/schema.js';
+
+const coreDir = new URL('./fixtures/core-mini', import.meta.url).pathname;
+const fx = (n: string) => readFileSync(new URL(`./fixtures/${n}`, import.meta.url), 'utf8');
+const config = factoryConfigSchema.parse({
+  client: 'c', harness: 'claude-code',
+  stack: { language: 'ts', testCommand: 'npm test' },
+  codeHost: { kind: 'github', defaultBranch: 'main' },
+  deploy: { adapter: 'command', command: 'echo', environment: 'prod' },
+  advisor: { enabled: true, model: 'opus' },
+});
+const adapter = getAdapter('claude-code');
+
+describe('loadCoreBundle', () => {
+  it('reads sorted skills, agents and AGENTS.md', () => {
+    const b = loadCoreBundle(coreDir);
+    expect(b.skills.map((s) => s.name)).toEqual(['alpha', 'beta']);
+    expect(b.agents.map((s) => s.name)).toEqual(['reviewer']);
+    expect(b.agentsMd).toContain('Mini AGENTS');
+  });
+  it('throws when AGENTS.md is missing', () => {
+    const d = mkdtempSync(join(tmpdir(), 'core-'));
+    mkdirSync(join(d, 'skills'));
+    try { expect(() => loadCoreBundle(d)).toThrow(/AGENTS\.md/); } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+});
+
+describe('compareVersions', () => {
+  it('compares', () => {
+    expect(compareVersions('2.1.260', '2.1.259')).toBe(1);
+    expect(compareVersions('2.1.259', '2.1.260')).toBe(-1);
+    expect(compareVersions('2.1.300', '2.1.300')).toBe(0);
+    expect(compareVersions('2.10.0', '2.9.9')).toBe(1);
+  });
+  it('tolerates trailing text', () => {
+    expect(compareVersions('2.1.319 (Claude Code)', '2.1.300')).toBe(1);
+  });
+  it('throws on garbage', () => {
+    expect(() => compareVersions('abc', '1.0.0')).toThrow();
+  });
+});
+
+describe('getAdapter', () => {
+  it('throws for unimplemented', () => {
+    expect(() => getAdapter('copilot')).toThrow('adapter not implemented: copilot');
+    expect(() => getAdapter('cursor')).toThrow('adapter not implemented: cursor');
+  });
+  it('claude values', () => {
+    expect(adapter.id).toBe('claude-code');
+    expect(adapter.advisor).toBe('native');
+    expect(adapter.minVersion).toBe('2.1.300');
+    expect(adapter.ciSecretName).toBe('ANTHROPIC_API_KEY');
+  });
+});
+
+describe('headless', () => {
+  const prompt = 'do it; rm -rf / "quoted"';
+  it('builds args', () => {
+    const r = adapter.headless(prompt, { cwd: '/x', advisorEnabled: true, model: 'sonnet', allowedBashPrefixes: ['npm test'] });
+    expect(r.command).toBe('claude');
+    expect(r.args.slice(0, 6)).toEqual(['-p', prompt, '--output-format', 'json', '--permission-mode', 'dontAsk']);
+    expect(r.args).not.toContain('--bare');
+    const allowed = r.args[r.args.indexOf('--allowedTools') + 1]!;
+    for (const t of ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git *)', 'Bash(gh *)', 'Bash(node .factory/factory.mjs *)', 'Bash(npm test *)']) {
+      expect(allowed).toContain(t);
+    }
+    expect(r.args[r.args.indexOf('--max-turns') + 1]).toBe('60');
+    expect(r.args[r.args.indexOf('--max-budget-usd') + 1]).toBe('10');
+    expect(r.args[r.args.indexOf('--model') + 1]).toBe('sonnet');
+    expect(r.args.filter((a) => a === prompt)).toHaveLength(1);
+    expect(r.env).toEqual({});
+  });
+  it('overrides and advisor off', () => {
+    const r = adapter.headless('p', { cwd: '/x', advisorEnabled: false, maxTurns: 5, maxBudgetUsd: 2 });
+    expect(r.env).toEqual({ CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' });
+    expect(r.args).not.toContain('--model');
+    expect(r.args[r.args.indexOf('--max-turns') + 1]).toBe('5');
+    expect(r.args[r.args.indexOf('--max-budget-usd') + 1]).toBe('2');
+    expect(JSON.stringify(r.env)).not.toMatch(/ANTHROPIC_API_KEY/);
+  });
+});
+
+describe('parseRun', () => {
+  it('success fixture', () => {
+    const r = adapter.parseRun(fx('claude-run.json'));
+    expect(r).toMatchObject({ costUsd: 0.0123, isError: false });
+    expect(r.raw).toBe(fx('claude-run.json'));
+  });
+  it('real error fixture', () => {
+    expect(adapter.parseRun(fx('claude-run-real-error.json'))).toMatchObject({ costUsd: 0, isError: true });
+  });
+  it('unparseable', () => {
+    expect(adapter.parseRun('not json')).toMatchObject({ costUsd: null, isError: true });
+  });
+});
+
+describe('installFiles', () => {
+  const files = adapter.installFiles(loadCoreBundle(coreDir), config);
+  const get = (p: string) => files.find((f) => f.path === p)?.content;
+  it('emits skills, agents, memory files', () => {
+    expect(get('.claude/skills/alpha/SKILL.md')).toContain('Alpha');
+    expect(get('.claude/skills/beta/SKILL.md')).toContain('Beta');
+    expect(get('.claude/agents/reviewer.md')).toContain('Reviewer');
+    expect(get('CLAUDE.md')).toMatch(/^@AGENTS\.md\s*$/);
+    expect(get('AGENTS.md')).toContain('Mini AGENTS');
+  });
+  it('settings has hooks and advisorModel', () => {
+    const s = JSON.parse(get('.claude/settings.json')!);
+    expect(s.advisorModel).toBe('opus');
+    expect(FACTORY_CLI).toBe('node .factory/factory.mjs');
+    expect(s.hooks.Stop).toEqual([{ hooks: [{ type: 'command', command: `${FACTORY_CLI} checkpoint check --before done` }] }]);
+    expect(s.hooks.PreToolUse).toEqual([{ matcher: 'Bash', hooks: [{ type: 'command', command: `${FACTORY_CLI} checkpoint check --before deploy` }] }]);
+  });
+  it('omits advisorModel when disabled or unset', () => {
+    for (const advisor of [{ enabled: false, model: 'opus' }, { enabled: true }]) {
+      const c = { ...config, advisor };
+      const f = adapter.installFiles(loadCoreBundle(coreDir), c).find((x) => x.path === '.claude/settings.json')!;
+      expect('advisorModel' in JSON.parse(f.content)).toBe(false);
+    }
+  });
+  it('paths relative posix no ..', () => {
+    for (const f of files) {
+      expect(f.path.startsWith('/')).toBe(false);
+      expect(f.path).not.toContain('\\');
+      expect(f.path.split('/')).not.toContain('..');
+    }
+  });
+});
