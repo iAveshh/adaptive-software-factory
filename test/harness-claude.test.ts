@@ -80,6 +80,12 @@ describe('headless', () => {
     expect(r.args.filter((a) => a === prompt)).toHaveLength(1);
     expect(r.env).toEqual({});
   });
+  it('default allowedTools is exactly the narrow list', () => {
+    const r = adapter.headless('p', { cwd: '/x', advisorEnabled: true });
+    expect(r.args[r.args.indexOf('--allowedTools') + 1]).toBe(
+      'Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git switch *),Bash(git branch *),Bash(git push origin HEAD),Bash(gh pr create *),Bash(gh pr view *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh pr edit *),Bash(node .factory/factory.mjs *)',
+    );
+  });
   it('overrides and advisor off', () => {
     const r = adapter.headless('p', { cwd: '/x', advisorEnabled: false, maxTurns: 5, maxBudgetUsd: 2 });
     expect(r.env).toEqual({ CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' });
@@ -91,7 +97,7 @@ describe('headless', () => {
 });
 
 describe('allowedBashPrefixes validation', () => {
-  it.each([[''], ['  '], ['a,b'], ['a(b'], ['a)b']])('rejects %j', (bad) => {
+  it.each([[''], ['  '], ['*'], ['npm*'], ['a,b'], ['a(b'], ['a)b']])('rejects %j', (bad) => {
     expect(() => adapter.headless('p', { cwd: '/x', advisorEnabled: true, allowedBashPrefixes: [bad] })).toThrow();
   });
 });

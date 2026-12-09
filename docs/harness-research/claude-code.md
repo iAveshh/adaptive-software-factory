@@ -164,6 +164,8 @@ General rule (headless): user-invoked skills and custom commands work when the p
 - Version check output format string: UNVERIFIED against docs.
 - Permission-rule path syntax for `Edit`/`Write` (needed for `--disallowedTools` denying `.claude/settings.json`, `.claude/**`, `.factory/**`): UNVERIFIED, not in the researched sections; not emitted.
 - Hook `timeout` units and `stop_hook_active` field: UNVERIFIED.
+- Exact-match semantics of the allow rule `Bash(git push origin HEAD)` (whether it blocks `git push --force origin HEAD`): UNVERIFIED.
+- Task 15 precondition: client default-branch protection must block direct pushes, because `git push origin HEAD` plus checkout/commit could otherwise reach the default branch.
 
 ---
 
@@ -172,7 +174,7 @@ General rule (headless): user-invoked skills and custom commands work when the p
 Recorded 2026-12-09 (controller rulings for Task 10).
 
 - Install form: project files, not a plugin. The adapter emits `.claude/skills/<name>/SKILL.md`, `.claude/agents/<name>.md`, `.claude/settings.json` (hooks, plus `advisorModel` only when the advisor is enabled and a model is set), `CLAUDE.md` containing `@AGENTS.md` (documented import syntax, memory page), and `AGENTS.md`. Reason: vendored in the client repo, reviewable in PRs, no install step or external fetch in CI.
-- Hooks: `Stop` and `PreToolUse` (matcher `Bash`) call `node .factory/factory.mjs checkpoint check --before done|deploy`, in the documented event -> matcher group -> hooks[{type, command}] shape.
+- Hooks: `Stop` -> `node .factory/factory.mjs hook stop`; `PreToolUse` (matcher `Bash`, scoped by `if: Bash(node .factory/factory.mjs deploy *)`) -> `node .factory/factory.mjs hook pre-deploy`, in the documented event -> matcher group -> hooks[{type, command}] shape. The `hook stop` / `hook pre-deploy` subcommands are implemented in Task 13. A missing hook command exits 127, which is non-blocking, so until Task 13 ships the gate is silently absent: the installer must not ship before then.
 - `minVersion` is 2.1.300 (docs version for the `advisorModel` setting), not 2.1.260 (the `/advisor` command).
 - Headless does not pass `--bare` (it would skip hooks, skills, agents and CLAUDE.md). Uses `--permission-mode dontAsk` with an explicit `--allowedTools` list, `--max-turns` and `--max-budget-usd`. No secret is placed in the adapter env; the CI workflow supplies `ANTHROPIC_API_KEY`.
 - `total_cost_usd` and the top-level result shape are confirmed by a real 2.1.319 error run (fixture `claude-run-real-error.json`); a successful-run value remains unseen.

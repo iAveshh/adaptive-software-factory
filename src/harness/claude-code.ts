@@ -18,7 +18,7 @@ const BASE_ALLOWED = [
 // document the path syntax for Edit/Write permission rules. See Open items.
 
 function validatePrefix(p: string): string {
-  if (p.trim() === '' || /[,()]/.test(p)) throw new Error(`invalid allowedBashPrefixes entry: ${JSON.stringify(p)}`);
+  if (p.trim() === '' || /[,()*]/.test(p)) throw new Error(`invalid allowedBashPrefixes entry: ${JSON.stringify(p)}`);
   return p;
 }
 
