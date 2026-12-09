@@ -25,8 +25,13 @@ const FORBIDDEN = [
   'git worktree', 'git fetch', 'git pull', 'git merge', 'git rebase', 'git stash', 'git restore', 'git clean',
 ];
 
-const hit = (line: string, f: string): number => {
-  const m = new RegExp(`(?<![\\w/-])${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).exec(line);
+const FORBIDDEN_RE = [/git push\b[^`\n]*\s(--force\S*|-[a-zA-Z]*f[a-zA-Z]*)(?!\w)/];
+
+// Word-boundary match; the trailing boundary applies only when the string ends in a word character.
+const hit = (line: string, f: string | RegExp): number => {
+  if (f instanceof RegExp) return f.exec(line)?.index ?? -1;
+  const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp(`(?<![\\w/-])${esc}${/\w$/.test(f) ? '(?!\\w)' : ''}`).exec(line);
   return m ? m.index : -1;
 };
 
@@ -45,10 +50,10 @@ function forbiddenViolations(content: string): string[] {
   const bad: string[] = [];
   for (const sec of sections(content))
     for (const line of sec.lines)
-      for (const f of FORBIDDEN) {
+      for (const f of [...FORBIDDEN, ...FORBIDDEN_RE]) {
         const at = hit(line, f);
         if (at < 0) continue;
-        const never = /^- Never /.test(line) && !/^- Never mind\b/i.test(line) ? line.search(/\bNever\b/) : -1;
+        const never = /^- Never [a-z]+ /.test(line) && !/^- Never mind\b/i.test(line) ? line.search(/\bNever\b/) : -1;
         if (!(sec.heading === '## Never' && never >= 0 && at > never)) bad.push(`${f} in: ${line}`);
       }
   return bad;
@@ -277,6 +282,12 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     expect(forbiddenViolations('## Never\n\n- Never run `git reset --hard` or `gh api`\n\n## Other\n\n- Never `gh api`').length).toBe(1);
     expect(forbiddenViolations('## Never\n\n- Never mind `gh api`').length).toBe(1);
     expect(forbiddenViolations('## Never\n\n- Never run `git reset --hard` or `gh api`\n')).toEqual([]);
+    for (const bad of ['git push origin HEAD:main', 'git push origin HEAD:refs/heads/x', 'git push --force-with-lease', 'git push -fu origin HEAD'])
+      expect(forbiddenViolations(`run ${bad}`).length, bad).toBeGreaterThan(0);
+    expect(forbiddenViolations('run `git push origin HEAD`')).toEqual([]);
+    expect(forbiddenViolations('## Never\n\n- Never `gh api`').length).toBe(1);
+    expect(forbiddenViolations('## Never\n\n- Never: `gh api`').length).toBe(1);
+    expect(forbiddenViolations('## Never\n\n- Never run `gh api`')).toEqual([]);
     for (const w of ['ugh api', '/shipping', 'git resets', '--add-labels', 'git configure', 'git pulled'])
       expect(forbiddenViolations(`see ${w} here`), w).toEqual([]);
     expect(forbiddenViolations('run git stash now').length).toBe(1);
@@ -330,5 +341,17 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
   it('factory-ship no-reviewer path does not call gh pr view', () => {
     const l = skill('factory-ship').split('\n').find((x) => x.startsWith('4. '))!;
     expect(l).not.toContain('gh pr view');
+  });
+
+  it('factory-intake says the workflow creates the branch and orders commit, push, PR', () => {
+    const c = skill('factory-intake');
+    expect(c).toContain('workflow creates');
+    expect(c).toContain('must not create or switch branches');
+    const a = c.indexOf('git commit');
+    const b = c.indexOf('git push origin HEAD');
+    const d = c.indexOf('gh pr create');
+    expect(a).toBeGreaterThan(-1);
+    expect(a).toBeLessThan(b);
+    expect(b).toBeLessThan(d);
   });
 });
