@@ -20,7 +20,8 @@ Run date: ______  Executed by: ______  Repository: ______  Factory version: ____
 | h tamper check (bot label) | | | | |
 | i stale approval | | | | |
 | j high-tier path (ticket 03) | | | | |
-| k guard check | | | | |
+| k1 guard before agent (no rewind) | | | | |
+| k2 guard after agent (rewind; local tests / optional real run) | | | | |
 
 ## Defects found
 
@@ -39,3 +40,10 @@ Run date: ______  Executed by: ______  Repository: ______  Factory version: ____
 | 0.v | `/advisor` in `claude -p`, or fallback | | | |
 | 0.vi | fetch of `BASE_SHA` by SHA | | | |
 | 0.vii | action SHA pins | | | |
+| 0.viii | hook `timeout` units; `stop_hook_active` | | | |
+| 0.ix | `Bash(git push origin HEAD)` exact match | | | |
+| 0.x | `claude --version` output string | | | |
+| 0.xi | `permissionDecision` `ask` | | | |
+| 0.xii | `extraKnownMarketplaces` shape | | | |
+| 0.xiii | headless `/security-review`, `/simplify`, `/ship`, `/steward` | | | |
+| 0.xiv | direct headless `/code-review` | | | |
