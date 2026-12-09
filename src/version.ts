@@ -1,2 +1,2 @@
-/** Must equal package.json's version (asserted in test/cli-version.test.ts). */
+/** Must equal package.json's version (asserted in test/cli-support.test.ts). */
 export const FACTORY_VERSION = '1.0.0';

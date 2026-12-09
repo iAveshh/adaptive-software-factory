@@ -56,7 +56,7 @@ function validatePins(pins: Record<string, string>): void {
 }
 
 const checkout = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/checkout']), with: { 'fetch-depth': 0, 'persist-credentials': false } });
-const setupNode = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/setup-node']), with: { 'node-version': 20 } });
+const setupNode = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/setup-node']), with: { 'node-version': 22 } });
 
 const EVENT_ENV = {
   EVENT_NAME: '${{ github.event_name }}',

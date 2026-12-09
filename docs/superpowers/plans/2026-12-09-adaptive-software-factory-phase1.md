@@ -75,7 +75,7 @@ adaptive-software-factory/
 **Interfaces:**
 - Produces: `npm test` runs vitest; `npm run build` runs `tsc` to `dist/`; `npx tsx <file>` runs TypeScript directly.
 
-- [ ] **Step 1: Initialise git in `/home/admin1/adaptive-software-factory`, `npm init`, set `"type": "module"`, install dev deps `typescript vitest tsx @types/node @types/picomatch` and deps `zod yaml picomatch`.**
+- [ ] **Step 1: Initialise git in `<factory-repo>`, `npm init`, set `"type": "module"`, install dev deps `typescript vitest tsx @types/node @types/picomatch` and deps `zod yaml picomatch`.**
 - [ ] **Step 2: Write `test/smoke.test.ts`: `expect(1 + 1).toBe(2)`. Run `npx vitest run` and see it pass.**
 - [ ] **Step 3: Add `.gitignore` (`node_modules`, `dist`, `.sandbox-deploy`, `evidence`).**
 - [ ] **Step 4: Commit the existing `docs/` plus the scaffold:** `git add -A && git commit -m "chore: bootstrap repo"`.

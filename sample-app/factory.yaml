@@ -1,20 +1,22 @@
 # factory.yaml for the sample app. This file is protected: the workflow always reads it
 # from the default branch, never from a PR.
-client: "sample-app"   # TODO: the client's name
+client: "sample-app"
 harness: claude-code
 stack:
   language: typescript
-  testCommand: npm test            # TODO: the command that runs the full test suite
-  buildCommand: npm run build      # TODO: optional build command
+  testCommand: npm test
+  buildCommand: npm run build
+  # Run by the workflow's no-secrets deps step before the agent.
+  installCommand: npm ci
 codeHost:
   kind: github
   defaultBranch: "main"
 deploy:
   adapter: command
-  # TODO: replace the sandbox deploy with the client's real deploy command.
+  # The sample's sandbox deploy (a real client uses its own deploy command).
   command: node scripts/deploy-sandbox.mjs
   timeoutSeconds: 300
-  # TODO: must match a protected GitHub environment with required reviewers (see docs/onboarding.md).
+  # Must match a protected GitHub environment with required reviewers (see docs/onboarding.md).
   environment: staging
 # Human reviewers requested for high-tier changes (required because a high rule exists below).
 reviewers:
@@ -22,7 +24,7 @@ reviewers:
 tiers:
   default: medium
   rules:
-    # TODO: replace with the client's high-risk and low-risk areas.
+    # The sample's high-risk and low-risk areas.
     - tier: high
       paths:
         - "src/auth/**"

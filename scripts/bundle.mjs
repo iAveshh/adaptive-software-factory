@@ -8,7 +8,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'esm',
-  target: 'node20',
+  target: 'node22',
   outfile,
   // Bundled CommonJS deps (picomatch) call require() on node builtins; give them one in ESM.
   banner: {

@@ -418,3 +418,36 @@ describe('B2 README, decisions and spec status', () => {
     expect(readFileSync(resolve('docs/superpowers/specs/2026-12-09-adaptive-software-factory-design.md'), 'utf8')).toContain('Status: approved; implemented in Phase 1/1b (see docs/status.md)');
   });
 });
+
+// ---------------------------------------------------------------- B6
+describe('B6 hygiene', () => {
+  it('Node 22 everywhere: workflow setup-node, bundle target, engines', async () => {
+    const { renderWorkflow } = await import('../src/ci/workflow.js');
+    const { getAdapter } = await import('../src/harness/index.js');
+    const { loadConfig } = await import('../src/config/load.js');
+    const wf = renderWorkflow(loadConfig(join(dir, 'factory.yaml')), getAdapter('claude-code'));
+    expect(wf).toContain('node-version: 22');
+    expect(wf).not.toContain('node-version: 20');
+    expect(readFileSync(resolve('scripts/bundle.mjs'), 'utf8')).toContain("target: 'node22'");
+    for (const p of ['package.json', 'sample-app/package.json']) expect(JSON.parse(readFileSync(resolve(p), 'utf8')).engines.node, p).toBe('>=22');
+  });
+  it('package.json has a typecheck script and no empty author/keywords leftovers', () => {
+    const pkg = JSON.parse(readFileSync(resolve('package.json'), 'utf8'));
+    expect(pkg.scripts.typecheck).toBe('tsc --noEmit');
+    expect(pkg.author).toBeUndefined();
+    expect(pkg.keywords.length).toBeGreaterThan(0);
+  });
+  it('no committed absolute local path or personal identifier outside the ledger', () => {
+    const r = spawnSync('git', ['grep', '-n', '-I', '-E', '/home/admin1|imishravesh|@gmail', '--', '.', ':!.superpowers', ':!test/final-fixes.test.ts'], { encoding: 'utf8' });
+    expect(r.stdout).toBe('');
+  });
+  it('src/version.ts points at the test that asserts it; sample-app/factory.yaml has no unresolved TODO', () => {
+    const v = readFileSync(resolve('src/version.ts'), 'utf8');
+    const m = /asserted in (test\/[\w.-]+)/.exec(v)!;
+    expect(readFileSync(resolve(m[1]!), 'utf8')).toContain('FACTORY_VERSION');
+    expect(readFileSync(resolve('sample-app/factory.yaml'), 'utf8')).not.toContain('TODO');
+  });
+  it('no skill or doc says deploy happens after merge', () => {
+    for (const p of ['core/skills/factory-deploy/SKILL.md', 'docs/onboarding.md', 'docs/workflow.md']) expect(readFileSync(resolve(p), 'utf8'), p).not.toMatch(/merged factory change/i);
+  });
+});

@@ -6,10 +6,16 @@
     "test": "vitest run",
     "build": "tsc -p tsconfig.build.json",
     "bundle": "node scripts/bundle.mjs",
-    "check:third-party": "node dist/factory.mjs third-party check"
+    "check:third-party": "node dist/factory.mjs third-party check",
+    "typecheck": "tsc --noEmit"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "ai-agents",
+    "github-actions",
+    "claude-code",
+    "copilot",
+    "delivery-pipeline"
+  ],
   "license": "UNLICENSED",
   "type": "module",
   "bin": {
@@ -30,6 +36,6 @@
   },
   "private": true,
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   }
 }
