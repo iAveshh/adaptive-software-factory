@@ -17,13 +17,28 @@ function nonBlank(path: string): boolean {
   }
 }
 
-/** Committer date of the last commit touching `path`; falls back to the file mtime. Undefined when the file is absent. */
+/**
+ * Last-modified time of spec/plan: the last commit's committer date, or the later of that and the file mtime when
+ * the tracked file has uncommitted changes; the mtime for an untracked file. Fail closed when git cannot answer.
+ * Undefined when the file is absent.
+ */
 async function updatedAt(path: string): Promise<string | undefined> {
   if (!existsSync(path)) return undefined;
-  const r = await spawnRunner('git', ['log', '-1', '--format=%cI', '--', path]);
-  const d = r.stdout.trim();
-  if (r.exitCode === 0 && d !== '' && !Number.isNaN(Date.parse(d))) return d;
-  return new Date(statSync(path).mtimeMs).toISOString();
+  const inside = await spawnRunner('git', ['rev-parse', '--is-inside-work-tree']);
+  if (inside.exitCode !== 0 || inside.stdout.trim() !== 'true') {
+    const m = 'cannot determine spec/plan timestamp: not a git work tree';
+    throw new Blocked(m, [m]);
+  }
+  const mtime = statSync(path).mtimeMs;
+  const log = await spawnRunner('git', ['log', '-1', '--format=%cI', '--', path]);
+  const d = log.stdout.trim();
+  const commit = log.exitCode === 0 && d !== '' ? Date.parse(d) : NaN;
+  if (Number.isNaN(commit)) return new Date(mtime).toISOString();
+  const dirty = await spawnRunner('git', ['status', '--porcelain', '--', path]);
+  if (dirty.exitCode !== 0 || dirty.stdout.trim() !== '') {
+    return commit >= mtime ? d : new Date(mtime).toISOString();
+  }
+  return d;
 }
 
 export async function factsCmd(argv: string[]): Promise<number> {
@@ -65,13 +80,18 @@ export async function costRecord(argv: string[]): Promise<number> {
   if (run.isError) throw new Blocked('run result is an error; cost not recorded');
   if (run.costUsd === null) throw new Blocked('run result has no cost; cost not recorded');
   let prior = 0;
-  try {
-    const c = (JSON.parse(readFileSync(join(folder.root, 'cost.json'), 'utf8')) as { costUsd?: unknown } | null)?.costUsd;
-    if (typeof c === 'number' && Number.isFinite(c) && c >= 0) prior = c;
-  } catch {
-    /* absent or invalid: start from zero */
+  const costPath = join(folder.root, 'cost.json');
+  if (existsSync(costPath)) {
+    let c: unknown;
+    try {
+      c = (JSON.parse(readFileSync(costPath, 'utf8')) as { costUsd?: unknown } | null)?.costUsd;
+    } catch {
+      c = undefined;
+    }
+    if (typeof c !== 'number' || !Number.isFinite(c) || c < 0) throw new Blocked('cost.json is corrupt', ['cost.json is corrupt']);
+    prior = c;
   }
-  const total = prior + run.costUsd;
+  const total = Math.round((prior + run.costUsd) * 1e6) / 1e6;
   writeEvidence(folder, 'cost.json', JSON.stringify({ costUsd: total }), secretValuesFrom());
   process.stdout.write(`${total}\n`);
   return 0;

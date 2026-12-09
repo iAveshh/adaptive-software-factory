@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -29,6 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const ev = (id: string, f: string) => join(dir, 'factory-evidence', id, f);
+const gitInit = () => { git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't'); };
 const init = (id: string, tier = 'low') => expect(run(['evidence', 'init', '--change', id, '--tier', tier]).code).toBe(0);
 const wr = (id: string, name: string, input = 'content') => expect(run(['evidence', 'write', '--change', id, '--name', name], input).code).toBe(0);
 const facts = (id: string) => {
@@ -44,7 +45,7 @@ describe('facts', () => {
     expect(facts('a')).toEqual({ specDrafted: false, planDrafted: false, built: false, verified: false, deployed: false });
   });
   it('reflects spec/plan/test-output written through the CLI', () => {
-    init('b');
+    gitInit(); init('b');
     wr('b', 'spec.md'); wr('b', 'plan.md'); wr('b', 'test-output.txt');
     const f = facts('b');
     expect(f).toMatchObject({ specDrafted: true, planDrafted: true, built: true, verified: false, deployed: false });
@@ -52,7 +53,7 @@ describe('facts', () => {
     expect(typeof f['planUpdatedAt']).toBe('string');
   });
   it('blank spec is not drafted', () => {
-    init('c');
+    gitInit(); init('c');
     wr('c', 'spec.md', '  \n');
     expect(facts('c')['specDrafted']).toBe(false);
   });
@@ -81,8 +82,34 @@ describe('facts', () => {
     init('e'); wr('e', 'plan.md');
     expect(facts('e')['planUpdatedAt']).toBe(new Date(statSync(ev('e', 'plan.md')).mtimeMs).toISOString());
   });
+  it('tracked file edited after commit without committing: max(commit, mtime) makes approval stale', () => {
+    gitInit();
+    init('t'); wr('t', 'spec.md', 'v1');
+    git('add', '.'); git('commit', '-q', '-m', 's', '--date=2020-01-01T00:00:00Z');
+    const f1 = facts('t');
+    const approvalAt = new Date(Date.parse(f1['specUpdatedAt'] as string) + 1000).toISOString();
+    const approval = JSON.stringify([{ gate: 'spec', actor: 'alice', at: approvalAt }]);
+    const ns = (f: unknown) => run(['next-stage', '--tier', 'low', '--facts', JSON.stringify(f), '--approvals', approval]).out.trim();
+    expect(ns(f1)).not.toBe('await-spec-approval');
+    const t = new Date(Date.now() + 3600_000);
+    wr('t', 'spec.md', 'v2');
+    utimesSync(ev('t', 'spec.md'), t, t);
+    const f2 = facts('t');
+    expect(Date.parse(f2['specUpdatedAt'] as string)).toBeGreaterThan(Date.parse(approvalAt));
+    expect(ns(f2)).toBe('await-spec-approval');
+  });
+  it('fails closed outside a git work tree when spec/plan exists', () => {
+    init('n'); wr('n', 'spec.md');
+    const r = run(['facts', '--change', 'n']);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('cannot determine spec/plan timestamp: not a git work tree');
+  });
+  it('no spec/plan: works outside a git work tree with fields omitted', () => {
+    init('o');
+    expect(facts('o')['specUpdatedAt']).toBeUndefined();
+  });
   it('verified only when evidence is complete', () => {
-    init('v');
+    gitInit(); init('v');
     wr('v', 'spec.md'); wr('v', 'plan.md'); wr('v', 'test-output.txt'); wr('v', 'review.md');
     wr('v', 'cost.json', '{"costUsd":1}');
     expect(facts('v')['verified']).toBe(false);
@@ -150,6 +177,25 @@ describe('cost record', () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain('adapter not implemented');
     expect(r.err).not.toMatch(/\n\s+at /);
+  });
+  it('fails closed on a corrupt existing cost.json, file untouched', () => {
+    for (const [i, bad] of ['{nope', '{"costUsd":-1}', '{"costUsd":"1"}', '[1]'].entries()) {
+      const id = `k${i}`;
+      init(id);
+      writeFileSync(ev(id, 'cost.json'), bad);
+      const r = rec(id, OK_RUN);
+      expect(r.code, bad).toBe(1);
+      expect(r.err).toContain('cost.json is corrupt');
+      expect(readFileSync(ev(id, 'cost.json'), 'utf8')).toBe(bad);
+    }
+  });
+  it('rounds the sum to 6 decimals', () => {
+    init('r');
+    const mk = (n: string, c: number) => writeFileSync(join(dir, n), JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'x', total_cost_usd: c }));
+    mk('a.json', 0.1); mk('b.json', 0.2);
+    expect(rec('r', 'a.json').code).toBe(0);
+    expect(rec('r', 'b.json').code).toBe(0);
+    expect(cost('r').costUsd).toBe(0.3);
   });
   it('requires --from', () => {
     init('c6');
