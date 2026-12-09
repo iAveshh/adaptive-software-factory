@@ -132,6 +132,12 @@ describe('approvals vs redraft', () => {
     const g = { ...f, planDrafted: true, planUpdatedAt: '2026-01-02T00:00:00Z' };
     const p = { ...planHuman, at: '2026-01-01T00:00:00Z' };
     expect(nextStage([...med], [human, p], bots, g)).toBe('await-plan-approval');
-    expect(nextStage([...med], [human, { ...p, at: '2026-01-02T00:00:00Z' }], bots, g)).toBe('build');
+    // Same second as the redraft: the order is unknowable at second resolution, so fail closed (stale).
+    expect(nextStage([...med], [human, { ...p, at: '2026-01-02T00:00:00Z' }], bots, g)).toBe('await-plan-approval');
+    expect(nextStage([...med], [human, { ...p, at: '2026-01-02T00:00:01Z' }], bots, g)).toBe('build');
+  });
+  it('an approval in the same second as the spec redraft is stale (fail closed)', () => {
+    expect(nextStage([...med], [{ ...human, at: '2026-01-02T00:00:00Z' }], bots, { ...f, specUpdatedAt: '2026-01-02T00:00:00Z' })).toBe('await-spec-approval');
+    expect(nextStage([...med], [{ ...human, at: '2026-01-02T00:00:00Z' }], bots, { ...f, specUpdatedAt: '2026-01-02T00:00:00.500Z' })).toBe('await-spec-approval');
   });
 });

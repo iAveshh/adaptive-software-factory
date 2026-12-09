@@ -54,8 +54,9 @@ export function nextStage(
     return approvals.some((a) => {
       if (a.gate !== gate || bots.has(a.actor.toLowerCase()) || /\[bot\]$/i.test(a.actor)) return false;
       if (updatedAt === undefined) return true;
-      // Fail closed: an approval with no timestamp cannot prove it post-dates the redraft.
-      return a.at !== undefined && Date.parse(a.at) >= Date.parse(updatedAt);
+      // Fail closed: an approval with no timestamp cannot prove it post-dates the redraft. Approval and commit times
+      // have one-second resolution, so an approval in the SAME second as the redraft is stale (strictly later only).
+      return a.at !== undefined && Date.parse(a.at) > Date.parse(updatedAt);
     });
   };
 
