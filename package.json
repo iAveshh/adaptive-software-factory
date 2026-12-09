@@ -4,15 +4,20 @@
   "description": "Adaptive software factory: risk-tiered gates, evidence and deploy tooling for AI-assisted delivery",
   "scripts": {
     "test": "vitest run",
-    "build": "tsc -p tsconfig.build.json"
+    "build": "tsc -p tsconfig.build.json",
+    "bundle": "node scripts/bundle.mjs"
   },
   "keywords": [],
   "author": "",
   "license": "UNLICENSED",
   "type": "module",
+  "bin": {
+    "factory": "dist/factory.mjs"
+  },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/picomatch": "^4.0.3",
+    "esbuild": "0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
