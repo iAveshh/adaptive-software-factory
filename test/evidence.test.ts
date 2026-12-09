@@ -50,6 +50,31 @@ describe('scrubSecrets', () => {
     expect(scrubSecrets('abc', [''])).toBe('abc');
   });
 
+  it('redacts JSON-form Authorization header, bare Bearer and Basic', () => {
+    const j = scrubSecrets('{"Authorization": "Bearer xyzxyzxyz123"}');
+    expect(j).not.toContain('xyzxyzxyz123');
+    const b = scrubSecrets('curl -H "x: Bearer abcdefgh12345" url');
+    expect(b).not.toContain('abcdefgh12345');
+    expect(b).toContain('Bearer [REDACTED]');
+    const ba = scrubSecrets('Authorization: Basic dXNlcjpwYXNzd29yZA==');
+    expect(ba).not.toContain('dXNlcjpwYXNz');
+    expect(scrubSecrets('use Basic dXNlcjpwYXNzd29yZA== here')).not.toContain('dXNlcjpwYXNz');
+  });
+
+  it('redacts tokens glued to other text', () => {
+    for (const t of ['x_ghp_abcdefghijklmnopqrstuvwx', 'tokenghp_abcdefghijklmnopqrstuvwx']) {
+      expect(scrubSecrets(t)).not.toContain('ghp_');
+    }
+  });
+
+  it.each(['ghs_', 'ghu_', 'ghr_'])('redacts %s tokens', (p) => {
+    expect(scrubSecrets(`a ${p}abcdefghij0123456789 b`)).toBe('a [REDACTED] b');
+  });
+
+  it('ignores secret values shorter than 4 chars', () => {
+    expect(scrubSecrets('a b abc', ['a', 'abc'])).toBe('a b abc');
+  });
+
   it('leaves plain code unchanged', () => {
     const code = 'export function add(a: number, b: number) { return a + b; }';
     expect(scrubSecrets(code)).toBe(code);
@@ -75,6 +100,23 @@ describe('evidence folder', () => {
     expect(disk).toContain('[REDACTED]');
   });
 
+  it('scrubs secretValues through writeEvidence', () => {
+    const f = createEvidenceFolder(dir, 'chg-sv', meta);
+    const p = writeEvidence(f, 'a.txt', 'pw=hunter2-fake ok', ['hunter2-fake']);
+    expect(readFileSync(p, 'utf8')).toBe('pw=[REDACTED] ok');
+  });
+
+  it('allows ..foo names but rejects ../x', () => {
+    const f = createEvidenceFolder(dir, 'chg-dots', meta);
+    expect(() => writeEvidence(f, '..foo', 'y')).not.toThrow();
+    expect(() => writeEvidence(f, '../x', 'y')).toThrow();
+  });
+
+  it('rejects changeIds containing a path separator', () => {
+    expect(() => createEvidenceFolder(dir, 'a/b', meta)).toThrow();
+    expect(() => createEvidenceFolder(dir, 'a\\b', meta)).toThrow();
+  });
+
   it('rejects names escaping the folder', () => {
     const f = createEvidenceFolder(dir, 'chg-3', meta);
     expect(() => writeEvidence(f, '../x', 'y')).toThrow();
@@ -91,7 +133,7 @@ describe('extractCost', () => {
   it('reads total_cost_usd from the fixture', () => {
     expect(extractCost(fixture)).toBe(0.0123);
   });
-  it.each([[{}], [null], ['x'], [{ total_cost_usd: '1' }], [{ total_cost_usd: NaN }], [{ total_cost_usd: -1 }]])(
+  it.each([[{}], [null], ['x'], [{ total_cost_usd: '1' }], [{ total_cost_usd: NaN }], [{ total_cost_usd: Infinity }], [{ total_cost_usd: -1 }]])(
     'returns null for %j',
     (v) => {
       expect(extractCost(v)).toBeNull();

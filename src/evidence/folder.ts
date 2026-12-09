@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { isAbsolute, relative, resolve, dirname } from 'node:path';
+import { isAbsolute, relative, resolve, dirname, sep } from 'node:path';
 import type { Harness, Tier } from '../config/schema.js';
 import { scrubSecrets } from './scrub.js';
 
@@ -11,7 +11,7 @@ export interface EvidenceFolder {
 function within(base: string, target: string): string {
   const full = resolve(base, target);
   const rel = relative(resolve(base), full);
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel) || isAbsolute(target)) {
+  if (rel === '' || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel) || isAbsolute(target)) {
     throw new Error(`Path escapes evidence folder: ${target}`);
   }
   return full;
@@ -22,6 +22,7 @@ export function createEvidenceFolder(
   changeId: string,
   meta: { factoryVersion: string; harness: Harness; tier: Tier },
 ): EvidenceFolder {
+  if (/[\\/]/.test(changeId)) throw new Error(`Invalid changeId: ${changeId}`);
   const root = within(baseDir, changeId);
   mkdirSync(root, { recursive: true });
   const folder = { root, changeId };
