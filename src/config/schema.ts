@@ -16,9 +16,14 @@ export const thirdPartyEntry = z.strictObject({
   source: z.string().min(1),
 });
 
+/** Exact semver (no ranges, no `v` prefix, no build metadata): safe to interpolate into a shell line. */
+export const EXACT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
+
 export const factoryConfigSchema = z.strictObject({
   client: z.string().min(1),
   harness,
+  /** Exact CLI version the CI installs. Required for copilot; optional and ignored for claude-code (its pin is an adapter constant). */
+  harnessVersion: z.string().regex(EXACT_SEMVER, 'must be an exact semver version such as 1.2.3 (no ranges, no v prefix)').optional(),
   stack: z.strictObject({
     language: z.string().min(1),
     testCommand: z.string().min(1),
@@ -63,6 +68,10 @@ export const factoryConfigSchema = z.strictObject({
     .prefault({}),
   telemetry: z.strictObject({ optIn: z.boolean().default(false) }).prefault({}),
   thirdParty: z.array(thirdPartyEntry).default([]),
+}).superRefine((c, ctx) => {
+  if (c.harness === 'copilot' && c.harnessVersion === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['harnessVersion'], message: 'harnessVersion is required when harness is copilot (the exact Copilot CLI version you tested, e.g. 1.2.3)' });
+  }
 });
 
 export type ThirdPartyEntry = z.infer<typeof thirdPartyEntry>;

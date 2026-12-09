@@ -1,5 +1,6 @@
 import type { Harness } from '../config/schema.js';
 import { claudeCodeAdapter } from './claude-code.js';
+import { copilotAdapter } from './copilot.js';
 import type { HarnessAdapter } from './types.js';
 
 export * from './types.js';
@@ -7,6 +8,7 @@ export { loadCoreBundle } from './bundle.js';
 
 export function getAdapter(id: Harness): HarnessAdapter {
   if (id === 'claude-code') return claudeCodeAdapter;
+  if (id === 'copilot') return copilotAdapter;
   throw new Error(`adapter not implemented: ${id}`);
 }
 

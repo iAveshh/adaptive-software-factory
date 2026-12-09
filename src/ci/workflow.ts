@@ -63,7 +63,7 @@ const EVENT_ENV = {
 };
 
 /** Steps shared by the run and deploy jobs, up to (not including) the harness step. */
-function prepSteps(adapter: HarnessAdapter, withStale: boolean): Step[] {
+function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: boolean): Step[] {
   const steps: Step[] = [
     checkout(),
     setupNode(),
@@ -97,14 +97,15 @@ function prepSteps(adapter: HarnessAdapter, withStale: boolean): Step[] {
       run: STALE_SCRIPT,
     });
   }
-  if (adapter.ciSetup && adapter.ciSetup.length > 0) {
+  const setup = typeof adapter.ciSetup === 'function' ? adapter.ciSetup(config) : adapter.ciSetup;
+  if (setup && setup.length > 0) {
     // Runs BEFORE resolve (before the PR branch is checked out), from RUNNER_TEMP with npm config neutralised, so an
     // agent-committed .npmrc or package.json cannot redirect the registry or script shell.
     steps.splice(3, 0, {
       id: 'harness-setup', name: 'Install and check the harness',
       if: "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'factory/')",
       env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/dev/null' },
-      run: ['set -euo pipefail', 'cd "$RUNNER_TEMP"', ...adapter.ciSetup].join('\n') + '\n',
+      run: ['set -euo pipefail', 'cd "$RUNNER_TEMP"', ...setup].join('\n') + '\n',
     });
   }
   return steps;
@@ -169,7 +170,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 60,
         outputs: { stage: '${{ steps.harness.outputs.stage }}' },
-        steps: [...prepSteps(adapter, true), run],
+        steps: [...prepSteps(config, adapter, true), run],
       },
       deploy: {
         needs: 'run',
@@ -178,7 +179,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
         environment: config.deploy.environment,
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 30,
-        steps: [...prepSteps(adapter, false), deploy],
+        steps: [...prepSteps(config, adapter, false), deploy],
       },
       health: {
         if: "github.event_name == 'schedule'",

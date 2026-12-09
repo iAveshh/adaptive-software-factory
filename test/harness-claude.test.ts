@@ -49,7 +49,6 @@ describe('compareVersions', () => {
 
 describe('getAdapter', () => {
   it('throws for unimplemented', () => {
-    expect(() => getAdapter('copilot')).toThrow('adapter not implemented: copilot');
     expect(() => getAdapter('cursor')).toThrow('adapter not implemented: cursor');
   });
   it('claude values', () => {
