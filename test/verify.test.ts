@@ -1,0 +1,99 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createEvidenceFolder, writeEvidence, type EvidenceFolder } from '../src/evidence/folder.js';
+import { recordCheckpoint, requiredCheckpointsBefore } from '../src/checkpoints/checkpoints.js';
+import { requiredEvidence, verifyEvidence } from '../src/evidence/verify.js';
+import type { Tier } from '../src/config/schema.js';
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'verify-'));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function fill(tier: Tier, opts: { skip?: string[]; deploy?: boolean } = {}): EvidenceFolder {
+  const f = createEvidenceFolder(dir, 'c1', { factoryVersion: '1', harness: 'claude-code', tier });
+  const files = ['spec.md', 'plan.md', 'test-output.txt', 'review.md', ...(tier === 'low' ? [] : ['security.md'])];
+  for (const n of files) if (!opts.skip?.includes(n)) writeEvidence(f, n, 'content');
+  writeEvidence(f, 'cost.json', JSON.stringify({ costUsd: 1.5 }));
+  for (const id of requiredCheckpointsBefore('done', tier)) {
+    if (opts.skip?.includes('checkpoint:' + id)) continue;
+    recordCheckpoint(f, { id, source: 'reviewer-subagent', summary: 's', at: 'now' });
+  }
+  if (opts.deploy) writeEvidence(f, 'deploy.json', JSON.stringify({ success: true }));
+  return f;
+}
+
+describe('verifyEvidence', () => {
+  it('complete low folder', () => {
+    expect(verifyEvidence(fill('low'), 'low', [])).toEqual({ complete: true, missing: [] });
+  });
+  it('lists missing security.md for medium', () => {
+    const r = verifyEvidence(fill('medium', { skip: ['security.md'] }), 'medium', []);
+    expect(r.complete).toBe(false);
+    expect(r.missing).toEqual(['security.md']);
+  });
+  it('lists missing checkpoint', () => {
+    const r = verifyEvidence(fill('medium', { skip: ['checkpoint:post-plan'] }), 'medium', []);
+    expect(r.missing).toEqual(['checkpoint:post-plan']);
+  });
+  it('failed deploy', () => {
+    const f = fill('low');
+    writeEvidence(f, 'deploy.json', JSON.stringify({ success: false }));
+    expect(verifyEvidence(f, 'low', ['deploy']).missing).toEqual(['deploy.json (failed)']);
+  });
+  it('corrupt deploy.json is unreadable, does not throw', () => {
+    const f = fill('low');
+    writeFileSync(join(f.root, 'deploy.json'), '{nope');
+    expect(verifyEvidence(f, 'low', ['deploy']).missing).toEqual(['deploy.json (unreadable)']);
+  });
+  it('missing deploy.json when deploy gate', () => {
+    expect(verifyEvidence(fill('low'), 'low', ['deploy']).missing).toEqual(['deploy.json']);
+  });
+  it('successful deploy passes', () => {
+    expect(verifyEvidence(fill('low', { deploy: true }), 'low', ['deploy']).complete).toBe(true);
+  });
+  it('exclude skips deploy.json', () => {
+    const r = verifyEvidence(fill('low'), 'low', ['deploy'], { exclude: ['deploy.json'] });
+    expect(r).toEqual({ complete: true, missing: [] });
+  });
+  it('empty file counts as missing', () => {
+    const f = fill('low');
+    writeFileSync(join(f.root, 'spec.md'), '');
+    expect(verifyEvidence(f, 'low', []).missing).toEqual(['spec.md']);
+  });
+  it('cost.json null or non-numeric is incomplete', () => {
+    for (const body of ['{"costUsd":null}', '{"costUsd":"x"}', '{}', '{bad']) {
+      const f = fill('low');
+      writeFileSync(join(f.root, 'cost.json'), body);
+      expect(verifyEvidence(f, 'low', []).missing).toEqual(['cost.json']);
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
+  it('corrupt checkpoints.json does not throw', () => {
+    const f = fill('low');
+    writeFileSync(join(f.root, 'checkpoints.json'), '{bad');
+    expect(verifyEvidence(f, 'low', []).missing).toEqual(['checkpoints.json (unreadable)']);
+  });
+  it('error-only advisor record does not satisfy', () => {
+    const f = fill('low', { skip: ['checkpoint:pre-design'] });
+    recordCheckpoint(f, { id: 'pre-design', source: 'advisor', advisorError: 'boom', summary: 's', at: 'now' });
+    expect(verifyEvidence(f, 'low', []).missing).toEqual(['checkpoint:pre-design']);
+  });
+  it('reports sorted, once each', () => {
+    const f = createEvidenceFolder(dir, 'c2', { factoryVersion: '1', harness: 'claude-code', tier: 'high' });
+    const r = verifyEvidence(f, 'high', ['deploy']);
+    expect(r.missing).toEqual([...new Set(r.missing)].sort());
+    expect(r.missing).toContain('security.md');
+  });
+});
+
+describe('requiredEvidence', () => {
+  it('by tier and gates', () => {
+    expect(requiredEvidence('low', [])).not.toContain('security.md');
+    expect(requiredEvidence('high', [])).toContain('security.md');
+    expect(requiredEvidence('low', ['deploy'])).toContain('deploy.json');
+  });
+});
