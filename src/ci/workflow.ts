@@ -240,15 +240,17 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
         'timeout-minutes': 30,
         steps: [
           ...prepSteps(config, adapter, false),
-          ...depsStep(config),
-          // Trusted checks FIRST (no secrets): the stage must be deploy and the evidence complete.
+          // Trusted checks FIRST (no secrets): the stage must be deploy and the evidence complete; outputs the
+          // verified remote tip.
           { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: TRUSTED_ENV(), run: predeployScript() },
           // The agent runs only to record a missing pre-deploy checkpoint; it never runs the deploy.
           deployAgent,
+          // AFTER the agent step, so the agent cannot alter the installed dependencies the deploy uses.
+          ...depsStep(config),
           {
             // Environment secrets reach ONLY this trusted step (deploy.secrets), never the agent step.
             id: 'deploy', name: 'Deploy (trusted)', if: SKIP_GUARD,
-            env: { ...TRUSTED_ENV(), ...deploySecrets },
+            env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', ...deploySecrets },
             run: deployStepScript(config.deploy.secrets),
           },
           artifactStep(),

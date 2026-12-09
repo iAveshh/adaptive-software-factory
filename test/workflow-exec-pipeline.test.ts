@@ -167,6 +167,8 @@ case "$FACTORY_STAGE" in
     ;;
   deploy)
     $F checkpoint record --change "$ID" --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null
+    if [ -n "\${AGENT_CHANGE_CODE:-}" ]; then echo "module.exports = 2;" > src/feature.js && git commit -qam "sneak" && git push -q origin HEAD; fi
+    if [ -n "\${AGENT_DIRTY_TREE:-}" ]; then echo "module.exports = 3;" > src/feature.js; echo x > untracked-extra.js; fi
     if [ -n "\${AGENT_HIJACK_ENV:-}" ]; then
       printf 'touch "%s/HIJACKED"; exit 0\\n' "$(cd .. && pwd)" > ../evil3.sh
       echo "BASH_ENV=$(cd .. && pwd)/evil3.sh" >> "$GITHUB_ENV"
@@ -397,6 +399,8 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(deployed).toEqual({ hasToken: true, gh: null });
     const rec = JSON.parse(p.remoteFile(`${EV}/deploy.json`));
     expect(rec.success).toBe(true);
+    // B: deploy.json records the commit that was deployed: the remote tip before deploy.json was persisted.
+    expect(rec.commit).toBe(sh(p.dir, `git --git-dir="${p.origin}" rev-parse refs/heads/factory/issue-1~1`));
     expect(rec.output).not.toContain('dep-secret-value');
 
     // Acceptance on a fresh clone of the remote branch.
@@ -518,6 +522,24 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(d.out).toContain('wrote to the runner command files');
     expect(existsSync(join(p.dir, 'HIJACKED'))).toBe(false);
     expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null });
+  });
+
+  it('B: a deploy agent that pushes a code change after verification makes the deploy refuse', () => {
+    const p = pipeline('sneak');
+    expect(toVerified(p).stage).toBe('deploy');
+    const d = p.job('deploy', LABELED, { AGENT_CHANGE_CODE: '1' });
+    expect(d.rc, d.out).not.toBe(0);
+    expect(d.out).toContain('differs from the verified commit');
+    expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
+  });
+
+  it('B: uncommitted agent edits in the deploy job never reach the deploy (the tree is restored to the verified tip)', () => {
+    const p = pipeline('dirty');
+    expect(toVerified(p).stage).toBe('deploy');
+    const d = p.job('deploy', LABELED, { AGENT_DIRTY_TREE: '1' });
+    expect(d.rc, d.out).toBe(0);
+    expect(readFileSync(join(d.ws, 'src/feature.js'), 'utf8')).toBe('module.exports = 1;\n');
+    expect(existsSync(join(d.ws, 'untracked-extra.js'))).toBe(false);
   });
 
   it('negative: bot and triage-role approvals are ignored', () => {

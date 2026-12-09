@@ -6,14 +6,18 @@ import { requiredGates } from '../gates/gates.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { missingBefore } from './checkpoints-shared.js';
-import { Blocked, COMMON_OPTS, config, folderFor, parse, tierFromMeta } from './context.js';
+import { Blocked, COMMON_OPTS, config, folderFor, parse, tierFromMeta, UsageError } from './context.js';
 
 export async function deployCmd(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, environment: { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, environment: { type: 'string' }, commit: { type: 'string' } });
   // Only the deploy job's trusted step sets this; the agent's allow list never includes `deploy` either.
   if (process.env['FACTORY_DEPLOY_ALLOWED'] !== '1') {
     const m = 'deploy refused: FACTORY_DEPLOY_ALLOWED=1 is set only by the trusted deploy step of the deploy job';
     throw new Blocked(m, [m]);
+  }
+  const commit = v['commit'];
+  if (commit !== undefined && (typeof commit !== 'string' || !/^[0-9a-f]{40}$/.test(commit))) {
+    throw new UsageError('--commit must be a 40-character lowercase hex commit SHA');
   }
   const folder = folderFor(v);
   const cfg = config(v);
@@ -37,6 +41,7 @@ export async function deployCmd(argv: string[]): Promise<number> {
   if (reasons.length > 0) throw new Blocked('deploy refused', reasons);
   const environment = typeof v['environment'] === 'string' ? v['environment'] : cfg.deploy.environment;
   const record = await new CommandDeployAdapter(cfg.deploy).deploy({ environment, cwd: process.cwd() });
+  if (typeof commit === 'string') record.commit = commit;
   writeEvidence(folder, 'deploy.json', JSON.stringify(record, null, 2), [...secretValuesFrom(), ...cfg.deploy.secrets.map((n) => process.env[n] ?? '')]);
   process.stdout.write(`deploy ${record.success ? 'succeeded' : 'failed'} (environment ${environment}, exit ${record.exitCode ?? 'none'}${record.timedOut ? ', timed out' : ''})\n`);
   if (!record.success) process.stderr.write(`deploy failed; see deploy.json\n`);

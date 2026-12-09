@@ -172,7 +172,13 @@ describe('A2 render: stack commands become allow prefixes; metacharacters are re
       const steps = wf['jobs'][job].steps as Record<string, any>[];
       const i = steps.findIndex((s) => s['id'] === 'deps');
       expect(i, job).toBeGreaterThan(-1);
-      expect(i).toBeLessThan(steps.findIndex((s) => s['id'] === 'harness'));
+      // run job: before the agent. deploy job: after the agent step (so the agent cannot alter the installed
+      // dependencies the deploy uses) and before the trusted deploy step.
+      if (job === 'run') expect(i).toBeLessThan(steps.findIndex((s) => s['id'] === 'harness'));
+      else {
+        expect(i).toBeGreaterThan(steps.findIndex((s) => s['id'] === 'harness'));
+        expect(i).toBeLessThan(steps.findIndex((s) => s['id'] === 'deploy'));
+      }
       expect(steps[i]!['env']).toBeUndefined();
       expect(steps[i]!['run']).toContain('npm ci');
     }
@@ -194,6 +200,9 @@ describe('A2 render: stack commands become allow prefixes; metacharacters are re
     const ids = (wf['jobs']['deploy'].steps as Record<string, any>[]).map((s) => s['id'] ?? s['name']);
     expect(ids.indexOf('predeploy')).toBeLessThan(ids.indexOf('harness'));
     expect(ids.indexOf('harness')).toBeLessThan(ids.indexOf('deploy'));
+    // B: the deploy step gets the tip predeploy verified; deps runs AFTER the agent step, right before the deploy.
+    expect(deploy['env']['FACTORY_VERIFIED_TIP']).toBe('${{ steps.predeploy.outputs.tip }}');
+    expect(deploy['run']).toContain('--commit "$DEPLOY_TIP"');
     for (const job of ['run', 'deploy']) {
       const art = (wf['jobs'][job].steps as Record<string, any>[]).find((s) => typeof s['uses'] === 'string' && s['uses'].startsWith('actions/upload-artifact'))!;
       expect(art['if']).toBe('always()');
@@ -265,6 +274,12 @@ describe('A5 deploy hardening', async () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain('FACTORY_DEPLOY_ALLOWED');
     expect(run(['deploy', '--change', 'd1'], { env: { FACTORY_DEPLOY_ALLOWED: 'yes' } }).err).toContain('FACTORY_DEPLOY_ALLOWED');
+  });
+  it('B: deploy --commit must be a 40-hex commit SHA', () => {
+    run(['evidence', 'init', '--change', 'd2', '--tier', 'low']);
+    const r = run(['deploy', '--change', 'd2', '--commit', 'HEAD'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('--commit');
   });
   it('the pre-deploy hook matcher sees through a backslash-newline continuation', () => {
     expect(invokesDeploy('node .factory/factory.mjs \\\ndeploy --change x')).toBe(true);

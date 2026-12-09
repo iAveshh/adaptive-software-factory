@@ -470,6 +470,56 @@ trusted_tests() {
   TESTS_RAN=1
   return "$rc"
 }
+# Fetch the remote factory/<id> tip into a fresh repo. Sets RTIP.
+fetch_tip() {
+  RTIP=""
+  fresh_repo
+  RTIP="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
+  [ -n "$RTIP" ] || return 1
+  fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
+  [ "$(fgit rev-parse refs/remotes/tip)" = "$RTIP" ]
+}
+# Work tree := the authenticated remote tip: every untracked and ignored file removed, every tracked file written
+# from the fresh repo (never from the workspace object database), and the branch moved to the tip.
+restore_tree() {
+  local idx
+  fetch_tip || return 1
+  tgit clean -ffdxq || return 1
+  idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
+  GIT_INDEX_FILE="$idx" fgit read-tree "$RTIP" || return 1
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit checkout-index -a -f -q || return 1
+  tgit fetch -q --no-tags "$FR" "$RTIP" || return 1
+  tgit update-ref "refs/remotes/origin/factory/$ID" "$RTIP" || return 1
+  tgit reset -q --mixed "$RTIP" || return 1
+}
+# Deploy precondition (B): the remote tip descends from the VERIFIED tip with only evidence files changed since,
+# HEAD is the remote tip, and the work tree equals the remote tip tree (every tracked file re-hashed with a fresh
+# index; no untracked, non-ignored file). Sets DEPLOY_TIP.
+deploy_tree_ok() {
+  local idx outside
+  DEPLOY_TIP=""
+  [[ "\${FACTORY_VERIFIED_TIP:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no verified tip from predeploy"; return 1; }
+  fetch_tip || { echo "::error::cannot read the remote tip"; return 1; }
+  fgit merge-base --is-ancestor "$FACTORY_VERIFIED_TIP" "$RTIP" 2> /dev/null || { echo "::error::the remote tip differs from the verified commit (not a descendant)"; return 1; }
+  outside="$(fgit diff --name-only "$FACTORY_VERIFIED_TIP" "$RTIP" | { grep -v -E "^factory-evidence/$ID/[^/]+\\$" || true; })" || return 1
+  if [ -n "$outside" ]; then
+    echo "::error::the remote tip differs from the verified commit outside the evidence folder"
+    return 1
+  fi
+  [ "$(tgit rev-parse HEAD)" = "$RTIP" ] || { echo "::error::HEAD differs from the verified commit's remote tip"; return 1; }
+  idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
+  GIT_INDEX_FILE="$idx" fgit read-tree "$RTIP" || return 1
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit update-index -q --refresh > /dev/null || true
+  if ! GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit diff-files --quiet; then
+    echo "::error::the work tree differs from the verified commit (uncommitted changes)"
+    return 1
+  fi
+  if [ -n "$(GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit ls-files --others --exclude-standard)" ]; then
+    echo "::error::the work tree differs from the verified commit (untracked files)"
+    return 1
+  fi
+  DEPLOY_TIP="$RTIP"
+}
 comment() {
   COMMENTED=1
   if [ -n "$PR" ]; then gh pr comment "$PR" --body "$1" || echo "::warning::could not post PR comment"; fi
@@ -901,7 +951,13 @@ tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CON
  */
 export function predeployScript(): string {
   return `${prelude('false')}
-${DEPLOY_CHECKS}if tcli checkpoint check --change "$ID" --before deploy > /dev/null; then
+${DEPLOY_CHECKS}# The VERIFIED tip: the remote factory/<id> commit these checks passed on. The deploy step accepts only this commit
+# plus evidence-only commits on top of it, and the work tree must equal the remote tip exactly.
+fresh_repo
+VTIP="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")"
+[[ "$VTIP" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; exit 1; }
+echo "tip=$VTIP" >> "$GITHUB_OUTPUT"
+if tcli checkpoint check --change "$ID" --before deploy > /dev/null; then
   echo "need_agent=0" >> "$GITHUB_OUTPUT"
 else
   echo "need_agent=1" >> "$GITHUB_OUTPUT"
@@ -923,6 +979,9 @@ if ! tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CON
   comment "Factory stopped: the pre-deploy checkpoint was not recorded."
   exit 1
 fi
+# Nothing the agent left in the work tree (edits, untracked or ignored files) reaches the deploy: the tree is
+# rewritten from the authenticated remote tip; the deploy step then checks it again.
+restore_tree || { echo "::error::could not restore the work tree to the remote tip"; exit 1; }
 `;
 }
 
@@ -934,6 +993,10 @@ export function deployStepScript(secretNames: string[] = []): string {
   const unset = secretNames.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)).join(' ');
   return `${prelude('false')}
 ${DEPLOY_CHECKS}tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CONFIG"
+if ! deploy_tree_ok; then
+  comment "Factory stopped: the code to deploy differs from the verified commit (a change after verification, or a dirty work tree); nothing was deployed."
+  exit 1
+fi
 # The trusted tests run AGAIN, immediately before the deploy, on the exact tree being deployed; any agent-written
 # test-result.json is discarded first. A failing or missing result refuses the deploy (and is persisted as failed).
 UNSET_FOR_TESTS="${unset}"
@@ -944,7 +1007,7 @@ if ! trusted_tests; then
 fi
 rf_snap
 set +e
-( unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR; FACTORY_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --config "$FACTORY_CONFIG" )
+( unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR; FACTORY_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --commit "$DEPLOY_TIP" --config "$FACTORY_CONFIG" )
 DRC=$?
 set -e
 rf_restore || true
