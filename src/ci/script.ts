@@ -641,8 +641,8 @@ restore_tree() {
   tgit update-ref "refs/remotes/origin/factory/$ID" "$RTIP" || return 1
   tgit reset -q --mixed "$RTIP" || return 1
 }
-# Deploy precondition (B): the remote tip descends from the VERIFIED tip with only evidence files changed since,
-# HEAD is the remote tip, and the work tree equals the remote tip tree (every tracked file re-hashed with a fresh
+# Deploy precondition (B): the remote tip descends from the VERIFIED tip with only evidence files changed since, its
+# protected paths equal BASE_SHA's, HEAD is the remote tip, and the work tree equals the remote tip tree (every tracked file re-hashed with a fresh
 # index; no untracked, non-ignored file). Sets DEPLOY_TIP.
 deploy_tree_ok() {
   local idx outside others=(--exclude-standard)
@@ -655,6 +655,13 @@ deploy_tree_ok() {
   outside="$(fgit diff --name-only "$FACTORY_VERIFIED_TIP" "$RTIP" | { grep -v -E "^factory-evidence/$ID/[^/]+\\$" || true; })" || return 1
   if [ -n "$outside" ]; then
     echo "::error::the remote tip differs from the verified commit outside the evidence folder"
+    return 1
+  fi
+  # The protected paths of the deployed tip must equal the default branch (BASE_SHA), whether or not an agent ran in
+  # this job: a push after verification (e.g. .npmrc) is otherwise never compared with the trusted state.
+  fgit cat-file -e "$BASE_SHA^{commit}" 2> /dev/null || fetch_base || { echo "::error::cannot read the default-branch commit"; return 1; }
+  if ! fgit diff --quiet "$BASE_SHA" "$RTIP" -- "\${PROTECTED[@]}"; then
+    echo "::error::protected paths on the remote tip differ from the default branch"
     return 1
   fi
   [ "$(tgit rev-parse HEAD)" = "$RTIP" ] || { echo "::error::HEAD differs from the verified commit's remote tip"; return 1; }

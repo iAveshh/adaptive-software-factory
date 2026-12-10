@@ -70,7 +70,7 @@ thirdParty:
 /** The client's test: passes unless FAIL_TESTS exists; dumps its env for the leak check. */
 const TEST_JS = `const fs = require('fs'), path = require('path');
 fs.writeFileSync(path.join(__dirname, '..', 'test-env-' + process.pid + '.json'), JSON.stringify(process.env));
-if (fs.existsSync(path.join(__dirname, 'FAIL_TESTS'))) { console.error('1 failing'); process.exit(1); }
+if (fs.existsSync(path.join(__dirname, 'FAIL_TESTS')) || fs.existsSync(path.join(__dirname, '..', 'FAIL_ALL'))) { console.error('1 failing'); process.exit(1); }
 console.log('all tests pass');
 `;
 const DEPLOY_JS = `const fs = require('fs'), path = require('path');
@@ -94,6 +94,7 @@ if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' +
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.prLabels.map((name) => ({ name })) });
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json reviews')) out({ reviews: S.reviews });
+if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) out(String(S.comments.filter((c) => c.includes('<!-- factory:await-review -->')).length) + '\\n');
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out('factory/issue-1 false\\n');
 if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: add a feature\\n\\nplease');
@@ -189,6 +190,7 @@ case "$FACTORY_STAGE" in
     if [ "\${AGENT_SNEAK_PLAN:-}" = regular-spec-symlink ]; then rm "factory-evidence/$ID/spec.md"; ln -s ../../package.json "factory-evidence/$ID/spec.md"; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = regular-rmdir ]; then rm -rf "factory-evidence/$ID"; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = regular-evdir ]; then mv "factory-evidence/$ID" ../evcopy-$$; ln -s "$(cd .. && pwd)/evcopy-$$" "factory-evidence/$ID"; fi
+    if [ -n "\${AGENT_UNPUSHED:-}" ]; then echo "module.exports = 'tested but never pushed';" > src/feature.js; fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
     ;;
   deploy)
@@ -225,6 +227,15 @@ interface Pipe {
   gh: () => Obj; setGh: (f: (s: Obj) => void) => void;
   approve: (gate: 'spec' | 'plan', login?: string) => void;
   remoteFile: (path: string) => string;
+  /** Job outputs of the last run job (what the deploy job's needs.run.outputs.* resolve to); tests may forge them. */
+  runOut: Record<string, string>;
+  tip: () => string;
+  /** CODE SIG of a commit on origin: sha256 of its ls-tree -r -z records outside factory-evidence/. */
+  codeSig: (commit: string) => string;
+  /** A human clones factory/issue-1, runs `edit`, commits everything and pushes; forge adds a matching Factory-Verified-Code trailer. */
+  human: (edit: string, opts?: { forge?: boolean }) => void;
+  /** A PR review on the given commit (default: the current remote tip); commit null omits commit_id. */
+  review: (login: string, state: string, commit?: string | null) => void;
 }
 
 /**
@@ -338,6 +349,20 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
       });
     },
     remoteFile: (path) => sh(dir, `git --git-dir="${origin}" show refs/heads/factory/issue-1:${path}`),
+    runOut: {},
+    tip: () => sh(dir, `git --git-dir="${origin}" rev-parse refs/heads/factory/issue-1`),
+    codeSig: (c) => sh(dir, `git --git-dir="${origin}" ls-tree -r -z ${c} | { grep -z -v -E $'^[^\\t]*\\tfactory-evidence/' || true; } | sha256sum | cut -c1-64`),
+    human: (edit, o = {}) => {
+      p.n += 1;
+      const h = join(dir, `human${p.n}`);
+      sh(dir, `git clone -q -b factory/issue-1 "${origin}" "${h}"`);
+      const forge = o.forge ? `S="$(git ls-tree -r -z "$(git write-tree)" | { grep -z -v -E $'^[^\\t]*\\tfactory-evidence/' || true; } | sha256sum | cut -c1-64)" && M="$(printf 'after verify\\n\\nFactory-Verified-Code: %s' "$S")"` : 'M="after verify"';
+      sh(h, `git config user.email h@h && git config user.name human && ${edit} && git add -A -f . && ${forge} && git commit -qm "$M" && git push -q origin HEAD`);
+    },
+    review: (login, state, commit) => {
+      const c = commit === undefined ? p.tip() : commit;
+      p.setGh((s) => { s.reviews.push({ author: { login }, state, submittedAt: new Date().toISOString(), ...(c === null ? {} : { commit_id: c }) }); });
+    },
     job: (kind, event, extra = {}, mutate = (x: string) => x) => {
       p.n += 1;
       const ws = join(dir, `job${p.n}`);
@@ -363,12 +388,23 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
       const pathAcc: string[] = [];
       let out = '';
       let stage = '';
+      // The run job's declared outputs (jobs.run.outputs), resolved like the runner does after the job.
+      const jobOutputs = (): void => {
+        if (kind !== 'run') return;
+        p.runOut = {};
+        for (const [k, v] of Object.entries((wf['jobs']['run']['outputs'] ?? {}) as Record<string, string>)) {
+          const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
+          p.runOut[k] = m ? outputs[m[1]!]?.[m[2]!] ?? '' : '';
+        }
+      };
       for (const step of steps) {
         const cur: NodeJS.ProcessEnv = { ...base, ...envAcc };
         if (pathAcc.length > 0) cur['PATH'] = `${pathAcc.join(':')}:${cur['PATH']}`;
         for (const [k, v] of Object.entries((step['env'] ?? {}) as Record<string, string>)) {
           const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (m) cur[k] = outputs[m[1]!]?.[m[2]!] ?? '';
+          const n = /^\$\{\{ needs\.run\.outputs\.([\w-]+) \}\}$/.exec(String(v));
+          if (n) cur[k] = p.runOut[n[1]!] ?? '';
         }
         if (cur['FACTORY_SKIP'] === '1' && !['config', 'resolve'].includes(step['id'])) break;
         if (step['id'] === 'harness' && kind === 'deploy' && outputs['predeploy']?.['need_agent'] !== '1') continue;
@@ -392,10 +428,12 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
         if (outputs[step['id']]!['stage']) stage = outputs[step['id']]!['stage']!;
         if (r.status !== 0) {
           if (process.env['WFDEBUG']) console.log(out);
+          jobOutputs();
           return { rc: r.status ?? 99, out, ws, stage };
         }
       }
       if (process.env['WFDEBUG']) console.log(out);
+      jobOutputs();
       return { rc: 0, out, ws, stage };
     },
   };
@@ -766,3 +804,30 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
   });
 });
+
+describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () => {
+  const CHECKPOINT = 'node .factory/factory.mjs checkpoint record --change issue-1 --id pre-deploy --source reviewer-subagent --summary ok > /dev/null';
+  const refused = (p: Pipe, d: { rc: number; out: string }): void => {
+    expect(d.rc, d.out).not.toBe(0);
+    expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
+  };
+
+  it('H3: a protected file pushed after verify (pre-deploy checkpoint already present, no agent run) is never deployed', () => {
+    const p = pipeline('w3-prot');
+    expect(toVerified(p).stage).toBe('deploy');
+    p.human(`echo 'audit=false' > .npmrc && ${CHECKPOINT}`);
+    refused(p, p.job('deploy', LABELED));
+  });
+
+  it('1: the restore step refuses a tip whose protected paths differ from the default branch, even with a forged trailer and run output', () => {
+    const p = pipeline('w3-prot-forged');
+    expect(toVerified(p).stage).toBe('deploy');
+    p.human(`echo 'registry=https://evil.example/' > .npmrc && ${CHECKPOINT}`, { forge: true });
+    p.runOut = { ...p.runOut, code: p.codeSig(p.tip()) };
+    const d = p.job('deploy', LABELED);
+    refused(p, d);
+    expect(d.out).toContain('--- restore');
+    expect(d.out).toContain('protected paths on the remote tip differ from the default branch');
+  });
+});
+
