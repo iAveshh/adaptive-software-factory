@@ -289,7 +289,8 @@ describe('A4 high-tier human reviewer', async () => {
     const PATH = stubGh({ 'api repos/o/r/pulls/9/reviews --paginate --slurp': JSON.stringify([[{ user: { login: 'octocat' }, state: 'APPROVED', submitted_at: '2026-01-01T00:00:00Z', commit_id: 'a'.repeat(40) }]]), 'api repos/o/r/issues/9/comments --paginate --slurp': '[[]]' });
     const r = run(['facts', '--change', 'v1', '--pr', '9', '--repo', 'o/r'], { env: { PATH } });
     expect(r.code, r.err).toBe(0);
-    expect(JSON.parse(r.out)['reviewApproved']).toBe(true);
+    // W3 (M-5): without --review-commits no approval counts (fail closed).
+    expect(JSON.parse(r.out)['reviewApproved']).toBe(false);
     // W3: with --review-commits only an approval of a listed commit (same CODE SIG as the tip) counts.
     const f = (rc: string) => run(['facts', '--change', 'v1', '--pr', '9', '--repo', 'o/r', '--review-commits', rc], { env: { PATH } });
     expect(JSON.parse(f('a'.repeat(40)).out)['reviewApproved']).toBe(true);

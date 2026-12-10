@@ -116,8 +116,9 @@ describe('facts', () => {
     expect(facts('v')['verified']).toBe(false);
     expect(run(['checkpoint', 'record', '--change', 'v', '--id', 'pre-design', '--source', 'reviewer-subagent', '--summary', 's']).code).toBe(0);
     expect(run(['checkpoint', 'record', '--change', 'v', '--id', 'pre-done', '--source', 'reviewer-subagent', '--summary', 's']).code).toBe(0);
-    expect(facts('v')['verified']).toBe(true);
-    // W3: the workflow's trusted code check (the newest Factory-Verified-Code trailer equals the tip's CODE SIG).
+    // W3 (M-5): without the workflow's trusted code check, verified is false (fail closed).
+    expect(facts('v')['verified']).toBe(false);
+    // The trusted code check: the newest Factory-Verified-Code trailer equals the tip's CODE SIG.
     const withCode = (val: string) => run(['facts', '--change', 'v', '--code-verified', val]);
     expect(JSON.parse(withCode('yes').out)['verified']).toBe(true);
     expect(JSON.parse(withCode('no').out)['verified']).toBe(false);

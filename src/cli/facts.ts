@@ -94,8 +94,9 @@ export async function factsCmd(argv: string[]): Promise<number> {
     planDrafted: nonBlank(p('plan.md')),
     built: nonBlank(p('test-output.txt')),
     // --code-verified (workflow, trusted): the newest Factory-Verified-Code trailer on the remote branch equals the
-    // CODE SIG of its tip, i.e. this exact code passed a trusted verify-stage test run. Evidence files alone never suffice.
-    verified: verifyEvidence(folder, tier, requiredGates(cfg, tier), { exclude: ['deploy.json'] }).complete && codeVerified !== 'no',
+    // CODE SIG of its tip, i.e. this exact code passed a trusted verify-stage test run. Evidence files alone never
+    // suffice: without the flag, verified is false (fail closed).
+    verified: verifyEvidence(folder, tier, requiredGates(cfg, tier), { exclude: ['deploy.json'] }).complete && codeVerified === 'yes',
     deployed,
   };
   // Trusted timestamps (the workflow reads them from the persisted commits on the remote branch) win when later.
@@ -108,14 +109,12 @@ export async function factsCmd(argv: string[]): Promise<number> {
     const gh = ghClientFor(v);
     // --review-commits (workflow, trusted): the review commits whose CODE SIG equals the current tip's; an approval
     // of any other commit (or one without a commit) does not count.
-    const rc = v['review-commits'];
-    let current: Set<string> | undefined;
-    if (rc !== undefined) {
-      if (typeof rc !== 'string') throw new UsageError('--review-commits must be a comma-separated list of commit SHAs');
-      const list = rc.split(',').map((x) => x.trim()).filter(Boolean);
-      if (list.some((x) => !/^[0-9a-f]{40}$/.test(x))) throw new UsageError('--review-commits must be a comma-separated list of 40-hex commit SHAs');
-      current = new Set(list);
-    }
+    // Without the flag no approval counts (fail closed).
+    const rc = v['review-commits'] ?? '';
+    if (typeof rc !== 'string') throw new UsageError('--review-commits must be a comma-separated list of commit SHAs');
+    const list = rc.split(',').map((x) => x.trim()).filter(Boolean);
+    if (list.some((x) => !/^[0-9a-f]{40}$/.test(x))) throw new UsageError('--review-commits must be a comma-separated list of 40-hex commit SHAs');
+    const current = new Set(list);
     facts.reviewApproved = reviewApproved(await gh.reviews(parsePr(v['pr'])), cfg.reviewers, current);
     // Durable fail-closed revocation (m-1): every approval older than the newest workflow revocation comment is stale,
     // whatever happened to the labels. A read failure throws (fail closed).
