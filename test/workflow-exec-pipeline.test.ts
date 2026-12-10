@@ -588,10 +588,9 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     const p = pipeline('redeploytests');
     const j3 = toVerified(p);
     expect(j3.stage).toBe('deploy');
-    // The code on the branch breaks after verification; the deploy agent forges a passing result.
-    const h = join(p.dir, 'human');
-    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" human && cd human && git config user.email h@h && git config user.name human && touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm break && git push -q origin HEAD`);
-    expect(existsSync(h)).toBe(true);
+    // The tests fail at deploy time on the SAME verified code (an environment change; a code push after verification
+    // is refused before this point, see W3); the deploy agent forges a passing result.
+    writeFileSync(join(p.dir, 'FAIL_ALL'), '');
     const d = p.job('deploy', LABELED, { AGENT_FORGE_TESTS: '1' });
     expect(d.rc, d.out).not.toBe(0);
     expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
@@ -828,6 +827,43 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     refused(p, d);
     expect(d.out).toContain('--- restore');
     expect(d.out).toContain('protected paths on the remote tip differ from the default branch');
+  });
+
+  /** The value of the newest Factory-Verified-Code trailer on the remote branch. */
+  const trailer = (p: Pipe): string => sh(p.dir, `git --git-dir="${p.origin}" log --topo-order -1 --format=%B --grep='^Factory-Verified-Code: ' refs/heads/factory/issue-1 | sed -n 's/^Factory-Verified-Code: //p'`);
+
+  it('H1: code pushed to factory/<id> after verify is never deployed (verified needs the trailer of THIS code)', () => {
+    const p = pipeline('w3-code');
+    expect(toVerified(p).stage).toBe('deploy');
+    expect(trailer(p)).toBe(p.codeSig(p.tip()));
+    p.human(`echo 'module.exports = "UNVERIFIED";' > src/feature.js`);
+    const d = p.job('deploy', LABELED);
+    refused(p, d);
+    expect(d.out).toContain('next-stage is verify, not deploy');
+  });
+
+  it('2: code pushed by a human after verify -> re-verify -> deploy of exactly that code', () => {
+    const p = pipeline('w3-reverify');
+    expect(toVerified(p).stage).toBe('deploy');
+    p.human(`echo 'module.exports = "human v2";' > src/feature.js`);
+    const j4 = p.job('run', COMMENT);
+    expect(j4.rc, j4.out).toBe(0);
+    expect(j4.out).toContain('stage verify');
+    expect(j4.out).not.toContain('repeated without progress');
+    expect(j4.stage).toBe('deploy');
+    expect(trailer(p)).toBe(p.codeSig(p.tip()));
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).toBe(0);
+    expect(existsSync(join(p.dir, 'deployed.json'))).toBe(true);
+    expect(readFileSync(join(d.ws, 'src/feature.js'), 'utf8')).toBe('module.exports = "human v2";\n');
+  });
+
+  it('2: a verify run whose tested work tree is not the pushed code records no verification', () => {
+    const p = pipeline('w3-unpushed');
+    const j3 = toVerified(p, { AGENT_UNPUSHED: '1' });
+    expect(j3.stage, j3.out).not.toBe('deploy');
+    expect(j3.out).toContain('the tested work tree differs from the code on the remote branch');
+    expect(trailer(p)).toBe('none');
   });
 });
 

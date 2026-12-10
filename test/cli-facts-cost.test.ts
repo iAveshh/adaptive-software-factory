@@ -117,6 +117,11 @@ describe('facts', () => {
     expect(run(['checkpoint', 'record', '--change', 'v', '--id', 'pre-design', '--source', 'reviewer-subagent', '--summary', 's']).code).toBe(0);
     expect(run(['checkpoint', 'record', '--change', 'v', '--id', 'pre-done', '--source', 'reviewer-subagent', '--summary', 's']).code).toBe(0);
     expect(facts('v')['verified']).toBe(true);
+    // W3: the workflow's trusted code check (the newest Factory-Verified-Code trailer equals the tip's CODE SIG).
+    const withCode = (val: string) => run(['facts', '--change', 'v', '--code-verified', val]);
+    expect(JSON.parse(withCode('yes').out)['verified']).toBe(true);
+    expect(JSON.parse(withCode('no').out)['verified']).toBe(false);
+    expect(withCode('maybe').code).toBe(2);
   });
   it('deployed from deploy.json success', () => {
     init('p');

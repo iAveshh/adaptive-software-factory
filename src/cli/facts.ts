@@ -65,7 +65,10 @@ export async function factsCmd(argv: string[]): Promise<number> {
     repo: { type: 'string' },
     'spec-updated-at': { type: 'string' },
     'plan-updated-at': { type: 'string' },
+    'code-verified': { type: 'string' },
   });
+  const codeVerified = v['code-verified'];
+  if (codeVerified !== undefined && codeVerified !== 'yes' && codeVerified !== 'no') throw new UsageError('--code-verified must be yes or no');
   const folder = folderFor(v);
   // --tier is the trusted effective tier (workflow): a floor over meta.json, which the agent can write.
   const floor = typeof v['tier'] === 'string' ? parseTier(v['tier']) : undefined;
@@ -89,7 +92,9 @@ export async function factsCmd(argv: string[]): Promise<number> {
     specDrafted: nonBlank(p('spec.md')),
     planDrafted: nonBlank(p('plan.md')),
     built: nonBlank(p('test-output.txt')),
-    verified: verifyEvidence(folder, tier, requiredGates(cfg, tier), { exclude: ['deploy.json'] }).complete,
+    // --code-verified (workflow, trusted): the newest Factory-Verified-Code trailer on the remote branch equals the
+    // CODE SIG of its tip, i.e. this exact code passed a trusted verify-stage test run. Evidence files alone never suffice.
+    verified: verifyEvidence(folder, tier, requiredGates(cfg, tier), { exclude: ['deploy.json'] }).complete && codeVerified !== 'no',
     deployed,
   };
   // Trusted timestamps (the workflow reads them from the persisted commits on the remote branch) win when later.

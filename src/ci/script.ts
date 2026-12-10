@@ -377,6 +377,9 @@ PERSIST_LEASE_FAIL=""
 REWIND_DROPPED=""
 REVOKE_TEXT=""
 TESTS_RAN=""
+TESTED_SIG=""
+TIP_CODE=""
+CODE_OK=no
 STAGE=""
 # Trusted commits (evidence persistence) always carry the real current date.
 unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
@@ -406,6 +409,22 @@ fetch_base() {
 # makes the comparison fail, i.e. closed).
 prot_sig() {
   fgit ls-tree -r -z "$1" | { grep -z -E "$PROTECTED_RE" || true; } | tr '\\0' '\\n'
+}
+# CODE SIG of a commit (in $FR): sha256 of its full ls-tree -r -z records outside factory-evidence/ (paths, modes and
+# blob ids of every other file), so evidence-only commits keep it and any code, config or protected-file change moves it.
+code_sig() {
+  fgit cat-file -e "$1^{commit}" 2> /dev/null || return 1
+  fgit ls-tree -r -z "$1" | { grep -z -v -E $'^[^\\t]*\\tfactory-evidence/' || true; } | sha256sum | cut -c1-64
+}
+# Value of the newest Factory-Verified-Code trailer reachable from $1 (in $FR; topological order, so a descendant always
+# wins): a CODE SIG, or none (also when no commit carries one or its value is malformed). Every trusted persist commit
+# carries one, so a trailer the agent pushed itself is always superseded by its run's persist commit. A person with push
+# access can still write one: a RECORD, not a security boundary against them (the deploy job compares the run job's
+# output instead).
+verified_trailer() {
+  local v
+  v="$({ fgit log --topo-order -1 --format=%B --grep='^Factory-Verified-Code: ' "$1" 2> /dev/null || true; } | sed -n -E 's/^Factory-Verified-Code: ([0-9a-f]{64}|none)$/\\1/p' | tail -1)"
+  printf '%s' "\${v:-none}"
 }
 fresh_repo
 fetch_base
@@ -476,20 +495,26 @@ spec_plan_ok() {
     fi
   done
 }
+# Also the code facts: TIP_CODE (CODE SIG of the remote tip) and CODE_OK=yes iff the newest Factory-Verified-Code
+# trailer on the branch equals it (this exact code passed a trusted verify-stage test run).
 evidence_times() {
   SPEC_AT=""
   PLAN_AT=""
+  TIP_CODE=""
+  CODE_OK=no
   fresh_repo
   if [ -n "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" ]; then
     fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
     spec_plan_ok || { comment "Factory stopped: spec.md or plan.md on the branch is a symlink, not a regular file, or larger than 5 MiB."; return 1; }
     SPEC_AT="$(path_time spec.md)"
     PLAN_AT="$(path_time plan.md)"
+    TIP_CODE="$(code_sig refs/remotes/tip)" || return 1
+    if [ "$(verified_trailer refs/remotes/tip)" = "$TIP_CODE" ]; then CODE_OK=yes; fi
   fi
 }
 # Trusted run facts for the current iteration. Sets FACTS.
 compute_facts() {
-  local args=(--change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG")
+  local args=(--change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" --code-verified "$CODE_OK")
   if [ -n "$PR" ]; then args+=(--pr "$PR" --repo "$GITHUB_REPOSITORY"); fi
   if [ -n "$SPEC_AT" ]; then args+=(--spec-updated-at "$SPEC_AT"); fi
   if [ -n "$PLAN_AT" ]; then args+=(--plan-updated-at "$PLAN_AT"); fi
@@ -504,7 +529,7 @@ compute_facts() {
 # next push of the PR branch fast-forwards. Each persisted file is also staged for the evidence artifact.
 FLAT_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'
 persist_evidence() {
-  local stage="$1" ref="$2" tip base idx tree commit f name blob old changed="" art msg n
+  local stage="$1" ref="$2" tip base idx tree commit f name blob old changed="" art msg n bsig vcode
   # A symlinked evidence folder (or factory-evidence) is refused: its files would come from elsewhere.
   if [ -L factory-evidence ] || [ -L "$EV" ]; then
     echo "::error::the evidence folder is a symlink"
@@ -529,6 +554,21 @@ persist_evidence() {
   fi
   if [ -z "$ref" ]; then ref="$base"; fi
   fgit cat-file -e "$ref^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$ref" 2> /dev/null || ref="$base"
+  # The Factory-Verified-Code trailer (the durable verification record): verify records TESTED_SIG only when its
+  # trusted tests passed on a work tree whose code equals the code persisted here; build never records (review.md is
+  # produced at verify); every other stage carries the pre-run record forward only while the code is unchanged.
+  bsig="$(code_sig "$base")" || return 1
+  case "$stage" in
+    verify)
+      vcode=none
+      if [ -n "$TESTED_SIG" ] && [ "$TESTED_SIG" = "$bsig" ]; then vcode="$bsig"; fi
+      ;;
+    build) vcode=none ;;
+    *)
+      vcode="$(verified_trailer "$ref")"
+      [ "$vcode" = "$bsig" ] || vcode=none
+      ;;
+  esac
   idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
   art="$RUNNER_TEMP/factory-evidence-artifact/$ID"
   mkdir -p "$art"
@@ -574,12 +614,13 @@ persist_evidence() {
   tree="$(GIT_INDEX_FILE="$idx" fgit write-tree)" || return 1
   # Nothing to persist AND the remote did not move since the pre-run tip: no commit. When the remote moved (agent
   # pushes), a trusted commit is always created on top, so the pushed range is covered with the real date.
-  if [ "$tree" = "$(fgit rev-parse "$base^{tree}")" ] && [ -z "$changed" ] && [ "$base" = "$ref" ]; then
+  if [ "$tree" = "$(fgit rev-parse "$base^{tree}")" ] && [ -z "$changed" ] && [ "$base" = "$ref" ] && [ "$(verified_trailer "$base")" = "$vcode" ]; then
     PERSISTED="$base"
     return 0
   fi
-  msg="factory: evidence for $ID ($stage)"
-  if [ -n "$changed" ]; then msg="$msg"$'\n\n'"Factory-Evidence-Changed:$changed"; fi
+  msg="factory: evidence for $ID ($stage)"$'\\n'
+  if [ -n "$changed" ]; then msg="$msg"$'\\n'"Factory-Evidence-Changed:$changed"; fi
+  msg="$msg"$'\\n'"Factory-Verified-Code: $vcode"
   commit="$(printf '%s\n' "$msg" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \
     GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tree" -p "$base")" || return 1
   if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID"; then
@@ -591,6 +632,27 @@ persist_evidence() {
   tgit fetch -q --no-tags "$FR" "$commit" || return 1
   tgit update-ref "refs/remotes/origin/factory/$ID" "$commit" || return 1
   tgit reset -q --mixed "$commit" || return 1
+}
+# The work tree's code (everything outside factory-evidence/) equals commit $1 (in $FR): every tracked file re-hashed
+# with a fresh index and no untracked, non-ignored file. Ignored files (dependencies, build output) are not compared.
+worktree_code_is() {
+  local idx
+  idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
+  GIT_INDEX_FILE="$idx" fgit read-tree "$1" || return 1
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit update-index -q --refresh > /dev/null || true
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit diff-files --quiet -- . ':(exclude)factory-evidence' || return 1
+  [ -z "$(GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit ls-files --others --exclude-standard -- . ':(exclude)factory-evidence')" ]
+}
+# Right before the trusted test run of a verify stage: TESTED_SIG := CODE SIG of the remote tip when the work tree's
+# code equals it (no tested-but-unpushed and no pushed-but-untested code); empty otherwise (nothing is recorded).
+tested_code() {
+  TESTED_SIG=""
+  fetch_tip || { echo "::warning::cannot read the remote tip; the verification is not recorded"; return 0; }
+  if ! worktree_code_is "$RTIP"; then
+    echo "::warning::the tested work tree differs from the code on the remote branch (uncommitted, unpushed or unpulled code); the verification is not recorded"
+    return 0
+  fi
+  TESTED_SIG="$(code_sig "$RTIP")" || TESTED_SIG=""
 }
 # Trusted test run (stack.testCommand, then stack.buildCommand): the agent's test files are removed first, so a
 # missing result can never leave a forged one behind; if run-tests writes no result, a FAILED record is written.
@@ -1056,8 +1118,13 @@ run_harness() {
   # status, the trusted CLI runs the configured test (and build) command with a minimal environment. Only a result of
   # this run is ever persisted (TESTS_RAN). A failing test is recorded, not fatal.
   TESTS_RAN=""
+  TESTED_SIG=""
   if [ "$stage" = build ] || [ "$stage" = verify ]; then
-    trusted_tests || echo "::warning::tests failed or produced no result; recorded in test-result.json"
+    if [ "$stage" = verify ]; then tested_code; fi
+    if ! trusted_tests; then
+      TESTED_SIG=""
+      echo "::warning::tests failed or produced no result; recorded in test-result.json"
+    fi
   fi
   # A branch created by this run is compared with BASE_SHA, so everything the agent pushed is named in the trailer.
   # A lease lost to a concurrent push is retried ON TOP of the new tip (never forcing): the trusted commit then names
