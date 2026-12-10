@@ -748,14 +748,20 @@ tested_code() {
 EV_HOLD=""
 hide_evidence() {
   EV_HOLD="$(mktemp -d "$RUNNER_TEMP/evhold.XXXXXX")" || return 1
-  if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -- factory-evidence "$EV_HOLD/fe" || return 1; fi
+  if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -T -- factory-evidence "$EV_HOLD/fe" || return 1; fi
   chmod 000 "$EV_HOLD"
 }
 unhide_evidence() {
   [ -n "$EV_HOLD" ] || return 0
   chmod 700 "$EV_HOLD" || return 1
-  rm -rf -- factory-evidence
-  if [ -e "$EV_HOLD/fe" ] || [ -L "$EV_HOLD/fe" ]; then mv -- "$EV_HOLD/fe" factory-evidence || return 1; fi
+  # Whatever untrusted code created at factory-evidence/ meanwhile must go; if it cannot be removed (e.g. made
+  # read-only), fail closed: it must never become the evidence folder (and mv -T never nests into it).
+  rm -rf -- factory-evidence 2> /dev/null || true
+  if [ -e factory-evidence ] || [ -L factory-evidence ]; then
+    echo "::error::could not remove the factory-evidence/ that untrusted code created while the evidence folder was hidden; failing closed"
+    return 1
+  fi
+  if [ -e "$EV_HOLD/fe" ] || [ -L "$EV_HOLD/fe" ]; then mv -T -- "$EV_HOLD/fe" factory-evidence || return 1; fi
   rmdir -- "$EV_HOLD" || true
   EV_HOLD=""
 }
@@ -788,7 +794,8 @@ trusted_tests() {
   ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" ) || rc=1
   tools_dirty
   rf_restore || true
-  unhide_evidence || { echo "::error::could not put the evidence folder back"; return 1; }
+  # Fatal (not a test failure): the evidence folder is not the real one, so nothing may be persisted from it.
+  unhide_evidence || { echo "::error::could not put the evidence folder back"; exit 1; }
   take_outputs test-output.txt test-result.json || return 1
   if [ -L "$EV/test-result.json" ] || [ ! -f "$EV/test-result.json" ] || [ -L "$EV/test-output.txt" ] || [ ! -f "$EV/test-output.txt" ]; then
     rm -f -- "$EV/test-output.txt" "$EV/test-result.json"
@@ -1547,7 +1554,7 @@ DRC=$?
 set -e
 tools_dirty
 rf_restore || true
-unhide_evidence
+unhide_evidence || { echo "::error::could not put the evidence folder back; deploy.json is not persisted"; exit 1; }
 take_outputs deploy.json
 if ! persist_evidence deploy ""; then
   comment "Factory: the deploy ran (exit $DRC) but deploy.json could not be persisted. See the workflow logs."
@@ -1575,7 +1582,7 @@ export function depsScript(cmd: string): string {
   return `set -euo pipefail
 ${TRUSTED_TOOLS}${RUNNER_FILES}# The evidence folder is hidden from the install scripts (I-1; see hide_evidence in the harness steps).
 EVH="$(mktemp -d "$RUNNER_TEMP/evhold.XXXXXX")"
-if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -- factory-evidence "$EVH/fe"; fi
+if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -T -- factory-evidence "$EVH/fe"; fi
 chmod 000 "$EVH"
 rf_snap
 set +e
@@ -1592,8 +1599,12 @@ done
 if pgrep -s "$pid" > /dev/null 2>&1; then echo "::error::processes of the install survived"; rc=1; fi
 rf_restore || true
 chmod 700 "$EVH"
-rm -rf -- factory-evidence
-if [ -e "$EVH/fe" ] || [ -L "$EVH/fe" ]; then mv -- "$EVH/fe" factory-evidence; fi
+rm -rf -- factory-evidence 2> /dev/null || true
+if [ -e factory-evidence ] || [ -L factory-evidence ]; then
+  echo "::error::could not remove the factory-evidence/ the install created while the evidence folder was hidden; failing closed"
+  exit 1
+fi
+if [ -e "$EVH/fe" ] || [ -L "$EVH/fe" ]; then mv -T -- "$EVH/fe" factory-evidence; fi
 rmdir -- "$EVH"
 exit "$rc"
 `;

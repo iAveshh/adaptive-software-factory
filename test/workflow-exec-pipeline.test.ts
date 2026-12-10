@@ -1130,5 +1130,16 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     expect(d.rc, d.out).toBe(0);
     expect(existsSync(join(p.dir, 'deployed.json'))).toBe(true);
   });
+
+  it('N-1: test code that plants a non-removable factory-evidence/ while it is hidden fails the run closed; the planted records are never persisted', () => {
+    const p = pipeline('w3-n1');
+    toPlan(p);
+    writeFileSync(join(p.dir, 'PLANT_EV'), '');
+    const j = p.job('run', LABELED);
+    expect(j.rc, j.out).not.toBe(0);
+    expect(j.out).toContain('could not remove');
+    expect(p.remoteFile(`${EV}/spec.md`)).not.toContain('forged');
+    spawnSync('chmod', ['-R', 'u+w', j.ws]);
+  });
 });
 
