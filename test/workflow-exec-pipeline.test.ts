@@ -110,6 +110,8 @@ if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) { const n
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out('factory/issue-1 false\\n');
 if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: add a feature\\n\\nplease');
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/events$/.test(a[1])) out([S.events]);
+// The deploy environment's protection rules; envRules null: the API call fails.
+if (k === 'api repos/o/r/environments/staging') { if (S.envRules === null) process.exit(1); out({ name: 'staging', protection_rules: S.envRules }); }
 if (a[0] === 'api' && /\\/collaborators\\/[^/]+\\/permission$/.test(a[1])) {
   const login = a[1].split('/')[4];
   if (!(login in S.perms)) process.exit(1);
@@ -324,7 +326,7 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
   const ubin = join(dir, 'ubin');
   for (const d of [bin, seed, ubin]) mkdirSync(d, { recursive: true });
   writeFileSync(log, '');
-  writeFileSync(state, JSON.stringify({ pr: null, prLabels: [], issueLabels: [], events: [], perms: { alice: 'write', rev1: 'write', tri: 'triage' }, reviews: [], comments: [], requested: [] }));
+  writeFileSync(state, JSON.stringify({ pr: null, prLabels: [], issueLabels: [], events: [], perms: { alice: 'write', rev1: 'write', tri: 'triage' }, reviews: [], comments: [], requested: [], envRules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: { login: 'alice' } }] }] }));
   sh(dir, `git init -q --bare -b main "${origin}"`);
   sh(seed, `git init -q -b main && git config user.email h@h && git config user.name human && git remote add origin "${origin}"`);
   mkdirSync(join(seed, '.factory'));
@@ -1291,6 +1293,50 @@ describe('deploy approval by label (deploy.approval: label)', { timeout: 240_000
     expect((p.gh()['comments'] as string[]).some((c) => c.includes('<!-- factory:revoke-approvals -->'))).toBe(true);
     const log = readFileSync(p.log, 'utf8');
     for (const l of ['spec', 'plan', 'deploy']) expect(log).toContain(`gh pr edit 5 --remove-label factory:${l}-approved`);
+  });
+});
+
+describe('deploy approval by environment (default): the environment must have required reviewers', { timeout: 240_000 }, () => {
+  const GATE_CALL = 'gh api repos/o/r/environments/staging';
+
+  it('no required reviewers (or unreadable rules): predeploy fails, nothing is deployed, the comment names the way out; with a rule it deploys', () => {
+    const p = pipeline('env-gate');
+    const j3 = toVerified(p);
+    expect(j3.stage, j3.out).toBe('deploy');
+    const rule = p.gh()['envRules'] as Obj[];
+    for (const rules of [[{ type: 'wait_timer', wait_timer: 5 }], null]) {
+      p.setGh((s) => { s.envRules = rules; s.comments = []; });
+      const d = p.job('deploy', LABELED);
+      refusedDeploy(p, d);
+      expect(d.out).toContain('--- predeploy');
+      expect(d.out).not.toContain('--- harness');
+      expect(d.out).not.toContain('--- deploy\n');
+      expect((p.gh()['comments'] as string[]).some((c) => c.includes('deploy.approval: label'))).toBe(true);
+    }
+    expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=deploy');
+    p.setGh((s) => { s.envRules = rule; });
+    const ok = p.job('deploy', LABELED);
+    expect(ok.rc, ok.out).toBe(0);
+    expect(existsSync(join(p.dir, 'deployed.json'))).toBe(true);
+    expect(readFileSync(p.log, 'utf8')).toContain(GATE_CALL);
+  });
+});
+
+describe('an unfetchable pre-run tip', { timeout: 240_000 }, () => {
+  it('the verification is not recorded: the range since the run began cannot be checked for forged trailers', () => {
+    const p = pipeline('lost-tip');
+    expect(p.job('run', ISSUE).out).toContain('stage await-spec-approval');
+    p.approve('spec');
+    expect(p.job('run', LABELED).out).toContain('stage await-plan-approval');
+    p.approve('plan');
+    const anchor = 'if persist_evidence "$stage" "${PRE_REMOTE_TIP:-$BASE_SHA}"; then';
+    const j3 = p.job('run', LABELED, {}, (run) => {
+      expect(run).toContain(anchor);
+      return run.replace(anchor, `if [ "$stage" = verify ] && [ ! -e "$LOG.lost" ]; then touch "$LOG.lost"; PRE_REMOTE_TIP=${'0123456789'.repeat(4)}; fi; ${anchor}`);
+    });
+    expect(existsSync(`${p.log}.lost`)).toBe(true);
+    const comments = p.gh()['comments'] as string[];
+    expect(comments.some((c) => c.includes('was not recorded') && c.includes('Factory-Verified-Code')), j3.out).toBe(true);
   });
 });
 

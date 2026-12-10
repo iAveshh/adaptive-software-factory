@@ -633,8 +633,10 @@ persist_evidence() {
     fetch_base || return 1
     base="$BASE_SHA"
   fi
+  local lost=""
   if [ -z "$ref" ]; then ref="$base"; fi
-  fgit cat-file -e "$ref^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$ref" 2> /dev/null || ref="$base"
+  # A pre-run tip that cannot be fetched leaves no range to check for forged trailers (below).
+  fgit cat-file -e "$ref^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$ref" 2> /dev/null || { ref="$base"; lost=1; }
   # The Factory-Verified-Code trailer (the durable verification record): verify records TESTED_SIG only when its
   # trusted tests passed on a work tree whose code equals the code persisted here; build never records (review.md is
   # produced at verify); every other stage carries the pre-run record forward only while the code is unchanged.
@@ -653,9 +655,13 @@ persist_evidence() {
   # Only the trusted persist commits carry a Factory-Verified-Code line. One on any commit pushed since the pre-run tip
   # (ref..base: the agent's pushes, or a push that raced this run) is a forgery, possibly backdated to make an earlier
   # deploy approval count (verified_since): this commit then records none, in every stage, so the forged line never
-  # starts or extends a verified run; the next run verifies again on top. An unreadable range counts as forged.
+  # starts or extends a verified run; the next run verifies again on top. An unreadable range, or a pre-run tip that
+  # cannot be fetched, counts as forged.
   PERSIST_FORGED=""
-  if [ "$ref" != "$base" ]; then
+  if [ -n "$lost" ]; then
+    PERSIST_FORGED=1
+    vcode=none
+  elif [ "$ref" != "$base" ]; then
     if ! n="$(fgit log --format=%B "$ref..$base")" || grep -q '^Factory-Verified-Code' <<< "$n"; then
       PERSIST_FORGED=1
       vcode=none
@@ -707,7 +713,7 @@ persist_evidence() {
   # Nothing to persist AND the remote did not move since the pre-run tip: no commit. When the remote moved (agent
   # pushes), a trusted commit is always created on top, so the pushed range is covered with the real date.
   PERSIST_VCODE="$vcode"
-  if [ "$tree" = "$(fgit rev-parse "$base^{tree}")" ] && [ -z "$changed" ] && [ "$base" = "$ref" ] && [ "$(verified_trailer "$base")" = "$vcode" ]; then
+  if [ "$tree" = "$(fgit rev-parse "$base^{tree}")" ] && [ -z "$changed" ] && [ -z "$lost" ] && [ "$base" = "$ref" ] && [ "$(verified_trailer "$base")" = "$vcode" ]; then
     PERSISTED="$base"
     return 0
   fi
@@ -1368,7 +1374,7 @@ run_harness() {
   fi
   REWIND_PENDING=""
   # A verify run whose verification could not be recorded says why (the next iteration repeats verify).
-  FORGED_WHY="a commit pushed during the run carries a Factory-Verified-Code line, which only the factory's own evidence commits may carry; it was not trusted and the code is verified again by a later run"
+  FORGED_WHY="a commit pushed during the run carries a Factory-Verified-Code line, which only the factory's own evidence commits may carry (or the commits pushed during the run could not be read); it was not trusted and the code is verified again by a later run"
   if [ "$stage" != verify ] && [ -n "\${PERSIST_FORGED:-}" ]; then
     comment "Factory: the verification record of stage $stage was cleared: $FORGED_WHY."
   fi
@@ -1544,6 +1550,11 @@ tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CON
  */
 export function predeployScript(): string {
   return `${prelude('false')}
+# FIRST: with deploy.approval: environment, an environment without required reviewers approves nothing, so refuse.
+if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG"; then
+  comment "Factory stopped: nothing was deployed. The deploy environment has no required reviewers, or its protection rules could not be read (see the workflow logs). Add required reviewers to the environment, or set deploy.approval: label in factory.yaml on the default branch."
+  exit 1
+fi
 ${DEPLOY_CHECKS}# The code these checks passed on must be the code the run job verified (needs.run.outputs.code): a push between the
 # run job and this job (e.g. while the environment approval was pending) is refused even with a forged trailer.
 if ! [[ "\${FACTORY_VERIFIED_CODE:-}" =~ ^[0-9a-f]{64}$ ]] || [ "$TIP_CODE" != "$FACTORY_VERIFIED_CODE" ]; then

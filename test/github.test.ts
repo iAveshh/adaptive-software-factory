@@ -1,4 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { main } from '../src/cli/main.js';
 import { GhCliClient, approvalsFromEvents, type CommandRunner, type LabelEvent } from '../src/github/client.js';
 import { nextStage } from '../src/gates/gates.js';
 
@@ -203,5 +207,88 @@ describe('deploy approval label', () => {
   });
   it('honours a later unlabeled', () => {
     expect(approvalsFromEvents([ev('labeled', L, 'alice'), ev('unlabeled', L, 'bob')])).toEqual([]);
+  });
+});
+
+const rules = (...protection_rules: unknown[]): string => JSON.stringify({ name: 'staging', protection_rules });
+const reviewersRule = { type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: { login: 'alice' } }] };
+
+describe('environmentHasReviewers', () => {
+  it('is true for a required_reviewers rule with a reviewer, and asks the environments endpoint', async () => {
+    const { run, calls } = fake(rules({ type: 'wait_timer', wait_timer: 5 }, reviewersRule));
+    expect(await new GhCliClient(run, 'o/r').environmentHasReviewers('staging')).toBe(true);
+    expect(calls).toEqual([{ cmd: 'gh', args: ['api', 'repos/o/r/environments/staging'] }]);
+  });
+
+  it('encodes the environment name into one path segment', async () => {
+    const { run, calls } = fake(rules(reviewersRule));
+    await new GhCliClient(run, 'o/r').environmentHasReviewers('eu west/prod');
+    expect(calls[0]!.args[1]).toBe('repos/o/r/environments/eu%20west%2Fprod');
+  });
+
+  it.each([
+    ['empty reviewers', rules({ type: 'required_reviewers', reviewers: [] })],
+    ['no reviewers field', rules({ type: 'required_reviewers' })],
+    ['only wait_timer', rules({ type: 'wait_timer', wait_timer: 30 })],
+    ['another rule type carrying reviewers', rules({ type: 'branch_policy', reviewers: [{}] })],
+    ['no rules', rules()],
+    ['null rules', JSON.stringify({ protection_rules: [null] })],
+    ['no protection_rules', JSON.stringify({ name: 'staging' })],
+    ['not an object', 'null'],
+  ])('is false for %s', async (_name, body) => {
+    expect(await new GhCliClient(fake(body).run, 'o/r').environmentHasReviewers('staging')).toBe(false);
+  });
+
+  it('throws on an API error or an unparseable answer (never assumes reviewers)', async () => {
+    await expect(new GhCliClient(fake(rules(reviewersRule), 1).run, 'o/r').environmentHasReviewers('staging')).rejects.toThrow(/environments\/staging/);
+    await expect(new GhCliClient(fake('<html>').run, 'o/r').environmentHasReviewers('staging')).rejects.toThrow();
+  });
+});
+
+describe('deploy-gate', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+
+  /** Runs the subcommand with a stub gh (pinned through FACTORY_GH) that prints `body` and exits `code`. */
+  async function gate(body: string, code = 0, approval = ''): Promise<{ rc: number; out: string }> {
+    const dir = mkdtempSync(join(tmpdir(), 'gate-'));
+    dirs.push(dir);
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncat <<'EOF'\n${body}\nEOF\nexit ${code}\n`);
+    chmodSync(join(dir, 'gh'), 0o755);
+    writeFileSync(join(dir, 'factory.yaml'), `client: acme\nharness: claude-code\nstack:\n  language: ts\n  testCommand: npm test\ncodeHost:\n  kind: github\n  defaultBranch: main\ndeploy:\n  adapter: command\n  command: x\n  environment: staging\n${approval}`);
+    vi.stubEnv('FACTORY_GH', join(dir, 'gh'));
+    let out = '';
+    const grab = (s: unknown): boolean => { out += String(s); return true; };
+    vi.spyOn(process.stdout, 'write').mockImplementation(grab);
+    vi.spyOn(process.stderr, 'write').mockImplementation(grab);
+    const rc = await main(['deploy-gate', '--repo', 'o/r', '--config', join(dir, 'factory.yaml')]);
+    vi.restoreAllMocks();
+    return { rc, out };
+  }
+
+  it('passes when the environment has required reviewers', async () => {
+    expect((await gate(rules(reviewersRule))).rc).toBe(0);
+  });
+
+  it('blocks without reviewers and names the way out', async () => {
+    const r = await gate(rules({ type: 'wait_timer' }));
+    expect(r.rc).toBe(1);
+    expect(r.out).toContain('"ok":false');
+    expect(r.out).toContain('deploy.approval: label');
+  });
+
+  it('blocks on an API error', async () => {
+    const r = await gate('Not Found', 1);
+    expect(r.rc).toBe(1);
+    expect(r.out).toContain('"ok":false');
+    expect(r.out).toContain('could not read');
+  });
+
+  it('label mode passes without calling the API', async () => {
+    expect((await gate('Not Found', 1, '  approval: label\n')).rc).toBe(0);
   });
 });

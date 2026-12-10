@@ -26,6 +26,8 @@ export interface GithubClient {
   comment(pr: number, body: string): Promise<void>;
   /** created_at of every workflow revocation comment (REVOKE_MARKER, by github-actions[bot]) on the PR. */
   revocations(pr: number): Promise<string[]>;
+  /** True only when the environment has a required-reviewers protection rule that names at least one reviewer. */
+  environmentHasReviewers(name: string): Promise<boolean>;
 }
 
 /** Marker of the workflow's durable approval revocation comment (see docs/workflow.md, layer 5). */
@@ -50,6 +52,7 @@ export interface Review {
  *   reviews:      gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp   (REST: commit_id per review)
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
  *   revocations:  gh api repos/<repo>/issues/<n>/comments --paginate --slurp
+ *   environmentHasReviewers: gh api repos/<repo>/environments/<name>   (name percent-encoded)
  */
 export class GhCliClient implements GithubClient {
   constructor(
@@ -142,6 +145,19 @@ export class GhCliClient implements GithubClient {
     return raw
       .filter((c) => c.user?.login === WORKFLOW_BOT && typeof c.body === 'string' && c.body.includes(REVOKE_MARKER) && typeof c.created_at === 'string' && !Number.isNaN(Date.parse(c.created_at)))
       .map((c) => c.created_at as string);
+  }
+
+  /**
+   * Fails (throws) when the environment cannot be read (it does not exist, no permission, bad answer): the caller must
+   * fail closed. UNVERIFIED(cc-env-rules): the `protection_rules[]` shape, and that the job token can read it.
+   */
+  async environmentHasReviewers(name: string): Promise<boolean> {
+    const out = await this.gh(['api', `repos/${this.repo}/environments/${encodeURIComponent(name)}`]);
+    const rules = (JSON.parse(out) as { protection_rules?: unknown } | null)?.protection_rules;
+    if (!Array.isArray(rules)) return false;
+    return (rules as ({ type?: unknown; reviewers?: unknown } | null)[]).some(
+      (r) => r?.type === 'required_reviewers' && Array.isArray(r.reviewers) && r.reviewers.length > 0,
+    );
   }
 }
 

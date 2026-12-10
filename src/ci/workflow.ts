@@ -269,7 +269,9 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
         if: "needs.run.outputs.stage == 'deploy'",
         // The protected environment's required reviewers are the production-approval gate.
         environment: config.deploy.environment,
-        ...agentJobPermissions(),
+        // actions: read lets predeploy's deploy-gate read the environment's protection rules. A job block replaces the
+        // workflow's, so the whole set is listed.
+        permissions: { ...workflowPermissions(), ...auth.permissions, actions: 'read' },
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 30,
         steps: [

@@ -84,7 +84,9 @@ describe('permissions, concurrency, timeouts', () => {
   it('has explicit minimal permissions', () => {
     expect(wf['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
     expect(wf['jobs']['health']['permissions']).toEqual({ contents: 'read' });
-    for (const j of ['run', 'deploy']) expect(wf['jobs'][j]['permissions']).toBeUndefined();
+    expect(wf['jobs']['run']['permissions']).toBeUndefined();
+    // deploy-gate reads the environment's protection rules; a job block replaces the workflow's, so all are listed.
+    expect(wf['jobs']['deploy']['permissions']).toEqual({ ...wf['permissions'], actions: 'read' });
   });
   it('serialises per change without cancelling', () => {
     expect(wf['concurrency']['cancel-in-progress']).toBe(false);
@@ -201,10 +203,9 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
       expect(hits.sort()).toEqual(expected.sort());
     });
     it('job permissions: the sign-in adds to run and deploy, never to health', () => {
-      for (const job of ['run', 'deploy']) {
-        if (Object.keys(row.perms).length === 0) expect(w['jobs'][job]['permissions'], job).toBeUndefined();
-        else expect(w['jobs'][job]['permissions'], job).toEqual({ ...w['permissions'], ...row.perms });
-      }
+      if (Object.keys(row.perms).length === 0) expect(w['jobs']['run']['permissions']).toBeUndefined();
+      else expect(w['jobs']['run']['permissions']).toEqual({ ...w['permissions'], ...row.perms });
+      expect(w['jobs']['deploy']['permissions']).toEqual({ ...w['permissions'], ...row.perms, actions: 'read' });
       expect(w['jobs']['health']['permissions']).toEqual({ contents: 'read' });
       expect(w['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
     });

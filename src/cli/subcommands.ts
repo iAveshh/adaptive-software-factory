@@ -16,5 +16,6 @@ export const SUBCOMMANDS = [
   'third-party check',
   'install',
   'run-tests',
+  'deploy-gate',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

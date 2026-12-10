@@ -38,6 +38,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | `total_cost_usd` on a successful run | `cc-cost-field` | phase1 0.i |
 | Claude Code on an OpenRouter key | `cc-openrouter` | phase1 0.xvii |
 | Claude licence token (`claude setup-token`) in CI | `cc-oauth-ci` | phase1 0.xviii |
+| Environment protection rules: response shape, readable with the job token (`deploy-gate`) | `cc-env-rules` | phase1 0.xix |
 | Also in Phase 1: JSON result shape, `ask` decision, headless slash commands, `/advisor`, `BASE_SHA` fetch by SHA, action SHA pins, `claude --version` format | (research file) | phase1 0.i-c, 0.v to 0.vii, 0.x to 0.xiv |
 | REST review `commit_id` and fetching a review commit by SHA (high-tier approval binding) | (`docs/workflow.md`, "Verified code") | phase1 0.xvi |
 | Copilot legend: everything the research marks unverified | `cp-legend` | phase1b 0.1 to 0.24 |
