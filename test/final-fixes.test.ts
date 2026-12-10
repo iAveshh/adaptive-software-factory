@@ -395,6 +395,9 @@ describe('docs stay honest', () => {
     expect(wfd).toMatch(/deploy\.secrets[^.]*reach agent-authored code/);
     expect(doc('README.md')).toMatch(/deploy\.secrets[^.]*reach agent-authored code/);
     expect(doc('acceptance/phase1b.md')).toMatch(/deploy\.secrets[^.]*reach agent-authored code/);
+    // I-2: no overclaim; install scripts with passwordless sudo can overwrite system binaries within the job.
+    expect(wfd).toMatch(/passwordless `sudo`, so they CAN overwrite system binaries/);
+    expect(wfd).not.toMatch(/still cannot plant/);
   });
   it('B4: onboarding covers the PR-creation setting, GITHUB_TOKEN not triggering CI, and deploy secrets', () => {
     const ob = doc('docs/onboarding.md');

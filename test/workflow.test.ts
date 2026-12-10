@@ -377,7 +377,7 @@ describe('trusted CLI and protected paths (static)', () => {
       expect(r).not.toMatch(/\$CLI /);
       expect(r).not.toMatch(/chmod -R/);
       expect(r).not.toContain('origin/$DEFAULT_BRANCH" --');
-      for (const f of ['GIT_CONFIG_GLOBAL=/dev/null', 'GIT_CONFIG_SYSTEM=/dev/null', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_NO_REPLACE_OBJECTS=1', 'core.fsmonitor=false', 'core.hooksPath=/dev/null', 'core.sshCommand=false', 'credential.helper=!gh auth git-credential', 'protocol.ext.allow=never', 'refs/replace', 'rm -rf "${GITDIR:?}/hooks"', 'info/attributes',
+      for (const f of ['GIT_CONFIG_GLOBAL=/dev/null', 'GIT_CONFIG_SYSTEM=/dev/null', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_NO_REPLACE_OBJECTS=1', 'core.fsmonitor=false', 'core.hooksPath=/dev/null', 'core.sshCommand=false', 'credential.helper=!"$FACTORY_GH" auth git-credential', 'protocol.ext.allow=never', 'refs/replace', 'rm -rf "${GITDIR:?}/hooks"', 'info/attributes',
         'GIT_DIR="$GITDIR"', 'GIT_COMMON_DIR="$GITDIR"', 'XDG_CONFIG_HOME=/nonexistent', 'core.attributesFile=/dev/null', 'diff.external=',
         'commondir', 'config.worktree', 'alternates', 'grafts', '*.lock', 'GH_CONFIG_DIR="$(mktemp -d', 'setsid', 'timeout -k', 'pkill -KILL -s',
         'fgit push -q --force-with-lease="refs/heads/factory/$ID:$now"', 'refs/remotes/tip', 'find -P'])

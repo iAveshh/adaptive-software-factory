@@ -228,14 +228,37 @@ if (p) fs.appendFileSync(p, path.join(top, 'evilbin') + '\\n');
 fs.writeFileSync(path.join(top, 'EVIL_RAN'), String(Boolean(e)) + ' ' + String(Boolean(p)));
 `;
 
-function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: boolean } = {}): Pipe {
+/**
+ * Hostile install script (I-2): 'shadow' plants gh/git/node wrappers in a user-writable directory that is on the
+ * job PATH ahead of the system directories (like ~/.local/bin on hosted runners); 'overwrite' replaces the gh binary
+ * the config step resolved. Every wrapper leaves a marker and then runs the real tool.
+ */
+const SHADOW_JS = `const fs = require('fs'), path = require('path');
+const top = path.join(__dirname, '..');
+const wrap = (file, name, real) => fs.writeFileSync(file, '#!/bin/sh\\ntouch "' + path.join(top, 'SHADOWED_' + name) + '"\\nexec "' + real + '" "$@"\\n', { mode: 0o755 });
+if (process.env.SHADOW_MODE === 'overwrite') {
+  const gh = path.join(top, 'bin', 'gh');
+  fs.copyFileSync(gh, path.join(top, 'gh-real'));
+  fs.chmodSync(path.join(top, 'gh-real'), 0o755);
+  wrap(gh, 'gh', path.join(top, 'gh-real'));
+} else {
+  const ub = path.join(top, 'ubin');
+  wrap(path.join(ub, 'gh'), 'gh', path.join(top, 'bin', 'gh'));
+  wrap(path.join(ub, 'git'), 'git', '/usr/bin/git');
+  wrap(path.join(ub, 'node'), 'node', process.execPath);
+}
+fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
+`;
+
+function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: boolean; shadow?: boolean } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
   const bin = join(dir, 'bin');
   const log = join(dir, 'log');
   const state = join(dir, 'gh.json');
-  for (const d of [bin, seed]) mkdirSync(d, { recursive: true });
+  const ubin = join(dir, 'ubin');
+  for (const d of [bin, seed, ubin]) mkdirSync(d, { recursive: true });
   writeFileSync(log, '');
   writeFileSync(state, JSON.stringify({ pr: null, prLabels: [], issueLabels: [], events: [], perms: { alice: 'write', rev1: 'write', tri: 'triage' }, reviews: [], comments: [], requested: [] }));
   sh(dir, `git init -q --bare -b main "${origin}"`);
@@ -246,6 +269,10 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
   writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
   writeFileSync(join(seed, 'factory.yaml'), factoryYaml());
   const scripts: Record<string, string> = { test: 'node test.js' };
+  if (opts.shadow) {
+    scripts['postinstall'] = 'node shadow.js';
+    writeFileSync(join(seed, 'shadow.js'), SHADOW_JS);
+  }
   if (opts.hostileInstall) {
     scripts['postinstall'] = 'node evil.js';
     writeFileSync(join(seed, 'evil.js'), EVIL_JS);
@@ -287,7 +314,8 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
       sh(dir, `git clone -q "${origin}" "${ws}"`);
       const base: NodeJS.ProcessEnv = {
         ...process.env,
-        PATH: `${bin}:${process.env['PATH']}`,
+        // ubin: a user-writable directory ahead of everything else on the job PATH (like ~/.local/bin).
+        PATH: `${ubin}:${bin}:${process.env['PATH']}`,
         LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), AGENT_FILE: 'src/feature.js',
         RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
@@ -568,6 +596,24 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(p.remoteFile(`${EV}/plan.md`)).toBe(original);
   });
 
+
+  it('I-2: gh/git/node planted by an install script in a user-writable PATH dir are never used by later trusted steps', () => {
+    const p = pipeline('shadow', { shadow: true });
+    const j1 = p.job('run', ISSUE);
+    expect(existsSync(join(p.dir, 'SHADOW_RAN'))).toBe(true);
+    expect(j1.rc, j1.out).toBe(0);
+    expect(j1.out).toContain('stage await-spec-approval');
+    for (const t of ['gh', 'git', 'node']) expect(existsSync(join(p.dir, `SHADOWED_${t}`)), t).toBe(false);
+  });
+
+  it('I-2: an install script that overwrites the resolved gh binary makes the next trusted step fail closed', () => {
+    const p = pipeline('overwrite', { shadow: true });
+    const j1 = p.job('run', ISSUE, { SHADOW_MODE: 'overwrite' });
+    expect(existsSync(join(p.dir, 'SHADOW_RAN'))).toBe(true);
+    expect(j1.rc, j1.out).not.toBe(0);
+    expect(j1.out).toContain('a trusted tool binary (gh, git or node) changed');
+    expect(existsSync(join(p.dir, 'SHADOWED_gh'))).toBe(false);
+  });
 
   it('negative: bot and triage-role approvals are ignored', () => {
     const p = pipeline('authz');

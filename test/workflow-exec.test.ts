@@ -209,8 +209,8 @@ describe('executed workflow scripts', () => {
     mkdirSync(shim);
     writeFileSync(join(shim, 'chmod'), '#!/bin/bash\nif [ "$1" = a-w ]; then for a in "$@"; do case "$a" in *AGENTS.md) exit 1;; esac; done; fi\nexec /bin/chmod "$@"\n');
     chmodSync(join(shim, 'chmod'), 0o755);
-    s.env['PATH'] = `${shim}:${s.env['PATH']}`;
-    expect(s.run('run')).not.toBe(0);
+    // The trusted steps reset PATH (I-2), so the shim is injected right after that reset, in the harness script only.
+    expect(s.run('run', {}, (x) => x.replace('export PATH="$FACTORY_TRUSTED_PATH"', `export PATH="${shim}:$FACTORY_TRUSTED_PATH"`))).not.toBe(0);
     expect(logOf(s)).not.toContain('RAN');
     expect(logOf(s)).toContain('gh pr comment 42');
     expect(logOf(s)).toContain('could not lock the protected paths');

@@ -34,3 +34,15 @@ describe('spawnRunner', () => {
     expect(r.exitCode).toBe(1);
   });
 });
+
+describe('I-2 pinned git/gh for the trusted CLI', () => {
+  it('maps git and gh to the absolute paths the config step resolved; anything else (or a relative value) is unchanged', async () => {
+    const { pinnedCommand } = await import('../src/cli/runner.js');
+    const env = { FACTORY_GIT: '/usr/bin/git', FACTORY_GH: '/opt/gh/bin/gh' };
+    expect(pinnedCommand('git', env)).toBe('/usr/bin/git');
+    expect(pinnedCommand('gh', env)).toBe('/opt/gh/bin/gh');
+    expect(pinnedCommand('node', env)).toBe('node');
+    expect(pinnedCommand('git', { FACTORY_GIT: 'git' })).toBe('git');
+    expect(pinnedCommand('gh', {})).toBe('gh');
+  });
+});
