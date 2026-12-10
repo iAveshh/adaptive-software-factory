@@ -5,7 +5,7 @@ Every ruling and decision taken while building Phase 1 and 1b, in the order they
 ## Owner decisions (before and during the build)
 
 1. Approach C (design spec section 4): a contained per-client install (approach A) plus a learning loop in the consultant's own lab that ships improved versions; no hosted central service and no client code in the consultant's infrastructure. Phase 1 builds the client plane. Cost if wrong: rework of the delivery model.
-2. The client's own API key and licences; scope is Claude Code, GitHub Copilot and Cursor. Cost if wrong: billing and licensing model change.
+2. The client's own API key and licences; scope is Claude Code, GitHub Copilot and Cursor. (Extended by the 2026-12-10 design, last section.) Cost if wrong: billing and licensing model change.
 3. TypeScript is the proof stack (the factory and the sample app). Cost if wrong: a port of the CLI.
 4. Node is installed to `~/.local` on the build machine (no system install). Cost if wrong: none for clients; build-machine setup only.
 5. Cursor adapter DEFERRED (Phase 1b): its official CLI docs were unreachable, so its headless permission model is unverified; `getAdapter('cursor')` refuses. Cost if wrong: Cursor clients wait for an adapter (a small task once the owner confirms the real CLI; checklist in `docs/harness-research/cursor.md`).
@@ -74,3 +74,25 @@ Every ruling and decision taken while building Phase 1 and 1b, in the order they
 - Wave 3 fix round 1, M-5: `facts` fails closed without the workflow's flags: no `--code-verified yes` means not verified, and with `--pr` no `--review-commits` means no approval counts. Cost: a manual `facts` call must pass them.
 - Wave 3 fix round 1, M-6: a stale-commit approval is ignored, so it does not clear the same reviewer's earlier changes-requested. Cost: a reviewer who requested changes must approve the CURRENT code to lift the block.
 - Wave 3 fix round 2, I-1: the CODE SIG excludes only the known record files (regular, non-executable, directly in `factory-evidence/<id>/`); everything else under `factory-evidence/` is signed, and a tree with a symlink into or inside `factory-evidence/` is never recorded as verified and never deployed. The hiding stays as defence in depth. Cost: a project cannot keep its own files or symlinks there; a deliberate in-code read of a record file is a review-time residual. N-1/N-2: a planted, non-removable folder fails the step closed (`mv -T` everywhere), and a failed hide never removes the live folder.
+
+## Sign-in options and deploy approval (2026-12-10)
+
+Design: `docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md`, which replaces "the client's own API key" (owner decision 2 above). Only its build step 1 is done.
+
+Owner decisions:
+
+- Harness and sign-in are separate settings; one adapter per harness. A model proxy and OpenCode-only were rejected. Cost if wrong: three harnesses to test and secure.
+- Members' personal licences are to be used on their own machines, not stored per member in GitHub (not built yet). Cost if wrong: a local-run command nobody wants.
+- `deploy.approval: label` for plans without required reviewers, knowing it is weaker than a protected environment. Cost if wrong: a deploy approved by something other than the intended person.
+
+Build rulings:
+
+- `agents` has exactly one entry until fallback is built; the old `harness:`/`harnessVersion:` keys still work. Cost: a config change later.
+- Legacy `harness: cursor` is still accepted by the schema and refused by `getAdapter`. Cost: an odd placeholder sign-in value.
+- The agent `secret` may not be a reserved GitHub, Actions, runner or loader name, or another sign-in's secret, and no agent secret may be in `deploy.secrets`: otherwise a credential could be sent to a third-party endpoint or to the deploy command. Cost: a rejected exotic name; configs that did list it now fail.
+- The harness step refuses an empty agent secret. Cost: none.
+- A deploy approval label needs a verification time to post-date; without one it never counts, and a revocation alone creates none. Cost: a failed read means waiting.
+- A `Factory-Verified-Code` line pushed during a run, or a range that cannot be read, makes the run record no verification. Cost: a rare extra verify run.
+- The await-deploy-approval comment is posted per code and verification time, not once per change. Cost: more comments.
+- `environment` mode refuses unless required reviewers are confirmed (`deploy-gate`), and the environment the job was rendered with must equal `deploy.environment`. Cost: plans without reviewers must opt into `label`; a rename needs a re-install; if the job token cannot read the rules (unverified), every deploy in this mode is refused.
+

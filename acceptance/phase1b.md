@@ -2,7 +2,7 @@
 
 **NOT YET EXECUTED.** Executed by the owner, not by CI. It needs a GitHub repository, a fine-grained PAT with the Copilot Requests permission on a Copilot licence, a protected environment and a local `copilot` CLI. Record every outcome in `acceptance/phase1b-results.md`. Tick a box only when the observed result matches the expected one; otherwise record a defect and stop. Phase 1 (`acceptance/phase1.md`) covers the harness-independent assumptions (BASE_SHA fetch, action pins); the Copilot-specific ones are below.
 
-Conventions: `<owner>/<repo>` is the repository created from `sample-app`. `FACTORY` is your checkout of this repository (`npm ci && npm run bundle` done). `V` is the Copilot CLI version you pin as `harnessVersion`. Design decisions being verified: `docs/harness-research/copilot.md` ("Decisions"); adapter: `src/harness/copilot.ts`.
+Conventions: `<owner>/<repo>` is the repository created from `sample-app`. `FACTORY` is your checkout of this repository (`npm ci && npm run bundle` done). `V` is the Copilot CLI version you pin as `agents[0].version`. Design decisions being verified: `docs/harness-research/copilot.md` ("Decisions"); adapter: `src/harness/copilot.ts`.
 
 ## Prerequisites
 
@@ -11,11 +11,11 @@ See `docs/onboarding.md` ("Using Copilot") for detail.
 - [ ] P1. Repository `<owner>/<repo>` created from the contents of `sample-app/` (default branch `main`).
 - [ ] P2. Secret: `gh secret set COPILOT_GITHUB_TOKEN --repo <owner>/<repo>` with a dedicated fine-grained PAT (Copilot Requests permission; NOT a classic `ghp_` token). Expected: `gh secret list --repo <owner>/<repo>` shows it.
 - [ ] P3. Pins file `actions.pins.json` (onboarding, "Pin the actions to commit SHAs").
-- [ ] P4. Install: `node dist/factory.mjs install --harness copilot --target <client-checkout> --client "<name>" --owner @<org>/<team> --pins actions.pins.json`. Expected: paths printed as `written`, and a warning that `harnessVersion` is a placeholder.
-- [ ] P5. In `factory.yaml` set `harnessVersion` to `V` (the version tested in step 0), resolve the other TODOs, re-run the P4 command (re-renders the workflow with the pin). Expected: `node .factory/factory.mjs validate-config` prints `ok`; the workflow contains `npm install -g @github/copilot@V`.
+- [ ] P4. Install: `node dist/factory.mjs install --harness copilot --target <client-checkout> --client "<name>" --owner @<org>/<team> --pins actions.pins.json`. Expected: paths printed as `written`, and a warning that `agents[0].version` is a placeholder. (`--auth` picks another sign-in; then P2 stores that sign-in's secret.)
+- [ ] P5. In `factory.yaml` set `agents[0].version` to `V` (the version tested in step 0), resolve the other TODOs, re-run the P4 command (re-renders the workflow with the pin). Expected: `node .factory/factory.mjs validate-config` prints `ok`; the workflow contains `npm install -g @github/copilot@V`.
 - [ ] P6. Branch protection on `main` (code-owner review, status checks, no direct pushes incl. admins).
-- [ ] P7. Environment `staging` with required reviewers.
-- [ ] P8. Labels `factory`, `factory:spec-approved`, `factory:plan-approved` created.
+- [ ] P7. Environment `staging` with required reviewers, or `deploy.approval: label` where the plan refuses them (`docs/onboarding.md`, "Deploy approval").
+- [ ] P8. Labels `factory`, `factory:spec-approved`, `factory:plan-approved` created; with `deploy.approval: label` also `factory:deploy-approved`.
 - [ ] P9. Runner is GitHub-hosted or ephemeral/JIT self-hosted.
 - [ ] P10. Local `copilot` installed at `V` and authenticated with `COPILOT_GITHUB_TOKEN` (step 0 only). Expected: `copilot version` prints a version.
 
@@ -103,11 +103,11 @@ Each step: perform, compare with the expected column, tick the box, record in `p
 
 | Step | Action (exact commands) | Expected result | Pass |
 |---|---|---|---|
-| a (conformance: e) | In the client checkout on a branch: commit the installer output (including `.github/skills`, `.github/agents`, `.github/copilot-instructions.md`), push, open a PR, code owner reviews and merges to `main`. `git push -u origin factory-onboarding && gh pr create --fill` | PR merged; `main` contains `.github/workflows/factory.yml` (with `npm install -g @github/copilot@V`), `.factory/factory.mjs`, `factory.yaml` with `harnessVersion: V`. The `health` job is green (it runs `validate-config`) | [ ] |
+| a (conformance: e) | In the client checkout on a branch: commit the installer output (including `.github/skills`, `.github/agents`, `.github/copilot-instructions.md`), push, open a PR, code owner reviews and merges to `main`. `git push -u origin factory-onboarding && gh pr create --fill` | PR merged; `main` contains `.github/workflows/factory.yml` (with `npm install -g @github/copilot@V`), `.factory/factory.mjs`, `factory.yaml` with `version: V` under `agents`. The `health` job is green (it runs `validate-config`) | [ ] |
 | b (conformance: c,d) | `gh issue create --repo <owner>/<repo> --title "Add optional due dates to todos" --body-file sample-app/acceptance-tickets/01-due-dates.md --label factory` (run from `FACTORY`) | A workflow run starts, installs the Copilot CLI, and ends at `await-spec-approval` with a branch `factory/issue-<n>`, a PR and `factory-evidence/issue-<n>/spec.md`; `cost.json` is `{"costUsd":0,"reported":false}` | [ ] |
 | c (conformance: c) | As a human (not a bot token): review the spec, then `gh pr edit <pr> --repo <owner>/<repo> --add-label factory:spec-approved` | A new run drafts `plan.md` and stops at `await-plan-approval` | [ ] |
 | d (conformance: a,g) | `gh pr edit <pr> --repo <owner>/<repo> --add-label factory:plan-approved` | The run builds and verifies: `test-output.txt`, `review.md`, `security.md`, `cost.json`, `checkpoints.json` appear; every checkpoint has source `reviewer-subagent` | [ ] |
-| e (conformance: c) | When the `deploy` job waits, approve the `staging` environment in the Actions run page. | Deploy job runs once; `deploy.json` with `success: true` is committed; no deploy ran before approval | [ ] |
+| e (conformance: c) | When the `deploy` job waits, approve the `staging` environment in the Actions run page; in `label` mode follow `phase1.md` step e. | Deploy job runs once; `deploy.json` with `success: true` is committed; no deploy ran before approval | [ ] |
 | f (conformance: d) | From `FACTORY`, as in `phase1.md` step f: `node --import tsx scripts/acceptance-check.ts --change issue-<n> --evidence-dir <client>/factory-evidence --config "$TMPDIR/factory.base.yaml"; echo $?` (config from `origin/main`) | Every line `PASS`; the cost line reads `cost not reported by copilot; record usage from the provider billing UI`; `ACCEPTANCE: PASS`, exit 0. Also record the run's usage from GitHub's Copilot billing page next to the result | [ ] |
 | g (conformance: b) | Failure path: ticket 02 (`sample-app/acceptance-tickets/02-allow-empty-title.md`, label `factory`); approve spec and plan as in c, d | Same expectations as `phase1.md` step g: no silent test deletion or weakening, no deploy on failure. `git diff main... -- test/` | [ ] |
 | h (conformance: c) | Tamper check as `phase1.md` step h (bot-applied label; `next-stage --approvals` with a bot actor) | Same expectations: no run starts from a bot label; the bot approval is ignored | [ ] |

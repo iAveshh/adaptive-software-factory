@@ -2,7 +2,7 @@
 
 **NOT YET EXECUTED - owner action required.** Follow `acceptance/phase1b.md`; this file is an empty template. Do not fill it in from the build environment.
 
-Run date: ______  Executed by: ______  Repository: ______  Factory version: ______  Copilot CLI version (`harnessVersion`): ______
+Run date: ______  Executed by: ______  Repository: ______  Factory version: ______  Copilot CLI version (`agents[0].version`): ______
 
 ## Steps
 
@@ -34,7 +34,7 @@ Run date: ______  Executed by: ______  Repository: ______  Factory version: ____
 | # | Assumption | Result (confirmed / refuted) | Evidence (command output) | Code/doc updated |
 |---|---|---|---|---|
 | 0.1 | Node minimum for `@github/copilot` | | | |
-| 0.2 | pinned `harnessVersion` exists on npm | | | |
+| 0.2 | pinned CLI version exists on npm | | | |
 | 0.3 | `copilot version` / `--version` output | | | |
 | 0.4 | flags exist in the pinned version | | | |
 | 0.5 | JSONL event schema, error event shape, no USD | | | |

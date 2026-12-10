@@ -4,9 +4,9 @@ Consultant-side procedure. `factory install` runs from the factory repo against 
 
 ## Prerequisites
 
-1. **API key.** Create a dedicated, low-limit Anthropic key and store it as a repository secret named after the adapter's `ciSecretName` (`ANTHROPIC_API_KEY` for `claude-code`): `gh secret set ANTHROPIC_API_KEY --repo <owner>/<repo>`. For `copilot` see "Using Copilot" below.
+1. **Agent sign-in.** Choose one row of "Sign-in options" below and store the one repository secret it needs (none for `copilot-org`). Use a dedicated, low-limit credential.
 2. **Branch protection on the default branch.** Require pull request reviews including code-owner review, require status checks, and block direct pushes (including for admins). This is mandatory: the agent allow list contains `git push origin HEAD`, and the workflow relies on branch protection for the default branch.
-3. **Protected environment.** Create a GitHub environment named exactly as `deploy.environment` in `factory.yaml` (default `staging`) with required reviewers. Its approval is the deploy gate, and the deploy job refuses when the environment has none. If your plan does not offer required reviewers, set `deploy.approval: label` in `factory.yaml`. After changing `deploy.environment`, re-run the install: the workflow names the environment, and the deploy is refused while the two differ.
+3. **Deploy approval.** See "Deploy approval" below. Default (`deploy.approval: environment`): create a GitHub environment named exactly as `deploy.environment` in `factory.yaml` (default `staging`) with required reviewers. If your plan has no required reviewers (private repositories on GitHub Free, Pro or Team), you must set `deploy.approval: label`, or every deploy is refused.
 4. **Allow GitHub Actions to create pull requests.** Repository (or organisation) Settings, Actions, General, Workflow permissions: enable "Allow GitHub Actions to create and approve pull requests". Without it the workflow's `gh pr create` after intake fails.
 5. **Your own CI and the factory's pushes.** Pushes and pull requests made with `GITHUB_TOKEN` (the agent's commits, the evidence persistence commits and the PR the workflow opens) do NOT trigger the client's own CI workflows, so required status checks are never satisfied on `factory/*` PRs by themselves. Options: (a) a human re-triggers CI once the change is ready (push an empty commit to the PR branch, or close and reopen the PR); (b) the consultant configures a dedicated GitHub App or PAT for the factory's pushes and PR creation; (c) do not require CI checks for `factory/*` branches. RECOMMENDED: (a). It keeps the factory on the least-privilege job token (no extra long-lived credential an agent could reach), the human who merges looks at the PR anyway, and the factory already runs the configured tests itself (trusted `run-tests`). Note that a human push to the branch also removes approval labels when it touches the spec or plan evidence.
 6. **Ephemeral runners only.** GitHub-hosted runners are fine. Self-hosted runners must be ephemeral or just-in-time; non-ephemeral self-hosted runners are NOT sufficient (see "Runner isolation" in `docs/workflow.md`).
@@ -15,8 +15,62 @@ Consultant-side procedure. `factory install` runs from the factory repo against 
    gh label create factory --repo <owner>/<repo>
    gh label create factory:spec-approved --repo <owner>/<repo>
    gh label create factory:plan-approved --repo <owner>/<repo>
+   gh label create factory:deploy-approved --repo <owner>/<repo>   # only needed with deploy.approval: label
    ```
 8. **Factory repo ready.** `npm ci && npm run bundle` (writes `dist/factory.mjs`), and `npm run check:third-party` passes. Registry entries older than 180 days fail the check and make `factory install` refuse: re-review the entries, then bump `reviewedAt` in `third-party.json` (see `docs/third-party.md`). Before onboarding a client, also close the open TODO in `docs/third-party.md`: review the Claude Code license and add its registry entry.
+
+## Sign-in options
+
+The harness (which agent runs) and the sign-in (who pays) are set in `factory.yaml`:
+
+```yaml
+agents:                        # exactly one entry
+  - harness: claude-code       # claude-code | copilot
+    auth: anthropic-key        # see the table
+    # model: <model id>        # optional unless the table says required
+    # version: "1.2.3"         # required for copilot; ignored for claude-code
+```
+
+| `auth` | Harness | Repository secret | How to create the credential | Also needed |
+|---|---|---|---|---|
+| `anthropic-key` (default for `claude-code`) | `claude-code` | `ANTHROPIC_API_KEY` | an API key with a low limit from the Anthropic Console | |
+| `claude-licence` | `claude-code` | `CLAUDE_CODE_OAUTH_TOKEN` | run `claude setup-token` on a machine signed in with the licence | |
+| `openrouter-key` | `claude-code` | `OPENROUTER_API_KEY` | an OpenRouter API key | `model` required, an `anthropic/...` id (Claude models only); no native advisor |
+| `openrouter-key` | `copilot` | `OPENROUTER_API_KEY` | an OpenRouter API key | `model` required |
+| `openai-compatible` | `copilot` | the name you give in `secret` | a key of your endpoint | `baseUrl` (https), `secret` and `model` required |
+| `copilot-licence` (default for `copilot`) | `copilot` | `COPILOT_GITHUB_TOKEN` | a fine-grained personal access token with ONLY the account permission "Copilot Requests" and no repository permissions (classic `ghp_` tokens do not work) | |
+| `copilot-org` | `copilot` | none | the job's own token; the workflow adds `copilot-requests: write` | an organisation repository whose organisation Copilot policy allows Copilot CLI billed to the organisation |
+
+Store a secret with `gh secret set <NAME> --repo <owner>/<repo>` (it prompts for the value; do not put the value on the command line). The install prints the exact secret name as a `next:` line. The workflow refuses to start the agent while that secret is empty.
+
+NONE of these sign-ins has been run against a real provider. Each is written from vendor documentation; the checks are rows in `acceptance/phase1.md` and `acceptance/phase1b.md`.
+
+**Shared-licence warning.** `claude-licence` and `copilot-licence` are one person's licence paying for every run on the repository, whoever opened the ticket. On a repository more than one person uses, prefer an organisation credential (an API key or `copilot-org`), and check that the licence terms allow this use. On your own repository it is your choice. The install warns for both.
+
+`secret` (for `openai-compatible`) may not be a GitHub, Actions, runner or shell variable name (`GITHUB_*`, `GH_*`, `ACTIONS_*`, `RUNNER_*`, `LD_*`, `PATH`, `HOME`, ...) or the secret of another sign-in, because its value is sent to `baseUrl`. No agent secret may also appear in `deploy.secrets`.
+
+Not built: an OpenCode harness, running a stage on your own machine, and a fallback to a second `agents` entry.
+
+## Deploy approval
+
+`deploy.approval` in `factory.yaml` chooses who stands between a verified change and the deploy.
+
+**`environment` (default).** GitHub's protected environment is the gate: a required reviewer approves the `deploy` job in the Actions run. Before anything else the deploy job asks GitHub whether the environment named in `deploy.environment` has a required-reviewers rule, and refuses when it has none or the rules cannot be read. It checks only that such a rule exists with at least one reviewer, not whether self-review is prevented or whether administrators can bypass it; set those on the environment yourself.
+
+**`label`.** For plans without required reviewers (private repositories on GitHub Free, Pro or Team):
+
+1. Set `deploy.approval: label` in `factory.yaml` on the default branch.
+2. Create the label once: `gh label create factory:deploy-approved --repo <owner>/<repo>`.
+3. After verification the run stops at `await-deploy-approval` and comments on the pull request. A person with write access (never a bot) adds `factory:deploy-approved` to the PULL REQUEST; the run resumes and deploys.
+
+The approval counts only when it was given after the current code was verified. A new code push is verified again and the old label is stale: remove it and add it again.
+
+`label` is WEAKER than a protected environment:
+
+- It is checked by the factory's own workflow, so it is only as safe as the default branch that holds that workflow, the CLI and `factory.yaml`, and some plans cannot protect that branch.
+- The verification time it is compared with comes from commit messages and commit dates on `factory/<id>`. Anyone who can push to that branch (or code holding a job token) can forge the record and backdate it, so that new, unreviewed code deploys under an earlier label. In this mode nothing else stands behind it for low and medium tiers.
+- Anything that holds a write user's GitHub token (a program on that person's machine, an over-scoped Copilot token) can add the label in their name.
+- Where the plan has no environment secrets either, `deploy.secrets` can only be repository secrets, which other workflows in the repository can read.
 
 ## Install
 
@@ -25,7 +79,21 @@ git -C <client-repo> status            # a clean checkout on a new branch, e.g. 
 node dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>
 ```
 
-Flags: `--pins <file.json>` (action SHA pins, see below), `--default-branch main`, `--cli <path>` (default `dist/factory.mjs`), `--core <dir>`, `--registry <path>`, `--force`. Each path is printed as `written`, `unchanged` or `skipped`; warnings go to stderr. Exit 1 means refusal (stale registry, unimplemented harness such as `cursor`, missing bundle, invalid `.claude/settings.json`, symlinked path, ...) and nothing is written.
+`--auth <kind>` and `--model <id>` choose the sign-in the new `factory.yaml` is written with (default: `anthropic-key` for `claude-code`, `copilot-licence` for `copilot`). They only apply when the file is created: an existing `factory.yaml` is never modified, and a flag that differs from it is refused. To change the sign-in later, edit `factory.yaml`, then re-run the install so the workflow is rendered again.
+
+`openai-compatible` cannot be scaffolded. Run the install without `--auth`, replace the `agents` entry in `factory.yaml` by hand, then re-run the install:
+
+```yaml
+agents:
+  - harness: copilot
+    auth: openai-compatible
+    baseUrl: https://llm.example.com/v1
+    secret: LLM_API_KEY
+    model: <model id>
+    version: "1.2.3"
+```
+
+Other flags: `--pins <file.json>` (action SHA pins, see below), `--default-branch main`, `--cli <path>` (default `dist/factory.mjs`), `--core <dir>`, `--registry <path>`, `--force`. Each path is printed as `written`, `unchanged` or `skipped`; warnings go to stderr. Exit 1 means refusal (stale registry, unimplemented harness such as `cursor`, missing bundle, invalid `.claude/settings.json`, symlinked path, ...) and nothing is written.
 
 What it does:
 
@@ -35,12 +103,13 @@ What it does:
 
 ## Using Copilot
 
-`--harness copilot` installs the GitHub Copilot CLI adapter (research and open items: `docs/harness-research/copilot.md`; every open assumption listed there is a step-0 row in `acceptance/phase1b.md`, to be run before a real client).
+`--harness copilot` installs the GitHub Copilot CLI adapter (sign-ins: see "Sign-in options") (research and open items: `docs/harness-research/copilot.md`; every open assumption listed there is a step-0 row in `acceptance/phase1b.md`, to be run before a real client).
 
-1. **Token.** The client's own Copilot licence is used. Create a fine-grained personal access token with the **Copilot Requests** permission and store it as the repository secret `COPILOT_GITHUB_TOKEN`: `gh secret set COPILOT_GITHUB_TOKEN --repo <owner>/<repo>`. Classic `ghp_` tokens are NOT supported by the Copilot CLI. The workflow exposes the secret only in the `harness` steps; `COPILOT_GITHUB_TOKEN` takes precedence over `GH_TOKEN`. Use a dedicated token and rotate it. The PAT must have NO repository permissions beyond Copilot Requests: the agent can read it from its environment, and a token with issues or pull-request write access would let the agent add an approval label AS THAT HUMAN, which the approver-authority check (non-bot login with write permission) would then accept.
-2. **Pin the CLI version.** The installer writes `harnessVersion: "TODO-pin-the-version"` into `factory.yaml` and prints a warning. Until you replace it with the exact version you tested (e.g. `1.2.3`, no ranges, no `v`), `validate-config` fails and the generated workflow installs a nonexistent version on purpose. Then re-run the same `install` command so the workflow is re-rendered with the pin (`harnessVersion` is rendered into the workflow; `factory.yaml` is read from the default branch). For `claude-code` the field is optional and ignored.
+1. **Token (`copilot-licence`, the default).** One person's Copilot licence is used. Create a fine-grained personal access token with the **Copilot Requests** permission and store it as the repository secret `COPILOT_GITHUB_TOKEN`: `gh secret set COPILOT_GITHUB_TOKEN --repo <owner>/<repo>`. Classic `ghp_` tokens are NOT supported by the Copilot CLI. The workflow exposes the secret only in the `harness` steps; `COPILOT_GITHUB_TOKEN` takes precedence over `GH_TOKEN`. Use a dedicated token and rotate it. The PAT must have NO repository permissions beyond Copilot Requests: the agent can read it from its environment, and a token with issues or pull-request write access would let the agent add an approval label (spec, plan, or in `label` mode the deploy) AS THAT HUMAN, which the approver-authority check (non-bot login with write permission) would then accept.
+2. **Pin the CLI version.** The installer writes `version: "TODO-pin-the-version"` under the `agents` entry in `factory.yaml` and prints a warning. Until you replace it with the exact version you tested (e.g. `1.2.3`, no ranges, no `v`), `validate-config` fails and the generated workflow installs a nonexistent version on purpose. Then re-run the `install` command so the workflow is re-rendered with the pin (`factory.yaml` is read from the default branch). The older form `harness: copilot` with `harnessVersion` still works. For `claude-code` the version is ignored.
 3. **Files.** Skills go to `.github/skills/<name>/SKILL.md` (same bytes as the Claude install), agents to `.github/agents/<name>.agent.md`, `AGENTS.md` gets the managed block, `.github/copilot-instructions.md` gets one line pointing at it. No hooks file and no `.github/copilot/settings.json` are written.
 4. **Limits to accept.**
+   - With `openrouter-key` or `openai-compatible` the model provider is a third party and the job's `GH_TOKEN`, which is in the agent's environment, is not redacted by the Copilot CLI (it redacts `GITHUB_TOKEN`, `COPILOT_GITHUB_TOKEN` and the provider key only), so it can reach the provider if the agent prints its environment.
    - No cost reporting: the Copilot CLI reports no USD cost, so `cost.json` is `{"costUsd":0,"reported":false}` and the acceptance check passes that item with "cost not reported by copilot; record usage from the provider billing UI". Watch usage in GitHub's billing page; there is no per-run budget flag either (the workflow's job and harness timeouts bound a run).
    - No hooks: the hook payload shape is unverified, so the Stop and pre-deploy hooks the Claude install has are absent. Checkpoints are enforced by the skills' `checkpoint check` calls, by `factory deploy` itself and by the workflow guard.
    - Weaker posture than Claude Code: Copilot has NO path-scoped write deny and `write` is unscoped, so the Copilot adapter has a weaker same-UID posture. Use it only on EPHEMERAL runners with a dedicated low-privilege token. Its `git show/diff/log --output=` deny is narrower than Claude's and irrelevant next to the unscoped `write` tool; the workflow guard (identity vs BASE_SHA, chmod lock, rewind) is the enforcement.
@@ -53,10 +122,11 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 
 - `stack.testCommand` (and optionally `buildCommand`, `installCommand`, scaffolded as `npm ci`): the client's real commands. Each must be a plain command line without shell metacharacters (`; | & $ \` < > ( ) * ,`); the workflow refuses to render otherwise. The agent may run exactly these commands; the workflow runs `installCommand` in a no-secrets step before the agent and runs the test and build commands itself after build and verify (`run-tests`).
 - `reviewers`: GitHub logins of the human reviewers requested for high-tier changes. `validate-config` fails while it is empty and a high tier is configured.
-- `deploy.secrets`: names of GitHub ENVIRONMENT secrets (defined on the protected environment) that `deploy.command` needs, e.g. `[DEPLOY_TOKEN]`. Each is rendered into the deploy job's trusted deploy step only (`DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}`) and reaches the deploy command as an environment variable; it never reaches the agent step, and its value is scrubbed from `deploy.json`. Re-run the install after changing it.
+- `deploy.secrets`: names of GitHub ENVIRONMENT secrets (defined on the protected environment) that `deploy.command` needs, e.g. `[DEPLOY_TOKEN]`. Each is rendered into the deploy job's trusted deploy step only (`DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}`) and reaches the deploy command as an environment variable; it never reaches the agent step, and its value is scrubbed from `deploy.json`. It may not contain the agent's secret. Re-run the install after changing it.
+- `deploy.approval`: `environment` (default) or `label`; see "Deploy approval".
 - `deploy.command`: the scaffold's `echo "TODO..." && exit 1` fails loudly on purpose. Replace it with the real deploy command; set `deploy.environment` to the environment from the prerequisites.
 - `tiers.rules`: paths and labels that raise the risk tier (`low`, `medium`, `high`; default `medium`).
-- For `copilot`: `harnessVersion` (see "Using Copilot").
+- `agents`: see "Sign-in options"; for `copilot` also `version` (see "Using Copilot").
 - Leave `thirdParty` as installed; it records the bill of materials shipped.
 
 Then validate: `node .factory/factory.mjs validate-config` (run in the client repo; prints `ok`).
@@ -89,7 +159,7 @@ Commit everything on a branch and open a PR that the code owner reviews; merge i
 3. The agent drafts the plan (`factory-evidence/issue-<n>/plan.md`); review it and apply `factory:plan-approved`.
 4. The agent builds and verifies; the workflow runs the tests itself and records `test-output.txt` and `test-result.json`, and records cost. Evidence lands in `factory-evidence/issue-<n>/` and as a workflow artifact.
 5. High tier only: the workflow requests the configured `reviewers` and comments; a reviewer approves the PR, then someone comments `/factory`. An approval counts only for the code it was given on: after a new code push (by anyone) the change is re-verified and needs a new approval; the factory's own evidence-only commits do not invalidate it.
-6. For tiers that include the deploy gate, the `deploy` job waits for approval on the protected environment; a required reviewer approves it in the Actions run. Phase 1 deploys the PR branch BEFORE merge.
+6. For tiers that include the deploy gate: with `deploy.approval: environment` the `deploy` job waits for approval on the protected environment and a required reviewer approves it in the Actions run; with `label` the run stops at `await-deploy-approval` until a person adds `factory:deploy-approved` to the PR. Phase 1 deploys the PR branch BEFORE merge.
 7. Merge the PR through normal branch protection (re-trigger your own CI first, see prerequisite 5).
 
 Comment `/factory` on a PR to re-run the current stage. Code pushed to `factory/<id>` after verification is never deployed as is: the next run re-verifies it (the deploy job only deploys the exact code the run job verified). Approvals go stale when the trusted persisted commit date of `factory-evidence/<id>/spec.md` or `plan.md` is later than the approval label; in addition a HUMAN push touching those files removes the matching label (agent pushes start no workflow, so the timestamp rule covers them). Re-approve after reviewing the change.
@@ -110,4 +180,11 @@ The deploy job deploys the PR branch to the environment named in `deploy.environ
 
 ## Updating
 
-Pull the factory repo, `npm run bundle`, and re-run the same `install` command against the client repo. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those. After a re-install that rewrites the workflow, pass the same `--pins` file again, and re-review the 180-day registry rule.
+Pull the factory repo, `npm run bundle`, and re-run the same `install` command against the client repo. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those. Changes in behaviour to expect when updating an install made before sign-in options and deploy approval (re-install: the CLI and the workflow belong together, and the new CLI refuses to deploy from the old workflow):
+
+- A config that lists the agent's secret (for example `ANTHROPIC_API_KEY`) in `deploy.secrets`, in the old `harness:` form too, now fails `validate-config`, which stops every run. Give the deploy command its own secret under another name.
+- The workflow now refuses to start the agent when its secret is empty.
+- A deploy in the default `environment` mode is now refused unless the environment is confirmed to have required reviewers. Private repositories on GitHub Free, Pro or Team must set `deploy.approval: label`.
+- Renaming `deploy.environment` (even only its letter case) needs a re-install, or the deploy is refused.
+
+After a re-install that rewrites the workflow, pass the same `--pins` file again, and re-review the 180-day registry rule.

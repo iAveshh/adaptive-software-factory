@@ -1,6 +1,6 @@
-# Status: Phase 1 and Phase 1b
+# Status: Phase 1, Phase 1b, sign-in options and deploy approval
 
-One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do. Nothing here has run against real GitHub, Claude Code or Copilot.
+One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do. No pipeline run has happened against real GitHub, Claude Code or Copilot (one install and setup run on a private repository is recorded in `acceptance/phase1-results.md`). None of the sign-ins has run against a real provider.
 
 ## What is built
 
@@ -8,6 +8,9 @@ One page: what exists, what the offline suite proves, what nobody has verified y
 - Harness adapters: `claude-code` and `copilot` (`IMPLEMENTED_HARNESSES` in `src/harness/index.ts`). Core bundle: six skills (`factory-ship` was deleted; its reviewer request and human-steps comment are trusted workflow code) and the reviewer agent, written per harness by `installFiles`. The agent may call only `evidence write/verify` and `checkpoint record/check`.
 - Workflow renderer (`src/ci/workflow.ts`, `src/ci/script.ts`): one generated `.github/workflows/factory.yml` with the guard (protected-path identity, chmod lock that fails closed with an exit-trap unlock, rewind of the run's own branch), the effective risk tier re-derived every iteration, trusted evidence persistence across jobs (plus an evidence artifact), the trusted test run, human gates incl. the high-tier reviewer, and a deploy job whose deploy runs in a trusted step in the protected environment. See `docs/workflow.md`.
 - Installer: idempotent, merges client files around managed blocks, writes CODEOWNERS for every protected path.
+- Sign-in options (`agents[0].auth`, `install --auth/--model`): `anthropic-key`, `claude-licence`, `openrouter-key` (Claude Code); `copilot-licence`, `copilot-org`, `openrouter-key`, `openai-compatible` (Copilot). Table: `docs/onboarding.md`, "Sign-in options".
+- Deploy approval: `deploy.approval: environment` (default; `deploy-gate` refuses an environment without required reviewers) or `label` (`factory:deploy-approved`, stage `await-deploy-approval`; weaker).
+- NOT built from the 2026-12-10 design: the OpenCode adapter, local runs, fallback between `agents` entries, `approvals.secondPerson`.
 - Owner runbooks: `acceptance/phase1.md` (Claude Code), `acceptance/phase1b.md` (Copilot); both NOT YET EXECUTED, results templates empty.
 - Cursor: DEFERRED (owner decision). Official docs were unreachable; `getAdapter('cursor')` refuses with `adapter not implemented: cursor`. Research and the verification checklist: `docs/harness-research/cursor.md`.
 
@@ -54,15 +57,18 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 ## Owner actions to complete acceptance
 
 0. Repository setting "Allow GitHub Actions to create and approve pull requests", `reviewers` in `factory.yaml` when a high tier is configured, and `deploy.secrets` for the deploy command's credentials (`docs/onboarding.md`).
+0b. Update an existing install: re-run the install; on a plan without required reviewers (private repository on GitHub Free, Pro or Team) set `deploy.approval: label` and create `factory:deploy-approved`; remove the agent secret from `deploy.secrets` if listed (`docs/onboarding.md`, "Updating").
 1. Run `acceptance/phase1.md` end to end (step 0, then steps a to k2) and fill `acceptance/phase1-results.md`.
 2. Run `acceptance/phase1b.md` for Copilot the same way and fill `acceptance/phase1b-results.md`.
 3. Pin the action SHAs: produce `actions.pins.json` and install with `--pins` (`docs/onboarding.md`, "Pin the actions to commit SHAs"). Tags are accepted only as a placeholder.
 4. Claude Code license and terms review for running it in a client's CI before the first client install.
-5. Copilot: choose and test one CLI version, set it as `harnessVersion` in `factory.yaml`, re-run the install to re-render the workflow.
+5. Copilot: choose and test one CLI version, set it as `agents[0].version` (or the older `harnessVersion`) in `factory.yaml`, re-run the install to re-render the workflow.
 6. Decide Cursor: stay deferred, or complete the checklist in `docs/harness-research/cursor.md` and commission an adapter.
 7. Keep the third-party registry fresh (see the 180-day rule below).
 
 ## Deviations from the spec
+
+Against the 2026-12-10 design only step 1 is built (list above); `meta.json` records harness, sign-in kind and model, not the CLI version.
 
 The design spec (`docs/superpowers/specs/2026-12-09-adaptive-software-factory-design.md`) was implemented with these deliberate deviations (reasons in `docs/decisions.md`):
 
@@ -79,13 +85,18 @@ The design spec (`docs/superpowers/specs/2026-12-09-adaptive-software-factory-de
 
 ## Honest limits
 
-- Evidence files are RECORDS, not security gates: `meta.json`, `checkpoints.json`, `deploy.json`, `cost.json`, `test-output.txt` and `test-result.json` have reserved names for `evidence write`, but the agent can write any of them with its file tools. The security gates are the human approval labels (non-bot approver with write permission), the protected deploy environment, the trusted tier re-derivation every iteration, the deploy-time verified-code check (CODE SIG output by the run job; protected paths equal to the default branch) and the high-tier human review of that same code (review `commit_id`). The trusted test run is a QUALITY CONTROL, not a security gate (it runs agent-written code). Checkpoints are quality controls. See `docs/workflow.md`, "Evidence records versus security gates".
+- Evidence files are RECORDS, not security gates: `meta.json`, `checkpoints.json`, `deploy.json`, `cost.json`, `test-output.txt` and `test-result.json` have reserved names for `evidence write`, but the agent can write any of them with its file tools. The security gates are the human approval labels (non-bot approver with write permission), the deploy approval (protected environment, or the weaker `factory:deploy-approved` label), the trusted tier re-derivation every iteration, the deploy-time verified-code check (CODE SIG output by the run job; protected paths equal to the default branch) and the high-tier human review of that same code (review `commit_id`). The trusted test run is a QUALITY CONTROL, not a security gate (it runs agent-written code). Checkpoints are quality controls. See `docs/workflow.md`, "Evidence records versus security gates".
 - The trusted test run uses a minimal environment so credentials are not passed to the tests; it is not a sandbox for the agent-written code under test, which can read tokens of its parent processes through `/proc/<pid>/environ` and can leave a daemon running; `deploy.secrets` reach agent-authored code in the deploy step.
 - Pushes made with `GITHUB_TOKEN` (agent, evidence persistence, the PR the workflow opens) do not trigger the client's own CI; see `docs/onboarding.md`, prerequisite 5.
 
 - Same-UID isolation: the agent and the trusted workflow steps share one UID and machine. The guard (identity check, chmod lock, rewind) is a strong tripwire, not a sandbox. Ephemeral runners (GitHub-hosted, or ephemeral/JIT self-hosted) are REQUIRED; on a long-lived self-hosted runner the isolation is not sufficient.
 - Copilot has a weaker posture than Claude Code: `write` cannot be path-scoped, so there is no agent-side deny for `.git`, workflows or `.factory`. Only the workflow guard enforces them. Use it on ephemeral runners with a dedicated low-privilege token.
 - `AGENTS.md` and `CLAUDE.md` at the repository root are protected, so an agent edit stops the run. The friction is deliberate: legitimate changes go through a reviewed PR on the default branch, and the installer rewrites only its managed block. Nested or variant instruction files (`CLAUDE.local.md`, subdirectory `AGENTS.md`/`CLAUDE.md`) stay agent-writable and are covered only by code review.
+- `deploy.approval: label` is weaker than a protected environment: it is only as safe as the default branch holding the workflow, and a forged, backdated verification record on `factory/<id>` can make an earlier label count for new code.
+- `deploy-gate` only confirms that a required-reviewers rule exists, not self-review prevention or admin bypass.
+- An agent (or agent-written code) in another change's job may be able to push to `factory/<id>` between runs; same class as the push-access limit.
+- With bring-your-own-key sign-ins the Copilot CLI does not redact `GH_TOKEN`.
+- `claude-licence` and `copilot-licence` make one person's licence pay for every run on the repository.
 - 180-day registry rule: a third-party registry entry not re-reviewed within 180 days fails `third-party check` and blocks install and `validate-config`. Someone must re-read the license and changes and update `reviewedAt` on schedule.
 - Phase 1 deploys the PR branch to a staging or sandbox environment. Post-merge production deployment is out of scope.
 - Deny and allow rule matching in both CLIs is partly unverified (table above); the workflow guard is the backstop and is the only enforcement for Copilot.

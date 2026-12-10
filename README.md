@@ -1,6 +1,6 @@
 # Adaptive Software Factory
 
-A reusable, end-to-end delivery pipeline for a consultant working in client repositories: a client's ticket goes through spec, plan, build, verify and deploy, done by an AI coding agent (Claude Code or GitHub Copilot) inside GitHub Actions, with humans approving every gate that matters. "Adaptive" means it fits each client's stack, risk rules and approvals through one `factory.yaml`, without forking.
+A reusable, end-to-end delivery pipeline for a consultant working in client repositories: a client's ticket goes through spec, plan, build, verify and deploy, done by an AI coding agent (Claude Code or GitHub Copilot, signed in with an API key or a licence) inside GitHub Actions, with humans approving every gate that matters. "Adaptive" means it fits each client's stack, risk rules and approvals through one `factory.yaml`, without forking.
 
 ## Two planes
 
@@ -9,7 +9,11 @@ A reusable, end-to-end delivery pipeline for a consultant working in client repo
 
 ## How a change flows
 
-Label an issue `factory` -> the agent drafts the spec -> a human approves (`factory:spec-approved`) -> the agent drafts the plan -> a human approves (`factory:plan-approved`) -> the agent builds, the workflow runs the tests itself, the agent verifies and reviews -> high tier: a configured reviewer approves the PR -> the protected environment's reviewers approve the deploy -> a human merges. The workflow re-derives the risk tier, persists evidence and runs the deploy with trusted code; the agent can only write evidence and record checkpoints. The trusted test run is a QUALITY CONTROL, not a security gate: the tests (and the deploy command) are code the agent wrote, they run with the runner's UID and can read tokens through `/proc` or leave a daemon behind, and the deploy.secrets of the protected environment reach agent-authored code in the deploy step. The security gates are the human approvals, the protected environment's reviewers and the deploy-time check that the deployed commit is the verified one. Details: `docs/workflow.md`.
+Label an issue `factory` -> the agent drafts the spec -> a human approves (`factory:spec-approved`) -> the agent drafts the plan -> a human approves (`factory:plan-approved`) -> the agent builds, the workflow runs the tests itself, the agent verifies and reviews -> high tier: a configured reviewer approves the PR -> the deploy is approved (the protected environment's reviewers, or on plans without them the weaker `factory:deploy-approved` label) -> a human merges. The workflow re-derives the risk tier, persists evidence and runs the deploy with trusted code; the agent can only write evidence and record checkpoints. The trusted test run is a QUALITY CONTROL, not a security gate: the tests (and the deploy command) are code the agent wrote, they run with the runner's UID and can read tokens through `/proc` or leave a daemon behind, and the deploy.secrets of the protected environment reach agent-authored code in the deploy step. The security gates are the human approvals, the deploy approval and the deploy-time check that the deployed commit is the verified one. Details: `docs/workflow.md`.
+
+## Sign-in and deploy approval
+
+`factory.yaml` picks the harness and how it signs in (API key, OpenRouter or another OpenAI-compatible key, Claude licence, Copilot licence or organisation Copilot), and `deploy.approval` (`environment` or `label`). Table and trade-offs: `docs/onboarding.md`. None of the sign-ins has run against a real provider yet.
 
 ## Layout
 
@@ -33,7 +37,7 @@ npm test                 # the offline suite (vitest)
 npm run typecheck        # tsc --noEmit
 npm run bundle           # writes dist/factory.mjs
 npm run check:third-party
-node dist/factory.mjs install --harness claude-code --target <client-repo> --client "<name>" --owner @<org>/<team>
+node dist/factory.mjs install --harness claude-code --target <client-repo> --client "<name>" --owner @<org>/<team> [--auth <sign-in>] [--model <id>]
 ```
 
 ## Read next

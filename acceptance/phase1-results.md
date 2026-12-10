@@ -2,7 +2,7 @@
 
 **NOT YET EXECUTED - owner action required.** Follow `acceptance/phase1.md`. Only the setup rows below are filled in; no pipeline run has happened.
 
-Not testable on this account: step e's deploy approval and any claim that relies on branch protection of `main`. Record them as not tested, never as passed.
+Not testable on this account: step e's approval through a protected environment and any claim that relies on branch protection of `main`. Record them as not tested, never as passed. Step e itself can be run with `deploy.approval: label` (record which mode and which sign-in).
 
 Run date: 2026-12-10 (setup only)  Executed by: iAveshh, with Claude Code  Repository: iAveshh/factory-acceptance (private)  Factory version: ______
 
@@ -16,7 +16,7 @@ Run date: 2026-12-10 (setup only)  Executed by: iAveshh, with Claude Code  Repos
 | b issue 01 labelled `factory` | | | | |
 | c spec approval | | | | |
 | d plan approval | | | | |
-| e build/verify, `staging` approval | | | | |
+| e build/verify, deploy approval (`staging` or label) | | | | |
 | f acceptance-check | `ACCEPTANCE: PASS` | | | |
 | g failure path (ticket 02) | | | | |
 | h tamper check (bot label) | | | | |
