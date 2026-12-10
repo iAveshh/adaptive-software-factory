@@ -1,14 +1,16 @@
 # Phase 1 acceptance results
 
-**NOT YET EXECUTED - owner action required.** Follow `acceptance/phase1.md`; this file is an empty template. Do not fill it in from the build environment.
+**NOT YET EXECUTED - owner action required.** Follow `acceptance/phase1.md`. Only the setup rows below are filled in; no pipeline run has happened.
 
-Run date: ______  Executed by: ______  Repository: ______  Factory version: ______
+Not testable on this account: step e's deploy approval and any claim that relies on branch protection of `main`. Record them as not tested, never as passed.
+
+Run date: 2026-12-10 (setup only)  Executed by: iAveshh, with Claude Code  Repository: iAveshh/factory-acceptance (private)  Factory version: ______
 
 ## Steps
 
 | Step | Expected | Observed | Pass/Fail | Link (run / PR / comment) |
 |---|---|---|---|---|
-| P1-P10 prerequisites | all ticked | | | |
+| P1-P10 prerequisites | all ticked | P1, P3, P4, P5, P8 done; P9 GitHub-hosted. P6 and P7 REFUSED by the account plan (HTTP 403 branch protection, HTTP 422 required reviewers). P2 (API key secret) and P10 (claude login) pending | Fail (P6, P7 not met) | https://github.com/iAveshh/factory-acceptance/pull/1 |
 | 0 (see table below) | all assumptions resolved | | | |
 | a install and push | | | | |
 | b issue 01 labelled `factory` | | | | |
@@ -34,7 +36,7 @@ Run date: ______  Executed by: ______  Repository: ______  Factory version: ____
 | # | Assumption | Result (confirmed / refuted) | Evidence (command output) | Code/doc updated |
 |---|---|---|---|---|
 | 0.i | `total_cost_usd` > 0 on a successful run | | | |
-| 0.ii | `@anthropic-ai/claude-code@2.1.319` exists | | | |
+| 0.ii | `@anthropic-ai/claude-code@2.1.319` exists | confirmed | `npm view @anthropic-ai/claude-code@2.1.319 version` printed `2.1.319` | no change needed |
 | 0.iii | `--disallowedTools` comma-joined form | | | |
 | 0.iv | `Read(//proc/**)` and `Bash(git show *--output*)` denies | | | |
 | 0.v | `/advisor` in `claude -p`, or fallback | | | |
