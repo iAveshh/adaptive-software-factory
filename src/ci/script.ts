@@ -102,12 +102,19 @@ rf_restore() {
 /** Best-effort generic failure comment on exit; never masks the exit code, carries no untrusted data. */
 const TRAP = `COMMENTED=""
 LOCKED=""
+REWIND_PENDING=""
 on_exit() {
   local rc=$?
   trap - EXIT
   # An exit between the chmod lock and the end of guard_after must not leave the protected paths read-only (no-op when
   # nothing is locked). Best effort: it never changes the exit code.
   if [ -n "\${LOCKED:-}" ]; then chmod_protected u+w > /dev/null 2>&1 || true; fi
+  # An agent run whose evidence was never persisted must not leave its pushes on the remote (they carry no trusted
+  # trailer, so a backdated spec/plan commit would look old): rewind the own branch (no-op unless a run is pending).
+  if [ -n "\${REWIND_PENDING:-}" ] && [ "$rc" -ne 0 ]; then
+    REWIND_PENDING=""
+    if rewind > /dev/null 2>&1; then echo "::error::the run failed before its evidence was persisted; the branch was rewound"; else echo "::error::REWIND FAILED"; fi
+  fi
   if [ "$rc" -ne 0 ] && [ -z "$COMMENTED" ] && [ -n "\${PR:-}" ]; then
     gh pr comment "$PR" --body "Factory run failed; see workflow logs." > /dev/null 2>&1 || true
   fi
@@ -810,6 +817,7 @@ guard_after() {
     return $soft
   fi
   echo "::error::protected files or git state were modified during the run; rewinding"
+  REWIND_PENDING=""
   if rewind; then
     comment "Factory stopped: the agent modified protected files or git state (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config or .git). The changes were rewound."
   else
@@ -817,6 +825,19 @@ guard_after() {
     comment "Factory stopped: the agent modified protected files or git state and the automatic rewind FAILED. Treat the branch as untrusted and review it manually."
   fi
   return 1
+}
+# A failure after an agent run and before its evidence was persisted: rewind the own branch to its pre-run tip
+# (deleted when the run created it), so nothing the agent pushed survives without a trusted persist commit.
+rewind_unpersisted() {
+  [ -n "$REWIND_PENDING" ] || return 0
+  REWIND_PENDING=""
+  echo "::error::$1; rewinding factory/$ID to its pre-run state"
+  if rewind; then
+    comment "Factory stopped: $1. The branch was rewound to its state before this run."
+  else
+    echo "::error::REWIND FAILED"
+    comment "Factory stopped: $1, and the automatic rewind FAILED. Treat the branch as untrusted and review it manually."
+  fi
 }
 run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid
@@ -826,6 +847,8 @@ run_harness() {
   FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: $FACTORY_TICKET. Facts: $FACTS"
   # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
   rf_snap
+  # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
+  REWIND_PENDING=1
   set +e
   setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
   pid=$!
@@ -848,7 +871,10 @@ run_harness() {
       echo "::warning::cost record failed for a failed run; the failure stands"
     fi
   fi
-  if [ "$viol" -ne 0 ]; then return 1; fi
+  if [ "$viol" -ne 0 ]; then
+    rewind_unpersisted "the agent run could not be contained"
+    return 1
+  fi
   # The AUTHORITATIVE test-output.txt / test-result.json: after EVERY build or verify run, whatever the agent's exit
   # status, the trusted CLI runs the configured test (and build) command with a minimal environment. Only a result of
   # this run is ever persisted (TESTS_RAN). A failing test is recorded, not fatal.
@@ -859,9 +885,10 @@ run_harness() {
   # A branch created by this run is compared with BASE_SHA, so everything the agent pushed is named in the trailer.
   if ! persist_evidence "$stage" "\${PRE_REMOTE_TIP:-$BASE_SHA}"; then
     echo "::error::could not persist the evidence"
-    comment "Factory stopped: could not persist the evidence of stage $stage."
+    rewind_unpersisted "could not persist the evidence of stage $stage"
     return 1
   fi
+  REWIND_PENDING=""
   if [ "$bad" -ne 0 ]; then
     comment "Factory run failed at stage $stage (iteration $ITER). See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
     return 1

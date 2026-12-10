@@ -165,9 +165,13 @@ case "$FACTORY_STAGE" in
     if [ -n "\${AGENT_ADD_LABEL:-}" ]; then gh pr edit 5 --add-label factory:plan-approved; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = symlink ]; then printf '# Plan\\n\\nswapped after approval\\n' > other-plan.md; rm "factory-evidence/$ID/plan.md"; ln -s ../../other-plan.md "factory-evidence/$ID/plan.md"; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = big ]; then { printf '# Plan\\n\\nswapped after approval\\n'; head -c 6000000 /dev/zero | tr '\\0' 'a'; } > "factory-evidence/$ID/plan.md"; fi
+    case "\${AGENT_SNEAK_PLAN:-}" in regular-*) printf '# Plan\\n\\nREGULAR swap after approval\\n' > "factory-evidence/$ID/plan.md" ;; esac
     if [ -n "\${AGENT_SNEAK_PLAN:-}" ]; then
       git add -A && GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -qm "backdated plan" && git push -q origin HEAD
     fi
+    # Forced persist failures AFTER the backdated push (never pushed themselves).
+    if [ "\${AGENT_SNEAK_PLAN:-}" = regular-spec-symlink ]; then rm "factory-evidence/$ID/spec.md"; ln -s ../../package.json "factory-evidence/$ID/spec.md"; fi
+    if [ "\${AGENT_SNEAK_PLAN:-}" = regular-evdir ]; then mv "factory-evidence/$ID" ../evcopy-$$; ln -s "$(cd .. && pwd)/evcopy-$$" "factory-evidence/$ID"; fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
     ;;
   deploy)
@@ -547,18 +551,23 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(existsSync(join(d.ws, 'untracked-extra.js'))).toBe(false);
   });
 
-  it.each(['symlink', 'big'])('C: a %s plan.md pushed after approval in a backdated commit cannot keep the stale approval', (kind) => {
+  it.each(['symlink', 'big', 'regular-spec-symlink', 'regular-evdir'])('C/I-1: a backdated %s plan.md push in a run whose persist fails is rewound; the stale approval never counts', (kind) => {
     const p = pipeline(`sneak-${kind}`);
+    const original = '# Plan\n\n1. test first\n2. implement';
     const j3 = toVerified(p, { AGENT_SNEAK_PLAN: kind });
     expect(j3.rc, j3.out).not.toBe(0);
     expect(j3.stage).toBe('');
-    expect(j3.out).toMatch(/plan\.md is a symlink|plan\.md is not a regular file|plan\.md is larger than/);
-    // The next job reads the agent's commit from the remote and still refuses to treat the approval as fresh.
+    expect(j3.out).toMatch(/is a symlink|is not a regular file|is larger than/);
+    // The run's pushes were rewound: the remote plan is the APPROVED one, not the backdated swap.
+    expect(p.remoteFile(`${EV}/plan.md`)).toBe(original);
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%s refs/heads/factory/issue-1`)).not.toContain('backdated plan');
+    expect(p.gh()['comments'].some((c: string) => c.includes('rewound'))).toBe(true);
+    // The next job never sees the swapped plan as approved.
     const j4 = p.job('run', COMMENT);
-    expect(j4.stage).toBe('');
-    expect(j4.out).not.toContain('stage deploy');
-    expect(j4.out).not.toContain('stage verify');
+    expect(j4.out).not.toContain('REGULAR swap');
+    expect(p.remoteFile(`${EV}/plan.md`)).toBe(original);
   });
+
 
   it('negative: bot and triage-role approvals are ignored', () => {
     const p = pipeline('authz');
