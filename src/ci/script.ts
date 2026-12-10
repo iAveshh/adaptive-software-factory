@@ -109,6 +109,8 @@ on_exit() {
   # An exit between the chmod lock and the end of guard_after must not leave the protected paths read-only (no-op when
   # nothing is locked). Best effort: it never changes the exit code.
   if [ -n "\${LOCKED:-}" ]; then chmod_protected u+w > /dev/null 2>&1 || true; fi
+  # Evidence hidden while untrusted code ran (EV_HOLD): put it back, best effort.
+  if [ -n "\${EV_HOLD:-}" ]; then ( unhide_evidence ) > /dev/null 2>&1 || true; fi
   # An agent run whose evidence was never persisted must not leave its pushes on the remote (they carry no trusted
   # trailer, so a backdated spec/plan commit would look old): rewind the own branch (no-op unless a run is pending).
   if [ -n "\${REWIND_PENDING:-}" ] && [ "$rc" -ne 0 ]; then
@@ -681,6 +683,43 @@ tested_code() {
 # Trusted test run (stack.testCommand, then stack.buildCommand): the agent's test files are removed first, so a
 # missing result can never leave a forged one behind; if run-tests writes no result, a FAILED record is written.
 # Sets TESTS_RAN=1 (persist_evidence persists test-output.txt / test-result.json only then). 0 iff the tests passed.
+# EVIDENCE HIDING (I-1). The CODE SIG excludes factory-evidence/, so content there can change after verification and
+# after the high-tier review. Untrusted code run by trusted steps (the trusted tests, the deploy command, the install)
+# must therefore never read it: the whole factory-evidence/ folder (every change id, every subfolder) is moved out of
+# the work tree into a fresh directory under RUNNER_TEMP with mode 000 for the duration, so a path, a require() or a
+# symlink into it fails. Whatever appears at factory-evidence/ meanwhile is discarded when it is put back. The CLI
+# writes its own outputs into OUT_DIR (a fresh directory created right before the call, never populated from branch
+# content); the trusted shell copies them into the evidence folder afterwards. Same-UID limit: code that deliberately
+# chmods and searches RUNNER_TEMP, or reads the git objects in .git, can still find branch content (documented).
+EV_HOLD=""
+hide_evidence() {
+  EV_HOLD="$(mktemp -d "$RUNNER_TEMP/evhold.XXXXXX")" || return 1
+  if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -- factory-evidence "$EV_HOLD/fe" || return 1; fi
+  chmod 000 "$EV_HOLD"
+}
+unhide_evidence() {
+  [ -n "$EV_HOLD" ] || return 0
+  chmod 700 "$EV_HOLD" || return 1
+  rm -rf -- factory-evidence
+  if [ -e "$EV_HOLD/fe" ] || [ -L "$EV_HOLD/fe" ]; then mv -- "$EV_HOLD/fe" factory-evidence || return 1; fi
+  rmdir -- "$EV_HOLD" || true
+  EV_HOLD=""
+}
+# A fresh evidence root for the CLI's own outputs: <dir>/<id>/ with a meta.json written here (never branch content).
+# Sets OUT_DIR.
+out_dir() {
+  OUT_DIR="$(mktemp -d "$RUNNER_TEMP/evout.XXXXXX")" || return 1
+  mkdir -- "$OUT_DIR/$ID" || return 1
+  printf '{"tier":"%s"}\n' "\${TIER:-low}" > "$OUT_DIR/$ID/meta.json"
+}
+# Copy the named CLI outputs (regular files only) from OUT_DIR into the evidence folder.
+take_outputs() {
+  local n
+  for n in "$@"; do
+    rm -f -- "$EV/$n"
+    if [ -f "$OUT_DIR/$ID/$n" ] && [ ! -L "$OUT_DIR/$ID/$n" ]; then cp -- "$OUT_DIR/$ID/$n" "$EV/$n" || return 1; fi
+  done
+}
 trusted_tests() {
   local rc=0
   TESTS_RAN=""
@@ -689,10 +728,14 @@ trusted_tests() {
     return 1
   fi
   rm -f -- "$EV/test-output.txt" "$EV/test-result.json"
+  out_dir || return 1
+  hide_evidence || { echo "::error::could not hide the evidence folder; no trusted test run"; unhide_evidence || true; return 1; }
   rf_snap
-  ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests --change "$ID" --config "$FACTORY_CONFIG" ) || rc=1
+  ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" ) || rc=1
   tools_dirty
   rf_restore || true
+  unhide_evidence || { echo "::error::could not put the evidence folder back"; return 1; }
+  take_outputs test-output.txt test-result.json || return 1
   if [ -L "$EV/test-result.json" ] || [ ! -f "$EV/test-result.json" ] || [ -L "$EV/test-output.txt" ] || [ ! -f "$EV/test-output.txt" ]; then
     rm -f -- "$EV/test-output.txt" "$EV/test-result.json"
     printf 'the trusted test run produced no result\\n' > "$EV/test-output.txt"
@@ -1396,13 +1439,20 @@ if ! trusted_tests; then
   comment "Factory stopped: the trusted test run immediately before the deploy failed or produced no result; nothing was deployed."
   exit 1
 fi
+# The CLI's own deploy checks (evidence, checkpoints, no prior success) against the real evidence folder FIRST; then
+# the evidence folder is hidden and the deploy command runs (I-1), writing deploy.json into OUT_DIR.
+FACTORY_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --check-only --config "$FACTORY_CONFIG"
+out_dir
+hide_evidence
 rf_snap
 set +e
-( unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR; FACTORY_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --commit "$DEPLOY_TIP" --config "$FACTORY_CONFIG" )
+( unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR; FACTORY_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --checked --evidence-dir "$OUT_DIR" --commit "$DEPLOY_TIP" --config "$FACTORY_CONFIG" )
 DRC=$?
 set -e
 tools_dirty
 rf_restore || true
+unhide_evidence
+take_outputs deploy.json
 if ! persist_evidence deploy ""; then
   comment "Factory: the deploy ran (exit $DRC) but deploy.json could not be persisted. See the workflow logs."
   exit 1
@@ -1427,7 +1477,11 @@ export const STEP_SHELL = 'env -u BASH_ENV -u ENV bash --noprofile --norc -eo pi
  */
 export function depsScript(cmd: string): string {
   return `set -euo pipefail
-${TRUSTED_TOOLS}${RUNNER_FILES}rf_snap
+${TRUSTED_TOOLS}${RUNNER_FILES}# The evidence folder is hidden from the install scripts (I-1; see hide_evidence in the harness steps).
+EVH="$(mktemp -d "$RUNNER_TEMP/evhold.XXXXXX")"
+if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -- factory-evidence "$EVH/fe"; fi
+chmod 000 "$EVH"
+rf_snap
 set +e
 env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE -u BASH_ENV -u ENV setsid ${cmd} < /dev/null &
 pid=$!
@@ -1441,6 +1495,10 @@ for n in 1 2 3; do
 done
 if pgrep -s "$pid" > /dev/null 2>&1; then echo "::error::processes of the install survived"; rc=1; fi
 rf_restore || true
+chmod 700 "$EVH"
+rm -rf -- factory-evidence
+if [ -e "$EVH/fe" ] || [ -L "$EVH/fe" ]; then mv -- "$EVH/fe" factory-evidence; fi
+rmdir -- "$EVH"
 exit "$rc"
 `;
 }

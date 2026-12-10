@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { freshFixture } from './helpers/fresh-fixture.js';
@@ -216,5 +216,25 @@ describe('deploy', () => {
     const r = run(['deploy', '--change', 'd4'], { env: { FACTORY_DEPLOY_ALLOWED: '1' } });
     expect(r.code).toBe(1);
     expect(JSON.parse(readFileSync(ev('d4', 'deploy.json'), 'utf8')).exitCode).toBe(3);
+  });  it('W3 I-1: --check-only runs the checks without the command; --checked writes deploy.json into --evidence-dir and reads no evidence', () => {
+    setDeploy('touch marker');
+    run(['evidence', 'init', '--change', 'd5', '--tier', 'low']);
+    const env = { FACTORY_DEPLOY_ALLOWED: '1' };
+    expect(run(['deploy', '--change', 'd5', '--check-only'], { env }).code).toBe(1);
+    fillEvidence('d6', 'low');
+    for (const c of ['pre-design', 'pre-done', 'pre-deploy']) ckpt('d6', c);
+    const ok = run(['deploy', '--change', 'd6', '--check-only'], { env });
+    expect(ok.code, ok.err).toBe(0);
+    expect(existsSync(join(dir, 'marker'))).toBe(false);
+    expect(existsSync(ev('d6', 'deploy.json'))).toBe(false);
+    const out = join(dir, 'out');
+    mkdirSync(join(out, 'd6'), { recursive: true });
+    writeFileSync(join(out, 'd6', 'meta.json'), '{"tier":"low"}');
+    const r = run(['deploy', '--change', 'd6', '--checked', '--evidence-dir', out], { env });
+    expect(r.code, r.err).toBe(0);
+    expect(existsSync(join(dir, 'marker'))).toBe(true);
+    expect(JSON.parse(readFileSync(join(out, 'd6', 'deploy.json'), 'utf8')).success).toBe(true);
+    expect(run(['deploy', '--change', 'd6', '--checked', '--check-only'], { env }).code).toBe(2);
+    expect(run(['deploy', '--change', 'd6', '--check-only'], { env: {} }).code).toBe(1);
   });
 });

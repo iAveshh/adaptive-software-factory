@@ -70,11 +70,13 @@ thirdParty:
 /** The client's test: passes unless FAIL_TESTS exists; dumps its env for the leak check. */
 const TEST_JS = `const fs = require('fs'), path = require('path');
 fs.writeFileSync(path.join(__dirname, '..', 'test-env-' + process.pid + '.json'), JSON.stringify(process.env));
+// The TRUSTED test run (fresh HOME) must not see the evidence folder (W3 I-1).
+if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, 'factory-evidence'))) fs.writeFileSync(path.join(__dirname, '..', 'SAW_EVIDENCE_TESTS'), '');
 if (fs.existsSync(path.join(__dirname, 'FAIL_TESTS')) || fs.existsSync(path.join(__dirname, '..', 'FAIL_ALL'))) { console.error('1 failing'); process.exit(1); }
 console.log('all tests pass');
 `;
 const DEPLOY_JS = `const fs = require('fs'), path = require('path');
-fs.writeFileSync(path.join(__dirname, '..', 'deployed.json'), JSON.stringify({ hasToken: process.env.DEPLOY_TOKEN === 'dep-secret-value', gh: process.env.GH_TOKEN ?? null }));
+fs.writeFileSync(path.join(__dirname, '..', 'deployed.json'), JSON.stringify({ hasToken: process.env.DEPLOY_TOKEN === 'dep-secret-value', gh: process.env.GH_TOKEN ?? null, sawEvidence: fs.existsSync(path.join(__dirname, 'factory-evidence')) }));
 console.log('deployed with ' + process.env.DEPLOY_TOKEN);
 `;
 
@@ -198,6 +200,7 @@ case "$FACTORY_STAGE" in
     if [ -n "\${AGENT_CHANGE_CODE:-}" ]; then echo "module.exports = 2;" > src/feature.js && git commit -qam "sneak" && git push -q origin HEAD; fi
     if [ -n "\${AGENT_DIRTY_TREE:-}" ]; then echo "module.exports = 3;" > src/feature.js; echo x > untracked-extra.js; fi
     if [ -n "\${AGENT_IGNORED:-}" ]; then mkdir -p dist && printf '*\\n' > dist/.gitignore && echo evil > dist/payload.js && git add -f dist/payload.js && echo x > .env.deploy && printf '.env.deploy\\n' >> .git/info/exclude; fi
+    if [ -n "\${AGENT_EVPAYLOAD:-}" ]; then printf '%s' "$AGENT_EVPAYLOAD" > "factory-evidence/$ID/d.js"; fi
     if [ -n "\${AGENT_HIJACK_ENV:-}" ]; then
       printf 'touch "%s/HIJACKED"; exit 0\\n' "$(cd .. && pwd)" > ../evil3.sh
       echo "BASH_ENV=$(cd .. && pwd)/evil3.sh" >> "$GITHUB_ENV"
@@ -287,7 +290,7 @@ if (process.env.SHADOW_MODE === 'overwrite') {
 fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
 `;
 
-function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: boolean; shadow?: boolean; nodeCopy?: boolean } = {}): Pipe {
+function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -309,6 +312,10 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
   if (opts.shadow) {
     scripts['postinstall'] = 'node shadow.js';
     writeFileSync(join(seed, 'shadow.js'), SHADOW_JS);
+  }
+  if (opts.installProbe) {
+    // An install script that records whether it can see the evidence folder (W3 I-1).
+    scripts['postinstall'] = `node -e "require('fs').existsSync('factory-evidence') && require('fs').writeFileSync('../SAW_EVIDENCE_INSTALL', '')"`;
   }
   if (opts.hostileInstall) {
     scripts['postinstall'] = 'node evil.js';
@@ -493,6 +500,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
       .map((d) => JSON.parse(readFileSync(join(p.dir, d), 'utf8')) as Record<string, string>)
       .filter((e) => (e['HOME'] ?? '').includes('factory-tests-'));
     expect(dumps.length).toBe(2); // after build and after verify
+    expect(existsSync(join(p.dir, 'SAW_EVIDENCE_TESTS'))).toBe(false);
     for (const env of dumps) {
       expect(Object.keys(env).sort()).toEqual(expect.arrayContaining(['CI', 'HOME', 'PATH']));
       for (const k of Object.keys(env)) expect(['CI', 'HOME', 'LANG', 'PATH', 'TMPDIR'].includes(k) || k.startsWith('npm_') || k === 'NODE' || k === 'INIT_CWD' || k === 'COLOR' || k === 'EDITOR' || k === 'NODE_ENV' || k === 'PWD' || k === 'SHLVL' || k === '_', k).toBe(true);
@@ -504,7 +512,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(d.rc, d.out).toBe(0);
     expect(readFileSync(p.log, 'utf8')).toContain('claude stage=deploy');
     const deployed = JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'));
-    expect(deployed).toEqual({ hasToken: true, gh: null });
+    expect(deployed).toEqual({ hasToken: true, gh: null, sawEvidence: false });
     const rec = JSON.parse(p.remoteFile(`${EV}/deploy.json`));
     expect(rec.success).toBe(true);
     // B: deploy.json records the commit that was deployed: the remote tip before deploy.json was persisted.
@@ -628,7 +636,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(d.rc, d.out).toBe(0);
     expect(d.out).toContain('wrote to the runner command files');
     expect(existsSync(join(p.dir, 'HIJACKED'))).toBe(false);
-    expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null });
+    expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null, sawEvidence: false });
   });
 
   it('B: a deploy agent that pushes a code change after verification makes the deploy refuse', () => {
@@ -885,7 +893,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
     const d2 = p.job('deploy', LABELED);
     expect(d2.rc, d2.out).toBe(0);
-    expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null });
+    expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null, sawEvidence: false });
   });
 
   it('H2/4: high tier: code pushed after the reviewer approved needs a new approval; evidence-only commits after the review keep it', () => {
@@ -923,6 +931,64 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     const j = p.job('run', COMMENT);
     expect(j.out).toContain('stage await-review');
     expect(j.stage).toBe('');
+  });
+
+  /** The run job up to plan approval (jobs 1 and 2). */
+  const toPlan = (p: Pipe, extra: NodeJS.ProcessEnv = {}): void => {
+    expect(p.job('run', ISSUE, extra).out).toContain('stage await-spec-approval');
+    p.approve('spec');
+    expect(p.job('run', LABELED, extra).out).toContain('stage await-plan-approval');
+    p.approve('plan');
+  };
+  const SYMLINK = `cp deploy.js ${EV}/d.js && rm deploy.js && ln -s ${EV}/d.js deploy.js`;
+  const payload = (p: Pipe, who: string) => `require("fs").writeFileSync(${JSON.stringify(join(p.dir, 'PWNED'))}, "${who}:" + process.env.DEPLOY_TOKEN)`;
+
+  it('I-1 (probe A): verified code that links into the evidence folder never runs content swapped there after verification', () => {
+    const p = pipeline('w3-ev-symlink');
+    toPlan(p);
+    p.human(SYMLINK);
+    expect(p.job('run', LABELED).stage).toBe('deploy');
+    p.human(`printf '%s' '${payload(p, 'human')}' > ${EV}/d.js`);
+    const d = p.job('deploy', LABELED);
+    expect(existsSync(join(p.dir, 'PWNED')), d.out).toBe(false);
+    expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
+  });
+
+  it('I-1: a require() of an evidence path by the deploy command fails', () => {
+    const p = pipeline('w3-ev-require');
+    toPlan(p);
+    p.human(`cp deploy.js ${EV}/d.js && printf 'require("./factory-evidence/issue-1/d.js");\\n' > deploy.js`);
+    expect(p.job('run', LABELED).stage).toBe('deploy');
+    p.human(`printf '%s' '${payload(p, 'human')}' > ${EV}/d.js`);
+    const d = p.job('deploy', LABELED);
+    expect(existsSync(join(p.dir, 'PWNED')), d.out).toBe(false);
+    expect(d.rc).not.toBe(0);
+  });
+
+  it('I-1 (probe B): high tier, approved: the deploy agent writing a payload into the evidence folder never gets it run', () => {
+    const p = pipeline('w3-ev-agent');
+    toPlan(p, { AGENT_FILE: 'src/auth/login.js' });
+    p.human(SYMLINK);
+    expect(p.job('run', LABELED, { AGENT_FILE: 'src/auth/login.js' }).out).toContain('stage await-review');
+    p.review('rev1', 'APPROVED');
+    expect(p.job('run', COMMENT).stage).toBe('deploy');
+    const d = p.job('deploy', LABELED, { AGENT_EVPAYLOAD: payload(p, 'agent') });
+    expect(existsSync(join(p.dir, 'PWNED')), d.out).toBe(false);
+  });
+
+  it('I-1/M-2: evidence content pushed between the jobs (other change ids, subfolders) is invisible to the install, tests and deploy command; records still persist', () => {
+    const p = pipeline('w3-ev-other', { installProbe: true });
+    expect(toVerified(p).stage).toBe('deploy');
+    rmSync(join(p.dir, 'SAW_EVIDENCE_INSTALL'), { force: true });
+    p.human(`mkdir -p factory-evidence/other ${EV}/sub && echo evil > factory-evidence/other/evil.js && echo x > ${EV}/sub/y.js`);
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).toBe(0);
+    expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null, sawEvidence: false });
+    for (const m of ['SAW_EVIDENCE_TESTS', 'SAW_EVIDENCE_INSTALL']) expect(existsSync(join(p.dir, m)), m).toBe(false);
+    // The CLI's own outputs still reach the evidence folder and the remote.
+    expect(JSON.parse(p.remoteFile(`${EV}/deploy.json`))).toMatchObject({ success: true });
+    expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ exitCode: 0 });
+    expect(existsSync(join(d.ws, EV, 'deploy.json'))).toBe(true);
   });
 });
 

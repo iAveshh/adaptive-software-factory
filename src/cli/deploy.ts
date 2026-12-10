@@ -9,7 +9,14 @@ import { missingBefore } from './checkpoints-shared.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, tierFromMeta, UsageError } from './context.js';
 
 export async function deployCmd(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, environment: { type: 'string' }, commit: { type: 'string' } });
+  const v = parse(argv, {
+    ...COMMON_OPTS,
+    environment: { type: 'string' },
+    commit: { type: 'string' },
+    'check-only': { type: 'boolean' },
+    checked: { type: 'boolean' },
+  });
+  if (v['check-only'] === true && v['checked'] === true) throw new UsageError('--check-only and --checked are exclusive');
   // Only the deploy job's trusted step sets this; the agent's allow list never includes `deploy` either.
   if (process.env['FACTORY_DEPLOY_ALLOWED'] !== '1') {
     const m = 'deploy refused: FACTORY_DEPLOY_ALLOWED=1 is set only by the trusted deploy step of the deploy job';
@@ -21,6 +28,25 @@ export async function deployCmd(argv: string[]): Promise<number> {
   }
   const folder = folderFor(v);
   const cfg = config(v);
+  // --checked (trusted deploy step only): the step ran `deploy --check-only` against the real evidence folder first,
+  // then HID that folder so the deploy command cannot read branch content there (I-1); --evidence-dir then names a
+  // fresh output directory and only deploy.json is written into it. No evidence is read in this mode.
+  if (v['checked'] !== true) deployChecks(folder, cfg);
+  if (v['check-only'] === true) {
+    process.stdout.write('deploy checks passed\n');
+    return 0;
+  }
+  const environment = typeof v['environment'] === 'string' ? v['environment'] : cfg.deploy.environment;
+  const record = await new CommandDeployAdapter(cfg.deploy).deploy({ environment, cwd: process.cwd() });
+  if (typeof commit === 'string') record.commit = commit;
+  writeEvidence(folder, 'deploy.json', JSON.stringify(record, null, 2), [...secretValuesFrom(), ...cfg.deploy.secrets.map((n) => process.env[n] ?? '')]);
+  process.stdout.write(`deploy ${record.success ? 'succeeded' : 'failed'} (environment ${environment}, exit ${record.exitCode ?? 'none'}${record.timedOut ? ', timed out' : ''})\n`);
+  if (!record.success) process.stderr.write(`deploy failed; see deploy.json\n`);
+  return record.success ? 0 : 1;
+}
+
+/** Complete evidence (excluding deploy.json), the pre-deploy checkpoint, and no prior successful deploy. */
+function deployChecks(folder: ReturnType<typeof folderFor>, cfg: ReturnType<typeof config>): void {
   const tier = tierFromMeta(folder);
   const prior = join(folder.root, 'deploy.json');
   if (existsSync(prior)) {
@@ -39,11 +65,4 @@ export async function deployCmd(argv: string[]): Promise<number> {
   const cks = missingBefore('deploy', folder);
   const reasons = [...ev.missing, ...cks.filter((c) => !ev.missing.includes(c))];
   if (reasons.length > 0) throw new Blocked('deploy refused', reasons);
-  const environment = typeof v['environment'] === 'string' ? v['environment'] : cfg.deploy.environment;
-  const record = await new CommandDeployAdapter(cfg.deploy).deploy({ environment, cwd: process.cwd() });
-  if (typeof commit === 'string') record.commit = commit;
-  writeEvidence(folder, 'deploy.json', JSON.stringify(record, null, 2), [...secretValuesFrom(), ...cfg.deploy.secrets.map((n) => process.env[n] ?? '')]);
-  process.stdout.write(`deploy ${record.success ? 'succeeded' : 'failed'} (environment ${environment}, exit ${record.exitCode ?? 'none'}${record.timedOut ? ', timed out' : ''})\n`);
-  if (!record.success) process.stderr.write(`deploy failed; see deploy.json\n`);
-  return record.success ? 0 : 1;
 }
