@@ -55,7 +55,7 @@ describe('getAdapter', () => {
     expect(adapter.id).toBe('claude-code');
     expect(adapter.advisor).toBe('native');
     expect(adapter.minVersion).toBe('2.1.300');
-    expect(adapter.ciSecretName).toBe('ANTHROPIC_API_KEY');
+    expect('ciSecretName' in adapter).toBe(false);
   });
 });
 

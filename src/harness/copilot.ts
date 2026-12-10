@@ -52,6 +52,9 @@ const DENIED = [
   'shell(git switch -c:*)', 'shell(git checkout -b:*)', 'shell(git switch --create:*)',
 ];
 
+/** Variables the Copilot CLI redacts from its output without being asked (research: "Tokens redacted"). */
+const REDACTED_BY_DEFAULT = ['GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN'];
+
 function validatePrefix(p: string): string {
   if (p.trim() === '' || /[,()*]/.test(p)) throw new Error(`invalid allowedShellPrefixes entry: ${JSON.stringify(p)}`);
   return p;
@@ -94,7 +97,6 @@ export const copilotAdapter: HarnessAdapter = {
   id: 'copilot',
   advisor: 'fallback',
   minVersion: null,
-  ciSecretName: 'COPILOT_GITHUB_TOKEN',
   costReporting: false,
 
   /**
@@ -130,8 +132,9 @@ export const copilotAdapter: HarnessAdapter = {
     const allowed = [...BASE_ALLOWED, ...(opts.allowedShellPrefixes ?? []).map((p) => `shell(${validatePrefix(p)}:*)`)];
     // `--trust-folder` is deliberately NOT passed: it would admit workspace hooks, MCP servers and plugins, which
     // the agent can write. No max-turns or budget flag is documented (UNVERIFIED(cp-no-budget-flag)), so none is passed; the workflow's
-    // `timeout` bounds a run. The token is never placed in args or env here: the workflow supplies
-    // COPILOT_GITHUB_TOKEN through the harness step's env only.
+    // `timeout` bounds a run. No credential is ever placed in args or env here: the workflow supplies the sign-in
+    // from `ciAuth` (COPILOT_GITHUB_TOKEN, the provider key, or for copilot-org the step's GH_TOKEN) through the
+    // harness step's env only. Only variable NAMES reach args, for redaction.
     const args = [
       '-p', prompt,
       '--output-format', 'json',
@@ -141,6 +144,12 @@ export const copilotAdapter: HarnessAdapter = {
       '--deny-tool', DENIED.join(','),
     ];
     if (opts.model) args.push('--model', opts.model);
+    // The CLI redacts GITHUB_TOKEN and COPILOT_GITHUB_TOKEN by default; `--secret-env-vars=VAR` redacts others
+    // (docs/harness-research/copilot.md, "Tokens redacted"). Used in the documented `=` form, one variable per flag.
+    for (const name of opts.secretEnvVars ?? []) {
+      if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw new Error(`invalid secretEnvVars entry: ${JSON.stringify(name)}`);
+      if (!REDACTED_BY_DEFAULT.includes(name)) args.push(`--secret-env-vars=${name}`);
+    }
     return { command: 'copilot', args, env: { COPILOT_AUTO_UPDATE: 'false' } };
   },
 

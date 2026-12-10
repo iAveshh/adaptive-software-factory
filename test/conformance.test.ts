@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { factoryConfigSchema, HARNESS_IDS, type AuthKind, type FactoryConfig, type Harness } from '../src/config/schema.js';
+import { agentSecretName, factoryConfigSchema, HARNESS_IDS, type AuthKind, type FactoryConfig, type Harness } from '../src/config/schema.js';
 import { secretValuesFrom } from '../src/evidence/secrets.js';
 import { IMPLEMENTED_HARNESSES, getAdapter, loadCoreBundle, type HarnessAdapter } from '../src/harness/index.js';
 import { PINNED_ACTIONS, renderWorkflow } from '../src/ci/workflow.js';
@@ -145,6 +145,8 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
         expect(a.permissions).toEqual({});
       }
       for (const [name] of refs) expect(secretValuesFrom({ [name]: 'value-of-the-credential' }), name).toEqual(['value-of-the-credential']);
+      // The config's own view of the agent secret (used to keep it out of deploy.secrets) agrees with the adapter.
+      expect(agentSecretName(entry)).toBe(a.secretName);
       if (adapter.advisor === 'fallback') expect(a.advisor).toBe(false);
     });
   });
@@ -153,17 +155,18 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
     const syn = SYNTAX[id]!;
     const prompt = 'do it; rm -rf / "quoted" $(x) `y` \n second line';
     const secretValue = 'conformance-secret-value-0123456789';
-    const old = process.env[adapter.ciSecretName];
+    const secretName = adapter.ciAuth(config.agents[0]!).secretName!;
+    const old = process.env[secretName];
     const opts = { cwd: '/x', advisorEnabled: true, model: 'm1', allowedBashPrefixes: ['npm test'], allowedShellPrefixes: ['npm test'] };
     let h: ReturnType<HarnessAdapter['headless']>;
     beforeAll(() => {
-      process.env[adapter.ciSecretName] = secretValue;
+      process.env[secretName] = secretValue;
       process.env['GH_TOKEN'] = 'ghp_0123456789abcdefghij0123456789';
       h = adapter.headless(prompt, opts);
     });
     afterAll(() => {
-      if (old === undefined) delete process.env[adapter.ciSecretName];
-      else process.env[adapter.ciSecretName] = old;
+      if (old === undefined) delete process.env[secretName];
+      else process.env[secretName] = old;
       delete process.env['GH_TOKEN'];
     });
 
@@ -177,7 +180,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
       expect(text).not.toContain(secretValue);
       expect(text).not.toContain('ghp_0123456789');
       for (const re of SECRET_PATTERNS) expect(text, String(re)).not.toMatch(re);
-      expect(Object.keys(h.env)).not.toContain(adapter.ciSecretName);
+      expect(Object.keys(h.env)).not.toContain(secretName);
       expect(Object.keys(h.env)).not.toContain('GH_TOKEN');
     });
     it('never emits a blanket-permission flag', () => {
@@ -244,13 +247,14 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
       walk(wf, [], (p, v) => {
         if (typeof v === 'string' && /secrets\./.test(v)) hits.push(p.join('.'));
       });
-      const expected = ['run', 'deploy'].map((j) => `jobs.${j}.steps.${stepsOf(j).findIndex((s) => s['id'] === 'harness')}.env.${adapter.ciSecretName}`).sort();
+      const secretName = adapter.ciAuth(config.agents[0]!).secretName!;
+      const expected = ['run', 'deploy'].map((j) => `jobs.${j}.steps.${stepsOf(j).findIndex((s) => s['id'] === 'harness')}.env.${secretName}`).sort();
       expect(hits.sort()).toEqual(expected);
       for (const j of ['run', 'deploy']) {
-        expect(stepsOf(j).find((s) => s['id'] === 'harness')!['env'][adapter.ciSecretName]).toBe(`\${{ secrets.${adapter.ciSecretName} }}`);
+        expect(stepsOf(j).find((s) => s['id'] === 'harness')!['env'][secretName]).toBe(`\${{ secrets.${secretName} }}`);
       }
-      // the secret value is never interpolated into a run script, and only the harness step names the variable at all
-      for (const r of runs()) expect(r.run, r.where).not.toMatch(new RegExp(`secrets\\.${adapter.ciSecretName}`));
+      // the secret value is never interpolated into a run script
+      for (const r of runs()) expect(r.run, r.where).not.toMatch(new RegExp(`secrets\\.${secretName}`));
     });
     it('pins every action through PINNED_ACTIONS', () => {
       const uses: string[] = [];

@@ -18,6 +18,8 @@ export interface HeadlessOpts {
   allowedBashPrefixes?: string[];
   /** Copilot equivalent of allowedBashPrefixes. */
   allowedShellPrefixes?: string[];
+  /** Names (never values) of the env variables that hold the agent credential; a harness that redacts by name is told to. */
+  secretEnvVars?: string[];
 }
 
 /** How the CI harness step signs in for one agent entry. */
@@ -36,7 +38,6 @@ export interface HarnessAdapter {
   id: Harness;
   advisor: 'native' | 'fallback';
   minVersion: string | null;
-  ciSecretName: string;
   /** Throws for a sign-in the harness does not support or an entry missing what it needs. */
   ciAuth(entry: AgentEntry): CiAuth;
   /** False when the harness reports no USD cost; `cost record` then stores `{costUsd:0,reported:false}`. */

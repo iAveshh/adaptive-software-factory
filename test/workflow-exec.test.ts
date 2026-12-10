@@ -113,6 +113,8 @@ exit 0
     PATH: `${bin}:${process.env['PATH']}`,
     LOG: log, RUNNER_TEMP: rt, GITHUB_ENV: join(dir, 'ghenv'), GITHUB_OUTPUT: join(dir, 'ghout'),
     GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: '1', GH_TOKEN: 'tok',
+    // The agent credential the harness step refuses to start without (secrets.* in the real workflow).
+    ANTHROPIC_API_KEY: 'agent-credential-for-tests', COPILOT_GITHUB_TOKEN: 'agent-credential-for-tests',
     ORIGIN_PATH: origin, DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
     EVENT_NAME: 'issues', ISSUE_NUMBER: '1', PR_NUMBER: '', PR_HEAD_REF: '', STUB_PR: '', FIXTURE,
     ...extraEnv,
@@ -139,6 +141,26 @@ const OK_CLAUDE = 'cat "$FIXTURE"';
 const WRITE_SPEC = 'mkdir -p factory-evidence/issue-1; echo spec > factory-evidence/issue-1/spec.md; cat "$FIXTURE"';
 
 describe('executed workflow scripts', () => {
+  it('(S) an empty agent secret stops the harness step before the agent starts, naming the secret', () => {
+    const or = factoryConfigSchema.parse({
+      ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), harness: undefined,
+      agents: [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }],
+    });
+    const wfOr = parse(renderWorkflow(or, getAdapter('claude-code'))) as Obj;
+    const s = scenario('empty-secret', 'real', 'echo AGENT-LAUNCHED >> "$LOG"; ' + WRITE_SPEC);
+    expect(s.run('run', { ANTHROPIC_AUTH_TOKEN: '' }, () => stepRunIn(wfOr, 'run', 'harness'))).not.toBe(0);
+    expect(s.out()).toContain('secret OPENROUTER_API_KEY is empty');
+    expect(logOf(s)).not.toContain('AGENT-LAUNCHED');
+    const ok = scenario('set-secret', 'real', 'echo AGENT-LAUNCHED >> "$LOG"; ' + WRITE_SPEC);
+    expect(ok.run('run', { ANTHROPIC_AUTH_TOKEN: 'openrouter-key-value' }, () => stepRunIn(wfOr, 'run', 'harness'))).toBe(0);
+    expect(logOf(ok)).toContain('AGENT-LAUNCHED');
+    // The anthropic-key workflow refuses an empty ANTHROPIC_API_KEY the same way.
+    const ak = scenario('empty-ak', 'real', 'echo AGENT-LAUNCHED >> "$LOG"; ' + WRITE_SPEC);
+    expect(ak.run('run', { ANTHROPIC_API_KEY: '' })).not.toBe(0);
+    expect(ak.out()).toContain('secret ANTHROPIC_API_KEY is empty');
+    expect(logOf(ak)).not.toContain('AGENT-LAUNCHED');
+  });
+
   it('(i) fresh issue run reaches await-spec-approval and records cost', () => {
     const s = scenario('fresh', 'real', WRITE_SPEC);
     expect(s.run('run')).toBe(0);

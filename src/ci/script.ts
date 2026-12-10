@@ -353,9 +353,20 @@ export function harnessCommand(h: { command: string; args: string[] }): string {
  * run_harness <stage> <skill>: runs the harness once, then ALWAYS records its cost. A harness failure (non-zero exit
  * or is_error) is never masked by a cost-record failure; a cost-record failure after a good run fails the step.
  */
-function prelude(command: string): string {
+const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
+
+/**
+ * Trusted first line of a harness step: refuses to start when the agent's secret reached the step empty (a missing
+ * repository secret renders as ''). Names the secret, never its value.
+ */
+export function agentSecretCheck(envName: string, secretName: string): string {
+  if (!ENV_NAME.test(envName) || !ENV_NAME.test(secretName)) throw new Error(`invalid secret name ${JSON.stringify(secretName)} / ${JSON.stringify(envName)}`);
+  return `[ -n "\${${envName}:-}" ] || { echo "::error::secret ${secretName} is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }\n`;
+}
+
+function prelude(command: string, head = ''): string {
   return `set -euo pipefail
-${TRUSTED_TOOLS}# env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
+${head}${TRUSTED_TOOLS}# env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
 # Trusted gh calls use a fresh config dir (auth comes from GH_TOKEN), renewed after every agent run.
 export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
 # Never let gh resolve the repository through the agent-writable workspace git config.
@@ -1360,8 +1371,8 @@ compute_stage() {
  * configured reviewers and posts one comment; the other await-* stages and done end the loop; deploy sets the job
  * output stage=deploy. A stage that repeats back to back made no progress and fails the job.
  */
-export function runHarnessScript(command: string): string {
-  return `${prelude(command)}
+export function runHarnessScript(command: string, head = ''): string {
+  return `${prelude(command, head)}
 # Opens the pull request after intake (trusted; the agent never needs gh pr create). Fixed title and body only.
 open_pr() {
   [ -n "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" ] || return 0
@@ -1520,8 +1531,8 @@ fi
 }
 
 /** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
-export function deployHarnessScript(command: string): string {
-  return `${prelude(command)}
+export function deployHarnessScript(command: string, head = ''): string {
+  return `${prelude(command, head)}
 [ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
 effective_tier
 evidence_times

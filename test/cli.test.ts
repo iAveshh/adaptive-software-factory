@@ -106,12 +106,22 @@ describe('evidence', () => {
   it('init records tier and gates; verify lists missing', () => {
     expect(run(['evidence', 'init', '--change', 'c1', '--tier', 'high']).code).toBe(0);
     const meta = JSON.parse(readFileSync(ev('c1', 'meta.json'), 'utf8'));
-    expect(meta).toMatchObject({ factoryVersion: '1.0.0', harness: 'claude-code', tier: 'high', gates: ['spec', 'plan', 'deploy'] });
+    expect(meta).toMatchObject({ factoryVersion: '1.0.0', harness: 'claude-code', auth: 'anthropic-key', tier: 'high', gates: ['spec', 'plan', 'deploy'] });
+    expect('model' in meta).toBe(false);
     const r = run(['evidence', 'verify', '--change', 'c1']);
     expect(r.code).toBe(1);
     const lines = r.err.trim().split('\n');
     expect(lines).toContain('spec.md');
     expect(lines).toContain('checkpoint:pre-design');
+  });
+  it('init and raise-tier record the sign-in and, when set, the model', () => {
+    const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('harness: claude-code', 'agents:\n  - harness: claude-code\n    auth: openrouter-key\n    model: anthropic/claude-sonnet-4.5');
+    writeFileSync(join(dir, 'factory.yaml'), y);
+    expect(run(['evidence', 'init', '--change', 'm1', '--tier', 'low']).code).toBe(0);
+    const want = { harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' };
+    expect(JSON.parse(readFileSync(ev('m1', 'meta.json'), 'utf8'))).toMatchObject({ ...want, tier: 'low' });
+    expect(run(['evidence', 'raise-tier', '--change', 'm1', '--tier', 'high']).code).toBe(0);
+    expect(JSON.parse(readFileSync(ev('m1', 'meta.json'), 'utf8'))).toMatchObject({ ...want, tier: 'high' });
   });
   it('verify without meta fails with meta.json (unreadable)', () => {
     const r = run(['evidence', 'verify', '--change', 'nope']);

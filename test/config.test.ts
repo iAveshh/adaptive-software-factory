@@ -182,6 +182,31 @@ describe('agents and sign-in options', () => {
     expect(errors(input as Obj)).toMatch(message as RegExp);
   });
 
+  it('the agent secret may not be another sign-in\'s secret; OPENROUTER_API_KEY may (an OpenAI-compatible key is its only use)', () => {
+    for (const secret of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'COPILOT_GITHUB_TOKEN']) {
+      expect(errors(agent({ ...compatible, secret })), secret).toMatch(/agents\.0\.secret: .*another sign-in/);
+    }
+    expect(errors(agent({ ...compatible, secret: 'OPENROUTER_API_KEY' }))).toBe('');
+  });
+
+  it('deploy.secrets may not hold the agent credential: the deploy command never sees it', () => {
+    const deploy = (secrets: string[]) => ({ deploy: { ...base.deploy, secrets } });
+    expect(errors({ ...agent(compatible), ...deploy(['LLM_KEY']) })).toMatch(/deploy\.secrets: .*LLM_KEY/);
+    const cases: [Obj, string][] = [
+      [{ harness: 'claude-code' }, 'ANTHROPIC_API_KEY'],
+      [agent({ harness: 'claude-code', auth: 'claude-licence' }), 'CLAUDE_CODE_OAUTH_TOKEN'],
+      [agent({ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-x' }), 'OPENROUTER_API_KEY'],
+      [{ harness: 'copilot', harnessVersion: '1.2.3' }, 'COPILOT_GITHUB_TOKEN'],
+      [agent({ harness: 'copilot', auth: 'openrouter-key', version: '1.2.3', model: 'm' }), 'OPENROUTER_API_KEY'],
+    ];
+    for (const [a, name] of cases) {
+      expect(errors({ ...a, ...deploy(['DEPLOY_TOKEN', name]) }), name).toMatch(new RegExp(`deploy\\.secrets: .*${name}`));
+      expect(errors({ ...a, ...deploy(['DEPLOY_TOKEN']) }), name).toBe('');
+    }
+    // copilot-org holds no agent secret of its own
+    expect(errors({ ...agent({ harness: 'copilot', auth: 'copilot-org', version: '1.2.3' }), ...deploy(['COPILOT_GITHUB_TOKEN']) })).toBe('');
+  });
+
   it('defaults deploy.approval to environment, accepts label and rejects none', () => {
     const approval = (a?: string) => parseCfg({ harness: 'claude-code', deploy: { ...base.deploy, ...(a ? { approval: a } : {}) } });
     expect(approval().data?.deploy.approval).toBe('environment');

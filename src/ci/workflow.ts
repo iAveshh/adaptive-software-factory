@@ -1,8 +1,8 @@
 import { stringify } from 'yaml';
 import type { FactoryConfig } from '../config/schema.js';
-import type { HarnessAdapter } from '../harness/types.js';
+import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
-  CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESOLVE_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT,
+  CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESOLVE_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, agentSecretCheck,
   STEP_SHELL, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, runHarnessScript,
 } from './script.js';
 
@@ -138,26 +138,47 @@ export function stackCommandPrefixes(config: FactoryConfig): string[] {
   return out;
 }
 
-function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, script: (cmd: string) => string, extraIf = ''): Step {
+/** The env variable of `auth.env` that holds the agent secret, or null (copilot-org). Fails closed on any other shape. */
+function credentialEnv(auth: CiAuth): string | null {
+  const refs = Object.entries(auth.env).filter(([, v]) => v.includes('${{') || v.includes('secrets.'));
+  if (auth.secretName === null) {
+    if (refs.length > 0) throw new Error('sign-in without a secret must not reference one');
+    return null;
+  }
+  if (refs.length !== 1 || refs[0]![1] !== `\${{ secrets.${auth.secretName} }}`) {
+    throw new Error(`sign-in must hold exactly its one secret ${auth.secretName}`);
+  }
+  return refs[0]![0];
+}
+
+function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string) => string, extraIf = ''): Step {
   // Throws for adapters without a headless implementation; the error propagates to the caller.
   const prefixes = stackCommandPrefixes(config);
+  const entry = config.agents[0]!;
+  const cred = credentialEnv(auth);
   const h = adapter.headless(PROMPT_PLACEHOLDER, {
-    cwd: '.', advisorEnabled: config.advisor.enabled, allowedBashPrefixes: prefixes, allowedShellPrefixes: prefixes,
+    cwd: '.', advisorEnabled: config.advisor.enabled && auth.advisor, allowedBashPrefixes: prefixes, allowedShellPrefixes: prefixes,
+    ...(entry.model === undefined ? {} : { model: entry.model }),
+    secretEnvVars: cred === null ? [] : [cred],
   });
+  const fixed: Record<string, string> = {
+    // GH_TOKEN stays for every sign-in: the trusted gh calls use it, and copilot-org signs in with it.
+    GH_TOKEN: '${{ github.token }}',
+    DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
+    FACTORY_CONFIG: `${TEMP}/factory.yaml`,
+    FACTORY_STATE_DIR: TEMP,
+    FACTORY_TICKET: `${TEMP}/ticket.md`,
+  };
+  for (const k of [...Object.keys(auth.env), ...Object.keys(h.env)]) {
+    if (k in fixed) throw new Error(`the harness env may not override ${k}`);
+  }
+  for (const k of Object.keys(h.env)) if (k in auth.env) throw new Error(`the harness env may not override ${k}`);
   return {
     id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD + extraIf,
-    env: {
-      // The only places the API key and the token appear: this step, in the run and deploy jobs. The key is
-      // exposed under the secret's own name (ANTHROPIC_API_KEY for claude-code).
-      [adapter.ciSecretName]: `\${{ secrets.${adapter.ciSecretName} }}`,
-      GH_TOKEN: '${{ github.token }}',
-      DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
-      FACTORY_CONFIG: `${TEMP}/factory.yaml`,
-      FACTORY_STATE_DIR: TEMP,
-      FACTORY_TICKET: `${TEMP}/ticket.md`,
-      ...h.env,
-    },
-    run: script(harnessCommand(h)),
+    // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
+    // adapter's ciAuth gives it.
+    env: { ...fixed, ...auth.env, ...h.env },
+    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!)),
   };
 }
 
@@ -203,9 +224,16 @@ export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, o
   }
 }
 
+// A function, so that no object is shared in the document (the YAML writer would emit an anchor and alias).
+const workflowPermissions = (): Record<string, string> => ({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
+
 function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
-  const run = harnessStep(config, adapter, runHarnessScript);
-  const deployAgent = harnessStep(config, adapter, deployHarnessScript, " && steps.predeploy.outputs.need_agent == '1'");
+  const auth = adapter.ciAuth(config.agents[0]!);
+  const run = harnessStep(config, adapter, auth, runHarnessScript);
+  const deployAgent = harnessStep(config, adapter, auth, deployHarnessScript, " && steps.predeploy.outputs.need_agent == '1'");
+  // A job-level block replaces the workflow's, so a sign-in that needs more (copilot-org) gets the whole set again.
+  const agentJobPermissions = (): Record<string, unknown> =>
+    Object.keys(auth.permissions).length === 0 ? {} : { permissions: { ...workflowPermissions(), ...auth.permissions } };
   const deploySecrets: Record<string, string> = {};
   for (const n of config.deploy.secrets) deploySecrets[n] = `\${{ secrets.${n} }}`;
   const doc = {
@@ -216,7 +244,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
       issue_comment: { types: ['created'] },
       schedule: [{ cron: '17 5 * * 1' }],
     },
-    permissions: { contents: 'write', 'pull-requests': 'write', issues: 'write' },
+    permissions: workflowPermissions(),
     concurrency: {
       // Keyed on the change id. issue_comment payloads do not carry the PR head ref, so there the group is the PR
       // number (pr-<n>) and may not serialise against runs keyed on the head ref; see docs/workflow.md.
@@ -229,6 +257,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
     jobs: {
       run: {
         if: RUN_IF,
+        ...agentJobPermissions(),
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 60,
         // code: the CODE SIG of the verified tip (set with stage=deploy); the deploy job deploys only that code.
@@ -240,6 +269,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
         if: "needs.run.outputs.stage == 'deploy'",
         // The protected environment's required reviewers are the production-approval gate.
         environment: config.deploy.environment,
+        ...agentJobPermissions(),
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 30,
         steps: [

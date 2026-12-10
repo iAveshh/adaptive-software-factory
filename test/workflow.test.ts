@@ -149,6 +149,105 @@ describe('secrets', () => {
   });
 });
 
+describe('sign-in (agents[0] through adapter.ciAuth)', () => {
+  const S = (n: string) => `\${{ secrets.${n} }}`;
+  const NON_CREDENTIAL = {
+    GH_TOKEN: '${{ github.token }}',
+    DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
+    FACTORY_CONFIG: '${{ runner.temp }}/factory.yaml',
+    FACTORY_STATE_DIR: '${{ runner.temp }}',
+    FACTORY_TICKET: '${{ runner.temp }}/ticket.md',
+  };
+  const withAgent = (agent: Record<string, unknown>, over: Record<string, unknown> = {}): FactoryConfig => {
+    const rest = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] }, ...over };
+    return factoryConfigSchema.parse({ ...rest, agents: [{ ...(agent['harness'] === 'copilot' ? { version: '1.2.3' } : {}), ...agent }] });
+  };
+  const ROWS: { name: string; agent: Record<string, unknown>; env: Record<string, string>; secret: string | null; perms: Record<string, string> }[] = [
+    { name: 'claude / anthropic-key', agent: { harness: 'claude-code', auth: 'anthropic-key' }, env: { ANTHROPIC_API_KEY: S('ANTHROPIC_API_KEY') }, secret: 'ANTHROPIC_API_KEY', perms: {} },
+    { name: 'claude / claude-licence', agent: { harness: 'claude-code', auth: 'claude-licence' }, env: { CLAUDE_CODE_OAUTH_TOKEN: S('CLAUDE_CODE_OAUTH_TOKEN') }, secret: 'CLAUDE_CODE_OAUTH_TOKEN', perms: {} },
+    {
+      name: 'claude / openrouter-key', agent: { harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' },
+      env: { ANTHROPIC_BASE_URL: 'https://openrouter.ai/api', ANTHROPIC_AUTH_TOKEN: S('OPENROUTER_API_KEY'), ANTHROPIC_API_KEY: '', CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' },
+      secret: 'OPENROUTER_API_KEY', perms: {},
+    },
+    { name: 'copilot / copilot-licence', agent: { harness: 'copilot', auth: 'copilot-licence' }, env: { COPILOT_GITHUB_TOKEN: S('COPILOT_GITHUB_TOKEN'), COPILOT_AUTO_UPDATE: 'false' }, secret: 'COPILOT_GITHUB_TOKEN', perms: {} },
+    { name: 'copilot / copilot-org', agent: { harness: 'copilot', auth: 'copilot-org' }, env: { COPILOT_AUTO_UPDATE: 'false' }, secret: null, perms: { 'copilot-requests': 'write' } },
+    {
+      name: 'copilot / openrouter-key', agent: { harness: 'copilot', auth: 'openrouter-key', model: 'openai/gpt-5' },
+      env: { COPILOT_PROVIDER_BASE_URL: 'https://openrouter.ai/api/v1', COPILOT_PROVIDER_API_KEY: S('OPENROUTER_API_KEY'), COPILOT_MODEL: 'openai/gpt-5', COPILOT_AUTO_UPDATE: 'false' },
+      secret: 'OPENROUTER_API_KEY', perms: {},
+    },
+    {
+      name: 'copilot / openai-compatible', agent: { harness: 'copilot', auth: 'openai-compatible', model: 'gpt-x', baseUrl: 'https://llm.example.com/v1', secret: 'LLM_API_KEY' },
+      env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example.com/v1', COPILOT_PROVIDER_API_KEY: S('LLM_API_KEY'), COPILOT_MODEL: 'gpt-x', COPILOT_AUTO_UPDATE: 'false' },
+      secret: 'LLM_API_KEY', perms: {},
+    },
+  ];
+  describe.each(ROWS)('$name', (row) => {
+    const c = withAgent(row.agent);
+    const w = render(c, getAdapter(c.agents[0]!.harness));
+    const hs = (job: string): Obj => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'harness')!;
+    it('the harness steps of run and deploy carry exactly that env plus the non-credential keys', () => {
+      for (const job of ['run', 'deploy']) expect(hs(job)['env'], job).toEqual({ ...NON_CREDENTIAL, ...row.env });
+    });
+    it('no other secrets. reference appears anywhere except deploy.secrets', () => {
+      const hits = allStrings(w).filter((x) => x.s.includes('secrets.')).map((x) => `${x.path.join('.')}=${x.s}`);
+      const at = (job: string, id: string): number => (w['jobs'][job].steps as Obj[]).findIndex((s) => s['id'] === id);
+      const credKey = Object.entries(row.env).find(([, v]) => v.includes('secrets.'))?.[0];
+      const expected = [
+        `jobs.deploy.steps.${at('deploy', 'deploy')}.env.DEPLOY_TOKEN=${S('DEPLOY_TOKEN')}`,
+        ...(credKey === undefined ? [] : ['run', 'deploy'].map((j) => `jobs.${j}.steps.${at(j, 'harness')}.env.${credKey}=${S(row.secret!)}`)),
+      ];
+      expect(hits.sort()).toEqual(expected.sort());
+    });
+    it('job permissions: the sign-in adds to run and deploy, never to health', () => {
+      for (const job of ['run', 'deploy']) {
+        if (Object.keys(row.perms).length === 0) expect(w['jobs'][job]['permissions'], job).toBeUndefined();
+        else expect(w['jobs'][job]['permissions'], job).toEqual({ ...w['permissions'], ...row.perms });
+      }
+      expect(w['jobs']['health']['permissions']).toEqual({ contents: 'read' });
+      expect(w['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
+    });
+    it('the harness script first refuses an empty secret, naming it; no expression in any run block', () => {
+      for (const job of ['run', 'deploy']) {
+        const run = hs(job)['run'] as string;
+        expect(run).not.toContain('${{');
+        if (row.secret === null) expect(run).not.toMatch(/secret \S+ is empty/);
+        else {
+          const credKey = Object.entries(row.env).find(([, v]) => v.includes('secrets.'))![0];
+          const line = run.split('\n').findIndex((l) => l.includes(`secret ${row.secret} is empty`));
+          expect(line, job).toBeGreaterThan(-1);
+          expect(run.split('\n')[line]).toContain(`"\${${credKey}:-}"`);
+          // before anything else runs (the prelude starts with set -euo pipefail)
+          expect(line).toBeLessThan(3);
+        }
+      }
+    });
+  });
+
+  it('model reaches the command as --model', () => {
+    const c = withAgent({ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' });
+    expect(render(c)['jobs']['run'].steps.find((s: Obj) => s['id'] === 'harness')['run']).toContain('--model anthropic/claude-sonnet-4.5');
+    const cp = withAgent({ harness: 'copilot', auth: 'copilot-licence', model: 'gpt-5' });
+    expect(render(cp, getAdapter('copilot'))['jobs']['deploy'].steps.find((s: Obj) => s['id'] === 'harness')['run']).toContain('--model gpt-5');
+    expect(harnessStep('run')['run']).not.toContain('--model');
+  });
+  it('a sign-in without the advisor sets CLAUDE_CODE_DISABLE_ADVISOR_TOOL even when the config enables it', () => {
+    const c = withAgent({ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }, { advisor: { enabled: true } });
+    for (const job of ['run', 'deploy']) expect(render(c)['jobs'][job].steps.find((s: Obj) => s['id'] === 'harness')['env']['CLAUDE_CODE_DISABLE_ADVISOR_TOOL']).toBe('1');
+    const l = withAgent({ harness: 'claude-code', auth: 'claude-licence' });
+    expect(render(l)['jobs']['run'].steps.find((s: Obj) => s['id'] === 'harness')['env']['CLAUDE_CODE_DISABLE_ADVISOR_TOOL']).toBeUndefined();
+  });
+  it('copilot bring-your-own-key asks the CLI to redact the provider key; the licence token is redacted by default', () => {
+    const byok = withAgent({ harness: 'copilot', auth: 'openrouter-key', model: 'openai/gpt-5' });
+    expect(render(byok, getAdapter('copilot'))['jobs']['run'].steps.find((s: Obj) => s['id'] === 'harness')['run']).toContain(' --secret-env-vars=COPILOT_PROVIDER_API_KEY');
+    for (const auth of ['copilot-licence', 'copilot-org']) {
+      const c = withAgent({ harness: 'copilot', auth });
+      expect(render(c, getAdapter('copilot'))['jobs']['run'].steps.find((s: Obj) => s['id'] === 'harness')['run']).not.toContain('--secret-env-vars');
+    }
+  });
+});
+
 describe('jobs', () => {
   it('deploy needs run, is gated on stage output, and uses the protected environment', () => {
     const d = wf['jobs']['deploy'];

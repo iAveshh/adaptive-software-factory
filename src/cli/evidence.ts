@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import type { AuthKind, FactoryConfig, Harness } from '../config/schema.js';
 import { readFromFile, readStdin } from './input.js';
 import { createEvidenceFolder, writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
@@ -23,6 +24,12 @@ export function validateEvidenceName(name: string): string {
   return name;
 }
 
+/** The agent that runs and how it signs in, as meta.json records it (never a secret name or URL). */
+function signIn(cfg: FactoryConfig): { harness: Harness; auth: AuthKind; model?: string } {
+  const a = cfg.agents[0]!;
+  return { harness: a.harness, auth: a.auth, ...(a.model === undefined ? {} : { model: a.model }) };
+}
+
 export async function evidenceInit(argv: string[]): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS, tier: { type: 'string' } });
   const folder = folderFor(v);
@@ -34,7 +41,7 @@ export async function evidenceInit(argv: string[]): Promise<number> {
   }
   createEvidenceFolder(resolve(base), folder.changeId, {
     factoryVersion: FACTORY_VERSION,
-    harness: cfg.harness,
+    ...signIn(cfg),
     tier,
     gates: requiredGates(cfg, tier),
   });
@@ -92,7 +99,7 @@ export async function evidenceRaiseTier(argv: string[]): Promise<number> {
   }
   const meta = {
     factoryVersion: typeof old['factoryVersion'] === 'string' ? old['factoryVersion'] : FACTORY_VERSION,
-    harness: cfg.harness,
+    ...signIn(cfg),
     tier,
     gates: requiredGates(cfg, tier),
   };

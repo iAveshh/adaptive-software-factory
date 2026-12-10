@@ -57,3 +57,4 @@ Run date: ______  Executed by: ______  Repository: ______  Factory version: ____
 | 0.22 | BASE_SHA fetch by SHA; action SHA pins | | | |
 | 0.23 | bring-your-own-key provider variables | | | |
 | 0.24 | job token with `copilot-requests: write` | | | |
+| 0.25 | bring-your-own-key with `GH_TOKEN` set | | | |

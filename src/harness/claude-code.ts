@@ -87,7 +87,6 @@ export const claudeCodeAdapter: HarnessAdapter = {
   id: 'claude-code',
   advisor: 'native',
   minVersion: MIN_VERSION,
-  ciSecretName: 'ANTHROPIC_API_KEY',
   costReporting: true,
   ciSetup: [`npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`, versionCheckLine(MIN_VERSION)],
 

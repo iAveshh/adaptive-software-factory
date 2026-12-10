@@ -29,7 +29,7 @@ describe('copilot adapter values', () => {
     expect(adapter.id).toBe('copilot');
     expect(adapter.advisor).toBe('fallback');
     expect(adapter.minVersion).toBeNull();
-    expect(adapter.ciSecretName).toBe('COPILOT_GITHUB_TOKEN');
+    expect('ciSecretName' in adapter).toBe(false);
     expect(adapter.costReporting).toBe(false);
     expect(getAdapter('claude-code').costReporting).toBe(true);
     expect(() => getAdapter('cursor')).toThrow('adapter not implemented: cursor');
@@ -101,6 +101,12 @@ describe('copilot headless', () => {
     for (const bad of ['shell(git:*)', 'shell(gh:*)', 'shell', 'shell(*)']) expect(allow).not.toContain(bad);
     const deny = r.args[r.args.indexOf('--deny-tool') + 1]!.split(',');
     for (const d of ['shell(gh pr merge:*)', 'shell(gh api:*)', 'shell(git reset:*)', 'shell(git config:*)', 'shell(git push --force:*)']) expect(deny).toContain(d);
+  });
+  it('asks the CLI to redact each credential variable it does not redact by default, in the documented form', () => {
+    const r = adapter.headless('p', { cwd: '/x', advisorEnabled: false, secretEnvVars: ['COPILOT_PROVIDER_API_KEY', 'COPILOT_GITHUB_TOKEN', 'GITHUB_TOKEN'] });
+    expect(r.args.filter((a) => a.startsWith('--secret-env-vars'))).toEqual(['--secret-env-vars=COPILOT_PROVIDER_API_KEY']);
+    expect(() => adapter.headless('p', { cwd: '/x', advisorEnabled: false, secretEnvVars: ['X,Y'] })).toThrow(/secretEnvVars/);
+    expect(adapter.headless('p', { cwd: '/x', advisorEnabled: false, secretEnvVars: [] }).args.join(' ')).not.toContain('--secret-env-vars');
   });
 });
 
@@ -253,7 +259,10 @@ describe('renderWorkflow with the copilot adapter', () => {
       expect(h['run']).toContain('--no-ask-user');
       expect(h['run']).toContain(h0.args[h0.args.indexOf('--allow-tool') + 1]!.split(',')[0]!);
       expect(h['run']).not.toContain('--trust-folder');
-      expect(h['run']).not.toContain('COPILOT_GITHUB_TOKEN');
+      // The run names the variable only in the trusted empty-secret check at its top.
+      expect(h['run'].split('\n').filter((l: string) => l.includes('COPILOT_GITHUB_TOKEN'))).toEqual([
+        '[ -n "${COPILOT_GITHUB_TOKEN:-}" ] || { echo "::error::secret COPILOT_GITHUB_TOKEN is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }',
+      ]);
     }
   });
   it('installs the pinned CLI before the harness step with npm isolation', () => {

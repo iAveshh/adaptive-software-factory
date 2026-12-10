@@ -83,7 +83,7 @@ describe('acceptance runbook coverage', () => {
   it('phase1b.md: every step-0 row and scenario cites a shared conformance guarantee, Cursor is DEFERRED, results stay empty', () => {
     const t = readFileSync('acceptance/phase1b.md', 'utf8');
     const rows = t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \(conformance: [a-g](,[a-g])*\) \|/.test(l));
-    expect(rows).toHaveLength(24 + 12);
+    expect(rows).toHaveLength(25 + 12);
     expect(t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \|/.test(l))).toEqual([]);
     expect(t).toContain('## Cursor: DEFERRED (owner decision)');
     expect(t).toContain('docs/harness-research/cursor.md#verification-checklist');

@@ -54,6 +54,25 @@ const agentEntry = z.strictObject({
     .optional(),
 });
 
+/** The secret names of the fixed sign-ins; an `openai-compatible` endpoint key may not reuse one of them. */
+const OTHER_SIGN_IN_SECRETS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'COPILOT_GITHUB_TOKEN'];
+
+/**
+ * Name of the repository secret the agent step holds for this entry (null when the job token signs in). Mirrors
+ * `ciAuth(entry).secretName` of the adapters (test/conformance.test.ts keeps the two equal); the config uses it to
+ * keep the agent credential out of `deploy.secrets`.
+ */
+export function agentSecretName(a: Pick<AgentEntry, 'harness' | 'auth' | 'secret'>): string | null {
+  switch (a.auth) {
+    case 'anthropic-key': return 'ANTHROPIC_API_KEY';
+    case 'claude-licence': return 'CLAUDE_CODE_OAUTH_TOKEN';
+    case 'openrouter-key': return 'OPENROUTER_API_KEY';
+    case 'copilot-licence': return 'COPILOT_GITHUB_TOKEN';
+    case 'copilot-org': return null;
+    case 'openai-compatible': return a.secret ?? null;
+  }
+}
+
 /** Sign-in options each harness supports. cursor has none: it is accepted only through the legacy `harness:` key. */
 const AUTH_BY_HARNESS: Record<Harness, readonly AuthKind[]> = {
   'claude-code': ['anthropic-key', 'claude-licence', 'openrouter-key'],
@@ -122,11 +141,19 @@ export const factoryConfigSchema = z.strictObject({
   thirdParty: z.array(thirdPartyEntry).default([]),
 }).superRefine((c, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
+  const keepOutOfDeploy = (a: Pick<AgentEntry, 'harness' | 'auth' | 'secret'>): void => {
+    const held = agentSecretName(a);
+    if (held !== null && c.deploy.secrets.includes(held)) {
+      issue(['deploy', 'secrets'], `deploy.secrets may not include ${held}: it is the agent's credential, and the deploy command never sees it`);
+    }
+  };
   if (c.agents === undefined) {
     if (c.harness === undefined) issue(['harness'], 'set either harness or agents');
     if (c.harness === 'copilot' && c.harnessVersion === undefined) {
       issue(['harnessVersion'], 'harnessVersion is required when harness is copilot (the exact Copilot CLI version you tested, e.g. 1.2.3)');
     }
+    if (c.harness === 'claude-code') keepOutOfDeploy({ harness: c.harness, auth: 'anthropic-key' });
+    if (c.harness === 'copilot') keepOutOfDeploy({ harness: c.harness, auth: 'copilot-licence' });
     return;
   }
   if (c.harness !== undefined || c.harnessVersion !== undefined) {
@@ -149,6 +176,12 @@ export const factoryConfigSchema = z.strictObject({
     if (a.auth !== 'openai-compatible' && a[key] !== undefined) at(key, `${key} is only allowed with auth openai-compatible`);
   }
   if (a.auth === 'openai-compatible' && a.model === undefined) at('model', 'model is required for openai-compatible');
+  // OPENROUTER_API_KEY stays allowed: an OpenRouter key is itself an OpenAI-compatible endpoint key, so pointing
+  // openai-compatible at OpenRouter with it hands it to no one it was not meant for.
+  if (a.secret !== undefined && OTHER_SIGN_IN_SECRETS.includes(a.secret)) {
+    at('secret', `${a.secret} is the secret of another sign-in; store the endpoint key under its own name such as LLM_API_KEY`);
+  }
+  keepOutOfDeploy(a);
 }).transform((c) => {
   // The refinement above guarantees that exactly one form is present.
   const legacy = (id: Harness): AgentEntry => ({

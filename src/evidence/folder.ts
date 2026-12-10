@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve, dirname, sep } from 'node:path';
-import type { Gate, Harness, Tier } from '../config/schema.js';
+import type { AuthKind, Gate, Harness, Tier } from '../config/schema.js';
 import { scrubSecrets } from './scrub.js';
 
 export interface EvidenceFolder {
@@ -20,7 +20,7 @@ function within(base: string, target: string): string {
 export function createEvidenceFolder(
   baseDir: string,
   changeId: string,
-  meta: { factoryVersion: string; harness: Harness; tier: Tier; gates?: Gate[] },
+  meta: { factoryVersion: string; harness: Harness; auth?: AuthKind; model?: string; tier: Tier; gates?: Gate[] },
 ): EvidenceFolder {
   if (/[\\/]/.test(changeId)) throw new Error(`Invalid changeId: ${changeId}`);
   const root = within(baseDir, changeId);

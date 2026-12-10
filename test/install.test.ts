@@ -409,6 +409,79 @@ describe('factory install CLI', () => {
     expect(r.stderr).toContain('adapter not implemented');
     expect(run(['--harness', 'claude-code', '--client', 'acme']).status).toBe(2);
     expect(run(['--harness', 'nope', '--target', d, '--client', 'a']).status).toBe(2);
+    expect(run(['--harness', 'claude-code', '--auth', 'nope', '--target', d, '--client', 'a']).status).toBe(2);
+  });
+
+  it('--auth and --model reach the scaffold; the next step names the secret on stdout', () => {
+    const d = repo('cli-auth');
+    const r = run(['--harness', 'claude-code', '--auth', 'claude-licence', '--target', d, '--client', 'acme', '--cli', cli, '--registry', registry, '--core', CORE]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).toContain("one person's licence pays for every run on this repository");
+    expect(r.stdout).toMatch(/^next: .*CLAUDE_CODE_OAUTH_TOKEN/m);
+    expect(loadConfig(join(d, 'factory.yaml')).agents[0]!.auth).toBe('claude-licence');
+    const m = repo('cli-model');
+    const r2 = run(['--harness', 'claude-code', '--auth', 'openrouter-key', '--model', 'anthropic/claude-sonnet-4.5', '--target', m, '--client', 'acme', '--cli', cli, '--registry', registry, '--core', CORE]);
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(loadConfig(join(m, 'factory.yaml')).agents[0]!.model).toBe('anthropic/claude-sonnet-4.5');
+  });
+});
+
+describe('installFactory: sign-in (--auth, --model)', () => {
+  const LICENCE = "one person's licence pays for every run on this repository";
+  it('default claude-code install scaffolds an agents block with anthropic-key and names the secret to set', () => {
+    const d = repo('auth-default');
+    const r = installFactory(base(d));
+    const text = read(d, 'factory.yaml');
+    expect(parse(text).agents).toEqual([{ harness: 'claude-code', auth: 'anthropic-key' }]);
+    expect(parse(text).harness).toBeUndefined();
+    expect(loadConfig(join(d, 'factory.yaml')).agents).toEqual([{ harness: 'claude-code', auth: 'anthropic-key' }]);
+    expect(r.next.join('\n')).toContain('ANTHROPIC_API_KEY');
+    expect(r.warnings.join('\n')).not.toContain(LICENCE);
+  });
+  it('--auth claude-licence scaffolds an agents block that validates, warns about the licence and names its secret', () => {
+    const d = repo('auth-licence');
+    const r = installFactory({ ...base(d), auth: 'claude-licence' });
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.agents).toEqual([{ harness: 'claude-code', auth: 'claude-licence' }]);
+    expect(r.warnings.join('\n')).toContain(LICENCE);
+    expect(r.next.join('\n')).toContain('gh secret set CLAUDE_CODE_OAUTH_TOKEN');
+    expect(r.next.join('\n')).not.toContain('ANTHROPIC_API_KEY');
+    expect(read(d, '.github/workflows/factory.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code')));
+    expect(read(d, '.github/workflows/factory.yml')).toContain('CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}');
+  });
+  it('--model reaches the agents entry and the workflow', () => {
+    const d = repo('auth-model');
+    const r = installFactory({ ...base(d), auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' });
+    expect(loadConfig(join(d, 'factory.yaml')).agents).toEqual([{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }]);
+    expect(read(d, '.github/workflows/factory.yml')).toContain('--model anthropic/claude-sonnet-4.5');
+    expect(r.next.join('\n')).toContain('gh secret set OPENROUTER_API_KEY');
+  });
+  it('copilot-org needs no secret: the next step names none', () => {
+    const d = repo('auth-org');
+    const r = installFactory({ ...base(d), harness: 'copilot', auth: 'copilot-org' });
+    expect(parse(read(d, 'factory.yaml')).agents[0]).toMatchObject({ harness: 'copilot', auth: 'copilot-org' });
+    expect(r.next.join('\n')).not.toMatch(/secret set|COPILOT_GITHUB_TOKEN/);
+    expect(r.next.join('\n')).toMatch(/no secret/);
+    expect(read(d, '.github/workflows/factory.yml')).toContain('copilot-requests: write');
+  });
+  it('refuses a pair the harness does not support, a missing model, and openai-compatible (written by hand)', () => {
+    expect(() => installFactory({ ...base(repo('auth-bad')), auth: 'copilot-org' })).toThrow(/auth copilot-org is not supported for harness claude-code/);
+    expect(() => installFactory({ ...base(repo('auth-nomodel')), auth: 'openrouter-key' })).toThrow(/Claude models/);
+    expect(() => installFactory({ ...base(repo('auth-oc')), harness: 'copilot', auth: 'openai-compatible', model: 'm' })).toThrow(/openai-compatible.*by hand/);
+  });
+  it('an existing harness: file is left alone; an --auth that differs from it is refused', () => {
+    const d = repo('auth-legacy');
+    installFactory(base(d));
+    const legacy = read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'harness: claude-code\n');
+    expect(legacy).toContain('\nharness: claude-code\n');
+    writeFileSync(join(d, 'factory.yaml'), legacy);
+    const r = installFactory(base(d));
+    expect(r.unchanged).toContain('factory.yaml');
+    expect(read(d, 'factory.yaml')).toBe(legacy);
+    expect(r.next.join('\n')).toContain('ANTHROPIC_API_KEY');
+    expect(installFactory({ ...base(d), auth: 'anthropic-key' }).unchanged).toContain('factory.yaml');
+    expect(() => installFactory({ ...base(d), auth: 'claude-licence' })).toThrow(/existing factory.yaml has auth anthropic-key but --auth is claude-licence/);
+    expect(() => installFactory({ ...base(d), model: 'claude-x' })).toThrow(/--model/);
   });
 });
 
@@ -431,10 +504,11 @@ describe('installFactory: copilot', () => {
     const r = installFactory({ ...cp(d), owner: '@acme/security' });
     const text = read(d, 'factory.yaml');
     expect(text).toContain('# TODO: pin the Copilot CLI version you tested');
-    expect(text).toContain('harnessVersion: "TODO-pin-the-version"');
+    expect(text).toContain('version: "TODO-pin-the-version"');
+    expect(parse(text).agents).toEqual([{ harness: 'copilot', auth: 'copilot-licence', version: 'TODO-pin-the-version' }]);
     expect(() => loadConfig(join(d, 'factory.yaml'))).toThrow(ConfigError);
-    expect(() => loadConfig(join(d, 'factory.yaml'))).toThrow(/harnessVersion/);
-    expect(r.warnings.join('\n')).toMatch(/harnessVersion is a placeholder; validate-config fails/);
+    expect(() => loadConfig(join(d, 'factory.yaml'))).toThrow(/agents\.0\.version/);
+    expect(r.warnings.join('\n')).toMatch(/agents\[0\]\.version is a placeholder; validate-config fails/);
     const expected = ['.github/agents/reviewer.agent.md', '.github/copilot-instructions.md', 'AGENTS.md', ...readdirSync(join(CORE, 'skills')).map((s) => `.github/skills/${s}/SKILL.md`)];
     for (const f of expected) expect(r.written, f).toContain(f);
     expect(existsSync(join(d, '.claude'))).toBe(false);
