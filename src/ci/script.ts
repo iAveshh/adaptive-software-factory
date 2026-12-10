@@ -465,6 +465,17 @@ verified_trailer() {
   v="$({ fgit log --topo-order -1 --format=%B --grep='^Factory-Verified-Code: ' "$1" 2> /dev/null || true; } | sed -n -E 's/^Factory-Verified-Code: ([0-9a-f]{64}|none)$/\\1/p' | tail -1)"
   printf '%s' "\${v:-none}"
 }
+# Time (ISO) the CODE SIG $1 became verified on refs/remotes/tip (in $FR): walking the branch newest first (topological
+# order) over the commits that carry a Factory-Verified-Code trailer (valued as verified_trailer does: the last valid
+# value, else none), the committer date of the OLDEST one in the unbroken run whose value is $1; empty when the newest
+# trailer differs, when there is none, or on any read error (fail closed: no deploy approval then counts). A code
+# change verified again starts a new run, so the time moves forward and an earlier approval is stale; evidence-only
+# commits (the deploy agent's run included) carry the value forward and keep it. Hardening: the result is the LATEST
+# committer date among that oldest commit and every older commit down to and including the one that ends the run (the
+# code pushes since the previous verification), so a backdated trailer commit cannot pull the time before them.
+verified_since() {
+  { fgit log --topo-order -z --format='%ct%n%B' refs/remotes/tip 2> /dev/null || true; } | node -e 'const s=process.argv[1];const rs=require("fs").readFileSync(0,"utf8").split("\\0");let o=false,mx=0,bad=false;for(const r of rs){if(r.trim()==="")continue;const i=r.indexOf("\\n");const ct=Number(i<0?r:r.slice(0,i));if(!Number.isFinite(ct)||ct<=0){bad=true;break}const ls=(i<0?"":r.slice(i+1)).split("\\n");let t=null;if(ls.some((l)=>l.startsWith("Factory-Verified-Code: "))){const v=ls.map((l)=>/^Factory-Verified-Code: ([0-9a-f]{64}|none)$/.exec(l)).filter(Boolean);t=v.length?v[v.length-1][1]:"none"}if(t===null){if(o)mx=Math.max(mx,ct);continue}if(t!==s){if(o)mx=Math.max(mx,ct);break}o=true;mx=ct}if(o&&!bad&&/^[0-9a-f]{64}$/.test(s))process.stdout.write(new Date(mx*1000).toISOString().replace(/\\.\\d{3}Z$/,"Z"))' "$1"
+}
 fresh_repo
 fetch_base
 BASE_LS="$(prot_sig "$BASE_SHA")"
@@ -541,6 +552,7 @@ evidence_times() {
   PLAN_AT=""
   TIP_CODE=""
   CODE_OK=no
+  VERIFIED_AT=""
   fresh_repo
   if [ -n "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" ]; then
     fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
@@ -548,7 +560,10 @@ evidence_times() {
     SPEC_AT="$(path_time spec.md)"
     PLAN_AT="$(path_time plan.md)"
     TIP_CODE="$(code_sig refs/remotes/tip)" || return 1
-    if [ "$(verified_trailer refs/remotes/tip)" = "$TIP_CODE" ]; then CODE_OK=yes; fi
+    if [ "$(verified_trailer refs/remotes/tip)" = "$TIP_CODE" ]; then
+      CODE_OK=yes
+      VERIFIED_AT="$(verified_since "$TIP_CODE")"
+    fi
     review_commits
   fi
 }
@@ -580,6 +595,8 @@ compute_facts() {
   if [ -n "$PR" ]; then args+=(--pr "$PR" --repo "$GITHUB_REPOSITORY" --review-commits "$REVIEW_COMMITS"); fi
   if [ -n "$SPEC_AT" ]; then args+=(--spec-updated-at "$SPEC_AT"); fi
   if [ -n "$PLAN_AT" ]; then args+=(--plan-updated-at "$PLAN_AT"); fi
+  # Without a verification time no deploy approval counts (facts sets no deployUpdatedAt; fail closed).
+  if [ -n "\${VERIFIED_AT:-}" ]; then args+=(--code-verified-at "$VERIFIED_AT"); fi
   FACTS="$(tcli facts "\${args[@]}")"
 }
 # EVIDENCE PERSISTENCE (the only way trusted evidence reaches the remote). In a fresh authenticated repo: start
@@ -1142,7 +1159,7 @@ rewind() {
 dropped_since() {
   { fgit rev-list --max-count=20 refs/remotes/tip --not "$1" 2> /dev/null || true; } | tr '\n' ' ' | sed 's/ *$//'
 }
-# Fail closed on approval freshness: remove both approval labels so a human must review and approve again.
+# Fail closed on approval freshness: remove every approval label so a human must review and approve again.
 # Sets REVOKE_TEXT to what actually happened; 1 when a label could not be removed.
 revoke_approvals() {
   local l failed=""
@@ -1150,7 +1167,7 @@ revoke_approvals() {
     REVOKE_TEXT="there is no pull request, so no approval label exists"
     return 0
   fi
-  for l in factory:spec-approved factory:plan-approved; do
+  for l in factory:spec-approved factory:plan-approved factory:deploy-approved; do
     gh pr edit "$PR" --remove-label "$l" > /dev/null 2>&1 || { echo "::warning::could not remove the label $l"; failed="$failed $l"; }
   done
   if [ -n "$failed" ]; then
@@ -1368,7 +1385,8 @@ compute_stage() {
  * iteration of a new change runs `evidence init` with it), read the trusted spec/plan timestamps from the remote
  * branch, compute facts and ask next-stage, then map the stage to a skill. After a run the workflow persists the
  * evidence (persist_evidence) and, after an intake run with no PR yet, opens the PR itself. await-review requests the
- * configured reviewers and posts one comment; the other await-* stages and done end the loop; deploy sets the job
+ * configured reviewers and posts one comment; await-deploy-approval (deploy.approval: label) posts one comment per
+ * verified code; the other await-* stages and done end the loop; deploy sets the job
  * output stage=deploy. A stage that repeats back to back made no progress and fails the job.
  */
 export function runHarnessScript(command: string, head = ''): string {
@@ -1392,6 +1410,17 @@ request_review() {
 High-risk change verified. Remaining human steps: (1) a configured reviewer ($who) approves this pull request; (2) comment /factory to resume; (3) approve the protected environment for the deploy. An approval counts only for the code it was given on: any new code push needs a new approval (evidence-only factory commits do not)."
   fi
 }
+# await-deploy-approval (deploy.approval: label): post the human step once per verified code (the marker plus the
+# CODE SIG), so a re-verified code change asks again. Nothing is announced as stage deploy.
+request_deploy_approval() {
+  local n
+  [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || TIP_CODE=unknown
+  n="$(gh pr view "$PR" --json comments --jq "[.comments[].body | select(contains(\\"<!-- factory:await-deploy-approval -->\\") and contains(\\"code $TIP_CODE\\"))] | length" || echo 0)"
+  if [ "\${n:-0}" = "0" ]; then
+    comment "<!-- factory:await-deploy-approval -->
+Change verified (code $TIP_CODE). Remaining human step: a person with write access adds the label factory:deploy-approved (the factory resumes on it). An approval counts only when it was given after the current code was verified: a label added earlier, or before a later code change, is stale (remove it and add it again)."
+  fi
+}
 FAILED=0
 DONE=0
 LAST=""
@@ -1413,6 +1442,11 @@ for i in 1 2 3 4 5 6; do
     verify) SKILL=factory-verify ;;
     await-review)
       request_review
+      DONE=1
+      break
+      ;;
+    await-deploy-approval)
+      request_deploy_approval
       DONE=1
       break
       ;;

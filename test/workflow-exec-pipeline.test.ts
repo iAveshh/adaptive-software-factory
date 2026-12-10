@@ -37,7 +37,7 @@ const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): str
   return r.stdout.trim();
 };
 
-const factoryYaml = (): string => `client: acme
+const factoryYaml = (deployApproval?: 'label'): string => `client: acme
 harness: claude-code
 stack:
   language: typescript
@@ -51,7 +51,7 @@ deploy:
   command: node deploy.js
   environment: staging
   secrets: [DEPLOY_TOKEN]
-reviewers: [rev1]
+${deployApproval ? `  approval: ${deployApproval}\n` : ''}reviewers: [rev1]
 tiers:
   default: medium
   rules:
@@ -105,7 +105,8 @@ if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ label
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json reviews')) out({ reviews: S.reviews });
 if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
-if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) out(String(S.comments.filter((c) => c.includes('<!-- factory:await-review -->')).length) + '\\n');
+// The --jq filter's contains("...") strings: a comment counts when it contains all of them.
+if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String(S.comments.filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out('factory/issue-1 false\\n');
 if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: add a feature\\n\\nplease');
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/events$/.test(a[1])) out([S.events]);
@@ -239,7 +240,7 @@ interface Pipe {
   dir: string; origin: string; log: string; state: string; n: number;
   job: (kind: 'run' | 'deploy', event: Obj, extra?: NodeJS.ProcessEnv, mutate?: (run: string) => string) => { rc: number; out: string; ws: string; stage: string };
   gh: () => Obj; setGh: (f: (s: Obj) => void) => void;
-  approve: (gate: 'spec' | 'plan', login?: string) => void;
+  approve: (gate: 'spec' | 'plan' | 'deploy', login?: string) => void;
   remoteFile: (path: string) => string;
   /** Job outputs of the last run job (what the deploy job's needs.run.outputs.* resolve to); tests may forge them. */
   runOut: Record<string, string>;
@@ -307,7 +308,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  */
 const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json)$`;
 
-function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean } = {}): Pipe {
+function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label' } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -324,7 +325,7 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
   mkdirSync(join(seed, '.claude'));
   copyFileSync(bundle, join(seed, '.factory/factory.mjs'));
   writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
-  writeFileSync(join(seed, 'factory.yaml'), factoryYaml());
+  writeFileSync(join(seed, 'factory.yaml'), factoryYaml(opts.deployApproval));
   const scripts: Record<string, string> = { test: 'node test.js' };
   if (opts.shadow) {
     scripts['postinstall'] = 'node shadow.js';
@@ -486,6 +487,21 @@ function toVerified(p: Pipe, extra: NodeJS.ProcessEnv = {}): ReturnType<Pipe['jo
   p.approve('plan');
   return p.job('run', LABELED, extra);
 }
+
+/**
+ * m-1: a (human) push races the evidence persist of the verify run, in which the agent pushed a backdated plan swap,
+ * and removing the approval labels fails. 'once': the race happens once; 'always': before every persist attempt.
+ */
+const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => string) => {
+  const h = join(p.dir, 'racer');
+  sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" racer && cd racer && git config user.email h@h && git config user.name human`);
+  const anchor = 'if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip"';
+  const once = mode === 'once' ? `[ ! -e "${h}.raced" ] && touch "${h}.raced" && ` : '';
+  return (run) => {
+    expect(run).toContain(anchor);
+    return run.replace(anchor, `if [ "$stage" = verify ] && ${once}true; then (cd "${h}" && "$FACTORY_GIT" fetch -q origin factory/issue-1 && "$FACTORY_GIT" reset -q --hard FETCH_HEAD && "$FACTORY_GIT" commit -q --allow-empty -m "human race" && "$FACTORY_GIT" push -q origin HEAD:refs/heads/factory/issue-1); fi; ${anchor}`);
+  };
+};
 
 describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000 }, () => {
   it('medium tier: intake -> spec approval -> plan -> plan approval -> build/verify -> deploy job -> acceptance PASS', () => {
@@ -727,21 +743,6 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(existsSync(join(d.ws, 'dist/.gitignore'))).toBe(false);
     expect(existsSync(join(d.ws, '.env.deploy'))).toBe(false);
   });
-
-  /**
-   * m-1: a (human) push races the evidence persist of the verify run, in which the agent pushed a backdated plan swap,
-   * and removing the approval labels fails. 'once': the race happens once; 'always': before every persist attempt.
-   */
-  const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => string) => {
-    const h = join(p.dir, 'racer');
-    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" racer && cd racer && git config user.email h@h && git config user.name human`);
-    const anchor = 'if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip"';
-    const once = mode === 'once' ? `[ ! -e "${h}.raced" ] && touch "${h}.raced" && ` : '';
-    return (run) => {
-      expect(run).toContain(anchor);
-      return run.replace(anchor, `if [ "$stage" = verify ] && ${once}true; then (cd "${h}" && "$FACTORY_GIT" fetch -q origin factory/issue-1 && "$FACTORY_GIT" reset -q --hard FETCH_HEAD && "$FACTORY_GIT" commit -q --allow-empty -m "human race" && "$FACTORY_GIT" push -q origin HEAD:refs/heads/factory/issue-1); fi; ${anchor}`);
-    };
-  };
 
   it('m-1: a race at verify with failing label removal: persist retries on top (never forcing); the swapped plan is stale', () => {
     const p = pipeline('race-once');
@@ -1152,3 +1153,98 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
   });
 });
 
+describe('deploy approval by label (deploy.approval: label)', { timeout: 240_000 }, () => {
+  const MARK = '<!-- factory:await-deploy-approval -->';
+  const marks = (p: Pipe): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes(MARK));
+  const awaiting = (j: ReturnType<Pipe['job']>): void => {
+    expect(j.rc, j.out).toBe(0);
+    expect(j.out).toContain('stage await-deploy-approval');
+    expect(j.stage, j.out).toBe('');
+    expect(j.out).not.toContain('stage=deploy');
+  };
+
+  it('waits after verify (one comment across two runs); a label by alice deploys; the deploy agent evidence commit keeps the approval', () => {
+    const p = pipeline('dep-label', { deployApproval: 'label' });
+    const j3 = toVerified(p);
+    awaiting(j3);
+    expect(j3.out).toContain('stage verify');
+    expect(marks(p)).toHaveLength(1);
+    expect(marks(p)[0]).toContain(`code ${p.codeSig(p.tip())}`);
+    awaiting(p.job('run', COMMENT));
+    expect(marks(p)).toHaveLength(1);
+    p.approve('deploy');
+    const go = p.job('run', LABELED);
+    expect(go.rc, go.out).toBe(0);
+    expect(go.stage, go.out).toBe('deploy');
+    expect(p.runOut['stage']).toBe('deploy');
+    // The deploy job runs the agent (pre-deploy checkpoint), persists its evidence commit, then re-checks the stage.
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).toBe(0);
+    expect(readFileSync(p.log, 'utf8')).toContain('claude stage=deploy');
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%s refs/heads/factory/issue-1`)).toContain('factory: evidence for issue-1 (deploy)');
+    expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null, sawEvidence: false });
+  });
+
+  it('a label added before verification does not count', () => {
+    const p = pipeline('dep-early', { deployApproval: 'label' });
+    expect(p.job('run', ISSUE).out).toContain('stage await-spec-approval');
+    p.approve('spec');
+    expect(p.job('run', LABELED).out).toContain('stage await-plan-approval');
+    p.approve('plan');
+    p.approve('deploy');
+    const j3 = p.job('run', LABELED);
+    expect(j3.out).toContain('stage verify');
+    awaiting(j3);
+    awaiting(p.job('run', COMMENT));
+    refusedDeploy(p, p.job('deploy', LABELED));
+  });
+
+  it('a human code push after the approval: re-verify, then it waits again (and asks again); a new label deploys that code', () => {
+    const p = pipeline('dep-push', { deployApproval: 'label' });
+    awaiting(toVerified(p));
+    p.approve('deploy');
+    expect(p.job('run', LABELED).stage).toBe('deploy');
+    p.human(`echo 'module.exports = "human v2";' > src/feature.js`);
+    const j = p.job('run', COMMENT);
+    expect(j.out).toContain('stage verify');
+    awaiting(j);
+    expect(marks(p)).toHaveLength(2);
+    expect(marks(p)[1]).toContain(`code ${p.codeSig(p.tip())}`);
+    refusedDeploy(p, p.job('deploy', LABELED));
+    p.setGh((s) => { s.events.push({ id: s.events.length + 1, event: 'unlabeled', label: { name: 'factory:deploy-approved' }, actor: { login: 'alice' }, created_at: new Date().toISOString() }); });
+    p.approve('deploy');
+    expect(p.job('run', LABELED).stage).toBe('deploy');
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).toBe(0);
+    expect(readFileSync(join(d.ws, 'src/feature.js'), 'utf8')).toBe('module.exports = "human v2";\n');
+  });
+
+  it('the deploy job refuses when the label is removed before it starts', () => {
+    const p = pipeline('dep-removed', { deployApproval: 'label' });
+    awaiting(toVerified(p));
+    p.approve('deploy');
+    expect(p.job('run', LABELED).stage).toBe('deploy');
+    p.setGh((s) => { s.events.push({ id: s.events.length + 1, event: 'unlabeled', label: { name: 'factory:deploy-approved' }, actor: { login: 'alice' }, created_at: new Date().toISOString() }); });
+    const d = p.job('deploy', LABELED);
+    refusedDeploy(p, d);
+    expect(d.out).toContain('next-stage is await-deploy-approval, not deploy');
+  });
+
+  it('revoke_approvals also removes factory:deploy-approved', () => {
+    const p = pipeline('dep-revoke', { deployApproval: 'label' });
+    p.job('run', ISSUE);
+    p.approve('spec');
+    p.job('run', LABELED);
+    p.approve('plan');
+    const j3 = p.job('run', LABELED, {}, raceAtVerify(p, 'always'));
+    expect(j3.rc, j3.out).not.toBe(0);
+    expect((p.gh()['comments'] as string[]).some((c) => c.includes('<!-- factory:revoke-approvals -->'))).toBe(true);
+    const log = readFileSync(p.log, 'utf8');
+    for (const l of ['spec', 'plan', 'deploy']) expect(log).toContain(`gh pr edit 5 --remove-label factory:${l}-approved`);
+  });
+});
+
+function refusedDeploy(p: Pipe, d: { rc: number; out: string }): void {
+  expect(d.rc, d.out).not.toBe(0);
+  expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
+}
