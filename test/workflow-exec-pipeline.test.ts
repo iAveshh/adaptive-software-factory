@@ -110,6 +110,10 @@ if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-label')) {
   S.events.push({ id: S.events.length + 1, event: 'labeled', label: { name: flag('--add-label') }, actor: { login: 'github-actions[bot]' }, created_at: new Date().toISOString() });
   save(); process.exit(0);
 }
+if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--remove-label')) {
+  S.events.push({ id: S.events.length + 1, event: 'unlabeled', label: { name: flag('--remove-label') }, actor: { login: 'github-actions[bot]' }, created_at: new Date().toISOString() });
+  save(); process.exit(0);
+}
 if (a[0] === 'pr' && a[1] === 'edit') process.exit(0);
 process.stderr.write('stub gh: unexpected ' + k + '\\n'); process.exit(9);
 `;
@@ -613,6 +617,8 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(p.remoteFile(`${EV}/plan.md`)).toBe(original);
     expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%s refs/heads/factory/issue-1`)).not.toContain('backdated plan');
     expect(p.gh()['comments'].some((c: string) => c.includes('rewound'))).toBe(true);
+    // N-1: the dropped commits are named, so a human can restore them.
+    expect(p.gh()['comments'].some((c: string) => /Dropped commits: [0-9a-f]{12}/.test(c))).toBe(true);
     // The next job never sees the swapped plan as approved.
     const j4 = p.job('run', COMMENT);
     expect(j4.out).not.toContain('REGULAR swap');

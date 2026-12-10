@@ -113,7 +113,13 @@ on_exit() {
   # trailer, so a backdated spec/plan commit would look old): rewind the own branch (no-op unless a run is pending).
   if [ -n "\${REWIND_PENDING:-}" ] && [ "$rc" -ne 0 ]; then
     REWIND_PENDING=""
-    if rewind > /dev/null 2>&1; then echo "::error::the run failed before its evidence was persisted; the branch was rewound"; else echo "::error::REWIND FAILED"; fi
+    # In a subshell: a fail-closed exit inside (e.g. a replaced tool) cannot end the trap early.
+    if ( rewind ) > /dev/null 2>&1; then
+      echo "::error::the run failed before its evidence was persisted; the branch was rewound"
+    else
+      echo "::error::REWIND FAILED"
+      ( revoke_approvals ) > /dev/null 2>&1 || true
+    fi
   fi
   if [ "$rc" -ne 0 ] && [ -z "$COMMENTED" ] && [ -n "\${PR:-}" ]; then
     gh pr comment "$PR" --body "Factory run failed; see workflow logs." > /dev/null 2>&1 || true
@@ -367,6 +373,8 @@ SPEC_AT=""
 PLAN_AT=""
 PERSISTED=""
 PERSIST_CREATED=""
+PERSIST_LEASE_FAIL=""
+REWIND_DROPPED=""
 TESTS_RAN=""
 STAGE=""
 # Trusted commits (evidence persistence) always carry the real current date.
@@ -502,6 +510,7 @@ persist_evidence() {
     return 1
   fi
   PERSIST_CREATED=""
+  PERSIST_LEASE_FAIL=""
   # A missing evidence folder fails: the run must not end with remote changes that no trusted commit covers.
   if [ ! -d "$EV" ]; then
     echo "::error::the evidence folder is missing"
@@ -572,7 +581,10 @@ persist_evidence() {
   if [ -n "$changed" ]; then msg="$msg"$'\n\n'"Factory-Evidence-Changed:$changed"; fi
   commit="$(printf '%s\n' "$msg" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \
     GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tree" -p "$base")" || return 1
-  fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID" || return 1
+  if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID"; then
+    if [ "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" != "$tip" ]; then PERSIST_LEASE_FAIL=1; fi
+    return 1
+  fi
   PERSISTED="$commit"
   PERSIST_CREATED="$commit"
   tgit fetch -q --no-tags "$FR" "$commit" || return 1
@@ -855,6 +867,7 @@ remote_check() {
 # a branch that did not exist before the run is deleted, an existing one is reset to its pre-run tip.
 rewind() {
   local fail=0 now
+  REWIND_DROPPED=""
   rm_locks
   tgit symbolic-ref HEAD "refs/heads/factory/$ID" || true
   tgit reset --hard "$PRE_HEAD" || true
@@ -862,7 +875,11 @@ rewind() {
   fresh_repo
   now="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || fail=1
   if [ -z "$PRE_REMOTE_TIP" ]; then
-    if [ -n "$now" ]; then fgit push -q --force-with-lease="refs/heads/factory/$ID:$now" "$ORIGIN_URL" --delete "refs/heads/factory/$ID" || fail=1; fi
+    if [ -n "$now" ]; then
+      fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || true
+      REWIND_DROPPED="$(dropped_since "$BASE_SHA")"
+      fgit push -q --force-with-lease="refs/heads/factory/$ID:$now" "$ORIGIN_URL" --delete "refs/heads/factory/$ID" || fail=1
+    fi
   elif [ "$now" != "$PRE_REMOTE_TIP" ]; then
     fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || true
     if ! fgit cat-file -e "$PRE_REMOTE_TIP^{commit}" 2> /dev/null; then
@@ -870,11 +887,27 @@ rewind() {
         || fgit -c uploadpack.allowAnySHA1InWant=true fetch -q --no-tags "$GITDIR" "$PRE_REMOTE_TIP" 2> /dev/null || fail=1
     fi
     if ! fgit cat-file -e "$PRE_REMOTE_TIP^{commit}" 2> /dev/null; then fail=1; fi
+    REWIND_DROPPED="$(dropped_since "$PRE_REMOTE_TIP")"
     fgit push -q --force-with-lease="refs/heads/factory/$ID:$now" "$ORIGIN_URL" "$PRE_REMOTE_TIP:refs/heads/factory/$ID" || fail=1
   fi
   now="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || fail=1
   [ "$now" = "$PRE_REMOTE_TIP" ] || fail=1
+  if [ -n "$REWIND_DROPPED" ]; then echo "::warning::rewind dropped commits (restore by hand if they were human work): $REWIND_DROPPED"; fi
+  # A failed rewind (e.g. a lease rejected by a concurrent push) never forces; approvals are revoked instead (fail closed).
+  if [ "$fail" -ne 0 ]; then revoke_approvals; fi
   return $fail
+}
+# SHAs (at most 20) on the fetched remote tip that are not reachable from $1: what a rewind drops.
+dropped_since() {
+  { fgit rev-list --max-count=20 refs/remotes/tip --not "$1" 2> /dev/null || true; } | tr '\n' ' ' | sed 's/ *$//'
+}
+# Fail closed on approval freshness: remove both approval labels so a human must review and approve again.
+revoke_approvals() {
+  local l
+  [ -n "\${PR:-}" ] || return 0
+  for l in factory:spec-approved factory:plan-approved; do
+    gh pr edit "$PR" --remove-label "$l" > /dev/null 2>&1 || echo "::warning::could not remove the label $l"
+  done
 }
 # After the run (agent already finished): unlock, restore git-side state, re-check; on violation rewind and fail.
 guard_after() {
@@ -912,10 +945,10 @@ guard_after() {
   echo "::error::protected files or git state were modified during the run; rewinding"
   REWIND_PENDING=""
   if rewind; then
-    comment "Factory stopped: the agent modified protected files or git state (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config or .git). The changes were rewound."
+    comment "Factory stopped: the agent modified protected files or git state (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config or .git). The changes were rewound. Dropped commits: \${REWIND_DROPPED:-none}."
   else
     echo "::error::REWIND FAILED"
-    comment "Factory stopped: the agent modified protected files or git state and the automatic rewind FAILED. Treat the branch as untrusted and review it manually."
+    comment "Factory stopped: the agent modified protected files or git state and the automatic rewind FAILED (nothing was forced; the approval labels were removed). Treat the branch as untrusted and review it manually."
   fi
   return 1
 }
@@ -926,11 +959,25 @@ rewind_unpersisted() {
   REWIND_PENDING=""
   echo "::error::$1; rewinding factory/$ID to its pre-run state"
   if rewind; then
-    comment "Factory stopped: $1. The branch was rewound to its state before this run."
+    comment "Factory stopped: $1. The branch was rewound to its state before this run. Dropped commits: \${REWIND_DROPPED:-none} (restore by hand any that were human work)."
   else
     echo "::error::REWIND FAILED"
-    comment "Factory stopped: $1, and the automatic rewind FAILED. Treat the branch as untrusted and review it manually."
+    comment "Factory stopped: $1, and the automatic rewind FAILED (nothing was forced; the approval labels were removed). Treat the branch as untrusted and review it manually."
   fi
+}
+# Persist lost a lease race against a concurrent push (possibly a human's): never force over it. Fail closed on
+# approval freshness instead: revoke the approvals and name the commits that are on the branch since the run began.
+concurrent_push_stop() {
+  local list
+  REWIND_PENDING=""
+  revoke_approvals
+  fresh_repo
+  list=""
+  if fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" 2> /dev/null; then
+    list="$(dropped_since "\${PRE_REMOTE_TIP:-$BASE_SHA}")"
+  fi
+  echo "::error::a concurrent push to factory/$ID raced the evidence persist; nothing was forced"
+  comment "Factory stopped: a concurrent push to factory/$ID raced the evidence persist of stage $1, so nothing was forced over it and the branch was NOT rewound. The approval labels were removed: review the branch (commits since this run began: \${list:-unknown}) and approve again."
 }
 # The run's invariant: the remote branch is either unchanged since before the run, or its tip is the trusted commit
 # persist_evidence created in this run (which names every evidence change since the pre-run tip).
@@ -988,7 +1035,11 @@ run_harness() {
   # A branch created by this run is compared with BASE_SHA, so everything the agent pushed is named in the trailer.
   if ! persist_evidence "$stage" "\${PRE_REMOTE_TIP:-$BASE_SHA}"; then
     echo "::error::could not persist the evidence"
-    rewind_unpersisted "could not persist the evidence of stage $stage"
+    if [ -n "$PERSIST_LEASE_FAIL" ]; then
+      concurrent_push_stop "$stage"
+    else
+      rewind_unpersisted "could not persist the evidence of stage $stage"
+    fi
     return 1
   fi
   # Cleared ONLY when the remote is provably covered; otherwise rewind (no list of failure paths to keep in sync).
