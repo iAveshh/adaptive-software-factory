@@ -1,6 +1,6 @@
 # Any provider, any harness, any team member: design
 
-Date: 2026-12-10. Status: draft, awaiting owner approval. Extends `2026-12-09-adaptive-software-factory-design.md`.
+Date: 2026-12-10. Status: draft, awaiting owner approval (deploy approval decided 2026-12-10). Extends `2026-12-09-adaptive-software-factory-design.md`.
 Where the two disagree, this one wins (it replaces "client's own API key" and the fixed harness list).
 
 ## Intent
@@ -129,9 +129,25 @@ Existing behaviour covers parallel changes (one branch, evidence folder and run 
 adds the option to require a second person; the high tier already requires a named reviewer. Who ran a local stage
 is what the evidence says, so it is only as reliable as that record.
 
+## Deploy approval where GitHub has none (owner decision)
+
+`deploy.approval` in `factory.yaml`:
+
+- `environment` (default): GitHub's protected environment is the gate, as today. The deploy job refuses when it
+  cannot confirm that the environment has required reviewers, so a deploy never runs unapproved by accident.
+- `label`: for plans without that feature. The deploy waits until a person with write access (never a bot) adds
+  `factory:deploy-approved` after the current code was verified. New code means new verification, which makes the
+  approval stale. Approval revocation and `secondPerson` apply to it as to the other labels.
+
+The docs say `label` is weaker: it is checked by the factory's own workflow, so it is only as safe as the default
+branch that holds the workflow, and that branch cannot be protected on some plans. Code running on a member's own
+machine holds that member's GitHub access and could add a label in their name; `secondPerson: true` stops that
+label from counting.
+
 ## Build order
 
-1. `agents` list and sign-in options for Claude Code and Copilot in CI. Then the real GitHub test.
+1. `agents` list and sign-in options for Claude Code and Copilot in CI, and `deploy.approval`. Then the real
+   GitHub test.
 2. OpenCode adapter.
 3. Local run and the credential-free CI verification.
 4. Fallback between entries, and `secondPerson`.
