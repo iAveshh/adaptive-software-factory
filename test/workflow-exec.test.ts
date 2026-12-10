@@ -97,6 +97,7 @@ case "$*" in
   *"--json labels"*) echo '{"labels":[]}' ;;
   *"--json reviews"*) echo '{"reviews":[]}' ;;
   "api repos/"*"/events"*) echo '[[]]' ;;
+  "api repos/"*"/comments"*) echo '[[]]' ;;
   "api repos/"*"/permission") echo '{"permission":"write"}' ;;
   "pr diff"*) echo "" ;;
   "issue view"*|"pr view"*) echo "Title: t" ;;
@@ -394,18 +395,18 @@ describe('executed workflow scripts', () => {
     expect(s.run('run')).not.toBe(0);
     expect(remoteRef(s)).toBe(legit);
   });
-  it('(N-1) a human push racing the evidence persist is never forced over: the run fails closed and the approvals are revoked', () => {
+  it('(N-1/m-1) a human push racing the evidence persist is never forced over: persist retries on top of it', () => {
     const s = scenario('race', 'real', WRITE_SPEC, { STUB_PR: '42' }, { preBranch: true });
     const human = join(s.dir, 'human');
     sh(s.dir, `git clone -q -b factory/issue-1 "${s.origin}" human && cd human && git config user.email h@h && git config user.name human && echo h > human.txt && git add human.txt && git commit -qm "human work"`);
     const humanSha = sh(human, 'git rev-parse HEAD');
     // The human's push lands between persist's ls-remote and its lease push.
     const rc = s.run('run', {}, (x) => { expect(x).toContain('if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip"'); return x.replace('if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip"', `(cd "${human}" && "$FACTORY_GIT" push -q origin HEAD:refs/heads/factory/issue-1); if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip"`); });
-    expect(rc).not.toBe(0);
-    expect(remoteRef(s)).toBe(humanSha);
-    expect(logOf(s)).toContain('--remove-label factory:spec-approved');
-    expect(logOf(s)).toContain('--remove-label factory:plan-approved');
-    expect(logOf(s)).toMatch(/concurrent push/);
+    expect(rc).toBe(0);
+    // The human commit is kept (an ancestor of the tip) and a trusted persist commit sits on top of it.
+    sh(s.work, `git --git-dir="${s.origin}" merge-base --is-ancestor ${humanSha} refs/heads/factory/issue-1`);
+    expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%an refs/heads/factory/issue-1`)).toBe('factory-bot');
+    expect(logOf(s)).toMatch(/concurrent push to factory\/issue-1 raced the evidence persist/);
   });
   it('(N4) trusted CLI git calls ignore an agent-planted fsmonitor even if the restore were skipped', () => {
     const s = scenario('tcli', 'real', 'mkdir -p factory-evidence/issue-1; echo spec > factory-evidence/issue-1/spec.md; git add factory-evidence/issue-1/spec.md; git commit -qm spec; printf "[core]\\n\\tfsmonitor = touch $LOG.marker\\n" >> .git/config; cat "$FIXTURE"');

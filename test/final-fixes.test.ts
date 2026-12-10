@@ -265,10 +265,27 @@ describe('A4 high-tier human reviewer', async () => {
   });
   it('facts --pr computes reviewApproved from the configured reviewers', () => {
     run(['evidence', 'init', '--change', 'v1', '--tier', 'high']);
-    const PATH = stubGh({ 'pr view 9 --repo o/r --json reviews': JSON.stringify({ reviews: [{ author: { login: 'octocat' }, state: 'APPROVED', submittedAt: '2026-01-01T00:00:00Z' }] }) });
+    const PATH = stubGh({ 'pr view 9 --repo o/r --json reviews': JSON.stringify({ reviews: [{ author: { login: 'octocat' }, state: 'APPROVED', submittedAt: '2026-01-01T00:00:00Z' }] }), 'api repos/o/r/issues/9/comments --paginate --slurp': '[[]]' });
     const r = run(['facts', '--change', 'v1', '--pr', '9', '--repo', 'o/r'], { env: { PATH } });
     expect(r.code, r.err).toBe(0);
     expect(JSON.parse(r.out)['reviewApproved']).toBe(true);
+  });
+  it('m-1: facts --pr treats approvals older than the newest workflow revocation marker as stale (spec and plan)', () => {
+    run(['evidence', 'init', '--change', 'v2', '--tier', 'medium']);
+    const comments = (login: string) => JSON.stringify([[
+      { body: 'hello', user: { login: 'github-actions[bot]' }, created_at: '2030-01-01T00:00:00Z' },
+      { body: 'x <!-- factory:revoke-approvals --> y', user: { login }, created_at: '2029-06-01T00:00:00Z' },
+    ]]);
+    const map = (login: string) => ({
+      'pr view 9 --repo o/r --json reviews': JSON.stringify({ reviews: [] }),
+      'api repos/o/r/issues/9/comments --paginate --slurp': comments(login),
+    });
+    const r = run(['facts', '--change', 'v2', '--pr', '9', '--repo', 'o/r'], { env: { PATH: stubGh(map('github-actions[bot]')) } });
+    expect(r.code, r.err).toBe(0);
+    expect(JSON.parse(r.out)).toMatchObject({ specUpdatedAt: '2029-06-01T00:00:00.000Z', planUpdatedAt: '2029-06-01T00:00:00.000Z' });
+    // Only the workflow's own markers count (anyone else's comment cannot block approvals).
+    const o = JSON.parse(run(['facts', '--change', 'v2', '--pr', '9', '--repo', 'o/r'], { env: { PATH: stubGh(map('mallory')) } }).out);
+    expect(o['specUpdatedAt']).toBeUndefined();
   });
 });
 

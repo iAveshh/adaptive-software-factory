@@ -103,13 +103,19 @@ if (a[0] === 'api' && /\\/collaborators\\/[^/]+\\/permission$/.test(a[1])) {
   if (!(login in S.perms)) process.exit(1);
   out({ permission: S.perms[login] === 'maintain' ? 'write' : S.perms[login], role_name: S.perms[login] });
 }
-if (a[0] === 'pr' && a[1] === 'comment') { S.comments.push(flag('--body')); save(); process.exit(0); }
+if (a[0] === 'pr' && a[1] === 'comment') {
+  S.comments.push(flag('--body'));
+  (S.commentLog = S.commentLog || []).push({ id: S.comments.length, body: flag('--body'), user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString() });
+  save(); process.exit(0);
+}
+if (a[0] === 'api' && /\\/issues\\/\\d+\\/comments$/.test(a[1])) out([S.commentLog || []]);
 if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-reviewer')) { S.requested.push(flag('--add-reviewer')); save(); process.exit(0); }
 if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-label')) {
   // An agent-side label edit is made with the job token: GitHub records github-actions[bot] as the actor.
   S.events.push({ id: S.events.length + 1, event: 'labeled', label: { name: flag('--add-label') }, actor: { login: 'github-actions[bot]' }, created_at: new Date().toISOString() });
   save(); process.exit(0);
 }
+if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--remove-label') && process.env.GH_FAIL_REMOVE_LABEL) { process.stderr.write('HTTP 502'); process.exit(1); }
 if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--remove-label')) {
   S.events.push({ id: S.events.length + 1, event: 'unlabeled', label: { name: flag('--remove-label') }, actor: { login: 'github-actions[bot]' }, created_at: new Date().toISOString() });
   save(); process.exit(0);
@@ -175,7 +181,7 @@ case "$FACTORY_STAGE" in
     if [ -n "\${AGENT_ADD_LABEL:-}" ]; then gh pr edit 5 --add-label factory:plan-approved; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = symlink ]; then printf '# Plan\\n\\nswapped after approval\\n' > other-plan.md; rm "factory-evidence/$ID/plan.md"; ln -s ../../other-plan.md "factory-evidence/$ID/plan.md"; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = big ]; then { printf '# Plan\\n\\nswapped after approval\\n'; head -c 6000000 /dev/zero | tr '\\0' 'a'; } > "factory-evidence/$ID/plan.md"; fi
-    case "\${AGENT_SNEAK_PLAN:-}" in regular-*) printf '# Plan\\n\\nREGULAR swap after approval\\n' > "factory-evidence/$ID/plan.md" ;; esac
+    case "\${AGENT_SNEAK_PLAN:-}" in regular*) printf '# Plan\\n\\nREGULAR swap after approval\\n' > "factory-evidence/$ID/plan.md" ;; esac
     if [ -n "\${AGENT_SNEAK_PLAN:-}" ]; then
       git add -A && GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -qm "backdated plan" && git push -q origin HEAD
     fi
@@ -215,7 +221,7 @@ if [ "$FACTORY_STAGE" = "\${AGENT_EXIT_FAIL_AT:-none}" ]; then exit 1; fi
 
 interface Pipe {
   dir: string; origin: string; log: string; state: string; n: number;
-  job: (kind: 'run' | 'deploy', event: Obj, extra?: NodeJS.ProcessEnv) => { rc: number; out: string; ws: string; stage: string };
+  job: (kind: 'run' | 'deploy', event: Obj, extra?: NodeJS.ProcessEnv, mutate?: (run: string) => string) => { rc: number; out: string; ws: string; stage: string };
   gh: () => Obj; setGh: (f: (s: Obj) => void) => void;
   approve: (gate: 'spec' | 'plan', login?: string) => void;
   remoteFile: (path: string) => string;
@@ -332,7 +338,7 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
       });
     },
     remoteFile: (path) => sh(dir, `git --git-dir="${origin}" show refs/heads/factory/issue-1:${path}`),
-    job: (kind, event, extra = {}) => {
+    job: (kind, event, extra = {}, mutate = (x: string) => x) => {
       p.n += 1;
       const ws = join(dir, `job${p.n}`);
       const rt = join(dir, `rt${p.n}`);
@@ -376,7 +382,7 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
         cur['GITHUB_PATH'] = stepPath;
         // The runner execs the step's shell directly (default `bash -e {0}`) on a script file.
         const file = join(rt, `step-${step['id']}.sh`);
-        writeFileSync(file, step['run']);
+        writeFileSync(file, step['id'] === 'harness' ? mutate(step['run']) : step['run']);
         const argv = String(step['shell'] ?? 'bash -e {0}').split(' ').map((x) => (x === '{0}' ? file : x));
         const r = spawnSync(argv[0]!, argv.slice(1), { cwd: ws, env: cur, encoding: 'utf8' });
         if (existsSync(stepEnv)) for (const l of readFileSync(stepEnv, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) envAcc[l.slice(0, i)] = l.slice(i + 1); }
@@ -653,6 +659,57 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(existsSync(join(d.ws, 'dist/payload.js'))).toBe(false);
     expect(existsSync(join(d.ws, 'dist/.gitignore'))).toBe(false);
     expect(existsSync(join(d.ws, '.env.deploy'))).toBe(false);
+  });
+
+  /**
+   * m-1: a (human) push races the evidence persist of the verify run, in which the agent pushed a backdated plan swap,
+   * and removing the approval labels fails. 'once': the race happens once; 'always': before every persist attempt.
+   */
+  const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => string) => {
+    const h = join(p.dir, 'racer');
+    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" racer && cd racer && git config user.email h@h && git config user.name human`);
+    const anchor = 'if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip"';
+    const once = mode === 'once' ? `[ ! -e "${h}.raced" ] && touch "${h}.raced" && ` : '';
+    return (run) => {
+      expect(run).toContain(anchor);
+      return run.replace(anchor, `if [ "$stage" = verify ] && ${once}true; then (cd "${h}" && "$FACTORY_GIT" fetch -q origin factory/issue-1 && "$FACTORY_GIT" reset -q --hard FETCH_HEAD && "$FACTORY_GIT" commit -q --allow-empty -m "human race" && "$FACTORY_GIT" push -q origin HEAD:refs/heads/factory/issue-1); fi; ${anchor}`);
+    };
+  };
+
+  it('m-1: a race at verify with failing label removal: persist retries on top (never forcing); the swapped plan is stale', () => {
+    const p = pipeline('race-once');
+    p.job('run', ISSUE);
+    p.approve('spec');
+    p.job('run', LABELED);
+    p.approve('plan');
+    const extra = { AGENT_SNEAK_PLAN: 'regular', GH_FAIL_REMOVE_LABEL: '1' };
+    const j3 = p.job('run', LABELED, extra, raceAtVerify(p, 'once'));
+    expect(j3.stage, j3.out).not.toBe('deploy');
+    const log = sh(p.dir, `git --git-dir="${p.origin}" log --format='%an|%s' refs/heads/factory/issue-1`).split('\n');
+    // Nothing forced over the human commit; a trusted persist commit sits on top of it.
+    expect(log.some((l) => l === 'human|human race')).toBe(true);
+    expect(log[0]).toMatch(/^factory-bot\|factory: evidence for issue-1/);
+    const j4 = p.job('run', COMMENT, { GH_FAIL_REMOVE_LABEL: '1' });
+    expect(j4.stage, j4.out).not.toBe('deploy');
+    expect(j4.out).toContain('stage await-plan-approval');
+  });
+
+  it('m-1: a race at every persist attempt with failing label removal: fails closed with a durable revocation; the comment says the labels were NOT removed', () => {
+    const p = pipeline('race-always');
+    p.job('run', ISSUE);
+    p.approve('spec');
+    p.job('run', LABELED);
+    p.approve('plan');
+    const j3 = p.job('run', LABELED, { AGENT_SNEAK_PLAN: 'regular', GH_FAIL_REMOVE_LABEL: '1' }, raceAtVerify(p, 'always'));
+    expect(j3.rc, j3.out).not.toBe(0);
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an|%s' refs/heads/factory/issue-1`)).toBe('human|human race');
+    const c = (p.gh()['comments'] as string[]).find((x) => x.includes('<!-- factory:revoke-approvals -->'));
+    expect(c).toBeDefined();
+    expect(c).toMatch(/could NOT be removed/);
+    expect(c).not.toMatch(/The approval labels were removed/);
+    const j4 = p.job('run', COMMENT, { GH_FAIL_REMOVE_LABEL: '1' });
+    expect(j4.stage, j4.out).not.toBe('deploy');
+    expect(j4.out).toContain('stage await-spec-approval');
   });
 
   it('I-1: an agent push with nothing to persist never survives uncovered (a trusted persist commit names the range)', () => {

@@ -101,6 +101,14 @@ export async function factsCmd(argv: string[]): Promise<number> {
     // Trusted review state for the high-tier human reviewer (A4): only configured, non-bot reviewers count.
     const gh = ghClientFor(v);
     facts.reviewApproved = reviewApproved(await gh.reviews(parsePr(v['pr'])), cfg.reviewers);
+    // Durable fail-closed revocation (m-1): every approval older than the newest workflow revocation comment is stale,
+    // whatever happened to the labels. A read failure throws (fail closed).
+    const rev = (await gh.revocations(parsePr(v['pr']))).map((t) => new Date(Date.parse(t)).toISOString()).sort();
+    const newest = rev[rev.length - 1];
+    if (newest !== undefined) {
+      facts.specUpdatedAt = later(facts.specUpdatedAt, newest);
+      facts.planUpdatedAt = later(facts.planUpdatedAt, newest);
+    }
   }
   process.stdout.write(JSON.stringify(facts) + '\n');
   return 0;

@@ -118,7 +118,7 @@ on_exit() {
       echo "::error::the run failed before its evidence was persisted; the branch was rewound"
     else
       echo "::error::REWIND FAILED"
-      ( revoke_approvals ) > /dev/null 2>&1 || true
+      ( revoke_approvals; revoke_comment "the run failed before its evidence was persisted and the automatic rewind FAILED (nothing was forced)" ) > /dev/null 2>&1 || true
     fi
   fi
   if [ "$rc" -ne 0 ] && [ -z "$COMMENTED" ] && [ -n "\${PR:-}" ]; then
@@ -375,6 +375,7 @@ PERSISTED=""
 PERSIST_CREATED=""
 PERSIST_LEASE_FAIL=""
 REWIND_DROPPED=""
+REVOKE_TEXT=""
 TESTS_RAN=""
 STAGE=""
 # Trusted commits (evidence persistence) always carry the real current date.
@@ -902,12 +903,31 @@ dropped_since() {
   { fgit rev-list --max-count=20 refs/remotes/tip --not "$1" 2> /dev/null || true; } | tr '\n' ' ' | sed 's/ *$//'
 }
 # Fail closed on approval freshness: remove both approval labels so a human must review and approve again.
+# Sets REVOKE_TEXT to what actually happened; 1 when a label could not be removed.
 revoke_approvals() {
-  local l
-  [ -n "\${PR:-}" ] || return 0
+  local l failed=""
+  if [ -z "\${PR:-}" ]; then
+    REVOKE_TEXT="there is no pull request, so no approval label exists"
+    return 0
+  fi
   for l in factory:spec-approved factory:plan-approved; do
-    gh pr edit "$PR" --remove-label "$l" > /dev/null 2>&1 || echo "::warning::could not remove the label $l"
+    gh pr edit "$PR" --remove-label "$l" > /dev/null 2>&1 || { echo "::warning::could not remove the label $l"; failed="$failed $l"; }
   done
+  if [ -n "$failed" ]; then
+    REVOKE_TEXT="the approval labels could NOT be removed ($failed ); the revocation marker in this comment makes every earlier approval stale instead"
+    return 1
+  fi
+  REVOKE_TEXT="the approval labels were removed, and the revocation marker in this comment makes every earlier approval stale"
+}
+# The DURABLE fail-closed record: a workflow comment carrying the revocation marker. facts --pr treats every approval
+# older than the newest such comment (by github-actions[bot]) as stale, whatever happened to the labels.
+REVOKE_MARK='<!-- factory:revoke-approvals -->'
+revoke_comment() {
+  COMMENTED=1
+  if [ -z "\${PR:-}" ] || ! gh pr comment "$PR" --body "$REVOKE_MARK
+Factory stopped: $1. Approvals: \${REVOKE_TEXT:-not revoked}. Review the branch and approve again." > /dev/null; then
+    echo "::error::NO durable approval revocation could be recorded (\${REVOKE_TEXT:-not revoked}); treat every existing approval of change $ID as void"
+  fi
 }
 # After the run (agent already finished): unlock, restore git-side state, re-check; on violation rewind and fail.
 guard_after() {
@@ -948,7 +968,7 @@ guard_after() {
     comment "Factory stopped: the agent modified protected files or git state (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config or .git). The changes were rewound. Dropped commits: \${REWIND_DROPPED:-none}."
   else
     echo "::error::REWIND FAILED"
-    comment "Factory stopped: the agent modified protected files or git state and the automatic rewind FAILED (nothing was forced; the approval labels were removed). Treat the branch as untrusted and review it manually."
+    revoke_comment "the agent modified protected files or git state and the automatic rewind FAILED (nothing was forced). Treat the branch as untrusted and review it manually"
   fi
   return 1
 }
@@ -962,7 +982,7 @@ rewind_unpersisted() {
     comment "Factory stopped: $1. The branch was rewound to its state before this run. Dropped commits: \${REWIND_DROPPED:-none} (restore by hand any that were human work)."
   else
     echo "::error::REWIND FAILED"
-    comment "Factory stopped: $1, and the automatic rewind FAILED (nothing was forced; the approval labels were removed). Treat the branch as untrusted and review it manually."
+    revoke_comment "$1, and the automatic rewind FAILED (nothing was forced). Treat the branch as untrusted and review it manually"
   fi
 }
 # Persist lost a lease race against a concurrent push (possibly a human's): never force over it. Fail closed on
@@ -970,14 +990,14 @@ rewind_unpersisted() {
 concurrent_push_stop() {
   local list
   REWIND_PENDING=""
-  revoke_approvals
+  revoke_approvals || true
   fresh_repo
   list=""
   if fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" 2> /dev/null; then
     list="$(dropped_since "\${PRE_REMOTE_TIP:-$BASE_SHA}")"
   fi
-  echo "::error::a concurrent push to factory/$ID raced the evidence persist; nothing was forced"
-  comment "Factory stopped: a concurrent push to factory/$ID raced the evidence persist of stage $1, so nothing was forced over it and the branch was NOT rewound. The approval labels were removed: review the branch (commits since this run began: \${list:-unknown}) and approve again."
+  echo "::error::a concurrent push to factory/$ID raced every evidence persist attempt; nothing was forced"
+  revoke_comment "a concurrent push to factory/$ID raced every evidence persist attempt of stage $1, so nothing was forced over it and the branch was NOT rewound (commits since this run began: \${list:-unknown})"
 }
 # The run's invariant: the remote branch is either unchanged since before the run, or its tip is the trusted commit
 # persist_evidence created in this run (which names every evidence change since the pre-run tip).
@@ -989,7 +1009,7 @@ remote_settled() {
   [ -n "$PERSIST_CREATED" ] && [ "$now" = "$PERSIST_CREATED" ]
 }
 run_harness() {
-  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid
+  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt
   result="$RUNS/run-$ITER-$stage.json"
   guard_before || return 1
   export FACTORY_STAGE="$stage"
@@ -1033,7 +1053,22 @@ run_harness() {
     trusted_tests || echo "::warning::tests failed or produced no result; recorded in test-result.json"
   fi
   # A branch created by this run is compared with BASE_SHA, so everything the agent pushed is named in the trailer.
-  if ! persist_evidence "$stage" "\${PRE_REMOTE_TIP:-$BASE_SHA}"; then
+  # A lease lost to a concurrent push is retried ON TOP of the new tip (never forcing): the trusted commit then names
+  # every evidence change since the pre-run tip, the other push's included, so approvals go stale whatever happens
+  # to the labels. Only when every attempt loses does the run stop with a durable revocation (concurrent_push_stop).
+  pok=0
+  for attempt in 1 2 3; do
+    if persist_evidence "$stage" "\${PRE_REMOTE_TIP:-$BASE_SHA}"; then
+      pok=1
+      break
+    fi
+    [ -n "$PERSIST_LEASE_FAIL" ] || break
+    echo "::warning::a concurrent push raced the evidence persist (attempt $attempt); retrying on top of the new tip"
+  done
+  if [ "$pok" -eq 1 ] && [ "$attempt" -gt 1 ]; then
+    comment "Factory: a concurrent push to factory/$ID raced the evidence persist of stage $stage; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
+  fi
+  if [ "$pok" -eq 0 ]; then
     echo "::error::could not persist the evidence"
     if [ -n "$PERSIST_LEASE_FAIL" ]; then
       concurrent_push_stop "$stage"

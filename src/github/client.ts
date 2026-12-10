@@ -24,7 +24,13 @@ export interface GithubClient {
   /** Pull request reviews, oldest first. */
   reviews(pr: number): Promise<Review[]>;
   comment(pr: number, body: string): Promise<void>;
+  /** created_at of every workflow revocation comment (REVOKE_MARKER, by github-actions[bot]) on the PR. */
+  revocations(pr: number): Promise<string[]>;
 }
+
+/** Marker of the workflow's durable approval revocation comment (see docs/workflow.md, layer 5). */
+export const REVOKE_MARKER = '<!-- factory:revoke-approvals -->';
+const WORKFLOW_BOT = 'github-actions[bot]';
 
 export interface Review {
   login: string;
@@ -41,6 +47,7 @@ export interface Review {
  *   permission:   gh api repos/<repo>/collaborators/<login>/permission
  *   reviews:      gh pr view <n> --repo <repo> --json reviews
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
+ *   revocations:  gh api repos/<repo>/issues/<n>/comments --paginate --slurp
  */
 export class GhCliClient implements GithubClient {
   constructor(
@@ -123,6 +130,15 @@ export class GhCliClient implements GithubClient {
 
   async comment(pr: number, body: string): Promise<void> {
     await this.gh(['pr', 'comment', String(pr), '--repo', this.repo, '--body', body]);
+  }
+
+  /** Fails (throws) when the comments cannot be read: the caller must fail closed, never assume "none". */
+  async revocations(pr: number): Promise<string[]> {
+    const out = await this.gh(['api', `repos/${this.repo}/issues/${pr}/comments`, '--paginate', '--slurp']);
+    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ body?: string; user?: { login?: string } | null; created_at?: string }>;
+    return raw
+      .filter((c) => c.user?.login === WORKFLOW_BOT && typeof c.body === 'string' && c.body.includes(REVOKE_MARKER) && typeof c.created_at === 'string' && !Number.isNaN(Date.parse(c.created_at)))
+      .map((c) => c.created_at as string);
   }
 }
 
