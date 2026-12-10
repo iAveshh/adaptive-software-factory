@@ -1,6 +1,6 @@
 # Any provider, any harness, any team member: design
 
-Date: 2026-12-10. Status: draft, awaiting owner approval (deploy approval decided 2026-12-10). Extends `2026-12-09-adaptive-software-factory-design.md`.
+Date: 2026-12-10. Status: approved by the owner 2026-12-10. Extends `2026-12-09-adaptive-software-factory-design.md`.
 Where the two disagree, this one wins (it replaces "client's own API key" and the fixed harness list).
 
 ## Intent
