@@ -712,6 +712,7 @@ deploy_tree_ok() {
   if [ "\${1:-}" = strict ]; then others=(); fi
   DEPLOY_TIP=""
   [[ "\${FACTORY_VERIFIED_TIP:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no verified tip from predeploy"; return 1; }
+  [[ "\${FACTORY_VERIFIED_CODE:-}" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no verified code signature from the run job"; return 1; }
   fetch_tip || { echo "::error::cannot read the remote tip"; return 1; }
   fgit merge-base --is-ancestor "$FACTORY_VERIFIED_TIP" "$RTIP" 2> /dev/null || { echo "::error::the remote tip differs from the verified commit (not a descendant)"; return 1; }
   outside="$(fgit diff --name-only "$FACTORY_VERIFIED_TIP" "$RTIP" | { grep -v -E "^factory-evidence/$ID/[^/]+\\$" || true; })" || return 1
@@ -724,6 +725,11 @@ deploy_tree_ok() {
   fgit cat-file -e "$BASE_SHA^{commit}" 2> /dev/null || fetch_base || { echo "::error::cannot read the default-branch commit"; return 1; }
   if ! fgit diff --quiet "$BASE_SHA" "$RTIP" -- "\${PROTECTED[@]}"; then
     echo "::error::protected paths on the remote tip differ from the default branch"
+    return 1
+  fi
+  # The run job's verified CODE SIG (a job output, never read from agent-writable files) must be the deployed tip's.
+  if [ "$(code_sig "$RTIP")" != "$FACTORY_VERIFIED_CODE" ]; then
+    echo "::error::the code on the remote tip is not the code the run job verified"
     return 1
   fi
   [ "$(tgit rev-parse HEAD)" = "$RTIP" ] || { echo "::error::HEAD differs from the verified commit's remote tip"; return 1; }
@@ -1233,6 +1239,14 @@ for i in 1 2 3 4 5 6; do
       break
       ;;
     deploy)
+      # The verified CODE SIG (trusted shell, computed from the authenticated remote tip in this iteration) is a job
+      # output: the deploy job deploys only a tip with exactly this code, whatever is pushed in between.
+      if [ "$CODE_OK" != yes ] || ! [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "::error::stage deploy without a verified code signature"
+        FAILED=1
+        break
+      fi
+      echo "code=$TIP_CODE" >> "$GITHUB_OUTPUT"
       echo "stage=deploy" >> "$GITHUB_OUTPUT"
       DONE=1
       break
@@ -1285,7 +1299,13 @@ tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CON
  */
 export function predeployScript(): string {
   return `${prelude('false')}
-${DEPLOY_CHECKS}# The VERIFIED tip: the remote factory/<id> commit these checks passed on. The deploy step accepts only this commit
+${DEPLOY_CHECKS}# The code these checks passed on must be the code the run job verified (needs.run.outputs.code): a push between the
+# run job and this job (e.g. while the environment approval was pending) is refused even with a forged trailer.
+if ! [[ "\${FACTORY_VERIFIED_CODE:-}" =~ ^[0-9a-f]{64}$ ]] || [ "$TIP_CODE" != "$FACTORY_VERIFIED_CODE" ]; then
+  echo "::error::the code on the remote tip is not the code the run job verified; refusing"
+  exit 1
+fi
+# The VERIFIED tip: the remote factory/<id> commit these checks passed on. The deploy step accepts only this commit
 # plus evidence-only commits on top of it, and the work tree must equal the remote tip exactly.
 fresh_repo
 VTIP="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")"

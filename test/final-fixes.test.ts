@@ -209,6 +209,12 @@ describe('A2 render: stack commands become allow prefixes; metacharacters are re
     expect(JSON.stringify(restore)).not.toContain('DEPLOY_TOKEN');
     // B: the deploy step gets the tip predeploy verified; deps runs AFTER the agent step, right before the deploy.
     expect(deploy['env']['FACTORY_VERIFIED_TIP']).toBe('${{ steps.predeploy.outputs.tip }}');
+    // W3: the run job outputs the verified CODE SIG; predeploy, restore and deploy refuse any other code.
+    expect(wf['jobs']['run']['outputs']['code']).toBe('${{ steps.harness.outputs.code }}');
+    for (const st of (wf['jobs']['deploy'].steps as Record<string, any>[]).filter((x) => ['predeploy', 'restore', 'deploy'].includes(x['id']))) {
+      expect(st['env']['FACTORY_VERIFIED_CODE'], st['id']).toBe('${{ needs.run.outputs.code }}');
+    }
+    expect(restore['run']).toContain('the code on the remote tip is not the code the run job verified');
     expect(deploy['run']).toContain('--commit "$DEPLOY_TIP"');
     for (const job of ['run', 'deploy']) {
       const art = (wf['jobs'][job].steps as Record<string, any>[]).find((s) => typeof s['uses'] === 'string' && s['uses'].startsWith('actions/upload-artifact'))!;

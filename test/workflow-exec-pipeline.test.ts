@@ -865,5 +865,27 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     expect(j3.out).toContain('the tested work tree differs from the code on the remote branch');
     expect(trailer(p)).toBe('none');
   });
+
+  it('3: code pushed after the run job with a forged trailer is refused (the deploy job compares the run job output)', () => {
+    const p = pipeline('w3-forged');
+    expect(toVerified(p).stage).toBe('deploy');
+    expect(p.runOut['code']).toBe(p.codeSig(p.tip()));
+    p.human(`echo 'module.exports = "FORGED";' > src/feature.js`, { forge: true });
+    expect(trailer(p)).toBe(p.codeSig(p.tip()));
+    const d = p.job('deploy', LABELED);
+    refused(p, d);
+    expect(d.out).toContain('the code on the remote tip is not the code the run job verified');
+  });
+
+  it('3: a deploy job retry after a failed attempt still deploys the verified code', () => {
+    const p = pipeline('w3-retry');
+    expect(toVerified(p).stage).toBe('deploy');
+    const d1 = p.job('deploy', LABELED, { AGENT_EXIT_FAIL_AT: 'deploy' });
+    expect(d1.rc, d1.out).not.toBe(0);
+    expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
+    const d2 = p.job('deploy', LABELED);
+    expect(d2.rc, d2.out).toBe(0);
+    expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null });
+  });
 });
 

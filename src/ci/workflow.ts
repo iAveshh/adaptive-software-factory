@@ -180,6 +180,9 @@ const artifactStep = (): Step => ({
   },
 });
 
+/** The run job's verified CODE SIG (job output, written by the trusted harness shell). */
+const VERIFIED_CODE = '${{ needs.run.outputs.code }}';
+
 const TRUSTED_ENV = (): Record<string, string> => ({
   GH_TOKEN: '${{ github.token }}',
   DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
@@ -228,7 +231,8 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
         if: RUN_IF,
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 60,
-        outputs: { stage: '${{ steps.harness.outputs.stage }}' },
+        // code: the CODE SIG of the verified tip (set with stage=deploy); the deploy job deploys only that code.
+        outputs: { stage: '${{ steps.harness.outputs.stage }}', code: '${{ steps.harness.outputs.code }}' },
         steps: [...prepSteps(config, adapter, true), ...depsStep(config), run, artifactStep()],
       },
       deploy: {
@@ -242,13 +246,13 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
           ...prepSteps(config, adapter, false),
           // Trusted checks FIRST (no secrets): the stage must be deploy and the evidence complete; outputs the
           // verified remote tip.
-          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: TRUSTED_ENV(), run: predeployScript() },
+          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_CODE: VERIFIED_CODE }, run: predeployScript() },
           // The agent runs only to record a missing pre-deploy checkpoint; it never runs the deploy.
           deployAgent,
           // Trusted (no deploy secrets): the tree := the verified remote tip, with no untracked or ignored file.
           {
             id: 'restore', name: 'Restore the verified tree', if: SKIP_GUARD,
-            env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}' },
+            env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', FACTORY_VERIFIED_CODE: VERIFIED_CODE },
             run: restoreStepScript(),
           },
           // AFTER the agent step, so the agent cannot alter the installed dependencies the deploy uses.
@@ -256,7 +260,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
           {
             // Environment secrets reach ONLY this trusted step (deploy.secrets), never the agent step.
             id: 'deploy', name: 'Deploy (trusted)', if: SKIP_GUARD,
-            env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', ...deploySecrets },
+            env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', FACTORY_VERIFIED_CODE: VERIFIED_CODE, ...deploySecrets },
             run: deployStepScript(config.deploy.secrets),
           },
           artifactStep(),
