@@ -96,6 +96,7 @@ case "$*" in
   "pr list"*) echo "$STUB_PR" ;;
   *"--json labels"*) echo '{"labels":[]}' ;;
   *"--json reviews"*) echo '{"reviews":[]}' ;;
+  "api repos/"*"/reviews"*) echo '[[]]' ;;
   "api repos/"*"/events"*) echo '[[]]' ;;
   "api repos/"*"/comments"*) echo '[[]]' ;;
   "api repos/"*"/permission") echo '{"permission":"write"}' ;;

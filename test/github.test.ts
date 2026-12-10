@@ -43,6 +43,17 @@ describe('GhCliClient', () => {
     expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'view', '3', '--repo', 'o/r', '--json', 'labels'] });
   });
 
+  it('reviews uses the REST reviews endpoint (paginated) and keeps each review commit_id', async () => {
+    const A = 'a'.repeat(40);
+    const pages = [[{ user: { login: 'rev1' }, state: 'APPROVED', submitted_at: '2026-01-01T00:00:00Z', commit_id: A }], [{ user: null, state: 'COMMENTED', commit_id: 'not-a-sha' }]];
+    const { run, calls } = fake(JSON.stringify(pages));
+    expect(await new GhCliClient(run, 'o/r').reviews(4)).toEqual([
+      { login: 'rev1', state: 'APPROVED', submittedAt: '2026-01-01T00:00:00Z', commitId: A },
+      { login: '', state: 'COMMENTED' },
+    ]);
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['api', 'repos/o/r/pulls/4/reviews', '--paginate', '--slurp'] });
+  });
+
   it('comment uses gh pr comment --body', async () => {
     const { run, calls } = fake('');
     await new GhCliClient(run, 'o/r').comment(3, 'hi');

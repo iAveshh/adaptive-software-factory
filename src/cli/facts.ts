@@ -66,6 +66,7 @@ export async function factsCmd(argv: string[]): Promise<number> {
     'spec-updated-at': { type: 'string' },
     'plan-updated-at': { type: 'string' },
     'code-verified': { type: 'string' },
+    'review-commits': { type: 'string' },
   });
   const codeVerified = v['code-verified'];
   if (codeVerified !== undefined && codeVerified !== 'yes' && codeVerified !== 'no') throw new UsageError('--code-verified must be yes or no');
@@ -105,7 +106,17 @@ export async function factsCmd(argv: string[]): Promise<number> {
   if (typeof v['pr'] === 'string') {
     // Trusted review state for the high-tier human reviewer (A4): only configured, non-bot reviewers count.
     const gh = ghClientFor(v);
-    facts.reviewApproved = reviewApproved(await gh.reviews(parsePr(v['pr'])), cfg.reviewers);
+    // --review-commits (workflow, trusted): the review commits whose CODE SIG equals the current tip's; an approval
+    // of any other commit (or one without a commit) does not count.
+    const rc = v['review-commits'];
+    let current: Set<string> | undefined;
+    if (rc !== undefined) {
+      if (typeof rc !== 'string') throw new UsageError('--review-commits must be a comma-separated list of commit SHAs');
+      const list = rc.split(',').map((x) => x.trim()).filter(Boolean);
+      if (list.some((x) => !/^[0-9a-f]{40}$/.test(x))) throw new UsageError('--review-commits must be a comma-separated list of 40-hex commit SHAs');
+      current = new Set(list);
+    }
+    facts.reviewApproved = reviewApproved(await gh.reviews(parsePr(v['pr'])), cfg.reviewers, current);
     // Durable fail-closed revocation (m-1): every approval older than the newest workflow revocation comment is stale,
     // whatever happened to the labels. A read failure throws (fail closed).
     const rev = (await gh.revocations(parsePr(v['pr']))).map((t) => new Date(Date.parse(t)).toISOString()).sort();

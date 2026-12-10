@@ -380,6 +380,7 @@ TESTS_RAN=""
 TESTED_SIG=""
 TIP_CODE=""
 CODE_OK=no
+REVIEW_COMMITS=""
 STAGE=""
 # Trusted commits (evidence persistence) always carry the real current date.
 unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
@@ -510,12 +511,35 @@ evidence_times() {
     PLAN_AT="$(path_time plan.md)"
     TIP_CODE="$(code_sig refs/remotes/tip)" || return 1
     if [ "$(verified_trailer refs/remotes/tip)" = "$TIP_CODE" ]; then CODE_OK=yes; fi
+    review_commits
   fi
+}
+# High tier: the commits PR reviews were made on (REST commit_id) whose CODE SIG equals TIP_CODE, comma-separated in
+# REVIEW_COMMITS (facts --review-commits). A commit is read from the fresh repo (fetched by SHA when it is not on the
+# branch, so it is authenticated by its hash); an unfetchable commit or a review without commit_id does not count.
+# Evidence-only commits after the review keep the CODE SIG, so they do not invalidate it.
+review_commits() {
+  local json c s
+  REVIEW_COMMITS=""
+  [ -n "$PR" ] || return 0
+  if ! json="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --paginate --slurp)"; then
+    echo "::warning::could not read the pull request reviews; no review approval counts"
+    return 0
+  fi
+  while IFS= read -r c; do
+    [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
+    if ! fgit cat-file -e "$c^{commit}" 2> /dev/null; then
+      fgit fetch -q --no-tags "$ORIGIN_URL" "$c" 2> /dev/null || continue
+    fi
+    s="$(code_sig "$c")" || continue
+    if [ "$s" = "$TIP_CODE" ]; then REVIEW_COMMITS="$REVIEW_COMMITS,$c"; fi
+  done < <(printf '%s' "$json" | node -e 'let p;try{p=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{p=[]}const s=new Set();for(const r of [p].flat(2))if(r&&typeof r.commit_id==="string")s.add(r.commit_id);process.stdout.write([...s].join("\\n")+"\\n")')
+  REVIEW_COMMITS="\${REVIEW_COMMITS#,}"
 }
 # Trusted run facts for the current iteration. Sets FACTS.
 compute_facts() {
   local args=(--change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" --code-verified "$CODE_OK")
-  if [ -n "$PR" ]; then args+=(--pr "$PR" --repo "$GITHUB_REPOSITORY"); fi
+  if [ -n "$PR" ]; then args+=(--pr "$PR" --repo "$GITHUB_REPOSITORY" --review-commits "$REVIEW_COMMITS"); fi
   if [ -n "$SPEC_AT" ]; then args+=(--spec-updated-at "$SPEC_AT"); fi
   if [ -n "$PLAN_AT" ]; then args+=(--plan-updated-at "$PLAN_AT"); fi
   FACTS="$(tcli facts "\${args[@]}")"
@@ -1207,7 +1231,7 @@ request_review() {
   n="$(gh pr view "$PR" --json comments --jq '[.comments[].body | select(contains("<!-- factory:await-review -->"))] | length' || echo 0)"
   if [ "\${n:-0}" = "0" ]; then
     comment "<!-- factory:await-review -->
-High-risk change verified. Remaining human steps: (1) a configured reviewer ($who) approves this pull request; (2) comment /factory to resume; (3) approve the protected environment for the deploy."
+High-risk change verified. Remaining human steps: (1) a configured reviewer ($who) approves this pull request; (2) comment /factory to resume; (3) approve the protected environment for the deploy. An approval counts only for the code it was given on: any new code push needs a new approval (evidence-only factory commits do not)."
   fi
 }
 FAILED=0

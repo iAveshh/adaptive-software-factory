@@ -21,7 +21,7 @@ export interface GithubClient {
   issueLabels(issue: number): Promise<string[]>;
   /** The login's repository role (admin, maintain, write, triage, read, none), or null when it cannot be determined. */
   permission(login: string): Promise<string | null>;
-  /** Pull request reviews, oldest first. */
+  /** Pull request reviews, oldest first, each with the commit it was made on (REST commit_id). */
   reviews(pr: number): Promise<Review[]>;
   comment(pr: number, body: string): Promise<void>;
   /** created_at of every workflow revocation comment (REVOKE_MARKER, by github-actions[bot]) on the PR. */
@@ -36,6 +36,8 @@ export interface Review {
   login: string;
   state: string;
   submittedAt?: string;
+  /** The commit the review was submitted on (REST commit_id); absent when the API gave none. */
+  commitId?: string;
 }
 
 /*
@@ -45,7 +47,7 @@ export interface Review {
  *   labels:       gh pr view <n> --repo <repo> --json labels
  *   issueLabels:  gh issue view <n> --repo <repo> --json labels
  *   permission:   gh api repos/<repo>/collaborators/<login>/permission
- *   reviews:      gh pr view <n> --repo <repo> --json reviews
+ *   reviews:      gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp   (REST: commit_id per review)
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
  *   revocations:  gh api repos/<repo>/issues/<n>/comments --paginate --slurp
  */
@@ -119,11 +121,12 @@ export class GhCliClient implements GithubClient {
   }
 
   async reviews(pr: number): Promise<Review[]> {
-    const out = await this.gh(['pr', 'view', String(pr), '--repo', this.repo, '--json', 'reviews']);
-    const raw = (JSON.parse(out) as { reviews?: Array<{ author?: { login?: string } | null; state?: string; submittedAt?: string }> }).reviews ?? [];
+    const out = await this.gh(['api', `repos/${this.repo}/pulls/${pr}/reviews`, '--paginate', '--slurp']);
+    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ user?: { login?: string } | null; state?: string; submitted_at?: string; commit_id?: string | null }>;
     return raw.map((r) => {
-      const v: Review = { login: r.author?.login ?? '', state: String(r.state ?? '') };
-      if (r.submittedAt) v.submittedAt = r.submittedAt;
+      const v: Review = { login: r.user?.login ?? '', state: String(r.state ?? '') };
+      if (r.submitted_at) v.submittedAt = r.submitted_at;
+      if (typeof r.commit_id === 'string' && /^[0-9a-f]{40}$/.test(r.commit_id)) v.commitId = r.commit_id;
       return v;
     });
   }
@@ -224,8 +227,12 @@ export async function authorisedApprovals(
  * True when a configured human reviewer approved: per login (non-bot, in `reviewers`, case-insensitive) the LAST
  * decisive review state counts (APPROVED, CHANGES_REQUESTED or DISMISSED; COMMENTED/PENDING ignored). Approved iff
  * at least one configured reviewer's last state is APPROVED and none is CHANGES_REQUESTED.
+ *
+ * `currentCommits` (the workflow passes it): the commits whose CODE SIG equals the current tip's. An APPROVED review
+ * counts only when its commitId is in that set; a stale approval (other code, missing or unfetchable commit) neither
+ * approves nor blocks. Undefined: commits are not checked.
  */
-export function reviewApproved(reviews: Review[], reviewers: string[]): boolean {
+export function reviewApproved(reviews: Review[], reviewers: string[], currentCommits?: ReadonlySet<string>): boolean {
   const allowed = new Set(reviewers.map((r) => r.toLowerCase()));
   const last = new Map<string, string>();
   const ordered = reviews
@@ -241,7 +248,8 @@ export function reviewApproved(reviews: Review[], reviewers: string[]): boolean 
     const login = r.login.toLowerCase();
     if (r.login === '' || isBotLogin(r.login) || !allowed.has(login)) continue;
     const st = r.state.toUpperCase();
-    if (st === 'APPROVED' || st === 'CHANGES_REQUESTED' || st === 'DISMISSED') last.set(login, st);
+    if (st === 'APPROVED' && currentCommits !== undefined && !(r.commitId !== undefined && currentCommits.has(r.commitId))) last.set(login, 'STALE');
+    else if (st === 'APPROVED' || st === 'CHANGES_REQUESTED' || st === 'DISMISSED') last.set(login, st);
   }
   const states = [...last.values()];
   return states.includes('APPROVED') && !states.includes('CHANGES_REQUESTED');

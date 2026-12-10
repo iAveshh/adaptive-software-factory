@@ -533,11 +533,11 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(p.gh()['requested']).toEqual(['rev1']);
     expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- factory:await-review -->'))).toHaveLength(1);
     // A non-reviewer approval does not count; a second trigger does not comment again.
-    p.setGh((s) => { s.reviews.push({ author: { login: 'alice' }, state: 'APPROVED', submittedAt: new Date().toISOString() }); });
+    p.review('alice', 'APPROVED');
     const again = p.job('run', COMMENT);
     expect(again.out).toContain('stage await-review');
     expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- factory:await-review -->'))).toHaveLength(1);
-    p.setGh((s) => { s.reviews.push({ author: { login: 'rev1' }, state: 'APPROVED', submittedAt: new Date().toISOString() }); });
+    p.review('rev1', 'APPROVED');
     const go = p.job('run', COMMENT);
     expect(go.rc, go.out).toBe(0);
     expect(go.stage).toBe('deploy');
@@ -886,6 +886,43 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     const d2 = p.job('deploy', LABELED);
     expect(d2.rc, d2.out).toBe(0);
     expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null });
+  });
+
+  it('H2/4: high tier: code pushed after the reviewer approved needs a new approval; evidence-only commits after the review keep it', () => {
+    const p = pipeline('w3-high');
+    expect(toVerified(p, { AGENT_FILE: 'src/auth/login.js' }).out).toContain('stage await-review');
+    p.review('rev1', 'APPROVED');
+    const go = p.job('run', COMMENT);
+    expect(go.stage, go.out).toBe('deploy');
+    // A human pushes code after the approval: the stale run output is refused, and re-verification stops at await-review.
+    p.human(`echo 'module.exports = "UNREVIEWED";' > src/auth/login.js`);
+    refused(p, p.job('deploy', LABELED));
+    const humanCommit = p.tip();
+    const j = p.job('run', COMMENT);
+    expect(j.rc, j.out).toBe(0);
+    expect(j.out).toContain('stage verify');
+    expect(j.out).toContain('stage await-review');
+    expect(j.stage).toBe('');
+    expect(p.tip()).not.toBe(humanCommit);
+    // The reviewer approves the human commit; the verify run's evidence-only commits on top do not invalidate it.
+    p.review('rev1', 'APPROVED', humanCommit);
+    const go2 = p.job('run', COMMENT);
+    expect(go2.stage, go2.out).toBe('deploy');
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).toBe(0);
+    expect(readFileSync(join(d.ws, 'src/auth/login.js'), 'utf8')).toBe('module.exports = "UNREVIEWED";\n');
+    expect((p.gh()['comments'] as string[]).find((c) => c.includes('<!-- factory:await-review -->'))).toContain('new code push needs a new approval');
+  });
+
+  it('4: an approval without commit_id or on an unfetchable commit does not count', () => {
+    const p = pipeline('w3-nocommit');
+    expect(toVerified(p, { AGENT_FILE: 'src/auth/login.js' }).out).toContain('stage await-review');
+    p.review('rev1', 'APPROVED', null);
+    expect(p.job('run', COMMENT).out).toContain('stage await-review');
+    p.review('rev1', 'APPROVED', '0123456789abcdef0123456789abcdef01234567');
+    const j = p.job('run', COMMENT);
+    expect(j.out).toContain('stage await-review');
+    expect(j.stage).toBe('');
   });
 });
 

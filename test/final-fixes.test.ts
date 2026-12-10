@@ -250,6 +250,21 @@ describe('A4 high-tier human reviewer', async () => {
     expect(reviewApproved([r('rev1', 'APPROVED', '2'), r('rev2', 'CHANGES_REQUESTED', '1')], ['rev1', 'rev2'])).toBe(false);
     expect(reviewApproved([], ['rev1'])).toBe(false);
   });
+  it('W3 reviewApproved with current commits: only an approval of the current code counts; a stale one neither approves nor blocks', () => {
+    const A = 'a'.repeat(40);
+    const B = 'b'.repeat(40);
+    const cur = new Set([A]);
+    const r = (login: string, state: string, at: string, commitId?: string) => ({ login, state, submittedAt: `2026-01-0${at}T00:00:00Z`, ...(commitId ? { commitId } : {}) });
+    expect(reviewApproved([r('rev1', 'APPROVED', '1', A)], ['rev1'], cur)).toBe(true);
+    expect(reviewApproved([r('rev1', 'APPROVED', '1', B)], ['rev1'], cur)).toBe(false);
+    expect(reviewApproved([r('rev1', 'APPROVED', '1')], ['rev1'], cur)).toBe(false);
+    expect(reviewApproved([r('rev1', 'APPROVED', '1', A)], ['rev1'], new Set())).toBe(false);
+    // A stale approval does not override the reviewer's earlier changes-requested into an approval...
+    expect(reviewApproved([r('rev1', 'CHANGES_REQUESTED', '1', B), r('rev1', 'APPROVED', '2', B)], ['rev1'], cur)).toBe(false);
+    // ...but it no longer blocks another reviewer's current approval either (the reviewer's latest decision was approve).
+    expect(reviewApproved([r('rev2', 'CHANGES_REQUESTED', '1', B), r('rev2', 'APPROVED', '2', B), r('rev1', 'APPROVED', '3', A)], ['rev1', 'rev2'], cur)).toBe(true);
+    expect(reviewApproved([r('rev2', 'CHANGES_REQUESTED', '1', B), r('rev1', 'APPROVED', '3', A)], ['rev1', 'rev2'], cur)).toBe(false);
+  });
   it('validate-config fails when the high tier is configured and reviewers is empty', () => {
     const p = join(dir, 'factory.yaml');
     expect(run(['validate-config']).code).toBe(0);
@@ -271,10 +286,17 @@ describe('A4 high-tier human reviewer', async () => {
   });
   it('facts --pr computes reviewApproved from the configured reviewers', () => {
     run(['evidence', 'init', '--change', 'v1', '--tier', 'high']);
-    const PATH = stubGh({ 'pr view 9 --repo o/r --json reviews': JSON.stringify({ reviews: [{ author: { login: 'octocat' }, state: 'APPROVED', submittedAt: '2026-01-01T00:00:00Z' }] }), 'api repos/o/r/issues/9/comments --paginate --slurp': '[[]]' });
+    const PATH = stubGh({ 'api repos/o/r/pulls/9/reviews --paginate --slurp': JSON.stringify([[{ user: { login: 'octocat' }, state: 'APPROVED', submitted_at: '2026-01-01T00:00:00Z', commit_id: 'a'.repeat(40) }]]), 'api repos/o/r/issues/9/comments --paginate --slurp': '[[]]' });
     const r = run(['facts', '--change', 'v1', '--pr', '9', '--repo', 'o/r'], { env: { PATH } });
     expect(r.code, r.err).toBe(0);
     expect(JSON.parse(r.out)['reviewApproved']).toBe(true);
+    // W3: with --review-commits only an approval of a listed commit (same CODE SIG as the tip) counts.
+    const f = (rc: string) => run(['facts', '--change', 'v1', '--pr', '9', '--repo', 'o/r', '--review-commits', rc], { env: { PATH } });
+    expect(JSON.parse(f('a'.repeat(40)).out)['reviewApproved']).toBe(true);
+    expect(JSON.parse(f(`${'b'.repeat(40)},${'a'.repeat(40)}`).out)['reviewApproved']).toBe(true);
+    expect(JSON.parse(f('').out)['reviewApproved']).toBe(false);
+    expect(JSON.parse(f('b'.repeat(40)).out)['reviewApproved']).toBe(false);
+    expect(f('nope').code).toBe(2);
   });
   it('m-1: facts --pr treats approvals older than the newest workflow revocation marker as stale (spec and plan)', () => {
     run(['evidence', 'init', '--change', 'v2', '--tier', 'medium']);
@@ -283,7 +305,7 @@ describe('A4 high-tier human reviewer', async () => {
       { body: 'x <!-- factory:revoke-approvals --> y', user: { login }, created_at: '2029-06-01T00:00:00Z' },
     ]]);
     const map = (login: string) => ({
-      'pr view 9 --repo o/r --json reviews': JSON.stringify({ reviews: [] }),
+      'api repos/o/r/pulls/9/reviews --paginate --slurp': '[[]]',
       'api repos/o/r/issues/9/comments --paginate --slurp': comments(login),
     });
     const r = run(['facts', '--change', 'v2', '--pr', '9', '--repo', 'o/r'], { env: { PATH: stubGh(map('github-actions[bot]')) } });
