@@ -3,7 +3,7 @@ import type { FactoryConfig } from '../config/schema.js';
 import type { HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESOLVE_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT,
-  STEP_SHELL, deployHarnessScript, deployStepScript, depsScript, harnessCommand, predeployScript, runHarnessScript,
+  STEP_SHELL, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, runHarnessScript,
 } from './script.js';
 
 /**
@@ -245,6 +245,12 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
           { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: TRUSTED_ENV(), run: predeployScript() },
           // The agent runs only to record a missing pre-deploy checkpoint; it never runs the deploy.
           deployAgent,
+          // Trusted (no deploy secrets): the tree := the verified remote tip, with no untracked or ignored file.
+          {
+            id: 'restore', name: 'Restore the verified tree', if: SKIP_GUARD,
+            env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}' },
+            run: restoreStepScript(),
+          },
           // AFTER the agent step, so the agent cannot alter the installed dependencies the deploy uses.
           ...depsStep(config),
           {

@@ -59,3 +59,4 @@ Every ruling and decision taken while building Phase 1 and 1b, in the order they
 - C: persist trailers name remote evidence changes too; symlinked/non-regular/oversized spec/plan fail persist and fail `evidence_times`; a symlinked evidence folder fails persist. Cost: a legitimately huge spec/plan (over 5 MiB) stops the factory.
 - A: the trusted test run is documented as a quality control, not a security gate; `/proc` token exposure, surviving daemons and `deploy.secrets` reaching agent-authored code are documented residuals.
 - Minor: an approval in the same second as the trusted spec/plan timestamp is stale (strict comparison); the pipeline test's approval clock is deterministic.
+- M-1 (fix round 1): the deploy job's work-tree restore drops the workspace index before cleaning, and a trusted `restore` step checks that no untracked OR ignored file is left before `deps`. Cost: one extra step.

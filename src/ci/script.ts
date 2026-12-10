@@ -572,6 +572,9 @@ fetch_tip() {
 restore_tree() {
   local idx
   fetch_tip || return 1
+  # Without an index every file is untracked, so the clean removes EVERYTHING outside .git (also files the agent
+  # force-added to the index and ignored ones); the tracked files are then written from the fresh repo.
+  rm -f -- "$GITDIR/index"
   tgit clean -ffdxq || return 1
   idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
   GIT_INDEX_FILE="$idx" fgit read-tree "$RTIP" || return 1
@@ -584,7 +587,9 @@ restore_tree() {
 # HEAD is the remote tip, and the work tree equals the remote tip tree (every tracked file re-hashed with a fresh
 # index; no untracked, non-ignored file). Sets DEPLOY_TIP.
 deploy_tree_ok() {
-  local idx outside
+  local idx outside others=(--exclude-standard)
+  # strict: no untracked file at all, ignored ones included (the restore step, before deps creates node_modules).
+  if [ "\${1:-}" = strict ]; then others=(); fi
   DEPLOY_TIP=""
   [[ "\${FACTORY_VERIFIED_TIP:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no verified tip from predeploy"; return 1; }
   fetch_tip || { echo "::error::cannot read the remote tip"; return 1; }
@@ -602,8 +607,8 @@ deploy_tree_ok() {
     echo "::error::the work tree differs from the verified commit (uncommitted changes)"
     return 1
   fi
-  if [ -n "$(GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit ls-files --others --exclude-standard)" ]; then
-    echo "::error::the work tree differs from the verified commit (untracked files)"
+  if [ -n "$(GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit ls-files --others "\${others[@]}")" ]; then
+    echo "::error::the work tree differs from the verified commit (untracked or ignored files)"
     return 1
   fi
   DEPLOY_TIP="$RTIP"
@@ -1074,6 +1079,22 @@ fi
 `;
 }
 
+/**
+ * Step `restore` of the deploy job (trusted, no deploy secrets), right after the agent step and before deps: nothing
+ * the agent left (edits, untracked, ignored or force-added files) reaches deps or the deploy. The tree is rewritten
+ * from the authenticated remote tip and must then hold NO untracked or ignored file and equal the verified commit
+ * (plus evidence-only commits), independent of what persist_evidence did.
+ */
+export function restoreStepScript(): string {
+  return `${prelude('false')}
+restore_tree || { echo "::error::could not restore the work tree to the remote tip"; exit 1; }
+if ! deploy_tree_ok strict; then
+  comment "Factory stopped: the work tree could not be restored to the verified commit; nothing was deployed."
+  exit 1
+fi
+`;
+}
+
 /** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
 export function deployHarnessScript(command: string): string {
   return `${prelude(command)}
@@ -1088,9 +1109,6 @@ if ! tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CON
   comment "Factory stopped: the pre-deploy checkpoint was not recorded."
   exit 1
 fi
-# Nothing the agent left in the work tree (edits, untracked or ignored files) reaches the deploy: the tree is
-# rewritten from the authenticated remote tip; the deploy step then checks it again.
-restore_tree || { echo "::error::could not restore the work tree to the remote tip"; exit 1; }
 `;
 }
 

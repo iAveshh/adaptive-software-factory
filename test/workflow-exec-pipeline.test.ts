@@ -178,6 +178,7 @@ case "$FACTORY_STAGE" in
     $F checkpoint record --change "$ID" --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null
     if [ -n "\${AGENT_CHANGE_CODE:-}" ]; then echo "module.exports = 2;" > src/feature.js && git commit -qam "sneak" && git push -q origin HEAD; fi
     if [ -n "\${AGENT_DIRTY_TREE:-}" ]; then echo "module.exports = 3;" > src/feature.js; echo x > untracked-extra.js; fi
+    if [ -n "\${AGENT_IGNORED:-}" ]; then mkdir -p dist && printf '*\\n' > dist/.gitignore && echo evil > dist/payload.js && git add -f dist/payload.js && echo x > .env.deploy && printf '.env.deploy\\n' >> .git/info/exclude; fi
     if [ -n "\${AGENT_HIJACK_ENV:-}" ]; then
       printf 'touch "%s/HIJACKED"; exit 0\\n' "$(cd .. && pwd)" > ../evil3.sh
       echo "BASH_ENV=$(cd .. && pwd)/evil3.sh" >> "$GITHUB_ENV"
@@ -613,6 +614,17 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(j1.rc, j1.out).not.toBe(0);
     expect(j1.out).toContain('a trusted tool binary (gh, git or node) changed');
     expect(existsSync(join(p.dir, 'SHADOWED_gh'))).toBe(false);
+  });
+
+  it('M-1: ignored and force-added files the deploy agent leaves never reach deps or the deploy; the restore step checks for none', () => {
+    const p = pipeline('ignored');
+    expect(toVerified(p).stage).toBe('deploy');
+    const d = p.job('deploy', LABELED, { AGENT_IGNORED: '1' });
+    expect(d.rc, d.out).toBe(0);
+    expect(d.out).toContain('--- restore');
+    expect(existsSync(join(d.ws, 'dist/payload.js'))).toBe(false);
+    expect(existsSync(join(d.ws, 'dist/.gitignore'))).toBe(false);
+    expect(existsSync(join(d.ws, '.env.deploy'))).toBe(false);
   });
 
   it('negative: bot and triage-role approvals are ignored', () => {

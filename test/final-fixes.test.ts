@@ -200,6 +200,13 @@ describe('A2 render: stack commands become allow prefixes; metacharacters are re
     const ids = (wf['jobs']['deploy'].steps as Record<string, any>[]).map((s) => s['id'] ?? s['name']);
     expect(ids.indexOf('predeploy')).toBeLessThan(ids.indexOf('harness'));
     expect(ids.indexOf('harness')).toBeLessThan(ids.indexOf('deploy'));
+    // M-1: a trusted restore step right after the agent step (and before deps) rewrites the tree and requires that
+    // no untracked or ignored file is left; it never sees deploy secrets.
+    expect(ids.indexOf('restore')).toBe(ids.indexOf('harness') + 1);
+    const restore = (wf['jobs']['deploy'].steps as Record<string, any>[]).find((s) => s['id'] === 'restore')!;
+    expect(restore['run']).toContain('restore_tree');
+    expect(restore['run']).toContain('deploy_tree_ok strict');
+    expect(JSON.stringify(restore)).not.toContain('DEPLOY_TOKEN');
     // B: the deploy step gets the tip predeploy verified; deps runs AFTER the agent step, right before the deploy.
     expect(deploy['env']['FACTORY_VERIFIED_TIP']).toBe('${{ steps.predeploy.outputs.tip }}');
     expect(deploy['run']).toContain('--commit "$DEPLOY_TIP"');
