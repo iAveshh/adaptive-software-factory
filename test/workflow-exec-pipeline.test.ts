@@ -165,7 +165,7 @@ case "$FACTORY_STAGE" in
     git commit -qm "feat: implement"
     git push -q origin HEAD
     if [ -n "\${AGENT_LOWER_META:-}" ]; then printf '{"tier":"low","gates":["spec"]}' > "factory-evidence/$ID/meta.json"; fi
-    if [ -n "\${AGENT_FAIL_TESTS:-}" ]; then touch FAIL_TESTS; fi
+    if [ -n "\${AGENT_FAIL_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: failing" && git push -q origin HEAD; fi
     ;;
   verify)
     if [ -n "\${AGENT_FORGE_TESTS:-}" ]; then
@@ -192,6 +192,7 @@ case "$FACTORY_STAGE" in
     if [ "\${AGENT_SNEAK_PLAN:-}" = regular-spec-symlink ]; then rm "factory-evidence/$ID/spec.md"; ln -s ../../package.json "factory-evidence/$ID/spec.md"; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = regular-rmdir ]; then rm -rf "factory-evidence/$ID"; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = regular-evdir ]; then mv "factory-evidence/$ID" ../evcopy-$$; ln -s "$(cd .. && pwd)/evcopy-$$" "factory-evidence/$ID"; fi
+    if [ -n "\${AGENT_JUNIT:-}" ]; then echo '<testsuite/>' > junit.xml; fi
     if [ -n "\${AGENT_UNPUSHED:-}" ]; then echo "module.exports = 'tested but never pushed';" > src/feature.js; fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
     ;;
@@ -866,12 +867,40 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     expect(readFileSync(join(d.ws, 'src/feature.js'), 'utf8')).toBe('module.exports = "human v2";\n');
   });
 
-  it('2: a verify run whose tested work tree is not the pushed code records no verification', () => {
+  const comments = (p: Pipe): string[] => p.gh()['comments'] as string[];
+
+  it('I-2: unpushed code a verify run leaves is discarded before the trusted tests (and the PR is told); the PUSHED code is verified', () => {
     const p = pipeline('w3-unpushed');
     const j3 = toVerified(p, { AGENT_UNPUSHED: '1' });
-    expect(j3.stage, j3.out).not.toBe('deploy');
-    expect(j3.out).toContain('the tested work tree differs from the code on the remote branch');
+    expect(j3.stage, j3.out).toBe('deploy');
+    expect(trailer(p)).toBe(p.codeSig(p.tip()));
+    expect(p.remoteFile('src/feature.js')).toBe('module.exports = 1;');
+    expect(comments(p).some((c) => c.includes('discarded') && c.includes('src/feature.js'))).toBe(true);
+  });
+
+  it('I-2 (probe C): a stray untracked file (junit.xml) left by the verify run does not block the record', () => {
+    const p = pipeline('w3-junit');
+    const j3 = toVerified(p, { AGENT_JUNIT: '1' });
+    expect(j3.rc, j3.out).toBe(0);
+    expect(j3.stage).toBe('deploy');
+    expect(comments(p).some((c) => c.includes('discarded') && c.includes('junit.xml'))).toBe(true);
+  });
+
+  it('I-2: a verification that still cannot be recorded (a push during the verify run) is explained in a PR comment', () => {
+    const p = pipeline('w3-race-verify');
+    p.job('run', ISSUE);
+    p.approve('spec');
+    p.job('run', LABELED);
+    p.approve('plan');
+    const hc = join(p.dir, 'racer');
+    const anchor = 'if [ "$stage" = verify ]; then tested_code; fi';
+    const j3 = p.job('run', LABELED, {}, (run) => {
+      expect(run).toContain(anchor);
+      return run.replace(anchor, `if [ "$stage" = verify ]; then tested_code; ( "$FACTORY_GIT" clone -q -b factory/issue-1 "${p.origin}" "${hc}" && cd "${hc}" && "$FACTORY_GIT" -c user.email=h@h -c user.name=h commit -q --allow-empty -m x && echo 'module.exports = "RACE";' > src/feature.js && "$FACTORY_GIT" -c user.email=h@h -c user.name=h commit -qam race && "$FACTORY_GIT" push -q origin HEAD ) > /dev/null 2>&1; fi`);
+    });
+    expect(j3.stage).not.toBe('deploy');
     expect(trailer(p)).toBe('none');
+    expect(comments(p).some((c) => c.includes('was not recorded') && c.includes('pushed during'))).toBe(true);
   });
 
   it('3: code pushed after the run job with a forged trailer is refused (the deploy job compares the run job output)', () => {

@@ -380,6 +380,10 @@ REWIND_DROPPED=""
 REVOKE_TEXT=""
 TESTS_RAN=""
 TESTED_SIG=""
+TESTS_FAILED=""
+SYNC_FAILED=""
+DISCARDED=""
+PERSIST_VCODE=""
 TIP_CODE=""
 CODE_OK=no
 REVIEW_COMMITS=""
@@ -640,6 +644,7 @@ persist_evidence() {
   tree="$(GIT_INDEX_FILE="$idx" fgit write-tree)" || return 1
   # Nothing to persist AND the remote did not move since the pre-run tip: no commit. When the remote moved (agent
   # pushes), a trusted commit is always created on top, so the pushed range is covered with the real date.
+  PERSIST_VCODE="$vcode"
   if [ "$tree" = "$(fgit rev-parse "$base^{tree}")" ] && [ -z "$changed" ] && [ "$base" = "$ref" ] && [ "$(verified_trailer "$base")" = "$vcode" ]; then
     PERSISTED="$base"
     return 0
@@ -647,6 +652,7 @@ persist_evidence() {
   msg="factory: evidence for $ID ($stage)"$'\\n'
   if [ -n "$changed" ]; then msg="$msg"$'\\n'"Factory-Evidence-Changed:$changed"; fi
   msg="$msg"$'\\n'"Factory-Verified-Code: $vcode"
+  PERSIST_VCODE="$vcode"
   commit="$(printf '%s\n' "$msg" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \
     GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tree" -p "$base")" || return 1
   if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID"; then
@@ -668,6 +674,25 @@ worktree_code_is() {
   GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit update-index -q --refresh > /dev/null || true
   GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit diff-files --quiet -- . ':(exclude)factory-evidence' || return 1
   [ -z "$(GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit ls-files --others --exclude-standard -- . ':(exclude)factory-evidence')" ]
+}
+# I-2: right before the trusted tests of a build or verify run the work tree is brought to the PUSHED code: tracked
+# files outside factory-evidence/ are written from the authenticated remote tip and untracked, non-ignored files
+# outside it are removed; ignored files (installed dependencies) and the evidence folder (the run's unpersisted
+# records) stay. Sets DISCARDED (the names that were discarded, at most 20); returns 1 when it could not.
+sync_to_pushed() {
+  local idx list
+  DISCARDED=""
+  fetch_tip || return 1
+  idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
+  GIT_INDEX_FILE="$idx" fgit read-tree "$RTIP" || return 1
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit update-index -q --refresh > /dev/null || true
+  list="$({ GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit diff-files --name-only -- . ':(exclude)factory-evidence' \
+    && GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit ls-files --others --exclude-standard --directory -- . ':(exclude)factory-evidence'; } | awk 'NR <= 20' | tr '\\n' ' ')" || return 1
+  [ -n "$list" ] || return 0
+  DISCARDED="\${list//[^A-Za-z0-9._\/ -]/?}"
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit clean -fdq -- . ':(exclude)factory-evidence' || return 1
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit ls-files -z -- . ':(exclude)factory-evidence' \
+    | GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit checkout-index -f -q -z --stdin || return 1
 }
 # Right before the trusted test run of a verify stage: TESTED_SIG := CODE SIG of the remote tip when the work tree's
 # code equals it (no tested-but-unpushed and no pushed-but-untested code); empty otherwise (nothing is recorded).
@@ -1151,7 +1176,7 @@ remote_settled() {
   [ -n "$PERSIST_CREATED" ] && [ "$now" = "$PERSIST_CREATED" ]
 }
 run_harness() {
-  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt
+  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why
   result="$RUNS/run-$ITER-$stage.json"
   guard_before || return 1
   export FACTORY_STAGE="$stage"
@@ -1192,10 +1217,19 @@ run_harness() {
   # this run is ever persisted (TESTS_RAN). A failing test is recorded, not fatal.
   TESTS_RAN=""
   TESTED_SIG=""
+  TESTS_FAILED=""
+  SYNC_FAILED=""
   if [ "$stage" = build ] || [ "$stage" = verify ]; then
+    if ! sync_to_pushed; then
+      SYNC_FAILED=1
+      echo "::warning::the work tree could not be brought to the pushed code"
+    elif [ -n "$DISCARDED" ]; then
+      comment "Factory: before the trusted tests of stage $stage the work tree was brought to the code pushed to factory/$ID. These uncommitted, unpushed or untracked files were discarded (push them if they were meant to be part of the change): $DISCARDED"
+    fi
     if [ "$stage" = verify ]; then tested_code; fi
     if ! trusted_tests; then
       TESTED_SIG=""
+      TESTS_FAILED=1
       echo "::warning::tests failed or produced no result; recorded in test-result.json"
     fi
   fi
@@ -1230,6 +1264,13 @@ run_harness() {
     return 1
   fi
   REWIND_PENDING=""
+  # A verify run whose verification could not be recorded says why (the next iteration repeats verify).
+  if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
+    if [ -n "$TESTS_FAILED" ]; then why="the trusted tests failed (see factory-evidence/$ID/test-output.txt)"
+    elif [ -n "$SYNC_FAILED" ] || [ -z "$TESTED_SIG" ]; then why="the work tree could not be brought to, or compared with, the code pushed to factory/$ID"
+    else why="code was pushed during the verify run, so the tested code is no longer the code on factory/$ID; comment /factory to verify the new code"; fi
+    comment "Factory: the verification of stage verify was not recorded: $why."
+  fi
   if [ "$bad" -ne 0 ]; then
     comment "Factory run failed at stage $stage (iteration $ITER). See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
     return 1
