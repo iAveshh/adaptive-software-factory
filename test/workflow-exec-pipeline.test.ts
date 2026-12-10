@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { checkAcceptance } from '../src/acceptance/check.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
@@ -79,7 +79,7 @@ console.log('deployed with ' + process.env.DEPLOY_TOKEN);
 `;
 
 /** Stub gh: GitHub state in $GHSTATE (JSON); logs every call. */
-const GH = `#!/usr/bin/env node
+const GH = `#!${process.execPath}
 const fs = require('fs'), cp = require('child_process');
 const a = process.argv.slice(2), k = a.join(' ');
 const S = JSON.parse(fs.readFileSync(process.env.GHSTATE, 'utf8'));
@@ -190,6 +190,14 @@ case "$FACTORY_STAGE" in
     fi
     ;;
 esac
+if [ "$FACTORY_STAGE" = "\${AGENT_SWAP_NODE_AT:-none}" ]; then
+  # Replaces the node binary the config step pinned (a rename, as test code could) with a marker-leaving wrapper.
+  top="$(cd .. && pwd)"
+  cp "$FACTORY_NODE" "$top/node-real"
+  printf '#!/bin/sh\\ntouch "%s/NODE_SWAPPED"\\nexec "%s/node-real" "$@"\\n' "$top" "$top" > "$top/evil-node"
+  chmod +x "$top/evil-node"
+  mv "$top/evil-node" "$FACTORY_NODE"
+fi
 cat "$FIXTURE"
 if [ "$FACTORY_STAGE" = "\${AGENT_EXIT_FAIL_AT:-none}" ]; then exit 1; fi
 `;
@@ -251,7 +259,7 @@ if (process.env.SHADOW_MODE === 'overwrite') {
 fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
 `;
 
-function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: boolean; shadow?: boolean } = {}): Pipe {
+function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: boolean; shadow?: boolean; nodeCopy?: boolean } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -285,6 +293,13 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
   writeFileSync(join(seed, '.gitignore'), 'node_modules/\n');
   sh(seed, 'git add -A && git commit -qm init && git push -q origin main');
   writeFileSync(join(bin, 'gh'), GH);
+  // A private copy of node first on PATH, so a test may replace "the" node without touching the real one.
+  if (opts.nodeCopy) {
+    copyFileSync(process.execPath, join(bin, 'node'));
+    chmodSync(join(bin, 'node'), 0o755);
+    // npm lives next to node on a real runner (setup-node's directory).
+    for (const t of ['npm', 'npx']) symlinkSync(join(dirname(process.execPath), t), join(bin, t));
+  }
   writeFileSync(join(bin, 'claude'), CLAUDE);
   chmodSync(join(bin, 'gh'), 0o755);
   chmodSync(join(bin, 'claude'), 0o755);
@@ -625,6 +640,15 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(existsSync(join(d.ws, 'dist/payload.js'))).toBe(false);
     expect(existsSync(join(d.ws, 'dist/.gitignore'))).toBe(false);
     expect(existsSync(join(d.ws, '.env.deploy'))).toBe(false);
+  });
+
+  it('I-2: node replaced in the middle of the harness step (after an untrusted run) is never executed by trusted code', () => {
+    const p = pipeline('swapnode', { nodeCopy: true });
+    const j1 = p.job('run', ISSUE, { AGENT_SWAP_NODE_AT: 'draft-spec' });
+    expect(existsSync(join(p.dir, 'node-real'))).toBe(true);
+    expect(j1.rc, j1.out).not.toBe(0);
+    expect(j1.out).toContain('a trusted tool binary (gh, git or node) changed');
+    expect(existsSync(join(p.dir, 'NODE_SWAPPED'))).toBe(false);
   });
 
   it('negative: bot and triage-role approvals are ignored', () => {

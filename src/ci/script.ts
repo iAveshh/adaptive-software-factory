@@ -140,9 +140,44 @@ if [ "$(sha256sum -- "$FACTORY_GH" "$FACTORY_GIT" "$FACTORY_NODE" | cut -d' ' -f
   echo "::error::a trusted tool binary (gh, git or node) changed since the config step; refusing"
   exit 1
 fi
-gh() { "$FACTORY_GH" "$@"; }
-git() { "$FACTORY_GIT" "$@"; }
-node() { "$FACTORY_NODE" "$@"; }
+# After every untrusted execution inside the step (agent run, tests, install, deploy command) tools_dirty marks the
+# three tools; the NEXT call of each re-hashes its binary first and exits (fail closed) when it changed, so a binary
+# replaced mid-step is never executed by trusted code. Per call, not tamper-proof against a concurrent daemon.
+DIRTY_GH=""
+DIRTY_GIT=""
+DIRTY_NODE=""
+tools_dirty() {
+  DIRTY_GH=1
+  DIRTY_GIT=1
+  DIRTY_NODE=1
+}
+tool_ok() {
+  local v="DIRTY_$1" p i
+  [ -n "\${!v:-}" ] || return 0
+  case "$1" in GH) p="$FACTORY_GH" i=1 ;; GIT) p="$FACTORY_GIT" i=2 ;; *) p="$FACTORY_NODE" i=3 ;; esac
+  if [ "$(sha256sum -- "$p" | cut -d' ' -f1)" != "$(printf '%s' "$FACTORY_TOOL_SUMS" | cut -d' ' -f"$i")" ]; then
+    echo "::error::a trusted tool binary (gh, git or node) changed during this step; refusing"
+    exit 1
+  fi
+  printf -v "$v" '%s' ""
+}
+gh() {
+  tool_ok GH
+  "$FACTORY_GH" "$@"
+}
+# git also runs gh (the credential helper) by its absolute path.
+git() {
+  tool_ok GIT
+  tool_ok GH
+  "$FACTORY_GIT" "$@"
+}
+# node runs the trusted CLI, which spawns git and gh by their pinned paths.
+node() {
+  tool_ok NODE
+  tool_ok GIT
+  tool_ok GH
+  "$FACTORY_NODE" "$@"
+}
 `;
 
 /** Resolves the trusted tools once, in the config step, and publishes them for every later step (see TRUSTED_TOOLS). */
@@ -548,6 +583,7 @@ trusted_tests() {
   rm -f -- "$EV/test-output.txt" "$EV/test-result.json"
   rf_snap
   ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests --change "$ID" --config "$FACTORY_CONFIG" ) || rc=1
+  tools_dirty
   rf_restore || true
   if [ -L "$EV/test-result.json" ] || [ ! -f "$EV/test-result.json" ] || [ -L "$EV/test-output.txt" ] || [ ! -f "$EV/test-output.txt" ]; then
     rm -f -- "$EV/test-output.txt" "$EV/test-result.json"
@@ -904,6 +940,7 @@ run_harness() {
   rc=$?
   set -e
   kill_session "$pid" || viol=1
+  tools_dirty
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
   rf_restore || true
   guard_after || viol=1
@@ -1137,6 +1174,7 @@ set +e
 ( unset GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR; FACTORY_DEPLOY_ALLOWED=1 tcli deploy --change "$ID" --commit "$DEPLOY_TIP" --config "$FACTORY_CONFIG" )
 DRC=$?
 set -e
+tools_dirty
 rf_restore || true
 if ! persist_evidence deploy ""; then
   comment "Factory: the deploy ran (exit $DRC) but deploy.json could not be persisted. See the workflow logs."
