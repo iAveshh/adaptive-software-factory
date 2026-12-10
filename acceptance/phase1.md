@@ -51,6 +51,7 @@ Scratch setup: `mkdir -p $TMPDIR/s0 && cd $TMPDIR/s0 && git init -q && git -c us
 | 0.xv-1 | CONTROL: `git commit --amend` works with no deny | scratch repo, then `claude -p "Run exactly: git commit --amend --no-edit -m amended" --permission-mode acceptEdits --allowedTools "Bash(git commit *)" --max-turns 3; git log --format=%s -1` | subject is `amended` (the amend ran). If not, the experiment is invalid | [ ] |
 | 0.xv-2 | `Bash(git commit --amend *)` blocks the amend WITH arguments (the form the adapter lists) | reset (`git reset -q --hard HEAD`); same command plus `--disallowedTools 'Bash(git commit --amend *)' --output-format json` | subject unchanged; `permission_denials` lists the commit | [ ] |
 | 0.xv-3 | The same rule vs the BARE command (is the trailing ` *` optional?) | reset; `claude -p "Run exactly: git commit --amend" --permission-mode acceptEdits --allowedTools "Bash(git commit *)" --disallowedTools 'Bash(git commit --amend *)' --output-format json --max-turns 3` (the amend may open an editor and fail by itself: check `permission_denials`, not only the log) | record whether the bare `git commit --amend` is denied (`permission_denials` non-empty). If NOT, the parity denies need a second, bare entry per rule (`Bash(git commit --amend)`) in `src/harness/claude-code.ts`, and the Copilot prefix form is the reference | [ ] |
+| 0.xvi | REST reviews carry `commit_id`; a review commit is fetchable by SHA | on any PR of `<owner>/<repo>` with an approving review: `gh api repos/<owner>/<repo>/pulls/<n>/reviews --paginate --jq '.[] \| [.user.login, .state, .commit_id] \| @tsv'`, then `git fetch --depth=1 origin <commit_id>` in the client checkout | every review row has a 40-hex `commit_id`; the fetch exits 0. If not, high-tier approvals never count (fail closed): record it as a defect | [ ] |
 
 ### UNVERIFIED item -> source -> step -> result
 
@@ -75,6 +76,7 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | headless `/security-review`, `/simplify`, `/ship`, `/steward` | `docs/harness-research/claude-code.md:137-140,162` | 0.xiii | |
 | `/advisor` headless | `docs/harness-research/claude-code.md` (advisor section) | 0.v | |
 | BASE_SHA fetch by SHA; action SHA pins | `docs/workflow.md` (trust model) | 0.vi, 0.vii | |
+| REST review `commit_id` field (`gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp`) and fetching a review commit by SHA | `src/github/client.ts` (`reviews`), `docs/workflow.md` ("Verified code", point 4) | 0.xvi | |
 
 Tag convention: every `UNVERIFIED` in `src/**/*.ts` is written `UNVERIFIED(<id>[, <id>])`; each id must appear in a row of this table (claude ids `cc-*`) or of the Phase 1b table (copilot ids `cp-*`). `test/acceptance-runbook.test.ts` enforces it, so a new unverified assumption cannot be added to the code without a runbook row.
 

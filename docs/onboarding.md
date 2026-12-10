@@ -88,11 +88,11 @@ Commit everything on a branch and open a PR that the code owner reviews; merge i
 2. Review the spec; apply the label `factory:spec-approved` (a human with write access, not the agent).
 3. The agent drafts the plan (`factory-evidence/issue-<n>/plan.md`); review it and apply `factory:plan-approved`.
 4. The agent builds and verifies; the workflow runs the tests itself and records `test-output.txt` and `test-result.json`, and records cost. Evidence lands in `factory-evidence/issue-<n>/` and as a workflow artifact.
-5. High tier only: the workflow requests the configured `reviewers` and comments; a reviewer approves the PR, then someone comments `/factory`.
+5. High tier only: the workflow requests the configured `reviewers` and comments; a reviewer approves the PR, then someone comments `/factory`. An approval counts only for the code it was given on: after a new code push (by anyone) the change is re-verified and needs a new approval; the factory's own evidence-only commits do not invalidate it.
 6. For tiers that include the deploy gate, the `deploy` job waits for approval on the protected environment; a required reviewer approves it in the Actions run. Phase 1 deploys the PR branch BEFORE merge.
 7. Merge the PR through normal branch protection (re-trigger your own CI first, see prerequisite 5).
 
-Comment `/factory` on a PR to re-run the current stage. Approvals go stale when the trusted persisted commit date of `factory-evidence/<id>/spec.md` or `plan.md` is later than the approval label; in addition a HUMAN push touching those files removes the matching label (agent pushes start no workflow, so the timestamp rule covers them). Re-approve after reviewing the change.
+Comment `/factory` on a PR to re-run the current stage. Code pushed to `factory/<id>` after verification is never deployed as is: the next run re-verifies it (the deploy job only deploys the exact code the run job verified). Approvals go stale when the trusted persisted commit date of `factory-evidence/<id>/spec.md` or `plan.md` is later than the approval label; in addition a HUMAN push touching those files removes the matching label (agent pushes start no workflow, so the timestamp rule covers them). Re-approve after reviewing the change.
 
 ## Proving the install
 

@@ -37,6 +37,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Hook `timeout` units, `stop_hook_active` | `cc-hook-timeout` | phase1 0.viii |
 | `total_cost_usd` on a successful run | `cc-cost-field` | phase1 0.i |
 | Also in Phase 1: JSON result shape, `ask` decision, headless slash commands, `/advisor`, `BASE_SHA` fetch by SHA, action SHA pins, `claude --version` format | (research file) | phase1 0.i-c, 0.v to 0.vii, 0.x to 0.xiv |
+| REST review `commit_id` and fetching a review commit by SHA (high-tier approval binding) | (`docs/workflow.md`, "Verified code") | phase1 0.xvi |
 | Copilot legend: everything the research marks unverified | `cp-legend` | phase1b 0.1 to 0.22 |
 | Shell prefix matching; comma-joined `--allow-tool` form | `cp-shell-match`, `cp-allow-sep` | phase1b 0.9 to 0.12 |
 | `copilot version` output format | `cp-version-output` | phase1b 0.3 |
@@ -73,7 +74,7 @@ The design spec (`docs/superpowers/specs/2026-12-09-adaptive-software-factory-de
 
 ## Honest limits
 
-- Evidence files are RECORDS, not security gates: `meta.json`, `checkpoints.json`, `deploy.json`, `cost.json`, `test-output.txt` and `test-result.json` have reserved names for `evidence write`, but the agent can write any of them with its file tools. The security gates are the human approval labels (non-bot approver with write permission), the protected deploy environment, the trusted tier re-derivation every iteration, the deploy-time verified-commit check and the high-tier human review. The trusted test run is a QUALITY CONTROL, not a security gate (it runs agent-written code). Checkpoints are quality controls. See `docs/workflow.md`, "Evidence records versus security gates".
+- Evidence files are RECORDS, not security gates: `meta.json`, `checkpoints.json`, `deploy.json`, `cost.json`, `test-output.txt` and `test-result.json` have reserved names for `evidence write`, but the agent can write any of them with its file tools. The security gates are the human approval labels (non-bot approver with write permission), the protected deploy environment, the trusted tier re-derivation every iteration, the deploy-time verified-code check (CODE SIG output by the run job; protected paths equal to the default branch) and the high-tier human review of that same code (review `commit_id`). The trusted test run is a QUALITY CONTROL, not a security gate (it runs agent-written code). Checkpoints are quality controls. See `docs/workflow.md`, "Evidence records versus security gates".
 - The trusted test run uses a minimal environment so credentials are not passed to the tests; it is not a sandbox for the agent-written code under test, which can read tokens of its parent processes through `/proc/<pid>/environ` and can leave a daemon running; `deploy.secrets` reach agent-authored code in the deploy step.
 - Pushes made with `GITHUB_TOKEN` (agent, evidence persistence, the PR the workflow opens) do not trigger the client's own CI; see `docs/onboarding.md`, prerequisite 5.
 
