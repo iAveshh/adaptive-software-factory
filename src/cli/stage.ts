@@ -21,12 +21,14 @@ export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date(
 }
 
 export async function validateConfig(argv: string[]): Promise<number> {
-  const v = parse(argv, { reviewers: { type: 'boolean' } });
+  const v = parse(argv, { reviewers: { type: 'boolean' }, 'deploy-approval': { type: 'boolean' } });
   const cfg = config(v);
   const problems = validateConfigProblems(cfg);
   if (problems.length > 0) throw new Blocked('invalid config', problems);
   // --reviewers: print the configured reviewer logins (comma-separated) for the trusted workflow.
-  process.stdout.write(v['reviewers'] === true ? `${cfg.reviewers.join(',')}\n` : 'ok\n');
+  // --deploy-approval: print deploy.approval, so the workflow's comments name the right human step.
+  const out = v['reviewers'] === true ? cfg.reviewers.join(',') : v['deploy-approval'] === true ? cfg.deploy.approval : 'ok';
+  process.stdout.write(`${out}\n`);
   return 0;
 }
 

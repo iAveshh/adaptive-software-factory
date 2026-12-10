@@ -280,6 +280,12 @@ describe('A4 high-tier human reviewer', async () => {
     writeFileSync(p, noHigh.replace('tiers:\n', 'tiers:\n  default: high\n'));
     expect(run(['validate-config']).code).toBe(1);
   });
+  it('validate-config --deploy-approval prints the deploy approval mode', () => {
+    expect(run(['validate-config', '--deploy-approval']).out).toBe('environment\n');
+    const p = join(dir, 'factory.yaml');
+    writeFileSync(p, readFileSync(p, 'utf8').replace(/^deploy:\n/m, 'deploy:\n  approval: label\n'));
+    expect(run(['validate-config', '--deploy-approval']).out).toBe('label\n');
+  });
   it('validate-config --reviewers prints the logins; bad logins are schema errors', () => {
     expect(run(['validate-config', '--reviewers']).out).toBe('octocat\n');
     const p = join(dir, 'factory.yaml');

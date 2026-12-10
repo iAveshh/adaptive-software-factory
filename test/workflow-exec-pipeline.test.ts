@@ -587,6 +587,10 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(JSON.parse(p.remoteFile(`${EV}/meta.json`))).toMatchObject({ tier: 'high' });
     expect(p.gh()['requested']).toEqual(['rev1']);
     expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- factory:await-review -->'))).toHaveLength(1);
+    // Environment mode (default): the deploy step of the comment names the protected environment.
+    const asked = (p.gh()['comments'] as string[]).find((c) => c.includes('<!-- factory:await-review -->'));
+    expect(asked).toContain('(2) comment /factory to resume; (3) approve the protected environment for the deploy. An approval counts only');
+    expect(asked).not.toContain('factory:deploy-approved');
     // A non-reviewer approval does not count; a second trigger does not comment again.
     p.review('alice', 'APPROVED');
     const again = p.job('run', COMMENT);
@@ -1163,6 +1167,16 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
 });
 
 describe('deploy approval by label (deploy.approval: label)', { timeout: 240_000 }, () => {
+  it('high tier: the await-review comment names the label as the deploy approval step, not the environment', () => {
+    const p = pipeline('dep-high', { deployApproval: 'label' });
+    const j = toVerified(p, { AGENT_FILE: 'src/auth/login.js' });
+    expect(j.rc, j.out).toBe(0);
+    expect(j.out).toContain('stage await-review');
+    const asked = (p.gh()['comments'] as string[]).find((c) => c.includes('<!-- factory:await-review -->'));
+    expect(asked).toContain('(2) comment /factory to resume; (3) a person with write access adds the label factory:deploy-approved (the factory resumes on it; it counts only when added after the current code was verified, so a label added before that must be removed and added again). An approval counts only');
+    expect(asked).not.toContain('protected environment');
+  });
+
   const MARK = '<!-- factory:await-deploy-approval -->';
   const marks = (p: Pipe): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes(MARK));
   const awaiting = (j: ReturnType<Pipe['job']>): void => {

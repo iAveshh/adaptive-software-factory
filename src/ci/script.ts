@@ -1431,13 +1431,16 @@ open_pr() {
 }
 # await-review: request the configured reviewers (idempotent) and post the remaining human steps once.
 request_review() {
-  local who n
+  local who n mode step
   who="$(tcli validate-config --reviewers --config "$FACTORY_CONFIG")"
+  mode="$(tcli validate-config --deploy-approval --config "$FACTORY_CONFIG")"
+  step="approve the protected environment for the deploy"
+  if [ "$mode" = label ]; then step="a person with write access adds the label factory:deploy-approved (the factory resumes on it; it counts only when added after the current code was verified, so a label added before that must be removed and added again)"; fi
   if [ -n "$who" ]; then gh pr edit "$PR" --add-reviewer "$who" > /dev/null || echo "::warning::could not request reviewers"; fi
   n="$(gh pr view "$PR" --json comments --jq '[.comments[].body | select(contains("<!-- factory:await-review -->"))] | length' || echo 0)"
   if [ "\${n:-0}" = "0" ]; then
     comment "<!-- factory:await-review -->
-High-risk change verified. Remaining human steps: (1) a configured reviewer ($who) approves this pull request; (2) comment /factory to resume; (3) approve the protected environment for the deploy. An approval counts only for the code it was given on: any new code push needs a new approval (evidence-only factory commits do not)."
+High-risk change verified. Remaining human steps: (1) a configured reviewer ($who) approves this pull request; (2) comment /factory to resume; (3) $step. An approval counts only for the code it was given on: any new code push needs a new approval (evidence-only factory commits do not)."
   fi
 }
 # await-deploy-approval (deploy.approval: label): post the human step once per verified code (the marker plus the
