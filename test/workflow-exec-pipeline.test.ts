@@ -827,15 +827,18 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     refused(p, p.job('deploy', LABELED));
   });
 
-  it('1: the restore step refuses a tip whose protected paths differ from the default branch, even with a forged trailer and run output', () => {
+  it('1: a tip whose protected paths differ from the default branch is refused (predeploy, and deploy_tree_ok in restore/deploy), even with a forged trailer and run output', () => {
     const p = pipeline('w3-prot-forged');
     expect(toVerified(p).stage).toBe('deploy');
     p.human(`echo 'registry=https://evil.example/' > .npmrc && ${CHECKPOINT}`, { forge: true });
     p.runOut = { ...p.runOut, code: p.codeSig(p.tip()) };
     const d = p.job('deploy', LABELED);
     refused(p, d);
-    expect(d.out).toContain('--- restore');
+    // Since M-3 predeploy refuses first; the same check stays in deploy_tree_ok (restore and deploy steps) for a push
+    // landing after predeploy.
     expect(d.out).toContain('protected paths on the remote tip differ from the default branch');
+    const steps = (parse(renderWorkflow(loadConfig(join(p.dir, 'seed', 'factory.yaml')), getAdapter('claude-code'))) as Obj)['jobs']['deploy'].steps as Obj[];
+    for (const id of ['restore', 'deploy']) expect(steps.find((x) => x['id'] === id)!['run']).toContain('if ! protected_as_default "$RTIP"; then');
   });
 
   /** The value of the newest Factory-Verified-Code trailer on the remote branch. */
@@ -1018,6 +1021,26 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     expect(JSON.parse(p.remoteFile(`${EV}/deploy.json`))).toMatchObject({ success: true });
     expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ exitCode: 0 });
     expect(existsSync(join(d.ws, EV, 'deploy.json'))).toBe(true);
+  });
+
+  it('M-3: a protected file changed on the default branch after verify: the refusal says to merge the default branch; after the merge it deploys', () => {
+    const p = pipeline('w3-main-moved');
+    expect(toVerified(p).stage).toBe('deploy');
+    const m = join(p.dir, 'mainclone');
+    sh(p.dir, `git clone -q -b main "${p.origin}" "${m}" && cd "${m}" && git config user.email h@h && git config user.name h && echo '# rules' > CLAUDE.md && git add -A && git commit -qm 'main: add CLAUDE.md' && git push -q origin main`);
+    refused(p, p.job('deploy', LABELED));
+    const merge = (c: string) => /merge the default branch \(main\) into factory\/issue-1/i.test(c);
+    expect(comments(p).some(merge)).toBe(true);
+    // The run job no longer announces stage deploy for that tip (no wasted environment approvals).
+    const n = comments(p).filter(merge).length;
+    const j = p.job('run', COMMENT);
+    expect(j.stage, j.out).toBe('');
+    expect(comments(p).filter(merge).length).toBe(n + 1);
+    p.human('git fetch -q origin main && git merge -q --no-ff --no-commit origin/main');
+    const j2 = p.job('run', COMMENT);
+    expect(j2.stage, j2.out).toBe('deploy');
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).toBe(0);
   });
 });
 

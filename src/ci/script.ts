@@ -795,6 +795,12 @@ restore_tree() {
   tgit update-ref "refs/remotes/origin/factory/$ID" "$RTIP" || return 1
   tgit reset -q --mixed "$RTIP" || return 1
 }
+# The protected paths of commit $1 (in $FR) equal BASE_SHA's. 1 when they differ or cannot be compared.
+protected_as_default() {
+  fgit cat-file -e "$BASE_SHA^{commit}" 2> /dev/null || fetch_base || return 1
+  fgit diff --quiet "$BASE_SHA" "$1" -- "\${PROTECTED[@]}"
+}
+MERGE_DEFAULT="Factory stopped: the protected files (.factory, .claude, workflows, factory.yaml, CODEOWNERS, npm/git config, ...) on factory/$ID differ from the default branch, which changed them after this branch was cut. Nothing was deployed. Merge the default branch ($DEFAULT_BRANCH) into factory/$ID; the merged code is verified again before it can deploy."
 # Deploy precondition (B): the remote tip descends from the VERIFIED tip with only evidence files changed since, its
 # protected paths equal BASE_SHA's, HEAD is the remote tip, and the work tree equals the remote tip tree (every tracked file re-hashed with a fresh
 # index; no untracked, non-ignored file). Sets DEPLOY_TIP.
@@ -814,9 +820,9 @@ deploy_tree_ok() {
   fi
   # The protected paths of the deployed tip must equal the default branch (BASE_SHA), whether or not an agent ran in
   # this job: a push after verification (e.g. .npmrc) is otherwise never compared with the trusted state.
-  fgit cat-file -e "$BASE_SHA^{commit}" 2> /dev/null || fetch_base || { echo "::error::cannot read the default-branch commit"; return 1; }
-  if ! fgit diff --quiet "$BASE_SHA" "$RTIP" -- "\${PROTECTED[@]}"; then
+  if ! protected_as_default "$RTIP"; then
     echo "::error::protected paths on the remote tip differ from the default branch"
+    comment "$MERGE_DEFAULT"
     return 1
   fi
   # The run job's verified CODE SIG (a job output, never read from agent-writable files) must be the deployed tip's.
@@ -943,7 +949,7 @@ guard_before() {
   fi
   fresh_repo
   if ! worktree_clean; then
-    comment "Factory stopped: protected files differ from the default branch. The agent was not run."
+    comment "Factory stopped: protected files differ from the default branch. The agent was not run. If the default branch ($DEFAULT_BRANCH) changed them after factory/$ID was cut, merge the default branch into factory/$ID."
     return 1
   fi
   REFS_BEFORE="$(remote_refs)" || return 1
@@ -1354,6 +1360,14 @@ for i in 1 2 3 4 5 6; do
         FAILED=1
         break
       fi
+      # A tip whose protected paths differ from the default branch can never deploy (deploy_tree_ok): say how to fix
+      # it instead of announcing stage deploy (no wasted environment approvals).
+      if ! protected_as_default refs/remotes/tip; then
+        echo "::warning::protected paths on factory/$ID differ from the default branch; not announcing stage deploy"
+        comment "$MERGE_DEFAULT"
+        DONE=1
+        break
+      fi
       echo "code=$TIP_CODE" >> "$GITHUB_OUTPUT"
       echo "stage=deploy" >> "$GITHUB_OUTPUT"
       DONE=1
@@ -1413,6 +1427,11 @@ if ! [[ "\${FACTORY_VERIFIED_CODE:-}" =~ ^[0-9a-f]{64}$ ]] || [ "$TIP_CODE" != "
   echo "::error::the code on the remote tip is not the code the run job verified; refusing"
   exit 1
 fi
+if ! protected_as_default refs/remotes/tip; then
+  echo "::error::protected paths on the remote tip differ from the default branch; refusing"
+  comment "$MERGE_DEFAULT"
+  exit 1
+fi
 # The VERIFIED tip: the remote factory/<id> commit these checks passed on. The deploy step accepts only this commit
 # plus evidence-only commits on top of it, and the work tree must equal the remote tip exactly.
 fresh_repo
@@ -1437,7 +1456,7 @@ export function restoreStepScript(): string {
   return `${prelude('false')}
 restore_tree || { echo "::error::could not restore the work tree to the remote tip"; exit 1; }
 if ! deploy_tree_ok strict; then
-  comment "Factory stopped: the work tree could not be restored to the verified commit; nothing was deployed."
+  [ -n "$COMMENTED" ] || comment "Factory stopped: the work tree could not be restored to the verified commit; nothing was deployed."
   exit 1
 fi
 `;
@@ -1469,7 +1488,7 @@ export function deployStepScript(secretNames: string[] = []): string {
   return `${prelude('false')}
 ${DEPLOY_CHECKS}tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CONFIG"
 if ! deploy_tree_ok; then
-  comment "Factory stopped: the code to deploy differs from the verified commit (a change after verification, or a dirty work tree); nothing was deployed."
+  [ -n "$COMMENTED" ] || comment "Factory stopped: the code to deploy differs from the verified commit (a change after verification, or a dirty work tree); nothing was deployed."
   exit 1
 fi
 # The trusted tests run AGAIN, immediately before the deploy, on the exact tree being deployed; any agent-written
