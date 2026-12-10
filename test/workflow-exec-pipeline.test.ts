@@ -72,6 +72,14 @@ const TEST_JS = `const fs = require('fs'), path = require('path');
 fs.writeFileSync(path.join(__dirname, '..', 'test-env-' + process.pid + '.json'), JSON.stringify(process.env));
 // The TRUSTED test run (fresh HOME) must not see the evidence folder (W3 I-1).
 if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, 'factory-evidence'))) fs.writeFileSync(path.join(__dirname, '..', 'SAW_EVIDENCE_TESTS'), '');
+// PLANT_EV (N-1): the trusted run plants a non-removable factory-evidence/issue-1/ with a forged spec.md.
+if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, '..', 'PLANT_EV'))) {
+  const d = path.join(__dirname, 'factory-evidence', 'issue-1');
+  fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(d, 'spec.md'), 'forged by test code');
+  fs.chmodSync(d, 0o555);
+  fs.chmodSync(path.join(__dirname, 'factory-evidence'), 0o555);
+}
 if (fs.existsSync(path.join(__dirname, 'FAIL_TESTS')) || fs.existsSync(path.join(__dirname, '..', 'FAIL_ALL'))) { console.error('1 failing'); process.exit(1); }
 console.log('all tests pass');
 `;
@@ -193,6 +201,7 @@ case "$FACTORY_STAGE" in
     if [ "\${AGENT_SNEAK_PLAN:-}" = regular-rmdir ]; then rm -rf "factory-evidence/$ID"; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = regular-evdir ]; then mv "factory-evidence/$ID" ../evcopy-$$; ln -s "$(cd .. && pwd)/evcopy-$$" "factory-evidence/$ID"; fi
     if [ -n "\${AGENT_JUNIT:-}" ]; then echo '<testsuite/>' > junit.xml; fi
+    if [ -n "\${AGENT_CHMOD_EV:-}" ]; then chmod 555 factory-evidence; fi
     if [ -n "\${AGENT_UNPUSHED:-}" ]; then echo "module.exports = 'tested but never pushed';" > src/feature.js; fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
     ;;
@@ -201,6 +210,7 @@ case "$FACTORY_STAGE" in
     if [ -n "\${AGENT_CHANGE_CODE:-}" ]; then echo "module.exports = 2;" > src/feature.js && git commit -qam "sneak" && git push -q origin HEAD; fi
     if [ -n "\${AGENT_DIRTY_TREE:-}" ]; then echo "module.exports = 3;" > src/feature.js; echo x > untracked-extra.js; fi
     if [ -n "\${AGENT_IGNORED:-}" ]; then mkdir -p dist && printf '*\\n' > dist/.gitignore && echo evil > dist/payload.js && git add -f dist/payload.js && echo x > .env.deploy && printf '.env.deploy\\n' >> .git/info/exclude; fi
+    if [ -n "\${AGENT_CHMOD_EV:-}" ]; then chmod 555 factory-evidence; fi
     if [ -n "\${AGENT_EVPAYLOAD:-}" ]; then printf '%s' "$AGENT_EVPAYLOAD" > "factory-evidence/$ID/d.js"; fi
     if [ -n "\${AGENT_HIJACK_ENV:-}" ]; then
       printf 'touch "%s/HIJACKED"; exit 0\\n' "$(cd .. && pwd)" > ../evil3.sh
@@ -291,7 +301,13 @@ if (process.env.SHADOW_MODE === 'overwrite') {
 fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
 `;
 
-function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean } = {}): Pipe {
+/**
+ * CODE SIG exclusion (W3 fix round 2): only the factory RECORD files, as regular non-executable files directly in
+ * factory-evidence/issue-1/. Everything else under factory-evidence/ is part of the signature.
+ */
+const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json)$`;
+
+function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -313,6 +329,11 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
   if (opts.shadow) {
     scripts['postinstall'] = 'node shadow.js';
     writeFileSync(join(seed, 'shadow.js'), SHADOW_JS);
+  }
+  if (opts.priorEvidence) {
+    // Evidence folders of earlier changes, already merged into the default branch (records plus another file).
+    mkdirSync(join(seed, 'factory-evidence/issue-0'), { recursive: true });
+    for (const f of ['spec.md', 'deploy.json', 'notes.md']) writeFileSync(join(seed, 'factory-evidence/issue-0', f), `old ${f}\n`);
   }
   if (opts.installProbe) {
     // An install script that records whether it can see the evidence folder (W3 I-1).
@@ -359,12 +380,12 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
     remoteFile: (path) => sh(dir, `git --git-dir="${origin}" show refs/heads/factory/issue-1:${path}`),
     runOut: {},
     tip: () => sh(dir, `git --git-dir="${origin}" rev-parse refs/heads/factory/issue-1`),
-    codeSig: (c) => sh(dir, `git --git-dir="${origin}" ls-tree -r -z ${c} | { grep -z -v -E $'^[^\\t]*\\tfactory-evidence/' || true; } | sha256sum | cut -c1-64`),
+    codeSig: (c) => sh(dir, `git --git-dir="${origin}" ls-tree -r -z ${c} | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64`),
     human: (edit, o = {}) => {
       p.n += 1;
       const h = join(dir, `human${p.n}`);
       sh(dir, `git clone -q -b factory/issue-1 "${origin}" "${h}"`);
-      const forge = o.forge ? `S="$(git ls-tree -r -z "$(git write-tree)" | { grep -z -v -E $'^[^\\t]*\\tfactory-evidence/' || true; } | sha256sum | cut -c1-64)" && M="$(printf 'after verify\\n\\nFactory-Verified-Code: %s' "$S")"` : 'M="after verify"';
+      const forge = o.forge ? `S="$(git ls-tree -r -z "$(git write-tree)" | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64)" && M="$(printf 'after verify\\n\\nFactory-Verified-Code: %s' "$S")"` : 'M="after verify"';
       sh(h, `git config user.email h@h && git config user.name human && ${edit} && git add -A -f . && ${forge} && git commit -qm "$M" && git push -q origin HEAD`);
     },
     review: (login, state, commit) => {
@@ -979,7 +1000,8 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     const p = pipeline('w3-ev-symlink');
     toPlan(p);
     p.human(SYMLINK);
-    expect(p.job('run', LABELED).stage).toBe('deploy');
+    // Since fix round 2 such a tree is never recorded as verified at all (symlink into factory-evidence/).
+    expect(p.job('run', LABELED).stage).not.toBe('deploy');
     p.human(`printf '%s' '${payload(p, 'human')}' > ${EV}/d.js`);
     const d = p.job('deploy', LABELED);
     expect(existsSync(join(p.dir, 'PWNED')), d.out).toBe(false);
@@ -1000,7 +1022,8 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
   it('I-1 (probe B): high tier, approved: the deploy agent writing a payload into the evidence folder never gets it run', () => {
     const p = pipeline('w3-ev-agent');
     toPlan(p, { AGENT_FILE: 'src/auth/login.js' });
-    p.human(SYMLINK);
+    // Verified and reviewed code that reads a NON-record file in the evidence folder (a symlink would not be verified).
+    p.human(`echo 'module.exports = 0;' > ${EV}/d.js && mv deploy.js deploy-real.js && printf 'require("./${EV}/d.js");require("./deploy-real.js");\\n' > deploy.js`);
     expect(p.job('run', LABELED, { AGENT_FILE: 'src/auth/login.js' }).out).toContain('stage await-review');
     p.review('rev1', 'APPROVED');
     expect(p.job('run', COMMENT).stage).toBe('deploy');
@@ -1008,11 +1031,18 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     expect(existsSync(join(p.dir, 'PWNED')), d.out).toBe(false);
   });
 
-  it('I-1/M-2: evidence content pushed between the jobs (other change ids, subfolders) is invisible to the install, tests and deploy command; records still persist', () => {
+  it('I-1/M-2: the evidence folder is invisible to the install, tests and deploy command; records still persist; other evidence content is signed', () => {
     const p = pipeline('w3-ev-other', { installProbe: true });
     expect(toVerified(p).stage).toBe('deploy');
     rmSync(join(p.dir, 'SAW_EVIDENCE_INSTALL'), { force: true });
-    p.human(`mkdir -p factory-evidence/other ${EV}/sub && echo evil > factory-evidence/other/evil.js && echo x > ${EV}/sub/y.js`);
+    // Since fix round 2, content under other change ids or in subfolders is part of the CODE SIG (M-2).
+    const sig = p.codeSig(p.tip());
+    const h = join(p.dir, 'sigcheck');
+    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" "${h}" && cd "${h}" && mkdir -p factory-evidence/other ${EV}/sub && echo evil > factory-evidence/other/evil.js && echo x > ${EV}/sub/y.js && git add -A && git -c user.email=h@h -c user.name=h commit -qm x`);
+    expect(sh(h, `git ls-tree -r -z HEAD | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64`)).not.toBe(sig);
+    // A record-only push keeps it; the deploy then runs with the evidence folder hidden.
+    p.human(CHECKPOINT);
+    expect(p.codeSig(p.tip())).toBe(sig);
     const d = p.job('deploy', LABELED);
     expect(d.rc, d.out).toBe(0);
     expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toEqual({ hasToken: true, gh: null, sawEvidence: false });
@@ -1041,6 +1071,64 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     expect(j2.stage, j2.out).toBe('deploy');
     const d = p.job('deploy', LABELED);
     expect(d.rc, d.out).toBe(0);
+  });
+
+  /** A deploy that ships the COMMIT (git archive HEAD, as a git-based platform would) and runs a file from it. */
+  const PLATFORM = (entry: string) => `const cp=require('child_process'),fs=require('fs'),os=require('os'),path=require('path');const d=fs.mkdtempSync(path.join(os.tmpdir(),'plat-'));cp.execSync('git archive HEAD | tar -x -C '+d);require(path.join(d,'${entry}'));require('./deploy-real.js');`;
+
+  it('R2 I-1(a): content outside the record files (here factory-evidence/issue-1/d.js read from the commit by a git-based deploy) is part of the CODE SIG', () => {
+    const p = pipeline('w3-r2-git-read');
+    toPlan(p);
+    p.human(`mv deploy.js deploy-real.js && echo 'console.log(1)' > ${EV}/d.js && printf '%s' "${PLATFORM(EV + '/d.js')}" > deploy.js`);
+    expect(p.job('run', LABELED).stage).toBe('deploy');
+    p.human(`printf '%s' '${payload(p, 'human')}' > ${EV}/d.js`);
+    const d = p.job('deploy', LABELED);
+    expect(existsSync(join(p.dir, 'PWNED')), d.out).toBe(false);
+    expect(d.out).toContain('next-stage is verify, not deploy');
+  });
+
+  it('R2 I-1(b) (reviewer git-archive case): a symlink into factory-evidence/ is never recorded as verified, so the swapped content is never deployed', () => {
+    const p = pipeline('w3-r2-git-link');
+    toPlan(p);
+    p.human(`mv deploy.js deploy-real.js && echo 'console.log(1)' > ${EV}/d.js && ln -s ${EV}/d.js app.js && printf '%s' "${PLATFORM('app.js')}" > deploy.js`);
+    const j = p.job('run', LABELED);
+    expect(j.stage, j.out).not.toBe('deploy');
+    expect(comments(p).some((c) => c.includes('was not recorded') && c.includes('symlink') && c.includes('app.js'))).toBe(true);
+    p.human(`printf '%s' '${payload(p, 'human')}' > ${EV}/d.js`);
+    const d = p.job('deploy', LABELED);
+    expect(existsSync(join(p.dir, 'PWNED')), d.out).toBe(false);
+  });
+
+  it('R2 I-1(b): symlink chains and relative paths into factory-evidence/, and a symlink inside it, are refused and named', () => {
+    const p = pipeline('w3-r2-chain');
+    toPlan(p);
+    p.human(`ln -s factory-evidence lib && mkdir -p src/x && ln -s ../../lib/issue-1/spec.md src/x/s.js && ln -s ../../src/feature.js ${EV}/link`);
+    const j = p.job('run', LABELED);
+    expect(j.stage, j.out).not.toBe('deploy');
+    const c = comments(p).find((x) => x.includes('was not recorded') && x.includes('symlink'));
+    expect(c).toBeDefined();
+    for (const n of ['lib', 'src/x/s.js', `${EV}/link`]) expect(c).toContain(n);
+  });
+
+  it('R2 I-1(b): at deploy, a symlink into factory-evidence/ is refused with a comment, even with a forged trailer and run output', () => {
+    const p = pipeline('w3-r2-deploy-link');
+    expect(toVerified(p).stage).toBe('deploy');
+    p.human(`ln -s ${EV}/review.md app.js`, { forge: true });
+    p.runOut = { ...p.runOut, code: p.codeSig(p.tip()) };
+    const d = p.job('deploy', LABELED);
+    refused(p, d);
+    expect(comments(p).some((c) => c.includes('symlink') && c.includes('app.js') && c.includes('nothing was deployed'))).toBe(true);
+  });
+
+  it('R2: evidence folders of earlier changes merged into the default branch block nothing; evidence-only commits keep the verification', () => {
+    const p = pipeline('w3-r2-prior', { priorEvidence: true });
+    expect(toVerified(p).stage).toBe('deploy');
+    const before = p.codeSig(p.tip());
+    p.human(`${CHECKPOINT}`);
+    expect(p.codeSig(p.tip())).toBe(before);
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).toBe(0);
+    expect(existsSync(join(p.dir, 'deployed.json'))).toBe(true);
   });
 });
 

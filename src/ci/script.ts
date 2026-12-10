@@ -381,6 +381,7 @@ REVOKE_TEXT=""
 TESTS_RAN=""
 TESTED_SIG=""
 TESTS_FAILED=""
+LINKS_BAD=""
 SYNC_FAILED=""
 DISCARDED=""
 PERSIST_VCODE=""
@@ -417,11 +418,31 @@ fetch_base() {
 prot_sig() {
   fgit ls-tree -r -z "$1" | { grep -z -E "$PROTECTED_RE" || true; } | tr '\\0' '\\n'
 }
-# CODE SIG of a commit (in $FR): sha256 of its full ls-tree -r -z records outside factory-evidence/ (paths, modes and
-# blob ids of every other file), so evidence-only commits keep it and any code, config or protected-file change moves it.
+# CODE SIG of a commit (in $FR): sha256 of its full ls-tree -r -z records (paths, modes and blob ids) EXCEPT the
+# factory record files, i.e. only regular non-executable files with a known record name directly in
+# factory-evidence/<this change id>/. Everything else under factory-evidence/ (other names, subfolders, other change
+# ids, symlinks, mode changes) is part of the signature, so content verified code could reach there cannot change
+# after verification without moving the signature, while evidence-only factory commits keep it.
+RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json'
 code_sig() {
+  local idre="\${ID//./\\\\.}"
   fgit cat-file -e "$1^{commit}" 2> /dev/null || return 1
-  fgit ls-tree -r -z "$1" | { grep -z -v -E $'^[^\\t]*\\tfactory-evidence/' || true; } | sha256sum | cut -c1-64
+  fgit ls-tree -r -z "$1" | { grep -z -v -E "^100644 blob [0-9a-f]+"$'\\t'"factory-evidence/$idre/($RECORD_NAMES)\\$" || true; } | sha256sum | cut -c1-64
+}
+# Symlinks of commit $1 (in $FR) that resolve into factory-evidence/ (chains and relative paths followed lexically,
+# component by component; an absolute target, or one leaving the repository, counts when it names factory-evidence),
+# and every symlink inside factory-evidence/. Prints the offending paths (at most 10, sanitised); empty when none.
+ev_links() {
+  local meta path mode type blob
+  if ! fgit cat-file -e "$1^{commit}" 2> /dev/null; then
+    echo "(commit-unreadable)"
+    return 0
+  fi
+  while IFS=$'\\t' read -r -d '' meta path; do
+    read -r mode type blob <<< "$meta"
+    [ "$mode" = 120000 ] || continue
+    printf '%s\\0%s\\0' "$path" "$(fgit cat-file blob "$blob")"
+  done < <(fgit ls-tree -r -z "$1") | node -e 'const b=require("fs").readFileSync(0,"utf8").split("\\0");const L=new Map();for(let i=0;i+1<b.length;i+=2)L.set(b[i],b[i+1]);const E="factory-evidence";const into=(p,t)=>{if(t.startsWith("/"))return t.split("/").includes(E);let todo=t.split("/"),cur=p.split("/").slice(0,-1),hops=0;while(todo.length){const c=todo.shift();if(c===""||c===".")continue;if(c===".."){if(cur.length===0)return todo.includes(E);cur.pop();continue}cur.push(c);if(cur[0]===E)return true;const k=cur.join("/");if(L.has(k)){if(++hops>40)return true;const t2=L.get(k);cur.pop();if(t2.startsWith("/"))return t2.split("/").includes(E);todo=t2.split("/").concat(todo)}}return false};const bad=[];for(const [p,t] of L)if(p===E||p.startsWith(E+"/")||into(p,t))bad.push(p.replace(/[^A-Za-z0-9._\\/-]/g,"?"));process.stdout.write(bad.slice(0,10).join(" "))'
 }
 # Value of the newest Factory-Verified-Code trailer reachable from $1 (in $FR; topological order, so a descendant always
 # wins): a CODE SIG, or none (also when no commit carries one or its value is malformed). Every trusted persist commit
@@ -698,9 +719,17 @@ sync_to_pushed() {
 # code equals it (no tested-but-unpushed and no pushed-but-untested code); empty otherwise (nothing is recorded).
 tested_code() {
   TESTED_SIG=""
+  LINKS_BAD=""
   fetch_tip || { echo "::warning::cannot read the remote tip; the verification is not recorded"; return 0; }
   if ! worktree_code_is "$RTIP"; then
     echo "::warning::the tested work tree differs from the code on the remote branch (uncommitted, unpushed or unpulled code); the verification is not recorded"
+    return 0
+  fi
+  # A symlink into factory-evidence/ (or inside it) would let verified code reach content outside the signature's
+  # reach or a record file: such a tree is never recorded as verified (LINKS_BAD names them for the PR comment).
+  LINKS_BAD="$(ev_links "$RTIP")"
+  if [ -n "$LINKS_BAD" ]; then
+    echo "::warning::symlinks into or inside factory-evidence/: $LINKS_BAD; the verification is not recorded"
     return 0
   fi
   TESTED_SIG="$(code_sig "$RTIP")" || TESTED_SIG=""
@@ -805,7 +834,7 @@ MERGE_DEFAULT="Factory stopped: the protected files (.factory, .claude, workflow
 # protected paths equal BASE_SHA's, HEAD is the remote tip, and the work tree equals the remote tip tree (every tracked file re-hashed with a fresh
 # index; no untracked, non-ignored file). Sets DEPLOY_TIP.
 deploy_tree_ok() {
-  local idx outside others=(--exclude-standard)
+  local idx outside links others=(--exclude-standard)
   # strict: no untracked file at all, ignored ones included (the restore step, before deps creates node_modules).
   if [ "\${1:-}" = strict ]; then others=(); fi
   DEPLOY_TIP=""
@@ -828,6 +857,12 @@ deploy_tree_ok() {
   # The run job's verified CODE SIG (a job output, never read from agent-writable files) must be the deployed tip's.
   if [ "$(code_sig "$RTIP")" != "$FACTORY_VERIFIED_CODE" ]; then
     echo "::error::the code on the remote tip is not the code the run job verified"
+    return 1
+  fi
+  links="$(ev_links "$RTIP")"
+  if [ -n "$links" ]; then
+    echo "::error::the tree to deploy has symlinks into or inside factory-evidence/: $links"
+    comment "Factory stopped: the tree to deploy has a symlink that resolves into factory-evidence/, or a symlink inside it ($links); code must not reach the evidence folder, so nothing was deployed. Remove it and push again (the change is then verified again)."
     return 1
   fi
   [ "$(tgit rev-parse HEAD)" = "$RTIP" ] || { echo "::error::HEAD differs from the verified commit's remote tip"; return 1; }
@@ -1272,7 +1307,8 @@ run_harness() {
   REWIND_PENDING=""
   # A verify run whose verification could not be recorded says why (the next iteration repeats verify).
   if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
-    if [ -n "$TESTS_FAILED" ]; then why="the trusted tests failed (see factory-evidence/$ID/test-output.txt)"
+    if [ -n "\${LINKS_BAD:-}" ]; then why="the tree has a symlink that resolves into factory-evidence/, or a symlink inside it ($LINKS_BAD); remove it (code must not reach the evidence folder) and push again"
+    elif [ -n "$TESTS_FAILED" ]; then why="the trusted tests failed (see factory-evidence/$ID/test-output.txt)"
     elif [ -n "$SYNC_FAILED" ] || [ -z "$TESTED_SIG" ]; then why="the work tree could not be brought to, or compared with, the code pushed to factory/$ID"
     else why="code was pushed during the verify run, so the tested code is no longer the code on factory/$ID; comment /factory to verify the new code"; fi
     comment "Factory: the verification of stage verify was not recorded: $why."
