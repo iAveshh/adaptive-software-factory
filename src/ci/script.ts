@@ -709,11 +709,17 @@ persist_evidence() {
     [ -n "$n" ] || continue
     case " $changed " in *" $n "*) ;; *) changed="$changed $n" ;; esac
   done < <(fgit diff --name-only "$ref" "$base" -- "$EV/" | { grep -E "^$EV/[^/]+\$" || true; })
+  # Without the pre-run tip a change to spec.md or plan.md cannot be seen: both are named, so their approvals go stale.
+  if [ -n "$lost" ]; then
+    for n in spec.md plan.md; do
+      case " $changed " in *" $n "*) ;; *) changed="$changed $n" ;; esac
+    done
+  fi
   tree="$(GIT_INDEX_FILE="$idx" fgit write-tree)" || return 1
   # Nothing to persist AND the remote did not move since the pre-run tip: no commit. When the remote moved (agent
   # pushes), a trusted commit is always created on top, so the pushed range is covered with the real date.
   PERSIST_VCODE="$vcode"
-  if [ "$tree" = "$(fgit rev-parse "$base^{tree}")" ] && [ -z "$changed" ] && [ -z "$lost" ] && [ "$base" = "$ref" ] && [ "$(verified_trailer "$base")" = "$vcode" ]; then
+  if [ "$tree" = "$(fgit rev-parse "$base^{tree}")" ] && [ -z "$changed" ] && [ "$base" = "$ref" ] && [ "$(verified_trailer "$base")" = "$vcode" ]; then
     PERSISTED="$base"
     return 0
   fi
@@ -1551,8 +1557,8 @@ tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CON
 export function predeployScript(): string {
   return `${prelude('false')}
 # FIRST: with deploy.approval: environment, an environment without required reviewers approves nothing, so refuse.
-if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG"; then
-  comment "Factory stopped: nothing was deployed. The deploy environment has no required reviewers, or its protection rules could not be read (see the workflow logs). Add required reviewers to the environment, or set deploy.approval: label in factory.yaml on the default branch."
+if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG" --environment="\${FACTORY_JOB_ENVIRONMENT:-}"; then
+  comment "Factory stopped: nothing was deployed (see the workflow logs). Either the deploy environment has no required reviewers or its protection rules could not be read: add required reviewers to it, or set deploy.approval: label in factory.yaml on the default branch. Or deploy.environment changed since the workflow was installed: re-run the factory install and commit the workflow."
   exit 1
 fi
 ${DEPLOY_CHECKS}# The code these checks passed on must be the code the run job verified (needs.run.outputs.code): a push between the

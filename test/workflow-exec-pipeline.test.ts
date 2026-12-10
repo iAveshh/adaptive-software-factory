@@ -111,7 +111,7 @@ if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepositor
 if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: add a feature\\n\\nplease');
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/events$/.test(a[1])) out([S.events]);
 // The deploy environment's protection rules; envRules null: the API call fails.
-if (k === 'api repos/o/r/environments/staging') { if (S.envRules === null) process.exit(1); out({ name: 'staging', protection_rules: S.envRules }); }
+if (a.length === 2 && a[0] === 'api' && /^repos\\/o\\/r\\/environments\\/[^/]+$/.test(a[1])) { if (S.envRules === null) process.exit(1); out({ name: 'staging', protection_rules: S.envRules }); }
 if (a[0] === 'api' && /\\/collaborators\\/[^/]+\\/permission$/.test(a[1])) {
   const login = a[1].split('/')[4];
   if (!(login in S.perms)) process.exit(1);
@@ -441,6 +441,7 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
         for (const [k, v] of Object.entries((step['env'] ?? {}) as Record<string, string>)) {
           const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (m) cur[k] = outputs[m[1]!]?.[m[2]!] ?? '';
+          if (k === 'FACTORY_JOB_ENVIRONMENT') cur[k] = String(v);
           const n = /^\$\{\{ needs\.run\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (n) cur[k] = p.runOut[n[1]!] ?? '';
         }
@@ -1322,6 +1323,22 @@ describe('deploy approval by environment (default): the environment must have re
   });
 });
 
+describe('the job environment is fixed at install, factory.yaml is read at run time', { timeout: 240_000 }, () => {
+  it('deploy.environment changed without a re-install: refused, although the newly configured environment has reviewers', () => {
+    const p = pipeline('env-renamed');
+    // The default branch now says production (the stub gives every environment a reviewer rule); the installed
+    // workflow still runs the deploy job in staging.
+    sh(join(p.dir, 'seed'), `sed -i 's/environment: staging/environment: production/' factory.yaml && git commit -qam rename && git push -q origin main`);
+    const j3 = toVerified(p);
+    expect(j3.stage, j3.out).toBe('deploy');
+    const d = p.job('deploy', LABELED);
+    refusedDeploy(p, d);
+    expect(d.out).toContain('re-run the factory install');
+    expect(d.out).not.toContain('--- harness');
+    expect((p.gh()['comments'] as string[]).some((c) => c.includes('re-run the factory install'))).toBe(true);
+  });
+});
+
 describe('an unfetchable pre-run tip', { timeout: 240_000 }, () => {
   it('the verification is not recorded: the range since the run began cannot be checked for forged trailers', () => {
     const p = pipeline('lost-tip');
@@ -1337,6 +1354,15 @@ describe('an unfetchable pre-run tip', { timeout: 240_000 }, () => {
     expect(existsSync(`${p.log}.lost`)).toBe(true);
     const comments = p.gh()['comments'] as string[];
     expect(comments.some((c) => c.includes('was not recorded') && c.includes('Factory-Verified-Code')), j3.out).toBe(true);
+    // The persist commit of that run: no verification record, and spec and plan named so their approvals go stale.
+    const msg = sh(p.dir, `git --git-dir="${p.origin}" log -1 --format=%B refs/heads/factory/issue-1`);
+    expect(msg).toContain('factory: evidence for issue-1 (verify)');
+    expect(msg).toContain('Factory-Verified-Code: none');
+    expect(msg).toMatch(/^Factory-Evidence-Changed:.* spec\.md( |$)/m);
+    expect(msg).toMatch(/^Factory-Evidence-Changed:.* plan\.md( |$)/m);
+    expect(j3.stage, j3.out).toBe('');
+    expect(j3.out).not.toContain('stage=deploy');
+    expect(j3.out).toContain('stage await-spec-approval');
   });
 });
 

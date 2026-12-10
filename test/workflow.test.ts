@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -250,6 +251,21 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
 });
 
 describe('jobs', () => {
+  it('predeploy hands deploy-gate the environment the job was rendered with, whatever characters the name has', () => {
+    for (const name of ['staging', `-eu west/"prod" $(touch /nonexistent/x) 'q' \\ #: [a] {b}`]) {
+      const d = render(mk({ deploy: { adapter: 'command', command: 'x', environment: name } }))['jobs']['deploy'];
+      const pre = (d.steps as Obj[]).find((s) => s['id'] === 'predeploy')!;
+      expect(d['environment']).toBe(name);
+      expect(pre['env']['FACTORY_JOB_ENVIRONMENT']).toBe(name);
+      const line = String(pre['run']).split('\n').find((l) => l.includes('tcli deploy-gate'))!;
+      // The line, executed: the name reaches the CLI as ONE argument, unchanged and never evaluated.
+      const script = `tcli() { printf '%s\\0' "$@"; }\n${line}\n:; fi`;
+      const r = spawnSync('bash', ['-euc', script], { encoding: 'utf8', env: { ...process.env, FACTORY_JOB_ENVIRONMENT: name, GITHUB_REPOSITORY: 'o/r', FACTORY_CONFIG: 'c' } });
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout.split('\0')).toContain(`--environment=${name}`);
+    }
+  });
+
   it('deploy needs run, is gated on stage output, and uses the protected environment', () => {
     const d = wf['jobs']['deploy'];
     expect(d['needs']).toBe('run');

@@ -278,7 +278,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
           ...prepSteps(config, adapter, false),
           // Trusted checks FIRST (no secrets): the stage must be deploy and the evidence complete; outputs the
           // verified remote tip.
-          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_CODE: VERIFIED_CODE }, run: predeployScript() },
+          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_CODE: VERIFIED_CODE, FACTORY_JOB_ENVIRONMENT: config.deploy.environment }, run: predeployScript() },
           // The agent runs only to record a missing pre-deploy checkpoint; it never runs the deploy.
           deployAgent,
           // Trusted (no deploy secrets): the tree := the verified remote tip, with no untracked or ignored file.

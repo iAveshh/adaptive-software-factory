@@ -254,18 +254,18 @@ describe('deploy-gate', () => {
   });
 
   /** Runs the subcommand with a stub gh (pinned through FACTORY_GH) that prints `body` and exits `code`. */
-  async function gate(body: string, code = 0, approval = ''): Promise<{ rc: number; out: string }> {
+  async function gate(body: string, code = 0, approval = '', jobEnv: string | null = 'staging', environment = 'staging'): Promise<{ rc: number; out: string }> {
     const dir = mkdtempSync(join(tmpdir(), 'gate-'));
     dirs.push(dir);
     writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncat <<'EOF'\n${body}\nEOF\nexit ${code}\n`);
     chmodSync(join(dir, 'gh'), 0o755);
-    writeFileSync(join(dir, 'factory.yaml'), `client: acme\nharness: claude-code\nstack:\n  language: ts\n  testCommand: npm test\ncodeHost:\n  kind: github\n  defaultBranch: main\ndeploy:\n  adapter: command\n  command: x\n  environment: staging\n${approval}`);
+    writeFileSync(join(dir, 'factory.yaml'), `client: acme\nharness: claude-code\nstack:\n  language: ts\n  testCommand: npm test\ncodeHost:\n  kind: github\n  defaultBranch: main\ndeploy:\n  adapter: command\n  command: x\n  environment: ${JSON.stringify(environment)}\n${approval}`);
     vi.stubEnv('FACTORY_GH', join(dir, 'gh'));
     let out = '';
     const grab = (s: unknown): boolean => { out += String(s); return true; };
     vi.spyOn(process.stdout, 'write').mockImplementation(grab);
     vi.spyOn(process.stderr, 'write').mockImplementation(grab);
-    const rc = await main(['deploy-gate', '--repo', 'o/r', '--config', join(dir, 'factory.yaml')]);
+    const rc = await main(['deploy-gate', '--repo', 'o/r', '--config', join(dir, 'factory.yaml'), ...(jobEnv === null ? [] : [`--environment=${jobEnv}`])]);
     vi.restoreAllMocks();
     return { rc, out };
   }
@@ -286,6 +286,26 @@ describe('deploy-gate', () => {
     expect(r.rc).toBe(1);
     expect(r.out).toContain('"ok":false');
     expect(r.out).toContain('could not read');
+  });
+
+  it.each([
+    ['another environment (changed in factory.yaml without a re-install)', 'staging', 'production'],
+    ['no --environment', null, 'staging'],
+    ['an empty --environment', '', 'staging'],
+    ['a different case', 'Staging', 'staging'],
+  ])('blocks when the job runs in %s, even though the configured one has reviewers', async (_n, jobEnv, configured) => {
+    for (const approval of ['', '  approval: label\n']) {
+      const r = await gate(rules(reviewersRule), 0, approval, jobEnv, configured);
+      expect(r.rc, r.out).toBe(1);
+      expect(r.out).toContain('"ok":false');
+      expect(r.out).toContain('re-run the factory install');
+    }
+  });
+
+  it('accepts a name with odd characters when it matches', async () => {
+    const name = `-eu west/"prod" $(x) 'q' \\ #:`;
+    const r = await gate(rules(reviewersRule), 0, '', name, name);
+    expect(r.rc, r.out).toBe(0);
   });
 
   it('label mode passes without calling the API', async () => {
