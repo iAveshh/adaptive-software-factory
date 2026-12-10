@@ -250,7 +250,7 @@ describe('A4 high-tier human reviewer', async () => {
     expect(reviewApproved([r('rev1', 'APPROVED', '2'), r('rev2', 'CHANGES_REQUESTED', '1')], ['rev1', 'rev2'])).toBe(false);
     expect(reviewApproved([], ['rev1'])).toBe(false);
   });
-  it('W3 reviewApproved with current commits: only an approval of the current code counts; a stale one neither approves nor blocks', () => {
+  it('W3 reviewApproved with current commits: only an approval of the current code counts; a stale one is ignored (neither approves nor clears a block)', () => {
     const A = 'a'.repeat(40);
     const B = 'b'.repeat(40);
     const cur = new Set([A]);
@@ -259,10 +259,12 @@ describe('A4 high-tier human reviewer', async () => {
     expect(reviewApproved([r('rev1', 'APPROVED', '1', B)], ['rev1'], cur)).toBe(false);
     expect(reviewApproved([r('rev1', 'APPROVED', '1')], ['rev1'], cur)).toBe(false);
     expect(reviewApproved([r('rev1', 'APPROVED', '1', A)], ['rev1'], new Set())).toBe(false);
-    // A stale approval does not override the reviewer's earlier changes-requested into an approval...
+    // A stale approval does not turn the reviewer's earlier changes-requested into an approval...
     expect(reviewApproved([r('rev1', 'CHANGES_REQUESTED', '1', B), r('rev1', 'APPROVED', '2', B)], ['rev1'], cur)).toBe(false);
-    // ...but it no longer blocks another reviewer's current approval either (the reviewer's latest decision was approve).
-    expect(reviewApproved([r('rev2', 'CHANGES_REQUESTED', '1', B), r('rev2', 'APPROVED', '2', B), r('rev1', 'APPROVED', '3', A)], ['rev1', 'rev2'], cur)).toBe(true);
+    // ...and (M-6) does not clear it either: rev2's changes-requested still blocks rev1's current approval.
+    expect(reviewApproved([r('rev2', 'CHANGES_REQUESTED', '1', B), r('rev2', 'APPROVED', '2', B), r('rev1', 'APPROVED', '3', A)], ['rev1', 'rev2'], cur)).toBe(false);
+    // A CURRENT approval by rev2 does clear it.
+    expect(reviewApproved([r('rev2', 'CHANGES_REQUESTED', '1', B), r('rev2', 'APPROVED', '2', A), r('rev1', 'APPROVED', '3', A)], ['rev1', 'rev2'], cur)).toBe(true);
     expect(reviewApproved([r('rev2', 'CHANGES_REQUESTED', '1', B), r('rev1', 'APPROVED', '3', A)], ['rev1', 'rev2'], cur)).toBe(false);
   });
   it('validate-config fails when the high tier is configured and reviewers is empty', () => {

@@ -230,7 +230,7 @@ export async function authorisedApprovals(
  *
  * `currentCommits` (the workflow passes it): the commits whose CODE SIG equals the current tip's. An APPROVED review
  * counts only when its commitId is in that set; a stale approval (other code, missing or unfetchable commit) neither
- * approves nor blocks. Undefined: commits are not checked.
+ * approves nor clears that reviewer's earlier changes-requested (it is ignored). Undefined: commits are not checked.
  */
 export function reviewApproved(reviews: Review[], reviewers: string[], currentCommits?: ReadonlySet<string>): boolean {
   const allowed = new Set(reviewers.map((r) => r.toLowerCase()));
@@ -248,8 +248,10 @@ export function reviewApproved(reviews: Review[], reviewers: string[], currentCo
     const login = r.login.toLowerCase();
     if (r.login === '' || isBotLogin(r.login) || !allowed.has(login)) continue;
     const st = r.state.toUpperCase();
-    if (st === 'APPROVED' && currentCommits !== undefined && !(r.commitId !== undefined && currentCommits.has(r.commitId))) last.set(login, 'STALE');
-    else if (st === 'APPROVED' || st === 'CHANGES_REQUESTED' || st === 'DISMISSED') last.set(login, st);
+    // A stale approval (other code, no or unknown commit) is ignored: it neither approves nor clears the same
+    // reviewer's earlier changes-requested.
+    if (st === 'APPROVED' && currentCommits !== undefined && !(r.commitId !== undefined && currentCommits.has(r.commitId))) continue;
+    if (st === 'APPROVED' || st === 'CHANGES_REQUESTED' || st === 'DISMISSED') last.set(login, st);
   }
   const states = [...last.values()];
   return states.includes('APPROVED') && !states.includes('CHANGES_REQUESTED');
