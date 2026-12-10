@@ -1,5 +1,5 @@
-import { EXACT_SEMVER } from '../config/schema.js';
-import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI } from './claude-code.js';
+import { EXACT_SEMVER, type AgentEntry } from '../config/schema.js';
+import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI, oneSecret } from './claude-code.js';
 import type { HarnessAdapter, InstallFile } from './types.js';
 
 /**
@@ -57,6 +57,21 @@ function validatePrefix(p: string): string {
   return p;
 }
 
+function required(entry: AgentEntry, key: 'model' | 'baseUrl' | 'secret'): string {
+  const v = entry[key];
+  if (!v) throw new Error(`${key} is required for ${entry.auth}`);
+  return v;
+}
+
+/**
+ * Copilot on another provider's endpoint (bring your own key).
+ * UNVERIFIED(cp-byok): these three variables point Copilot CLI at an OpenAI-compatible endpoint.
+ */
+const byok = (entry: AgentEntry, baseUrl: string, secretName: string) =>
+  oneSecret('COPILOT_PROVIDER_API_KEY', secretName, false, {
+    COPILOT_PROVIDER_BASE_URL: baseUrl, COPILOT_MODEL: required(entry, 'model'),
+  });
+
 function frontmatterKey(block: string, key: string): boolean {
   return new RegExp(`^${key}:`, 'm').test(block);
 }
@@ -92,6 +107,23 @@ export const copilotAdapter: HarnessAdapter = {
       throw new Error('harnessVersion must be an exact semver version for the copilot harness');
     }
     return [`npm install -g @github/copilot@${v}`, 'copilot version'];
+  },
+
+  ciAuth(entry) {
+    switch (entry.auth) {
+      case 'copilot-licence':
+        return oneSecret('COPILOT_GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN', false);
+      case 'copilot-org':
+        // UNVERIFIED(cp-org-token): the job token (the harness step's GH_TOKEN) with this permission signs Copilot CLI
+        // in, billed to the organisation; no secret.
+        return { env: {}, secretName: null, permissions: { 'copilot-requests': 'write' }, advisor: false };
+      case 'openrouter-key':
+        return byok(entry, 'https://openrouter.ai/api/v1', 'OPENROUTER_API_KEY');
+      case 'openai-compatible':
+        return byok(entry, required(entry, 'baseUrl'), required(entry, 'secret'));
+      default:
+        throw new Error(`auth ${entry.auth} is not supported for harness copilot`);
+    }
   },
 
   headless(prompt, opts) {

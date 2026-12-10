@@ -1,5 +1,5 @@
 import { extractCost } from '../evidence/cost.js';
-import type { HarnessAdapter, InstallFile } from './types.js';
+import type { CiAuth, HarnessAdapter, InstallFile } from './types.js';
 
 /** Fixed path convention for the factory CLI inside a client repo (built in a later task). */
 export const FACTORY_CLI = 'node .factory/factory.mjs';
@@ -29,6 +29,14 @@ export function versionCheckLine(min: string): string {
     'for(let i=0;i<3;i++){if(a[i]!==b[i])process.exit(a[i]>b[i]?0:1)}';
   return `node -e '${js}' "$(claude --version)" "${min}" || { echo "::error::claude version is below the minimum ${min}"; exit 1; }`;
 }
+
+/** The workflow expression for a repository secret. */
+export const secretRef = (name: string): string => `\${{ secrets.${name} }}`;
+
+/** A sign-in that is one secret under one env name. */
+export const oneSecret = (envName: string, secretName: string, advisor: boolean, extra: Record<string, string> = {}): CiAuth => ({
+  env: { ...extra, [envName]: secretRef(secretName) }, secretName, permissions: {}, advisor,
+});
 
 const BASE_ALLOWED = [
   'Read', 'Edit', 'Write', 'Glob', 'Grep',
@@ -82,6 +90,24 @@ export const claudeCodeAdapter: HarnessAdapter = {
   ciSecretName: 'ANTHROPIC_API_KEY',
   costReporting: true,
   ciSetup: [`npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`, versionCheckLine(MIN_VERSION)],
+
+  ciAuth(entry) {
+    switch (entry.auth) {
+      case 'anthropic-key':
+        return oneSecret('ANTHROPIC_API_KEY', 'ANTHROPIC_API_KEY', true);
+      case 'claude-licence':
+        // UNVERIFIED(cc-oauth-ci): a `claude setup-token` token in CLAUDE_CODE_OAUTH_TOKEN signs `claude -p` in on a runner.
+        return oneSecret('CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', true);
+      case 'openrouter-key':
+        // UNVERIFIED(cc-openrouter): OpenRouter serves Claude Code through these variables; ANTHROPIC_API_KEY is set
+        // empty so that no other key takes precedence. The advisor is not assumed to work through it.
+        return oneSecret('ANTHROPIC_AUTH_TOKEN', 'OPENROUTER_API_KEY', false, {
+          ANTHROPIC_BASE_URL: 'https://openrouter.ai/api', ANTHROPIC_API_KEY: '',
+        });
+      default:
+        throw new Error(`auth ${entry.auth} is not supported for harness claude-code`);
+    }
+  },
 
   headless(prompt, opts) {
     const allowed = [...BASE_ALLOWED, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];

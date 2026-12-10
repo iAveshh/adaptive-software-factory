@@ -35,15 +35,23 @@ export const EXACT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za
 const exactVersion = z.string().regex(EXACT_SEMVER, 'must be an exact semver version such as 1.2.3 (no ranges, no v prefix)');
 const secretName = (example: string) => z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/, `must be an environment variable name such as ${example}`);
 
+/**
+ * The agent's `secret` is sent to the configured endpoint, so it may not name a GitHub, Actions, runner or loader
+ * variable (that would hand, for example, the job token to a third party) or one the shell or Node reads.
+ */
+const RESERVED_SECRET = /^(?:(?:GITHUB_|GH_|ACTIONS_|RUNNER_|LD_)|(?:PATH|HOME|SHELL|BASH_ENV|ENV|NODE_OPTIONS)$)/;
+
 const agentEntry = z.strictObject({
   harness,
   auth: z.enum(['anthropic-key', 'openrouter-key', 'openai-compatible', 'claude-licence', 'copilot-org', 'copilot-licence']),
   /** `model` and `baseUrl` are interpolated into the workflow, so their characters are restricted. */
-  model: z.string().regex(/^[A-Za-z0-9._:/-]{1,128}$/, 'must be a model id of letters, digits and . _ : / - (128 at most)').optional(),
+  model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/, 'must be a model id of letters, digits and . _ : / - starting with a letter or digit (128 at most)').optional(),
   version: exactVersion.optional(),
   baseUrl: z.string().regex(/^https:\/\/[A-Za-z0-9._:/-]+$/, 'must be an https URL of letters, digits and . _ : / -').optional(),
   /** Name of the secret that holds the endpoint's key (openai-compatible only). */
-  secret: secretName('LLM_API_KEY').optional(),
+  secret: secretName('LLM_API_KEY')
+    .refine((n) => !RESERVED_SECRET.test(n), 'is a reserved variable name; store the endpoint key under its own name such as LLM_API_KEY')
+    .optional(),
 });
 
 /** Sign-in options each harness supports. cursor has none: it is accepted only through the legacy `harness:` key. */

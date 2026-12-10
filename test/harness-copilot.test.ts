@@ -6,7 +6,7 @@ import { getAdapter } from '../src/harness/index.js';
 import { copilotAdapter } from '../src/harness/copilot.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
 import { PROMPT_PLACEHOLDER } from '../src/ci/script.js';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { factoryConfigSchema, type AgentEntry } from '../src/config/schema.js';
 
 const coreMini = new URL('./fixtures/core-mini', import.meta.url).pathname;
 const base = {
@@ -33,6 +33,43 @@ describe('copilot adapter values', () => {
     expect(adapter.costReporting).toBe(false);
     expect(getAdapter('claude-code').costReporting).toBe(true);
     expect(() => getAdapter('cursor')).toThrow('adapter not implemented: cursor');
+  });
+});
+
+describe('copilot ciAuth', () => {
+  const S = (n: string) => `\${{ secrets.${n} }}`;
+  const entry = (auth: AgentEntry['auth'], extra: Partial<AgentEntry> = {}): AgentEntry => ({ harness: 'copilot', auth, version: '1.2.3', ...extra });
+  it('copilot-licence', () => {
+    expect(adapter.ciAuth(entry('copilot-licence'))).toStrictEqual({
+      env: { COPILOT_GITHUB_TOKEN: S('COPILOT_GITHUB_TOKEN') }, secretName: 'COPILOT_GITHUB_TOKEN', permissions: {}, advisor: false,
+    });
+  });
+  it('copilot-org uses the job token: no secret, one permission', () => {
+    expect(adapter.ciAuth(entry('copilot-org'))).toStrictEqual({ env: {}, secretName: null, permissions: { 'copilot-requests': 'write' }, advisor: false });
+  });
+  it('openrouter-key', () => {
+    expect(adapter.ciAuth(entry('openrouter-key', { model: 'openai/gpt-x' }))).toStrictEqual({
+      env: { COPILOT_PROVIDER_BASE_URL: 'https://openrouter.ai/api/v1', COPILOT_PROVIDER_API_KEY: S('OPENROUTER_API_KEY'), COPILOT_MODEL: 'openai/gpt-x' },
+      secretName: 'OPENROUTER_API_KEY', permissions: {}, advisor: false,
+    });
+  });
+  const compatible = { model: 'm', baseUrl: 'https://llm.example/v1', secret: 'LLM_KEY' };
+  it('openai-compatible', () => {
+    expect(adapter.ciAuth(entry('openai-compatible', compatible))).toStrictEqual({
+      env: { COPILOT_PROVIDER_BASE_URL: 'https://llm.example/v1', COPILOT_PROVIDER_API_KEY: S('LLM_KEY'), COPILOT_MODEL: 'm' },
+      secretName: 'LLM_KEY', permissions: {}, advisor: false,
+    });
+  });
+  it.each(['anthropic-key', 'claude-licence'] as const)('refuses %s', (auth) => {
+    expect(() => adapter.ciAuth(entry(auth))).toThrow(`auth ${auth} is not supported for harness copilot`);
+  });
+  it.each([
+    ['openrouter-key', {}, 'model'],
+    ['openai-compatible', { baseUrl: compatible.baseUrl, secret: compatible.secret }, 'model'],
+    ['openai-compatible', { model: 'm', secret: compatible.secret }, 'baseUrl'],
+    ['openai-compatible', { model: 'm', baseUrl: compatible.baseUrl }, 'secret'],
+  ] as const)('fails closed: %s %j without %s', (auth, extra, missing) => {
+    expect(() => adapter.ciAuth(entry(auth, extra))).toThrow(`${missing} is required for ${auth}`);
   });
 });
 

@@ -138,6 +138,9 @@ describe('agents and sign-in options', () => {
     { harness: 'copilot', auth: 'copilot-licence', version: '1.2.3' },
     { harness: 'copilot', auth: 'openrouter-key', version: '1.2.3', model: 'openai/gpt-x' },
     compatible,
+    // Only the listed names and prefixes are reserved, not names that merely contain them.
+    ...['MY_GITHUB_TOKEN', 'PATH_KEY', 'ENV_KEY', 'GHOST_KEY', 'LDAP_KEY'].map((secret) => ({ ...compatible, secret })),
+    { ...compatible, model: '4o-mini' },
   ])('accepts %j', (a) => {
     expect(errors(agent(a))).toBe('');
   });
@@ -167,6 +170,11 @@ describe('agents and sign-in options', () => {
     ['lower-case secret', agent({ ...compatible, secret: 'lower' }), /agents\.0\.secret/],
     ['model with a quote', agent({ ...compatible, model: "m'x" }), /agents\.0\.model/],
     ['model too long', agent({ ...compatible, model: 'm'.repeat(129) }), /agents\.0\.model/],
+    ...['--allow-all-tools', '-m', '/m', '.m', ':m', '_m'].map((model) => [`model ${model}`, agent({ ...compatible, model }), /agents\.0\.model/] as [string, Obj, RegExp]),
+    ...[
+      'GITHUB_TOKEN', 'GITHUB_PAT', 'GH_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'RUNNER_TEMP', 'LD_PRELOAD',
+      'PATH', 'HOME', 'SHELL', 'BASH_ENV', 'ENV', 'NODE_OPTIONS',
+    ].map((secret) => [`reserved secret ${secret}`, agent({ ...compatible, secret }), /agents\.0\.secret: .*reserved/] as [string, Obj, RegExp]),
     ['baseUrl on another auth', agent({ harness: 'claude-code', auth: 'anthropic-key', baseUrl: 'https://x' }), /agents\.0\.baseUrl/],
     ['secret on another auth', agent({ harness: 'claude-code', auth: 'anthropic-key', secret: 'KEY' }), /agents\.0\.secret/],
   ])('rejects %s', (_name, input, message) => {

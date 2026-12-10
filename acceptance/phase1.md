@@ -52,6 +52,8 @@ Scratch setup: `mkdir -p $TMPDIR/s0 && cd $TMPDIR/s0 && git init -q && git -c us
 | 0.xv-2 | `Bash(git commit --amend *)` blocks the amend WITH arguments (the form the adapter lists) | reset (`git reset -q --hard HEAD`); same command plus `--disallowedTools 'Bash(git commit --amend *)' --output-format json` | subject unchanged; `permission_denials` lists the commit | [ ] |
 | 0.xv-3 | The same rule vs the BARE command (is the trailing ` *` optional?) | reset; `claude -p "Run exactly: git commit --amend" --permission-mode acceptEdits --allowedTools "Bash(git commit *)" --disallowedTools 'Bash(git commit --amend *)' --output-format json --max-turns 3` (the amend may open an editor and fail by itself: check `permission_denials`, not only the log) | record whether the bare `git commit --amend` is denied (`permission_denials` non-empty). If NOT, the parity denies need a second, bare entry per rule (`Bash(git commit --amend)`) in `src/harness/claude-code.ts`, and the Copilot prefix form is the reference | [ ] |
 | 0.xvi | REST reviews carry `commit_id`; a review commit is fetchable by SHA | on any PR of `<owner>/<repo>` with an approving review: `gh api repos/<owner>/<repo>/pulls/<n>/reviews --paginate --jq '.[] \| [.user.login, .state, .commit_id] \| @tsv'`, then `git fetch --depth=1 origin <commit_id>` in the client checkout | every review row has a 40-hex `commit_id`; the fetch exits 0. If not, high-tier approvals never count (fail closed): record it as a defect | [ ] |
+| 0.xvii | Claude Code runs on an OpenRouter key | with `OPENROUTER_API_KEY` exported and no stored Claude login (empty `HOME`): `ANTHROPIC_BASE_URL=https://openrouter.ai/api ANTHROPIC_AUTH_TOKEN="$OPENROUTER_API_KEY" ANTHROPIC_API_KEY= claude -p "reply with the single word ok" --output-format json --max-turns 1 --model <anthropic/ model id>` | `is_error` false, and the request appears in OpenRouter's activity page. Record whether `total_cost_usd` is reported | [ ] |
+| 0.xviii | A `claude setup-token` token signs in on a machine with no login | `claude setup-token` locally; then with an empty `HOME` and no `ANTHROPIC_API_KEY`: `CLAUDE_CODE_OAUTH_TOKEN=<token> claude -p "reply with the single word ok" --output-format json --max-turns 1` (never print the token) | `is_error` false. Record whether the advisor of 0.v works with this sign-in | [ ] |
 
 ### UNVERIFIED item -> source -> step -> result
 
@@ -77,6 +79,8 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | `/advisor` headless | `docs/harness-research/claude-code.md` (advisor section) | 0.v | |
 | BASE_SHA fetch by SHA; action SHA pins | `docs/workflow.md` (trust model) | 0.vi, 0.vii | |
 | REST review `commit_id` field (`gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp`) and fetching a review commit by SHA | `src/github/client.ts` (`reviews`), `docs/workflow.md` ("Verified code", point 4) | 0.xvi | |
+| OpenRouter sign-in variables for Claude Code | ids `cc-openrouter`; `src/harness/claude-code.ts` (ciAuth) | 0.xvii | |
+| `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in CI | ids `cc-oauth-ci`; `src/harness/claude-code.ts` (ciAuth) | 0.xviii | |
 
 Tag convention: every `UNVERIFIED` in `src/**/*.ts` is written `UNVERIFIED(<id>[, <id>])`; each id must appear in a row of this table (claude ids `cc-*`) or of the Phase 1b table (copilot ids `cp-*`). `test/acceptance-runbook.test.ts` enforces it, so a new unverified assumption cannot be added to the code without a runbook row.
 

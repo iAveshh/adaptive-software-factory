@@ -1,4 +1,4 @@
-import type { FactoryConfig, Harness } from '../config/schema.js';
+import type { AgentEntry, FactoryConfig, Harness } from '../config/schema.js';
 
 export interface InstallFile { path: string; content: string }
 
@@ -20,11 +20,25 @@ export interface HeadlessOpts {
   allowedShellPrefixes?: string[];
 }
 
+/** How the CI harness step signs in for one agent entry. */
+export interface CiAuth {
+  /** Env of the harness step; a credential appears only as a `${{ secrets.NAME }}` reference. */
+  env: Record<string, string>;
+  /** The one repository secret the step needs; null when the job token is enough. */
+  secretName: string | null;
+  /** Job permissions needed on top of the workflow's own. */
+  permissions: Record<string, string>;
+  /** False when this sign-in has no native advisor. */
+  advisor: boolean;
+}
+
 export interface HarnessAdapter {
   id: Harness;
   advisor: 'native' | 'fallback';
   minVersion: string | null;
   ciSecretName: string;
+  /** Throws for a sign-in the harness does not support or an entry missing what it needs. */
+  ciAuth(entry: AgentEntry): CiAuth;
   /** False when the harness reports no USD cost; `cost record` then stores `{costUsd:0,reported:false}`. */
   costReporting: boolean;
   /** Shell lines the CI workflow runs before the harness step (install, version check); may depend on the config. */

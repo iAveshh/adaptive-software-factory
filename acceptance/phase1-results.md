@@ -50,3 +50,5 @@ Run date: 2026-12-10 (setup only)  Executed by: iAveshh, with Claude Code  Repos
 | 0.xiii | headless `/security-review`, `/simplify`, `/ship`, `/steward` | | | |
 | 0.xiv | direct headless `/code-review` | | | |
 | 0.xv | `Bash(git x -y *)` deny also matches the bare command | | | |
+| 0.xvii | Claude Code on an OpenRouter key | | | |
+| 0.xviii | `claude setup-token` token in CI | | | |

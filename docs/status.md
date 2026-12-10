@@ -36,14 +36,18 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Whether `Bash(git x -y *)` also matches the bare `git x` | `cc-bare-match` | phase1 0.xv |
 | Hook `timeout` units, `stop_hook_active` | `cc-hook-timeout` | phase1 0.viii |
 | `total_cost_usd` on a successful run | `cc-cost-field` | phase1 0.i |
+| Claude Code on an OpenRouter key | `cc-openrouter` | phase1 0.xvii |
+| Claude licence token (`claude setup-token`) in CI | `cc-oauth-ci` | phase1 0.xviii |
 | Also in Phase 1: JSON result shape, `ask` decision, headless slash commands, `/advisor`, `BASE_SHA` fetch by SHA, action SHA pins, `claude --version` format | (research file) | phase1 0.i-c, 0.v to 0.vii, 0.x to 0.xiv |
 | REST review `commit_id` and fetching a review commit by SHA (high-tier approval binding) | (`docs/workflow.md`, "Verified code") | phase1 0.xvi |
-| Copilot legend: everything the research marks unverified | `cp-legend` | phase1b 0.1 to 0.22 |
+| Copilot legend: everything the research marks unverified | `cp-legend` | phase1b 0.1 to 0.24 |
 | Shell prefix matching; comma-joined `--allow-tool` form | `cp-shell-match`, `cp-allow-sep` | phase1b 0.9 to 0.12 |
 | `copilot version` output format | `cp-version-output` | phase1b 0.3 |
 | No turn or budget flag | `cp-no-budget-flag` | phase1b 0.6 |
 | JSONL event schema of `--output-format json`; no USD cost | `cp-jsonl-schema` | phase1b 0.5, 0.7 |
 | Hook payload and matcher support (no Copilot hooks installed) | `cp-hooks` | phase1b 0.13, 0.21 |
+| Copilot on another provider's key (bring your own key) | `cp-byok` | phase1b 0.23 |
+| Copilot billed to the organisation through the job token | `cp-org-token` | phase1b 0.24 |
 | Cursor CLI, hooks, everything | (none, no adapter) | not applicable, DEFERRED (owner decision) |
 
 ## Owner actions to complete acceptance

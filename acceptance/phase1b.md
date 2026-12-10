@@ -26,7 +26,7 @@ The Copilot adapter is held to the same offline guarantees as every implemented 
 | Letter | Guarantee (every implemented adapter) |
 |---|---|
 | (a) | `installFiles` has all seven core skills and the reviewer agent (same content), `AGENTS.md`, only relative POSIX paths, no duplicates, deterministic order |
-| (b) | `headless`: the prompt is ONE argv element; no secret in args or env; no blanket-permission flag (`--bare`, `--trust-folder`, `--dangerously-*`, `--allow-all*`, `--yolo`, `--force`); the deny list always contains `git push --force`, `git reset`, `git config`, `gh pr merge`, `gh api`, `gh secret`, `git worktree`; the allow list has no blanket `git`/`gh`/`*` entry |
+| (b) | `ciAuth`: at most one credential, referenced as a repository secret, under an env name that evidence scrubbing recognises; `headless`: the prompt is ONE argv element; no secret in args or env; no blanket-permission flag (`--bare`, `--trust-folder`, `--dangerously-*`, `--allow-all*`, `--yolo`, `--force`); the deny list always contains `git push --force`, `git reset`, `git config`, `gh pr merge`, `gh api`, `gh secret`, `git worktree`; the allow list has no blanket `git`/`gh`/`*` entry |
 | (c) | `renderWorkflow`: no `pull_request_target`/`workflow_run`, explicit permissions, concurrency, timeouts, no `${{` in any `run`, the harness secret only in the harness step env (the `deploy.secrets` sit only in the trusted deploy step, but they reach agent-authored code there: the deploy command and the re-run tests come from the PR branch), pinned actions, deploy `needs: run` with `environment`, trusted CLI only, `bash -n` clean |
 | (d) | `parseRun`: empty or garbage output is an error, a success fixture is not, `costUsd` is null exactly when `costReporting` is false |
 | (e) | install into a temp repo: idempotent, `factory.yaml` kept, `AGENTS.md` and CODEOWNERS blocks present |
@@ -63,6 +63,8 @@ Scratch setup: `mkdir -p $TMPDIR/c0 && cd $TMPDIR/c0 && git init -q && git -c us
 | 0.20 (conformance: b) | `COPILOT_AUTO_UPDATE=false` and `--no-auto-update` are honoured | `copilot version` before and after a run with both set | version unchanged and no update prompt or network update attempt in the output | [ ] |
 | 0.21 (conformance: a) | Hook entry layout (not installed) | read the hooks page; compare with the entry used in 0.13 | record the real layout, matcher support and payload shape; only then consider a Copilot hooks file (future task) | [ ] |
 | 0.22 (conformance: c,f) | BASE_SHA fetch by SHA; action SHA pins (shared with Phase 1) | phase1.md rows 0.vi and 0.vii | recorded in `phase1-results.md`; repeat here only if the repository differs | [ ] |
+| 0.23 (conformance: b) | Bring-your-own-key variables point Copilot CLI at another provider | with no `COPILOT_GITHUB_TOKEN`, `GH_TOKEN` or stored login: `COPILOT_PROVIDER_BASE_URL=https://openrouter.ai/api/v1 COPILOT_PROVIDER_API_KEY="$OPENROUTER_API_KEY" COPILOT_MODEL=<model id> copilot -p "reply ok" F`; then the same with the client's own OpenAI-compatible URL and key, if used | an ok result, and the request appears in the provider's usage page (not in Copilot billing). Record whether a GitHub token is also required | [ ] |
+| 0.24 (conformance: b,c) | The Actions job token signs Copilot CLI in, billed to the organisation | in an organisation repository with the policy "Allow use of Copilot CLI billed to the organization", a scratch workflow with `permissions: copilot-requests: write` whose step sets only `GH_TOKEN: ${{ github.token }}` (as the harness step does) and runs `copilot -p "reply ok" F` | an ok result and usage billed to the organisation. If only `GITHUB_TOKEN` (the documented form) works, the harness step must set it for `copilot-org` | [ ] |
 
 ### UNVERIFIED item -> source -> step -> result
 
@@ -87,6 +89,8 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | Space-separated / comma-joined `--allow-tool`; shell prefix matching; deny prefix matching; `--output` deny | ids `cp-shell-match`, `cp-allow-sep`; `src/harness/copilot.ts` (BASE_ALLOWED, DENIED) | 0.9, 0.10, 0.11, 0.12 | |
 | `--trust-folder` omission; skills/instructions load without it | `src/harness/copilot.ts` (headless) | 0.13, 0.14 | |
 | Auto-update opt-outs | `src/harness/copilot.ts` (env) | 0.20 | |
+| Bring-your-own-key provider variables | ids `cp-byok`; `src/harness/copilot.ts` (byok) | 0.23 | |
+| Job token with `copilot-requests: write` | ids `cp-org-token`; `src/harness/copilot.ts` (ciAuth) | 0.24 | |
 | Legend and remaining table cells marked UNVERIFIED | ids `cp-legend`; `docs/harness-research/copilot.md` (all of sections 1 to 6) | all of step 0 | n/a |
 | Cursor research (no adapter yet; deferred to the Cursor adapter task) | `docs/harness-research/cursor.md` | not applicable here | deferred |
 

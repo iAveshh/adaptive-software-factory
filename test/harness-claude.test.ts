@@ -59,6 +59,23 @@ describe('getAdapter', () => {
   });
 });
 
+describe('claude ciAuth', () => {
+  const S = (n: string) => `\${{ secrets.${n} }}`;
+  it.each([
+    ['anthropic-key', { env: { ANTHROPIC_API_KEY: S('ANTHROPIC_API_KEY') }, secretName: 'ANTHROPIC_API_KEY', permissions: {}, advisor: true }],
+    ['claude-licence', { env: { CLAUDE_CODE_OAUTH_TOKEN: S('CLAUDE_CODE_OAUTH_TOKEN') }, secretName: 'CLAUDE_CODE_OAUTH_TOKEN', permissions: {}, advisor: true }],
+    ['openrouter-key', {
+      env: { ANTHROPIC_BASE_URL: 'https://openrouter.ai/api', ANTHROPIC_AUTH_TOKEN: S('OPENROUTER_API_KEY'), ANTHROPIC_API_KEY: '' },
+      secretName: 'OPENROUTER_API_KEY', permissions: {}, advisor: false,
+    }],
+  ] as const)('%s', (auth, expected) => {
+    expect(adapter.ciAuth({ harness: 'claude-code', auth, model: 'anthropic/claude-x' })).toStrictEqual(expected);
+  });
+  it.each(['openai-compatible', 'copilot-org', 'copilot-licence'] as const)('refuses %s', (auth) => {
+    expect(() => adapter.ciAuth({ harness: 'claude-code', auth })).toThrow(`auth ${auth} is not supported for harness claude-code`);
+  });
+});
+
 describe('headless', () => {
   const prompt = 'do it; rm -rf / "quoted"';
   it('builds args', () => {

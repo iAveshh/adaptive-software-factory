@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { factoryConfigSchema, HARNESS_IDS, type FactoryConfig, type Harness } from '../src/config/schema.js';
+import { factoryConfigSchema, HARNESS_IDS, type AuthKind, type FactoryConfig, type Harness } from '../src/config/schema.js';
+import { secretValuesFrom } from '../src/evidence/secrets.js';
 import { IMPLEMENTED_HARNESSES, getAdapter, loadCoreBundle, type HarnessAdapter } from '../src/harness/index.js';
 import { PINNED_ACTIONS, renderWorkflow } from '../src/ci/workflow.js';
 import { PROMPT_PLACEHOLDER, runHarnessScript } from '../src/ci/script.js';
@@ -58,6 +59,18 @@ const SECRET_PATTERNS = [/sk-ant-[A-Za-z0-9_-]+/, /ghp_[A-Za-z0-9]{10,}/, /githu
 
 /** Dangerous commands every adapter must deny explicitly, in its own syntax. */
 const SHARED_DENIED = ['git push --force', 'git reset', 'git config', 'gh pr merge', 'gh api', 'gh secret', 'git worktree'];
+
+/** The sign-in options of each harness, with the extra keys the config requires. A new adapter must add a row. */
+const SIGN_INS: Record<string, { auth: AuthKind; model?: string; baseUrl?: string; secret?: string }[]> = {
+  'claude-code': [{ auth: 'anthropic-key' }, { auth: 'claude-licence' }, { auth: 'openrouter-key', model: 'anthropic/claude-x' }],
+  copilot: [
+    { auth: 'copilot-licence' },
+    { auth: 'copilot-org' },
+    { auth: 'openrouter-key', model: 'openai/gpt-x' },
+    // A secret name without TOKEN/KEY/SECRET in it: scrubbing must go by the env name the adapter sets.
+    { auth: 'openai-compatible', model: 'm', baseUrl: 'https://llm.example/v1', secret: 'LLM_AUTH' },
+  ],
+};
 
 const list = (v: string): string[] => v.split(',');
 const flagValue = (args: string[], flag: string): string => {
@@ -114,6 +127,25 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
     });
     it('is deterministic (same bytes, same order, twice)', () => {
       expect(adapter.installFiles(core, config)).toEqual(files);
+    });
+  });
+
+  describe('(b) ciAuth', () => {
+    it.each(SIGN_INS[id]!)('$auth: at most one credential, scrubbed by its env name, and the config accepts it', (s) => {
+      const entry = { harness: id, ...(id === 'copilot' ? { version: '1.2.3' } : {}), ...s };
+      const { harness: _h, harnessVersion: _v, ...rest } = configFor(id);
+      expect(factoryConfigSchema.safeParse({ ...rest, agents: [entry] }).success).toBe(true);
+      const a = adapter.ciAuth(entry);
+      const refs = Object.entries(a.env).filter(([, v]) => v.includes('secrets.'));
+      if (a.secretName === null) {
+        expect(refs).toEqual([]);
+        expect(a.permissions).toEqual({ 'copilot-requests': 'write' });
+      } else {
+        expect(refs.map(([, v]) => v)).toEqual([`\${{ secrets.${a.secretName} }}`]);
+        expect(a.permissions).toEqual({});
+      }
+      for (const [name] of refs) expect(secretValuesFrom({ [name]: 'value-of-the-credential' }), name).toEqual(['value-of-the-credential']);
+      if (adapter.advisor === 'fallback') expect(a.advisor).toBe(false);
     });
   });
 
