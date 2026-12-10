@@ -11,7 +11,7 @@ const WORK_BUF = 128 * 1024;
 export class CommandDeployAdapter implements DeployAdapter {
   readonly name = 'command';
 
-  constructor(private readonly cfg: Omit<FactoryConfig['deploy'], 'secrets'> & { secrets?: string[] }) {}
+  constructor(private readonly cfg: Omit<FactoryConfig['deploy'], 'secrets' | 'approval'> & { secrets?: string[] }) {}
 
   deploy(ctx: { environment: string; cwd: string }): Promise<DeployRecord> {
     const startedAt = new Date().toISOString();

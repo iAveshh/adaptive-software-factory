@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import { loadConfig, ConfigError } from '../src/config/load.js';
+import { factoryConfigSchema } from '../src/config/schema.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/factory.valid.yaml', import.meta.url));
 
@@ -92,5 +93,91 @@ describe('loadConfig', () => {
     expect(c.gates.low).toEqual(['spec']);
     expect(c.advisor.enabled).toBe(true);
     expect(c.tiers.default).toBe('medium');
+  });
+});
+
+const base = {
+  client: 'c',
+  stack: { language: 'ts', testCommand: 'npm test' },
+  codeHost: { kind: 'github', defaultBranch: 'main' },
+  deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
+};
+const parseCfg = (o: Obj) => factoryConfigSchema.safeParse({ ...base, ...o });
+const errors = (o: Obj): string => {
+  const r = parseCfg(o);
+  return r.success ? '' : r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('\n');
+};
+const agent = (a: Obj): Obj => ({ agents: [a] });
+const compatible = { harness: 'copilot', auth: 'openai-compatible', version: '1.2.3', model: 'm', baseUrl: 'https://llm.example/v1', secret: 'LLM_KEY' };
+const without = (o: Obj, k: string): Obj => Object.fromEntries(Object.entries(o).filter(([key]) => key !== k));
+
+describe('agents and sign-in options', () => {
+  it.each([
+    [{ harness: 'claude-code' }, { harness: 'claude-code', auth: 'anthropic-key' }],
+    [{ harness: 'copilot', harnessVersion: '1.2.3' }, { harness: 'copilot', auth: 'copilot-licence', version: '1.2.3' }],
+    [{ harness: 'cursor' }, { harness: 'cursor', auth: 'anthropic-key' }],
+  ])('normalises the legacy keys %j', (input, entry) => {
+    const c = factoryConfigSchema.parse({ ...base, ...input });
+    expect(c.agents).toStrictEqual([entry]);
+    expect(c.harness).toBe(entry.harness);
+    expect(c.harnessVersion).toBe((input as Obj).harnessVersion);
+  });
+
+  it('populates harness and harnessVersion from agents[0]', () => {
+    const c = factoryConfigSchema.parse({ ...base, ...agent({ harness: 'claude-code', auth: 'claude-licence' }) });
+    expect(c.harness).toBe('claude-code');
+    expect(c.harnessVersion).toBeUndefined();
+    const d = factoryConfigSchema.parse({ ...base, ...agent({ harness: 'copilot', auth: 'copilot-org', version: '1.2.3' }) });
+    expect(d.harness).toBe('copilot');
+    expect(d.harnessVersion).toBe('1.2.3');
+  });
+
+  it.each([
+    { harness: 'claude-code', auth: 'anthropic-key' },
+    { harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-x' },
+    { harness: 'copilot', auth: 'copilot-licence', version: '1.2.3' },
+    { harness: 'copilot', auth: 'openrouter-key', version: '1.2.3', model: 'openai/gpt-x' },
+    compatible,
+  ])('accepts %j', (a) => {
+    expect(errors(agent(a))).toBe('');
+  });
+
+  it.each([
+    ['both keys', { harness: 'claude-code', ...agent({ harness: 'claude-code', auth: 'anthropic-key' }) }, /harness.*agents/],
+    ['harnessVersion beside agents', { harnessVersion: '1.2.3', ...agent({ harness: 'claude-code', auth: 'anthropic-key' }) }, /harness.*agents/],
+    ['neither key', {}, /harness.*agents|agents.*harness/],
+    ['no entries', { agents: [] }, /one entry/],
+    ['two entries', { agents: [{ harness: 'claude-code', auth: 'anthropic-key' }, { harness: 'claude-code', auth: 'claude-licence' }] }, /one entry/],
+    ['unknown auth', agent({ harness: 'claude-code', auth: 'password' }), /auth/],
+    ['unknown entry key', agent({ harness: 'claude-code', auth: 'anthropic-key', modle: 'x' }), /modle/],
+    ['claude-code + copilot-org', agent({ harness: 'claude-code', auth: 'copilot-org' }), /not supported/],
+    ['copilot + claude-licence', agent({ harness: 'copilot', auth: 'claude-licence', version: '1.2.3' }), /not supported/],
+    ['copilot + anthropic-key', agent({ harness: 'copilot', auth: 'anthropic-key', version: '1.2.3' }), /not supported/],
+    ['cursor in agents', agent({ harness: 'cursor', auth: 'anthropic-key' }), /not supported/],
+    ['claude-code openrouter without model', agent({ harness: 'claude-code', auth: 'openrouter-key' }), /Claude models/],
+    ['claude-code openrouter non-Claude model', agent({ harness: 'claude-code', auth: 'openrouter-key', model: 'openai/gpt-x' }), /Claude models/],
+    ['copilot without version', agent({ harness: 'copilot', auth: 'copilot-licence' }), /agents\.0\.version/],
+    ['inexact version', agent({ harness: 'copilot', auth: 'copilot-licence', version: '^1.2.3' }), /agents\.0\.version/],
+    ['copilot openrouter without model', agent({ harness: 'copilot', auth: 'openrouter-key', version: '1.2.3' }), /agents\.0\.model/],
+    ['compatible without baseUrl', agent(without(compatible, 'baseUrl')), /agents\.0\.baseUrl/],
+    ['compatible without secret', agent(without(compatible, 'secret')), /agents\.0\.secret/],
+    ['compatible without model', agent(without(compatible, 'model')), /agents\.0\.model/],
+    ['http baseUrl', agent({ ...compatible, baseUrl: 'http://x' }), /https/],
+    ['baseUrl with shell characters', agent({ ...compatible, baseUrl: 'https://x/$(id)' }), /agents\.0\.baseUrl/],
+    ['lower-case secret', agent({ ...compatible, secret: 'lower' }), /agents\.0\.secret/],
+    ['model with a quote', agent({ ...compatible, model: "m'x" }), /agents\.0\.model/],
+    ['model too long', agent({ ...compatible, model: 'm'.repeat(129) }), /agents\.0\.model/],
+    ['baseUrl on another auth', agent({ harness: 'claude-code', auth: 'anthropic-key', baseUrl: 'https://x' }), /agents\.0\.baseUrl/],
+    ['secret on another auth', agent({ harness: 'claude-code', auth: 'anthropic-key', secret: 'KEY' }), /agents\.0\.secret/],
+  ])('rejects %s', (_name, input, message) => {
+    expect(parseCfg(input as Obj).success).toBe(false);
+    expect(errors(input as Obj)).toMatch(message as RegExp);
+  });
+
+  it('defaults deploy.approval to environment, accepts label and rejects none', () => {
+    const approval = (a?: string) => parseCfg({ harness: 'claude-code', deploy: { ...base.deploy, ...(a ? { approval: a } : {}) } });
+    expect(approval().data?.deploy.approval).toBe('environment');
+    expect(approval('label').data?.deploy.approval).toBe('label');
+    expect(approval('none').success).toBe(false);
   });
 });
