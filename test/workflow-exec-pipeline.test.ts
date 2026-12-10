@@ -204,6 +204,12 @@ case "$FACTORY_STAGE" in
     if [ -n "\${AGENT_JUNIT:-}" ]; then echo '<testsuite/>' > junit.xml; fi
     if [ -n "\${AGENT_CHMOD_EV:-}" ]; then chmod 555 factory-evidence; fi
     if [ -n "\${AGENT_UNPUSHED:-}" ]; then echo "module.exports = 'tested but never pushed';" > src/feature.js; fi
+    # A forged Factory-Verified-Code trailer (the CODE SIG of the pushed code) on a backdated commit, pushed once.
+    if [ -n "\${AGENT_FORGE_TRAILER:-}" ] && [ ! -e "$LOG.forged" ]; then
+      touch "$LOG.forged"
+      S="$(git ls-tree -r -z HEAD | { grep -z -v -E "^100644 blob [0-9a-f]+"$'\\t'"factory-evidence/$ID/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json)\\$" || true; } | sha256sum | cut -c1-64)"
+      GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -q --allow-empty -m "$(printf 'verified\\n\\nFactory-Verified-Code: %s' "$S")" && git push -q origin HEAD
+    fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
     ;;
   deploy)
@@ -1228,6 +1234,50 @@ describe('deploy approval by label (deploy.approval: label)', { timeout: 240_000
     const d = p.job('deploy', LABELED);
     refusedDeploy(p, d);
     expect(d.out).toContain('next-stage is await-deploy-approval, not deploy');
+  });
+
+  it('a verify agent pushing a backdated commit with a forged trailer: a label added mid-run still waits', () => {
+    const p = pipeline('dep-forge', { deployApproval: 'label' });
+    expect(p.job('run', ISSUE).out).toContain('stage await-spec-approval');
+    p.approve('spec');
+    expect(p.job('run', LABELED).out).toContain('stage await-plan-approval');
+    p.approve('plan');
+    // After the verify agent ran (its forged commit is pushed), before the trusted persist: alice labels. Every earlier
+    // commit is at least a second older than the label; the persist is at least a second younger.
+    const anchor = 'if [ "$stage" = verify ]; then tested_code; fi';
+    const label = `node -e 'const fs=require("fs");const s=JSON.parse(fs.readFileSync(process.env.GHSTATE,"utf8"));s.events.push({id:s.events.length+1,event:"labeled",label:{name:"factory:deploy-approved"},actor:{login:"alice"},created_at:new Date(Math.floor(Date.now()/1000)*1000).toISOString()});fs.writeFileSync(process.env.GHSTATE,JSON.stringify(s))'`;
+    const j3 = p.job('run', LABELED, { AGENT_FORGE_TRAILER: '1' }, (run) => {
+      expect(run).toContain(anchor);
+      return run.replace(anchor, `if [ "$stage" = verify ] && [ ! -e "$LOG.labeled" ]; then touch "$LOG.labeled"; sleep 1.2; ${label}; sleep 1.2; fi; ${anchor}`);
+    });
+    expect(existsSync(`${p.log}.forged`)).toBe(true);
+    expect(existsSync(`${p.log}.labeled`)).toBe(true);
+    expect(j3.stage, j3.out).toBe('');
+    expect(p.runOut['stage'] ?? '').toBe('');
+    expect((p.gh()['comments'] as string[]).some((c) => c.includes('was not recorded') && c.includes('Factory-Verified-Code'))).toBe(true);
+    awaiting(p.job('run', COMMENT));
+    refusedDeploy(p, p.job('deploy', LABELED));
+  });
+
+  it('a new verification time asks again: code A, then B, then A again re-verified (the old label is stale)', () => {
+    const p = pipeline('dep-revert', { deployApproval: 'label' });
+    awaiting(toVerified(p));
+    p.approve('deploy');
+    expect(p.job('run', LABELED).stage).toBe('deploy');
+    p.human(`echo 'module.exports = "B";' > src/feature.js`);
+    awaiting(p.job('run', COMMENT));
+    expect(marks(p)).toHaveLength(2);
+    p.human(`echo 'module.exports = 1;' > src/feature.js`);
+    const j = p.job('run', COMMENT);
+    expect(j.out).toContain('stage verify');
+    awaiting(j);
+    expect(marks(p)).toHaveLength(3);
+    expect(marks(p)[2]).toContain(`code ${p.codeSig(p.tip())}`);
+    expect(marks(p)[2]).toContain('remove it and add it again');
+    expect(marks(p)[0]).toContain(`code ${p.codeSig(p.tip())}`);
+    // Same verification: no further comment.
+    awaiting(p.job('run', COMMENT));
+    expect(marks(p)).toHaveLength(3);
   });
 
   it('revoke_approvals also removes factory:deploy-approved', () => {

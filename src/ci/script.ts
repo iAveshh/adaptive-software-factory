@@ -396,6 +396,8 @@ LINKS_BAD=""
 SYNC_FAILED=""
 DISCARDED=""
 PERSIST_VCODE=""
+PERSIST_FORGED=""
+VERIFIED_AT=""
 TIP_CODE=""
 CODE_OK=no
 REVIEW_COMMITS=""
@@ -648,6 +650,17 @@ persist_evidence() {
       [ "$vcode" = "$bsig" ] || vcode=none
       ;;
   esac
+  # Only the trusted persist commits carry a Factory-Verified-Code line. One on any commit pushed since the pre-run tip
+  # (ref..base: the agent's pushes, or a push that raced this run) is a forgery, possibly backdated to make an earlier
+  # deploy approval count (verified_since): this commit then records none, in every stage, so the forged line never
+  # starts or extends a verified run; the next run verifies again on top. An unreadable range counts as forged.
+  PERSIST_FORGED=""
+  if [ "$ref" != "$base" ]; then
+    if ! n="$(fgit log --format=%B "$ref..$base")" || grep -q '^Factory-Verified-Code' <<< "$n"; then
+      PERSIST_FORGED=1
+      vcode=none
+    fi
+  fi
   idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
   art="$RUNNER_TEMP/factory-evidence-artifact/$ID"
   mkdir -p "$art"
@@ -1355,8 +1368,13 @@ run_harness() {
   fi
   REWIND_PENDING=""
   # A verify run whose verification could not be recorded says why (the next iteration repeats verify).
+  FORGED_WHY="a commit pushed during the run carries a Factory-Verified-Code line, which only the factory's own evidence commits may carry; it was not trusted and the code is verified again by a later run"
+  if [ "$stage" != verify ] && [ -n "\${PERSIST_FORGED:-}" ]; then
+    comment "Factory: the verification record of stage $stage was cleared: $FORGED_WHY."
+  fi
   if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
-    if [ -n "\${LINKS_BAD:-}" ]; then why="the tree has a symlink that resolves into factory-evidence/, or a symlink inside it ($LINKS_BAD); remove it (code must not reach the evidence folder) and push again"
+    if [ -n "\${PERSIST_FORGED:-}" ]; then why="$FORGED_WHY"
+    elif [ -n "\${LINKS_BAD:-}" ]; then why="the tree has a symlink that resolves into factory-evidence/, or a symlink inside it ($LINKS_BAD); remove it (code must not reach the evidence folder) and push again"
     elif [ -n "$TESTS_FAILED" ]; then why="the trusted tests failed (see factory-evidence/$ID/test-output.txt)"
     elif [ -n "$SYNC_FAILED" ] || [ -z "$TESTED_SIG" ]; then why="the work tree could not be brought to, or compared with, the code pushed to factory/$ID"
     else why="code was pushed during the verify run, so the tested code is no longer the code on factory/$ID; comment /factory to verify the new code"; fi
@@ -1413,12 +1431,15 @@ High-risk change verified. Remaining human steps: (1) a configured reviewer ($wh
 # await-deploy-approval (deploy.approval: label): post the human step once per verified code (the marker plus the
 # CODE SIG), so a re-verified code change asks again. Nothing is announced as stage deploy.
 request_deploy_approval() {
-  local n
-  [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || TIP_CODE=unknown
-  n="$(gh pr view "$PR" --json comments --jq "[.comments[].body | select(contains(\\"<!-- factory:await-deploy-approval -->\\") and contains(\\"code $TIP_CODE\\"))] | length" || echo 0)"
+  local n code since
+  code="$TIP_CODE"
+  [[ "$code" =~ ^[0-9a-f]{64}$ ]] || code=unknown
+  # The time a deploy approval must post-date (facts' deployUpdatedAt: the verification time, raised by a revocation).
+  since="$(printf '%s' "$FACTS" | node -e 'let f;try{f=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{}const v=f&&f.deployUpdatedAt;process.stdout.write(typeof v==="string"&&/^[0-9A-Za-z:.+-]{1,40}$/.test(v)?v:"none")')" || since=none
+  n="$(gh pr view "$PR" --json comments --jq "[.comments[].body | select(contains(\\"<!-- factory:await-deploy-approval -->\\") and contains(\\"code $code, approvals after $since)\\"))] | length" || echo 0)"
   if [ "\${n:-0}" = "0" ]; then
     comment "<!-- factory:await-deploy-approval -->
-Change verified (code $TIP_CODE). Remaining human step: a person with write access adds the label factory:deploy-approved (the factory resumes on it). An approval counts only when it was given after the current code was verified: a label added earlier, or before a later code change, is stale (remove it and add it again)."
+Change verified (code $code, approvals after $since). Remaining human step: a person with write access adds the label factory:deploy-approved (the factory resumes on it). An approval counts only when it was given after this verification: if the label is already on this pull request it is stale, so remove it and add it again."
   fi
 }
 FAILED=0
