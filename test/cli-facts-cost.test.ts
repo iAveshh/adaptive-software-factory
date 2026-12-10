@@ -141,6 +141,72 @@ describe('facts', () => {
   });
 });
 
+describe('deploy approval facts', () => {
+  const factsAt = (args: string[], env: Record<string, string> = {}) => {
+    const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), CLI, 'facts', '--change', 'd1', ...args], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, ...env },
+    });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+  const at = (args: string[], env?: Record<string, string>) => {
+    const r = factsAt(args, env);
+    expect(r.code, r.err).toBe(0);
+    return (JSON.parse(r.out) as Record<string, unknown>)['deployUpdatedAt'];
+  };
+  // A gh that answers: no reviews, and one workflow revocation comment at `revokedAt`.
+  const stubGh = (revokedAt: string) => {
+    const comments = JSON.stringify([[{ body: '<!-- factory:revoke-approvals -->', user: { login: 'github-actions[bot]' }, created_at: revokedAt }]]);
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\ncase "$2" in */comments) echo '${comments}' ;; *) echo '[[]]' ;; esac\n`, { mode: 0o755 });
+    return { PATH: `${dir}:${process.env['PATH']}` };
+  };
+  const PR = ['--pr', '9', '--repo', 'o/r'];
+
+  it('deployUpdatedAt comes from --code-verified-at and is absent without it', () => {
+    init('d1');
+    expect(at([])).toBeUndefined();
+    expect(at(['--code-verified-at', '2026-01-02T01:00:00+01:00'])).toBe('2026-01-02T00:00:00.000Z');
+  });
+  it('is raised to a newer revocation comment, never lowered by an older one', () => {
+    init('d1');
+    const since = ['--code-verified-at', '2026-01-02T00:00:00Z', ...PR];
+    expect(at(since, stubGh('2026-01-03T00:00:00Z'))).toBe('2026-01-03T00:00:00.000Z');
+    expect(at(since, stubGh('2026-01-01T00:00:00Z'))).toBe('2026-01-02T00:00:00.000Z');
+  });
+  it('stays absent with a revocation but no --code-verified-at', () => {
+    init('d1');
+    expect(at(PR, stubGh('2026-01-03T00:00:00Z'))).toBeUndefined();
+  });
+  it('an invalid or empty --code-verified-at is a usage error', () => {
+    init('d1');
+    for (const bad of ['yesterday', '']) {
+      const r = factsAt(['--code-verified-at', bad]);
+      expect(r.code, bad).toBe(2);
+      expect(r.err).toContain('--code-verified-at must be an ISO timestamp');
+    }
+  });
+});
+
+describe('next-stage deploy approval mode', () => {
+  const F = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, deployUpdatedAt: '2026-01-02T00:00:00Z' };
+  const gates = [{ gate: 'spec', actor: 'alice' }, { gate: 'plan', actor: 'alice' }];
+  const ns = (approvals: unknown[], facts: unknown = F) =>
+    run(['next-stage', '--tier', 'medium', '--facts', JSON.stringify(facts), '--approvals', JSON.stringify(approvals)]);
+  const labelMode = () =>
+    writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8').replace('  environment: staging', '  environment: staging\n  approval: label'));
+
+  it('reads the mode from config', () => {
+    expect(ns(gates).out.trim()).toBe('deploy');
+    labelMode();
+    expect(ns(gates).out.trim()).toBe('await-deploy-approval');
+    expect(ns([...gates, { gate: 'deploy', actor: 'alice', at: '2026-01-02T00:00:01Z' }]).out.trim()).toBe('deploy');
+  });
+  it('rejects a deployUpdatedAt that is not a timestamp', () => {
+    const r = ns(gates, { ...F, deployUpdatedAt: 'soon' });
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('--facts.deployUpdatedAt');
+  });
+});
+
 describe('cost record', () => {
   const rec = (id: string, from: string) => run(['cost', 'record', '--change', id, '--from', from]);
   const cost = (id: string) => JSON.parse(readFileSync(ev(id, 'cost.json'), 'utf8')) as { costUsd: number };

@@ -145,9 +145,10 @@ export class GhCliClient implements GithubClient {
   }
 }
 
-const GATE_LABELS: Record<string, 'spec' | 'plan'> = {
+const GATE_LABELS: Record<string, Approval['gate']> = {
   'factory:spec-approved': 'spec',
   'factory:plan-approved': 'plan',
+  'factory:deploy-approved': 'deploy',
 };
 
 // A label counts only if its last event is 'labeled'. The actor is preserved so

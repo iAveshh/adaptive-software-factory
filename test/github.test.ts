@@ -193,3 +193,15 @@ describe('hardening H1', () => {
     expect(approvalsFromEvents(later)).toHaveLength(1);
   });
 });
+
+describe('deploy approval label', () => {
+  const L = 'factory:deploy-approved';
+  it('maps to the deploy gate with actor and time', () => {
+    expect(approvalsFromEvents([{ label: L, actor: 'alice', action: 'labeled', createdAt: '2026-01-01T00:00:00Z' }])).toEqual([
+      { gate: 'deploy', actor: 'alice', at: '2026-01-01T00:00:00Z' },
+    ]);
+  });
+  it('honours a later unlabeled', () => {
+    expect(approvalsFromEvents([ev('labeled', L, 'alice'), ev('unlabeled', L, 'bob')])).toEqual([]);
+  });
+});

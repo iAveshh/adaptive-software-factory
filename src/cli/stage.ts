@@ -87,7 +87,7 @@ export function parseFacts(text: string): RunFacts {
   const r = o as Record<string, unknown>;
   for (const k of BOOLS) if (typeof r[k] !== 'boolean') throw new UsageError(`--facts.${k} must be a boolean`);
   if (r['reviewApproved'] !== undefined && typeof r['reviewApproved'] !== 'boolean') throw new UsageError('--facts.reviewApproved must be a boolean');
-  for (const k of ['specUpdatedAt', 'planUpdatedAt']) {
+  for (const k of ['specUpdatedAt', 'planUpdatedAt', 'deployUpdatedAt']) {
     if (r[k] !== undefined && (typeof r[k] !== 'string' || Number.isNaN(Date.parse(r[k])))) {
       throw new UsageError(`--facts.${k} must be an ISO timestamp string`);
     }
@@ -100,8 +100,8 @@ export function parseApprovals(text: string): Approval[] {
   if (!Array.isArray(o)) throw new UsageError('--approvals must be a JSON array');
   return o.map((a, i) => {
     const r = a as Record<string, unknown> | null;
-    if (!r || (r['gate'] !== 'spec' && r['gate'] !== 'plan') || typeof r['actor'] !== 'string' || (r['at'] !== undefined && typeof r['at'] !== 'string')) {
-      throw new UsageError(`--approvals[${i}] must be {gate: spec|plan, actor: string, at?: string}`);
+    if (!r || (r['gate'] !== 'spec' && r['gate'] !== 'plan' && r['gate'] !== 'deploy') || typeof r['actor'] !== 'string' || (r['at'] !== undefined && typeof r['at'] !== 'string')) {
+      throw new UsageError(`--approvals[${i}] must be {gate: spec|plan|deploy, actor: string, at?: string}`);
     }
     return r as unknown as Approval;
   });
@@ -135,6 +135,6 @@ export async function nextStageCmd(argv: string[]): Promise<number> {
     throw new UsageError('--pr or --approvals is required');
   }
   const cfg = config(v);
-  process.stdout.write(nextStage(requiredGates(cfg, tier), approvals, ['github-actions[bot]', ...extraBots(v)], facts, tier) + '\n');
+  process.stdout.write(nextStage(requiredGates(cfg, tier), approvals, ['github-actions[bot]', ...extraBots(v)], facts, tier, cfg.deploy.approval) + '\n');
   return 0;
 }

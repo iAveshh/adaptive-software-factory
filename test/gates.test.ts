@@ -141,3 +141,50 @@ describe('approvals vs redraft', () => {
     expect(nextStage([...med], [{ ...human, at: '2026-01-02T00:00:00Z' }], bots, { ...f, specUpdatedAt: '2026-01-02T00:00:00.500Z' })).toBe('await-spec-approval');
   });
 });
+
+describe('deploy approval (label mode)', () => {
+  const med = ['spec', 'plan', 'deploy'] as const;
+  const T = '2026-01-02T00:00:00Z';
+  const ready: RunFacts = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, deployUpdatedAt: T };
+  const dep = (at?: string, actor = 'alice') => ({ gate: 'deploy' as const, actor, ...(at === undefined ? {} : { at }) });
+  const stage = (deploy: ReturnType<typeof dep>[], f: RunFacts = ready, mode: 'environment' | 'label' = 'label') =>
+    nextStage([...med], [human, planHuman, ...deploy], bots, f, 'medium', mode);
+
+  it('no deploy approval => await-deploy-approval', () => {
+    expect(stage([])).toBe('await-deploy-approval');
+  });
+  it('approval later than deployUpdatedAt => deploy', () => {
+    expect(stage([dep('2026-01-02T00:00:01Z')])).toBe('deploy');
+  });
+  it('same second or earlier, undated or unparseable approval waits', () => {
+    expect(stage([dep(T)])).toBe('await-deploy-approval');
+    expect(stage([dep('2026-01-01T00:00:00Z')])).toBe('await-deploy-approval');
+    expect(stage([dep()])).toBe('await-deploy-approval');
+    expect(stage([dep('nonsense')])).toBe('await-deploy-approval');
+  });
+  it('absent or unparseable deployUpdatedAt waits', () => {
+    const { deployUpdatedAt: _, ...noTime } = ready;
+    expect(stage([dep('2030-01-01T00:00:00Z')], noTime)).toBe('await-deploy-approval');
+    expect(stage([dep('2030-01-01T00:00:00Z')], { ...ready, deployUpdatedAt: 'nonsense' })).toBe('await-deploy-approval');
+  });
+  it('a bot approval waits', () => {
+    expect(stage([dep('2026-01-03T00:00:00Z', 'factory-bot')])).toBe('await-deploy-approval');
+    expect(stage([dep('2026-01-03T00:00:00Z', 'other[bot]')])).toBe('await-deploy-approval');
+  });
+  it('a high tier still needs review first', () => {
+    const a = [human, planHuman, dep('2026-01-03T00:00:00Z')];
+    expect(nextStage([...med], a, bots, ready, 'high', 'label')).toBe('await-review');
+    expect(nextStage([...med], a, bots, { ...ready, reviewApproved: true }, 'high', 'label')).toBe('deploy');
+  });
+  it('a deploy approval does not skip verification', () => {
+    expect(stage([dep('2026-01-03T00:00:00Z')], { ...ready, verified: false })).toBe('verify');
+  });
+  it('environment mode (also the default) ignores the approval: deploy', () => {
+    expect(stage([], ready, 'environment')).toBe('deploy');
+    expect(nextStage([...med], [human, planHuman], bots, ready, 'medium')).toBe('deploy');
+  });
+  it('gates without deploy => done, and a deployed change => done', () => {
+    expect(nextStage(['spec'], [human], bots, ready, 'low', 'label')).toBe('done');
+    expect(stage([], { ...ready, deployed: true })).toBe('done');
+  });
+});

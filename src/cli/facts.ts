@@ -66,6 +66,7 @@ export async function factsCmd(argv: string[]): Promise<number> {
     'spec-updated-at': { type: 'string' },
     'plan-updated-at': { type: 'string' },
     'code-verified': { type: 'string' },
+    'code-verified-at': { type: 'string' },
     'review-commits': { type: 'string' },
   });
   const codeVerified = v['code-verified'];
@@ -104,6 +105,10 @@ export async function factsCmd(argv: string[]): Promise<number> {
   const pl = later(await updatedAt(p('plan.md')), isoFlag(v, 'plan-updated-at'));
   if (s !== undefined) facts.specUpdatedAt = s;
   if (pl !== undefined) facts.planUpdatedAt = pl;
+  // --code-verified-at (workflow, trusted): when the current code was verified. Without it there is no
+  // deployUpdatedAt, so no deploy approval counts (fail closed).
+  const verifiedAt = isoFlag(v, 'code-verified-at');
+  if (verifiedAt !== undefined) facts.deployUpdatedAt = verifiedAt;
   if (typeof v['pr'] === 'string') {
     // Trusted review state for the high-tier human reviewer (A4): only configured, non-bot reviewers count.
     const gh = ghClientFor(v);
@@ -123,6 +128,8 @@ export async function factsCmd(argv: string[]): Promise<number> {
     if (newest !== undefined) {
       facts.specUpdatedAt = later(facts.specUpdatedAt, newest);
       facts.planUpdatedAt = later(facts.planUpdatedAt, newest);
+      // Only raise an existing verification time: a revocation alone must not make a deploy approvable.
+      if (facts.deployUpdatedAt !== undefined) facts.deployUpdatedAt = later(facts.deployUpdatedAt, newest);
     }
   }
   process.stdout.write(JSON.stringify(facts) + '\n');
