@@ -1131,6 +1131,15 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     expect(existsSync(join(p.dir, 'deployed.json'))).toBe(true);
   });
 
+  it('N-2: a verify agent that makes factory-evidence/ unmovable never gets the live evidence deleted', () => {
+    const p = pipeline('w3-n2');
+    toPlan(p);
+    const j = p.job('run', LABELED, { AGENT_CHMOD_EV: '1' });
+    expect(j.out).toContain('could not hide the evidence folder');
+    expect(p.remoteFile(`${EV}/review.md`)).toContain('reviewed');
+    spawnSync('chmod', ['-R', 'u+w', j.ws]);
+  });
+
   it('N-1: test code that plants a non-removable factory-evidence/ while it is hidden fails the run closed; the planted records are never persisted', () => {
     const p = pipeline('w3-n1');
     toPlan(p);

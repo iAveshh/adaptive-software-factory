@@ -746,9 +746,18 @@ tested_code() {
 # content); the trusted shell copies them into the evidence folder afterwards. Same-UID limit: code that deliberately
 # chmods and searches RUNNER_TEMP, or reads the git objects in .git, can still find branch content (documented).
 EV_HOLD=""
+# EV_HOLD is set only once the move succeeded (or there was nothing to move), so a failed hide never makes
+# unhide_evidence (or the EXIT trap) remove the live evidence folder.
 hide_evidence() {
-  EV_HOLD="$(mktemp -d "$RUNNER_TEMP/evhold.XXXXXX")" || return 1
-  if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -T -- factory-evidence "$EV_HOLD/fe" || return 1; fi
+  local h
+  h="$(mktemp -d "$RUNNER_TEMP/evhold.XXXXXX")" || return 1
+  if [ -e factory-evidence ] || [ -L factory-evidence ]; then
+    if ! mv -T -- factory-evidence "$h/fe"; then
+      rmdir -- "$h" 2> /dev/null || true
+      return 1
+    fi
+  fi
+  EV_HOLD="$h"
   chmod 000 "$EV_HOLD"
 }
 unhide_evidence() {
@@ -789,7 +798,12 @@ trusted_tests() {
   fi
   rm -f -- "$EV/test-output.txt" "$EV/test-result.json"
   out_dir || return 1
-  hide_evidence || { echo "::error::could not hide the evidence folder; no trusted test run"; unhide_evidence || true; return 1; }
+  if ! hide_evidence; then
+    echo "::error::could not hide the evidence folder; no trusted test run"
+    # Only when the move happened (EV_HOLD set) is there anything to put back; the live folder is never removed.
+    unhide_evidence || exit 1
+    return 1
+  fi
   rf_snap
   ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" ) || rc=1
   tools_dirty
@@ -1581,6 +1595,7 @@ export const STEP_SHELL = 'env -u BASH_ENV -u ENV bash --noprofile --norc -eo pi
 export function depsScript(cmd: string): string {
   return `set -euo pipefail
 ${TRUSTED_TOOLS}${RUNNER_FILES}# The evidence folder is hidden from the install scripts (I-1; see hide_evidence in the harness steps).
+# A failed move stops the step (set -e) before anything is removed: the live folder is never deleted.
 EVH="$(mktemp -d "$RUNNER_TEMP/evhold.XXXXXX")"
 if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -T -- factory-evidence "$EVH/fe"; fi
 chmod 000 "$EVH"
