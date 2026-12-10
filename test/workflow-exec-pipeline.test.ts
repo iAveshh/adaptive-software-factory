@@ -124,6 +124,12 @@ echo "claude stage=$FACTORY_STAGE" >> "$LOG"
 F="node .factory/factory.mjs"
 ID="$FACTORY_CHANGE_ID"
 T="$(mktemp)"
+if [ "$FACTORY_STAGE" = "\${AGENT_ONLY_PUSH_AT:-none}" ]; then
+  # Pushes a backdated commit, changes no evidence and fails with an error result (so no cost is recorded either).
+  echo pushed > pushed.txt && git add pushed.txt && GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -qm "agent only push" && git push -q origin HEAD
+  cat "$ERROR_FIXTURE"
+  exit 1
+fi
 case "$FACTORY_STAGE" in
   draft-spec)
     git status | head -1 | grep -q "factory/$ID"
@@ -171,6 +177,7 @@ case "$FACTORY_STAGE" in
     fi
     # Forced persist failures AFTER the backdated push (never pushed themselves).
     if [ "\${AGENT_SNEAK_PLAN:-}" = regular-spec-symlink ]; then rm "factory-evidence/$ID/spec.md"; ln -s ../../package.json "factory-evidence/$ID/spec.md"; fi
+    if [ "\${AGENT_SNEAK_PLAN:-}" = regular-rmdir ]; then rm -rf "factory-evidence/$ID"; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = regular-evdir ]; then mv "factory-evidence/$ID" ../evcopy-$$; ln -s "$(cd .. && pwd)/evcopy-$$" "factory-evidence/$ID"; fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
     ;;
@@ -332,7 +339,7 @@ function pipeline(name: string, opts: { failTests?: boolean; hostileInstall?: bo
         ...process.env,
         // ubin: a user-writable directory ahead of everything else on the job PATH (like ~/.local/bin).
         PATH: `${ubin}:${bin}:${process.env['PATH']}`,
-        LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), AGENT_FILE: 'src/feature.js',
+        LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), AGENT_FILE: 'src/feature.js',
         RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
         DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
@@ -595,13 +602,13 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(existsSync(join(d.ws, 'untracked-extra.js'))).toBe(false);
   });
 
-  it.each(['symlink', 'big', 'regular-spec-symlink', 'regular-evdir'])('C/I-1: a backdated %s plan.md push in a run whose persist fails is rewound; the stale approval never counts', (kind) => {
+  it.each(['symlink', 'big', 'regular-spec-symlink', 'regular-evdir', 'regular-rmdir'])('C/I-1: a backdated %s plan.md push in a run whose persist fails is rewound; the stale approval never counts', (kind) => {
     const p = pipeline(`sneak-${kind}`);
     const original = '# Plan\n\n1. test first\n2. implement';
     const j3 = toVerified(p, { AGENT_SNEAK_PLAN: kind });
     expect(j3.rc, j3.out).not.toBe(0);
     expect(j3.stage).toBe('');
-    expect(j3.out).toMatch(/is a symlink|is not a regular file|is larger than/);
+    expect(j3.out).toMatch(/is a symlink|is not a regular file|is larger than|evidence folder is missing/);
     // The run's pushes were rewound: the remote plan is the APPROVED one, not the backdated swap.
     expect(p.remoteFile(`${EV}/plan.md`)).toBe(original);
     expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%s refs/heads/factory/issue-1`)).not.toContain('backdated plan');
@@ -640,6 +647,18 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(existsSync(join(d.ws, 'dist/payload.js'))).toBe(false);
     expect(existsSync(join(d.ws, 'dist/.gitignore'))).toBe(false);
     expect(existsSync(join(d.ws, '.env.deploy'))).toBe(false);
+  });
+
+  it('I-1: an agent push with nothing to persist never survives uncovered (a trusted persist commit names the range)', () => {
+    const p = pipeline('onlypush');
+    const j1 = p.job('run', ISSUE);
+    expect(j1.out).toContain('stage await-spec-approval');
+    p.approve('spec');
+    const j2 = p.job('run', LABELED, { AGENT_ONLY_PUSH_AT: 'draft-plan' });
+    expect(j2.rc, j2.out).not.toBe(0);
+    const log = sh(p.dir, `git --git-dir="${p.origin}" log --format='%an|%s' refs/heads/factory/issue-1`).split('\n');
+    // Either the agent commit is gone (rewound) or a trusted persist commit sits on top of it.
+    if (log.some((l) => l.endsWith('|agent only push'))) expect(log[0]).toMatch(/^factory-bot\|factory: evidence for issue-1/);
   });
 
   it('I-2: node replaced in the middle of the harness step (after an untrusted run) is never executed by trusted code', () => {

@@ -366,6 +366,7 @@ PRE_REMOTE_TIP=""
 SPEC_AT=""
 PLAN_AT=""
 PERSISTED=""
+PERSIST_CREATED=""
 TESTS_RAN=""
 STAGE=""
 # Trusted commits (evidence persistence) always carry the real current date.
@@ -500,7 +501,12 @@ persist_evidence() {
     echo "::error::the evidence folder is a symlink"
     return 1
   fi
-  [ -d "$EV" ] || return 0
+  PERSIST_CREATED=""
+  # A missing evidence folder fails: the run must not end with remote changes that no trusted commit covers.
+  if [ ! -d "$EV" ]; then
+    echo "::error::the evidence folder is missing"
+    return 1
+  fi
   fresh_repo
   tip="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
   if [ -n "$tip" ]; then
@@ -556,7 +562,9 @@ persist_evidence() {
     case " $changed " in *" $n "*) ;; *) changed="$changed $n" ;; esac
   done < <(fgit diff --name-only "$ref" "$base" -- "$EV/" | { grep -E "^$EV/[^/]+\$" || true; })
   tree="$(GIT_INDEX_FILE="$idx" fgit write-tree)" || return 1
-  if [ "$tree" = "$(fgit rev-parse "$base^{tree}")" ] && [ -z "$changed" ]; then
+  # Nothing to persist AND the remote did not move since the pre-run tip: no commit. When the remote moved (agent
+  # pushes), a trusted commit is always created on top, so the pushed range is covered with the real date.
+  if [ "$tree" = "$(fgit rev-parse "$base^{tree}")" ] && [ -z "$changed" ] && [ "$base" = "$ref" ]; then
     PERSISTED="$base"
     return 0
   fi
@@ -566,6 +574,7 @@ persist_evidence() {
     GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tree" -p "$base")" || return 1
   fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID" || return 1
   PERSISTED="$commit"
+  PERSIST_CREATED="$commit"
   tgit fetch -q --no-tags "$FR" "$commit" || return 1
   tgit update-ref "refs/remotes/origin/factory/$ID" "$commit" || return 1
   tgit reset -q --mixed "$commit" || return 1
@@ -923,6 +932,15 @@ rewind_unpersisted() {
     comment "Factory stopped: $1, and the automatic rewind FAILED. Treat the branch as untrusted and review it manually."
   fi
 }
+# The run's invariant: the remote branch is either unchanged since before the run, or its tip is the trusted commit
+# persist_evidence created in this run (which names every evidence change since the pre-run tip).
+remote_settled() {
+  local now
+  fresh_repo
+  now="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
+  [ "$now" = "$PRE_REMOTE_TIP" ] && return 0
+  [ -n "$PERSIST_CREATED" ] && [ "$now" = "$PERSIST_CREATED" ]
+}
 run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid
   result="$RUNS/run-$ITER-$stage.json"
@@ -971,6 +989,11 @@ run_harness() {
   if ! persist_evidence "$stage" "\${PRE_REMOTE_TIP:-$BASE_SHA}"; then
     echo "::error::could not persist the evidence"
     rewind_unpersisted "could not persist the evidence of stage $stage"
+    return 1
+  fi
+  # Cleared ONLY when the remote is provably covered; otherwise rewind (no list of failure paths to keep in sync).
+  if ! remote_settled; then
+    rewind_unpersisted "the remote branch is not covered by a trusted evidence commit after stage $stage"
     return 1
   fi
   REWIND_PENDING=""
