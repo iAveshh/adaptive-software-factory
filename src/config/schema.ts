@@ -103,7 +103,10 @@ export const factoryConfigSchema = z.strictObject({
     command: z.string().min(1),
     timeoutSeconds: z.number().int().positive().default(600),
     environment: z.string().min(1),
-    /** How a deploy is approved: the GitHub environment's reviewers, or a label on plans without them. */
+    /**
+     * How a deploy is approved: the GitHub environment's reviewers, or a label on plans without them.
+     * UNVERIFIED(cc-env-plans): which plans those are (assumed: private repositories on GitHub Free, Pro and Team).
+     */
     approval: z.enum(['environment', 'label']).default('environment'),
     /** Names of GitHub ENVIRONMENT secrets passed to the trusted deploy step only (never to the agent step). */
     secrets: z.array(secretName('DEPLOY_TOKEN')).default([]),

@@ -94,7 +94,7 @@ An approval is stale, and the gate is awaited again, when the TRUSTED timestamp 
 
 - Branch protection on the default branch (no direct pushes, required reviews and checks).
 - CODEOWNERS covering every protected path of layer 3 below (the installer writes them all; one list, checked by `test/conformance.test.ts`): `factory.yaml`, `.factory/**`, `.claude/**`, `.github/workflows/**`, `AGENTS.md`, `CLAUDE.md`, the npm/git/dependabot config files and the harness customisation paths (`.github/skills`, `.github/agents`, `.github/hooks`, `.github/copilot`, `.github/copilot-instructions.md`, `.github/instructions`, `.github/mcp.json`, `.mcp.json`, `.agents`).
-- A protected environment named as `deploy.environment` with required reviewers, or `deploy.approval: label` and the label `factory:deploy-approved` (required on private repositories on GitHub Free, Pro or Team).
+- A protected environment named as `deploy.environment` with required reviewers, or `deploy.approval: label` and the label `factory:deploy-approved` (required where GitHub refuses the reviewer rule; observed once, HTTP 422, on a private repository of a non-Enterprise account; UNVERIFIED(cc-env-plans): which plans refuse it, assumed private repositories on GitHub Free, Pro and Team).
 - The one repository secret of the configured sign-in (table under "Sign-in"; none for `copilot-org`, which needs the organisation's Copilot policy instead).
 - Replace the action tags (`actions/checkout@v4`, `actions/setup-node@v4`, `actions/upload-artifact@v4`, see `PINNED_ACTIONS`) with commit SHAs. This is REQUIRED before production use; supply them with `factory install --pins <file.json>` (`renderWorkflow` option `pins`; SHAs cannot be fabricated by the renderer).
 

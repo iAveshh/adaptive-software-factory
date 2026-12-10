@@ -89,7 +89,7 @@ Build rulings:
 
 - `agents` has exactly one entry until fallback is built; the old `harness:`/`harnessVersion:` keys still work. Cost: a config change later.
 - Legacy `harness: cursor` is still accepted by the schema and refused by `getAdapter`. Cost: an odd placeholder sign-in value.
-- The agent `secret` may not be a reserved GitHub, Actions, runner or loader name, or another sign-in's secret, and no agent secret may be in `deploy.secrets`: otherwise a credential could be sent to a third-party endpoint or to the deploy command. Cost: a rejected exotic name; configs that did list it now fail.
+- The agent `secret` may not be a reserved GitHub, Actions, runner or loader name, `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` or `COPILOT_GITHUB_TOKEN` (`OPENROUTER_API_KEY` is accepted, meant for a `baseUrl` that is OpenRouter), and no agent secret may be in `deploy.secrets`: otherwise a credential could be sent to a third-party endpoint or to the deploy command. Cost: a rejected exotic name; configs that did list it now fail.
 - The harness step refuses an empty agent secret. Cost: none.
 - A deploy approval label needs a verification time to post-date; without one it never counts, and a revocation alone creates none. Cost: a failed read means waiting.
 - A `Factory-Verified-Code` line pushed during a run, or a range that cannot be read, makes the run record no verification. Cost: a rare extra verify run.

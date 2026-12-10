@@ -14,7 +14,7 @@ See `docs/onboarding.md` for detail on each item.
 - [ ] P4. Install from `FACTORY`: `node dist/factory.mjs install --harness claude-code --target <client-checkout> --client "<name>" --owner @<org>/<team> --pins actions.pins.json`. The sample ships its own `factory.yaml` (`auth: anthropic-key`); for another sign-in edit its `agents` entry first (`--auth`/`--model` only fill a new file). Expected: paths printed as `written` (`factory.yaml` as `unchanged`), a `next:` line naming the secret; no stale-registry refusal.
 - [ ] P5. `factory.yaml` TODOs resolved (`stack.testCommand`, `deploy.command`, `deploy.environment: staging`). Expected: `node .factory/factory.mjs validate-config` prints `ok`.
 - [ ] P6. Branch protection on `main` (code-owner review, status checks, no direct pushes incl. admins).
-- [ ] P7. Environment `staging` with required reviewers. If the plan refuses them (private repository on GitHub Free, Pro or Team): set `deploy.approval: label` in `factory.yaml` on `main`, and record the environment gate as not tested.
+- [ ] P7. Environment `staging` with required reviewers. If GitHub refuses them (record the plan and HTTP status, step 0.xx): set `deploy.approval: label` in `factory.yaml` on `main`, and record the environment gate as not tested.
 - [ ] P8. Labels `factory`, `factory:spec-approved`, `factory:plan-approved` created; with `deploy.approval: label` also `factory:deploy-approved`.
 - [ ] P9. Runner is GitHub-hosted or ephemeral/JIT self-hosted.
 - [ ] P10. Local `claude` logged in (needed for step 0 only). Expected: `claude --version` prints a version.
@@ -55,6 +55,7 @@ Scratch setup: `mkdir -p $TMPDIR/s0 && cd $TMPDIR/s0 && git init -q && git -c us
 | 0.xvii | Claude Code runs on an OpenRouter key | with `OPENROUTER_API_KEY` exported and no stored Claude login (empty `HOME`): `ANTHROPIC_BASE_URL=https://openrouter.ai/api ANTHROPIC_AUTH_TOKEN="$OPENROUTER_API_KEY" ANTHROPIC_API_KEY= claude -p "reply with the single word ok" --output-format json --max-turns 1 --model <anthropic/ model id>` | `is_error` false, and the request appears in OpenRouter's activity page. Record whether `total_cost_usd` is reported | [ ] |
 | 0.xviii | A `claude setup-token` token signs in on a machine with no login | `claude setup-token` locally; then with an empty `HOME` and no `ANTHROPIC_API_KEY`: `CLAUDE_CODE_OAUTH_TOKEN=<token> claude -p "reply with the single word ok" --output-format json --max-turns 1` (never print the token) | `is_error` false. Record whether the advisor of 0.v works with this sign-in | [ ] |
 | 0.xix | The environment's protection rules are readable by the job token | on a scratch repo, a workflow job with `permissions: {contents: read, actions: read}` and `GH_TOKEN: ${{ github.token }}` runs `gh api repos/<owner>/<repo>/environments/<name>` for an environment with required reviewers, one with only a wait timer, and a name that does not exist | the first has a `protection_rules[]` entry with `type: required_reviewers` and a non-empty `reviewers`; the second has no such entry; the third fails (404). Record the HTTP status if the first is refused | [ ] |
+| 0.xx | Which plans offer required reviewers on a private repository (observed once: HTTP 422 on a non-Enterprise account) | on a private repository of each plan you can reach (Free, Pro, Team), as an admin: `printf '{"reviewers":[{"type":"User","id":%s}]}' "$(gh api user --jq .id)" \| gh api -X PUT repos/<owner>/<repo>/environments/plan-probe --input -`; compare with GitHub's documentation on environment protection rules, then delete the environment | record plan and result per repository. Expected if the assumption holds: HTTP 422 on Free, Pro and Team. Where a plan accepts the rule, correct the docs | [ ] |
 
 ### UNVERIFIED item -> source -> step -> result
 
@@ -80,6 +81,7 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | `/advisor` headless | `docs/harness-research/claude-code.md` (advisor section) | 0.v | |
 | BASE_SHA fetch by SHA; action SHA pins | `docs/workflow.md` (trust model) | 0.vi, 0.vii | |
 | environment `protection_rules` shape; readable with `actions: read` | ids `cc-env-rules`; `src/github/client.ts` (`environmentHasReviewers`) | 0.xix | |
+| which plans offer required reviewers on a private repository | ids `cc-env-plans`; `src/config/schema.ts` (`deploy.approval`), `docs/onboarding.md` ("Deploy approval"), `docs/workflow.md`, `docs/status.md` | 0.xx | |
 | REST review `commit_id` field (`gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp`) and fetching a review commit by SHA | `src/github/client.ts` (`reviews`), `docs/workflow.md` ("Verified code", point 4) | 0.xvi | |
 | OpenRouter sign-in variables for Claude Code | ids `cc-openrouter`; `src/harness/claude-code.ts` (ciAuth) | 0.xvii | |
 | `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in CI | ids `cc-oauth-ci`; `src/harness/claude-code.ts` (ciAuth) | 0.xviii | |

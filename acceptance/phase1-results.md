@@ -53,3 +53,4 @@ Run date: 2026-12-10 (setup only)  Executed by: iAveshh, with Claude Code  Repos
 | 0.xvii | Claude Code on an OpenRouter key | | | |
 | 0.xviii | `claude setup-token` token in CI | | | |
 | 0.xix | environment `protection_rules` readable by the job token | | | |
+| 0.xx | which plans offer required reviewers on a private repository | | | |

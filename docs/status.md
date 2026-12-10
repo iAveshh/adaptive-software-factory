@@ -44,6 +44,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Environment protection rules: response shape, readable with the job token (`deploy-gate`) | `cc-env-rules` | phase1 0.xix |
 | Also in Phase 1: JSON result shape, `ask` decision, headless slash commands, `/advisor`, `BASE_SHA` fetch by SHA, action SHA pins, `claude --version` format | (research file) | phase1 0.i-c, 0.v to 0.vii, 0.x to 0.xiv |
 | REST review `commit_id` and fetching a review commit by SHA (high-tier approval binding) | (`docs/workflow.md`, "Verified code") | phase1 0.xvi |
+| Which plans offer required reviewers on a private repository (observed once: HTTP 422 on a non-Enterprise account). UNVERIFIED(cc-env-plans): none on GitHub Free, Pro or Team | `cc-env-plans` | phase1 0.xx |
 | Copilot legend: everything the research marks unverified | `cp-legend` | phase1b 0.1 to 0.24 |
 | Shell prefix matching; comma-joined `--allow-tool` form | `cp-shell-match`, `cp-allow-sep` | phase1b 0.9 to 0.12 |
 | `copilot version` output format | `cp-version-output` | phase1b 0.3 |
@@ -57,7 +58,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 ## Owner actions to complete acceptance
 
 0. Repository setting "Allow GitHub Actions to create and approve pull requests", `reviewers` in `factory.yaml` when a high tier is configured, and `deploy.secrets` for the deploy command's credentials (`docs/onboarding.md`).
-0b. Update an existing install: re-run the install; on a plan without required reviewers (private repository on GitHub Free, Pro or Team) set `deploy.approval: label` and create `factory:deploy-approved`; remove the agent secret from `deploy.secrets` if listed (`docs/onboarding.md`, "Updating").
+0b. Update an existing install: re-run the install; where GitHub refuses required reviewers (observed on one private repository; which plans is `cc-env-plans`, below) set `deploy.approval: label` and create `factory:deploy-approved`; remove the agent secret from `deploy.secrets` if listed (`docs/onboarding.md`, "Updating").
 1. Run `acceptance/phase1.md` end to end (step 0, then steps a to k2) and fill `acceptance/phase1-results.md`.
 2. Run `acceptance/phase1b.md` for Copilot the same way and fill `acceptance/phase1b-results.md`.
 3. Pin the action SHAs: produce `actions.pins.json` and install with `--pins` (`docs/onboarding.md`, "Pin the actions to commit SHAs"). Tags are accepted only as a placeholder.

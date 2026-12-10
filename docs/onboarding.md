@@ -6,7 +6,7 @@ Consultant-side procedure. `factory install` runs from the factory repo against 
 
 1. **Agent sign-in.** Choose one row of "Sign-in options" below and store the one repository secret it needs (none for `copilot-org`). Use a dedicated, low-limit credential.
 2. **Branch protection on the default branch.** Require pull request reviews including code-owner review, require status checks, and block direct pushes (including for admins). This is mandatory: the agent allow list contains `git push origin HEAD`, and the workflow relies on branch protection for the default branch.
-3. **Deploy approval.** See "Deploy approval" below. Default (`deploy.approval: environment`): create a GitHub environment named exactly as `deploy.environment` in `factory.yaml` (default `staging`) with required reviewers. If your plan has no required reviewers (private repositories on GitHub Free, Pro or Team), you must set `deploy.approval: label`, or every deploy is refused.
+3. **Deploy approval.** See "Deploy approval" below. Default (`deploy.approval: environment`): create a GitHub environment named exactly as `deploy.environment` in `factory.yaml` (default `staging`) with required reviewers. If your plan does not offer required reviewers (see "Deploy approval" for what is known), you must set `deploy.approval: label`, or every deploy is refused.
 4. **Allow GitHub Actions to create pull requests.** Repository (or organisation) Settings, Actions, General, Workflow permissions: enable "Allow GitHub Actions to create and approve pull requests". Without it the workflow's `gh pr create` after intake fails.
 5. **Your own CI and the factory's pushes.** Pushes and pull requests made with `GITHUB_TOKEN` (the agent's commits, the evidence persistence commits and the PR the workflow opens) do NOT trigger the client's own CI workflows, so required status checks are never satisfied on `factory/*` PRs by themselves. Options: (a) a human re-triggers CI once the change is ready (push an empty commit to the PR branch, or close and reopen the PR); (b) the consultant configures a dedicated GitHub App or PAT for the factory's pushes and PR creation; (c) do not require CI checks for `factory/*` branches. RECOMMENDED: (a). It keeps the factory on the least-privilege job token (no extra long-lived credential an agent could reach), the human who merges looks at the PR anyway, and the factory already runs the configured tests itself (trusted `run-tests`). Note that a human push to the branch also removes approval labels when it touches the spec or plan evidence.
 6. **Ephemeral runners only.** GitHub-hosted runners are fine. Self-hosted runners must be ephemeral or just-in-time; non-ephemeral self-hosted runners are NOT sufficient (see "Runner isolation" in `docs/workflow.md`).
@@ -47,7 +47,7 @@ NONE of these sign-ins has been run against a real provider. Each is written fro
 
 **Shared-licence warning.** `claude-licence` and `copilot-licence` are one person's licence paying for every run on the repository, whoever opened the ticket. On a repository more than one person uses, prefer an organisation credential (an API key or `copilot-org`), and check that the licence terms allow this use. On your own repository it is your choice. The install warns for both.
 
-`secret` (for `openai-compatible`) may not be a GitHub, Actions, runner or shell variable name (`GITHUB_*`, `GH_*`, `ACTIONS_*`, `RUNNER_*`, `LD_*`, `PATH`, `HOME`, ...) or the secret of another sign-in, because its value is sent to `baseUrl`. No agent secret may also appear in `deploy.secrets`.
+`secret` (for `openai-compatible`) may not be a GitHub, Actions, runner or shell variable name (`GITHUB_*`, `GH_*`, `ACTIONS_*`, `RUNNER_*`, `LD_*`, `PATH`, `HOME`, ...), `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` or `COPILOT_GITHUB_TOKEN`, because its value is sent to `baseUrl`. `OPENROUTER_API_KEY` IS accepted: with `secret: OPENROUTER_API_KEY` your OpenRouter key goes to whatever `baseUrl` names, so use it only when `baseUrl` is OpenRouter. No agent secret may also appear in `deploy.secrets`.
 
 Not built: an OpenCode harness, running a stage on your own machine, and a fallback to a second `agents` entry.
 
@@ -57,7 +57,7 @@ Not built: an OpenCode harness, running a stage on your own machine, and a fallb
 
 **`environment` (default).** GitHub's protected environment is the gate: a required reviewer approves the `deploy` job in the Actions run. Before anything else the deploy job asks GitHub whether the environment named in `deploy.environment` has a required-reviewers rule, and refuses when it has none or the rules cannot be read. It checks only that such a rule exists with at least one reviewer, not whether self-review is prevented or whether administrators can bypass it; set those on the environment yourself.
 
-**`label`.** For plans without required reviewers (private repositories on GitHub Free, Pro or Team):
+**`label`.** For plans without required reviewers. Observed: one private repository on a non-Enterprise account refused them with HTTP 422. UNVERIFIED(cc-env-plans): that private repositories on GitHub Free, Pro and Team in general do not offer them. If GitHub refuses the reviewer rule on your environment:
 
 1. Set `deploy.approval: label` in `factory.yaml` on the default branch.
 2. Create the label once: `gh label create factory:deploy-approved --repo <owner>/<repo>`.
@@ -180,11 +180,11 @@ The deploy job deploys the PR branch to the environment named in `deploy.environ
 
 ## Updating
 
-Pull the factory repo, `npm run bundle`, and re-run the same `install` command against the client repo. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those. Changes in behaviour to expect when updating an install made before sign-in options and deploy approval (re-install: the CLI and the workflow belong together, and the new CLI refuses to deploy from the old workflow):
+Pull the factory repo, `npm run bundle`, and re-run the same `install` command against the client repo. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those. Changes in behaviour to expect when updating an install made before sign-in options and deploy approval (re-install: the CLI and the workflow belong together). The required-reviewers check exists only in the new workflow: an old `factory.yml` with the new CLI still deploys in `environment` mode without it. So if the install reports `.github/workflows/factory.yml` as `skipped` (local edits) while it replaces the CLI, merge the new workflow by hand or re-run with `--force` before relying on the check.
 
 - A config that lists the agent's secret (for example `ANTHROPIC_API_KEY`) in `deploy.secrets`, in the old `harness:` form too, now fails `validate-config`, which stops every run. Give the deploy command its own secret under another name.
 - The workflow now refuses to start the agent when its secret is empty.
-- A deploy in the default `environment` mode is now refused unless the environment is confirmed to have required reviewers. Private repositories on GitHub Free, Pro or Team must set `deploy.approval: label`.
+- A deploy in the default `environment` mode is now refused unless the environment is confirmed to have required reviewers. A repository whose plan refuses the reviewer rule must set `deploy.approval: label`.
 - Renaming `deploy.environment` (even only its letter case) needs a re-install, or the deploy is refused.
 
 After a re-install that rewrites the workflow, pass the same `--pins` file again, and re-review the 180-day registry rule.
