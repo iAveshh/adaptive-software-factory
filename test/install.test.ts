@@ -416,7 +416,7 @@ describe('factory install CLI', () => {
     const d = repo('cli-opencode');
     const r = run(['--harness', 'opencode', '--target', d, '--client', 'acme', '--cli', cli, '--registry', registry]);
     expect(r.status).toBe(1);
-    expect(r.stderr).toContain('adapter not implemented');
+    expect(r.stderr).not.toContain('adapter not implemented'); // the adapter exists; the scaffold still lacks a model and version until the install task
     const bad = run(['--harness', 'nope', '--target', d, '--client', 'a']);
     expect(bad.status).toBe(2);
     expect(bad.stderr).toMatch(/opencode/);
