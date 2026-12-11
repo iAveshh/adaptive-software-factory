@@ -334,20 +334,20 @@ describe('installFactory: review round 1', () => {
 
   it('installs with pins, idempotently, with no local-edit skip', () => {
     const d = repo('pins');
-    const pins = { 'actions/checkout@v4': sha('a'), 'actions/setup-node@v4': sha('b'), 'actions/upload-artifact@v4': sha('c') };
+    const pins = { 'actions/checkout@v7': sha('a'), 'actions/setup-node@v7': sha('b'), 'actions/upload-artifact@v7': sha('c') };
     const r = installFactory({ ...base(d), pins });
     expect(read(d, '.github/workflows/factory.yml')).toContain(`actions/checkout@${sha('a')}`);
     expect(r.warnings.join('\n')).not.toContain('pinned by tag');
     const again = installFactory({ ...base(d), pins });
     expect(again.skipped).toEqual([]);
     expect(again.written).toEqual([]);
-    const partial = installFactory({ ...base(repo('pins2')), pins: { 'actions/checkout@v4': sha('a') } });
-    expect(partial.warnings.join('\n')).toContain('actions/setup-node@v4');
-    expect(partial.warnings.join('\n')).not.toContain('actions/checkout@v4');
+    const partial = installFactory({ ...base(repo('pins2')), pins: { 'actions/checkout@v7': sha('a') } });
+    expect(partial.warnings.join('\n')).toContain('actions/setup-node@v7');
+    expect(partial.warnings.join('\n')).not.toContain('actions/checkout@v7');
   });
 
   it('refuses malformed pins', () => {
-    expect(() => installFactory({ ...base(repo('pins3')), pins: { 'actions/checkout@v4': 'nope' } })).toThrow(/40/);
+    expect(() => installFactory({ ...base(repo('pins3')), pins: { 'actions/checkout@v7': 'nope' } })).toThrow(/40/);
   });
 
   it('refuses when a parent component is a file, before writing anything', () => {
@@ -378,7 +378,7 @@ describe('installFactory: review round 1', () => {
   it('CLI --pins reads a JSON file', () => {
     const d = repo('clipins');
     const f = join(tmp, 'pins.json');
-    writeFileSync(f, JSON.stringify({ 'actions/checkout@v4': sha('c') }));
+    writeFileSync(f, JSON.stringify({ 'actions/checkout@v7': sha('c') }));
     const r = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'install', '--harness', 'claude-code', '--target', d, '--client', 'a', '--cli', cli, '--registry', registry, '--pins', f], { encoding: 'utf8' });
     expect(r.status, r.stderr).toBe(0);
     expect(read(d, '.github/workflows/factory.yml')).toContain(`actions/checkout@${sha('c')}`);

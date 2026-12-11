@@ -68,8 +68,9 @@ describe('committed third-party.json', () => {
     const newest = Math.max(...entries.map((x) => Date.parse(x.reviewedAt)));
     expect(checkRegistry(entries, new Date(newest + 100 * 86400000)).problems).toEqual([]);
   });
-  it('passes with an injected now of 2026-12-10', () => {
-    expect(checkRegistry(entries, NOW)).toEqual({ ok: true, problems: [] });
+  // The day the v7 actions were reviewed (the newest reviewedAt in the registry).
+  it('passes with an injected now of 2026-12-11', () => {
+    expect(checkRegistry(entries, new Date('2026-12-11T00:00:00Z'))).toEqual({ ok: true, problems: [] });
   });
   it('npm versions equal package-lock.json', () => {
     const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages as Record<string, { version: string }>;

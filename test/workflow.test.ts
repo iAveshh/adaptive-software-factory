@@ -544,10 +544,22 @@ describe('pinned actions', () => {
       expect(u).toMatch(/^[\w.-]+\/[\w.-]+@[\w.-]+$/);
       expect(Object.values(PINNED_ACTIONS)).toContain(u);
     }
-    expect(PINNED_ACTIONS['actions/checkout']).toBe('actions/checkout@v4');
-    expect(PINNED_ACTIONS['actions/setup-node']).toBe('actions/setup-node@v4');
+    expect(PINNED_ACTIONS['actions/checkout']).toBe('actions/checkout@v7');
+    expect(PINNED_ACTIONS['actions/setup-node']).toBe('actions/setup-node@v7');
+    expect(PINNED_ACTIONS['actions/upload-artifact']).toBe('actions/upload-artifact@v7');
     for (const j of ['run', 'deploy'])
-      expect(steps(j).find((s) => s['uses'] === 'actions/checkout@v4')!['with']['fetch-depth']).toBe(0);
+      expect(steps(j).find((s) => s['uses'] === 'actions/checkout@v7')!['with']['fetch-depth']).toBe(0);
+  });
+});
+
+// setup-node v5 turned caching on by itself for a package.json naming npm; a cache the agent's code can fill is a
+// way into a later job.
+describe('no dependency cache', () => {
+  it('every setup-node step turns automatic caching off and asks for none', () => {
+    const found = Object.values(wf['jobs'] as Obj).flatMap((j: Obj) => (j.steps as Obj[]).filter((s) => String(s['uses']).startsWith('actions/setup-node@')));
+    expect(found).toHaveLength(3);
+    for (const s of found) expect(s['with']).toEqual({ 'node-version': 22, 'package-manager-cache': false });
+    expect(renderWorkflow(config, adapter)).not.toMatch(/actions\/cache@/);
   });
 });
 
@@ -570,8 +582,8 @@ describe('action pins option', () => {
   });
 
   it('rejects malformed SHAs and unknown keys', () => {
-    expect(() => renderWorkflow(config, adapter, { pins: { 'actions/checkout@v4': 'abc' } })).toThrow(/40/);
-    expect(() => renderWorkflow(config, adapter, { pins: { 'actions/checkout@v4': 'A'.repeat(40) } })).toThrow(/40/);
+    expect(() => renderWorkflow(config, adapter, { pins: { 'actions/checkout@v7': 'abc' } })).toThrow(/40/);
+    expect(() => renderWorkflow(config, adapter, { pins: { 'actions/checkout@v7': 'A'.repeat(40) } })).toThrow(/40/);
     expect(() => renderWorkflow(config, adapter, { pins: { 'evil/action@v1': A } })).toThrow(/unknown/);
   });
 });

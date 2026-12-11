@@ -4,7 +4,7 @@
   { "name": "yaml", "version": "2.9.1", "license": "ISC", "reviewedAt": "2026-12-09", "source": "https://www.npmjs.com/package/yaml/v/2.9.1" },
   { "name": "picomatch", "version": "4.0.7", "license": "MIT", "reviewedAt": "2026-12-09", "source": "https://www.npmjs.com/package/picomatch/v/4.0.7" },
   { "name": "esbuild", "version": "0.28.2", "license": "MIT", "reviewedAt": "2026-12-09", "source": "https://www.npmjs.com/package/esbuild/v/0.28.2" },
-  { "name": "actions/checkout", "version": "v4", "license": "MIT", "reviewedAt": "2026-12-09", "source": "https://github.com/actions/checkout" },
-  { "name": "actions/setup-node", "version": "v4", "license": "MIT", "reviewedAt": "2026-12-09", "source": "https://github.com/actions/setup-node" },
-  { "name": "actions/upload-artifact", "version": "v4", "license": "MIT", "reviewedAt": "2026-12-09", "source": "https://github.com/actions/upload-artifact" }
+  { "name": "actions/checkout", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/checkout" },
+  { "name": "actions/setup-node", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/setup-node" },
+  { "name": "actions/upload-artifact", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/upload-artifact" }
 ]

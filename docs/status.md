@@ -41,6 +41,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Hook `timeout` units, `stop_hook_active` | `cc-hook-timeout` | phase1 0.viii |
 | `total_cost_usd` on a successful run | `cc-cost-field` | phase1 0.i |
 | Claude Code on an OpenRouter key | `cc-openrouter` | phase1 0.xvii |
+| v7 of `actions/checkout`, `actions/setup-node` and `actions/upload-artifact` on GitHub | `cc-actions-v7` | phase1 0.xxii |
 | Claude licence token (`claude setup-token`) in CI | `cc-oauth-ci` | phase1 0.xviii |
 | Environment protection rules: response shape, readable with the job token (`deploy-gate`) | `cc-env-rules` | phase1 0.xix |
 | Also in Phase 1: JSON result shape, `ask` decision, headless slash commands, `/advisor`, `BASE_SHA` fetch by SHA, action SHA pins, `claude --version` format | (research file) | phase1 0.i-c, 0.v to 0.vii, 0.x to 0.xiv |

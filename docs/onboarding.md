@@ -140,17 +140,19 @@ Then validate: `node .factory/factory.mjs validate-config` (run in the client re
 The generated workflow references three actions by tag, which can move. Pin them with commit SHAs by giving the installer a pins file. Look the SHAs up yourself (the installer cannot fabricate them) and create `actions.pins.json` in the factory repo (or anywhere outside the client repo):
 
 ```
-gh api repos/actions/checkout/commits/v4 --jq .sha
-gh api repos/actions/setup-node/commits/v4 --jq .sha
-gh api repos/actions/upload-artifact/commits/v4 --jq .sha
+gh api repos/actions/checkout/commits/v7 --jq .sha
+gh api repos/actions/setup-node/commits/v7 --jq .sha
+gh api repos/actions/upload-artifact/commits/v7 --jq .sha
 ```
 ```json
 {
-  "actions/checkout@v4": "<40-hex sha from the first command>",
-  "actions/setup-node@v4": "<40-hex sha from the second command>",
-  "actions/upload-artifact@v4": "<40-hex sha from the third command>"
+  "actions/checkout@v7": "<40-hex sha from the first command>",
+  "actions/setup-node@v7": "<40-hex sha from the second command>",
+  "actions/upload-artifact@v7": "<40-hex sha from the third command>"
 }
 ```
+
+The three actions run on Node 24, so a self-hosted runner must be version 2.327.1 or later. A pins file written for the earlier `@v4` refs is refused (`unknown action pin key`): update its keys and SHAs together.
 
 Re-run the install with `--pins actions.pins.json`. The workflow is then rendered with `uses: actions/checkout@<sha>`; keys must be exactly the tag refs above, values 40-character lowercase hex. The installer warns for every action still pinned by tag. Because the pins file is passed on each run, later re-installs stay idempotent and the workflow is never treated as locally edited. Do not edit the generated workflow by hand.
 

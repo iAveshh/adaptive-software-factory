@@ -11,11 +11,14 @@ import { signInFingerprint } from './sign-in.js';
  * Every third-party action the workflow uses, with its ref. These are MAJOR-VERSION TAGS, which a tag move can
  * silently change. The installer / onboarding MUST replace them with full commit SHAs (a SHA cannot be fabricated
  * here); a test asserts every `uses:` is listed here with an explicit ref.
+ *
+ * UNVERIFIED(cc-actions-v7): v7 of all three (node24; self-hosted runners need 2.327.1 or later) has not run this
+ * workflow on GitHub; confirm in Phase 1 acceptance.
  */
 export const PINNED_ACTIONS = {
-  'actions/checkout': 'actions/checkout@v4',
-  'actions/setup-node': 'actions/setup-node@v4',
-  'actions/upload-artifact': 'actions/upload-artifact@v4',
+  'actions/checkout': 'actions/checkout@v7',
+  'actions/setup-node': 'actions/setup-node@v7',
+  'actions/upload-artifact': 'actions/upload-artifact@v7',
 } as const;
 
 type Step = Record<string, unknown>;
@@ -57,7 +60,9 @@ function validatePins(pins: Record<string, string>): void {
 }
 
 const checkout = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/checkout']), with: { 'fetch-depth': 0, 'persist-credentials': false } });
-const setupNode = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/setup-node']), with: { 'node-version': 22 } });
+// package-manager-cache off: from v5 setup-node caches npm on its own when package.json names it, and a cache that
+// agent-authored code can fill is a way to poison a later job.
+const setupNode = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/setup-node']), with: { 'node-version': 22, 'package-manager-cache': false } });
 
 const EVENT_ENV = {
   EVENT_NAME: '${{ github.event_name }}',
