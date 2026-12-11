@@ -29,7 +29,7 @@ beforeAll(() => {
 afterAll(() => {
   spawnSync('chmod', ['-R', 'u+w', root]);
   rmSync(root, { recursive: true, force: true });
-});
+}, 120_000); // every job's workspace, runner temp and system temp live under root
 
 const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): string => {
   const r = spawnSync('bash', ['-ec', cmd], { cwd, env, encoding: 'utf8' });
