@@ -412,6 +412,16 @@ describe('factory install CLI', () => {
     expect(run(['--harness', 'claude-code', '--auth', 'nope', '--target', d, '--client', 'a']).status).toBe(2);
   });
 
+  it('--harness opencode passes the argument check; --harness nope names opencode in its message', () => {
+    const d = repo('cli-opencode');
+    const r = run(['--harness', 'opencode', '--target', d, '--client', 'acme', '--cli', cli, '--registry', registry]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('adapter not implemented');
+    const bad = run(['--harness', 'nope', '--target', d, '--client', 'a']);
+    expect(bad.status).toBe(2);
+    expect(bad.stderr).toMatch(/opencode/);
+  });
+
   it('--auth and --model reach the scaffold; the next step names the secret on stdout', () => {
     const d = repo('cli-auth');
     const r = run(['--harness', 'claude-code', '--auth', 'claude-licence', '--target', d, '--client', 'acme', '--cli', cli, '--registry', registry, '--core', CORE]);

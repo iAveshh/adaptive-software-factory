@@ -69,7 +69,7 @@ export interface InstallResult {
 }
 
 /** Sign-in scaffolded when `--auth` is not given. */
-export const DEFAULT_AUTH: Record<Harness, AuthKind> = { 'claude-code': 'anthropic-key', copilot: 'copilot-licence', cursor: 'anthropic-key' };
+export const DEFAULT_AUTH: Record<Harness, AuthKind> = { 'claude-code': 'anthropic-key', copilot: 'copilot-licence', cursor: 'anthropic-key', opencode: 'anthropic-key' };
 const LICENCE_WARNING = "one person's licence pays for every run on this repository";
 
 /** The factory repo root, found from this module (src/install/ under tsx, dist/ in the bundle). */

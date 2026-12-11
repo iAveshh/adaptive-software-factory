@@ -109,6 +109,7 @@ const errors = (o: Obj): string => {
 };
 const agent = (a: Obj): Obj => ({ agents: [a] });
 const compatible = { harness: 'copilot', auth: 'openai-compatible', version: '1.2.3', model: 'm', baseUrl: 'https://llm.example/v1', secret: 'LLM_KEY' };
+const opencodeCompatible = { harness: 'opencode', auth: 'openai-compatible', version: '2.0.0', model: 'qwen3-coder', baseUrl: 'https://llm.example/v1', secret: 'LLM_KEY' };
 const without = (o: Obj, k: string): Obj => Object.fromEntries(Object.entries(o).filter(([key]) => key !== k));
 
 describe('agents and sign-in options', () => {
@@ -141,6 +142,9 @@ describe('agents and sign-in options', () => {
     // Only the listed names and prefixes are reserved, not names that merely contain them.
     ...['MY_GITHUB_TOKEN', 'PATH_KEY', 'ENV_KEY', 'GHOST_KEY', 'LDAP_KEY'].map((secret) => ({ ...compatible, secret })),
     { ...compatible, model: '4o-mini' },
+    { harness: 'opencode', auth: 'anthropic-key', model: 'anthropic/claude-haiku-5-5', version: '2.0.0' },
+    { harness: 'opencode', auth: 'openrouter-key', model: 'openrouter/anthropic/claude-sonnet-5.5', version: '2.0.0' },
+    { ...opencodeCompatible },
   ])('accepts %j', (a) => {
     expect(errors(agent(a))).toBe('');
   });
@@ -175,6 +179,18 @@ describe('agents and sign-in options', () => {
       'GITHUB_TOKEN', 'GITHUB_PAT', 'GH_TOKEN', 'ACTIONS_RUNTIME_TOKEN', 'RUNNER_TEMP', 'LD_PRELOAD',
       'PATH', 'HOME', 'SHELL', 'BASH_ENV', 'ENV', 'NODE_OPTIONS',
     ].map((secret) => [`reserved secret ${secret}`, agent({ ...compatible, secret }), /agents\.0\.secret: .*reserved/] as [string, Obj, RegExp]),
+    ['opencode without version', agent({ harness: 'opencode', auth: 'anthropic-key', model: 'anthropic/x' }), /version is required for opencode/],
+    ['opencode anthropic without model', agent({ harness: 'opencode', auth: 'anthropic-key', version: '2.0.0' }), /model is required for opencode/],
+    ['opencode openrouter without model', agent({ harness: 'opencode', auth: 'openrouter-key', version: '2.0.0' }), /model is required for opencode/],
+    ['opencode compatible without model', agent(without(opencodeCompatible, 'model')), /model is required for opencode/],
+    ['opencode anthropic wrong prefix', agent({ harness: 'opencode', auth: 'anthropic-key', version: '2.0.0', model: 'openrouter/x' }), /must start with anthropic\//],
+    ['opencode openrouter wrong prefix', agent({ harness: 'opencode', auth: 'openrouter-key', version: '2.0.0', model: 'anthropic/x' }), /must start with openrouter\//],
+    ['opencode compatible model with slash', agent({ ...opencodeCompatible, model: 'org/qwen' }), /agents\.0\.model/],
+    ['opencode compatible without baseUrl', agent(without(opencodeCompatible, 'baseUrl')), /agents\.0\.baseUrl/],
+    ['opencode compatible without secret', agent(without(opencodeCompatible, 'secret')), /agents\.0\.secret/],
+    ['opencode + copilot-licence', agent({ harness: 'opencode', auth: 'copilot-licence', version: '2.0.0', model: 'm' }), /not supported/],
+    ['opencode + claude-licence', agent({ harness: 'opencode', auth: 'claude-licence', version: '2.0.0', model: 'm' }), /not supported/],
+    ['legacy harness opencode', { harness: 'opencode' }, /use agents/],
     ['baseUrl on another auth', agent({ harness: 'claude-code', auth: 'anthropic-key', baseUrl: 'https://x' }), /agents\.0\.baseUrl/],
     ['secret on another auth', agent({ harness: 'claude-code', auth: 'anthropic-key', secret: 'KEY' }), /agents\.0\.secret/],
   ])('rejects %s', (_name, input, message) => {

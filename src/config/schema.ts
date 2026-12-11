@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export type Harness = 'claude-code' | 'copilot' | 'cursor';
+export type Harness = 'claude-code' | 'copilot' | 'cursor' | 'opencode';
 export type Tier = 'low' | 'medium' | 'high';
 export type Gate = 'spec' | 'plan' | 'deploy';
 export type AuthKind = 'anthropic-key' | 'openrouter-key' | 'openai-compatible' | 'claude-licence' | 'copilot-org' | 'copilot-licence';
@@ -15,7 +15,7 @@ export interface AgentEntry {
   secret?: string;
 }
 
-const harness = z.enum(['claude-code', 'copilot', 'cursor']);
+const harness = z.enum(['claude-code', 'copilot', 'cursor', 'opencode']);
 /** Every harness id the config accepts (implemented or not; see IMPLEMENTED_HARNESSES in src/harness/index.ts). */
 export const HARNESS_IDS = harness.options;
 const tier = z.enum(['low', 'medium', 'high']);
@@ -78,6 +78,7 @@ const AUTH_BY_HARNESS: Record<Harness, readonly AuthKind[]> = {
   'claude-code': ['anthropic-key', 'claude-licence', 'openrouter-key'],
   copilot: ['copilot-licence', 'copilot-org', 'openrouter-key', 'openai-compatible'],
   cursor: [],
+  opencode: ['anthropic-key', 'openrouter-key', 'openai-compatible'],
 };
 
 export const factoryConfigSchema = z.strictObject({
@@ -155,6 +156,7 @@ export const factoryConfigSchema = z.strictObject({
     if (c.harness === 'copilot' && c.harnessVersion === undefined) {
       issue(['harnessVersion'], 'harnessVersion is required when harness is copilot (the exact Copilot CLI version you tested, e.g. 1.2.3)');
     }
+    if (c.harness === 'opencode') issue(['harness'], 'harness opencode needs a model: use agents with a harness, auth, model and version entry');
     if (c.harness === 'claude-code') keepOutOfDeploy({ harness: c.harness, auth: 'anthropic-key' });
     if (c.harness === 'copilot') keepOutOfDeploy({ harness: c.harness, auth: 'copilot-licence' });
     return;
@@ -170,6 +172,13 @@ export const factoryConfigSchema = z.strictObject({
   const at = (key: keyof AgentEntry, message: string) => issue(['agents', 0, key], message);
   if (!AUTH_BY_HARNESS[a.harness].includes(a.auth)) at('auth', `auth ${a.auth} is not supported for harness ${a.harness}`);
   if (a.harness === 'copilot' && a.version === undefined) at('version', 'version is required for copilot (the exact Copilot CLI version you tested, e.g. 1.2.3)');
+  if (a.harness === 'opencode') {
+    if (a.version === undefined) at('version', 'version is required for opencode (the exact OpenCode version you tested, e.g. 2.0.0)');
+    if (a.model === undefined) at('model', 'model is required for opencode');
+    else if (a.auth === 'anthropic-key' && !a.model.startsWith('anthropic/')) at('model', 'model must start with anthropic/ for opencode with anthropic-key');
+    else if (a.auth === 'openrouter-key' && !a.model.startsWith('openrouter/')) at('model', 'model must start with openrouter/ for opencode with openrouter-key');
+    else if (a.auth === 'openai-compatible' && a.model.includes('/')) at('model', 'model must be a bare model id without / for opencode with openai-compatible');
+  }
   if (a.harness === 'claude-code' && a.auth === 'openrouter-key' && !a.model?.startsWith('anthropic/')) {
     at('model', 'claude-code on OpenRouter runs Claude models only: set model to an anthropic/ id');
   }
