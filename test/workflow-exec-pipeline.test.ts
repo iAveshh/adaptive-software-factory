@@ -189,6 +189,8 @@ if [ "$FACTORY_STAGE" = "\${AGENT_ONLY_PUSH_AT:-none}" ]; then
   cat "$ERROR_FIXTURE"
   exit 1
 fi
+if [ "$FACTORY_STAGE" = "\${AGENT_ERROR_AT:-none}" ]; then cat "$ERROR_FIXTURE"; exit 1; fi
+if [ "$FACTORY_STAGE" = "\${AGENT_IDLE_AT:-none}" ]; then cat "$FIXTURE"; exit 0; fi
 case "$FACTORY_STAGE" in
   draft-spec)
     git status | head -1 | grep -q "factory/$ID"
@@ -565,6 +567,20 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(again.rc, again.out).toBe(0);
     expect(again.out).toContain('stage await-spec-approval');
     expect(p.gh()['pr']).toBe(5);
+  });
+
+  // Seen on a real run: the build agent ran out of credit, the trusted tests passed on the untouched code, and the
+  // next run went to verify with nothing built.
+  it('a build run that fails, or leaves no code on the branch, is not counted as built', () => {
+    for (const [name, extra] of [['builderr', { AGENT_ERROR_AT: 'build' }], ['buildidle', { AGENT_IDLE_AT: 'build' }], ['buildpusherr', { AGENT_ONLY_PUSH_AT: 'build' }]] as const) {
+      const p = pipeline(name);
+      const j3 = toVerified(p, extra);
+      expect(j3.rc, j3.out).not.toBe(0);
+      expect(j3.out).not.toContain('stage verify');
+      expect(() => p.remoteFile(`${EV}/test-result.json`)).toThrow();
+      const again = p.job('run', COMMENT);
+      expect(again.out, name).toContain('stage build');
+    }
   });
 
   it('medium tier: intake -> spec approval -> plan -> plan approval -> build/verify -> deploy job -> acceptance PASS', () => {

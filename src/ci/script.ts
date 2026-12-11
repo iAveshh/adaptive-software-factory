@@ -768,6 +768,14 @@ sync_to_pushed() {
   GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit ls-files -z -- . ':(exclude)factory-evidence' \
     | GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit checkout-index -f -q -z --stdin || return 1
 }
+# 0 iff the remote tip (RTIP, from sync_to_pushed) changes something outside factory-evidence/ since the default
+# branch. Anything that cannot be compared counts as no code.
+branch_has_code() {
+  local rc=0
+  [ -n "$RTIP" ] || return 1
+  fgit diff --quiet "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > /dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ]
+}
 # Right before the trusted test run of a verify stage: TESTED_SIG := CODE SIG of the remote tip when the work tree's
 # code equals it (no tested-but-unpushed and no pushed-but-untested code); empty otherwise (nothing is recorded).
 tested_code() {
@@ -1341,7 +1349,7 @@ run_harness() {
   fi
   # The AUTHORITATIVE test-output.txt / test-result.json: after EVERY build or verify run, whatever the agent's exit
   # status, the trusted CLI runs the configured test (and build) command with a minimal environment. Only a result of
-  # this run is ever persisted (TESTS_RAN). A failing test is recorded, not fatal.
+  # this run is ever persisted (TESTS_RAN). A failing test is recorded, not fatal. A failed or empty build gets none.
   TESTS_RAN=""
   TESTED_SIG=""
   TESTS_FAILED=""
@@ -1354,7 +1362,11 @@ run_harness() {
       comment "Factory: before the trusted tests of stage $stage the work tree was brought to the code pushed to factory/$ID. These uncommitted, unpushed or untracked files were discarded (push them if they were meant to be part of the change): $DISCARDED"
     fi
     if [ "$stage" = verify ]; then tested_code; fi
-    if ! trusted_tests; then
+    # A saved test result is what marks a change as built: a build run that failed, or left no code on the branch,
+    # gets none, so the next run builds again instead of verifying nothing.
+    if [ "$stage" = build ] && { [ "$bad" -ne 0 ] || ! branch_has_code; }; then
+      echo "::warning::the build run failed or left no code on factory/$ID; it is not counted as built"
+    elif ! trusted_tests; then
       TESTED_SIG=""
       TESTS_FAILED=1
       echo "::warning::tests failed or produced no result; recorded in test-result.json"
