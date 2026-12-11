@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
@@ -490,6 +490,51 @@ describe('harness step', () => {
   });
 });
 
+describe('runner command files', () => {
+  /** Runs `untrusted` between rf_snap and rf_restore, with the functions as rendered into the deps step. */
+  const bracket = (untrusted: string) => {
+    const c = mk({ stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci' } });
+    const run = (render(c)['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'deps')!['run'] as string;
+    const fns = run.slice(run.indexOf('RF_VARS='), run.indexOf('# The evidence folder is hidden'));
+    const dir = mkdtempSync(join(tmpdir(), 'rf-'));
+    const names = ['GITHUB_ENV', 'GITHUB_PATH', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY'];
+    for (const n of names) writeFileSync(join(dir, n), `before ${n}\n`);
+    const env = { PATH: process.env['PATH'], ...Object.fromEntries(names.map((n) => [n, join(dir, n)])) };
+    // `timeout` kills the whole process group, so a read that blocks on a pipe fails the test instead of hanging it.
+    const r = spawnSync('timeout', ['20', 'bash', '-c', `${fns}rf_snap\ncd "${dir}"\n${untrusted}\nrf_restore\necho "rc=$?"`], { env, encoding: 'utf8' });
+    // Only a regular file is read: opening a pipe would block.
+    const files = names.map((n) => (lstatSync(join(dir, n)).isFile() ? [true, readFileSync(join(dir, n), 'utf8')] : [false, '']));
+    expect(files, r.stderr).toEqual(names.map((n) => [true, `before ${n}\n`]));
+    return r.stdout;
+  };
+  const WARNING = 'untrusted code wrote to the runner command files';
+
+  // Seen on a real run: Vitest writes a job summary when the agent runs the tests.
+  it('a job summary alone is discarded without a warning', () => {
+    const out = bracket('echo summary >> "$GITHUB_STEP_SUMMARY"');
+    expect(out).not.toContain(WARNING);
+    expect(out).toContain('rc=0');
+  });
+  it('an untouched run raises nothing', () => {
+    expect(bracket('true')).toBe('rc=0\n');
+  });
+  it.each(['GITHUB_ENV', 'GITHUB_PATH', 'GITHUB_OUTPUT'])('a write to %s warns and returns 1, with or without a summary', (n) => {
+    for (const extra of ['true', 'echo s >> "$GITHUB_STEP_SUMMARY"']) {
+      const out = bracket(`echo x >> "$${n}"; ${extra}`);
+      expect(out).toContain(WARNING);
+      expect(out).toContain('rc=1');
+    }
+  });
+  it.each([
+    ['symlinked', 'cp GITHUB_STEP_SUMMARY copy; ln -sf copy GITHUB_STEP_SUMMARY'],
+    ['replaced by a pipe', 'rm GITHUB_STEP_SUMMARY; mkfifo GITHUB_STEP_SUMMARY'],
+  ])('a summary file %s still counts', (_n, cmd) => {
+    const out = bracket(cmd);
+    expect(out).toContain(WARNING);
+    expect(out).toContain('rc=1');
+  });
+});
+
 describe('pinned actions', () => {
   it('every uses: is in PINNED_ACTIONS with an explicit ref', () => {
     const used: string[] = [];
@@ -646,6 +691,24 @@ describe('trusted CLI and protected paths (static)', () => {
       expect(prompt).toContain('no ; && || or pipes');
       expect(prompt).toContain('does not mean the shell is unavailable');
       expect(prompt.slice(prompt.indexOf('="') + 2, -1)).not.toMatch(/["`\\]|\$\(/);
+    }
+  });
+  // Seen on a real run: the plan relied on `npm run typecheck`, which the allow list refuses.
+  it('names the project commands the agent may run, exactly the configured stack commands, in both jobs', () => {
+    const c = mk({ stack: { language: 'ts', testCommand: 'npm  test', buildCommand: `npm run build -- --name "it's"`, installCommand: 'npm ci' } });
+    const w = render(c);
+    for (const job of ['run', 'deploy']) {
+      const r = (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string;
+      const lines = r.split('\n').map((l) => l.trim());
+      const assign = lines.find((l) => l.startsWith('PROJECT_COMMANDS='))!;
+      const prompt = lines.find((l) => l.startsWith('FACTORY_PROMPT='))!;
+      expect(prompt).toContain('the only project commands you may run are: $PROJECT_COMMANDS.');
+      expect(prompt).toContain('The plan and the build must not rely on any other project command');
+      // Evaluated by bash exactly as the step does: quotes in a command stay text.
+      const out = execFileSync('bash', ['-c', `${assign}\nprintf %s "$PROJECT_COMMANDS"`], { encoding: 'utf8' });
+      expect(out).toBe([...stackCommandPrefixes(c)].map((x) => JSON.stringify(x)).join(', '));
+      expect(out).toContain('"npm test"');
+      expect(out).not.toContain('typecheck');
     }
   });
   it('reports the iteration cap and traps early failures', () => {

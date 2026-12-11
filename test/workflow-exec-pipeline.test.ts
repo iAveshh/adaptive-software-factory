@@ -184,7 +184,7 @@ F="node .factory/factory.mjs"
 ID="$FACTORY_CHANGE_ID"
 T="$(mktemp)"
 if [ "$FACTORY_STAGE" = "\${AGENT_ONLY_PUSH_AT:-none}" ]; then
-  # Pushes a backdated commit, changes no evidence and fails with an error result (so no cost is recorded either).
+  # Pushes a backdated commit, writes no evidence and fails with an error result (whose cost is 0).
   echo pushed > pushed.txt && git add pushed.txt && GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -qm "agent only push" && git push -q origin HEAD
   cat "$ERROR_FIXTURE"
   exit 1
@@ -581,6 +581,21 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
       const again = p.job('run', COMMENT);
       expect(again.out, name).toContain('stage build');
     }
+  });
+
+  it('the cost of a failed run is added to cost.json on the branch', () => {
+    const p = pipeline('failcost');
+    const failed = join(p.dir, 'failed-run.json');
+    writeFileSync(failed, JSON.stringify({ type: 'result', is_error: true, total_cost_usd: 0.25, num_turns: 3, result: 'API Error: 402' }));
+    const extra = { AGENT_ERROR_AT: 'draft-plan', ERROR_FIXTURE: failed };
+    const j1 = p.job('run', ISSUE);
+    expect(j1.out).toContain('stage await-spec-approval');
+    p.approve('spec');
+    const j2 = p.job('run', LABELED, extra);
+    expect(j2.rc, j2.out).not.toBe(0);
+    expect(j2.out).toContain('its cost was recorded');
+    // The successful intake run (the fixture's 0.0123) plus the failed run.
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.2623 });
   });
 
   it('medium tier: intake -> spec approval -> plan -> plan approval -> build/verify -> deploy job -> acceptance PASS', () => {

@@ -26,7 +26,7 @@ The run never waits. Questions for the requester go into PR/issue comments, neve
 5. Store the spec as evidence: `node .factory/factory.mjs evidence write --change <id> --name spec.md --from <tmp-file>`. This evidence file is the only copy: there is no `spec.md` in the repository root. The command scrubs secrets.
 6. Record checkpoint `pre-design`. Consult the advisor with `/advisor` where the harness supports it, giving it the spec and the risks.
    - Advisor answered: `node .factory/factory.mjs checkpoint record --change <id> --id pre-design --source advisor --summary "<advice and what you changed>"`.
-   - Any advisor error or unavailability: run the `reviewer` subagent on the spec, then `node .factory/factory.mjs checkpoint record --change <id> --id pre-design --source reviewer-subagent --advisor-error "<error message>" --summary "<review and what you changed>"`.
+   - Any advisor error or unavailability: first record `node .factory/factory.mjs checkpoint record --change <id> --id pre-design --source advisor --advisor-error "<error message>"`, then run the `reviewer` subagent on the spec and record `node .factory/factory.mjs checkpoint record --change <id> --id pre-design --source reviewer-subagent --summary "<review and what you changed>"`.
 7. Apply the advice to the spec and store it again with `node .factory/factory.mjs evidence write --change <id> --name spec.md --from <tmp-file>`.
 8. End the run. The workflow persists `factory-evidence/<change-id>/` to the PR branch with a trusted commit, opens a non-draft pull request with the tier in its description and posts the "spec ready for approval" comment. A human approval label re-triggers the factory, which resumes at plan.
 

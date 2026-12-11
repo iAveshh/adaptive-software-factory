@@ -73,7 +73,10 @@ const TCLI = `tcli() {
  * inside our steps with the same UID and can find these paths (e.g. in /proc/<parent>/environ) even when they are
  * removed from its own env. A line such as BASH_ENV=..., LD_PRELOAD=... or a GITHUB_PATH entry would hijack every
  * LATER step. So each untrusted execution is bracketed: rf_snap stores the files' contents in shell variables, and
- * rf_restore replaces each file (new inode) with that content. Returns 1 when a file had been changed.
+ * rf_restore replaces each file (new inode) with that content. Returns 1 when a file had been changed. A job summary
+ * that only has new content is restored without that: test runners write one (Vitest's GitHub reporter does), and it
+ * cannot affect a later step. Anything other than a regular file counts for all four, and is never read (a pipe would
+ * block).
  */
 const RUNNER_FILES = `RF_VARS=(GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY)
 declare -A RF_SNAP=()
@@ -90,7 +93,8 @@ rf_restore() {
     p="\${!v:-}"
     [ -n "$p" ] || continue
     was="\${RF_SNAP[$v]-x}"
-    if [ -L "$p" ] || [ "$(cat -- "$p" 2> /dev/null; echo x)" != "$was" ]; then changed=1; fi
+    if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; }; then changed=1
+    elif [ "$v" != GITHUB_STEP_SUMMARY ] && [ "$(cat -- "$p" 2> /dev/null; echo x)" != "$was" ]; then changed=1; fi
     rm -f -- "$p"
     printf '%s' "\${was%x}" > "$p"
   done
@@ -364,8 +368,11 @@ export function agentSecretCheck(envName: string, secretName: string): string {
   return `[ -n "\${${envName}:-}" ] || { echo "::error::secret ${secretName} is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }\n`;
 }
 
-function prelude(command: string, head = ''): string {
+function prelude(command: string, head = '', projectCommands: string[] = []): string {
+  // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
+  const commands = shellQuote(projectCommands.map((c) => JSON.stringify(c)).join(', '));
   return `set -euo pipefail
+PROJECT_COMMANDS=${commands}
 ${head}${TRUSTED_TOOLS}# env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
 # Trusted gh calls use a fresh config dir (auth comes from GH_TOKEN), renewed after every agent run.
 export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
@@ -1315,7 +1322,7 @@ run_harness() {
   result="$RUNS/run-$ITER-$stage.json"
   guard_before || return 1
   export FACTORY_STAGE="$stage"
-  FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: $FACTORY_TICKET. Facts: $FACTS. Shell rules: only listed commands are allowed. Run one command per shell call, as the skill writes it, with no ; && || or pipes, and read files with your file tools. A denied call means that command line is not allowed; it does not mean the shell is unavailable, so run the allowed commands one at a time."
+  FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: $FACTORY_TICKET. Facts: $FACTS. Shell rules: only listed commands are allowed. Run one command per shell call, as the skill writes it, with no ; && || or pipes, and read files with your file tools. A denied call means that command line is not allowed; it does not mean the shell is unavailable, so run the allowed commands one at a time. Apart from the git, gh and factory CLI commands the skill writes, the only project commands you may run are: $PROJECT_COMMANDS. The plan and the build must not rely on any other project command, such as another package script or tool."
   # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
   rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
@@ -1340,7 +1347,7 @@ run_harness() {
       echo "::error::cost record failed after a successful run"
       bad=1
     else
-      echo "::warning::cost record failed for a failed run; the failure stands"
+      echo "::warning::cost record refused the failed run (its message says whether the cost was recorded); the failure stands"
     fi
   fi
   if [ "$viol" -ne 0 ]; then
@@ -1453,9 +1460,9 @@ fi
  * verified code; the other await-* stages and done end the loop; deploy sets the job
  * output stage=deploy. A stage that repeats back to back made no progress and fails the job.
  */
-export function runHarnessScript(command: string, head = '', credential: string | null = null): string {
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = []): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
-  return `${prelude(command, head)}
+  return `${prelude(command, head, projectCommands)}
 ${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
 # Opens the pull request after intake (trusted; the agent never needs gh pr create). Fixed title and body only.
@@ -1654,8 +1661,8 @@ fi
 }
 
 /** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
-export function deployHarnessScript(command: string, head = ''): string {
-  return `${prelude(command, head)}
+export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = []): string {
+  return `${prelude(command, head, projectCommands)}
 ${SIGN_IN_CHECK}[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
 effective_tier
 evidence_times

@@ -173,9 +173,10 @@ export async function costRecord(argv: string[]): Promise<number> {
   const text = readFromFile(from, join(folder.root, '..'), runnerTemp ? [runnerTemp] : []);
   process.stderr.write(describeRun(text));
   const run = adapter.parseRun(text);
-  if (run.isError) throw new Blocked('run result is an error; cost not recorded');
-  // A harness without cost reporting (Copilot) records 0 and reported:false; summing keeps reported:false unless some run reported.
   const reports = adapter.costReporting;
+  // A failed run was still billed: when it states its cost, that is added before the run is refused.
+  if (run.isError && !(reports && run.costUsd !== null)) throw new Blocked('run result is an error; cost not recorded');
+  // A harness without cost reporting (Copilot) records 0 and reported:false; summing keeps reported:false unless some run reported.
   if (reports && run.costUsd === null) throw new Blocked('run result has no cost; cost not recorded');
   let prior = 0;
   let priorReported = true;
@@ -200,6 +201,7 @@ export async function costRecord(argv: string[]): Promise<number> {
   const total = Math.round((prior + (reports ? (run.costUsd as number) : 0)) * 1e6) / 1e6;
   const reported = reports || (hadPrior && priorReported);
   writeEvidence(folder, 'cost.json', JSON.stringify(reported ? { costUsd: total } : { costUsd: total, reported: false }), secretValuesFrom());
+  if (run.isError) throw new Blocked(`run result is an error; its cost was recorded (total ${total} USD)`);
   process.stdout.write(`${total}\n`);
   return 0;
 }

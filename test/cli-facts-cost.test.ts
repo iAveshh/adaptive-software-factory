@@ -259,12 +259,46 @@ describe('cost record', () => {
       vi.unstubAllEnvs();
     }
   });
-  it('rejects an is_error result and writes nothing', () => {
+  // A failed run was still billed (seen on a real run that ran out of credit).
+  const failedRun = (extra: Record<string, unknown>) =>
+    writeFileSync(join(dir, 'failed.json'), JSON.stringify({ type: 'result', is_error: true, result: 'API Error: 402', ...extra }));
+  it('adds the cost of an is_error result and still refuses it', () => {
     init('c2');
-    const r = rec('c2', ERR_RUN);
+    failedRun({ total_cost_usd: 0.25 });
+    const r = rec('c2', 'failed.json');
     expect(r.code).toBe(1);
-    expect(r.err.length).toBeGreaterThan(0);
-    expect(existsSync(ev('c2', 'cost.json'))).toBe(false);
+    expect(r.err).toContain('run result is an error; its cost was recorded');
+    expect(r.out).toContain('"ok":false');
+    expect(cost('c2')).toEqual({ costUsd: 0.25 });
+    expect(rec('c2', OK_RUN).code).toBe(0);
+    expect(rec('c2', 'failed.json').code).toBe(1);
+    expect(cost('c2')).toEqual({ costUsd: 0.5123 });
+  });
+  it('records a zero cost from a real error result', () => {
+    init('c2z');
+    expect(rec('c2z', ERR_RUN).code).toBe(1);
+    expect(cost('c2z')).toEqual({ costUsd: 0 });
+  });
+  it.each([
+    ['no cost', {}],
+    ['a non-numeric cost', { total_cost_usd: '1' }],
+    ['a negative cost', { total_cost_usd: -1 }],
+  ])('writes nothing for an is_error result with %s', (_n, extra) => {
+    init('c2n');
+    failedRun(extra);
+    const r = rec('c2n', 'failed.json');
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('cost not recorded');
+    expect(existsSync(ev('c2n', 'cost.json'))).toBe(false);
+  });
+  it('leaves a corrupt cost.json alone on an is_error result', () => {
+    init('c2c');
+    writeFileSync(ev('c2c', 'cost.json'), 'garbage');
+    failedRun({ total_cost_usd: 0.25 });
+    const r = rec('c2c', 'failed.json');
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('cost.json is corrupt');
+    expect(readFileSync(ev('c2c', 'cost.json'), 'utf8')).toBe('garbage');
   });
   it('rejects costUsd null', () => {
     init('c3');

@@ -1,7 +1,11 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CHECKPOINT_IDS, requiredCheckpointsBefore } from '../src/checkpoints/checkpoints.js';
 import { STAGES } from '../src/gates/gates.js';
+import { main } from '../src/cli/main.js';
 import { SUBCOMMANDS } from '../src/cli/subcommands.js';
 import { loadCoreBundle } from '../src/harness/bundle.js';
 import { AGENT_CLI_SUBCOMMANDS } from '../src/harness/claude-code.js';
@@ -163,6 +167,45 @@ describe('core skills content versus the library', () => {
     expect(literal.length).toBeGreaterThan(0);
     for (const i of ids.filter((x) => /^<.*>$/.test(x))) expect(['<ckpt>', '<id>']).toContain(i);
     for (const id of literal) expect(CHECKPOINT_IDS as readonly string[]).toContain(id);
+  });
+
+  // The CLI rejects --advisor-error with --source reviewer-subagent; three skills once told the agent to send both.
+  it('every `checkpoint record` command written in a skill, agent or AGENTS.md is accepted by the CLI', async () => {
+    const texts = [...bundle.skills.map((s) => [s.name, s.content] as const), ...bundle.agents.map((a) => [a.name, a.content] as const), ['AGENTS.md', bundle.agentsMd] as const];
+    const dir = mkdtempSync(join(tmpdir(), 'skill-ckpt-'));
+    const prefix = 'node .factory/factory.mjs ';
+    let n = 0;
+    try {
+      expect(await main(['evidence', 'init', '--change', 'c1', '--tier', 'medium', '--evidence-dir', dir, '--config', fileURLToPath(new URL('./fixtures/factory.valid.yaml', import.meta.url))])).toBe(0);
+      for (const [name, text] of texts) {
+        const commands = [...text.matchAll(/`(node \.factory\/factory\.mjs checkpoint record [^`]*)`/g)].map((m) => m[1]!);
+        // None may be written outside a code span, where this test would not see it.
+        expect(commands.length, name).toBe(text.split(`${prefix}checkpoint record`).length - 1);
+        for (const command of commands) {
+          n += 1;
+          const argv = [...command.slice(prefix.length).matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!);
+          const filled = argv.map((a, i) => (!/^<.*>$/.test(a) ? a : argv[i - 1] === '--change' ? 'c1' : argv[i - 1] === '--id' ? 'stuck' : 'text'));
+          expect(await main([...filled, '--evidence-dir', dir]), `${name}: ${command}`).toBe(0);
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(n).toBeGreaterThanOrEqual(9);
+  });
+
+  // The reviewer record carries no error, so the advisor's failure has to be recorded first.
+  it('intake, plan and build record the advisor error before the reviewer fallback', () => {
+    for (const name of ['factory-intake', 'factory-plan', 'factory-build']) {
+      const c = skill(name);
+      const err = c.indexOf('--source advisor --advisor-error "<error message>"');
+      expect(err, name).toBeGreaterThan(-1);
+      expect(c.indexOf('--source reviewer-subagent --summary', err), name).toBeGreaterThan(err);
+    }
+  });
+
+  it('factory-plan says which project commands a plan may rely on', () => {
+    expect(skill('factory-plan')).toContain('must not rely on any other project command');
   });
 
   it('every --before value is plan|build|done|deploy', () => {
