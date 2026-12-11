@@ -389,21 +389,12 @@ describe('(e) install flow per implemented harness', () => {
   it.each(IMPLEMENTED_HARNESSES)('%s: installs, pins, is idempotent, keeps factory.yaml, writes the blocks', (id) => {
     const d = mkdtempSync(join(tmp, `${id}-`));
     execFileSync('git', ['init', '-q', d]);
-    const opts = { target: d, harness: id, client: 'acme', cliPath: cli, registryPath: registry, owner: '@acme/security' };
+    const opts = { target: d, harness: id, client: 'acme', cliPath: cli, registryPath: registry, owner: '@acme/security', ...(id === 'opencode' ? { model: 'anthropic/claude-haiku-5-5' } : {}) };
     const yamlPath = join(d, 'factory.yaml');
-    if (id === 'opencode') {
-      // The factory.yaml scaffold for opencode (version placeholder, required model) arrives with the install task, so
-      // this run starts from a hand-written factory.yaml, which the installer keeps.
-      writeFileSync(yamlPath, [
-        'client: acme', 'agents:', '  - harness: opencode', '    auth: anthropic-key', '    model: anthropic/claude-haiku-5-5', '    version: "2.0.0"',
-        'stack:', '  language: ts', '  testCommand: npm test', 'codeHost:', '  kind: github', '  defaultBranch: main',
-        'deploy:', '  adapter: command', '  command: echo', '  environment: staging', '',
-      ].join('\n'));
-    }
     const r1 = installFactory(opts);
-    if (id !== 'opencode') expect(r1.written).toContain('factory.yaml');
-    if (id === 'copilot') {
-      // copilot ships an unpinned placeholder; the consultant pins a real semver, then re-installs to re-render the workflow
+    expect(r1.written).toContain('factory.yaml');
+    if (id === 'copilot' || id === 'opencode') {
+      // these ship an unpinned placeholder; the consultant pins a real semver, then re-installs to re-render the workflow
       writeFileSync(yamlPath, readFileSync(yamlPath, 'utf8').replace('"TODO-pin-the-version"', '"1.2.3"'));
     }
     installFactory(opts);

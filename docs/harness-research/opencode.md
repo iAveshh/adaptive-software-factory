@@ -83,3 +83,22 @@ requires the owner to pin an exact version.
 
 The GitHub page documents an Action (`anomalyco/opencode/github@latest`) driven by comments, not a plain headless
 command; it is not used by this factory.
+
+## Open items
+
+Each is a step-0 row in `acceptance/phase1c.md` and a tag in `src/harness/opencode.ts`. Nothing here has been run.
+
+1. `oc-v2-schema`: the V2 rule and key names (`permissions`, `shell`, `subagent`, `policies`, `update`, `snapshots`).
+2. `oc-base-rule`: the built-in `{*,*,allow}` base against last-match-wins and the `ask` default.
+3. `oc-edit-path-form`: whether the `edit` resource is a relative or an absolute path.
+4. `oc-policy-syntax`: the `tool.use` policy form for `shell:` and `edit:` resources.
+5. `oc-merge`: whether `permissions` arrays merge or replace across config files.
+6. `oc-managed-dir`: `/etc/opencode` as the highest-precedence config, written with `sudo`.
+7. `oc-update-scope`: `update: "disable"` is read from the global config only, so it may be ignored in `/etc/opencode`.
+8. `oc-npm-pkg`: the package `@opencode/cli` and the `@<version>` pin.
+9. `oc-service`: `opencode service set disabled true` and private servers.
+10. `oc-run-flags`: `run --format json`; no documented model flag.
+11. `oc-output-schema`: the JSON output schema, error shape and exit codes.
+12. `oc-provider-env`: `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY` read without a `providers` block.
+13. `oc-compat-provider`: the custom OpenAI-compatible provider shape.
+14. `oc-credential-vars`: the credential variables for `opencode-key` and `copilot-licence`, which the docs do not name.

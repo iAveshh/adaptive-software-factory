@@ -97,6 +97,8 @@ function policies(rules: Rule[]): Rule[] {
 export function opencodeConfig(entry: AgentEntry, shellPrefixes: string[]): Record<string, unknown> {
   const model = required(entry, 'model');
   const perms = permissions(shellPrefixes);
+  // UNVERIFIED(oc-update-scope): `update: "disable"` is documented as read from the global config only ("Project-level
+  // values are ignored"); in /etc/opencode it may be ignored too, so an update check may still run.
   const cfg: Record<string, unknown> = { update: 'disable', snapshots: false };
   if (entry.auth === 'openai-compatible') {
     const secret = required(entry, 'secret');
@@ -156,6 +158,8 @@ export const opencodeAdapter: HarnessAdapter = {
    * which we rely on to keep the run's server inside the session; that `run` then starts none that outlives it is unseen.
    * UNVERIFIED(oc-managed-dir): `/etc/opencode` (needing `sudo` on the runner) is documented as the highest-precedence
    * config, but whether the `permissions` array there is merged with or replaces the project's is not documented.
+   * UNVERIFIED(oc-merge): if arrays are replaced, the /etc file's rules alone apply in CI (they are the same rules as
+   * the repo file, so the posture holds); if they are merged, the project file's rules are appended after them.
    */
   ciSetup(config, ctx) {
     const entry = firstAgent(config);
@@ -188,6 +192,8 @@ export const opencodeAdapter: HarnessAdapter = {
         return oneSecret(s, s, false);
       }
       default:
+        // UNVERIFIED(oc-credential-vars): `opencode-key` and `copilot-licence` are refused because the docs name no
+        // environment variable that carries an OpenCode account key or a Copilot licence into `opencode run`.
         throw new Error(`auth ${entry.auth} is not supported for harness opencode`);
     }
   },
