@@ -106,7 +106,9 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     steps.splice(3, 0, {
       id: 'harness-setup', name: 'Install and check the harness',
       if: "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'factory/')",
-      env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/dev/null' },
+      // Two different paths: npm exits when user and global config are the same file. The second does not exist and
+      // only root could create it.
+      env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/nonexistent/factory-npmrc' },
       run: ['set -euo pipefail', 'cd "$RUNNER_TEMP"', ...setup].join('\n') + '\n',
     });
   }

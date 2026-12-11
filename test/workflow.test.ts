@@ -623,8 +623,19 @@ describe('trusted CLI and protected paths (static)', () => {
       expect(ss.indexOf(setup)).toBeLessThan(ss.findIndex((x) => x['id'] === 'resolve'));
       expect(setup['run']).toContain('cd "$RUNNER_TEMP"');
       expect(setup['env']['NPM_CONFIG_USERCONFIG']).toBe('/dev/null');
-      expect(setup['env']['NPM_CONFIG_GLOBALCONFIG']).toBe('/dev/null');
+      expect(setup['env']['NPM_CONFIG_GLOBALCONFIG']).toBe('/nonexistent/factory-npmrc');
     }
+  });
+  // Seen on real GitHub: npm exits when the user and global config name the same file.
+  it('the real npm accepts the neutralised config and ignores the home .npmrc', () => {
+    const home = mkdtempSync(join(tmpdir(), 'npm-home-'));
+    writeFileSync(join(home, '.npmrc'), 'registry=https://registry.invalid/\n');
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_config_/i.test(k)));
+    const setup = steps('run').find((x) => x['id'] === 'harness-setup')!;
+    const r = spawnSync('npm', ['config', 'get', 'registry'], { cwd: mkdtempSync(join(tmpdir(), 'npm-cwd-')), env: { ...inherited, HOME: home, ...setup['env'] }, encoding: 'utf8' });
+    expect(r.stderr).not.toContain('double-loading');
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe('https://registry.npmjs.org/');
   });
   it('reports the iteration cap and traps early failures', () => {
     const r = harnessStep('run')['run'] as string;
