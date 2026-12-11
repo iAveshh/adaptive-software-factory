@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeEvidence } from '../evidence/folder.js';
+import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { requiredGates, type RunFacts } from '../gates/gates.js';
@@ -136,6 +137,30 @@ export async function factsCmd(argv: string[]): Promise<number> {
   return 0;
 }
 
+/**
+ * What a Claude Code run said and was denied, for the Actions log: nothing else survives a run that stops early.
+ * Scrubbed, capped, and every line prefixed so agent text can never be read as a workflow command. Other output
+ * shapes (Copilot JSONL) give nothing.
+ */
+function describeRun(text: string): string {
+  let o: { subtype?: unknown; num_turns?: unknown; result?: unknown; permission_denials?: unknown };
+  try {
+    o = JSON.parse(text) as typeof o;
+  } catch {
+    return '';
+  }
+  if (typeof o !== 'object' || o === null || typeof o.num_turns !== 'number') return '';
+  const secrets = secretValuesFrom();
+  const clean = (s: string): string => scrubSecrets(s, secrets);
+  const denials = Array.isArray(o.permission_denials) ? (o.permission_denials as { tool_name?: unknown; tool_input?: unknown }[]) : [];
+  const lines = [
+    `turns ${o.num_turns}, ${String(o.subtype)}`,
+    ...denials.slice(0, 20).map((d) => `denied ${String(d?.tool_name)} ${clean(JSON.stringify(d?.tool_input) ?? '').slice(0, 200)}`),
+    ...(typeof o.result === 'string' ? clean(o.result).slice(-4000).split(/[\r\n]+/) : []),
+  ];
+  return lines.map((l) => `agent> ${l}\n`).join('');
+}
+
 export async function costRecord(argv: string[]): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' } });
   const folder = folderFor(v);
@@ -146,6 +171,7 @@ export async function costRecord(argv: string[]): Promise<number> {
   // The workflow writes the run result under RUNNER_TEMP, which on GitHub's runners is not the system temp directory.
   const runnerTemp = process.env['RUNNER_TEMP'];
   const text = readFromFile(from, join(folder.root, '..'), runnerTemp ? [runnerTemp] : []);
+  process.stderr.write(describeRun(text));
   const run = adapter.parseRun(text);
   if (run.isError) throw new Blocked('run result is an error; cost not recorded');
   // A harness without cost reporting (Copilot) records 0 and reported:false; summing keeps reported:false unless some run reported.

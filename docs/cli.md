@@ -32,6 +32,8 @@ Hook exit codes follow Claude Code: 0 allows, 2 blocks (message on stderr, seen 
 
 `evidence write` and `checkpoint record` refuse with exit 1 and `change not initialised: run evidence init` when the change has no `meta.json`.
 
+`cost record` also prints what a Claude Code run said and which tool calls it was denied to stderr, scrubbed, with every line prefixed `agent> `.
+
 `--from` must be a regular file inside the working directory or the OS temp dir (for `cost record` also `$RUNNER_TEMP`, which differs from the OS temp dir on GitHub's runners) (after resolving symlinks), with no hidden or `.git` path component, outside the evidence dir, at most 5 MiB.
 
 The agent may call ONLY `evidence write`, `evidence verify`, `checkpoint record` and `checkpoint check` (the adapters' allow lists; `AGENT_CLI_SUBCOMMANDS`); every other subcommand is trusted workflow or consultant code.

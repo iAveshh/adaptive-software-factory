@@ -238,6 +238,27 @@ describe('cost record', () => {
       vi.unstubAllEnvs();
     }
   });
+  // Without this a run that stops early leaves nothing to explain why.
+  it('reports what the agent said and was denied, scrubbed and safe for an Actions log', () => {
+    init('c1d');
+    writeFileSync(join(dir, 'denied.json'), JSON.stringify({
+      type: 'result', subtype: 'success', is_error: false, num_turns: 4, total_cost_usd: 0.01,
+      result: 'I stopped.\n::set-env name=X::y\r::error::forged\nkey sk-or-plain-value-123456',
+      permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'node .factory/factory.mjs facts' } }],
+    }));
+    vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'sk-or-plain-value-123456');
+    try {
+      const r = rec('c1d', 'denied.json');
+      expect(r.code, r.err).toBe(0);
+      expect(r.err).toContain('agent> turns 4, success');
+      expect(r.err).toContain('agent> denied Bash {"command":"node .factory/factory.mjs facts"}');
+      expect(r.err).toContain('agent> I stopped.');
+      expect(r.err).not.toContain('sk-or-plain-value-123456');
+      for (const line of r.err.split(/[\r\n]+/).filter(Boolean)) expect(line.startsWith('agent> '), line).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it('rejects an is_error result and writes nothing', () => {
     init('c2');
     const r = rec('c2', ERR_RUN);
