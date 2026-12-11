@@ -1307,7 +1307,7 @@ run_harness() {
   result="$RUNS/run-$ITER-$stage.json"
   guard_before || return 1
   export FACTORY_STAGE="$stage"
-  FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: $FACTORY_TICKET. Facts: $FACTS"
+  FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: $FACTORY_TICKET. Facts: $FACTS. Shell rules: only listed commands are allowed. Run one command per shell call, as the skill writes it, with no ; && || or pipes, and read files with your file tools. A denied call means that command line is not allowed; it does not mean the shell is unavailable, so run the allowed commands one at a time."
   # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
   rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.

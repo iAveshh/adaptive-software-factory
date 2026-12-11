@@ -637,6 +637,17 @@ describe('trusted CLI and protected paths (static)', () => {
     expect(r.status).toBe(0);
     expect(r.stdout.trim()).toBe('https://registry.npmjs.org/');
   });
+  // Seen on a real run: the agent chained commands, was denied, and concluded the shell was unavailable.
+  it('tells the agent how the shell allow list works, in both jobs that run one', () => {
+    for (const job of ['run', 'deploy']) {
+      const r = harnessStep(job)['run'] as string;
+      const prompt = r.split('\n').find((l) => l.trim().startsWith('FACTORY_PROMPT='))!;
+      expect(prompt).toContain('Run one command per shell call');
+      expect(prompt).toContain('no ; && || or pipes');
+      expect(prompt).toContain('does not mean the shell is unavailable');
+      expect(prompt.slice(prompt.indexOf('="') + 2, -1)).not.toMatch(/["`\\]|\$\(/);
+    }
+  });
   it('reports the iteration cap and traps early failures', () => {
     const r = harnessStep('run')['run'] as string;
     expect(r).toContain('iteration cap reached');
