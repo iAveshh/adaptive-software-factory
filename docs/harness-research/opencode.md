@@ -102,3 +102,5 @@ Each is a step-0 row in `acceptance/phase1c.md` and a tag in `src/harness/openco
 12. `oc-provider-env`: `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY` read without a `providers` block.
 13. `oc-compat-provider`: the custom OpenAI-compatible provider shape.
 14. `oc-credential-vars`: the credential variables for `opencode-key` and `copilot-licence`, which the docs do not name.
+
+Note (not an item): no `share` opt-out and no telemetry opt-out are documented on the pages read, so neither is set.

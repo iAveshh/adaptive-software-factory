@@ -1,6 +1,6 @@
 # Status: Phase 1, Phase 1b, sign-in options and deploy approval
 
-One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do. No pipeline run has happened against real GitHub, Claude Code, Copilot or OpenCode (nothing has run against a real OpenCode at all) (one install and setup run on a private repository is recorded in `acceptance/phase1-results.md`). None of the sign-ins has run against a real provider.
+One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do. No pipeline run has happened against real GitHub, Claude Code, Copilot or OpenCode (one install and setup run on a private repository is recorded in `acceptance/phase1-results.md`). None of the sign-ins has run against a real provider.
 
 ## What is built
 
@@ -60,7 +60,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | `edit` resource path form (relative or absolute) | `oc-edit-path-form` | phase1c 0.3 |
 | `tool.use` policy syntax | `oc-policy-syntax` | phase1c 0.4 |
 | `permissions` arrays merged or replaced across config files | `oc-merge` | phase1c 0.5 |
-| `/etc/opencode` as the highest-precedence config | `oc-managed-dir` | phase1c 0.6 |
+| `/etc/opencode` documented as the highest-precedence config (the protected-path guard stays the enforcement) | `oc-managed-dir` | phase1c 0.6 |
 | `update: "disable"` read from the global config only; may be ignored in `/etc/opencode` | `oc-update-scope` | phase1c 0.7 |
 | npm package `@opencode/cli` and the `@<version>` pin | `oc-npm-pkg` | phase1c 0.8 |
 | `opencode service set disabled true` and private servers | `oc-service` | phase1c 0.9 |
@@ -88,10 +88,11 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 
 ## Deviations from the spec
 
-Against the 2026-12-10 design only step 1 is built (list above); `meta.json` records harness, sign-in kind and model, not the CLI version.
+Against the 2026-12-10 design only steps 1 and 2 are built (list above); `meta.json` records harness, sign-in kind and model, not the CLI version.
 
 The design spec (`docs/superpowers/specs/2026-12-09-adaptive-software-factory-design.md`) was implemented with these deliberate deviations (reasons in `docs/decisions.md`):
 
+- OpenCode: `opencode-key` and `copilot-licence` are refused on OpenCode until the credential variables are documented (`oc-credential-vars`); only one `agents` entry is used.
 - Distribution: project files written by `factory install`, not a Claude Code plugin.
 - Claude Code minimum version 2.1.300 (`MIN_VERSION`), not the spec's 2.1.260.
 - Evidence folder `factory-evidence/<id>/`, not `evidence/<id>/`.

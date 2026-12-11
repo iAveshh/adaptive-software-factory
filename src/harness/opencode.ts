@@ -98,7 +98,8 @@ export function opencodeConfig(entry: AgentEntry, shellPrefixes: string[]): Reco
   const model = required(entry, 'model');
   const perms = permissions(shellPrefixes);
   // UNVERIFIED(oc-update-scope): `update: "disable"` is documented as read from the global config only ("Project-level
-  // values are ignored"); in /etc/opencode it may be ignored too, so an update check may still run.
+  // values are ignored"), so the user-level file `ciSetup` writes is the documented place and this key (copied to the
+  // project and /etc configs) is belt and braces: where it is ignored an update check may still run.
   const cfg: Record<string, unknown> = { update: 'disable', snapshots: false };
   if (entry.auth === 'openai-compatible') {
     const secret = required(entry, 'secret');
@@ -170,6 +171,10 @@ export const opencodeAdapter: HarnessAdapter = {
       `npm install -g @opencode/cli@${v}`,
       'opencode --version',
       'opencode service set disabled true',
+      'mkdir -p "$HOME/.config/opencode"',
+      "cat > \"$HOME/.config/opencode/opencode.json\" <<'FACTORY_OPENCODE_USER_EOF'",
+      '{"update":"disable"}',
+      'FACTORY_OPENCODE_USER_EOF',
       'sudo mkdir -p /etc/opencode',
       "sudo tee /etc/opencode/opencode.json >/dev/null <<'FACTORY_OPENCODE_EOF'",
       ...body,
