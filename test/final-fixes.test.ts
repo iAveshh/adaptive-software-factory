@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -140,6 +140,36 @@ describe('A2 run-tests (trusted test run with a minimal env)', () => {
     run(['evidence', 'init', '--change', 't4', '--tier', 'low']);
     expect(run(['evidence', 'write', '--change', 't4', '--name', 'test-result.json'], { input: '{"exitCode":0}' }).code).toBe(1);
   });
+  it('--redact-fd: NUL-terminated values from the pipe are masked, multi-line ones included', () => {
+    writeFileSync(join(dir, 't.js'), "console.log('v=' + ['plain-value', 'one'].join('-') + ' m=first-part' + String.fromCharCode(10) + 'second-part')");
+    setStack('node t.js');
+    run(['evidence', 'init', '--change', 't6', '--tier', 'low']);
+    const r = redact('t6', 'plain-value-one\0\0first-part\nsecond-part\0');
+    expect(r.status, r.stderr).toBe(0);
+    const out = readFileSync(ev('t6', 'test-output.txt'), 'utf8');
+    expect(out).toContain('v=[REDACTED] m=[REDACTED]');
+    expect(out).not.toMatch(/plain-value|first-part\n|second-part\n\[/);
+  });
+  it('--redact-fd fails without running the tests when the values cannot be read completely', () => {
+    writeFileSync(join(dir, 't.js'), "require('fs').writeFileSync('ran', '')");
+    setStack('node t.js');
+    run(['evidence', 'init', '--change', 't7', '--tier', 'low']);
+    // fd 3 not open; a stream cut off before its terminating NUL; an empty stream; not a descriptor number.
+    for (const r of [redact('t7', null), redact('t7', 'cut-off-val'), redact('t7', ''), redact('t7', 'x\0', 'x')]) {
+      expect(r.status, r.stderr).not.toBe(0);
+      expect(r.stderr).toContain('--redact-fd');
+      expect(r.stderr).not.toContain('Unknown option');
+    }
+    expect(existsSync(join(dir, 'ran'))).toBe(false);
+    expect(existsSync(ev('t7', 'test-result.json'))).toBe(false);
+  });
+  /** `run-tests --redact-fd <flag>` with fd 3 fed from `data` (null: fd 3 not open). */
+  const redact = (id: string, data: string | null, flag = '3') => {
+    const args = [process.execPath, '--import', import.meta.resolve('tsx'), CLI, 'run-tests', '--change', id, '--redact-fd', flag];
+    writeFileSync(join(dir, 'redact.bin'), data ?? '');
+    const redirect = data === null ? '3<&-' : '3< <(cat redact.bin)';
+    return spawnSync('bash', ['-c', `exec "$@" ${redirect}`, 'bash', ...args], { cwd: dir, encoding: 'utf8' });
+  };
   it('scrubs secret values from the output', () => {
     writeFileSync(join(dir, 't.js'), "console.log('token ghp_abcdefghijklmnopqrstuvwxyz0123')");
     setStack('node t.js');

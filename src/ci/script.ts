@@ -858,7 +858,11 @@ trusted_tests() {
     return 1
   fi
   rf_snap
-  ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" ) || rc=1
+  # The values removed from the test run must still be masked in what it saves: run-tests reads them from a pipe on
+  # fd 3 (never argv, a file or its env). The loop runs before the unset; printf is a builtin. A plain pipeline, not
+  # <(...), which would leave a second descriptor on the pipe open in the test processes.
+  for _factory_n in GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; do printf '%s\\0' "\${!_factory_n:-}"; done |
+    ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" --redact-fd 3 3<&0 < /dev/null ) || rc=1
   tools_dirty
   rf_restore || true
   # Fatal (not a test failure): the evidence folder is not the real one, so nothing may be persisted from it.

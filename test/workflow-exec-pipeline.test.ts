@@ -94,6 +94,28 @@ if ((process.env.HOME || '').includes('factory-tests-')) {
 }
 console.log('all tests pass');
 `;
+/**
+ * A test command that records the fds it inherited (a shell, not node: node would mark them close-on-exec), then
+ * prints values it was NOT given, taken from its ancestors' environments (the step shell still holds them).
+ */
+const PROBE_SH = `ls -l /proc/$$/fd > "../PROBE_FDS_$$"
+exec node probe.js
+`;
+const PROBE_JS = `const fs = require('fs'), path = require('path');
+const ancestors = [];
+for (let pid = process.ppid, i = 0; i < 30 && pid > 1; i++) {
+  ancestors.push(pid);
+  const st = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+  pid = Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[1]);
+}
+const environ = (pid) => { try { return fs.readFileSync('/proc/' + pid + '/environ', 'utf8').split('\\0'); } catch { return []; } };
+for (const name of ['ANTHROPIC_API_KEY', 'DEPLOY_TOKEN', 'GH_TOKEN']) {
+  const hit = ancestors.flatMap(environ).find((l) => l.startsWith(name + '='));
+  console.log('GOT ' + name + '=[' + (hit ? hit.slice(name.length + 1) : 'nothing') + ']');
+}
+const cli = ancestors.find((pid) => fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').includes('run-tests'));
+fs.writeFileSync(path.join(__dirname, '..', 'PROBE_ENV_' + process.pid + '.json'), JSON.stringify({ test: process.env, cli: environ(cli) }));
+`;
 const DEPLOY_JS = `const fs = require('fs'), path = require('path');
 fs.writeFileSync(path.join(__dirname, '..', 'deployed.json'), JSON.stringify({ hasToken: process.env.DEPLOY_TOKEN === 'dep-secret-value', gh: process.env.GH_TOKEN ?? null, sawEvidence: fs.existsSync(path.join(__dirname, 'factory-evidence')) }));
 console.log('deployed with ' + process.env.DEPLOY_TOKEN);
@@ -329,7 +351,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  */
 const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json)$`;
 
-function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label' } = {}): Pipe {
+function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -346,7 +368,12 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
   mkdirSync(join(seed, '.claude'));
   copyFileSync(bundle, join(seed, '.factory/factory.mjs'));
   writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
-  writeFileSync(join(seed, 'factory.yaml'), factoryYaml(opts.deployApproval));
+  const yaml = factoryYaml(opts.deployApproval);
+  writeFileSync(join(seed, 'factory.yaml'), opts.redactProbe ? yaml.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml);
+  if (opts.redactProbe) {
+    writeFileSync(join(seed, 'probe.sh'), PROBE_SH);
+    writeFileSync(join(seed, 'probe.js'), PROBE_JS);
+  }
   const scripts: Record<string, string> = { test: 'node test.js' };
   if (opts.shadow) {
     scripts['postinstall'] = 'node shadow.js';
@@ -1438,6 +1465,59 @@ describe('the sign-in is fixed at install, factory.yaml is read at run time', { 
     expect(d.out).toContain('re-run the factory install');
     expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=deploy');
     expect((p.gh()['comments'] as string[]).some((c) => c.includes('re-run the factory install'))).toBe(true);
+  });
+});
+
+describe('values removed from the test environment are still masked in the saved test output', { timeout: 240_000 }, () => {
+  // Multi-line values that no token pattern matches: only the exact value can mask them.
+  const secrets = {
+    ANTHROPIC_API_KEY: 'agentcred-first-line\nagentcred-second-line',
+    DEPLOY_TOKEN: 'deploykey-first-line\ndeploykey-second-line\n',
+    GH_TOKEN: 'plainjobtoken-0123456789',
+  };
+
+  /** The probes of the trusted test runs since the last call: no inherited fd 3 or pipe, and the env dumps. */
+  const probes = (p: Pipe): { test: Record<string, string>; cli: string[] }[] => {
+    const files = sh(p.dir, 'ls PROBE_*').split('\n');
+    const fds = files.filter((f) => f.startsWith('PROBE_FDS_'));
+    const envs = files.filter((f) => f.startsWith('PROBE_ENV_'));
+    expect(fds.length).toBeGreaterThan(0);
+    expect(envs.length).toBe(fds.length);
+    for (const f of fds) {
+      const listing = readFileSync(join(p.dir, f), 'utf8');
+      expect(listing).toMatch(/ 2 -> /);
+      expect(listing).not.toMatch(/ 3 -> |pipe:/);
+    }
+    const out = envs.map((f) => JSON.parse(readFileSync(join(p.dir, f), 'utf8')) as { test: Record<string, string>; cli: string[] });
+    for (const f of files) rmSync(join(p.dir, f));
+    return out;
+  };
+
+  it('run job (agent credential) and deploy job (deploy.secrets): absent from the test env, masked in test-output.txt', () => {
+    const p = pipeline('redact', { redactProbe: true });
+    const j3 = toVerified(p, secrets);
+    expect(j3.stage, j3.out).toBe('deploy');
+    const runOutput = p.remoteFile(`${EV}/test-output.txt`);
+    expect(runOutput).toContain('GOT ANTHROPIC_API_KEY=[[REDACTED]]');
+    expect(runOutput).toContain('GOT GH_TOKEN=[[REDACTED]]');
+    expect(runOutput).not.toMatch(/agentcred|plainjobtoken/);
+    for (const e of probes(p)) {
+      expect(JSON.stringify(e.test)).not.toMatch(/agentcred|plainjobtoken/);
+      expect(e.cli.length).toBeGreaterThan(1);
+      expect(e.cli.join('\0')).not.toMatch(/agentcred|plainjobtoken/);
+    }
+
+    const d = p.job('deploy', LABELED, secrets);
+    expect(d.rc, d.out).toBe(0);
+    const deployOutput = p.remoteFile(`${EV}/test-output.txt`);
+    expect(deployOutput).toContain('GOT DEPLOY_TOKEN=[[REDACTED]]');
+    expect(deployOutput).toContain('GOT GH_TOKEN=[[REDACTED]]');
+    expect(deployOutput).not.toMatch(/deploykey|plainjobtoken/);
+    expect(d.out).not.toMatch(/deploykey|plainjobtoken/);
+    for (const e of probes(p)) {
+      expect(JSON.stringify(e.test)).not.toMatch(/deploykey|plainjobtoken/);
+      expect(e.cli.join('\0')).not.toMatch(/deploykey|plainjobtoken/);
+    }
   });
 });
 
