@@ -71,20 +71,26 @@ function permissions(shellPrefixes: string[]): Rule[] {
   for (const s of BASE_SHELL) rules.push({ action: 'shell', resource: s, effect: 'allow' });
   for (const p of shellPrefixes) rules.push({ action: 'shell', resource: `${validatePrefix(p)} *`, effect: 'allow' });
   for (const s of SHELL_DENIED) rules.push({ action: 'shell', resource: s, effect: 'deny' });
-  for (const e of EDIT_DENIED) rules.push({ action: 'edit', resource: e, effect: 'deny' });
+  // UNVERIFIED(oc-edit-path-form): the docs say only that the edit resource is "the normalised path"; if that is absolute,
+  // the relative patterns never match, so every project-relative deny also exists with a `**/` prefix. `~/` ones stay as is.
+  for (const e of EDIT_DENIED) {
+    rules.push({ action: 'edit', resource: e, effect: 'deny' });
+    if (!e.startsWith('~')) rules.push({ action: 'edit', resource: `**/${e}`, effect: 'deny' });
+  }
   for (const r of READ_DENIED) rules.push({ action: 'read', resource: r, effect: 'deny' });
   for (const t of TOOLS_DENIED) rules.push({ action: t, resource: '*', effect: 'deny' });
   return rules;
 }
 
 /**
- * Policies ("binary, never prompt, only tighten") repeat every shell and edit deny.
+ * Policies ("binary, never prompt, only tighten") repeat every shell, edit, read, webfetch and websearch deny: they are the
+ * only layer documented as one a repository cannot re-enable (agent files in the repo can carry their own permissions).
  * UNVERIFIED(oc-policy-syntax): the `tool.use` action with `shell:<pattern>` and `edit:<path>` resources is documented
  * only by one example (`shell:git push *`); the edit form and path normalisation are inferred.
  */
 function policies(rules: Rule[]): Rule[] {
   return rules
-    .filter((r) => r.effect === 'deny' && (r.action === 'shell' || r.action === 'edit'))
+    .filter((r) => r.effect === 'deny' && ['shell', 'edit', 'read', 'webfetch', 'websearch'].includes(r.action))
     .map((r) => ({ action: 'tool.use', resource: `${r.action}:${r.resource}`, effect: 'deny' }));
 }
 

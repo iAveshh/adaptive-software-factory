@@ -82,12 +82,24 @@ describe('opencodeConfig', () => {
     const firstDeny = r.findIndex((x, i) => i > 0 && x.effect === 'deny');
     expect(r.slice(firstDeny).every((x) => x.effect === 'deny')).toBe(true);
   });
-  it('policies repeat every shell and edit deny', () => {
+  it('policies repeat every shell, edit, read, webfetch and websearch deny', () => {
     const expected = r
-      .filter((x) => x.effect === 'deny' && (x.action === 'shell' || x.action === 'edit'))
+      .filter((x) => x.effect === 'deny' && ['shell', 'edit', 'read', 'webfetch', 'websearch'].includes(x.action))
       .map((x) => ({ action: 'tool.use', resource: `${x.action}:${x.resource}`, effect: 'deny' }));
-    expect(expected.length).toBe(SHELL_DENIES.length + EDIT_DENIES.length);
+    const rel = EDIT_DENIES.filter((e) => !e.startsWith('~')).length;
+    expect(expected.length).toBe(SHELL_DENIES.length + EDIT_DENIES.length + rel + 3 + 2);
     expect(cfg['policies']).toEqual(expected);
+    const pol = (cfg['policies'] as Rule[]).map((x) => x.resource);
+    for (const p of ['read:~/.ssh/**', 'read:~/.config/gh/**', 'read:/proc/**', 'webfetch:*', 'websearch:*']) expect(pol).toContain(p);
+  });
+  it('every project-relative edit deny has a **/ twin in permissions and policies', () => {
+    const has = (a: string, res: string) => r.some((x) => x.action === a && x.resource === res && x.effect === 'deny');
+    const pol = (cfg['policies'] as Rule[]).map((x) => x.resource);
+    for (const e of EDIT_DENIES.filter((x) => !x.startsWith('~'))) {
+      expect(has('edit', `**/${e}`), e).toBe(true);
+      expect(pol).toContain(`edit:**/${e}`);
+    }
+    expect(has('edit', '**/~/.gitconfig')).toBe(false);
   });
   it('extra prefixes are validated', () => {
     for (const bad of ['', 'a,b', 'a(b', 'a)b', 'a*']) expect(() => opencodeConfig(anthropic, [bad])).toThrow(/invalid allowedShellPrefixes entry/);
