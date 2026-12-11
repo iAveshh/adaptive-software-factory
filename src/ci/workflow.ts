@@ -5,7 +5,10 @@ import {
   CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESOLVE_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, agentSecretCheck,
   STEP_SHELL, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, runHarnessScript,
 } from './script.js';
+import { stackCommandPrefixes } from './prefixes.js';
 import { signInFingerprint } from './sign-in.js';
+
+export { stackCommandPrefixes };
 
 /**
  * Every third-party action the workflow uses, with its ref. These are MAJOR-VERSION TAGS, which a tag move can
@@ -104,7 +107,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
       run: STALE_SCRIPT,
     });
   }
-  const setup = typeof adapter.ciSetup === 'function' ? adapter.ciSetup(config) : adapter.ciSetup;
+  const setup = typeof adapter.ciSetup === 'function' ? adapter.ciSetup(config, { shellPrefixes: stackCommandPrefixes(config) }) : adapter.ciSetup;
   if (setup && setup.length > 0) {
     // Runs BEFORE resolve (before the PR branch is checked out), from RUNNER_TEMP with npm config neutralised, so an
     // agent-committed .npmrc or package.json cannot redirect the registry or script shell.
@@ -118,32 +121,6 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     });
   }
   return steps;
-}
-
-/** Characters that make a stack command more than a plain command line; refused at render time. */
-const SHELL_META = /[;|&$`<>()*,\n\r]/;
-
-/**
- * The stack commands (test, build, install) the agent may run to iterate, as allow-list prefixes. Each must be a
- * plain command line: shell metacharacters are refused with a clear error, because an allow rule built from them
- * could admit arbitrary commands.
- */
-export function stackCommandPrefixes(config: FactoryConfig): string[] {
-  const named: [string, string | undefined][] = [
-    ['stack.testCommand', config.stack.testCommand],
-    ['stack.buildCommand', config.stack.buildCommand],
-    ['stack.installCommand', config.stack.installCommand],
-  ];
-  const out: string[] = [];
-  for (const [name, cmd] of named) {
-    if (cmd === undefined) continue;
-    if (SHELL_META.test(cmd) || cmd.trim() === '') {
-      throw new Error(`${name} ${JSON.stringify(cmd)} must be a plain command without shell metacharacters (; | & $ \` < > ( ) * , newline); put complex logic in a package script`);
-    }
-    const c = cmd.trim().replace(/\s+/g, ' ');
-    if (!out.includes(c)) out.push(c);
-  }
-  return out;
 }
 
 /** The env variable of `auth.env` that holds the agent secret, or null (copilot-org). Fails closed on any other shape. */

@@ -1,5 +1,6 @@
 import { EXACT_SEMVER, type AgentEntry } from '../config/schema.js';
 import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI, oneSecret } from './claude-code.js';
+import { parseJsonLines } from './jsonl.js';
 import type { HarnessAdapter, InstallFile } from './types.js';
 
 /**
@@ -159,25 +160,8 @@ export const copilotAdapter: HarnessAdapter = {
    * cost is documented either, so costUsd is always null.
    */
   parseRun(stdout) {
-    const objects: Record<string, unknown>[] = [];
-    const take = (t: string): void => {
-      try {
-        const v: unknown = JSON.parse(t);
-        if (typeof v === 'object' && v !== null && !Array.isArray(v)) objects.push(v as Record<string, unknown>);
-      } catch {
-        /* not a JSON line */
-      }
-    };
-    for (const line of stdout.split('\n')) if (line.trim() !== '') take(line);
-    if (objects.length === 0) take(stdout); // a single pretty-printed object
-    const isErr = (o: Record<string, unknown>): boolean => {
-      const f = (x: unknown): boolean => typeof x === 'string' && x.toLowerCase() === 'error';
-      // UNVERIFIED(cp-jsonl-schema) shapes, defensive: a top-level `error` (non-empty string or object) or `"status":"error"`.
-      const e = o['error'];
-      const hasErr = (typeof e === 'string' && e !== '') || (typeof e === 'object' && e !== null);
-      return f(o['type']) || f(o['level']) || f(o['status']) || hasErr;
-    };
-    return { costUsd: null, raw: stdout, isError: objects.length === 0 || objects.some(isErr) };
+    const { objects, hasError } = parseJsonLines(stdout);
+    return { costUsd: null, raw: stdout, isError: objects.length === 0 || hasError };
   },
 
   /**
