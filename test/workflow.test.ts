@@ -412,6 +412,35 @@ describe('jobs', () => {
   });
 });
 
+describe('opencode workflow', () => {
+  const oc = factoryConfigSchema.parse({
+    client: 'c', agents: [{ harness: 'opencode', auth: 'anthropic-key', model: 'anthropic/claude-haiku-5-5', version: '2.0.0' }],
+    stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' },
+    deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
+  });
+  const w = render(oc, getAdapter('opencode'));
+  it('harness-setup writes the config by heredoc under set -euo pipefail and holds no secret', () => {
+    for (const job of ['run', 'deploy']) {
+      const setup = (w['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'harness-setup');
+      if (job === 'deploy' && !setup) continue;
+      expect(setup, job).toBeDefined();
+      const run = setup!['run'] as string;
+      expect(run).toContain('set -euo pipefail');
+      expect(run).toContain("<<'FACTORY_OPENCODE_EOF'");
+      expect(JSON.stringify(setup!['env'] ?? {})).not.toContain('secrets.');
+      expect(run).not.toContain('secrets.');
+    }
+    expect((w['jobs']['run'].steps as Obj[]).find((x) => x['id'] === 'harness-setup')).toBeDefined();
+  });
+  it('the harness step env holds exactly one secret reference', () => {
+    for (const job of ['run', 'deploy']) {
+      const h = (w['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'harness')!;
+      const refs = Object.entries(h['env'] as Obj).filter(([, v]) => String(v).includes('secrets.'));
+      expect(refs).toEqual([['ANTHROPIC_API_KEY', '${{ secrets.ANTHROPIC_API_KEY }}']]);
+    }
+  });
+});
+
 describe('harness step', () => {
   // The rendered harness step allows the stack commands (A2).
   const placeholder = adapter.headless('__FACTORY_PROMPT__', { cwd: '.', advisorEnabled: true, allowedBashPrefixes: stackCommandPrefixes(config), allowedShellPrefixes: stackCommandPrefixes(config) });

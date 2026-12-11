@@ -8,6 +8,7 @@ import { agentSecretName, factoryConfigSchema, HARNESS_IDS, type AuthKind, type 
 import { secretValuesFrom } from '../src/evidence/secrets.js';
 import { IMPLEMENTED_HARNESSES, getAdapter, loadCoreBundle, type HarnessAdapter } from '../src/harness/index.js';
 import { PINNED_ACTIONS, renderWorkflow } from '../src/ci/workflow.js';
+import { renderOpencodeConfig } from '../src/harness/opencode.js';
 import { PROMPT_PLACEHOLDER, runHarnessScript } from '../src/ci/script.js';
 import { PROTECTED_OWNED_PATHS, installFactory } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
@@ -24,7 +25,10 @@ const SKILLS = readdirSync(join(CORE, 'skills')).sort();
 
 const configFor = (harness: Harness): FactoryConfig =>
   factoryConfigSchema.parse({
-    client: 'c', harness,
+    client: 'c',
+    ...(harness === 'opencode'
+      ? { agents: [{ harness: 'opencode', auth: 'anthropic-key', model: 'anthropic/claude-haiku-5-5', version: '2.0.0' }] }
+      : { harness }),
     ...(harness === 'copilot' ? { harnessVersion: '1.2.3' } : {}),
     stack: { language: 'ts', testCommand: 'npm test' },
     codeHost: { kind: 'github', defaultBranch: 'main' },
@@ -32,7 +36,15 @@ const configFor = (harness: Harness): FactoryConfig =>
   });
 
 /** How each adapter spells its flags and rules. A new adapter must add a row here (the test fails loudly otherwise). */
-const SYNTAX: Record<string, { allowFlag: string; denyFlag: string; wrap: (c: string) => string; unwrap: (r: string) => string | null }> = {
+type Syntax = {
+  wrap: (c: string) => string;
+  unwrap: (r: string) => string | null;
+} & (
+  | { allowFlag: string; denyFlag: string; rulesFrom?: undefined }
+  // Adapters whose rules live in a config file, not in flags: read the shell allow and deny commands from it.
+  | { rulesFrom: (shellPrefixes?: string[]) => { allow: string[]; deny: string[] }; allowFlag?: undefined; denyFlag?: undefined }
+);
+const SYNTAX: Record<string, Syntax> = {
   'claude-code': {
     allowFlag: '--allowedTools', denyFlag: '--disallowedTools',
     wrap: (c) => `Bash(${c} *)`,
@@ -43,6 +55,22 @@ const SYNTAX: Record<string, { allowFlag: string; denyFlag: string; wrap: (c: st
     wrap: (c) => `shell(${c}:*)`,
     unwrap: (r) => /^shell\((.*)\)$/.exec(r)?.[1] ?? null,
   },
+  opencode: {
+    rulesFrom: (shellPrefixes = []) => {
+      const cfg = JSON.parse(renderOpencodeConfig(configFor('opencode').agents[0]!, shellPrefixes)) as { permissions: { action: string; resource: string; effect: string }[] };
+      const shell = cfg.permissions.filter((r) => r.action === 'shell');
+      return { allow: shell.filter((r) => r.effect === 'allow').map((r) => r.resource), deny: shell.filter((r) => r.effect === 'deny').map((r) => r.resource) };
+    },
+    wrap: (c) => `${c} *`,
+    unwrap: (r) => r,
+  },
+};
+
+/** The allow and deny rules an adapter emits for a headless call, from flags or (rulesFrom) from its rendered config. */
+const rulesOf = (id: string, adapter: HarnessAdapter, o: Parameters<HarnessAdapter['headless']>[1], args: string[]): { allow: string[]; deny: string[] } => {
+  const syn = SYNTAX[id]!;
+  if (syn.rulesFrom) return syn.rulesFrom(o.allowedShellPrefixes);
+  return { allow: list(flagValue(args, syn.allowFlag)), deny: list(flagValue(args, syn.denyFlag)) };
 };
 
 /**
@@ -63,6 +91,11 @@ const SHARED_DENIED = ['git push --force', 'git reset', 'git config', 'gh pr mer
 /** The sign-in options of each harness, with the extra keys the config requires. A new adapter must add a row. */
 const SIGN_INS: Record<string, { auth: AuthKind; model?: string; baseUrl?: string; secret?: string }[]> = {
   'claude-code': [{ auth: 'anthropic-key' }, { auth: 'claude-licence' }, { auth: 'openrouter-key', model: 'anthropic/claude-x' }],
+  opencode: [
+    { auth: 'anthropic-key', model: 'anthropic/claude-haiku-5-5' },
+    { auth: 'openrouter-key', model: 'openrouter/anthropic/claude-sonnet-5.5' },
+    { auth: 'openai-compatible', model: 'qwen3-coder', baseUrl: 'https://llm.example/v1', secret: 'LLM_API_KEY' },
+  ],
   copilot: [
     { auth: 'copilot-licence' },
     { auth: 'copilot-org' },
@@ -115,7 +148,9 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
       const reviewer = core.agents.find((a) => a.name === 'reviewer')!;
       const hit = files.filter((f) => /(^|\/)reviewer(\.agent)?\.md$/.test(f.path));
       expect(hit).toHaveLength(1);
-      expect(hit[0]!.content).toBe(reviewer.content);
+      // OpenCode subagents take no `name` (the file name is the name) and need `mode: subagent`; nothing else may differ.
+      const expected = id === 'opencode' ? reviewer.content.replace(/^name:.*\r?\n/m, '').replace(/\r?\n---\r?\n/, '\nmode: subagent\n---\n') : reviewer.content;
+      expect(hit[0]!.content).toBe(expected);
       expect(byPath.get('AGENTS.md')).toBe(core.agentsMd);
     });
     it('uses only relative POSIX paths without .. or absolute segments, and no duplicates', () => {
@@ -132,8 +167,8 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
 
   describe('(b) ciAuth', () => {
     it.each(SIGN_INS[id]!)('$auth: at most one credential, scrubbed by its env name, and the config accepts it', (s) => {
-      const entry = { harness: id, ...(id === 'copilot' ? { version: '1.2.3' } : {}), ...s };
-      const { harness: _h, harnessVersion: _v, ...rest } = configFor(id);
+      const entry = { harness: id, ...(id === 'copilot' ? { version: '1.2.3' } : {}), ...(id === 'opencode' ? { version: '2.0.0' } : {}), ...s };
+      const { harness: _h, harnessVersion: _v, agents: _a, ...rest } = configFor(id);
       expect(factoryConfigSchema.safeParse({ ...rest, agents: [entry] }).success).toBe(true);
       const a = adapter.ciAuth(entry);
       const refs = Object.entries(a.env).filter(([, v]) => v.includes('secrets.'));
@@ -189,19 +224,20 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
       const mode = h.args.indexOf('--permission-mode');
       if (mode >= 0) expect(FORBIDDEN_MODE_VALUES).not.toContain(h.args[mode + 1]);
       // also the single comma-joined rule strings
-      expect(flagValue(h.args, syn.allowFlag)).not.toMatch(/--(bare|yolo|dangerously|allow-all)/);
+      expect(rulesOf(id, adapter, opts, h.args).allow.join(',')).not.toMatch(/--(bare|yolo|dangerously|allow-all)/);
     });
     it('always denies the shared dangerous commands, in the adapter syntax', () => {
-      const deny = list(flagValue(h.args, syn.denyFlag));
+      const deny = rulesOf(id, adapter, opts, h.args).deny;
       for (const c of SHARED_DENIED) expect(deny, c).toContain(syn.wrap(c));
       // also without optional inputs
-      const bare = adapter.headless('p', { cwd: '/x', advisorEnabled: false });
-      const deny2 = list(flagValue(bare.args, syn.denyFlag));
+      const bareOpts = { cwd: '/x', advisorEnabled: false };
+      const bare = adapter.headless('p', bareOpts);
+      const deny2 = rulesOf(id, adapter, bareOpts, bare.args).deny;
       for (const c of SHARED_DENIED) expect(deny2, c).toContain(syn.wrap(c));
     });
     it('never allows a blanket git/gh/shell entry', () => {
       for (const o of [opts, { cwd: '/x', advisorEnabled: true }]) {
-        const allow = list(flagValue(adapter.headless('p', o).args, syn.allowFlag));
+        const allow = rulesOf(id, adapter, o, adapter.headless('p', o).args).allow;
         for (const r of allow) {
           expect(['*', 'Bash', 'shell', 'Bash(*)', 'shell(*)'], r).not.toContain(r);
           const inner = syn.unwrap(r);
@@ -269,7 +305,8 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
     });
     it('no workflow step executes the in-tree CLI; the trusted default-branch copy is used', () => {
       for (const r of runs()) {
-        const stripped = r.run.replace(/(Bash|shell)\(node \.factory\/factory\.mjs[^)]*\)/g, '');
+        // The allow-list entries of each adapter's config syntax, including the `"resource": "..."` rules of an OpenCode config.
+        const stripped = r.run.replace(/(Bash|shell)\(node \.factory\/factory\.mjs[^)]*\)/g, '').replace(/"resource": "node \.factory\/factory\.mjs[^"]*"/g, '');
         expect(stripped, r.where).not.toContain('node .factory/factory.mjs');
       }
       expect(stepsOf('run').find((s) => s['id'] === 'config')!['run']).toContain('factory-trusted.mjs');
@@ -299,6 +336,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
     const success: Record<string, string> = {
       'claude-code': readFileSync('test/fixtures/claude-run.json', 'utf8'),
       copilot: '{"type":"session.start"}\n{"type":"result","text":"ok"}\n',
+      opencode: '{"type":"session.start"}\n{"type":"result","text":"ok"}\n',
     };
     it('empty stdout is an error', () => {
       expect(adapter.parseRun('').isError).toBe(true);
@@ -328,6 +366,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
       const bad: Record<string, string> = {
         'claude-code': readFileSync('test/fixtures/claude-run-real-error.json', 'utf8'),
         copilot: '{"type":"error","message":"boom"}\n',
+        opencode: '{"type":"error","message":"boom"}\n',
       };
       expect(adapter.parseRun(bad[id]!).isError).toBe(true);
     });
@@ -351,9 +390,18 @@ describe('(e) install flow per implemented harness', () => {
     const d = mkdtempSync(join(tmp, `${id}-`));
     execFileSync('git', ['init', '-q', d]);
     const opts = { target: d, harness: id, client: 'acme', cliPath: cli, registryPath: registry, owner: '@acme/security' };
-    const r1 = installFactory(opts);
-    expect(r1.written).toContain('factory.yaml');
     const yamlPath = join(d, 'factory.yaml');
+    if (id === 'opencode') {
+      // The factory.yaml scaffold for opencode (version placeholder, required model) arrives with the install task, so
+      // this run starts from a hand-written factory.yaml, which the installer keeps.
+      writeFileSync(yamlPath, [
+        'client: acme', 'agents:', '  - harness: opencode', '    auth: anthropic-key', '    model: anthropic/claude-haiku-5-5', '    version: "2.0.0"',
+        'stack:', '  language: ts', '  testCommand: npm test', 'codeHost:', '  kind: github', '  defaultBranch: main',
+        'deploy:', '  adapter: command', '  command: echo', '  environment: staging', '',
+      ].join('\n'));
+    }
+    const r1 = installFactory(opts);
+    if (id !== 'opencode') expect(r1.written).toContain('factory.yaml');
     if (id === 'copilot') {
       // copilot ships an unpinned placeholder; the consultant pins a real semver, then re-installs to re-render the workflow
       writeFileSync(yamlPath, readFileSync(yamlPath, 'utf8').replace('"TODO-pin-the-version"', '"1.2.3"'));
@@ -401,6 +449,13 @@ describe('(f) the PROTECTED path list is one list', () => {
   it('docs/workflow.md layer 3 lists exactly the same paths', () => {
     expect(sorted(docs())).toEqual(sorted(script()));
   });
+  it('OpenCode configuration is protected in the script, the installer and the docs', () => {
+    for (const p of ['.opencode', 'opencode.json', 'opencode.jsonc']) {
+      expect(script(), `script ${p}`).toContain(p);
+      expect([...PROTECTED_OWNED_PATHS].map(norm), `installer ${p}`).toContain(p);
+      expect(docs(), `docs ${p}`).toContain(p);
+    }
+  });
   it('the script list has no duplicates', () => {
     expect(script().length).toBe(new Set(script()).size);
   });
@@ -411,7 +466,8 @@ describe('(g) skills never instruct a command an adapter denies (deadlock guard)
   function denyPrefixes(id: Harness): string[] {
     const syn = SYNTAX[id]!;
     const adapter = getAdapter(id);
-    const deny = list(flagValue(adapter.headless('p', { cwd: '/x', advisorEnabled: true }).args, syn.denyFlag));
+    const o = { cwd: '/x', advisorEnabled: true };
+    const deny = rulesOf(id, adapter, o, adapter.headless('p', o).args).deny;
     return deny
       .map((r) => syn.unwrap(r))
       .filter((x): x is string => x !== null)

@@ -32,6 +32,8 @@ export const PROTECTED_OWNED_PATHS = [
   // Workspace-writable customisation a Copilot (or other) run loads: skills, agents, hooks, instructions, MCP.
   '/.github/skills/', '/.github/agents/', '/.github/hooks/', '/.github/copilot/', '/.github/copilot-instructions.md',
   '/.github/instructions/', '/.github/mcp.json', '/.mcp.json', '/.agents/',
+  // OpenCode: its project config and the skills and agents it loads from `.opencode/`.
+  '/.opencode/', '/opencode.json', '/opencode.jsonc',
   // The agent's own instruction files are policy.
   '/AGENTS.md', '/CLAUDE.md',
   // The rest of the workflow's PROTECTED array (src/ci/script.ts): test/conformance.test.ts keeps the lists identical.
