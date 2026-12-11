@@ -81,6 +81,17 @@ if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.jo
   fs.chmodSync(path.join(__dirname, 'factory-evidence'), 0o555);
 }
 if (fs.existsSync(path.join(__dirname, 'FAIL_TESTS')) || fs.existsSync(path.join(__dirname, '..', 'FAIL_ALL'))) { console.error('1 failing'); process.exit(1); }
+// The env of the trusted CLI process that runs the tests (an ancestor of this one), as names only.
+if ((process.env.HOME || '').includes('factory-tests-')) {
+  for (let pid = process.pid, i = 0; i < 30 && pid > 1; i++) {
+    if (fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').includes('run-tests')) {
+      fs.writeFileSync(path.join(__dirname, '..', 'CLI_ENV_NAMES'), fs.readFileSync('/proc/' + pid + '/environ', 'utf8').split('\\0').map((l) => l.split('=')[0]).join('\\n'));
+      break;
+    }
+    const st = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+    pid = Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[1]);
+  }
+}
 console.log('all tests pass');
 `;
 const DEPLOY_JS = `const fs = require('fs'), path = require('path');
@@ -101,6 +112,7 @@ if (k === 'auth setup-git') process.exit(0);
 if (a[0] === 'pr' && a[1] === 'list') out(S.pr ? String(S.pr) + '\\n' : '');
 if (a[0] === 'pr' && a[1] === 'create') { S.pr = 5; S.prCreatedBy = 'workflow'; save(); out('https://github.com/o/r/pull/5\\n'); }
 if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', 'main...factory/issue-1'], { encoding: 'utf8' }));
+if (a[0] === 'pr' && a[1] === 'view' && k.includes('--jq .labels[].name')) { if (process.env.GH_FAIL_LABEL_NAMES) process.exit(1); out(S.prLabels.map((n) => n + '\\n').join('')); }
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.prLabels.map((name) => ({ name })) });
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json labels')) out({ labels: S.issueLabels.map((name) => ({ name })) });
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json reviews')) out({ reviews: S.reviews });
@@ -130,6 +142,7 @@ if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-label')) {
   save(); process.exit(0);
 }
 if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--remove-label') && process.env.GH_FAIL_REMOVE_LABEL) { process.stderr.write('HTTP 502'); process.exit(1); }
+if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--remove-label') && flag('--remove-label') === process.env.GH_UNKNOWN_LABEL) { process.stderr.write(flag('--remove-label') + ' not found'); process.exit(1); }
 if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--remove-label')) {
   S.events.push({ id: S.events.length + 1, event: 'unlabeled', label: { name: flag('--remove-label') }, actor: { login: 'github-actions[bot]' }, created_at: new Date().toISOString() });
   save(); process.exit(0);
@@ -441,7 +454,7 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
         for (const [k, v] of Object.entries((step['env'] ?? {}) as Record<string, string>)) {
           const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (m) cur[k] = outputs[m[1]!]?.[m[2]!] ?? '';
-          if (k === 'FACTORY_JOB_ENVIRONMENT') cur[k] = String(v);
+          if (k === 'FACTORY_JOB_ENVIRONMENT' || k === 'FACTORY_SIGN_IN') cur[k] = String(v);
           const n = /^\$\{\{ needs\.run\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (n) cur[k] = p.runOut[n[1]!] ?? '';
         }
@@ -1297,6 +1310,51 @@ describe('deploy approval by label (deploy.approval: label)', { timeout: 240_000
     expect(marks(p)).toHaveLength(3);
   });
 
+  it.each([
+    ['the repository does not have the label (the PR does not carry it)', [], {}, /the approval labels were removed/],
+    ['the PR carries the label and its removal fails', ['factory:deploy-approved'], {}, /could NOT be removed \( factory:deploy-approved \)/],
+    ['removal fails and the PR labels cannot be read', [], { GH_FAIL_LABEL_NAMES: '1' }, /could NOT be removed \( factory:deploy-approved \)/],
+  ] as const)('environment mode, revocation when removing factory:deploy-approved errors: %s', (_n, prLabels, env, text) => {
+    const p = pipeline('revoke-unknown');
+    p.job('run', ISSUE);
+    p.approve('spec');
+    p.job('run', LABELED);
+    p.approve('plan');
+    const race = raceAtVerify(p, 'always');
+    const j = p.job('run', LABELED, { GH_UNKNOWN_LABEL: 'factory:deploy-approved', ...env }, (run) => {
+      p.setGh((s) => { s.prLabels = [...prLabels]; });
+      return race(run);
+    });
+    expect(j.rc, j.out).not.toBe(0);
+    expect((p.gh()['comments'] as string[]).find((c) => c.includes('<!-- factory:revoke-approvals -->'))).toMatch(text);
+  });
+
+  it('an unreadable verification time: the comment says so and does not ask for a label that cannot count', () => {
+    const p = pipeline('dep-notime', { deployApproval: 'label' });
+    p.job('run', ISSUE);
+    p.approve('spec');
+    p.job('run', LABELED);
+    p.approve('plan');
+    const anchor = 'VERIFIED_AT="$(verified_since "$TIP_CODE")"';
+    const noTime = (run: string): string => {
+      expect(run).toContain(anchor);
+      return run.replace(anchor, 'VERIFIED_AT=""');
+    };
+    awaiting(p.job('run', LABELED, {}, noTime));
+    expect(marks(p)).toHaveLength(1);
+    expect(marks(p)[0]).toContain(`code ${p.codeSig(p.tip())}`);
+    expect(marks(p)[0]).toContain('the time of that verification could not be read');
+    expect(marks(p)[0]).toContain('comment /factory');
+    expect(marks(p)[0]).not.toContain('approvals after');
+    expect(marks(p)[0]).not.toContain('adds the label');
+    awaiting(p.job('run', COMMENT, {}, noTime));
+    expect(marks(p)).toHaveLength(1);
+    // Once the time is readable again, the normal request follows.
+    awaiting(p.job('run', COMMENT));
+    expect(marks(p)).toHaveLength(2);
+    expect(marks(p)[1]).toContain('adds the label factory:deploy-approved');
+  });
+
   it('revoke_approvals also removes factory:deploy-approved', () => {
     const p = pipeline('dep-revoke', { deployApproval: 'label' });
     p.job('run', ISSUE);
@@ -1349,6 +1407,36 @@ describe('the job environment is fixed at install, factory.yaml is read at run t
     refusedDeploy(p, d);
     expect(d.out).toContain('re-run the factory install');
     expect(d.out).not.toContain('--- harness');
+    expect((p.gh()['comments'] as string[]).some((c) => c.includes('re-run the factory install'))).toBe(true);
+  });
+});
+
+describe('the sign-in is fixed at install, factory.yaml is read at run time', { timeout: 240_000 }, () => {
+  it('agents changed without a re-install: the run job fails before the agent starts and says so', () => {
+    const p = pipeline('signin-drift');
+    sh(join(p.dir, 'seed'), `sed -i 's/^harness: claude-code$/agents:\\n  - harness: claude-code\\n    auth: claude-licence/' factory.yaml && grep -q claude-licence factory.yaml && git commit -qam signin && git push -q origin main`);
+    const j = p.job('run', ISSUE);
+    expect(j.rc, j.out).not.toBe(0);
+    expect(j.out).toContain('re-run the factory install');
+    expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=');
+  });
+
+  it('the deploy job refuses the same way before its agent starts; the trusted tests of the run job never held the agent credential', () => {
+    const p = pipeline('signin-deploy');
+    expect(toVerified(p).stage).toBe('deploy');
+    const names = readFileSync(join(p.dir, 'CLI_ENV_NAMES'), 'utf8').split('\n');
+    expect(names).toContain('FACTORY_CONFIG');
+    expect(names).not.toContain('ANTHROPIC_API_KEY');
+    expect(names).not.toContain('GH_TOKEN');
+    const anchor = '--fingerprint="${FACTORY_SIGN_IN:-}"';
+    const d = p.job('deploy', LABELED, {}, (run) => {
+      expect(run).toContain(anchor);
+      return run.replace(anchor, `--fingerprint=${'0'.repeat(64)}`);
+    });
+    refusedDeploy(p, d);
+    expect(d.out).toContain('--- harness');
+    expect(d.out).toContain('re-run the factory install');
+    expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=deploy');
     expect((p.gh()['comments'] as string[]).some((c) => c.includes('re-run the factory install'))).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ import {
   CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESOLVE_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, agentSecretCheck,
   STEP_SHELL, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, runHarnessScript,
 } from './script.js';
+import { signInFingerprint } from './sign-in.js';
 
 /**
  * Every third-party action the workflow uses, with its ref. These are MAJOR-VERSION TAGS, which a tag move can
@@ -140,7 +141,8 @@ export function stackCommandPrefixes(config: FactoryConfig): string[] {
 
 /** The env variable of `auth.env` that holds the agent secret, or null (copilot-org). Fails closed on any other shape. */
 function credentialEnv(auth: CiAuth): string | null {
-  const refs = Object.entries(auth.env).filter(([, v]) => v.includes('${{') || v.includes('secrets.'));
+  // Only an expression can reach a secret; a model id or URL that merely contains "secrets." is plain text.
+  const refs = Object.entries(auth.env).filter(([, v]) => v.includes('${{'));
   if (auth.secretName === null) {
     if (refs.length > 0) throw new Error('sign-in without a secret must not reference one');
     return null;
@@ -151,7 +153,7 @@ function credentialEnv(auth: CiAuth): string | null {
   return refs[0]![0];
 }
 
-function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string) => string, extraIf = ''): Step {
+function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null) => string, extraIf = ''): Step {
   // Throws for adapters without a headless implementation; the error propagates to the caller.
   const prefixes = stackCommandPrefixes(config);
   const entry = config.agents[0]!;
@@ -168,6 +170,8 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
     FACTORY_CONFIG: `${TEMP}/factory.yaml`,
     FACTORY_STATE_DIR: TEMP,
     FACTORY_TICKET: `${TEMP}/ticket.md`,
+    // Compared with factory.yaml before the agent starts (sign-in-check).
+    FACTORY_SIGN_IN: signInFingerprint(config),
   };
   for (const k of [...Object.keys(auth.env), ...Object.keys(h.env)]) {
     if (k in fixed) throw new Error(`the harness env may not override ${k}`);
@@ -178,7 +182,7 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
     // adapter's ciAuth gives it.
     env: { ...fixed, ...auth.env, ...h.env },
-    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!)),
+    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!), cred),
   };
 }
 
@@ -267,7 +271,9 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
       deploy: {
         needs: 'run',
         if: "needs.run.outputs.stage == 'deploy'",
-        // The protected environment's required reviewers are the production-approval gate.
+        // With deploy.approval: environment (default) this environment's required reviewers are the approval gate
+        // (deploy-gate refuses one without them). With label the gate is factory:deploy-approved in the stage machine,
+        // and the environment may have no reviewers.
         environment: config.deploy.environment,
         // actions: read lets predeploy's deploy-gate read the environment's protection rules. A job block replaces the
         // workflow's, so the whole set is listed.

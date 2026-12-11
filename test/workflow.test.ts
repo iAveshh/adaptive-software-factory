@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -11,6 +11,8 @@ import { getAdapter } from '../src/harness/index.js';
 import { claudeCodeAdapter, CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
 import type { HarnessAdapter } from '../src/harness/types.js';
 import { PINNED_ACTIONS, renderWorkflow, stackCommandPrefixes } from '../src/ci/workflow.js';
+import { signInFingerprint } from '../src/ci/sign-in.js';
+import { main } from '../src/cli/main.js';
 
 const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
   factoryConfigSchema.parse({
@@ -160,6 +162,7 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     FACTORY_CONFIG: '${{ runner.temp }}/factory.yaml',
     FACTORY_STATE_DIR: '${{ runner.temp }}',
     FACTORY_TICKET: '${{ runner.temp }}/ticket.md',
+    FACTORY_SIGN_IN: expect.stringMatching(/^[0-9a-f]{64}$/),
   };
   const withAgent = (agent: Record<string, unknown>, over: Record<string, unknown> = {}): FactoryConfig => {
     const rest = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] }, ...over };
@@ -247,6 +250,101 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
       const c = withAgent({ harness: 'copilot', auth });
       expect(render(c, getAdapter('copilot'))['jobs']['run'].steps.find((s: Obj) => s['id'] === 'harness')['run']).not.toContain('--secret-env-vars');
     }
+  });
+});
+
+describe('sign-in drift: the workflow carries a fingerprint of agents[0] that factory.yaml must still match', () => {
+  const agents = (a: Record<string, unknown>): FactoryConfig => mk({ harness: undefined, agents: [a] });
+  const BASE = { harness: 'copilot', auth: 'openai-compatible', model: 'gpt-x', version: '1.2.3', baseUrl: 'https://llm.example.com/v1', secret: 'LLM_API_KEY' };
+  const print = (a: Record<string, unknown>): string => signInFingerprint(agents(a));
+
+  it('changes with harness, auth, model, version, baseUrl and secret name', () => {
+    const changed = [
+      { ...BASE, model: 'gpt-y' }, { ...BASE, version: '1.2.4' }, { ...BASE, baseUrl: 'https://other.example.com/v1' }, { ...BASE, secret: 'OTHER_KEY' },
+      { harness: 'copilot', auth: 'openrouter-key', model: 'gpt-x', version: '1.2.3' }, { harness: 'copilot', auth: 'copilot-org', model: 'gpt-x', version: '1.2.3' },
+      { harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/x' }, { harness: 'claude-code', auth: 'anthropic-key' }, { harness: 'claude-code', auth: 'claude-licence' },
+    ];
+    expect(new Set([BASE, ...changed].map(print)).size).toBe(changed.length + 1);
+    expect(print({ ...BASE })).toBe(print(BASE));
+  });
+
+  it('the legacy harness / harnessVersion form has the fingerprint of the equivalent agents entry', () => {
+    expect(signInFingerprint(mk())).toBe(print({ harness: 'claude-code', auth: 'anthropic-key' }));
+    expect(signInFingerprint(mk({ harness: 'copilot', harnessVersion: '1.2.3' }))).toBe(print({ harness: 'copilot', auth: 'copilot-licence', version: '1.2.3' }));
+  });
+
+  it('every step that launches an agent carries it and checks it first; health launches none', () => {
+    const agentSteps: string[] = [];
+    for (const [job, j] of Object.entries(wf['jobs'] as Obj)) {
+      for (const s of j.steps as Obj[]) {
+        const run = String(s['run'] ?? '');
+        if (!/\bclaude -p\b/.test(run)) {
+          expect(s['env']?.['FACTORY_SIGN_IN'], `${job}/${s['id']}`).toBeUndefined();
+          continue;
+        }
+        agentSteps.push(`${job}/${s['id']}`);
+        expect(s['env']['FACTORY_SIGN_IN']).toBe(signInFingerprint(config));
+        const check = run.indexOf('if ! tcli sign-in-check --config "$FACTORY_CONFIG" --fingerprint="${FACTORY_SIGN_IN:-}"; then');
+        expect(check, `${job}: no check`).toBeGreaterThan(0);
+        // Nothing that launches the agent comes before it.
+        expect(run.slice(0, check)).not.toMatch(/^run_harness |^ {2}if ! run_harness /m);
+        expect(run.slice(check)).toMatch(/^run_harness |^ {2}if ! run_harness /m);
+      }
+    }
+    expect(agentSteps.sort()).toEqual(['deploy/harness', 'run/harness']);
+  });
+
+  /** Runs the subcommand against a factory.yaml holding the sign-in lines `yaml`. */
+  async function check(yaml: string, fingerprint: string | null): Promise<{ rc: number; out: string }> {
+    const dir = mkdtempSync(join(tmpdir(), 'signin-'));
+    writeFileSync(join(dir, 'factory.yaml'), `client: acme\n${yaml}\nstack:\n  language: ts\n  testCommand: npm test\ncodeHost:\n  kind: github\n  defaultBranch: main\ndeploy:\n  adapter: command\n  command: x\n  environment: staging\n`);
+    let out = '';
+    const grab = (s: unknown): boolean => { out += String(s); return true; };
+    const spies = [vi.spyOn(process.stdout, 'write').mockImplementation(grab), vi.spyOn(process.stderr, 'write').mockImplementation(grab)];
+    try {
+      return { rc: await main(['sign-in-check', '--config', join(dir, 'factory.yaml'), ...(fingerprint === null ? [] : [`--fingerprint=${fingerprint}`])]), out };
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+  }
+
+  it('sign-in-check passes on the installed sign-in and refuses a changed, missing or empty fingerprint', async () => {
+    expect((await check('harness: claude-code', signInFingerprint(config))).rc).toBe(0);
+    for (const [yaml, fp] of [
+      ['agents:\n  - harness: claude-code\n    auth: claude-licence', signInFingerprint(config)],
+      ['agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: claude-x', signInFingerprint(config)],
+      ['harness: claude-code', null],
+      ['harness: claude-code', ''],
+    ] as const) {
+      const r = await check(yaml, fp);
+      expect(r.rc, r.out).toBe(1);
+      expect(r.out).toContain('"ok":false');
+      expect(r.out).toContain('re-run the factory install and commit the workflow');
+    }
+  });
+});
+
+describe('a sign-in value that merely contains "secrets." is not a secret reference', () => {
+  it.each([
+    { harness: 'copilot', auth: 'openai-compatible', model: 'gpt-x', version: '1.2.3', baseUrl: 'https://secrets.corp/v1', secret: 'LLM_API_KEY' },
+    { harness: 'copilot', auth: 'openrouter-key', model: 'x/secrets.y', version: '1.2.3' },
+    { harness: 'copilot', auth: 'copilot-org', model: 'x/secrets.y', version: '1.2.3' },
+  ])('$auth renders', (a) => {
+    const c = mk({ harness: undefined, agents: [a] });
+    expect(() => renderWorkflow(c, getAdapter('copilot'))).not.toThrow();
+  });
+});
+
+describe('the run job unsets the agent credential for the trusted tests', () => {
+  it.each([
+    [{ harness: 'claude-code', auth: 'anthropic-key' }, 'ANTHROPIC_API_KEY'],
+    [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/x' }, 'ANTHROPIC_AUTH_TOKEN'],
+    [{ harness: 'copilot', auth: 'openrouter-key', model: 'openai/x', version: '1.2.3' }, 'COPILOT_PROVIDER_API_KEY'],
+    [{ harness: 'copilot', auth: 'copilot-org', version: '1.2.3' }, ''],
+  ])('%j', (a, name) => {
+    const c = mk({ harness: undefined, agents: [a] });
+    const run = (render(c, getAdapter(c.agents[0]!.harness))['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string;
+    expect(run.split('\n')).toContain(`UNSET_FOR_TESTS="${name}"`);
   });
 });
 

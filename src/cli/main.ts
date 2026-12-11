@@ -8,6 +8,7 @@ import { installCmd } from './install.js';
 import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
 import { runTestsCmd } from './run-tests.js';
+import { signInCheckCmd } from './sign-in-check.js';
 import { classify, nextStageCmd, validateConfig } from './stage.js';
 import { thirdPartyCheck } from './third-party.js';
 import { SUBCOMMANDS } from './subcommands.js';
@@ -33,6 +34,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   install: installCmd,
   'run-tests': runTestsCmd,
   'deploy-gate': deployGateCmd,
+  'sign-in-check': signInCheckCmd,
 };
 
 export async function main(argv: string[]): Promise<number> {

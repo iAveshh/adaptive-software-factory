@@ -1187,13 +1187,21 @@ dropped_since() {
 # Fail closed on approval freshness: remove every approval label so a human must review and approve again.
 # Sets REVOKE_TEXT to what actually happened; 1 when a label could not be removed.
 revoke_approvals() {
-  local l failed=""
+  local l labels failed=""
   if [ -z "\${PR:-}" ]; then
     REVOKE_TEXT="there is no pull request, so no approval label exists"
     return 0
   fi
   for l in factory:spec-approved factory:plan-approved factory:deploy-approved; do
-    gh pr edit "$PR" --remove-label "$l" > /dev/null 2>&1 || { echo "::warning::could not remove the label $l"; failed="$failed $l"; }
+    gh pr edit "$PR" --remove-label "$l" > /dev/null 2>&1 && continue
+    # With deploy.approval: environment the repository need not have factory:deploy-approved, and removing an unknown
+    # label is an error (UNVERIFIED(cc-unknown-label)). Nothing is left to remove when the pull request's labels can be
+    # read and do not include it; a label it carries, or an unreadable list, is a failed removal.
+    if [ "$l" = factory:deploy-approved ] && labels="$(gh pr view "$PR" --json labels --jq '.labels[].name')" && ! grep -qxF "$l" <<< "$labels"; then
+      continue
+    fi
+    echo "::warning::could not remove the label $l"
+    failed="$failed $l"
   done
   if [ -n "$failed" ]; then
     REVOKE_TEXT="the approval labels could NOT be removed ($failed ); the revocation marker in this comment makes every earlier approval stale instead"
@@ -1409,6 +1417,16 @@ compute_stage() {
 }
 
 /**
+ * First thing a harness step's body does, in both jobs that run an agent: the sign-in rendered into the step must be
+ * the one the default branch's factory.yaml configures now (see signInFingerprint).
+ */
+const SIGN_IN_CHECK = `if ! tcli sign-in-check --config "$FACTORY_CONFIG" --fingerprint="\${FACTORY_SIGN_IN:-}"; then
+  comment "Factory stopped: the agent was not run. agents (or harness) in factory.yaml on the default branch changed since the workflow was installed: re-run the factory install and commit the workflow."
+  exit 1
+fi
+`;
+
+/**
  * Step `harness` of the run job: ONE step, a bounded loop (at most 6 iterations).
  *
  * Each iteration: refresh the trusted CLI, find the PR, re-derive the effective tier (effective_tier: the first
@@ -1419,8 +1437,11 @@ compute_stage() {
  * verified code; the other await-* stages and done end the loop; deploy sets the job
  * output stage=deploy. A stage that repeats back to back made no progress and fails the job.
  */
-export function runHarnessScript(command: string, head = ''): string {
+export function runHarnessScript(command: string, head = '', credential: string | null = null): string {
+  if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   return `${prelude(command, head)}
+${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
+UNSET_FOR_TESTS="${credential ?? ''}"
 # Opens the pull request after intake (trusted; the agent never needs gh pr create). Fixed title and body only.
 open_pr() {
   [ -n "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" ] || return 0
@@ -1451,10 +1472,19 @@ request_deploy_approval() {
   [[ "$code" =~ ^[0-9a-f]{64}$ ]] || code=unknown
   # The time a deploy approval must post-date (facts' deployUpdatedAt: the verification time, raised by a revocation).
   since="$(printf '%s' "$FACTS" | node -e 'let f;try{f=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{}const v=f&&f.deployUpdatedAt;process.stdout.write(typeof v==="string"&&/^[0-9A-Za-z:.+-]{1,40}$/.test(v)?v:"none")')" || since=none
-  n="$(gh pr view "$PR" --json comments --jq "[.comments[].body | select(contains(\\"<!-- factory:await-deploy-approval -->\\") and contains(\\"code $code, approvals after $since)\\"))] | length" || echo 0)"
+  local key text
+  if [ "$since" = none ]; then
+    # No verification time: no approval can count (fail closed), so the label is not asked for.
+    key="code $code, verification time unknown)"
+    text="Change verified ($key, but the time of that verification could not be read from factory/$ID, so no deploy approval can count and nothing will be deployed. Adding factory:deploy-approved does not help yet: comment /factory to read it again, and if this persists check the workflow logs and the commit dates on that branch."
+  else
+    key="code $code, approvals after $since)"
+    text="Change verified ($key. Remaining human step: a person with write access adds the label factory:deploy-approved (the factory resumes on it). An approval counts only when it was given after this verification: if the label is already on this pull request it is stale, so remove it and add it again."
+  fi
+  n="$(gh pr view "$PR" --json comments --jq "[.comments[].body | select(contains(\\"<!-- factory:await-deploy-approval -->\\") and contains(\\"$key\\"))] | length" || echo 0)"
   if [ "\${n:-0}" = "0" ]; then
     comment "<!-- factory:await-deploy-approval -->
-Change verified (code $code, approvals after $since). Remaining human step: a person with write access adds the label factory:deploy-approved (the factory resumes on it). An approval counts only when it was given after this verification: if the label is already on this pull request it is stale, so remove it and add it again."
+$text"
   fi
 }
 FAILED=0
@@ -1608,7 +1638,7 @@ fi
 /** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
 export function deployHarnessScript(command: string, head = ''): string {
   return `${prelude(command, head)}
-[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
+${SIGN_IN_CHECK}[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
 effective_tier
 evidence_times
 compute_facts

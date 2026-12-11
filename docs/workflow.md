@@ -49,6 +49,8 @@ No `${{ ... }}` appears inside any `run:` block. Event data enters only through 
 
 `GH_TOKEN` (the job token) is in the harness step for every sign-in. `meta.json` records `harness`, `auth` and `model`, never a credential. None of these has run against a real provider.
 
+Sign-in drift: all of the above (and `--model`, the base URL and the version pin) is fixed when the workflow is rendered, while `factory.yaml` is read from the default branch at run time. So every harness step (run and deploy jobs; `health` runs no agent) carries `FACTORY_SIGN_IN`, a sha256 of `agents[0]`'s harness, `auth`, `model`, `version`, `baseUrl` and secret name (no secret value), and first runs the trusted `sign-in-check`. A different or missing fingerprint fails the step before the agent starts: re-run the install and commit the workflow. The legacy `harness` form has the fingerprint of the equivalent `agents` entry.
+
 ## Deploy approval
 
 `deploy.approval` is read from the default branch.
@@ -56,7 +58,7 @@ No `${{ ... }}` appears inside any `run:` block. Event data enters only through 
 - `environment` (default): the protected environment's required reviewers are the gate. `predeploy` first runs `deploy-gate`, which refuses unless `gh api repos/<repo>/environments/<name>` shows a required-reviewers rule naming a reviewer (an unreadable answer refuses too). It confirms that a rule exists, not that self-review is prevented or that administrators cannot bypass it.
 - `label`: the gate is in the factory's stage machine. `next-stage` prints `await-deploy-approval` until the pull request carries `factory:deploy-approved`, added by a non-bot login with write, maintain or admin permission, strictly later than the verification time of the current code. The deploy job recomputes this, so a label removed in between refuses the deploy. The job still runs in `deploy.environment`.
 
-Verification time (`facts --code-verified-at`): walking the factory branch newest first over the commits with a `Factory-Verified-Code` trailer, the run of commits whose value is the tip's CODE SIG; the time is the latest committer date among the oldest commit of that run and the older commits back to and including the one that ends the run. Evidence-only factory commits keep it; a code change verified again moves it forward. No verification time means no deploy approval counts. A durable revocation raises it, and `revoke_approvals` removes `factory:deploy-approved` with the other two labels.
+Verification time (`facts --code-verified-at`): walking the factory branch newest first over the commits with a `Factory-Verified-Code` trailer, the run of commits whose value is the tip's CODE SIG; the time is the latest committer date among the oldest commit of that run and the older commits back to and including the one that ends the run. Evidence-only factory commits keep it; a code change verified again moves it forward. No verification time means no deploy approval counts. A durable revocation raises it, and `revoke_approvals` removes `factory:deploy-approved` with the other two labels. A failed removal of that one label is ignored only when the pull request's labels can be read and do not include it (in `environment` mode the repository need not have the label).
 
 In both modes `deploy-gate` also refuses when the environment the job was rendered with differs from `deploy.environment`: re-run the install after renaming it.
 
@@ -139,7 +141,7 @@ Residual risk: the agent process environment holds the sign-in credential and `G
 Further residual risks:
 
 - Another change's job: it holds a token with `contents: write` and runs agent-authored code, so it may be able to push to `factory/<id>` of a different change between that change's runs. A push that leaves protected paths alone is not reported (layer 4). This is the same class as the push-access limit under "Verified code", with the same boundaries: the protected environment's reviewers and, for the high tier, the review; in `label` mode, for low and medium tiers, neither.
-- With bring-your-own-key sign-ins (`openrouter-key`, `openai-compatible`) the Copilot CLI does not redact `GH_TOKEN`, so it can reach the third-party model provider if the agent prints it.
+- With bring-your-own-key sign-ins (`openrouter-key` on either harness, `openai-compatible`) `GH_TOKEN` can reach the third-party model provider if the agent prints it: the Copilot CLI does not redact it, and for `claude-code` the factory sets up no redaction.
 - `deploy-gate` runs in `predeploy` only and checks only that a required-reviewers rule exists.
 
 ## Limits

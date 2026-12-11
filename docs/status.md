@@ -9,6 +9,7 @@ One page: what exists, what the offline suite proves, what nobody has verified y
 - Workflow renderer (`src/ci/workflow.ts`, `src/ci/script.ts`): one generated `.github/workflows/factory.yml` with the guard (protected-path identity, chmod lock that fails closed with an exit-trap unlock, rewind of the run's own branch), the effective risk tier re-derived every iteration, trusted evidence persistence across jobs (plus an evidence artifact), the trusted test run, human gates incl. the high-tier reviewer, and a deploy job whose deploy runs in a trusted step in the protected environment. See `docs/workflow.md`.
 - Installer: idempotent, merges client files around managed blocks, writes CODEOWNERS for every protected path.
 - Sign-in options (`agents[0].auth`, `install --auth/--model`): `anthropic-key`, `claude-licence`, `openrouter-key` (Claude Code); `copilot-licence`, `copilot-org`, `openrouter-key`, `openai-compatible` (Copilot). Table: `docs/onboarding.md`, "Sign-in options".
+- Sign-in drift check: both jobs that run an agent stop before it when `agents` / `harness` changed since the install (`sign-in-check`).
 - Deploy approval: `deploy.approval: environment` (default; `deploy-gate` refuses an environment without required reviewers) or `label` (`factory:deploy-approved`, stage `await-deploy-approval`; weaker).
 - NOT built from the 2026-12-10 design: the OpenCode adapter, local runs, fallback between `agents` entries, `approvals.secondPerson`.
 - Owner runbooks: `acceptance/phase1.md` (Claude Code), `acceptance/phase1b.md` (Copilot); both NOT YET EXECUTED, results templates empty.
@@ -53,6 +54,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Hook payload and matcher support (no Copilot hooks installed) | `cp-hooks` | phase1b 0.13, 0.21 |
 | Copilot on another provider's key (bring your own key) | `cp-byok` | phase1b 0.23 |
 | Copilot billed to the organisation through the job token | `cp-org-token` | phase1b 0.24 |
+| `gh pr edit --remove-label` errors on an unknown label | `cc-unknown-label` | phase1 0.xxi |
 | Cursor CLI, hooks, everything | (none, no adapter) | not applicable, DEFERRED (owner decision) |
 
 ## Owner actions to complete acceptance
@@ -96,7 +98,7 @@ The design spec (`docs/superpowers/specs/2026-12-09-adaptive-software-factory-de
 - `deploy.approval: label` is weaker than a protected environment: it is only as safe as the default branch holding the workflow, and a forged, backdated verification record on `factory/<id>` can make an earlier label count for new code.
 - `deploy-gate` only confirms that a required-reviewers rule exists, not self-review prevention or admin bypass.
 - An agent (or agent-written code) in another change's job may be able to push to `factory/<id>` between runs; same class as the push-access limit.
-- With bring-your-own-key sign-ins the Copilot CLI does not redact `GH_TOKEN`.
+- With bring-your-own-key sign-ins (`openrouter-key` on either harness, `openai-compatible`) `GH_TOKEN` can reach the third-party model provider: the Copilot CLI does not redact it, and for `claude-code` the factory sets up no redaction.
 - `claude-licence` and `copilot-licence` make one person's licence pay for every run on the repository.
 - 180-day registry rule: a third-party registry entry not re-reviewed within 180 days fails `third-party check` and blocks install and `validate-config`. Someone must re-read the license and changes and update `reviewedAt` on schedule.
 - Phase 1 deploys the PR branch to a staging or sandbox environment. Post-merge production deployment is out of scope.

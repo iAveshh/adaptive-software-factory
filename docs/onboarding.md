@@ -49,6 +49,10 @@ NONE of these sign-ins has been run against a real provider. Each is written fro
 
 `secret` (for `openai-compatible`) may not be a GitHub, Actions, runner or shell variable name (`GITHUB_*`, `GH_*`, `ACTIONS_*`, `RUNNER_*`, `LD_*`, `PATH`, `HOME`, ...), `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` or `COPILOT_GITHUB_TOKEN`, because its value is sent to `baseUrl`. `OPENROUTER_API_KEY` IS accepted: with `secret: OPENROUTER_API_KEY` your OpenRouter key goes to whatever `baseUrl` names, so use it only when `baseUrl` is OpenRouter. No agent secret may also appear in `deploy.secrets`.
 
+**Bring your own key.** With `openrouter-key` (either harness) or `openai-compatible` the model provider is a third party, and the job's `GH_TOKEN`, which is in the agent's environment, can reach it if the agent prints its environment. The Copilot CLI does not redact it (it redacts `GITHUB_TOKEN`, `COPILOT_GITHUB_TOKEN` and the provider key only); for `claude-code` the factory sets up no redaction at all.
+
+**Changing the sign-in.** The workflow fixes the sign-in when it is installed. After any change to `agents` (or `harness` / `harnessVersion`) in `factory.yaml` (harness, `auth`, `model`, `version`, `baseUrl` or `secret`), re-run the install and commit the workflow. Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
+
 Not built: an OpenCode harness, running a stage on your own machine, and a fallback to a second `agents` entry.
 
 ## Deploy approval
@@ -79,9 +83,9 @@ git -C <client-repo> status            # a clean checkout on a new branch, e.g. 
 node dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>
 ```
 
-`--auth <kind>` and `--model <id>` choose the sign-in the new `factory.yaml` is written with (default: `anthropic-key` for `claude-code`, `copilot-licence` for `copilot`). They only apply when the file is created: an existing `factory.yaml` is never modified, and a flag that differs from it is refused. To change the sign-in later, edit `factory.yaml`, then re-run the install so the workflow is rendered again.
+`--auth <kind>` and `--model <id>` choose the sign-in the new `factory.yaml` is written with (default: `anthropic-key` for `claude-code`, `copilot-licence` for `copilot`). They only apply when the file is created: an existing `factory.yaml` is never modified, and a flag that differs from it is refused. To change the sign-in later, edit `factory.yaml`, then re-run the install so the workflow is rendered again (the workflow refuses to run the agent until you do; see "Sign-in options"). If the install reports the workflow as `skipped` because of local edits, merge it by hand or use `--force`.
 
-`openai-compatible` cannot be scaffolded. Run the install without `--auth`, replace the `agents` entry in `factory.yaml` by hand, then re-run the install:
+`openai-compatible` cannot be scaffolded. Run the install with `--harness copilot` (the only harness that supports it) and without `--auth`, replace the `agents` entry in `factory.yaml` by hand, then re-run the install with `--harness copilot`:
 
 ```yaml
 agents:
@@ -186,5 +190,6 @@ Pull the factory repo, `npm run bundle`, and re-run the same `install` command a
 - The workflow now refuses to start the agent when its secret is empty.
 - A deploy in the default `environment` mode is now refused unless the environment is confirmed to have required reviewers. A repository whose plan refuses the reviewer rule must set `deploy.approval: label`.
 - Renaming `deploy.environment` (even only its letter case) needs a re-install, or the deploy is refused.
+- Changing `agents`, `harness` or `harnessVersion` needs a re-install, or the agent is not run. A `claude-code` `version` is ignored by the install but is part of this check too. Like the reviewers check, this one exists only in the new workflow.
 
 After a re-install that rewrites the workflow, pass the same `--pins` file again, and re-review the 180-day registry rule.

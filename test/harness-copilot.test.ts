@@ -259,9 +259,11 @@ describe('renderWorkflow with the copilot adapter', () => {
       expect(h['run']).toContain('--no-ask-user');
       expect(h['run']).toContain(h0.args[h0.args.indexOf('--allow-tool') + 1]!.split(',')[0]!);
       expect(h['run']).not.toContain('--trust-folder');
-      // The run names the variable only in the trusted empty-secret check at its top.
+      // The run names the variable only in the trusted empty-secret check at its top and, in the run job, in the
+      // list removed from the trusted test run.
       expect(h['run'].split('\n').filter((l: string) => l.includes('COPILOT_GITHUB_TOKEN'))).toEqual([
         '[ -n "${COPILOT_GITHUB_TOKEN:-}" ] || { echo "::error::secret COPILOT_GITHUB_TOKEN is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }',
+        ...(job === 'run' ? ['UNSET_FOR_TESTS="COPILOT_GITHUB_TOKEN"'] : []),
       ]);
     }
   });

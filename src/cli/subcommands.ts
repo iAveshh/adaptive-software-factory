@@ -17,5 +17,6 @@ export const SUBCOMMANDS = [
   'install',
   'run-tests',
   'deploy-gate',
+  'sign-in-check',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

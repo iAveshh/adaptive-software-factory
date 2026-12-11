@@ -67,7 +67,7 @@ const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): str
 
 interface Scn { dir: string; work: string; origin: string; rt: string; log: string; env: NodeJS.ProcessEnv; run: (id: string, extra?: NodeJS.ProcessEnv, mutate?: (script: string) => string) => number; out: () => string }
 
-function scenario(name: string, cliContent: 'real' | 'fake', claude: string, extraEnv: NodeJS.ProcessEnv = {}, opts: { preBranch?: boolean; setup?: string; copilot?: boolean } = {}): Scn {
+function scenario(name: string, cliContent: 'real' | 'fake', claude: string, extraEnv: NodeJS.ProcessEnv = {}, opts: { preBranch?: boolean; setup?: string; copilot?: boolean; yaml?: (fresh: string) => string; wf?: Obj } = {}): Scn {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const work = join(dir, 'work');
@@ -85,7 +85,7 @@ function scenario(name: string, cliContent: 'real' | 'fake', claude: string, ext
   // The config step runs validate-config (180-day registry rule): always a fixture with reviewedAt = today (B1).
   const fresh = readFileSync(freshFixture(dir, 'fresh-factory.yaml'), 'utf8');
   if (opts.copilot) writeFileSync(join(work, 'factory.yaml'), fresh.replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
-  else writeFileSync(join(work, 'factory.yaml'), fresh);
+  else writeFileSync(join(work, 'factory.yaml'), opts.yaml ? opts.yaml(fresh) : fresh);
   writeFileSync(join(work, '.claude/settings.json'), '{}\n');
   sh(work, 'git add -A && git commit -qm init && git push -q origin main');
   if (opts.setup) sh(work, opts.setup);
@@ -127,7 +127,10 @@ exit 0
       const cur = { ...env, ...over };
       for (const l of readFileSync(env['GITHUB_ENV']!, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) cur[l.slice(0, i)] = l.slice(i + 1); }
       if (cur['FACTORY_SKIP'] === '1' && step !== 'config' && step !== 'resolve') return 0;
-      const r = spawnSync('bash', ['-c', step === 'harness' ? mutate(stepRunIn(opts.copilot ? wfCopilot : wf, id, step)) : stepRunIn(opts.copilot ? wfCopilot : wf, id, step)], { cwd: work, env: cur, encoding: 'utf8' });
+      const rendered = opts.wf ?? (opts.copilot ? wfCopilot : wf);
+      // The one literal value of the harness step's env that its script depends on.
+      if (step === 'harness' && !('FACTORY_SIGN_IN' in over)) cur['FACTORY_SIGN_IN'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_SIGN_IN']);
+      const r = spawnSync('bash', ['-c', step === 'harness' ? mutate(stepRunIn(rendered, id, step)) : stepRunIn(rendered, id, step)], { cwd: work, env: cur, encoding: 'utf8' });
       writeFileSync(join(dir, `${step}.out`), r.stdout + r.stderr);
       if (r.status !== 0) { if (process.env['WFDEBUG']) console.log(step, r.stdout, r.stderr); return r.status ?? 99; }
     }
@@ -147,18 +150,33 @@ describe('executed workflow scripts', () => {
       agents: [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }],
     });
     const wfOr = parse(renderWorkflow(or, getAdapter('claude-code'))) as Obj;
-    const s = scenario('empty-secret', 'real', 'echo AGENT-LAUNCHED >> "$LOG"; ' + WRITE_SPEC);
-    expect(s.run('run', { ANTHROPIC_AUTH_TOKEN: '' }, () => stepRunIn(wfOr, 'run', 'harness'))).not.toBe(0);
+    const openrouter = { wf: wfOr, yaml: (y: string) => y.replace('harness: claude-code', 'agents:\n  - harness: claude-code\n    auth: openrouter-key\n    model: anthropic/claude-sonnet-4.5') };
+    const s = scenario('empty-secret', 'real', 'echo AGENT-LAUNCHED >> "$LOG"; ' + WRITE_SPEC, {}, openrouter);
+    expect(s.run('run', { ANTHROPIC_AUTH_TOKEN: '' })).not.toBe(0);
     expect(s.out()).toContain('secret OPENROUTER_API_KEY is empty');
     expect(logOf(s)).not.toContain('AGENT-LAUNCHED');
-    const ok = scenario('set-secret', 'real', 'echo AGENT-LAUNCHED >> "$LOG"; ' + WRITE_SPEC);
-    expect(ok.run('run', { ANTHROPIC_AUTH_TOKEN: 'openrouter-key-value' }, () => stepRunIn(wfOr, 'run', 'harness'))).toBe(0);
+    const ok = scenario('set-secret', 'real', 'echo AGENT-LAUNCHED >> "$LOG"; ' + WRITE_SPEC, {}, openrouter);
+    expect(ok.run('run', { ANTHROPIC_AUTH_TOKEN: 'openrouter-key-value' })).toBe(0);
     expect(logOf(ok)).toContain('AGENT-LAUNCHED');
     // The anthropic-key workflow refuses an empty ANTHROPIC_API_KEY the same way.
     const ak = scenario('empty-ak', 'real', 'echo AGENT-LAUNCHED >> "$LOG"; ' + WRITE_SPEC);
     expect(ak.run('run', { ANTHROPIC_API_KEY: '' })).not.toBe(0);
     expect(ak.out()).toContain('secret ANTHROPIC_API_KEY is empty');
     expect(logOf(ak)).not.toContain('AGENT-LAUNCHED');
+  });
+
+  it('(S2) factory.yaml changed since the install, or no fingerprint: the harness step fails before the agent starts', () => {
+    const cases: [string, NodeJS.ProcessEnv, ((y: string) => string) | undefined][] = [
+      ['drift', {}, (y) => y.replace('harness: claude-code', 'agents:\n  - harness: claude-code\n    auth: claude-licence')],
+      ['no-print', { FACTORY_SIGN_IN: '' }, undefined],
+    ];
+    for (const [name, over, yaml] of cases) {
+      const s = scenario(name, 'real', 'echo AGENT-LAUNCHED >> "$LOG"; ' + WRITE_SPEC, {}, yaml ? { yaml } : {});
+      expect(s.run('run', over), name).not.toBe(0);
+      expect(s.out()).toContain('re-run the factory install');
+      expect(logOf(s)).not.toContain('AGENT-LAUNCHED');
+      expect(remoteRef(s)).toBe('');
+    }
   });
 
   it('(i) fresh issue run reaches await-spec-approval and records cost', () => {
