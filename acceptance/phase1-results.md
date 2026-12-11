@@ -1,6 +1,6 @@
 # Phase 1 acceptance results
 
-**NOT YET EXECUTED to completion - owner action required.** Follow `acceptance/phase1.md`. One real run (2026-12-11, issue 3 / PR 6) took one ticket from `draft-spec` to a sandbox deploy; only what it showed is filled in below. An empty cell was not observed.
+**NOT YET EXECUTED to completion - owner action required.** Follow `acceptance/phase1.md`. A real trial (2026-12-11, issue 3 / PR 6) took one ticket from `draft-spec` to a sandbox deploy over several workflow runs and re-installs; only what it showed is filled in below. An empty cell was not observed.
 
 Not testable on this account: step e's approval through a protected environment and any claim that relies on branch protection of `main`. Record them as not tested, never as passed. Step e itself can be run with `deploy.approval: label` (record which mode and which sign-in).
 
@@ -26,7 +26,7 @@ Not exercised: high tier, the scheduled health job, `copilot`, `claude-licence`,
 | a install and push | PR merged, `main` has the installed files, `health` job green | GitHub accepted the generated workflow (about 452 KB). `health` job not exercised | Partial | |
 | b issue 01 labelled `factory` | run, branch, PR with `spec.md`, stops at `await-spec-approval` | issue 3: `draft-spec` ran; PR 6. The first attempts hit defects 1 to 3 | Partial (needed fixes) | https://github.com/iAveshh/factory-acceptance/pull/6 |
 | c spec approval | `plan.md`, stops at `await-plan-approval` | `draft-plan` ran (`openrouter-key`) | Partial (only that the stage ran) | https://github.com/iAveshh/factory-acceptance/pull/6 |
-| d plan approval | build and verify, evidence on the branch, artifact, comments | build and verify succeeded on `anthropic-key` after the HTTP 402 stop and defects 4 to 6; the branch was reset by hand to its post-plan evidence first. 3 build commits, 56 tests. Artifact and the full file list not recorded | Partial | https://github.com/iAveshh/factory-acceptance/pull/6 |
+| d plan approval | build and verify, evidence on the branch, artifact, comments | build and verify succeeded on `anthropic-key` after the HTTP 402 stop and defect 6; the branch was reset by hand to its post-plan evidence first. 3 build commits, 56 tests. Artifact and the full file list not recorded | Partial | https://github.com/iAveshh/factory-acceptance/pull/6 |
 | e build/verify, deploy approval (`staging` or label) | deploy once, after approval; `deploy.json` success | `label` mode, `anthropic-key`: label deploy approval and sandbox deploy succeeded; `deploy.json` success. `environment` mode not tested | Pass (label mode only) | https://github.com/iAveshh/factory-acceptance/pull/6 |
 | f acceptance-check | `ACCEPTANCE: PASS` | | | |
 | g failure path (ticket 02) | | | | |
@@ -43,8 +43,8 @@ Not exercised: high tier, the scheduled health job, `copilot`, `claude-licence`,
 | 1 | b | npm refused identical user and global config in the harness install step | Blocker | `6479dae` |
 | 2 | b | `cost record` refused the run result under `RUNNER_TEMP` | Blocker | `29c3548` |
 | 3 | b | A restart after a failed run did not open the pull request | Major | `29c3548` |
-| 4 | d | Nothing the agent said or was denied was logged | Major | `ce8c8b1` |
-| 5 | d | The agent gave up after one denied compound command | Major | `7a3994c` |
+| 4 | c | Nothing the agent said or was denied was logged | Major | `ce8c8b1` |
+| 5 | c | The agent gave up after one denied compound command | Major | `7a3994c` |
 | 6 | d | A failed build counted as built (the issue 3 branch was then reset by hand to its post-plan evidence) | Major | `fdb6a8d` |
 | 7 | d | The plan relied on `npm run typecheck`, which the allow list refuses | Major | prompt and `factory-plan` skill now name the allowed project commands |
 | 8 | d | False warning "untrusted code wrote to the runner command files": Vitest writes a job summary when the agent runs the tests (reproduced locally) | Minor | a job summary alone no longer warns |

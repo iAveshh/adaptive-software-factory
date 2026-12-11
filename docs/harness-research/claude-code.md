@@ -178,7 +178,7 @@ Recorded 2026-12-09 (controller rulings for Task 10).
 - Hooks: `Stop` -> `node .factory/factory.mjs hook stop`; `PreToolUse` (matcher `Bash`, scoped by `if: Bash(node .factory/factory.mjs deploy *)`) -> `node .factory/factory.mjs hook pre-deploy`, in the documented event -> matcher group -> hooks[{type, command}] shape. The `hook stop` / `hook pre-deploy` subcommands are implemented in Task 13. A missing hook command exits 127, which is non-blocking, so until Task 13 ships the gate is silently absent: the installer must not ship before then.
 - `minVersion` is 2.1.300 (docs version for the `advisorModel` setting), not 2.1.260 (the `/advisor` command).
 - Headless does not pass `--bare` (it would skip hooks, skills, agents and CLAUDE.md). Uses `--permission-mode dontAsk` with an explicit `--allowedTools` list, `--max-turns` and `--max-budget-usd`. No secret is placed in the adapter env; the CI workflow supplies `ANTHROPIC_API_KEY`.
-- `total_cost_usd` and the top-level result shape are confirmed by a real 2.1.319 error run (fixture `claude-run-real-error.json`); a successful-run value remains unseen.
+- `total_cost_usd` and the top-level result shape are confirmed by a real 2.1.319 error run (fixture `claude-run-real-error.json`); a successful-run value was seen in the 2026-12-11 trial (`acceptance/phase1-results.md`).
 
 ---
 
