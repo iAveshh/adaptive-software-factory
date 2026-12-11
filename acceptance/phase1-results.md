@@ -1,6 +1,6 @@
 # Phase 1 acceptance results
 
-**NOT YET EXECUTED to completion - owner action required.** Follow `acceptance/phase1.md`. A real trial (2026-12-11, issue 3 / PR 6) took one ticket from `draft-spec` to a sandbox deploy over several workflow runs and re-installs; only what it showed is filled in below. An empty cell was not observed.
+**NOT YET EXECUTED to completion - owner action required.** Follow `acceptance/phase1.md`. A second run after the fixes (issue 12 / PR 13) is at the end of this file. A real trial (2026-12-11, issue 3 / PR 6) took one ticket from `draft-spec` to a sandbox deploy over several workflow runs and re-installs; only what it showed is filled in below. An empty cell was not observed.
 
 Not testable on this account: step e's approval through a protected environment and any claim that relies on branch protection of `main`. Record them as not tested, never as passed. Step e itself can be run with `deploy.approval: label` (record which mode and which sign-in).
 
@@ -50,7 +50,7 @@ Not exercised: high tier, the scheduled health job, `copilot`, `claude-licence`,
 | 8 | d | False warning "untrusted code wrote to the runner command files": Vitest writes a job summary when the agent runs the tests (reproduced locally) | Minor | a job summary alone no longer warns |
 | 9 | d | The cost of a failed run was not recorded | Major | `cost record` adds it, then refuses |
 | 10 | - | `factory-intake`, `factory-plan` and `factory-build` told the agent to record a reviewer checkpoint with `--advisor-error`, which the CLI rejects | Major | skills now record the two steps separately |
-| 11 | - | GitHub warned that the pinned actions run on the deprecated Node 20 | Minor | pins moved to v7 (UNVERIFIED on a real run, step 0.xxii) |
+| 11 | - | GitHub warned that the pinned actions run on the deprecated Node 20 | Minor | pins moved to v7 (confirmed on the second run, step 0.xxii) |
 
 Defects 7 to 11 are fixed in the commits after `fdb6a8d` and covered by local tests only; no real run has exercised those fixes.
 
@@ -78,6 +78,32 @@ Defects 7 to 11 are fixed in the commits after `fdb6a8d` and covered by local te
 | 0.xix | environment `protection_rules` readable by the job token | | | |
 | 0.xx | which plans offer required reviewers on a private repository | observed on one plan only | HTTP 422 on this account's plan; branch protection HTTP 403. Free, Pro and Team were not probed one by one | tag `cc-env-plans` kept |
 | 0.xxi | removing a label the repository does not have is an error | | | |
-| 0.xxii | the v7 actions run as the workflow expects | | | |
+| 0.xxii | the v7 actions run as the workflow expects | confirmed on the second run | checkout, setup-node and upload-artifact at the v7 SHAs ran in every stage of issue 12 (spec, plan, build and verify, deploy), all green; no Node 20 message in the spec run log (the later logs were searched for warnings and errors only, none found). Self-hosted runners were not tested | tag `cc-actions-v7` can go once the owner agrees |
 
 Also observed, with no `UNVERIFIED` id of its own: the `label` deploy approval flow worked end to end (step e).
+
+## Second run (2026-12-11): issue 12 / PR 13, after the fixes
+
+Ticket "Fetch a single todo by id" (`GET /todos/:id`), on `main` of iAveshh/factory-acceptance at the merge of PR 11 (factory `a8447b9`, the v7 pins, `anthropic-key` with `claude-haiku-5-5` for every stage). The `factory:*-approved` labels were added to PR 13 by Claude, running as the owner's GitHub account, each time after the owner said to (the owner's own attempts to add the first one did not save). Result: spec to sandbox deploy in one pass, with no failed stage, restart or hand edit.
+
+| Stage | Run | Result | Total cost after |
+|---|---|---|---|
+| spec | 48767034839 (1m32s) | `spec.md` and PR 13 created, stopped at spec approval | 0.017643 |
+| plan | 48848535281 (2m32s) | 4 tasks plus an install step, every criterion mapped, stopped at plan approval | 0.042604 |
+| build and verify | 48849248809 | 3 code commits, `npm test && npm run build` exit 0, 39 of 39 tests, stopped at deploy approval | 0.080893 |
+| deploy | 48850133514 | `deploy.json` success, exit 0, commit `34a42ff` | 0.091539 |
+
+What it showed about the fixes:
+
+- Defect 7 (commands the allow list refuses): the plan used only `npm ci`, `npm test` and `npm run build`; no denied-command loop.
+- Defect 8 (false runner-files warning): none was emitted in the build or verify logs.
+- Defect 9 (failed-run cost): not exercised, no run failed.
+- Defect 10 (skill checkpoint command): the advisor error (advisor disabled) and the reviewer verdicts were all accepted.
+- Defect 11 (actions): see step 0.xxii.
+
+Observed and not fixed:
+
+- The spec had two criteria that conflict (4: ids of at most 16 digits; 5: ids above the safe integer limit give 404). Verify noticed, posted it on PR 13 and corrected its own earlier review; the code follows criterion 4, so a 17-digit id returns 400. Left open for the owner.
+- The plan agent could not read PR 13's review comments (`gh pr view` failed on a status-check field, a `gh api` call was denied) and worked from the spec.
+- The spec agent ran the reviewer twice (one in the background). Harmless, costs a little.
+- Not exercised: failed-run cost record, `environment` approval mode, high tier, scheduled `health`, any other sign-in. PR 13 and PR 6 are open and unmerged.
