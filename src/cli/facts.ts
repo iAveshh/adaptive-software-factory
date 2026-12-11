@@ -143,7 +143,9 @@ export async function costRecord(argv: string[]): Promise<number> {
   requireInitialised(folder);
   const cfg = config(v);
   const adapter = getAdapter(cfg.harness);
-  const text = readFromFile(from, join(folder.root, '..'));
+  // The workflow writes the run result under RUNNER_TEMP, which on GitHub's runners is not the system temp directory.
+  const runnerTemp = process.env['RUNNER_TEMP'];
+  const text = readFromFile(from, join(folder.root, '..'), runnerTemp ? [runnerTemp] : []);
   const run = adapter.parseRun(text);
   if (run.isError) throw new Blocked('run result is an error; cost not recorded');
   // A harness without cost reporting (Copilot) records 0 and reported:false; summing keeps reported:false unless some run reported.

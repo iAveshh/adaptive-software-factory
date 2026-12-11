@@ -1521,6 +1521,8 @@ for i in 1 2 3 4 5 6; do
       break
       ;;
     await-spec-approval | await-plan-approval | done)
+      # A run that failed after saving the spec leaves the branch without a pull request to approve it on.
+      if [ "$STAGE" = await-spec-approval ] && [ -z "$PR" ]; then open_pr || { echo "::error::could not open the pull request"; FAILED=1; break; }; fi
       DONE=1
       break
       ;;

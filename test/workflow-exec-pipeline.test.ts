@@ -446,6 +446,9 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
       const ws = join(dir, `job${p.n}`);
       const rt = join(dir, `rt${p.n}`);
       mkdirSync(rt);
+      // As on GitHub's runners, the system temp directory is NOT where RUNNER_TEMP is.
+      const systemTmp = join(dir, `tmp${p.n}`);
+      mkdirSync(systemTmp);
       // actions/checkout: a fresh clone, fetch-depth 0, no persisted credentials.
       sh(dir, `git clone -q "${origin}" "${ws}"`);
       const base: NodeJS.ProcessEnv = {
@@ -453,7 +456,7 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
         // ubin: a user-writable directory ahead of everything else on the job PATH (like ~/.local/bin).
         PATH: `${ubin}:${bin}:${process.env['PATH']}`,
         LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), AGENT_FILE: 'src/feature.js',
-        RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
+        TMPDIR: systemTmp, RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
         DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
         EVENT_NAME: '', ISSUE_NUMBER: '', PR_NUMBER: '', PR_HEAD_REF: '',
@@ -553,6 +556,17 @@ const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => strin
 };
 
 describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000 }, () => {
+  it('a restart after a run that failed once the spec was saved still opens the pull request', () => {
+    const p = pipeline('nopr');
+    const failed = p.job('run', ISSUE, {}, (x) => x.replace('if ! tcli cost record', 'if ! false tcli cost record'));
+    expect(failed.rc, failed.out).not.toBe(0);
+    expect(p.gh()['pr']).toBeFalsy();
+    const again = p.job('run', ISSUE);
+    expect(again.rc, again.out).toBe(0);
+    expect(again.out).toContain('stage await-spec-approval');
+    expect(p.gh()['pr']).toBe(5);
+  });
+
   it('medium tier: intake -> spec approval -> plan -> plan approval -> build/verify -> deploy job -> acceptance PASS', () => {
     const p = pipeline('happy');
     const j1 = p.job('run', ISSUE);

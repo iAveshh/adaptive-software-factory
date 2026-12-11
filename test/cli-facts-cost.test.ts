@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const CLI = resolve('src/cli.ts');
 const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
@@ -218,6 +218,25 @@ describe('cost record', () => {
     expect(first).toBeGreaterThan(0);
     expect(rec('c1', OK_RUN).code).toBe(0);
     expect(cost('c1').costUsd).toBeCloseTo(first * 2, 10);
+  });
+  // GitHub's RUNNER_TEMP is neither the working directory nor the system temp directory.
+  it('accepts the run result from RUNNER_TEMP; evidence write still refuses it', () => {
+    init('c1r');
+    const runnerTemp = mkdtempSync(join(tmpdir(), 'runner-'));
+    const elsewhere = mkdtempSync(join(tmpdir(), 'system-tmp-'));
+    const from = join(runnerTemp, 'run.json');
+    copyFileSync(resolve(dir, OK_RUN), from);
+    vi.stubEnv('TMPDIR', elsewhere);
+    try {
+      expect(rec('c1r', from).code).toBe(1);
+      vi.stubEnv('RUNNER_TEMP', runnerTemp);
+      const r = rec('c1r', from);
+      expect(r.code, r.err).toBe(0);
+      const w = run(['evidence', 'write', '--change', 'c1r', '--name', 'spec.md', '--from', from]);
+      expect(w.code).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
   it('rejects an is_error result and writes nothing', () => {
     init('c2');

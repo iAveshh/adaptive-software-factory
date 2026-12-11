@@ -11,15 +11,15 @@ function inside(root: string, p: string): string | undefined {
   return rel;
 }
 
-/** Reads a --from file: regular file inside cwd or tmpdir, no dot-components, not in the evidence dir, <= 5 MiB. */
-export function readFromFile(path: string, evidenceRoot: string): string {
+/** Reads a --from file: regular file inside cwd, tmpdir or extraRoots, no dot-components, not in the evidence dir, <= 5 MiB. */
+export function readFromFile(path: string, evidenceRoot: string, extraRoots: string[] = []): string {
   let real: string;
   try {
     real = realpathSync(resolve(path));
   } catch (e) {
     throw new Blocked(`cannot read --from file: ${(e as Error).message}`);
   }
-  const roots = [process.cwd(), tmpdir()].map((r) => {
+  const roots = [process.cwd(), tmpdir(), ...extraRoots].map((r) => {
     try {
       return realpathSync(r);
     } catch {
