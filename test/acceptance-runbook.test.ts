@@ -80,6 +80,20 @@ describe('acceptance runbook coverage', () => {
     expect(tables[0]).toContain('`cc-bare-match`');
   });
 
+  /** The result cells of a results file's scenario rows, by step letter. */
+  const stepCells = (path: string): [string, string[]][] =>
+    readFileSync(path, 'utf8').split('\n').filter((x) => /^\| ([a-k]|k[12]) /.test(x)).map((l) => [l.split('|')[1]!.trim().split(' ')[0]!, l.split('|').slice(3, -1).map((c) => c.trim())]);
+
+  it('phase1-results.md records the first real run and leaves what it did not exercise empty', () => {
+    const r = readFileSync('acceptance/phase1-results.md', 'utf8');
+    expect(r).toContain('NOT YET EXECUTED');
+    for (const k of ['2026-12-11', 'iAveshh/factory-acceptance', 'pull/6', '0.421515', '402', 'Not exercised']) expect(r, k).toContain(k);
+    const cells = Object.fromEntries(stepCells('acceptance/phase1-results.md'));
+    expect(Object.keys(cells)).toHaveLength(12);
+    for (const step of ['f', 'g', 'h', 'i', 'j', 'k1', 'k2']) expect(cells[step]!.join(''), step).toBe('');
+    for (const step of ['a', 'b', 'c', 'd', 'e']) expect(cells[step]![0], step).not.toBe('');
+  });
+
   it('phase1b.md: every step-0 row and scenario cites a shared conformance guarantee, Cursor is DEFERRED, results stay empty', () => {
     const t = readFileSync('acceptance/phase1b.md', 'utf8');
     const rows = t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \(conformance: [a-g](,[a-g])*\) \|/.test(l));
@@ -88,7 +102,7 @@ describe('acceptance runbook coverage', () => {
     expect(t).toContain('## Cursor: DEFERRED (owner decision)');
     expect(t).toContain('docs/harness-research/cursor.md#verification-checklist');
     expect(readFileSync('docs/harness-research/cursor.md', 'utf8')).toContain('## Verification checklist');
-    for (const f of ['acceptance/phase1-results.md', 'acceptance/phase1b-results.md']) {
+    for (const f of ['acceptance/phase1b-results.md']) {
       const r = readFileSync(f, 'utf8');
       expect(r).toContain('NOT YET EXECUTED');
       // results templates stay empty: no table row has a filled Observed/Result cell

@@ -1,22 +1,33 @@
 # Phase 1 acceptance results
 
-**NOT YET EXECUTED - owner action required.** Follow `acceptance/phase1.md`. Only the setup rows below are filled in; no pipeline run has happened.
+**NOT YET EXECUTED to completion - owner action required.** Follow `acceptance/phase1.md`. One real run (2026-12-11, issue 3 / PR 6) took one ticket from `draft-spec` to a sandbox deploy; only what it showed is filled in below. An empty cell was not observed.
 
 Not testable on this account: step e's approval through a protected environment and any claim that relies on branch protection of `main`. Record them as not tested, never as passed. Step e itself can be run with `deploy.approval: label` (record which mode and which sign-in).
 
-Run date: 2026-12-10 (setup only)  Executed by: iAveshh, with Claude Code  Repository: iAveshh/factory-acceptance (private)  Factory version: ______
+Run date: 2026-12-10 (setup), 2026-12-11 (first pipeline run)  Executed by: iAveshh, with Claude Code  Repository: iAveshh/factory-acceptance (private)  Factory version: `build/phase1`, re-installed as defects were fixed, last fix `fdb6a8d`
+
+Deploy approval mode: `label` (the plan refused required reviewers). Sign-ins used, both with harness `claude-code`:
+
+| Sign-in | Model | What ran |
+|---|---|---|
+| `openrouter-key` | `anthropic/claude-sonnet-5.5` | `draft-spec`, `draft-plan` and part of `build`; the build stopped on OpenRouter HTTP 402 (out of credit) |
+| `anthropic-key`, native advisor off | `claude-haiku-5-5` | build, verify, label deploy approval and the sandbox deploy succeeded (build: 3 commits, 56 tests; `deploy.json` success) |
+
+`cost.json` total: 0.421515 USD. It omits the first `draft-spec` run and the run that stopped on HTTP 402, so it is below the real spend.
+
+Not exercised: high tier, the scheduled health job, `copilot`, `claude-licence`, `openai-compatible`, the revocation paths, environment-approval mode.
 
 ## Steps
 
 | Step | Expected | Observed | Pass/Fail | Link (run / PR / comment) |
 |---|---|---|---|---|
-| P1-P10 prerequisites | all ticked | P1, P3, P4, P5, P8 done; P9 GitHub-hosted. P6 and P7 REFUSED by the account plan (HTTP 403 branch protection, HTTP 422 required reviewers). P2 (API key secret) and P10 (claude login) pending | Fail (P6, P7 not met) | https://github.com/iAveshh/factory-acceptance/pull/1 |
-| 0 (see table below) | all assumptions resolved | | | |
-| a install and push | | | | |
-| b issue 01 labelled `factory` | | | | |
-| c spec approval | | | | |
-| d plan approval | | | | |
-| e build/verify, deploy approval (`staging` or label) | | | | |
+| P1-P10 prerequisites | all ticked | P1, P3, P4, P5, P8 done; P9 GitHub-hosted. P2 done (OpenRouter and Anthropic keys signed in on the run). P6 and P7 REFUSED by the account plan (HTTP 403 branch protection, HTTP 422 required reviewers), so `deploy.approval: label`. P10 (local claude login, step 0) not recorded | Fail (P6, P7 not met) | https://github.com/iAveshh/factory-acceptance/pull/1 |
+| 0 (see table below) | all assumptions resolved | only the rows filled in below | Incomplete | |
+| a install and push | PR merged, `main` has the installed files, `health` job green | GitHub accepted the generated workflow (about 452 KB). `health` job not exercised | Partial | |
+| b issue 01 labelled `factory` | run, branch, PR with `spec.md`, stops at `await-spec-approval` | issue 3: `draft-spec` ran; PR 6. The first attempts hit defects 1 to 3 | Partial (needed fixes) | https://github.com/iAveshh/factory-acceptance/pull/6 |
+| c spec approval | `plan.md`, stops at `await-plan-approval` | `draft-plan` ran (`openrouter-key`) | Partial (only that the stage ran) | https://github.com/iAveshh/factory-acceptance/pull/6 |
+| d plan approval | build and verify, evidence on the branch, artifact, comments | build and verify succeeded on `anthropic-key` after the HTTP 402 stop and defects 4 to 6; the branch was reset by hand to its post-plan evidence first. 3 build commits, 56 tests. Artifact and the full file list not recorded | Partial | https://github.com/iAveshh/factory-acceptance/pull/6 |
+| e build/verify, deploy approval (`staging` or label) | deploy once, after approval; `deploy.json` success | `label` mode, `anthropic-key`: label deploy approval and sandbox deploy succeeded; `deploy.json` success. `environment` mode not tested | Pass (label mode only) | https://github.com/iAveshh/factory-acceptance/pull/6 |
 | f acceptance-check | `ACCEPTANCE: PASS` | | | |
 | g failure path (ticket 02) | | | | |
 | h tamper check (bot label) | | | | |
@@ -29,28 +40,44 @@ Run date: 2026-12-10 (setup only)  Executed by: iAveshh, with Claude Code  Repos
 
 | # | Step | Description | Severity | Fix commit |
 |---|---|---|---|---|
-| | | | | |
+| 1 | b | npm refused identical user and global config in the harness install step | Blocker | `6479dae` |
+| 2 | b | `cost record` refused the run result under `RUNNER_TEMP` | Blocker | `29c3548` |
+| 3 | b | A restart after a failed run did not open the pull request | Major | `29c3548` |
+| 4 | d | Nothing the agent said or was denied was logged | Major | `ce8c8b1` |
+| 5 | d | The agent gave up after one denied compound command | Major | `7a3994c` |
+| 6 | d | A failed build counted as built (the issue 3 branch was then reset by hand to its post-plan evidence) | Major | `fdb6a8d` |
+| 7 | d | The plan relied on `npm run typecheck`, which the allow list refuses | Major | prompt and `factory-plan` skill now name the allowed project commands |
+| 8 | d | False warning "untrusted code wrote to the runner command files": Vitest writes a job summary when the agent runs the tests (reproduced locally) | Minor | a job summary alone no longer warns |
+| 9 | d | The cost of a failed run was not recorded | Major | `cost record` adds it, then refuses |
+| 10 | - | `factory-intake`, `factory-plan` and `factory-build` told the agent to record a reviewer checkpoint with `--advisor-error`, which the CLI rejects | Major | skills now record the two steps separately |
+| 11 | - | GitHub warned that the pinned actions run on the deprecated Node 20 | Minor | pins moved to v7 (UNVERIFIED on a real run, step 0.xxii) |
+
+Defects 7 to 11 are fixed in the commits after `fdb6a8d` and covered by local tests only; no real run has exercised those fixes.
 
 ## Unverified assumptions resolved
 
 | # | Assumption | Result (confirmed / refuted) | Evidence (command output) | Code/doc updated |
 |---|---|---|---|---|
-| 0.i | `total_cost_usd` > 0 on a successful run | | | |
+| 0.i | `total_cost_usd` > 0 on a successful run | confirmed | `cost.json` total 0.421515 USD on issue 3, written by `cost record` from real runs | tag `cc-cost-field` kept: the raw result object was not saved |
 | 0.ii | `@anthropic-ai/claude-code@2.1.319` exists | confirmed | `npm view @anthropic-ai/claude-code@2.1.319 version` printed `2.1.319` | no change needed |
 | 0.iii | `--disallowedTools` comma-joined form | | | |
 | 0.iv | `Read(//proc/**)` and `Bash(git show *--output*)` denies | | | |
 | 0.v | `/advisor` in `claude -p`, or fallback | | | |
-| 0.vi | fetch of `BASE_SHA` by SHA | | | |
+| 0.vi | fetch of `BASE_SHA` by SHA | confirmed | the guard and evidence steps, which fetch `BASE_SHA` by SHA, ran in the successful build, verify and deploy | no change needed |
 | 0.vii | action SHA pins | | | |
 | 0.viii | hook `timeout` units; `stop_hook_active` | | | |
-| 0.ix | `Bash(git push origin HEAD)` exact match | | | |
-| 0.x | `claude --version` output string | | | |
+| 0.ix | `Bash(git push origin HEAD)` exact match | partly confirmed | the build agent's 3 commits reached the branch (plain push allowed). The `--force` variant was not tried | no change |
+| 0.x | `claude --version` output string | confirmed | the harness install step, which checks the version string, passed before every agent run | no change needed |
 | 0.xi | `permissionDecision` `ask` | | | |
 | 0.xii | `extraKnownMarketplaces` shape | | | |
 | 0.xiii | headless `/security-review`, `/simplify`, `/ship`, `/steward` | | | |
 | 0.xiv | direct headless `/code-review` | | | |
 | 0.xv | `Bash(git x -y *)` deny also matches the bare command | | | |
-| 0.xvii | Claude Code on an OpenRouter key | | | |
+| 0.xvii | Claude Code on an OpenRouter key | confirmed (sign-in variables work) | `draft-spec`, `draft-plan` and part of `build` ran on `openrouter-key`; HTTP 402 came from OpenRouter. Activity page and `total_cost_usd` reporting not checked | tag `cc-openrouter` kept until those two are recorded |
 | 0.xviii | `claude setup-token` token in CI | | | |
 | 0.xix | environment `protection_rules` readable by the job token | | | |
-| 0.xx | which plans offer required reviewers on a private repository | | | |
+| 0.xx | which plans offer required reviewers on a private repository | observed on one plan only | HTTP 422 on this account's plan; branch protection HTTP 403. Free, Pro and Team were not probed one by one | tag `cc-env-plans` kept |
+| 0.xxi | removing a label the repository does not have is an error | | | |
+| 0.xxii | the v7 actions run as the workflow expects | | | |
+
+Also observed, with no `UNVERIFIED` id of its own: the `label` deploy approval flow worked end to end (step e).
