@@ -302,8 +302,13 @@ ${TRUSTED_TOOLS}{
   echo
 } > "$FACTORY_TICKET"
 JQ='"Title: " + .title + "\\nAuthor: " + (.author.login // "unknown") + "\\n\\n" + (.body // "")'
+# A run started from the PR (approval label, push, comment) still needs the issue: the PR body is only a title line.
+N=""
+if [[ "\${FACTORY_CHANGE_ID:-}" =~ ^issue-([0-9]+)$ ]]; then N="\${BASH_REMATCH[1]}"; fi
 if [ "$EVENT_NAME" = "issues" ]; then
   gh issue view "$ISSUE_NUMBER" --json title,body,author --jq "$JQ" >> "$FACTORY_TICKET"
+elif [ -n "$N" ] && text="$(gh issue view "$N" --json title,body,author --jq "$JQ")"; then
+  printf '%s\\n' "$text" >> "$FACTORY_TICKET"
 elif [ -n "\${FACTORY_PR:-}" ]; then
   gh pr view "$FACTORY_PR" --json title,body,author --jq "$JQ" >> "$FACTORY_TICKET"
 else

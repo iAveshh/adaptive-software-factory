@@ -976,3 +976,30 @@ describe('the in-repo work folder', () => {
     }
   });
 });
+
+describe('the ticket is the issue, whichever event started the run', () => {
+  const step = steps('run').find((x) => x['id'] === 'ticket')!['run'] as string;
+  const body = step.slice(step.indexOf('{\n  echo "UNTRUSTED'));
+  /** Runs the step body with a gh that answers differently for the issue and for the PR. */
+  const ticket = (env: Record<string, string>): string => {
+    const d = mkdtempSync(join(tmpdir(), 'tk-'));
+    writeFileSync(join(d, 'gh'), '#!/bin/bash\n[ "$1 $3" = "issue 404" ] && exit 1\necho "$1 $3 text"\n', { mode: 0o755 });
+    const file = join(d, 'ticket.md');
+    execFileSync('bash', ['-c', `set -euo pipefail\n${body}`], { env: { PATH: `${d}:${process.env['PATH']}`, FACTORY_TICKET: file, EVENT_NAME: '', ISSUE_NUMBER: '', ...env }, stdio: 'pipe' });
+    return readFileSync(file, 'utf8');
+  };
+  it('a new ticket reads the issue of the event', () => {
+    expect(ticket({ EVENT_NAME: 'issues', ISSUE_NUMBER: '7', FACTORY_CHANGE_ID: 'issue-7' })).toContain('issue 7 text');
+  });
+  it('a run started from the pull request reads the issue behind the change, not the PR body', () => {
+    for (const env of [{ EVENT_NAME: 'pull_request' }, { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '12' }] as Record<string, string>[]) {
+      const t = ticket({ ...env, FACTORY_CHANGE_ID: 'issue-7', FACTORY_PR: '12' });
+      expect(t).toContain('issue 7 text');
+      expect(t).not.toContain('pr 12 text');
+    }
+  });
+  it('falls back to the PR when the change has no issue', () => {
+    expect(ticket({ EVENT_NAME: 'pull_request', FACTORY_CHANGE_ID: 'guard-test', FACTORY_PR: '12' })).toContain('pr 12 text');
+    expect(ticket({ EVENT_NAME: 'pull_request', FACTORY_CHANGE_ID: 'issue-404', FACTORY_PR: '12' })).toContain('pr 12 text');
+  });
+});
