@@ -1,5 +1,5 @@
 <title>Adaptive Software Factory</title>
-<meta name="claude:search" content="Animated architecture diagram of the Adaptive Software Factory. A change travels through swimlanes from ticket to deploy, showing who acts, what the trusted workflow checks and which evidence files are written. Toggle between what is built and the proposed multi-harness design.">
+<meta name="claude:search" content="Animated architecture diagram of the Adaptive Software Factory. A change travels through swimlanes from ticket to deploy, showing who acts, what the trusted workflow checks and which evidence files are written. Toggle between what is built and the approved multi-harness design.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600;700&display=swap">
 <style>
@@ -48,7 +48,7 @@ ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
     <p class="sub">One change, from ticket to deploy. Agents write, the trusted workflow checks, and people approve.</p>
   </header>
   <div class="bar">
-    <span class="seg" role="group" aria-label="Version"><button id="v-built" aria-pressed="true">Built today</button><button id="v-next" aria-pressed="false">Proposed design</button></span>
+    <span class="seg" role="group" aria-label="Version"><button id="v-built" aria-pressed="true">Built today</button><button id="v-next" aria-pressed="false">Approved design</button></span>
     <span class="seg" role="group" aria-label="Risk"><button id="r-med" aria-pressed="true">Medium risk</button><button id="r-high" aria-pressed="false">High risk</button></span>
     <span class="seg" role="group" aria-label="Where the agent runs"><button id="w-ci" aria-pressed="true">Agent in CI</button><button id="w-local" aria-pressed="false">Agent on member's machine</button></span>
     <span class="seg" role="group" aria-label="Playback"><button id="prev">Back</button><button id="play">Pause</button><button id="next">Step</button></span>
@@ -96,12 +96,12 @@ const STEPS=[
  {col:'BUILD',v:[['agent','Writes code','and tests'],['trust','Run tests','itself'],['repo','Commits on','the branch']],t:'The agent builds',d:'The workflow runs the tests itself afterwards, whether or not the agent run succeeded. The agent cannot supply its own result.',f:['test-output.txt','test-result.json']},
  {col:'VERIFY',v:[['agent','Reviews','the change'],['trust','Record the','verified code'],['repo','Review on','the PR']],t:'Verification is tied to code',d:'Review and security notes are written, tests pass, and the workflow records a fingerprint of that exact code. A later code change sends it back here.',f:['review.md','security.md']},
  {col:'REVIEW',high:true,v:[['people','Named person','reviews'],['trust','Same code','as verified?']],t:'High risk only: a named reviewer',d:'The GitHub review counts only if it was given on the verified code. The reviewer then comments /factory to resume.',f:[]},
- {col:'ENVIRONMENT',v:[['people','Approves','the deploy'],['trust','Pre-deploy','checks']],t:'Gate 3: deploy approval',d:'The protected environment waits for a person. A push made while it waits is refused.',f:[]},
+ {col:'ENVIRONMENT',v:[['people','Approves','the deploy'],['trust','Pre-deploy','checks']],t:'Gate 3: deploy approval',d:'A person approves the deploy, on the protected environment or, where that is not available, by adding the factory:deploy-approved label (weaker). Only the verified code can deploy.',f:[]},
  {col:'DEPLOY',v:[['trust','Test again,','deploy'],['repo','Deploy','recorded']],t:'The workflow deploys',d:'No agent runs the deploy. The workflow checks the code and protected files, runs the tests once more, deploys and records the result. A person then merges.',f:['deploy.json']}];
 const ALL=STEPS.flatMap(s=>s.f);
 const AGENTS={
- built:'Claude Code (with the advisor), Copilot CLI or OpenCode, set per repository, each with at most one repository secret. The OpenCode adapter has never run against a real OpenCode. Everything runs in GitHub Actions.',
- next:'Claude Code, Copilot CLI or OpenCode. A list in factory.yaml sets the order for CI, and the next entry is used when one cannot run. Organisation keys stay in CI. A personal Claude or Copilot licence is used only on its owner’s machine, which then pushes the branch for CI to check. Of this, only the OpenCode adapter is built, and it has never run against a real OpenCode; local runs, fallback between entries and second-person approval are still proposed.'};
+ built:'Claude Code (with the advisor on an Anthropic key or Claude licence), Copilot CLI or OpenCode, set per repository, each with at most one repository secret. The OpenCode adapter has never run against a real OpenCode. Everything runs in GitHub Actions.',
+ next:'Claude Code, Copilot CLI or OpenCode. A list in factory.yaml sets the order for CI, and the next entry is used when one cannot run. Organisation keys stay in CI. A personal Claude or Copilot licence is used only on its owner’s machine, which then pushes the branch for CI to check. Of this, only the OpenCode adapter is built, and it has never run against a real OpenCode; local runs, fallback between entries and second-person approval are not built yet.'};
 let ver='built', high=false, local=false, step=0, sub=0, playing=!matchMedia('(prefers-reduced-motion: reduce)').matches, timer;
 
 const el=(tag,a,parent)=>{const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);parent&&parent.appendChild(e);return e};

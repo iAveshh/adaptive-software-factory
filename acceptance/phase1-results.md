@@ -52,7 +52,7 @@ Not exercised: high tier, the scheduled health job, `copilot`, `claude-licence`,
 | 10 | - | `factory-intake`, `factory-plan` and `factory-build` told the agent to record a reviewer checkpoint with `--advisor-error`, which the CLI rejects | Major | skills now record the two steps separately |
 | 11 | - | GitHub warned that the pinned actions run on the deprecated Node 20 | Minor | pins moved to v7 (confirmed on the second run, step 0.xxii) |
 
-Defects 7 to 11 are fixed in the commits after `fdb6a8d` and covered by local tests only; no real run has exercised those fixes.
+Defects 7 to 11 are fixed in the commits after `fdb6a8d`. The second run (below) exercised the fixes for 7, 8, 10 and 11; the fix for 9 is covered by local tests only, because no run failed.
 
 ## Unverified assumptions resolved
 

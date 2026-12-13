@@ -10,7 +10,7 @@ It fits each project through one file, `factory.yaml`: which agent runs, how it 
 
 Early. Read this before relying on it.
 
-- **Run on real GitHub twice:** two tickets each went from spec to a sandbox deploy on a private repository, with Claude Code and the `label` deploy approval. The first needed several fixes along the way; the second, after them, went through in one pass. Most of those fixes have now been seen working there; recording the cost of a failed run has only been tested locally.
+- **Run on real GitHub twice:** two tickets each went from spec to a sandbox deploy on a private repository, with Claude Code and the `label` deploy approval. The first needed several fixes along the way; the second, after them, went through in one pass. Several of those fixes have now been seen working there. The two for failed runs (not counting a failed or empty build as built, and recording a failed run's cost) have not: no run failed.
 - **Sign-ins tried for real:** `anthropic-key`, and `openrouter-key` with Claude Code (that run stopped part-way when the credit ran out). No other sign-in, and nothing on Copilot or OpenCode, has run against a real provider.
 - **OpenCode:** the adapter exists but has never run against a real OpenCode.
 - **Everything else is tested against stand-ins** for GitHub and the agent tools. That proves the factory behaves as designed, not that real tools behave as assumed.
@@ -60,7 +60,8 @@ Every change gets a tier from the paths it touches and its labels. The agent can
 | `.github/workflows/factory.yml` | the generated workflow |
 | `.claude/`, `.github/skills` and `.github/agents`, or `.opencode/` | the stage instructions and reviewer, for Claude Code, Copilot or OpenCode |
 | `opencode.json` | OpenCode only: the agent's permissions |
-| `AGENTS.md`, `CLAUDE.md`, `CODEOWNERS` | a managed block is added; your own content is kept |
+| `AGENTS.md`, `.github/CODEOWNERS` | a managed block is added; your own content is kept (`CODEOWNERS` only with `--owner`) |
+| `CLAUDE.md` (Claude Code) or `.github/copilot-instructions.md` (Copilot) | one line pointing at `AGENTS.md` is added; your own content is kept |
 
 ## Quick start
 
@@ -231,7 +232,7 @@ These behaviours are covered by the offline tests. Only the normal path has been
 ## What it does not do
 
 - **OpenCode is unproven:** it has never run against a real OpenCode, and `opencode-key` and `copilot-licence` are not supported on it.
-- **Not built yet:** running a stage on your own machine with your own login, falling back to a second agent, and requiring a second person to approve. A [design draft](docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md) covers these.
+- **Not built yet:** running a stage on your own machine with your own login, falling back to a second agent, and requiring a second person to approve. An [approved design](docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md) covers these.
 - **Deferred:** Cursor.
 - **GitHub only.** No GitLab, Bitbucket or Azure DevOps.
 - **No production release flow.** It deploys the pull request branch to a staging or sandbox environment before merge. Do not point it at production.
