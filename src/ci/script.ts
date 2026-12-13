@@ -1348,13 +1348,31 @@ remote_settled() {
   [ "$now" = "$PRE_REMOTE_TIP" ] && return 0
   [ -n "$PERSIST_CREATED" ] && [ "$now" = "$PERSIST_CREATED" ]
 }
+# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts (OpenCode refuses paths
+# outside the project). Git ignores it, and it exists only while the agent runs, so tests and deploy never see it.
+work_close() {
+  # Unlock real directories only (find does not follow links), each before it is read.
+  if [ -d factory-work ] && [ ! -L factory-work ]; then find factory-work -type d -exec chmod u+rwx {} \\; 2> /dev/null || true; fi
+  rm -rf -- factory-work
+}
+work_open() {
+  if [ -n "$(tgit ls-tree --name-only HEAD -- factory-work)" ]; then
+    comment "Factory stopped: factory-work/ is tracked by git. It is reserved for a run's temporary files; remove it from factory/$ID (and from $DEFAULT_BRANCH). The agent was not run."
+    return 1
+  fi
+  if ! { work_close && mkdir factory-work && printf '*\\n' > factory-work/.gitignore && cp -- "$FACTORY_TICKET" factory-work/ticket.md; }; then
+    comment "Factory stopped: could not prepare factory-work/. The agent was not run."
+    return 1
+  fi
+}
 run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why
   result="$RUNS/run-$ITER-$stage.json"
   LAST_RESULT="$result"
   guard_before || return 1
+  work_open || return 1
   export FACTORY_STAGE="$stage"
-  FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: $FACTORY_TICKET. Facts: $FACTS. Shell rules: only listed commands are allowed. Run one command per shell call, as the skill writes it, with no ; && || or pipes, and read files with your file tools. A denied call means that command line is not allowed; it does not mean the shell is unavailable, so run the allowed commands one at a time. Apart from the git, gh and factory CLI commands the skill writes, the only project commands you may run are: $PROJECT_COMMANDS. The plan and the build must not rely on any other project command, such as another package script or tool."
+  FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: factory-work/ticket.md. Put temporary and draft files in factory-work/ (removed after the run). Facts: $FACTS. Shell rules: only listed commands are allowed. Run one command per shell call, as the skill writes it, with no ; && || or pipes, and read files with your file tools. A denied call means that command line is not allowed; it does not mean the shell is unavailable, so run the allowed commands one at a time. Apart from the git, gh and factory CLI commands the skill writes, the only project commands you may run are: $PROJECT_COMMANDS. The plan and the build must not rely on any other project command, such as another package script or tool."
   # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
   rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
@@ -1366,6 +1384,7 @@ run_harness() {
   rc=$?
   set -e
   kill_session "$pid" || viol=1
+  work_close || viol=1
   tools_dirty
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
   rf_restore || true

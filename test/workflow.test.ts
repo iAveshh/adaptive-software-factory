@@ -408,7 +408,8 @@ describe('jobs', () => {
     expect(t['run']).toContain('gh issue view');
     expect(t['run']).toContain('gh pr view');
     expect(harnessStep('run')['env']['FACTORY_TICKET']).toBe('${{ runner.temp }}/ticket.md');
-    expect(harnessStep('run')['run']).toContain('Ticket file: $FACTORY_TICKET');
+    expect(harnessStep('run')['run']).toContain('Ticket file: factory-work/ticket.md.');
+    expect(harnessStep('run')['run']).not.toContain('add a feature');
   });
 });
 
@@ -962,5 +963,16 @@ describe('a stage that does not advance shows what the agent did', () => {
   });
   it('is called where the run stops for lack of progress', () => {
     expect(run).toMatch(/repeated without progress"\n\s+node -e '/);
+  });
+});
+
+describe('the in-repo work folder', () => {
+  it('is what the run prompt names, for every harness', () => {
+    for (const job of ['run', 'deploy']) {
+      const run = harnessStep(job)['run'] as string;
+      expect(run).toContain('Ticket file: factory-work/ticket.md.');
+      expect(run).toContain('Put temporary and draft files in factory-work/');
+      expect(run).not.toContain('Ticket file: $FACTORY_TICKET');
+    }
   });
 });

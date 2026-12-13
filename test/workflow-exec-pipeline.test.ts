@@ -182,7 +182,11 @@ set -e
 echo "claude stage=$FACTORY_STAGE" >> "$LOG"
 F="node .factory/factory.mjs"
 ID="$FACTORY_CHANGE_ID"
-T="$(mktemp)"
+# The prompt names the ticket inside the repository; drafts go to the same folder (OpenCode refuses outside paths).
+case "$*" in *"Ticket file: factory-work/ticket.md."*) ;; *) echo "stub: no in-repo ticket in the prompt" >&2; exit 1 ;; esac
+grep -q "UNTRUSTED TICKET TEXT" factory-work/ticket.md
+[ -z "$(git status --porcelain --untracked-files=all -- factory-work)" ]
+T=factory-work/draft.md
 if [ "$FACTORY_STAGE" = "\${AGENT_ONLY_PUSH_AT:-none}" ]; then
   # Pushes a backdated commit, writes no evidence and fails with an error result (whose cost is 0).
   echo pushed > pushed.txt && git add pushed.txt && GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -qm "agent only push" && git push -q origin HEAD
@@ -212,6 +216,7 @@ case "$FACTORY_STAGE" in
     git add "$AGENT_FILE"
     git commit -qm "feat: implement"
     git push -q origin HEAD
+    if [ -n "\${AGENT_COMMIT_WORK:-}" ]; then echo x > factory-work/x.md && git add -f factory-work/x.md && git commit -qm "chore: work file" && git push -q origin HEAD; fi
     if [ -n "\${AGENT_LOWER_META:-}" ]; then printf '{"tier":"low","gates":["spec"]}' > "factory-evidence/$ID/meta.json"; fi
     if [ -n "\${AGENT_FAIL_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: failing" && git push -q origin HEAD; fi
     ;;
@@ -277,6 +282,8 @@ if [ "$FACTORY_STAGE" = "\${AGENT_SWAP_NODE_AT:-none}" ]; then
   chmod +x "$top/evil-node"
   mv "$top/evil-node" "$FACTORY_NODE"
 fi
+if [ -n "\${AGENT_LINK_WORK:-}" ]; then mkdir -p ../precious && echo keep > ../precious/keep && rm -rf factory-work && ln -s "$(cd .. && pwd)/precious" factory-work; fi
+if [ -n "\${AGENT_LOCK_WORK:-}" ]; then mkdir -p factory-work/d && touch factory-work/d/f && chmod 500 factory-work/d; fi
 cat "$FIXTURE"
 if [ "$FACTORY_STAGE" = "\${AGENT_EXIT_FAIL_AT:-none}" ]; then exit 1; fi
 `;
@@ -596,6 +603,37 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(j2.out).toContain('its cost was recorded');
     // The successful intake run (the fixture's 0.0123) plus the failed run.
     expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.2623 });
+  });
+
+  it('the ticket and drafts live in factory-work/, which is gone after the agent and never committed', () => {
+    const p = pipeline('work');
+    const r = p.job('run', ISSUE);
+    expect(r.rc, r.out).toBe(0);
+    expect(existsSync(join(r.ws, 'factory-work'))).toBe(false);
+    expect(p.remoteFile(`${EV}/spec.md`)).toContain('# Spec');
+    expect(sh(p.dir, `git --git-dir="${p.origin}" ls-tree -r --name-only refs/heads/factory/issue-1`)).not.toContain('factory-work');
+  });
+
+  it('what the agent does to factory-work/ cannot reach outside it, or keep it alive', () => {
+    for (const knob of ['AGENT_LINK_WORK', 'AGENT_LOCK_WORK']) {
+      const p = pipeline(knob.toLowerCase());
+      const r = p.job('run', ISSUE, { [knob]: '1' });
+      expect(r.rc, r.out).toBe(0);
+      expect(existsSync(join(r.ws, 'factory-work')), knob).toBe(false);
+      if (knob === 'AGENT_LINK_WORK') expect(readFileSync(join(p.dir, 'precious/keep'), 'utf8')).toBe('keep\n');
+    }
+  });
+
+  it('a factory-work/ that git tracks stops the run before the next agent call', () => {
+    const p = pipeline('tracked');
+    expect(p.job('run', ISSUE).rc).toBe(0);
+    p.approve('spec');
+    expect(p.job('run', LABELED).rc).toBe(0);
+    p.approve('plan');
+    const j = p.job('run', LABELED, { AGENT_COMMIT_WORK: '1' });
+    expect(j.rc, j.out).not.toBe(0);
+    expect(j.out).toContain('factory-work/ is tracked by git');
+    expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=verify');
   });
 
   it('medium tier: intake -> spec approval -> plan -> plan approval -> build/verify -> deploy job -> acceptance PASS', () => {

@@ -540,3 +540,10 @@ describe('(g) skills never instruct a command an adapter denies (deadlock guard)
     expect(bad).toEqual([]);
   });
 });
+
+describe('core skills keep every file inside the repository', () => {
+  // OpenCode refuses paths outside the project under its deny-all rule (seen on a real run).
+  it.each(core.skills.map((k) => [k.name, k.content] as const))('%s', (_n, content) => {
+    expect(content).not.toMatch(/outside the repository|\$TMPDIR/);
+  });
+});
