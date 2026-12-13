@@ -15,8 +15,8 @@ export { stackCommandPrefixes };
  * silently change. The installer / onboarding MUST replace them with full commit SHAs (a SHA cannot be fabricated
  * here); a test asserts every `uses:` is listed here with an explicit ref.
  *
- * UNVERIFIED(cc-actions-v7): v7 of all three (node24; self-hosted runners need 2.327.1 or later) has not run this
- * workflow on GitHub; confirm in Phase 1 acceptance.
+ * v7 of all three is node24, so self-hosted runners need 2.327.1 or later. They ran on GitHub-hosted runners in the
+ * 2026-12-11 trial (acceptance/phase1-results.md, step 0.xxii); self-hosted runners were not tried.
  */
 export const PINNED_ACTIONS = {
   'actions/checkout': 'actions/checkout@v7',

@@ -78,7 +78,7 @@ Defects 7 to 11 are fixed in the commits after `fdb6a8d`. The second run (below)
 | 0.xix | environment `protection_rules` readable by the job token | | | |
 | 0.xx | which plans offer required reviewers on a private repository | observed on one plan only | HTTP 422 on this account's plan; branch protection HTTP 403. Free, Pro and Team were not probed one by one | tag `cc-env-plans` kept |
 | 0.xxi | removing a label the repository does not have is an error | | | |
-| 0.xxii | the v7 actions run as the workflow expects | confirmed on the second run | checkout, setup-node and upload-artifact at the v7 SHAs ran in every stage of issue 12 (spec, plan, build and verify, deploy), all green; no Node 20 message in the spec run log (the later logs were searched for warnings and errors only, none found). Self-hosted runners were not tested | tag `cc-actions-v7` can go once the owner agrees |
+| 0.xxii | the v7 actions run as the workflow expects | confirmed on the second run | checkout, setup-node and upload-artifact at the v7 SHAs ran in every stage of issue 12 (spec, plan, build and verify, deploy), all green; no Node 20 message in the spec run log (the later logs were searched for warnings and errors only, none found). Self-hosted runners were not tested | tag removed 2026-12-13 with the owner's agreement |
 
 Also observed, with no `UNVERIFIED` id of its own: the `label` deploy approval flow worked end to end (step e).
 

@@ -88,7 +88,6 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | OpenRouter sign-in variables for Claude Code | ids `cc-openrouter`; `src/harness/claude-code.ts` (ciAuth) | 0.xvii | |
 | `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in CI | ids `cc-oauth-ci`; `src/harness/claude-code.ts` (ciAuth) | 0.xviii | |
 | `gh pr edit --remove-label` errors on a label the repository does not have | ids `cc-unknown-label`; `src/ci/script.ts` (`revoke_approvals`) | 0.xxi | |
-| v7 actions on GitHub | ids `cc-actions-v7`; `src/ci/workflow.ts` (`PINNED_ACTIONS`), `docs/workflow.md` | 0.xxii | |
 
 Tag convention: every `UNVERIFIED` in `src/**/*.ts` is written `UNVERIFIED(<id>[, <id>])`; each id must appear in a row of this table (claude ids `cc-*`) or of the Phase 1b table (copilot ids `cp-*`). `test/acceptance-runbook.test.ts` enforces it, so a new unverified assumption cannot be added to the code without a runbook row.
 
