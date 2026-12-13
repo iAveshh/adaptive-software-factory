@@ -1,50 +1,296 @@
 # Adaptive Software Factory
 
-A reusable, end-to-end delivery pipeline for a consultant working in client repositories: a client's ticket goes through spec, plan, build, verify and deploy, done by an AI coding agent (Claude Code or GitHub Copilot, signed in with an API key or a licence) inside GitHub Actions, with humans approving every gate that matters. "Adaptive" means it fits each client's stack, risk rules and approvals through one `factory.yaml`, without forking.
+A delivery pipeline you install into a GitHub repository. You write a ticket; an AI coding agent writes the spec, the plan, the code and the review inside GitHub Actions; people approve the steps that matter; the workflow tests and deploys.
 
-## Two planes
+It fits each project through one file, `factory.yaml`: which agent runs, how it signs in, what the test and deploy commands are, which paths are risky and who must approve.
 
-- **Client plane** (this repository's output, installed per client): the factory CLI (`.factory/factory.mjs`), the stage skills and reviewer agent per harness, and a generated workflow (`.github/workflows/factory.yml`). Client code never leaves the client's repository and CI.
-- **Lab plane** (the consultant's own, out of scope for Phase 1): improves the factory from opt-in metrics and golden tasks and ships new versions. See the design spec.
+**Contents:** [Status](#status) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Configuration](#configuration) · [Daily use](#daily-use) · [Cases it handles](#cases-it-handles) · [What it does not do](#what-it-does-not-do) · [Security](#security-model-and-limits) · [Troubleshooting](#troubleshooting) · [Development](#development)
 
-## How a change flows
+## Status
 
-Label an issue `factory` -> the agent drafts the spec -> a human approves (`factory:spec-approved`) -> the agent drafts the plan -> a human approves (`factory:plan-approved`) -> the agent builds, the workflow runs the tests itself, the agent verifies and reviews -> high tier: a configured reviewer approves the PR -> the deploy is approved (the protected environment's reviewers, or on plans without them the weaker `factory:deploy-approved` label) -> a human merges. The workflow re-derives the risk tier, persists evidence and runs the deploy with trusted code; the agent can only write evidence and record checkpoints. The trusted test run is a QUALITY CONTROL, not a security gate: the tests (and the deploy command) are code the agent wrote, they run with the runner's UID and can read tokens through `/proc` or leave a daemon behind, and the deploy.secrets of the protected environment reach agent-authored code in the deploy step. The security gates are the human approvals, the deploy approval and the deploy-time check that the deployed commit is the verified one. Details: `docs/workflow.md`.
+Early. Read this before relying on it.
 
-## Sign-in and deploy approval
+- **Run on real GitHub once:** one ticket went from spec to a sandbox deploy on a private repository, with Claude Code and the `label` deploy approval. It needed several fixes along the way, and some of those fixes have only been tested locally since.
+- **Sign-ins tried for real:** `anthropic-key`, and `openrouter-key` with Claude Code (that run stopped part-way when the credit ran out). No other sign-in, and nothing on Copilot, has run against a real provider.
+- **Everything else is tested against stand-ins** for GitHub and the agent tools. That proves the factory behaves as designed, not that real tools behave as assumed.
+- **Not yet exercised for real:** high-risk changes, the protected-environment approval, and recovery from a misbehaving agent.
 
-`factory.yaml` picks the harness and how it signs in (API key, OpenRouter or another OpenAI-compatible key, Claude licence, Copilot licence or organisation Copilot), and `deploy.approval` (`environment` or `label`). Table and trade-offs: `docs/onboarding.md`. None of the sign-ins has run against a real provider yet.
+Details: [`docs/status.md`](docs/status.md) and [`acceptance/phase1-results.md`](acceptance/phase1-results.md).
 
-## Layout
+## How it works
+
+```mermaid
+flowchart TD
+  T([Issue labelled factory]) --> S[Agent writes spec]
+  S --> G1{Person approves spec}
+  G1 --> P[Agent writes plan]
+  P --> G2{Person approves plan}
+  G2 --> B[Agent builds code and tests]
+  B --> V[Agent verifies; workflow runs the tests itself]
+  V --> H{High risk?}
+  H -- yes --> R{Named reviewer approves the PR}
+  H -- no --> G3
+  R --> G3{Person approves deploy}
+  G3 --> D[Workflow deploys the verified code]
+  D --> M([Person merges])
+```
+
+- **Agents write.** They work on a branch named `factory/<change-id>` and cannot change the workflow, the factory's files or the configuration.
+- **The workflow checks.** The tool and configuration that judge a run are always taken from your default branch, never from the branch under work.
+- **People approve.** Bot approvals do not count, and an approval goes stale when what was approved changes.
+- **Everything is recorded** in `factory-evidence/<change-id>/` on the branch: `spec.md`, `plan.md`, `test-result.json`, `review.md`, `security.md`, `cost.json`, `deploy.json` and more.
+
+### Risk tiers
+
+Every change gets a tier from the paths it touches and its labels. The agent can raise a tier, never lower it. With the default gates:
+
+| Tier | Spec approval | Plan approval | Named reviewer | Deploy approval |
+|---|---|---|---|---|
+| low | yes | no | no | does not deploy |
+| medium (default) | yes | yes | no | yes |
+| high | yes | yes | yes | yes |
+
+### What gets installed in your repository
 
 | Path | What |
 |---|---|
-| `src/` | the factory CLI (`src/cli`), config schema, risk tiers, gates, evidence, checkpoints, deploy adapter, GitHub client, harness adapters, workflow renderer (`src/ci`), installer |
-| `core/` | the portable core: six stage skills, the `reviewer` agent and `AGENTS.md`, identical bytes for every harness |
-| `test/` | the offline suite: unit tests, executed workflow scripts against local bare repos with stub `gh`/`claude`/`copilot`, a multi-job pipeline test, cross-harness conformance |
-| `scripts/` | `bundle.mjs` (single-file CLI bundle), `acceptance-check.ts` |
-| `acceptance/` | owner runbooks (`phase1.md` Claude Code, `phase1b.md` Copilot) and their result templates |
-| `sample-app/` | a small TypeScript todo app with a sandbox deploy, the proof client |
-| `docs/` | onboarding, workflow, CLI reference, status, decisions, third-party registry, harness research, the design spec and plan |
+| `factory.yaml` | your settings (written once, never overwritten) |
+| `.factory/factory.mjs` | the factory tool, a single file |
+| `.github/workflows/factory.yml` | the generated workflow |
+| `.claude/` or `.github/skills`, `.github/agents` | the stage instructions and reviewer, for Claude Code or Copilot |
+| `AGENTS.md`, `CLAUDE.md`, `CODEOWNERS` | a managed block is added; your own content is kept |
 
-## Commands
+## Quick start
 
-Requires Node 22 or later.
+### Requirements
 
-```
+- A GitHub repository, with GitHub Actions and GitHub-hosted (or ephemeral) runners.
+- Node 22 or later and the [GitHub CLI](https://cli.github.com) on the machine you install from.
+- One agent sign-in (see [Agents and sign-ins](#agents-and-sign-ins)).
+- For the strongest gates: branch protection on the default branch and a GitHub environment with required reviewers. Some plans do not offer these on private repositories.
+
+### 1. Build the factory
+
+From a checkout of this repository:
+
+```bash
 npm ci
-npm test                 # the offline suite (vitest)
-npm run typecheck        # tsc --noEmit
-npm run bundle           # writes dist/factory.mjs
-npm run check:third-party
-node dist/factory.mjs install --harness claude-code --target <client-repo> --client "<name>" --owner @<org>/<team> [--auth <sign-in>] [--model <id>]
+npm run bundle
 ```
 
-## Read next
+### 2. Install it into your project
 
-- `docs/onboarding.md`: installing the factory into a client repository, prerequisites and first run.
-- `docs/workflow.md`: the generated workflow, gates, trust model and defence layers.
-- `docs/cli.md`: every CLI subcommand.
-- `docs/status.md`: what is built, what is tested, what is NOT verified, deviations from the spec, owner actions.
-- `docs/decisions.md`: every decision and its cost if wrong.
-- `acceptance/`: the owner acceptance runbooks.
+Use a clean branch of your project, for example `factory-onboarding`:
+
+```bash
+node dist/factory.mjs install \
+  --harness claude-code \
+  --auth anthropic-key \
+  --target /path/to/your-project \
+  --client "your-project" \
+  --owner @your-username
+```
+
+Add `--model <model-id>` to choose the model (a small model keeps trial runs cheap). For Copilot use `--harness copilot`.
+
+### 3. Fill in `factory.yaml`
+
+Resolve every `# TODO`: the test command, the deploy command, your reviewers and your risky paths. Then, in your project:
+
+```bash
+node .factory/factory.mjs validate-config
+```
+
+It prints `ok` when the file is complete.
+
+### 4. Merge and set up GitHub
+
+Commit the installed files and merge them into your default branch. The workflow reads its settings only from there. Then:
+
+```bash
+gh secret set ANTHROPIC_API_KEY --repo <owner>/<repo>
+gh label create factory --repo <owner>/<repo>
+gh label create factory:spec-approved --repo <owner>/<repo>
+gh label create factory:plan-approved --repo <owner>/<repo>
+gh label create factory:deploy-approved --repo <owner>/<repo>
+```
+
+(`factory:deploy-approved` is only needed with `deploy.approval: label`. Use your sign-in's secret name; the installer prints it.)
+
+In the repository settings:
+
+- **Actions → General:** turn on "Allow GitHub Actions to create and approve pull requests".
+- **Branches:** protect the default branch (require code-owner review, block direct pushes).
+- **Environments:** create the one named in `deploy.environment` and add required reviewers.
+
+The full procedure, including pinning the actions to commit SHAs: [`docs/onboarding.md`](docs/onboarding.md).
+
+## Configuration
+
+A complete `factory.yaml` for a TypeScript project:
+
+```yaml
+client: "my-project"
+agents:
+  - harness: claude-code
+    auth: anthropic-key
+    # model: <model-id>
+stack:
+  language: typescript
+  installCommand: npm ci        # runs without any secrets
+  testCommand: npm test
+  buildCommand: npm run build
+codeHost:
+  kind: github
+  defaultBranch: main
+deploy:
+  adapter: command
+  command: node scripts/deploy.mjs
+  environment: staging
+  approval: environment         # or: label
+  secrets: [DEPLOY_TOKEN]       # given to the deploy step only
+reviewers: [your-username]      # required when anything can be high risk
+tiers:
+  default: medium
+  rules:
+    - tier: high
+      paths: ["src/auth/**", "src/payments/**"]
+    - tier: low
+      paths: ["docs/**"]
+```
+
+- `installCommand`, `testCommand` and `buildCommand` must be plain commands, without `;`, `|`, `&`, `$` or redirects.
+- The agent can run exactly those project commands. If you want it to type-check, make that part of the test or build command.
+- Other languages: the commands are yours, but only a TypeScript project has been tried.
+
+### Agents and sign-ins
+
+| `auth` | Agent | Repository secret | Notes |
+|---|---|---|---|
+| `anthropic-key` | Claude Code | `ANTHROPIC_API_KEY` | Anthropic API key |
+| `claude-licence` | Claude Code | `CLAUDE_CODE_OAUTH_TOKEN` | token from `claude setup-token` |
+| `openrouter-key` | Claude Code | `OPENROUTER_API_KEY` | `model` must be an `anthropic/...` id |
+| `openrouter-key` | Copilot CLI | `OPENROUTER_API_KEY` | `model` required |
+| `openai-compatible` | Copilot CLI | the name you set in `secret` | needs `baseUrl`, `secret`, `model` |
+| `copilot-licence` | Copilot CLI | `COPILOT_GITHUB_TOKEN` | token with only "Copilot Requests" |
+| `copilot-org` | Copilot CLI | none | billed to the organisation |
+
+Copilot also needs `version` (the exact CLI version you tested). After changing the agent or sign-in, run the install again and commit the workflow.
+
+A personal licence token stored as a repository secret pays for **every** run on that repository, whoever opened the ticket. For a team, use an API key or `copilot-org`.
+
+### Deploy approval
+
+- **`environment`** (default): a required reviewer approves the deploy job on a protected GitHub environment. If the environment has no required reviewers, the deploy is refused.
+- **`label`**: for plans without required reviewers. A person adds `factory:deploy-approved` to the pull request. This is **weaker**: it is only as safe as your default branch, and someone with push access could forge the record it is checked against.
+
+## Daily use
+
+| You do | The factory does |
+|---|---|
+| Open an issue and label it `factory` | writes the spec, opens a pull request |
+| Read the spec, add `factory:spec-approved` to the pull request | writes the plan |
+| Read the plan, add `factory:plan-approved` | builds, tests, reviews |
+| High risk: a named reviewer approves the pull request, then comment `/factory` | resumes |
+| Approve the deploy (environment, or add `factory:deploy-approved`) | tests again, deploys, records it |
+| Merge the pull request | |
+
+- Comment `/factory` on a pull request to run the current stage again.
+- To change a spec or plan, edit it on the branch. The matching approval goes stale and you approve again.
+- Several people can work on different changes at once; each has its own branch, evidence and run queue.
+- Pushes by the factory do not start your own CI workflows. Re-trigger them before merging.
+
+A good ticket states acceptance criteria. See the examples in [`sample-app/acceptance-tickets/`](sample-app/acceptance-tickets/).
+
+## Cases it handles
+
+These behaviours are covered by the offline tests. Only the normal path has been seen on real GitHub.
+
+| Situation | What happens |
+|---|---|
+| Tests fail, or the agent claims they passed | The workflow runs the tests itself; a failing result blocks verify and deploy |
+| The agent run fails or builds nothing | Not counted as built; the next run builds again |
+| Spec or plan changes after approval | The approval is stale |
+| A bot, or someone without write access, adds an approval | Ignored |
+| The agent tries to lower the risk tier | No effect |
+| The agent changes the workflow, config or its own rules | The branch is rewound and the run fails with a comment |
+| Someone pushes code after verification | It is verified again before it can deploy |
+| Someone pushes while the deploy waits for approval | The deploy is refused |
+| A high-risk approval was given on older code | It does not count |
+| A protected file changed on the default branch | Merge the default branch into the factory branch, then it verifies again |
+| The secret is missing, or the sign-in changed without re-installing | The run stops before the agent starts |
+| The ticket contains instructions aimed at the agent | The text is passed as untrusted data, in a file |
+| A stage makes no progress | The job fails instead of looping |
+| A pull request from a fork | Skipped |
+
+## What it does not do
+
+- **Not built yet:** an OpenCode agent, running a stage on your own machine with your own login, falling back to a second agent, and requiring a second person to approve. A [design draft](docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md) covers these.
+- **Deferred:** Cursor.
+- **GitHub only.** No GitLab, Bitbucket or Azure DevOps.
+- **No production release flow.** It deploys the pull request branch to a staging or sandbox environment before merge. Do not point it at production.
+- **No cost figure on Copilot**, which does not report one.
+- **No self-improvement loop yet** (planned as a later phase).
+
+## Security model and limits
+
+The real gates are the human approvals, the deploy approval, and the deploy-time check that the deployed code is the verified code.
+
+The trusted test run is a QUALITY CONTROL, not a security gate. The tests, install scripts and deploy command are code the agent can change, and they run as the same user as the workflow, so they can read tokens and may leave a process behind. This means `deploy.secrets` do reach agent-authored code during the deploy step.
+
+So:
+
+- Give the agent and the deploy **low-limit, narrow credentials**.
+- Point deploys at **staging or a sandbox**.
+- Use **ephemeral runners** only.
+- **Read the diff** before approving, especially without branch protection or environment reviewers.
+- Copilot offers **weaker** restrictions on the agent than Claude Code.
+- With OpenRouter or another third-party endpoint, the job's GitHub token can reach that provider if the agent prints it.
+
+Full trust model: [`docs/workflow.md`](docs/workflow.md).
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| No pull request appears after the spec | Turn on "Allow GitHub Actions to create and approve pull requests" |
+| Run stops: secret is empty | Set the secret the installer named |
+| Run stops: re-run the factory install | You changed the agent or sign-in; install again and commit |
+| Deploy refused: environment has no required reviewers | Add reviewers, or set `deploy.approval: label` and install again |
+| "Protected files differ from the default branch" | Make that change on the default branch through a reviewed pull request |
+| Agent is denied a command it needs | Add it to the test or build command |
+| `factory install` refuses: stale registry | Re-review the entries in `third-party.json` (every 180 days) |
+
+Each run logs what the agent said and what it was denied.
+
+**Updating:** pull this repository, `npm run bundle`, and run the same install command again. Files you edited are skipped with a warning.
+
+## Development
+
+```bash
+npm ci
+npm test                  # offline suite (vitest); takes several minutes
+npm run typecheck
+npm run bundle            # writes dist/factory.mjs
+npm run check:third-party
+```
+
+| Path | What |
+|---|---|
+| `src/` | the factory tool: commands, config, risk, gates, evidence, agent adapters, workflow generator, installer |
+| `core/` | stage skills, reviewer agent and `AGENTS.md`, shared by all agents |
+| `test/` | offline tests, including the whole pipeline against local repositories |
+| `sample-app/` | a small TypeScript app used as the trial project |
+| `acceptance/` | runbooks for proving it on real GitHub, and their results |
+| `docs/` | onboarding, workflow, command reference, status, decisions, design |
+
+It is written in TypeScript and bundled to one file so that a workflow can run it with Node alone. Much of the protection logic is shell script that the generator writes into the workflow.
+
+## Further reading
+
+- [`docs/onboarding.md`](docs/onboarding.md): installing into a project, step by step
+- [`docs/workflow.md`](docs/workflow.md): the generated workflow, gates and trust model
+- [`docs/cli.md`](docs/cli.md): every command
+- [`docs/status.md`](docs/status.md): what is built, tested and unverified
+- [`docs/decisions.md`](docs/decisions.md): decisions and their costs
+- [`acceptance/`](acceptance/): the real-world checks

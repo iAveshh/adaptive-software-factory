@@ -1,0 +1,186 @@
+<title>Adaptive Software Factory</title>
+<meta name="claude:search" content="Animated architecture diagram of the Adaptive Software Factory. A change travels through swimlanes from ticket to deploy, showing who acts, what the trusted workflow checks and which evidence files are written. Toggle between what is built and the proposed multi-harness design.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600;700&display=swap">
+<style>
+/* Layout: title, controls, swimlane drawing, step readout + evidence folder, notes */
+:root{--bg:#eef1f4;--panel:#fff;--ink:#17222e;--mute:#566575;--line:#c4cdd7;--lane:#e5eaef;
+--human:#8a4fbf;--agent:#b45f06;--trust:#0f6e7c;--repo:#47607a;--go:#d9480f;
+--display:'IBM Plex Sans Condensed','Arial Narrow',sans-serif;--body:'IBM Plex Sans',system-ui,sans-serif;--mono:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10161d;--panel:#18212b;--ink:#e6edf3;--mute:#9aabbc;--line:#33414f;--lane:#141c25;--human:#c392ec;--agent:#f0a24b;--trust:#4cc3d1;--repo:#8fabc7;--go:#ff7b4a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10161d;--panel:#18212b;--ink:#e6edf3;--mute:#9aabbc;--line:#33414f;--lane:#141c25;--human:#c392ec;--agent:#f0a24b;--trust:#4cc3d1;--repo:#8fabc7;--go:#ff7b4a;color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 var(--body)}
+main{max-width:1240px;margin:0 auto;padding-block:28px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:18px}
+h1{font:700 clamp(26px,4vw,38px)/1.1 var(--display);margin:0;text-wrap:balance}
+h2{font:600 18px var(--display);margin:0 0 6px}
+p{margin:0;max-width:68ch}.sub{color:var(--mute)}
+.bar{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel)}
+button{font:500 13px var(--body);background:none;color:var(--ink);border:0;padding:7px 12px;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+button:focus-visible{outline:2px solid var(--go);outline-offset:-2px}
+button:disabled{opacity:.4;cursor:default}
+.flag{font:600 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--go)}
+.board{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow-x:auto}
+svg{display:block;width:100%;min-width:980px;height:auto}
+.lanebg{fill:var(--lane)}
+.lanename{font:600 12px var(--display);fill:var(--ink)}
+.lanesub{font:400 10px var(--mono);fill:var(--mute)}
+.col{font:600 11px var(--mono);fill:var(--mute);letter-spacing:.04em}
+.node rect{fill:var(--panel);stroke:var(--line);stroke-width:1.2;transition:fill .25s,stroke .25s}
+.node text{font:500 11px var(--body);fill:var(--mute);transition:fill .25s}
+.node.done rect{stroke:var(--c)} .node.done text{fill:var(--ink)}
+.node.now rect{fill:var(--c);stroke:var(--c)} .node.now text{fill:var(--panel)}
+.node.off{opacity:.25}
+.wire{fill:none;stroke:var(--line);stroke-width:1.5;stroke-dasharray:3 4}
+.trail{fill:none;stroke:var(--go);stroke-width:2.5;stroke-dasharray:6 5}
+.token{fill:var(--go);stroke:var(--panel);stroke-width:3}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
+#files{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:4px 10px;font:400 12px var(--mono);list-style:none;margin:0;padding:0}
+#files li{color:var(--mute);opacity:.4} #files li.in{color:var(--ink);opacity:1} #files li.new{color:var(--go);font-weight:600}
+ul.plain{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
+</style>
+<main>
+  <header>
+    <h1>Adaptive Software Factory</h1>
+    <p class="sub">One change, from ticket to deploy. Agents write, the trusted workflow checks, and people approve.</p>
+  </header>
+  <div class="bar">
+    <span class="seg" role="group" aria-label="Version"><button id="v-built" aria-pressed="true">Built today</button><button id="v-next" aria-pressed="false">Proposed design</button></span>
+    <span class="seg" role="group" aria-label="Risk"><button id="r-med" aria-pressed="true">Medium risk</button><button id="r-high" aria-pressed="false">High risk</button></span>
+    <span class="seg" role="group" aria-label="Where the agent runs"><button id="w-ci" aria-pressed="true">Agent in CI</button><button id="w-local" aria-pressed="false">Agent on member's machine</button></span>
+    <span class="seg" role="group" aria-label="Playback"><button id="prev">Back</button><button id="play">Pause</button><button id="next">Step</button></span>
+    <span class="flag" id="flag"></span>
+  </div>
+  <div class="board" id="board"><svg id="svg" viewBox="0 0 1250 520" role="img" aria-label="Swimlane diagram of the factory pipeline"></svg></div>
+  <div class="cols">
+    <section class="card" aria-live="polite"><h2 id="s-title"></h2><p id="s-text"></p></section>
+    <section class="card"><h2>Evidence folder</h2><p class="sub" style="font:12px var(--mono);margin-bottom:8px">factory-evidence/&lt;change-id&gt;/</p><ul id="files"></ul></section>
+  </div>
+  <div class="cols">
+    <section class="card"><h2>Which agent, which sign-in</h2><p id="agents"></p></section>
+    <section class="card"><h2>What holds the line</h2><ul class="plain">
+      <li>The tool and config that judge a run come from the default branch.</li>
+      <li>Agents cannot change workflows, config or their own rules.</li>
+      <li>Deploy accepts only the code that was verified.</li>
+    </ul></section>
+    <section class="card"><h2>Limits to know</h2><ul class="plain">
+      <li>Tested against stand-ins only. No full pipeline run on real GitHub yet.</li>
+      <li>Install, test and deploy code runs as the same user as the factory.</li>
+      <li>Approval gates need GitHub features that some plans lack on private repositories.</li>
+      <li>Cursor and the learning loop are not built.</li>
+    </ul></section>
+  </div>
+</main>
+<script>
+(()=>{
+const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg';
+const LANES=[
+ {k:'people',n:'People',s:'approve',c:'--human'},
+ {k:'local',n:"Member's machine",s:'own licence',c:'--agent'},
+ {k:'agent',n:'CI agent step',s:'one credential',c:'--agent'},
+ {k:'trust',n:'CI trusted steps',s:'no model key',c:'--trust'},
+ {k:'repo',n:'Repository',s:'issue, branch, PR',c:'--repo'}];
+const X0=140, W=111, LH=94, TOP=38;
+const cx=i=>X0+i*W+W/2, cy=l=>TOP+LANES.findIndex(x=>x.k===l)*LH+LH/2;
+// each step: column title, visits [lane, line1, line2], readout, files written
+const STEPS=[
+ {col:'TICKET',v:[['people','Labels the','issue'],['trust','Classify','risk tier'],['repo','Branch','factory/<id>']],t:'A person files the work',d:'Someone labels an issue "factory". The workflow sorts it into a risk tier from its paths and labels. An agent can raise the tier, never lower it.',f:['meta.json']},
+ {col:'SPEC',v:[['agent','Drafts','the spec'],['trust','Guard, save','evidence'],['repo','Pull request','opened']],t:'The agent writes the spec',d:'The agent turns the ticket into a spec. The workflow checks nothing protected changed, saves the evidence and opens the pull request.',f:['spec.md','cost.json']},
+ {col:'APPROVE',v:[['people','Approves','the spec'],['trust','Check the','approver']],t:'Gate 1: spec approval',d:'A person with write access adds the approval label. Bot approvals are ignored, and a later change to the spec makes the approval stale.',f:[]},
+ {col:'PLAN',v:[['agent','Writes','the plan'],['trust','Guard, save','evidence'],['repo','Plan on','the branch']],t:'The agent plans the work',d:'The plan is checked by the advisor, or by a reviewer subagent where there is no advisor, before a person sees it.',f:['plan.md','checkpoints.json']},
+ {col:'APPROVE',v:[['people','Approves','the plan'],['trust','Check the','approver']],t:'Gate 2: plan approval',d:'Nothing is built until a person approves the plan.',f:[]},
+ {col:'BUILD',v:[['agent','Writes code','and tests'],['trust','Run tests','itself'],['repo','Commits on','the branch']],t:'The agent builds',d:'The workflow runs the tests itself afterwards, whether or not the agent run succeeded. The agent cannot supply its own result.',f:['test-output.txt','test-result.json']},
+ {col:'VERIFY',v:[['agent','Reviews','the change'],['trust','Record the','verified code'],['repo','Review on','the PR']],t:'Verification is tied to code',d:'Review and security notes are written, tests pass, and the workflow records a fingerprint of that exact code. A later code change sends it back here.',f:['review.md','security.md']},
+ {col:'REVIEW',high:true,v:[['people','Named person','reviews'],['trust','Same code','as verified?']],t:'High risk only: a named reviewer',d:'The GitHub review counts only if it was given on the verified code. The reviewer then comments /factory to resume.',f:[]},
+ {col:'ENVIRONMENT',v:[['people','Approves','the deploy'],['trust','Pre-deploy','checks']],t:'Gate 3: deploy approval',d:'The protected environment waits for a person. A push made while it waits is refused.',f:[]},
+ {col:'DEPLOY',v:[['trust','Test again,','deploy'],['repo','Deploy','recorded']],t:'The workflow deploys',d:'No agent runs the deploy. The workflow checks the code and protected files, runs the tests once more, deploys and records the result. A person then merges.',f:['deploy.json']}];
+const ALL=STEPS.flatMap(s=>s.f);
+const AGENTS={
+ built:'Claude Code (with the advisor) or Copilot CLI, set per repository, each with one repository secret. Everything runs in GitHub Actions.',
+ next:'Claude Code, Copilot CLI or OpenCode. A list in factory.yaml sets the order for CI, and the next entry is used when one cannot run. Organisation keys stay in CI. A personal Claude or Copilot licence is used only on its owner’s machine, which then pushes the branch for CI to check.'};
+let ver='built', high=false, local=false, step=0, sub=0, playing=!matchMedia('(prefers-reduced-motion: reduce)').matches, timer;
+
+const el=(tag,a,parent)=>{const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);parent&&parent.appendChild(e);return e};
+const visible=()=>STEPS.filter(s=>high||!s.high);
+let nodes=[], trail, wire, token, pos=null;
+
+function build(){
+ const svg=$('svg'); svg.textContent=''; nodes=[];
+ LANES.forEach((l,i)=>{
+  const g=el('g',l.k==='local'&&!local?{opacity:.3}:{},svg), y=TOP+i*LH;
+  el('rect',{x:6,y:y+3,width:1238,height:LH-6,rx:6,class:'lanebg'},g);
+  el('rect',{x:6,y:y+3,width:5,height:LH-6,fill:`var(${l.c})`},g);
+  el('text',{x:20,y:y+LH/2-2,class:'lanename'},g).textContent=l.n;
+  el('text',{x:20,y:y+LH/2+14,class:'lanesub'},g).textContent=l.k==='trust'&&ver==='built'?'checks and saves':l.k==='agent'&&ver==='built'?'Claude / Copilot':l.s;
+ });
+ wire=el('path',{class:'wire'},svg); trail=el('path',{class:'trail'},svg);
+ STEPS.forEach((s,i)=>{
+  const off=s.high&&!high;
+  el('text',{x:cx(i),y:24,'text-anchor':'middle',class:'col',opacity:off?.35:1},svg).textContent=s.col;
+  s.v.forEach((v,j)=>{
+   const lane=v[0]==='agent'&&local?'local':v[0];
+   const g=el('g',{class:'node'+(off?' off':'')},svg);
+   g.style.setProperty('--c',`var(${LANES.find(l=>l.k===lane).c})`);
+   const x=cx(i), y=cy(lane);
+   el('rect',{x:x-51,y:y-23,width:102,height:46,rx:v[0]==='people'?23:6},g);
+   const a=el('text',{x,y:y-3,'text-anchor':'middle'},g), b=el('text',{x,y:y+11,'text-anchor':'middle'},g);
+   a.textContent=v[1]; b.textContent=v[2];
+   nodes.push({g,s,j,x,y,off});
+  });
+ });
+ wire.setAttribute('d',pathOf(nodes.filter(n=>!n.off)));
+ token=el('circle',{r:8,class:'token'},svg);
+}
+const pathOf=list=>list.map((n,i)=>(i?'L':'M')+n.x+' '+(n.y+23)).join(' ');
+
+function render(animate){
+ const steps=visible(); step=Math.min(step,steps.length-1);
+ const s=steps[step]; sub=Math.min(sub,s.v.length-1);
+ const live=nodes.filter(n=>!n.off), at=live.findIndex(n=>n.s===s&&n.j===sub);
+ live.forEach((n,i)=>{n.g.setAttribute('class','node'+(i===at?' now':i<at?' done':''))});
+ const n=live[at], to=[n.x,n.y+23], from=pos||to;
+ trail.setAttribute('d',pathOf(live.slice(0,at+1)));
+ const t0=performance.now();
+ const move=t=>{const k=animate?Math.max(0,Math.min(1,(t-t0)/450)):1,e=k*k*(3-2*k);
+  pos=[from[0]+(to[0]-from[0])*e,from[1]+(to[1]-from[1])*e];
+  token.setAttribute('cx',pos[0]);token.setAttribute('cy',pos[1]);if(k<1)requestAnimationFrame(move)};
+ move(t0);
+ $('s-title').textContent=s.t;
+ const note=local&&s.v[0][0]==='agent'?' Here it runs on the member’s machine with their own licence; the factory command pushes the result and CI re-checks it.':'';
+ $('s-text').textContent=s.d+note;
+ const done=new Set(steps.slice(0,step).flatMap(x=>x.f));
+ $('files').innerHTML=ALL.map(f=>`<li class="${done.has(f)?'in':s.f.includes(f)?'in new':''}">${f}</li>`).join('');
+ const b=$('board'), scale=b.scrollWidth/1250;
+ if(b.scrollWidth>b.clientWidth) b.scrollTo({left:n.x*scale-b.clientWidth/2,behavior:animate?'smooth':'auto'});
+}
+function advance(dir){
+ const steps=visible();
+ sub+=dir;
+ if(sub<0){step=(step-1+steps.length)%steps.length;sub=steps[step].v.length-1;if(step===steps.length-1)pos=null}
+ else if(sub>=steps[step].v.length){step=(step+1)%steps.length;sub=0;if(!step)pos=null}
+ render(true);
+}
+function schedule(){clearInterval(timer);$('play').textContent=playing?'Pause':'Play';if(playing)timer=setInterval(()=>advance(1),1300)}
+function refresh(){
+ const press=(id,on)=>$(id).setAttribute('aria-pressed',on);
+ press('v-built',ver==='built');press('v-next',ver==='next');press('r-med',!high);press('r-high',high);press('w-ci',!local);press('w-local',local);
+ $('w-local').disabled=ver==='built';
+ $('flag').textContent=ver==='next'?'Draft design, not approved or built':'';
+ $('agents').textContent=AGENTS[ver];
+ pos=null;step=0;sub=0;build();render(false);schedule();
+}
+$('v-built').onclick=()=>{ver='built';local=false;refresh()};
+$('v-next').onclick=()=>{ver='next';refresh()};
+$('r-med').onclick=()=>{high=false;refresh()};
+$('r-high').onclick=()=>{high=true;refresh()};
+$('w-ci').onclick=()=>{local=false;refresh()};
+$('w-local').onclick=()=>{local=true;refresh()};
+$('play').onclick=()=>{playing=!playing;schedule()};
+$('next').onclick=()=>{playing=false;schedule();advance(1)};
+$('prev').onclick=()=>{playing=false;schedule();advance(-1)};
+refresh();
+})();
+</script>

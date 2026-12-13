@@ -43,7 +43,7 @@ agents:                        # exactly one entry
 
 Store a secret with `gh secret set <NAME> --repo <owner>/<repo>` (it prompts for the value; do not put the value on the command line). The install prints the exact secret name as a `next:` line. The workflow refuses to start the agent while that secret is empty.
 
-NONE of these sign-ins has been run against a real provider. Each is written from vendor documentation; the checks are rows in `acceptance/phase1.md` and `acceptance/phase1b.md`.
+Only `anthropic-key` and `openrouter-key` with Claude Code have run against a real provider (`acceptance/phase1-results.md`). Each is written from vendor documentation; the checks are rows in `acceptance/phase1.md` and `acceptance/phase1b.md`.
 
 **Shared-licence warning.** `claude-licence` and `copilot-licence` are one person's licence paying for every run on the repository, whoever opened the ticket. On a repository more than one person uses, prefer an organisation credential (an API key or `copilot-org`), and check that the licence terms allow this use. On your own repository it is your choice. The install warns for both.
 

@@ -1,6 +1,6 @@
 # Status: Phase 1, Phase 1b, sign-in options and deploy approval
 
-One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do. No pipeline run has happened against real GitHub, Claude Code or Copilot (one install and setup run on a private repository is recorded in `acceptance/phase1-results.md`). None of the sign-ins has run against a real provider.
+One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do. One real run on a private repository took one ticket from spec to a sandbox deploy with Claude Code (`anthropic-key`; `openrouter-key` for the early stages); see `acceptance/phase1-results.md`. No other sign-in, and nothing on Copilot, has run against a real provider.
 
 ## What is built
 
@@ -12,7 +12,7 @@ One page: what exists, what the offline suite proves, what nobody has verified y
 - Sign-in drift check: both jobs that run an agent stop before it when `agents` / `harness` changed since the install (`sign-in-check`).
 - Deploy approval: `deploy.approval: environment` (default; `deploy-gate` refuses an environment without required reviewers) or `label` (`factory:deploy-approved`, stage `await-deploy-approval`; weaker).
 - NOT built from the 2026-12-10 design: the OpenCode adapter, local runs, fallback between `agents` entries, `approvals.secondPerson`.
-- Owner runbooks: `acceptance/phase1.md` (Claude Code), `acceptance/phase1b.md` (Copilot); both NOT YET EXECUTED, results templates empty.
+- Owner runbooks: `acceptance/phase1.md` (Claude Code), `acceptance/phase1b.md` (Copilot); neither executed to completion (`phase1-results.md` is partly filled, the Copilot one is empty).
 - Cursor: DEFERRED (owner decision). Official docs were unreachable; `getAdapter('cursor')` refuses with `adapter not implemented: cursor`. Research and the verification checklist: `docs/harness-research/cursor.md`.
 
 ## What is tested offline
