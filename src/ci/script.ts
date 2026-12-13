@@ -382,6 +382,19 @@ function outputCheck(transient: readonly string[]): string {
   return `${parse}const T=${list},tr=(x)=>T.includes(x.type);if(o.length===0||tr(o[o.length-1])||o.some((x)=>!tr(x)&&(${marker})))process.exit(1)`;
 }
 
+/**
+ * Prints why a run was bad: the error fields of its events (or the unparsed output). The text comes from the agent and
+ * its provider, so each line is prefixed and short, with workflow-command markers and control characters blanked.
+ * Registered secrets are masked by GitHub.
+ */
+const REPORT_ERROR = String.raw`const t=require("fs").readFileSync(process.argv[1],"utf8");const say=(s)=>console.log("agent: "+String(s).replace(/##\[|::|[\u0000-\u001f]/g," ").slice(0,600));let o;try{o=[JSON.parse(t)]}catch{o=t.split("\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));if(!t.trim())say("no output");else if(!o.length)say("output was not JSON: "+t);else{const b=o.filter((x)=>x.is_error===true||x.type==="error"||x.level==="error"||x.status==="error"||x.error);if(!b.length)say("no error event; the last event was "+JSON.stringify(o[o.length-1].type));for(const x of b.slice(-5))say(JSON.stringify({type:x.type,subtype:x.subtype,status:x.status,error:x.error,errors:x.errors,result:x.is_error?x.result:undefined}))}`;
+
+/**
+ * What the agent did in a run that left the stage where it was (no error to report): its tool calls with their status,
+ * then its last words. Bounded and made safe for the log like REPORT_ERROR.
+ */
+const REPORT_ACTIONS = String.raw`const t=require("fs").readFileSync(process.argv[1],"utf8");const say=(s)=>console.log("agent: "+String(s).replace(/##\[|::|[\u0000-\u001f]/g," ").slice(0,300));let o;try{o=[JSON.parse(t)]}catch{o=t.split("\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));const what=(i)=>i?i.command||i.path||i.filePath||i.file_path||i.name||JSON.stringify(i):"";const c=[];let last="";for(const x of o){const p=x.part;if(x.type==="tool_use"&&p&&p.state)c.push(p.tool+" "+p.state.status+" "+what(p.state.input)+(p.state.error?" -> "+p.state.error:""));if(x.type==="text"&&p&&p.text)last=p.text;for(const d of x.permission_denials||[])c.push(d.tool_name+" refused "+what(d.tool_input));if(typeof x.result==="string")last=x.result}for(const l of c.slice(-40))say(l);say("said: "+(last||"nothing"))`;
+
 function prelude(command: string, head = '', projectCommands: string[] = [], transient: readonly string[] = []): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommands.map((c) => JSON.stringify(c)).join(', '));
@@ -988,6 +1001,10 @@ deploy_tree_ok() {
 }
 comment() {
   COMMENTED=1
+  # To the log too: before the spec's pull request exists there is nowhere else to say why the run stopped.
+  local m="\${1//[$'\\r\\n']/ }"
+  m="\${m//::/ }"
+  printf 'factory: %s\\n' "\${m//##\\[/ }"
   if [ -n "$PR" ]; then gh pr comment "$PR" --body "$1" || echo "::warning::could not post PR comment"; fi
 }
 # Git-side state the agent could abuse. Always cleaned; returns 1 if a forbidden file was present.
@@ -1334,6 +1351,7 @@ remote_settled() {
 run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why
   result="$RUNS/run-$ITER-$stage.json"
+  LAST_RESULT="$result"
   guard_before || return 1
   export FACTORY_STAGE="$stage"
   FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: $FACTORY_TICKET. Facts: $FACTS. Shell rules: only listed commands are allowed. Run one command per shell call, as the skill writes it, with no ; && || or pipes, and read files with your file tools. A denied call means that command line is not allowed; it does not mean the shell is unavailable, so run the allowed commands one at a time. Apart from the git, gh and factory CLI commands the skill writes, the only project commands you may run are: $PROJECT_COMMANDS. The plan and the build must not rely on any other project command, such as another package script or tool."
@@ -1356,6 +1374,10 @@ run_harness() {
   if [ "$rc" -ne 0 ]; then bad=1; fi
   # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
   if ! node -e '${outputCheck(transient)}' "$result" 2> /dev/null; then bad=1; fi
+  if [ "$bad" -ne 0 ]; then
+    echo "::error::the $stage agent run failed (exit status $rc); what it reported follows"
+    node -e '${REPORT_ERROR}' "$result" 2> /dev/null || echo "agent: no readable output"
+  fi
   if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
     if [ "$bad" -eq 0 ] && [ "$viol" -eq 0 ]; then
       echo "::error::cost record failed after a successful run"
@@ -1588,6 +1610,7 @@ for i in 1 2 3 4 5 6; do
   esac
   if [ "$STAGE" = "$LAST" ]; then
     echo "::error::stage $STAGE repeated without progress"
+    node -e '${REPORT_ACTIONS}' "$LAST_RESULT" 2> /dev/null || echo "agent: no readable output"
     comment "Factory stopped: stage $STAGE did not advance after a run."
     FAILED=1
     break

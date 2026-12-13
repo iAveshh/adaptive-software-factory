@@ -870,3 +870,97 @@ describe('workflow size', () => {
     expect(() => renderWorkflow(config, big)).toThrow(/500 KB/);
   });
 });
+
+describe('a failed agent run says why', () => {
+  const run = harnessStep('run')['run'] as string;
+  /** Runs the rendered reporter on a result file, as the step does after a bad run. */
+  const report = (out: string): string => {
+    const m = /(node -e '[^']*') "\$result" 2> \/dev\/null \|\| echo "agent: no readable output"/.exec(run);
+    expect(m, 'agent error reporter').not.toBeNull();
+    const d = mkdtempSync(join(tmpdir(), 'why-'));
+    writeFileSync(join(d, 'r.jsonl'), out);
+    return execFileSync('bash', ['-c', `${m![1]} "$1"`, 'x', join(d, 'r.jsonl')], { encoding: 'utf8' });
+  };
+  it('names the error an event carries', () => {
+    const out = report('{"type":"step_start"}\n{"type":"error","error":{"name":"provider.auth","message":"invalid x-api-key","status":401}}\n');
+    for (const s of ['provider.auth', 'invalid x-api-key', '401']) expect(out).toContain(s);
+    expect(out).not.toContain('step_start');
+  });
+  it('shows the text of a Claude error result', () => {
+    expect(report('{"type":"result","is_error":true,"result":"API Error: 400 credit balance is too low"}')).toContain('credit balance is too low');
+  });
+  it('shows output that is not JSON, and says when there is none', () => {
+    expect(report('Error: model not found\n')).toContain('model not found');
+    expect(report('')).toContain('no output');
+  });
+  it('cannot issue a workflow command, and stays short', () => {
+    for (const out of ['::add-mask::a ##[set-output name=x]b\n', JSON.stringify({ type: 'error', error: `\n::stop-commands::t\r##[group]${'y'.repeat(5000)}` })]) {
+      const lines = report(out).split('\n').filter((l) => l !== '');
+      for (const l of lines) {
+        expect(l.startsWith('agent: '), l).toBe(true);
+        expect(l).not.toMatch(/::|##\[|\r/);
+        expect(l.length).toBeLessThan(700);
+      }
+    }
+  });
+  it('is in the deploy job too, after the status line', () => {
+    for (const job of ['run', 'deploy']) expect(harnessStep(job)['run']).toContain('the $stage agent run failed (exit status $rc)');
+  });
+});
+
+describe('a factory stop is never silent', () => {
+  const run = harnessStep('run')['run'] as string;
+  /** The rendered `comment` function, run with no pull request (the draft-spec case). */
+  const say = (msg: string): string => {
+    const fn = /^comment\(\) \{\n[\s\S]*?\n\}$/m.exec(run)?.[0];
+    expect(fn, 'comment function').toBeDefined();
+    return execFileSync('bash', ['-c', `PR=""\n${fn}\ncomment "$1"`, 'x', msg], { encoding: 'utf8' });
+  };
+  it('writes the reason to the log when there is no pull request', () => {
+    expect(say('Factory stopped: protected files differ from the default branch.')).toBe('factory: Factory stopped: protected files differ from the default branch.\n');
+  });
+  it('cannot be turned into a workflow command', () => {
+    const out = say('a\r\n::add-mask::b ##[group]c');
+    expect(out.split('\n').filter((l) => l !== '')).toHaveLength(1);
+    expect(out).not.toMatch(/::|##\[|\r/);
+  });
+});
+
+describe('a stage that does not advance shows what the agent did', () => {
+  const run = harnessStep('run')['run'] as string;
+  const report = (out: string): string => {
+    const m = /(node -e '[^']*') "\$LAST_RESULT" 2> \/dev\/null/.exec(run);
+    expect(m, 'agent action reporter').not.toBeNull();
+    const d = mkdtempSync(join(tmpdir(), 'did-'));
+    writeFileSync(join(d, 'r.jsonl'), out);
+    return execFileSync('bash', ['-c', `${m![1]} "$1"`, 'x', join(d, 'r.jsonl')], { encoding: 'utf8' });
+  };
+  const tool = (name: string, state: Obj): string => JSON.stringify({ type: 'tool_use', part: { tool: name, state } });
+  it('lists OpenCode tool calls with their status and refusal, and the last text', () => {
+    const out = report([
+      tool('read', { status: 'completed', input: { path: '/tmp/ticket.md' } }),
+      tool('shell', { status: 'error', input: { command: 'date' }, error: 'Permission denied: shell' }),
+      JSON.stringify({ type: 'text', part: { text: 'I could not store the spec.' } }),
+    ].join('\n'));
+    expect(out).toContain('agent: read completed /tmp/ticket.md');
+    expect(out).toContain('agent: shell error date -> Permission denied: shell');
+    expect(out).toContain('agent: said: I could not store the spec.');
+  });
+  it('shows a Claude result and its refused calls', () => {
+    const out = report(JSON.stringify({ type: 'result', result: 'Done.', permission_denials: [{ tool_name: 'Bash', tool_input: { command: 'date' } }] }));
+    expect(out).toContain('agent: Bash refused date');
+    expect(out).toContain('agent: said: Done.');
+  });
+  it('cannot issue a workflow command, and is bounded', () => {
+    const lines = report(Array.from({ length: 200 }, () => tool('shell', { status: 'completed', input: { command: `\n::stop-commands::t ##[group]${'y'.repeat(2000)}` } })).join('\n')).split('\n').filter((l) => l !== '');
+    expect(lines.length).toBeLessThanOrEqual(41);
+    for (const l of lines) {
+      expect(l.startsWith('agent: '), l).toBe(true);
+      expect(l).not.toMatch(/::|##\[|\r/);
+      expect(l.length).toBeLessThan(400);
+    }
+  });
+  it('is called where the run stops for lack of progress', () => {
+    expect(run).toMatch(/repeated without progress"\n\s+node -e '/);
+  });
+});
