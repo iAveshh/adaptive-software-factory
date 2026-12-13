@@ -46,7 +46,7 @@ agents:                        # exactly one entry
 
 Store a secret with `gh secret set <NAME> --repo <owner>/<repo>` (it prompts for the value; do not put the value on the command line). The install prints the exact secret name as a `next:` line. The workflow refuses to start the agent while that secret is empty.
 
-Only `anthropic-key` and `openrouter-key` with Claude Code have run against a real provider (`openrouter-key` for the early stages only; `acceptance/phase1-results.md`). Each is written from vendor documentation; the checks are rows in `acceptance/phase1.md`, `acceptance/phase1b.md` and `acceptance/phase1c.md`. OpenCode has run only against version 2.5.1 with a local mock model (`acceptance/phase1c-results.md`), never with a real provider.
+Against a real provider these have run: `anthropic-key` and `claude-licence` (spec stage only) with Claude Code, `openrouter-key` with Claude Code (early stages only) and `anthropic-key` with OpenCode (`acceptance/phase1-results.md`, `acceptance/phase1c-results.md`). Each is written from vendor documentation; the checks are rows in `acceptance/phase1.md`, `acceptance/phase1b.md` and `acceptance/phase1c.md`.
 
 **Shared-licence warning.** `claude-licence` and `copilot-licence` are one person's licence paying for every run on the repository, whoever opened the ticket. On a repository more than one person uses, prefer an organisation credential (an API key or `copilot-org`), and check that the licence terms allow this use. On your own repository it is your choice. The install warns for both.
 
@@ -90,7 +90,7 @@ node dist/factory.mjs install --harness claude-code --target <client-repo> --cli
 
 `--auth <kind>` and `--model <id>` choose the sign-in the new `factory.yaml` is written with (default: `anthropic-key` for `claude-code` and `opencode`, `copilot-licence` for `copilot`). They only apply when the file is created: an existing `factory.yaml` is never modified, and a flag that differs from it is refused. To change the sign-in later, edit `factory.yaml`, then re-run the install so the workflow is rendered again (the workflow refuses to run the agent until you do; see "Sign-in options"). If the install reports the workflow as `skipped` because of local edits, merge it by hand or use `--force`.
 
-`openai-compatible` cannot be scaffolded. Run the install with `--harness copilot` (OpenCode supports it too, see "Sign-in options", but has run only with a local mock model) and without `--auth`, replace the `agents` entry in `factory.yaml` by hand, then re-run the install with `--harness copilot`:
+`openai-compatible` cannot be scaffolded. Run the install with `--harness copilot` (OpenCode supports it too, see "Sign-in options", but that sign-in has run only with a local mock model) and without `--auth`, replace the `agents` entry in `factory.yaml` by hand, then re-run the install with `--harness copilot`:
 
 ```yaml
 agents:
@@ -127,7 +127,7 @@ What it does:
 
 ## Using OpenCode
 
-`--harness opencode` installs the OpenCode adapter (sign-ins: see "Sign-in options"; research and open items: `docs/harness-research/opencode.md`; every open assumption is a step-0 row in `acceptance/phase1c.md`). It has run only against OpenCode 2.5.1 with a local mock model (step 0, recorded in `acceptance/phase1c-results.md`), never with a real model or in CI: do not onboard a real client before the rest of that runbook is executed and recorded.
+`--harness opencode` installs the OpenCode adapter (sign-ins: see "Sign-in options"; research and open items: `docs/harness-research/opencode.md`; every open assumption is a step-0 row in `acceptance/phase1c.md`). With OpenCode 2.5.1 and `anthropic-key` it has taken one ticket to a sandbox deploy on GitHub (`acceptance/phase1c-results.md`); the failure, tamper and high-tier scenarios have not run: do not onboard a real client before the rest of that runbook is executed and recorded.
 
 1. **Install with a model.** `node dist/factory.mjs install --harness opencode --model anthropic/<model> --target <repo> --client "<name>"`. `--model` is required; without it the install stops. The default sign-in is `anthropic-key`: store `ANTHROPIC_API_KEY` as the repository secret.
 2. **Pin the CLI version.** The installer writes `version: "TODO-pin-the-version"` under `agents` in `factory.yaml` and prints a warning. Replace it with the exact OpenCode V2 version you tested, then re-run the install to re-render the workflow. Until then `validate-config` fails and the workflow would install `@opencode/cli@0.0.0`.

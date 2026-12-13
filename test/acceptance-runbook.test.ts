@@ -95,15 +95,18 @@ describe('acceptance runbook coverage', () => {
     for (const id of OC_IDS) expect(used.has(id), id).toBe(true);
   });
 
-  it('phase1c.md: every step-0 row and scenario cites a conformance guarantee, it is NOT YET EXECUTED, and only step 0 is recorded', () => {
+  it('phase1c.md: every step-0 row and scenario cites a conformance guarantee, it is NOT YET EXECUTED in full, and records step 0 and steps a to f', () => {
     const t = readFileSync('acceptance/phase1c.md', 'utf8');
     expect(t).toContain('NOT YET EXECUTED');
     expect(t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \(conformance: [a-g](,[a-g])*\) \|/.test(l))).toHaveLength(16 + 12);
     expect(t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \|/.test(l))).toEqual([]);
     const r = readFileSync('acceptance/phase1c-results.md', 'utf8');
     expect(r).toContain('NOT YET EXECUTED');
-    // the scenarios and prerequisites have not run: their rows stay empty
-    for (const l of r.split('\n').filter((x) => /^\| (0 |P1|[a-k]|[a-k][12]) /.test(x))) expect(l.split('|').slice(3, -1).every((c) => c.trim() === ''), l).toBe(true);
+    // steps a to f ran once; the other scenarios and the prerequisites have not: their rows stay empty
+    for (const l of r.split('\n').filter((x) => /^\| (0 |P1|[g-k]|k[12]) /.test(x))) expect(l.split('|').slice(3, -1).every((c) => c.trim() === ''), l).toBe(true);
+    const cells = Object.fromEntries(stepCells('acceptance/phase1c-results.md'));
+    expect(cells['a']![1], 'a: pushed without a pull request').toBe('Partial');
+    for (const step of ['b', 'c', 'd', 'e', 'f']) expect(cells[step]![1], step).toBe('Pass');
     // step 0 was run with a local mock model: every row has a result and evidence, and says what it ran against
     const rows = r.split('\n').filter((x) => /^\| 0\.\d+ /.test(x));
     expect(rows).toHaveLength(16);
