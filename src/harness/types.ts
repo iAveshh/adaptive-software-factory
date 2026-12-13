@@ -46,5 +46,10 @@ export interface HarnessAdapter {
   ciSetup?: string[] | ((config: FactoryConfig, ctx: { shellPrefixes: string[] }) => string[]);
   headless(prompt: string, opts: HeadlessOpts): { command: string; args: string[]; env: Record<string, string> };
   parseRun(stdout: string): { costUsd: number | null; raw: string; isError: boolean };
+  /**
+   * Output event `type`s that report one failed request the harness retries itself. The workflow's inline output check
+   * does not count them as errors unless one is the last event (the retries never recovered). Absent: none.
+   */
+  transientEventTypes?: readonly string[];
   installFiles(core: CoreBundle, config: FactoryConfig): InstallFile[];
 }

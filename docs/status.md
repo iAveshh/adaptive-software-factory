@@ -1,18 +1,18 @@
 # Status: Phase 1, Phase 1b, sign-in options and deploy approval
 
-One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do. Two real runs on a private repository each took one ticket from spec to a sandbox deploy with Claude Code and the `label` deploy approval (`anthropic-key`; `openrouter-key` for the early stages of the first run); the first needed fixes, the second, after them, went through in one pass; see `acceptance/phase1-results.md`. No other sign-in, and nothing on Copilot or OpenCode, has run against a real provider.
+One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do. Two real runs on a private repository each took one ticket from spec to a sandbox deploy with Claude Code and the `label` deploy approval (`anthropic-key`; `openrouter-key` for the early stages of the first run); the first needed fixes, the second, after them, went through in one pass; see `acceptance/phase1-results.md`. No other sign-in, and nothing on Copilot or OpenCode, has run against a real provider. OpenCode 2.5.1 itself was probed locally with a mock model (no real provider): `acceptance/phase1c-results.md`, step 0.
 
 ## What is built
 
 - Factory CLI (`src/cli`, bundled to `dist/factory.mjs`): config validation, risk classifier, gates and `next-stage`, evidence folder and verification, `evidence raise-tier`, trusted `run-tests`, checkpoints, deploy (command adapter, trusted step only), cost record, facts, hooks, third-party registry check, installer.
-- Harness adapters: `claude-code`, `copilot` and `opencode` (`IMPLEMENTED_HARNESSES` in `src/harness/index.ts`); the `opencode` adapter has never run against a real OpenCode. Core bundle: six skills (`factory-ship` was deleted; its reviewer request and human-steps comment are trusted workflow code) and the reviewer agent, written per harness by `installFiles`. The agent may call only `evidence write/verify` and `checkpoint record/check`.
+- Harness adapters: `claude-code`, `copilot` and `opencode` (`IMPLEMENTED_HARNESSES` in `src/harness/index.ts`); the `opencode` adapter has run only against OpenCode 2.5.1 with a local mock model (step 0 of `acceptance/phase1c.md`), never with a real model or in CI. Core bundle: six skills (`factory-ship` was deleted; its reviewer request and human-steps comment are trusted workflow code) and the reviewer agent, written per harness by `installFiles`. The agent may call only `evidence write/verify` and `checkpoint record/check`.
 - Workflow renderer (`src/ci/workflow.ts`, `src/ci/script.ts`): one generated `.github/workflows/factory.yml` with the guard (protected-path identity, chmod lock that fails closed with an exit-trap unlock, rewind of the run's own branch), the effective risk tier re-derived every iteration, trusted evidence persistence across jobs (plus an evidence artifact), the trusted test run, human gates incl. the high-tier reviewer, and a deploy job whose deploy runs in a trusted step in the protected environment. See `docs/workflow.md`.
 - Installer: idempotent, merges client files around managed blocks, writes CODEOWNERS for every protected path.
 - Sign-in options (`agents[0].auth`, `install --auth/--model`): `anthropic-key`, `claude-licence`, `openrouter-key` (Claude Code); `copilot-licence`, `copilot-org`, `openrouter-key`, `openai-compatible` (Copilot); `anthropic-key`, `openrouter-key`, `openai-compatible` (OpenCode). Table: `docs/onboarding.md`, "Sign-in options".
 - Sign-in drift check: both jobs that run an agent stop before it when `agents` / `harness` changed since the install (`sign-in-check`).
 - Deploy approval: `deploy.approval: environment` (default; `deploy-gate` refuses an environment without required reviewers) or `label` (`factory:deploy-approved`, stage `await-deploy-approval`; weaker).
 - NOT built from the 2026-12-10 design: local runs, fallback between `agents` entries, `approvals.secondPerson`.
-- Owner runbooks: `acceptance/phase1.md` (Claude Code), `acceptance/phase1b.md` (Copilot), `acceptance/phase1c.md` (OpenCode); none executed to completion (`phase1-results.md` is partly filled, the Copilot and OpenCode ones are empty). OpenCode: V2 only, no advisor, no hooks, no cost figure; the `opencode-key` and `copilot-licence` sign-ins are not supported yet.
+- Owner runbooks: `acceptance/phase1.md` (Claude Code), `acceptance/phase1b.md` (Copilot), `acceptance/phase1c.md` (OpenCode); none executed to completion (`phase1-results.md` is partly filled, the Copilot one is empty, the OpenCode one records only step 0 from a local mock-model probe). OpenCode: V2 only, no advisor, no hooks, no cost figure; the `opencode-key` and `copilot-licence` sign-ins are not supported yet.
 - Cursor: DEFERRED (owner decision). Official docs were unreachable; `getAdapter('cursor')` refuses with `adapter not implemented: cursor`. Research and the verification checklist: `docs/harness-research/cursor.md`.
 
 ## What is tested offline
@@ -53,19 +53,9 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Hook payload and matcher support (no Copilot hooks installed) | `cp-hooks` | phase1b 0.13, 0.21 |
 | Copilot on another provider's key (bring your own key) | `cp-byok` | phase1b 0.23 |
 | Copilot billed to the organisation through the job token | `cp-org-token` | phase1b 0.24 |
-| OpenCode V2 rule and key names | `oc-v2-schema` | phase1c 0.1 |
-| Built-in allow base against last-match-wins and `ask` | `oc-base-rule` | phase1c 0.2 |
-| `edit` resource path form (relative or absolute) | `oc-edit-path-form` | phase1c 0.3 |
-| `tool.use` policy syntax | `oc-policy-syntax` | phase1c 0.4 |
-| `permissions` arrays merged or replaced across config files | `oc-merge` | phase1c 0.5 |
-| `/etc/opencode` documented as the highest-precedence config (the protected-path guard stays the enforcement) | `oc-managed-dir` | phase1c 0.6 |
+| `/etc/opencode` precedence: documented highest, probably the lowest for `permissions` in 2.5.1 (the policies and the protected-path guard are the enforcement) | `oc-managed-dir` | phase1c 0.6 |
 | `update: "disable"` read from the global config only; may be ignored in `/etc/opencode` | `oc-update-scope` | phase1c 0.7 |
-| npm package `@opencode/cli` and the `@<version>` pin | `oc-npm-pkg` | phase1c 0.8 |
-| `opencode service set disabled true` and private servers | `oc-service` | phase1c 0.9 |
-| `opencode run --format json`; model chosen by the config | `oc-run-flags` | phase1c 0.10 |
-| JSON output schema, errors, exit codes of `opencode run` | `oc-output-schema` | phase1c 0.11 |
 | `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY` read without a `providers` block | `oc-provider-env` | phase1c 0.12 |
-| Custom OpenAI-compatible provider shape | `oc-compat-provider` | phase1c 0.13 |
 | Credential variables for `opencode-key` and `copilot-licence` (both refused until known) | `oc-credential-vars` | phase1c 0.14 |
 | `gh pr edit --remove-label` errors on an unknown label | `cc-unknown-label` | phase1 0.xxi |
 | Cursor CLI, hooks, everything | (none, no adapter) | not applicable, DEFERRED (owner decision) |
@@ -76,11 +66,11 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 0b. Update an existing install: re-run the install; where GitHub refuses required reviewers (observed on one private repository; which plans is `cc-env-plans`, below) set `deploy.approval: label` and create `factory:deploy-approved`; remove the agent secret from `deploy.secrets` if listed (`docs/onboarding.md`, "Updating").
 1. Run `acceptance/phase1.md` end to end (step 0, then steps a to k2) and fill `acceptance/phase1-results.md`.
 2. Run `acceptance/phase1b.md` for Copilot the same way and fill `acceptance/phase1b-results.md`.
-2b. Run `acceptance/phase1c.md` for OpenCode the same way and fill `acceptance/phase1c-results.md`.
+2b. Run `acceptance/phase1c.md` for OpenCode the same way and fill `acceptance/phase1c-results.md` (step 0 was recorded from a local mock-model probe of 2.5.1; rows 0.6, 0.7, 0.12 and 0.14 and every scenario still need a real run).
 3. Pin the action SHAs: produce `actions.pins.json` and install with `--pins` (`docs/onboarding.md`, "Pin the actions to commit SHAs"). Tags are accepted only as a placeholder.
 4. Claude Code license and terms review for running it in a client's CI before the first client install.
 5. Copilot: choose and test one CLI version, set it as `agents[0].version` (or the older `harnessVersion`) in `factory.yaml`, re-run the install to re-render the workflow.
-5b. OpenCode: choose and test one OpenCode CLI version (V2), set it as `agents[0].version` in `factory.yaml`, re-run the install to re-render the workflow. Until `acceptance/phase1c.md` step 0 is recorded, OpenCode is not fit for a real client.
+5b. OpenCode: choose and test one OpenCode CLI version (V2), set it as `agents[0].version` in `factory.yaml`, re-run the install to re-render the workflow. Until `acceptance/phase1c.md` has run with a real model (step 0's open rows and the scenarios), OpenCode is not fit for a real client.
 6. Decide Cursor: stay deferred, or complete the checklist in `docs/harness-research/cursor.md` and commission an adapter.
 7. Keep the third-party registry fresh (see the 180-day rule below).
 
@@ -118,6 +108,6 @@ The design spec (`docs/superpowers/specs/2026-12-09-adaptive-software-factory-de
 - `claude-licence` and `copilot-licence` make one person's licence pay for every run on the repository.
 - 180-day registry rule: a third-party registry entry not re-reviewed within 180 days fails `third-party check` and blocks install and `validate-config`. Someone must re-read the license and changes and update `reviewedAt` on schedule.
 - Phase 1 deploys the PR branch to a staging or sandbox environment. Post-merge production deployment is out of scope.
-- OpenCode has not run at all: its rule syntax, merge behaviour and output format are read from documentation only (table above). It has no hooks, no advisor and no cost figure; the deny rules, the policies and the workflow guard are its enforcement.
+- OpenCode has run only against 2.5.1 with a local mock model. Its config files merge: a repository's `opencode.json` or `.opencode/agents/*.md` could re-allow what the permissions deny, and /etc is probably the lowest precedence for `permissions`. Only the policies bind against the repository; the protected-path guard (it refuses to run when those files differ from the default branch and rewinds an agent's change to them) is the control. A `>` is refused in shell commands except inside the final quoted argument of the factory's text commands. It has no hooks, no advisor and no cost figure.
 - Deny and allow rule matching in both CLIs is partly unverified (table above); the workflow guard is the backstop and is the only enforcement for Copilot.
 - superpowers is referenced, not installed: skills say "where available" and fall back to inline steps; `third-party.json` keeps the reviewed entry, but it is not in the shipped bill of materials (`SHIPPED_ENTRIES`, the scaffold, `MANIFEST.json`).

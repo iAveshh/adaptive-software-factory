@@ -74,7 +74,12 @@ describe('acceptance runbook coverage', () => {
     for (const t of tables) for (const m of t.matchAll(/`((?:cc|cp|oc)-[a-z0-9-]+)`/g)) expect(used.has(m[1]!), m[1]).toBe(true);
   });
 
-  const OC_IDS = ['oc-v2-schema', 'oc-base-rule', 'oc-edit-path-form', 'oc-policy-syntax', 'oc-merge', 'oc-managed-dir', 'oc-update-scope', 'oc-npm-pkg', 'oc-service', 'oc-run-flags', 'oc-output-schema', 'oc-provider-env', 'oc-compat-provider', 'oc-credential-vars'];
+  /**
+   * The OpenCode ids still open. The others (oc-v2-schema, oc-base-rule, oc-edit-path-form, oc-policy-syntax, oc-merge,
+   * oc-npm-pkg, oc-service, oc-run-flags, oc-output-schema, oc-compat-provider) were confirmed on OpenCode 2.5.1 with a
+   * local mock model, or refuted and fixed, and are recorded in phase1c-results.md.
+   */
+  const OC_IDS = ['oc-managed-dir', 'oc-update-scope', 'oc-provider-env', 'oc-credential-vars'];
 
   it('phase1c.md has one mapping row per oc- id, and the OpenCode research Open items list exactly those ids', () => {
     const inTable = [...tables[2]!.matchAll(/^\| [^|]*\| ids `(oc-[a-z0-9-]+)`/gm)].map((m) => m[1]!).sort();
@@ -90,15 +95,32 @@ describe('acceptance runbook coverage', () => {
     for (const id of OC_IDS) expect(used.has(id), id).toBe(true);
   });
 
-  it('phase1c.md: every step-0 row and scenario cites a conformance guarantee, it is NOT YET EXECUTED, and its results stay empty', () => {
+  it('phase1c.md: every step-0 row and scenario cites a conformance guarantee, it is NOT YET EXECUTED, and only step 0 is recorded', () => {
     const t = readFileSync('acceptance/phase1c.md', 'utf8');
     expect(t).toContain('NOT YET EXECUTED');
     expect(t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \(conformance: [a-g](,[a-g])*\) \|/.test(l))).toHaveLength(16 + 12);
     expect(t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \|/.test(l))).toEqual([]);
     const r = readFileSync('acceptance/phase1c-results.md', 'utf8');
     expect(r).toContain('NOT YET EXECUTED');
-    for (const l of r.split('\n').filter((x) => /^\| (0\.|P1|[a-k]|[a-k][12]) /.test(x))) expect(l.split('|').slice(3, -1).every((c) => c.trim() === ''), l).toBe(true);
-    expect(r.split('\n').filter((x) => /^\| 0\.\d+ /.test(x))).toHaveLength(16);
+    // the scenarios and prerequisites have not run: their rows stay empty
+    for (const l of r.split('\n').filter((x) => /^\| (0 |P1|[a-k]|[a-k][12]) /.test(x))) expect(l.split('|').slice(3, -1).every((c) => c.trim() === ''), l).toBe(true);
+    // step 0 was run with a local mock model: every row has a result and evidence, and says what it ran against
+    const rows = r.split('\n').filter((x) => /^\| 0\.\d+ /.test(x));
+    expect(rows).toHaveLength(16);
+    for (const l of rows) {
+      const [result, evidence, updated] = l.split('|').slice(3, 6).map((c) => c.trim());
+      expect(result, l).not.toBe('');
+      expect(evidence, l).not.toBe('');
+      expect(updated, l).not.toBe('');
+      expect(result, l).toMatch(/2\.5\.1|NOT TESTABLE/);
+    }
+    // a row that is not fully confirmed keeps its tag; a removed tag belongs to a confirmed (or fixed) row
+    const open = rows.filter((l) => /^(NOT TESTABLE|PARTLY)/.test(l.split('|')[3]!.trim()));
+    expect(open.map((l) => l.split('|')[1]!.trim())).toEqual(['0.6', '0.7', '0.12', '0.14']);
+    for (const l of rows) {
+      for (const m of l.matchAll(/`(oc-[a-z0-9-]+)` (removed|kept)/g)) expect(OC_IDS.includes(m[1]!), `${m[1]} ${m[2]}`).toBe(m[2] === 'kept');
+    }
+    for (const l of open) expect(l, l).toMatch(/`oc-[a-z0-9-]+` kept/);
   });
 
   it('phase1.md step 0 has the git-x-y bare-command rows 0.xv-1..3', () => {

@@ -432,6 +432,39 @@ describe('opencode workflow', () => {
     }
     expect((w['jobs']['run'].steps as Obj[]).find((x) => x['id'] === 'harness-setup')).toBeDefined();
   });
+  it('the harness runs standalone with the model named and the hosted free models and catalog fetch off', () => {
+    for (const job of ['run', 'deploy']) {
+      const h = (w['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'harness')!;
+      expect(h['run']).toContain('opencode run --standalone --format json --model anthropic/claude-haiku-5-5 "$FACTORY_PROMPT"');
+      expect(h['env']['OPENCODE_DISABLE_FREE_MODELS']).toBe('1');
+      expect(h['env']['OPENCODE_DISABLE_MODELS_FETCH']).toBe('1');
+    }
+  });
+  /** Runs the run step's inline output check on a result file: 0 when the run's output is accepted. */
+  const inlineCheck = (run: string, out: string): number | null => {
+    const m = /if ! (node -e '[^']*') "\$result" 2> \/dev\/null; then bad=1; fi/.exec(run);
+    expect(m, 'inline output check').not.toBeNull();
+    const d = mkdtempSync(join(tmpdir(), 'oc-check-'));
+    writeFileSync(join(d, 'r.jsonl'), out);
+    return spawnSync('bash', ['-c', `${m![1]} "$1"`, 'x', join(d, 'r.jsonl')]).status;
+  };
+  const RETRY = '{"type":"retry","attempt":2,"error":{"type":"provider.internal","message":"mock error 500","status":500}}';
+  const OK = '{"type":"step_start","part":{}}\n{"type":"text","part":{"text":"done"}}\n{"type":"step_finish","part":{"reason":"stop"}}\n';
+  it('the inline output check accepts an OpenCode run that retried a request and then finished', () => {
+    const run = (w['jobs']['run'].steps as Obj[]).find((x) => x['id'] === 'harness')!['run'] as string;
+    expect(inlineCheck(run, OK)).toBe(0);
+    expect(inlineCheck(run, `${RETRY}\n${OK}`)).toBe(0);
+    expect(inlineCheck(run, `${OK}${RETRY}\n`)).toBe(1);
+    expect(inlineCheck(run, `${RETRY}\n{"type":"error","error":{"type":"provider.auth","status":401}}\n`)).toBe(1);
+    expect(inlineCheck(run, `${OK}{"type":"x","error":"boom"}\n`)).toBe(1);
+    expect(inlineCheck(run, '')).toBe(1);
+    expect(inlineCheck(run, 'not json')).toBe(1);
+  });
+  it('other harnesses keep the strict inline check (a retry line still fails them)', () => {
+    const run = harnessStep('run')['run'] as string;
+    expect(inlineCheck(run, `${RETRY}\n${OK}`)).toBe(1);
+    expect(run).not.toContain('"retry"');
+  });
   it('the harness step env holds exactly one secret reference', () => {
     for (const job of ['run', 'deploy']) {
       const h = (w['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'harness')!;

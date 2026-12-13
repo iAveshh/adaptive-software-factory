@@ -46,7 +46,7 @@ agents:                        # exactly one entry
 
 Store a secret with `gh secret set <NAME> --repo <owner>/<repo>` (it prompts for the value; do not put the value on the command line). The install prints the exact secret name as a `next:` line. The workflow refuses to start the agent while that secret is empty.
 
-Only `anthropic-key` and `openrouter-key` with Claude Code have run against a real provider (`openrouter-key` for the early stages only; `acceptance/phase1-results.md`). Each is written from vendor documentation; the checks are rows in `acceptance/phase1.md`, `acceptance/phase1b.md` and `acceptance/phase1c.md`. Nothing has run against a real OpenCode.
+Only `anthropic-key` and `openrouter-key` with Claude Code have run against a real provider (`openrouter-key` for the early stages only; `acceptance/phase1-results.md`). Each is written from vendor documentation; the checks are rows in `acceptance/phase1.md`, `acceptance/phase1b.md` and `acceptance/phase1c.md`. OpenCode has run only against version 2.5.1 with a local mock model (`acceptance/phase1c-results.md`), never with a real provider.
 
 **Shared-licence warning.** `claude-licence` and `copilot-licence` are one person's licence paying for every run on the repository, whoever opened the ticket. On a repository more than one person uses, prefer an organisation credential (an API key or `copilot-org`), and check that the licence terms allow this use. On your own repository it is your choice. The install warns for both.
 
@@ -90,7 +90,7 @@ node dist/factory.mjs install --harness claude-code --target <client-repo> --cli
 
 `--auth <kind>` and `--model <id>` choose the sign-in the new `factory.yaml` is written with (default: `anthropic-key` for `claude-code` and `opencode`, `copilot-licence` for `copilot`). They only apply when the file is created: an existing `factory.yaml` is never modified, and a flag that differs from it is refused. To change the sign-in later, edit `factory.yaml`, then re-run the install so the workflow is rendered again (the workflow refuses to run the agent until you do; see "Sign-in options"). If the install reports the workflow as `skipped` because of local edits, merge it by hand or use `--force`.
 
-`openai-compatible` cannot be scaffolded. Run the install with `--harness copilot` (OpenCode supports it too, see "Sign-in options", but has never run against a real OpenCode) and without `--auth`, replace the `agents` entry in `factory.yaml` by hand, then re-run the install with `--harness copilot`:
+`openai-compatible` cannot be scaffolded. Run the install with `--harness copilot` (OpenCode supports it too, see "Sign-in options", but has run only with a local mock model) and without `--auth`, replace the `agents` entry in `factory.yaml` by hand, then re-run the install with `--harness copilot`:
 
 ```yaml
 agents:
@@ -127,12 +127,12 @@ What it does:
 
 ## Using OpenCode
 
-`--harness opencode` installs the OpenCode adapter (sign-ins: see "Sign-in options"; research and open items: `docs/harness-research/opencode.md`; every open assumption is a step-0 row in `acceptance/phase1c.md`). NOTHING has run against a real OpenCode: do not onboard a real client before that runbook is executed and recorded in `acceptance/phase1c-results.md`.
+`--harness opencode` installs the OpenCode adapter (sign-ins: see "Sign-in options"; research and open items: `docs/harness-research/opencode.md`; every open assumption is a step-0 row in `acceptance/phase1c.md`). It has run only against OpenCode 2.5.1 with a local mock model (step 0, recorded in `acceptance/phase1c-results.md`), never with a real model or in CI: do not onboard a real client before the rest of that runbook is executed and recorded.
 
 1. **Install with a model.** `node dist/factory.mjs install --harness opencode --model anthropic/<model> --target <repo> --client "<name>"`. `--model` is required; without it the install stops. The default sign-in is `anthropic-key`: store `ANTHROPIC_API_KEY` as the repository secret.
 2. **Pin the CLI version.** The installer writes `version: "TODO-pin-the-version"` under `agents` in `factory.yaml` and prints a warning. Replace it with the exact OpenCode V2 version you tested, then re-run the install to re-render the workflow. Until then `validate-config` fails and the workflow would install `@opencode/cli@0.0.0`.
-3. **Files.** `.opencode/skills/<name>/SKILL.md`, `.opencode/agents/reviewer.md`, `opencode.json` (the limits: deny first, then narrow allows, then denies; protected like `factory.yaml`) and the `AGENTS.md` block. In CI the setup step also writes the same configuration to `/etc/opencode/opencode.json` with `sudo` and `{"update":"disable"}` to `~/.config/opencode/opencode.json`. The `/etc` file is documented as the highest-precedence config, but UNVERIFIED (`oc-managed-dir`, `oc-merge`; `acceptance/phase1c.md` rows 0.5 and 0.6), so the protected-path guard remains the enforcement and must not be relaxed on the strength of /etc alone.
-4. **Limits to accept.** No hooks (checkpoints rest on the skills' `checkpoint check` calls and the workflow guard, as for Copilot); no cost figure (`cost.json` is `{"costUsd":0,"reported":false}`); no advisor (checkpoints use the `reviewer` subagent); V2 only; `opencode-key` and `copilot-licence` not supported (above). Use ephemeral runners.
+3. **Files.** `.opencode/skills/<name>/SKILL.md`, `.opencode/agents/reviewer.md`, `opencode.json` (the limits: deny first, then narrow allows, then denies; protected like `factory.yaml`) and the `AGENTS.md` block. In CI the setup step also writes the same configuration to `/etc/opencode/opencode.json` with `sudo` and `{"update":"disable"}` to `~/.config/opencode/opencode.json`. OpenCode merges its config files: a repository's `opencode.json` or `.opencode/agents/*.md` could re-allow what the permissions deny, and the `/etc` file, documented as the highest precedence, is probably the lowest for permissions (`oc-managed-dir`, `acceptance/phase1c.md` row 0.6). Only the `policies` bind; the protected-path guard, which refuses to run when those files differ from the default branch and rewinds an agent's change to them, is the enforcement and must not be relaxed.
+4. **Limits to accept.** No hooks (checkpoints rest on the skills' `checkpoint check` calls and the workflow guard, as for Copilot); no cost figure (`cost.json` is `{"costUsd":0,"reported":false}`); no advisor (checkpoints use the `reviewer` subagent); a `>` in a shell command is refused unless it is inside the last quoted argument of a commit message, PR comment or checkpoint summary (the agent rewords or uses `--body-file`); V2 only; `opencode-key` and `copilot-licence` not supported (above). Use ephemeral runners.
 
 ## Fill in factory.yaml
 

@@ -305,8 +305,9 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
     });
     it('no workflow step executes the in-tree CLI; the trusted default-branch copy is used', () => {
       for (const r of runs()) {
-        // The allow-list entries of each adapter's config syntax, including the `"resource": "..."` rules of an OpenCode config.
-        const stripped = r.run.replace(/(Bash|shell)\(node \.factory\/factory\.mjs[^)]*\)/g, '').replace(/"resource": "node \.factory\/factory\.mjs[^"]*"/g, '');
+        // The allow-list entries of each adapter's config syntax, including the `"resource": "..."` rules (and `shell:` policy
+        // statements, whose patterns hold escaped quotes) of an OpenCode config.
+        const stripped = r.run.replace(/(Bash|shell)\(node \.factory\/factory\.mjs[^)]*\)/g, '').replace(/"resource": "(?:shell:)?node \.factory\/factory\.mjs(?:[^"\\]|\\.)*"/g, '');
         expect(stripped, r.where).not.toContain('node .factory/factory.mjs');
       }
       expect(stepsOf('run').find((s) => s['id'] === 'config')!['run']).toContain('factory-trusted.mjs');

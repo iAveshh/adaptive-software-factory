@@ -368,7 +368,21 @@ export function agentSecretCheck(envName: string, secretName: string): string {
   return `[ -n "\${${envName}:-}" ] || { echo "::error::secret ${secretName} is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }\n`;
 }
 
-function prelude(command: string, head = '', projectCommands: string[] = []): string {
+/**
+ * The inline check of a harness run's output: bad when no JSON object parses, or any object carries an error marker.
+ * `transient` names event types that report a retried request (OpenCode's `retry`): those are skipped unless one is the
+ * last object. With none, the check is the strict one every harness had.
+ */
+function outputCheck(transient: readonly string[]): string {
+  for (const t of transient) if (!/^[a-z_]+$/.test(t)) throw new Error(`invalid transient event type ${JSON.stringify(t)}`);
+  const marker = '(x.is_error===true||x.type==="error"||x.level==="error"||x.status==="error"||(typeof x.error==="string"&&x.error!=="")||(typeof x.error==="object"&&x.error!==null))';
+  const parse = 'const t=require("fs").readFileSync(process.argv[1],"utf8");let o;try{o=[JSON.parse(t)]}catch{o=t.split("\\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));';
+  if (transient.length === 0) return `${parse}if(o.length===0||o.some((x)=>${marker}))process.exit(1)`;
+  const list = JSON.stringify(transient);
+  return `${parse}const T=${list},tr=(x)=>T.includes(x.type);if(o.length===0||tr(o[o.length-1])||o.some((x)=>!tr(x)&&${marker}))process.exit(1)`;
+}
+
+function prelude(command: string, head = '', projectCommands: string[] = [], transient: readonly string[] = []): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommands.map((c) => JSON.stringify(c)).join(', '));
   return `set -euo pipefail
@@ -1341,7 +1355,7 @@ run_harness() {
   extract_trusted
   if [ "$rc" -ne 0 ]; then bad=1; fi
   # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
-  if ! node -e 'const t=require("fs").readFileSync(process.argv[1],"utf8");let o;try{o=[JSON.parse(t)]}catch{o=t.split("\\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));if(o.length===0||o.some((x)=>x.is_error===true||x.type==="error"||x.level==="error"||x.status==="error"||(typeof x.error==="string"&&x.error!=="")||(typeof x.error==="object"&&x.error!==null)))process.exit(1)' "$result" 2> /dev/null; then bad=1; fi
+  if ! node -e '${outputCheck(transient)}' "$result" 2> /dev/null; then bad=1; fi
   if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
     if [ "$bad" -eq 0 ] && [ "$viol" -eq 0 ]; then
       echo "::error::cost record failed after a successful run"
@@ -1460,9 +1474,9 @@ fi
  * verified code; the other await-* stages and done end the loop; deploy sets the job
  * output stage=deploy. A stage that repeats back to back made no progress and fails the job.
  */
-export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = []): string {
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], transient: readonly string[] = []): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
-  return `${prelude(command, head, projectCommands)}
+  return `${prelude(command, head, projectCommands, transient)}
 ${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
 # Opens the pull request after intake (trusted; the agent never needs gh pr create). Fixed title and body only.
@@ -1661,8 +1675,8 @@ fi
 }
 
 /** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
-export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = []): string {
-  return `${prelude(command, head, projectCommands)}
+export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], transient: readonly string[] = []): string {
+  return `${prelude(command, head, projectCommands, transient)}
 ${SIGN_IN_CHECK}[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
 effective_tier
 evidence_times
