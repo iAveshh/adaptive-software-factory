@@ -46,7 +46,7 @@ agents:                        # exactly one entry
 
 Store a secret with `gh secret set <NAME> --repo <owner>/<repo>` (it prompts for the value; do not put the value on the command line). The install prints the exact secret name as a `next:` line. The workflow refuses to start the agent while that secret is empty.
 
-Only `anthropic-key` and `openrouter-key` with Claude Code have run against a real provider (`acceptance/phase1-results.md`). Each is written from vendor documentation; the checks are rows in `acceptance/phase1.md` and `acceptance/phase1b.md`.
+Only `anthropic-key` and `openrouter-key` with Claude Code have run against a real provider (`openrouter-key` for the early stages only; `acceptance/phase1-results.md`). Each is written from vendor documentation; the checks are rows in `acceptance/phase1.md`, `acceptance/phase1b.md` and `acceptance/phase1c.md`. Nothing has run against a real OpenCode.
 
 **Shared-licence warning.** `claude-licence` and `copilot-licence` are one person's licence paying for every run on the repository, whoever opened the ticket. On a repository more than one person uses, prefer an organisation credential (an API key or `copilot-org`), and check that the licence terms allow this use. On your own repository it is your choice. The install warns for both.
 
@@ -88,9 +88,9 @@ git -C <client-repo> status            # a clean checkout on a new branch, e.g. 
 node dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>
 ```
 
-`--auth <kind>` and `--model <id>` choose the sign-in the new `factory.yaml` is written with (default: `anthropic-key` for `claude-code`, `copilot-licence` for `copilot`). They only apply when the file is created: an existing `factory.yaml` is never modified, and a flag that differs from it is refused. To change the sign-in later, edit `factory.yaml`, then re-run the install so the workflow is rendered again (the workflow refuses to run the agent until you do; see "Sign-in options"). If the install reports the workflow as `skipped` because of local edits, merge it by hand or use `--force`.
+`--auth <kind>` and `--model <id>` choose the sign-in the new `factory.yaml` is written with (default: `anthropic-key` for `claude-code` and `opencode`, `copilot-licence` for `copilot`). They only apply when the file is created: an existing `factory.yaml` is never modified, and a flag that differs from it is refused. To change the sign-in later, edit `factory.yaml`, then re-run the install so the workflow is rendered again (the workflow refuses to run the agent until you do; see "Sign-in options"). If the install reports the workflow as `skipped` because of local edits, merge it by hand or use `--force`.
 
-`openai-compatible` cannot be scaffolded. Run the install with `--harness copilot` (the only harness that supports it) and without `--auth`, replace the `agents` entry in `factory.yaml` by hand, then re-run the install with `--harness copilot`:
+`openai-compatible` cannot be scaffolded. Run the install with `--harness copilot` (OpenCode supports it too, see "Sign-in options", but has never run against a real OpenCode) and without `--auth`, replace the `agents` entry in `factory.yaml` by hand, then re-run the install with `--harness copilot`:
 
 ```yaml
 agents:
@@ -144,7 +144,7 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 - `deploy.approval`: `environment` (default) or `label`; see "Deploy approval".
 - `deploy.command`: the scaffold's `echo "TODO..." && exit 1` fails loudly on purpose. Replace it with the real deploy command; set `deploy.environment` to the environment from the prerequisites.
 - `tiers.rules`: paths and labels that raise the risk tier (`low`, `medium`, `high`; default `medium`).
-- `agents`: see "Sign-in options"; for `copilot` also `version` (see "Using Copilot").
+- `agents`: see "Sign-in options"; for `copilot` and `opencode` also `version` (see "Using Copilot" and "Using OpenCode").
 - Leave `thirdParty` as installed; it records the bill of materials shipped.
 
 Then validate: `node .factory/factory.mjs validate-config` (run in the client repo; prints `ok`).

@@ -10,8 +10,9 @@ It fits each project through one file, `factory.yaml`: which agent runs, how it 
 
 Early. Read this before relying on it.
 
-- **Run on real GitHub once:** one ticket went from spec to a sandbox deploy on a private repository, with Claude Code and the `label` deploy approval. It needed several fixes along the way, and some of those fixes have only been tested locally since.
-- **Sign-ins tried for real:** `anthropic-key`, and `openrouter-key` with Claude Code (that run stopped part-way when the credit ran out). No other sign-in, and nothing on Copilot, has run against a real provider.
+- **Run on real GitHub twice:** two tickets each went from spec to a sandbox deploy on a private repository, with Claude Code and the `label` deploy approval. The first needed several fixes along the way; the second, after them, went through in one pass. Most of those fixes have now been seen working there; recording the cost of a failed run has only been tested locally.
+- **Sign-ins tried for real:** `anthropic-key`, and `openrouter-key` with Claude Code (that run stopped part-way when the credit ran out). No other sign-in, and nothing on Copilot or OpenCode, has run against a real provider.
+- **OpenCode:** the adapter exists but has never run against a real OpenCode.
 - **Everything else is tested against stand-ins** for GitHub and the agent tools. That proves the factory behaves as designed, not that real tools behave as assumed.
 - **Not yet exercised for real:** high-risk changes, the protected-environment approval, and recovery from a misbehaving agent.
 
@@ -57,7 +58,8 @@ Every change gets a tier from the paths it touches and its labels. The agent can
 | `factory.yaml` | your settings (written once, never overwritten) |
 | `.factory/factory.mjs` | the factory tool, a single file |
 | `.github/workflows/factory.yml` | the generated workflow |
-| `.claude/` or `.github/skills`, `.github/agents` | the stage instructions and reviewer, for Claude Code or Copilot |
+| `.claude/`, `.github/skills` and `.github/agents`, or `.opencode/` | the stage instructions and reviewer, for Claude Code, Copilot or OpenCode |
+| `opencode.json` | OpenCode only: the agent's permissions |
 | `AGENTS.md`, `CLAUDE.md`, `CODEOWNERS` | a managed block is added; your own content is kept |
 
 ## Quick start
@@ -91,7 +93,7 @@ node dist/factory.mjs install \
   --owner @your-username
 ```
 
-Add `--model <model-id>` to choose the model (a small model keeps trial runs cheap). For Copilot use `--harness copilot`.
+Add `--model <model-id>` to choose the model (a small model keeps trial runs cheap). For Copilot use `--harness copilot`. For OpenCode use `--harness opencode --model anthropic/<model-id>` (the model is required; never run against a real OpenCode).
 
 ### 3. Fill in `factory.yaml`
 
@@ -174,8 +176,11 @@ tiers:
 | `openai-compatible` | Copilot CLI | the name you set in `secret` | needs `baseUrl`, `secret`, `model` |
 | `copilot-licence` | Copilot CLI | `COPILOT_GITHUB_TOKEN` | token with only "Copilot Requests" |
 | `copilot-org` | Copilot CLI | none | billed to the organisation |
+| `anthropic-key` | OpenCode | `ANTHROPIC_API_KEY` | `model` must be an `anthropic/...` id |
+| `openrouter-key` | OpenCode | `OPENROUTER_API_KEY` | `model` must be an `openrouter/...` id |
+| `openai-compatible` | OpenCode | the name you set in `secret` | needs `baseUrl`, `secret`, `model` (no `/`) |
 
-Copilot also needs `version` (the exact CLI version you tested). After changing the agent or sign-in, run the install again and commit the workflow.
+Copilot and OpenCode also need `version` (the exact CLI version you tested). The OpenCode sign-ins, like the rest of that adapter, have never run against a real OpenCode. After changing the agent or sign-in, run the install again and commit the workflow.
 
 A personal licence token stored as a repository secret pays for **every** run on that repository, whoever opened the ticket. For a team, use an API key or `copilot-org`.
 
@@ -225,11 +230,12 @@ These behaviours are covered by the offline tests. Only the normal path has been
 
 ## What it does not do
 
-- **Not built yet:** an OpenCode agent, running a stage on your own machine with your own login, falling back to a second agent, and requiring a second person to approve. A [design draft](docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md) covers these.
+- **OpenCode is unproven:** it has never run against a real OpenCode, and `opencode-key` and `copilot-licence` are not supported on it.
+- **Not built yet:** running a stage on your own machine with your own login, falling back to a second agent, and requiring a second person to approve. A [design draft](docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md) covers these.
 - **Deferred:** Cursor.
 - **GitHub only.** No GitLab, Bitbucket or Azure DevOps.
 - **No production release flow.** It deploys the pull request branch to a staging or sandbox environment before merge. Do not point it at production.
-- **No cost figure on Copilot**, which does not report one.
+- **No cost figure on Copilot or OpenCode**: none is reported.
 - **No self-improvement loop yet** (planned as a later phase).
 
 ## Security model and limits
@@ -245,6 +251,7 @@ So:
 - Use **ephemeral runners** only.
 - **Read the diff** before approving, especially without branch protection or environment reviewers.
 - Copilot offers **weaker** restrictions on the agent than Claude Code.
+- OpenCode's restrictions are written from its documentation and have never run against a real OpenCode. It gets no hooks and no advisor.
 - With OpenRouter or another third-party endpoint, the job's GitHub token can reach that provider if the agent prints it.
 
 Full trust model: [`docs/workflow.md`](docs/workflow.md).
