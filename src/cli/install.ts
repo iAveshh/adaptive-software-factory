@@ -12,8 +12,8 @@ export async function installCmd(argv: string[]): Promise<number> {
     registry: { type: 'string' }, pins: { type: 'string' }, core: { type: 'string' },
   });
   const harness = required(v, 'harness');
-  if (harness !== 'claude-code' && harness !== 'copilot' && harness !== 'cursor') {
-    throw new UsageError('--harness must be claude-code, copilot or cursor');
+  if (harness !== 'claude-code' && harness !== 'copilot' && harness !== 'cursor' && harness !== 'opencode') {
+    throw new UsageError('--harness must be claude-code, copilot, cursor or opencode');
   }
   const str = (k: string): string | undefined => (typeof v[k] === 'string' ? (v[k] as string) : undefined);
   const auth = str('auth');

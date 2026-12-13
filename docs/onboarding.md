@@ -25,10 +25,10 @@ The harness (which agent runs) and the sign-in (who pays) are set in `factory.ya
 
 ```yaml
 agents:                        # exactly one entry
-  - harness: claude-code       # claude-code | copilot
+  - harness: claude-code       # claude-code | copilot | opencode
     auth: anthropic-key        # see the table
     # model: <model id>        # optional unless the table says required
-    # version: "1.2.3"         # required for copilot; ignored for claude-code
+    # version: "1.2.3"         # required for copilot and opencode; ignored for claude-code
 ```
 
 | `auth` | Harness | Repository secret | How to create the credential | Also needed |
@@ -39,6 +39,9 @@ agents:                        # exactly one entry
 | `openrouter-key` | `copilot` | `OPENROUTER_API_KEY` | an OpenRouter API key | `model` required |
 | `openai-compatible` | `copilot` | the name you give in `secret` | a key of your endpoint | `baseUrl` (https), `secret` and `model` required |
 | `copilot-licence` (default for `copilot`) | `copilot` | `COPILOT_GITHUB_TOKEN` | a fine-grained personal access token with ONLY the account permission "Copilot Requests" and no repository permissions (classic `ghp_` tokens do not work) | |
+| `anthropic-key` | `opencode` | `ANTHROPIC_API_KEY` | an API key with a low limit from the Anthropic Console | `model` required, starting `anthropic/`; `version` required |
+| `openrouter-key` | `opencode` | `OPENROUTER_API_KEY` | an OpenRouter API key | `model` required, starting `openrouter/`; `version` required |
+| `openai-compatible` | `opencode` | the name you give in `secret` | a key of your endpoint | `baseUrl` (https), `secret` and a bare `model` (no `/`) required; `version` required |
 | `copilot-org` | `copilot` | none | the job's own token; the workflow adds `copilot-requests: write` | an organisation repository whose organisation Copilot policy allows Copilot CLI billed to the organisation |
 
 Store a secret with `gh secret set <NAME> --repo <owner>/<repo>` (it prompts for the value; do not put the value on the command line). The install prints the exact secret name as a `next:` line. The workflow refuses to start the agent while that secret is empty.
@@ -53,7 +56,9 @@ Only `anthropic-key` and `openrouter-key` with Claude Code have run against a re
 
 **Changing the sign-in.** The workflow fixes the sign-in when it is installed. After any change to `agents` (or `harness` / `harnessVersion`) in `factory.yaml` (harness, `auth`, `model`, `version`, `baseUrl` or `secret`), re-run the install and commit the workflow. Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
 
-Not built: an OpenCode harness, running a stage on your own machine, and a fallback to a second `agents` entry.
+**Not supported on OpenCode yet:** `opencode-key` (an OpenCode account key) and `copilot-licence`. The OpenCode docs name no environment variable that carries either credential into `opencode run` (only an interactive `/connect` login), so the adapter refuses them instead of guessing (`oc-credential-vars`, `acceptance/phase1c.md` 0.14).
+
+Not built: running a stage on your own machine, and a fallback to a second `agents` entry.
 
 ## Deploy approval
 
@@ -103,7 +108,7 @@ What it does:
 
 - `factory.yaml` (scaffold, only if absent; never overwritten), `.github/workflows/factory.yml`, `.factory/factory.mjs` (0755), `.factory/MANIFEST.json` (factory version, hashes, shipped third-party entries).
 - Harness files: `.claude/skills/*`, `.claude/agents/*` are factory-managed (hash-tracked). `.claude/settings.json` is merged and re-serialised with 2-space indentation (the client's scalar values win, arrays are unioned with the client's entries first, objects merge recursively; each of our hooks is added unless the exact event, matcher, command and `if` already exist, and a warning is printed if the client has our command under a different matcher). `CLAUDE.md` gets one `@AGENTS.md` line; `AGENTS.md` gets a block between `<!-- BEGIN adaptive-factory -->` and `<!-- END adaptive-factory -->`.
-- With `--owner`, `.github/CODEOWNERS` gets a managed block (`# BEGIN/END adaptive-factory`; CODEOWNERS is last-match-wins, so every install moves the block to the end of the file and warns if client entries followed it) assigning the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`, the harness customisation paths `/.github/skills/`, `/.github/agents/`, `/.github/hooks/`, `/.github/copilot/`, `/.github/copilot-instructions.md`, `/.github/instructions/`, `/.github/mcp.json`, `/.mcp.json`, `/.agents/`, `/AGENTS.md`, `/CLAUDE.md`, and the dependency and git configuration `/.github/dependabot.yml`, `/.github/dependabot.yaml`, `/.npmrc`, `/.gitattributes`, `/.gitmodules`, `/.yarnrc*`, `/bunfig.toml` (exactly `PROTECTED_OWNED_PATHS`, the same list the workflow guard protects). Instruction files are policy: a PR that edits them stops the factory until a human merges it; the installer rewrites only the managed block between the BEGIN/END markers, which is a consultant action outside the workflow. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
+- With `--owner`, `.github/CODEOWNERS` gets a managed block (`# BEGIN/END adaptive-factory`; CODEOWNERS is last-match-wins, so every install moves the block to the end of the file and warns if client entries followed it) assigning the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`, the harness customisation paths `/.github/skills/`, `/.github/agents/`, `/.github/hooks/`, `/.github/copilot/`, `/.github/copilot-instructions.md`, `/.github/instructions/`, `/.github/mcp.json`, `/.mcp.json`, `/.agents/`, `/.opencode/`, `/opencode.json`, `/opencode.jsonc`, `/AGENTS.md`, `/CLAUDE.md`, and the dependency and git configuration `/.github/dependabot.yml`, `/.github/dependabot.yaml`, `/.npmrc`, `/.gitattributes`, `/.gitmodules`, `/.yarnrc*`, `/bunfig.toml` (exactly `PROTECTED_OWNED_PATHS`, the same list the workflow guard protects). Instruction files are policy: a PR that edits them stops the factory until a human merges it; the installer rewrites only the managed block between the BEGIN/END markers, which is a consultant action outside the workflow. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
 
 ## Using Copilot
 
@@ -119,6 +124,15 @@ What it does:
    - Weaker posture than Claude Code: Copilot has NO path-scoped write deny and `write` is unscoped, so the Copilot adapter has a weaker same-UID posture. Use it only on EPHEMERAL runners with a dedicated low-privilege token. Its `git show/diff/log --output=` deny is narrower than Claude's and irrelevant next to the unscoped `write` tool; the workflow guard (identity vs BASE_SHA, chmod lock, rewind) is the enforcement.
    - No path-scoped write deny: the `write` permission cannot be limited to paths, so the agent can attempt to write `.git`, workflows or CODEOWNERS. The workflow guard (protected-path check before and after, chmod lock, rewind) is the only enforcement; keep CODEOWNERS and branch protection on. The Copilot customisation paths (`.github/skills`, `.github/agents`, `.github/hooks`, `.github/copilot`, `.github/instructions`, `.github/mcp.json`, `.mcp.json`, `.agents`) are protected for every harness for the same reason.
    - No native advisor: checkpoints go straight to the `reviewer` subagent (`--source reviewer-subagent`).
+
+## Using OpenCode
+
+`--harness opencode` installs the OpenCode adapter (sign-ins: see "Sign-in options"; research and open items: `docs/harness-research/opencode.md`; every open assumption is a step-0 row in `acceptance/phase1c.md`). NOTHING has run against a real OpenCode: do not onboard a real client before that runbook is executed and recorded in `acceptance/phase1c-results.md`.
+
+1. **Install with a model.** `node dist/factory.mjs install --harness opencode --model anthropic/<model> --target <repo> --client "<name>"`. `--model` is required; without it the install stops. The default sign-in is `anthropic-key`: store `ANTHROPIC_API_KEY` as the repository secret.
+2. **Pin the CLI version.** The installer writes `version: "TODO-pin-the-version"` under `agents` in `factory.yaml` and prints a warning. Replace it with the exact OpenCode V2 version you tested, then re-run the install to re-render the workflow. Until then `validate-config` fails and the workflow would install `@opencode/cli@0.0.0`.
+3. **Files.** `.opencode/skills/<name>/SKILL.md`, `.opencode/agents/reviewer.md`, `opencode.json` (the limits: deny first, then narrow allows, then denies; protected like `factory.yaml`) and the `AGENTS.md` block. In CI the setup step also writes the same configuration to `/etc/opencode/opencode.json` with `sudo` and `{"update":"disable"}` to `~/.config/opencode/opencode.json`. The `/etc` file is documented as the highest-precedence config, but UNVERIFIED (`oc-managed-dir`, `oc-merge`; `acceptance/phase1c.md` rows 0.5 and 0.6), so the protected-path guard remains the enforcement and must not be relaxed on the strength of /etc alone.
+4. **Limits to accept.** No hooks (checkpoints rest on the skills' `checkpoint check` calls and the workflow guard, as for Copilot); no cost figure (`cost.json` is `{"costUsd":0,"reported":false}`); no advisor (checkpoints use the `reviewer` subagent); V2 only; `opencode-key` and `copilot-licence` not supported (above). Use ephemeral runners.
 
 ## Fill in factory.yaml
 

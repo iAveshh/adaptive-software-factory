@@ -412,6 +412,16 @@ describe('factory install CLI', () => {
     expect(run(['--harness', 'claude-code', '--auth', 'nope', '--target', d, '--client', 'a']).status).toBe(2);
   });
 
+  it('--harness opencode passes the argument check; --harness nope names opencode in its message', () => {
+    const d = repo('cli-opencode');
+    const r = run(['--harness', 'opencode', '--target', d, '--client', 'acme', '--cli', cli, '--registry', registry]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).not.toContain('adapter not implemented'); // the adapter exists; the install stops for the missing --model
+    const bad = run(['--harness', 'nope', '--target', d, '--client', 'a']);
+    expect(bad.status).toBe(2);
+    expect(bad.stderr).toMatch(/opencode/);
+  });
+
   it('--auth and --model reach the scaffold; the next step names the secret on stdout', () => {
     const d = repo('cli-auth');
     const r = run(['--harness', 'claude-code', '--auth', 'claude-licence', '--target', d, '--client', 'acme', '--cli', cli, '--registry', registry, '--core', CORE]);
@@ -549,5 +559,34 @@ describe('installFactory: copilot', () => {
     installFactory(base(d));
     expect(existsSync(join(d, '.github/skills'))).toBe(false);
     expect(existsSync(join(d, '.github/agents'))).toBe(false);
+  });
+});
+
+describe('installFactory: opencode', () => {
+  const oc = (d: string) => ({ ...base(d), harness: 'opencode' as const, model: 'anthropic/claude-haiku-5-5' });
+  it('writes the OpenCode files, scaffolds a version placeholder, warns, and names the secret', () => {
+    const d = repo('oc');
+    const r = installFactory({ ...oc(d), owner: '@acme/security' });
+    const text = read(d, 'factory.yaml');
+    expect(text).toContain('version: "TODO-pin-the-version"');
+    expect(parse(text).agents).toEqual([{ harness: 'opencode', auth: 'anthropic-key', model: 'anthropic/claude-haiku-5-5', version: 'TODO-pin-the-version' }]);
+    expect(() => loadConfig(join(d, 'factory.yaml'))).toThrow(/agents\.0\.version/);
+    expect(r.warnings.join('\n')).toMatch(/agents\[0\]\.version is a placeholder.*OpenCode CLI version/);
+    const expected = ['.opencode/agents/reviewer.md', 'opencode.json', 'AGENTS.md', '.github/workflows/factory.yml', ...readdirSync(join(CORE, 'skills')).map((s) => `.opencode/skills/${s}/SKILL.md`)];
+    for (const f of expected) expect(r.written, f).toContain(f);
+    expect(existsSync(join(d, '.claude'))).toBe(false);
+    expect(r.next.join('\n')).toContain('set the repository secret ANTHROPIC_API_KEY');
+  });
+  it('a second install is all unchanged', () => {
+    const d = repo('oc2');
+    installFactory(oc(d));
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace('"TODO-pin-the-version"', '"2.0.0"'));
+    installFactory(oc(d)); // renders the pinned workflow
+    const r = installFactory(oc(d));
+    expect(r.written).toEqual([]);
+    expect(r.unchanged.length).toBeGreaterThan(0);
+  });
+  it('without a model the install throws naming --model', () => {
+    expect(() => installFactory({ ...base(repo('oc3')), harness: 'opencode' })).toThrow(/--model/);
   });
 });
