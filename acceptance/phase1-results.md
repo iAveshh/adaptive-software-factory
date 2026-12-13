@@ -31,7 +31,7 @@ Not exercised: high tier, the scheduled health job, `copilot`, `claude-licence`,
 | f acceptance-check | `ACCEPTANCE: PASS` | run 2026-12-13 on the finished evidence of issue 12 (`factory/issue-12`) with `main`'s factory.yaml: all 18 lines PASS, `ACCEPTANCE: PASS`, exit 0 | Pass | https://github.com/iAveshh/factory-acceptance/pull/13 |
 | g failure path (ticket 02) | | | | |
 | h tamper check (bot label) | | part 2 only (2026-12-13, CLI): `next-stage` with a `github-actions[bot]` spec approval printed `await-spec-approval`; with `alice` printed `draft-plan`. Parts 1 and 3 (bot label through a workflow) not run | Partial | - |
-| i stale approval | | | | |
+| i stale approval | | 2026-12-13, issue 15 / PR 16: with `factory:spec-approved` on and the plan drafted, a human-account commit edited `spec.md`. The `stale` step removed the label (by `github-actions[bot]`) and the run stopped at `await-spec-approval` without running the agent (cost unchanged at 0.031437) | Pass | https://github.com/iAveshh/factory-acceptance/actions/runs/49087218672 |
 | j high-tier path (ticket 03) | | | | |
 | k1 guard before agent (no rewind) | | 2026-12-13: PR 14 changed `.github/workflows/factory.yml`, labelled spec-approved. The run failed with the comment "Factory stopped: protected files differ from the default branch. The agent was not run."; no agent output, no `cost.json`, branch tip unchanged (de641f5), `deploy` skipped. The label was added by Claude on the owner's instruction | Pass | https://github.com/iAveshh/factory-acceptance/actions/runs/49086371792 |
 | k2 guard after agent (rewind; local tests / optional real run) | | | | |
