@@ -1,6 +1,6 @@
 # GitHub Actions workflow
 
-`renderWorkflow(config, adapter)` (`src/ci/workflow.ts`) renders `.github/workflows/factory.yml` from `factory.yaml` and the harness adapter. The YAML is built from a JS object (the `yaml` package), the shell bodies live in `src/ci/script.ts`.
+`renderWorkflow(config, adapter)` (`src/ci/workflow.ts`) renders `.github/workflows/factory.yml` from `factory.yaml` and the harness adapter. The YAML is built from a JS object (the `yaml` package), the shell bodies live in `src/ci/script.ts`. Comment lines in those bodies are left out of the rendered file, so read `script.ts` for the reasons: GitHub does not run a workflow file over 500 KB, and the renderer refuses to produce one.
 
 ## Triggers
 

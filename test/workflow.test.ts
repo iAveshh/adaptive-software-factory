@@ -10,7 +10,7 @@ import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js
 import { getAdapter } from '../src/harness/index.js';
 import { claudeCodeAdapter, CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
 import type { HarnessAdapter } from '../src/harness/types.js';
-import { PINNED_ACTIONS, renderWorkflow, stackCommandPrefixes } from '../src/ci/workflow.js';
+import { PINNED_ACTIONS, renderWorkflow, stackCommandPrefixes, WORKFLOW_MAX_BYTES } from '../src/ci/workflow.js';
 import { signInFingerprint } from '../src/ci/sign-in.js';
 import { main } from '../src/cli/main.js';
 
@@ -566,7 +566,10 @@ describe('runner command files', () => {
   const bracket = (untrusted: string) => {
     const c = mk({ stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci' } });
     const run = (render(c)['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'deps')!['run'] as string;
-    const fns = run.slice(run.indexOf('RF_VARS='), run.indexOf('# The evidence folder is hidden'));
+    const end = run.indexOf('EVH="$(mktemp');
+    // Without the marker the slice would hold the whole step, and the test would run its install command here.
+    expect(end).toBeGreaterThan(run.indexOf('RF_VARS='));
+    const fns = run.slice(run.indexOf('RF_VARS='), end);
     const dir = mkdtempSync(join(tmpdir(), 'rf-'));
     const names = ['GITHUB_ENV', 'GITHUB_PATH', 'GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY'];
     for (const n of names) writeFileSync(join(dir, n), `before ${n}\n`);
@@ -827,5 +830,43 @@ describe('R5/R8 static', () => {
     const c = steps('run').find((x) => x['id'] === 'harness-setup')!['if'];
     expect(c).toContain("github.event_name != 'pull_request'");
     expect(c).toContain("startsWith(github.event.pull_request.head.ref, 'factory/')");
+  });
+});
+
+describe('workflow size', () => {
+  // An install command and a deploy secret, so the `deps` step and the secret handling are rendered too.
+  const FULL = {
+    stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci' },
+    deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] },
+  };
+  const HARNESSES: [string, FactoryConfig, HarnessAdapter][] = [
+    ['claude-code', mk(FULL), adapter],
+    ['copilot', mk({ ...FULL, harness: 'copilot', harnessVersion: '1.2.3' }), getAdapter('copilot')],
+    ['opencode', mk({ ...FULL, harness: undefined, agents: [{ harness: 'opencode', auth: 'anthropic-key', model: 'anthropic/m', version: '2.5.1' }] }), getAdapter('opencode')],
+  ];
+  const scripts = (yaml: string): [string, string][] =>
+    Object.entries((parse(yaml) as Obj)['jobs'] as Obj).flatMap(([job, j]) =>
+      (j.steps as Obj[]).filter((s) => typeof s['run'] === 'string').map((s): [string, string] => [`${job}: ${s['name']}`, s['run'] as string]));
+  /** bash's own reading of a script: `declare -f` drops comments and keeps everything else, heredocs included. */
+  const parsed = (script: string): string =>
+    execFileSync('bash', ['--noprofile', '--norc'], { input: `f() {\n${script}\n}\ndeclare -f f\n`, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+
+  it.each(HARNESSES)('%s: GitHub accepts the size (500 KB at most) and no comment line is shipped', (_n, c, a) => {
+    const yaml = renderWorkflow(c, a);
+    expect(Buffer.byteLength(yaml)).toBeLessThanOrEqual(WORKFLOW_MAX_BYTES);
+    for (const [name, run] of scripts(yaml)) expect(run.split('\n').filter((l) => /^\s*#/.test(l)), name).toEqual([]);
+  });
+
+  it.each(HARNESSES)('%s: bash reads every script the same with and without the comments', (_n, c, a) => {
+    const short = scripts(renderWorkflow(c, a));
+    const full = scripts(renderWorkflow(c, a, { keepComments: true }));
+    expect(short.map(([n]) => n)).toEqual(full.map(([n]) => n));
+    expect(short.map(([n]) => n)).toContain('run: Install dependencies (no secrets, isolated from later steps)');
+    full.forEach(([name, run], i) => expect(parsed(short[i]![1]), name).toBe(parsed(run)));
+  });
+
+  it('refuses to render a file GitHub would not run', () => {
+    const big: HarnessAdapter = { ...adapter, ciSetup: [`echo ${'x'.repeat(WORKFLOW_MAX_BYTES)}`] };
+    expect(() => renderWorkflow(config, big)).toThrow(/500 KB/);
   });
 });

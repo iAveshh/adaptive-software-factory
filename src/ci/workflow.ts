@@ -46,7 +46,16 @@ const RUN_IF = [
 export interface RenderOptions {
   /** Maps a PINNED_ACTIONS ref (`owner/repo@tag`) to a 40-hex commit SHA; that action is then rendered as `owner/repo@<sha>`. */
   pins?: Record<string, string> | undefined;
+  /** Ships the scripts' comment lines too. For tests, which check that leaving them out changes nothing bash reads. */
+  keepComments?: boolean;
 }
+
+/** GitHub does not run a workflow file over 500 KB (docs.github.com/en/actions/reference/limits). */
+export const WORKFLOW_MAX_BYTES = 500_000;
+
+// Whole lines only. A line inside a quoted string or heredoc that starts with # would go too: no script has one
+// (test/workflow.test.ts, "workflow size").
+const withoutComments = (script: string): string => script.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
 
 let activePins: Record<string, string> = {};
 const pinned = (ref: string): string => {
@@ -206,7 +215,12 @@ export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, o
   validatePins(pins);
   activePins = pins;
   try {
-    return renderDoc(config, adapter);
+    const yaml = renderDoc(config, adapter, opts.keepComments === true ? (s) => s : withoutComments);
+    const bytes = Buffer.byteLength(yaml);
+    if (!opts.keepComments && bytes > WORKFLOW_MAX_BYTES) {
+      throw new Error(`the rendered workflow is ${bytes} bytes; GitHub does not run a workflow file over 500 KB`);
+    }
+    return yaml;
   } finally {
     activePins = {};
   }
@@ -215,7 +229,7 @@ export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, o
 // A function, so that no object is shared in the document (the YAML writer would emit an anchor and alias).
 const workflowPermissions = (): Record<string, string> => ({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
 
-function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
+function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script: string) => string): string {
   const auth = adapter.ciAuth(config.agents[0]!);
   const run = harnessStep(config, adapter, auth, runHarnessScript);
   const deployAgent = harnessStep(config, adapter, auth, deployHarnessScript, " && steps.predeploy.outputs.need_agent == '1'");
@@ -302,7 +316,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter): string {
   };
   // Every run step uses the trusted shell (no BASH_ENV / ENV startup file); see STEP_SHELL.
   for (const job of Object.values(doc.jobs) as { steps: Step[] }[]) {
-    job.steps = job.steps.map((st) => (typeof st['run'] === 'string' ? { ...st, shell: STEP_SHELL } : st));
+    job.steps = job.steps.map((st) => (typeof st['run'] === 'string' ? { ...st, run: ship(st['run']), shell: STEP_SHELL } : st));
   }
   return stringify(doc, { lineWidth: 0 });
 }
