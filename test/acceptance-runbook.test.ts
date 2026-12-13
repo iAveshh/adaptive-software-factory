@@ -117,8 +117,8 @@ describe('acceptance runbook coverage', () => {
     for (const k of ['2026-12-11', 'iAveshh/factory-acceptance', 'pull/6', '0.421515', '402', 'Not exercised']) expect(r, k).toContain(k);
     const cells = Object.fromEntries(stepCells('acceptance/phase1-results.md'));
     expect(Object.keys(cells)).toHaveLength(12);
-    for (const step of ['g', 'j', 'k2']) expect(cells[step]!.join(''), step).toBe('');
-    for (const step of ['f', 'i', 'k1']) expect(cells[step]![1], step).toBe('Pass');
+    for (const step of ['j', 'k2']) expect(cells[step]!.join(''), step).toBe('');
+    for (const step of ['f', 'g', 'i', 'k1']) expect(cells[step]![1], step).toBe('Pass');
     expect(cells['h']![1], 'h: only its CLI part ran').toBe('Partial');
     for (const step of ['a', 'b', 'c', 'd', 'e']) expect(cells[step]![0], step).not.toBe('');
   });
