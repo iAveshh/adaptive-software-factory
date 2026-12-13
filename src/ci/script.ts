@@ -375,11 +375,11 @@ export function agentSecretCheck(envName: string, secretName: string): string {
  */
 function outputCheck(transient: readonly string[]): string {
   for (const t of transient) if (!/^[a-z_]+$/.test(t)) throw new Error(`invalid transient event type ${JSON.stringify(t)}`);
-  const marker = '(x.is_error===true||x.type==="error"||x.level==="error"||x.status==="error"||(typeof x.error==="string"&&x.error!=="")||(typeof x.error==="object"&&x.error!==null))';
+  const marker = 'x.is_error===true||x.type==="error"||x.level==="error"||x.status==="error"||(typeof x.error==="string"&&x.error!=="")||(typeof x.error==="object"&&x.error!==null)';
   const parse = 'const t=require("fs").readFileSync(process.argv[1],"utf8");let o;try{o=[JSON.parse(t)]}catch{o=t.split("\\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));';
   if (transient.length === 0) return `${parse}if(o.length===0||o.some((x)=>${marker}))process.exit(1)`;
   const list = JSON.stringify(transient);
-  return `${parse}const T=${list},tr=(x)=>T.includes(x.type);if(o.length===0||tr(o[o.length-1])||o.some((x)=>!tr(x)&&${marker}))process.exit(1)`;
+  return `${parse}const T=${list},tr=(x)=>T.includes(x.type);if(o.length===0||tr(o[o.length-1])||o.some((x)=>!tr(x)&&(${marker})))process.exit(1)`;
 }
 
 function prelude(command: string, head = '', projectCommands: string[] = [], transient: readonly string[] = []): string {

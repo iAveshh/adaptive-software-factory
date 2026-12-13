@@ -105,8 +105,8 @@ a fresh HOME and the network cut to loopback (`acceptance/phase1c-results.md`, r
 - Policies (`tool.use` with `shell:<pattern>`, `edit:<path>`, `read:<path>`; `provider.use` with a provider id) refuse
   with "Blocked by configuration policy" and are the only layer a repository cannot loosen.
 - Merging: `permissions` of all config files are concatenated, global before project, so a later file's rule wins. The
-  shipped code orders the documents /etc, global, project, which makes /etc the LOWEST precedence for `permissions` and
-  the highest for `policies` (not run: needs sudo). An agent file's own `permissions` (a repository
+  shipped code orders the documents /etc, global, project, which probably makes /etc the LOWEST precedence for
+  `permissions` and the highest for `policies` (not run: needs sudo). An agent file's own `permissions` (a repository
   `.opencode/agents/*.md`, or a `build.md` that replaces the default agent) come after all of them. So only policies
   bind against the repository; the workflow's protected-path guard is the control for the rest. A nested
   `sub/opencode.json` or `sub/.opencode/agents` is not loaded from the root, but discovery walks UP from the start

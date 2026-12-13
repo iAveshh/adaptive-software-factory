@@ -460,6 +460,15 @@ describe('opencode workflow', () => {
     expect(inlineCheck(run, '')).toBe(1);
     expect(inlineCheck(run, 'not json')).toBe(1);
   });
+  /** The strict inline output check exactly as rendered before OpenCode's retry exemption (commit d00965d). */
+  const STRICT_CHECK = "if ! node -e 'const t=require(\"fs\").readFileSync(process.argv[1],\"utf8\");let o;try{o=[JSON.parse(t)]}catch{o=t.split(\"\\n\").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x===\"object\"&&!Array.isArray(x));if(o.length===0||o.some((x)=>x.is_error===true||x.type===\"error\"||x.level===\"error\"||x.status===\"error\"||(typeof x.error===\"string\"&&x.error!==\"\")||(typeof x.error===\"object\"&&x.error!==null)))process.exit(1)' \"$result\" 2> /dev/null; then bad=1; fi";
+  it('Claude Code and Copilot render the strict inline check byte for byte as before', () => {
+    expect(harnessStep('run')['run']).toContain(STRICT_CHECK);
+    expect(harnessStep('deploy')['run']).toContain(STRICT_CHECK);
+    const cp = render(mk({ harness: 'copilot', harnessVersion: '1.2.3' }), getAdapter('copilot'));
+    for (const job of ['run', 'deploy']) expect((cp['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'harness')!['run'], job).toContain(STRICT_CHECK);
+    expect((w['jobs']['run'].steps as Obj[]).find((x) => x['id'] === 'harness')!['run']).not.toContain(STRICT_CHECK);
+  });
   it('other harnesses keep the strict inline check (a retry line still fails them)', () => {
     const run = harnessStep('run')['run'] as string;
     expect(inlineCheck(run, `${RETRY}\n${OK}`)).toBe(1);

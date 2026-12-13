@@ -143,6 +143,10 @@ describe('opencodeConfig', () => {
       expect(blocked(pol, 'shell', c), c).toBe(false);
     }
   });
+  it('documented limit: a > in a second -m (a trailer given separately) is refused; one -m with the whole message runs', () => {
+    expect(permitted(r, 'shell', 'git commit -m "title" -m "Co-Authored-By: Name <email@host>"')).toBe(false);
+    expect(permitted(r, 'shell', 'git commit -m "title\n\nCo-Authored-By: Name <email@host>"')).toBe(true);
+  });
   it('the redirect block re-allows nothing a later deny forbids', () => {
     for (const c of ['git commit --amend -m "a > b"', 'git push --force origin HEAD', 'gh pr merge 1 --body "a > b"']) expect(permitted(r, 'shell', c), c).toBe(false);
   });
