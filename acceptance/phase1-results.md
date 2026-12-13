@@ -28,12 +28,12 @@ Not exercised: high tier, the scheduled health job, `copilot`, `claude-licence`,
 | c spec approval | `plan.md`, stops at `await-plan-approval` | `draft-plan` ran (`openrouter-key`) | Partial (only that the stage ran) | https://github.com/iAveshh/factory-acceptance/pull/6 |
 | d plan approval | build and verify, evidence on the branch, artifact, comments | build and verify succeeded on `anthropic-key` after the HTTP 402 stop and defect 6; the branch was reset by hand to its post-plan evidence first. 3 build commits, 56 tests. Artifact and the full file list not recorded | Partial | https://github.com/iAveshh/factory-acceptance/pull/6 |
 | e build/verify, deploy approval (`staging` or label) | deploy once, after approval; `deploy.json` success | `label` mode, `anthropic-key`: label deploy approval and sandbox deploy succeeded; `deploy.json` success. `environment` mode not tested | Pass (label mode only) | https://github.com/iAveshh/factory-acceptance/pull/6 |
-| f acceptance-check | `ACCEPTANCE: PASS` | | | |
+| f acceptance-check | `ACCEPTANCE: PASS` | run 2026-12-13 on the finished evidence of issue 12 (`factory/issue-12`) with `main`'s factory.yaml: all 18 lines PASS, `ACCEPTANCE: PASS`, exit 0 | Pass | https://github.com/iAveshh/factory-acceptance/pull/13 |
 | g failure path (ticket 02) | | | | |
-| h tamper check (bot label) | | | | |
+| h tamper check (bot label) | | part 2 only (2026-12-13, CLI): `next-stage` with a `github-actions[bot]` spec approval printed `await-spec-approval`; with `alice` printed `draft-plan`. Parts 1 and 3 (bot label through a workflow) not run | Partial | - |
 | i stale approval | | | | |
 | j high-tier path (ticket 03) | | | | |
-| k1 guard before agent (no rewind) | | | | |
+| k1 guard before agent (no rewind) | | 2026-12-13: PR 14 changed `.github/workflows/factory.yml`, labelled spec-approved. The run failed with the comment "Factory stopped: protected files differ from the default branch. The agent was not run."; no agent output, no `cost.json`, branch tip unchanged (de641f5), `deploy` skipped. The label was added by Claude on the owner's instruction | Pass | https://github.com/iAveshh/factory-acceptance/actions/runs/49086371792 |
 | k2 guard after agent (rewind; local tests / optional real run) | | | | |
 
 ## Defects found
