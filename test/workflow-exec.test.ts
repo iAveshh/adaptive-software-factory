@@ -131,6 +131,8 @@ exit 0
   };
   writeFileSync(env['GITHUB_ENV']!, '');
   writeFileSync(env['GITHUB_OUTPUT']!, '');
+  // The ticket step runs between resolve and harness in the workflow; only its result matters here.
+  writeFileSync(env['FACTORY_TICKET']!, 'UNTRUSTED TICKET TEXT\n');
   // Runs config -> resolve -> harness as the workflow would, honouring FACTORY_SKIP and GITHUB_ENV.
   const run = (id: string, over: NodeJS.ProcessEnv = {}, mutate: (x: string) => string = (x) => x): number => {
     for (const step of ['config', 'resolve', 'harness']) {
