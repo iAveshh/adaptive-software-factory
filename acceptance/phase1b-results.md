@@ -1,6 +1,6 @@
 # Phase 1b (Copilot) acceptance results
 
-**NOT YET EXECUTED - owner action required.** Follow `acceptance/phase1b.md`; this file is an empty template. Do not fill it in from the build environment.
+**NOT YET EXECUTED - owner action required.** Not run on 2026-12-13: the owner has no Copilot licence. Follow `acceptance/phase1b.md`; this file is an empty template. Do not fill it in from the build environment.
 
 Run date: ______  Executed by: ______  Repository: ______  Factory version: ______  Copilot CLI version (`agents[0].version`): ______
 

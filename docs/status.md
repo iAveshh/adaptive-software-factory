@@ -1,6 +1,25 @@
 # Status: Phase 1, Phase 1b, sign-in options and deploy approval
 
-One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do. Two real runs on a private repository each took one ticket from spec to a sandbox deploy with Claude Code and the `label` deploy approval (`anthropic-key`; `openrouter-key` for the early stages of the first run); the first needed fixes, the second, after them, went through in one pass; see `acceptance/phase1-results.md`. No other sign-in, and nothing on Copilot or OpenCode, has run against a real provider. OpenCode 2.5.1 itself was probed locally with a mock model (no real provider): `acceptance/phase1c-results.md`, step 0.
+One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do.
+
+Seen on real GitHub (private test repositories unless said otherwise):
+
+- Claude Code with `anthropic-key`: tickets from spec to sandbox deploy with the `label` deploy approval, including a high-tier change, a stale approval and the guard that stops before the agent (`acceptance/phase1-results.md`).
+- Claude Code with `claude-licence`: the spec stage. With `openrouter-key`: the early stages of the first run.
+- `deploy.approval: environment` with a required reviewer, once, on a public repository.
+- OpenCode 2.5.1 with `anthropic-key`: one ticket from issue to sandbox deploy (`acceptance/phase1c-results.md`), after fixing four defects the offline suite had not found.
+
+## Still untested, and why
+
+| What | Why |
+|---|---|
+| Copilot, every sign-in (`copilot-licence`, `copilot-org`, its `openrouter-key` and `openai-compatible`) | no Copilot licence |
+| OpenCode `openrouter-key` and `openai-compatible` | OpenRouter credit ran out |
+| OpenCode steps g to k2, step 0 rows 0.6, 0.7 and 0.14 | not run (0.14 needs credentials nobody has) |
+| Claude Code: a rewind after a misbehaving agent (k2), the human re-add in step h | not run |
+| The weekly `health` job | its first scheduled run had not happened |
+
+Open defects: a mistyped OpenCode rule is ignored silently (D7); the reviewer at `pre-deploy` is not told which files the change touches and held one deploy over files already on `main` (D12). Also open, and to be fixed before any client use: trusted test output is cut to 256 KiB before it is scrubbed, so part of a secret can survive at the cut (`src/cli/run-tests.ts`).
 
 ## What is built
 

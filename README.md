@@ -10,11 +10,11 @@ It fits each project through one file, `factory.yaml`: which agent runs, how it 
 
 Early. Read this before relying on it.
 
-- **Run on real GitHub twice:** two tickets each went from spec to a sandbox deploy on a private repository, with Claude Code and the `label` deploy approval. The first needed several fixes along the way; the second, after them, went through in one pass. Several of those fixes have now been seen working there. The two for failed runs (not counting a failed or empty build as built, and recording a failed run's cost) have not: no run failed.
+- **Run on real GitHub:** with Claude Code and the `label` deploy approval, tickets went from spec to a sandbox deploy on private repositories. The first needed several fixes along the way; later ones, after them, went through. The protected-environment approval was seen once, on a public repository. The two fixes for failed runs (not counting a failed or empty build as built, and recording a failed run's cost) have not been exercised on Claude Code.
 - **Sign-ins tried for real:** `anthropic-key` with Claude Code and with OpenCode; `claude-licence` (spec stage only) and `openrouter-key` (that run stopped part-way when the credit ran out) with Claude Code. No other sign-in, and nothing on Copilot, has run against a real provider.
 - **OpenCode:** one ticket has gone from issue to sandbox deploy (2.5.1); the failure, tamper and high-tier scenarios have not run with it.
 - **Everything else is tested against stand-ins** for GitHub and the agent tools. That proves the factory behaves as designed, not that real tools behave as assumed.
-- **Not yet exercised for real:** high-risk changes, the protected-environment approval, and recovery from a misbehaving agent.
+- **Not yet exercised for real:** Copilot, and recovery from a misbehaving agent (the rewind after it writes a protected file).
 
 Details: [`docs/status.md`](docs/status.md) and [`acceptance/phase1-results.md`](acceptance/phase1-results.md).
 
