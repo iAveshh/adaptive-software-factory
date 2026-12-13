@@ -74,7 +74,7 @@ Defects 7 to 11 are fixed in the commits after `fdb6a8d`. The second run (below)
 | 0.xiv | direct headless `/code-review` | | | |
 | 0.xv | `Bash(git x -y *)` deny also matches the bare command | | | |
 | 0.xvii | Claude Code on an OpenRouter key | confirmed (sign-in variables work) | `draft-spec`, `draft-plan` and part of `build` ran on `openrouter-key`; HTTP 402 came from OpenRouter. Activity page and `total_cost_usd` reporting not checked | tag `cc-openrouter` kept until those two are recorded |
-| 0.xviii | `claude setup-token` token in CI | | | |
+| 0.xviii | `claude setup-token` token in CI | confirmed | 2026-12-13, issue 24 (run 49091749372), `auth: claude-licence`, `claude-haiku-5-5`: the harness step held only `CLAUDE_CODE_OAUTH_TOKEN`, the spec run succeeded (6 turns) and stopped at spec approval. Cost reported 0.01715. Only the spec stage was run; the advisor was disabled, so row 0.v is not answered. Secret deleted and `anthropic-key` restored afterwards | tag `cc-oauth-ci` removed |
 | 0.xix | environment `protection_rules` readable by the job token | | | |
 | 0.xx | which plans offer required reviewers on a private repository | observed on one plan only | HTTP 422 on this account's plan; branch protection HTTP 403. Free, Pro and Team were not probed one by one | tag `cc-env-plans` kept |
 | 0.xxi | removing a label the repository does not have is an error | | | |

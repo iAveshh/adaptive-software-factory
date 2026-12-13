@@ -86,7 +86,6 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | which plans offer required reviewers on a private repository | ids `cc-env-plans`; `src/config/schema.ts` (`deploy.approval`), `docs/onboarding.md` ("Deploy approval"), `docs/workflow.md`, `docs/status.md` | 0.xx | |
 | REST review `commit_id` field (`gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp`) and fetching a review commit by SHA | `src/github/client.ts` (`reviews`), `docs/workflow.md` ("Verified code", point 4) | 0.xvi | |
 | OpenRouter sign-in variables for Claude Code | ids `cc-openrouter`; `src/harness/claude-code.ts` (ciAuth) | 0.xvii | |
-| `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in CI | ids `cc-oauth-ci`; `src/harness/claude-code.ts` (ciAuth) | 0.xviii | |
 | `gh pr edit --remove-label` errors on a label the repository does not have | ids `cc-unknown-label`; `src/ci/script.ts` (`revoke_approvals`) | 0.xxi | |
 
 Tag convention: every `UNVERIFIED` in `src/**/*.ts` is written `UNVERIFIED(<id>[, <id>])`; each id must appear in a row of this table (claude ids `cc-*`) or of the Phase 1b table (copilot ids `cp-*`). `test/acceptance-runbook.test.ts` enforces it, so a new unverified assumption cannot be added to the code without a runbook row.

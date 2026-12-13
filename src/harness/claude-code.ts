@@ -95,7 +95,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
       case 'anthropic-key':
         return oneSecret('ANTHROPIC_API_KEY', 'ANTHROPIC_API_KEY', true);
       case 'claude-licence':
-        // UNVERIFIED(cc-oauth-ci): a `claude setup-token` token in CLAUDE_CODE_OAUTH_TOKEN signs `claude -p` in on a runner.
+        // A `claude setup-token` token in CLAUDE_CODE_OAUTH_TOKEN signs `claude -p` in on a runner (seen 2026-12-13, phase1-results.md 0.xviii).
         return oneSecret('CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', true);
       case 'openrouter-key':
         // UNVERIFIED(cc-openrouter): OpenRouter serves Claude Code through these variables; ANTHROPIC_API_KEY is set
