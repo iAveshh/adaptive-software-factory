@@ -1,0 +1,105 @@
+<h2>Which direction feels right?</h2>
+<p class="subtitle">The same card three ways: a developer asks "what's waiting for me?" and change #15 is waiting for deploy approval. Click the one closest to what you picture; say what you'd change in the chat.</p>
+
+<style>
+  .gx * { box-sizing: border-box; }
+  .gx { font-family: -apple-system, "Inter", "Segoe UI", system-ui, sans-serif; }
+  .gx .mono { font-family: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; }
+
+  /* A quiet */
+  .qa { background:#fff; color:#1f2328; border:1px solid #e6e8eb; border-radius:14px; padding:18px 20px; box-shadow:0 1px 2px rgba(16,24,40,.04); }
+  .qa .top { display:flex; justify-content:space-between; align-items:baseline; }
+  .qa .title { font-weight:600; font-size:15px; }
+  .qa .num { color:#8b929a; font-weight:400; }
+  .qa .pill { font-size:12px; color:#6e40c9; display:flex; align-items:center; gap:6px; }
+  .qa .pill:before { content:""; width:7px; height:7px; border-radius:50%; background:#8957e5; box-shadow:0 0 0 3px rgba(137,87,229,.15); }
+  .qa .steps { margin:16px 0 4px; position:relative; }
+  .qa .step { display:flex; align-items:center; gap:12px; font-size:13.5px; padding:6px 0; color:#57606a; position:relative; }
+  .qa .dot { width:10px; height:10px; border-radius:50%; background:#c9ced4; flex:none; position:relative; z-index:1; }
+  .qa .done .dot { background:#8957e5; }
+  .qa .now { color:#1f2328; font-weight:500; }
+  .qa .now .dot { background:#fff; border:2px solid #8957e5; box-shadow:0 0 0 4px rgba(137,87,229,.12); }
+  .qa .rail { position:absolute; left:4px; top:12px; bottom:12px; width:2px; background:linear-gradient(#8957e5 80%, #e6e8eb 80%); }
+  .qa .meta { margin-left:auto; color:#8b929a; font-size:12px; }
+  .qa .foot { display:flex; justify-content:space-between; align-items:center; margin-top:14px; padding-top:12px; border-top:1px solid #f0f1f3; font-size:13px; color:#57606a; }
+  .qa .btn { border:1px solid #e1e4e8; background:#f6f8fa; border-radius:999px; padding:6px 14px; font-size:13px; color:#1f2328; }
+
+  /* B dense dark */
+  .qb { background:#0d1117; color:#e6edf3; border:1px solid #30363d; border-radius:8px; padding:14px 16px; font-size:13px; }
+  .qb .row { display:flex; align-items:center; gap:8px; }
+  .qb .id { color:#7d8590; }
+  .qb .badge { margin-left:auto; font-size:11px; padding:2px 8px; border-radius:4px; background:#3b2300; color:#f0b72f; border:1px solid #6b4400; }
+  .qb .bar { display:grid; grid-template-columns:repeat(5,1fr); gap:3px; margin:12px 0 6px; }
+  .qb .seg { height:4px; border-radius:2px; background:#3fb950; }
+  .qb .seg.wait { background:repeating-linear-gradient(90deg,#f0b72f 0 6px,#6b4400 6px 10px); }
+  .qb .labels { display:grid; grid-template-columns:repeat(5,1fr); font-size:10.5px; color:#7d8590; text-transform:uppercase; letter-spacing:.04em; }
+  .qb .kv { display:grid; grid-template-columns:auto 1fr; gap:4px 14px; margin-top:12px; font-size:12px; }
+  .qb .k { color:#7d8590; }
+  .qb .ok { color:#3fb950; }
+  .qb .acts { display:flex; gap:6px; margin-top:12px; }
+  .qb .b { border:1px solid #30363d; background:#21262d; border-radius:6px; padding:4px 10px; font-size:12px; color:#e6edf3; }
+  .qb .b.k2 { color:#7d8590; margin-left:auto; border:none; background:none; }
+
+  /* C expressive */
+  .qc { border-radius:18px; overflow:hidden; background:#fff; color:#111; box-shadow:0 10px 30px -12px rgba(76,29,149,.35), 0 0 0 1px rgba(76,29,149,.08); }
+  .qc .hero { padding:18px 20px 16px; background:linear-gradient(135deg,#6d28d9 0%,#db2777 100%); color:#fff; display:flex; gap:16px; align-items:center; }
+  .qc .ring { width:58px; height:58px; border-radius:50%; flex:none; background:conic-gradient(#fff 0 80%, rgba(255,255,255,.25) 80% 100%); display:grid; place-items:center; }
+  .qc .ring span { width:46px; height:46px; border-radius:50%; background:#8b2bb8; display:grid; place-items:center; font-weight:700; font-size:14px; }
+  .qc .eyebrow { font-size:11px; letter-spacing:.08em; text-transform:uppercase; opacity:.8; }
+  .qc .h { font-size:17px; font-weight:650; margin-top:2px; }
+  .qc .body { padding:14px 20px 18px; }
+  .qc .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .qc .chip { font-size:12px; padding:4px 10px; border-radius:999px; background:#f3f0ff; color:#5b21b6; }
+  .qc .chip.g { background:#ecfdf3; color:#067647; }
+  .qc .chip.y { background:#fff7e6; color:#a15c07; }
+  .qc .cta { margin-top:14px; display:flex; gap:8px; }
+  .qc .p { flex:1; text-align:center; padding:9px; border-radius:10px; background:#111; color:#fff; font-size:13px; font-weight:500; }
+  .qc .s { padding:9px 14px; border-radius:10px; background:#f4f4f5; font-size:13px; }
+</style>
+
+<div class="cards gx">
+  <div class="card" data-choice="quiet" onclick="toggleSelect(this)">
+    <div class="card-image" style="background:#f6f7f9;padding:18px">
+      <div class="qa">
+        <div class="top"><div class="title">Sensible file sizes <span class="num">#15</span></div><div class="pill">Waiting for you</div></div>
+        <div class="steps"><div class="rail"></div>
+          <div class="step done"><span class="dot"></span>Spec approved<span class="meta">You · 2h</span></div>
+          <div class="step done"><span class="dot"></span>Plan approved<span class="meta">You · 1h</span></div>
+          <div class="step done"><span class="dot"></span>Built and verified · 283 tests<span class="meta">agent · 40m</span></div>
+          <div class="step now"><span class="dot"></span>Deploy approval<span class="meta">waiting 12m</span></div>
+          <div class="step"><span class="dot"></span>Merge</div>
+        </div>
+        <div class="foot"><span>Review: no blockers · $0.06</span><span class="btn">Open on GitHub</span></div>
+      </div>
+    </div>
+    <div class="card-body"><h3>A · Quiet</h3><p>Light, airy, one accent colour, a vertical timeline like the post you shared. Calm; reads well in a chat.</p></div>
+  </div>
+
+  <div class="card" data-choice="dense" onclick="toggleSelect(this)">
+    <div class="card-image" style="background:#010409;padding:18px">
+      <div class="qb">
+        <div class="row"><span class="id mono">#15</span><b>Sensible file sizes</b><span class="badge">DEPLOY APPROVAL</span></div>
+        <div class="bar"><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg"></span><span class="seg wait"></span></div>
+        <div class="labels"><span>spec</span><span>plan</span><span>build</span><span>verify</span><span>deploy</span></div>
+        <div class="kv mono"><span class="k">tests</span><span class="ok">283 passed</span><span class="k">review</span><span>no blockers</span><span class="k">cost</span><span>$0.062</span><span class="k">waiting</span><span>12m</span></div>
+        <div class="acts"><span class="b">Open PR</span><span class="b">Diff</span><span class="b">Evidence</span><span class="b k2">factory/issue-15</span></div>
+      </div>
+    </div>
+    <div class="card-body"><h3>B · Dense (chosen)</h3><p>Dark, compact, numbers first, like GitHub or Linear. More facts per inch; feels like a developer tool.</p></div>
+  </div>
+
+  <div class="card" data-choice="expressive" onclick="toggleSelect(this)">
+    <div class="card-image" style="background:#faf8ff;padding:18px">
+      <div class="qc">
+        <div class="hero"><div class="ring"><span>4/5</span></div><div><div class="eyebrow">Waiting for you · 12m</div><div class="h">Sensible file sizes #15</div></div></div>
+        <div class="body">
+          <div class="chips"><span class="chip g">283 tests passed</span><span class="chip g">No blockers</span><span class="chip">$0.06</span><span class="chip y">Deploy approval</span></div>
+          <div class="cta"><span class="p">Review and approve on GitHub</span><span class="s">Evidence</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body"><h3>C · Expressive</h3><p>Colour, a progress ring, one big call to action. Most eye-catching; can feel loud next to plain chat text.</p></div>
+  </div>
+</div>
+
+<p class="subtitle" style="margin-top:18px">Whichever you pick follows the chat app's light or dark theme, so A and C would also come in dark and B in light.</p>

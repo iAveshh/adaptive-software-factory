@@ -1,0 +1,99 @@
+<h2>The TPM view: which shape?</h2>
+<p class="subtitle">Same Dense style, one repository, asked "how is acme-webapp doing?". Each shows the same six open changes differently. Pick the closest; mixing is fine.</p>
+
+<style>
+  .tx * { box-sizing:border-box; }
+  .tx { font-family:-apple-system,"Inter","Segoe UI",system-ui,sans-serif; }
+  .tx .mono { font-family:"JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace; }
+  .tx .panel { background:#0d1117; color:#e6edf3; border:1px solid #30363d; border-radius:8px; padding:14px 16px; font-size:12.5px; }
+  .tx .hd { display:flex; align-items:baseline; gap:8px; margin-bottom:10px; }
+  .tx .hd b { font-size:13.5px; }
+  .tx .mut { color:#7d8590; }
+  .tx .r { margin-left:auto; }
+  .tx .y { color:#f0b72f; } .tx .g { color:#3fb950; } .tx .red { color:#f85149; } .tx .bl { color:#58a6ff; }
+
+  /* board */
+  .tx .cols { display:grid; grid-template-columns:repeat(5,1fr); gap:6px; }
+  .tx .col h5 { margin:0 0 6px; font-size:10px; font-weight:600; color:#7d8590; text-transform:uppercase; letter-spacing:.05em; display:flex; justify-content:space-between; }
+  .tx .tk { background:#161b22; border:1px solid #30363d; border-radius:6px; padding:6px 7px; margin-bottom:5px; font-size:11.5px; line-height:1.35; }
+  .tx .tk .a { font-size:10.5px; color:#7d8590; display:flex; justify-content:space-between; margin-top:3px; }
+  .tx .tk.wait { border-color:#6b4400; box-shadow:inset 2px 0 #f0b72f; }
+  .tx .tk.fail { border-color:#5a1e1e; box-shadow:inset 2px 0 #f85149; }
+
+  /* table */
+  .tx table { width:100%; border-collapse:collapse; font-size:12px; }
+  .tx th { text-align:left; font-weight:500; color:#7d8590; font-size:10.5px; text-transform:uppercase; letter-spacing:.04em; padding:4px 6px; border-bottom:1px solid #30363d; }
+  .tx td { padding:7px 6px; border-bottom:1px solid #21262d; }
+  .tx .mini { display:inline-grid; grid-template-columns:repeat(5,10px); gap:2px; vertical-align:middle; }
+  .tx .mini i { height:4px; border-radius:1px; background:#30363d; }
+  .tx .mini i.d { background:#3fb950; } .tx .mini i.w { background:#f0b72f; } .tx .mini i.f { background:#f85149; } .tx .mini i.r { background:#58a6ff; }
+
+  /* metrics */
+  .tx .tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:12px; }
+  .tx .tile { background:#161b22; border:1px solid #30363d; border-radius:6px; padding:8px 10px; }
+  .tx .tile .v { font-size:18px; font-weight:600; margin-top:2px; }
+  .tx .tile .l { font-size:10px; color:#7d8590; text-transform:uppercase; letter-spacing:.05em; }
+  .tx .tile .d { font-size:10.5px; margin-top:2px; }
+  .tx .fl { margin-bottom:10px; }
+  .tx .fl .row { display:grid; grid-template-columns:80px 1fr 46px; gap:8px; align-items:center; font-size:11.5px; margin:4px 0; }
+  .tx .fl .bar { height:8px; border-radius:2px; background:#21262d; overflow:hidden; display:flex; }
+  .tx .fl .bar span { background:#58a6ff; } .tx .fl .bar span.w { background:#f0b72f; }
+  .tx .att { border-top:1px solid #30363d; padding-top:8px; }
+  .tx .att div { padding:3px 0; font-size:12px; }
+</style>
+
+<div class="cards tx">
+  <div class="card" data-choice="board" onclick="toggleSelect(this)">
+    <div class="card-image" style="background:#010409;padding:14px">
+      <div class="panel">
+        <div class="hd"><b>acme-webapp</b><span class="mut">6 open</span><span class="r mut">updated now</span></div>
+        <div class="cols">
+          <div class="col"><h5>Spec<span>1</span></h5><div class="tk">#21 CSV export<div class="a"><span>agent</span><span>2m</span></div></div></div>
+          <div class="col"><h5>Plan<span>1</span></h5><div class="tk wait">#19 Rate limit<div class="a"><span class="y">you</span><span class="y">1d 2h</span></div></div></div>
+          <div class="col"><h5>Build<span>2</span></h5><div class="tk">#18 Dark mode<div class="a"><span>agent</span><span>6m</span></div></div><div class="tk fail">#17 Avatars<div class="a"><span class="red">failed</span><span>40m</span></div></div></div>
+          <div class="col"><h5>Verify<span>0</span></h5></div>
+          <div class="col"><h5>Deploy<span>2</span></h5><div class="tk wait">#15 File sizes<div class="a"><span class="y">you</span><span class="y">3h</span></div></div><div class="tk">#14 Health<div class="a"><span class="g">deployed</span><span>merge</span></div></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="card-body"><h3>A · Board</h3><p>Columns by stage, like a kanban. You see the flow and the pile-ups at a glance; gets cramped past ~15 changes.</p></div>
+  </div>
+
+  <div class="card" data-choice="table" onclick="toggleSelect(this)">
+    <div class="card-image" style="background:#010409;padding:14px">
+      <div class="panel">
+        <div class="hd"><b>acme-webapp</b><span class="mut">6 open · sorted by waiting</span></div>
+        <table class="mono">
+          <tr><th>Change</th><th>Stage</th><th>Waiting on</th><th>For</th><th>Cost</th></tr>
+          <tr><td>#19 Rate limit</td><td><span class="mini"><i class="d"></i><i class="w"></i><i></i><i></i><i></i></span></td><td class="y">plan approval</td><td class="y">1d 2h</td><td>$0.03</td></tr>
+          <tr><td>#15 File sizes</td><td><span class="mini"><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="w"></i></span></td><td class="y">deploy approval</td><td class="y">3h</td><td>$0.06</td></tr>
+          <tr><td>#17 Avatars</td><td><span class="mini"><i class="d"></i><i class="d"></i><i class="f"></i><i></i><i></i></span></td><td class="red">failed run</td><td>40m</td><td>$0.09</td></tr>
+          <tr><td>#18 Dark mode</td><td><span class="mini"><i class="d"></i><i class="d"></i><i class="r"></i><i></i><i></i></span></td><td class="bl">agent</td><td>6m</td><td>$0.05</td></tr>
+          <tr><td>#21 CSV export</td><td><span class="mini"><i class="r"></i><i></i><i></i><i></i><i></i></span></td><td class="bl">agent</td><td>2m</td><td>$0.01</td></tr>
+          <tr><td>#14 Health</td><td><span class="mini"><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i><i class="d"></i></span></td><td class="g">merge</td><td>20m</td><td>$0.14</td></tr>
+        </table>
+      </div>
+    </div>
+    <div class="card-body"><h3>B · Table</h3><p>One row per change, sorted by who's been waiting longest. Scales to many changes and sorts any way; less visual flow.</p></div>
+  </div>
+
+  <div class="card" data-choice="metrics" onclick="toggleSelect(this)">
+    <div class="card-image" style="background:#010409;padding:14px">
+      <div class="panel">
+        <div class="hd"><b>acme-webapp</b><span class="mut">last 14 days</span></div>
+        <div class="tiles">
+          <div class="tile"><div class="l">Merged</div><div class="v">11</div><div class="d g">+3 vs prior</div></div>
+          <div class="tile"><div class="l">Ticket→merge</div><div class="v">1d 4h</div><div class="d g">median</div></div>
+          <div class="tile"><div class="l">Waiting on people</div><div class="v">62%</div><div class="d y">of lead time</div></div>
+          <div class="tile"><div class="l">Cost</div><div class="v">$0.94</div><div class="d mut">$0.09 / change</div></div>
+        </div>
+        <div class="fl">
+          <div class="row"><span class="mut">agent work</span><div class="bar"><span style="width:38%"></span></div><span>38%</span></div>
+          <div class="row"><span class="mut">approvals</span><div class="bar"><span class="w" style="width:62%"></span></div><span class="y">62%</span></div>
+        </div>
+        <div class="att"><div><span class="y">●</span> #19 plan approval waiting 1d 2h</div><div><span class="red">●</span> #17 build failed 40m ago</div></div>
+      </div>
+    </div>
+    <div class="card-body"><h3>C · Health (chosen)</h3><p>Numbers over time, where time goes, then only what needs attention. Best for reporting up; the individual changes are one click away.</p></div>
+  </div>
+</div>
