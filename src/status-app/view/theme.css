@@ -3,7 +3,8 @@
  * Host CSS variables (MCP Apps `--color-*`, `--font-*`) win when present; otherwise our own palette.
  * Status colours are always ours: green done, amber waiting on people, blue agent working, red failed.
  * Text colours meet WCAG AA (4.5:1) on the background, the tile surface and the badge tints, in both themes.
- * Spacing is a 4px scale. Nothing here animates yet (motion comes separately); fills use `transform` so it can.
+ * Spacing is a 4px scale. Motion is in motion.ts (Web Animations, transform and opacity only); fills use
+ * `transform` so they can fill, and list containers are positioned so leaving items can fade out in place.
  */
 
 :root {
@@ -164,6 +165,7 @@ code {
 }
 
 .stack {
+  position: relative;
   gap: var(--s2);
 }
 
@@ -300,6 +302,7 @@ code {
 }
 
 [data-attention] {
+  position: relative;
   list-style: none;
   padding: 0;
   margin: 0 calc(-1 * var(--s2));
@@ -381,6 +384,7 @@ code {
 /* ---- Change card ---------------------------------------------------------- */
 
 .card {
+  position: relative;
   display: grid;
   gap: var(--s3);
   min-width: 0;
@@ -388,6 +392,16 @@ code {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
+}
+
+/* The failure pulse: a red ring that only ever changes opacity. */
+.card-ring {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 55%, transparent), 0 0 12px color-mix(in srgb, var(--bad) 35%, transparent);
+  opacity: 0;
+  pointer-events: none;
 }
 
 .card[data-status="failed"] {

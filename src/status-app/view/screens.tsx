@@ -1,8 +1,9 @@
-import { Component, createContext, type ComponentChildren, type FunctionComponent } from 'preact';
-import { useContext, useEffect, useState } from 'preact/hooks';
+import { Component, createContext, createRef, type ComponentChildren, type FunctionComponent } from 'preact';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChangeView } from '../change.js';
 import type { Health } from '../health.js';
 import { ageText } from '../text.js';
+import { captureGhosts, captureRects, countUp, crossFade, fillSegment, flip, pulse, stopCount } from './motion.js';
 
 /** Opens a URL through the host; resolves false when the host refuses. */
 export const OpenLink = createContext<(url: string) => Promise<boolean>>(async () => false);
@@ -94,6 +95,57 @@ function memo<P extends object>(C: FunctionComponent<P>) {
   };
 }
 
+/**
+ * A list whose keyed (`data-pr`) children slide when they enter, leave or reorder.
+ * Before each update it notes where children are and copies the ones leaving (compared by PR number);
+ * after it, `flip` animates. Nothing moves on first paint.
+ */
+class FlipList extends Component<{ tag: 'ul' | 'section'; keys: readonly string[]; attrs: Record<string, string>; children?: ComponentChildren }> {
+  private el = createRef<HTMLElement>();
+  override getSnapshotBeforeUpdate(prev: { keys: readonly string[] }) {
+    const el = this.el.current;
+    const keys = this.props.keys;
+    if (el === null || (prev.keys.length === keys.length && prev.keys.every((k, i) => k === keys[i]))) return null;
+    return { before: captureRects(el), ghosts: captureGhosts(el, prev.keys.filter((k) => !keys.includes(k))) };
+  }
+  override componentDidUpdate(_p: unknown, _s: unknown, snap: { before: Map<string, DOMRect>; ghosts: Map<string, Element> } | null) {
+    if (snap !== null && this.el.current !== null) flip(this.el.current, snap.before, snap.ghosts);
+  }
+  override render() {
+    const Tag = this.props.tag;
+    return (
+      <Tag ref={this.el as never} {...this.props.attrs}>
+        {this.props.children}
+      </Tag>
+    );
+  }
+}
+
+/**
+ * After a re-render of the same change: fill segments that changed state, cross-fade a changed badge,
+ * and pulse once when it becomes failed. Compares the previous and next view of the same PR number.
+ */
+function useCardMotion(v: ChangeView, card: { current: HTMLElement | null }) {
+  const prev = useRef<ChangeView | null>(null);
+  useLayoutEffect(() => {
+    const was = prev.current;
+    prev.current = v;
+    const el = card.current;
+    if (was === null || was === v || was.pr !== v.pr || el === null) return;
+    const before = segments(was);
+    const after = segments(v);
+    const fills = el.querySelectorAll('.seg-fill');
+    after.forEach((s, i) => {
+      const f = fills[i];
+      if (f !== undefined && s !== before[i] && s !== 'todo') fillSegment(f);
+    });
+    const badge = el.querySelector('[data-badge]');
+    if (badge !== null && (badgeText(was) !== badgeText(v) || was.status !== v.status)) crossFade(badge);
+    const ring = el.querySelector('[data-ring]');
+    if (ring !== null && v.status === 'failed' && was.status !== 'failed') pulse(ring);
+  });
+}
+
 function Seg(p: { name: string; state: SegState }) {
   return (
     <li class="seg" data-seg={p.name} data-state={p.state}>
@@ -115,6 +167,8 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
   const repo = repoOf(v.url);
   const states = segments(v);
   const waitFrom = v.status === 'waiting' ? since(v.waitingSince) : null;
+  const card = useRef<HTMLElement | null>(null);
+  useCardMotion(v, card);
   const go = (url: string) => () => {
     // Only GitHub links leave the card; anything else (or a host that refuses or throws) becomes copyable text.
     if (!isGitHub(url)) return setRefused(url);
@@ -124,7 +178,8 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
     );
   };
   return (
-    <article class="card" data-card="" data-pr={String(v.pr)} data-status={v.status}>
+    <article ref={card} class="card" data-card="" data-pr={String(v.pr)} data-status={v.status}>
+      <span class="card-ring" data-ring="" aria-hidden="true" />
       <header class="card-head">
         <span class="id num">#{v.pr}</span>
         <span class="title" title={v.title}>
@@ -188,11 +243,23 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
 
 const Card = memo(ChangeCard);
 
-function Tile(p: { id: string; label: string; value: string; detail: ComponentChildren; tone?: string }) {
+/** A tile's figure; with `n` and `fmt`, a change counts from the old number to the new one. */
+function Tile(p: { id: string; label: string; value: string; detail: ComponentChildren; tone?: string; n?: number | null; fmt?: (n: number) => string }) {
+  const value = useRef<HTMLDivElement | null>(null);
+  const prev = useRef<number | null>(null);
+  const n = p.fmt === undefined ? null : (p.n ?? null);
+  useLayoutEffect(() => {
+    const was = prev.current;
+    prev.current = n;
+    const el = value.current;
+    if (el === null || was === n) return;
+    if (was !== null && n !== null && p.fmt !== undefined) countUp(el, was, n, p.fmt);
+    else stopCount(el); // the figure became (or stopped being) unknown: show the rendered text as it is
+  });
   return (
     <div class="tile" data-tile={p.id}>
       <div class="tile-l">{p.label}</div>
-      <div class="tile-v num" data-value="">
+      <div ref={value} class="tile-v num" data-value="">
         {p.value}
       </div>
       <div class={`tile-d tone-${p.tone ?? 'mut'}`}>{p.detail}</div>
@@ -202,6 +269,7 @@ function Tile(p: { id: string; label: string; value: string; detail: ComponentCh
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 const usd = (x: number) => `$${x.toFixed(2)}`;
+const whole = (x: number) => String(Math.round(x));
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 function Figures(p: { h: Health }) {
@@ -211,10 +279,10 @@ function Figures(p: { h: Health }) {
   return (
     <>
       <div class="tiles">
-        <Tile id="merged" label="Merged" value={String(h.merged)} detail={delta === 0 ? 'same as prior' : `${delta > 0 ? '+' : '−'}${Math.abs(delta)} vs prior`} tone={delta > 0 ? 'ok' : 'mut'} />
-        <Tile id="lead" label="Ticket → merge" value={enough && h.medianTicketToMergeMs !== null ? ageText(h.medianTicketToMergeMs) : '—'} detail="median" />
-        <Tile id="waiting" label="Waiting on people" value={enough && h.waitingShare !== null ? pct(h.waitingShare) : '—'} detail="of lead time" tone={enough && h.waitingShare !== null ? 'wait' : 'mut'} />
-        <Tile id="cost" label="Cost" value={usd(h.costTotal)} detail={h.costPerChange === null ? 'none reported' : `${usd(h.costPerChange)} / change`} />
+        <Tile id="merged" label="Merged" value={String(h.merged)} n={h.merged} fmt={whole} detail={delta === 0 ? 'same as prior' : `${delta > 0 ? '+' : '−'}${Math.abs(delta)} vs prior`} tone={delta > 0 ? 'ok' : 'mut'} />
+        <Tile id="lead" label="Ticket → merge" value={enough && h.medianTicketToMergeMs !== null ? ageText(h.medianTicketToMergeMs) : '—'} n={enough ? h.medianTicketToMergeMs : null} fmt={ageText} detail="median" />
+        <Tile id="waiting" label="Waiting on people" value={enough && h.waitingShare !== null ? pct(h.waitingShare) : '—'} n={enough ? h.waitingShare : null} fmt={pct} detail="of lead time" tone={enough && h.waitingShare !== null ? 'wait' : 'mut'} />
+        <Tile id="cost" label="Cost" value={usd(h.costTotal)} n={h.costTotal} fmt={usd} detail={h.costPerChange === null ? 'none reported' : `${usd(h.costPerChange)} / change`} />
       </div>
       {!enough ? (
         <p class="note">Lead time and split: not enough history yet (3 merged changes in 14 days needed).</p>
@@ -293,15 +361,13 @@ export function Overview(p: OverviewProps) {
         <h2 class="sub">
           Needs attention <span class="num tone-mut">{p.attention.length}</span>
         </h2>
-        {p.attention.length === 0 ? (
-          <p class="note">Nothing is waiting on a person or failed.</p>
-        ) : (
-          <ul data-attention="">
-            {p.attention.map((v) => (
-              <AttentionItem key={v.pr} v={v} onSelect={p.onSelect} />
-            ))}
-          </ul>
-        )}
+        {/* The list stays mounted when empty, so the last item can still fade out. */}
+        <FlipList tag="ul" attrs={{ 'data-attention': '' }} keys={p.attention.map((v) => String(v.pr))}>
+          {p.attention.map((v) => (
+            <AttentionItem key={v.pr} v={v} onSelect={p.onSelect} />
+          ))}
+        </FlipList>
+        {p.attention.length === 0 ? <p class="note">Nothing is waiting on a person or failed.</p> : null}
       </div>
     </section>
   );
@@ -309,13 +375,15 @@ export function Overview(p: OverviewProps) {
 
 /** Every change waiting on a person, yours first. */
 export function WaitingList(p: { items: { v: ChangeView; mine: boolean }[] }) {
-  if (p.items.length === 0) return <Empty title="Nothing is waiting on a person" body="Changes that need an approval or a review show up here." />;
   return (
-    <section class="screen stack">
-      {p.items.map(({ v, mine }) => (
-        <Card key={v.pr} v={v} mine={mine} />
-      ))}
-    </section>
+    <>
+      <FlipList tag="section" attrs={{ class: 'screen stack' }} keys={p.items.map(({ v }) => String(v.pr))}>
+        {p.items.map(({ v, mine }) => (
+          <Card key={v.pr} v={v} mine={mine} />
+        ))}
+      </FlipList>
+      {p.items.length === 0 ? <Empty title="Nothing is waiting on a person" body="Changes that need an approval or a review show up here." /> : null}
+    </>
   );
 }
 
