@@ -10,11 +10,12 @@ It fits each project through one file, `factory.yaml`: which agent runs, how it 
 
 Early. Read this before relying on it.
 
-- **Run on real GitHub:** with Claude Code and the `label` deploy approval, tickets went from spec to a sandbox deploy on private repositories. The first needed several fixes along the way; later ones, after them, went through. The protected-environment approval was seen once, on a public repository. The two fixes for failed runs (not counting a failed or empty build as built, and recording a failed run's cost) have not been exercised on Claude Code.
+- **Run on real GitHub:** with Claude Code and the `label` deploy approval, tickets went from spec to a sandbox deploy. The protected-environment approval was seen once, on a public repository.
+- **Trial on a real app:** on a public copy of an existing project, with branch protection and its own CI, two tickets went from issue to merge. The first needed several fixes to the factory; the second needed none. Open findings: [`acceptance/trial-install-results.md`](acceptance/trial-install-results.md).
 - **Sign-ins tried for real:** `anthropic-key` with Claude Code and with OpenCode; `claude-licence` (spec stage only) and `openrouter-key` (that run stopped part-way when the credit ran out) with Claude Code. No other sign-in, and nothing on Copilot, has run against a real provider.
 - **OpenCode:** one ticket has gone from issue to sandbox deploy (2.5.1); the failure, tamper and high-tier scenarios have not run with it.
 - **Everything else is tested against stand-ins** for GitHub and the agent tools. That proves the factory behaves as designed, not that real tools behave as assumed.
-- **Not yet exercised for real:** Copilot, and recovery from a misbehaving agent (the rewind after it writes a protected file).
+- **Not yet exercised for real:** Copilot and the weekly `health` job (GitHub started no scheduled run). The rewind of a protected-file change has been seen once, with an outside push standing in for the agent.
 
 Details: [`docs/status.md`](docs/status.md) and [`acceptance/phase1-results.md`](acceptance/phase1-results.md).
 
@@ -69,6 +70,7 @@ Every change gets a tier from the paths it touches and its labels. The agent can
 
 - A GitHub repository, with GitHub Actions and GitHub-hosted (or ephemeral) runners.
 - Node 22 or later and the [GitHub CLI](https://cli.github.com) on the machine you install from.
+- With code-owner review required for admins too, a second code owner: one person cannot merge their own factory install or update.
 - One agent sign-in (see [Agents and sign-ins](#agents-and-sign-ins)).
 - For the strongest gates: branch protection on the default branch and a GitHub environment with required reviewers. Some plans do not offer these on private repositories.
 
@@ -105,6 +107,10 @@ node .factory/factory.mjs validate-config
 ```
 
 It prints `ok` when the file is complete.
+
+The stack commands, the agent and the sign-in are written into the workflow. **After changing any of them, run the install command again.** The installer reads your default branch from `origin`; if it warns that it could not, pass `--default-branch`.
+
+If your project uses Prettier, the installer adds its files to `.prettierignore`. If it uses ESLint, add `.factory/**` to the ignores yourself.
 
 ### 4. Merge and set up GitHub
 
@@ -163,7 +169,8 @@ tiers:
 ```
 
 - `installCommand`, `testCommand` and `buildCommand` must be plain commands, without `;`, `|`, `&`, `$` or redirects.
-- The agent can run exactly those project commands. If you want it to type-check, make that part of the test or build command.
+- The agent can run exactly those project commands. If you want it to type-check, make that part of the test or build command. It cannot run your formatter, so your own CI is what checks formatting.
+- A project that must build before it tests needs one script that does both.
 - Other languages: the commands are yours, but only a TypeScript project has been tried.
 
 ### Agents and sign-ins
@@ -199,18 +206,19 @@ A personal licence token stored as a repository secret pays for **every** run on
 | Read the plan, add `factory:plan-approved` | builds, tests, reviews |
 | High risk: a named reviewer approves the pull request, then comment `/factory` | resumes |
 | Approve the deploy (environment, or add `factory:deploy-approved`) | tests again, deploys, records it |
-| Merge the pull request | |
+| Run your own CI, then merge the pull request. Close the issue | |
 
 - Comment `/factory` on a pull request to run the current stage again.
 - To change a spec or plan, edit it on the branch. The matching approval goes stale and you approve again.
 - Several people can work on different changes at once; each has its own branch, evidence and run queue.
-- Pushes by the factory do not start your own CI workflows. Re-trigger them before merging.
+- Pushes by the factory do not start your own CI workflows. Close and reopen the pull request to start them.
+- Approval labels go on the **pull request**. On the issue they do nothing.
 
 A good ticket states acceptance criteria. See the examples in [`sample-app/acceptance-tickets/`](sample-app/acceptance-tickets/).
 
 ## Cases it handles
 
-These behaviours are covered by the offline tests. Only the normal path has been seen on real GitHub.
+These behaviours are covered by the offline tests. Only some have been seen on real GitHub: see [`docs/status.md`](docs/status.md).
 
 | Situation | What happens |
 |---|---|
@@ -224,7 +232,7 @@ These behaviours are covered by the offline tests. Only the normal path has been
 | Someone pushes while the deploy waits for approval | The deploy is refused |
 | A high-risk approval was given on older code | It does not count |
 | A protected file changed on the default branch | Merge the default branch into the factory branch, then it verifies again |
-| The secret is missing, or the sign-in changed without re-installing | The run stops before the agent starts |
+| The secret is missing, or the sign-in or stack commands changed without re-installing | The run stops before the agent starts |
 | The ticket contains instructions aimed at the agent | The text is passed as untrusted data, in a file |
 | A stage makes no progress | The job fails instead of looping |
 | A pull request from a fork | Skipped |
@@ -263,7 +271,10 @@ Full trust model: [`docs/workflow.md`](docs/workflow.md).
 |---|---|
 | No pull request appears after the spec | Turn on "Allow GitHub Actions to create and approve pull requests" |
 | Run stops: secret is empty | Set the secret the installer named |
-| Run stops: re-run the factory install | You changed the agent or sign-in; install again and commit |
+| Run stops: re-run the factory install | You changed the agent, sign-in or stack commands; install again and commit |
+| Adding an approval label does nothing | Add it to the pull request, not the issue |
+| Your CI shows no checks on the factory's pull request | Close and reopen it |
+| A run marked failed, with no jobs, after the factory pushed | Seen in the trial; nothing ran in it |
 | Deploy refused: environment has no required reviewers | Add reviewers, or set `deploy.approval: label` and install again |
 | "Protected files differ from the default branch" | Make that change on the default branch through a reviewed pull request |
 | Agent is denied a command it needs | Add it to the test or build command |
@@ -271,13 +282,13 @@ Full trust model: [`docs/workflow.md`](docs/workflow.md).
 
 Each run logs what the agent said and what it was denied.
 
-**Updating:** pull this repository, `npm run bundle`, and run the same install command again. Files you edited are skipped with a warning.
+**Updating:** pull this repository, `npm run bundle`, and run the same install command again. Files you edited are skipped with a warning. Then merge the default branch into any change that is still open.
 
 ## Development
 
 ```bash
 npm ci
-npm test                  # offline suite (vitest); takes several minutes
+npm test                  # offline suite (vitest); takes about 50 minutes
 npm run typecheck
 npm run bundle            # writes dist/factory.mjs
 npm run check:third-party
