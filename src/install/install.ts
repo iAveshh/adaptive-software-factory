@@ -353,12 +353,39 @@ ${tp}
 `;
 }
 
+/** The remote's default branch as git knows it locally, else as the remote says; undefined when neither does. */
+function detectDefaultBranch(target: string): string | undefined {
+  const git = (args: string[]): string => {
+    try {
+      return execFileSync('git', ['-C', target, ...args], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString();
+    } catch {
+      return '';
+    }
+  };
+  const local = /^refs\/remotes\/origin\/(.+)$/.exec(git(['symbolic-ref', 'refs/remotes/origin/HEAD']).trim())?.[1];
+  return local ?? /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(git(['ls-remote', '--symref', 'origin', 'HEAD']))?.[1];
+}
+
+const PRETTIER_CONFIGS = ['.prettierignore', '.prettierrc', '.prettierrc.json', '.prettierrc.yaml', '.prettierrc.yml', '.prettierrc.js', '.prettierrc.cjs', '.prettierrc.mjs', '.prettierrc.toml', 'prettier.config.js', 'prettier.config.cjs', 'prettier.config.mjs', 'prettier.config.ts'];
+const ESLINT_CONFIGS = ['eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'eslint.config.ts', '.eslintrc', '.eslintrc.json', '.eslintrc.js', '.eslintrc.cjs', '.eslintrc.yaml', '.eslintrc.yml'];
+
+function usesPrettier(root: string): boolean {
+  if (PRETTIER_CONFIGS.some((f) => existsSync(join(root, f)))) return true;
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Record<string, unknown>;
+    return 'prettier' in pkg || ['dependencies', 'devDependencies'].some((k) => isObj(pkg[k]) && 'prettier' in (pkg[k] as object));
+  } catch {
+    return false;
+  }
+}
+
 // ---------- main ----------
 
 export function installFactory(opts: InstallOptions): InstallResult {
   const now = opts.now ?? new Date();
   const result: InstallResult = { written: [], unchanged: [], skipped: [], warnings: [], next: [] };
-  const branch = opts.defaultBranch ?? 'main';
+  const found = opts.defaultBranch ?? detectDefaultBranch(opts.target);
+  const branch = found ?? 'main';
   if (opts.client.length < 1 || opts.client.length > 100 || !opts.client.trim() || /[\x00-\x1f\x7f]/.test(opts.client)) {
     throw new Error('invalid client: 1-100 characters, no control characters or newlines');
   }
@@ -420,6 +447,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
       throw new Error('harness opencode needs a model: pass --model <provider/model> (for anthropic-key, an id such as anthropic/<model>)');
     }
     const text = scaffold(opts.client, opts.harness, auth, opts.model, branch, shipped);
+    if (found === undefined) result.warnings.push("factory.yaml: could not find the default branch, wrote 'main'; check codeHost.defaultBranch or re-run with --default-branch");
     const parsed = parseYaml(text) as { agents: Record<string, unknown>[] } & Record<string, unknown>;
     if (opts.harness === 'copilot') {
       parsed.agents[0]!['version'] = UNPINNED_VERSION;
@@ -514,6 +542,18 @@ export function installFactory(opts: InstallOptions): InstallResult {
       ops.push({ path: f.path, content: Buffer.from(f.content), managed: true, prevHash: prevFiles[f.path] });
       managedPaths.push(f.path);
     }
+  }
+
+  // A client formatter checks every file, so it failed on ours; CLAUDE.md is the client's own file.
+  if (usesPrettier(root)) {
+    const ignorePath = '.prettierignore';
+    const existing = readExisting(safePath(root, ignorePath), ignorePath);
+    const entries = ['.factory/', 'factory-evidence/', ...adapter.installFiles(core, config).map((f) => f.path).filter((x) => x !== 'CLAUDE.md')];
+    const content = applyBlock(existing?.toString('utf8'), BEGIN_HASH, END_HASH, entries, ignorePath);
+    ops.push({ path: ignorePath, content: Buffer.from(content), managed: false });
+  }
+  if (ESLINT_CONFIGS.some((f) => existsSync(join(root, f)))) {
+    result.warnings.push("ESLint is configured: add '.factory/**' to its ignores (the installer does not edit your lint config), or your lint check fails on the factory bundle");
   }
 
   // 4. workflow

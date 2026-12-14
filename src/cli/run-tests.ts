@@ -2,9 +2,9 @@ import { spawn } from 'node:child_process';
 import { closeSync, fstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
+import { joinStreams, streamCapture } from '../evidence/capture.js';
 import { writeEvidence } from '../evidence/folder.js';
-import { scrubSecrets, scrubTail } from '../evidence/scrub.js';
+import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { Blocked, COMMON_OPTS, UsageError, config, folderFor, parse, requireInitialised } from './context.js';
 
@@ -26,18 +26,20 @@ export function minimalEnv(home: string, parent: NodeJS.ProcessEnv = process.env
   };
 }
 
-function runOne(command: string, env: Record<string, string>, timeoutMs: number): Promise<{ exitCode: number | null; output: string; timedOut: boolean; cut: boolean }> {
+function runOne(command: string, env: Record<string, string>, secrets: string[], timeoutMs: number): Promise<{ exitCode: number | null; output: string; timedOut: boolean; cut: boolean }> {
   return new Promise((resolve) => {
-    let out = '';
-    let cut = false;
     let timedOut = false;
     let settled = false;
-    const dec = new StringDecoder('utf8');
+    const out = streamCapture(MAX_OUTPUT);
+    const err = streamCapture(MAX_OUTPUT);
     const finish = (exitCode: number | null, extra = ''): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ exitCode, output: out + dec.end() + extra, timedOut, cut });
+      const o = out.end(secrets);
+      const e = err.end(secrets);
+      const joined = joinStreams(o.text, e.text, MAX_OUTPUT);
+      resolve({ exitCode, output: joined.text + scrubSecrets(extra, secrets), timedOut, cut: o.cut || e.cut || joined.cut });
     };
     let child;
     try {
@@ -46,15 +48,8 @@ function runOne(command: string, env: Record<string, string>, timeoutMs: number)
       resolve({ exitCode: null, output: `spawn failed: ${(e as Error).message}`, timedOut: false, cut: false });
       return;
     }
-    const take = (c: Buffer): void => {
-      out += dec.write(c);
-      if (out.length > MAX_OUTPUT * 2) {
-        out = out.slice(-MAX_OUTPUT);
-        cut = true;
-      }
-    };
-    child.stdout.on('data', take);
-    child.stderr.on('data', take);
+    child.stdout.on('data', out.push);
+    child.stderr.on('data', err.push);
     child.on('error', (e) => finish(null, `spawn failed: ${e.message}`));
     child.on('close', (code) => {
       // Kill anything the command left running in its process group.
@@ -125,8 +120,8 @@ export async function runTestsCmd(argv: string[]): Promise<number> {
   try {
     for (const c of commands) {
       ran = c;
-      const r = await runOne(c, minimalEnv(home), timeoutMs);
-      output += `$ ${c}\n${r.cut ? '[output truncated]\n' : ''}${scrubTail(r.output, secrets, r.cut)}\n[exit ${r.exitCode ?? 'none'}${r.timedOut ? ', timed out' : ''}]\n`;
+      const r = await runOne(c, minimalEnv(home), secrets, timeoutMs);
+      output += `$ ${c}\n${r.cut ? '[output truncated]\n' : ''}${r.output}\n[exit ${r.exitCode ?? 'none'}${r.timedOut ? ', timed out' : ''}]\n`;
       exitCode = r.timedOut ? null : r.exitCode;
       if (exitCode !== 0) break;
     }

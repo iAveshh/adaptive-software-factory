@@ -10,6 +10,63 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md` (also binding: `2026-12-09-adaptive-software-factory-design.md`).
 
+## Status on 2026-12-14
+
+### Done
+
+| Task | Result |
+|---|---|
+| 1 to 4 | documents committed, private backup repository, cleanup, the checks that call no model (f, h part 2, k1) |
+| 5 (except step 5, and part of step 2) | scenarios g, i and j passed |
+| 6 | `claude-licence` confirmed in CI (spec stage) |
+| 7 | `environment` deploy approval held until approval, then deployed |
+| 8, steps 1, 3 and 4 | OpenCode 2.5.1: one ticket from issue to sandbox deploy on GitHub, after fixing the defects found |
+| 9, step 1 | Copilot recorded as not run |
+| 10 | close-out documents, checks, push |
+| After the plan | the redaction gap this plan left out (secrets split by trimming) is fixed and pushed (9aa59bc); smaller gaps are listed in `docs/status.md` |
+
+### Pending: not yet tested on a real system
+
+| What | Needed to test it |
+|---|---|
+| Copilot, every sign-in (Task 9, steps 2 and 3) | a Copilot licence |
+| OpenCode `openai-compatible` and `openrouter-key` (Task 8, step 5; row 0.12) | OpenRouter credit |
+| OpenCode scenarios g, h, i, j, k1, k2 (`acceptance/phase1c.md`) | the Anthropic key; model cost |
+| OpenCode step 0 rows 0.6, 0.7 and 0.14 | 0.6: a machine with sudo; 0.14: `opencode-key` or `copilot-licence` credentials |
+| Claude Code scenario h: a person removes and re-adds the label | the owner |
+| Claude Code on `openrouter-key` past the first stages (it stopped in `build`) | OpenRouter credit |
+| Claude Code step 0 rows with no result (0.iii, 0.iv, 0.v, 0.vii, 0.viii, 0.xi to 0.xv, 0.xxi) or a partial one (0.ix, 0.xvii, 0.xix) in `acceptance/phase1-results.md` | scratch runs; OpenRouter credit for 0.xvii |
+| Weekly `health` job (Task 5, step 5) | a scheduled run from GitHub; cause of none being created is unknown, GitHub Support could say |
+
+### Pending: defects and owner actions
+
+- D7: a mistyped OpenCode rule is ignored silently (open).
+- D12: the `pre-deploy` reviewer is now told which files the change touches; fixed and tested offline, not re-run on GitHub.
+- The OpenCode test repository runs the factory as of a973129, so the D11 fix has not been re-run on GitHub.
+- When a run stops before a pull request exists, the reason reaches only the Actions log, not the issue (seen in k2).
+- Test leftovers: open PR 2 (`factory-acceptance-env`, public) and PR 3 (`factory-acceptance-opencode`), open issues on all three; `ANTHROPIC_API_KEY` still stored on the two private test repositories, `OPENROUTER_API_KEY` on `factory-acceptance`.
+
+## Next: ideas adopted from a software-factory one-pager
+
+Source: https://www.ai-native-founder.com/one-pager (read 2026-12-14). Its step-by-step subpage is behind a signup and was not read. Nothing below is built. Each gets its own design and plan; it is not a task of this plan.
+
+Order proposed after a review on 2026-12-14 (not yet agreed by the owner). Items 1 to 4 are not from the one-pager; they matter more for a first client install.
+
+| Order | Item | State |
+|---|---|---|
+| 1 | D12: tell the `pre-deploy` reviewer which files the change touches | fixed and tested offline 2026-12-14; not re-run on GitHub |
+| 2 | Redaction: a command's stdout and stderr share one buffer and can split a secret | fixed and tested offline 2026-12-14; test and deploy logs now show stderr after stdout, not interleaved |
+| 3 | Claude Code k2: rewind after a misbehaving agent, on real GitHub | passed 2026-12-14 (issue 27), with an outside push standing in for the agent |
+| 4 | Trial install on a realistic repository (branch protection, existing CI, required checks) | done: two tickets merged 2026-12-14 (`acceptance/trial-install-results.md`, findings T1 to T16); T4, T11, T13, T14, T16 open |
+| 5 | Report across changes: lead time, waiting at each approval, retries, cost | not designed |
+| 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | design drafted, not approved |
+| 7 | A production alert opens an issue; a person adds the `factory` label | later, not designed |
+| 8 | Screenshots as proof for web interface changes | later, not designed |
+
+D7 (a mistyped OpenCode rule is ignored silently) comes before any OpenCode install at a client.
+
+Not adopted: shared sessions from Slack or the web (needs a hosted service, which the 2026-12-09 design rules out). Already there: one agent per task, named people at the gates, automated checks.
+
 ## Global Constraints
 
 - Test repositories are private and throwaway unless a task says otherwise. Test runs use `claude-haiku-5-5` (or the Haiku id of the provider); say the expected spend before starting a run.
@@ -44,82 +101,82 @@
 
 **Files:** `README.md`, `docs/onboarding.md`, `docs/status.md`, `docs/workflow.md`, `docs/architecture.html`, this plan.
 
-- [ ] **Step 1:** Read all of the diff and `docs/architecture.html`; ask the owner whether each is theirs and wanted.
-- [ ] **Step 2:** Commit what is wanted on `build/phase1`, then `git merge main`. Expected: one conflict, in `docs/status.md`; keep the OpenCode rows from `main` and the owner's wording about the real runs.
-- [ ] **Step 3:** Correct statements in `README.md` that are out of date: two real tickets (not one), OpenCode exists and has not run for real.
-- [ ] **Step 4:** `npx vitest run test/acceptance-runbook.test.ts test/final-fixes.test.ts`. Expected: all pass.
-- [ ] **Step 5:** Commit, then `git switch main && git merge --ff-only build/phase1`.
+- [x] **Step 1:** Read all of the diff and `docs/architecture.html`; ask the owner whether each is theirs and wanted.
+- [x] **Step 2:** Commit what is wanted on `build/phase1`, then `git merge main`. Expected: one conflict, in `docs/status.md`; keep the OpenCode rows from `main` and the owner's wording about the real runs.
+- [x] **Step 3:** Correct statements in `README.md` that are out of date: two real tickets (not one), OpenCode exists and has not run for real.
+- [x] **Step 4:** `npx vitest run test/acceptance-runbook.test.ts test/final-fixes.test.ts`. Expected: all pass.
+- [x] **Step 5:** Commit, then `git switch main && git merge --ff-only build/phase1`.
 
 ### Task 2: Back up the factory
 
-- [ ] **Step 1:** Search the whole history for credentials: `git log --all -p | grep -nE 'sk-ant-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}'`. Expected: only invented test fixtures. Judge every hit; a real one stops the task and is rotated.
-- [ ] **Step 2:** With the owner's yes: `gh repo create iAveshh/adaptive-software-factory --private --source . --remote origin`, then `git push -u origin main`.
-- [ ] **Step 3:** `git ls-remote origin refs/heads/main` equals `git rev-parse main`.
+- [x] **Step 1:** Search the whole history for credentials: `git log --all -p | grep -nE 'sk-ant-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}'`. Expected: only invented test fixtures. Judge every hit; a real one stops the task and is rotated.
+- [x] **Step 2:** With the owner's yes: `gh repo create iAveshh/adaptive-software-factory --private --source . --remote origin`, then `git push -u origin main`.
+- [x] **Step 3:** `git ls-remote origin refs/heads/main` equals `git rev-parse main`.
 
 ### Task 3: Clean up
 
 **Files:** `src/ci/workflow.ts` (`PINNED_ACTIONS` comment), `acceptance/phase1.md`, `docs/status.md`.
 
-- [ ] **Step 1:** `git worktree remove ../adaptive-software-factory-opencode`, then `git branch -d build/opencode build/phase1`. Expected: both delete without `-D`.
-- [ ] **Step 2:** Test repo PRs 6 and 13: close both unmerged (recommended, the sample app stays at its starting point for the runbook's tickets), after saying so to the owner.
-- [ ] **Step 3:** Ask the owner to confirm the action review (only licences and release notes were read). On yes, remove `UNVERIFIED(cc-actions-v7)`, its mapping row and its status row; run `npx vitest run test/acceptance-runbook.test.ts`; commit.
+- [x] **Step 1:** `git worktree remove ../adaptive-software-factory-opencode`, then `git branch -d build/opencode build/phase1`. Expected: both delete without `-D`.
+- [x] **Step 2:** Test repo PRs 6 and 13: close both unmerged (recommended, the sample app stays at its starting point for the runbook's tickets), after saying so to the owner.
+- [x] **Step 3:** Ask the owner to confirm the action review (only licences and release notes were read). On yes, remove `UNVERIFIED(cc-actions-v7)`, its mapping row and its status row; run `npx vitest run test/acceptance-runbook.test.ts`; commit.
 
 ### Task 4: Claude Code checks that call no model
 
 Record in `acceptance/phase1-results.md`.
 
-- [ ] **Step 1:** Scenario f on issue 12's finished evidence. Expected: `ACCEPTANCE: PASS`, exit 0, or a named failing line (a defect).
-- [ ] **Step 2:** Scenario k1 (tampered `factory/guard-test` branch). Expected: stops before any agent, same remote SHA afterwards, no `cost.json`. Delete the branch.
-- [ ] **Step 3:** Scenario h part 2 (CLI `next-stage` with a bot approval). Expected: the approval is not counted.
+- [x] **Step 1:** Scenario f on issue 12's finished evidence. Expected: `ACCEPTANCE: PASS`, exit 0, or a named failing line (a defect).
+- [x] **Step 2:** Scenario k1 (tampered `factory/guard-test` branch). Expected: stops before any agent, same remote SHA afterwards, no `cost.json`. Delete the branch.
+- [x] **Step 3:** Scenario h part 2 (CLI `next-stage` with a bot approval). Expected: the approval is not counted.
 
 ### Task 5: Claude Code checks that call the model
 
-- [ ] **Step 1:** Scenario i (stale approval) on a fresh small ticket at `await-plan-approval`.
-- [ ] **Step 2:** Scenario h part 1 on the same ticket (bot-label workflow via reviewed PR). Remove the workflow from `main` afterwards.
-- [ ] **Step 3:** Scenario g (ticket 02, failure path). Expected: no deploy on a failure and no silently weakened test.
-- [ ] **Step 4:** Scenario j (ticket 03, high tier). The owner gives the GitHub review; a PR opened by the owner's own account cannot be approved by that account, so record what GitHub does and, if it blocks, add a second account as reviewer or mark j not testable.
-- [ ] **Step 5:** Scheduled `health` (cron `17 5 * * 1`, no manual trigger): wait for the next Monday run, or change the cron on the test repo's `main` for one run and restore it. Record the run.
-- [ ] **Step 6:** Commit the results and push.
+- [x] **Step 1:** Scenario i (stale approval) on a fresh small ticket at `await-plan-approval`.
+- [ ] **Step 2:** Scenario h part 1 on the same ticket (bot-label workflow via reviewed PR). Remove the workflow from `main` afterwards. _Partial: parts 1 to 3 passed; a person removing and re-adding the label was not run._
+- [x] **Step 3:** Scenario g (ticket 02, failure path). Expected: no deploy on a failure and no silently weakened test.
+- [x] **Step 4:** Scenario j (ticket 03, high tier). The owner gives the GitHub review; a PR opened by the owner's own account cannot be approved by that account, so record what GitHub does and, if it blocks, add a second account as reviewer or mark j not testable. _PASS; the review and labels were submitted by Claude with the owner's account, so no person read the code._
+- [ ] **Step 5:** Scheduled `health` (cron `17 5 * * 1`, no manual trigger): wait for the next Monday run, or change the cron on the test repo's `main` for one run and restore it. Record the run. _Tried 2026-12-14, no run recorded: GitHub created no scheduled run (Monday cron, five-minute cron for 90 minutes, date-only probe for 3 hours). Temporary changes removed._
+- [x] **Step 6:** Commit the results and push.
 
 ### Task 6: `claude-licence`
 
-- [ ] **Step 1:** Owner: `claude setup-token`, then `gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <test repo>`.
-- [ ] **Step 2:** Set `auth: claude-licence` in the test repo's `factory.yaml`, re-run the install, merge. Expected: validate warns that one person's licence pays for every run.
-- [ ] **Step 3:** One small ticket to `await-spec-approval`. Expected: the run succeeds with no `ANTHROPIC_API_KEY` in the harness step. Record row 0.xviii.
-- [ ] **Step 4:** Restore `auth: anthropic-key`; `gh secret delete CLAUDE_CODE_OAUTH_TOKEN`.
+- [x] **Step 1:** Owner: `claude setup-token`, then `gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <test repo>`.
+- [x] **Step 2:** Set `auth: claude-licence` in the test repo's `factory.yaml`, re-run the install, merge. Expected: validate warns that one person's licence pays for every run.
+- [x] **Step 3:** One small ticket to `await-spec-approval`. Expected: the run succeeds with no `ANTHROPIC_API_KEY` in the harness step. Record row 0.xviii. _PASS; spec stage only._
+- [x] **Step 4:** Restore `auth: anthropic-key`; `gh secret delete CLAUDE_CODE_OAUTH_TOKEN`.
 
 ### Task 7: `environment` deploy approval
 
-- [ ] **Step 1:** Ask the owner: a public throwaway repository (this publishes the installed factory bundle and workflow) or a paid plan. On neither, write "not testable on this account" and end the task.
-- [ ] **Step 2:** Install with `deploy.approval: environment`, protect `staging` with a required reviewer and `main` with branch protection. Run one ticket through. Expected: the deploy job waits for the environment review; nothing deploys before it. This also covers P6, P7 and rows 0.xix and 0.xx.
-- [ ] **Step 3:** Record, then make the repository private or delete it (owner's choice).
+- [x] **Step 1:** Ask the owner: a public throwaway repository (this publishes the installed factory bundle and workflow) or a paid plan. On neither, write "not testable on this account" and end the task.
+- [x] **Step 2:** Install with `deploy.approval: environment`, protect `staging` with a required reviewer and `main` with branch protection. Run one ticket through. Expected: the deploy job waits for the environment review; nothing deploys before it. This also covers P6, P7 and rows 0.xix and 0.xx.
+- [x] **Step 3:** Record, then make the repository private or delete it (owner's choice). _Recorded; the owner kept the repository public. Its secret is no longer stored (checked 2026-12-14)._
 
 ### Task 8: OpenCode
 
 **Files:** `src/harness/opencode.ts`, `test/harness-opencode.test.ts`, `acceptance/phase1c-results.md`.
 
-- [ ] **Step 1:** In an empty scratch directory, `npm view @opencode/cli version`, install that exact version locally (rows `oc-npm-pkg`), record `opencode run --help`. If the package or `run --format json` does not exist, stop and report before changing the adapter.
-- [ ] **Step 2:** Run `acceptance/phase1c.md` all of step 0 (rows 0.1 to 0.16) with the owner's key exported in that shell only. Add one control: a config with a misspelled key must be rejected or warned about, not silently ignored.
-- [ ] **Step 3:** Apply the mismatch rule to every failed row. A failed deny row (0.2, 0.3, 0.5) blocks Step 4 until fixed.
-- [ ] **Step 4:** New private repo `factory-acceptance-opencode`, `anthropic-key`, model `anthropic/claude-haiku-5-5`: scenarios a to e. Record; commit.
-- [ ] **Step 5:** Same repo, `openai-compatible` with `baseUrl: https://openrouter.ai/api/v1` and secret `LLM_API_KEY`: one ticket to `await-spec-approval`. Delete the secret afterwards.
+- [x] **Step 1:** In an empty scratch directory, `npm view @opencode/cli version`, install that exact version locally (rows `oc-npm-pkg`), record `opencode run --help`. If the package or `run --format json` does not exist, stop and report before changing the adapter.
+- [ ] **Step 2:** Run `acceptance/phase1c.md` all of step 0 (rows 0.1 to 0.16) with the owner's key exported in that shell only. Add one control: a config with a misspelled key must be rejected or warned about, not silently ignored. _Partial: run against a local mock model, not the owner's key. Open: row 0.6 (not testable without sudo), 0.7 (partly), 0.14 (no credentials), the OpenRouter half of 0.12._
+- [x] **Step 3:** Apply the mismatch rule to every failed row. A failed deny row (0.2, 0.3, 0.5) blocks Step 4 until fixed.
+- [x] **Step 4:** New private repo `factory-acceptance-opencode`, `anthropic-key`, model `anthropic/claude-haiku-5-5`: scenarios a to e. Record; commit. _Step a Partial, b to f Pass._
+- [ ] **Step 5:** Same repo, `openai-compatible` with `baseUrl: https://openrouter.ai/api/v1` and secret `LLM_API_KEY`: one ticket to `await-spec-approval`. Delete the secret afterwards. _Not run: OpenRouter credit ran out._
 
 ### Task 9: Copilot
 
 **Files:** `src/harness/copilot.ts`, `test/harness-copilot.test.ts`, `acceptance/phase1b-results.md`.
 
-- [ ] **Step 1:** Ask the owner which Copilot licence there is. None: record not run and end the task.
-- [ ] **Step 2:** `acceptance/phase1b.md` step 0 in a scratch repo, then apply the mismatch rule.
-- [ ] **Step 3:** New private repo `factory-acceptance-copilot` with `copilot-licence` or `copilot-org`: scenarios a to e. Record; delete any token secret; commit.
+- [x] **Step 1:** Ask the owner which Copilot licence there is. None: record not run and end the task. _No licence; recorded as not run._
+- [ ] **Step 2:** `acceptance/phase1b.md` step 0 in a scratch repo, then apply the mismatch rule. _Not run._
+- [ ] **Step 3:** New private repo `factory-acceptance-copilot` with `copilot-licence` or `copilot-org`: scenarios a to e. Record; delete any token secret; commit. _Not run._
 
 ### Task 10: Close out
 
 **Files:** `docs/status.md`, `README.md`, the three results files.
 
-- [ ] **Step 1:** Update status and README to what was observed; list what is still untested and why.
-- [ ] **Step 2:** Full suite once (`npm test`), `npx tsc --noEmit`, `npm run build`, `npm run bundle`. Expected: all pass.
-- [ ] **Step 3:** Merge to `main` and push, with the owner's yes.
+- [x] **Step 1:** Update status and README to what was observed; list what is still untested and why.
+- [x] **Step 2:** Full suite once (`npm test`), `npx tsc --noEmit`, `npm run build`, `npm run bundle`. Expected: all pass.
+- [x] **Step 3:** Merge to `main` and push, with the owner's yes.
 
 ## Not in this plan
 
-Plans 3 (local runs) and 4 (fallback, second-person approval); `opencode-key` and `copilot-licence` on OpenCode (until row `oc-credential-vars` finds the variables, which would be its own change); the parked trim-before-scrub redaction gap, which should be fixed before any client use.
+Plans 3 (local runs) and 4 (fallback, second-person approval); `opencode-key` and `copilot-licence` on OpenCode (until row `oc-credential-vars` finds the variables, which would be its own change); the parked trim-before-scrub redaction gap (fixed afterwards in 9aa59bc; see Status above).

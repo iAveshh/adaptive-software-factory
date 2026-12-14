@@ -185,6 +185,7 @@ ID="$FACTORY_CHANGE_ID"
 # The prompt names the ticket inside the repository; drafts go to the same folder (OpenCode refuses outside paths).
 case "$*" in *"Ticket file: factory-work/ticket.md."*) ;; *) echo "stub: no in-repo ticket in the prompt" >&2; exit 1 ;; esac
 grep -q "UNTRUSTED TICKET TEXT" factory-work/ticket.md
+if [ -f factory-work/changed-files.txt ]; then cp factory-work/changed-files.txt "$LOG.changed-$FACTORY_STAGE"; fi
 [ -z "$(git status --porcelain --untracked-files=all -- factory-work)" ]
 T=factory-work/draft.md
 if [ "$FACTORY_STAGE" = "\${AGENT_ONLY_PUSH_AT:-none}" ]; then
@@ -493,7 +494,7 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
         for (const [k, v] of Object.entries((step['env'] ?? {}) as Record<string, string>)) {
           const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (m) cur[k] = outputs[m[1]!]?.[m[2]!] ?? '';
-          if (k === 'FACTORY_JOB_ENVIRONMENT' || k === 'FACTORY_SIGN_IN') cur[k] = String(v);
+          if (k === 'FACTORY_JOB_ENVIRONMENT' || k === 'FACTORY_SIGN_IN' || k === 'FACTORY_COMMANDS') cur[k] = String(v);
           const n = /^\$\{\{ needs\.run\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (n) cur[k] = p.runOut[n[1]!] ?? '';
         }
@@ -612,6 +613,26 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(existsSync(join(r.ws, 'factory-work'))).toBe(false);
     expect(p.remoteFile(`${EV}/spec.md`)).toContain('# Spec');
     expect(sh(p.dir, `git --git-dir="${p.origin}" ls-tree -r --name-only refs/heads/factory/issue-1`)).not.toContain('factory-work');
+  });
+
+  it('every agent run is given the files the change touches, so files already on the default branch are not mistaken for it', () => {
+    const p = pipeline('changed');
+    expect(p.job('run', ISSUE).rc).toBe(0);
+    p.approve('spec');
+    expect(p.job('run', LABELED).rc).toBe(0);
+    p.approve('plan');
+    const built = p.job('run', LABELED);
+    expect(built.rc, built.out).toBe(0);
+    p.approve('deploy');
+    const dep = p.job('deploy', LABELED);
+    expect(dep.rc, dep.out).toBe(0);
+    const list = (stage: string): string[] => readFileSync(`${p.log}.changed-${stage}`, 'utf8').split('\n').filter(Boolean);
+    expect(list('draft-spec')).toEqual([]);
+    for (const stage of ['verify', 'deploy']) {
+      expect(list(stage), stage).toContain('src/feature.js');
+      expect(list(stage), stage).not.toContain('package.json');
+      expect(list(stage).filter((f) => f.startsWith('factory-evidence/')), stage).toEqual([]);
+    }
   });
 
   it('what the agent does to factory-work/ cannot reach outside it, or keep it alive', () => {

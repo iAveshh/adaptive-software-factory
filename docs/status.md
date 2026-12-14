@@ -4,7 +4,7 @@ One page: what exists, what the offline suite proves, what nobody has verified y
 
 Seen on real GitHub (private test repositories unless said otherwise):
 
-- Claude Code with `anthropic-key`: tickets from spec to sandbox deploy with the `label` deploy approval, including a high-tier change, a stale approval and the guard that stops before the agent (`acceptance/phase1-results.md`).
+- Claude Code with `anthropic-key`: tickets from spec to sandbox deploy with the `label` deploy approval, including a high-tier change, a stale approval, the guard that stops before the agent and the rewind of a protected-file change pushed during a run (2026-12-14) (`acceptance/phase1-results.md`).
 - Claude Code with `claude-licence`: the spec stage. With `openrouter-key`: the early stages of the first run.
 - `deploy.approval: environment` with a required reviewer, once, on a public repository.
 - OpenCode 2.5.1 with `anthropic-key`: one ticket from issue to sandbox deploy (`acceptance/phase1c-results.md`), after fixing four defects the offline suite had not found.
@@ -16,10 +16,10 @@ Seen on real GitHub (private test repositories unless said otherwise):
 | Copilot, every sign-in (`copilot-licence`, `copilot-org`, its `openrouter-key` and `openai-compatible`) | no Copilot licence |
 | OpenCode `openrouter-key` and `openai-compatible` | OpenRouter credit ran out |
 | OpenCode steps g to k2, step 0 rows 0.6, 0.7 and 0.14 | not run (0.14 needs credentials nobody has) |
-| Claude Code: a rewind after a misbehaving agent (k2), the human re-add in step h | not run |
-| The weekly `health` job | its first scheduled run had not happened |
+| Claude Code: the human re-add in step h | not run |
+| The weekly `health` job | GitHub started no scheduled run on any of three test repositories, including over Monday 2026-12-14 05:17 UTC, nor in 90 minutes on a temporary five-minute schedule on one of them, nor in 3 hours for a separate workflow that only prints the date; cause unknown, not specific to the factory workflow |
 
-Open defects: a mistyped OpenCode rule is ignored silently (D7); the reviewer at `pre-deploy` is not told which files the change touches and held one deploy over files already on `main` (D12). Redaction has smaller gaps left: a command's stdout and stderr share one buffer, so a chunk of one can split a secret written to the other (`src/cli/run-tests.ts`, `src/deploy/command.ts`); `describeRun` in `src/cli/facts.ts` and the GitHub client's error text are trimmed after a partial scrub.
+Open defects: a mistyped OpenCode rule is ignored silently (D7). The reviewer at `pre-deploy` once held a deploy over files already on `main` (D12): fixed, the workflow now lists the files the change touches in `factory-work/changed-files.txt` for the reviewer; seen working on GitHub in the trial install (2026-12-14). Redaction has smaller gaps left: a command killed while it is writing a secret records the part already written; `describeRun` in `src/cli/facts.ts` and the GitHub client's error text are trimmed after a partial scrub.
 
 ## What is built
 

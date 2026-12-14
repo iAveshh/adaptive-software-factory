@@ -145,4 +145,50 @@ describe('CommandDeployAdapter', () => {
       delete process.env.ERR_DEPLOY_SECRET;
     }
   });
+
+  it('a secret is not split by the other stream writing in the middle of it', async () => {
+    process.env.SPLIT_DEPLOY_SECRET = 'first-half-AAAA-second-half-BBBB';
+    try {
+      const r = await mk(
+        `node -e "const s=process.env.SPLIT_DEPLOY_SECRET;process.stdout.write(s.slice(0,16));setTimeout(()=>{process.stderr.write('warn\\n');setTimeout(()=>process.stdout.write(s.slice(16)+'\\n'),150)},150)"`,
+      ).deploy({ environment: 'staging', cwd: cwd() });
+      expect(r.output).not.toContain('first-half');
+      expect(r.output).not.toContain('second-half');
+      expect(r.output).toContain('[REDACTED]');
+      expect(r.output).toContain('warn');
+    } finally {
+      delete process.env.SPLIT_DEPLOY_SECRET;
+    }
+  });
+
+  it('a noisy stderr does not push the end of stdout out of the record', async () => {
+    const r = await mk(
+      `node -e "process.stdout.write('SUMMARY 3 passed\\n');setTimeout(()=>process.stderr.write('w'.repeat(500000)+'ERR-END\\n'),100)"`,
+    ).deploy({ environment: 'staging', cwd: cwd() });
+    expect(r.output).toContain('SUMMARY 3 passed');
+    expect(r.output).toContain('ERR-END');
+    expect(r.output.length).toBeLessThanOrEqual(65536);
+  });
+
+  it("the deploy command does not inherit the factory's locked-down settings or git locations", async () => {
+    // Seen on GitHub: XDG_CONFIG_HOME=/nonexistent reached wrangler, which failed to create its folder.
+    const set = { XDG_CONFIG_HOME: '/nonexistent', GIT_DIR: '/trusted/gitdir', GIT_COMMON_DIR: '/trusted/gitdir', GIT_WORK_TREE: '/trusted/tree' };
+    const before = Object.fromEntries(Object.keys(set).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, set);
+    try {
+      const r = await mk(
+        `node -e "const fs=require('fs'),p=process.env.XDG_CONFIG_HOME;fs.mkdirSync(p+'/tool');console.log('dir='+p);console.log('git='+[process.env.GIT_DIR,process.env.GIT_COMMON_DIR,process.env.GIT_WORK_TREE].join(','))"`,
+      ).deploy({ environment: 'staging', cwd: cwd() });
+      expect(r.success, r.output).toBe(true);
+      expect(r.output).toContain('git=,,');
+      const dir = /dir=(.+)/.exec(r.output)![1]!;
+      expect(dir).not.toBe('/nonexistent');
+      expect(existsSync(dir), 'the temporary folder is removed').toBe(false);
+    } finally {
+      for (const [k, v] of Object.entries(before)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
 });

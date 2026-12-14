@@ -42,7 +42,7 @@ Found by the step-0 probe (local mock model, 2.5.1); each fix was re-checked aga
 | D9 | b | A failed agent run logged only "run result is an error"; a stop before the PR existed logged nothing. Fixed: the log carries the agent's error, every stop reason and, on a stall, its tool calls. | medium | c7d6392 |
 | D10 | b | OpenCode refused the ticket file outside the repository (`external_directory`), so no spec could be written. Fixed (owner's choice): ticket and drafts live in an ignored `factory-work/` that exists only while the agent runs. | high | a973129 |
 | D11 | b | A run started from the pull request gave the agent the PR body, not the issue; the spec had no requirements. All harnesses. Fixed: the issue behind the change is read. Unit-tested; not re-run on GitHub. | high | 986d0a1 |
-| D12 | e | The reviewer subagent at `pre-deploy` read the whole tree and took files already on `main` for part of the change, holding the deploy. The gate failed safe. Open: the checkpoint skill does not tell the reviewer which files the change touches. | low | open |
+| D12 | e | The reviewer subagent at `pre-deploy` read the whole tree and took files already on `main` for part of the change, holding the deploy. The gate failed safe. Fixed: the workflow writes the list of changed files before every agent run and the checkpoint skill and reviewer use it. Tested offline; not re-run on GitHub. | low | fixed, not re-run |
 
 Also seen: GitHub lists a `pull_request` run as `action_required` after the factory's own pushes (they start no job). The warning about discarding `.sandbox-deploy/` came from the test repository's `.gitignore`, which the setup had replaced.
 

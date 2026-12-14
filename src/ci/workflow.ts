@@ -6,7 +6,7 @@ import {
   STEP_SHELL, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, runHarnessScript,
 } from './script.js';
 import { stackCommandPrefixes } from './prefixes.js';
-import { signInFingerprint } from './sign-in.js';
+import { commandsFingerprint, signInFingerprint } from './sign-in.js';
 
 export { stackCommandPrefixes };
 
@@ -88,7 +88,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     setupNode(),
     {
       id: 'config', name: 'Take factory.yaml from the default branch',
-      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}' },
+      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config) },
       run: CONFIG_SCRIPT,
     },
     {

@@ -590,3 +590,49 @@ describe('installFactory: opencode', () => {
     expect(() => installFactory({ ...base(repo('oc3')), harness: 'opencode' })).toThrow(/--model/);
   });
 });
+
+describe("installFactory: the client's own tools (trial findings)", () => {
+  it('a client that uses Prettier gets the factory files ignored, once', () => {
+    // Seen on a real app: `prettier -c .` in its CI failed on the factory's files and blocked the install.
+    const d = repo('prettier');
+    writeFileSync(join(d, '.prettierignore'), 'pnpm-lock.yaml\n');
+    installFactory(base(d));
+    const ignore = read(d, '.prettierignore');
+    expect(ignore.startsWith('pnpm-lock.yaml\n')).toBe(true);
+    for (const e of ['.factory/', 'factory-evidence/', 'AGENTS.md', '.claude/agents/reviewer.md', '.claude/skills/factory-plan/SKILL.md']) {
+      expect(ignore.split('\n'), e).toContain(e);
+    }
+    expect(ignore).not.toContain('CLAUDE.md');
+    installFactory(base(d));
+    expect(read(d, '.prettierignore')).toBe(ignore);
+  });
+
+  it('Prettier named only in package.json still counts; without Prettier no file is added', () => {
+    const d = repo('prettier-dep');
+    writeFileSync(join(d, 'package.json'), '{"devDependencies":{"prettier":"3.0.0"}}');
+    installFactory(base(d));
+    expect(read(d, '.prettierignore')).toContain('.factory/');
+    const none = repo('no-prettier');
+    installFactory(base(none));
+    expect(existsSync(join(none, '.prettierignore'))).toBe(false);
+  });
+
+  it('a client that uses ESLint is told to ignore .factory/', () => {
+    const d = repo('eslint');
+    writeFileSync(join(d, 'eslint.config.js'), 'export default [];\n');
+    expect(installFactory(base(d)).warnings.join('\n')).toContain('.factory/**');
+    expect(installFactory(base(repo('no-eslint'))).warnings.join('\n')).not.toContain('.factory/**');
+  });
+
+  it("writes the repository's own default branch into a new factory.yaml", () => {
+    const d = repo('branch');
+    spawnSync('git', ['-C', d, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/goshujin']);
+    installFactory(base(d));
+    expect(loadConfig(join(d, 'factory.yaml')).codeHost.defaultBranch).toBe('goshujin');
+  });
+
+  it('says so when the default branch cannot be found', () => {
+    const r = installFactory(base(repo('no-remote')));
+    expect(r.warnings.join('\n')).toContain('could not find the default branch');
+  });
+});

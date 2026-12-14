@@ -18,6 +18,8 @@ const config = factoryConfigSchema.parse({
 });
 const adapter = getAdapter('claude-code');
 
+const NO_WAIT = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
+
 describe('loadCoreBundle', () => {
   it('reads sorted skills, agents and AGENTS.md', () => {
     const b = loadCoreBundle(coreDir);
@@ -94,7 +96,7 @@ describe('headless', () => {
     expect(r.args[r.args.indexOf('--max-budget-usd') + 1]).toBe('10');
     expect(r.args[r.args.indexOf('--model') + 1]).toBe('sonnet');
     expect(r.args.filter((a) => a === prompt)).toHaveLength(1);
-    expect(r.env).toEqual({});
+    expect(r.env).toEqual(NO_WAIT);
   });
   it('default allowedTools is exactly the narrow list', () => {
     const r = adapter.headless('p', { cwd: '/x', advisorEnabled: true });
@@ -107,12 +109,20 @@ describe('headless', () => {
     const i = r.args.indexOf('--disallowedTools');
     expect(i).toBe(r.args.indexOf('--allowedTools') + 2);
     expect(r.args[i + 1]).toBe(
-      'Edit(.git/**),Edit(./.claude/**),Edit(./.factory/**),Edit(./.github/workflows/**),Edit(./factory.yaml),Edit(./CODEOWNERS),Edit(./.github/CODEOWNERS),Edit(./.npmrc),Edit(./.gitattributes),Edit(./.gitmodules),Edit(~/.gitconfig),Edit(~/.config/git/**),Edit(~/.npmrc),Edit(~/.config/gh/**),Edit(~/.config/npm/**),Edit(~/.bashrc),Edit(~/.profile),Edit(~/.bash_profile),Edit(~/.zshrc),Read(~/.ssh/**),Read(~/.config/gh/**),Read(//proc/**),Bash(git show *--output*),Bash(git diff *--output*),Bash(git log *--output*),Bash(git branch -D *),Bash(git branch -d *),Bash(git branch -m *),Bash(git branch --delete *),Bash(git commit --amend *),Bash(git checkout -- *),Bash(git push --delete *),Bash(git switch -c *),Bash(git checkout -b *),Bash(git switch --create *),Bash(git push --force *),Bash(git reset *),Bash(git config *),Bash(gh pr merge *),Bash(gh api *),Bash(gh secret *),Bash(git worktree *)',
+      'Edit(.git/**),Edit(./.claude/**),Edit(./.factory/**),Edit(./.github/workflows/**),Edit(./factory.yaml),Edit(./CODEOWNERS),Edit(./.github/CODEOWNERS),Edit(./.npmrc),Edit(./.gitattributes),Edit(./.gitmodules),Edit(~/.gitconfig),Edit(~/.config/git/**),Edit(~/.npmrc),Edit(~/.config/gh/**),Edit(~/.config/npm/**),Edit(~/.bashrc),Edit(~/.profile),Edit(~/.bash_profile),Edit(~/.zshrc),Read(~/.ssh/**),Read(~/.config/gh/**),Read(//proc/**),Bash(git show *--output*),Bash(git diff *--output*),Bash(git log *--output*),Bash(git branch -D *),Bash(git branch -d *),Bash(git branch -m *),Bash(git branch --delete *),Bash(git commit --amend *),Bash(git checkout -- *),Bash(git push --delete *),Bash(git switch -c *),Bash(git checkout -b *),Bash(git switch --create *),Bash(git push --force *),Bash(git reset *),Bash(git config *),Bash(gh pr merge *),Bash(gh api *),Bash(gh secret *),Bash(git worktree *),ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor',
     );
+  });
+  it('a headless run cannot schedule or wait for later: it ends when its stage ends', () => {
+    // Seen on GitHub: the plan agent scheduled a re-check of the PR, -p waited for it, and the run was killed at the limit.
+    const r = adapter.headless('p', { cwd: '/x', advisorEnabled: true });
+    expect(r.env).toEqual(NO_WAIT);
+    const denied = r.args[r.args.indexOf('--disallowedTools') + 1]!.split(',');
+    for (const t of ['ScheduleWakeup', 'CronCreate', 'Monitor']) expect(denied, t).toContain(t);
+    expect(denied, 'the reviewer is a subagent').not.toContain('Agent');
   });
   it('overrides and advisor off', () => {
     const r = adapter.headless('p', { cwd: '/x', advisorEnabled: false, maxTurns: 5, maxBudgetUsd: 2 });
-    expect(r.env).toEqual({ CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' });
+    expect(r.env).toEqual({ ...NO_WAIT, CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' });
     expect(r.args).not.toContain('--model');
     expect(r.args[r.args.indexOf('--max-turns') + 1]).toBe('5');
     expect(r.args[r.args.indexOf('--max-budget-usd') + 1]).toBe('2');

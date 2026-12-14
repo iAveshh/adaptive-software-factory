@@ -1,0 +1,61 @@
+# Trial install results
+
+Repository: https://github.com/iAveshh/factory-trial-pastebin (public copy of SharzyL/pastebin-worker, MIT, default branch `goshujin`). Factory: 9aa59bc plus the uncommitted changes of 2026-12-14. Plan: `docs/superpowers/plans/2026-12-14-trial-install.md`.
+
+## Install (2026-12-14)
+
+| Step | What happened |
+|---|---|
+| App's own CI before the install | green (PR 1) |
+| Branch protection | `test` required, admins included. Code-owner review was turned on only AFTER the install was merged: one account cannot approve its own pull request |
+| `factory install` with `--pins` | wrote its files; existing `CODEOWNERS`, `AGENTS.md`, `CLAUDE.md` kept their content, managed `CODEOWNERS` block last |
+| Config | `factory.yaml` validates |
+| Install pull request | PR 8, merged as ae9a962 |
+
+## Findings
+
+| # | Finding | Workaround used | Fix in the factory |
+|---|---|---|---|
+| T1 | The client's formatter (`prettier -c .`) failed on `.factory/factory.mjs`, `AGENTS.md` and a skill file, so the required check blocked the install | ignore entries in `.prettierignore` (`.factory/`, `.claude/`, `factory-evidence/`, `AGENTS.md`) and `.factory/**` in the ESLint ignores | installer ignores its files for Prettier and warns about ESLint; fixed, tested offline |
+| T2 | The config says `defaultBranch: "main"` on a repository whose default is `goshujin`; `--default-branch` exists but the steps do not mention it and the line has no TODO | edited by hand | installer reads the default branch from `origin` and warns when it cannot; fixed, tested offline |
+| T3 | Tests need the front end built first; a command with `&&` is refused | a `test:factory` script added to the client's `package.json` | documented in onboarding |
+| T4 | `pnpm` project | `npx --yes pnpm@10 install --frozen-lockfile` as `installCommand`; not yet run by the factory | open |
+| T5 | A second push to the install pull request started the factory's `run` job, which failed with `factory.yaml is missing on the default branch` (not a required check) | ignored; merged | documented in onboarding |
+| T6 | The stack commands are written into the workflow at install. Editing `factory.yaml` afterwards, as the steps say to, leaves the old ones: the first ticket ran `npm ci` and failed before the agent (run 49318405037). Nothing warns; the sign-in check covers only `agents` | re-run the install (PR 10) | the config step refuses a workflow installed for other commands; fixed, tested offline |
+| T7 | With code-owner review required and admins included, one person cannot merge their own factory update pull request | waiting for the owner | documented in onboarding (needs a second code owner) |
+| T8 | As prerequisite 5 says, the client's CI did not run on the factory's pull request (PR 11 has no checks), so the required check cannot pass by itself | close and reopen the pull request | documented limit |
+| T9 | The `draft-plan` agent did not exit after its work: it scheduled a re-check of the PR and waited, so the 30-minute timeout killed it (exit 124) and the run is reported failed. Cost was small (no model calls while idle) but a runner minute bill and a false failure result | Claude Code: scheduling and watch tools denied, `CLAUDE_CODE_DISABLE_CRON` and `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` set, the prompt says not to wait, per-run limit 20 minutes | fixed; seen on GitHub in run 49339433953; OpenCode and Copilot not checked |
+| T10 | A change opened before a factory update still carries the old `.factory/` and workflow, which are protected files, so its next run would stop (seen by comparing `factory/issue-9` with `goshujin`; not run) | merge the default branch into the change's branch first | documented in onboarding, "Updating" |
+| T11 | The evidence scrubber replaced an ordinary sentence in `security.md` with `[REDACTED]`: a line naming "Authorization" reads as a header. The agent reworded it to get it through | agent reworded | open, low |
+| T12 | The deploy command inherits the trusted CLI's hardening variables, including `XDG_CONFIG_HOME=/nonexistent` and `GIT_DIR`. `wrangler deploy --dry-run` failed with `EACCES: mkdir '/nonexistent'`; any tool that keeps config there would | the deploy command gets a fresh, empty config folder and not the factory's `git` locations | fixed; deploy succeeded on GitHub in run 49353391529 |
+| T13 | Merging the factory's pull request leaves the ticket (issue 9) open: nothing in the pull request closes it | none | open, low |
+| T14 | The client's CI requires formatted code (`pnpm fmt`), but the agent may run only the test and build commands. Ticket 2's plan and review say the formatting is unchecked | left to the client's CI | open; letting the agent run a format command widens what it may do, so it is the owner's decision |
+| T15 | An approval label added to the ticket, not the pull request, does nothing: the run is skipped with no message (run 49397396578, Claude's mistake). Onboarding did not say where to add it | label moved to the pull request | onboarding now says "to the pull request" |
+| T16 | Each commit the factory pushed to the pull request left a `factory` run and a `PR Tests` run marked failed, with actor `github-actions[bot]` and no jobs; GitHub says the run "required approval but was not approved before it expired" (run 49398479901). Nothing ran, but the Actions list reads as broken. `docs/workflow.md` says such pushes start no workflow | none | open; the docs sentence needs checking against GitHub's current behaviour |
+
+Exceptions (owner's choice): code-owner review was off on 2026-12-14 from 15:14:23 to 15:14:29 UTC to merge PR 10, from 16:45:17 to 16:45:24 UTC to merge PR 12 (the T9 fix), from 17:50:04 to 17:50:10 UTC to merge PR 13 (the T12 fix), and from 21:26:09 to 21:26:17 UTC to merge PR 14 (the setup fixes).
+
+## Ticket 1: issue 9, health check endpoint
+
+| Stage | What happened |
+|---|---|
+| First run | failed before the agent (T6), run 49318405037 |
+| Spec | run 49319127776, PR 11, 8 criteria, stopped at spec approval, cost 0.022981 USD |
+| Plan | run 49320429242: plan written and its comment posted at 15:22 (2 tasks, all 8 criteria mapped, cost 0.053942 USD total), then the agent kept the run alive waiting to re-check the PR ("Next check is in about 30 minutes") until the 30-minute timeout killed it (T9). The plan evidence was still persisted; the run is marked failed |
+| Build and verify | run 49339433953, 16:47:53 to 16:53:18 UTC: one commit (`worker/index.ts`, `worker/test/health.spec.ts`), trusted tests and typecheck passed (279 tests), review and security notes written, stopped at deploy approval. Total cost 0.104156 USD. Both agent runs exited on their own (T9 fix) |
+| Deploy | run 49340917031: label approval accepted, `pre-deploy` recorded (reviewer APPROVE, using the changed-files list, so D12 is seen fixed), tests rerun, then the deploy command failed (T12). Total cost 0.110212 USD |
+| Re-verify after the factory update | run 49352717615, trusted tests passed, back to deploy approval |
+| Deploy | run 49353391529: sandbox deploy (`wrangler deploy --dry-run`) succeeded, `deploy.json` success, commit b6b292d. Total cost 0.143095 USD |
+| Merge | closing and reopening PR 11 by hand started the app's checks (T8 workaround (a)); `test`, coverage jobs green, including the formatter check on the agent's code. Code-owner approval was submitted by Claude from the owner's account on the owner's instruction, so no person read the code. Merged as ba9a0ea with protection unchanged |
+
+## Ticket 2: issue 15, file sizes for empty and one-byte pastes
+
+Run after the factory update with the setup fixes (PR 14, merged as 8fc66dc; the app's checks passed on it). The installer added its own block to `.prettierignore`; the hand-made entries were already there, so this run does not show the block alone is enough (T1).
+
+| Stage | What happened |
+|---|---|
+| Spec | run 49396890381 passed the new installed-commands check (T6), PR 16, 6 criteria, cost 0.014441 USD |
+| Plan | run 49397619413, 2 tasks, format check marked unverified (T14), exited on its own, total 0.026183 USD |
+| Build and verify | run 49398154271: `formatSize` changed by two lines plus a new spec file, 283 tests and typecheck passed, review and security notes without blocking findings, total 0.054783 USD |
+| Deploy | run 49399023789: `pre-deploy` APPROVE with no hold over files already on the default branch (D12), trusted tests rerun, sandbox deploy succeeded on the first try, total 0.061828 USD. Notices say the agent stage's `test-output.txt` and `test-result.json` were not persisted, which is intended |
+| Merge | closing and reopening PR 16 started the app's checks; `test` and the coverage jobs passed, including the formatter check on the agent's code (T14). Approved by Claude from the owner's account on the owner's instruction, so no person reviewed it there. Merged as f339def with protection unchanged; issue 15 stayed open (T13) |

@@ -1,4 +1,4 @@
-import { signInFingerprint } from '../ci/sign-in.js';
+import { commandsFingerprint, signInFingerprint } from '../ci/sign-in.js';
 import { Blocked, config, parse } from './context.js';
 
 /**
@@ -7,8 +7,18 @@ import { Blocked, config, parse } from './context.js';
  * agent would run with the installed model and credential while the evidence names the configured ones: refused.
  */
 export async function signInCheckCmd(argv: string[]): Promise<number> {
-  const v = parse(argv, { fingerprint: { type: 'string' } });
+  const v = parse(argv, { fingerprint: { type: 'string' }, commands: { type: 'string' } });
   const cfg = config(v);
+  if (typeof v['commands'] === 'string') {
+    if (v['commands'] !== commandsFingerprint(cfg)) {
+      const m =
+        'this workflow was not installed for the stack commands factory.yaml configures now (testCommand, buildCommand ' +
+        'or installCommand); re-run the factory install and commit the workflow';
+      throw new Blocked(m, [m]);
+    }
+    process.stdout.write('ok: the workflow was installed for the configured stack commands\n');
+    return 0;
+  }
   if (v['fingerprint'] !== signInFingerprint(cfg)) {
     const m =
       'this workflow was not installed for the sign-in factory.yaml configures now (agents or harness: harness, auth, ' +

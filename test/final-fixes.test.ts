@@ -137,6 +137,17 @@ describe('A2 run-tests (trusted test run with a minimal env)', () => {
     for (let i = 0; i + 24 <= secret.length; i += 12) expect(out, `secret bytes at ${i}`).not.toContain(secret.slice(i, i + 24));
     expect(out).toContain('[output truncated]');
   });
+  it('a secret is not split in the evidence by the other stream writing in the middle of it', () => {
+    writeFileSync(join(dir, 'split.js'), "const s='first-half-AAAA-second-half-BBBB';process.stdout.write(s.slice(0,16));setTimeout(()=>{process.stderr.write('warn\\n');setTimeout(()=>process.stdout.write(s.slice(16)+'\\n'),150)},150)");
+    setStack('node split.js');
+    run(['evidence', 'init', '--change', 't10', '--tier', 'low']);
+    const r = run(['run-tests', '--change', 't10'], { env: { LEAK_TOKEN: 'first-half-AAAA-second-half-BBBB' } });
+    expect(r.code, r.err).toBe(0);
+    const out = readFileSync(ev('t10', 'test-output.txt'), 'utf8');
+    expect(out).not.toContain('first-half');
+    expect(out).not.toContain('second-half');
+    expect(out).toContain('warn');
+  });
   it('a failing test exits 1 and verify reports test-result.json (failed); a failing build after passing tests too', () => {
     writeFileSync(join(dir, 'fail.js'), 'process.exit(3)');
     setStack('node fail.js');

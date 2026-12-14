@@ -160,6 +160,13 @@ describe('core skills content versus the library', () => {
         for (const id of requiredCheckpointsBefore(stage, tier)) expect(CHECKPOINT_IDS).toContain(id);
   });
 
+  it('a checkpoint reviewer is told which files the change touches (D12)', () => {
+    const skill = bundle.skills.find((x) => x.name === 'factory-checkpoint')!.content;
+    const reviewer = bundle.agents.find((x) => x.name === 'reviewer')!.content;
+    expect(skill).toContain('factory-work/changed-files.txt');
+    expect(reviewer).toContain('list of changed files');
+  });
+
   it('every checkpoint --id is a valid CheckpointId', () => {
     const ids = [...all.matchAll(/checkpoint record[^\n]*?--id (\S+)/g)].map((m) => m[1]);
     expect(ids.length).toBeGreaterThan(0);

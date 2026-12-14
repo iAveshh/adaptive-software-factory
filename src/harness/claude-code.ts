@@ -76,6 +76,9 @@ const DENIED = [
   // already refuses anything not allowed: defence against a broader allow rule added through allowedBashPrefixes.
   'Bash(git push --force *)', 'Bash(git reset *)', 'Bash(git config *)', 'Bash(gh pr merge *)',
   'Bash(gh api *)', 'Bash(gh secret *)', 'Bash(git worktree *)',
+  // Waiting tools need no permission, so `dontAsk` lets them through, and -p then waits for what they scheduled: a
+  // plan agent once re-checked its PR until the run was killed. `Agent` stays: the reviewer is a subagent.
+  'ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'Monitor',
 ];
 
 function validatePrefix(p: string): string {
@@ -120,7 +123,8 @@ export const claudeCodeAdapter: HarnessAdapter = {
       '--max-budget-usd', String(opts.maxBudgetUsd ?? 10),
     ];
     if (opts.model) args.push('--model', opts.model);
-    const env: Record<string, string> = {};
+    // The documented switches for the same: no /loop or cron, no background tasks.
+    const env: Record<string, string> = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
     if (!opts.advisorEnabled) env['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'] = '1';
     return { command: 'claude', args, env };
   },

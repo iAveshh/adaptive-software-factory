@@ -228,6 +228,8 @@ if ! git show "origin/$DEFAULT_BRANCH:.factory/factory.mjs" > "$RUNNER_TEMP/fact
   exit 1
 fi
 ${CLI} validate-config --config "$RUNNER_TEMP/factory.yaml"
+# Before anything installs or runs: the workflow must have been rendered with these stack commands.
+${CLI} sign-in-check --config "$RUNNER_TEMP/factory.yaml" --commands="\${FACTORY_COMMANDS:-}"
 `;
 
 /**
@@ -454,7 +456,7 @@ STAGE=""
 unset GIT_AUTHOR_DATE GIT_COMMITTER_DATE
 FR=""
 TDIR=""
-HARNESS_TIMEOUT=1800
+HARNESS_TIMEOUT=1200
 # Paths the agent must never change; nonexistent ones are fine as pathspecs.
 PROTECTED=(.factory .claude .github/workflows .github/actions .github/skills .github/agents .github/hooks .github/copilot .github/instructions .agents .opencode opencode.json opencode.jsonc .github/copilot-instructions.md .github/mcp.json .mcp.json AGENTS.md CLAUDE.md factory.yaml CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS .github/dependabot.yml .github/dependabot.yaml .npmrc .gitattributes .gitmodules '.yarnrc*' bunfig.toml)
 PROTECTED_RE=$'\\t(\\\\.factory/|\\\\.claude/|\\\\.github/workflows/|\\\\.github/actions/|\\\\.github/(skills|agents|hooks|copilot|instructions)/|\\\\.agents/|\\\\.opencode/|opencode\\\\.jsonc?$|\\\\.github/copilot-instructions\\\\.md$|\\\\.github/mcp\\\\.json$|\\\\.mcp\\\\.json$|AGENTS\\\\.md$|CLAUDE\\\\.md$|factory\\\\.yaml$|CODEOWNERS$|\\\\.github/CODEOWNERS$|docs/CODEOWNERS$|\\\\.github/dependabot\\\\.ya?ml$|\\\\.npmrc$|\\\\.gitattributes$|\\\\.gitmodules$|bunfig\\\\.toml$|\\\\.yarnrc[^/]*$)'
@@ -1378,6 +1380,12 @@ work_open() {
     comment "Factory stopped: could not prepare factory-work/. The agent was not run."
     return 1
   fi
+  # What this change touches, for the checkpoint reviewer: without it, files already on $DEFAULT_BRANCH were taken
+  # for part of the change. Three dots: what the default branch gained since the branch was cut is not listed.
+  if ! tgit diff --name-only --no-renames "$BASE_SHA...HEAD" -- . ':(exclude)factory-evidence' > factory-work/changed-files.txt; then
+    comment "Factory stopped: could not list the files this change touches. The agent was not run."
+    return 1
+  fi
 }
 run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why
@@ -1386,7 +1394,7 @@ run_harness() {
   guard_before || return 1
   work_open || return 1
   export FACTORY_STAGE="$stage"
-  FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: factory-work/ticket.md. Put temporary and draft files in factory-work/ (removed after the run). Facts: $FACTS. Shell rules: only listed commands are allowed. Run one command per shell call, as the skill writes it, with no ; && || or pipes, and read files with your file tools. A denied call means that command line is not allowed; it does not mean the shell is unavailable, so run the allowed commands one at a time. Apart from the git, gh and factory CLI commands the skill writes, the only project commands you may run are: $PROJECT_COMMANDS. The plan and the build must not rely on any other project command, such as another package script or tool."
+  FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Do this stage, then end. Never wait, poll or schedule anything: a person's approval starts a new run. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: factory-work/ticket.md. Put temporary and draft files in factory-work/ (removed after the run). Facts: $FACTS. Shell rules: only listed commands are allowed. Run one command per shell call, as the skill writes it, with no ; && || or pipes, and read files with your file tools. A denied call means that command line is not allowed; it does not mean the shell is unavailable, so run the allowed commands one at a time. Apart from the git, gh and factory CLI commands the skill writes, the only project commands you may run are: $PROJECT_COMMANDS. The plan and the build must not rely on any other project command, such as another package script or tool."
   # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
   rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.

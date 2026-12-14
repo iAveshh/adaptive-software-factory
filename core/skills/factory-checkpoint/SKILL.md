@@ -17,6 +17,10 @@ Follow `superpowers:requesting-code-review` for the reviewer fallback. Use it wh
 - `pre-done`: given the test output, `review.md` and `security.md`, is this change complete and safe for human review?
 - `pre-deploy`: is the verified evidence complete and is anything about this deploy risky or irreversible?
 
+## What the change is
+
+`factory-work/changed-files.txt` lists the files this change adds, edits or removes; the workflow writes it before the run. Every other file was already on the default branch and is not part of the change. Put that list in the artefact you give the advisor or the reviewer, and say so. A file that is not on the list may be read for context, but is not a reason to hold this change. An empty list means no code has changed yet.
+
 ## Steps
 
 1. On a harness with native advisor support, consult `/advisor` with the specific question for this checkpoint plus the artefact (spec, plan, diff summary or failure), nothing more.

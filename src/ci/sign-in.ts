@@ -13,3 +13,12 @@ export function signInFingerprint(config: FactoryConfig): string {
   const parts = [a.harness, a.auth, a.model ?? null, a.version ?? null, a.baseUrl ?? null, agentSecretName(a)];
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
+
+/**
+ * The stack commands are also fixed at install: the deps step, the agent's allow list and its prompt are rendered with
+ * them. Editing factory.yaml without re-installing ran the old ones, so the config step compares this first.
+ */
+export function commandsFingerprint(config: FactoryConfig): string {
+  const { testCommand, buildCommand, installCommand } = config.stack;
+  return createHash('sha256').update(JSON.stringify([testCommand, buildCommand ?? null, installCommand ?? null])).digest('hex');
+}

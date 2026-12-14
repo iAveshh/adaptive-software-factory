@@ -140,7 +140,7 @@ What it does:
 
 Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 
-- `stack.testCommand` (and optionally `buildCommand`, `installCommand`, scaffolded as `npm ci`): the client's real commands. Each must be a plain command line without shell metacharacters (`; | & $ \` < > ( ) * ,`); the workflow refuses to render otherwise. The agent may run exactly these commands; the workflow runs `installCommand` in a no-secrets step before the agent and runs the test and build commands itself after build and verify (`run-tests`).
+- `stack.testCommand` (and optionally `buildCommand`, `installCommand`, scaffolded as `npm ci`): the client's real commands. Each must be a plain command line without shell metacharacters (`; | & $ \` < > ( ) * ,`); the workflow refuses to render otherwise. The agent may run exactly these commands; the workflow runs `installCommand` in a no-secrets step before the agent and runs the test and build commands itself after build and verify (`run-tests`). **Re-run the install after changing any of the three:** they are written into the workflow, and it refuses to run until you do. A project that must build before it tests needs one package script doing both (`&&` is refused in the command itself).
 - `reviewers`: GitHub logins of the human reviewers requested for high-tier changes. `validate-config` fails while it is empty and a high tier is configured.
 - `deploy.secrets`: names of GitHub ENVIRONMENT secrets (defined on the protected environment) that `deploy.command` needs, e.g. `[DEPLOY_TOKEN]`. Each is rendered into the deploy job's trusted deploy step only (`DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}`) and reaches the deploy command as an environment variable; it never reaches the agent step, and its value is scrubbed from `deploy.json`. It may not contain the agent's secret. Re-run the install after changing it.
 - `deploy.approval`: `environment` (default) or `label`; see "Deploy approval".
@@ -172,13 +172,17 @@ The three actions run on Node 24, so a self-hosted runner must be version 2.327.
 
 Re-run the install with `--pins actions.pins.json`. The workflow is then rendered with `uses: actions/checkout@<sha>`; keys must be exactly the tag refs above, values 40-character lowercase hex. The installer warns for every action still pinned by tag. Because the pins file is passed on each run, later re-installs stay idempotent and the workflow is never treated as locally edited. Do not edit the generated workflow by hand.
 
+**The client's own tools.** Where the client uses Prettier, the installer adds a managed block to `.prettierignore`. Where it uses ESLint, add `.factory/**` to its ignores by hand (the installer warns). The default branch is read from the `origin` remote; pass `--default-branch` if the warning says it was not found.
+
+**One person cannot do this alone.** With code-owner review required for admins, the author of an install or update PR cannot approve it: there must be a second code owner. A later push to the install PR also starts a `run` job that fails with "factory.yaml is missing on the default branch"; it is not a required check.
+
 Commit everything on a branch and open a PR that the code owner reviews; merge it into the default branch (the workflow reads `factory.yaml` and `.factory/factory.mjs` from the default branch).
 
 ## First run
 
 1. Create an issue and label it `factory`. The agent drafts the spec; the workflow persists it to `factory-evidence/issue-<n>/spec.md` on the branch `factory/issue-<n>` and opens the PR itself.
-2. Review the spec; apply the label `factory:spec-approved` (a human with write access, not the agent).
-3. The agent drafts the plan (`factory-evidence/issue-<n>/plan.md`); review it and apply `factory:plan-approved`.
+2. Review the spec; apply the label `factory:spec-approved` to the pull request, not the issue (a human with write access, not the agent).
+3. The agent drafts the plan (`factory-evidence/issue-<n>/plan.md`); review it and apply `factory:plan-approved` to the pull request.
 4. The agent builds and verifies; the workflow runs the tests itself and records `test-output.txt` and `test-result.json`, and records cost. Evidence lands in `factory-evidence/issue-<n>/` and as a workflow artifact.
 5. High tier only: the workflow requests the configured `reviewers` and comments; a reviewer approves the PR, then someone comments `/factory`. An approval counts only for the code it was given on: after a new code push (by anyone) the change is re-verified and needs a new approval; the factory's own evidence-only commits do not invalidate it.
 6. For tiers that include the deploy gate: with `deploy.approval: environment` the `deploy` job waits for approval on the protected environment and a required reviewer approves it in the Actions run; with `label` the run stops at `await-deploy-approval` until a person adds `factory:deploy-approved` to the PR. Phase 1 deploys the PR branch BEFORE merge.
@@ -209,5 +213,8 @@ Pull the factory repo, `npm run bundle`, and re-run the same `install` command a
 - A deploy in the default `environment` mode is now refused unless the environment is confirmed to have required reviewers. A repository whose plan refuses the reviewer rule must set `deploy.approval: label`.
 - Renaming `deploy.environment` (even only its letter case) needs a re-install, or the deploy is refused.
 - Changing `agents`, `harness` or `harnessVersion` needs a re-install, or the agent is not run. A `claude-code` `version` is ignored by the install but is part of this check too. Like the reviewers check, this one exists only in the new workflow.
+
+- Changing `stack.testCommand`, `buildCommand` or `installCommand` needs a re-install, or nothing runs.
+- A change that was open during an update still carries the old `.factory/` and workflow, which are protected files, so its next run stops. Merge the default branch into its branch first; it is then verified again.
 
 After a re-install that rewrites the workflow, pass the same `--pins` file again, and re-review the 180-day registry rule.

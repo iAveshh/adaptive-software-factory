@@ -1,3 +1,4 @@
+import { loadConfig } from '../src/config/load.js';
 import { spawnSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -11,7 +12,7 @@ import { getAdapter } from '../src/harness/index.js';
 import { claudeCodeAdapter, CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
 import type { HarnessAdapter } from '../src/harness/types.js';
 import { PINNED_ACTIONS, renderWorkflow, stackCommandPrefixes, WORKFLOW_MAX_BYTES } from '../src/ci/workflow.js';
-import { signInFingerprint } from '../src/ci/sign-in.js';
+import { commandsFingerprint, signInFingerprint } from '../src/ci/sign-in.js';
 import { main } from '../src/cli/main.js';
 
 const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
@@ -196,7 +197,9 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     it('the harness steps of run and deploy carry exactly that env plus the non-credential keys', () => {
       // The name of the variable that holds the secret reference (none for copilot-org), never its value.
       const named = Object.entries(row.env).find(([, v]) => v.includes('secrets.'))?.[0] ?? '';
-      for (const job of ['run', 'deploy']) expect(hs(job)['env'], job).toEqual({ ...NON_CREDENTIAL, FACTORY_CREDENTIAL_ENV: named, ...row.env });
+      // Claude Code is also told not to schedule or background anything.
+      const noWait = c.agents[0]!.harness === 'claude-code' ? { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' } : {};
+      for (const job of ['run', 'deploy']) expect(hs(job)['env'], job).toEqual({ ...NON_CREDENTIAL, ...noWait, FACTORY_CREDENTIAL_ENV: named, ...row.env });
     });
     it('no other secrets. reference appears anywhere except deploy.secrets', () => {
       const hits = allStrings(w).filter((x) => x.s.includes('secrets.')).map((x) => `${x.path.join('.')}=${x.s}`);
@@ -385,6 +388,32 @@ describe('jobs', () => {
       expect(harnessStep(job)['run']).toContain('--config "$FACTORY_CONFIG"');
     }
   });
+  it('the config step refuses a workflow installed for other stack commands, before anything installs or runs', () => {
+    // Seen on GitHub: factory.yaml was edited after the install and the first ticket still ran `npm ci`.
+    for (const job of ['run', 'deploy']) {
+      const s = steps(job).find((x) => x['id'] === 'config')!;
+      expect(s['env']['FACTORY_COMMANDS'], job).toBe(commandsFingerprint(config));
+      expect(s['run'], job).toContain('sign-in-check --config "$RUNNER_TEMP/factory.yaml" --commands="${FACTORY_COMMANDS:-}"');
+    }
+    const other = mk({ stack: { language: 'ts', testCommand: 'npm run other' } });
+    expect(commandsFingerprint(other)).not.toBe(commandsFingerprint(config));
+  });
+  it('sign-in-check --commands passes on the installed commands and refuses changed ones', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cmds-'));
+    writeFileSync(join(dir, 'factory.yaml'), 'client: acme\nharness: claude-code\nstack:\n  language: ts\n  testCommand: npm test\ncodeHost:\n  kind: github\n  defaultBranch: main\ndeploy:\n  adapter: command\n  command: x\n  environment: staging\n');
+    let out = '';
+    const grab = (x: unknown): boolean => { out += String(x); return true; };
+    const spies = [vi.spyOn(process.stdout, 'write').mockImplementation(grab), vi.spyOn(process.stderr, 'write').mockImplementation(grab)];
+    try {
+      const run = (fp: string): Promise<number> => main(['sign-in-check', '--config', join(dir, 'factory.yaml'), `--commands=${fp}`]);
+      expect(await run(commandsFingerprint(loadConfig(join(dir, 'factory.yaml'))))).toBe(0);
+      expect(await run(commandsFingerprint(mk({ stack: { language: 'ts', testCommand: 'npm run other' } })))).toBe(1);
+      expect(out).toContain('re-run the factory install');
+      expect(await run('')).toBe(1);
+    } finally {
+      for (const x of spies) x.mockRestore();
+    }
+  });
   it('resolve step enforces the change-id and branch rules', () => {
     const r = steps('run').find((x) => x['id'] === 'resolve')!['run'] as string;
     expect(r).toContain('^factory/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$');
@@ -510,6 +539,15 @@ describe('harness step', () => {
     expect(env['FACTORY_STATE_DIR']).toBe('${{ runner.temp }}');
     expect(env['ANTHROPIC_API_KEY']).toBe('${{ secrets.ANTHROPIC_API_KEY }}');
     expect(env['CLAUDE_CODE_DISABLE_ADVISOR_TOOL']).toBeUndefined();
+  });
+  it('every Claude agent step switches off scheduling and background work, and the prompt says not to wait', () => {
+    for (const job of ['run', 'deploy']) {
+      const step = harnessStep(job);
+      expect(step['env']['CLAUDE_CODE_DISABLE_CRON'], job).toBe('1');
+      expect(step['env']['CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'], job).toBe('1');
+      expect(step['run'], job).toContain('Never wait, poll or schedule anything');
+      expect(step['run'], job).toContain('HARNESS_TIMEOUT=1200');
+    }
   });
   it('advisor disabled sets CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1', () => {
     const w = render(mk({ advisor: { enabled: false } }));

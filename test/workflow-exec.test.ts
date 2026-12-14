@@ -12,7 +12,8 @@ import { freshFixture } from './helpers/fresh-fixture.js';
 type Obj = Record<string, any>;
 const config = factoryConfigSchema.parse({
   client: 'c', harness: 'claude-code',
-  stack: { language: 'ts', testCommand: 'npm test' },
+  // The same commands as factory.valid.yaml: the config step refuses a workflow rendered for others.
+  stack: { language: 'ts', testCommand: 'npm test', buildCommand: 'npm run build' },
   codeHost: { kind: 'github', defaultBranch: 'main' },
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
 });
@@ -140,7 +141,8 @@ exit 0
       for (const l of readFileSync(env['GITHUB_ENV']!, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) cur[l.slice(0, i)] = l.slice(i + 1); }
       if (cur['FACTORY_SKIP'] === '1' && step !== 'config' && step !== 'resolve') return 0;
       const rendered = opts.wf ?? (opts.copilot ? wfCopilot : opts.opencode ? wfOpencode : wf);
-      // The one literal value of the harness step's env that its script depends on.
+      // The literal values of a step's env that its script depends on.
+      if (step === 'config' && !('FACTORY_COMMANDS' in over)) cur['FACTORY_COMMANDS'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['FACTORY_COMMANDS']);
       if (step === 'harness' && !('FACTORY_SIGN_IN' in over)) cur['FACTORY_SIGN_IN'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_SIGN_IN']);
       const r = spawnSync('bash', ['-c', step === 'harness' ? mutate(stepRunIn(rendered, id, step)) : stepRunIn(rendered, id, step)], { cwd: work, env: cur, encoding: 'utf8' });
       writeFileSync(join(dir, `${step}.out`), r.stdout + r.stderr);

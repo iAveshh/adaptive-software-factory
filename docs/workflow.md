@@ -44,7 +44,9 @@
 
 ## The work folder
 
-Each agent run gets `factory-work/` at the repository root: a copy of the ticket (`factory-work/ticket.md`) and the place for drafts. It ignores itself (`factory-work/.gitignore`), is created just before the agent starts and is deleted as soon as the agent exits, so the trusted tests and the deploy never see it. The agent works there because OpenCode refuses paths outside the project. A repository that tracks `factory-work/` is refused before the agent runs.
+An agent run does one stage and ends: a person's approval starts the next run. Claude Code runs have scheduling and watch tools denied and cron and background tasks switched off (`src/harness/claude-code.ts`), because `claude -p` waits for whatever the agent scheduled. Each run is limited to 20 minutes (`HARNESS_TIMEOUT`). OpenCode and Copilot have not been checked for a way to wait.
+
+Each agent run gets `factory-work/` at the repository root: a copy of the ticket (`factory-work/ticket.md`), the list of files the change touches (`factory-work/changed-files.txt`, for the checkpoint reviewer) and the place for drafts. It ignores itself (`factory-work/.gitignore`), is created just before the agent starts and is deleted as soon as the agent exits, so the trusted tests and the deploy never see it. The agent works there because OpenCode refuses paths outside the project. A repository that tracks `factory-work/` is refused before the agent runs.
 
 ## Script-injection safety
 

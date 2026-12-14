@@ -1,13 +1,32 @@
 import { spawn } from 'node:child_process';
-import { StringDecoder } from 'node:string_decoder';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { FactoryConfig } from '../config/schema.js';
-import { scrubSecrets, scrubTail } from '../evidence/scrub.js';
+import { joinStreams, streamCapture } from '../evidence/capture.js';
+import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import type { DeployAdapter, DeployRecord } from './adapter.js';
 
 const MAX_OUTPUT = 64 * 1024;
 // Working buffer is larger than the stored cap so scrubbing sees whole tokens before the cut.
 const WORK_BUF = 128 * 1024;
+
+/**
+ * The workflow runs the trusted CLI with git pinned to its own directories and XDG_CONFIG_HOME=/nonexistent. The
+ * client's deploy command is not part of that: a tool there (wrangler) failed creating its folder, and one that
+ * clones would have acted on the pinned repository. It gets a fresh, empty config folder instead.
+ */
+function deployEnv(environment: string): { env: NodeJS.ProcessEnv; cleanup: () => void } {
+  const env: NodeJS.ProcessEnv = { ...process.env, FACTORY_ENVIRONMENT: environment };
+  delete env['GIT_DIR'];
+  delete env['GIT_COMMON_DIR'];
+  delete env['GIT_WORK_TREE'];
+  if (env['XDG_CONFIG_HOME'] !== '/nonexistent') return { env, cleanup: () => {} };
+  const dir = mkdtempSync(join(tmpdir(), 'factory-deploy-config-'));
+  env['XDG_CONFIG_HOME'] = dir;
+  return { env, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
 export class CommandDeployAdapter implements DeployAdapter {
   readonly name = 'command';
 
@@ -15,16 +34,13 @@ export class CommandDeployAdapter implements DeployAdapter {
 
   deploy(ctx: { environment: string; cwd: string }): Promise<DeployRecord> {
     const startedAt = new Date().toISOString();
-    const env = { ...process.env, FACTORY_ENVIRONMENT: ctx.environment };
+    const { env, cleanup } = deployEnv(ctx.environment);
     // Values of the configured deploy secrets are scrubbed whatever their names.
     const secrets = [...secretValuesFrom(env), ...(this.cfg.secrets ?? []).map((n) => (env as NodeJS.ProcessEnv)[n] ?? '').filter((x) => x.length >= 4)];
     const command = scrubSecrets(this.cfg.command, secrets);
     return new Promise((resolve) => {
-      let tail = '';
-      let cut = false;
-      // One decoder per stream so a partial multibyte sequence on one never corrupts the other.
-      const outDecoder = new StringDecoder('utf8');
-      const errDecoder = new StringDecoder('utf8');
+      const out = streamCapture(WORK_BUF);
+      const err = streamCapture(WORK_BUF);
       let timedOut = false;
       let settled = false;
       let timer: NodeJS.Timeout | undefined;
@@ -33,15 +49,10 @@ export class CommandDeployAdapter implements DeployAdapter {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
-        tail += outDecoder.end() + errDecoder.end();
-        // Scrub the whole working buffer first, then cut, so no token fragment survives either cut.
-        let output = scrubTail(tail + extra, secrets, cut);
-        if (output.length > MAX_OUTPUT) {
-          output = output.slice(-MAX_OUTPUT);
-          const nl = output.indexOf('\n');
-          // Drop the leading partial line, but never empty the output.
-          if (nl >= 0 && nl < output.length - 1) output = output.slice(nl + 1);
-        }
+        cleanup();
+        // Each stream is scrubbed whole before anything is cut, so no token fragment survives a cut.
+        const last = scrubSecrets(extra, secrets);
+        const output = joinStreams(out.end(secrets).text, err.end(secrets).text, MAX_OUTPUT - last.length).text + last;
         resolve({
           adapter: this.name,
           command,
@@ -52,14 +63,6 @@ export class CommandDeployAdapter implements DeployAdapter {
           output,
           success: exitCode === 0 && !timedOut,
         });
-      };
-
-      const append = (decoder: StringDecoder) => (chunk: Buffer) => {
-        tail += decoder.write(chunk);
-        if (tail.length > WORK_BUF * 2) {
-          tail = tail.slice(-WORK_BUF);
-          cut = true;
-        }
       };
 
       let child;
@@ -74,8 +77,8 @@ export class CommandDeployAdapter implements DeployAdapter {
         finish(null, `spawn failed: ${(e as Error).message}`);
         return;
       }
-      child.stdout.on('data', append(outDecoder));
-      child.stderr.on('data', append(errDecoder));
+      child.stdout.on('data', out.push);
+      child.stderr.on('data', err.push);
       child.on('error', (e) => finish(null, `spawn failed: ${e.message}`));
       // 'exit' may fire while grandchildren still hold the pipes; resolve on close,
       // but the timeout path force-resolves after killing the group.
