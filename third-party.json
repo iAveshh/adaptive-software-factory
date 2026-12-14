@@ -4,6 +4,12 @@
   { "name": "yaml", "version": "2.9.1", "license": "ISC", "reviewedAt": "2026-12-09", "source": "https://www.npmjs.com/package/yaml/v/2.9.1" },
   { "name": "picomatch", "version": "4.0.7", "license": "MIT", "reviewedAt": "2026-12-09", "source": "https://www.npmjs.com/package/picomatch/v/4.0.7" },
   { "name": "esbuild", "version": "0.28.2", "license": "MIT", "reviewedAt": "2026-12-09", "source": "https://www.npmjs.com/package/esbuild/v/0.28.2" },
+  { "name": "@modelcontextprotocol/server", "version": "2.5.0", "license": "Apache-2.0", "reviewedAt": "2026-12-14", "source": "https://www.npmjs.com/package/@modelcontextprotocol/server/v/2.5.0" },
+  { "name": "@modelcontextprotocol/core", "version": "2.5.0", "license": "Apache-2.0", "reviewedAt": "2026-12-14", "source": "https://www.npmjs.com/package/@modelcontextprotocol/core/v/2.5.0" },
+  { "name": "@modelcontextprotocol/ext-apps", "version": "2.0.4", "license": "MIT", "reviewedAt": "2026-12-14", "source": "https://www.npmjs.com/package/@modelcontextprotocol/ext-apps/v/2.0.4" },
+  { "name": "preact", "version": "11.3.0", "license": "MIT", "reviewedAt": "2026-12-14", "source": "https://www.npmjs.com/package/preact/v/11.3.0" },
+  { "name": "@opentelemetry/api", "version": "1.9.1", "license": "Apache-2.0", "reviewedAt": "2026-12-14", "source": "https://www.npmjs.com/package/@opentelemetry/api/v/1.9.1" },
+  { "name": "@standard-schema/spec", "version": "1.1.0", "license": "MIT", "reviewedAt": "2026-12-14", "source": "https://www.npmjs.com/package/@standard-schema/spec/v/1.1.0" },
   { "name": "actions/checkout", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/checkout" },
   { "name": "actions/setup-node", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/setup-node" },
   { "name": "actions/upload-artifact", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/upload-artifact" }

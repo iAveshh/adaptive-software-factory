@@ -1,0 +1,165 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
+import type { ChangeView, PullSummary } from '../../src/status-app/change.js';
+import { createReadClient, type Fetch } from '../../src/status-app/github.js';
+import { createStore } from '../../src/status-app/store.js';
+import { createStatusServer, VIEW_URI } from '../../src/status-app/server.js';
+
+const REPO = 'iAveshh/x';
+const TOKEN = 'tok_secret';
+const cfg = { reviewers: ['iAveshh'], deploy: { approval: 'environment' }, gates: {} } as never;
+
+const pull = (n: number): PullSummary => ({
+  number: n, title: `Change ${n}`, html_url: `https://github.com/${REPO}/pull/${n}`, head: { ref: `factory/issue-${n}`, sha: 's' },
+  updated_at: '2026-12-14T11:00:00Z', created_at: '2026-12-14T10:00:00Z', merged_at: null, state: 'open',
+});
+
+const view = (p: PullSummary): ChangeView => ({
+  pr: p.number, id: `issue-${p.number}`, title: p.title, url: p.html_url, issue: p.number, issueAuthor: 'me',
+  stage: 'await-spec-approval', status: 'waiting', waitingSince: '2026-12-14T10:30:00Z', tests: 'unknown',
+  verdict: 'pending', costUsd: 0.5, deployed: null, tier: 'low' as never, branch: p.head.ref, updatedAt: p.updated_at,
+});
+
+type Mode = 'ok' | 'empty' | 'no-access' | 'unauthorized';
+
+function setup(mode: Mode) {
+  const seen: string[] = [];
+  const fetch: Fetch = async (url, init) => {
+    seen.push(init.headers['Authorization'] ?? '');
+    const path = url.replace('https://api.github.com', '');
+    const reply = (status: number, body: unknown) => ({ status, headers: { get: () => null }, json: async () => body });
+    if (mode === 'unauthorized') return reply(401, { message: `Bad credentials ${TOKEN}` });
+    if (path === '/user') return reply(200, { login: 'me' });
+    if (path === `/repos/${REPO}`) return reply(200, { default_branch: 'main' });
+    if (path.startsWith(`/repos/${REPO}/branches/`)) return reply(200, { commit: { sha: 'h' } });
+    if (path.startsWith(`/repos/${REPO}/pulls`)) {
+      if (mode === 'no-access') return reply(404, { message: 'Not Found' });
+      return reply(200, mode === 'empty' ? [] : [pull(15), pull(16)]);
+    }
+    return reply(404, {});
+  };
+  const store = createStore({
+    client: createReadClient({ token: TOKEN, fetch }),
+    repo: REPO,
+    setTimer: (() => 0) as never,
+    clearTimer: (() => undefined) as never,
+    deps: {
+      readChange: async (_c, _r, p) => view(p),
+      readClosed: async () => [],
+      readConfig: async () => cfg,
+    },
+  });
+  return { store, seen };
+}
+
+const stores: ReturnType<typeof createStore>[] = [];
+afterEach(() => {
+  for (const s of stores.splice(0)) s.stop();
+});
+
+async function connect(mode: Mode) {
+  const { store, seen } = setup(mode);
+  stores.push(store);
+  const server = createStatusServer({ store, viewHtml: '<!doctype html><p>view</p>' });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await server.connect(st);
+  const client = new Client({ name: 'test', version: '1.0.0' });
+  await client.connect(ct);
+  return { client, seen };
+}
+
+type Result = { content: { type: string; text?: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean };
+const call = async (client: Client, name: string, args: Record<string, unknown> = {}) =>
+  (await client.callTool({ name, arguments: args })) as unknown as Result;
+const text = (r: Result) => r.content[0]?.text ?? '';
+
+describe('status MCP server', () => {
+  it('lists four tools; factory_poll is app-only', async () => {
+    const { client } = await connect('ok');
+    const { tools } = await client.listTools();
+    const vis = Object.fromEntries(tools.map((t) => [t.name, (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility]));
+    expect(vis).toEqual({
+      factory_overview: ['model', 'app'],
+      factory_waiting: ['model', 'app'],
+      factory_change: ['model', 'app'],
+      factory_poll: ['app'],
+    });
+  });
+
+  it('every tool returns text and points at the view', async () => {
+    const { client } = await connect('ok');
+    const { tools } = await client.listTools();
+    for (const t of tools) expect((t._meta?.ui as { resourceUri?: string }).resourceUri, t.name).toBe(VIEW_URI);
+    const results = {
+      factory_overview: await call(client, 'factory_overview'),
+      factory_waiting: await call(client, 'factory_waiting'),
+      factory_change: await call(client, 'factory_change', { pr: 15 }),
+      factory_poll: await call(client, 'factory_poll', { cursor: null }),
+    };
+    for (const [name, r] of Object.entries(results)) {
+      expect(r.content[0]?.type, name).toBe('text');
+      expect(text(r).length, name).toBeGreaterThan(0);
+    }
+    expect(results.factory_overview.structuredContent?.['screen']).toBe('overview');
+    expect(results.factory_waiting.structuredContent?.['screen']).toBe('waiting');
+    expect(results.factory_change.structuredContent?.['screen']).toBe('change');
+    expect((results.factory_change.structuredContent?.['change'] as ChangeView).pr).toBe(15);
+    expect(text(results.factory_change)).toContain('#15 Change 15');
+    expect((results.factory_poll.structuredContent?.['changed'] as unknown[]).length).toBe(2);
+    expect(typeof results.factory_poll.structuredContent?.['cursor']).toBe('number');
+    expect(text(results.factory_poll)).toBe('2 changed, 0 removed');
+  });
+
+  it('factory_change finds a change by id, and answers plainly for an unknown one', async () => {
+    const { client } = await connect('ok');
+    const byId = await call(client, 'factory_change', { id: 'issue-16' });
+    expect((byId.structuredContent?.['change'] as ChangeView).pr).toBe(16);
+    const unknownPr = await call(client, 'factory_change', { pr: 99 });
+    expect(text(unknownPr)).toBe('No open factory change #99');
+    expect(unknownPr.isError ?? false).toBe(false);
+    const unknownId = await call(client, 'factory_change', { id: 'issue-99' });
+    expect(text(unknownId)).toBe('No open factory change issue-99');
+  });
+
+  it('the view resource declares no network domains', async () => {
+    const { client } = await connect('ok');
+    const { resources } = await client.listResources();
+    expect(resources.map((r) => r.uri)).toEqual([VIEW_URI]);
+    const read = await client.readResource({ uri: VIEW_URI });
+    const res = read.contents[0] as { mimeType?: string; text?: string; _meta?: { ui?: { csp?: { connectDomains?: string[]; resourceDomains?: string[] } } } };
+    expect(res.mimeType).toBe(RESOURCE_MIME_TYPE);
+    expect(res.text).toBe('<!doctype html><p>view</p>');
+    expect(res._meta?.ui?.csp?.connectDomains ?? []).toEqual([]);
+    expect(res._meta?.ui?.csp?.resourceDomains ?? []).toEqual([]);
+  });
+
+  it('no tool result or error contains the token', async () => {
+    const all: unknown[] = [];
+    for (const mode of ['ok', 'unauthorized', 'no-access'] as const) {
+      const { client, seen } = await connect(mode);
+      expect(seen.length).toBe(0);
+      all.push(await call(client, 'factory_overview'));
+      all.push(await call(client, 'factory_waiting'));
+      all.push(await call(client, 'factory_change', { pr: 15 }));
+      all.push(await call(client, 'factory_poll', { cursor: null }));
+      expect(seen).toContain(`Bearer ${TOKEN}`);
+    }
+    expect(JSON.stringify(all)).not.toContain(TOKEN);
+  });
+
+  it('empty repository: overview and waiting answer with empty states', async () => {
+    const { client } = await connect('empty');
+    expect(text(await call(client, 'factory_overview'))).toBe('iAveshh/x: no factory changes yet.');
+    expect(text(await call(client, 'factory_waiting'))).toBe('Nothing is waiting on a person.');
+  });
+
+  it('no access: a one-line explanation, not a stack trace', async () => {
+    const { client } = await connect('no-access');
+    for (const r of [await call(client, 'factory_overview'), await call(client, 'factory_waiting'), await call(client, 'factory_change', { pr: 15 })]) {
+      expect(text(r)).toMatch(/^Cannot read iAveshh\/x: check the token has read access/);
+      expect(text(r)).not.toContain('\n');
+    }
+  });
+});

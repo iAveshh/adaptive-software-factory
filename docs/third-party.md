@@ -14,7 +14,7 @@ Spec rule: every third-party skill or plugin is reviewed and version-pinned befo
 - Freshness: an entry older than 180 days fails the check and must be re-reviewed (update `reviewedAt` only after actually re-reading the license and the changes since the last review). licenses recorded as the placeholder values "unverified" or "unknown" (case-insensitive) fail.
 - Production consequence: the check uses the wall clock. 180 days after `reviewedAt`, `factory validate-config` FAILS. The generated workflow runs it on every run and in the weekly health job, so a stale review blocks work until the owner re-reviews and bumps `reviewedAt`. This is the intended policy.
 - Actions: onboarding a client MUST replace the `actions/checkout`, `actions/setup-node` and `actions/upload-artifact` tags (`@v7`) in the rendered workflow with commit SHAs. The SHAs cannot be determined offline, so they are not recorded here.
-- Bundled npm packages (zod, yaml, picomatch) are listed because they are inside `dist/factory.mjs`; `esbuild` is build-time only and is listed for completeness. Versions must equal `package-lock.json` (tested).
+- Bundled npm packages (zod, yaml, picomatch) are listed because they are inside `dist/factory.mjs`; `esbuild` is build-time only and is listed for completeness. The status app's packages (MCP server, core and ext-apps, `@opentelemetry/api`, `@standard-schema/spec`, `preact`) are listed because they are bundled into the status app server; see their review below. Versions must equal `package-lock.json` (tested).
 
 ## superpowers 7.0.2 license review (2026-12-09)
 
@@ -25,6 +25,20 @@ The plugin's `LICENSE` file (in the local Claude Code plugin cache, `<plugin-cac
 > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software ... The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 Conclusion: depending on it and redistributing it in client installs is permitted, provided the copyright and permission notice travel with any copy.
+
+## Status app packages license review (2026-12-14)
+
+Status: BUNDLED into the local factory status MCP App server (not shipped to client installs; not in `SHIPPED_ENTRIES`). Versions equal `package-lock.json` (tested). Read in `node_modules`: each package's `LICENSE` file and the `license` field of its `package.json`.
+
+- `@modelcontextprotocol/server` 2.5.0, `@modelcontextprotocol/core` 2.5.0: `package.json` declares `Apache-2.0`. The `LICENSE` file states that the MCP project is moving from MIT to Apache-2.0: new contributions are Apache-2.0, contributions whose authors have not consented to relicensing stay MIT, documentation (not specifications) is CC-BY-4.0; it then carries the full Apache License 2.0 and MIT texts. Recorded as `Apache-2.0`.
+- `@modelcontextprotocol/ext-apps` 2.0.4: `package.json` declares `MIT`, but its `LICENSE` is the same MCP transition text as above (Apache-2.0 plus MIT for unrelicensed parts). Recorded as `MIT` (the declared id, which the registry test cross-checks); treat it as carrying the Apache-2.0 obligations too.
+- `@opentelemetry/api` 1.9.1 (runtime dependency of the server package): `LICENSE` is the Apache License 2.0; `package.json` declares `Apache-2.0`.
+- `preact` 11.3.0 (the view, bundled into the view HTML): `LICENSE` is the MIT License, "Copyright (c) 2015-present Jason Miller"; `package.json` declares `MIT`.
+- `@standard-schema/spec` 1.1.0: `LICENSE` is the MIT License, "Copyright (c) 2024 Colin McDonnell"; `package.json` declares `MIT`.
+
+Not listed: `@modelcontextprotocol/client` 2.5.0 (Apache-2.0) is a runtime dependency of ext-apps, but only its browser/client entry points import it; the server imports `@modelcontextprotocol/ext-apps/server`, which does not, so it is not bundled into the server. It is a devDependency here for the in-memory client in tests. `jsdom` is test-only.
+
+Conclusion: depending on and redistributing all of them is permitted. MIT requires the copyright and permission notice to travel with any copy. Apache-2.0 (the MCP packages, `@opentelemetry/api`) requires, when redistributing, a copy of the license, notice of modified files, and that any `NOTICE` file the package ships is passed on (none of these packages ships one at these versions, so the requirement applies only if a later version adds one).
 
 ## TODO (owner): Claude Code license
 

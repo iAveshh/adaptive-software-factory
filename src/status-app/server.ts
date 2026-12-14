@@ -1,0 +1,137 @@
+import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
+import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
+import { z } from 'zod';
+import type { ChangeView } from './change.js';
+import type { createStore, PollResult, Snapshot } from './store.js';
+import { changeText, overviewText, waitingText } from './text.js';
+import { waitingFor } from './waiting.js';
+
+export const VIEW_URI = 'ui://factory-status/view.html';
+
+type Store = ReturnType<typeof createStore>;
+
+const PAUSED_TEXT = 'Cannot reach GitHub right now; updates are paused and will retry.';
+
+const result = (text: string, structuredContent?: Record<string, unknown>): CallToolResult => ({
+  content: [{ type: 'text', text }],
+  ...(structuredContent === undefined ? {} : { structuredContent }),
+});
+
+const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
+
+/** Why nothing could be loaded, as one line; null when a snapshot is available. */
+function failure(store: Store, s: { error: string | null; paused: boolean }): string | null {
+  if (store.snapshot() !== null) return null;
+  if (s.error) return oneLine(s.error);
+  return PAUSED_TEXT;
+}
+
+/** The current snapshot: refreshes only when nothing has loaded yet. */
+async function current(store: Store): Promise<{ snapshot: Snapshot } | { text: string }> {
+  const s = store.snapshot();
+  if (s !== null) return { snapshot: s };
+  const r = await store.refresh();
+  const why = failure(store, r);
+  return why === null ? { snapshot: store.snapshot() ?? r } : { text: why };
+}
+
+/** Starts (or joins) the live loop, then returns the snapshot and the cursor the view continues from. */
+async function live(store: Store): Promise<{ snapshot: Snapshot; cursor: number } | { text: string }> {
+  const p = await store.poll(null);
+  const s = store.snapshot();
+  if (s === null) return { text: failure(store, p) ?? PAUSED_TEXT };
+  return { snapshot: s, cursor: p.cursor };
+}
+
+function pollText(p: PollResult): string {
+  const parts = [`${p.changed.length} changed, ${p.removed.length} removed`];
+  if (p.paused) parts.push('updates paused');
+  if (p.error) parts.push(oneLine(p.error));
+  return parts.join('; ');
+}
+
+export function createStatusServer(o: { store: Store; viewHtml: string }): McpServer {
+  const { store, viewHtml } = o;
+  const server = new McpServer({ name: 'factory-status', version: '1.0.0' });
+  const ui = (visibility: ('model' | 'app')[]) => ({ ui: { resourceUri: VIEW_URI, visibility } });
+
+  registerAppResource(server, 'Factory status view', VIEW_URI, { description: 'Cards for the factory status tools.', mimeType: RESOURCE_MIME_TYPE }, async () => ({
+    contents: [{ uri: VIEW_URI, mimeType: RESOURCE_MIME_TYPE, text: viewHtml }],
+  }));
+
+  registerAppTool(
+    server,
+    'factory_overview',
+    {
+      title: 'Factory overview',
+      description: 'The software factory at a glance: open changes, what waits on people, failures and the last 14 days of figures.',
+      _meta: ui(['model', 'app']),
+    },
+    async () => {
+      const l = await live(store);
+      if ('text' in l) return result(l.text);
+      return result(overviewText(l.snapshot), { screen: 'overview', snapshot: l.snapshot, cursor: l.cursor });
+    },
+  );
+
+  registerAppTool(
+    server,
+    'factory_waiting',
+    {
+      title: 'Waiting on people',
+      description: 'Factory changes waiting on a person (an approval or a review), yours first.',
+      _meta: ui(['model', 'app']),
+    },
+    async () => {
+      const l = await live(store);
+      if ('text' in l) return result(l.text);
+      const s = l.snapshot;
+      const list = waitingFor(s.open, s.login, s.reviewers, Date.now());
+      return result(waitingText(list), {
+        screen: 'waiting',
+        list,
+        snapshot: { repo: s.repo, login: s.login, updatedAt: s.updatedAt, paused: s.paused, error: s.error },
+        cursor: l.cursor,
+      });
+    },
+  );
+
+  registerAppTool(
+    server,
+    'factory_change',
+    {
+      title: 'Factory change',
+      description: 'One factory change by pull request number (pr) or change id (id, e.g. issue-15): stage, what it waits on, tests, review, cost and link.',
+      inputSchema: z.object({
+        pr: z.number().int().positive().optional().describe('Pull request number'),
+        id: z.string().min(1).optional().describe('Change id, e.g. issue-15'),
+      }),
+      _meta: ui(['model', 'app']),
+    },
+    async ({ pr, id }) => {
+      if (pr === undefined && id === undefined) return result('Give a pull request number (pr) or a change id (id).');
+      const c = await current(store);
+      if ('text' in c) return result(c.text);
+      const change: ChangeView | undefined = c.snapshot.open.find((v) => (pr !== undefined ? v.pr === pr : v.id === id));
+      if (change === undefined) return result(pr !== undefined ? `No open factory change #${pr}` : `No open factory change ${id}`);
+      return result(changeText(change), { screen: 'change', change, cursor: null });
+    },
+  );
+
+  registerAppTool(
+    server,
+    'factory_poll',
+    {
+      title: 'Poll factory status',
+      description: 'For the status view: what changed since the cursor, and a new cursor.',
+      inputSchema: z.object({ cursor: z.number().int().nonnegative().nullable() }),
+      _meta: ui(['app']),
+    },
+    async ({ cursor }) => {
+      const p = await store.poll(cursor);
+      return result(pollText(p), p as unknown as Record<string, unknown>);
+    },
+  );
+
+  return server;
+}

@@ -68,14 +68,14 @@ describe('committed third-party.json', () => {
     const newest = Math.max(...entries.map((x) => Date.parse(x.reviewedAt)));
     expect(checkRegistry(entries, new Date(newest + 100 * 86400000)).problems).toEqual([]);
   });
-  // The day the v7 actions were reviewed (the newest reviewedAt in the registry).
-  it('passes with an injected now of 2026-12-11', () => {
-    expect(checkRegistry(entries, new Date('2026-12-11T00:00:00Z'))).toEqual({ ok: true, problems: [] });
+  // The day the status-app packages were reviewed (the newest reviewedAt in the registry).
+  it('passes with an injected now of 2026-12-14', () => {
+    expect(checkRegistry(entries, new Date('2026-12-14T00:00:00Z'))).toEqual({ ok: true, problems: [] });
   });
   it('npm versions equal package-lock.json', () => {
     const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages as Record<string, { version: string }>;
     const npm = entries.filter((x) => x.source.startsWith('https://www.npmjs.com/'));
-    expect(npm.map((x) => x.name).sort()).toEqual(['esbuild', 'picomatch', 'yaml', 'zod']);
+    expect(npm.map((x) => x.name).sort()).toEqual(['@modelcontextprotocol/core', '@modelcontextprotocol/ext-apps', '@modelcontextprotocol/server', '@opentelemetry/api', '@standard-schema/spec', 'esbuild', 'picomatch', 'preact', 'yaml', 'zod']);
     for (const x of npm) expect(lock[`node_modules/${x.name}`]?.version).toBe(x.version);
   });
   const plugin = `${process.env['HOME']}/.claude/plugins/cache/superpowers-marketplace/superpowers/7.0.2/.claude-plugin/plugin.json`;
