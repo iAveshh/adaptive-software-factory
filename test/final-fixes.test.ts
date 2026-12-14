@@ -125,6 +125,18 @@ describe('A2 run-tests (trusted test run with a minimal env)', () => {
     expect(typeof rec.durationMs).toBe('number');
     expect(typeof rec.at).toBe('string');
   });
+  it('a secret split by the collection cut leaves no fragment in the evidence', () => {
+    // 997 characters, printed over and over: wherever the 256 KiB collection buffer is cut, it is inside a copy.
+    const secret = Array.from({ length: 997 }, (_, i) => String.fromCharCode(97 + ((i * 7 + (i >> 5)) % 26))).join('');
+    writeFileSync(join(dir, 'leak.js'), `const s=Array.from({length:997},(_,i)=>String.fromCharCode(97+((i*7+(i>>5))%26))).join('');process.stdout.write(s.repeat(2000))`);
+    setStack('node leak.js');
+    run(['evidence', 'init', '--change', 't9', '--tier', 'low']);
+    const r = run(['run-tests', '--change', 't9'], { env: { LEAK_TOKEN: secret } });
+    expect(r.code, r.err).toBe(0);
+    const out = readFileSync(ev('t9', 'test-output.txt'), 'utf8');
+    for (let i = 0; i + 24 <= secret.length; i += 12) expect(out, `secret bytes at ${i}`).not.toContain(secret.slice(i, i + 24));
+    expect(out).toContain('[output truncated]');
+  });
   it('a failing test exits 1 and verify reports test-result.json (failed); a failing build after passing tests too', () => {
     writeFileSync(join(dir, 'fail.js'), 'process.exit(3)');
     setStack('node fail.js');

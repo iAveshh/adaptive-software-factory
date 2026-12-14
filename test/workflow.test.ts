@@ -194,7 +194,9 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     const w = render(c, getAdapter(c.agents[0]!.harness));
     const hs = (job: string): Obj => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'harness')!;
     it('the harness steps of run and deploy carry exactly that env plus the non-credential keys', () => {
-      for (const job of ['run', 'deploy']) expect(hs(job)['env'], job).toEqual({ ...NON_CREDENTIAL, ...row.env });
+      // The name of the variable that holds the secret reference (none for copilot-org), never its value.
+      const named = Object.entries(row.env).find(([, v]) => v.includes('secrets.'))?.[0] ?? '';
+      for (const job of ['run', 'deploy']) expect(hs(job)['env'], job).toEqual({ ...NON_CREDENTIAL, FACTORY_CREDENTIAL_ENV: named, ...row.env });
     });
     it('no other secrets. reference appears anywhere except deploy.secrets', () => {
       const hits = allStrings(w).filter((x) => x.s.includes('secrets.')).map((x) => `${x.path.join('.')}=${x.s}`);
@@ -1001,5 +1003,41 @@ describe('the ticket is the issue, whichever event started the run', () => {
   it('falls back to the PR when the change has no issue', () => {
     expect(ticket({ EVENT_NAME: 'pull_request', FACTORY_CHANGE_ID: 'guard-test', FACTORY_PR: '12' })).toContain('pr 12 text');
     expect(ticket({ EVENT_NAME: 'pull_request', FACTORY_CHANGE_ID: 'issue-404', FACTORY_PR: '12' })).toContain('pr 12 text');
+  });
+});
+
+describe('the agent report never prints part of a secret', () => {
+  const SECRET = 'S3cr3t-0123456789abcdefghijklmnopqrstuvwxyz';
+  const acme = render(mk({ harness: undefined, agents: [{ harness: 'opencode', auth: 'openai-compatible', baseUrl: 'https://llm.example.com/v1', secret: 'ACME_LLM', model: 'm', version: '2.5.1' }] }), getAdapter('opencode'));
+  const runOf = (w: Obj): string => (w['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string;
+  const report = (w: Obj, marker: RegExp, name: string, out: string, value = SECRET): string => {
+    const m = marker.exec(runOf(w));
+    expect(m, 'reporter').not.toBeNull();
+    const d = mkdtempSync(join(tmpdir(), 'sec-'));
+    writeFileSync(join(d, 'r.jsonl'), out);
+    return execFileSync('bash', ['-c', `${m![1]} "$1"`, 'x', join(d, 'r.jsonl')], { encoding: 'utf8', env: { PATH: process.env['PATH'], [name]: value, FACTORY_CREDENTIAL_ENV: (w['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_CREDENTIAL_ENV'] } });
+  };
+  const ERR = /(node -e '[^']*') "\$result" 2> \/dev\/null \|\| echo "agent: no readable output"/;
+  const ACT = /(node -e '[^']*') "\$LAST_RESULT" 2> \/dev\/null/;
+  it('hides both of two secrets that overlap', () => {
+    const w = wf;
+    const step = (w['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!;
+    const d = mkdtempSync(join(tmpdir(), 'sec-'));
+    writeFileSync(join(d, 'r.jsonl'), JSON.stringify({ type: 'error', error: 'pw=abcdefgh12345678xy' }));
+    const out = execFileSync('bash', ['-c', `${ERR.exec(step['run'] as string)![1]} "$1"`, 'x', join(d, 'r.jsonl')], { encoding: 'utf8', env: { PATH: process.env['PATH'], GH_TOKEN: 'abcdefgh1234', ANTHROPIC_API_KEY: '12345678xy' } });
+    expect(out).toContain('pw=[REDACTED]');
+    expect(out).not.toContain('5678');
+  });
+  // The secret is placed across every place the line could be cut.
+  it.each([['ANTHROPIC_API_KEY', () => wf], ['GH_TOKEN', () => wf], ['ACME_LLM', () => acme]] as const)('%s', (name, w) => {
+    for (let pad = 200; pad <= 600; pad += 10) {
+      const err = report(w(), ERR, name, JSON.stringify({ type: 'error', error: 'x'.repeat(pad) + SECRET }));
+      const act = report(w(), ACT, name, JSON.stringify({ type: 'text', part: { text: 'x'.repeat(pad) + SECRET } }));
+      for (const out of [err, act]) expect(out, `${name} at ${pad}`).not.toContain(SECRET.slice(0, 8));
+      // The reports print JSON, where a quote or backslash in a value is escaped.
+      const quoted = 'Qz"9\\kP2-0123456789abcdefghij';
+      const esc = report(w(), ERR, name, JSON.stringify({ type: 'error', error: 'x'.repeat(pad) + quoted }), quoted);
+      expect(esc, `${name} escaped at ${pad}`).not.toContain('Qz');
+    }
   });
 });

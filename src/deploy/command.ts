@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import type { FactoryConfig } from '../config/schema.js';
-import { scrubSecrets } from '../evidence/scrub.js';
+import { scrubSecrets, scrubTail } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import type { DeployAdapter, DeployRecord } from './adapter.js';
 
@@ -21,6 +21,7 @@ export class CommandDeployAdapter implements DeployAdapter {
     const command = scrubSecrets(this.cfg.command, secrets);
     return new Promise((resolve) => {
       let tail = '';
+      let cut = false;
       // One decoder per stream so a partial multibyte sequence on one never corrupts the other.
       const outDecoder = new StringDecoder('utf8');
       const errDecoder = new StringDecoder('utf8');
@@ -33,8 +34,8 @@ export class CommandDeployAdapter implements DeployAdapter {
         settled = true;
         if (timer) clearTimeout(timer);
         tail += outDecoder.end() + errDecoder.end();
-        // Scrub the whole working buffer first, then cut, so no token fragment survives the cut.
-        let output = scrubSecrets(tail + extra, secrets);
+        // Scrub the whole working buffer first, then cut, so no token fragment survives either cut.
+        let output = scrubTail(tail + extra, secrets, cut);
         if (output.length > MAX_OUTPUT) {
           output = output.slice(-MAX_OUTPUT);
           const nl = output.indexOf('\n');
@@ -55,7 +56,10 @@ export class CommandDeployAdapter implements DeployAdapter {
 
       const append = (decoder: StringDecoder) => (chunk: Buffer) => {
         tail += decoder.write(chunk);
-        if (tail.length > WORK_BUF * 2) tail = tail.slice(-WORK_BUF);
+        if (tail.length > WORK_BUF * 2) {
+          tail = tail.slice(-WORK_BUF);
+          cut = true;
+        }
       };
 
       let child;

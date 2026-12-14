@@ -19,7 +19,7 @@ Seen on real GitHub (private test repositories unless said otherwise):
 | Claude Code: a rewind after a misbehaving agent (k2), the human re-add in step h | not run |
 | The weekly `health` job | its first scheduled run had not happened |
 
-Open defects: a mistyped OpenCode rule is ignored silently (D7); the reviewer at `pre-deploy` is not told which files the change touches and held one deploy over files already on `main` (D12). Also open, and to be fixed before any client use: trusted test output is cut to 256 KiB before it is scrubbed, so part of a secret can survive at the cut (`src/cli/run-tests.ts`).
+Open defects: a mistyped OpenCode rule is ignored silently (D7); the reviewer at `pre-deploy` is not told which files the change touches and held one deploy over files already on `main` (D12). Redaction has smaller gaps left: a command's stdout and stderr share one buffer, so a chunk of one can split a secret written to the other (`src/cli/run-tests.ts`, `src/deploy/command.ts`); `describeRun` in `src/cli/facts.ts` and the GitHub client's error text are trimmed after a partial scrub.
 
 ## What is built
 

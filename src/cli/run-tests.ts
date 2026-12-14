@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { writeEvidence } from '../evidence/folder.js';
-import { scrubSecrets } from '../evidence/scrub.js';
+import { scrubSecrets, scrubTail } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { Blocked, COMMON_OPTS, UsageError, config, folderFor, parse, requireInitialised } from './context.js';
 
@@ -26,9 +26,10 @@ export function minimalEnv(home: string, parent: NodeJS.ProcessEnv = process.env
   };
 }
 
-function runOne(command: string, env: Record<string, string>, timeoutMs: number): Promise<{ exitCode: number | null; output: string; timedOut: boolean }> {
+function runOne(command: string, env: Record<string, string>, timeoutMs: number): Promise<{ exitCode: number | null; output: string; timedOut: boolean; cut: boolean }> {
   return new Promise((resolve) => {
     let out = '';
+    let cut = false;
     let timedOut = false;
     let settled = false;
     const dec = new StringDecoder('utf8');
@@ -36,18 +37,21 @@ function runOne(command: string, env: Record<string, string>, timeoutMs: number)
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ exitCode, output: out + dec.end() + extra, timedOut });
+      resolve({ exitCode, output: out + dec.end() + extra, timedOut, cut });
     };
     let child;
     try {
       child = spawn('sh', ['-c', command], { cwd: process.cwd(), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
-      resolve({ exitCode: null, output: `spawn failed: ${(e as Error).message}`, timedOut: false });
+      resolve({ exitCode: null, output: `spawn failed: ${(e as Error).message}`, timedOut: false, cut: false });
       return;
     }
     const take = (c: Buffer): void => {
       out += dec.write(c);
-      if (out.length > MAX_OUTPUT * 2) out = out.slice(-MAX_OUTPUT);
+      if (out.length > MAX_OUTPUT * 2) {
+        out = out.slice(-MAX_OUTPUT);
+        cut = true;
+      }
     };
     child.stdout.on('data', take);
     child.stderr.on('data', take);
@@ -122,7 +126,7 @@ export async function runTestsCmd(argv: string[]): Promise<number> {
     for (const c of commands) {
       ran = c;
       const r = await runOne(c, minimalEnv(home), timeoutMs);
-      output += `$ ${c}\n${r.output}\n[exit ${r.exitCode ?? 'none'}${r.timedOut ? ', timed out' : ''}]\n`;
+      output += `$ ${c}\n${r.cut ? '[output truncated]\n' : ''}${scrubTail(r.output, secrets, r.cut)}\n[exit ${r.exitCode ?? 'none'}${r.timedOut ? ', timed out' : ''}]\n`;
       exitCode = r.timedOut ? null : r.exitCode;
       if (exitCode !== 0) break;
     }

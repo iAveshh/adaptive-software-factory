@@ -165,6 +165,8 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
     FACTORY_TICKET: `${TEMP}/ticket.md`,
     // Compared with factory.yaml before the agent starts (sign-in-check).
     FACTORY_SIGN_IN: signInFingerprint(config),
+    // The NAME of the credential variable, so the failure reports can blank its value whatever it is called.
+    FACTORY_CREDENTIAL_ENV: cred ?? '',
   };
   for (const k of [...Object.keys(auth.env), ...Object.keys(h.env)]) {
     if (k in fixed) throw new Error(`the harness env may not override ${k}`);

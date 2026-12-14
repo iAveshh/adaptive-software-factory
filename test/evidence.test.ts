@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scrubSecrets } from '../src/evidence/scrub.js';
+import { scrubSecrets, scrubTail } from '../src/evidence/scrub.js';
 import { createEvidenceFolder, writeEvidence } from '../src/evidence/folder.js';
 import { extractCost } from '../src/evidence/cost.js';
 
@@ -73,6 +73,26 @@ describe('scrubSecrets', () => {
 
   it('ignores secret values shorter than 4 chars', () => {
     expect(scrubSecrets('a b abc', ['a', 'abc'])).toBe('a b abc');
+  });
+
+  it('hides both of two secrets that overlap', () => {
+    expect(scrubSecrets('pw=abcdefgh12345678xy', ['abcdefgh1234', '12345678xy'])).toBe('pw=[REDACTED]');
+  });
+
+  it('after a cut, drops the head of the original text even when short secrets inside it grow', () => {
+    const tail = Array.from({ length: 1400 }, (_, i) => String.fromCharCode(65 + ((i * 7 + (i >> 5)) % 26))).join('');
+    const long = `x${'true'.repeat(400)}${tail}`;
+    // The cut fell one character into a copy of `long`; every `true` inside the fragment is also a secret.
+    const out = scrubTail(long.slice(1) + '\nok'.repeat(3000), ['true', long], true);
+    for (let i = 0; i + 24 <= tail.length; i += 12) expect(out).not.toContain(tail.slice(i, i + 24));
+    expect(out).toContain('ok');
+  });
+
+  it.each([
+    ['us,er:pa55', 'Authorization: Basic us,er:pa55word-rest-of-cred'],
+    ['abc\ndefghij', 'Authorization: Bearer abc\ndefghij-more'],
+  ])('hides the rest of a header value after a secret holding a character that ends one (%j)', (secret, text) => {
+    expect(scrubSecrets(text, [secret])).toBe('Authorization: [REDACTED]');
   });
 
   it('leaves plain code unchanged', () => {

@@ -84,6 +84,17 @@ describe('CommandDeployAdapter', () => {
     expect(r.output.length).toBeLessThanOrEqual(65536);
   });
 
+  it('a secret split by the collection cut leaves no fragment, however much the output shrinks', async () => {
+    const secret = Array.from({ length: 997 }, (_, i) => String.fromCharCode(97 + ((i * 7 + (i >> 5)) % 26))).join('');
+    process.env.CUT_DEPLOY_SECRET = secret;
+    try {
+      const r = await mk(`node -e "process.stdout.write(process.env.CUT_DEPLOY_SECRET.repeat(2000))"`).deploy({ environment: 'staging', cwd: cwd() });
+      for (let i = 0; i + 24 <= secret.length; i += 12) expect(r.output, `secret bytes at ${i}`).not.toContain(secret.slice(i, i + 24));
+    } finally {
+      delete process.env.CUT_DEPLOY_SECRET;
+    }
+  });
+
   it('decodes multibyte characters split across writes', async () => {
     const r = await mk(
       `node -e "process.stdout.write(Buffer.from([0xe2,0x82]));setTimeout(()=>process.stdout.write(Buffer.from([0xac])),150)"`,

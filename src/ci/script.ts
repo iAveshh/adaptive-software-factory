@@ -392,13 +392,22 @@ function outputCheck(transient: readonly string[]): string {
  * its provider, so each line is prefixed and short, with workflow-command markers and control characters blanked.
  * Registered secrets are masked by GitHub.
  */
-const REPORT_ERROR = String.raw`const t=require("fs").readFileSync(process.argv[1],"utf8");const say=(s)=>console.log("agent: "+String(s).replace(/##\[|::|[\u0000-\u001f]/g," ").slice(0,600));let o;try{o=[JSON.parse(t)]}catch{o=t.split("\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));if(!t.trim())say("no output");else if(!o.length)say("output was not JSON: "+t);else{const b=o.filter((x)=>x.is_error===true||x.type==="error"||x.level==="error"||x.status==="error"||x.error);if(!b.length)say("no error event; the last event was "+JSON.stringify(o[o.length-1].type));for(const x of b.slice(-5))say(JSON.stringify({type:x.type,subtype:x.subtype,status:x.status,error:x.error,errors:x.errors,result:x.is_error?x.result:undefined}))}`;
+/**
+ * `say` for the two reports below. Secret values (also as JSON writes them) are blanked BEFORE the line is trimmed:
+ * GitHub masks a registered secret only when it appears whole, so a trim through one would print the rest of it.
+ * FACTORY_CREDENTIAL_ENV names the agent's credential variable, whatever it is called.
+ */
+function reportSay(limit: number): string {
+  return `const E=process.env;const S=Object.entries(E).filter(([k,v])=>v&&v.length>=4&&(/TOKEN|KEY|SECRET|PASSWORD/.test(k)||k===E.FACTORY_CREDENTIAL_ENV)).flatMap((e)=>[e[1],JSON.stringify(e[1]).slice(1,-1)]);const red=(t)=>{const m=[];for(const v of S)for(let i=t.indexOf(v);i>=0;i=t.indexOf(v,i+1))m.push([i,i+v.length]);m.sort((a,b)=>a[0]-b[0]);let o="",at=0;for(const [a,b] of m){if(b<=at)continue;if(a>=at)o+=t.slice(at,a)+"[REDACTED]";at=b}return o+t.slice(at)};const say=(s)=>console.log("agent: "+red(String(s)).replace(/##\\[|::|[\\u0000-\\u001f]/g," ").slice(0,${limit}));`;
+}
+
+const REPORT_ERROR = String.raw`const t=require("fs").readFileSync(process.argv[1],"utf8");let o;try{o=[JSON.parse(t)]}catch{o=t.split("\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));if(!t.trim())say("no output");else if(!o.length)say("output was not JSON: "+t);else{const b=o.filter((x)=>x.is_error===true||x.type==="error"||x.level==="error"||x.status==="error"||x.error);if(!b.length)say("no error event; the last event was "+JSON.stringify(o[o.length-1].type));for(const x of b.slice(-5))say(JSON.stringify({type:x.type,subtype:x.subtype,status:x.status,error:x.error,errors:x.errors,result:x.is_error?x.result:undefined}))}`;
 
 /**
  * What the agent did in a run that left the stage where it was (no error to report): its tool calls with their status,
  * then its last words. Bounded and made safe for the log like REPORT_ERROR.
  */
-const REPORT_ACTIONS = String.raw`const t=require("fs").readFileSync(process.argv[1],"utf8");const say=(s)=>console.log("agent: "+String(s).replace(/##\[|::|[\u0000-\u001f]/g," ").slice(0,300));let o;try{o=[JSON.parse(t)]}catch{o=t.split("\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));const what=(i)=>i?i.command||i.path||i.filePath||i.file_path||i.name||JSON.stringify(i):"";const c=[];let last="";for(const x of o){const p=x.part;if(x.type==="tool_use"&&p&&p.state)c.push(p.tool+" "+p.state.status+" "+what(p.state.input)+(p.state.error?" -> "+p.state.error:""));if(x.type==="text"&&p&&p.text)last=p.text;for(const d of x.permission_denials||[])c.push(d.tool_name+" refused "+what(d.tool_input));if(typeof x.result==="string")last=x.result}for(const l of c.slice(-40))say(l);say("said: "+(last||"nothing"))`;
+const REPORT_ACTIONS = String.raw`const t=require("fs").readFileSync(process.argv[1],"utf8");let o;try{o=[JSON.parse(t)]}catch{o=t.split("\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));const what=(i)=>i?i.command||i.path||i.filePath||i.file_path||i.name||JSON.stringify(i):"";const c=[];let last="";for(const x of o){const p=x.part;if(x.type==="tool_use"&&p&&p.state)c.push(p.tool+" "+p.state.status+" "+what(p.state.input)+(p.state.error?" -> "+p.state.error:""));if(x.type==="text"&&p&&p.text)last=p.text;for(const d of x.permission_denials||[])c.push(d.tool_name+" refused "+what(d.tool_input));if(typeof x.result==="string")last=x.result}for(const l of c.slice(-40))say(l);say("said: "+(last||"nothing"))`;
 
 function prelude(command: string, head = '', projectCommands: string[] = [], transient: readonly string[] = []): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
@@ -1400,7 +1409,7 @@ run_harness() {
   if ! node -e '${outputCheck(transient)}' "$result" 2> /dev/null; then bad=1; fi
   if [ "$bad" -ne 0 ]; then
     echo "::error::the $stage agent run failed (exit status $rc); what it reported follows"
-    node -e '${REPORT_ERROR}' "$result" 2> /dev/null || echo "agent: no readable output"
+    node -e '${reportSay(600)}${REPORT_ERROR}' "$result" 2> /dev/null || echo "agent: no readable output"
   fi
   if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
     if [ "$bad" -eq 0 ] && [ "$viol" -eq 0 ]; then
@@ -1634,7 +1643,7 @@ for i in 1 2 3 4 5 6; do
   esac
   if [ "$STAGE" = "$LAST" ]; then
     echo "::error::stage $STAGE repeated without progress"
-    node -e '${REPORT_ACTIONS}' "$LAST_RESULT" 2> /dev/null || echo "agent: no readable output"
+    node -e '${reportSay(300)}${REPORT_ACTIONS}' "$LAST_RESULT" 2> /dev/null || echo "agent: no readable output"
     comment "Factory stopped: stage $STAGE did not advance after a run."
     FAILED=1
     break
