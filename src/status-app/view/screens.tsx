@@ -52,6 +52,10 @@ export function repoOf(url: string): string | null {
   return m?.[1] ?? null;
 }
 
+const isGitHub = (url: string) => url.startsWith('https://github.com/');
+/** Each path segment encoded, `/` kept between them. */
+const pathOf = (p: string) => p.split('/').map(encodeURIComponent).join('/');
+
 const since = (iso: string | null): number | null => {
   const t = iso === null ? NaN : Date.parse(iso);
   return Number.isNaN(t) ? null : t;
@@ -112,7 +116,12 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
   const states = segments(v);
   const waitFrom = v.status === 'waiting' ? since(v.waitingSince) : null;
   const go = (url: string) => () => {
-    void open(url).then((ok) => setRefused(ok ? null : url));
+    // Only GitHub links leave the card; anything else (or a host that refuses or throws) becomes copyable text.
+    if (!isGitHub(url)) return setRefused(url);
+    open(url).then(
+      (ok) => setRefused(ok ? null : url),
+      () => setRefused(url),
+    );
   };
   return (
     <article class="card" data-card="" data-pr={String(v.pr)} data-status={v.status}>
@@ -159,7 +168,7 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
           Diff
         </button>
         {repo !== null ? (
-          <button type="button" class="btn" data-action="evidence" onClick={go(`https://github.com/${repo}/tree/${v.branch}/factory-evidence/${v.id}`)}>
+          <button type="button" class="btn" data-action="evidence" onClick={go(`https://github.com/${repo}/tree/${pathOf(v.branch)}/factory-evidence/${pathOf(v.id)}`)}>
             Evidence
           </button>
         ) : null}

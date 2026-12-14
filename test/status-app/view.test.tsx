@@ -1,54 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { options } from 'preact';
-import type { ChangeView } from '../../src/status-app/change.js';
-import type { Health } from '../../src/status-app/health.js';
 import type { PollResult } from '../../src/status-app/store.js';
-import { initialFrom, type Bridge } from '../../src/status-app/view/bridge.js';
+import { initialFrom } from '../../src/status-app/view/bridge.js';
 import { mount } from '../../src/status-app/view/main.js';
 import { ChangeCard } from '../../src/status-app/view/screens.js';
-
-const NOW = Date.parse('2026-12-14T12:00:00Z');
-const REPO = 'iAveshh/factory-trial-pastebin';
-const iso = (msAgo: number) => new Date(NOW - msAgo).toISOString();
-const MIN = 60_000;
-
-const change = (pr: number, over: Partial<ChangeView> = {}): ChangeView => ({
-  pr, id: `issue-${pr}`, title: `Change ${pr}`, url: `https://github.com/${REPO}/pull/${pr}`, issue: pr, issueAuthor: 'me',
-  stage: 'await-deploy-approval', status: 'waiting', waitingSince: iso(12 * MIN), tests: 'passed', verdict: 'no blockers',
-  costUsd: 0.062, deployed: null, tier: 'low' as never, branch: `factory/issue-${pr}`, updatedAt: iso(12 * MIN), ...over,
-});
-
-const health = (over: Partial<Health> = {}): Health => ({
-  windowDays: 14, merged: 11, mergedPrior: 8, medianTicketToMergeMs: 28 * 3600_000, waitingShare: 0.62, costTotal: 0.94,
-  costPerChange: 0.09, costMissing: 0, splitLeftOut: 0, enoughHistory: true,
-  attention: [change(15, { stage: 'await-plan-approval' }), change(17, { status: 'failed', stage: 'build', waitingSince: null })], ...over,
-});
-
-const snapshot = (h: Health = health(), over: Record<string, unknown> = {}) => ({
-  repo: REPO, login: 'me', reviewers: [], open: [...h.attention, change(18, { status: 'agent', stage: 'build', waitingSince: null })],
-  health: h, updatedAt: NOW - 2 * MIN, paused: false, error: null, ...over,
-});
-
-const quiet = (over: Partial<PollResult> = {}): PollResult => ({ cursor: 2, changed: [], removed: [], updatedAt: NOW - 2 * MIN, paused: false, error: null, ...over });
-
-type Initial = Awaited<ReturnType<Bridge['initial']>>;
-
-function fakeBridge(initial: Initial, polls: PollResult[] = []) {
-  let theme: 'light' | 'dark' = 'dark';
-  const cbs: ((t: 'light' | 'dark') => void)[] = [];
-  return {
-    initial: async () => initial,
-    poll: vi.fn(async (_cursor: number | null) => polls.shift() ?? quiet()),
-    openLink: vi.fn(async (_url: string) => true),
-    theme: () => theme,
-    onTheme: (cb: (t: 'light' | 'dark') => void) => void cbs.push(cb),
-    setTheme(t: 'light' | 'dark') {
-      theme = t;
-      for (const cb of cbs) cb(t);
-    },
-  };
-}
+import { change, fakeBridge, health, MIN, NOW, overview, quiet, REPO, snapshot, changeScreen, type Initial } from './view-fixtures.js';
 
 let root: HTMLElement;
 let unmount: (() => void) | null = null;
@@ -68,8 +25,6 @@ async function start(initial: Initial, polls: PollResult[] = []) {
   await flush();
   return bridge;
 }
-
-const overview = (h?: Health, over?: Record<string, unknown>): Initial => ({ screen: 'overview', data: { screen: 'overview', snapshot: snapshot(h, over), cursor: 1 }, cursor: 1 });
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
@@ -257,5 +212,57 @@ describe('status view', () => {
     expect(q('[data-tile]').length).toBe(4);
     expect(text()).toContain(REPO);
     expect(q('[data-error]').length).toBe(0);
+  });
+
+  it('link buttons refuse anything but https://github.com/ and show the link as text', async () => {
+    const bridge = await start(changeScreen(change(16, { url: 'javascript:alert(1)//github.com/x/y/pull/16' })));
+    await click('[data-action="pr"]');
+    await click('[data-action="diff"]');
+    expect(bridge.openLink).not.toHaveBeenCalled();
+    expect(q('[data-fallback]')[0]?.textContent).toContain('javascript:alert(1)//github.com/x/y/pull/16/files');
+    expect(q('[data-action="evidence"]').length).toBe(0);
+  });
+
+  it('the evidence link encodes the branch per path segment', async () => {
+    const bridge = await start(changeScreen(change(16, { branch: 'factory/issue 16#a?b' })));
+    await click('[data-action="evidence"]');
+    expect(bridge.openLink).toHaveBeenCalledWith(`https://github.com/${REPO}/tree/factory/issue%2016%23a%3Fb/factory-evidence/issue-16`);
+  });
+
+  it('a failed first answer shows a calm one-line error instead of loading forever', async () => {
+    const bridge = fakeBridge(overview());
+    bridge.initial = () => Promise.reject(new Error('host gone'));
+    unmount = mount(root, bridge);
+    await flush();
+    expect(text()).not.toContain('Loading');
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the factory status.');
+  });
+
+  it('no first answer within 10 s shows the same error', async () => {
+    const bridge = fakeBridge(overview());
+    bridge.initial = () => new Promise<Initial>(() => undefined);
+    unmount = mount(root, bridge);
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(text()).toContain('Loading');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(text()).not.toContain('Loading');
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the factory status.');
+  });
+
+  it('polling stops after unmount', async () => {
+    const bridge = await start(overview());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(bridge.poll).toHaveBeenCalledTimes(1);
+    unmount?.();
+    unmount = null;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bridge.poll).toHaveBeenCalledTimes(1);
+  });
+
+  it('a link request that throws shows the link as text', async () => {
+    const bridge = await start(changeScreen(change(16)));
+    bridge.openLink.mockRejectedValue(new Error('no host'));
+    await click('[data-action="diff"]');
+    expect(q('[data-fallback]')[0]?.textContent).toContain(`https://github.com/${REPO}/pull/16/files`);
   });
 });

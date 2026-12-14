@@ -26,6 +26,9 @@ export interface Model {
 }
 
 const LOST = 'Lost contact with the factory server; retrying.';
+const NOT_LOADED = 'Could not load the factory status.';
+/** How long the first answer may take before the card says it could not load. */
+const INITIAL_MS = 10_000;
 const UNREADABLE = 'The factory server sent an answer this card cannot read.';
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
@@ -144,7 +147,7 @@ function App(p: { model: Model | null; on: Actions }) {
   return (
     <div class="app">
       {head}
-      {body ?? <p class="loading tone-mut">Nothing to show yet.</p>}
+      {body ?? (error === null ? <p class="loading tone-mut">Nothing to show yet.</p> : null)}
       <Footer updatedAt={m.updatedAt} paused={m.paused} error={error} />
     </div>
   );
@@ -190,6 +193,7 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
 
   const tick = async () => {
     timer = null;
+    if (stopped) return;
     const asked = cursor;
     try {
       const p = await bridge.poll(asked);
@@ -205,12 +209,19 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
   };
 
   draw();
-  void bridge.initial().then((i) => {
-    if (stopped) return;
-    cursor = i.cursor;
-    update(fromInitial(i));
+  let settled = false;
+  const first = (next: Model, from: number | null) => {
+    if (settled || stopped) return;
+    settled = true;
+    if (timer !== null) clearTimeout(timer);
+    cursor = from;
+    update(next);
+    // Polling starts either way: after a failed first answer it asks for everything and may still recover.
     timer = setTimeout(() => void tick(), pollMs);
-  });
+  };
+  const failed = () => first({ ...blank, error: NOT_LOADED }, null);
+  timer = setTimeout(failed, INITIAL_MS);
+  bridge.initial().then((i) => first(fromInitial(i), i.cursor), failed);
 
   return () => {
     stopped = true;
