@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeView, PullSummary } from '../../src/status-app/change.js';
 import { GithubReadError, type ReadClient } from '../../src/status-app/github.js';
+import { ConfigError } from '../../src/config/load.js';
 import { createStore } from '../../src/status-app/store.js';
 
 const T0 = Date.parse('2026-12-14T12:00:00Z');
@@ -13,6 +14,7 @@ function setup() {
     runs: [] as { head_branch: string; updated_at: string }[],
     fail: null as Error | null,
     head: 'sha1',
+    failChange: 0,
   };
   const pr = (n: number, updated = '2026-12-14T11:00:00Z'): PullSummary => ({
     number: n, title: `t${n}`, html_url: '', head: { ref: `factory/issue-${n}`, sha: 'x' },
@@ -40,6 +42,7 @@ function setup() {
   const counts = { change: 0, closed: 0, config: 0 };
   const deps = {
     readChange: async (_c: ReadClient, _r: string, p: PullSummary) => {
+      if (st.failChange === p.number) throw new Error('boom');
       counts.change++;
       return { pr: p.number, id: `issue-${p.number}`, status: 'waiting', waitingSince: null, updatedAt: p.updated_at, branch: p.head.ref } as unknown as ChangeView;
     },
@@ -171,5 +174,87 @@ describe('store', () => {
     const { s } = setup();
     await s.poll(null);
     expect((await s.poll(null)).changed.length).toBe(3);
+  });
+
+  it('reports a config error without pausing, and other bugs as a backed-off status error', async () => {
+    const bad = createStore({
+      client: { get: async () => ({ status: 200 as const, data: { login: 'me', default_branch: 'main', commit: { sha: 'a' } } as never, changed: true }), getAll: async () => [], rateLimited: () => null } as ReadClient,
+      repo: 'o/r',
+      deps: { readConfig: async () => { throw new ConfigError('bad\nyaml: line 3'); } },
+    });
+    const snap = await bad.refresh();
+    expect(snap.error).toBe('Cannot read factory.yaml on main of o/r: bad yaml: line 3');
+    expect(snap.paused).toBe(false);
+    const boom = createStore({
+      client: { get: async () => ({ status: 200 as const, data: { login: 'me', default_branch: 'main', commit: { sha: 'a' } } as never, changed: true }), getAll: async () => [{ number: 1, head: { ref: 'factory/x' }, updated_at: 'z' }] as never, rateLimited: () => null } as ReadClient,
+      repo: 'o/r',
+      deps: { readConfig: async () => cfg, readChange: async () => { throw new Error('kaboom\nmore'); } },
+    });
+    const snap2 = await boom.refresh();
+    expect(snap2.error).toBe('Status app error: kaboom more');
+    expect(snap2.paused).toBe(false);
+  });
+
+  it('does not hit GitHub on polls while a backoff is pending after a failed first load', async () => {
+    const { s, st } = setup();
+    st.fail = new GithubReadError(0, 'network');
+    await s.poll(null);
+    const calls = st.calls;
+    for (let i = 0; i < 5; i++) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      await s.poll(null);
+    }
+    expect(st.calls).toBe(calls);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(st.calls).toBeGreaterThan(calls);
+    s.stop();
+  });
+
+  it('keeps health stale across a failed tick and refreshes it on the next success', async () => {
+    const { s, st, pr } = setup();
+    await s.refresh();
+    const p0 = await s.poll(null);
+    // PR 15 reads fine, then the read of PR 16 fails mid-pass
+    st.prs = [pr(15, '2026-12-14T12:30:00Z'), pr(16, '2026-12-14T12:30:00Z'), pr(17)];
+    st.failChange = 16;
+    await s.refresh();
+    // next pass has nothing new to read: PR 16 is back at the value already seen
+    st.failChange = 0;
+    st.prs = [pr(15, '2026-12-14T12:30:00Z'), pr(16), pr(17)];
+    await s.refresh();
+    const r = await s.poll(p0.cursor);
+    expect(r.changed.map((c) => c.pr)).toEqual([15]);
+    expect(r.health).toBeDefined();
+    s.stop();
+  });
+
+  it('clears a stale error when a later failure is a network error', async () => {
+    const { s, st } = setup();
+    st.fail = new GithubReadError(404, 'x');
+    expect((await s.refresh()).error).not.toBeNull();
+    st.fail = new GithubReadError(0, 'fetch failed');
+    expect(await s.refresh()).toMatchObject({ paused: true, error: null });
+  });
+
+  it('stop() leaves no timer, and stop then poll during a tick arms only one timer', async () => {
+    const { s, st } = setup();
+    await s.poll(null);
+    s.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(120_000);
+    const calls = st.calls;
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(st.calls).toBe(calls);
+    await s.poll(null);
+    await vi.advanceTimersByTimeAsync(15_000);
+    s.stop();
+    // tick in flight across stop+poll
+    await s.poll(null);
+    vi.advanceTimersByTime(15_000); // fires the tick synchronously; its refresh is now in flight
+    s.stop();
+    await s.poll(null);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+    s.stop();
   });
 });

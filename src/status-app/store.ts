@@ -1,3 +1,4 @@
+import { ConfigError } from '../config/load.js';
 import type { FactoryConfig } from '../config/schema.js';
 import { readChange, readConfig, type ChangeView, type PullSummary } from './change.js';
 import { GithubReadError, type ReadClient } from './github.js';
@@ -79,7 +80,8 @@ export function createStore(o: {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let looping = false;
   let inflight: Promise<Snapshot> | null = null;
-  let stopped = false;
+  let gen = 0;
+  let healthStale = true;
 
   const empty = (): Health => computeHealth([], [], now());
 
@@ -111,7 +113,6 @@ export function createStore(o: {
     } catch (e) {
       if (!(e instanceof GithubReadError && e.status === 404)) throw e;
     }
-    let dirty = health === null;
     const open = new Set(prs.map((p) => p.number));
     for (const [n] of views) {
       if (open.has(n)) continue;
@@ -120,7 +121,7 @@ export function createStore(o: {
       seenRun.delete(n);
       removals.push({ pr: n, v: ++version });
       closedDue = true;
-      dirty = true;
+      healthStale = true;
     }
     for (const p of prs) {
       const run = Math.max(0, ...runs.filter((r) => r.head_branch === p.head.ref).map((r) => t(r.updated_at)));
@@ -130,24 +131,28 @@ export function createStore(o: {
       views.set(p.number, { view, v: ++version });
       seenUpdated.set(p.number, p.updated_at);
       seenRun.set(p.number, run);
-      dirty = true;
+      healthStale = true;
     }
     const at = now();
     if (closedDue || closedAt === null || at - closedAt >= CLOSED_EVERY_MS) {
       closed = await deps.readClosed(client, repo, new Date(at - CLOSED_DAYS * 86_400_000).toISOString());
       closedAt = at;
       closedDue = false;
-      dirty = true;
+      healthStale = true;
     }
-    if (dirty) {
+    if (healthStale) {
       health = computeHealth(closed, [...views.values()].map((x) => x.view), at);
       healthV = ++version;
+      healthStale = false;
     }
     updatedAt = at;
   }
 
   const isRateLimit = (e: GithubReadError): boolean =>
     (e.status === 403 || e.status === 429) && (client.rateLimited() !== null || /rate limit/i.test(e.message));
+
+  const oneLine = (m: string): string => m.replace(/\s+/g, ' ').trim().slice(0, 300);
+  const isNetwork = (e: unknown): boolean => e instanceof TypeError || (e as { name?: string } | null)?.name === 'AbortError';
 
   async function run(): Promise<Snapshot> {
     try {
@@ -160,8 +165,15 @@ export function createStore(o: {
       if (e instanceof GithubReadError && [401, 403, 404].includes(e.status) && !isRateLimit(e)) {
         paused = false;
         error = `Cannot read ${repo}: check the token has read access (HTTP ${e.status})`;
-      } else {
+      } else if (e instanceof ConfigError) {
+        paused = false;
+        error = `Cannot read factory.yaml on ${defaultBranch ?? 'the default branch'} of ${repo}: ${oneLine(e.message)}`;
+      } else if (e instanceof GithubReadError || isNetwork(e)) {
         paused = true;
+        error = null;
+      } else {
+        paused = false;
+        error = `Status app error: ${oneLine(e instanceof Error ? e.message : String(e))}`;
       }
     }
     return build();
@@ -177,30 +189,31 @@ export function createStore(o: {
   const delay = (): number => (failures === 0 ? TICK_MS : BACKOFF_MS[Math.min(failures, BACKOFF_MS.length) - 1]);
   const isActive = (): boolean => lastPoll !== null && now() - lastPoll < ACTIVE_MS;
 
-  function schedule(): void {
-    if (stopped) return;
-    timer = setTimer(() => void tick(), delay());
+  function schedule(g: number): void {
+    if (g !== gen) return;
+    timer = setTimer(() => void tick(g), delay());
   }
 
-  async function tick(): Promise<void> {
+  async function tick(g: number): Promise<void> {
+    if (g !== gen) return;
     timer = null;
     if (!isActive()) {
       looping = false;
       return;
     }
     await refresh();
-    schedule();
+    schedule(g);
   }
 
   async function poll(cursor: number | null): Promise<PollResult> {
-    stopped = false;
     lastPoll = now();
     if (!looping) {
       looping = true;
+      const g = gen;
       await refresh();
-      schedule();
-    } else if (updatedAt === 0) {
-      await refresh();
+      schedule(g);
+    } else if (inflight) {
+      await inflight;
     }
     const all = cursor === null;
     return {
@@ -219,7 +232,7 @@ export function createStore(o: {
     snapshot: (): Snapshot | null => (updatedAt === 0 ? null : build()),
     poll,
     stop(): void {
-      stopped = true;
+      gen++;
       looping = false;
       if (timer !== null) clearTimer(timer);
       timer = null;
