@@ -8,7 +8,9 @@ import type { FactoryConfig } from '../../src/config/schema.js';
 const REPO = 'iAveshh/factory-trial-pastebin';
 const DIR = 'test/fixtures/status-app';
 const HEAD16 = 'f3393a6293cc67c2c58a8e7aad2002d95b61428a';
-const RUN16 = 49399463597;
+/** The latest run a person triggered on factory/issue-15 (the newer ones are empty bot-push runs). */
+const RUN16 = 49399023789;
+const RUNS16 = '/actions/workflows/factory.yml/runs?branch=factory%2Fissue-15&per_page=20';
 
 /** Fixture file name of an API path: the repository prefix dropped, every other run of odd characters made `_`. */
 const fixtureName = (path: string): string =>
@@ -47,35 +49,38 @@ const file = (text: string) => ({ type: 'file', encoding: 'base64', content: Buf
 
 type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
 type RawEvent = { event: string; label?: { name: string }; created_at: string };
-type RawRun = { id: number; status: string; conclusion: string | null; updated_at: string };
+type RawRun = { id: number; status: string; conclusion: string | null; updated_at: string; triggering_actor: { login: string } };
 
 const commits16 = recorded(`/repos/${REPO}/pulls/16/commits`) as RawCommit[];
 const events16 = recorded(`/repos/${REPO}/issues/16/events`) as RawEvent[];
-const runs16 = recorded(`/repos/${REPO}/actions/workflows/factory.yml/runs?branch=factory%2Fissue-15&per_page=1`) as {
+const runs16 = recorded(`/repos/${REPO}/actions/workflows/factory.yml/runs?branch=factory%2Fissue-15&per_page=20`) as {
   workflow_runs: RawRun[];
 };
 const pr16 = recorded(`/repos/${REPO}/pulls/16`) as PullSummary;
+/** PR 16 as it was before it merged. */
+const open16: PullSummary = { ...pr16, state: 'open', merged_at: null };
 
 /** PR 16's commits up to and including the one whose sha starts with `upTo`. */
 const upTo = (sha: string): RawCommit[] => commits16.slice(0, commits16.findIndex((c) => c.sha.startsWith(sha)) + 1);
 /** Label events before `iso` (the approvals a person had given by then). */
 const eventsBefore = (iso: string): RawEvent[] => events16.filter((e) => Date.parse(e.created_at) < Date.parse(iso));
-const runsWith = (patch: Partial<RawRun>) => ({ ...runs16, workflow_runs: [{ ...runs16.workflow_runs[0], ...patch }] });
+const humanRun = runs16.workflow_runs.find((r) => r.id === RUN16)!;
+const runsWith = (patch: Partial<RawRun>) => ({ ...runs16, workflow_runs: [{ ...humanRun, ...patch }] });
 const RUN_OK = runsWith({ conclusion: 'success' });
 
 async function config(patch: (c: FactoryConfig) => FactoryConfig = (c) => c): Promise<FactoryConfig> {
   return patch(await readConfig(fake(), REPO, 'goshujin'));
 }
 
-/** PR 16 cut back to the commit `sha`: head moves there, so no evidence file is found at it. */
+/** PR 16, still open, cut back to the commit `sha`: head moves there, so no evidence file is found at it. */
 async function at(sha: string, extra: Record<string, Override> = {}, cfg?: FactoryConfig) {
   const cs = upTo(sha);
   const last = cs[cs.length - 1];
-  const pr = { ...pr16, head: { ...pr16.head, sha: last.sha } };
+  const pr = { ...open16, head: { ...pr16.head, sha: last.sha } };
   const over = {
     '/pulls/16/commits': cs,
     '/issues/16/events': eventsBefore(last.commit.committer.date),
-    '/actions/workflows/factory.yml/runs?branch=factory%2Fissue-15&per_page=1': RUN_OK,
+    [RUNS16]: RUN_OK,
     ...extra,
   };
   return readChange(fake(over), REPO, pr, cfg ?? (await config()));
@@ -143,6 +148,7 @@ describe('readChange', () => {
     const v = await readChange(fake(), REPO, pr16, await config());
     expect(v).toMatchObject({
       pr: 16,
+      status: 'done',
       id: 'issue-15',
       title: 'Show sensible file sizes for empty and one-byte pastes',
       url: 'https://github.com/iAveshh/factory-trial-pastebin/pull/16',
@@ -174,7 +180,7 @@ describe('readChange', () => {
   it('environment mode with a pending deployment is waiting on a person', async () => {
     const cfg = await config((c) => ({ ...c, deploy: { ...c.deploy, approval: 'environment' } }));
     const waiting = runsWith({ status: 'waiting', conclusion: null, updated_at: '2026-12-14T21:36:30Z' });
-    const v = await at('3e463c0', { '/actions/workflows/factory.yml/runs?branch=factory%2Fissue-15&per_page=1': waiting }, cfg);
+    const v = await at('3e463c0', { [RUNS16]: waiting }, cfg);
     expect(v).toMatchObject({ stage: 'pending-deployment', status: 'waiting', waitingSince: '2026-12-14T21:36:30Z' });
   });
 
@@ -182,7 +188,7 @@ describe('readChange', () => {
     const cfg = await config((c) => ({ ...c, deploy: { ...c.deploy, approval: 'environment' } }));
     const waiting = runsWith({ status: 'waiting', conclusion: null });
     const v = await at('3e463c0', {
-      '/actions/workflows/factory.yml/runs?branch=factory%2Fissue-15&per_page=1': waiting,
+      [RUNS16]: waiting,
       [`/actions/runs/${RUN16}/pending_deployments`]: [],
     }, cfg);
     expect(v).toMatchObject({ stage: 'deploy', status: 'agent' });
@@ -190,18 +196,41 @@ describe('readChange', () => {
 
   it('a running workflow shows the agent at work', async () => {
     const v = await at('81953e3', {
-      '/actions/workflows/factory.yml/runs?branch=factory%2Fissue-15&per_page=1': runsWith({ status: 'in_progress', conclusion: null }),
+      [RUNS16]: runsWith({ status: 'in_progress', conclusion: null }),
     });
     expect(v).toMatchObject({ stage: 'await-spec-approval', status: 'agent' });
   });
 
-  it('a failed run newer than the last commit shows failed', async () => {
-    // Recorded: the latest factory.yml run on the branch failed at 21:41:27, after the last commit (21:39:13).
-    const v = await readChange(fake(), REPO, pr16, await config());
-    expect(v.status).toBe('failed');
+  it('a human-triggered failed run newer than the last commit shows failed', async () => {
+    const failed = runsWith({ conclusion: 'failure', updated_at: '2026-12-14T21:30:00Z' });
+    expect((await at('81953e3', { [RUNS16]: failed })).status).toBe('failed');
     // The same failure before a newer commit is history, not the current state.
-    const older = await at('81953e3', { '/actions/workflows/factory.yml/runs?branch=factory%2Fissue-15&per_page=1': runsWith({ updated_at: '2026-12-14T21:20:00Z' }) });
+    const older = await at('81953e3', { [RUNS16]: runsWith({ conclusion: 'failure', updated_at: '2026-12-14T21:20:00Z' }) });
     expect(older.status).toBe('waiting');
+  });
+
+  it('a bot-triggered failed run newer than the last commit is ignored', async () => {
+    // Recorded: the newest runs are github-actions[bot] runs that failed at 21:41:27, after every commit (T16).
+    expect(runs16.workflow_runs[0]).toMatchObject({ conclusion: 'failure', triggering_actor: { login: 'github-actions[bot]' } });
+    const v = await at('81953e3', { [RUNS16]: runs16 });
+    expect(v).toMatchObject({ stage: 'await-spec-approval', status: 'waiting' });
+  });
+
+  it('a merged change is done whatever its runs say', async () => {
+    const v = await readChange(fake({ [RUNS16]: runsWith({ status: 'in_progress', conclusion: null }) }), REPO, pr16, await config());
+    expect(v).toMatchObject({ stage: 'done', status: 'done', waitingSince: null });
+  });
+
+  it('a revocation comment by the workflow makes older approvals stale', async () => {
+    const revoke = (login: string) => ({ body: '<!-- factory:revoke-approvals -->\nApprovals revoked.', created_at: '2026-12-14T21:37:30Z', user: { login } });
+    const comments16 = recorded(`/repos/${REPO}/issues/16/comments`) as unknown[];
+    const all = { '/issues/16/events': events16 };
+    // Without a revocation, every approval (deploy at 21:37:03) counts: label mode moves on to deploy.
+    expect((await at('3e463c0', all)).stage).toBe('deploy');
+    const v = await at('3e463c0', { ...all, '/issues/16/comments': [...comments16, revoke('github-actions[bot]')] });
+    expect(v).toMatchObject({ stage: 'await-spec-approval', status: 'waiting', waitingSince: '2026-12-14T21:37:30Z' });
+    // Only the workflow can revoke: the same comment by a person changes nothing.
+    expect((await at('3e463c0', { ...all, '/issues/16/comments': [...comments16, revoke('iAveshh')] })).stage).toBe('deploy');
   });
 
   it('missing or malformed evidence shows unknown, not an error', async () => {
@@ -237,7 +266,7 @@ describe('readChange', () => {
 
   it('a change without an issue keeps the pull request title', async () => {
     const pr = { ...pr16, title: 'Factory change hotfix', head: { ...pr16.head, ref: 'factory/hotfix' } };
-    const v = await readChange(fake({ '/actions/workflows/factory.yml/runs?branch=factory%2Fhotfix&per_page=1': { workflow_runs: [] } }), REPO, pr, await config());
+    const v = await readChange(fake({ '/actions/workflows/factory.yml/runs?branch=factory%2Fhotfix&per_page=20': { workflow_runs: [] } }), REPO, pr, await config());
     expect(v).toMatchObject({ id: 'hotfix', issue: null, issueAuthor: null, title: 'Factory change hotfix' });
   });
 });

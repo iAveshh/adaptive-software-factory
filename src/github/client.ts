@@ -32,7 +32,8 @@ export interface GithubClient {
 
 /** Marker of the workflow's durable approval revocation comment (see docs/workflow.md, layer 5). */
 export const REVOKE_MARKER = '<!-- factory:revoke-approvals -->';
-const WORKFLOW_BOT = 'github-actions[bot]';
+/** The login of the workflow's own comments and pushes. */
+export const WORKFLOW_BOT = 'github-actions[bot]';
 
 export interface Review {
   login: string;

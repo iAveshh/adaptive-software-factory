@@ -1,7 +1,17 @@
 import { parseConfig } from '../config/load.js';
 import type { FactoryConfig, Tier } from '../config/schema.js';
 import { nextStage, requiredGates, type Stage } from '../gates/gates.js';
-import { approvalsFromEvents, labelEventsFromRest, reviewApproved, reviewsFromRest, type RestLabelEvent, type RestReview } from '../github/client.js';
+import {
+  approvalsFromEvents,
+  isBotLogin,
+  labelEventsFromRest,
+  REVOKE_MARKER,
+  reviewApproved,
+  reviewsFromRest,
+  type RestLabelEvent,
+  type RestReview,
+  WORKFLOW_BOT,
+} from '../github/client.js';
 import { GithubReadError, type ReadClient } from './github.js';
 import { factsFromCommits, parseCommits } from './trailers.js';
 
@@ -40,8 +50,12 @@ export interface PullSummary {
 }
 
 type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
-type RawRun = { id: number; status: string; conclusion: string | null; updated_at: string };
-type RawComment = { body?: string; created_at: string };
+type Login = { login?: string } | null;
+type RawRun = { id: number; status: string; conclusion: string | null; updated_at: string; triggering_actor?: Login; actor?: Login };
+type RawComment = { body?: string; created_at: string; user?: Login };
+
+/** Runs looked at to find the latest one a person started (each factory bot push adds an empty run). */
+const RUNS_PAGE = 20;
 
 const WAITING_STAGES: ReadonlySet<string> = new Set(['await-spec-approval', 'await-plan-approval', 'await-review', 'await-deploy-approval']);
 const TIERS: readonly string[] = ['low', 'medium', 'high'];
@@ -70,6 +84,16 @@ const notFound = (e: unknown): null => {
   if (e instanceof GithubReadError && e.status === 404) return null;
   throw e;
 };
+
+const later = (a: string | undefined, b: string): string => (a !== undefined && Date.parse(a) >= Date.parse(b) ? a : b);
+
+/** The newest of the comments that contain `marker`, optionally only those by `author`. */
+const newestMarked = (comments: RawComment[], marker: string, author?: string): string | null =>
+  comments
+    .filter((m) => m.body?.includes(marker) && (author === undefined || m.user?.login === author) && !Number.isNaN(Date.parse(m.created_at)))
+    .map((m) => m.created_at)
+    .sort((a, b) => Date.parse(a) - Date.parse(b))
+    .pop() ?? null;
 
 const VERDICT = /^(APPROVE|CONCERNS|BLOCK\w*|REJECT\w*)/i;
 
@@ -100,11 +124,12 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
   const issue = issueMatch ? Number(issueMatch[1]) : null;
   const file = (name: string) => evidence(c, repo, id, name, pr.head.sha);
 
-  const [rawCommits, rawEvents, rawReviews, runs, meta, testResult, checkpoints, cost, deploy, issueData] = await Promise.all([
+  const [rawCommits, rawEvents, rawReviews, comments, runs, meta, testResult, checkpoints, cost, deploy, issueData] = await Promise.all([
     c.getAll<RawCommit>(`${base}/pulls/${n}/commits`),
     c.getAll<RestLabelEvent>(`${base}/issues/${n}/events`),
     c.getAll<RestReview>(`${base}/pulls/${n}/reviews`),
-    c.get<{ workflow_runs?: RawRun[] }>(`${base}/actions/workflows/factory.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=1`),
+    c.getAll<RawComment>(`${base}/issues/${n}/comments`),
+    c.get<{ workflow_runs?: RawRun[] }>(`${base}/actions/workflows/factory.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=${RUNS_PAGE}`),
     file('meta.json'),
     file('test-result.json'),
     file('checkpoints.json'),
@@ -118,6 +143,13 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
   const commits = parseCommits(rawCommits);
   const facts = factsFromCommits(commits, deploy);
   facts.reviewApproved = reviewApproved(reviewsFromRest(rawReviews), cfg.reviewers);
+  // As src/cli/facts.ts: every approval older than the workflow's newest revocation comment is stale.
+  const revoked = newestMarked(comments, REVOKE_MARKER, WORKFLOW_BOT);
+  if (revoked !== null) {
+    facts.specUpdatedAt = later(facts.specUpdatedAt, revoked);
+    facts.planUpdatedAt = later(facts.planUpdatedAt, revoked);
+    if (facts.deployUpdatedAt !== undefined) facts.deployUpdatedAt = later(facts.deployUpdatedAt, revoked);
+  }
   let stage: ChangeView['stage'] = nextStage(
     requiredGates(cfg, tier),
     approvalsFromEvents(labelEventsFromRest(rawEvents)),
@@ -129,9 +161,14 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
 
   let status: Status = WAITING_STAGES.has(stage) ? 'waiting' : stage === 'done' ? 'done' : 'agent';
   let waitingSince: string | null = null;
-  const run = runs.data.workflow_runs?.[0];
+  // Runs a bot triggered (the empty runs GitHub creates for the factory's own pushes) say nothing about the change.
+  const run = runs.data.workflow_runs?.find((r) => !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? ''));
   const newestCommit = commits.length > 0 ? commits[commits.length - 1].at : null;
-  if (run && (run.status === 'in_progress' || run.status === 'queued')) {
+  const closed = pr.state === 'closed' || pr.merged_at !== null;
+  if (closed) {
+    // A closed or merged change is finished: no run can make it failed or at work.
+    status = 'done';
+  } else if (run && (run.status === 'in_progress' || run.status === 'queued')) {
     status = 'agent';
   } else if (run && run.status === 'waiting' && (await c.getAll<unknown>(`${base}/actions/runs/${run.id}/pending_deployments`)).length > 0) {
     stage = 'pending-deployment';
@@ -141,14 +178,10 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     status = 'failed';
   }
 
-  if (stage === 'await-spec-approval') waitingSince = facts.specUpdatedAt ?? null;
+  if (closed) waitingSince = null;
+  else if (stage === 'await-spec-approval') waitingSince = facts.specUpdatedAt ?? null;
   else if (stage === 'await-plan-approval') waitingSince = facts.planUpdatedAt ?? null;
-  else if (stage === 'await-review' || stage === 'await-deploy-approval') {
-    const marker = MARKERS[stage]!;
-    const comments = await c.getAll<RawComment>(`${base}/issues/${n}/comments`);
-    const marked = comments.filter((m) => m.body?.includes(marker)).map((m) => m.created_at);
-    waitingSince = marked.sort((a, b) => Date.parse(a) - Date.parse(b)).pop() ?? null;
-  }
+  else if (stage === 'await-review' || stage === 'await-deploy-approval') waitingSince = newestMarked(comments, MARKERS[stage]!);
 
   const costUsd = (cost as { costUsd?: unknown } | undefined)?.costUsd;
   const issueInfo = issueData?.data;
