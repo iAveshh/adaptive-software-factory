@@ -43,6 +43,9 @@ export function createReadClient(opts: { token: string; fetch?: Fetch; base?: st
   let limitedUntil: number | null = null;
 
   async function page(url: string): Promise<{ status: 200 | 304; data: unknown; next: string | null }> {
+    if (url !== base && !url.startsWith(base + '/')) {
+      throw new GithubReadError(0, 'refusing to send the GitHub token to another host');
+    }
     const cached = cache.get(url);
     const headers: Record<string, string> = {
       Accept: 'application/vnd.github+json',
@@ -81,6 +84,7 @@ export function createReadClient(opts: { token: string; fetch?: Fetch; base?: st
       const items: T[] = [];
       while (url) {
         const r = await page(url);
+        if (!Array.isArray(r.data)) throw new GithubReadError(0, `GitHub list read of ${path} did not return an array`);
         items.push(...(r.data as T[]));
         url = r.next;
       }

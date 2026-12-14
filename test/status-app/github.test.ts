@@ -97,6 +97,28 @@ describe('read client', () => {
     expect(c.rateLimited()).toBeNull();
   });
 
+  it('never sends the token to another host', async () => {
+    const { fetch, calls } = stub([
+      { status: 200, headers: { link: '<https://evil.example/x>; rel="next"' }, body: [1] },
+    ]);
+    const c = createReadClient({ token: 'tok_secret', fetch });
+    const err = await c.getAll('/x').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GithubReadError);
+    expect((err as GithubReadError).status).toBe(0);
+    expect(calls.map((x) => x.url)).toEqual(['https://api.github.com/x?per_page=100']);
+    for (const url of ['https://evil.example/x', 'https://api.github.com.evil.example/x']) {
+      await expect(c.get(url)).rejects.toMatchObject({ status: 0 });
+      await expect(c.getAll(url)).rejects.toMatchObject({ status: 0 });
+    }
+    expect(calls).toHaveLength(1);
+  });
+
+  it('throws a GithubReadError when getAll gets a non-array body', async () => {
+    const { fetch } = stub([{ status: 200, body: { message: 'x' } }]);
+    const c = createReadClient({ token: 't', fetch });
+    await expect(c.getAll('/x')).rejects.toThrow(GithubReadError);
+  });
+
   it('rejects a 304 it has no cached body for', async () => {
     const { fetch } = stub([{ status: 304 }]);
     const c = createReadClient({ token: 't', fetch });
@@ -128,5 +150,6 @@ describe('resolveRepo', () => {
     expect(resolveRepo([], 'https://github.com/o/r.git\n')).toBe('o/r');
     expect(() => resolveRepo([], 'https://gitlab.com/a/b')).toThrow();
     expect(() => resolveRepo([], null)).toThrow();
+    for (const bad of ['foo', 'a/b/c', 'a/', '/b', 'a b/c', 'a/b;rm']) expect(() => resolveRepo(['--repo', bad], null)).toThrow();
   });
 });
