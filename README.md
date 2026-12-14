@@ -307,7 +307,7 @@ It is written in TypeScript and bundled to one file so that a workflow can run i
 
 ## Status app
 
-A local MCP App that shows the factory's changes as cards in Claude Desktop, VS Code or Claude Code. It is read-only. Setup: [`docs/status-app.md`](docs/status-app.md).
+A local MCP App that shows the factory's changes as cards in a chat app that supports MCP Apps (Claude Desktop, VS Code). It is read-only. Claude Code is untested: where a host cannot show the card, the tools fall back to plain text with the same facts. Setup: [`docs/status-app.md`](docs/status-app.md).
 
 ## Further reading
 

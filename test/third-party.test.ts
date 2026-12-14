@@ -75,8 +75,13 @@ describe('committed third-party.json', () => {
   it('npm versions equal package-lock.json', () => {
     const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages as Record<string, { version: string }>;
     const npm = entries.filter((x) => x.source.startsWith('https://www.npmjs.com/'));
-    expect(npm.map((x) => x.name).sort()).toEqual(['@modelcontextprotocol/core', '@modelcontextprotocol/ext-apps', '@modelcontextprotocol/server', '@opentelemetry/api', '@standard-schema/spec', 'esbuild', 'picomatch', 'preact', 'yaml', 'zod']);
+    expect(npm.map((x) => x.name).sort()).toEqual(['@modelcontextprotocol/client', '@modelcontextprotocol/core', '@modelcontextprotocol/ext-apps', '@modelcontextprotocol/server', '@opentelemetry/api', '@standard-schema/spec', 'esbuild', 'picomatch', 'preact', 'yaml', 'zod']);
     for (const x of npm) expect(lock[`node_modules/${x.name}`]?.version).toBe(x.version);
+  });
+  it('every runtime dependency in package.json (bundled into dist) has an entry at the locked version', () => {
+    const deps = Object.keys(JSON.parse(readFileSync('package.json', 'utf8')).dependencies as Record<string, string>);
+    const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages as Record<string, { version: string }>;
+    for (const d of deps) expect(entries.find((x) => x.name === d)?.version, d).toBe(lock[`node_modules/${d}`]?.version);
   });
   const plugin = `${process.env['HOME']}/.claude/plugins/cache/superpowers-marketplace/superpowers/7.0.2/.claude-plugin/plugin.json`;
   it.skipIf(!existsSync(plugin))('superpowers equals cached plugin.json', () => {
