@@ -137,6 +137,33 @@ describe('readClosed (recorded trial repository)', () => {
     rateLimited: () => null,
   };
 
+  const withOver = (over: (p: string) => unknown | undefined): ReadClient => ({
+    async get<T>(path: string) {
+      const o = over(path.replace(`/repos/${REPO}`, ''));
+      return { status: 200 as const, data: (o === undefined ? serve(path) : o) as T, changed: true };
+    },
+    async getAll<T>(path: string) {
+      return serve(path) as T[];
+    },
+    rateLimited: () => null,
+  });
+
+  it('a cost.json that says the cost was not reported reads as no cost and counts as missing', async () => {
+    const unreported = { type: 'file', encoding: 'base64', content: Buffer.from('{"costUsd":0,"reported":false}').toString('base64') };
+    const got = await readClosed(withOver((p) => (p.startsWith('/contents/factory-evidence/issue-15/cost.json') ? unreported : undefined)), REPO, '2026-12-01T00:00:00Z');
+    expect(got[0].costUsd).toBeNull();
+    const h = computeHealth(got.map((c) => ({ ...c, mergedAt: ago(D) })), [], now);
+    expect(h).toMatchObject({ costTotal: 0, costMissing: 1, costPerChange: null });
+  });
+
+  it('leaves out pull requests from forks and from deleted forks', async () => {
+    const fork = { ...pr16, number: 97, head: { ...pr16.head, repo: { full_name: 'someone/fork' } } };
+    const gone = { ...pr16, number: 98, head: { ...pr16.head, repo: null } };
+    const same = { ...pr16, head: { ...pr16.head, repo: { full_name: REPO.toUpperCase() } } };
+    const got = await readClosed(withOver((p) => (p.startsWith('/pulls?') ? (p.includes('page=1') ? [same, fork, gone] : []) : undefined)), REPO, '2026-12-01T00:00:00Z');
+    expect(got.map((c) => c.pr)).toEqual([16]);
+  });
+
   it('reads waits, agent runs, ticket time and cost of a merged change', async () => {
     const got = await readClosed(client, REPO, '2026-12-01T00:00:00Z');
     expect(got).toHaveLength(1);

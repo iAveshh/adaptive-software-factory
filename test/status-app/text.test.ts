@@ -58,7 +58,7 @@ describe('text answers', () => {
     }), NOW);
     expect(full.split('\n')[0]).toBe('rate limited');
     expect(full).toContain('iAveshh/x: 2 open, 1 waiting on people, 1 failed. (updates paused)');
-    expect(full).toContain('Last 14 days: 5 merged (3 before), ticket to merge 1d 2h, 62% of that waiting on people, $1.23 spent');
+    expect(full).toContain('Last 14 days: 5 merged (3 before), ticket to merge 1d 2h, 62% of tracked time waiting on people (vs agent work), $1.23 spent');
     expect(full).toContain('Needs attention:\n#16 Show sensible file sizes for empty and one-byte pastes — waiting on deploy approval for 12m');
     expect(full).not.toContain('tests passed');
   });

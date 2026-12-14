@@ -1,6 +1,6 @@
 import { ConfigError } from '../config/load.js';
 import type { FactoryConfig } from '../config/schema.js';
-import { readChange, readConfig, type ChangeView, type PullSummary } from './change.js';
+import { fromRepo, readChange, readConfig, type ChangeView, type PullSummary } from './change.js';
 import { GithubReadError, type ReadClient } from './github.js';
 import { computeHealth, readClosed, type ClosedChange, type Health } from './health.js';
 
@@ -83,7 +83,21 @@ export function createStore(o: {
   let gen = 0;
   let healthStale = true;
 
+  const isRateLimit = (e: GithubReadError): boolean =>
+    (e.status === 403 || e.status === 429) && (client.rateLimited() !== null || /rate limit/i.test(e.message));
+
+  const oneLine = (m: string): string => m.replace(/\s+/g, ' ').trim().slice(0, 300);
+  /** A failed fetch (Node's fetch rejects with TypeError('fetch failed') and the socket error as its cause) or an aborted one; not any other TypeError. */
+  const isNetwork = (e: unknown): boolean => {
+    const x = e as { name?: string; message?: string; cause?: unknown } | null;
+    if (x?.name === 'AbortError') return true;
+    return e instanceof TypeError && (x?.message === 'fetch failed' || x?.cause !== undefined);
+  };
+
   const empty = (): Health => computeHealth([], [], now());
+
+  /** factory.yaml was not found on the default branch: the factory is not installed there. */
+  class ConfigMissing extends Error {}
 
   function build(): Snapshot {
     return {
@@ -98,15 +112,21 @@ export function createStore(o: {
     };
   }
 
-  async function load(): Promise<void> {
+  /** Reads everything; returns a one-line note naming the changes that could not be read, or null. */
+  async function load(): Promise<string | null> {
     if (login === null) login = ((await client.get<{ login?: string }>('/user')).data.login ?? '');
     if (defaultBranch === null) defaultBranch = (await client.get<{ default_branch: string }>(`/repos/${repo}`)).data.default_branch;
     const head = (await client.get<{ commit?: { sha?: string } }>(`/repos/${repo}/branches/${encodeURIComponent(defaultBranch)}`)).data.commit?.sha ?? null;
     if (cfg === null || head !== headSha) {
-      cfg = await deps.readConfig(client, repo, defaultBranch);
+      try {
+        cfg = await deps.readConfig(client, repo, defaultBranch);
+      } catch (e) {
+        if (e instanceof GithubReadError && e.status === 404) throw new ConfigMissing(`factory.yaml not found on ${defaultBranch} of ${repo}: is the factory installed?`);
+        throw e;
+      }
       headSha = head;
     }
-    const prs = (await client.getAll<PullSummary>(`/repos/${repo}/pulls?state=open&per_page=100`)).filter((p) => p.head.ref.startsWith('factory/'));
+    const prs = (await client.getAll<PullSummary>(`/repos/${repo}/pulls?state=open&per_page=100`)).filter((p) => p.head.ref.startsWith('factory/') && fromRepo(p, repo));
     let runs: Run[] = [];
     try {
       runs = (await client.get<{ workflow_runs?: Run[] }>(`/repos/${repo}/actions/workflows/factory.yml/runs?per_page=20`)).data.workflow_runs ?? [];
@@ -123,11 +143,21 @@ export function createStore(o: {
       closedDue = true;
       healthStale = true;
     }
+    const unreadable: string[] = [];
     for (const p of prs) {
       const run = Math.max(0, ...runs.filter((r) => r.head_branch === p.head.ref).map((r) => t(r.updated_at)));
       const known = views.has(p.number);
       if (known && seenUpdated.get(p.number) === p.updated_at && (seenRun.get(p.number) ?? 0) >= run) continue;
-      const view = await deps.readChange(client, repo, p, cfg);
+      let view: ChangeView;
+      try {
+        view = await deps.readChange(client, repo, p, cfg);
+      } catch (e) {
+        // GitHub as a whole is out of reach: pause and back off as for any other read.
+        if (isNetwork(e) || (e instanceof GithubReadError && isRateLimit(e))) throw e;
+        // One change that cannot be read keeps its last view (or stays out) and does not block the rest; it is retried next pass.
+        unreadable.push(`#${p.number}: ${e instanceof GithubReadError ? `HTTP ${e.status}` : oneLine(e instanceof Error ? e.message : String(e))}`);
+        continue;
+      }
       views.set(p.number, { view, v: ++version });
       seenUpdated.set(p.number, p.updated_at);
       seenRun.set(p.number, run);
@@ -146,23 +176,20 @@ export function createStore(o: {
       healthStale = false;
     }
     updatedAt = at;
+    return unreadable.length === 0 ? null : `Could not read ${unreadable.join('; ')}`;
   }
-
-  const isRateLimit = (e: GithubReadError): boolean =>
-    (e.status === 403 || e.status === 429) && (client.rateLimited() !== null || /rate limit/i.test(e.message));
-
-  const oneLine = (m: string): string => m.replace(/\s+/g, ' ').trim().slice(0, 300);
-  const isNetwork = (e: unknown): boolean => e instanceof TypeError || (e as { name?: string } | null)?.name === 'AbortError';
 
   async function run(): Promise<Snapshot> {
     try {
-      await load();
+      error = await load();
       paused = false;
-      error = null;
       failures = 0;
     } catch (e) {
       failures++;
-      if (e instanceof GithubReadError && [401, 403, 404].includes(e.status) && !isRateLimit(e)) {
+      if (e instanceof ConfigMissing) {
+        paused = false;
+        error = e.message;
+      } else if (e instanceof GithubReadError && [401, 403, 404].includes(e.status) && !isRateLimit(e)) {
         paused = false;
         error = `Cannot read ${repo}: check the token has read access (HTTP ${e.status})`;
       } else if (e instanceof ConfigError) {
@@ -215,7 +242,8 @@ export function createStore(o: {
     } else if (inflight) {
       await inflight;
     }
-    const all = cursor === null;
+    // A cursor newer than anything here comes from before a restart: answer in full.
+    const all = cursor === null || cursor > version;
     return {
       cursor: version,
       changed: [...views.values()].filter((x) => all || x.v > cursor).map((x) => x.view),

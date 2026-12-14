@@ -12,7 +12,7 @@ const TOKEN = 'tok_secret';
 const cfg = { reviewers: ['iAveshh'], deploy: { approval: 'environment' }, gates: {} } as never;
 
 const pull = (n: number): PullSummary => ({
-  number: n, title: `Change ${n}`, html_url: `https://github.com/${REPO}/pull/${n}`, head: { ref: `factory/issue-${n}`, sha: 's' },
+  number: n, title: `Change ${n}`, html_url: `https://github.com/${REPO}/pull/${n}`, head: { ref: `factory/issue-${n}`, sha: 's', repo: { full_name: REPO } },
   updated_at: '2026-12-14T11:00:00Z', created_at: '2026-12-14T10:00:00Z', merged_at: null, state: 'open',
 });
 
@@ -24,7 +24,9 @@ const view = (p: PullSummary): ChangeView => ({
 
 type Mode = 'ok' | 'empty' | 'no-access' | 'unauthorized';
 
-function setup(mode: Mode) {
+type Live = { pulls?: PullSummary[]; now?: () => number; setTimer?: typeof setTimeout };
+
+function setup(mode: Mode, live: Live = {}) {
   const seen: string[] = [];
   const fetch: Fetch = async (url, init) => {
     seen.push(init.headers['Authorization'] ?? '');
@@ -36,14 +38,15 @@ function setup(mode: Mode) {
     if (path.startsWith(`/repos/${REPO}/branches/`)) return reply(200, { commit: { sha: 'h' } });
     if (path.startsWith(`/repos/${REPO}/pulls`)) {
       if (mode === 'no-access') return reply(404, { message: 'Not Found' });
-      return reply(200, mode === 'empty' ? [] : [pull(15), pull(16)]);
+      return reply(200, mode === 'empty' ? [] : (live.pulls ?? [pull(15), pull(16)]));
     }
     return reply(404, {});
   };
   const store = createStore({
     client: createReadClient({ token: TOKEN, fetch }),
     repo: REPO,
-    setTimer: (() => 0) as never,
+    now: live.now,
+    setTimer: live.setTimer ?? ((() => 0) as never),
     clearTimer: (() => undefined) as never,
     deps: {
       readChange: async (_c, _r, p) => view(p),
@@ -59,8 +62,8 @@ afterEach(() => {
   for (const s of stores.splice(0)) s.stop();
 });
 
-async function connect(mode: Mode) {
-  const { store, seen } = setup(mode);
+async function connect(mode: Mode, live: Live = {}) {
+  const { store, seen } = setup(mode, live);
   stores.push(store);
   const server = createStatusServer({ store, viewHtml: '<!doctype html><p>view</p>' });
   const [ct, st] = InMemoryTransport.createLinkedPair();
@@ -121,6 +124,24 @@ describe('status MCP server', () => {
     expect(unknownPr.isError ?? false).toBe(false);
     const unknownId = await call(client, 'factory_change', { id: 'issue-99' });
     expect(text(unknownId)).toBe('No open factory change issue-99');
+  });
+
+  it('factory_change answers from fresh data, as overview and waiting do', async () => {
+    let at = Date.parse('2026-12-14T12:00:00Z');
+    const timers: (() => void)[] = [];
+    const pulls = [pull(15), pull(16)];
+    const { client } = await connect('ok', {
+      pulls,
+      now: () => at,
+      setTimer: ((fn: () => void) => { timers.push(fn); return 0; }) as never,
+    });
+    expect(text(await call(client, 'factory_change', { pr: 15 }))).toContain('#15 Change 15');
+    // Later, with no view open: the live loop has stopped and the change has moved on.
+    at += 120_000;
+    for (const fn of timers.splice(0)) fn();
+    await new Promise((r) => setTimeout(r, 0));
+    pulls[0] = { ...pull(15), title: 'Change 15 renamed', updated_at: '2026-12-14T12:01:00Z' };
+    expect(text(await call(client, 'factory_change', { pr: 15 }))).toContain('#15 Change 15 renamed');
   });
 
   it('the view resource declares no network domains', async () => {

@@ -288,7 +288,7 @@ function Figures(p: { h: Health }) {
       <div class="tiles">
         <Tile id="merged" label="Merged" value={String(h.merged)} n={h.merged} fmt={whole} detail={delta === 0 ? 'same as prior' : `${delta > 0 ? '+' : '−'}${Math.abs(delta)} vs prior`} tone={delta > 0 ? 'ok' : 'mut'} />
         <Tile id="lead" label="Ticket → merge" value={enough && h.medianTicketToMergeMs !== null ? ageText(h.medianTicketToMergeMs) : '—'} n={enough ? h.medianTicketToMergeMs : null} fmt={ageText} detail="median" />
-        <Tile id="waiting" label="Waiting on people" value={enough && h.waitingShare !== null ? pct(h.waitingShare) : '—'} n={enough ? h.waitingShare : null} fmt={pct} detail="of lead time" tone={enough && h.waitingShare !== null ? 'wait' : 'mut'} />
+        <Tile id="waiting" label="Waiting vs agent work" value={enough && h.waitingShare !== null ? pct(h.waitingShare) : '—'} n={enough ? h.waitingShare : null} fmt={pct} detail="share waiting on people" tone={enough && h.waitingShare !== null ? 'wait' : 'mut'} />
         <Tile id="cost" label="Cost" value={usd(h.costTotal)} n={h.costTotal} fmt={usd} detail={h.costPerChange === null ? 'none reported' : `${usd(h.costPerChange)} / change`} />
       </div>
       {!enough ? (

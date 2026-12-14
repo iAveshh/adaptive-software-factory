@@ -16,7 +16,7 @@ One repository at a time (owner).
 ## Goals
 
 - A developer card per change: stage bar (spec, plan, build, verify, deploy), what it waits on and for how long, tests, review result, cost, and buttons that open the pull request, the diff and the evidence folder on GitHub.
-- A health view for one repository over the last 14 days: changes merged (and the change against the 14 days before), median time from ticket to merge, the share of that time spent waiting on people, total and per-change cost; under it, a bar splitting agent work from waiting on people; then only the changes that need attention (waiting on a person, failed run). Clicking one opens its developer card in place (proposal accepted by default; the owner may change it).
+- A health view for one repository over the last 14 days: changes merged (and the change against the 14 days before), median time from ticket to merge, the share of tracked time (waits on people plus agent runs) spent waiting on people, total and per-change cost; under it, a bar splitting agent work from waiting on people; then only the changes that need attention (waiting on a person, failed run). Clicking one opens its developer card in place (proposal accepted by default; the owner may change it).
 - **Live:** a card shows a change on GitHub within about 15 seconds, without the user asking again (owner).
 - **Smooth:** stage changes animate (owner): see "Motion".
 - Works in any host that supports MCP Apps; in a host that does not, every tool still returns a useful text answer.

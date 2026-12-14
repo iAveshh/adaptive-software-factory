@@ -1,6 +1,6 @@
 import { approvalsFromEvents, isBotLogin, labelEventsFromRest, REVOKE_MARKER, type RestLabelEvent, type RestReview, WORKFLOW_BOT } from '../github/client.js';
 import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './change.js';
-import { later, MARKERS, newestMarked, notFound } from './change.js';
+import { costOf, fromRepo, later, MARKERS, newestMarked, notFound } from './change.js';
 import type { ReadClient } from './github.js';
 import { GithubReadError } from './github.js';
 import { factsFromCommits, parseCommits } from './trailers.js';
@@ -19,6 +19,7 @@ export interface Health {
   merged: number;
   mergedPrior: number;
   medianTicketToMergeMs: number | null;
+  /** Of the tracked time (waits on people plus agent runs) of changes with both, the share spent waiting on people: not a share of lead time. */
   waitingShare: number | null;
   costTotal: number;
   costPerChange: number | null;
@@ -68,7 +69,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary): Promise<Cl
     issue === undefined ? null : c.get<{ created_at?: string }>(`${base}/issues/${issue}`).catch(notFound),
     c
       .get<{ content?: string; encoding?: string }>(costPath)
-      .then(({ data }) => (data?.encoding === 'base64' && typeof data.content === 'string' ? (JSON.parse(Buffer.from(data.content, 'base64').toString('utf8')) as { costUsd?: unknown }) : undefined))
+      .then(({ data }) => (data?.encoding === 'base64' && typeof data.content === 'string' ? (JSON.parse(Buffer.from(data.content, 'base64').toString('utf8')) as unknown) : undefined))
       .catch((e) => {
         if ((e instanceof GithubReadError && e.status === 404) || e instanceof SyntaxError) return undefined;
         throw e;
@@ -100,18 +101,17 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary): Promise<Cl
     .map((r) => ({ from: r.run_started_at!, to: r.updated_at }))
     .sort((a, b) => t(a.from) - t(b.from));
 
-  const costUsd = cost?.costUsd;
   return {
     pr: n,
     mergedAt: pr.merged_at,
     ticketAt: issueData?.data?.created_at ?? pr.created_at,
-    costUsd: typeof costUsd === 'number' ? costUsd : null,
+    costUsd: costOf(cost),
     waits,
     agentRuns,
   };
 }
 
-/** Closed `factory/*` pull requests updated since `since`, newest update first, read for the figures. */
+/** Closed `factory/*` pull requests of the repository itself (not forks) updated since `since`, newest update first, read for the figures. */
 export async function readClosed(c: ReadClient, repo: string, since: string): Promise<ClosedChange[]> {
   const prs: PullSummary[] = [];
   for (let page = 1; ; page++) {
@@ -121,7 +121,7 @@ export async function readClosed(c: ReadClient, repo: string, since: string): Pr
     // Sorted by update time: a page that reaches before `since`, or a short one, is the last.
     if (data.length < PAGE || data.some((p) => t(p.updated_at) < t(since))) break;
   }
-  const factory = prs.filter((p) => p.head.ref.startsWith('factory/'));
+  const factory = prs.filter((p) => p.head.ref.startsWith('factory/') && fromRepo(p, repo));
   const out: ClosedChange[] = [];
   for (const p of factory) out.push(await readOne(c, repo, p));
   return out;

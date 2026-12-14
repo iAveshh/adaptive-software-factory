@@ -42,7 +42,7 @@ export interface PullSummary {
   number: number;
   title: string;
   html_url: string;
-  head: { ref: string; sha: string };
+  head: { ref: string; sha: string; repo?: { full_name?: string } | null };
   updated_at: string;
   created_at: string;
   merged_at: string | null;
@@ -78,6 +78,23 @@ export async function evidence(c: ReadClient, repo: string, id: string, name: st
     throw e;
   }
 }
+
+/** The pull request's branch lives in `repo` itself: fork pull requests (and those of deleted forks) are not factory changes. */
+export const fromRepo = (pr: PullSummary, repo: string): boolean =>
+  typeof pr.head.repo?.full_name === 'string' && pr.head.repo.full_name.toLowerCase() === repo.toLowerCase();
+
+/** `cost.json`'s cost: null when it is missing, not a number, or says it was not reported. */
+export function costOf(cost: unknown): number | null {
+  const c = cost as { costUsd?: unknown; reported?: unknown } | undefined | null;
+  if (c?.reported === false) return null;
+  return typeof c?.costUsd === 'number' ? c.costUsd : null;
+}
+
+/** A read refused with 403 or 404 (no permission for that endpoint, or gone) gives `fallback`; any other failure is thrown. */
+const refused = <T>(fallback: T) => (e: unknown): T => {
+  if (e instanceof GithubReadError && (e.status === 403 || e.status === 404)) return fallback;
+  throw e;
+};
 
 /** A 404 (deleted or transferred issue) reads as nothing; any other failure is thrown. */
 export const notFound = (e: unknown): null => {
@@ -130,7 +147,9 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     c.getAll<RestLabelEvent>(`${base}/issues/${n}/events`),
     c.getAll<RestReview>(`${base}/pulls/${n}/reviews`),
     c.getAll<RawComment>(`${base}/issues/${n}/comments`),
-    c.get<{ workflow_runs?: RawRun[] }>(`${base}/actions/workflows/factory.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=${RUNS_PAGE}`),
+    c
+      .get<{ workflow_runs?: RawRun[] }>(`${base}/actions/workflows/factory.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=${RUNS_PAGE}`)
+      .catch(refused({ data: { workflow_runs: [] as RawRun[] } })),
     file('meta.json'),
     file('test-result.json'),
     file('checkpoints.json'),
@@ -171,7 +190,7 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     status = 'done';
   } else if (run && (run.status === 'in_progress' || run.status === 'queued')) {
     status = 'agent';
-  } else if (run && run.status === 'waiting' && (await c.getAll<unknown>(`${base}/actions/runs/${run.id}/pending_deployments`)).length > 0) {
+  } else if (run && run.status === 'waiting' && (await c.getAll<unknown>(`${base}/actions/runs/${run.id}/pending_deployments`).catch(refused([]))).length > 0) {
     stage = 'pending-deployment';
     status = 'waiting';
     waitingSince = run.updated_at;
@@ -185,7 +204,6 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
   else if (stage === 'await-plan-approval') waitingSince = facts.planUpdatedAt ?? null;
   else if (stage === 'await-review' || stage === 'await-deploy-approval') waitingSince = newestMarked(comments, MARKERS[stage]!);
 
-  const costUsd = (cost as { costUsd?: unknown } | undefined)?.costUsd;
   const issueInfo = issueData?.data;
   return {
     pr: n,
@@ -199,7 +217,7 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     waitingSince,
     tests: testsOf(testResult),
     verdict: verdictOf(checkpoints),
-    costUsd: typeof costUsd === 'number' ? costUsd : null,
+    costUsd: costOf(cost),
     deployed: deploy === undefined ? null : (deploy as { success?: unknown } | null)?.success === true,
     tier,
     branch: pr.head.ref,

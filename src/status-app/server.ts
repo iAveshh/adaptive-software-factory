@@ -26,15 +26,6 @@ function failure(store: Store, s: { error: string | null; paused: boolean }): st
   return PAUSED_TEXT;
 }
 
-/** The current snapshot: refreshes only when nothing has loaded yet. */
-async function current(store: Store): Promise<{ snapshot: Snapshot } | { text: string }> {
-  const s = store.snapshot();
-  if (s !== null) return { snapshot: s };
-  const r = await store.refresh();
-  const why = failure(store, r);
-  return why === null ? { snapshot: store.snapshot() ?? r } : { text: why };
-}
-
 /** Starts (or joins) the live loop, then returns the snapshot and the cursor the view continues from. */
 async function live(store: Store): Promise<{ snapshot: Snapshot; cursor: number } | { text: string }> {
   const p = await store.poll(null);
@@ -110,7 +101,7 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
     },
     async ({ pr, id }) => {
       if (pr === undefined && id === undefined) return result('Give a pull request number (pr) or a change id (id).');
-      const c = await current(store);
+      const c = await live(store);
       if ('text' in c) return result(c.text);
       const change: ChangeView | undefined = c.snapshot.open.find((v) => (pr !== undefined ? v.pr === pr : v.id === id));
       if (change === undefined) return result(pr !== undefined ? `No open factory change #${pr}` : `No open factory change ${id}`);

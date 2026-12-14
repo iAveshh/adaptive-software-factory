@@ -50,6 +50,9 @@ describe('status view', () => {
     expect(q('[data-tile="merged"] [data-value]')[0]?.textContent).toBe('11');
     expect(q('[data-tile="lead"] [data-value]')[0]?.textContent).toBe('1d 4h');
     expect(q('[data-tile="waiting"] [data-value]')[0]?.textContent).toBe('62%');
+    // The share is waits / (waits + agent runs), not a share of lead time.
+    expect(q('[data-tile="waiting"]')[0]?.textContent).toContain('Waiting vs agent work');
+    expect(text()).not.toContain('lead time');
     expect(q('[data-tile="cost"] [data-value]')[0]?.textContent).toBe('$0.94');
     expect(q('[data-split] [data-part]').map((e) => e.dataset['part'])).toEqual(['agent', 'people']);
   });

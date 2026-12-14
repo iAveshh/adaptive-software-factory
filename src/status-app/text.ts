@@ -59,7 +59,7 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
   if (!h.enoughHistory || h.medianTicketToMergeMs === null) {
     out.push(`Last 14 days: ${h.merged} merged, $${cost} spent; not enough history yet for the other figures.`);
   } else {
-    const share = h.waitingShare === null ? '' : `, ${Math.round(h.waitingShare * 100)}% of that waiting on people`;
+    const share = h.waitingShare === null ? '' : `, ${Math.round(h.waitingShare * 100)}% of tracked time waiting on people (vs agent work)`;
     out.push(`Last 14 days: ${h.merged} merged (${h.mergedPrior} before), ticket to merge ${ageText(h.medianTicketToMergeMs)}${share}, $${cost} spent`);
   }
   if (h.attention.length > 0) {

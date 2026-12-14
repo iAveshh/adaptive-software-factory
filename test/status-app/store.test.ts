@@ -15,9 +15,10 @@ function setup() {
     fail: null as Error | null,
     head: 'sha1',
     failChange: 0,
+    failWith: null as Error | null,
   };
   const pr = (n: number, updated = '2026-12-14T11:00:00Z'): PullSummary => ({
-    number: n, title: `t${n}`, html_url: '', head: { ref: `factory/issue-${n}`, sha: 'x' },
+    number: n, title: `t${n}`, html_url: '', head: { ref: `factory/issue-${n}`, sha: 'x', repo: { full_name: 'o/r' } },
     updated_at: updated, created_at: updated, merged_at: null, state: 'open',
   });
   st.prs = [pr(15), pr(16), pr(17)];
@@ -42,7 +43,7 @@ function setup() {
   const counts = { change: 0, closed: 0, config: 0 };
   const deps = {
     readChange: async (_c: ReadClient, _r: string, p: PullSummary) => {
-      if (st.failChange === p.number) throw new Error('boom');
+      if (st.failChange === p.number) throw st.failWith ?? new Error('boom');
       counts.change++;
       return { pr: p.number, id: `issue-${p.number}`, status: 'waiting', waitingSince: null, updatedAt: p.updated_at, branch: p.head.ref } as unknown as ChangeView;
     },
@@ -186,12 +187,13 @@ describe('store', () => {
     expect(snap.error).toBe('Cannot read factory.yaml on main of o/r: bad yaml: line 3');
     expect(snap.paused).toBe(false);
     const boom = createStore({
-      client: { get: async () => ({ status: 200 as const, data: { login: 'me', default_branch: 'main', commit: { sha: 'a' } } as never, changed: true }), getAll: async () => [{ number: 1, head: { ref: 'factory/x' }, updated_at: 'z' }] as never, rateLimited: () => null } as ReadClient,
+      client: { get: async () => ({ status: 200 as const, data: { login: 'me', default_branch: 'main', commit: { sha: 'a' } } as never, changed: true }), getAll: async () => [{ number: 1, head: { ref: 'factory/x', repo: { full_name: 'o/r' } }, updated_at: 'z' }] as never, rateLimited: () => null } as ReadClient,
       repo: 'o/r',
-      deps: { readConfig: async () => cfg, readChange: async () => { throw new Error('kaboom\nmore'); } },
+      deps: { readConfig: async () => cfg, readClosed: async () => [], readChange: async () => { throw new Error('kaboom\nmore'); } },
     });
     const snap2 = await boom.refresh();
-    expect(snap2.error).toBe('Status app error: kaboom more');
+    // A change that cannot be read is named; the rest still load.
+    expect(snap2.error).toBe('Could not read #1: kaboom more');
     expect(snap2.paused).toBe(false);
   });
 
@@ -234,6 +236,74 @@ describe('store', () => {
     expect((await s.refresh()).error).not.toBeNull();
     st.fail = new GithubReadError(0, 'fetch failed');
     expect(await s.refresh()).toMatchObject({ paused: true, error: null });
+  });
+
+  it('one unreadable change does not block the others: its last view stays, health is computed, the error names it', async () => {
+    const { s, st, pr, counts } = setup();
+    await s.refresh();
+    st.prs = [pr(15, '2026-12-14T12:30:00Z'), pr(16, '2026-12-14T12:30:00Z'), pr(17, '2026-12-14T12:30:00Z')];
+    st.failChange = 16;
+    st.failWith = new GithubReadError(403, 'GitHub read of /x failed with status 403');
+    const snap = await s.refresh();
+    expect(snap.open.map((c) => c.pr).sort()).toEqual([15, 16, 17]);
+    expect(counts.change).toBe(3 + 2);
+    expect(snap.health).toBeDefined();
+    expect(snap.error).toBe('Could not read #16: HTTP 403');
+    expect(snap.paused).toBe(false);
+    // A change never read before is left out until it can be read.
+    st.prs = [...st.prs, pr(18)];
+    st.failChange = 18;
+    st.failWith = new Error('boom');
+    const snap2 = await s.refresh();
+    expect(snap2.open.map((c) => c.pr).sort()).toEqual([15, 16, 17]);
+    expect(snap2.error).toBe('Could not read #18: boom');
+    st.failChange = 0;
+    const snap3 = await s.refresh();
+    expect(snap3.open.map((c) => c.pr).sort()).toEqual([15, 16, 17, 18]);
+    expect(snap3.error).toBeNull();
+  });
+
+  it('a cursor from before a restart (newer than any version) gets the full answer', async () => {
+    const { s } = setup();
+    const r = await s.poll(1000);
+    expect(r.changed.length).toBe(3);
+    expect(r.health).toBeDefined();
+    s.stop();
+  });
+
+  it('only fetch failures count as network errors; other TypeErrors are status app errors', async () => {
+    const { s, st } = setup();
+    st.fail = new TypeError("Cannot read properties of undefined (reading 'x')");
+    expect(await s.refresh()).toMatchObject({ paused: false, error: "Status app error: Cannot read properties of undefined (reading 'x')" });
+    st.fail = new TypeError('fetch failed');
+    expect(await s.refresh()).toMatchObject({ paused: true, error: null });
+    st.fail = Object.assign(new TypeError('terminated'), { cause: new Error('socket hang up') });
+    expect(await s.refresh()).toMatchObject({ paused: true, error: null });
+  });
+
+  it('leaves out pull requests from forks and from deleted forks', async () => {
+    const { s, st, pr } = setup();
+    const fork = { ...pr(20), head: { ...pr(20).head, repo: { full_name: 'someone/r' } } };
+    const gone = { ...pr(21), head: { ...pr(21).head, repo: null } };
+    const upper = { ...pr(22), head: { ...pr(22).head, repo: { full_name: 'O/R' } } };
+    st.prs = [pr(15), fork, gone, upper] as PullSummary[];
+    const snap = await s.refresh();
+    expect(snap.open.map((c) => c.pr).sort()).toEqual([15, 22]);
+  });
+
+  it('a repository without factory.yaml says so, not that the token lacks access', async () => {
+    const client: ReadClient = {
+      async get<T>(path: string) {
+        if (path.includes('/contents/factory.yaml')) throw new GithubReadError(404, 'GitHub read of /x failed with status 404');
+        const data = path === '/user' ? { login: 'me' } : path === '/repos/o/r' ? { default_branch: 'main' } : { commit: { sha: 'a' } };
+        return { status: 200 as const, data: data as T, changed: true };
+      },
+      getAll: async () => [],
+      rateLimited: () => null,
+    };
+    const snap = await createStore({ client, repo: 'o/r' }).refresh();
+    expect(snap.error).toBe('factory.yaml not found on main of o/r: is the factory installed?');
+    expect(snap.paused).toBe(false);
   });
 
   it('stop() leaves no timer, and stop then poll during a tick arms only one timer', async () => {

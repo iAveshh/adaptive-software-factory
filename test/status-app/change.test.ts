@@ -19,7 +19,7 @@ const fixtureName = (path: string): string =>
 
 const recorded = (path: string): unknown => JSON.parse(readFileSync(`${DIR}/${fixtureName(path)}`, 'utf8'));
 
-type Override = unknown | 404;
+type Override = unknown | 403 | 404;
 
 /** A ReadClient serving the recorded fixtures by path; `over` replaces a path's answer (404 = not found). */
 function fake(over: Record<string, Override> = {}): ReadClient & { paths: string[] } {
@@ -28,7 +28,7 @@ function fake(over: Record<string, Override> = {}): ReadClient & { paths: string
     paths.push(path);
     const short = path.replace(`/repos/${REPO}`, '');
     if (short in over) {
-      if (over[short] === 404) throw new GithubReadError(404, `404 ${short}`);
+      if (over[short] === 404 || over[short] === 403) throw new GithubReadError(over[short] as number, `${over[short]} ${short}`);
       return over[short];
     }
     if (!existsSync(`${DIR}/${fixtureName(path)}`)) throw new GithubReadError(404, `404 ${short}`);
@@ -203,6 +203,22 @@ describe('readChange', () => {
     expect(v).toMatchObject({ stage: 'deploy', status: 'agent' });
   });
 
+  it('a pending_deployments read refused with 403 or 404 falls back to the stage', async () => {
+    const cfg = await config((c) => ({ ...c, deploy: { ...c.deploy, approval: 'environment' } }));
+    const waiting = runsWith({ status: 'waiting', conclusion: null });
+    for (const status of [403, 404] as const) {
+      const v = await at('3e463c0', { [RUNS16]: waiting, [`/actions/runs/${RUN16}/pending_deployments`]: status }, cfg);
+      expect(v).toMatchObject({ stage: 'deploy', status: 'agent' });
+    }
+  });
+
+  it('a workflow runs list refused with 403 or 404 falls back to the stage', async () => {
+    for (const status of [403, 404] as const) {
+      const v = await at('81953e3', { [RUNS16]: status });
+      expect(v).toMatchObject({ stage: 'await-spec-approval', status: 'waiting' });
+    }
+  });
+
   it('a change waiting on plan approval while a human run is in progress has no waiting time', async () => {
     const v = await at('fbd993c', { [RUNS16]: runsWith({ status: 'in_progress', conclusion: null }) });
     expect(v).toMatchObject({ stage: 'await-plan-approval', status: 'agent', waitingSince: null });
@@ -262,6 +278,17 @@ describe('readChange', () => {
       await config(),
     );
     expect(v).toMatchObject({ tests: 'unknown', costUsd: null, verdict: 'see review', tier: 'medium', deployed: null });
+  });
+
+  it('a cost.json that says the cost was not reported reads as no cost, not $0', async () => {
+    const ref = `?ref=${HEAD16}`;
+    const v = await readChange(
+      fake({ [`/contents/factory-evidence/issue-15/cost.json${ref}`]: file('{"costUsd":0,"reported":false}') }),
+      REPO,
+      pr16,
+      await config(),
+    );
+    expect(v.costUsd).toBeNull();
   });
 
   it('reads a verdict after "Reviewer verdict" and a failed test result', async () => {
