@@ -144,6 +144,35 @@ describe('motion', () => {
     expect(waiting()).toBe('—');
   });
 
+  it('a count stops when its tile unmounts', async () => {
+    await start(overview(), [quiet({ health: health({ merged: 21 }) })]);
+    await nextPoll();
+    await vi.advanceTimersByTimeAsync(100);
+    const el = q('[data-tile="merged"] [data-value]')[0]!;
+    const shown = el.textContent;
+    expect(shown).not.toBe('21');
+    q('[data-attention] li')[0]!.click(); // the card opens in place; the tiles unmount
+    await flush();
+    expect(el.isConnected).toBe(false);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(el.textContent).toBe(shown);
+  });
+
+  it('a new figure mid-count counts on from the number shown', async () => {
+    const bridge = fakeBridge(overview(), [quiet({ health: health({ merged: 21 }) }), quiet({ health: health({ merged: 31 }) })]);
+    unmount = mount(root, bridge, { pollMs: 100 });
+    await flush();
+    const merged = () => Number(q('[data-tile="merged"] [data-value]')[0]?.textContent);
+    await vi.advanceTimersByTimeAsync(100); // 11 → 21 starts
+    await vi.advanceTimersByTimeAsync(90);
+    const shown = merged();
+    expect(shown).toBeLessThan(21);
+    await vi.advanceTimersByTimeAsync(30); // 21 → 31 arrives mid-count
+    expect(merged()).toBeLessThan(21);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(merged()).toBe(31);
+  });
+
   it('reordering slides items (FLIP 250 ms)', async () => {
     stackLayout();
     const h = health();

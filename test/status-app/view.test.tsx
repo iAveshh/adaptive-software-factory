@@ -265,4 +265,26 @@ describe('status view', () => {
     await click('[data-action="diff"]');
     expect(q('[data-fallback]')[0]?.textContent).toContain(`https://github.com/${REPO}/pull/16/files`);
   });
+
+  it('a first-answer request that throws at once shows the error at once', async () => {
+    const bridge = fakeBridge(overview());
+    bridge.initial = () => {
+      throw new Error('no host');
+    };
+    unmount = mount(root, bridge);
+    await flush();
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the factory status.');
+  });
+
+  it('an unreadable first answer that throws while read shows the error at once', async () => {
+    const bridge = fakeBridge({ screen: 'overview', data: { screen: 'overview', snapshot: { open: [], health: { attention: null } } }, cursor: 1 } as Initial);
+    bridge.initial = async () => {
+      const bad = { screen: 'overview', cursor: 1 } as Initial;
+      Object.defineProperty(bad, 'data', { get: () => { throw new Error('boom'); } });
+      return bad;
+    };
+    unmount = mount(root, bridge);
+    await flush();
+    expect(q('[data-error]')[0]?.textContent).toBe('Could not load the factory status.');
+  });
 });

@@ -37,6 +37,8 @@ export function pulse(el: Element): void {
 }
 
 const counting = new WeakMap<Element, number>();
+/** The number a count in progress is showing now. */
+const shown = new WeakMap<Element, number>();
 const raf = (cb: FrameRequestCallback): number | null => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(cb) : null);
 
 /** Stops a count in progress on `el`, leaving whatever text the renderer put there. */
@@ -44,6 +46,7 @@ export function stopCount(el: Element): void {
   const id = counting.get(el);
   if (id !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
   counting.delete(el);
+  shown.delete(el);
 }
 
 /**
@@ -51,6 +54,8 @@ export function stopCount(el: Element): void {
  * (so the renderer keeps owning it). Ends on exactly `format(to)`.
  */
 export function countUp(el: HTMLElement, from: number, to: number, format: (n: number) => string): void {
+  // A new figure mid-count goes on from the number on screen, not from the old target.
+  from = shown.get(el) ?? from;
   stopCount(el);
   const node = el.firstChild;
   const write = (s: string) => {
@@ -62,18 +67,25 @@ export function countUp(el: HTMLElement, from: number, to: number, format: (n: n
     const t = Math.min(1, Math.max(0, (now - start) / COUNT_MS));
     if (t >= 1) {
       counting.delete(el);
+      shown.delete(el);
       write(format(to));
       return;
     }
     const eased = 1 - (1 - t) ** 3;
-    write(format(from + (to - from) * eased));
+    const at = from + (to - from) * eased;
+    shown.set(el, at);
+    write(format(at));
     const id = raf(step);
     if (id !== null) counting.set(el, id);
   };
   if (reducedMotion() || from === to || !Number.isFinite(from) || !Number.isFinite(to)) return write(format(to));
   write(format(from));
+  shown.set(el, from);
   const id = raf(step);
-  if (id === null) write(format(to));
+  if (id === null) {
+    shown.delete(el);
+    write(format(to));
+  }
   else counting.set(el, id);
 }
 

@@ -221,7 +221,11 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
   };
   const failed = () => first({ ...blank, error: NOT_LOADED }, null);
   timer = setTimeout(failed, INITIAL_MS);
-  bridge.initial().then((i) => first(fromInitial(i), i.cursor), failed);
+  // Through a promise chain, so a synchronous throw (from the bridge or while reading the answer) fails too.
+  Promise.resolve()
+    .then(() => bridge.initial())
+    .then((i) => first(fromInitial(i), i.cursor))
+    .catch(failed);
 
   return () => {
     stopped = true;

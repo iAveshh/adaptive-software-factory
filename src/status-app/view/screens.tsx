@@ -256,6 +256,13 @@ function Tile(p: { id: string; label: string; value: string; detail: ComponentCh
     if (was !== null && n !== null && p.fmt !== undefined) countUp(el, was, n, p.fmt);
     else stopCount(el); // the figure became (or stopped being) unknown: show the rendered text as it is
   });
+  // Only on unmount (layout-effect cleanups run before every re-run): a count must not outlive its tile.
+  useEffect(() => {
+    const el = value.current;
+    return () => {
+      if (el !== null) stopCount(el);
+    };
+  }, []);
   return (
     <div class="tile" data-tile={p.id}>
       <div class="tile-l">{p.label}</div>
