@@ -305,11 +305,16 @@ npm run check:third-party
 
 It is written in TypeScript and bundled to one file so that a workflow can run it with Node alone. Much of the protection logic is shell script that the generator writes into the workflow.
 
+## Status app
+
+A local MCP App that shows the factory's changes as cards in Claude Desktop, VS Code or Claude Code. It is read-only. Setup: [`docs/status-app.md`](docs/status-app.md).
+
 ## Further reading
 
 - [`docs/onboarding.md`](docs/onboarding.md): installing into a project, step by step
 - [`docs/workflow.md`](docs/workflow.md): the generated workflow, gates and trust model
 - [`docs/cli.md`](docs/cli.md): every command
+- [`docs/status-app.md`](docs/status-app.md): the status app
 - [`docs/status.md`](docs/status.md): what is built, tested and unverified
 - [`docs/decisions.md`](docs/decisions.md): decisions and their costs
 - [`acceptance/`](acceptance/): the real-world checks

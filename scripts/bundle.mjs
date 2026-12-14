@@ -1,19 +1,54 @@
-// Bundles src/cli.ts into one self-contained ESM file (default dist/factory.mjs).
+// Bundles src/cli.ts into dist/factory.mjs, and the status app (server with its view inlined) into dist/factory-status.mjs.
 import { build } from 'esbuild';
-import { chmodSync } from 'node:fs';
+import { chmodSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
-const outfile = process.argv[2] ?? 'dist/factory.mjs';
-await build({
-  entryPoints: ['src/cli.ts'],
-  bundle: true,
-  platform: 'node',
-  format: 'esm',
-  target: 'node22',
-  outfile,
+const banner = {
   // Bundled CommonJS deps (picomatch) call require() on node builtins; give them one in ESM.
-  banner: {
-    js: "#!/usr/bin/env node\nimport { createRequire as __factoryCreateRequire } from 'node:module';\nconst require = __factoryCreateRequire(import.meta.url);",
-  },
-  logLevel: 'warning',
-});
-chmodSync(outfile, 0o755);
+  js: "#!/usr/bin/env node\nimport { createRequire as __factoryCreateRequire } from 'node:module';\nconst require = __factoryCreateRequire(import.meta.url);",
+};
+
+export async function buildCli(outfile = 'dist/factory.mjs') {
+  await build({ entryPoints: ['src/cli.ts'], bundle: true, platform: 'node', format: 'esm', target: 'node22', outfile, banner, logLevel: 'warning' });
+  chmodSync(outfile, 0o755);
+}
+
+/** The view as one self-contained HTML document: styles and script inlined, nothing fetched. */
+export async function buildViewHtml() {
+  const result = await build({
+    entryPoints: ['src/status-app/view/main.tsx'],
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    format: 'iife',
+    target: 'es2022',
+    minify: true,
+    jsx: 'automatic',
+    jsxImportSource: 'preact',
+    logLevel: 'warning',
+  });
+  const js = result.outputFiles[0].text.replace(/<\/(script)/gi, '<\\/$1');
+  const css = readFileSync('src/status-app/view/theme.css', 'utf8').replace(/<\/(style)/gi, '<\\/$1');
+  return `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="factory-status"></div><script>${js}</script></body></html>\n`;
+}
+
+export async function buildStatusApp(outfile = 'dist/factory-status.mjs') {
+  const html = await buildViewHtml();
+  await build({
+    entryPoints: ['src/status-app/main.ts'],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node22',
+    outfile,
+    banner,
+    define: { __FACTORY_STATUS_VIEW__: JSON.stringify(html) },
+    logLevel: 'warning',
+  });
+  chmodSync(outfile, 0o755);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await buildCli(process.argv[2] ?? 'dist/factory.mjs');
+  if (process.argv[2] === undefined) await buildStatusApp();
+}
