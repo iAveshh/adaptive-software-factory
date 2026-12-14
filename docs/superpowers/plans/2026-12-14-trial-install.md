@@ -43,7 +43,7 @@
 
 - [x] **Step 1:** `npm ci && npm run bundle && npm run check:third-party` in the factory, then `factory install` with `--pins`.
 - [x] **Step 2:** Compare every pre-existing file before and after. Expected: nothing of the client's lost, managed `CODEOWNERS` block last.
-- [ ] **Step 3:** Set `stack.testCommand`, `buildCommand` and `installCommand` in `factory.yaml`; labels, Actions permission, secret.
+- [x] **Step 3:** Set `stack.testCommand`, `buildCommand` and `installCommand` in `factory.yaml`; labels, Actions permission, secret.
 - [x] **Step 4:** Open the install pull request and merge it through branch protection. Expected: the client's CI passes on it.
 
 ### Task 3: One ticket to merge
@@ -55,6 +55,6 @@
 
 ### Task 4: Record and close
 
-- [ ] **Step 1:** Write `acceptance/trial-install-results.md`: each onboarding step, what happened, each workaround, time and cost.
-- [ ] **Step 2:** Each mismatch: a failing test and a fix, or a documented limit in `docs/onboarding.md`. A fix that widens what the agent may do is the owner's decision.
+- [x] **Step 1:** Write `acceptance/trial-install-results.md`: each onboarding step, what happened, each workaround, time and cost.
+- [ ] **Step 2:** Each mismatch: a failing test and a fix, or a documented limit in `docs/onboarding.md`. A fix that widens what the agent may do is the owner's decision. _Partly: T11, T13, T14 and T16 are open._
 - [ ] **Step 3:** Delete the secret; the owner chooses whether to keep the repository. _Secret deleted 2026-12-14; keeping the repository is undecided._

@@ -1,6 +1,6 @@
 # Trial install results
 
-Repository: https://github.com/iAveshh/factory-trial-pastebin (public copy of SharzyL/pastebin-worker, MIT, default branch `goshujin`). Factory: 9aa59bc plus the uncommitted changes of 2026-12-14. Plan: `docs/superpowers/plans/2026-12-14-trial-install.md`.
+Repository: https://github.com/iAveshh/factory-trial-pastebin (public copy of SharzyL/pastebin-worker, MIT, default branch `goshujin`). Factory: 9aa59bc plus the changes of 2026-12-14, committed afterwards as 8936ee8. Plan: `docs/superpowers/plans/2026-12-14-trial-install.md`.
 
 ## Install (2026-12-14)
 
@@ -19,7 +19,7 @@ Repository: https://github.com/iAveshh/factory-trial-pastebin (public copy of Sh
 | T1 | The client's formatter (`prettier -c .`) failed on `.factory/factory.mjs`, `AGENTS.md` and a skill file, so the required check blocked the install | ignore entries in `.prettierignore` (`.factory/`, `.claude/`, `factory-evidence/`, `AGENTS.md`) and `.factory/**` in the ESLint ignores | installer ignores its files for Prettier and warns about ESLint; fixed, tested offline |
 | T2 | The config says `defaultBranch: "main"` on a repository whose default is `goshujin`; `--default-branch` exists but the steps do not mention it and the line has no TODO | edited by hand | installer reads the default branch from `origin` and warns when it cannot; fixed, tested offline |
 | T3 | Tests need the front end built first; a command with `&&` is refused | a `test:factory` script added to the client's `package.json` | documented in onboarding |
-| T4 | `pnpm` project | `npx --yes pnpm@10 install --frozen-lockfile` as `installCommand`; not yet run by the factory | open |
+| T4 | `pnpm` project | `npx --yes pnpm@10 install --frozen-lockfile` as `installCommand` | worked in both tickets; no change needed |
 | T5 | A second push to the install pull request started the factory's `run` job, which failed with `factory.yaml is missing on the default branch` (not a required check) | ignored; merged | documented in onboarding |
 | T6 | The stack commands are written into the workflow at install. Editing `factory.yaml` afterwards, as the steps say to, leaves the old ones: the first ticket ran `npm ci` and failed before the agent (run 49318405037). Nothing warns; the sign-in check covers only `agents` | re-run the install (PR 10) | the config step refuses a workflow installed for other commands; fixed, tested offline |
 | T7 | With code-owner review required and admins included, one person cannot merge their own factory update pull request | waiting for the owner | documented in onboarding (needs a second code owner) |

@@ -7,6 +7,7 @@ Seen on real GitHub (private test repositories unless said otherwise):
 - Claude Code with `anthropic-key`: tickets from spec to sandbox deploy with the `label` deploy approval, including a high-tier change, a stale approval, the guard that stops before the agent and the rewind of a protected-file change pushed during a run (2026-12-14) (`acceptance/phase1-results.md`).
 - Claude Code with `claude-licence`: the spec stage. With `openrouter-key`: the early stages of the first run.
 - `deploy.approval: environment` with a required reviewer, once, on a public repository.
+- A trial install on a public copy of a real app, with branch protection and its own CI: two tickets from issue to merge (`acceptance/trial-install-results.md`, open findings T11, T13, T14, T16).
 - OpenCode 2.5.1 with `anthropic-key`: one ticket from issue to sandbox deploy (`acceptance/phase1c-results.md`), after fixing four defects the offline suite had not found.
 
 ## Still untested, and why

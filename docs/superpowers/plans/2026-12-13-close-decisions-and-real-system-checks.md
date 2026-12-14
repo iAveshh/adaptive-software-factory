@@ -12,20 +12,28 @@
 
 ## Status on 2026-12-14
 
+`main` is pushed up to 8936ee8.
+
 ### Done
 
-| Task | Result |
+| What | Result |
 |---|---|
-| 1 to 4 | documents committed, private backup repository, cleanup, the checks that call no model (f, h part 2, k1) |
-| 5 (except step 5, and part of step 2) | scenarios g, i and j passed |
-| 6 | `claude-licence` confirmed in CI (spec stage) |
-| 7 | `environment` deploy approval held until approval, then deployed |
-| 8, steps 1, 3 and 4 | OpenCode 2.5.1: one ticket from issue to sandbox deploy on GitHub, after fixing the defects found |
-| 9, step 1 | Copilot recorded as not run |
-| 10 | close-out documents, checks, push |
-| After the plan | the redaction gap this plan left out (secrets split by trimming) is fixed and pushed (9aa59bc); smaller gaps are listed in `docs/status.md` |
+| Tasks 1 to 4 | documents committed, private backup repository, cleanup, the checks that call no model (f, h part 2, k1) |
+| Task 5 (except step 5, and part of step 2) | scenarios g, i and j passed |
+| Task 6 | `claude-licence` confirmed in CI (spec stage) |
+| Task 7 | `environment` deploy approval held until approval, then deployed |
+| Task 8, steps 1, 3 and 4 | OpenCode 2.5.1: one ticket from issue to sandbox deploy on GitHub, after fixing the defects found |
+| Task 9, step 1 | Copilot recorded as not run |
+| Task 10 | close-out documents, checks, push |
+| Redaction | secrets split by trimming (9aa59bc) and by the shared stdout and stderr buffer (8936ee8) are fixed; the second is tested offline only. Smaller gaps are listed in `docs/status.md` |
+| Claude Code k2 | rewind of a protected-file change passed on GitHub (issue 27), with an outside push standing in for the agent |
+| Trial install | two tickets from issue to merge on a public copy of a real app (`docs/superpowers/plans/2026-12-14-trial-install.md`) |
+| Trial fixes seen on GitHub | agent runs end on their own; deploy command gets its own config folder; the pre-deploy reviewer no longer holds over files on the default branch (D12) |
+| Test secrets | every stored key deleted from the four test repositories |
 
 ### Pending: not yet tested on a real system
+
+Every test that calls a model now needs its key stored again first.
 
 | What | Needed to test it |
 |---|---|
@@ -37,27 +45,40 @@
 | Claude Code on `openrouter-key` past the first stages (it stopped in `build`) | OpenRouter credit |
 | Claude Code step 0 rows with no result (0.iii, 0.iv, 0.v, 0.vii, 0.viii, 0.xi to 0.xv, 0.xxi) or a partial one (0.ix, 0.xvii, 0.xix) in `acceptance/phase1-results.md` | scratch runs; OpenRouter credit for 0.xvii |
 | Weekly `health` job (Task 5, step 5) | a scheduled run from GitHub; cause of none being created is unknown, GitHub Support could say |
+| The config step refusing a workflow installed for other commands (only the passing case ran on GitHub) | a scratch change on a test repository |
+| Installer: default branch read from `origin`, and its `.prettierignore` block on its own | a fresh install on another repository |
+| D11 fix on OpenCode (its test repository runs the factory as of a973129) | re-install, then one run |
 
-### Pending: defects and owner actions
+### Pending: defects
 
-- D7: a mistyped OpenCode rule is ignored silently (open).
-- D12: the `pre-deploy` reviewer is now told which files the change touches; fixed and tested offline, not re-run on GitHub.
-- The OpenCode test repository runs the factory as of a973129, so the D11 fix has not been re-run on GitHub.
-- When a run stops before a pull request exists, the reason reaches only the Actions log, not the issue (seen in k2).
-- Test leftovers: open PR 2 (`factory-acceptance-env`, public) and PR 3 (`factory-acceptance-opencode`), open issues on all three; `ANTHROPIC_API_KEY` still stored on the two private test repositories, `OPENROUTER_API_KEY` on `factory-acceptance`.
+| Item | State |
+|---|---|
+| D7: a mistyped OpenCode rule is ignored silently | open; fix before any OpenCode install at a client |
+| T11: the evidence scrubber blanks an ordinary sentence naming "Authorization" | open, low |
+| T13: the ticket stays open after its pull request is merged | open, low |
+| T14: the agent cannot run a client's formatter | open; allowing it widens what the agent may run, owner decides |
+| T16: the factory's own pushes leave runs marked failed that ran nothing; `docs/workflow.md` says such pushes start no workflow | open |
+| T8: the client's CI does not start on the factory's pull request | documented limit; a person closes and reopens it |
+| When a run stops before a pull request exists, the reason reaches only the Actions log (seen in k2) | open |
+
+### Pending: owner actions and leftovers
+
+- Decide whether to keep `factory-trial-pastebin` (public). It has 7 open pull requests (the CI baseline and 6 from Dependabot) and issues 9 and 15.
+- Other test leftovers: PR 2 and issue 1 (`factory-acceptance-env`, public), PR 3 and issue 1 (`factory-acceptance-opencode`), 7 open issues on `factory-acceptance`.
+- Before a first client: Claude Code licence and terms review for running it in a client's CI, and a second code owner (one person cannot merge their own factory update).
 
 ## Next: ideas adopted from a software-factory one-pager
 
-Source: https://www.ai-native-founder.com/one-pager (read 2026-12-14). Its step-by-step subpage is behind a signup and was not read. Nothing below is built. Each gets its own design and plan; it is not a task of this plan.
+Source: https://www.ai-native-founder.com/one-pager (read 2026-12-14). Its step-by-step subpage is behind a signup and was not read. Items 1 to 4 are done; 5 to 8 are not built. Each gets its own design and plan; it is not a task of this plan.
 
-Order proposed after a review on 2026-12-14 (not yet agreed by the owner). Items 1 to 4 are not from the one-pager; they matter more for a first client install.
+Order proposed after a review on 2026-12-14; the owner had items 1 to 4 done in it. Items 1 to 4 are not from the one-pager; they matter more for a first client install.
 
 | Order | Item | State |
 |---|---|---|
-| 1 | D12: tell the `pre-deploy` reviewer which files the change touches | fixed and tested offline 2026-12-14; not re-run on GitHub |
+| 1 | D12: tell the `pre-deploy` reviewer which files the change touches | fixed; seen working on GitHub in the trial, 2026-12-14 |
 | 2 | Redaction: a command's stdout and stderr share one buffer and can split a secret | fixed and tested offline 2026-12-14; test and deploy logs now show stderr after stdout, not interleaved |
 | 3 | Claude Code k2: rewind after a misbehaving agent, on real GitHub | passed 2026-12-14 (issue 27), with an outside push standing in for the agent |
-| 4 | Trial install on a realistic repository (branch protection, existing CI, required checks) | done: two tickets merged 2026-12-14 (`acceptance/trial-install-results.md`, findings T1 to T16); T4, T11, T13, T14, T16 open |
+| 4 | Trial install on a realistic repository (branch protection, existing CI, required checks) | done: two tickets merged 2026-12-14 (`acceptance/trial-install-results.md`, findings T1 to T16); T11, T13, T14, T16 open |
 | 5 | Report across changes: lead time, waiting at each approval, retries, cost | not designed |
 | 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | design drafted, not approved |
 | 7 | A production alert opens an issue; a person adds the `factory` label | later, not designed |
