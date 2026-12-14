@@ -1,0 +1,154 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import type { ChangeView } from '../../src/status-app/change.js';
+import type { PullSummary } from '../../src/status-app/change.js';
+import type { ReadClient } from '../../src/status-app/github.js';
+import { GithubReadError } from '../../src/status-app/github.js';
+import { computeHealth, type ClosedChange } from '../../src/status-app/health.js';
+import { readClosed } from '../../src/status-app/health.js';
+import { waitingFor } from '../../src/status-app/waiting.js';
+
+const H = 3600_000;
+const D = 24 * H;
+const now = Date.parse('2026-12-14T12:00:00Z');
+const ago = (ms: number): string => new Date(now - ms).toISOString();
+
+const view = (o: Partial<ChangeView> & { pr: number }): ChangeView => ({
+  id: `issue-${o.pr}`,
+  title: `t${o.pr}`,
+  url: '',
+  issue: o.pr,
+  issueAuthor: 'bob',
+  stage: 'await-spec-approval',
+  status: 'waiting',
+  waitingSince: null,
+  tests: 'unknown',
+  verdict: 'see review',
+  costUsd: null,
+  deployed: null,
+  tier: 'medium',
+  branch: `factory/issue-${o.pr}`,
+  updatedAt: ago(0),
+  ...o,
+});
+
+const closed = (pr: number, mergedAgo: number | null, o: Partial<ClosedChange> = {}): ClosedChange => ({
+  pr,
+  mergedAt: mergedAgo === null ? null : ago(mergedAgo),
+  ticketAt: ago((mergedAgo ?? 0) + H),
+  costUsd: null,
+  waits: [],
+  agentRuns: [],
+  ...o,
+});
+const span = (ms: number) => ({ from: '2026-12-01T00:00:00Z', to: new Date(Date.parse('2026-12-01T00:00:00Z') + ms).toISOString() });
+
+describe('waitingFor', () => {
+  it('marks mine first, then the longest wait', () => {
+    const A = view({ pr: 1, waitingSince: ago(3 * H), issueAuthor: 'bob' });
+    const B = view({ pr: 2, waitingSince: ago(D), issueAuthor: 'me' });
+    const C = view({ pr: 3, stage: 'await-review', tier: 'high', waitingSince: ago(10 * 60_000) });
+    const Dd = view({ pr: 4, status: 'agent', stage: 'build' as never });
+    expect(waitingFor([A, B, C, Dd], 'me', ['me'], now).map((x) => [x.pr, x.mine])).toEqual([[2, true], [3, true], [1, false]]);
+  });
+  it('a review wait is not mine when I am not a reviewer', () => {
+    const C = view({ pr: 3, stage: 'await-review', waitingSince: ago(H) });
+    expect(waitingFor([C], 'me', ['you'], now)[0].mine).toBe(false);
+  });
+});
+
+describe('computeHealth', () => {
+  it('counts merged in the window and the window before; closed unmerged never counts', () => {
+    const h = computeHealth(
+      [closed(1, 1 * D), closed(2, 5 * D), closed(3, 13 * D), closed(4, 20 * D), closed(5, 30 * D), closed(6, null), closed(7, 2 * D, { mergedAt: null })],
+      [],
+      now,
+    );
+    expect(h).toMatchObject({ windowDays: 14, merged: 3, mergedPrior: 1 });
+  });
+  it('median ticket to merge', () => {
+    const h = computeHealth([closed(1, D, { ticketAt: ago(D + H) }), closed(2, D, { ticketAt: ago(D + 2 * H) }), closed(3, D, { ticketAt: ago(D + 10 * H) })], [], now);
+    expect(h.medianTicketToMergeMs).toBe(2 * H);
+    expect(h.enoughHistory).toBe(true);
+  });
+  it('waiting share = waits / (waits + agent runs), leaving out changes without times', () => {
+    const h = computeHealth(
+      [
+        closed(1, D, { waits: [span(5 * H)], agentRuns: [span(3 * H)] }),
+        closed(2, D, { waits: [span(3 * H)], agentRuns: [span(2 * H)] }),
+        closed(3, D, { waits: [span(H)], agentRuns: [] }),
+        closed(4, 20 * D, { waits: [span(H)], agentRuns: [span(H)] }),
+      ],
+      [],
+      now,
+    );
+    expect(h.waitingShare).toBeCloseTo(8 / 13, 2);
+    expect(h.splitLeftOut).toBe(1);
+  });
+  it('cost total and per change, counting changes without a cost', () => {
+    const h = computeHealth([closed(1, D, { costUsd: 0.5 }), closed(2, D, { costUsd: 0.44 }), closed(3, D), closed(4, 20 * D, { costUsd: 9 })], [], now);
+    expect(h).toMatchObject({ costTotal: 0.94, costMissing: 1 });
+    expect(h.costPerChange).toBeCloseTo(0.47, 5);
+  });
+  it('fewer than 3 merged: not enough history, figures null', () => {
+    const h = computeHealth([closed(1, D, { waits: [span(H)], agentRuns: [span(H)] }), closed(2, D)], [], now);
+    expect(h).toMatchObject({ enoughHistory: false, medianTicketToMergeMs: null, waitingShare: null });
+  });
+  it('attention lists waiting and failed changes only, longest first', () => {
+    const open = [
+      view({ pr: 1, status: 'failed', updatedAt: ago(5 * H) }),
+      view({ pr: 2, status: 'waiting', waitingSince: ago(H) }),
+      view({ pr: 3, status: 'failed', updatedAt: ago(H) }),
+      view({ pr: 4, status: 'waiting', waitingSince: ago(2 * H) }),
+      view({ pr: 5, status: 'agent' }),
+      view({ pr: 6, status: 'done' }),
+    ];
+    expect(computeHealth([], open, now).attention.map((x) => x.pr)).toEqual([4, 2, 3, 1]);
+  });
+});
+
+describe('readClosed (recorded trial repository)', () => {
+  const REPO = 'iAveshh/factory-trial-pastebin';
+  const DIR = 'test/fixtures/status-app';
+  const rec = (f: string): any => JSON.parse(readFileSync(`${DIR}/${f}.json`, 'utf8'));
+  const pr16 = rec('pulls_16') as PullSummary;
+  const serve = (path: string): unknown => {
+    const p = path.replace(`/repos/${REPO}`, '');
+    if (p.startsWith('/pulls?')) {
+      const page = Number(/[?&]page=(\d+)/.exec(p)?.[1] ?? 1);
+      return page === 1 ? [pr16, { ...pr16, number: 99, head: { ref: 'feature/x', sha: 'a' } }] : [];
+    }
+    if (p === '/pulls/16/commits') return rec('pulls_16_commits');
+    if (p === '/issues/16/events') return rec('issues_16_events');
+    if (p === '/pulls/16/reviews') return rec('pulls_16_reviews');
+    if (p === '/issues/16/comments') return rec('issues_16_comments');
+    if (p === '/issues/15') return rec('issues_15');
+    if (p.startsWith('/actions/workflows/factory.yml/runs?branch=factory%2Fissue-15')) return rec('actions_workflows_factory.yml_runs_branch_factory_2Fissue-15_per_page_20');
+    if (p === '/contents/factory-evidence/issue-15/cost.json?ref=' + pr16.head.sha) return rec('contents_factory-evidence_issue-15_cost.json_ref_f3393a6293cc67c2c58a8e7aad2002d95b61428a');
+    throw new GithubReadError(404, `404 ${p}`);
+  };
+  const client: ReadClient = {
+    async get<T>(path: string) {
+      return { status: 200 as const, data: serve(path) as T, changed: true };
+    },
+    async getAll<T>(path: string) {
+      return serve(path) as T[];
+    },
+    rateLimited: () => null,
+  };
+
+  it('reads waits, agent runs, ticket time and cost of a merged change', async () => {
+    const got = await readClosed(client, REPO, '2026-12-01T00:00:00Z');
+    expect(got).toHaveLength(1);
+    const c = got[0];
+    expect(c).toMatchObject({ pr: 16, mergedAt: '2026-12-14T21:43:16Z', ticketAt: '2026-12-14T21:26:26Z', costUsd: 0.061828 });
+    expect(c.waits.map((w) => w.to)).toEqual(['2026-12-14T21:30:07Z', '2026-12-14T21:32:43Z', '2026-12-14T21:37:03Z']);
+    expect(c.waits.map((w) => w.from)).toEqual(['2026-12-14T21:27:38Z', '2026-12-14T21:31:33Z', '2026-12-14T21:36:05Z']);
+    // Runs a person started only: the bot-triggered ones say nothing about the agent's work.
+    expect(c.agentRuns).toEqual([
+      { from: '2026-12-14T21:30:10Z', to: '2026-12-14T21:31:42Z' },
+      { from: '2026-12-14T21:32:46Z', to: '2026-12-14T21:36:12Z' },
+      { from: '2026-12-14T21:37:06Z', to: '2026-12-14T21:39:18Z' },
+    ]);
+  });
+});

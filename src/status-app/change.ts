@@ -49,23 +49,23 @@ export interface PullSummary {
   state: string;
 }
 
-type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
-type Login = { login?: string } | null;
-type RawRun = { id: number; status: string; conclusion: string | null; updated_at: string; triggering_actor?: Login; actor?: Login };
-type RawComment = { body?: string; created_at: string; user?: Login };
+export type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
+export type Login = { login?: string } | null;
+export type RawRun = { id: number; status: string; conclusion: string | null; updated_at: string; triggering_actor?: Login; actor?: Login };
+export type RawComment = { body?: string; created_at: string; user?: Login };
 
 /** Runs looked at to find the latest one a person started (each factory bot push adds an empty run). */
 const RUNS_PAGE = 20;
 
 const WAITING_STAGES: ReadonlySet<string> = new Set(['await-spec-approval', 'await-plan-approval', 'await-review', 'await-deploy-approval']);
 const TIERS: readonly string[] = ['low', 'medium', 'high'];
-const MARKERS: Partial<Record<Stage, string>> = {
+export const MARKERS: Partial<Record<Stage, string>> = {
   'await-review': '<!-- factory:await-review',
   'await-deploy-approval': '<!-- factory:await-deploy-approval',
 };
 
 /** A JSON evidence file at `ref`: undefined when it is missing (404) or not valid JSON. */
-async function evidence(c: ReadClient, repo: string, id: string, name: string, ref: string): Promise<unknown> {
+export async function evidence(c: ReadClient, repo: string, id: string, name: string, ref: string): Promise<unknown> {
   try {
     const { data } = await c.get<{ content?: string; encoding?: string }>(
       `/repos/${repo}/contents/factory-evidence/${encodeURIComponent(id)}/${name}?ref=${encodeURIComponent(ref)}`,
@@ -80,15 +80,15 @@ async function evidence(c: ReadClient, repo: string, id: string, name: string, r
 }
 
 /** A 404 (deleted or transferred issue) reads as nothing; any other failure is thrown. */
-const notFound = (e: unknown): null => {
+export const notFound = (e: unknown): null => {
   if (e instanceof GithubReadError && e.status === 404) return null;
   throw e;
 };
 
-const later = (a: string | undefined, b: string): string => (a !== undefined && Date.parse(a) >= Date.parse(b) ? a : b);
+export const later = (a: string | undefined, b: string): string => (a !== undefined && Date.parse(a) >= Date.parse(b) ? a : b);
 
 /** The newest of the comments that contain `marker`, optionally only those by `author`. */
-const newestMarked = (comments: RawComment[], marker: string, author?: string): string | null =>
+export const newestMarked = (comments: RawComment[], marker: string, author?: string): string | null =>
   comments
     .filter((m) => m.body?.includes(marker) && (author === undefined || m.user?.login === author) && !Number.isNaN(Date.parse(m.created_at)))
     .map((m) => m.created_at)
