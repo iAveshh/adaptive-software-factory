@@ -10,7 +10,7 @@ export interface EvidenceCommit {
   changed: string[];
   /** The 64-hex `Factory-Verified-Code:` value; null for `none` or no trailer. */
   verifiedCode: string | null;
-  /** The commit carries a `Factory-Verified-Code:` line (any value). */
+  /** The commit carries a `Factory-Verified-Code: ` line (any value), as the workflow tests it. */
   verifiedTrailer: boolean;
 }
 
@@ -23,9 +23,9 @@ export function parseCommits(commits: RawCommit[]): EvidenceCommit[] {
   return commits.map((c) => {
     const lines = c.commit.message.split('\n');
     const changedLine = lines.find((l) => l.startsWith('Factory-Evidence-Changed:'));
-    const verifiedLines = lines.filter((l) => l.startsWith('Factory-Verified-Code:'));
+    const verifiedLines = lines.filter((l) => l.startsWith('Factory-Verified-Code: '));
     // As the workflow reads it: the last valid value wins; anything else means not verified.
-    const values = verifiedLines.map((l) => /^Factory-Verified-Code: ([0-9a-f]{64}|none)$/.exec(l.trimEnd())?.[1]).filter(Boolean);
+    const values = verifiedLines.map((l) => /^Factory-Verified-Code: ([0-9a-f]{64}|none)$/.exec(l)?.[1]).filter(Boolean);
     const last = values[values.length - 1];
     return {
       sha: c.sha,

@@ -1,4 +1,4 @@
-import { parseConfig } from '../config/load.js';
+import { ConfigError, parseConfig } from '../config/load.js';
 import type { FactoryConfig, Tier } from '../config/schema.js';
 import { nextStage, requiredGates, type Stage } from '../gates/gates.js';
 import {
@@ -68,7 +68,7 @@ const MARKERS: Partial<Record<Stage, string>> = {
 async function evidence(c: ReadClient, repo: string, id: string, name: string, ref: string): Promise<unknown> {
   try {
     const { data } = await c.get<{ content?: string; encoding?: string }>(
-      `/repos/${repo}/contents/factory-evidence/${id}/${name}?ref=${ref}`,
+      `/repos/${repo}/contents/factory-evidence/${encodeURIComponent(id)}/${name}?ref=${encodeURIComponent(ref)}`,
     );
     if (typeof data?.content !== 'string' || data.encoding !== 'base64') return undefined;
     return JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
@@ -111,7 +111,8 @@ function testsOf(result: unknown): ChangeView['tests'] {
 
 /** factory.yaml from the default branch. */
 export async function readConfig(c: ReadClient, repo: string, defaultBranch: string): Promise<FactoryConfig> {
-  const { data } = await c.get<{ content: string }>(`/repos/${repo}/contents/factory.yaml?ref=${encodeURIComponent(defaultBranch)}`);
+  const { data } = await c.get<{ content?: unknown } | null>(`/repos/${repo}/contents/factory.yaml?ref=${encodeURIComponent(defaultBranch)}`);
+  if (typeof data?.content !== 'string') throw new ConfigError(`Cannot read config ${repo}:factory.yaml: GitHub returned no file content`);
   return parseConfig(Buffer.from(data.content, 'base64').toString('utf8'), `${repo}:factory.yaml`);
 }
 
@@ -178,7 +179,8 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     status = 'failed';
   }
 
-  if (closed) waitingSince = null;
+  // Only a change waiting on a person has a waiting time; a pending deployment keeps the run's.
+  if (status !== 'waiting') waitingSince = null;
   else if (stage === 'await-spec-approval') waitingSince = facts.specUpdatedAt ?? null;
   else if (stage === 'await-plan-approval') waitingSince = facts.planUpdatedAt ?? null;
   else if (stage === 'await-review' || stage === 'await-deploy-approval') waitingSince = newestMarked(comments, MARKERS[stage]!);

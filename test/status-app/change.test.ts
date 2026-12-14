@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { GithubReadError, type ReadClient } from '../../src/status-app/github.js';
 import { readChange, readConfig, type PullSummary } from '../../src/status-app/change.js';
+import { ConfigError } from '../../src/config/load.js';
 import { factsFromCommits, parseCommits } from '../../src/status-app/trailers.js';
 import type { FactoryConfig } from '../../src/config/schema.js';
 
@@ -102,6 +103,14 @@ describe('trailers', () => {
     expect(cs[5].verifiedCode).toBe('dc90ef6637daf79509648d9c608b4aa1924e3ec88a43ae86489c40e2d3e64a76');
   });
 
+  it('reads the verified trailer exactly as the workflow does', () => {
+    const msg = (line: string) => [{ sha: 'b'.repeat(40), commit: { message: `factory: evidence for x (verify)\n\n${line}`, committer: { date: '2026-12-14T21:00:00Z' } } }];
+    const hex = 'c'.repeat(64);
+    expect(parseCommits(msg(`Factory-Verified-Code: ${hex}`))[0]).toMatchObject({ verifiedCode: hex, verifiedTrailer: true });
+    expect(parseCommits(msg(`Factory-Verified-Code: ${hex} `))[0]).toMatchObject({ verifiedCode: null, verifiedTrailer: true });
+    expect(parseCommits(msg(`Factory-Verified-Code:${hex}`))[0]).toMatchObject({ verifiedCode: null, verifiedTrailer: false });
+  });
+
   it('dates verification from the oldest commit of the newest run carrying the same code', () => {
     const facts = factsFromCommits(parseCommits(commits16), { success: true });
     expect(facts).toMatchObject({
@@ -194,6 +203,11 @@ describe('readChange', () => {
     expect(v).toMatchObject({ stage: 'deploy', status: 'agent' });
   });
 
+  it('a change waiting on plan approval while a human run is in progress has no waiting time', async () => {
+    const v = await at('fbd993c', { [RUNS16]: runsWith({ status: 'in_progress', conclusion: null }) });
+    expect(v).toMatchObject({ stage: 'await-plan-approval', status: 'agent', waitingSince: null });
+  });
+
   it('a running workflow shows the agent at work', async () => {
     const v = await at('81953e3', {
       [RUNS16]: runsWith({ status: 'in_progress', conclusion: null }),
@@ -277,5 +291,10 @@ describe('readConfig', () => {
     const cfg = await readConfig(c, REPO, 'goshujin');
     expect(c.paths).toEqual([`/repos/${REPO}/contents/factory.yaml?ref=goshujin`]);
     expect(cfg).toMatchObject({ client: 'trial-pastebin', reviewers: ['iAveshh'], deploy: { approval: 'label' } });
+  });
+
+  it('a reply without file content is a config error', async () => {
+    const c = fake({ '/contents/factory.yaml?ref=goshujin': { type: 'dir' } });
+    await expect(readConfig(c, REPO, 'goshujin')).rejects.toThrow(ConfigError);
   });
 });
