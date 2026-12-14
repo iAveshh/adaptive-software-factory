@@ -75,24 +75,7 @@ export class GhCliClient implements GithubClient {
   async labelEvents(pr: number): Promise<LabelEvent[]> {
     const out = await this.gh(['api', `repos/${this.repo}/issues/${pr}/events`, '--paginate', '--slurp']);
     const pages = JSON.parse(out) as unknown[];
-    const raw = pages.flat() as Array<{
-      event?: string;
-      label?: { name?: string };
-      actor?: { login?: string } | null;
-      created_at?: string;
-      id?: number;
-    }>;
-    const events: LabelEvent[] = [];
-    for (const e of raw) {
-      if ((e.event === 'labeled' || e.event === 'unlabeled') && e.label?.name) {
-        // A missing actor (deleted/ghost account) becomes '' and never counts as an approval.
-        const ev: LabelEvent = { label: e.label.name, actor: e.actor?.login ?? '', action: e.event };
-        if (e.created_at) ev.createdAt = e.created_at;
-        if (typeof e.id === 'number') ev.id = e.id;
-        events.push(ev);
-      }
-    }
-    return events;
+    return labelEventsFromRest(pages.flat() as RestLabelEvent[]);
   }
 
   async changedPaths(pr: number): Promise<string[]> {
@@ -125,13 +108,7 @@ export class GhCliClient implements GithubClient {
 
   async reviews(pr: number): Promise<Review[]> {
     const out = await this.gh(['api', `repos/${this.repo}/pulls/${pr}/reviews`, '--paginate', '--slurp']);
-    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ user?: { login?: string } | null; state?: string; submitted_at?: string; commit_id?: string | null }>;
-    return raw.map((r) => {
-      const v: Review = { login: r.user?.login ?? '', state: String(r.state ?? '') };
-      if (r.submitted_at) v.submittedAt = r.submitted_at;
-      if (typeof r.commit_id === 'string' && /^[0-9a-f]{40}$/.test(r.commit_id)) v.commitId = r.commit_id;
-      return v;
-    });
+    return reviewsFromRest((JSON.parse(out) as unknown[]).flat() as RestReview[]);
   }
 
   async comment(pr: number, body: string): Promise<void> {
@@ -159,6 +136,36 @@ export class GhCliClient implements GithubClient {
       (r) => r?.type === 'required_reviewers' && Array.isArray(r.reviewers) && r.reviewers.length > 0,
     );
   }
+}
+
+/** A REST issue event (`/issues/{n}/events`), the fields label events use. */
+export type RestLabelEvent = { event?: string; label?: { name?: string }; actor?: { login?: string } | null; created_at?: string; id?: number };
+
+/** The label events among REST issue events. */
+export function labelEventsFromRest(raw: RestLabelEvent[]): LabelEvent[] {
+  const events: LabelEvent[] = [];
+  for (const e of raw) {
+    if ((e.event === 'labeled' || e.event === 'unlabeled') && e.label?.name) {
+      // A missing actor (deleted/ghost account) becomes '' and never counts as an approval.
+      const ev: LabelEvent = { label: e.label.name, actor: e.actor?.login ?? '', action: e.event };
+      if (e.created_at) ev.createdAt = e.created_at;
+      if (typeof e.id === 'number') ev.id = e.id;
+      events.push(ev);
+    }
+  }
+  return events;
+}
+
+/** A REST pull request review (`/pulls/{n}/reviews`), the fields a Review uses. */
+export type RestReview = { user?: { login?: string } | null; state?: string; submitted_at?: string; commit_id?: string | null };
+
+export function reviewsFromRest(raw: RestReview[]): Review[] {
+  return raw.map((r) => {
+    const v: Review = { login: r.user?.login ?? '', state: String(r.state ?? '') };
+    if (r.submitted_at) v.submittedAt = r.submitted_at;
+    if (typeof r.commit_id === 'string' && /^[0-9a-f]{40}$/.test(r.commit_id)) v.commitId = r.commit_id;
+    return v;
+  });
 }
 
 const GATE_LABELS: Record<string, Approval['gate']> = {
