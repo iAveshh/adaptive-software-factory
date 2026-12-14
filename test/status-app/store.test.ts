@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChangeView, PullSummary } from '../../src/status-app/change.js';
+import { GithubReadError, type ReadClient } from '../../src/status-app/github.js';
+import { createStore } from '../../src/status-app/store.js';
+
+const T0 = Date.parse('2026-12-14T12:00:00Z');
+const cfg = { reviewers: ['iAveshh'], deploy: { approval: 'environment' }, gates: {} } as never;
+
+function setup() {
+  const st = {
+    calls: 0,
+    prs: [] as PullSummary[],
+    runs: [] as { head_branch: string; updated_at: string }[],
+    fail: null as Error | null,
+    head: 'sha1',
+  };
+  const pr = (n: number, updated = '2026-12-14T11:00:00Z'): PullSummary => ({
+    number: n, title: `t${n}`, html_url: '', head: { ref: `factory/issue-${n}`, sha: 'x' },
+    updated_at: updated, created_at: updated, merged_at: null, state: 'open',
+  });
+  st.prs = [pr(15), pr(16), pr(17)];
+  const client: ReadClient = {
+    async get<T>(path: string) {
+      st.calls++;
+      if (st.fail) throw st.fail;
+      let data: unknown = {};
+      if (path === '/user') data = { login: 'me' };
+      else if (path === '/repos/o/r') data = { default_branch: 'main' };
+      else if (path.includes('/branches/')) data = { commit: { sha: st.head } };
+      else if (path.includes('/runs')) data = { workflow_runs: st.runs };
+      return { status: 200 as const, data: data as T, changed: true };
+    },
+    async getAll<T>() {
+      st.calls++;
+      if (st.fail) throw st.fail;
+      return st.prs as unknown as T[];
+    },
+    rateLimited: () => null,
+  };
+  const counts = { change: 0, closed: 0, config: 0 };
+  const deps = {
+    readChange: async (_c: ReadClient, _r: string, p: PullSummary) => {
+      counts.change++;
+      return { pr: p.number, id: `issue-${p.number}`, status: 'waiting', waitingSince: null, updatedAt: p.updated_at, branch: p.head.ref } as unknown as ChangeView;
+    },
+    readClosed: async () => { counts.closed++; return []; },
+    readConfig: async () => { counts.config++; return cfg; },
+  };
+  const delays: number[] = [];
+  const setTimer = ((fn: () => void, ms: number) => { delays.push(ms); return setTimeout(fn, ms); }) as typeof setTimeout;
+  const s = createStore({ client, repo: 'o/r', deps, setTimer });
+  return { st, pr, counts, delays, s };
+}
+
+describe('store', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(T0); });
+  afterEach(() => vi.useRealTimers());
+
+  it('does not poll GitHub without an active view', async () => {
+    const { st } = setup();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(st.calls).toBe(0);
+  });
+
+  it('polls every 15 s while a view keeps asking, and stops 60 s after the last ask', async () => {
+    const { s } = setup();
+    await s.poll(null);
+    const before = s.snapshot()!.updatedAt;
+    expect(before).toBe(T0);
+    const seen: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      await vi.advanceTimersByTimeAsync(15_000);
+      seen.push(s.snapshot()!.updatedAt);
+    }
+    const ticks = new Set(seen).size;
+    // refresh at 0, 15, 30, 45; nothing after 60 s
+    expect(ticks).toBe(3);
+    expect(Math.max(...seen)).toBe(T0 + 45_000);
+  });
+
+  it('re-reads only changed pull requests', async () => {
+    const { s, st, pr, counts } = setup();
+    await s.poll(null);
+    expect(counts.change).toBe(3);
+    st.prs = [pr(15), pr(16, '2026-12-14T12:00:05Z'), pr(17)];
+    await s.refresh();
+    expect(counts.change).toBe(4);
+  });
+
+  it('re-reads a pull request whose workflow run is newer', async () => {
+    const { s, st, counts } = setup();
+    await s.refresh();
+    st.runs = [{ head_branch: 'factory/issue-15', updated_at: '2026-12-14T12:00:00Z' }];
+    await s.refresh();
+    expect(counts.change).toBe(4);
+    await s.refresh();
+    expect(counts.change).toBe(4);
+  });
+
+  it('returns only differences since the cursor, and removed PRs', async () => {
+    const { s, st } = setup();
+    const first = await s.poll(null);
+    st.prs = st.prs.filter((p) => p.number !== 16);
+    await s.refresh();
+    const r = await s.poll(first.cursor);
+    expect(r).toMatchObject({ changed: [], removed: [16] });
+    expect(r.cursor).toBeGreaterThan(first.cursor);
+    expect(r.health).toBeDefined();
+    const again = await s.poll(r.cursor);
+    expect(again).toMatchObject({ changed: [], removed: [] });
+    expect(again.health).toBeUndefined();
+  });
+
+  it('re-reads closed changes on first refresh and when a PR leaves, not every tick', async () => {
+    const { s, st, counts } = setup();
+    await s.refresh();
+    await s.refresh();
+    await s.refresh();
+    expect(counts.closed).toBe(1);
+    st.prs = st.prs.slice(1);
+    await s.refresh();
+    expect(counts.closed).toBe(2);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    await s.refresh();
+    expect(counts.closed).toBe(3);
+  });
+
+  it('backs off 30, 60, 120, 240, 300 s when rate limited, then resumes', async () => {
+    const { s, st, delays } = setup();
+    await s.poll(null);
+    delays.length = 0;
+    st.fail = new GithubReadError(403, 'GitHub rate limit reached reading /x');
+    const hold = setInterval(() => void s.poll(null), 10_000);
+    await vi.advanceTimersByTimeAsync(30_000 + 60_000 + 120_000 + 240_000 + 300_000 + 300_000 + 15_000);
+    clearInterval(hold);
+    const backoffs = delays.filter((d) => d !== 15_000);
+    expect(backoffs.slice(0, 6)).toEqual([30_000, 60_000, 120_000, 240_000, 300_000, 300_000]);
+    expect(s.snapshot()).toMatchObject({ paused: true });
+    st.fail = null;
+    await s.refresh();
+    expect(s.snapshot()).toMatchObject({ paused: false, error: null });
+    st.fail = new GithubReadError(0, 'network');
+    delays.length = 0;
+    await s.poll(null);
+    await vi.advanceTimersByTimeAsync(0);
+    s.stop();
+  });
+
+  it('shows a one-line error for an unreadable repository and never the response body', async () => {
+    const { s, st } = setup();
+    st.fail = new GithubReadError(404, 'GitHub read of /repos/o/r failed with status 404');
+    const snap = await s.refresh();
+    expect(snap.error).toBe('Cannot read o/r: check the token has read access (HTTP 404)');
+    expect(snap.paused).toBe(false);
+    st.fail = new GithubReadError(0, 'fetch failed');
+    expect((await s.refresh()).paused).toBe(true);
+  });
+
+  it('reads the login and the default-branch config once', async () => {
+    const { s, counts, st } = setup();
+    await s.refresh();
+    await s.refresh();
+    expect(s.snapshot()).toMatchObject({ login: 'me', reviewers: ['iAveshh'] });
+    expect(counts.config).toBe(1);
+    st.head = 'sha2';
+    await s.refresh();
+    expect(counts.config).toBe(2);
+  });
+
+  it('a restarted view gets everything with a null cursor', async () => {
+    const { s } = setup();
+    await s.poll(null);
+    expect((await s.poll(null)).changed.length).toBe(3);
+  });
+});
