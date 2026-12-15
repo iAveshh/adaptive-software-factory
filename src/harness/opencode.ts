@@ -88,10 +88,13 @@ function redirectRules(): Rule[] {
   return rules;
 }
 
-/** The inline config of a local run: every `git push` form denied (a bare `git push` too: a trailing ` *` also matches it). */
-const LOCAL_PUSH_DENY = {
-  permissions: [{ action: 'shell', resource: 'git push *', effect: 'deny' }],
-  policies: [{ action: 'tool.use', resource: 'shell:git push *', effect: 'deny' }],
+/**
+ * The inline config of a local run: every `git push` form and every gh command denied (a bare command too: a trailing
+ * ` *` also matches it). gh would act with the member's own login, which can add approval labels.
+ */
+const LOCAL_DENY = {
+  permissions: [{ action: 'shell', resource: 'git push *', effect: 'deny' }, { action: 'shell', resource: 'gh *', effect: 'deny' }],
+  policies: [{ action: 'tool.use', resource: 'shell:git push *', effect: 'deny' }, { action: 'tool.use', resource: 'shell:gh *', effect: 'deny' }],
 };
 
 function validatePrefix(p: string): string {
@@ -204,8 +207,8 @@ export function renderOpencodeConfig(entry: AgentEntry, shellPrefixes: string[])
  * but no model and no provider pair, since the member signs in with their own provider and model.
  */
 export function opencodeLocalConfig(shellPrefixes: string[]): Record<string, unknown> {
-  const perms = permissions(shellPrefixes).filter((r) => !(r.action === 'shell' && r.effect === 'allow' && r.resource === 'git push origin HEAD'));
-  perms.push({ action: 'shell', resource: 'git push *', effect: 'deny' });
+  const perms = permissions(shellPrefixes).filter((r) => !(r.action === 'shell' && r.effect === 'allow' && (r.resource === 'git push origin HEAD' || r.resource.startsWith('gh '))));
+  perms.push({ action: 'shell', resource: 'git push *', effect: 'deny' }, { action: 'shell', resource: 'gh *', effect: 'deny' });
   const toolPolicies = policies(perms, '').filter((r) => r.action !== 'provider.use');
   return { update: 'disable', snapshots: false, share: 'disabled', permissions: perms, policies: toolPolicies };
 }
@@ -308,7 +311,7 @@ export const opencodeAdapter: HarnessAdapter = {
     // `git push origin HEAD`. A local run adds an inline config through OPENCODE_CONFIG_CONTENT (a variable the research
     // does not document) that denies every push form, as a permission and as a policy. Whether it is read, and that its
     // deny wins over the file's allow, is unproven; the local `run` command must also keep push out of the installed file.
-    if (opts.local) env['OPENCODE_CONFIG_CONTENT'] = JSON.stringify(LOCAL_PUSH_DENY);
+    if (opts.local) env['OPENCODE_CONFIG_CONTENT'] = JSON.stringify(LOCAL_DENY);
     return {
       command: 'opencode',
       args: ['run', '--standalone', '--format', 'json', ...model, prompt],

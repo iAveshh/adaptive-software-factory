@@ -35,9 +35,12 @@ export interface RunOptions {
   selfPath: string;
   /** The member's environment (default process.env). GH_TOKEN and GITHUB_TOKEN never reach the harness. */
   env?: NodeJS.ProcessEnv;
+  /** Minutes the agent may run (default 30); then its process group is killed and nothing is pushed. */
+  timeoutMinutes?: number;
 }
 
-export type SpawnHarness = (cmd: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<{ exitCode: number; stdout: string }>;
+/** Runs the harness; after `timeoutMs` its whole process group is killed and `timedOut` is true. */
+export type SpawnHarness = (cmd: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<{ exitCode: number; stdout: string; timedOut: boolean }>;
 
 export interface RunDeps {
   gh: LocalGithubClient;
@@ -87,18 +90,67 @@ function envRunner(env: NodeJS.ProcessEnv): CommandRunner {
     });
 }
 
-/** The harness streams to the terminal; its stdout is also kept, for the run's cost. */
+/**
+ * The harness streams to the terminal; its stdout is also kept, for the run's cost. It runs in its own process group
+ * (so a timeout kills everything it started) with no stdin (the prompt is an argument); Ctrl-C and SIGTERM to this
+ * command are passed on to that group.
+ */
 const spawnStreaming: SpawnHarness = (cmd, args, o) =>
   new Promise((resolve) => {
     let stdout = '';
-    const child = spawn(cmd, args, { cwd: o.cwd, env: o.env, stdio: ['inherit', 'pipe', 'inherit'] });
+    let timedOut = false;
+    const child = spawn(cmd, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'inherit'], detached: true });
+    const group = (sig: NodeJS.Signals): void => {
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, sig);
+      } catch {
+        /* gone */
+      }
+    };
+    const onSignal = (sig: NodeJS.Signals): void => group(sig);
+    process.on('SIGINT', onSignal);
+    process.on('SIGTERM', onSignal);
+    let hard: NodeJS.Timeout | undefined;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      group('SIGTERM');
+      hard = setTimeout(() => group('SIGKILL'), 5000);
+    }, o.timeoutMs);
     child.stdout.on('data', (d: Buffer) => {
       process.stdout.write(d);
       stdout += d.toString('utf8');
     });
-    child.on('error', (e) => resolve({ exitCode: 127, stdout: `spawn failed: ${e.message}` }));
-    child.on('close', (code) => resolve({ exitCode: code ?? 1, stdout }));
+    const done = (r: { exitCode: number; stdout: string }): void => {
+      clearTimeout(timer);
+      process.off('SIGINT', onSignal);
+      process.off('SIGTERM', onSignal);
+      // Whatever the agent left running in its group goes too.
+      group('SIGKILL');
+      if (hard !== undefined) clearTimeout(hard);
+      resolve({ ...r, timedOut });
+    };
+    child.on('error', (e) => done({ exitCode: 127, stdout: `spawn failed: ${e.message}` }));
+    child.on('close', (code) => done({ exitCode: code ?? 1, stdout }));
   });
+
+/** Opens the change's pull request and labels it factory:local; resolves to its number. */
+async function openPr(gh: LocalGithubClient, branch: string, base: string, id: string, issueNumber: number | null): Promise<number> {
+  let n: number;
+  try {
+    n = await gh.openPr({
+      head: branch, base, title: `Factory change ${id}`,
+      body: `Factory change ${id}${issueNumber === null ? '' : ` for #${issueNumber}`}. Local run. Evidence: factory-evidence/${id}/.`,
+    });
+  } catch (e) {
+    throw new Stop(`the pull request of ${id} could not be opened: ${firstLine(e)}`);
+  }
+  try {
+    await gh.addLabel(n, 'factory:local');
+  } catch (e) {
+    throw new Stop(`could not add the label factory:local to #${n}: ${firstLine(e)}`);
+  }
+  return n;
+}
 
 /** One refusal: a line for the member and the exit code. */
 class Stop extends Error {
@@ -224,7 +276,11 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // 5. The stage CI would run.
     const issue = /^issue-([0-9]+)$/.exec(id);
     const issueNumber = issue ? Number(issue[1]) : null;
-    const pr = await d.gh.prForBranch(branch);
+    let pr = await d.gh.prForBranch(branch);
+    // A pushed spec always has its pull request (an earlier run may have pushed it and then failed to open one).
+    if (pr === null && startRemote !== null && (await wt(['ls-tree', '--name-only', start, '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
+      pr = await openPr(d.gh, branch, defaultBranch, id, issueNumber);
+    }
     let st: Awaited<ReturnType<typeof localStage>>;
     try {
       st = await localStage({ git: wt, gh: d.gh, tip: start, base: baseSha, changeId: id, pr, config, evidenceDir: join(path, 'factory-evidence') });
@@ -275,8 +331,13 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     delete harnessEnv['GITHUB_TOKEN'];
     out(`Running ${st.stage} for ${id} with ${cli} ${version.found} in ${path}`);
     keepWorktree = true;
-    const result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv });
+    const minutes = o.timeoutMinutes ?? 30;
+    const result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000 });
     const kept = `the worktree is kept at ${path}`;
+    if (result.timedOut) {
+      out(`The worktree is kept at ${path}.`);
+      throw new Stop(`the agent did not finish within ${minutes} minutes; nothing was pushed`);
+    }
 
     // 10. The branch and the protected paths after the run.
     if (readConfig() !== configBefore) throw new Stop(`the git configuration of this repository changed during the run (check ${configFiles[0]}); nothing was pushed; ${kept}`);
@@ -330,16 +391,12 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     keepWorktree = o.keep;
 
-    // 13. The pull request, after the spec.
-    if (st.stage === 'draft-spec' && pr === null) {
+    // 13. The pull request, once a spec is on the branch (idempotent: only when there is none).
+    if (pr === null && (await wt(['ls-tree', '--name-only', 'HEAD', '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
       try {
-        const n = await d.gh.openPr({
-          head: branch, base: defaultBranch, title: `Factory change ${id}`,
-          body: `Factory change ${id}${issueNumber === null ? '' : ` for #${issueNumber}`}. Local run. Evidence: factory-evidence/${id}/.`,
-        });
-        await d.gh.addLabel(n, 'factory:local');
+        await openPr(d.gh, branch, defaultBranch, id, issueNumber);
       } catch (e) {
-        throw new Stop(`Pushed draft-spec for ${id}, but the pull request could not be opened or labelled: ${firstLine(e)}. Open it on GitHub with the label factory:local.`);
+        throw new Stop(`Pushed ${st.stage} for ${id}, but ${firstLine(e)}. Run again to open it.`);
       }
     }
 

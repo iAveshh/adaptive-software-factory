@@ -379,4 +379,11 @@ describe('opencodeLocalConfig', () => {
     expect(c.permissions).toContainEqual({ action: 'shell', resource: 'git push *', effect: 'deny' });
     expect(c.policies).toContainEqual({ action: 'tool.use', resource: 'shell:git push *', effect: 'deny' });
   });
+  it('allows no gh command and denies every one, as a permission and a policy', () => {
+    const c = opencodeLocalConfig([]) as { permissions: { action: string; resource: string; effect: string }[]; policies: { resource: string; effect: string }[] };
+    expect(c.permissions.filter((r) => r.effect === 'allow' && /^gh /.test(r.resource))).toEqual([]);
+    expect(c.policies.filter((r) => r.effect === 'allow' && /^shell:gh /.test(r.resource))).toEqual([]);
+    expect(c.permissions[c.permissions.length - 1]).toEqual({ action: 'shell', resource: 'gh *', effect: 'deny' });
+    expect(c.policies).toContainEqual({ action: 'tool.use', resource: 'shell:gh *', effect: 'deny' });
+  });
 });

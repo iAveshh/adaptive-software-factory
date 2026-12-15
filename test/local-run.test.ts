@@ -287,6 +287,40 @@ git -C "$DIR/work" push -q origin main:refs/heads/${BR}`);
     expect(s.worktrees()).toEqual([]);
   }, 60_000);
 
+  it('opens the missing pull request of a pushed spec, labels it, and stops at the gate', async () => {
+    const s = scenario('pr-retry', DRAFT_SPEC);
+    // An earlier run pushed the spec, but opening the pull request failed.
+    sh(s.work, `git switch -q -c ${BR} && mkdir -p factory-evidence/${ID} && echo '{"factoryVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > factory-evidence/${ID}/meta.json && echo '# Spec' > factory-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
+    const gh = fakeGh();
+    const r = await run(s, {}, gh);
+    expect(r.code, r.err).toBe(0);
+    expect(gh.calls).toContain(`openPr ${BR} main Factory change ${ID}`);
+    expect(gh.calls).toContain('addLabel 7 factory:local');
+    expect(r.out).toContain('Nothing to run: issue-1 is at await-spec-approval.');
+    expect(s.ran()).toBe(false);
+    // With the pull request open, nothing is opened again.
+    const again = fakeGh({ pr: 7 });
+    await run(s, {}, again);
+    expect(again.calls.filter((c) => c.startsWith('openPr'))).toEqual([]);
+  }, 60_000);
+
+  it('stops an agent that does not finish in time: kills its process group, pushes nothing, keeps the worktree', async () => {
+    const s = scenario('timeout', `sleep 30 &
+echo $! > "$DIR/child"
+sleep 30`);
+    const started = Date.now();
+    const r = await run(s, { timeoutMinutes: 0.03 });
+    expect(Date.now() - started).toBeLessThan(20_000);
+    expect(r.code).toBe(1);
+    expect(r.err.trim()).toBe('the agent did not finish within 0.03 minutes; nothing was pushed');
+    expect(s.worktrees()).toHaveLength(1);
+    expect(r.out).toContain(`The worktree is kept at ${join(s.tmp, s.worktrees()[0]!)}.`);
+    expect(s.remoteTip(BR)).toBeNull();
+    const child = Number(readFileSync(join(s.dir, 'child'), 'utf8'));
+    await new Promise((res) => setTimeout(res, 300));
+    expect(() => process.kill(child, 0)).toThrow();
+  }, 60_000);
+
   it('does not run a local build twice before CI has tested it', async () => {
     const s = scenario('waiting', DRAFT_SPEC);
     const later = '2099-01-01T00:00:00Z';

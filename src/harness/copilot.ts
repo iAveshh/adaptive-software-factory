@@ -131,8 +131,9 @@ export const copilotAdapter: HarnessAdapter = {
   },
 
   headless(prompt, opts) {
-    const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW) : BASE_ALLOWED;
-    const denied = opts.local ? [...DENIED, 'shell(git push:*)'] : DENIED;
+    // A local run: no push and no gh (it would act with the member's own login, which can add approval labels).
+    const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW && !r.startsWith('shell(gh ')) : BASE_ALLOWED;
+    const denied = opts.local ? [...DENIED, 'shell(git push:*)', 'shell(gh:*)'] : DENIED;
     const allowed = [...base, ...(opts.allowedShellPrefixes ?? []).map((p) => `shell(${validatePrefix(p)}:*)`)];
     // `--trust-folder` is deliberately NOT passed: it would admit workspace hooks, MCP servers and plugins, which
     // the agent can write. No max-turns or budget flag is documented (UNVERIFIED(cp-no-budget-flag)), so none is passed; the workflow's

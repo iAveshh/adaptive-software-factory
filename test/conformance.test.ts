@@ -562,6 +562,31 @@ describe('local mode', () => {
     expect(Object.keys(h.env)).not.toEqual(expect.arrayContaining(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'OPENROUTER_API_KEY']));
     expect(h.args.join(' ')).not.toContain('--secret-env-vars');
   });
+  /** The allow and deny rules of a headless run, as text, per harness (OpenCode's local rules travel in the env). */
+  const rules = (id: (typeof IMPLEMENTED_HARNESSES)[number], local: boolean): { allow: string[]; deny: string[] } => {
+    const h = getAdapter(id).headless('P', { cwd: '.', advisorEnabled: false, local });
+    const flag = (f: string): string[] => (h.args.includes(f) ? h.args[h.args.indexOf(f) + 1]!.split(',') : []);
+    if (id === 'claude-code') return { allow: flag('--allowedTools'), deny: flag('--disallowedTools') };
+    if (id === 'copilot') return { allow: flag('--allow-tool'), deny: flag('--deny-tool') };
+    const c = JSON.parse(h.env['OPENCODE_CONFIG_CONTENT'] ?? '{"permissions":[],"policies":[]}') as { permissions: Obj[]; policies: Obj[] };
+    const all: Obj[] = [...c.permissions.map((r): Obj => ({ ...r, resource: `${r['action']}:${r['resource']}` })), ...c.policies];
+    return { allow: all.filter((r) => r['effect'] === 'allow').map((r) => String(r['resource'])), deny: all.filter((r) => r['effect'] === 'deny').map((r) => String(r['resource'])) };
+  };
+  const GH_DENY: Record<string, string[]> = { 'claude-code': ['Bash(gh *)'], copilot: ['shell(gh:*)'], opencode: ['shell:gh *'] };
+  it.each(IMPLEMENTED_HARNESSES)('%s local mode allows no gh command and denies every one', (id) => {
+    const r = rules(id, true);
+    expect(r.allow.filter((a) => /\bgh /.test(a) || /\(gh[ :]/.test(a))).toEqual([]);
+    for (const d of GH_DENY[id]!) expect(r.deny).toContain(d);
+  });
+  it('CI mode still allows the gh calls the skills make (claude-code, copilot)', () => {
+    expect(rules('claude-code', false).allow).toContain('Bash(gh pr comment *)');
+    expect(rules('copilot', false).allow).toContain('shell(gh pr comment:*)');
+    expect(rules('claude-code', false).deny).not.toContain('Bash(gh *)');
+    expect(rules('copilot', false).deny).not.toContain('shell(gh:*)');
+  });
+  it('AGENTS.md tells a local run not to run gh', () => {
+    expect(core.agentsMd).toContain('In a local run the factory reads GitHub for you; do not run gh.');
+  });
   it.each(IMPLEMENTED_HARNESSES)('%s CI mode is unchanged by the local option', (id) => {
     const a = getAdapter(id);
     expect(a.headless('P', { cwd: '.', advisorEnabled: true, local: false })).toEqual(a.headless('P', { cwd: '.', advisorEnabled: true }));

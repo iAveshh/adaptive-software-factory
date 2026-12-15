@@ -27,6 +27,16 @@ describe('parse positionals', () => {
   });
 });
 
+describe('factory run --timeout', () => {
+  it('is a positive number of minutes, 30 by default', async () => {
+    const { parseTimeout } = await import('../src/cli/run.js');
+    expect(parseTimeout(undefined)).toBe(30);
+    expect(parseTimeout('5')).toBe(5);
+    expect(() => parseTimeout('0')).toThrow('--timeout');
+    expect(() => parseTimeout('abc')).toThrow('--timeout');
+  });
+});
+
 describe('factory run --repo default', () => {
   it('reads owner/name from a GitHub origin URL only', async () => {
     const { repoFromUrl } = await import('../src/cli/run.js');

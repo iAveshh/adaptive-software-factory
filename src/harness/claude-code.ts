@@ -113,8 +113,10 @@ export const claudeCodeAdapter: HarnessAdapter = {
   },
 
   headless(prompt, opts) {
-    const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW) : BASE_ALLOWED;
-    const denied = opts.local ? [...DENIED, 'Bash(git push*)'] : DENIED;
+    // A local run: no push (the factory pushes) and no gh at all. gh would act with the member's own login, which can
+    // add approval labels; the ticket is in factory-work/ticket.md and the factory reads GitHub itself.
+    const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW && !r.startsWith('Bash(gh ')) : BASE_ALLOWED;
+    const denied = opts.local ? [...DENIED, 'Bash(git push*)', 'Bash(gh *)'] : DENIED;
     const allowed = [...base, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
     const args = [
       '-p', prompt,

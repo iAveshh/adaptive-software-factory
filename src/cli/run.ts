@@ -10,6 +10,14 @@ export function repoFromUrl(url: string): string | null {
   return m ? m[1]! : null;
 }
 
+/** --timeout: minutes the agent may run, a positive number (30 by default). */
+export function parseTimeout(v: unknown): number {
+  if (v === undefined) return 30;
+  const n = typeof v === 'string' && /^[0-9]+(\.[0-9]+)?$/.test(v) ? Number(v) : NaN;
+  if (!(n > 0)) throw new UsageError('--timeout must be a positive number of minutes');
+  return n;
+}
+
 /** `factory run <change-id>` or `factory run --issue <n>`, options --harness, --keep, --repo. */
 export async function runCmd(argv: string[]): Promise<number> {
   const { values: v, positional } = parseWithPositional(argv, {
@@ -17,14 +25,16 @@ export async function runCmd(argv: string[]): Promise<number> {
     harness: { type: 'string' },
     keep: { type: 'boolean' },
     repo: { type: 'string' },
+    timeout: { type: 'string' },
   });
+  const timeoutMinutes = parseTimeout(v['timeout']);
   let changeId: string;
   if (typeof v['issue'] === 'string') {
     if (positional !== undefined) throw new UsageError('give either a change id or --issue, not both');
     if (!/^[1-9][0-9]*$/.test(v['issue'])) throw new UsageError('--issue must be a positive integer');
     changeId = `issue-${v['issue']}`;
   } else {
-    if (positional === undefined) throw new UsageError('usage: factory run <change-id> | --issue <n> [--harness <id>] [--keep] [--repo <owner/name>]');
+    if (positional === undefined) throw new UsageError('usage: factory run <change-id> | --issue <n> [--harness <id>] [--keep] [--timeout <minutes>] [--repo <owner/name>]');
     changeId = positional;
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(changeId) || changeId.endsWith('.lock') || changeId.includes('..')) throw new UsageError(`invalid change id "${changeId}"`);
@@ -42,7 +52,7 @@ export async function runCmd(argv: string[]): Promise<number> {
   }
   return runLocal(
     {
-      changeId, repo, cwd: process.cwd(), keep: v['keep'] === true, selfPath: resolve(process.argv[1] ?? ''),
+      changeId, repo, cwd: process.cwd(), keep: v['keep'] === true, timeoutMinutes, selfPath: resolve(process.argv[1] ?? ''),
       ...(typeof v['harness'] === 'string' ? { harness: v['harness'] } : {}),
     },
     { gh },
