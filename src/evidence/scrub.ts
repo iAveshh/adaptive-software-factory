@@ -6,12 +6,8 @@ const TOKEN_PATTERNS: RegExp[] = [
   /AKIA[0-9A-Z]{16}/g,
 ];
 
-// Credential-shaped value of an Authorization header, plain or JSON form: an optional scheme word (kept) and a token of
-// 8+ characters without spaces that ends the value. A value of ordinary words ("Authorization: requests without a
-// token are rejected") is prose, not a credential, and stays.
-const AUTH_HEADER = /("?Authorization"?\s*[:=]\s*"?(?:[A-Za-z]+[ \t]+)?)[A-Za-z0-9._~+/=-]{8,}(?=[ \t]*(?:["',;\r\n]|$))/gi;
-// A header value in which something was hidden and more of the credential follows the mark: the whole value goes.
-const AUTH_HEADER_AFTER_HIDDEN = /("?Authorization"?\s*[:=]\s*"?)[^\r\n"',]*\[REDACTED\][A-Za-z0-9._~+/=-][^\r\n"',]*/gi;
+// Whole value of an Authorization header, plain or JSON form.
+const AUTH_HEADER = /("?Authorization"?\s*[:=]\s*"?)[^\r\n"',]+/gi;
 // Credential after a scheme word in any context; the scheme word is kept.
 const SCHEME_CRED = /(\b(?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
 
@@ -56,7 +52,7 @@ function hide(text: string, ranges: [number, number][], from: number): string {
   out += text.slice(at);
   // Once more over the result: a header value ends at a quote, comma or newline, and a secret holding one (now hidden)
   // would otherwise leave what follows it.
-  for (const re of [AUTH_HEADER, AUTH_HEADER_AFTER_HIDDEN, SCHEME_CRED]) out = out.replace(re, '$1[REDACTED]');
+  for (const re of [AUTH_HEADER, SCHEME_CRED]) out = out.replace(re, '$1[REDACTED]');
   return out;
 }
 

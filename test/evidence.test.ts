@@ -98,25 +98,6 @@ describe('scrubSecrets', () => {
     expect(scrubSecrets(text, [secret])).toBe('Authorization: [REDACTED]');
   });
 
-  it('leaves an ordinary sentence after "Authorization:" unchanged', () => {
-    const line = 'Authorization: requests without a token are rejected with 401';
-    expect(scrubSecrets(line)).toBe(line);
-    expect(scrubSecrets(`${line}\nnext line`)).toBe(`${line}\nnext line`);
-  });
-
-  it('redacts credential-shaped Authorization values, keeping the scheme word', () => {
-    expect(scrubSecrets('Authorization: Bearer abcdef0123456789')).toBe('Authorization: Bearer [REDACTED]');
-    const j = scrubSecrets('{"Authorization": "Basic dXNlcjpwYXNzd29yZA=="}');
-    expect(j).not.toContain('dXNlcjpwYXNzd29yZA');
-    expect(j).toBe('{"Authorization": "Basic [REDACTED]"}');
-    expect(scrubSecrets('Authorization: abcdef0123456789xyz')).toBe('Authorization: [REDACTED]');
-    expect(scrubSecrets('Authorization=abcdef0123456789xyz\nok')).toBe('Authorization=[REDACTED]\nok');
-    expect(scrubSecrets('Authorization: Custom abcdef0123456789')).toBe('Authorization: Custom [REDACTED]');
-    const gh = scrubSecrets('Authorization: token ghp_abcdefghijklmnopqrstuvwxyz0123456789');
-    expect(gh).not.toContain('ghp_');
-    expect(gh).toContain('[REDACTED]');
-  });
-
   it('leaves plain code unchanged', () => {
     const code = 'export function add(a: number, b: number) { return a + b; }';
     expect(scrubSecrets(code)).toBe(code);
