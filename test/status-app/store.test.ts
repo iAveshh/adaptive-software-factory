@@ -481,17 +481,20 @@ describe('withLocal', () => {
     expect(out.timeline.find((e) => e.row === 'build')!.agent.length).toBe(1);
   });
 
+  const SOON = Date.parse('2026-12-14T12:00:00Z');
   it('a done record newer than the last CI run turns waiting-local into agent-ci since its last update', () => {
-    const fresh = withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: '2026-12-14T11:30:00Z' }), rec({ state: 'done', stage: 'build', updatedAt: '2026-12-14T12:59:00+01:00' }));
+    const fresh = withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: '2026-12-14T11:30:00Z' }), rec({ state: 'done', stage: 'build', updatedAt: '2026-12-14T12:59:00+01:00' }), SOON);
     expect(fresh.current).toEqual({ kind: 'agent-ci', since: '2026-12-14T11:59:00.000Z' });
     // No CI run at all: the same.
-    expect(withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: null }), rec({ state: 'done', stage: 'build' })).current.kind).toBe('agent-ci');
+    expect(withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: null }), rec({ state: 'done', stage: 'build' }), SOON).current.kind).toBe('agent-ci');
+    // A record 5 minutes old or more (or a skewed clock): GitHub's view stands.
+    expect(withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: null }), rec({ state: 'done', stage: 'build' }), Date.parse('2026-12-14T12:04:00Z')).current.kind).toBe('waiting-local');
     // A run started after the record's last update: CI has checked it; GitHub's view stands.
-    const checked = withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: '2026-12-14T12:00:00Z' }), rec({ state: 'done', stage: 'build' }));
+    const checked = withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: '2026-12-14T12:00:00Z' }), rec({ state: 'done', stage: 'build' }), SOON);
     expect(checked.current).toEqual(v().current);
     // Only a waiting-local view changes.
     const waiting = v({ stage: 'await-review', status: 'waiting', timeline: rows('verify'), current: { kind: 'waiting', since: '2026-12-14T11:00:00Z' }, lastRunAt: null });
-    expect(withLocal(waiting, rec({ state: 'done', stage: 'build' })).current).toEqual(waiting.current);
+    expect(withLocal(waiting, rec({ state: 'done', stage: 'build' }), SOON).current).toEqual(waiting.current);
     // A done record whose last update does not parse is ignored entirely.
     const base = v({ lastRunAt: null });
     expect(withLocal(base, rec({ state: 'done', updatedAt: 'SECRET-TIME' }))).toBe(base);

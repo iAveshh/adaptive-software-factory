@@ -62,6 +62,9 @@ function rowOfStage(stage: string): Row | null {
   return Object.hasOwn(ROW_OF_STAGE, stage) ? ROW_OF_STAGE[stage as ViewStage] : null;
 }
 
+/** How long after a local run's last update CI is taken to be about to check it. */
+const JUST_PUSHED_MS = 5 * 60_000;
+
 /** A time from the progress file, rewritten as our own ISO string (the file is written by the local agent's process); null when it does not parse. */
 function isoTime(s: string): string | null {
   const n = Date.parse(s);
@@ -77,7 +80,7 @@ function isoTime(s: string): string | null {
  * No text from the record reaches the view: its times are re-written from parsed values (a record whose times do not
  * parse is ignored), its stage only selects a row, and its latest line is never copied.
  */
-export function withLocal(v: ChangeView, r: ProgressRecord | undefined): ChangeView {
+export function withLocal(v: ChangeView, r: ProgressRecord | undefined, now: number = Date.now()): ChangeView {
   if (r === undefined) return v;
   const startedAt = isoTime(r.startedAt);
   const updatedAt = isoTime(r.updatedAt);
@@ -97,8 +100,10 @@ export function withLocal(v: ChangeView, r: ProgressRecord | undefined): ChangeV
     const row = rowOfStage(r.stage) ?? v.timeline.find((e) => e.state === 'current')?.row ?? null;
     if (row === null) return v;
     const span = { from: startedAt, to: updatedAt };
-    // Just pushed: GitHub's view waits for a local run, but the run is done and CI (no run started since) is about to check it.
-    const pushedSinceLastRun = v.lastRunAt == null || Number.isNaN(Date.parse(v.lastRunAt)) || Date.parse(updatedAt) > Date.parse(v.lastRunAt);
+    // Just pushed: GitHub's view waits for a local run, but the run is done and CI (no run started since) is about to
+    // check it. Only a recent record counts, so a skewed clock cannot pin the change at agent-ci.
+    const recent = now - Date.parse(updatedAt) < JUST_PUSHED_MS;
+    const pushedSinceLastRun = recent && (v.lastRunAt == null || Number.isNaN(Date.parse(v.lastRunAt)) || Date.parse(updatedAt) > Date.parse(v.lastRunAt));
     return {
       ...v,
       ...(v.current.kind === 'waiting-local' && pushedSinceLastRun ? { current: { kind: 'agent-ci' as const, since: updatedAt } } : {}),
@@ -198,7 +203,7 @@ export function createStore(o: {
     const next = new Map<number, string>();
     for (const [pr, raw] of read) {
       const r = byId.get(raw.id);
-      const view = withLocal(raw, r);
+      const view = withLocal(raw, r, now());
       // Only a record the overlay accepted gives a line.
       if (r?.state === 'running' && r.latestLine && view !== raw) next.set(pr, r.latestLine);
       const last = views.get(pr);
