@@ -3,25 +3,13 @@ import { join } from 'node:path';
 import { writeEvidence } from '../evidence/folder.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
-import { verifyEvidence } from '../evidence/verify.js';
-import { requiredGates, type RunFacts } from '../gates/gates.js';
 import { getAdapter } from '../harness/index.js';
 import { readFromFile } from './input.js';
 import { spawnRunner } from './runner.js';
 import { raiseOnly } from '../risk/tier.js';
-import { reviewApproved, type GithubClient } from '../github/client.js';
-import type { FactoryConfig, Tier } from '../config/schema.js';
-import type { EvidenceFolder } from '../evidence/folder.js';
+import { deriveFacts, later, type FactsInput } from '../gates/facts.js';
 import { ghClient as ghClientFor } from './stage.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, parseTier, required, requireInitialised, tierFromMeta, UsageError } from './context.js';
-
-function nonBlank(path: string): boolean {
-  try {
-    return existsSync(path) && statSync(path).size > 0 && readFileSync(path, 'utf8').trim() !== '';
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Last-modified time of spec/plan: the last commit's committer date, or the later of that and the file mtime when
@@ -52,67 +40,6 @@ function isoFlag(v: Record<string, unknown>, name: string): string | undefined {
   if (x === undefined) return undefined;
   if (typeof x !== 'string' || Number.isNaN(Date.parse(x))) throw new UsageError(`--${name} must be an ISO timestamp`);
   return new Date(Date.parse(x)).toISOString();
-}
-
-function later(a: string | undefined, b: string | undefined): string | undefined {
-  if (a === undefined) return b;
-  if (b === undefined) return a;
-  return Date.parse(a) >= Date.parse(b) ? a : b;
-}
-
-export interface FactsInput {
-  folder: EvidenceFolder;
-  /** The effective tier (already raised over meta.json's). */
-  tier: Tier;
-  config: FactoryConfig;
-  /** Trusted: the newest Factory-Verified-Code trailer equals the CODE SIG of the tip. */
-  codeVerified: boolean;
-  specUpdatedAt?: string | undefined;
-  planUpdatedAt?: string | undefined;
-  /** Trusted: when the current code was verified (verified_since). */
-  codeVerifiedAt?: string | undefined;
-  /** With a PR: the review state, counting only reviews on commits whose CODE SIG equals the tip's. */
-  review?: { gh: GithubClient; pr: number; currentCommits: ReadonlySet<string> } | undefined;
-}
-
-/** The run facts from the evidence folder and the trusted inputs (shared by `facts` and the local run). */
-export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
-  const p = (n: string): string => join(o.folder.root, n);
-  let deployed = false;
-  try {
-    deployed = (JSON.parse(readFileSync(p('deploy.json'), 'utf8')) as { success?: unknown } | null)?.success === true;
-  } catch {
-    /* missing or unreadable: not deployed */
-  }
-  const facts: RunFacts = {
-    specDrafted: nonBlank(p('spec.md')),
-    planDrafted: nonBlank(p('plan.md')),
-    built: nonBlank(p('test-output.txt')),
-    // codeVerified (workflow, trusted): the newest Factory-Verified-Code trailer on the remote branch equals the
-    // CODE SIG of its tip, i.e. this exact code passed a trusted verify-stage test run. Evidence files alone never
-    // suffice: without the flag, verified is false (fail closed).
-    verified: verifyEvidence(o.folder, o.tier, requiredGates(o.config, o.tier), { exclude: ['deploy.json'] }).complete && o.codeVerified,
-    deployed,
-  };
-  if (o.specUpdatedAt !== undefined) facts.specUpdatedAt = o.specUpdatedAt;
-  if (o.planUpdatedAt !== undefined) facts.planUpdatedAt = o.planUpdatedAt;
-  if (o.codeVerifiedAt !== undefined) facts.deployUpdatedAt = o.codeVerifiedAt;
-  if (o.review !== undefined) {
-    const { gh, pr, currentCommits } = o.review;
-    // Trusted review state for the high-tier human reviewer (A4): only configured, non-bot reviewers count.
-    facts.reviewApproved = reviewApproved(await gh.reviews(pr), o.config.reviewers, currentCommits);
-    // Durable fail-closed revocation (m-1): every approval older than the newest workflow revocation comment is stale,
-    // whatever happened to the labels. A read failure throws (fail closed).
-    const rev = (await gh.revocations(pr)).map((t) => new Date(Date.parse(t)).toISOString()).sort();
-    const newest = rev[rev.length - 1];
-    if (newest !== undefined) {
-      facts.specUpdatedAt = later(facts.specUpdatedAt, newest);
-      facts.planUpdatedAt = later(facts.planUpdatedAt, newest);
-      // Only raise an existing verification time: a revocation alone must not make a deploy approvable.
-      if (facts.deployUpdatedAt !== undefined) facts.deployUpdatedAt = later(facts.deployUpdatedAt, newest);
-    }
-  }
-  return facts;
 }
 
 export async function factsCmd(argv: string[]): Promise<number> {

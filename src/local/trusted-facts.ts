@@ -10,9 +10,9 @@ import { join } from 'node:path';
 import type { FactoryConfig, Tier } from '../config/schema.js';
 import type { EvidenceFolder } from '../evidence/folder.js';
 import { nextStage, requiredGates, type RunFacts, type Stage } from '../gates/gates.js';
-import { approvalsFromEvents, authorisedApprovals, WORKFLOW_BOT, type GithubClient } from '../github/client.js';
+import { approvalsFromEvents, authorisedApprovals, WORKFLOW_BOT, type GithubClient, type Review } from '../github/client.js';
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
-import { deriveFacts } from '../cli/facts.js';
+import { deriveFacts } from '../gates/facts.js';
 
 /** Runs git with these arguments in the repository; resolves to stdout, rejects on a non-zero exit. */
 export type Git = (args: string[]) => Promise<string>;
@@ -20,17 +20,25 @@ export type Git = (args: string[]) => Promise<string>;
 /** The factory record files (the workflow's RECORD_NAMES): excluded from the CODE SIG. */
 export const RECORD_NAMES: readonly string[] = ['meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json', 'deploy.json'];
 
+/** codeSig cannot reproduce the shell's bytes: a path name of the commit is not UTF-8. */
+class UndecodablePaths extends Error {
+  constructor(commit: string) {
+    super(`${commit}: a path name is not UTF-8; its code signature cannot be computed`);
+  }
+}
+
 const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * CODE SIG of a commit (as code_sig): sha256 hex of `git ls-tree -r -z <commit>` without the records of regular
  * non-executable files named in RECORD_NAMES directly in factory-evidence/<changeId>/. Throws when the commit is not
- * readable. Paths are handled as the Git callback decodes them (UTF-8): a non-UTF-8 path name gives a different sig
- * than the shell's, i.e. "not verified" (fail closed).
+ * readable, and when the listing holds U+FFFD: the Git callback decodes stdout as UTF-8, so a path name that is not
+ * UTF-8 could not be hashed byte-for-byte as the shell does (verifiedAt treats it as not verified).
  */
 export async function codeSig(git: Git, commit: string, changeId: string): Promise<string> {
   await git(['cat-file', '-e', `${commit}^{commit}`]);
   const out = await git(['ls-tree', '-r', '-z', commit]);
+  if (out.includes('\uFFFD')) throw new UndecodablePaths(commit);
   const record = new RegExp(`^100644 blob [0-9a-f]+\\tfactory-evidence/${reEscape(changeId)}/(${RECORD_NAMES.map(reEscape).join('|')})$`);
   const records = out.split('\0');
   if (records[records.length - 1] === '') records.pop();
@@ -101,7 +109,13 @@ async function verifiedSince(git: Git, tip: string, sig: string): Promise<string
  * codeSig(tip); `at` is when that code became verified (null when not verified or unknown).
  */
 export async function verifiedAt(git: Git, tip: string, changeId: string): Promise<{ verified: boolean; at: string | null }> {
-  const sig = await codeSig(git, tip, changeId);
+  let sig: string;
+  try {
+    sig = await codeSig(git, tip, changeId);
+  } catch (e) {
+    if (e instanceof UndecodablePaths) return { verified: false, at: null };
+    throw e;
+  }
   if ((await verifiedTrailer(git, tip)) !== sig) return { verified: false, at: null };
   return { verified: true, at: await verifiedSince(git, tip, sig) };
 }
@@ -131,27 +145,33 @@ function metaTier(folder: EvidenceFolder): Tier {
 /**
  * As effective_tier (`classify --pr --issue --floor <meta tier>`): the PR's changed paths, its current and ever-added
  * labels, and the issue's labels. Without a PR the branch's own changed paths (base...tip) stand in for the PR diff
- * (the workflow has no paths then; this only ever raises the tier). Does not rewrite meta.json.
+ * (the workflow has no paths then; the diff only ever raises the tier over the no-paths result). Does not rewrite
+ * meta.json.
  */
 async function effectiveTier(o: { git: Git; gh: GithubClient; tip: string; base: string; changeId: string; pr: number | null; config: FactoryConfig; folder: EvidenceFolder }): Promise<Tier> {
-  let changedPaths: string[];
+  let changedPaths: string[] = [];
   let labels: string[] = [];
   if (o.pr !== null) {
     changedPaths = await o.gh.changedPaths(o.pr);
     const added = (await o.gh.labelEvents(o.pr)).filter((e) => e.action === 'labeled').map((e) => e.label);
     labels = [...new Set([...(await o.gh.labels(o.pr)), ...added])];
-  } else {
-    changedPaths = (await o.git(['diff', '--name-only', '-z', `${o.base}...${o.tip}`])).split('\0').filter(Boolean);
   }
   const issue = /^issue-([0-9]+)$/.exec(o.changeId);
   if (issue) labels = [...new Set([...labels, ...(await o.gh.issueLabels(Number(issue[1])))])];
-  return raiseOnly(classifyRisk(o.config, { changedPaths, labels }), metaTier(o.folder));
+  let tier = classifyRisk(o.config, { changedPaths, labels });
+  if (o.pr === null) {
+    // The workflow's classify has no paths here; the diff paths may only raise that (a low rule must not lower it).
+    const diff = (await o.git(['diff', '--name-only', '-z', `${o.base}...${o.tip}`])).split('\0').filter(Boolean);
+    tier = raiseOnly(tier, classifyRisk(o.config, { changedPaths: diff, labels }));
+  }
+  return raiseOnly(tier, metaTier(o.folder));
 }
 
 /** As review_commits: the PR review commits that are readable here and whose CODE SIG equals the tip's. */
-async function reviewCommits(git: Git, gh: GithubClient, pr: number, tipSig: string, changeId: string): Promise<Set<string>> {
+async function reviewCommits(git: Git, reviews: Review[], tipSig: string | null, changeId: string): Promise<Set<string>> {
   const out = new Set<string>();
-  const ids = new Set((await gh.reviews(pr)).map((r) => r.commitId).filter((c): c is string => typeof c === 'string' && /^[0-9a-f]{40}$/.test(c)));
+  if (tipSig === null) return out;
+  const ids = new Set(reviews.map((r) => r.commitId).filter((c): c is string => typeof c === 'string' && /^[0-9a-f]{40}$/.test(c)));
   for (const c of ids) {
     try {
       if ((await codeSig(git, c, changeId)) === tipSig) out.add(c);
@@ -162,10 +182,35 @@ async function reviewCommits(git: Git, gh: GithubClient, pr: number, tipSig: str
   return out;
 }
 
+const MAX_SPEC_PLAN = 5242880;
+
+/** As spec_plan_ok: spec.md / plan.md on tip, when present, are regular files (100644/100755 blobs) of at most 5 MiB. */
+async function specPlanOk(git: Git, tip: string, changeId: string): Promise<void> {
+  for (const n of ['spec.md', 'plan.md']) {
+    const meta = (await git(['ls-tree', tip, '--', `factory-evidence/${changeId}/${n}`])).trim();
+    if (meta === '') continue;
+    const [mode, type, blob] = meta.split('\t')[0]!.split(' ');
+    if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) throw new Error(`${n} on ${tip} is not a regular file`);
+    if (Number((await git(['cat-file', '-s', blob!])).trim()) > MAX_SPEC_PLAN) throw new Error(`${n} on ${tip} is larger than 5 MiB`);
+  }
+}
+
+/** The evidence is read from the work tree but its times from commits: the work tree must be tip, unmodified. */
+async function atTip(git: Git, tip: string, changeId: string): Promise<void> {
+  const head = (await git(['rev-parse', 'HEAD'])).trim();
+  const want = (await git(['rev-parse', `${tip}^{commit}`])).trim();
+  if (head !== want) throw new Error(`the work tree is not at ${tip} (HEAD is ${head})`);
+  if ((await git(['status', '--porcelain', '--', `factory-evidence/${changeId}`])).trim() !== '') {
+    throw new Error(`factory-evidence/${changeId} has uncommitted changes`);
+  }
+}
+
 /**
  * The stage CI would run next for this change at `tip`: the effective tier, the trusted facts (as compute_facts, with
  * the code verification, spec/plan and verification times from git) and the authorised gate approvals of the PR
- * (none without a PR), fed to nextStage. `evidenceDir` is the work tree's factory-evidence folder at `tip`.
+ * (none without a PR), fed to nextStage. `evidenceDir` is the factory-evidence folder of the work tree `git` runs in,
+ * which must be checked out at `tip` with no uncommitted evidence changes (throws otherwise, and when spec.md or
+ * plan.md on tip is not a regular file of at most 5 MiB, as the workflow stops).
  */
 export async function localStage(o: {
   git: Git;
@@ -178,8 +223,9 @@ export async function localStage(o: {
   evidenceDir: string;
 }): Promise<{ stage: Stage; tier: Tier; facts: RunFacts }> {
   const folder: EvidenceFolder = { root: join(o.evidenceDir, o.changeId), changeId: o.changeId };
+  await atTip(o.git, o.tip, o.changeId);
+  await specPlanOk(o.git, o.tip, o.changeId);
   const tier = await effectiveTier({ ...o, folder });
-  const tipSig = await codeSig(o.git, o.tip, o.changeId);
   const code = await verifiedAt(o.git, o.tip, o.changeId);
   const facts = await deriveFacts({
     folder,
@@ -189,7 +235,14 @@ export async function localStage(o: {
     specUpdatedAt: (await pathTime(o.git, o.tip, o.changeId, 'spec.md')) ?? undefined,
     planUpdatedAt: (await pathTime(o.git, o.tip, o.changeId, 'plan.md')) ?? undefined,
     codeVerifiedAt: code.at ?? undefined,
-    review: o.pr === null ? undefined : { gh: o.gh, pr: o.pr, currentCommits: await reviewCommits(o.git, o.gh, o.pr, tipSig, o.changeId) },
+    review: o.pr === null ? undefined : await (async () => {
+      const reviews = await o.gh.reviews(o.pr!);
+      const tipSig = await codeSig(o.git, o.tip, o.changeId).catch((e: unknown) => {
+        if (e instanceof UndecodablePaths) return null;
+        throw e;
+      });
+      return { gh: o.gh, pr: o.pr!, reviews, currentCommits: await reviewCommits(o.git, reviews, tipSig, o.changeId) };
+    })(),
   });
   const approvals = o.pr === null ? [] : await authorisedApprovals(approvalsFromEvents(await o.gh.labelEvents(o.pr)), (l) => o.gh.permission(l));
   const stage = nextStage(requiredGates(o.config, tier), approvals, [WORKFLOW_BOT], facts, tier, o.config.deploy.approval);

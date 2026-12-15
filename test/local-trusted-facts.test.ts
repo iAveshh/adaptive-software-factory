@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -60,7 +60,7 @@ function shell(command: string, tip?: string): string {
     `ID='${ID}'`,
     'EV="factory-evidence/$ID"',
     rec![0].trim(),
-    ...['code_sig', 'verified_trailer', 'verified_since', 'path_time'].map((n) => fragment(script, n)),
+    ...['code_sig', 'verified_trailer', 'verified_since', 'path_time', 'spec_plan_ok'].map((n) => fragment(script, n)),
     command,
   ].join('\n');
   // As the workflow's $(...): trailing newlines stripped.
@@ -105,6 +105,15 @@ describe('codeSig', () => {
     expect(await codeSig(git, c4, ID)).not.toBe(await codeSig(git, c3, ID));
     // A dot in the change id is literal: issue-1 records are not issue_1's.
     expect(await codeSig(git, c2, 'issue.1')).toBe(shell(`ID=issue.1; code_sig ${c2}`));
+  });
+
+  it('a path name that is not UTF-8 is never verified (throws in codeSig)', async () => {
+    commit('base', { 'src/a.ts': 'a' });
+    writeFileSync(Buffer.concat([Buffer.from(join(dir, 'src') + '/'), Buffer.from([0x66, 0xff, 0x2e, 0x74])]), 'x');
+    const c = commit('latin1 name');
+    const v = commit(`verify\n\nFactory-Verified-Code: ${shell(`code_sig ${c}`)}`);
+    await expect(codeSig(git, v, ID)).rejects.toThrow(/UTF-8/);
+    expect(await verifiedAt(git, v, ID)).toEqual({ verified: false, at: null });
   });
 
   it('throws for a commit that does not exist', async () => {
@@ -243,8 +252,58 @@ describe('localStage', () => {
     expect((await localStage({ git, gh: fakeGh(), tip, base: b, changeId: ID, pr: null, config: c, evidenceDir: ev })).tier).toBe('high');
     // With a PR: the PR's changed paths, as the workflow's classify --pr.
     expect((await localStage({ git, gh: fakeGh({ paths: ['docs/x.md'] }), tip, base: b, changeId: ID, pr: 3, config: c, evidenceDir: ev })).tier).toBe('low');
-    write(`${EV}/meta.json`, '{"tier":"medium"}');
-    expect((await localStage({ git, gh: fakeGh({ paths: ['docs/x.md'] }), tip, base: b, changeId: ID, pr: 3, config: c, evidenceDir: ev })).tier).toBe('medium');
+    const tip2 = commit('meta', { [`${EV}/meta.json`]: '{"tier":"medium"}' });
+    expect((await localStage({ git, gh: fakeGh({ paths: ['docs/x.md'] }), tip: tip2, base: b, changeId: ID, pr: 3, config: c, evidenceDir: ev })).tier).toBe('medium');
+  });
+
+  it('localStage: without a PR the diff paths never lower the tier below the workflow (no paths)', async () => {
+    const b = base();
+    const tip = commit('docs', { 'docs/x.md': 'd' });
+    const c = { ...cfg(), tiers: { default: 'medium' as const, rules: [{ tier: 'low' as const, paths: ['docs/**'] }] } };
+    expect((await localStage({ git, gh: fakeGh(), tip, base: b, changeId: ID, pr: null, config: c, evidenceDir: join(dir, 'factory-evidence') })).tier).toBe('medium');
+  });
+
+  it('localStage: refuses uncommitted evidence changes or a work tree not at tip', async () => {
+    const b = base();
+    const tip = commit('spec', { [`${EV}/spec.md`]: 's', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    const o = { git, gh: fakeGh(), tip, base: b, changeId: ID, pr: null, config: cfg(), evidenceDir: join(dir, 'factory-evidence') };
+    write(`${EV}/spec.md`, 'edited');
+    await expect(localStage(o)).rejects.toThrow(/uncommitted/);
+    run(['checkout', '-q', '--', '.']);
+    write(`${EV}/plan.md`, 'new');
+    await expect(localStage(o)).rejects.toThrow(/uncommitted/);
+    rmSync(join(dir, EV, 'plan.md'));
+    await expect(localStage({ ...o, tip: b })).rejects.toThrow(/not at/);
+    await expect(localStage(o)).resolves.toBeDefined();
+  });
+
+  it('localStage: spec.md/plan.md on tip must be regular files of at most 5 MiB (as spec_plan_ok)', async () => {
+    const b = base();
+    const ok = commit('spec', { [`${EV}/spec.md`]: 's', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    expect(shell('spec_plan_ok && echo ok || echo bad', ok)).toBe('ok');
+    const o = { git, gh: fakeGh(), base: b, changeId: ID, pr: null, config: cfg(), evidenceDir: join(dir, 'factory-evidence') };
+    rmSync(join(dir, EV, 'spec.md'));
+    symlinkSync('../../src/a.ts', join(dir, EV, 'spec.md'));
+    const link = commit('link');
+    expect(shell('spec_plan_ok && echo ok || echo bad', link)).toMatch(/bad$/);
+    await expect(localStage({ ...o, tip: link })).rejects.toThrow(/spec\.md .*regular file/);
+    rmSync(join(dir, EV, 'spec.md'));
+    const big = commit('big', { [`${EV}/spec.md`]: 's', [`${EV}/plan.md`]: 'x'.repeat(5242881) });
+    expect(shell('spec_plan_ok && echo ok || echo bad', big)).toMatch(/bad$/);
+    await expect(localStage({ ...o, tip: big })).rejects.toThrow(/plan\.md .*5 MiB/);
+    const edge = commit('edge', { [`${EV}/plan.md`]: 'x'.repeat(5242880) });
+    expect(shell('spec_plan_ok && echo ok || echo bad', edge)).toBe('ok');
+    await expect(localStage({ ...o, tip: edge })).resolves.toBeDefined();
+  });
+
+  it('localStage: fetches the PR reviews once', async () => {
+    const b = base();
+    const tip = commit('spec', { [`${EV}/spec.md`]: 's', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    const gh = fakeGh();
+    let n = 0;
+    gh.reviews = async () => (n++, []);
+    await localStage({ git, gh, tip, base: b, changeId: ID, pr: 2, config: cfg(), evidenceDir: join(dir, 'factory-evidence') });
+    expect(n).toBe(1);
   });
 
   it('localStage: verified only with the trusted trailer, and high tier needs a review on current code', async () => {
