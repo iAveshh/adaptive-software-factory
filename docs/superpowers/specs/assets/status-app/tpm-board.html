@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>TPM board mockup</title>
+<style>
+:root{--bg:#0b0d10;--panel:#111418;--line:#22272e;--mut:#7d8590;--txt:#e6edf3;--g:#3fb950;--b:#4493f8;--a:#e3b341;--r:#f85149;--mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 -apple-system,"Inter","Segoe UI",system-ui,sans-serif;padding:28px}
+h1{font-size:18px;margin:0 0 4px}.sub{color:var(--mut);margin:0 0 20px;max-width:980px}
+.wrap{display:grid;grid-template-columns:300px 1fr;gap:28px;align-items:start;max-width:1280px}
+.label{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:0 0 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;position:relative}
+/* old card */
+.old .fig{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.old .fig div{background:#151a20;border-radius:8px;padding:8px}.old .fig b{display:block;font-size:18px}.old .fig span{font-size:11px;color:var(--mut)}
+.old .split{display:flex;height:8px;border-radius:4px;overflow:hidden;margin:6px 0 12px}.old li{font-size:12.5px;color:#c9d1d9;margin:4px 0}
+.old ul{padding-left:16px;margin:4px 0}.dim{opacity:.75}
+/* new board */
+.top{display:flex;align-items:center;gap:10px;margin-bottom:12px}.top b{font-size:15px}.top .r{margin-left:auto;color:var(--mut);font-size:12px;font-family:var(--mono)}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;padding:2px 8px;border-radius:999px;background:#161b22;border:1px solid var(--line)}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:14px}
+.kpi{background:#141920;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.kpi .n{font-size:11px;color:var(--mut)}.kpi .v{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;margin:2px 0;display:flex;align-items:baseline;gap:6px}
+.kpi .d{font-size:11px;font-weight:500}.up{color:var(--g)}.dn{color:var(--r)}.good{color:var(--g)}
+.kpi svg{display:block;width:100%;height:26px}
+.flow{margin-bottom:14px}.flow .lab{display:flex;justify-content:space-between;font-size:11px;color:var(--mut);margin-bottom:5px}
+.lane{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+.st{background:#141920;border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:54px}
+.st .h{font-size:11px;color:var(--mut);display:flex;justify-content:space-between}.st .dots{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.tok{font-family:var(--mono);font-size:11px;padding:1px 6px;border-radius:5px;border:1px solid;transition:all .5s}
+.tok.run{border-color:#1f4b8a;color:#9cc4ff;background:#0d1d33;animation:pulse 1.6s ease-in-out infinite}.tok.wait{border-color:#6b5414;color:#f0d27a;background:#251d07}.tok.fail{border-color:#7a2622;color:#ffaba5;background:#2a0f0e}
+@keyframes pulse{50%{box-shadow:0 0 0 3px rgba(68,147,248,.18)}}
+.row{display:grid;grid-template-columns:16px 1fr 70px 150px 170px;gap:10px;align-items:center;padding:8px 6px;border-radius:8px;transition:background .2s}
+.row:hover{background:#151a20}.row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row .id{color:var(--mut);font-family:var(--mono);font-size:12px;margin-right:6px}
+.own{font-size:11px;color:var(--mut)}
+.segs{display:grid;grid-template-columns:repeat(5,1fr);gap:3px}.seg{height:5px;border-radius:3px;background:#1e242b;overflow:hidden;position:relative}
+.seg i{position:absolute;inset:0;transform-origin:left;transition:transform .6s ease-out}
+.s{font-size:12px;color:var(--mut);text-align:right;font-family:var(--mono)}.s.y{color:var(--a)}.s.r{color:var(--r)}.s.b{color:var(--b)}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid #2b3540;border-top-color:var(--b);animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+.dot{width:8px;height:8px;border-radius:50%}
+.sec{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:12px 6px 4px;display:flex;gap:8px}
+.merged{display:flex;gap:8px;flex-wrap:wrap;padding:4px 6px}.m{font-size:12px;background:#132016;border:1px solid #23402a;color:#a6e3b0;border-radius:6px;padding:3px 8px;font-family:var(--mono)}
+.m.new{animation:pop .8s ease}@keyframes pop{from{transform:scale(.6);opacity:0}}
+.toast{position:absolute;right:16px;top:14px;font-size:12px;background:#132a16;border:1px solid #2a5c32;color:#7ee787;padding:4px 10px;border-radius:8px;opacity:0;transform:translateY(-6px);transition:all .4s}.toast.show{opacity:1;transform:none}
+.note{font-size:12px;color:var(--mut);margin-top:10px;max-width:300px}
+</style></head><body>
+<h1>The TPM view: health on top, live work underneath</h1>
+<p class="sub">Left is today's health card, for comparison. Right is the proposed full board as the TPM sees it: five figures with 14-day trends, a stage lane showing where every change sits right now, the live rows (whoever owns them), and changes landing in "recently merged" as they finish. Simulated data, sped up.</p>
+<div class="wrap">
+<div><p class="label">Today · health card</p>
+<div class="card old dim"><b>factory-trial-pastebin</b><div style="font-size:12px;color:var(--mut);margin-bottom:10px">last 14 days</div>
+<div class="fig"><div><b>11</b><span>merged</span></div><div><b>1d 4h</b><span>ticket → merge</span></div><div><b>62%</b><span>time waiting</span></div><div><b>$0.94</b><span>spend</span></div></div>
+<div style="font-size:11px;color:var(--mut)">waiting vs agent</div><div class="split"><span style="width:62%;background:var(--a)"></span><span style="width:38%;background:var(--b)"></span></div>
+<div style="font-size:12px;color:var(--mut)">Needs attention</div><ul><li>#22 waiting on plan approval</li><li>#24 build failed</li></ul></div>
+<p class="note">Static numbers, and the changes that agents are working on don't appear at all, so a busy repo looks quiet.</p></div>
+
+<div><p class="label">Proposed · full board (TPM view)</p>
+<div class="card"><div class="toast" id="toast"></div>
+<div class="top"><b>acme-webapp</b><span class="pill"><span class="spin"></span><span id="nWork">3 working</span></span><span class="pill"><span class="dot" style="background:var(--a)"></span><span id="nWait">2 waiting on people</span></span><span class="pill"><span class="dot" style="background:var(--r)"></span><span id="nFail">1 failed</span></span><span class="r" id="upd">live · updated now</span></div>
+<div class="kpis" id="kpis"></div>
+<div class="flow"><div class="lab"><span>Where everything is right now</span><span>blue = agent working · amber = waiting on a person · red = failed</span></div><div class="lane" id="lane"></div></div>
+<div class="sec">In flight <span id="cnt" style="color:var(--txt)"></span></div>
+<div id="rows"></div>
+<div class="sec">Recently merged · last 7 days</div>
+<div class="merged" id="merged"></div>
+</div></div>
+</div>
+<script>
+const ST=['spec','plan','build','verify','deploy'];
+const COL={run:'var(--b)',wait:'var(--a)',fail:'var(--r)'};
+let C=[
+ {id:20,t:'Show sizes of 1 TB and more in TB',o:'priya',s:2,k:'run',el:134},
+ {id:22,t:'Rate limit the login endpoint',o:'sam',s:1,k:'wait',el:10800},
+ {id:23,t:'Export pastes as CSV',o:'priya',s:0,k:'run',el:40},
+ {id:24,t:'Avatar upload size limit',o:'dev',s:2,k:'fail',el:2400},
+ {id:25,t:'Dark mode for the paste view',o:'sam',s:3,k:'wait',el:5400},
+ {id:19,t:'Count todos in the header',o:'dev',s:4,k:'run',el:20},
+];
+let M=[['#18','1d 2h'],['#15','3h 10m'],['#14','6h 40m'],['#12','2d 1h'],['#11','5h 05m']];
+let K=[
+ {n:'Merged · 14d',v:11,d:'+3',c:'up',p:[3,4,4,5,6,6,7,7,8,8,9,10,10,11]},
+ {n:'Ticket → merge',v:'1d 4h',d:'−6h',c:'good',p:[40,38,39,36,35,34,33,33,31,30,30,29,28,28]},
+ {n:'Time waiting on people',v:'62%',d:'−5 pts',c:'good',p:[70,69,70,68,67,67,66,65,65,64,64,63,62,62]},
+ {n:'First-pass verify',v:'82%',d:'+4 pts',c:'up',p:[74,75,76,76,77,78,78,79,80,80,81,81,82,82]},
+ {n:'Spend · 14d',v:'$0.94',d:'$0.07/change',c:'',p:[.05,.1,.16,.2,.28,.33,.4,.47,.55,.62,.7,.78,.86,.94]},
+];
+const fmt=s=>s>=3600?Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m':Math.floor(s/60)+'m'+String(Math.floor(s%60)).padStart(2,'0')+'s';
+function spark(p,c){const mn=Math.min(...p),mx=Math.max(...p),w=100,h=26;const pts=p.map((v,i)=>[i*w/(p.length-1),h-3-(v-mn)/(mx-mn||1)*(h-6)]);const d=pts.map((q,i)=>(i?'L':'M')+q[0].toFixed(1)+' '+q[1].toFixed(1)).join(' ');const l=pts[pts.length-1];return `<svg viewBox="0 0 100 26" preserveAspectRatio="none"><path d="${d} L100 26 L0 26Z" fill="${c}" opacity=".12"/><path d="${d}" fill="none" stroke="${c}" stroke-width="1.6" vector-effect="non-scaling-stroke"/><circle cx="${l[0]}" cy="${l[1]}" r="2.4" fill="${c}"/></svg>`}
+function stat(c){if(c.k==='wait')return['waiting on '+(c.s===1?'plan':c.s===3?'review':ST[c.s])+' · '+fmt(c.el),'y'];if(c.k==='fail')return[ST[c.s]+' failed · '+fmt(c.el)+' ago','r'];return[ST[c.s]+' · agent '+fmt(c.el),'b']}
+function render(){
+ document.getElementById('kpis').innerHTML=K.map(k=>`<div class="kpi"><div class="n">${k.n}</div><div class="v">${k.v}<span class="d ${k.c}">${k.d}</span></div>${spark(k.p,k.c==='up'||k.c==='good'?'#3fb950':'#4493f8')}</div>`).join('');
+ document.getElementById('lane').innerHTML=ST.map((s,i)=>{const here=C.filter(c=>c.s===i);return `<div class="st"><div class="h"><span>${s}</span><span>${here.length||''}</span></div><div class="dots">${here.map(c=>`<span class="tok ${c.k}">#${c.id}</span>`).join('')}</div></div>`}).join('');
+ const o=[...C].sort((a,b)=>({wait:0,fail:1,run:2}[a.k]-{wait:0,fail:1,run:2}[b.k])||b.el-a.el);
+ document.getElementById('rows').innerHTML=o.map(c=>{const[s,k]=stat(c);return `<div class="row">${c.k==='run'?'<span class="spin"></span>':`<span class="dot" style="background:${COL[c.k]}"></span>`}<div class="t"><span class="id">#${c.id}</span>${c.t}</div><span class="own">@${c.o}</span><div class="segs">${ST.map((_,i)=>{let bg=i<c.s?'var(--g)':i===c.s?COL[c.k]:'';let sc=i<c.s?1:i===c.s?(c.k==='run'?Math.min(.95,c.el/240):1):0;return `<div class="seg"><i style="background:${bg};transform:scaleX(${sc})"></i></div>`}).join('')}</div><div class="s ${k}">${s}</div></div>`}).join('');
+ document.getElementById('merged').innerHTML=M.map((m,i)=>`<span class="m ${m[2]?'new':''}">${m[0]} · ${m[1]}</span>`).join('');
+ document.getElementById('cnt').textContent=C.length;
+ document.getElementById('nWork').textContent=C.filter(c=>c.k==='run').length+' working';
+ document.getElementById('nWait').textContent=C.filter(c=>c.k==='wait').length+' waiting on people';
+ document.getElementById('nFail').textContent=C.filter(c=>c.k==='fail').length+' failed';
+}
+function toast(t){const e=document.getElementById('toast');e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2600)}
+const S=[
+ [5,()=>{const c=C.find(c=>c.id===23);c.k='wait';c.el=0;toast('#23 spec ready · waiting on @priya')}],
+ [9,()=>{const c=C.find(c=>c.id===20);c.s=3;c.el=0;toast('#20 build done · tests 283/283')}],
+ [14,()=>{C=C.filter(c=>c.id!==19);M.unshift(['#19','1d 2h',1]);M=M.slice(0,6);K[0].v=12;K[0].d='+4';K[0].p=[...K[0].p.slice(1),12];toast('#19 merged · ticket → merge 1d 2h')}],
+ [19,()=>{const c=C.find(c=>c.id===24);c.k='run';c.el=0;toast('#24 fix run started')}],
+ [23,()=>{const c=C.find(c=>c.id===22);c.s=2;c.k='run';c.el=0;toast('@sam approved #22 plan · build started')}],
+];
+let t=0;setInterval(()=>{t++;C.forEach(c=>c.el+=c.k==='run'?3:1);S.forEach(s=>{if(s[0]===t)s[1]()});if(t>32)location.reload();render();document.getElementById('upd').textContent='live · updated '+(t%5)+'s ago'},1000);render();
+</script></body></html>
