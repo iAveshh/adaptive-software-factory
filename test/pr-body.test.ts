@@ -53,8 +53,9 @@ describe('buildPrText', () => {
     expect(r.body).toContain('Tier: medium');
     expect(r.body).toContain('Evidence: factory-evidence/issue-19/');
     expect(r.body).not.toContain('Jira:');
-    // The factory block comes after pr.md.
-    expect(r.body.indexOf('Closes #19')).toBeGreaterThan(r.body.indexOf('## Out of scope'));
+    // The factory block comes first: nothing in pr.md can hide it.
+    expect(r.body.startsWith('### Factory facts (measured by the factory)\nCloses #19\n')).toBe(true);
+    expect(r.body.indexOf('Evidence: factory-evidence/issue-19/\n\n---\n\n## Why')).toBeGreaterThan(0);
   });
 
   it('puts the Jira id first in the title and lists it when configured', () => {
@@ -121,7 +122,7 @@ describe('buildPrText', () => {
     expect(r.body).toContain('Evidence: factory-evidence/issue-19/');
     // An unclosed code fence is closed before the factory block.
     const fenced = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('## Out of scope\nNone', '## Out of scope\nNone\n```ts\nx') }), numstat: NUMSTAT, config: mk(), secrets: [] });
-    expect(fenced.body).toMatch(/x\n```\n\n---\n### Factory facts \(measured by the factory\)\nCloses #19/);
+    expect(fenced.body).toMatch(/x\n```\n$/);
   });
 });
 
@@ -129,7 +130,7 @@ describe('pr.md cannot steer what the pull request does or hide the measured fac
   const build = (why: string, title = '# Show sizes of 1 TB and more in TB') =>
     buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('Users asked for it.', why).replace('# Show sizes of 1 TB and more in TB', title) }), numstat: NUMSTAT, config: mk(), secrets: [] });
   /** The pr.md part of a body: everything before the factory block. */
-  const prPart = (body: string): string => body.slice(0, body.indexOf('\n\n---\n### Factory facts (measured by the factory)\n'));
+  const prPart = (body: string): string => body.slice(body.indexOf('\n\n---\n\n') + 7).replace(/\n$/, '');
 
   it('issue references in pr.md do not link or close; the block still closes the change issue', () => {
     const r = build('Fixes #5, closes a/b#7, see #12 and o.r/x-y#3.');
@@ -150,15 +151,37 @@ describe('pr.md cannot steer what the pull request does or hide the measured fac
     expect(r.ready).toBe(true);
     const part = prPart(r.body);
     expect(part).not.toContain('<!--');
-    expect(part).not.toContain('-->');
     expect(part).toContain('&lt;!-- start');
-    expect(part).toContain('--&gt; end');
     expect(part).not.toMatch(/<\/?details/i);
     expect(part).toContain('&lt;details>');
     expect(part).not.toContain('Factory facts (measured by the factory)');
     // Exactly one real heading, and it is the factory's.
     expect(r.body.split('### Factory facts (measured by the factory)')).toHaveLength(2);
-    expect(r.body).toMatch(/\n---\n### Factory facts \(measured by the factory\)\nCloses #19\nSize: \+12 −1 in 2 files/);
+    expect(r.body).toMatch(/^### Factory facts \(measured by the factory\)\nCloses #19\nSize: \+12 −1 in 2 files/);
+  });
+
+  it('no raw HTML from pr.md renders: an unclosed <script>, <style>, <textarea>, <pre> or <?x leaves the facts intact and first', () => {
+    for (const opener of ['<script>', '<style>', '<textarea>', '<pre>', '<?x', '<!x']) {
+      const r = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('## Out of scope\nNone', `## Out of scope\nNone\n${opener}\nhidden`) }), numstat: NUMSTAT, config: mk(), secrets: [] });
+      expect(r.ready, opener).toBe(true);
+      expect(r.body).toMatch(/^### Factory facts \(measured by the factory\)\nCloses #19\nSize: \+12 −1 in 2 files[^]*\nEvidence: factory-evidence\/issue-19\/\n\n---\n\n## Why/);
+      const part = prPart(r.body);
+      expect(part, opener).not.toContain('<');
+      expect(part).toContain(`&lt;${opener.slice(1)}`);
+    }
+  });
+
+  it('a 5 MiB pr.md of one character class is handled in linear time', () => {
+    const started = Date.now();
+    for (const ch of ['x', 'x/', '#', '&', 'fix ']) build(ch.repeat(Math.floor((5 << 20) / ch.length / 4)));
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('entity forms of # and @ do not survive', () => {
+    const r = build('See &num;5, &#35;6, &#x23;7, &#035;8, &NUM;9 and &commat;bob, &#64;eve, &#x40;amy.');
+    const part = prPart(r.body);
+    for (const e of ['&num;5', '&#35;6', '&#x23;7', '&#035;8', '&NUM;9', '&commat;bob', '&#64;eve', '&#x40;amy']) expect(part).not.toContain(e);
+    expect(part).toContain('&amp;num;5');
   });
 
   it('closes a fence with the fence that opened it', () => {

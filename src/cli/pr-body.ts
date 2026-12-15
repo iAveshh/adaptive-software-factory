@@ -94,20 +94,23 @@ function sliceSafe(s: string, n: number): string {
 const unlink = (s: string): string =>
   s
     .replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?=:?\s+https?:\/\/)/gi, (m) => `${m[0]}​${m.slice(1)}`)
-    .replace(/([A-Za-z0-9_.-]+)\/(?=[A-Za-z0-9_.-]+#\d)/g, '$1/​')
+    .replace(/(?<=[A-Za-z0-9_.-])\/(?=[A-Za-z0-9_.-]+#\d)/g, '/​')
     .replace(/#(?=\d)/g, '#​')
     .replace(/\b(GH-)(?=\d)/gi, '$1​');
 
 /** The heading of the factory block: pr.md text that names it is altered, so only the factory's block carries it. */
 const BLOCK_HEADING = 'Factory facts (measured by the factory)';
 
-/** pr.md's part of the body: no issue links, and nothing that hides what follows (comments, details) or forges the block. */
+/**
+ * pr.md's part of the body: no issue links (also through the entities of # and @), no raw HTML at all (every `<` is
+ * escaped, so no comment, details, script, pre or similar block can hide or swallow text), and no copy of the block
+ * heading.
+ */
 const defang = (s: string): string =>
   unlink(s)
-    .replace(/<!--/g, '&lt;!--')
-    .replace(/-->/g, '--&gt;')
-    .replace(/<(\/?details)/gi, '&lt;$1')
-    .replace(/Factory facts \(measured by the factory\)/gi, (m) => `${m.slice(0, 13)}​${m.slice(13)}`);
+    .replace(/&(?=num;|commat;|#0*(?:35|64)(?![0-9])|#x0*(?:23|40)(?![0-9a-f]))/gi, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/Factory facts \(measured by the factory\)/gi, (m) => `${m.slice(0, 13)}\u200b${m.slice(13)}`);
 
 /** The fence that closes a code block still open at the end of `text` (with a leading newline), or ''. */
 function closer(text: string): string {
@@ -147,7 +150,6 @@ export function buildPrText(o: {
   const evidence = `factory-evidence/${o.id}/`;
 
   const block = [
-    '---',
     `### ${BLOCK_HEADING}`,
     ...(issue === null ? [] : [`Closes #${issue}`]),
     ...(jira === null ? [] : [`Jira: ${jira}`]),
@@ -160,22 +162,23 @@ export function buildPrText(o: {
 
   if (!ready) {
     const line = `Factory change ${o.id}${issue === null ? '' : ` for #${issue}`}. Tier: ${tier}. Evidence: ${evidence}.`;
-    return { title: `Factory change ${o.id}`, body: clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n${block}\n`), ready: false };
+    return { title: `Factory change ${o.id}`, body: clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n${block}\n`), ready: false };
   }
 
-  const head = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
+  const prTitle = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
   const suffix = ` (${o.id})`;
-  const title = sliceSafe(unlink(clean(`${jira === null ? '' : `${jira} `}${head}`)), TITLE_MAX - suffix.length) + suffix;
-  const tail = `\n\n${clean(block)}\n`;
+  const title = sliceSafe(unlink(clean(`${jira === null ? '' : `${jira} `}${prTitle}`)), TITLE_MAX - suffix.length) + suffix;
+  // The measured facts come first: reviewers see them before the agent's text, and nothing in it can hide them.
+  const head = `${clean(block)}\n\n---\n\n`;
   let text = defang(clean(sections(pr)));
-  // A code block still open would swallow the factory block: it is closed with its own fence.
+  // An open code block is closed with its own fence (tidy rendering; the facts are above it anyway).
   let close = closer(text);
-  if (text.length + close.length + tail.length > PR_BODY_MAX) {
+  if (head.length + text.length + close.length + 1 > PR_BODY_MAX) {
     const note = `\n\n(The description was cut: it is longer than GitHub allows. The full text is in ${evidence}pr.md.)`;
-    for (let cut = PR_BODY_MAX - tail.length - note.length; ; ) {
+    for (let cut = PR_BODY_MAX - head.length - note.length - 1; ; ) {
       const t = sliceSafe(text, cut);
       close = closer(t);
-      if (t.length + close.length + note.length + tail.length <= PR_BODY_MAX) {
+      if (head.length + t.length + close.length + note.length + 1 <= PR_BODY_MAX) {
         text = t + close + note;
         close = '';
         break;
@@ -183,7 +186,7 @@ export function buildPrText(o: {
       cut -= close.length;
     }
   }
-  return { title, body: text + close + tail, ready: true };
+  return { title, body: `${head}${text}${close}\n`, ready: true };
 }
 
 /** `factory pr-body --change <id> [--evidence-dir d] --numstat-file f --title-out f --body-out f`: writes both files. */
