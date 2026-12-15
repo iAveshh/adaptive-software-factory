@@ -6,10 +6,16 @@ const TOKEN_PATTERNS: RegExp[] = [
   /AKIA[0-9A-Z]{16}/g,
 ];
 
-// Credential-shaped value of an Authorization header, plain or JSON form: an optional scheme word (kept) and a token of
-// 8+ characters without spaces that ends the value. A value of ordinary words ("Authorization: requests without a
-// token are rejected") is prose, not a credential, and stays.
-const AUTH_HEADER = /("?Authorization"?\s*[:=]\s*"?(?:[A-Za-z]+[ \t]+)?)[A-Za-z0-9._~+/=-]{8,}(?=[ \t]*(?:["',;\r\n]|$))/gi;
+// Credential-shaped value of an Authorization header, plain or JSON form: the first token after the prefix and an
+// optional scheme word (kept) is hidden when it holds a digit or is 20+ characters long, wherever it sits, or when it is
+// 8+ letters that end the value. It always ends at a character no token holds. A value of ordinary words
+// ("Authorization: requests without a token are rejected") is prose, not a credential, and stays.
+const TOKEN_CHAR = '[A-Za-z0-9._~+/=-]';
+const AUTH_HEADER = new RegExp(
+  `("?Authorization"?\\s*[:=]\\s*"?(?:[A-Za-z]+[ \\t]+)?)` +
+    `(?:(?=${TOKEN_CHAR}*\\d)${TOKEN_CHAR}{8,}|${TOKEN_CHAR}{20,}|${TOKEN_CHAR}{8,}(?=[ \\t]*(?:["'\`,;)\\]}\\r\\n]|$)))(?!${TOKEN_CHAR})`,
+  'gi',
+);
 // A header value in which something was hidden and more of the credential follows the mark: the whole value goes.
 const AUTH_HEADER_AFTER_HIDDEN = /("?Authorization"?\s*[:=]\s*"?)[^\r\n"',]*\[REDACTED\][A-Za-z0-9._~+/=-][^\r\n"',]*/gi;
 // Credential after a scheme word in any context; the scheme word is kept.
