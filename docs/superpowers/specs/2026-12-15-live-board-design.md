@@ -1,6 +1,6 @@
 # Status app: live board: design
 
-Status: written on 2026-12-15 and waiting for the owner's approval. Nothing built.
+Status: approved by the owner on 2026-12-15. Nothing built.
 
 Builds on the approved status app design (`2026-12-14-status-app-design.md`). Everything there still holds unless this document changes it.
 
