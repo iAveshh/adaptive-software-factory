@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, existsSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { cleanLine, createProgressWriter, progressDir, readProgress, type ProgressRecord } from '../src/local/progress.js';
+import { cleanLine, createProgressWriter, progressDir, pruneProgress, readProgress, type ProgressRecord } from '../src/local/progress.js';
 
 const REPO = 'acme/webapp';
 let state: string;
@@ -26,6 +26,11 @@ const put = (name: string, r: unknown): void => {
 describe('progressDir', () => {
   it('uses XDG_STATE_HOME', () => expect(progressDir(REPO, { XDG_STATE_HOME: '/s' })).toBe('/s/factory/runs/acme__webapp'));
   it('falls back to ~/.local/state', () => expect(progressDir(REPO, {}, '/h')).toBe('/h/.local/state/factory/runs/acme__webapp'));
+  it('lower-cases the slug, so the writer and the reader agree whatever the case', () => {
+    expect(progressDir('Acme/WebApp', { XDG_STATE_HOME: '/s' })).toBe('/s/factory/runs/acme__webapp');
+    createProgressWriter({ repo: 'Acme/WebApp', change: 'issue-3', stage: 'build', pid: process.pid, env }).end('done');
+    expect(readProgress('acme/webapp', { env }).map((r) => r.change)).toEqual(['issue-3']);
+  });
   it('refuses unsafe slugs', () => {
     expect(() => progressDir('../x', env)).toThrow();
     expect(() => progressDir('a/b/c', env)).toThrow();
@@ -138,4 +143,29 @@ describe('readProgress', () => {
     put('ok.json', record({ change: 'ok', updatedAt: ago(1000) }));
     expect(readProgress(REPO, opts).map((r) => r.change)).toEqual(['ok']);
   });
+  it('cleans the latest line it reads: one line, at most 160 characters', () => {
+    put('big.json', record({ change: 'big', updatedAt: ago(1000), latestLine: `\u001b[2J${'a'.repeat(10_000)}\nsecond\nthird` }));
+    const [r] = readProgress(REPO, opts);
+    expect(r?.latestLine).toBe('a'.repeat(160));
+  });
 });
+
+describe('pruneProgress', () => {
+  const now = Date.UTC(2026, 0, 2);
+  const ago = (ms: number): string => new Date(now - ms).toISOString();
+  const H = 3600_000;
+  const left = (): string[] => readdirSync(dir).sort();
+
+  it('deletes ended files over 24 h old and running files of a dead process not updated for 2 minutes; keeps the rest', () => {
+    put('ended-old.json', record({ change: 'a', state: 'done', updatedAt: ago(25 * H) }));
+    put('ended-new.json', record({ change: 'b', state: 'failed', updatedAt: ago(23 * H) }));
+    put('dead-stale.json', record({ change: 'c', updatedAt: ago(3 * 60_000), pid: 99 }));
+    put('dead-fresh.json', record({ change: 'd', updatedAt: ago(30_000), pid: 99 }));
+    put('alive-stale.json', record({ change: 'e', updatedAt: ago(3 * 60_000), pid: 7 }));
+    put('broken.json', '{');
+    pruneProgress(REPO, { now: () => now, alive: (pid) => pid !== 99, env });
+    expect(left()).toEqual(['alive-stale.json', 'broken.json', 'dead-fresh.json', 'ended-new.json']);
+  });
+  it('does nothing when the folder does not exist', () => expect(() => pruneProgress(REPO, { env })).not.toThrow());
+});
+

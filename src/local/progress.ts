@@ -28,14 +28,17 @@ const KEEPALIVE_MS = 30_000;
 const RUNNING_STALE_MS = 120_000;
 const ENDED_KEEP_MS = 24 * 3600_000;
 
-/** `<state>/factory/runs/<owner>__<repo>`; the slug must be exactly `owner/name` with no `..` or other separator. */
+/**
+ * `<state>/factory/runs/<owner>__<repo>`, lower-cased (GitHub slugs are case-insensitive, so `Acme/WebApp` and
+ * `acme/webapp` share one folder); the slug must be exactly `owner/name` with no `..` or other separator.
+ */
 export function progressDir(repo: string, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
   const parts = repo.split('/');
   if (parts.length !== 2 || parts.some((p) => p === '' || p.includes('..') || p.includes('\\') || p.includes('\0'))) {
     throw new Error(`invalid repository slug: ${JSON.stringify(repo)}`);
   }
   const state = env.XDG_STATE_HOME || join(home, '.local', 'state');
-  return join(state, 'factory', 'runs', parts.join('__'));
+  return join(state, 'factory', 'runs', parts.join('__').toLowerCase());
 }
 
 // CSI: ESC [ params intermediates final-letter; OSC: ESC ] ... terminated by BEL or ESC \.
@@ -130,44 +133,70 @@ const isAlive = (pid: number): boolean => {
   }
 };
 
-/** The live records of a repository: stale running ones, dead processes and malformed files are skipped; files that ended over 24 h ago are deleted. */
-export function readProgress(
-  repo: string,
-  o: { now?: () => number; alive?: (pid: number) => boolean; env?: NodeJS.ProcessEnv; home?: string } = {},
-): ProgressRecord[] {
-  const now = (o.now ?? Date.now)();
-  const alive = o.alive ?? isAlive;
-  const dir = progressDir(repo, o.env, o.home);
+interface ReadOptions {
+  now?: () => number;
+  alive?: (pid: number) => boolean;
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+}
+
+/** Every well-formed record of a repository with its file path; malformed files are skipped. */
+function records(dir: string): { path: string; record: ProgressRecord }[] {
   let names: string[];
   try {
     names = readdirSync(dir);
   } catch {
     return [];
   }
-  const out: ProgressRecord[] = [];
+  const out: { path: string; record: ProgressRecord }[] = [];
   for (const name of names.filter((n) => n.endsWith('.json')).sort()) {
     const path = join(dir, name);
-    let record: ProgressRecord;
     try {
       const parsed = ProgressRecordSchema.safeParse(JSON.parse(readFileSync(path, 'utf8')));
-      if (!parsed.success) continue;
-      record = parsed.data;
+      if (parsed.success) out.push({ path, record: parsed.data });
     } catch {
-      continue;
+      // unreadable or not JSON
     }
+  }
+  return out;
+}
+
+/**
+ * Deletes a repository's files that are no longer of use: records that ended over 24 h ago, and running records
+ * whose process is dead and that have not been updated for 2 minutes. Never throws.
+ */
+export function pruneProgress(repo: string, o: ReadOptions = {}): void {
+  const now = (o.now ?? Date.now)();
+  const alive = o.alive ?? isAlive;
+  for (const { path, record } of records(progressDir(repo, o.env, o.home))) {
     const age = now - Date.parse(record.updatedAt);
     if (Number.isNaN(age)) continue;
-    if (record.state === 'running') {
-      if (age > RUNNING_STALE_MS || !alive(record.pid)) continue;
-    } else if (age > ENDED_KEEP_MS) {
-      try {
-        unlinkSync(path);
-      } catch {
-        // already gone
-      }
-      continue;
+    const ended = record.state !== 'running' && age > ENDED_KEEP_MS;
+    const abandoned = record.state === 'running' && age > RUNNING_STALE_MS && !alive(record.pid);
+    if (!ended && !abandoned) continue;
+    try {
+      unlinkSync(path);
+    } catch {
+      // already gone
     }
-    out.push(record);
+  }
+}
+
+/**
+ * The live records of a repository, after pruning (pruneProgress): stale running ones, dead processes and malformed
+ * files are skipped. The latest line is cleaned again (cleanLine), as the file may have been written by anything.
+ */
+export function readProgress(repo: string, o: ReadOptions = {}): ProgressRecord[] {
+  const now = (o.now ?? Date.now)();
+  const alive = o.alive ?? isAlive;
+  pruneProgress(repo, { ...o, now: () => now, alive });
+  const out: ProgressRecord[] = [];
+  for (const { record } of records(progressDir(repo, o.env, o.home))) {
+    const age = now - Date.parse(record.updatedAt);
+    if (Number.isNaN(age)) continue;
+    if (record.state === 'running' && (age > RUNNING_STALE_MS || !alive(record.pid))) continue;
+    if (record.state !== 'running' && age > ENDED_KEEP_MS) continue;
+    out.push({ ...record, latestLine: record.latestLine === null ? null : cleanLine(record.latestLine) });
   }
   return out;
 }
