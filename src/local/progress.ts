@@ -1,0 +1,151 @@
+/**
+ * The progress file of a local run: `factory run` writes one JSON record per change under the state folder and the
+ * status server reads them, so the live board can show what a run is doing right now. Records are written atomically
+ * and a reader skips anything stale, dead or malformed rather than failing.
+ */
+import { mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { z } from 'zod';
+
+const ProgressRecordSchema = z.object({
+  v: z.literal(1),
+  change: z.string(),
+  pr: z.number().int().optional(),
+  stage: z.string(),
+  startedAt: z.string(),
+  updatedAt: z.string(),
+  pid: z.number().int(),
+  state: z.enum(['running', 'done', 'failed']),
+  latestLine: z.string().nullable(),
+});
+
+export type ProgressRecord = z.infer<typeof ProgressRecordSchema>;
+
+const MAX_LINE = 160;
+const WRITE_INTERVAL_MS = 1000;
+const RUNNING_STALE_MS = 120_000;
+const ENDED_KEEP_MS = 24 * 3600_000;
+
+/** `<state>/factory/runs/<owner>__<repo>`; the slug must be exactly `owner/name` with no `..` or other separator. */
+export function progressDir(repo: string, env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
+  const parts = repo.split('/');
+  if (parts.length !== 2 || parts.some((p) => p === '' || p.includes('..') || p.includes('\\') || p.includes('\0'))) {
+    throw new Error(`invalid repository slug: ${JSON.stringify(repo)}`);
+  }
+  const state = env.XDG_STATE_HOME || join(home, '.local', 'state');
+  return join(state, 'factory', 'runs', parts.join('__'));
+}
+
+// CSI: ESC [ params intermediates final-letter; OSC: ESC ] ... terminated by BEL or ESC \.
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
+
+/** One printable line of a harness's output: escapes and control characters removed, first line only, trimmed, capped. */
+export function cleanLine(text: string): string | null {
+  const first = text.replace(ANSI, '').split('\n')[0] ?? '';
+  const cleaned = first.replace(CONTROL, '').trim().slice(0, MAX_LINE);
+  return cleaned === '' ? null : cleaned;
+}
+
+export interface ProgressWriterOptions {
+  repo: string;
+  change: string;
+  stage: string;
+  pr?: number;
+  pid?: number;
+  now?: () => number;
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+}
+
+export function createProgressWriter(o: ProgressWriterOptions): { line(text: string): void; end(state: 'done' | 'failed'): void } {
+  const now = o.now ?? Date.now;
+  const pid = o.pid ?? process.pid;
+  const dir = progressDir(o.repo, o.env, o.home);
+  const file = join(dir, `${o.change.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
+  const startedAt = new Date(now()).toISOString();
+  let latestLine: string | null = null;
+  let lastWrite = Number.NEGATIVE_INFINITY;
+
+  const write = (state: ProgressRecord['state']): void => {
+    const t = now();
+    const record: ProgressRecord = {
+      v: 1, change: o.change, ...(o.pr === undefined ? {} : { pr: o.pr }), stage: o.stage,
+      startedAt, updatedAt: new Date(t).toISOString(), pid, state, latestLine,
+    };
+    mkdirSync(dir, { recursive: true });
+    const tmp = `${file}.${pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(record));
+    renameSync(tmp, file);
+  };
+
+  write('running');
+  return {
+    line(text) {
+      const cleaned = cleanLine(text);
+      if (cleaned === null) return;
+      latestLine = cleaned;
+      const t = now();
+      if (t - lastWrite < WRITE_INTERVAL_MS) return;
+      write('running');
+      lastWrite = t;
+    },
+    end(state) {
+      write(state);
+    },
+  };
+}
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+/** The live records of a repository: stale running ones, dead processes and malformed files are skipped; files that ended over 24 h ago are deleted. */
+export function readProgress(
+  repo: string,
+  o: { now?: () => number; alive?: (pid: number) => boolean; env?: NodeJS.ProcessEnv; home?: string } = {},
+): ProgressRecord[] {
+  const now = (o.now ?? Date.now)();
+  const alive = o.alive ?? isAlive;
+  const dir = progressDir(repo, o.env, o.home);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const out: ProgressRecord[] = [];
+  for (const name of names.filter((n) => n.endsWith('.json')).sort()) {
+    const path = join(dir, name);
+    let record: ProgressRecord;
+    try {
+      const parsed = ProgressRecordSchema.safeParse(JSON.parse(readFileSync(path, 'utf8')));
+      if (!parsed.success) continue;
+      record = parsed.data;
+    } catch {
+      continue;
+    }
+    const age = now - Date.parse(record.updatedAt);
+    if (Number.isNaN(age)) continue;
+    if (record.state === 'running') {
+      if (age > RUNNING_STALE_MS || !alive(record.pid)) continue;
+    } else if (age > ENDED_KEEP_MS) {
+      try {
+        unlinkSync(path);
+      } catch {
+        // already gone
+      }
+      continue;
+    }
+    out.push(record);
+  }
+  return out;
+}
