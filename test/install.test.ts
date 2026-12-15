@@ -40,7 +40,7 @@ describe('installFactory: fresh repo', () => {
     const files = [
       'factory.yaml', '.claude/settings.json', 'CLAUDE.md', 'AGENTS.md', '.github/workflows/factory.yml',
       '.factory/factory.mjs', '.factory/MANIFEST.json', '.github/CODEOWNERS',
-      '.claude/agents/reviewer.md', ...readdirSync(join(CORE, 'skills')).map((s) => `.claude/skills/${s}/SKILL.md`),
+      '.claude/agents/reviewer.md', '.github/ISSUE_TEMPLATE/factory-change.yml', ...readdirSync(join(CORE, 'skills')).map((s) => `.claude/skills/${s}/SKILL.md`),
     ];
     expect([...r.written].sort()).toEqual([...files].sort());
     expect(r.unchanged).toEqual([]);
@@ -670,5 +670,39 @@ describe('installFactory: local harnesses', () => {
     writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'agents: []\nlocalHarnesses: [claude-code, copilot]\n'));
     expect(() => installFactory({ ...base(d), harness: 'copilot' })).not.toThrow();
     expect(() => installFactory({ ...base(d), harness: 'opencode' })).toThrow(/localHarnesses/);
+  });
+});
+
+describe('installFactory: ticket form', () => {
+  const FORM = '.github/ISSUE_TEMPLATE/factory-change.yml';
+
+  it('installs the ticket form without labels, with the Jira field only when configured', () => {
+    const d = repo('form');
+    const r = installFactory({ ...base(d), owner: '@acme/security' });
+    expect(r.written).toContain(FORM);
+    const form = parse(read(d, FORM));
+    expect(form.labels).toBeUndefined();
+    const labels = form.body.map((b: { attributes?: { label?: string } }) => b.attributes?.label);
+    expect(labels).toEqual(['Problem', 'Desired outcome', 'Acceptance criteria', 'Links and context', 'Out of scope']);
+    expect(read(d, '.github/CODEOWNERS')).not.toContain('ISSUE_TEMPLATE');
+    expect(JSON.parse(read(d, '.factory/MANIFEST.json')).files[FORM]).toBeDefined();
+    expect(read(d, 'factory.yaml')).toContain('# jira:\n#   projectKey: ABC');
+
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml') + 'jira:\n  projectKey: ABC\n');
+    installFactory({ ...base(d), owner: '@acme/security' });
+    const withJira = parse(read(d, FORM));
+    expect(withJira.body[0].attributes.label).toBe('Jira ticket');
+    expect(withJira.body[0].validations.required).toBe(true);
+    expect(withJira.labels).toBeUndefined();
+  });
+
+  it('keeps a client form of the same name and warns', () => {
+    const d = repo('form-own');
+    mkdirSync(join(d, '.github/ISSUE_TEMPLATE'), { recursive: true });
+    writeFileSync(join(d, FORM), 'name: mine\n');
+    const r = installFactory(base(d));
+    expect(read(d, FORM)).toBe('name: mine\n');
+    expect(r.skipped).toContain(FORM);
+    expect(r.warnings.join('\n')).toContain(`${FORM}: local edits detected`);
   });
 });

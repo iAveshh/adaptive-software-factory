@@ -148,9 +148,25 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 - `deploy.command`: the scaffold's `echo "TODO..." && exit 1` fails loudly on purpose. Replace it with the real deploy command; set `deploy.environment` to the environment from the prerequisites.
 - `tiers.rules`: paths and labels that raise the risk tier (`low`, `medium`, `high`; default `medium`).
 - `agents`: see "Sign-in options"; for `copilot` and `opencode` also `version` (see "Using Copilot" and "Using OpenCode").
+- `jira.projectKey` (optional, e.g. `ABC`): requires a Jira ticket id on tickets, specs and pull requests (see "The documentation standard"). Re-run the install after setting it, so the ticket form gets the Jira field.
 - Leave `thirdParty` as installed; it records the bill of materials shipped.
 
 Then validate: `node .factory/factory.mjs validate-config` (run in the client repo; prints `ok`).
+
+## The documentation standard
+
+Every spec (`spec.md`) and pull-request description (`pr.md`) has a title line and the same `##` headings, in this order. A section needs real content: empty, `N/A`, `None`, `-` or `TBD` count as missing, except the optional ones below. `###` and deeper headings are free inside a section; any other `##` heading is refused.
+
+| Document | Headings |
+|---|---|
+| `spec.md` | Problem, Goals, Non-goals, Design, Alternatives, Acceptance criteria, Risks and rollback, Assumptions (optional), Open questions (optional) |
+| `pr.md` | Why, What changed, How verified, Risk and rollback, Out of scope (optional) |
+
+- **Ticket form.** The installer writes `.github/ISSUE_TEMPLATE/factory-change.yml` (Problem, Desired outcome, Acceptance criteria, Links and context, Out of scope). It is a managed file, not a protected path: it shapes input and is not part of the trust model. A form of that name that you already have is kept and the install warns; `--force` replaces it. The form has no `labels:` key: add the `factory` label to start the run. GitHub renders each field as `### <label>`, and `_No response_` means empty. Free-text tickets still work.
+- **Jira.** Optional: add `jira: { projectKey: ABC }` to `factory.yaml` (the scaffold has a commented example) and re-run the install. The form then has a required "Jira ticket" field (validated only as text), the spec title line must contain an id `ABC-<number>` (`evidence write spec.md` reads `factory.yaml` for the key and refuses a spec without it), and the factory builds the pull-request title as `<title> (<id>)`. A ticket without a valid id stops at `draft-spec` with the problem named.
+- **Pull-request text.** The agent writes `pr.md` with `evidence write --name pr.md` at `draft-spec` (what is planned; "How verified" says not built yet) and rewrites it at verify. Verify needs a well-formed `pr.md`. The factory builds the pull-request body: first a "Factory facts (measured by the factory)" block (`Closes #n`, Jira, size with a warning above 400 changed lines, tests, tier, evidence), which the agent cannot write or change, then `pr.md`. HTML in `pr.md` shows as plain text, and issue references and closing keywords in it are neutralised.
+- **Repository type.** The skills tell the agent what the sections should cover (front-end: screenshots, accessibility, browser support; back-end/API: contract changes, backward-compatible migrations, feature flags, monitoring; data pipeline: schema changes, backfill, data checks, downstream consumers). This is guidance, not checked; reviewers check it.
+- **Older changes.** `evidence init` marks new changes `docStandard: 1` in `meta.json`. A change started before the update keeps the old format and is not checked. The marker is a record, not a security gate: in CI the agent could delete it, like the other evidence files (see docs/workflow.md, "Evidence records versus security gates").
 
 ## Pin the actions to commit SHAs
 
@@ -289,6 +305,7 @@ Pull the factory repo, `npm run bundle`, and re-run the same `install` command a
 - Changing `agents`, `harness` or `harnessVersion` needs a re-install, or the agent is not run. A `claude-code` `version` is ignored by the install but is part of this check too. Like the reviewers check, this one exists only in the new workflow.
 
 - Changing `stack.testCommand`, `buildCommand` or `installCommand` needs a re-install, or nothing runs.
+- Specs and pull-request descriptions now follow the documentation standard, and the install adds the ticket form. Changes started before the update keep the old format (no `docStandard` marker). A new change blocks at verify until `pr.md` is well-formed.
 - A change that was open during an update still carries the old `.factory/` and workflow, which are protected files, so its next run stops. Merge the default branch into its branch first; it is then verified again.
 
 After a re-install that rewrites the workflow, pass the same `--pins` file again, and re-review the 180-day registry rule.

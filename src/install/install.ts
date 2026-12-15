@@ -354,6 +354,9 @@ advisor:
   enabled: true
 telemetry:
   optIn: false
+# Optional Jira: uncomment to require a Jira ticket id on every ticket, spec and pull request.
+# jira:
+#   projectKey: ABC
 # Registry entries this install ships (from the factory's third-party.json).
 thirdParty:
 ${tp}
@@ -384,6 +387,38 @@ function usesPrettier(root: string): boolean {
   } catch {
     return false;
   }
+}
+
+// ---------- ticket form ----------
+
+const FORM_PATH = '.github/ISSUE_TEMPLATE/factory-change.yml';
+
+/** The GitHub ticket form. No `labels:` key (a person adds `factory` to start the run); the Jira field only with `jira` configured. */
+function ticketForm(jiraKey: string | undefined): string {
+  const field = (label: string, description: string, required: boolean): Record<string, unknown> => ({
+    type: 'textarea', attributes: { label, description }, validations: { required },
+  });
+  const body: Record<string, unknown>[] = [];
+  if (jiraKey !== undefined) {
+    body.push({
+      type: 'input',
+      attributes: { label: 'Jira ticket', description: `The Jira ticket id of this change, for example ${jiraKey}-123.`, placeholder: `${jiraKey}-123` },
+      validations: { required: true },
+    });
+  }
+  body.push(
+    field('Problem', 'What is wrong or missing today, and for whom?', true),
+    field('Desired outcome', 'What should be true when this is done?', true),
+    field('Acceptance criteria', 'Testable statements, one per line (optional).', false),
+    field('Links and context', 'Related issues, designs, documents (optional).', false),
+    field('Out of scope', 'What this change must not do (optional).', false),
+  );
+  return '# Managed by `factory install`. Add the label `factory` after creating the ticket to start the run.\n' + stringifyYaml({
+    name: 'Factory change',
+    description: 'A change for the software factory to build',
+    title: 'Add ...',
+    body,
+  }, { lineWidth: 0 });
 }
 
 // ---------- main ----------
@@ -583,6 +618,11 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (ESLINT_CONFIGS.some((f) => existsSync(join(root, f)))) {
     result.warnings.push("ESLint is configured: add '.factory/**' to its ignores (the installer does not edit your lint config), or your lint check fails on the factory bundle");
   }
+
+  // 3b. ticket form (a managed file: a client's own file of this name is kept, with the local-edit warning)
+  safePath(root, FORM_PATH);
+  ops.push({ path: FORM_PATH, content: Buffer.from(ticketForm(config.jira?.projectKey)), managed: true, prevHash: prevFiles[FORM_PATH] });
+  managedPaths.push(FORM_PATH);
 
   // 4. workflow
   const wfPath = '.github/workflows/factory.yml';

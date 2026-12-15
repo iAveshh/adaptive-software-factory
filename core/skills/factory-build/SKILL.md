@@ -23,6 +23,16 @@ Follow `superpowers:subagent-driven-development`, with `superpowers:test-driven-
 6. Test evidence is produced by the workflow: after this run it runs the configured test and build commands with the trusted CLI and records the authoritative `test-output.txt` and `test-result.json`. Leave those two files to the workflow.
 7. Push the PR branch with `git push origin HEAD`, comment a summary of the tasks done and your test results with `gh pr comment <n>`, and end the run. The workflow persists the evidence folder itself; commit only code and tests. In a local run, skip this step.
 
+## Repository type
+
+Guidance only: the check does not look for these items, reviewers do. Cover what applies to this repository in the sections named, in the code, tests and your comments (factory-verify writes `pr.md`).
+
+| Repository | Covered in |
+|---|---|
+| Front-end | How verified: before/after screenshots or a recording (or why there are none), accessibility and keyboard check, browser/device support |
+| Back-end / API | Design and Risks and rollback: API or contract changes, migrations in backward-compatible steps, feature flags, monitoring/logging |
+| Data pipeline | Design, How verified and Risks and rollback: schema changes, backfill plan, data checks (row counts, nulls, keys), downstream consumers affected |
+
 ## Never
 
 - Never create worktrees or switch to another branch in CI.

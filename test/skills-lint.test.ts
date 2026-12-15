@@ -9,6 +9,7 @@ import { main } from '../src/cli/main.js';
 import { SUBCOMMANDS } from '../src/cli/subcommands.js';
 import { loadCoreBundle } from '../src/harness/bundle.js';
 import { AGENT_CLI_SUBCOMMANDS } from '../src/harness/claude-code.js';
+import { PR_HEADINGS, SPEC_HEADINGS } from '../src/evidence/document.js';
 
 const coreDir = fileURLToPath(new URL('../core', import.meta.url));
 const bundle = loadCoreBundle(coreDir);
@@ -428,5 +429,35 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     expect(w1).toBeGreaterThan(-1);
     expect(w1).toBeLessThan(ck);
     expect(w2).toBeGreaterThan(ck);
+  });
+});
+
+describe('documentation standard in the skills', () => {
+  const inOrder = (text: string, heads: readonly string[]): boolean => {
+    let at = -1;
+    for (const h of heads) {
+      const i = text.indexOf(`## ${h}`, at + 1);
+      if (i < 0) return false;
+      at = i;
+    }
+    return true;
+  };
+
+  it('skills name every spec and pr.md heading in order', () => {
+    const intake = skill('factory-intake');
+    const verify = skill('factory-verify');
+    expect(inOrder(intake, SPEC_HEADINGS)).toBe(true);
+    expect(inOrder(intake, PR_HEADINGS)).toBe(true);
+    expect(inOrder(verify, PR_HEADINGS)).toBe(true);
+    expect(intake).toContain('--name pr.md');
+    expect(verify).toContain('--name pr.md');
+    expect(intake).toContain('_No response_');
+    expect(intake).toContain('jira.projectKey');
+  });
+
+  it('the repository-type guidance is present for front-end, back-end/API and data pipeline', () => {
+    const b = skill('factory-build');
+    for (const t of ['Front-end', 'Back-end / API', 'Data pipeline']) expect(b).toContain(t);
+    expect(b).toContain('How verified');
   });
 });

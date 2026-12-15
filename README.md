@@ -61,6 +61,7 @@ Every change gets a tier from the paths it touches and its labels. The agent can
 | `.github/workflows/factory.yml` | the generated workflow |
 | `.claude/`, `.github/skills` and `.github/agents`, or `.opencode/` | the stage instructions and reviewer, for Claude Code, Copilot or OpenCode |
 | `opencode.json` | OpenCode only: the agent's permissions |
+| `.github/ISSUE_TEMPLATE/factory-change.yml` | the ticket form (Jira field only when `jira` is set) |
 | `AGENTS.md`, `.github/CODEOWNERS` | a managed block is added; your own content is kept (`CODEOWNERS` only with `--owner`) |
 | `CLAUDE.md` (Claude Code) or `.github/copilot-instructions.md` (Copilot) | one line pointing at `AGENTS.md` is added; your own content is kept |
 
@@ -218,6 +219,8 @@ A member can run the agent stages on their own machine instead of in CI: `node .
 - Several people can work on different changes at once; each has its own branch, evidence and run queue.
 - Pushes by the factory do not start your own CI workflows. Close and reopen the pull request to start them.
 - Approval labels go on the **pull request**. On the issue they do nothing.
+
+Use the **Factory change** form when you open an issue (add the `factory` label yourself). Specs and pull-request descriptions follow a fixed set of headings, and the factory adds measured facts (size, tests, tier) to the pull request; see [the documentation standard](docs/onboarding.md#the-documentation-standard). With `jira.projectKey` set, every ticket, spec and pull request carries a Jira id.
 
 A good ticket states acceptance criteria. See the examples in [`sample-app/acceptance-tickets/`](sample-app/acceptance-tickets/).
 
