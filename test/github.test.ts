@@ -57,6 +57,12 @@ describe('GhCliClient', () => {
     await expect(new GhCliClient(bad, 'o/r').openPr({ head: 'h', base: 'b', title: 't', body: 'b' })).rejects.toThrow();
   });
 
+  it('editPr sets the title and body with argv only', async () => {
+    const { run, calls } = fake('');
+    await new GhCliClient(run, 'o/r').editPr(7, { title: 'T $(x)', body: 'B\n@\u200ba' });
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'edit', '7', '--repo', 'o/r', '--title', 'T $(x)', '--body', 'B\n@\u200ba'] });
+  });
+
   it('prForBranch uses gh pr list --head --state open; null when there is none', async () => {
     const { run, calls } = fake(JSON.stringify([{ number: 9 }]));
     expect(await new GhCliClient(run, 'o/r').prForBranch('factory/x')).toBe(9);

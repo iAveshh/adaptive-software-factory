@@ -37,6 +37,8 @@ export interface LocalGithubClient extends GithubClient {
   issueText(n: number): Promise<{ title: string; body: string; author: string }>;
   /** Opens a pull request; resolves to its number. */
   openPr(o: { head: string; base: string; title: string; body: string }): Promise<number>;
+  /** Sets the title and body of a pull request. */
+  editPr(n: number, o: { title: string; body: string }): Promise<void>;
   /** The open pull request whose head is `branch`, or null. */
   prForBranch(branch: string): Promise<number | null>;
 }
@@ -68,6 +70,7 @@ export interface Review {
  *   addLabel:     gh issue edit <n> --repo <repo> --add-label <label>   (works for pull requests too)
  *   issueText:    gh issue view <n> --repo <repo> --json title,body,author
  *   openPr:       gh pr create --repo <repo> --head <h> --base <b> --title <t> --body <body>
+ *   editPr:       gh pr edit <n> --repo <repo> --title <t> --body <body>
  *   prForBranch:  gh pr list --repo <repo> --head <branch> --state open --json number
  */
 export class GhCliClient implements LocalGithubClient {
@@ -151,6 +154,10 @@ export class GhCliClient implements LocalGithubClient {
     const m = /\/pull\/([0-9]+)\s*$/.exec(out.trim());
     if (!m) throw new Error(`gh pr create printed no pull request URL: ${scrubSecrets(out).slice(0, 200)}`);
     return Number(m[1]);
+  }
+
+  async editPr(n: number, o: { title: string; body: string }): Promise<void> {
+    await this.gh(['pr', 'edit', String(n), '--repo', this.repo, '--title', o.title, '--body', o.body]);
   }
 
   async prForBranch(branch: string): Promise<number | null> {

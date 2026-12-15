@@ -139,6 +139,8 @@ const out = (x) => { process.stdout.write(typeof x === 'string' ? x : JSON.strin
 const flag = (n) => a[a.indexOf(n) + 1];
 if (k === 'auth setup-git') process.exit(0);
 if (a[0] === 'pr' && a[1] === 'list') out(S.pr ? String(S.pr) + '\\n' : '');
+// The title and body the workflow sets (gh pr create or gh pr edit with --title).
+if (a[0] === 'pr' && (a[1] === 'create' || a[1] === 'edit') && a.includes('--title')) { S.prTitle = flag('--title'); S.prBody = a.includes('--body-file') ? fs.readFileSync(flag('--body-file'), 'utf8') : flag('--body'); save(); }
 if (a[0] === 'pr' && a[1] === 'create') { S.pr = 5; S.prCreatedBy = 'workflow'; save(); out('https://github.com/o/r/pull/5\\n'); }
 if (a[0] === 'pr' && a[1] === 'diff') out(cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'diff', '--name-only', 'main...factory/issue-1'], { encoding: 'utf8' }));
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--jq .labels[].name')) { if (process.env.GH_FAIL_LABEL_NAMES) process.exit(1); out(S.prLabels.map((n) => n + '\\n').join('')); }
@@ -696,6 +698,11 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123 });
     expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %s' refs/heads/factory/issue-1`)).toBe('factory-bot factory: evidence for issue-1 (draft-spec)');
     expect(p.gh()['pr']).toBe(5);
+    // The workflow set the title and body from pr.md and what it measured itself.
+    expect(p.gh()['prTitle']).toBe('Add a thing (issue-1)');
+    expect(p.gh()['prBody']).toContain('## Why\nUsers asked for it.');
+    expect(p.gh()['prBody']).toContain('Closes #1');
+    expect(p.gh()['prBody']).toContain('Size: +0 −0 in 0 files');
 
     p.approve('spec');
     const j2 = p.job('run', LABELED);
@@ -1790,6 +1797,10 @@ Factory-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/fact
     const v = localPush(p, 'verify');
     expect(v.rc, v.out).toBe(0);
     expect(v.stage, v.out).toBe('deploy');
+    // The run updated the pull request from the pushed pr.md and the measured size (evidence excluded).
+    expect(p.gh()['prTitle']).toBe('Add a thing (issue-1)');
+    expect(p.gh()['prBody']).toContain('Size: +1 −0 in 1 files');
+    expect(p.gh()['prBody']).toContain('Tests: npm test → exit 0');
     // CI recorded the verified code (its own trailer), exactly as after a CI verify.
     const msg = sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an%n%B' refs/heads/factory/issue-1`);
     expect(msg).toContain('factory-bot');

@@ -325,7 +325,8 @@ ${TRUSTED_TOOLS}{
   echo
 } > "$FACTORY_TICKET"
 JQ='"Title: " + .title + "\\nAuthor: " + (.author.login // "unknown") + "\\n\\n" + (.body // "")'
-# A run started from the PR (approval label, push, comment) still needs the issue: the PR body is only a title line.
+# A run started from the PR (approval label, push, comment) still needs the issue. The PR body is the factory's own
+# description built from pr.md (agent-written), so a change without an issue gets the PR's title and author only.
 N=""
 if [[ "\${FACTORY_CHANGE_ID:-}" =~ ^issue-([0-9]+)$ ]]; then N="\${BASH_REMATCH[1]}"; fi
 if [ "$EVENT_NAME" = "issues" ]; then
@@ -333,7 +334,7 @@ if [ "$EVENT_NAME" = "issues" ]; then
 elif [ -n "$N" ] && text="$(gh issue view "$N" --json title,body,author --jq "$JQ")"; then
   printf '%s\\n' "$text" >> "$FACTORY_TICKET"
 elif [ -n "\${FACTORY_PR:-}" ]; then
-  gh pr view "$FACTORY_PR" --json title,body,author --jq "$JQ" >> "$FACTORY_TICKET"
+  gh pr view "$FACTORY_PR" --json title,author --jq "$JQ" >> "$FACTORY_TICKET"
 else
   echo "(no ticket text available)" >> "$FACTORY_TICKET"
 fi
@@ -1817,11 +1818,22 @@ export function runHarnessScript(command: string, head = '', credential: string 
 # LOCAL_MODE: the loop of a locally run change (factory:local) or of a factory with no CI agent; no agent runs.
 ${loopModeHead(mode, credential)}${mode === 'agent' ? '' : LOCAL_FUNCTIONS}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
-# Opens the pull request after intake (trusted; the agent never needs gh pr create). Fixed title and body only.
+# The pull request title and body (PRT/t, PRT/b), built by the trusted CLI from pr.md, spec.md, meta.json and
+# test-result.json on the authenticated remote tip and the measured size (no size when it cannot be measured).
+pr_text() {
+  local n
+  fetch_tip || return 1
+  PRT="$(mktemp -d "$RUNNER_TEMP/prt.XXXXXX")" && mkdir "$PRT/$ID" || return 1
+  for n in pr.md spec.md meta.json test-result.json; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
+  fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA" && fgit diff --numstat "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > "$PRT/n" 2> /dev/null || rm -f "$PRT/n"
+  tcli pr-body --change "$ID" --evidence-dir "$PRT" --numstat-file "$PRT/n" --title-out "$PRT/t" --body-out "$PRT/b" --config "$FACTORY_CONFIG"
+}
+# Opens the pull request after intake (trusted; the agent never needs gh pr create).
 open_pr() {
   [ -n "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" ] || return 0
-  gh pr create --head "factory/$ID" --base "$DEFAULT_BRANCH" --title "Factory change $ID" \
-    --body "Factory change $ID\${ISSUE:+ for #$ISSUE}. Tier: $TIER. Evidence: factory-evidence/$ID/." > /dev/null || return 1
+  local t="Factory change $ID" b=(--body "Factory change $ID\${ISSUE:+ for #$ISSUE}. Tier: $TIER. Evidence: factory-evidence/$ID/.")
+  if pr_text; then t="$(cat "$PRT/t")" && b=(--body-file "$PRT/b"); fi
+  gh pr create --head "factory/$ID" --base "$DEFAULT_BRANCH" --title "$t" "\${b[@]}" > /dev/null || return 1
   PR="$(gh pr list --head "factory/$ID" --state open --json number --jq '.[0].number // empty')"
   comment "Spec drafted (tier $TIER). A human with write access approves it by adding the label factory:spec-approved."
 }
@@ -1961,6 +1973,8 @@ if [ "$DONE" -eq 0 ] && [ "$FAILED" -eq 0 ]; then
   comment "Factory iteration cap reached; re-trigger to continue."
   FAILED=1
 fi
+# The pull request's title and body follow what is on the branch now (idempotent; a failure is only a warning).
+[ -z "$PR" ] || { pr_text && gh pr edit "$PR" --title "$(cat "$PRT/t")" --body-file "$PRT/b" > /dev/null; } || echo "::warning::could not update the pull request description"
 exit "$FAILED"
 `;
 }

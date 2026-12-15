@@ -19,6 +19,8 @@ import type { CommandRunner, LocalGithubClient } from '../github/client.js';
 import { getAdapter, localVersionOk } from '../harness/index.js';
 import { projectCommandsText, stagePrompt } from './prompt.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
+import { buildPrText } from '../cli/pr-body.js';
+import { secretValuesFrom } from '../evidence/secrets.js';
 import { codeSig, localStage, type Git } from './trusted-facts.js';
 import { CI_OWNED, commitEvidence, prepareEvidence, protectedSig, protectedViolations, recordRun, writeWorkFiles } from './run-steps.js';
 
@@ -136,14 +138,20 @@ const spawnStreaming: SpawnHarness = (cmd, args, o) =>
     child.on('close', (code) => done({ exitCode: code ?? 1, stdout }));
   });
 
-/** Opens the change's pull request and labels it factory:local; resolves to its number. */
-async function openPr(gh: LocalGithubClient, branch: string, base: string, id: string, issueNumber: number | null, repo: string): Promise<number> {
+/**
+ * The pull request's title and body (buildPrText) from the worktree's evidence and the size of the code at `tip`
+ * against the default branch, measured with `git` (the hardened runner once the agent has run).
+ */
+async function prText(git: Git, worktree: string, baseSha: string, tip: string, id: string, config: FactoryConfig, env: NodeJS.ProcessEnv): Promise<{ title: string; body: string }> {
+  const numstat = await git(['diff', '--numstat', `${baseSha}...${tip}`, '--', '.', ':(exclude)factory-evidence']).catch(() => null);
+  return buildPrText({ id, evidenceDir: join(worktree, 'factory-evidence', id), numstat, config, secrets: secretValuesFrom(env) });
+}
+
+/** Opens the change's pull request with `text` and labels it factory:local; resolves to its number. */
+async function openPr(gh: LocalGithubClient, branch: string, base: string, id: string, text: { title: string; body: string }, repo: string): Promise<number> {
   let n: number;
   try {
-    n = await gh.openPr({
-      head: branch, base, title: `Factory change ${id}`,
-      body: `Factory change ${id}${issueNumber === null ? '' : ` for #${issueNumber}`}. Local run. Evidence: factory-evidence/${id}/.`,
-    });
+    n = await gh.openPr({ head: branch, base, ...text });
   } catch (e) {
     throw new Stop(`the pull request of ${id} could not be opened: ${firstLine(e)}`);
   }
@@ -312,7 +320,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     let pr = await d.gh.prForBranch(branch);
     // A pushed spec always has its pull request (an earlier run may have pushed it and then failed to open one).
     if (pr === null && startRemote !== null && (await wt(['ls-tree', '--name-only', start, '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
-      pr = await openPr(d.gh, branch, defaultBranch, id, issueNumber, o.repo);
+      pr = await openPr(d.gh, branch, defaultBranch, id, await prText(wt, path, baseSha, start, id, config, env), o.repo);
     }
     let st: Awaited<ReturnType<typeof localStage>>;
     try {
@@ -442,13 +450,16 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     keepWorktree = o.keep;
 
-    // 13. The pull request, once a spec is on the branch (idempotent: only when there is none).
+    // 13. The pull request, once a spec is on the branch (idempotent: only when there is none); an open one gets the
+    // title and body of what was just pushed (a failure there is only reported).
     if (pr === null && (await hw(['ls-tree', '--name-only', 'HEAD', '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
       try {
-        await openPr(d.gh, branch, defaultBranch, id, issueNumber, o.repo);
+        await openPr(d.gh, branch, defaultBranch, id, await prText(hw, path, baseSha, 'HEAD', id, config, env), o.repo);
       } catch (e) {
         throw new Stop(`Pushed ${st.stage} for ${id}, but ${firstLine(e)}. Run again to open it.`);
       }
+    } else if (pr !== null) {
+      await d.gh.editPr(pr, await prText(hw, path, baseSha, 'HEAD', id, config, env)).catch((e: unknown) => out(`warning: the description of #${pr} was not updated: ${firstLine(e)}`));
     }
 
     // 14.

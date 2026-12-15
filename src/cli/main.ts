@@ -7,6 +7,7 @@ import { deployGateCmd } from './deploy-gate.js';
 import { installCmd } from './install.js';
 import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
+import { prBodyCmd } from './pr-body.js';
 import { runCmd } from './run.js';
 import { runTestsCmd } from './run-tests.js';
 import { signInCheckCmd } from './sign-in-check.js';
@@ -37,6 +38,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'deploy-gate': deployGateCmd,
   'sign-in-check': signInCheckCmd,
   run: runCmd,
+  'pr-body': prBodyCmd,
 };
 
 export async function main(argv: string[]): Promise<number> {

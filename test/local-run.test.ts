@@ -7,7 +7,7 @@ import { runHarnessScript } from '../src/ci/script.js';
 import type { LabelEvent, LocalGithubClient } from '../src/github/client.js';
 import { stagePrompt } from '../src/local/prompt.js';
 import { gitRunner, runLocal, type RunDeps, type RunOptions } from '../src/local/run.js';
-import { GOOD_SPEC } from './helpers/docs.js';
+import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 
 const ID = 'issue-1';
@@ -124,10 +124,12 @@ esac
 }
 
 /** A GithubClient without a network: issue #1, no PR unless `pr`, approvals from `events`. */
-function fakeGh(o: { pr?: number | null; events?: LabelEvent[] } = {}): LocalGithubClient & { calls: string[] } {
+function fakeGh(o: { pr?: number | null; events?: LabelEvent[] } = {}): LocalGithubClient & { calls: string[]; bodies: string[] } {
   const calls: string[] = [];
+  const bodies: string[] = [];
   return {
     calls,
+    bodies,
     labelEvents: async () => o.events ?? [],
     changedPaths: async () => [],
     labels: async () => [],
@@ -139,7 +141,8 @@ function fakeGh(o: { pr?: number | null; events?: LabelEvent[] } = {}): LocalGit
     environmentHasReviewers: async () => false,
     addLabel: async (n, l) => void calls.push(`addLabel ${n} ${l}`),
     issueText: async () => ({ title: 'Add a thing', body: 'Please add it.', author: 'alice' }),
-    openPr: async (p) => (calls.push(`openPr ${p.head} ${p.base} ${p.title}`), 7),
+    openPr: async (p) => (calls.push(`openPr ${p.head} ${p.base} ${p.title}`), bodies.push(p.body), 7),
+    editPr: async (n, p) => void (calls.push(`editPr ${n} ${p.title}`), bodies.push(p.body)),
     prForBranch: async () => o.pr ?? null,
   };
 }
@@ -169,7 +172,9 @@ describe('factory run', () => {
     expect(s.ghCalls()).toContainEqual(expect.stringMatching(/pr create .*--head factory\/issue-1/));
     expect(s.ghCalls()).toContainEqual(expect.stringMatching(/issue edit 7 .*--add-label factory:local/));
     const create = s.ghCalls().find((c) => c.startsWith('gh pr create'))!;
-    expect(create).toContain('--title Factory change issue-1 --body Factory change issue-1 for #1. Local run. Evidence: factory-evidence/issue-1/.');
+    // No pr.md yet: the fallback title and body, with the measured facts.
+    expect(create).toContain('--title Factory change issue-1 --body Factory change issue-1 for #1. Tier: medium. Evidence: factory-evidence/issue-1/.');
+    expect(s.ghCalls().join('\n')).toContain('The description is not ready yet (pr.md missing or incomplete).');
     const meta = JSON.parse(s.remoteFile(BR, `factory-evidence/${ID}/meta.json`)!);
     expect(meta.localRun).toEqual({ harness: 'claude-code', version: '2.1.319', model: null });
     expect(meta.tier).toBe('medium');
@@ -419,6 +424,32 @@ git -C "$DIR/work" push -q origin main:refs/heads/${BR}`);
     const again = fakeGh({ pr: 7 });
     await run(s, {}, again);
     expect(again.calls.filter((c) => c.startsWith('openPr'))).toEqual([]);
+  }, 60_000);
+
+  it('factory run opens the PR with the built title and body, and updates an open one', async () => {
+    const withPr = `${DRAFT_SPEC}
+printf '%s' "$PR_MD" | node .factory/factory.mjs evidence write --change ${ID} --name pr.md > /dev/null
+echo 'x' > feature.txt && git add feature.txt && git commit -qm feat`;
+    const s = scenario('pr-text', withPr);
+    s.env['PR_MD'] = GOOD_PR.replace('Users asked for it.', 'Users asked for it, @alice.');
+    const gh = fakeGh();
+    const r = await run(s, {}, gh);
+    expect(r.code, r.err).toBe(0);
+    expect(gh.calls).toContain(`openPr ${BR} main Add a thing (issue-1)`);
+    const body = gh.bodies[0]!;
+    expect(body).toContain('## Why\nUsers asked for it, @\u200balice.');
+    expect(body).toContain('Closes #1');
+    expect(body).toContain('Size: +1 −0 in 1 files');
+    expect(body).toContain('Tier: medium');
+    expect(body).toContain('Evidence: factory-evidence/issue-1/');
+    // A run with the pull request already open updates its title and body after the push.
+    const s2 = scenario('pr-edit', withPr);
+    s2.env['PR_MD'] = GOOD_PR;
+    const open = fakeGh({ pr: 7 });
+    const r2 = await run(s2, {}, open);
+    expect(r2.code, r2.err).toBe(0);
+    expect(open.calls).toContain('editPr 7 Add a thing (issue-1)');
+    expect(open.calls.filter((c) => c.startsWith('openPr'))).toEqual([]);
   }, 60_000);
 
   it('stops an agent that does not finish in time: kills its process group, pushes nothing, keeps the worktree', async () => {

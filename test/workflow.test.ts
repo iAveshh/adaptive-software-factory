@@ -1050,6 +1050,30 @@ describe('the ticket is the issue, whichever event started the run', () => {
   });
 });
 
+describe('the pull request title and body', () => {
+  it('the workflow updates the PR in one short line and the ticket fallback reads the PR title only', () => {
+    const ticket = steps('run').find((x) => x['id'] === 'ticket')!['run'] as string;
+    expect(ticket).toMatch(/gh pr view "\$FACTORY_PR" --json title,author /);
+    expect(ticket).not.toMatch(/gh pr view[^\n]*body/);
+    for (const job of ['run']) {
+      const run = harnessStep(job)['run'] as string;
+      // Built by the trusted CLI from the authenticated remote tip; the size excludes the evidence folder.
+      expect(run).toContain('tcli pr-body --change "$ID"');
+      expect(run).toContain(`diff --numstat "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence'`);
+      const edit = run.split('\n').filter((l) => l.includes('gh pr edit "$PR" --title'));
+      expect(edit).toHaveLength(1);
+      expect(edit[0]!.length).toBeLessThan(200);
+      // A failed update is a warning, never a stage failure; the line comes after the loop, before the exit.
+      expect(edit[0]).toContain('::warning::');
+      expect(run.indexOf(edit[0]!)).toBeGreaterThan(run.lastIndexOf('done\n'));
+      // open_pr uses the same builder.
+      const open = run.slice(run.indexOf('open_pr() {'), run.indexOf('\n}\n', run.indexOf('open_pr() {')));
+      expect(open).toContain('pr_text');
+      expect(open).toContain('--body-file "$PRT/b"');
+    }
+  });
+});
+
 describe('the agent report never prints part of a secret', () => {
   const SECRET = 'S3cr3t-0123456789abcdefghijklmnopqrstuvwxyz';
   const acme = render(mk({ harness: undefined, agents: [{ harness: 'opencode', auth: 'openai-compatible', baseUrl: 'https://llm.example.com/v1', secret: 'ACME_LLM', model: 'm', version: '2.5.1' }] }), getAdapter('opencode'));
