@@ -7,7 +7,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { tmpdir as osTmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -18,6 +18,7 @@ import { requiredGates, type Stage } from '../gates/gates.js';
 import type { CommandRunner, LocalGithubClient } from '../github/client.js';
 import { getAdapter, localVersionOk } from '../harness/index.js';
 import { projectCommandsText, stagePrompt } from './prompt.js';
+import { changedConfig, disposeSnapshot, HARDENED_ARGS, replaceRefs, snapshotGitConfig, type GitSnapshot } from './hardened-git.js';
 import { localStage, type Git } from './trusted-facts.js';
 import { commitEvidence, prepareEvidence, protectedSig, protectedViolations, recordRun, writeWorkFiles } from './run-steps.js';
 
@@ -44,8 +45,8 @@ export type SpawnHarness = (cmd: string, args: string[], o: { cwd: string; env: 
 
 export interface RunDeps {
   gh: LocalGithubClient;
-  /** git in a directory. */
-  git?: (cwd: string) => Git;
+  /** git in a directory, with the given env (default: the member's). */
+  git?: (cwd: string, env?: NodeJS.ProcessEnv) => Git;
   spawnHarness?: SpawnHarness;
   /** Runs the harness version command. */
   run?: CommandRunner;
@@ -197,7 +198,7 @@ async function pendingLocalStage(git: Git, start: string, changeId: string): Pro
 
 export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
   const env = o.env ?? process.env;
-  const gitIn = d.git ?? ((cwd: string) => gitRunner(cwd, env));
+  const gitIn = d.git ?? ((cwd: string, e: NodeJS.ProcessEnv = env) => gitRunner(cwd, e));
   const out = d.out ?? ((l: string) => process.stdout.write(l + '\n'));
   const err = d.err ?? ((l: string) => process.stderr.write(l + '\n'));
   const now = d.now ?? (() => new Date());
@@ -206,6 +207,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
   let worktree: string | null = null;
   let keepWorktree = false;
   let git: Git | null = null;
+  let snap: GitSnapshot | null = null;
   try {
     const top = (await gitIn(o.cwd)(['rev-parse', '--show-toplevel'])).trim();
     git = gitIn(top);
@@ -264,7 +266,19 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const startRemote = await remoteTip(g, branch);
     if (startRemote !== null) await g(['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
     const start = startRemote ?? baseSha;
-    const path = join((d.tmpdir ?? osTmpdir)(), `factory-run-${id}-${now().getTime().toString(36)}${randomBytes(4).toString('hex')}`);
+    // A local factory branch is reset to START: refuse when that would drop commits of the member's.
+    let localTip = '';
+    try {
+      localTip = (await g(['rev-parse', '--verify', '-q', `refs/heads/${branch}`])).trim();
+    } catch {
+      /* none */
+    }
+    if (localTip !== '' && localTip !== start) {
+      const behind = await g(['merge-base', '--is-ancestor', localTip, start]).then(() => true, () => false);
+      if (!behind) throw new Stop(`your local branch ${branch} has commits not on GitHub; push or delete it first`);
+    }
+    const tmp = (d.tmpdir ?? osTmpdir)();
+    const path = join(tmp, `factory-run-${id}-${now().getTime().toString(36)}${randomBytes(4).toString('hex')}`);
     try {
       await g(['worktree', 'add', '--quiet', '-B', branch, path, start]);
     } catch (e) {
@@ -322,13 +336,17 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     });
     // The repository's git configuration: trusted git commands after the run would obey a change to it (an
     // fsmonitor or alias), so it must come back unchanged.
-    const gitDirs = [(await wt(['rev-parse', '--git-common-dir'])).trim(), (await wt(['rev-parse', '--git-dir'])).trim()].map((p) => resolve(path, p));
-    const configFiles = [join(gitDirs[0]!, 'config'), join(gitDirs[0]!, 'config.worktree'), join(gitDirs[1]!, 'config.worktree')];
-    const readConfig = (): string => configFiles.map((f) => (existsSync(f) ? readFileSync(f, 'utf8') : '\0')).join('\0\0');
-    const configBefore = readConfig();
+    // The member's global configuration too (it acts on push and ls-remote): copied now, compared afterwards. Every
+    // git call after the agent starts is hardened (hardenedGit) and pinned to these git dirs.
+    const [commonDir, gitDir] = [(await wt(['rev-parse', '--git-common-dir'])).trim(), (await wt(['rev-parse', '--git-dir'])).trim()].map((p) => realpathSync(resolve(path, p)));
+    snap = snapshotGitConfig(env, tmp, [join(commonDir!, 'config'), join(commonDir!, 'config.worktree'), join(gitDir!, 'config.worktree')]);
+    const hardEnv = snap.env;
+    const hw: Git = ((r: Git): Git => (args) => r([...HARDENED_ARGS, ...args]))(
+      gitIn(path, { ...hardEnv, GIT_DIR: gitDir!, GIT_COMMON_DIR: commonDir!, GIT_WORK_TREE: path }),
+    );
+    git = ((r: Git): Git => (args) => r([...HARDENED_ARGS, ...args]))(gitIn(top, hardEnv));
     const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, FACTORY_CHANGE_ID: id, FACTORY_STAGE: st.stage };
-    delete harnessEnv['GH_TOKEN'];
-    delete harnessEnv['GITHUB_TOKEN'];
+    for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete harnessEnv[k];
     out(`Running ${st.stage} for ${id} with ${cli} ${version.found} in ${path}`);
     keepWorktree = true;
     const minutes = o.timeoutMinutes ?? 30;
@@ -340,18 +358,21 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
 
     // 10. The branch and the protected paths after the run.
-    if (readConfig() !== configBefore) throw new Stop(`the git configuration of this repository changed during the run (check ${configFiles[0]}); nothing was pushed; ${kept}`);
+    const changedCfg = changedConfig(snap);
+    if (changedCfg.length > 0) throw new Stop(`the git configuration changed during the run (${changedCfg.join(', ')}); nothing was pushed; ${kept}`);
+    const replaced = replaceRefs(commonDir!);
+    if (replaced.length > 0) throw new Stop(`the repository has replace refs or grafts (${replaced.join(', ')}); nothing was pushed; ${kept}`);
     let head = '';
     try {
-      head = (await wt(['symbolic-ref', '-q', 'HEAD'])).trim();
+      head = (await hw(['symbolic-ref', '-q', 'HEAD'])).trim();
     } catch {
       /* detached */
     }
     if (head !== `refs/heads/${branch}`) throw new Stop(`the agent left ${branch}; nothing was pushed; ${kept}`);
-    const changed = await protectedViolations(wt, path, start, before);
+    const changed = await protectedViolations(hw, path, start, before);
     if (changed.length > 0) throw new Stop(`protected files changed: ${changed.join(', ')}; nothing was pushed; ${kept}`);
     try {
-      await wt(['merge-base', '--is-ancestor', start, 'HEAD']);
+      await hw(['merge-base', '--is-ancestor', start, 'HEAD']);
     } catch {
       throw new Stop(`the agent rewrote the history of ${branch}; nothing was pushed; ${kept}`);
     }
@@ -364,7 +385,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     } catch (e) {
       throw new Stop(`${firstLine(e)}; nothing was pushed; ${kept}`);
     }
-    const committed = await commitEvidence(wt, path, id, st.stage, `${adapter.id} ${version.found}`, start);
+    const committed = await commitEvidence(hw, path, id, st.stage, `${adapter.id} ${version.found}`, start);
     if (committed.problem !== null) throw new Stop(`${committed.problem}; nothing was pushed; ${kept}`);
     if (!committed.anything) {
       keepWorktree = false;
@@ -375,15 +396,15 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // 12. Push, unless the branch moved on GitHub during the run.
     let nowRemote: string | null;
     try {
-      nowRemote = await remoteTip(wt, branch);
+      nowRemote = await remoteTip(hw, branch);
     } catch (e) {
       throw new Stop(`could not read ${branch} on GitHub: ${firstLine(e)}; nothing was pushed; ${kept}`);
     }
     if (nowRemote !== startRemote) {
-      throw new Stop(`the branch ${branch} changed on GitHub during the run (an agent push or another member); nothing more was pushed; check it on GitHub`);
+      throw new Stop(`the branch ${branch} changed on GitHub during the run (an agent push or another member); nothing more was pushed; check it on GitHub; ${kept}`);
     }
     try {
-      await wt(['-c', 'core.hooksPath=/dev/null', 'push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
+      await hw(['push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
     } catch (e) {
       const m = String((e as Error).message);
       if (/rejected|non-fast-forward|fetch first|stale info/.test(m)) throw new Stop(`Someone else pushed to ${branch} while this ran; nothing was overwritten. Run again.`);
@@ -392,7 +413,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     keepWorktree = o.keep;
 
     // 13. The pull request, once a spec is on the branch (idempotent: only when there is none).
-    if (pr === null && (await wt(['ls-tree', '--name-only', 'HEAD', '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
+    if (pr === null && (await hw(['ls-tree', '--name-only', 'HEAD', '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
       try {
         await openPr(d.gh, branch, defaultBranch, id, issueNumber);
       } catch (e) {
@@ -415,5 +436,6 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (worktree !== null && !keepWorktree && git !== null) {
       await git(['worktree', 'remove', '--force', worktree]).catch(() => undefined);
     }
+    if (snap !== null) disposeSnapshot(snap);
   }
 }

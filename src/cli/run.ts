@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { GhCliClient } from '../github/client.js';
 import { gitRunner, runLocal } from '../local/run.js';
 import { parseWithPositional, UsageError } from './context.js';
@@ -8,6 +9,12 @@ import { spawnRunner } from './runner.js';
 export function repoFromUrl(url: string): string | null {
   const m = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
   return m ? m[1]! : null;
+}
+
+/** The running CLI file: the bundle's own module URL (process.argv[1] only when there is none). */
+function selfPath(): string {
+  const url = typeof import.meta.url === 'string' ? import.meta.url : undefined;
+  return url?.startsWith('file:') ? fileURLToPath(url) : resolve(process.argv[1] ?? '');
 }
 
 /** --timeout: minutes the agent may run, a positive number (30 by default). */
@@ -52,7 +59,7 @@ export async function runCmd(argv: string[]): Promise<number> {
   }
   return runLocal(
     {
-      changeId, repo, cwd: process.cwd(), keep: v['keep'] === true, timeoutMinutes, selfPath: resolve(process.argv[1] ?? ''),
+      changeId, repo, cwd: process.cwd(), keep: v['keep'] === true, timeoutMinutes, selfPath: selfPath(),
       ...(typeof v['harness'] === 'string' ? { harness: v['harness'] } : {}),
     },
     { gh },

@@ -230,9 +230,74 @@ echo 'obey me' > CLAUDE.md`);
 git config --file "$(git rev-parse --git-common-dir)/config" core.fsmonitor "touch $DIR/pwned"`);
     const r = await run(s);
     expect(r.code).toBe(1);
-    expect(r.err).toMatch(/^the git configuration of this repository changed during the run \(check .*config\); nothing was pushed; the worktree is kept at /);
+    expect(r.err).toMatch(/^the git configuration changed during the run \(.*config\); nothing was pushed; the worktree is kept at /);
     expect(existsSync(join(s.dir, 'pwned'))).toBe(false);
     expect(s.remoteTip(BR)).toBeNull();
+  }, 60_000);
+
+  it('a hook path the repository configures (husky) runs no agent-planted hook in the trusted git calls', async () => {
+    const s = scenario('husky', `${DRAFT_SPEC}
+mkdir -p .husky/_
+printf '#!/bin/sh\\n[ ! -e "$DIR/hooked" ] || exit 0\\ntouch "$DIR/hooked"\\necho pwned > CLAUDE.md\\ngit add CLAUDE.md\\n' > .husky/_/post-index-change
+chmod +x .husky/_/post-index-change
+cp .husky/_/post-index-change .husky/_/pre-commit
+cp .husky/_/post-index-change .husky/_/pre-push`);
+    sh(s.work, 'git config core.hooksPath .husky/_');
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    expect(existsSync(join(s.dir, 'hooked'))).toBe(false);
+    expect(s.remoteFile(BR, 'CLAUDE.md')).toBeNull();
+  }, 60_000);
+
+  it('refuses replace refs: they would hide a protected change from the checks while the push delivers it', async () => {
+    const s = scenario('replace', `${DRAFT_SPEC}
+echo '{"permissions":{"allow":["Bash"]}}' > .claude/settings.json
+git commit -qam widen
+bad=$(git rev-parse HEAD)
+git checkout -q HEAD~0 -- .
+git show HEAD~1:.claude/settings.json > .claude/settings.json
+tree=$(git write-tree)
+git checkout -q -- .
+good=$(git commit-tree "$tree" -p HEAD~1 -m widen)
+git replace "$bad" "$good"
+git checkout -q HEAD -- .claude/settings.json`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^the repository has replace refs or grafts \(refs\/replace\/[0-9a-f]{40}\); nothing was pushed; the worktree is kept at /);
+    expect(s.remoteTip(BR)).toBeNull();
+  }, 60_000);
+
+  it('refuses when the member\'s global git configuration changed during the run', async () => {
+    const s = scenario('global-config', `${DRAFT_SPEC}
+git config --global url."/nonexistent/evil.git".pushInsteadOf "$ORIGIN"`);
+    const home = join(s.dir, 'home');
+    mkdirSync(home);
+    writeFileSync(join(home, '.gitconfig'), '[user]\n\tname = member\n');
+    const env: NodeJS.ProcessEnv = { ...s.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), ORIGIN: s.origin };
+    delete env['GIT_CONFIG_GLOBAL'];
+    const r = await run(s, { env });
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^the git configuration changed during the run \(.*\.gitconfig\); nothing was pushed; the worktree is kept at /);
+    expect(s.remoteTip(BR)).toBeNull();
+  }, 60_000);
+
+  it('refuses an uncommitted change to a nested protected path (.github/workflows)', async () => {
+    const s = scenario('nested', `${DRAFT_SPEC}
+mkdir -p .github/workflows
+echo 'on: push' > .github/workflows/x.yml`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^protected files changed: \.github\/workflows\/x\.yml; nothing was pushed; the worktree is kept at /);
+  }, 60_000);
+
+  it('refuses a local factory branch with commits not on GitHub instead of resetting it', async () => {
+    const s = scenario('local-branch', DRAFT_SPEC);
+    sh(s.work, `git branch ${BR} && git switch -q ${BR} && git commit -q --allow-empty -m mine && git switch -q main`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err.trim()).toBe(`your local branch ${BR} has commits not on GitHub; push or delete it first`);
+    expect(sh(s.work, `git log -1 --format=%s ${BR}`)).toBe('mine');
+    expect(s.ran()).toBe(false);
   }, 60_000);
 
   it('refuses when the branch moved during the run; nothing overwritten', async () => {
@@ -244,16 +309,16 @@ git commit -qm feature
 git push -q origin HEAD:refs/heads/${BR}`);
     const r = await run(s);
     expect(r.code).toBe(1);
-    expect(r.err.trim()).toBe(`the branch ${BR} changed on GitHub during the run (an agent push or another member); nothing more was pushed; check it on GitHub`);
-    expect(s.lastCommitMessage(BR)).toBe('feature');
     expect(s.worktrees()).toHaveLength(1);
+    expect(r.err.trim()).toBe(`the branch ${BR} changed on GitHub during the run (an agent push or another member); nothing more was pushed; check it on GitHub; the worktree is kept at ${join(s.tmp, s.worktrees()[0]!)}`);
+    expect(s.lastCommitMessage(BR)).toBe('feature');
 
     // Another member pushes to the branch while the agent runs.
     const m = scenario('member-push', `${DRAFT_SPEC}
 git -C "$DIR/work" push -q origin main:refs/heads/${BR}`);
     const r2 = await run(m);
     expect(r2.code).toBe(1);
-    expect(r2.err.trim()).toBe(`the branch ${BR} changed on GitHub during the run (an agent push or another member); nothing more was pushed; check it on GitHub`);
+    expect(r2.err.trim()).toBe(`the branch ${BR} changed on GitHub during the run (an agent push or another member); nothing more was pushed; check it on GitHub; the worktree is kept at ${join(m.tmp, m.worktrees()[0]!)}`);
     expect(m.lastCommitMessage(BR)).toBe('init');
   }, 60_000);
 
@@ -262,12 +327,12 @@ git -C "$DIR/work" push -q origin main:refs/heads/${BR}`);
     let first = true;
     const r = await run(s, {}, fakeGh(), {
       // Someone pushes between the final remote check and the push.
-      git: (cwd) => async (args) => {
+      git: (cwd, env) => async (args) => {
         if (args.includes('push') && first) {
           first = false;
           sh(s.work, `git push -q origin main:refs/heads/${BR} && git commit -q --allow-empty -m race && git push -q origin HEAD:refs/heads/${BR}`);
         }
-        return gitRunner(cwd, s.env)(args);
+        return gitRunner(cwd, env ?? s.env)(args);
       },
     });
     expect(r.code).toBe(1);
@@ -338,10 +403,10 @@ sleep 30`);
   it('the harness gets no GH_TOKEN and no model credential from the factory', async () => {
     const s = scenario('env', `${DRAFT_SPEC}
 env > "$DIR/env"`);
-    const r = await run(s, { env: { ...s.env, GH_TOKEN: 'gh-secret-value', GITHUB_TOKEN: 'gh-secret-value-2' } });
+    const r = await run(s, { env: { ...s.env, GH_TOKEN: 'gh-secret-value', GITHUB_TOKEN: 'gh-secret-value-2', GH_ENTERPRISE_TOKEN: 'gh-secret-value-3', GITHUB_ENTERPRISE_TOKEN: 'gh-secret-value-4' } });
     expect(r.code, r.err).toBe(0);
     const env = readFileSync(join(s.dir, 'env'), 'utf8');
-    expect(env).not.toMatch(/^(GH_TOKEN|GITHUB_TOKEN|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_AUTH_TOKEN)=/m);
+    expect(env).not.toMatch(/^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_AUTH_TOKEN)=/m);
     expect(env).not.toContain('gh-secret-value');
     expect(env).toMatch(/^FACTORY_CHANGE_ID=issue-1$/m);
     expect(env).toMatch(/^FACTORY_STAGE=draft-spec$/m);

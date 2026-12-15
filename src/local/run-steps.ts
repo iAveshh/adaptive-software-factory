@@ -96,7 +96,9 @@ export function isProtected(path: string): boolean {
 /** Every file and link under the protected paths on disk, with its content hash (links: their target). */
 function diskFiles(worktree: string): Map<string, string> {
   const out = new Map<string, string>();
-  const visit = (rel: string): void => {
+  // A directory that is not protected itself is entered only when a protected path lies below it (.github/workflows).
+  const leadsTo = (rel: string): boolean => PROTECTED_PATHS.some((p) => p.startsWith(`${rel}/`));
+  const visit = (rel: string, inside: boolean): void => {
     const abs = join(worktree, rel);
     let st;
     try {
@@ -104,12 +106,17 @@ function diskFiles(worktree: string): Map<string, string> {
     } catch {
       return;
     }
+    const prot = inside || isProtected(rel);
+    if (st.isDirectory() && !st.isSymbolicLink()) {
+      if (prot || leadsTo(rel)) for (const n of readdirSync(abs)) visit(`${rel}/${n}`, prot);
+      return;
+    }
+    if (!prot) return;
     if (st.isSymbolicLink()) out.set(rel, `link:${readlinkSync(abs)}`);
-    else if (st.isDirectory()) for (const n of readdirSync(abs)) visit(`${rel}/${n}`);
     else if (st.isFile()) out.set(rel, `${st.mode & 0o111 ? 'x' : '-'}${createHash('sha256').update(readFileSync(abs)).digest('hex')}`);
     else out.set(rel, 'special');
   };
-  for (const n of readdirSync(worktree)) if (n !== '.git' && isProtected(n)) visit(n);
+  for (const n of readdirSync(worktree)) if (n !== '.git') visit(n, false);
   return out;
 }
 
