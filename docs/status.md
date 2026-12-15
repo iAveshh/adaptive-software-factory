@@ -76,6 +76,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Copilot billed to the organisation through the job token | `cp-org-token` | phase1b 0.24 |
 | `/etc/opencode` precedence: documented highest, probably the lowest for `permissions` in 2.5.1 (the policies and the protected-path guard are the enforcement) | `oc-managed-dir` | phase1c 0.6 |
 | `update: "disable"` read from the global config only; may be ignored in `/etc/opencode` | `oc-update-scope` | phase1c 0.7 |
+| `OPENCODE_CONFIG_CONTENT` read, and its `git push` deny beats an allow in the installed `opencode.json` (local runs) | `oc-config-content` | phase1c 0.17 |
 | `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY` read without a `providers` block | `oc-provider-env` | phase1c 0.12 |
 | Credential variables for `opencode-key` and `copilot-licence` (both refused until known) | `oc-credential-vars` | phase1c 0.14 |
 | `gh pr edit --remove-label` errors on an unknown label | `cc-unknown-label` | phase1 0.xxi |

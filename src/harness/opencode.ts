@@ -204,7 +204,8 @@ export function renderOpencodeConfig(entry: AgentEntry, shellPrefixes: string[])
  * but no model and no provider pair, since the member signs in with their own provider and model.
  */
 export function opencodeLocalConfig(shellPrefixes: string[]): Record<string, unknown> {
-  const perms = permissions(shellPrefixes);
+  const perms = permissions(shellPrefixes).filter((r) => !(r.action === 'shell' && r.effect === 'allow' && r.resource === 'git push origin HEAD'));
+  perms.push({ action: 'shell', resource: 'git push *', effect: 'deny' });
   const toolPolicies = policies(perms, '').filter((r) => r.action !== 'provider.use');
   return { update: 'disable', snapshots: false, share: 'disabled', permissions: perms, policies: toolPolicies };
 }

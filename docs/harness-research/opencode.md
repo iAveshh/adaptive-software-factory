@@ -136,3 +136,5 @@ list were confirmed on 2.5.1 with a local mock model (above) and are closed.
    unproven (no update traffic was seen either way).
 3. `oc-provider-env`: `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY` read without a `providers` block (needs a real key).
 4. `oc-credential-vars`: the credential variables for `opencode-key` and `copilot-licence`, which the docs do not name.
+5. `oc-config-content`: `OPENCODE_CONFIG_CONTENT` (inline config, undocumented) is read and its `git push` deny beats an
+   allow in the installed `opencode.json`; used for local runs (not run).

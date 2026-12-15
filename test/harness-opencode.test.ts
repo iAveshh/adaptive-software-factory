@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadCoreBundle } from '../src/harness/bundle.js';
 import { getAdapter, IMPLEMENTED_HARNESSES } from '../src/harness/index.js';
-import { opencodeAdapter, opencodeConfig, renderOpencodeConfig } from '../src/harness/opencode.js';
+import { opencodeAdapter, opencodeConfig, opencodeLocalConfig, renderOpencodeConfig } from '../src/harness/opencode.js';
 import { stackCommandPrefixes } from '../src/ci/prefixes.js';
 import { factoryConfigSchema, type AgentEntry } from '../src/config/schema.js';
 
@@ -369,5 +369,14 @@ describe('opencode installFiles', () => {
     const t = get('.opencode/agents/reviewer.md')!;
     expect(t).toMatch(/^---\n(description: .+\n)mode: subagent\n---\n/);
     expect(t).toContain('# Reviewer agent');
+  });
+});
+
+describe('opencodeLocalConfig', () => {
+  it('never allows a push and denies every git push', () => {
+    const c = opencodeLocalConfig([]) as { permissions: { action: string; resource: string; effect: string }[]; policies: { resource: string; effect: string }[] };
+    expect(c.permissions.filter((r) => r.effect === 'allow' && /git push/.test(r.resource))).toEqual([]);
+    expect(c.permissions).toContainEqual({ action: 'shell', resource: 'git push *', effect: 'deny' });
+    expect(c.policies).toContainEqual({ action: 'tool.use', resource: 'shell:git push *', effect: 'deny' });
   });
 });
