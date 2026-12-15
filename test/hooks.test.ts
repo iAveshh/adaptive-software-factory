@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 
 let CLI: string;
 let bundleDir: string;
@@ -211,7 +212,7 @@ describe('hook pre-deploy', () => {
 
   it('allows when everything is satisfied', () => {
     init('c1');
-    for (const [n, c] of [['spec.md', 's'], ['plan.md', 'p'], ['test-output.txt', 't'], ['review.md', 'r'], ['cost.json', '{"costUsd":1}']]) {
+    for (const [n, c] of [['spec.md', GOOD_SPEC], ['pr.md', GOOD_PR], ['plan.md', 'p'], ['test-output.txt', 't'], ['review.md', 'r'], ['cost.json', '{"costUsd":1}']]) {
       expect(run(['evidence', 'write', '--change', 'c1', '--name', n], { input: c }).code).toBe(0);
     }
     writeFileSync(join(dir, 'factory-evidence', 'c1', 'test-result.json'), '{"exitCode":0}');

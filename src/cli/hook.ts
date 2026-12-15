@@ -120,7 +120,7 @@ export async function hookPreDeploy(_argv: string[]): Promise<number> {
     if (typeof command !== 'string' || !invokesDeploy(command)) return [];
     const cfg = loadConfig(process.env['FACTORY_CONFIG'] || './factory.yaml');
     const tier = tierFromMeta(folder);
-    const ev = verifyEvidence(folder, tier, requiredGates(cfg, tier), { exclude: ['deploy.json'] });
+    const ev = verifyEvidence(folder, tier, requiredGates(cfg, tier), { exclude: ['deploy.json'], jiraKey: cfg.jira?.projectKey });
     const cks = missingBefore('deploy', folder);
     const reasons = [...ev.missing, ...cks.filter((c) => !ev.missing.includes(c))];
     return reasons.length > 0 ? ['deploy refused: evidence or checkpoints missing:', ...reasons] : [];

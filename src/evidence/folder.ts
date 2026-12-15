@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, relative, resolve, dirname, sep } from 'node:path';
 import type { AuthKind, Gate, Harness, Tier } from '../config/schema.js';
 import { scrubSecrets } from './scrub.js';
@@ -17,10 +17,27 @@ function within(base: string, target: string): string {
   return full;
 }
 
+/**
+ * The documentation-standard marker of a parsed meta.json: 1 when the change was opened under the standard
+ * (`evidence init` writes `docStandard: 1`), else 0 (changes opened before it keep working unchecked).
+ */
+export function docStandardOf(meta: unknown): 0 | 1 {
+  return typeof meta === 'object' && meta !== null && (meta as { docStandard?: unknown }).docStandard === 1 ? 1 : 0;
+}
+
+/** The marker of a folder's meta.json (0 when missing or unreadable). */
+export function folderDocStandard(folder: EvidenceFolder): 0 | 1 {
+  try {
+    return docStandardOf(JSON.parse(readFileSync(resolve(folder.root, 'meta.json'), 'utf8')));
+  } catch {
+    return 0;
+  }
+}
+
 export function createEvidenceFolder(
   baseDir: string,
   changeId: string,
-  meta: { factoryVersion: string; harness: Harness | null; auth?: AuthKind | null; model?: string; tier: Tier; gates?: Gate[] },
+  meta: { factoryVersion: string; harness: Harness | null; auth?: AuthKind | null; model?: string; tier: Tier; gates?: Gate[]; docStandard?: 1 },
 ): EvidenceFolder {
   if (/[\\/]/.test(changeId)) throw new Error(`Invalid changeId: ${changeId}`);
   const root = within(baseDir, changeId);

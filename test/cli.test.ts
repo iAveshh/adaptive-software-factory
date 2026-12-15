@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -34,8 +35,9 @@ function setDeploy(command: string) {
 }
 function fillEvidence(id: string, tier: string) {
   expect(run(['evidence', 'init', '--change', id, '--tier', tier]).code).toBe(0);
-  for (const n of ['spec.md', 'plan.md', 'test-output.txt', 'review.md', 'security.md']) {
-    expect(run(['evidence', 'write', '--change', id, '--name', n], { input: 'content\n' }).code).toBe(0);
+  for (const n of ['spec.md', 'pr.md', 'plan.md', 'test-output.txt', 'review.md', 'security.md']) {
+    const input = n === 'spec.md' ? GOOD_SPEC : n === 'pr.md' ? GOOD_PR : 'content\n';
+    expect(run(['evidence', 'write', '--change', id, '--name', n], { input }).code).toBe(0);
   }
   expect(run(['evidence', 'write', '--change', id, '--name', 'cost.json'], { input: '{"costUsd":1.5}' }).code).toBe(0);
   writeFileSync(ev(id, 'test-result.json'), '{"exitCode":0}');
@@ -132,7 +134,7 @@ describe('evidence', () => {
     run(['evidence', 'init', '--change', 'c2', '--tier', 'low']);
     const r = run(['evidence', 'write', '--change', 'c2', '--name', 'spec.md'], {
       env: { MY_API_SECRET: 'hunter2-value-xyz' },
-      input: 'tok ghp_abcdefghijklmnopqrstuvwx pw hunter2-value-xyz end',
+      input: GOOD_SPEC.replace('Users cannot do the thing.', 'tok ghp_abcdefghijklmnopqrstuvwx pw hunter2-value-xyz end'),
     });
     expect(r.code).toBe(0);
     expect(r.out.trim()).toBe(ev('c2', 'spec.md'));

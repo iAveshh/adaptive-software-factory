@@ -61,7 +61,7 @@ function deployChecks(folder: ReturnType<typeof folderFor>, cfg: ReturnType<type
       throw new Blocked(m, [m]);
     }
   }
-  const ev = verifyEvidence(folder, tier, requiredGates(cfg, tier), { exclude: ['deploy.json'] });
+  const ev = verifyEvidence(folder, tier, requiredGates(cfg, tier), { exclude: ['deploy.json'], jiraKey: cfg.jira?.projectKey });
   const cks = missingBefore('deploy', folder);
   const reasons = [...ev.missing, ...cks.filter((c) => !ev.missing.includes(c))];
   if (reasons.length > 0) throw new Blocked('deploy refused', reasons);

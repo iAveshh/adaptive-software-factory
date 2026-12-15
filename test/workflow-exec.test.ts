@@ -8,6 +8,7 @@ import { factoryConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
+import { GOOD_SPEC } from './helpers/docs.js';
 
 type Obj = Record<string, any>;
 const config = factoryConfigSchema.parse({
@@ -155,7 +156,9 @@ exit 0
 const remoteRef = (s: Scn, ref = 'refs/heads/factory/issue-1'): string => sh(s.work, `git --git-dir="${s.origin}" for-each-ref --format='%(objectname)' ${ref}`);
 const logOf = (s: Scn): string => readFileSync(s.log, 'utf8');
 const OK_CLAUDE = 'cat "$FIXTURE"';
-const WRITE_SPEC = 'mkdir -p factory-evidence/issue-1; echo spec > factory-evidence/issue-1/spec.md; cat "$FIXTURE"';
+/** Writes a spec that meets the documentation standard (changes opened now are marked docStandard: 1). */
+const SPEC_TO = (path: string): string => `printf '${GOOD_SPEC.replace(/\n/g, '\\n')}' > ${path}`;
+const WRITE_SPEC = `mkdir -p factory-evidence/issue-1; ${SPEC_TO('factory-evidence/issue-1/spec.md')}; cat "$FIXTURE"`;
 
 describe('executed workflow scripts', () => {
   it('(S) an empty agent secret stops the harness step before the agent starts, naming the secret', () => {
@@ -211,7 +214,7 @@ describe('executed workflow scripts', () => {
 
   it('(i-copilot) a stub copilot prints one JSONL line: job passes, cost recorded as unreported', () => {
     const s = scenario('fresh-cp', 'real',
-      'echo "copilot $*" >> "$LOG"; mkdir -p factory-evidence/issue-1; echo spec > factory-evidence/issue-1/spec.md; echo \'{"type":"assistant.message","content":"ok"}\'',
+      `echo "copilot $*" >> "$LOG"; mkdir -p factory-evidence/issue-1; ${SPEC_TO('factory-evidence/issue-1/spec.md')}; echo '{"type":"assistant.message","content":"ok"}'`,
       {}, { copilot: true });
     expect(s.run('run')).toBe(0);
     expect(s.out()).toContain('stage await-spec-approval');
@@ -474,7 +477,7 @@ describe('executed workflow scripts', () => {
     expect(logOf(s)).toMatch(/concurrent push to factory\/issue-1 raced the evidence persist/);
   });
   it('(N4) trusted CLI git calls ignore an agent-planted fsmonitor even if the restore were skipped', () => {
-    const s = scenario('tcli', 'real', 'mkdir -p factory-evidence/issue-1; echo spec > factory-evidence/issue-1/spec.md; git add factory-evidence/issue-1/spec.md; git commit -qm spec; printf "[core]\\n\\tfsmonitor = touch $LOG.marker\\n" >> .git/config; cat "$FIXTURE"');
+    const s = scenario('tcli', 'real', `mkdir -p factory-evidence/issue-1; ${SPEC_TO('factory-evidence/issue-1/spec.md')}; git add factory-evidence/issue-1/spec.md; git commit -qm spec; printf "[core]\\n\\tfsmonitor = touch $LOG.marker\\n" >> .git/config; cat "$FIXTURE"`);
     const mutate = (x: string): string => {
       const y = x.replace('if [ "$cfg" != "$SNAP_CFG" ]; then viol=1; fi', ':').replace('printf \'%s\' "${SNAP_CFG%x}" > "$GITDIR/config" || viol=1', ':');
       expect(y).not.toBe(x);

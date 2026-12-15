@@ -8,7 +8,13 @@ import { checkAcceptance } from '../src/acceptance/check.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
 import { loadConfig } from '../src/config/load.js';
 import { getAdapter } from '../src/harness/index.js';
+import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { today } from './helpers/fresh-fixture.js';
+
+/** printf-ready text (newlines as \\n) of a spec and pr.md that meet the documentation standard. */
+const pf = (t: string): string => t.replace(/\n/g, '\\n');
+const PIPE_SPEC = pf(GOOD_SPEC.replace('# Add a thing', '# Spec: add the feature'));
+const PIPE_PR = pf(GOOD_PR);
 
 /**
  * D1: ONE multi-job executed pipeline. Every job starts from a FRESH clone of a local bare origin, runs the rendered
@@ -201,8 +207,10 @@ if [ "$FACTORY_STAGE" = "\${AGENT_IDLE_AT:-none}" ]; then cat "$FIXTURE"; exit 0
 case "$FACTORY_STAGE" in
   draft-spec)
     git status | head -1 | grep -q "factory/$ID"
-    printf '# Spec\\n\\nAdd the feature.\\n' > "$T"
+    printf '${PIPE_SPEC}' > "$T"
     $F evidence write --change "$ID" --name spec.md --from "$T" > /dev/null
+    printf '${PIPE_PR}' > "$T"
+    $F evidence write --change "$ID" --name pr.md --from "$T" > /dev/null
     $F checkpoint record --change "$ID" --id pre-design --source advisor --summary "scope ok" > /dev/null
     ;;
   draft-plan)
@@ -1701,7 +1709,7 @@ describe('local runs', { timeout: 240_000 }, () => {
     if (Object.keys(files).length > 0) sh(h, `git add -A -f -- ${Object.keys(files).map((f) => `'${f}'`).join(' ')} && ${date}git commit -qm "feat: implement"`);
     const draft = join(p.dir, `draft${p.n}.md`);
     const steps: Record<string, string> = {
-      'draft-spec': `printf '# Spec\\n\\nAdd the feature (local run ${p.n}).\\n' > "${draft}" && ${F} evidence write --change issue-1 --name spec.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-design --source advisor --summary "scope ok" > /dev/null`,
+      'draft-spec': `printf '${PIPE_SPEC}local run ${p.n}\\n' > "${draft}" && ${F} evidence write --change issue-1 --name spec.md --from "${draft}" > /dev/null && printf '${PIPE_PR}' > "${draft}" && ${F} evidence write --change issue-1 --name pr.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-design --source advisor --summary "scope ok" > /dev/null`,
       'draft-plan': `printf '# Plan\\n\\n1. test first\\n' > "${draft}" && ${F} evidence write --change issue-1 --name plan.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id post-plan --source advisor --summary "plan ok" > /dev/null`,
       build: 'true',
       verify: `printf 'reviewed locally\\n' > "${draft}" && ${F} evidence write --change issue-1 --name review.md --from "${draft}" > /dev/null && printf 'scan performed\\n' > "${draft}" && ${F} evidence write --change issue-1 --name security.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-done --source advisor --summary "complete" > /dev/null${o.preDeploy === false ? '' : ` && ${F} checkpoint record --change issue-1 --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null`}`,

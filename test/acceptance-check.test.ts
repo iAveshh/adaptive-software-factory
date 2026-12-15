@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkAcceptance, type CheckResult } from '../src/acceptance/check.js';
 import { loadConfig } from '../src/config/load.js';
+import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 
 const SCRIPT = fileURLToPath(new URL('../scripts/acceptance-check.ts', import.meta.url));
@@ -208,7 +209,7 @@ describe('acceptance-check end to end (real CLI)', () => {
     const ok = (a: string[], input = '') => { const r = cli(proj, a, input); expect(r.code, r.err + r.out).toBe(0); };
     ok(['evidence', 'init', '--change', id, '--tier', tier]);
     const wr = (name: string, c: string) => ok(['evidence', 'write', '--change', id, '--name', name], c);
-    wr('spec.md', '# spec'); wr('test-output.txt', 'all pass'); wr('review.md', 'reviewed');
+    wr('spec.md', GOOD_SPEC); wr('pr.md', GOOD_PR); wr('test-output.txt', 'all pass'); wr('review.md', 'reviewed');
     // test-result.json is reserved (written only by the trusted run-tests): written directly here.
     writeFileSync(join(proj, 'factory-evidence', id, 'test-result.json'), '{"command":"npm test","exitCode":0,"durationMs":1,"at":"2026-12-09T00:00:00Z"}');
     ok(['checkpoint', 'record', '--change', id, '--id', 'pre-design', '--source', 'advisor', '--summary', 'fine']);
@@ -245,7 +246,7 @@ describe('acceptance-check end to end (real CLI)', () => {
       expect(accept(p, 'm1').code, `restored ${label}`).toBe(0);
     };
     const keep = (f: string) => readFileSync(ev(f), 'utf8');
-    for (const f of ['review.md']) {
+    for (const f of ['review.md', 'pr.md']) {
       const c = keep(f);
       mutate(`delete ${f}`, () => rmSync(ev(f)), () => writeFileSync(ev(f), c));
     }

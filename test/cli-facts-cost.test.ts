@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GOOD_PR, GOOD_SPEC, jiraSpec } from './helpers/docs.js';
 
 const CLI = resolve('src/cli.ts');
 const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
@@ -39,6 +40,61 @@ const facts = (id: string) => {
   return JSON.parse(r.out) as Record<string, unknown>;
 };
 
+describe('documentation standard', () => {
+  const meta = (id: string) => JSON.parse(readFileSync(ev(id, 'meta.json'), 'utf8')) as Record<string, unknown>;
+  it('evidence init marks new changes docStandard 1', () => {
+    init('m');
+    expect(meta('m')['docStandard']).toBe(1);
+  });
+  it('evidence write refuses a malformed spec.md and names the problems', () => {
+    init('w');
+    const r = run(['evidence', 'write', '--change', 'w', '--name', 'spec.md'], '# Spec\n\n## Problem\nx\n');
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('missing section: Design');
+    expect(existsSync(ev('w', 'spec.md'))).toBe(false);
+    const p = run(['evidence', 'write', '--change', 'w', '--name', 'pr.md'], '# PR\n');
+    expect(p.code).toBe(1);
+    expect(p.err).toContain('missing section: Why');
+    wr('w', 'spec.md', GOOD_SPEC);
+    wr('w', 'pr.md', GOOD_PR);
+  });
+  it('evidence write takes any spec for an unmarked (older) change', () => {
+    init('u');
+    writeFileSync(ev('u', 'meta.json'), JSON.stringify({ ...meta('u'), docStandard: undefined }));
+    wr('u', 'spec.md', '# Spec');
+  });
+  it('a malformed spec does not count as drafted when marked; an unmarked old spec still does', () => {
+    gitInit(); init('s');
+    writeFileSync(ev('s', 'spec.md'), '# Spec\n');
+    expect(facts('s')['specDrafted']).toBe(false);
+    writeFileSync(ev('s', 'meta.json'), JSON.stringify({ ...meta('s'), docStandard: undefined }));
+    expect(facts('s')['specDrafted']).toBe(true);
+    init('s2'); wr('s2', 'spec.md', GOOD_SPEC);
+    expect(facts('s2')['specDrafted']).toBe(true);
+  });
+  it('Jira configured, spec title without an id: not drafted, problem named', () => {
+    gitInit();
+    writeFileSync(join(dir, 'factory.yaml'), readFileSync(join(dir, 'factory.yaml'), 'utf8') + 'jira:\n  projectKey: ABC\n');
+    init('j');
+    const r = run(['evidence', 'write', '--change', 'j', '--name', 'spec.md'], GOOD_SPEC);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('spec title needs a Jira id like ABC-123');
+    writeFileSync(ev('j', 'spec.md'), GOOD_SPEC);
+    expect(facts('j')['specDrafted']).toBe(false);
+    wr('j', 'spec.md', jiraSpec('ABC-12'));
+    expect(facts('j')['specDrafted']).toBe(true);
+  });
+  it('raise-tier keeps docStandard', () => {
+    init('r');
+    expect(run(['evidence', 'raise-tier', '--change', 'r', '--tier', 'high']).code).toBe(0);
+    expect(meta('r')).toMatchObject({ tier: 'high', docStandard: 1 });
+    init('r0');
+    writeFileSync(ev('r0', 'meta.json'), JSON.stringify({ ...meta('r0'), docStandard: undefined }));
+    expect(run(['evidence', 'raise-tier', '--change', 'r0', '--tier', 'high']).code).toBe(0);
+    expect('docStandard' in meta('r0')).toBe(false);
+  });
+});
+
 describe('facts', () => {
   it('fresh folder: all false, no timestamps', () => {
     init('a');
@@ -46,7 +102,7 @@ describe('facts', () => {
   });
   it('reflects spec/plan/test-output written through the CLI', () => {
     gitInit(); init('b');
-    wr('b', 'spec.md'); wr('b', 'plan.md'); wr('b', 'test-output.txt');
+    wr('b', 'spec.md', GOOD_SPEC); wr('b', 'plan.md'); wr('b', 'test-output.txt');
     const f = facts('b');
     expect(f).toMatchObject({ specDrafted: true, planDrafted: true, built: true, verified: false, deployed: false });
     expect(f['specUpdatedAt']).toBe(new Date(statSync(ev('b', 'spec.md')).mtimeMs).toISOString());
@@ -54,12 +110,12 @@ describe('facts', () => {
   });
   it('blank spec is not drafted', () => {
     gitInit(); init('c');
-    wr('c', 'spec.md', '  \n');
+    writeFileSync(ev('c', 'spec.md'), '  \n'); // evidence write refuses it under the documentation standard
     expect(facts('c')['specDrafted']).toBe(false);
   });
   it('uses the committer date for committed files and flips approvals stale when changed after', () => {
     git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
-    init('d'); wr('d', 'spec.md', 'v1');
+    init('d'); wr('d', 'spec.md', GOOD_SPEC + 'v1\n');
     git('add', '.'); git('commit', '-q', '-m', 'spec', '--date=2020-01-01T00:00:00Z');
     const f1 = facts('d');
     expect(f1['specUpdatedAt']).toBe(git('log', '-1', '--format=%cI', '--', 'factory-evidence/d/spec.md'));
@@ -68,7 +124,7 @@ describe('facts', () => {
     expect(ns(f1, approval).out.trim()).not.toBe('await-spec-approval');
     // edit and recommit later than the approval
     const later = new Date(Date.now() + 3600_000).toISOString();
-    wr('d', 'spec.md', 'v2');
+    wr('d', 'spec.md', GOOD_SPEC + 'v2\n');
     spawnSync('git', ['add', '.'], { cwd: dir });
     const c = spawnSync('git', ['commit', '-q', '-m', 'spec2'], { cwd: dir, env: { ...process.env, GIT_COMMITTER_DATE: later, GIT_AUTHOR_DATE: later } });
     expect(c.status).toBe(0);
@@ -84,7 +140,7 @@ describe('facts', () => {
   });
   it('tracked file edited after commit without committing: max(commit, mtime) makes approval stale', () => {
     gitInit();
-    init('t'); wr('t', 'spec.md', 'v1');
+    init('t'); wr('t', 'spec.md', GOOD_SPEC + 'v1\n');
     git('add', '.'); git('commit', '-q', '-m', 's', '--date=2020-01-01T00:00:00Z');
     const f1 = facts('t');
     const approvalAt = new Date(Date.parse(f1['specUpdatedAt'] as string) + 1000).toISOString();
@@ -92,14 +148,14 @@ describe('facts', () => {
     const ns = (f: unknown) => run(['next-stage', '--tier', 'low', '--facts', JSON.stringify(f), '--approvals', approval]).out.trim();
     expect(ns(f1)).not.toBe('await-spec-approval');
     const t = new Date(Date.now() + 3600_000);
-    wr('t', 'spec.md', 'v2');
+    wr('t', 'spec.md', GOOD_SPEC + 'v2\n');
     utimesSync(ev('t', 'spec.md'), t, t);
     const f2 = facts('t');
     expect(Date.parse(f2['specUpdatedAt'] as string)).toBeGreaterThan(Date.parse(approvalAt));
     expect(ns(f2)).toBe('await-spec-approval');
   });
   it('fails closed outside a git work tree when spec/plan exists', () => {
-    init('n'); wr('n', 'spec.md');
+    init('n'); wr('n', 'spec.md', GOOD_SPEC);
     const r = run(['facts', '--change', 'n']);
     expect(r.code).toBe(1);
     expect(r.err).toContain('cannot determine spec/plan timestamp: not a git work tree');
@@ -110,7 +166,7 @@ describe('facts', () => {
   });
   it('verified only when evidence is complete', () => {
     gitInit(); init('v');
-    wr('v', 'spec.md'); wr('v', 'plan.md'); wr('v', 'test-output.txt'); wr('v', 'review.md');
+    wr('v', 'spec.md', GOOD_SPEC); wr('v', 'pr.md', GOOD_PR); wr('v', 'plan.md'); wr('v', 'test-output.txt'); wr('v', 'review.md');
     wr('v', 'cost.json', '{"costUsd":1}');
     writeFileSync(ev('v', 'test-result.json'), '{"exitCode":0}');
     expect(facts('v')['verified']).toBe(false);

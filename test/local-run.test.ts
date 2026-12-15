@@ -7,6 +7,7 @@ import { runHarnessScript } from '../src/ci/script.js';
 import type { LabelEvent, LocalGithubClient } from '../src/github/client.js';
 import { stagePrompt } from '../src/local/prompt.js';
 import { gitRunner, runLocal, type RunDeps, type RunOptions } from '../src/local/run.js';
+import { GOOD_SPEC } from './helpers/docs.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 
 const ID = 'issue-1';
@@ -42,7 +43,8 @@ ${body}
 echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","num_turns":1,"total_cost_usd":0.25}'
 `;
 
-const DRAFT_SPEC = `node .factory/factory.mjs evidence write --change ${ID} --name spec.md <<< "# Spec" > /dev/null
+const DRAFT_SPEC = `node .factory/factory.mjs evidence write --change ${ID} --name spec.md <<'SPEC' > /dev/null
+${GOOD_SPEC}SPEC
 node .factory/factory.mjs checkpoint record --change ${ID} --id pre-design --source advisor --summary ok > /dev/null
 cp factory-work/ticket.md "$DIR/ticket-copy"
 cp factory-work/changed-files.txt "$DIR/changed-copy"`;
@@ -659,5 +661,28 @@ echo '* -text' > "$c/info/attributes"`);
     expect(resolveRepo('x/y', '/tmp/origin.git')).toBe('x/y');
     expect(resolveRepo(null, 'https://github.com/o/r')).toBe('o/r');
     expect(() => resolveRepo(null, '/tmp/origin.git')).toThrow('origin is not a GitHub repository');
+  });
+});
+
+describe('docStandard in the local run', () => {
+  it('a new local change is marked, and raise-tier and a local run keep docStandard', async () => {
+    const { prepareEvidence, recordRun } = await import('../src/local/run-steps.js');
+    const { loadConfig } = await import('../src/config/load.js');
+    const cfg = loadConfig('test/fixtures/factory.valid.yaml');
+    const wt = mkdtempSync(join(root, 'mark-'));
+    const metaOf = () => JSON.parse(readFileSync(join(wt, 'factory-evidence', ID, 'meta.json'), 'utf8')) as Record<string, unknown>;
+    const e1 = prepareEvidence(wt, ID, cfg, 'low');
+    expect(metaOf()['docStandard']).toBe(1);
+    const e2 = prepareEvidence(wt, ID, cfg, 'high'); // the raise path rewrites meta.json
+    expect(metaOf()).toMatchObject({ tier: 'high', docStandard: 1 });
+    recordRun(e2, { harness: 'claude-code', version: '2.1.319', model: null }, 0.1);
+    expect(metaOf()).toMatchObject({ tier: 'high', docStandard: 1, localRun: { harness: 'claude-code' } });
+    expect(e1.meta['docStandard']).toBe(1);
+    // An older change (no marker) stays unmarked.
+    const old = mkdtempSync(join(root, 'old-'));
+    mkdirSync(join(old, 'factory-evidence', ID), { recursive: true });
+    writeFileSync(join(old, 'factory-evidence', ID, 'meta.json'), '{"factoryVersion":"0","harness":null,"auth":null,"tier":"low","gates":[]}');
+    prepareEvidence(old, ID, cfg, 'high');
+    expect('docStandard' in JSON.parse(readFileSync(join(old, 'factory-evidence', ID, 'meta.json'), 'utf8'))).toBe(false);
   });
 });

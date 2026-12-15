@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Gate, Tier } from '../config/schema.js';
-import type { EvidenceFolder } from './folder.js';
+import { docStandardOf, type EvidenceFolder } from './folder.js';
+import { checkDocument } from './document.js';
 import { missingCheckpoints, requiredCheckpointsBefore } from '../checkpoints/checkpoints.js';
 import type { DeployRecord } from '../deploy/adapter.js';
 
@@ -43,7 +44,7 @@ export function verifyEvidence(
   folder: EvidenceFolder,
   tier: Tier,
   gates: Gate[],
-  opts?: { exclude?: string[] },
+  opts?: { exclude?: string[]; jiraKey?: string | undefined },
 ): { complete: boolean; missing: string[] } {
   const exclude = new Set(opts?.exclude ?? []);
   for (const n of exclude) {
@@ -54,11 +55,13 @@ export function verifyEvidence(
   // Never trust the caller's tier alone: meta.json records the tier the change
   // was created with. Verify against the stricter of the two.
   let allGates: Gate[] = gates;
+  let docStandard: 0 | 1 = 0;
   const metaText = readNonEmpty(folder, 'meta.json');
   if (metaText !== undefined) {
     let metaTier: Tier | undefined;
     try {
       const parsed = JSON.parse(metaText) as { tier?: unknown; gates?: unknown } | null;
+      docStandard = docStandardOf(parsed);
       const t = parsed?.tier;
       const g = parsed?.gates;
       if (g !== undefined) {
@@ -107,6 +110,20 @@ export function verifyEvidence(
       } catch {
         missing.add('deploy.json (unreadable)');
       }
+    }
+  }
+
+  // The documentation standard, only for changes opened under it (meta.json docStandard: 1): pr.md is required, and
+  // spec.md and pr.md must be well-formed. Problems are reported as "<name> (<problem>)".
+  if (docStandard === 1) {
+    const jiraKey = opts?.jiraKey;
+    for (const [name, kind] of [['spec.md', 'spec'], ['pr.md', 'pr']] as const) {
+      const text = readNonEmpty(folder, name);
+      if (text === undefined) {
+        missing.add(name);
+        continue;
+      }
+      for (const p of checkDocument(kind, text, jiraKey === undefined ? {} : { jiraKey })) missing.add(`${name} (${p})`);
     }
   }
 

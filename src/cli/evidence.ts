@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { hasCiAgent, type AuthKind, type FactoryConfig, type Harness } from '../config/schema.js';
 import { readFromFile, readStdin } from './input.js';
-import { createEvidenceFolder, writeEvidence } from '../evidence/folder.js';
+import { checkDocument } from '../evidence/document.js';
+import { createEvidenceFolder, docStandardOf, folderDocStandard, writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { requiredGates } from '../gates/gates.js';
@@ -48,6 +49,7 @@ export async function evidenceInit(argv: string[]): Promise<number> {
     ...metaSignIn(cfg),
     tier,
     gates: requiredGates(cfg, tier),
+    docStandard: 1,
   });
   process.stdout.write(`${folder.root}\n`);
   return 0;
@@ -61,6 +63,12 @@ export async function evidenceWrite(argv: string[]): Promise<number> {
   requireInitialised(folder);
   const content =
     typeof v['from'] === 'string' ? readFromFile(v['from'], resolve(folder.root, '..')) : await readStdin();
+  // The documentation standard (changes opened under it only): refuse a malformed spec or pull-request description.
+  if ((name === 'spec.md' || name === 'pr.md') && folderDocStandard(folder) === 1) {
+    const jiraKey = name === 'spec.md' ? config(v).jira?.projectKey : undefined;
+    const problems = checkDocument(name === 'spec.md' ? 'spec' : 'pr', content, jiraKey === undefined ? {} : { jiraKey });
+    if (problems.length > 0) throw new Blocked(`${name} does not meet the documentation standard`, problems.map((p) => `${name}: ${p}`));
+  }
   const path = writeEvidence(folder, name, content, secretValuesFrom());
   process.stdout.write(path + '\n');
   return 0;
@@ -73,7 +81,7 @@ export async function evidenceVerify(argv: string[]): Promise<number> {
   const tier = tierFromMeta(folder);
   const ex = v['exclude'];
   if (ex !== undefined && ex !== 'deploy.json') throw new UsageError('--exclude only accepts deploy.json');
-  const r = verifyEvidence(folder, tier, requiredGates(cfg, tier), ex ? { exclude: ['deploy.json'] } : undefined);
+  const r = verifyEvidence(folder, tier, requiredGates(cfg, tier), { ...(ex ? { exclude: ['deploy.json'] } : {}), jiraKey: cfg.jira?.projectKey });
   if (!r.complete) throw new Blocked('evidence incomplete', r.missing);
   process.stdout.write('complete\n');
   return 0;
@@ -106,6 +114,7 @@ export async function evidenceRaiseTier(argv: string[]): Promise<number> {
     ...metaSignIn(cfg),
     tier,
     gates: requiredGates(cfg, tier),
+    ...(docStandardOf(old) === 1 ? { docStandard: 1 } : {}),
   };
   writeEvidence(folder, 'meta.json', JSON.stringify(meta, null, 2));
   process.stdout.write(`${tier}\n`);

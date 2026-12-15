@@ -7,7 +7,10 @@ import { mkdtempSync, readFileSync, rmSync, existsSync, symlinkSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets, scrubTail } from '../src/evidence/scrub.js';
-import { createEvidenceFolder, writeEvidence } from '../src/evidence/folder.js';
+import { createEvidenceFolder, docStandardOf, writeEvidence } from '../src/evidence/folder.js';
+import { verifyEvidence } from '../src/evidence/verify.js';
+import { recordCheckpoint, requiredCheckpointsBefore } from '../src/checkpoints/checkpoints.js';
+import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { extractCost } from '../src/evidence/cost.js';
 
 const fixture = JSON.parse(
@@ -191,4 +194,48 @@ describe('extractCost', () => {
       expect(extractCost(v)).toBeNull();
     },
   );
+});
+
+describe('documentation standard in verification', () => {
+  const fill = (id: string, docStandard: boolean) => {
+    const f = createEvidenceFolder(dir, id, { factoryVersion: '1', harness: null, tier: 'low', gates: [], ...(docStandard ? { docStandard: 1 as const } : {}) });
+    for (const n of ['plan.md', 'test-output.txt', 'review.md']) writeEvidence(f, n, 'x');
+    writeEvidence(f, 'test-result.json', '{"exitCode":0}');
+    writeEvidence(f, 'cost.json', '{"costUsd":1}');
+    for (const id of requiredCheckpointsBefore('done', 'low')) recordCheckpoint(f, { id, source: 'reviewer-subagent', summary: 's', at: 'now' });
+    return f;
+  };
+
+  it('docStandardOf reads only the exact marker', () => {
+    expect(docStandardOf({ docStandard: 1 })).toBe(1);
+    expect(docStandardOf({ docStandard: '1' })).toBe(0);
+    expect(docStandardOf({})).toBe(0);
+    expect(docStandardOf(null)).toBe(0);
+  });
+
+  it('verify needs a well-formed pr.md when marked, not when unmarked', () => {
+    const old = fill('old', false);
+    writeEvidence(old, 'spec.md', '# Spec');
+    expect(verifyEvidence(old, 'low', [])).toEqual({ complete: true, missing: [] });
+
+    const f = fill('new', true);
+    writeEvidence(f, 'spec.md', GOOD_SPEC);
+    expect(verifyEvidence(f, 'low', []).missing).toEqual(['pr.md']);
+    writeEvidence(f, 'pr.md', '# PR\n\n## Why\nbecause\n');
+    const bad = verifyEvidence(f, 'low', []);
+    expect(bad.complete).toBe(false);
+    expect(bad.missing).toContain('pr.md (missing section: What changed)');
+    writeEvidence(f, 'pr.md', GOOD_PR);
+    expect(verifyEvidence(f, 'low', [])).toEqual({ complete: true, missing: [] });
+    writeEvidence(f, 'spec.md', '# Spec');
+    expect(verifyEvidence(f, 'low', []).missing).toContain('spec.md (missing section: Problem)');
+  });
+
+  it('with a Jira key, a marked spec title needs the id', () => {
+    const f = fill('jira', true);
+    writeEvidence(f, 'spec.md', GOOD_SPEC);
+    writeEvidence(f, 'pr.md', GOOD_PR);
+    expect(verifyEvidence(f, 'low', []).complete).toBe(true);
+    expect(verifyEvidence(f, 'low', [], { jiraKey: 'ABC' }).missing).toEqual(['spec.md (spec title needs a Jira id like ABC-123)']);
+  });
 });

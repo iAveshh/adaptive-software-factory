@@ -3,6 +3,7 @@ import { chmodSync, copyFileSync, mkdirSync, existsSync, mkdtempSync, readFileSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 
 const CLI = resolve('src/cli.ts');
 const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
@@ -85,7 +86,7 @@ describe('flat evidence names', { timeout: 60000 }, () => {
     for (const n of probes) expect(wr('n1', ['--name', n], '{"tier":"low"}').code, n).toBe(1);
     expect(run(['evidence', 'write', '--change', 'n1', '--name', ''], { input: 'x' }).code).not.toBe(0);
     expect(files.map((f) => readFileSync(ev('n1', f), 'utf8'))).toEqual(before);
-    for (const n of ['spec.md', 'test-output.txt', 'cost.json']) expect(wr('n1', ['--name', n]).code, n).toBe(0);
+    for (const n of ['spec.md', 'test-output.txt', 'cost.json']) expect(wr('n1', ['--name', n], n === 'spec.md' ? GOOD_SPEC : 'x').code, n).toBe(0);
   });
 });
 
@@ -117,7 +118,7 @@ describe('deploy idempotency and missing folder', { timeout: 30000 }, () => {
     const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('./scripts/deploy.sh', 'echo run >> marker');
     writeFileSync(join(dir, 'factory.yaml'), y);
     init(id);
-    for (const n of ['spec.md', 'plan.md', 'test-output.txt', 'review.md', 'security.md']) wr(id, ['--name', n], 'c');
+    for (const n of ['spec.md', 'pr.md', 'plan.md', 'test-output.txt', 'review.md', 'security.md']) wr(id, ['--name', n], n === 'spec.md' ? GOOD_SPEC : n === 'pr.md' ? GOOD_PR : 'c');
     wr(id, ['--name', 'cost.json'], '{"costUsd":1}');
     writeFileSync(ev(id, 'test-result.json'), '{"exitCode":0}');
     for (const c of ['pre-design', 'pre-done', 'pre-deploy']) {

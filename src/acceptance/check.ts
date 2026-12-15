@@ -134,7 +134,7 @@ export function checkAcceptance(input: AcceptanceInput): CheckResult[] {
     add('cost.json > 0', ok, ok ? `cost not reported by ${harness}; record usage from the provider billing UI` : `cost.json must be a finite costUsd >= 0 with reported:false for ${harness}`);
   }
 
-  const v = verifyEvidence({ root: folder, changeId: '' }, tier, gates);
+  const v = verifyEvidence({ root: folder, changeId: '' }, tier, gates, { jiraKey: config.jira?.projectKey });
   add('verifyEvidence', v.complete, v.complete ? 'complete' : `missing: ${v.missing.join(', ')}`);
   return out;
 }

@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FactoryConfig, Tier } from '../config/schema.js';
-import type { EvidenceFolder } from '../evidence/folder.js';
+import { checkDocument } from '../evidence/document.js';
+import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { reviewApproved, type GithubClient, type Review } from '../github/client.js';
 import { requiredGates, type RunFacts } from './gates.js';
@@ -9,6 +10,21 @@ import { requiredGates, type RunFacts } from './gates.js';
 function nonBlank(path: string): boolean {
   try {
     return existsSync(path) && statSync(path).size > 0 && readFileSync(path, 'utf8').trim() !== '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A non-blank spec.md; for a change opened under the documentation standard (meta.json docStandard: 1) it must also
+ * be well-formed (with the Jira id in its title when the trusted config sets jira.projectKey).
+ */
+function specDrafted(folder: EvidenceFolder, jiraKey: string | undefined): boolean {
+  const path = join(folder.root, 'spec.md');
+  if (!nonBlank(path)) return false;
+  if (folderDocStandard(folder) === 0) return true;
+  try {
+    return checkDocument('spec', readFileSync(path, 'utf8'), jiraKey === undefined ? {} : { jiraKey }).length === 0;
   } catch {
     return false;
   }
@@ -45,14 +61,15 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
   } catch {
     /* missing or unreadable: not deployed */
   }
+  const jiraKey = o.config.jira?.projectKey;
   const facts: RunFacts = {
-    specDrafted: nonBlank(p('spec.md')),
+    specDrafted: specDrafted(o.folder, jiraKey),
     planDrafted: nonBlank(p('plan.md')),
     built: nonBlank(p('test-output.txt')),
     // codeVerified (workflow, trusted): the newest Factory-Verified-Code trailer on the remote branch equals the
     // CODE SIG of its tip, i.e. this exact code passed a trusted verify-stage test run. Evidence files alone never
     // suffice: without the flag, verified is false (fail closed).
-    verified: verifyEvidence(o.folder, o.tier, requiredGates(o.config, o.tier), { exclude: ['deploy.json'] }).complete && o.codeVerified,
+    verified: verifyEvidence(o.folder, o.tier, requiredGates(o.config, o.tier), { exclude: ['deploy.json'], jiraKey }).complete && o.codeVerified,
     deployed,
   };
   if (o.specUpdatedAt !== undefined) facts.specUpdatedAt = o.specUpdatedAt;
