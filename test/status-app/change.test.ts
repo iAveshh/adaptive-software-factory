@@ -116,6 +116,9 @@ describe('trailers', () => {
     const msg = (body: string) => [{ sha: 'b'.repeat(40), commit: { message: `factory: evidence for x (build)\n\n${body}`, committer: { date: '2026-12-14T21:00:00Z' } } }];
     expect(parseCommits(msg('Factory-Evidence-Changed: test-output.txt\nFactory-Local-Run: claude-code 2.1.0'))[0].localRun).toBe(true);
     expect(parseCommits(msg('Factory-Evidence-Changed: test-output.txt'))[0].localRun).toBe(false);
+    expect(parseCommits(msg('Factory-Local-Run:claude-code 2.1.0'))[0].localRun).toBe(false);
+    expect(parseCommits(msg(' Factory-Local-Run: claude-code 2.1.0'))[0].localRun).toBe(false);
+    expect(parseCommits(msg('Factory-Local-Run: claude-code 2.1.0\nFactory-Verified-Code: none'))[0].localRun).toBe(false);
   });
 
   it('dates verification from the oldest commit of the newest run carrying the same code', () => {

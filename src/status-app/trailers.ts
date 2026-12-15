@@ -12,7 +12,7 @@ export interface EvidenceCommit {
   verifiedCode: string | null;
   /** The commit carries a `Factory-Verified-Code: ` line (any value), as the workflow tests it. */
   verifiedTrailer: boolean;
-  /** The commit carries a `Factory-Local-Run:` line: a local run's evidence commit. */
+  /** A local run's evidence commit: a `Factory-Local-Run: ` line and no `Factory-Verified-Code` line, as the workflow tests it. */
   localRun: boolean;
 }
 
@@ -36,7 +36,9 @@ export function parseCommits(commits: RawCommit[]): EvidenceCommit[] {
       changed: changedLine ? changedLine.slice('Factory-Evidence-Changed:'.length).trim().split(/\s+/).filter(Boolean) : [],
       verifiedCode: last && last !== 'none' ? last : null,
       verifiedTrailer: verifiedLines.length > 0,
-      localRun: lines.some((l) => l.startsWith('Factory-Local-Run:')),
+      // As the workflow's local_pushed: a `Factory-Local-Run: ` line and no Factory-Verified-Code line (CI's own persist
+      // commits carry one).
+      localRun: lines.some((l) => l.startsWith('Factory-Local-Run: ')) && !lines.some((l) => l.startsWith('Factory-Verified-Code')),
     };
   });
 }
