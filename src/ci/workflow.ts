@@ -148,12 +148,6 @@ function credentialEnv(auth: CiAuth): string | null {
 }
 
 /**
- * The push range of a pull_request synchronize event (empty for other events): the loop of a locally run change stamps a
- * pushed spec or plan with its own date (stamp_push).
- */
-const PUSH_RANGE_ENV = (): Record<string, string> => ({ BEFORE_SHA: '${{ github.event.before }}', AFTER_SHA: '${{ github.event.after }}' });
-
-/**
  * runJob: the run job's agent step, which also runs the loop of a change labelled factory:local (FACTORY_LOCAL=1, set by
  * resolve) in local mode. For such a change GitHub gives it an EMPTY credential (the expression below), so no model
  * credential reaches the runner; the script refuses to go on if one arrives anyway, and never starts the agent then.
@@ -179,7 +173,7 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
     id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD + extraIf,
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
     // adapter's ciAuth gives it.
-    env: { ...fixed, ...authEnv, ...h.env, ...(runJob ? PUSH_RANGE_ENV() : {}) },
+    env: { ...fixed, ...authEnv, ...h.env },
     run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, adapter.transientEventTypes ?? [], runJob ? 'either' : 'agent'),
   };
 }
@@ -208,7 +202,7 @@ function noAgentHarnessStep(config: FactoryConfig): Step {
   const prefixes = stackCommandPrefixes(config);
   return {
     id: 'harness', name: 'Run the factory harness (no CI agent)', if: SKIP_GUARD,
-    env: { ...harnessFixedEnv(config, null), ...PUSH_RANGE_ENV() },
+    env: harnessFixedEnv(config, null),
     run: runHarnessScript('false', '', null, prefixes, [], 'local'),
   };
 }

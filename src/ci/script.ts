@@ -1652,7 +1652,8 @@ local_stage() {
   if [ "$stage" = build ] || [ "$stage" = verify ]; then local_pushed "$stage"; fi
   # A local verify counts only for the code it reviewed: the tip's code must be that commit's.
   if [ "$stage" = verify ] && [ -n "$LOCAL_COMMIT" ]; then
-    if [ -z "$TIP_CODE" ] || [ "$(code_sig "$LOCAL_COMMIT" || true)" != "$TIP_CODE" ]; then LOCAL_COMMIT=""; fi
+    LOCAL_SIG="$(code_sig "$LOCAL_COMMIT" || true)"
+    if [ -z "$TIP_CODE" ] || [ "$LOCAL_SIG" != "$TIP_CODE" ]; then LOCAL_COMMIT=""; fi
   fi
   if [ -z "$LOCAL_COMMIT" ]; then
     local_ready "$stage"
@@ -1669,6 +1670,11 @@ local_stage() {
   fi
   if [ -n "$DISCARDED" ]; then
     comment "Factory: before the trusted tests of stage $stage the work tree was brought to the code pushed to factory/$ID. These uncommitted, unpushed or untracked files were discarded (push them if they were meant to be part of the change): $DISCARDED"
+  fi
+  # Code pushed since the local verify reviewed it: that review does not cover it.
+  if [ "$stage" = verify ] && [ "$(code_sig "$RTIP" || true)" != "$LOCAL_SIG" ]; then
+    local_ready verify
+    return 2
   fi
   if [ "$stage" = build ] && ! branch_has_code; then
     comment "Factory stopped: the local build run left no code on factory/$ID; it is not counted as built. Run the stage locally again: node .factory/factory.mjs run $ID"
@@ -1697,40 +1703,56 @@ local_stage() {
     return 1
   fi
 }
-# STAMP: a person's push (BEFORE_SHA..AFTER_SHA of pull_request synchronize) that touched spec.md or plan.md gets an empty
-# trusted commit naming them in Factory-Evidence-Changed, made and pushed like persist_evidence's (factory-bot, the real
-# date, a lease on the tip it read), so path_time takes CI's date and a backdated commit cannot keep an earlier
-# approval. A range that cannot be read (force push) names both, those that exist.
-stamp_push() {
-  local tip changed names n commit attempt
-  [[ "\${BEFORE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] && [[ "\${AFTER_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || return 0
+# The spec.md and plan.md blob ids CI last stamped: the newest record comment on the pull request whose author is
+# github-actions[bot] (no one else posts as it). Prints "<spec> <plan>", none for each when there is no record.
+stamped_ids() {
+  local json
+  json="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --slurp)" || return 1
+  printf '%s' "$json" | node -e 'let p;try{p=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}let s="none none";for(const c of [p].flat(2)){const m=c&&c.user&&c.user.login==="github-actions[bot]"&&typeof c.body==="string"&&/<!-- factory:stamped spec=([0-9a-f]{40}|none) plan=([0-9a-f]{40}|none) -->/.exec(c.body);if(m)s=m[1]+" "+m[2]}process.stdout.write(s)'
+}
+# Before facts, one trusted empty commit when needed, made and pushed like persist_evidence's (factory-bot, the real
+# date, a lease on the tip it read; the workspace is moved to it):
+# STAMP (by content, never by push range: GitHub cancels a pending run when a later push arrives): spec.md / plan.md
+# whose blob on the tip differs from the one CI last stamped (stamped_ids) is named in Factory-Evidence-Changed, so
+# path_time takes CI's date; the new ids are then recorded in a comment. Needs the pull request (approvals live there).
+# FORGED: when the newest Factory-Verified-Code line equals the tip's CODE SIG but its commit is not a CI persist commit
+# (committer factory-bot, subject "factory: evidence for <id> (", no Factory-Local-Run), the commit records
+# Factory-Verified-Code: none, so the code is verified again. A person can still mimic a persist commit (documented).
+local_records() {
+  local rec="none none" rs rp bs bp tip names msg c commit attempt
+  if [ -n "$PR" ]; then rec="$(stamped_ids)" || return 1; fi
+  read -r rs rp <<< "$rec"
   for attempt in 1 2 3; do
     fresh_repo
     tip="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
     [ -n "$tip" ] || return 0
     fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
     [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
+    bs="$(fgit rev-parse -q --verify "refs/remotes/tip:$EV/spec.md" 2> /dev/null || echo none)"
+    bp="$(fgit rev-parse -q --verify "refs/remotes/tip:$EV/plan.md" 2> /dev/null || echo none)"
     names=""
-    if { fgit cat-file -e "$BEFORE_SHA^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$BEFORE_SHA" 2> /dev/null; } \\
-      && { fgit cat-file -e "$AFTER_SHA^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$AFTER_SHA" 2> /dev/null; } \\
-      && changed="$(fgit diff --name-only "$BEFORE_SHA" "$AFTER_SHA" --)"; then
-      for n in spec.md plan.md; do
-        if grep -qxF "$EV/$n" <<< "$changed"; then names="$names $n"; fi
-      done
-    else
-      echo "::notice::the pushed range cannot be read (force push?); spec.md and plan.md are stamped"
-      for n in spec.md plan.md; do
-        if [ -n "$(fgit ls-tree refs/remotes/tip -- "$EV/$n")" ]; then names="$names $n"; fi
-      done
+    if [ -n "$PR" ]; then
+      [ "$bs" = "$rs" ] || names="$names spec.md"
+      [ "$bp" = "$rp" ] || names="$names plan.md"
     fi
-    [ -n "$names" ] || return 0
-    commit="$(printf 'factory: stamp for %s\\n\\nFactory-Evidence-Changed:%s\\n' "$ID" "$names" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \\
+    msg=""
+    if [ -n "$names" ]; then msg=$'\n'"Factory-Evidence-Changed:$names"; fi
+    c="$(fgit log --topo-order -1 --format=%H --grep='^Factory-Verified-Code: ' refs/remotes/tip 2> /dev/null || true)"
+    if [ -n "$c" ] && [ "$(verified_trailer refs/remotes/tip)" = "$(code_sig refs/remotes/tip || true)" ]; then
+      if [ "$(fgit log -1 --format='%cn %ce' "$c")" != "factory-bot factory-bot@users.noreply.github.com" ] || [[ "$(fgit log -1 --format=%s "$c")" != "factory: evidence for $ID ("* ]] || grep -q '^Factory-Local-Run:' <<< "$(fgit log -1 --format=%B "$c")"; then
+        echo "::warning::a Factory-Verified-Code line on $c was not written by the factory; it is cleared"
+        msg="$msg"$'\n'"Factory-Verified-Code: none"
+      fi
+    fi
+    [ -n "$msg" ] || return 0
+    commit="$(printf 'factory: stamp for %s\\n%s\\n' "$ID" "$msg" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \\
       GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tip^{tree}" -p "$tip")" || return 1
     if fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID"; then
       tgit fetch -q --no-tags "$FR" "$commit" || return 1
       tgit update-ref "refs/remotes/origin/factory/$ID" "$commit" || return 1
       tgit reset -q --mixed "$commit" || return 1
-      echo "stamped$names with the date of this run"
+      if [ -n "$names" ]; then comment "<!-- factory:stamped spec=$bs plan=$bp -->
+Factory: stamped$names with the date of this run; an approval given before it is stale."; fi
       return 0
     fi
     [ "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" != "$tip" ] || return 1
@@ -1843,10 +1865,11 @@ $text"
 FAILED=0
 DONE=0
 LAST=""
-if [ -n "$LOCAL_MODE" ] && ! stamp_push; then
-  echo "::error::the spec or plan change pushed to factory/$ID could not be stamped with the date of this run"
+if [ -n "$LOCAL_MODE" ] && [ -z "$PR" ]; then PR="$(gh pr list --head "factory/$ID" --state open --json number --jq '.[0].number // empty')"; fi
+if [ -n "$LOCAL_MODE" ] && ! local_records; then
+  echo "::error::the spec, plan or verification record of factory/$ID could not be stamped"
   revoke_approvals || true
-  revoke_comment "the spec or plan change pushed to factory/$ID could not be stamped with the date of this run, so its approval state cannot be trusted"
+  revoke_comment "the spec, plan or verification record of factory/$ID could not be stamped with the date of this run, so its approval state cannot be trusted"
   exit 1
 fi
 for i in 1 2 3 4 5 6; do

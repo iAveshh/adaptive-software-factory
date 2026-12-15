@@ -1686,7 +1686,7 @@ describe('local runs', { timeout: 240_000 }, () => {
    * (never Factory-Verified-Code), pushed as the person. The first push opens the pull request and labels it (a labeled
    * event); a later one fires synchronize. Returns that CI run job.
    */
-  const localPush = (p: Pipe, stage: string, files: Record<string, string> = {}, o: { date?: string; preDeploy?: boolean; extra?: NodeJS.ProcessEnv } = {}): ReturnType<Pipe['job']> => {
+  const localPush = (p: Pipe, stage: string, files: Record<string, string> = {}, o: { date?: string; preDeploy?: boolean; extra?: NodeJS.ProcessEnv; mutate?: (run: string) => string; noJob?: boolean } = {}): ReturnType<Pipe['job']> => {
     p.n += 1;
     const h = join(p.dir, `member${p.n}`);
     const before = remoteTip(p);
@@ -1714,12 +1714,14 @@ describe('local runs', { timeout: 240_000 }, () => {
     sh(h, `git add -A -- ${EV} && N="$(git diff --cached --name-only -- ${EV} | sed 's|^${EV}/||' | sort | tr '\\n' ' ' | sed 's/ $//')" && ${date}git commit -q --allow-empty -m "factory: evidence for issue-1 (${stage})" -m "Factory-Evidence-Changed: $N
 Factory-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/factory/issue-1`);
     const after = remoteTip(p);
+    // noJob: GitHub cancelled this push's pending run (a later push in the same concurrency group superseded it).
+    if (o.noJob) return { rc: 0, out: '', ws: '', stage: '', secrets: {} };
     if (!p.gh()['pr']) {
       // factory run opens the pull request itself and labels it: the label fires the workflow.
       p.setGh((s) => { s.pr = 5; s.prCreatedBy = 'member'; s.prLabels = [...new Set([...s.prLabels, 'factory:local'])]; });
-      return p.job('run', LABELED, o.extra);
+      return p.job('run', LABELED, o.extra, o.mutate);
     }
-    return p.job('run', SYNC(before, after), o.extra);
+    return p.job('run', SYNC(before, after), o.extra, o.mutate);
   };
   const labelLocal = (p: Pipe): void => p.setGh((s) => { s.issueLabels = ['factory', 'factory:local']; });
   /** Spec and plan run locally and approved: the next stage is build. */
@@ -1797,25 +1799,84 @@ Factory-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/fact
     expect(results.filter((r) => !r.ok), JSON.stringify(results, null, 1)).toEqual([]);
   });
 
+  /** The newest commit on the branch: author, committer email, committer time, then its message. */
+  const newest = (p: Pipe): string => sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %ce %ct%n%B' refs/heads/factory/issue-1`);
+  const stampedRecords = (p: Pipe): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes('<!-- factory:stamped spec='));
+
   it('stamps a pushed spec with CI time so an older approval is stale', () => {
     const p = pipeline('local-stamp');
     labelLocal(p);
-    expect(localPush(p, 'draft-spec', {}, { date: '2000-01-01T00:00:00Z' }).out).toContain('stage await-spec-approval');
-    p.setGh((s) => { s.events.push({ id: s.events.length + 1, event: 'labeled', label: { name: 'factory:spec-approved' }, actor: { login: 'alice' }, created_at: '2010-01-01T00:00:00Z' }); });
+    const first = localPush(p, 'draft-spec', {}, { date: '2000-01-01T00:00:00Z' });
+    expect(first.out).toContain('stage await-spec-approval');
+    // The first spec CI sees is stamped too (no record yet), and the stamped blob is recorded.
+    expect(newest(p)).toMatch(/^Factory-Evidence-Changed: spec\.md$/m);
+    expect(stampedRecords(p)).toEqual([expect.stringContaining(`spec=${sh(p.dir, `git --git-dir="${p.origin}" rev-parse refs/heads/factory/issue-1:${EV}/spec.md`)} plan=none`)]);
+    p.approve('spec');
+    sh(p.dir, 'sleep 2');
     // A spec rewritten after the approval but backdated before it; removing the stale label fails, so only the date
     // CI stamps on it makes the approval stale.
     const j = localPush(p, 'draft-spec', {}, { date: '2001-01-01T00:00:00Z', extra: { GH_FAIL_REMOVE_LABEL: '1' } });
     expect(j.rc, j.out).toBe(0);
     expect(j.out).toContain('stage await-spec-approval');
     expect(j.out).not.toContain('stage draft-plan');
-    const stamp = sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %ce %ct%n%B' refs/heads/factory/issue-1`);
+    const stamp = newest(p);
     expect(stamp).toContain('factory: stamp for issue-1');
     expect(stamp).toMatch(/^Factory-Evidence-Changed: spec\.md$/m);
     expect(stamp.startsWith('factory-bot factory-bot@users.noreply.github.com')).toBe(true);
     expect(Number(stamp.split('\n')[0]!.split(' ')[2])).toBeGreaterThan(Date.now() / 1000 - 600);
     // No file changed.
     expect(sh(p.dir, `git --git-dir="${p.origin}" diff --name-only refs/heads/factory/issue-1~1 refs/heads/factory/issue-1`)).toBe('');
+    expect(stampedRecords(p).length).toBe(2);
+    // Nothing new to stamp: the next run pushes nothing.
+    const tip = p.tip();
+    expect(p.job('run', LABELED).rc).toBe(0);
+    expect(p.tip()).toBe(tip);
     expect(agentRan(p)).toBe(false);
+  });
+
+  it('a spec push whose run GitHub cancelled is stamped by the next run, whatever that push changed', () => {
+    const p = pipeline('local-stamp-skip');
+    labelLocal(p);
+    expect(localPush(p, 'draft-spec').out).toContain('stage await-spec-approval');
+    p.approve('spec');
+    sh(p.dir, 'sleep 2');
+    // Push A: a backdated spec change; its run never starts. Push B: the plan only.
+    localPush(p, 'draft-spec', {}, { date: '2001-01-01T00:00:00Z', noJob: true });
+    const j = localPush(p, 'draft-plan');
+    expect(j.rc, j.out).toBe(0);
+    expect(newest(p)).toMatch(/^Factory-Evidence-Changed:.* spec\.md( |$)/m);
+    expect(j.out).toContain('stage await-spec-approval');
+    expect(j.out).not.toContain('stage await-plan-approval');
+  });
+
+  it('a forged Factory-Verified-Code line on a person\'s commit is cleared, so verify is not skipped', () => {
+    const p = pipeline('local-forged');
+    toLocalBuild(p);
+    expect(localPush(p, 'build', { 'src/feature.js': 'module.exports = 1;\n' }).out).toContain('stage verify');
+    p.human('echo note > notes.txt', { forge: true });
+    const before = p.tip();
+    const j = p.job('run', SYNC(before, before));
+    expect(j.rc, j.out).toBe(0);
+    expect(j.stage, j.out).toBe('');
+    expect(j.out).toContain('stage verify');
+    const msg = newest(p);
+    expect(msg).toContain('factory: stamp for issue-1');
+    expect(msg).toMatch(/^Factory-Verified-Code: none$/m);
+    expect(msg.startsWith('factory-bot factory-bot@users.noreply.github.com')).toBe(true);
+  });
+
+  it('code pushed while CI checks a local verify is not recorded as verified; the ready comment is posted', () => {
+    const p = pipeline('local-verify-race');
+    toLocalBuild(p);
+    expect(localPush(p, 'build', { 'src/feature.js': 'module.exports = 1;\n' }).rc).toBe(0);
+    const anchor = 'echo "the local $stage run $LOCAL_COMMIT is checked';
+    const race = `if [ "$stage" = verify ] && [ ! -e "$LOG.raced" ]; then touch "$LOG.raced"; git clone -q -b factory/issue-1 "$ORIGIN_PATH" "$LOG.racer" && (cd "$LOG.racer" && git config user.email r@r && git config user.name racer && echo 'module.exports = 2;' > src/feature.js && git commit -qam race && git push -q origin HEAD) > /dev/null 2>&1; fi; `;
+    const v = localPush(p, 'verify', {}, { mutate: (run) => { expect(run).toContain(anchor); return run.replace(anchor, race + anchor); } });
+    expect(existsSync(`${p.log}.raced`)).toBe(true);
+    expect(v.rc, v.out).toBe(0);
+    expect(v.stage, v.out).toBe('');
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%B refs/heads/factory/issue-1`)).not.toMatch(/^Factory-Verified-Code: [0-9a-f]{64}$/m);
+    expect(readyComments(p).some((c) => c.includes('Stage verify is ready for a local run') && c.includes(p.tip()))).toBe(true);
   });
 
   it('never rewinds a person\'s push with a protected-path change; comments and fails', () => {
