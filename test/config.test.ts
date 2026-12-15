@@ -272,3 +272,14 @@ describe('localHarnesses, and agents may be empty', () => {
     expect([...LOCAL_HARNESS_IDS].sort()).toEqual([...IMPLEMENTED_HARNESSES].sort());
   });
 });
+
+describe('jira config', () => {
+  it('accepts jira.projectKey and refuses a bad key', () => {
+    expect(loadConfig(writeVariant((o) => { o.jira = { projectKey: 'ABC' }; })).jira).toEqual({ projectKey: 'ABC' });
+    expect(loadConfig(FIXTURE).jira).toBeUndefined();
+    for (const bad of ['abc', 'A', 'ABCDEFGHIJK', 'AB-C', '1AB']) {
+      expect(() => loadConfig(writeVariant((o) => { o.jira = { projectKey: bad }; }))).toThrow(ConfigError);
+    }
+    expect(() => loadConfig(writeVariant((o) => { o.jira = { projectKey: 'ABC', extra: 1 }; }))).toThrow(ConfigError);
+  });
+});

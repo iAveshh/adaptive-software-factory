@@ -156,6 +156,8 @@ export const factoryConfigSchema = z.strictObject({
   reviewers: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/, 'must be a GitHub login')).default([]),
   telemetry: z.strictObject({ optIn: z.boolean().default(false) }).prefault({}),
   thirdParty: z.array(thirdPartyEntry).default([]),
+  /** Optional Jira: when set, specs, pull requests and tickets carry an id of this project. */
+  jira: z.strictObject({ projectKey: z.string().regex(/^[A-Z][A-Z0-9_]{1,9}$/, 'must be a Jira project key such as ABC (capitals, digits or _, 2 to 10 characters)') }).optional(),
 }).superRefine((c, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
   const keepOutOfDeploy = (a: Pick<AgentEntry, 'harness' | 'auth' | 'secret'>): void => {
