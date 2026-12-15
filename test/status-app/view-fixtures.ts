@@ -28,6 +28,8 @@ export const timeline = (current: TimelineEntry['row'] = 'deploy'): TimelineEntr
 export const health = (over: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 11, mergedPrior: 8, medianTicketToMergeMs: 28 * 3600_000, waitingShare: 0.62, costTotal: 0.94,
   costPerChange: 0.09, costMissing: 0, splitLeftOut: 0, enoughHistory: true,
+  cleanShare: 0.9, trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [],
+  medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, deploy: 180_000 },
   attention: [change(15, { stage: 'await-plan-approval' }), change(17, { status: 'failed', stage: 'build', waitingSince: null })], ...over,
 });
 

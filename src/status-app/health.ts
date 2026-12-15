@@ -3,11 +3,16 @@ import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './c
 import { costOf, fromRepo, later, MARKERS, newestMarked, notFound } from './change.js';
 import type { ReadClient } from './github.js';
 import { GithubReadError } from './github.js';
-import { pair, type Span } from './timeline.js';
+import { pair, type Row, rowOfRun, type Span } from './timeline.js';
 import { factsFromCommits, parseCommits } from './trailers.js';
 
 export interface ClosedChange {
   pr: number;
+  title: string;
+  /** Some completed run a person started ended in failure. */
+  failedRun: boolean;
+  /** Agent run durations (ms) by the timeline row each run worked on. */
+  stageMs: Partial<Record<Row, number[]>>;
   mergedAt: string | null;
   ticketAt: string;
   costUsd: number | null;
@@ -22,6 +27,16 @@ export interface Health {
   medianTicketToMergeMs: number | null;
   /** Of the tracked time (waits on people plus agent runs) of changes with both, the share spent waiting on people: not a share of lead time. */
   waitingShare: number | null;
+  /** Of the merged changes, the share that never had a failed run. */
+  cleanShare: number | null;
+  /** 14 daily points, oldest first; the last is today's value. A point is null where its trailing window holds fewer than 3 merged changes. */
+  trends: Record<'merged' | 'leadMs' | 'waitingShare' | 'cleanShare' | 'spend', (number | null)[]>;
+  /** The figures for the window ending 14 days ago. */
+  prior: { leadMs: number | null; waitingShare: number | null; cleanShare: number | null };
+  /** Merged in the last 7 days, newest first, at most 8. */
+  recent: { pr: number; title: string; leadMs: number }[];
+  /** Median agent duration per row; 3 minutes when fewer than 3 samples. */
+  medianStageMs: Record<Row, number>;
   costTotal: number;
   costPerChange: number | null;
   costMissing: number;
@@ -34,6 +49,11 @@ const DAY = 24 * 3600_000;
 const WINDOW = 14 * DAY;
 const MIN_MERGED = 3;
 const PAGE = 100;
+const DEFAULT_STAGE_MS = 180_000;
+const ROW_NAMES: Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
+const POINTS = 14;
+const RECENT_DAYS = 7;
+const RECENT_MAX = 8;
 
 const t = (s: string | null | undefined): number => (s ? Date.parse(s) : NaN);
 const allMarked = (comments: RawComment[], marker: string): string[] =>
@@ -81,14 +101,25 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary): Promise<Cl
     ...pair(allMarked(comments, MARKERS['await-deploy-approval']!), humanLabeled('factory:deploy-approved')),
   ].sort((a, b) => t(a.from) - t(b.from));
 
-  const agentRuns = (runs.data.workflow_runs ?? [])
-    .filter((r) => r.status === 'completed' && !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? ''))
+  const personRuns = (runs.data.workflow_runs ?? []).filter((r) => r.status === 'completed' && !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? ''));
+  const agentRuns = personRuns
     .filter((r) => !Number.isNaN(t(r.run_started_at)) && t(r.updated_at) >= t(r.run_started_at))
     .map((r) => ({ from: r.run_started_at!, to: r.updated_at }))
     .sort((a, b) => t(a.from) - t(b.from));
 
+  const evidence = parseCommits(rawCommits);
+  const stageMs: Partial<Record<Row, number[]>> = {};
+  for (const r of personRuns) {
+    if (Number.isNaN(t(r.run_started_at)) || t(r.updated_at) < t(r.run_started_at)) continue;
+    const row = rowOfRun({ from: r.run_started_at!, to: r.updated_at }, evidence);
+    if (row !== null) (stageMs[row] ??= []).push(t(r.updated_at) - t(r.run_started_at));
+  }
+
   return {
     pr: n,
+    title: pr.title,
+    failedRun: personRuns.some((r) => r.conclusion === 'failure'),
+    stageMs,
     mergedAt: pr.merged_at,
     ticketAt: issueData?.data?.created_at ?? pr.created_at,
     costUsd: costOf(cost),
@@ -123,18 +154,59 @@ function median(xs: number[]): number | null {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
-/** The health figures for the last 14 days, from the closed changes and the open ones. */
-export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: number): Health {
-  const mergedAt = (c: ClosedChange): number => (c.mergedAt === null ? NaN : t(c.mergedAt));
-  const inWindow = closed.filter((c) => mergedAt(c) > now - WINDOW && mergedAt(c) <= now);
-  const prior = closed.filter((c) => mergedAt(c) > now - 2 * WINDOW && mergedAt(c) <= now - WINDOW);
-  const enoughHistory = inWindow.length >= MIN_MERGED;
+interface Figures {
+  merged: number;
+  leadMs: number | null;
+  waitingShare: number | null;
+  cleanShare: number | null;
+}
 
+const mergedTime = (c: ClosedChange): number => (c.mergedAt === null ? NaN : t(c.mergedAt));
+const mergedIn = (closed: ClosedChange[], end: number): ClosedChange[] => closed.filter((c) => mergedTime(c) > end - WINDOW && mergedTime(c) <= end);
+
+/** The figures over the 14 days ending at `end`; all but the count are null when fewer than 3 changes merged. */
+function figures(inWindow: ClosedChange[]): Figures {
+  const enough = inWindow.length >= MIN_MERGED;
   const split = inWindow.filter((c) => c.waits.length > 0 && c.agentRuns.length > 0);
   const waits = split.reduce((s, c) => s + sum(c.waits), 0);
   const runs = split.reduce((s, c) => s + sum(c.agentRuns), 0);
+  return {
+    merged: inWindow.length,
+    leadMs: enough ? median(inWindow.map((c) => mergedTime(c) - t(c.ticketAt)).filter((x) => !Number.isNaN(x))) : null,
+    waitingShare: enough && split.length > 0 && waits + runs > 0 ? waits / (waits + runs) : null,
+    cleanShare: enough ? inWindow.filter((c) => !c.failedRun).length / inWindow.length : null,
+  };
+}
+
+/** The health figures for the last 14 days, from the closed changes and the open ones. */
+export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: number): Health {
+  const inWindow = mergedIn(closed, now);
+  const prior = mergedIn(closed, now - WINDOW);
+  const enoughHistory = inWindow.length >= MIN_MERGED;
+  const today = figures(inWindow);
+  const before = figures(prior);
+
+  const split = inWindow.filter((c) => c.waits.length > 0 && c.agentRuns.length > 0);
   const costs = inWindow.map((c) => c.costUsd).filter((x): x is number => x !== null);
   const costTotal = cents(costs.reduce((s, x) => s + x, 0));
+
+  const days = Array.from({ length: POINTS }, (_, i) => now - (POINTS - 1 - i) * DAY);
+  const points = days.map((end) => figures(mergedIn(closed, end)));
+  const gap = (f: (p: Figures) => number | null): (number | null)[] => points.map((p) => (enoughHistory ? f(p) : null));
+  const spend = days.map((end) => (enoughHistory ? cents(inWindow.filter((c) => mergedTime(c) <= end).reduce((s, c) => s + (c.costUsd ?? 0), 0)) : null));
+
+  const recent = closed
+    .filter((c) => mergedTime(c) > now - RECENT_DAYS * DAY && mergedTime(c) <= now)
+    .sort((a, b) => mergedTime(b) - mergedTime(a))
+    .slice(0, RECENT_MAX)
+    .map((c) => ({ pr: c.pr, title: c.title, leadMs: mergedTime(c) - t(c.ticketAt) }));
+
+  const medianStageMs = Object.fromEntries(
+    ROW_NAMES.map((row) => {
+      const samples = closed.flatMap((c) => c.stageMs[row] ?? []);
+      return [row, samples.length >= MIN_MERGED ? median(samples)! : DEFAULT_STAGE_MS];
+    }),
+  ) as Record<Row, number>;
 
   const waitingFirst = (a: ChangeView, b: ChangeView): number => t(a.waitingSince) - t(b.waitingSince) || 0;
   const attention = [
@@ -146,8 +218,19 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     windowDays: 14,
     merged: inWindow.length,
     mergedPrior: prior.length,
-    medianTicketToMergeMs: enoughHistory ? median(inWindow.map((c) => mergedAt(c) - t(c.ticketAt)).filter((x) => !Number.isNaN(x))) : null,
-    waitingShare: enoughHistory && split.length > 0 && waits + runs > 0 ? waits / (waits + runs) : null,
+    medianTicketToMergeMs: today.leadMs,
+    waitingShare: today.waitingShare,
+    cleanShare: today.cleanShare,
+    trends: {
+      merged: gap((p) => p.merged),
+      leadMs: gap((p) => p.leadMs),
+      waitingShare: gap((p) => p.waitingShare),
+      cleanShare: gap((p) => p.cleanShare),
+      spend,
+    },
+    prior: { leadMs: before.leadMs, waitingShare: before.waitingShare, cleanShare: before.cleanShare },
+    recent,
+    medianStageMs,
     costTotal,
     costPerChange: costs.length > 0 ? costTotal / costs.length : null,
     costMissing: inWindow.length - costs.length,
