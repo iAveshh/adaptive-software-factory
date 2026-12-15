@@ -128,6 +128,9 @@ export const claudeCodeAdapter: HarnessAdapter = {
       '--max-budget-usd', String(opts.maxBudgetUsd ?? 10),
     ];
     if (opts.model) args.push('--model', opts.model);
+    // A local run loads only the repository's (protected) project settings, not the member's user or local settings
+    // (their allow rules and hooks), and no MCP server (none is given). Both flags are in `claude --help` of 2.1.319.
+    if (opts.local) args.push('--setting-sources', 'project', '--strict-mcp-config');
     // The documented switches for the same: no /loop or cron, no background tasks.
     const env: Record<string, string> = { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' };
     if (!opts.advisorEnabled) env['CLAUDE_CODE_DISABLE_ADVISOR_TOOL'] = '1';

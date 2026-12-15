@@ -241,13 +241,14 @@ Moving a change between CI and local makes the earlier spec and plan approvals s
 
 ### What the factory refuses
 
-The agent runs with no `gh` and cannot push. The factory pushes, as you. `GH_TOKEN`, `GITHUB_TOKEN` and the enterprise tokens are removed from the agent's environment.
+The agent's own tool rules deny `gh` and `git push`; the factory pushes, as you. `GH_TOKEN`, `GITHUB_TOKEN` and the enterprise tokens are removed from the agent's environment. These rules do not contain code the agent writes and then runs through an allowed command (your test command, for example): that code runs as you, with your `gh` login and git credentials (see Limits).
 
 After the run the factory pushes nothing, and keeps the worktree, when:
 
 - a protected path changed (committed or not);
 - the branch changed on GitHub during the run;
 - the git configuration, includes, replace refs or grafts changed;
+- the hooks or info files of your git directory changed (inspect them before your next git command);
 - a verification line was forged in a commit;
 - history was rewritten;
 - the agent run failed (non-zero exit or an error in its output);
@@ -258,7 +259,10 @@ CI never rewinds a local change, because every commit on its branch is a person'
 ### Limits
 
 - Local records (spec, plan, review, checkpoints) are only as trustworthy as the member's machine. CI re-checks the tests and the code, not what the agent said.
-- There is no operating-system sandbox. The agent has your access. A process it detaches can act after the factory's checks. Run `factory run` inside a container or a virtual machine.
+- There is no operating-system sandbox. The agent has your access. A process it detaches can act after the factory's checks. Run `factory run` inside a container or a virtual machine; that limits what else on your machine it can reach, not what it can do on GitHub (next point).
+- The "no `gh`, no push" rules bind only the agent's own tool calls (its harness permission rules). The project commands it may run (`stack.testCommand` and the others) run code the agent wrote, as you, with your git credentials and your `gh` login. That code can push, and it can call `gh` to add `factory:spec-approved`, `factory:plan-approved` or `factory:deploy-approved` as you, and CI counts those labels because you have write access. A container does not help: `factory run` itself needs `gh` and git credentials inside it. For the low and medium tiers the gates of a locally run change then rest on you alone. Teams using local runs should set `deploy.approval: environment` (the protected environment's required reviewers approve the deploy, not a label) and keep a second reviewer for the high tier (required already).
+- Claude Code local runs load only the repository's project settings (`--setting-sources project`) and no MCP server (`--strict-mcp-config`), so your user-level allow rules, hooks and MCP servers do not apply. Both flags are in `claude --help` of 2.1.319, the pinned version; it is not confirmed that every version from 2.1.300 has them (an older one fails the run, and nothing is pushed). An `apiKeyHelper` in your user settings is not loaded either: sign in with `claude` itself.
+- The factory compares your git directory's `hooks/` and `info/` before and after the run and refuses when they changed. It cannot see what code the agent ran changed elsewhere on your machine (your shell profile, other repositories).
 - OpenCode: the push denial in local mode relies on `OPENCODE_CONFIG_CONTENT` (UNVERIFIED, `oc-config-content`). When OpenCode is also the CI agent, its installed `opencode.json` allows push. A push to a branch other than `factory/<id>` is not caught.
 - With `auth: copilot-org`, the job-level `copilot-requests` permission still applies to local changes.
 - A person with write access can still forge records that look like CI's. This limit existed before local runs.

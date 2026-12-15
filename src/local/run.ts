@@ -18,8 +18,8 @@ import { requiredGates, type Stage } from '../gates/gates.js';
 import type { CommandRunner, LocalGithubClient } from '../github/client.js';
 import { getAdapter, localVersionOk } from '../harness/index.js';
 import { projectCommandsText, stagePrompt } from './prompt.js';
-import { changedConfig, disposeSnapshot, replaceRefs, snapshotGitConfig, type GitSnapshot } from './hardened-git.js';
-import { localStage, type Git } from './trusted-facts.js';
+import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
+import { codeSig, localStage, type Git } from './trusted-facts.js';
 import { commitEvidence, prepareEvidence, protectedSig, protectedViolations, recordRun, writeWorkFiles } from './run-steps.js';
 
 export interface RunOptions {
@@ -184,16 +184,32 @@ function nextStep(stage: Stage, config: FactoryConfig, tier: Tier): string {
 }
 
 /**
- * When the newest evidence commit on `start` is a local run's build or verify commit, CI has not processed it yet:
- * the stage it would run again. Null otherwise.
+ * The local build or verify run CI has yet to check, mirroring the workflow's local_pushed and local_stage: the newest
+ * evidence commit on `start` (subject "factory: evidence for ", topological order) when it is a local run's commit
+ * (a Factory-Local-Run line, no Factory-Verified-Code line: every CI persist commit carries one) of build or verify that
+ * CI would accept. CI accepts a local build only when the branch has code since the default branch (branch_has_code),
+ * and a local verify only when the tip's CODE SIG is that commit's; otherwise it posts "ready for a local run" and
+ * persists nothing, so waiting would never end. Null when nothing is pending (whatever stage the records suggest).
  */
-async function pendingLocalStage(git: Git, start: string, changeId: string): Promise<'build' | 'verify' | null> {
-  const local = (await git(['log', '--topo-order', '-1', '--format=%H', '--grep=^Factory-Local-Run: ', start])).trim();
-  if (local === '') return null;
-  if ((await git(['log', '--format=%H', `${local}..${start}`, '--', `factory-evidence/${changeId}`])).trim() !== '') return null;
-  const subject = (await git(['log', '-1', '--format=%s', local])).trim();
-  const m = /^factory: evidence for (\S+) \((build|verify)\)$/.exec(subject);
-  return m && m[1] === changeId ? (m[2] as 'build' | 'verify') : null;
+async function pendingLocalRun(git: Git, start: string, baseSha: string, changeId: string): Promise<'build' | 'verify' | null> {
+  const PREFIX = 'factory: evidence for ';
+  const line = (await git(['log', '--topo-order', '--format=%H %s', start])).split('\n').find((l) => l.slice(41).startsWith(PREFIX));
+  if (line === undefined) return null;
+  const commit = line.slice(0, 40);
+  const body = await git(['log', '-1', '--format=%B', commit]);
+  if (!/^Factory-Local-Run: /m.test(body) || /^Factory-Verified-Code/m.test(body)) return null;
+  const m = /^factory: evidence for (\S+) \((build|verify)\)$/.exec(line.slice(41));
+  if (m === null || m[1] !== changeId) return null;
+  if (m[2] === 'build') {
+    // As branch_has_code: anything that cannot be compared counts as no code.
+    const code = await git(['diff', '--name-only', `${baseSha}...${start}`, '--', '.', ':(exclude)factory-evidence']).catch(() => '');
+    return code.trim() !== '' ? 'build' : null;
+  }
+  try {
+    return (await codeSig(git, start, changeId)) === (await codeSig(git, commit, changeId)) ? 'verify' : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
@@ -303,8 +319,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     const skill = SKILLS[st.stage];
     if (skill === undefined) throw new Stop(`Nothing to run: ${id} is at ${st.stage}. ${WAITS_ON[st.stage] ?? ''}`.trim(), 0, true);
-    const pending = await pendingLocalStage(wt, start, id);
-    if (pending !== null && pending === st.stage) {
+    const pending = await pendingLocalRun(wt, start, baseSha, id);
+    if (pending !== null) {
       throw new Stop(pending === 'build' ? `Waiting for CI to test ${id}.` : `Waiting for CI to verify ${id}.`, 0, true);
     }
 
@@ -340,6 +356,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // git call after the agent starts is hardened (hardenedGit) and pinned to these git dirs.
     const [commonDir, gitDir] = [(await wt(['rev-parse', '--git-common-dir'])).trim(), (await wt(['rev-parse', '--git-dir'])).trim()].map((p) => realpathSync(resolve(path, p)));
     snap = snapshotGitConfig(env, tmp, [join(commonDir!, 'config'), join(commonDir!, 'config.worktree'), join(gitDir!, 'config.worktree')], { gitDir: gitDir!, commonDir: commonDir!, workTree: path });
+    // The hooks and info files of the member's git dir: their own next git command would run what the agent left there.
+    const hooksBefore = snapshotHooks(commonDir!);
     const hardArgs = snap.args;
     const hw: Git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(path, snap.env));
     git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(top, snap.baseEnv));
@@ -352,6 +370,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const kept = `the worktree is kept at ${path}`;
     if (result.timedOut) {
       out(`The worktree is kept at ${path}.`);
+      const hooks = changedHooks(commonDir!, hooksBefore);
+      if (hooks.length > 0) out(`The agent changed the hooks or info files of your git directory (${hooks.join(', ')}); inspect them before your next git command.`);
       throw new Stop(`the agent did not finish within ${minutes} minutes; nothing was pushed`);
     }
 
@@ -360,6 +380,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (changedCfg.length > 0) throw new Stop(`the git configuration changed during the run (${changedCfg.join(', ')}); nothing was pushed; ${kept}`);
     const replaced = replaceRefs(commonDir!);
     if (replaced.length > 0) throw new Stop(`the repository has replace refs or grafts (${replaced.join(', ')}); nothing was pushed; ${kept}`);
+    const hooks = changedHooks(commonDir!, hooksBefore);
+    if (hooks.length > 0) {
+      throw new Stop(`the agent changed the hooks or info files of your git directory (${hooks.join(', ')}); inspect them before your next git command; nothing was pushed; ${kept}`);
+    }
     let head = '';
     try {
       head = (await hw(['symbolic-ref', '-q', 'HEAD'])).trim();
@@ -385,6 +409,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     const committed = await commitEvidence(hw, path, id, st.stage, `${adapter.id} ${version.found}`, start);
     if (committed.problem !== null) throw new Stop(`${committed.problem}; nothing was pushed; ${kept}`);
+    if (committed.dropped.length > 0) out(`not pushed (CI records it): ${committed.dropped.join(' ')}`);
     if (!committed.anything) {
       keepWorktree = false;
       throw new Stop(`The ${st.stage} run changed nothing; nothing was pushed.`);

@@ -194,7 +194,7 @@ A personal licence token stored as a repository secret pays for **every** run on
 
 ### Local runs
 
-A member can run the agent stages on their own machine instead of in CI: `node .factory/factory.mjs run --issue 12`. List the allowed harnesses in `localHarnesses`. A team with no model credential in GitHub sets `agents: []`. The factory pushes the result as the member, labels the change `factory:local`, and CI runs the tests and records the evidence without an agent. There is no sandbox on the member's machine: run it in a container. Details and limits: [`docs/onboarding.md`](docs/onboarding.md), "Local runs".
+A member can run the agent stages on their own machine instead of in CI: `node .factory/factory.mjs run --issue 12`. List the allowed harnesses in `localHarnesses`. A team with no model credential in GitHub sets `agents: []`. The factory pushes the result as the member, labels the change `factory:local`, and CI runs the tests and records the evidence without an agent. There is no sandbox on the member's machine: run it in a container. The agent's own tool rules deny `gh` and push, but code it writes and runs through an allowed command (the test command) runs with the member's `gh` login and could add approval labels as them, so for low and medium tiers a local change rests on that member alone: teams using local runs should keep `deploy.approval: environment`. Details and limits: [`docs/onboarding.md`](docs/onboarding.md), "Local runs".
 
 ### Deploy approval
 
@@ -266,6 +266,7 @@ So:
 - Copilot offers **weaker** restrictions on the agent than Claude Code.
 - OpenCode's restrictions were probed on 2.5.1 with a stand-in model; one real ticket has run under them. It gets no hooks and no advisor.
 - With OpenRouter or another third-party endpoint, the job's GitHub token can reach that provider if the agent prints it.
+- Local runs (`factory run`): the agent's `gh` and push denials bind only its own tool calls. Code it writes and runs through an allowed command runs with the member's `gh` login and git credentials, and can add approval labels as the member; a container does not change that. Low and medium tiers then rest on the member alone: use `deploy.approval: environment`, and a second reviewer for the high tier.
 
 Full trust model: [`docs/workflow.md`](docs/workflow.md).
 

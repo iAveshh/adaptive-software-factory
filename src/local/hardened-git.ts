@@ -10,7 +10,8 @@
  * global configuration, with their includes, are compared after the run; a change refuses it.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -139,4 +140,40 @@ export function replaceRefs(commonDir: string): string[] {
   }
   if (existsSync(join(commonDir, 'info', 'grafts'))) out.push('info/grafts');
   return out.sort();
+}
+
+/**
+ * Every entry under hooks/ and info/ of the common git dir (the member's real .git): its type, mode and content hash
+ * (links: their target). The member's own git commands run those hooks and obey info/attributes and info/exclude, so
+ * a change the agent makes there must not go unnoticed (the factory's own calls ignore them: HARDENED_ARGS).
+ */
+export function snapshotHooks(commonDir: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const visit = (rel: string): void => {
+    let st;
+    try {
+      st = lstatSync(join(commonDir, rel));
+    } catch {
+      return;
+    }
+    const mode = (st.mode & 0o7777).toString(8);
+    if (st.isSymbolicLink()) out.set(rel, `link:${readlinkSync(join(commonDir, rel))}`);
+    else if (st.isDirectory()) {
+      out.set(rel, `dir:${mode}`);
+      for (const n of readdirSync(join(commonDir, rel))) visit(`${rel}/${n}`);
+    } else if (st.isFile()) out.set(rel, `file:${mode}:${createHash('sha256').update(readFileSync(join(commonDir, rel))).digest('hex')}`);
+    else out.set(rel, `special:${mode}`);
+  };
+  visit('hooks');
+  visit('info');
+  return out;
+}
+
+/** The entries under hooks/ and info/ that were added, removed or changed since `before` (snapshotHooks). */
+export function changedHooks(commonDir: string, before: Map<string, string>): string[] {
+  const after = snapshotHooks(commonDir);
+  const names = new Set<string>();
+  for (const [p, v] of after) if (before.get(p) !== v) names.add(p);
+  for (const p of before.keys()) if (!after.has(p)) names.add(p);
+  return [...names].sort();
 }

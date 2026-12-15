@@ -11,6 +11,20 @@ export function repoFromUrl(url: string): string | null {
   return m ? m[1]! : null;
 }
 
+/**
+ * The repository to act on: --repo, which must name origin's GitHub repository when origin is one (owner/name compared
+ * case-insensitively, as GitHub does), else origin's.
+ */
+export function resolveRepo(given: string | null, originUrl: string): string {
+  const origin = repoFromUrl(originUrl);
+  if (given === null) {
+    if (origin === null) throw new UsageError('origin is not a GitHub repository: give --repo <owner/name>');
+    return origin;
+  }
+  if (origin !== null && origin.toLowerCase() !== given.toLowerCase()) throw new UsageError(`--repo ${given} does not match origin (${origin})`);
+  return given;
+}
+
 /** The running CLI file: the bundle's own module URL (process.argv[1] only when there is none). */
 function selfPath(): string {
   const url = typeof import.meta.url === 'string' ? import.meta.url : undefined;
@@ -45,12 +59,7 @@ export async function runCmd(argv: string[]): Promise<number> {
     changeId = positional;
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(changeId) || changeId.endsWith('.lock') || changeId.includes('..')) throw new UsageError(`invalid change id "${changeId}"`);
-  let repo = typeof v['repo'] === 'string' ? v['repo'] : null;
-  if (repo === null) {
-    const url = await gitRunner(process.cwd())(['remote', 'get-url', 'origin']).catch(() => '');
-    repo = repoFromUrl(url);
-    if (repo === null) throw new UsageError('origin is not a GitHub repository: give --repo <owner/name>');
-  }
+  const repo = resolveRepo(typeof v['repo'] === 'string' ? v['repo'] : null, await gitRunner(process.cwd())(['remote', 'get-url', 'origin']).catch(() => ''));
   let gh: GhCliClient;
   try {
     gh = new GhCliClient(spawnRunner, repo);

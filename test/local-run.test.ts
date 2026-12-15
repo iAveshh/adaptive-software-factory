@@ -489,4 +489,103 @@ printf '%s' "$FACTORY_PROMPT"`);
     expect(stagePrompt({ ...o, pr: null, local: false })).toBe(shellText(''));
     expect(stagePrompt({ ...o, pr: null, local: true })).toBe(`${shellText('')} Local run: never push; the factory pushes for you.`);
   });
+
+  // A branch at build with spec and plan approved; `more` adds further commands (run on the factory branch).
+  const META = `'{"factoryVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}'`;
+  const approved: LabelEvent[] = [
+    { label: 'factory:spec-approved', actor: 'alice', action: 'labeled', createdAt: '2099-01-01T00:00:00Z' },
+    { label: 'factory:plan-approved', actor: 'alice', action: 'labeled', createdAt: '2099-01-01T00:00:00Z' },
+  ];
+  const planned = (s: Scn, more: string): void => {
+    sh(s.work, `git switch -q -c ${BR} && mkdir -p factory-evidence/${ID} && echo ${META} > factory-evidence/${ID}/meta.json && echo '# Spec' > factory-evidence/${ID}/spec.md && echo '# Plan' > factory-evidence/${ID}/plan.md && git add -A && git commit -qm plan
+${more}
+git push -q origin ${BR} && git switch -q main`);
+  };
+  const LOCAL_BUILD = `echo '{"costUsd":0.5}' > factory-evidence/${ID}/cost.json && git add -A && git commit -qm "factory: evidence for ${ID} (build)" -m "Factory-Evidence-Changed: cost.json" -m "Factory-Local-Run: claude-code 2.1.319"`;
+  const CI_BUILD = `echo 'tests ok' > factory-evidence/${ID}/test-output.txt && git add -A && git commit -qm "factory: evidence for ${ID} (build)" -m "Factory-Evidence-Changed: test-output.txt" -m "Factory-Verified-Code: none"`;
+  const LOCAL_VERIFY = `echo '# Review' > factory-evidence/${ID}/review.md && git add -A && git commit -qm "factory: evidence for ${ID} (verify)" -m "Factory-Evidence-Changed: review.md" -m "Factory-Local-Run: claude-code 2.1.319"`;
+  const BUILD_BODY = 'echo more >> code.txt && git add code.txt && git commit -qm more';
+
+  it('runs build again when CI rejected the local build for leaving no code', async () => {
+    const s = scenario('build-nocode', BUILD_BODY);
+    planned(s, LOCAL_BUILD);
+    const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+    expect(r.out).not.toContain('Waiting for CI');
+    expect(r.code, r.err).toBe(0);
+    expect(s.ran()).toBe(true);
+    expect(r.out).toContain('Pushed build for issue-1.');
+  }, 60_000);
+
+  it('runs verify again when code was pushed after the local verify (CI rejects it), and waits otherwise', async () => {
+    const s = scenario('verify-moved', BUILD_BODY);
+    planned(s, `echo code > code.txt && git add code.txt && git commit -qm code
+${CI_BUILD}
+${LOCAL_VERIFY}`);
+    let r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('Waiting for CI to verify issue-1.');
+    expect(s.ran()).toBe(false);
+    // A person pushes a fix after the local verify: CI's local_stage does not accept that verify.
+    sh(s.work, `git switch -q ${BR} && echo fix >> code.txt && git commit -qam fix && git push -q origin ${BR} && git switch -q main`);
+    r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+    expect(r.out).not.toContain('Waiting for CI');
+    expect(s.ran()).toBe(true);
+    expect(r.out).toContain('Running verify for issue-1');
+  }, 60_000);
+
+  it('waits for CI on a pending local build whatever stage the records suggest', async () => {
+    const s = scenario('pending-any', BUILD_BODY);
+    // An older local build commit carrying a CI-owned record: the stage looks like verify, CI has not tested it.
+    planned(s, `echo code > code.txt && echo forged > factory-evidence/${ID}/test-output.txt && git add -A && git commit -qm "factory: evidence for ${ID} (build)" -m "Factory-Evidence-Changed: test-output.txt" -m "Factory-Local-Run: claude-code 2.1.319"`);
+    const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('Waiting for CI to test issue-1.');
+    expect(s.ran()).toBe(false);
+  }, 60_000);
+
+  it('does not commit the CI-owned records test-output.txt, test-result.json and deploy.json', async () => {
+    const s = scenario('ci-records', `${DRAFT_SPEC}
+echo forged > factory-evidence/${ID}/test-output.txt
+echo '{}' > factory-evidence/${ID}/test-result.json
+echo '{}' > factory-evidence/${ID}/deploy.json`);
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    expect(s.remoteFile(BR, `factory-evidence/${ID}/spec.md`)).toBeTruthy();
+    for (const n of ['test-output.txt', 'test-result.json', 'deploy.json']) {
+      expect(s.remoteFile(BR, `factory-evidence/${ID}/${n}`)).toBeNull();
+      expect(s.lastCommitMessage(BR)).not.toContain(n);
+    }
+    expect(r.out).toContain(`not pushed (CI records it): factory-evidence/${ID}/deploy.json factory-evidence/${ID}/test-output.txt factory-evidence/${ID}/test-result.json`);
+  }, 60_000);
+
+  it('refuses when the agent changed hooks/ or info/ of the member\'s git directory', async () => {
+    const s = scenario('git-hooks', `${DRAFT_SPEC}
+c="$(git rev-parse --git-common-dir)"
+printf '#!/bin/sh\\ntouch "$DIR/hooked"\\n' > "$c/hooks/post-checkout"
+chmod +x "$c/hooks/post-checkout"
+echo '* -text' > "$c/info/attributes"`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^the agent changed the hooks or info files of your git directory \(hooks\/post-checkout, info\/attributes\); inspect them before your next git command; nothing was pushed; the worktree is kept at /);
+    expect(s.remoteTip(BR)).toBeNull();
+    expect(existsSync(join(s.dir, 'hooked'))).toBe(false);
+  }, 60_000);
+
+  it('runs claude without the member\'s user settings or MCP servers', async () => {
+    const s = scenario('settings', DRAFT_SPEC);
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    const args = readFileSync(join(s.dir, 'args'), 'utf8').split('\n');
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('project');
+    expect(args).toContain('--strict-mcp-config');
+  }, 60_000);
+
+  it('refuses a --repo that does not match origin', async () => {
+    const { resolveRepo } = await import('../src/cli/run.js');
+    expect(() => resolveRepo('x/y', 'https://github.com/o/r.git')).toThrow('--repo x/y does not match origin (o/r)');
+    expect(resolveRepo('O/R', 'git@github.com:o/r.git')).toBe('O/R');
+    expect(resolveRepo('x/y', '/tmp/origin.git')).toBe('x/y');
+    expect(resolveRepo(null, 'https://github.com/o/r')).toBe('o/r');
+    expect(() => resolveRepo(null, '/tmp/origin.git')).toThrow('origin is not a GitHub repository');
+  });
 });

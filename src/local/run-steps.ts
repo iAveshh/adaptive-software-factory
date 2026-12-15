@@ -15,6 +15,8 @@ import { FACTORY_VERSION } from '../version.js';
 import type { Git } from './trusted-facts.js';
 
 const FLAT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+/** Records only the workflow writes (trusted test results and the deploy record): a local run never commits them. */
+export const CI_OWNED: readonly string[] = ['deploy.json', 'test-output.txt', 'test-result.json'];
 const MAX_EVIDENCE = 5 * 1024 * 1024;
 
 const isLink = (p: string): boolean => {
@@ -161,13 +163,14 @@ export function recordRun(e: PreparedEvidence, localRun: { harness: Harness; ver
 }
 
 /**
- * Commits factory-evidence/<id>/ (flat regular files of at most 5 MiB; nothing else the agent staged) as the member,
- * after removing factory-work/. `anything` is false when there is neither an evidence change nor an agent commit.
+ * Commits factory-evidence/<id>/ (flat regular files of at most 5 MiB; nothing else the agent staged, and none of the
+ * CI-owned records, which are left out and named in `dropped`) as the member, after removing factory-work/.
+ * `anything` is false when there is neither an evidence change nor an agent commit.
  */
 export async function commitEvidence(
   git: Git, worktree: string, changeId: string, stage: string, runLabel: string, start: string,
-): Promise<{ problem: string | null; anything: boolean; uncommitted: string[] }> {
-  const none = (problem: string) => ({ problem, anything: false, uncommitted: [] });
+): Promise<{ problem: string | null; anything: boolean; uncommitted: string[]; dropped: string[] }> {
+  const none = (problem: string) => ({ problem, anything: false, uncommitted: [], dropped: [] });
   try {
     rmSync(join(worktree, 'factory-work'), { recursive: true, force: true });
   } catch (e) {
@@ -185,12 +188,15 @@ export async function commitEvidence(
   // Only the evidence is committed: whatever else the agent staged stays uncommitted (and is not pushed).
   await git(['reset', '-q']);
   await git(['add', '-A', '--', evRel]);
-  const changed = (await git(['diff', '--cached', '--name-only', '-z', '--', evRel])).split('\0').filter(Boolean).map((p) => p.slice(evRel.length + 1)).sort();
+  const staged = async (): Promise<string[]> => (await git(['diff', '--cached', '--name-only', '-z', '--', evRel])).split('\0').filter(Boolean).map((p) => p.slice(evRel.length + 1)).sort();
+  const dropped = (await staged()).filter((n) => CI_OWNED.includes(n)).map((n) => `${evRel}/${n}`);
+  if (dropped.length > 0) await git(['reset', '-q', '--', ...dropped]);
+  const changed = await staged();
   const head = (await git(['rev-parse', 'HEAD'])).trim();
   const startSha = (await git(['rev-parse', `${start}^{commit}`])).trim();
-  if (changed.length === 0 && head === startSha) return { problem: null, anything: false, uncommitted: [] };
+  if (changed.length === 0 && head === startSha) return { problem: null, anything: false, uncommitted: [], dropped };
   const trailers = [...(changed.length > 0 ? [`Factory-Evidence-Changed: ${changed.join(' ')}`] : []), `Factory-Local-Run: ${runLabel}`].join('\n');
   await git(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `factory: evidence for ${changeId} (${stage})`, '-m', trailers]);
-  const uncommitted = (await git(['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'])).split('\0').filter(Boolean).map((l) => l.slice(3));
-  return { problem: null, anything: true, uncommitted };
+  const uncommitted = (await git(['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'])).split('\0').filter(Boolean).map((l) => l.slice(3)).filter((p) => !dropped.includes(p));
+  return { problem: null, anything: true, uncommitted, dropped };
 }
