@@ -1,6 +1,27 @@
-import { isBotLogin, type LabelEvent, REVOKE_MARKER, type RestReview, WORKFLOW_BOT } from '../github/client.js';
-import { type ChangeView, MARKERS, type RawComment, type RawRun, type Status } from './change.js';
+import type { Stage } from '../gates/gates.js';
+import { approvalsFromEvents, isBotLogin, type LabelEvent, type RestReview } from '../github/client.js';
 import { commitsListing, type EvidenceCommit } from './trailers.js';
+
+/** What readChange reads from GitHub's runs and comments lists. */
+export type Login = { login?: string } | null;
+export type RawRun = {
+  id: number;
+  status: string;
+  conclusion: string | null;
+  updated_at: string;
+  run_started_at?: string;
+  triggering_actor?: Login;
+  actor?: Login;
+};
+export type RawComment = { body?: string; created_at: string; user?: Login };
+
+export type Status = 'agent' | 'waiting' | 'failed' | 'done';
+export type ViewStage = Stage | 'pending-deployment';
+
+export const MARKERS: Partial<Record<Stage, string>> = {
+  'await-review': '<!-- factory:await-review',
+  'await-deploy-approval': '<!-- factory:await-deploy-approval',
+};
 
 export type Row = 'spec' | 'plan' | 'build' | 'verify' | 'deploy';
 export interface Span {
@@ -14,7 +35,7 @@ export interface TimelineEntry {
   agent: Span[];
   /** Waits on the gate after this stage (an open wait ends now). */
   wait: Span[];
-  /** The person whose approval ended the latest wait; null when none did (or a pending deployment was approved). */
+  /** The person whose approval, as the stage machine counts it, let this stage's gate pass; null when none did. */
   approvedBy: string | null;
   /** The change runs locally and this stage, done or under way, has no CI run. */
   local: boolean;
@@ -28,7 +49,7 @@ const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
 const EVIDENCE: Record<Row, string> = { spec: 'spec.md', plan: 'plan.md', build: 'test-output.txt', verify: 'review.md', deploy: 'deploy.json' };
 /** The bot's evidence push can land just after the run ends. */
 const GRACE = 2 * 60_000;
-const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
+const ROW_OF_STAGE: Record<ViewStage, Row | null> = {
   'draft-spec': 'spec',
   'await-spec-approval': 'spec',
   'draft-plan': 'plan',
@@ -58,7 +79,11 @@ export function pair(starts: string[], ends: string[]): Span[] {
   return [...out.values()];
 }
 
-/** The row of a finished run: the latest stage with an evidence commit between its start and its end plus the grace. */
+/**
+ * The row of a finished run: the latest stage with a commit listing its evidence file inside the run's window (its
+ * start to its end plus the grace). Any such commit counts, not only the change's earliest one, so each re-run of a
+ * stage (after a revoked approval) gets its own span.
+ */
 export function rowOfRun(run: { from: string; to: string }, cs: EvidenceCommit[]): Row | null {
   let found: Row | null = null;
   for (const row of ROWS) {
@@ -70,7 +95,30 @@ export function rowOfRun(run: { from: string; to: string }, cs: EvidenceCommit[]
 /** A run a person started: the empty runs of the factory's own pushes say nothing about the change. */
 const humanRun = (r: RawRun): boolean => !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? '');
 
-type Approval = { at: string; by: string };
+/**
+ * The configured reviewer whose approval the stage machine counts (as `reviewApproved`: each reviewer's last
+ * approve, changes-requested or dismiss decides, and any changes-requested blocks); the latest such approver, or null.
+ */
+function reviewApprover(reviews: RestReview[], reviewers: string[]): string | null {
+  const allowed = new Set(reviewers.map((r) => r.toLowerCase()));
+  const last = new Map<string, { state: string; login: string; order: number }>();
+  const ordered = reviews
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => {
+      const ta = t(a.r.submitted_at);
+      const tb = t(b.r.submitted_at);
+      return !Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb ? ta - tb : a.i - b.i;
+    });
+  ordered.forEach(({ r }, order) => {
+    const login = r.user?.login ?? '';
+    const st = String(r.state ?? '').toUpperCase();
+    if (login === '' || isBotLogin(login) || !allowed.has(login.toLowerCase())) return;
+    if (st === 'APPROVED' || st === 'CHANGES_REQUESTED' || st === 'DISMISSED') last.set(login.toLowerCase(), { state: st, login, order });
+  });
+  const states = [...last.values()];
+  if (states.some((s) => s.state === 'CHANGES_REQUESTED')) return null;
+  return states.filter((s) => s.state === 'APPROVED').sort((a, b) => a.order - b.order).pop()?.login ?? null;
+}
 
 /** The stages of one change, each with its agent time and the wait on the gate after it, and what is happening now. */
 export function buildTimeline(i: {
@@ -79,8 +127,12 @@ export function buildTimeline(i: {
   labelEvents: LabelEvent[];
   reviews: RestReview[];
   comments: RawComment[];
-  stage: ChangeView['stage'];
+  stage: ViewStage;
   status: Status;
+  /** The card's waiting time (readChange's rule): the start of the open wait. */
+  waitingSince: string | null;
+  /** The configured human reviewers: only their reviews end the review wait. */
+  reviewers: string[];
   needed: Set<Row>;
   local: boolean;
   /** The pull request's last update: when a local wait has no earlier stage end to date from. */
@@ -106,56 +158,52 @@ export function buildTimeline(i: {
     agent.get(curRow)!.push({ from: running.run_started_at, to: nowIso });
   }
 
-  const humanLabeled = (label: string): Approval[] =>
+  const humanLabeled = (label: string): string[] =>
     i.labelEvents
       .filter((e) => e.label === label && e.action === 'labeled' && e.actor !== '' && !isBotLogin(e.actor) && valid(e.createdAt))
-      .map((e) => ({ at: e.createdAt!, by: e.actor }));
+      .map((e) => e.createdAt!);
   const marked = (marker: string): string[] => i.comments.filter((m) => m.body?.includes(marker) && valid(m.created_at)).map((m) => m.created_at);
   const commitTimes = (row: Row): string[] => commitsListing(i.commits, EVIDENCE[row]).map((c) => c.at);
-  const revokes = i.comments.filter((m) => m.body?.includes(REVOKE_MARKER) && m.user?.login === WORKFLOW_BOT && valid(m.created_at)).map((m) => m.created_at);
-  const approvedReviews: Approval[] = i.reviews
-    .filter((r) => r.state === 'APPROVED' && r.user?.login && !isBotLogin(r.user.login) && valid(r.submitted_at))
-    .map((r) => ({ at: r.submitted_at!, by: r.user!.login! }));
+  const allowed = new Set(i.reviewers.map((r) => r.toLowerCase()));
+  const reviewerApprovals = i.reviews
+    .filter((r) => r.state === 'APPROVED' && r.user?.login && !isBotLogin(r.user.login) && allowed.has(r.user.login.toLowerCase()) && valid(r.submitted_at))
+    .map((r) => r.submitted_at!);
 
-  /** Each row's gate: what starts a wait, what ends it, and what else restarts an open one (a revocation). */
-  const gates: Partial<Record<Row, { starts: string[]; ends: Approval[]; restarts: string[] }>> = {
-    spec: { starts: commitTimes('spec'), ends: humanLabeled('factory:spec-approved'), restarts: revokes },
-    plan: { starts: commitTimes('plan'), ends: humanLabeled('factory:plan-approved'), restarts: revokes },
-    verify: { starts: marked(MARKERS['await-review']!), ends: approvedReviews, restarts: [] },
-    deploy: { starts: marked(MARKERS['await-deploy-approval']!), ends: humanLabeled('factory:deploy-approved'), restarts: [] },
+  /** Each row's gate: what starts a wait and what ends it. */
+  const gates: Partial<Record<Row, { starts: string[]; ends: string[] }>> = {
+    spec: { starts: commitTimes('spec'), ends: humanLabeled('factory:spec-approved') },
+    plan: { starts: commitTimes('plan'), ends: humanLabeled('factory:plan-approved') },
+    verify: { starts: marked(MARKERS['await-review']!), ends: reviewerApprovals },
+    deploy: { starts: marked(MARKERS['await-deploy-approval']!), ends: humanLabeled('factory:deploy-approved') },
+  };
+  // The label approvals the stage machine counts: each gate label's last event, still labeled, by a person.
+  const inEffect = new Map(approvalsFromEvents(i.labelEvents).filter((a) => !isBotLogin(a.actor)).map((a) => [a.gate, a.actor]));
+  const approverOf: Record<Row, () => string | null> = {
+    spec: () => inEffect.get('spec') ?? null,
+    plan: () => inEffect.get('plan') ?? null,
+    build: () => null,
+    verify: () => reviewApprover(i.reviews, i.reviewers),
+    // A deployment approved in the GitHub environment has no label: no name to show.
+    deploy: () => inEffect.get('deploy') ?? null,
   };
 
-  let waitingSince: string | null = null;
   const timeline: TimelineEntry[] = ROWS.map((row, idx) => {
     const state: TimelineEntry['state'] = !i.needed.has(row) ? 'not-needed' : idx < curIdx ? 'done' : idx === curIdx ? 'current' : 'todo';
     const gate = gates[row];
-    const wait = gate ? pair(gate.starts, gate.ends.map((e) => e.at)) : [];
-    const lastClosed = [...wait].sort((a, b) => t(a.to) - t(b.to)).pop();
-    let approvedBy = lastClosed ? (gate!.ends.find((e) => e.at === lastClosed.to)?.by ?? null) : null;
-
-    if (state === 'current' && i.status === 'waiting') {
-      let since: string | null = null;
-      if (i.stage === 'pending-deployment') {
-        since = humans.find((r) => r.status === 'waiting')?.updated_at ?? null;
-      } else if (gate) {
-        // As the card's waiting time: the newest start, unless an approval came after it.
-        const lastEnd = Math.max(-Infinity, ...gate.ends.map((e) => t(e.at)));
-        since = [...gate.starts, ...gate.restarts].filter((s) => t(s) >= lastEnd).sort((a, b) => t(a) - t(b)).pop() ?? null;
-      }
-      if (since !== null) {
-        wait.push({ from: since, to: nowIso });
-        approvedBy = null;
-      }
-      waitingSince = since;
+    let wait = gate ? pair(gate.starts, gate.ends) : [];
+    if (state === 'current' && i.status === 'waiting' && i.waitingSince !== null) {
+      const since = i.waitingSince;
+      // A wait "ended" by an approval that no longer counts (removed or revoked) is still open: the open wait replaces it.
+      wait = [...wait.filter((w) => t(w.to) <= t(since)), { from: since, to: nowIso }];
     }
-
     const spans = agent.get(row)!.sort(byFrom);
     return {
       row,
       state,
       agent: spans,
       wait: wait.sort(byFrom),
-      approvedBy,
+      // Only a gate that is past has an approver.
+      approvedBy: state === 'done' ? approverOf[row]() : null,
       local: i.local && spans.length === 0 && (state === 'done' || state === 'current'),
     };
   });
@@ -166,12 +214,16 @@ export function buildTimeline(i: {
   } else if (i.status === 'done') {
     current = { kind: 'done', since: null };
   } else if (i.status === 'waiting') {
-    current = { kind: 'waiting', since: waitingSince };
+    current = { kind: 'waiting', since: i.waitingSince };
   } else if (running) {
     current = { kind: 'agent-ci', since: valid(running.run_started_at) ? running.run_started_at : null };
   } else if (i.local) {
-    const ends = timeline.slice(0, curIdx).flatMap((e) => [...e.agent, ...e.wait].map((s) => s.to));
-    const prev = ends.sort((a, b) => t(a) - t(b)).pop();
+    // The previous stage's end: a CI run's end, an approval, or (for a stage run locally) its evidence commit.
+    const ends = [
+      ...timeline.slice(0, curIdx).flatMap((e) => [...e.agent, ...e.wait].map((s) => s.to)),
+      ...ROWS.slice(0, curIdx).flatMap(commitTimes),
+    ];
+    const prev = ends.filter(valid).sort((a, b) => t(a) - t(b)).pop();
     current = { kind: 'waiting-local', since: prev ?? i.updatedAt };
   } else {
     current = { kind: 'agent-ci', since: null };

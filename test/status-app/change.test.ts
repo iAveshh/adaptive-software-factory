@@ -334,6 +334,46 @@ describe('readChange timeline and owner', () => {
     expect(v.timeline[4].state).toBe('not-needed');
   });
 
+  it('a spec approval labeled then removed: still waiting since the card says, and no approver', async () => {
+    const spec = events16.find((e) => e.label?.name === 'factory:spec-approved')!;
+    const removed = { ...spec, event: 'unlabeled', created_at: '2026-12-14T21:31:00Z', id: 1 + ((spec as { id?: number }).id ?? 0) };
+    const v = await at('81953e3', { '/issues/16/events': [spec, removed] });
+    expect(v).toMatchObject({ stage: 'await-spec-approval', status: 'waiting' });
+    expect(v.current).toEqual({ kind: 'waiting', since: v.waitingSince });
+    expect(v.timeline[0].approvedBy).toBeNull();
+    expect(v.timeline[0].wait.at(-1)?.from).toBe(v.waitingSince);
+    expect(v.timeline[0].wait).toHaveLength(1);
+  });
+
+  it('a review approval by someone who is not a configured reviewer leaves it waiting since the marker, with no approver', async () => {
+    const comments16 = recorded(`/repos/${REPO}/issues/16/comments`) as unknown[];
+    const marker = { body: '<!-- factory:await-review -->', created_at: '2026-12-14T21:36:30Z', user: { login: 'github-actions[bot]' } };
+    const cfg = await config((c) => ({ ...c, tiers: { ...c.tiers, default: 'high' } }));
+    const v = await at(
+      '3e463c0',
+      {
+        '/issues/16/events': events16,
+        '/issues/16/comments': [...comments16, marker],
+        '/pulls/16/reviews': [{ user: { login: 'stranger' }, state: 'APPROVED', submitted_at: '2026-12-14T21:37:00Z' }],
+      },
+      cfg,
+    );
+    expect(v).toMatchObject({ stage: 'await-review', status: 'waiting', waitingSince: '2026-12-14T21:36:30Z' });
+    expect(v.current).toEqual({ kind: 'waiting', since: '2026-12-14T21:36:30Z' });
+    expect(v.timeline[3]).toMatchObject({ state: 'current', approvedBy: null });
+    expect(v.timeline[3].wait.at(-1)?.from).toBe('2026-12-14T21:36:30Z');
+  });
+
+  it('after a revocation the open wait starts at the revocation, as the card says', async () => {
+    const comments16 = recorded(`/repos/${REPO}/issues/16/comments`) as unknown[];
+    const revoke = { body: '<!-- factory:revoke-approvals -->', created_at: '2026-12-14T21:37:30Z', user: { login: 'github-actions[bot]' } };
+    const v = await at('3e463c0', { '/issues/16/events': events16, '/issues/16/comments': [...comments16, revoke] });
+    expect(v).toMatchObject({ stage: 'await-spec-approval', waitingSince: '2026-12-14T21:37:30Z' });
+    expect(v.current).toEqual({ kind: 'waiting', since: '2026-12-14T21:37:30Z' });
+    expect(v.timeline[0].approvedBy).toBeNull();
+    expect(v.timeline[0].wait.at(-1)?.from).toBe('2026-12-14T21:37:30Z');
+  });
+
   it('the factory:local label makes an agent stage with no run in progress wait for a local run', async () => {
     const pr = { ...open16, labels: [{ name: 'factory:local' }], head: { ...pr16.head, sha: upTo('81953e3').at(-1)!.sha } };
     const cfg = await config((c) => ({ ...c, gates: { ...c.gates, medium: [] } }));

@@ -37,6 +37,8 @@ const input = (over: Partial<Input> = {}): Input => ({
   comments: [] as RawComment[],
   stage: 'draft-spec',
   status: 'agent',
+  waitingSince: null,
+  reviewers: ['kim'],
   needed: new Set(ALL),
   local: false,
   updatedAt: T('11:00'),
@@ -103,6 +105,7 @@ describe('buildTimeline', () => {
         labelEvents: [labeled('factory:spec-approved', '10:30')],
         stage: 'await-plan-approval',
         status: 'waiting',
+        waitingSince: T('10:40'),
       }),
     );
     expect(r.timeline.map((e) => e.state)).toEqual(['done', 'current', 'todo', 'todo', 'todo']);
@@ -160,9 +163,48 @@ describe('buildTimeline', () => {
     expect(row(r, 'verify')).toMatchObject({ state: 'done', approvedBy: 'kim', wait: [{ from: T('10:00'), to: T('10:20') }] });
   });
 
+  it('a review by someone who is not a configured reviewer, or overridden by changes requested, names no approver', () => {
+    const marker = [{ body: '<!-- factory:await-review -->', created_at: T('10:00'), user: { login: 'github-actions[bot]' } }];
+    const stranger = buildTimeline(input({ comments: marker, reviews: [{ user: { login: 'pat' }, state: 'APPROVED', submitted_at: T('10:20') }], stage: 'deploy' }));
+    expect(row(stranger, 'verify')).toMatchObject({ approvedBy: null, wait: [] });
+    const blocked = buildTimeline(
+      input({
+        comments: marker,
+        reviews: [
+          { user: { login: 'kim' }, state: 'APPROVED', submitted_at: T('10:20') },
+          { user: { login: 'kim' }, state: 'CHANGES_REQUESTED', submitted_at: T('10:30') },
+        ],
+        stage: 'deploy',
+      }),
+    );
+    expect(row(blocked, 'verify').approvedBy).toBeNull();
+  });
+
+  it('an approval label later removed names no approver', () => {
+    const r = buildTimeline(
+      input({
+        labelEvents: [labeled('factory:spec-approved', '10:30'), { label: 'factory:spec-approved', actor: 'lee', action: 'unlabeled', createdAt: T('10:35') }],
+        stage: 'draft-plan',
+      }),
+    );
+    expect(row(r, 'spec').approvedBy).toBeNull();
+  });
+
+  it('an approver is named only once the gate is past', () => {
+    const r = buildTimeline(
+      input({ commits: [commit('10:05', 'spec.md')], labelEvents: [labeled('factory:spec-approved', '10:30')], stage: 'draft-spec' }),
+    );
+    expect(row(r, 'spec').approvedBy).toBeNull();
+  });
+
+  it('waiting for a local run after a locally run stage dates from its evidence commit', () => {
+    const r = buildTimeline(input({ commits: [commit('10:05', 'spec.md'), commit('10:40', 'plan.md')], stage: 'build', local: true }));
+    expect(r.current).toEqual({ kind: 'waiting-local', since: T('10:40') });
+  });
+
   it('a pending deployment is an open wait on the deploy row since the run last updated', () => {
     const r = buildTimeline(
-      input({ runs: [run('11:00', '11:10', { status: 'waiting', conclusion: null })], stage: 'pending-deployment', status: 'waiting' }),
+      input({ runs: [run('11:00', '11:10', { status: 'waiting', conclusion: null })], stage: 'pending-deployment', status: 'waiting', waitingSince: T('11:10') }),
     );
     expect(row(r, 'deploy')).toMatchObject({ state: 'current', approvedBy: null, wait: [{ from: T('11:10'), to: new Date(NOW).toISOString() }] });
     expect(r.current).toEqual({ kind: 'waiting', since: T('11:10') });

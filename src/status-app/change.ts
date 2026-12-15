@@ -1,6 +1,6 @@
 import { ConfigError, parseConfig } from '../config/load.js';
 import type { FactoryConfig, Tier } from '../config/schema.js';
-import { nextStage, requiredGates, type Stage } from '../gates/gates.js';
+import { nextStage, requiredGates } from '../gates/gates.js';
 import {
   approvalsFromEvents,
   isBotLogin,
@@ -13,10 +13,10 @@ import {
   WORKFLOW_BOT,
 } from '../github/client.js';
 import { GithubReadError, type ReadClient } from './github.js';
-import { buildTimeline, type Current, type Row, type TimelineEntry } from './timeline.js';
+import { buildTimeline, type Current, MARKERS, type RawComment, type RawRun, type Row, type Status, type TimelineEntry, type ViewStage } from './timeline.js';
 import { factsFromCommits, parseCommits } from './trailers.js';
 
-export type Status = 'agent' | 'waiting' | 'failed' | 'done';
+export { MARKERS, type Status } from './timeline.js';
 
 /** What a card shows for one factory pull request. */
 export interface ChangeView {
@@ -26,7 +26,7 @@ export interface ChangeView {
   url: string;
   issue: number | null;
   issueAuthor: string | null;
-  stage: Stage | 'pending-deployment';
+  stage: ViewStage;
   status: Status;
   waitingSince: string | null;
   tests: 'passed' | 'failed' | 'unknown';
@@ -57,27 +57,13 @@ export interface PullSummary {
 }
 
 export type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
-export type Login = { login?: string } | null;
-export type RawRun = {
-  id: number;
-  status: string;
-  conclusion: string | null;
-  updated_at: string;
-  run_started_at?: string;
-  triggering_actor?: Login;
-  actor?: Login;
-};
-export type RawComment = { body?: string; created_at: string; user?: Login };
+export type { Login, RawComment, RawRun } from './timeline.js';
 
 /** Runs looked at to find the latest one a person started (each factory bot push adds an empty run). */
 const RUNS_PAGE = 20;
 
 const WAITING_STAGES: ReadonlySet<string> = new Set(['await-spec-approval', 'await-plan-approval', 'await-review', 'await-deploy-approval']);
 const TIERS: readonly string[] = ['low', 'medium', 'high'];
-export const MARKERS: Partial<Record<Stage, string>> = {
-  'await-review': '<!-- factory:await-review',
-  'await-deploy-approval': '<!-- factory:await-deploy-approval',
-};
 
 /** A JSON evidence file at `ref`: undefined when it is missing (404) or not valid JSON. */
 export async function evidence(c: ReadClient, repo: string, id: string, name: string, ref: string): Promise<unknown> {
@@ -233,6 +219,8 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     comments,
     stage,
     status,
+    waitingSince,
+    reviewers: cfg.reviewers,
     needed,
     local: pr.labels?.some((l) => l.name === 'factory:local') ?? false,
     updatedAt: pr.updated_at,
