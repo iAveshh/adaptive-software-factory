@@ -40,6 +40,8 @@ export interface ChangeView {
   current: Current;
   /** The ticket opener, or the pull request's author. */
   owner: string | null;
+  /** When the newest workflow run a person started began; null (or absent) when there is none. */
+  lastRunAt?: string | null;
 }
 
 /** The fields of a REST pull request list item that a change needs. */
@@ -247,5 +249,6 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     timeline,
     current,
     owner: issueAuthor ?? pr.user?.login ?? null,
+    lastRunAt: run?.run_started_at && !Number.isNaN(Date.parse(run.run_started_at)) ? run.run_started_at : null,
   };
 }

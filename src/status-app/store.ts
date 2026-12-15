@@ -70,7 +70,9 @@ function isoTime(s: string): string | null {
 
 /**
  * A change with its local run laid over it: a running record makes the agent local and under way since the record's
- * start, on the current row; a done record gives its stage's row (or the current row) the run as an agent span.
+ * start, on the current row; a done record gives its stage's row (or the current row) the run as an agent span, and,
+ * when GitHub says the change waits for a local run but no run started after the record's last update, shows CI
+ * about to check it (agent-ci since that update).
  * A running record also marks the agent as working; it is ignored when GitHub says the change waits on a person or is done.
  * No text from the record reaches the view: its times are re-written from parsed values (a record whose times do not
  * parse is ignored), its stage only selects a row, and its latest line is never copied.
@@ -95,8 +97,11 @@ export function withLocal(v: ChangeView, r: ProgressRecord | undefined): ChangeV
     const row = rowOfStage(r.stage) ?? v.timeline.find((e) => e.state === 'current')?.row ?? null;
     if (row === null) return v;
     const span = { from: startedAt, to: updatedAt };
+    // Just pushed: GitHub's view waits for a local run, but the run is done and CI (no run started since) is about to check it.
+    const pushedSinceLastRun = v.lastRunAt == null || Number.isNaN(Date.parse(v.lastRunAt)) || Date.parse(updatedAt) > Date.parse(v.lastRunAt);
     return {
       ...v,
+      ...(v.current.kind === 'waiting-local' && pushedSinceLastRun ? { current: { kind: 'agent-ci' as const, since: updatedAt } } : {}),
       timeline: v.timeline.map((e) =>
         e.row !== row || e.agent.some((a) => a.from === span.from && a.to === span.to) ? e : { ...e, agent: [...e.agent, span].sort((a, b) => t(a.from) - t(b.from)), local: true },
       ),
