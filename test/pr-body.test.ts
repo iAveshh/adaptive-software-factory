@@ -74,6 +74,16 @@ describe('buildPrText', () => {
     expect(none.title).toBe('Show sizes of 1 TB and more in TB (issue-19)');
   });
 
+  it('does not double the Jira id when pr.md also carries it', () => {
+    const cfg = mk({ jira: { projectKey: 'ABC' } });
+    const spec = jiraSpec('ABC-42');
+    for (const t of ['# ABC-42 Show TB', '# Show TB (ABC-42)', '# Show TB, ABC-42']) {
+      const pr = GOOD_PR.replace('# Add a thing', t);
+      const r = buildPrText({ id: ID, evidenceDir: folder({ 'spec.md': spec, 'pr.md': pr }), numstat: NUMSTAT, config: cfg, secrets: [] });
+      expect(r.title, t).toBe('ABC-42 Show TB (issue-19)');
+    }
+  });
+
   it('warns over 400 changed lines', () => {
     const ev = folder({});
     const at = buildPrText({ id: ID, evidenceDir: ev, numstat: '300\t100\ta.ts\n', config: mk(), secrets: [] });
@@ -131,6 +141,15 @@ describe('pr.md cannot steer what the pull request does or hide the measured fac
     buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('Users asked for it.', why).replace('# Show sizes of 1 TB and more in TB', title) }), numstat: NUMSTAT, config: mk(), secrets: [] });
   /** The pr.md part of a body: everything before the factory block. */
   const prPart = (body: string): string => body.slice(body.indexOf('\n\n---\n\n') + 7).replace(/\n$/, '');
+
+  it('closing keywords are neutralised whatever follows them, the factory block still closes', () => {
+    const r = build('Fixes [x](https://github.com/o/r/issues/5), Closes&nbsp;https://github.com/o/r/pull/5 and RESOLVED later.');
+    const part = prPart(r.body);
+    expect(part).not.toMatch(/\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b/i);
+    expect(part).toContain('F\u200bixes [x]');
+    expect(part).toContain('C\u200bloses&nbsp;');
+    expect(r.body).toContain('\nCloses #19\n');
+  });
 
   it('issue references in pr.md do not link or close; the block still closes the change issue', () => {
     const r = build('Fixes #5, closes a/b#7, see #12 and o.r/x-y#3.');

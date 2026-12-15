@@ -58,3 +58,28 @@ describe('specTitle', () => {
     expect(specTitle('no title\n')).toBeNull();
   });
 });
+
+describe('checkDocument: markdown details', () => {
+  it('reads CRLF line endings', () => {
+    expect(checkDocument('spec', goodSpec.replace(/\n/g, '\r\n'))).toEqual([]);
+  });
+  it('ignores a ## line inside a fenced block (also a longer fence)', () => {
+    const fenced = setBody(goodSpec, 'Design', '```\n## Bogus\n```');
+    expect(checkDocument('spec', fenced)).toEqual([]);
+    const long = setBody(goodSpec, 'Design', '````\n```\n## Bogus\n```\n````');
+    expect(checkDocument('spec', long)).toEqual([]);
+    const tilde = setBody(goodSpec, 'Design', '~~~\n```\n## Bogus\n~~~');
+    expect(checkDocument('spec', tilde)).toEqual([]);
+  });
+  it('reports a duplicate heading', () => {
+    expect(checkDocument('spec', goodSpec + '\n## Goals\n\nAgain.\n')).toContain('section out of order: Goals');
+  });
+  it('accepts a heading indented by up to 3 spaces, not 4', () => {
+    expect(checkDocument('spec', goodSpec.replace('## Goals', '   ## Goals'))).toEqual([]);
+    expect(checkDocument('spec', goodSpec.replace('## Goals', '    ## Goals'))).toContain('missing section: Goals');
+  });
+  it('treats _No response_ and ellipses as empty', () => {
+    for (const f of ['_No response_', '...', '…', '. . .']) expect(checkDocument('spec', setBody(goodSpec, 'Design', f)), f).toContain('empty section: Design');
+    expect(checkDocument('spec', setBody(goodSpec, 'Assumptions', '_No response_'))).toEqual([]);
+  });
+});

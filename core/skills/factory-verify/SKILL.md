@@ -17,7 +17,7 @@ Follow `superpowers:verification-before-completion` and `superpowers:requesting-
 4. For medium and high tier also run a security review (use `/security-review` where available). Examine injection, authorization and authentication, secrets in code or logs, dependency changes, and unsafe deserialization or command execution. Write `security.md` with `node .factory/factory.mjs evidence write --change <id> --name security.md --from <tmp-file>`: state explicitly "scan performed", list what was examined and the result for each item. Never write an empty or placeholder file.
 5. Record checkpoint `pre-done` by following `factory-checkpoint`: ask whether the change is complete and safe for human review, given the test output, `review.md` and `security.md`.
 6. Confirm cost evidence. The workflow records the run cost after every harness run, so `factory-evidence/<change-id>/cost.json` must already exist and reflects the earlier runs; do not write it yourself. If it is missing, comment on the PR that cost evidence is missing and end the run; never guess a number.
-7. Rewrite `pr.md` with the full picture, now that the work is built and verified: `node .factory/factory.mjs evidence write --change <id> --name pr.md --from <tmp-file>`. A title line (with the Jira id when `factory.yaml` sets `jira.projectKey`), then these `##` headings in this order, each with real content:
+7. Rewrite `pr.md` with the full picture, now that the work is built and verified: `node .factory/factory.mjs evidence write --change <id> --name pr.md --from <tmp-file>`. A title line (no Jira id in it: the factory adds the id to the pull-request title itself), then these `##` headings in this order, each with real content:
 
 ## Why
 ## What changed

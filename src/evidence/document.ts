@@ -9,11 +9,11 @@ export const PR_HEADINGS: readonly string[] = ['Why', 'What changed', 'How verif
 
 /** Sections that may say "None". */
 const OPTIONAL: ReadonlySet<string> = new Set(['Assumptions', 'Open questions', 'Out of scope']);
-const FILLER = /^(n\/a|na|none|-|tbd)$/;
+const FILLER = /^(n\/a|na|none|-|tbd|_no response_|(?:\.\s*){3,}|…+)$/;
 
 const isFiller = (body: string): boolean => {
   const t = body.trim().toLowerCase();
-  return t === '' || FILLER.test(t.replace(/[.!,;:]+$/, '').trim() || t);
+  return t === '' || FILLER.test(t) || FILLER.test(t.replace(/[.!,;:]+$/, '').trim() || t);
 };
 
 interface Parsed { title: string | null; sections: { name: string; body: string }[] }
@@ -26,11 +26,22 @@ function parse(text: string): Parsed {
   const title = first !== undefined && /^# \S/.test(first) ? first.slice(2).trim() : null;
   if (title !== null) i++;
   const sections: Parsed['sections'] = [];
-  let fence = false;
+  // Fences as CommonMark has them: up to 3 spaces, 3+ of one character; only the same character, at least as long,
+  // with nothing after it, closes.
+  let open: string | null = null;
   for (; i < lines.length; i++) {
     const line = lines[i]!;
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    const m = !fence ? /^## +(.*?)\s*#*\s*$/.exec(line) : null;
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    let inFence = open !== null;
+    if (f !== null) {
+      if (open === null) {
+        if (!(f[1]![0] === '`' && f[2]!.includes('`'))) {
+          open = f[1]!;
+          inFence = true;
+        }
+      } else if (f[1]![0] === open[0] && f[1]!.length >= open.length && f[2]!.trim() === '') open = null;
+    }
+    const m = !inFence ? /^ {0,3}## +(.*?)\s*#*\s*$/.exec(line) : null;
     if (m) sections.push({ name: m[1]!, body: '' });
     else if (sections.length > 0) sections[sections.length - 1]!.body += line + '\n';
   }

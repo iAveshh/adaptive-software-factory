@@ -98,6 +98,19 @@ const unlink = (s: string): string =>
     .replace(/#(?=\d)/g, '#​')
     .replace(/\b(GH-)(?=\d)/gi, '$1​');
 
+/** `title` without a Jira id of project `key`: a leading token, or one in a trailing `(…)` part or `, ID` part. */
+function withoutJira(title: string, key: string): string {
+  const id = `${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-[1-9][0-9]*`;
+  const out = title
+    .replace(new RegExp(`^${id}(?=\\s|$)\\s*`), '')
+    .replace(new RegExp(`\\s*\\(\\s*${id}\\s*\\)\\s*$`), '')
+    .replace(new RegExp(`\\s*\\(([^()]*?),\\s*${id}\\s*\\)\\s*$`), ' ($1)')
+    .replace(new RegExp(`\\s*\\(\\s*${id}\\s*,\\s*([^()]*)\\)\\s*$`), ' ($1)')
+    .replace(new RegExp(`,\\s*${id}\\s*$`), '')
+    .trim();
+  return out === '' ? title : out;
+}
+
 /** The heading of the factory block: pr.md text that names it is altered, so only the factory's block carries it. */
 const BLOCK_HEADING = 'Factory facts (measured by the factory)';
 
@@ -108,6 +121,7 @@ const BLOCK_HEADING = 'Factory facts (measured by the factory)';
  */
 const defang = (s: string): string =>
   unlink(s)
+    .replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/gi, (m) => `${m[0]}\u200b${m.slice(1)}`)
     .replace(/&(?=num;|commat;|#0*(?:35|64)(?![0-9])|#x0*(?:23|40)(?![0-9a-f]))/gi, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/Factory facts \(measured by the factory\)/gi, (m) => `${m.slice(0, 13)}\u200b${m.slice(13)}`);
@@ -165,7 +179,10 @@ export function buildPrText(o: {
     return { title: `Factory change ${o.id}`, body: clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n${block}\n`), ready: false };
   }
 
-  const prTitle = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
+  let prTitle = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
+  // The title carries the Jira id once: one the agent put in pr.md (leading, or in a trailing part) is removed first.
+  const key = o.config.jira?.projectKey;
+  if (jira !== null && key !== undefined) prTitle = withoutJira(prTitle, key);
   const suffix = ` (${o.id})`;
   const title = sliceSafe(unlink(clean(`${jira === null ? '' : `${jira} `}${prTitle}`)), TITLE_MAX - suffix.length) + suffix;
   // The measured facts come first: reviewers see them before the agent's text, and nothing in it can hide them.

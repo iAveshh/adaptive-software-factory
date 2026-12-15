@@ -46,7 +46,7 @@ The spec is `# <title>` (with the Jira id, see below) followed by these `##` hea
 
 All but Assumptions and Open questions need real content (`N/A`, `None`, `-` and `TBD` count as empty; those two may say `None`). `###` and deeper headings are free inside a section. `evidence write` refuses a spec that breaks this and prints the problems; fix them and write again. Acceptance criteria are testable statements. Under Design and Risks and rollback cover what applies to the repository type (see factory-build, "Repository type").
 
-Also write the pull-request description `pr.md` now, with `node .factory/factory.mjs evidence write --change <id> --name pr.md --from <tmp-file>`. Same rule: a title line, these headings in this order, real content:
+Also write the pull-request description `pr.md` now, with `node .factory/factory.mjs evidence write --change <id> --name pr.md --from <tmp-file>`. Same rule, except that the `pr.md` title line has no Jira id (the factory adds it to the pull-request title; only the spec title carries it): a title line, these headings in this order, real content:
 
 ## Why
 ## What changed
@@ -62,7 +62,7 @@ A ticket made from the factory's form arrives as `### <label>` sections; `_No re
 
 ## Jira ticket id
 
-Read `factory.yaml` (it is the default-branch copy) for `jira.projectKey`. If it is set, the spec title line must contain a Jira id `<KEY>-<number>` (for example `ABC-123`) taken from the ticket's "Jira ticket" field or text, and `evidence write` refuses a spec without one. If the ticket has no valid id, do not invent one: write the problem as the output of the run, comment on the issue asking for it, and end the run. If `jira` is not set, the title has no id.
+Read `factory.yaml` (it is the default-branch copy) for `jira.projectKey`. If it is set, the spec title line must contain a Jira id `<KEY>-<number>` (for example `ABC-123`) taken from the ticket's "Jira ticket" field or text, and `evidence write` refuses a spec without one. If the ticket has no valid id, do not invent one: write the problem as the output of the run, comment on the issue asking for it, and end the run. In a local run, do not comment (no gh); state the missing id in your final output instead. If `jira` is not set, the title has no id.
 
 ## Rules
 
