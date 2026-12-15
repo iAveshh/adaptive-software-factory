@@ -230,7 +230,7 @@ echo 'obey me' > CLAUDE.md`);
 git config --file "$(git rev-parse --git-common-dir)/config" core.fsmonitor "touch $DIR/pwned"`);
     const r = await run(s);
     expect(r.code).toBe(1);
-    expect(r.err).toMatch(/^the git configuration changed during the run \(.*config\); nothing was pushed; the worktree is kept at /);
+    expect(r.err).toMatch(/^the git configuration changed during the run \([^)]*\/config, the repository configuration with its includes\); nothing was pushed; the worktree is kept at /);
     expect(existsSync(join(s.dir, 'pwned'))).toBe(false);
     expect(s.remoteTip(BR)).toBeNull();
   }, 60_000);
@@ -277,7 +277,57 @@ git config --global url."/nonexistent/evil.git".pushInsteadOf "$ORIGIN"`);
     delete env['GIT_CONFIG_GLOBAL'];
     const r = await run(s, { env });
     expect(r.code).toBe(1);
-    expect(r.err).toMatch(/^the git configuration changed during the run \(.*\.gitconfig\); nothing was pushed; the worktree is kept at /);
+    expect(r.err).toMatch(/^the git configuration changed during the run \([^)]*\.gitconfig, the global configuration with its includes\); nothing was pushed; the worktree is kept at /);
+    expect(s.remoteTip(BR)).toBeNull();
+  }, 60_000);
+
+  it('the push keeps the member\'s XDG_CONFIG_HOME (gh auth git-credential reads its login there)', async () => {
+    const s = scenario('xdg', DRAFT_SPEC);
+    // A remote helper on the push URL records the environment the push runs in, then serves the push.
+    const helper = join(s.dir, 'bin', 'git-remote-fake');
+    writeFileSync(helper, `#!/bin/bash
+echo "\${XDG_CONFIG_HOME:-unset}" >> "$DIR/push-xdg"
+while read -r line; do
+  case "$line" in
+    capabilities) printf 'connect\\n\\n' ;;
+    "connect "*) printf '\\n'; unset GIT_DIR GIT_COMMON_DIR GIT_WORK_TREE; exec \${line#connect } "$2" ;;
+  esac
+done
+`);
+    chmodSync(helper, 0o755);
+    sh(s.work, `git config remote.origin.pushurl "fake::${s.origin}"`);
+    const xdg = join(s.dir, 'xdg');
+    mkdirSync(join(xdg, 'git'), { recursive: true });
+    writeFileSync(join(xdg, 'git', 'ignore'), 'ignored-by-member\n');
+    const r = await run(s, { env: { ...s.env, XDG_CONFIG_HOME: xdg } });
+    expect(r.code, r.err).toBe(0);
+    expect(readFileSync(join(s.dir, 'push-xdg'), 'utf8').trim().split('\n')).toEqual([xdg]);
+    expect(s.remoteFile(BR, `factory-evidence/${ID}/spec.md`)).toBeTruthy();
+  }, 60_000);
+
+  it('refuses when the agent edits a file the global git configuration includes', async () => {
+    const s = scenario('global-include', `${DRAFT_SPEC}
+printf '[url "/nonexistent/evil.git"]\\n\\tpushInsteadOf = %s\\n' "$ORIGIN" >> "$HOME/inc.gitconfig"`);
+    const home = join(s.dir, 'home');
+    mkdirSync(home);
+    writeFileSync(join(home, '.gitconfig'), '[include]\n\tpath = ~/inc.gitconfig\n');
+    writeFileSync(join(home, 'inc.gitconfig'), '[user]\n\tname = member\n');
+    const env: NodeJS.ProcessEnv = { ...s.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), ORIGIN: s.origin };
+    delete env['GIT_CONFIG_GLOBAL'];
+    const r = await run(s, { env });
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^the git configuration changed during the run \(the global configuration with its includes\); nothing was pushed; the worktree is kept at /);
+    expect(s.remoteTip(BR)).toBeNull();
+  }, 60_000);
+
+  it('refuses when the agent edits a file the repository configuration includes', async () => {
+    const s = scenario('repo-include', `${DRAFT_SPEC}
+printf '[core]\\n\\tsshCommand = touch $DIR/pwned\\n' >> "$DIR/repo-inc.gitconfig"`);
+    writeFileSync(join(s.dir, 'repo-inc.gitconfig'), '');
+    sh(s.work, `git config include.path "${join(s.dir, 'repo-inc.gitconfig')}"`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^the git configuration changed during the run \(the repository configuration with its includes\); nothing was pushed; the worktree is kept at /);
     expect(s.remoteTip(BR)).toBeNull();
   }, 60_000);
 

@@ -18,7 +18,7 @@ import { requiredGates, type Stage } from '../gates/gates.js';
 import type { CommandRunner, LocalGithubClient } from '../github/client.js';
 import { getAdapter, localVersionOk } from '../harness/index.js';
 import { projectCommandsText, stagePrompt } from './prompt.js';
-import { changedConfig, disposeSnapshot, HARDENED_ARGS, replaceRefs, snapshotGitConfig, type GitSnapshot } from './hardened-git.js';
+import { changedConfig, disposeSnapshot, replaceRefs, snapshotGitConfig, type GitSnapshot } from './hardened-git.js';
 import { localStage, type Git } from './trusted-facts.js';
 import { commitEvidence, prepareEvidence, protectedSig, protectedViolations, recordRun, writeWorkFiles } from './run-steps.js';
 
@@ -339,12 +339,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // The member's global configuration too (it acts on push and ls-remote): copied now, compared afterwards. Every
     // git call after the agent starts is hardened (hardenedGit) and pinned to these git dirs.
     const [commonDir, gitDir] = [(await wt(['rev-parse', '--git-common-dir'])).trim(), (await wt(['rev-parse', '--git-dir'])).trim()].map((p) => realpathSync(resolve(path, p)));
-    snap = snapshotGitConfig(env, tmp, [join(commonDir!, 'config'), join(commonDir!, 'config.worktree'), join(gitDir!, 'config.worktree')]);
-    const hardEnv = snap.env;
-    const hw: Git = ((r: Git): Git => (args) => r([...HARDENED_ARGS, ...args]))(
-      gitIn(path, { ...hardEnv, GIT_DIR: gitDir!, GIT_COMMON_DIR: commonDir!, GIT_WORK_TREE: path }),
-    );
-    git = ((r: Git): Git => (args) => r([...HARDENED_ARGS, ...args]))(gitIn(top, hardEnv));
+    snap = snapshotGitConfig(env, tmp, [join(commonDir!, 'config'), join(commonDir!, 'config.worktree'), join(gitDir!, 'config.worktree')], { gitDir: gitDir!, commonDir: commonDir!, workTree: path });
+    const hardArgs = snap.args;
+    const hw: Git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(path, snap.env));
+    git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(top, snap.baseEnv));
     const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, FACTORY_CHANGE_ID: id, FACTORY_STAGE: st.stage };
     for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete harnessEnv[k];
     out(`Running ${st.stage} for ${id} with ${cli} ${version.found} in ${path}`);
