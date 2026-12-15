@@ -12,7 +12,7 @@
 
 ## Status on 2026-12-15
 
-`main` is pushed up to cd77b0f.
+`main` is pushed up to ea6e30f.
 
 ### Done
 
@@ -34,6 +34,7 @@
 | Local runs (12-10 design, build step 3) | built and merged (b479c33): `node .factory/factory.mjs run <id>` on the member's own login; CI does the trusted part with no AI credential; `agents: []` plus `localHarnesses` for a team with no AI credential in GitHub |
 | Local runs on real GitHub | issue 19 on the trial repository went from ticket to merge with every agent stage on the owner's login and no AI secret in GitHub; CI ran tests, recorded verified code and deployed with no agent. Rows L1, L2, L3 passed (`acceptance/phase1-results.md`) |
 | Local-run findings T17 to T19 | fixed and merged (f10c726): the installer and docs name the `factory:local` label; `localModel` and `run --model` choose the local model (the trial repository now uses `claude-haiku-5-5`); docs say a locally run change needs another code owner |
+| Documentation standard (roadmap item 9) | built and merged (ea6e30f): fixed spec and pull-request sections checked mechanically for new changes; the factory writes the pull-request title and description (measured facts first: size with a 400-line warning, tests, closing issue, Jira id); agent text in it cannot close issues, mention people or hide the facts; a ticket form installed in client repositories; `jira.projectKey` makes the Jira id required. Offline-tested only |
 
 ### Pending: not yet tested on a real system
 
@@ -55,6 +56,7 @@ Every test that calls a model now needs its key stored again first.
 | Local runs rows L4 to L7: protected-path refusal, push during the run, a person's protected-path push (no rewind), and whether the agent step's `env:` expression sees `FACTORY_LOCAL` (the empty-credential check; fails closed if not) | a trial ticket per row; L7 needs a repository with a CI agent and `factory:local` |
 | Local runs with `localModel: claude-haiku-5-5` (the fix is merged; no run has used it yet) | the next trial ticket |
 | Local runs on Copilot or OpenCode, including OpenCode's push denial (`oc-config-content`) | a licence or key, and a local install of that CLI |
+| Documentation standard on a real change: the checked spec, the generated pull-request title and description, the ticket form (with and without Jira) | a factory update on the trial repository, then one ticket |
 | Status app: light and dark, live updates while visible and after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | a change that is moving while a card is open; each host once |
 
 ### Pending: defects
@@ -95,10 +97,10 @@ Order proposed after a review on 2026-12-14; the owner had items 1 to 4 done in 
 | 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | design drafted, not approved |
 | 7 | A production alert opens an issue; a person adds the `factory` label | later, not designed |
 | 8 | Screenshots as proof for web interface changes | later, not designed |
-| 9 | Documentation standard for spec, ticket and pull request: one core per document (repository-type items as guidance, no extra headings); the Jira ticket id required when Jira is configured; a GitHub ticket form installed in client repositories; templates plus a check that refuses a stage with a missing section (owner decisions 2026-12-15) | being designed |
+| 9 | Documentation standard for spec, ticket and pull request: one core per document (repository-type items as guidance, no extra headings); the Jira ticket id required when Jira is configured; a GitHub ticket form installed in client repositories; templates plus a check that refuses a stage with a missing section (owner decisions 2026-12-15) | built and merged (ea6e30f), offline-tested; not yet used on a real change |
 | 10 | Jira integration: tickets that live in Jira (not GitHub issues) start and track a factory change, with the same ticket fields as the GitHub form | not designed (owner request 2026-12-15) |
 | 11 | Trunk-based practices: warn when a `factory/<id>` branch is more than a day or two behind the default branch | not designed (owner decision 2026-12-15) |
-| 12 | Trunk-based practices: enforce the pull-request size flag from the documentation standard (item 9) | part of item 9 |
+| 12 | Trunk-based practices: enforce the pull-request size flag from the documentation standard (item 9) | warning shown in every factory pull request (ea6e30f); not a hard block |
 | 13 | Trunk-based option: post-merge deploys behind feature flags, for clients who want full trunk-based delivery (Phase 1 deploys the pull-request branch before merge) | later, not designed |
 
 D7 (a mistyped OpenCode rule is ignored silently) comes before any OpenCode install at a client.
