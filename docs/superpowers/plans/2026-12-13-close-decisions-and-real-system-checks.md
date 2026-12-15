@@ -95,6 +95,11 @@ Order proposed after a review on 2026-12-14; the owner had items 1 to 4 done in 
 | 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | design drafted, not approved |
 | 7 | A production alert opens an issue; a person adds the `factory` label | later, not designed |
 | 8 | Screenshots as proof for web interface changes | later, not designed |
+| 9 | Documentation standard for spec, ticket and pull request: one core per document (repository-type items as guidance, no extra headings); the Jira ticket id required when Jira is configured; a GitHub ticket form installed in client repositories; templates plus a check that refuses a stage with a missing section (owner decisions 2026-12-15) | being designed |
+| 10 | Jira integration: tickets that live in Jira (not GitHub issues) start and track a factory change, with the same ticket fields as the GitHub form | not designed (owner request 2026-12-15) |
+| 11 | Trunk-based practices: warn when a `factory/<id>` branch is more than a day or two behind the default branch | not designed (owner decision 2026-12-15) |
+| 12 | Trunk-based practices: enforce the pull-request size flag from the documentation standard (item 9) | part of item 9 |
+| 13 | Trunk-based option: post-merge deploys behind feature flags, for clients who want full trunk-based delivery (Phase 1 deploys the pull-request branch before merge) | later, not designed |
 
 D7 (a mistyped OpenCode rule is ignored silently) comes before any OpenCode install at a client.
 
