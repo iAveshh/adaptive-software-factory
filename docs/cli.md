@@ -42,6 +42,10 @@ Exit codes: 0 ok; 1 blocked/invalid/missing (reasons on stderr, `{"ok":false,"re
 
 It must run from the default branch's `.factory/factory.mjs` with the default branch's `factory.yaml`, and needs `git`, the harness CLI and `gh` signed in as you. Exit 0: pushed, or nothing to run now (the reason is on stdout). Exit 1: refused or failed (reason on stderr). Exit 2: usage error.
 
+While it runs, `run` writes a progress file at `$XDG_STATE_HOME/factory/runs/<owner>__<repo>/<change-id>.json` (`~/.local/state/factory/runs/...` when `XDG_STATE_HOME` is not set). The status app reads it to show live progress. The file is refreshed every 30 seconds and kept for 24 hours after the run ends. To clear all progress files, delete the `factory/runs` folder.
+
+The terminal also shows the agent's latest lines as `  › <line>`. Claude Code runs locally use stream-json for this. Copilot shows lines on a best-effort basis. OpenCode shows none. CI runs write no progress file.
+
 Hook exit codes follow Claude Code: 0 allows, 2 blocks (message on stderr, seen by the agent); exit 1 is non-blocking and is never used. Any internal error or unparseable stdin fails closed with exit 2, except that an unset `FACTORY_CHANGE_ID` (not a factory run) always allows with exit 0.
 
 `evidence write` and `checkpoint record` refuse with exit 1 and `change not initialised: run evidence init` when the change has no `meta.json`.

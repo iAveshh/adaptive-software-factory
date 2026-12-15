@@ -27,6 +27,7 @@
 | Task 10 | close-out documents, checks, push |
 | Redaction | secrets split by trimming (9aa59bc) and by the shared stdout and stderr buffer (8936ee8) are fixed; the second is tested offline only. Smaller gaps are listed in `docs/status.md` |
 | Claude Code k2 | rewind of a protected-file change passed on GitHub (issue 27), with an outside push standing in for the agent |
+| Live board (spec `2026-12-15-live-board-design.md`) | built on branch live-board, not yet seen on a real host: chips, full board, stage timeline, live timers, local-run progress file and agent lines. Offline-tested only (`acceptance/status-app.md`) |
 | Trial install | two tickets from issue to merge on a public copy of a real app (`docs/superpowers/plans/2026-12-14-trial-install.md`) |
 | Trial fixes seen on GitHub | agent runs end on their own; deploy command gets its own config folder; the pre-deploy reviewer no longer holds over files on the default branch (D12) |
 | Test secrets | every stored key deleted from the four test repositories |

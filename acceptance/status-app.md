@@ -38,3 +38,8 @@ Prerequisites: `npm run bundle` done, the app added to the host, a repository wi
 | Still updates after scrolling away | |
 | Open PR works | 2026-12-15, Claude desktop app, Code tab: Open PR on the PR 2 card opened GitHub, as reported by the owner |
 | Reduced motion respected | |
+| Chips render in the Claude Code tab | |
+| Full board renders | |
+| A CI change's timer runs live | |
+| A local run shows its latest line within about 5 s | |
+| A merge moves the change to recently merged | |
