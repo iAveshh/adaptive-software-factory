@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 import type { ChangeView } from '../../src/status-app/change.js';
 import type { Health } from '../../src/status-app/health.js';
 import type { PollResult } from '../../src/status-app/store.js';
+import type { TimelineEntry } from '../../src/status-app/timeline.js';
 import type { Bridge } from '../../src/status-app/view/bridge.js';
 
 /** Shared fixtures for the view tests (view.test.tsx, motion.test.tsx). */
@@ -13,8 +14,16 @@ export const MIN = 60_000;
 export const change = (pr: number, over: Partial<ChangeView> = {}): ChangeView => ({
   pr, id: `issue-${pr}`, title: `Change ${pr}`, url: `https://github.com/${REPO}/pull/${pr}`, issue: pr, issueAuthor: 'me',
   stage: 'await-deploy-approval', status: 'waiting', waitingSince: iso(12 * MIN), tests: 'passed', verdict: 'no blockers',
-  costUsd: 0.062, deployed: null, tier: 'low' as never, branch: `factory/issue-${pr}`, updatedAt: iso(12 * MIN), ...over,
+  costUsd: 0.062, deployed: null, tier: 'low' as never, branch: `factory/issue-${pr}`, updatedAt: iso(12 * MIN),
+  timeline: timeline(), current: { kind: 'waiting', since: iso(12 * MIN) }, owner: 'me', ...over,
 });
+
+/** Five timeline rows: those before `current` done, the rest todo. */
+export const timeline = (current: TimelineEntry['row'] = 'deploy'): TimelineEntry[] => {
+  const rows: TimelineEntry['row'][] = ['spec', 'plan', 'build', 'verify', 'deploy'];
+  const at = rows.indexOf(current);
+  return rows.map((row, i) => ({ row, state: i < at ? 'done' : i === at ? 'current' : 'todo', agent: [], wait: [], approvedBy: null, local: false }));
+};
 
 export const health = (over: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 11, mergedPrior: 8, medianTicketToMergeMs: 28 * 3600_000, waitingShare: 0.62, costTotal: 0.94,

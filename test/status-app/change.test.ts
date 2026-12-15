@@ -312,6 +312,37 @@ describe('readChange', () => {
   });
 });
 
+describe('readChange timeline and owner', () => {
+  it('the owner is the ticket opener when known, otherwise the pull request author', async () => {
+    const v = await readChange(fake(), REPO, { ...pr16, user: { login: 'opener' } }, await config());
+    expect(v.owner).toBe('iAveshh');
+    const pr = { ...pr16, title: 'Factory change hotfix', head: { ...pr16.head, ref: 'factory/hotfix' }, user: { login: 'opener' } };
+    const w = await readChange(fake({ '/actions/workflows/factory.yml/runs?branch=factory%2Fhotfix&per_page=20': { workflow_runs: [] } }), REPO, pr, await config());
+    expect(w.owner).toBe('opener');
+  });
+
+  it('a done change has every needed row done and the timeline names the spec approver', async () => {
+    const v = await readChange(fake(), REPO, pr16, await config());
+    expect(v.timeline.map((e) => e.row)).toEqual(['spec', 'plan', 'build', 'verify', 'deploy']);
+    expect(v.timeline.every((e) => e.state === 'done')).toBe(true);
+    expect(v.timeline[0].approvedBy).not.toBeNull();
+    expect(v.current.kind).toBe('done');
+  });
+
+  it('a tier whose gates leave out deploy shows the deploy row not needed', async () => {
+    const v = await readChange(fake(), REPO, pr16, await config((c) => ({ ...c, gates: { ...c.gates, medium: ['spec', 'plan'] } })));
+    expect(v.timeline[4].state).toBe('not-needed');
+  });
+
+  it('the factory:local label makes an agent stage with no run in progress wait for a local run', async () => {
+    const pr = { ...open16, labels: [{ name: 'factory:local' }], head: { ...pr16.head, sha: upTo('81953e3').at(-1)!.sha } };
+    const cfg = await config((c) => ({ ...c, gates: { ...c.gates, medium: [] } }));
+    const v = await readChange(fake({ '/pulls/16/commits': upTo('81953e3'), '/issues/16/events': [], [RUNS16]: RUN_OK }), REPO, pr, cfg);
+    expect(v.stage).toBe('draft-plan');
+    expect(v.current.kind).toBe('waiting-local');
+  });
+});
+
 describe('readConfig', () => {
   it('decodes factory.yaml from the default branch', async () => {
     const c = fake();

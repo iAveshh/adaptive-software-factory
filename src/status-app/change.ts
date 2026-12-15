@@ -13,6 +13,7 @@ import {
   WORKFLOW_BOT,
 } from '../github/client.js';
 import { GithubReadError, type ReadClient } from './github.js';
+import { buildTimeline, type Current, type Row, type TimelineEntry } from './timeline.js';
 import { factsFromCommits, parseCommits } from './trailers.js';
 
 export type Status = 'agent' | 'waiting' | 'failed' | 'done';
@@ -35,6 +36,10 @@ export interface ChangeView {
   tier: Tier;
   branch: string;
   updatedAt: string;
+  timeline: TimelineEntry[];
+  current: Current;
+  /** The ticket opener, or the pull request's author. */
+  owner: string | null;
 }
 
 /** The fields of a REST pull request list item that a change needs. */
@@ -47,11 +52,21 @@ export interface PullSummary {
   created_at: string;
   merged_at: string | null;
   state: string;
+  labels?: { name?: string }[];
+  user?: { login?: string } | null;
 }
 
 export type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
 export type Login = { login?: string } | null;
-export type RawRun = { id: number; status: string; conclusion: string | null; updated_at: string; triggering_actor?: Login; actor?: Login };
+export type RawRun = {
+  id: number;
+  status: string;
+  conclusion: string | null;
+  updated_at: string;
+  run_started_at?: string;
+  triggering_actor?: Login;
+  actor?: Login;
+};
 export type RawComment = { body?: string; created_at: string; user?: Login };
 
 /** Runs looked at to find the latest one a person started (each factory bot push adds an empty run). */
@@ -134,7 +149,7 @@ export async function readConfig(c: ReadClient, repo: string, defaultBranch: str
 }
 
 /** One factory pull request as a card shows it: its stage by the factory's own rule, and its evidence. */
-export async function readChange(c: ReadClient, repo: string, pr: PullSummary, cfg: FactoryConfig): Promise<ChangeView> {
+export async function readChange(c: ReadClient, repo: string, pr: PullSummary, cfg: FactoryConfig, now: number = Date.now()): Promise<ChangeView> {
   const base = `/repos/${repo}`;
   const n = pr.number;
   const id = pr.head.ref.replace(/^factory\//, '');
@@ -170,9 +185,11 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     facts.planUpdatedAt = later(facts.planUpdatedAt, revoked);
     if (facts.deployUpdatedAt !== undefined) facts.deployUpdatedAt = later(facts.deployUpdatedAt, revoked);
   }
+  const gates = requiredGates(cfg, tier);
+  const labelEvents = labelEventsFromRest(rawEvents);
   let stage: ChangeView['stage'] = nextStage(
-    requiredGates(cfg, tier),
-    approvalsFromEvents(labelEventsFromRest(rawEvents)),
+    gates,
+    approvalsFromEvents(labelEvents),
     [],
     facts,
     tier,
@@ -205,13 +222,30 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
   else if (stage === 'await-review' || stage === 'await-deploy-approval') waitingSince = newestMarked(comments, MARKERS[stage]!);
 
   const issueInfo = issueData?.data;
+  // Every change drafts a spec and a plan, builds and verifies; only a deploy gate makes the deploy stage happen.
+  const needed = new Set<Row>(['spec', 'plan', 'build', 'verify']);
+  if (gates.includes('deploy')) needed.add('deploy');
+  const { timeline, current } = buildTimeline({
+    commits,
+    runs: runs.data.workflow_runs ?? [],
+    labelEvents,
+    reviews: rawReviews,
+    comments,
+    stage,
+    status,
+    needed,
+    local: pr.labels?.some((l) => l.name === 'factory:local') ?? false,
+    updatedAt: pr.updated_at,
+    now,
+  });
+  const issueAuthor = issueInfo?.user?.login ?? null;
   return {
     pr: n,
     id,
     title: (issueInfo && typeof issueInfo.title === 'string' ? issueInfo.title : null) ?? pr.title,
     url: pr.html_url,
     issue,
-    issueAuthor: issueInfo?.user?.login ?? null,
+    issueAuthor,
     stage,
     status,
     waitingSince,
@@ -222,5 +256,8 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     tier,
     branch: pr.head.ref,
     updatedAt: pr.updated_at,
+    timeline,
+    current,
+    owner: issueAuthor ?? pr.user?.login ?? null,
   };
 }

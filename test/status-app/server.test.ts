@@ -20,6 +20,7 @@ const view = (p: PullSummary): ChangeView => ({
   pr: p.number, id: `issue-${p.number}`, title: p.title, url: p.html_url, issue: p.number, issueAuthor: 'me',
   stage: 'await-spec-approval', status: 'waiting', waitingSince: '2026-12-14T10:30:00Z', tests: 'unknown',
   verdict: 'pending', costUsd: 0.5, deployed: null, tier: 'low' as never, branch: p.head.ref, updatedAt: p.updated_at,
+  timeline: [], current: { kind: 'waiting', since: '2026-12-14T10:30:00Z' }, owner: 'me',
 });
 
 type Mode = 'ok' | 'empty' | 'no-access' | 'unauthorized';

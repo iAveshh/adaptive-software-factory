@@ -29,6 +29,9 @@ const view = (o: Partial<ChangeView> & { pr: number }): ChangeView => ({
   tier: 'medium',
   branch: `factory/issue-${o.pr}`,
   updatedAt: ago(0),
+  timeline: [],
+  current: { kind: 'waiting', since: null },
+  owner: 'bob',
   ...o,
 });
 

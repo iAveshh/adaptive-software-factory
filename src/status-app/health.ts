@@ -3,6 +3,7 @@ import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './c
 import { costOf, fromRepo, later, MARKERS, newestMarked, notFound } from './change.js';
 import type { ReadClient } from './github.js';
 import { GithubReadError } from './github.js';
+import { pair, type Span } from './timeline.js';
 import { factsFromCommits, parseCommits } from './trailers.js';
 
 export interface ClosedChange {
@@ -35,21 +36,6 @@ const MIN_MERGED = 3;
 const PAGE = 100;
 
 const t = (s: string | null | undefined): number => (s ? Date.parse(s) : NaN);
-type RawRunTimes = RawRun & { run_started_at?: string };
-type Span = { from: string; to: string };
-
-/** Each start paired with the first end after it; starts that share an end count once (the earliest). */
-function pair(starts: string[], ends: string[]): Span[] {
-  const ordered = (xs: string[]) => xs.filter((x) => !Number.isNaN(t(x))).sort((a, b) => t(a) - t(b));
-  const e = ordered(ends);
-  const out = new Map<string, Span>();
-  for (const from of ordered(starts)) {
-    const to = e.find((x) => t(x) > t(from));
-    if (to !== undefined && !out.has(to)) out.set(to, { from, to });
-  }
-  return [...out.values()];
-}
-
 const allMarked = (comments: RawComment[], marker: string): string[] =>
   comments.filter((m) => m.body?.includes(marker)).map((m) => m.created_at);
 
@@ -65,7 +51,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary): Promise<Cl
     c.getAll<RestLabelEvent>(`${base}/issues/${n}/events`),
     c.getAll<RestReview>(`${base}/pulls/${n}/reviews`),
     c.getAll<RawComment>(`${base}/issues/${n}/comments`),
-    c.get<{ workflow_runs?: RawRunTimes[] }>(`${base}/actions/workflows/factory.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=${PAGE}`),
+    c.get<{ workflow_runs?: RawRun[] }>(`${base}/actions/workflows/factory.yml/runs?branch=${encodeURIComponent(pr.head.ref)}&per_page=${PAGE}`),
     issue === undefined ? null : c.get<{ created_at?: string }>(`${base}/issues/${issue}`).catch(notFound),
     c
       .get<{ content?: string; encoding?: string }>(costPath)

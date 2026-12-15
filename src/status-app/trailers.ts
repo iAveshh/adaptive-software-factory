@@ -38,6 +38,10 @@ export function parseCommits(commits: RawCommit[]): EvidenceCommit[] {
   });
 }
 
+/** Every commit whose `Factory-Evidence-Changed:` lists `name`, oldest first. */
+export const commitsListing = (cs: EvidenceCommit[], name: string): EvidenceCommit[] =>
+  cs.filter((c) => c.changed.includes(name)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
 const newestChanging = (cs: EvidenceCommit[], name: string): EvidenceCommit | undefined =>
   [...cs].reverse().find((c) => c.changed.includes(name));
 
