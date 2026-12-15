@@ -3,7 +3,7 @@ import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadCoreBundle } from '../src/harness/bundle.js';
-import { getAdapter, compareVersions } from '../src/harness/index.js';
+import { getAdapter, compareVersions, localVersionOk } from '../src/harness/index.js';
 import { FACTORY_CLI } from '../src/harness/claude-code.js';
 import { factoryConfigSchema } from '../src/config/schema.js';
 
@@ -182,5 +182,30 @@ describe('installFiles', () => {
       expect(f.path).not.toContain('\\');
       expect(f.path.split('/')).not.toContain('..');
     }
+  });
+});
+
+describe('localVersionOk', () => {
+  const run = (stdout: string, exitCode = 0) => async () => ({ stdout, exitCode });
+  it('refuses claude below the minimum', async () => {
+    expect(await localVersionOk(getAdapter('claude-code'), run('2.1.299 (Claude Code)'))).toEqual({ ok: false, found: '2.1.299' });
+  });
+  it('accepts claude at or above the minimum', async () => {
+    expect(await localVersionOk(getAdapter('claude-code'), run('2.1.319 (Claude Code)'))).toEqual({ ok: true, found: '2.1.319' });
+  });
+  it('a harness without a minimum is ok when the command runs', async () => {
+    expect((await localVersionOk(getAdapter('opencode'), run('2.5.1'))).ok).toBe(true);
+    expect((await localVersionOk(getAdapter('opencode'), run('', 127))).ok).toBe(false);
+  });
+  it('a command that throws is not ok', async () => {
+    expect(await localVersionOk(getAdapter('claude-code'), async () => { throw new Error('ENOENT'); })).toEqual({ ok: false, found: null });
+  });
+  it('local claude args deny every push form and keep commit', () => {
+    const h = getAdapter('claude-code').headless('P', { cwd: '.', advisorEnabled: false, local: true });
+    const allowed = h.args[h.args.indexOf('--allowedTools') + 1]!;
+    const denied = h.args[h.args.indexOf('--disallowedTools') + 1]!;
+    expect(allowed).not.toContain('git push');
+    expect(allowed).toContain('Bash(git commit *)');
+    expect(denied).toContain('Bash(git push*)');
   });
 });

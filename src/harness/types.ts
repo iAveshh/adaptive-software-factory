@@ -20,6 +20,8 @@ export interface HeadlessOpts {
   allowedShellPrefixes?: string[];
   /** Names (never values) of the env variables that hold the agent credential; a harness that redacts by name is told to. */
   secretEnvVars?: string[];
+  /** A local run: `git push` is denied and no credential or secret name is set (the member's own sign-in is used). */
+  local?: boolean;
 }
 
 /** How the CI harness step signs in for one agent entry. */

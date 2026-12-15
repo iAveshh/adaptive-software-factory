@@ -22,6 +22,7 @@ import type { HarnessAdapter, InstallFile } from './types.js';
  * workflow guard: protected-path identity check before and after each run, the chmod lock on `.factory` and the
  * protected directories, and the rewind of the run's own branch (docs/workflow.md layers 2 to 6).
  */
+const PUSH_ALLOW = 'shell(git push origin HEAD)';
 const BASE_ALLOWED = [
   'read', 'write',
   'shell(git status:*)', 'shell(git diff:*)', 'shell(git log:*)', 'shell(git show:*)',
@@ -130,7 +131,9 @@ export const copilotAdapter: HarnessAdapter = {
   },
 
   headless(prompt, opts) {
-    const allowed = [...BASE_ALLOWED, ...(opts.allowedShellPrefixes ?? []).map((p) => `shell(${validatePrefix(p)}:*)`)];
+    const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW) : BASE_ALLOWED;
+    const denied = opts.local ? [...DENIED, 'shell(git push:*)'] : DENIED;
+    const allowed = [...base, ...(opts.allowedShellPrefixes ?? []).map((p) => `shell(${validatePrefix(p)}:*)`)];
     // `--trust-folder` is deliberately NOT passed: it would admit workspace hooks, MCP servers and plugins, which
     // the agent can write. No max-turns or budget flag is documented (UNVERIFIED(cp-no-budget-flag)), so none is passed; the workflow's
     // `timeout` bounds a run. No credential is ever placed in args or env here: the workflow supplies the sign-in
@@ -142,12 +145,12 @@ export const copilotAdapter: HarnessAdapter = {
       '--no-ask-user',
       '--no-auto-update',
       '--allow-tool', allowed.join(','),
-      '--deny-tool', DENIED.join(','),
+      '--deny-tool', denied.join(','),
     ];
     if (opts.model) args.push('--model', opts.model);
     // The CLI redacts GITHUB_TOKEN and COPILOT_GITHUB_TOKEN by default; `--secret-env-vars=VAR` redacts others
     // (docs/harness-research/copilot.md, "Tokens redacted"). Used in the documented `=` form, one variable per flag.
-    for (const name of opts.secretEnvVars ?? []) {
+    for (const name of opts.local ? [] : opts.secretEnvVars ?? []) {
       if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw new Error(`invalid secretEnvVars entry: ${JSON.stringify(name)}`);
       if (!REDACTED_BY_DEFAULT.includes(name)) args.push(`--secret-env-vars=${name}`);
     }

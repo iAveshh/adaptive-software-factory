@@ -547,3 +547,30 @@ describe('core skills keep every file inside the repository', () => {
     expect(content).not.toMatch(/outside the repository|\$TMPDIR/);
   });
 });
+
+describe('local mode', () => {
+  it.each(IMPLEMENTED_HARNESSES)('%s local mode denies push and carries no credential', (id) => {
+    const h = getAdapter(id).headless('P', { cwd: '.', advisorEnabled: false, local: true });
+    // OpenCode has no per-run permission flag, so its deny travels in the env (OPENCODE_CONFIG_CONTENT).
+    const text = JSON.stringify([h.args, h.env]);
+    expect(text).not.toContain('git push origin HEAD');
+    expect(text).toMatch(/git push/); // present only as a deny
+    expect(Object.keys(h.env)).not.toEqual(expect.arrayContaining(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'OPENROUTER_API_KEY']));
+    expect(h.args.join(' ')).not.toContain('--secret-env-vars');
+  });
+  it.each(IMPLEMENTED_HARNESSES)('%s CI mode is unchanged by the local option', (id) => {
+    const a = getAdapter(id);
+    expect(a.headless('P', { cwd: '.', advisorEnabled: true, local: false })).toEqual(a.headless('P', { cwd: '.', advisorEnabled: true }));
+  });
+  it('local mode drops secretEnvVars', () => {
+    const h = getAdapter('copilot').headless('P', { cwd: '.', advisorEnabled: false, local: true, secretEnvVars: ['FOO_KEY'] });
+    expect(h.args.join(' ')).not.toContain('FOO_KEY');
+  });
+  it('skills tell a local run not to push and verify to record pre-deploy', () => {
+    const get = (n: string) => core.skills.find((s) => s.name === n)!.content;
+    expect(core.agentsMd).toContain('In a local run (the prompt says "Local run") never push: the factory pushes for you.');
+    expect(get('factory-build')).toContain('`git push origin HEAD`, comment a summary');
+    expect(get('factory-build')).toContain(' In a local run, skip this step.');
+    expect(get('factory-verify')).toContain('In a local run, also do the pre-deploy review and record it: `node .factory/factory.mjs checkpoint record --change <id> --id pre-deploy --source <advisor|reviewer-subagent> --summary "<verdict and why>"`. Deploy then needs no agent.');
+  });
+});

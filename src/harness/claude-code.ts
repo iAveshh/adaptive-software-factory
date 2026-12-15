@@ -38,6 +38,7 @@ export const oneSecret = (envName: string, secretName: string, advisor: boolean,
   env: { ...extra, [envName]: secretRef(secretName) }, secretName, permissions: {}, advisor,
 });
 
+const PUSH_ALLOW = 'Bash(git push origin HEAD)';
 const BASE_ALLOWED = [
   'Read', 'Edit', 'Write', 'Glob', 'Grep',
   'Bash(git status *)', 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)',
@@ -112,13 +113,15 @@ export const claudeCodeAdapter: HarnessAdapter = {
   },
 
   headless(prompt, opts) {
-    const allowed = [...BASE_ALLOWED, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
+    const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW) : BASE_ALLOWED;
+    const denied = opts.local ? [...DENIED, 'Bash(git push*)'] : DENIED;
+    const allowed = [...base, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
     const args = [
       '-p', prompt,
       '--output-format', 'json',
       '--permission-mode', 'dontAsk',
       '--allowedTools', allowed.join(','),
-      '--disallowedTools', DENIED.join(','),
+      '--disallowedTools', denied.join(','),
       '--max-turns', String(opts.maxTurns ?? 60),
       '--max-budget-usd', String(opts.maxBudgetUsd ?? 10),
     ];

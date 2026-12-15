@@ -21,7 +21,7 @@ Follow `superpowers:subagent-driven-development`, with `superpowers:test-driven-
    4. Stage the task's files with `git add <paths>` and commit with `git commit` using the message from the plan.
 5. Stuck rule: if the same failure persists after two fix attempts, stop fixing. Record checkpoint `stuck` (consult `/advisor` where supported): `node .factory/factory.mjs checkpoint record --change <id> --id stuck --source advisor --summary "<failure and advice>"`. On any advisor error, first record `node .factory/factory.mjs checkpoint record --change <id> --id stuck --source advisor --advisor-error "<error message>"`, then use the `reviewer` subagent and record `node .factory/factory.mjs checkpoint record --change <id> --id stuck --source reviewer-subagent --summary "<failure and advice>"`. Apply the advice once; if still failing, comment on the PR with the failure and end the run.
 6. Test evidence is produced by the workflow: after this run it runs the configured test and build commands with the trusted CLI and records the authoritative `test-output.txt` and `test-result.json`. Leave those two files to the workflow.
-7. Push the PR branch with `git push origin HEAD`, comment a summary of the tasks done and your test results with `gh pr comment <n>`, and end the run. The workflow persists the evidence folder itself; commit only code and tests.
+7. Push the PR branch with `git push origin HEAD`, comment a summary of the tasks done and your test results with `gh pr comment <n>`, and end the run. The workflow persists the evidence folder itself; commit only code and tests. In a local run, skip this step.
 
 ## Never
 

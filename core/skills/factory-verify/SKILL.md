@@ -18,6 +18,7 @@ Follow `superpowers:verification-before-completion` and `superpowers:requesting-
 5. Record checkpoint `pre-done` by following `factory-checkpoint`: ask whether the change is complete and safe for human review, given the test output, `review.md` and `security.md`.
 6. Confirm cost evidence. The workflow records the run cost after every harness run, so `factory-evidence/<change-id>/cost.json` must already exist and reflects the earlier runs; do not write it yourself. If it is missing, comment on the PR that cost evidence is missing and end the run; never guess a number.
 7. Run `node .factory/factory.mjs evidence verify --change <id> --exclude deploy.json`. It must exit 0; if not, fix what it names and run it again. Once it passes, end the run. The workflow requests the human reviewer for a high-tier change and moves on to deploy when the gates allow it.
+8. In a local run, also do the pre-deploy review and record it: `node .factory/factory.mjs checkpoint record --change <id> --id pre-deploy --source <advisor|reviewer-subagent> --summary "<verdict and why>"`. Deploy then needs no agent.
 
 ## Never
 

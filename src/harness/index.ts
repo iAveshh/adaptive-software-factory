@@ -2,6 +2,7 @@ import type { Harness } from '../config/schema.js';
 import { claudeCodeAdapter } from './claude-code.js';
 import { copilotAdapter } from './copilot.js';
 import { opencodeAdapter } from './opencode.js';
+import type { CommandRunner } from '../github/client.js';
 import type { HarnessAdapter } from './types.js';
 
 export * from './types.js';
@@ -34,4 +35,20 @@ export function compareVersions(a: string, b: string): -1 | 0 | 1 {
     if (pa[i]! !== pb[i]!) return pa[i]! > pb[i]! ? 1 : -1;
   }
   return 0;
+}
+
+const VERSION_ARGS: Record<string, string[]> = { 'claude-code': ['--version'], copilot: ['version'], opencode: ['--version'] };
+
+/** Runs the harness's own version command; ok when it is at least `minVersion` (any successful run when there is none). */
+export async function localVersionOk(adapter: HarnessAdapter, run: CommandRunner): Promise<{ ok: boolean; found: string | null }> {
+  let r: { stdout: string; exitCode: number };
+  try {
+    r = await run(adapter.id === 'claude-code' ? 'claude' : adapter.id, VERSION_ARGS[adapter.id] ?? ['--version']);
+  } catch {
+    return { ok: false, found: null };
+  }
+  const found = /\d+\.\d+\.\d+/.exec(r.stdout)?.[0] ?? null;
+  if (r.exitCode !== 0) return { ok: false, found };
+  if (adapter.minVersion === null) return { ok: true, found };
+  return { ok: found !== null && compareVersions(found, adapter.minVersion) >= 0, found };
 }

@@ -88,6 +88,12 @@ function redirectRules(): Rule[] {
   return rules;
 }
 
+/** The inline config of a local run: every `git push` form denied (a bare `git push` too: a trailing ` *` also matches it). */
+const LOCAL_PUSH_DENY = {
+  permissions: [{ action: 'shell', resource: 'git push *', effect: 'deny' }],
+  policies: [{ action: 'tool.use', resource: 'shell:git push *', effect: 'deny' }],
+};
+
 function validatePrefix(p: string): string {
   if (p.trim() === '' || /[,()*]/.test(p)) throw new Error(`invalid allowedShellPrefixes entry: ${JSON.stringify(p)}`);
   return p;
@@ -296,10 +302,16 @@ export const opencodeAdapter: HarnessAdapter = {
   headless(prompt, opts) {
     for (const p of opts.allowedShellPrefixes ?? []) validatePrefix(p);
     const model = opts.model === undefined ? [] : ['--model', modelRef(opts.model)];
+    const env: Record<string, string> = { OPENCODE_DISABLE_FREE_MODELS: '1', OPENCODE_DISABLE_MODELS_FETCH: '1' };
+    // UNVERIFIED(oc-config-content): OpenCode takes permissions from config files only, and the installed file allows
+    // `git push origin HEAD`. A local run adds an inline config through OPENCODE_CONFIG_CONTENT (a variable the research
+    // does not document) that denies every push form, as a permission and as a policy. Whether it is read, and that its
+    // deny wins over the file's allow, is unproven; the local `run` command must also keep push out of the installed file.
+    if (opts.local) env['OPENCODE_CONFIG_CONTENT'] = JSON.stringify(LOCAL_PUSH_DENY);
     return {
       command: 'opencode',
       args: ['run', '--standalone', '--format', 'json', ...model, prompt],
-      env: { OPENCODE_DISABLE_FREE_MODELS: '1', OPENCODE_DISABLE_MODELS_FETCH: '1' },
+      env,
     };
   },
 

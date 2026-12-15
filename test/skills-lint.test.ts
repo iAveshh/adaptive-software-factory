@@ -191,7 +191,7 @@ describe('core skills content versus the library', () => {
         for (const command of commands) {
           n += 1;
           const argv = [...command.slice(prefix.length).matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!);
-          const filled = argv.map((a, i) => (!/^<.*>$/.test(a) ? a : argv[i - 1] === '--change' ? 'c1' : argv[i - 1] === '--id' ? 'stuck' : 'text'));
+          const filled = argv.map((a, i) => (!/^<.*>$/.test(a) ? a : argv[i - 1] === '--change' ? 'c1' : argv[i - 1] === '--id' ? 'stuck' : argv[i - 1] === '--source' ? 'reviewer-subagent' : 'text'));
           expect(await main([...filled, '--evidence-dir', dir]), `${name}: ${command}`).toBe(0);
         }
       }
