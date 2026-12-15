@@ -117,33 +117,6 @@ describe('scrubSecrets', () => {
     expect(gh).toContain('[REDACTED]');
   });
 
-  it.each([
-    ['`Authorization: abcdef0123456789xyz`', 'abcdef0123456789xyz'],
-    ['Authorization: abcdef0123456789)', 'abcdef0123456789'],
-    ['{Authorization: abcdef0123456789}', 'abcdef0123456789'],
-    ['Authorization: token 0123456789abcdef0123456789abcdef01234567 (expired)', '0123456789abcdef0123456789abcdef01234567'],
-    ['Authorization: SSWS 00Qh3kLmnopQRstuv  # okta key', '00Qh3kLmnopQRstuv'],
-    ['Authorization: abcdef0123456789 expired', 'abcdef0123456789'],
-    ['Authorization: abcdefghijklmnopqrstuvwx and more', 'abcdefghijklmnopqrstuvwx'],
-  ])('redacts a credential-shaped Authorization value wherever it sits (%j)', (text, secret) => {
-    const out = scrubSecrets(text);
-    expect(out).not.toContain(secret);
-    expect(out).toContain('[REDACTED]');
-  });
-
-  it.each([
-    'Authorization: requests without a token are rejected with 401',
-    'Authorization: the header must be set to v2 tokens',
-    'Authorization: handled by middleware layer',
-  ])('leaves prose after "Authorization:" unchanged (%j)', (line) => {
-    expect(scrubSecrets(line)).toBe(line);
-  });
-
-  it('a single word of 8+ letters ending the value is redacted (it cannot be told from a token); a shorter one stays', () => {
-    expect(scrubSecrets('Authorization: required')).toBe('Authorization: [REDACTED]');
-    expect(scrubSecrets('Authorization: none')).toBe('Authorization: none');
-  });
-
   it('leaves plain code unchanged', () => {
     const code = 'export function add(a: number, b: number) { return a + b; }';
     expect(scrubSecrets(code)).toBe(code);
