@@ -74,6 +74,17 @@ describe('checkAcceptance: cost for a harness without cost reporting', () => {
     writeFileSync(join(d, 'cost.json'), '{"costUsd":0,"reported":false}');
     expect(failing(run(d)).some((x) => x.name === 'cost.json > 0')).toBe(true);
   });
+  it('with no CI agent (harness null) the harness of the local run in meta.json counts; null alone is cost-reporting', () => {
+    const d = complete('medium');
+    const m = JSON.parse(readFileSync(join(d, 'meta.json'), 'utf8'));
+    writeFileSync(join(d, 'cost.json'), '{"costUsd":0,"reported":false}');
+    writeFileSync(join(d, 'meta.json'), JSON.stringify({ ...m, harness: null, auth: null }));
+    expect(failing(run(d)).some((x) => x.name === 'cost.json > 0')).toBe(true);
+    writeFileSync(join(d, 'meta.json'), JSON.stringify({ ...m, harness: null, auth: null, localRun: { harness: 'copilot', version: '1.2.3', model: null } }));
+    expect(failing(run(d))).toEqual([]);
+    writeFileSync(join(d, 'meta.json'), JSON.stringify({ ...m, harness: null, auth: null, localRun: { harness: 'claude-code', version: '2.1.0', model: null } }));
+    expect(failing(run(d)).some((x) => x.name === 'cost.json > 0')).toBe(true);
+  });
 });
 
 describe('checkAcceptance', () => {

@@ -141,6 +141,8 @@ if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json reviews')) out({ revi
 if (a[0] === 'api' && /\\/pulls\\/\\d+\\/reviews$/.test(a[1])) out([S.reviews.map((r) => ({ user: r.author ?? null, state: r.state, submitted_at: r.submittedAt, commit_id: r.commit_id }))]);
 // The --jq filter's contains("...") strings: a comment counts when it contains all of them.
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String(S.comments.filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
+if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String((S.issueComments || []).filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
+if (a[0] === 'issue' && a[1] === 'comment') { (S.issueComments = S.issueComments || []).push(flag('--body')); save(); process.exit(0); }
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out('factory/issue-1 false\\n');
 if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: add a feature\\n\\nplease');
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/events$/.test(a[1])) out([S.events]);
@@ -291,7 +293,10 @@ if [ "$FACTORY_STAGE" = "\${AGENT_EXIT_FAIL_AT:-none}" ]; then exit 1; fi
 
 interface Pipe {
   dir: string; origin: string; log: string; state: string; n: number;
-  job: (kind: 'run' | 'deploy', event: Obj, extra?: NodeJS.ProcessEnv, mutate?: (run: string) => string) => { rc: number; out: string; ws: string; stage: string };
+  /** The rendered workflow the jobs run. */
+  wf: Obj;
+  /** secrets: per step that ran, the secret-holding env entries as GitHub would resolve them for it. */
+  job: (kind: 'run' | 'deploy', event: Obj, extra?: NodeJS.ProcessEnv, mutate?: (run: string) => string) => { rc: number; out: string; ws: string; stage: string; secrets: Record<string, Record<string, string>> };
   gh: () => Obj; setGh: (f: (s: Obj) => void) => void;
   approve: (gate: 'spec' | 'plan' | 'deploy', login?: string) => void;
   remoteFile: (path: string) => string;
@@ -361,7 +366,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  */
 const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json)$`;
 
-function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean } = {}): Pipe {
+function pipeline(name: string, opts: { noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -371,14 +376,14 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
   const ubin = join(dir, 'ubin');
   for (const d of [bin, seed, ubin]) mkdirSync(d, { recursive: true });
   writeFileSync(log, '');
-  writeFileSync(state, JSON.stringify({ pr: null, prLabels: [], issueLabels: [], events: [], perms: { alice: 'write', rev1: 'write', tri: 'triage' }, reviews: [], comments: [], requested: [], envRules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: { login: 'alice' } }] }] }));
+  writeFileSync(state, JSON.stringify({ pr: null, prLabels: [], issueLabels: [], issueComments: [], events: [], perms: { alice: 'write', rev1: 'write', tri: 'triage' }, reviews: [], comments: [], requested: [], envRules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: { login: 'alice' } }] }] }));
   sh(dir, `git init -q --bare -b main "${origin}"`);
   sh(seed, `git init -q -b main && git config user.email h@h && git config user.name human && git remote add origin "${origin}"`);
   mkdirSync(join(seed, '.factory'));
   mkdirSync(join(seed, '.claude'));
   copyFileSync(bundle, join(seed, '.factory/factory.mjs'));
   writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
-  const yaml = factoryYaml(opts.deployApproval);
+  const yaml = opts.noAgent ? factoryYaml(opts.deployApproval).replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]') : factoryYaml(opts.deployApproval);
   writeFileSync(join(seed, 'factory.yaml'), opts.redactProbe ? yaml.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml);
   if (opts.redactProbe) {
     writeFileSync(join(seed, 'probe.sh'), PROBE_SH);
@@ -424,7 +429,7 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
   const cfg = loadConfig(join(seed, 'factory.yaml'));
   const wf = parse(renderWorkflow(cfg, getAdapter('claude-code'))) as Obj;
   const p: Pipe = {
-    dir, origin, log, state, n: 0,
+    dir, origin, log, state, n: 0, wf,
     gh: () => JSON.parse(readFileSync(state, 'utf8')) as Obj,
     setGh: (f) => { const s = p.gh(); f(s); writeFileSync(state, JSON.stringify(s, null, 1)); },
     approve: (gate, login = 'alice') => {
@@ -474,6 +479,7 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
       };
       const steps = (wf['jobs'][kind].steps as Obj[]).filter((s) => typeof s['run'] === 'string' && s['id'] !== 'harness-setup');
       const outputs: Record<string, Record<string, string>> = {};
+      const stepSecrets: Record<string, Record<string, string>> = {};
       // Like the runner: each step gets FRESH GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT files, processed after the step.
       const envAcc: Record<string, string> = {};
       const pathAcc: string[] = [];
@@ -500,6 +506,17 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
         }
         if (cur['FACTORY_SKIP'] === '1' && !['config', 'resolve'].includes(step['id'])) break;
         if (step['id'] === 'harness' && kind === 'deploy' && outputs['predeploy']?.['need_agent'] !== '1') continue;
+        // The deploy agent step's if: never for a change labelled factory:local.
+        if (step['id'] === 'harness' && String(step['if'] ?? '').includes("env.FACTORY_LOCAL != '1'") && cur['FACTORY_LOCAL'] === '1') continue;
+        // Secrets as GitHub resolves them for this step: only those its env names (the job env here holds them all, so
+        // a leak would show), the credential of a locally run change empty (env.FACTORY_LOCAL != '1' && secrets.X || '').
+        const secrets: Record<string, string> = {};
+        for (const [k, v] of Object.entries((step['env'] ?? {}) as Record<string, string>)) {
+          if (!String(v).includes('secrets.')) continue;
+          if (String(v).startsWith("${{ env.FACTORY_LOCAL != '1' && secrets.") && cur['FACTORY_LOCAL'] === '1') cur[k] = '';
+          secrets[k] = cur[k] ?? '';
+        }
+        stepSecrets[step['id']] = secrets;
         if (step['id'] === 'stale' && !(event['EVENT_NAME'] === 'pull_request' && event['ACTION'] === 'synchronize')) continue;
         const ghout = join(rt, `out-${step['id']}`);
         const stepEnv = join(rt, `env-${step['id']}`);
@@ -521,12 +538,12 @@ function pipeline(name: string, opts: { failTests?: boolean; priorEvidence?: boo
         if (r.status !== 0) {
           if (process.env['WFDEBUG']) console.log(out);
           jobOutputs();
-          return { rc: r.status ?? 99, out, ws, stage };
+          return { rc: r.status ?? 99, out, ws, stage, secrets: stepSecrets };
         }
       }
       if (process.env['WFDEBUG']) console.log(out);
       jobOutputs();
-      return { rc: 0, out, ws, stage };
+      return { rc: 0, out, ws, stage, secrets: stepSecrets };
     },
   };
   return p;
@@ -1656,3 +1673,211 @@ function refusedDeploy(p: Pipe, d: { rc: number; out: string }): void {
   expect(d.rc, d.out).not.toBe(0);
   expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
 }
+
+describe('local runs', { timeout: 240_000 }, () => {
+  const F = 'node .factory/factory.mjs';
+  const LOCAL_CMD = 'node .factory/factory.mjs run issue-1';
+  const SYNC = (before: string, after: string): Obj => ({ ...LABELED, ACTION: 'synchronize', BEFORE_SHA: before, AFTER_SHA: after });
+  const remoteTip = (p: Pipe): string => sh(p.dir, `git --git-dir="${p.origin}" for-each-ref --format='%(objectname)' refs/heads/factory/issue-1`);
+
+  /**
+   * A member's `factory run` of `stage` (Task 4's format): the agent's commit of `files` (code), then the evidence commit
+   * as the person, subject `factory: evidence for issue-1 (<stage>)` with Factory-Evidence-Changed and Factory-Local-Run
+   * (never Factory-Verified-Code), pushed as the person. The first push opens the pull request and labels it (a labeled
+   * event); a later one fires synchronize. Returns that CI run job.
+   */
+  const localPush = (p: Pipe, stage: string, files: Record<string, string> = {}, o: { date?: string; preDeploy?: boolean; extra?: NodeJS.ProcessEnv } = {}): ReturnType<Pipe['job']> => {
+    p.n += 1;
+    const h = join(p.dir, `member${p.n}`);
+    const before = remoteTip(p);
+    if (before) sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" "${h}"`);
+    else sh(p.dir, `git clone -q -b main "${p.origin}" "${h}" && cd "${h}" && git switch -q -c factory/issue-1`);
+    const date = o.date ? `GIT_AUTHOR_DATE='${o.date}' GIT_COMMITTER_DATE='${o.date}' ` : '';
+    sh(h, 'git config user.email m@m && git config user.name member');
+    for (const [f, c] of Object.entries(files)) {
+      mkdirSync(dirname(join(h, f)), { recursive: true });
+      writeFileSync(join(h, f), c);
+    }
+    if (Object.keys(files).length > 0) sh(h, `git add -A -f -- ${Object.keys(files).map((f) => `'${f}'`).join(' ')} && ${date}git commit -qm "feat: implement"`);
+    const draft = join(p.dir, `draft${p.n}.md`);
+    const steps: Record<string, string> = {
+      'draft-spec': `printf '# Spec\\n\\nAdd the feature (local run ${p.n}).\\n' > "${draft}" && ${F} evidence write --change issue-1 --name spec.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-design --source advisor --summary "scope ok" > /dev/null`,
+      'draft-plan': `printf '# Plan\\n\\n1. test first\\n' > "${draft}" && ${F} evidence write --change issue-1 --name plan.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id post-plan --source advisor --summary "plan ok" > /dev/null`,
+      build: 'true',
+      verify: `printf 'reviewed locally\\n' > "${draft}" && ${F} evidence write --change issue-1 --name review.md --from "${draft}" > /dev/null && printf 'scan performed\\n' > "${draft}" && ${F} evidence write --change issue-1 --name security.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-done --source advisor --summary "complete" > /dev/null${o.preDeploy === false ? '' : ` && ${F} checkpoint record --change issue-1 --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null`}`,
+    };
+    // Factory run's trusted meta.json (with the run recorded) and its cost.json.
+    const meta = `${EV}/meta.json`;
+    sh(h, `[ -f ${meta} ] || ${F} evidence init --change issue-1 --tier medium --config factory.yaml > /dev/null`);
+    sh(h, steps[stage]!);
+    sh(h, `node -e 'const f=require("fs");const m=JSON.parse(f.readFileSync("${meta}","utf8"));m.localRun={harness:"claude-code",version:"2.1.0",model:null};f.writeFileSync("${meta}",JSON.stringify(m,null,2));let c=0;try{c=JSON.parse(f.readFileSync("${EV}/cost.json","utf8")).costUsd}catch{}f.writeFileSync("${EV}/cost.json",JSON.stringify({costUsd:Math.round((c+0.05)*1e6)/1e6}))'`);
+    sh(h, `git add -A -- ${EV} && N="$(git diff --cached --name-only -- ${EV} | sed 's|^${EV}/||' | sort | tr '\\n' ' ' | sed 's/ $//')" && ${date}git commit -q --allow-empty -m "factory: evidence for issue-1 (${stage})" -m "Factory-Evidence-Changed: $N
+Factory-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/factory/issue-1`);
+    const after = remoteTip(p);
+    if (!p.gh()['pr']) {
+      // factory run opens the pull request itself and labels it: the label fires the workflow.
+      p.setGh((s) => { s.pr = 5; s.prCreatedBy = 'member'; s.prLabels = [...new Set([...s.prLabels, 'factory:local'])]; });
+      return p.job('run', LABELED, o.extra);
+    }
+    return p.job('run', SYNC(before, after), o.extra);
+  };
+  const labelLocal = (p: Pipe): void => p.setGh((s) => { s.issueLabels = ['factory', 'factory:local']; });
+  /** Spec and plan run locally and approved: the next stage is build. */
+  const toLocalBuild = (p: Pipe): void => {
+    labelLocal(p);
+    const s = localPush(p, 'draft-spec');
+    expect(s.rc, s.out).toBe(0);
+    expect(s.out).toContain('stage await-spec-approval');
+    p.approve('spec');
+    const pl = localPush(p, 'draft-plan');
+    expect(pl.rc, pl.out).toBe(0);
+    expect(pl.out).toContain('stage await-plan-approval');
+    p.approve('plan');
+  };
+  const agentRan = (p: Pipe): boolean => readFileSync(p.log, 'utf8').includes('claude stage=');
+  /** No step that ran got a model credential (only the trusted deploy step gets its deploy secret). */
+  const noSecretInRunSteps = (j: ReturnType<Pipe['job']>): void => {
+    expect(Object.keys(j.secrets).length).toBeGreaterThan(0);
+    for (const [id, env] of Object.entries(j.secrets)) {
+      for (const [k, v] of Object.entries(env)) if (k !== 'DEPLOY_TOKEN') expect(v, `${id}.${k}`).toBe('');
+    }
+  };
+  const readyComments = (p: Pipe): string[] => [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])].filter((c) => c.includes('<!-- factory:local-ready -->'));
+
+  it('local change goes to deploy with no model credential anywhere', () => {
+    const p = pipeline('local-happy');
+    labelLocal(p);
+    // The ticket labelled factory: CI does not draft the spec, it says how to run it locally (on the issue: no PR yet).
+    const j0 = p.job('run', ISSUE);
+    expect(j0.rc, j0.out).toBe(0);
+    expect(j0.out).toContain('stage draft-spec');
+    expect(p.gh()['issueComments']).toEqual([expect.stringContaining(`Stage draft-spec is ready for a local run: ${LOCAL_CMD}`)]);
+    noSecretInRunSteps(j0);
+    expect(j0.secrets['harness']).toEqual({ ANTHROPIC_API_KEY: '' });
+    toLocalBuild(p);
+    // The plan approval: CI says build is ready for a local run.
+    const ready = p.job('run', LABELED);
+    expect(ready.rc, ready.out).toBe(0);
+    expect(ready.out).toContain('stage build');
+    expect(readyComments(p).some((c) => c.includes(`Stage build is ready for a local run: ${LOCAL_CMD}`))).toBe(true);
+    // Once per tip: the same event again posts nothing new.
+    const n = readyComments(p).length;
+    expect(p.job('run', LABELED).rc).toBe(0);
+    expect(readyComments(p).length).toBe(n);
+
+    const b = localPush(p, 'build', { 'src/feature.js': 'module.exports = 1;\n' });
+    expect(b.rc, b.out).toBe(0);
+    expect(b.out).toContain('stage build');
+    expect(b.out).toContain('stage verify');
+    expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ command: 'npm test', exitCode: 0 });
+    expect(readyComments(p).some((c) => c.includes(`Stage verify is ready for a local run: ${LOCAL_CMD}`))).toBe(true);
+    noSecretInRunSteps(b);
+
+    const v = localPush(p, 'verify');
+    expect(v.rc, v.out).toBe(0);
+    expect(v.stage, v.out).toBe('deploy');
+    // CI recorded the verified code (its own trailer), exactly as after a CI verify.
+    const msg = sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an%n%B' refs/heads/factory/issue-1`);
+    expect(msg).toContain('factory-bot');
+    expect(msg).toContain('factory: evidence for issue-1 (verify)');
+    expect(msg).toContain(`Factory-Verified-Code: ${p.codeSig(p.tip())}`);
+    expect(p.runOut['code']).toBe(p.codeSig(p.tip()));
+
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).toBe(0);
+    expect(JSON.parse(readFileSync(join(p.dir, 'deployed.json'), 'utf8'))).toMatchObject({ hasToken: true });
+    expect(JSON.parse(p.remoteFile(`${EV}/deploy.json`)).success).toBe(true);
+    noSecretInRunSteps(d);
+    expect(d.secrets['harness']).toBeUndefined();
+    expect(agentRan(p)).toBe(false);
+    // Acceptance on a fresh clone: the member's records plus CI's trusted test results.
+    const check = join(p.dir, 'check');
+    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" check`);
+    const results = checkAcceptance({ folder: join(check, EV), config: loadConfig(join(check, 'factory.yaml')) });
+    expect(results.filter((r) => !r.ok), JSON.stringify(results, null, 1)).toEqual([]);
+  });
+
+  it('stamps a pushed spec with CI time so an older approval is stale', () => {
+    const p = pipeline('local-stamp');
+    labelLocal(p);
+    expect(localPush(p, 'draft-spec', {}, { date: '2000-01-01T00:00:00Z' }).out).toContain('stage await-spec-approval');
+    p.setGh((s) => { s.events.push({ id: s.events.length + 1, event: 'labeled', label: { name: 'factory:spec-approved' }, actor: { login: 'alice' }, created_at: '2010-01-01T00:00:00Z' }); });
+    // A spec rewritten after the approval but backdated before it; removing the stale label fails, so only the date
+    // CI stamps on it makes the approval stale.
+    const j = localPush(p, 'draft-spec', {}, { date: '2001-01-01T00:00:00Z', extra: { GH_FAIL_REMOVE_LABEL: '1' } });
+    expect(j.rc, j.out).toBe(0);
+    expect(j.out).toContain('stage await-spec-approval');
+    expect(j.out).not.toContain('stage draft-plan');
+    const stamp = sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %ce %ct%n%B' refs/heads/factory/issue-1`);
+    expect(stamp).toContain('factory: stamp for issue-1');
+    expect(stamp).toMatch(/^Factory-Evidence-Changed: spec\.md$/m);
+    expect(stamp.startsWith('factory-bot factory-bot@users.noreply.github.com')).toBe(true);
+    expect(Number(stamp.split('\n')[0]!.split(' ')[2])).toBeGreaterThan(Date.now() / 1000 - 600);
+    // No file changed.
+    expect(sh(p.dir, `git --git-dir="${p.origin}" diff --name-only refs/heads/factory/issue-1~1 refs/heads/factory/issue-1`)).toBe('');
+    expect(agentRan(p)).toBe(false);
+  });
+
+  it('never rewinds a person\'s push with a protected-path change; comments and fails', () => {
+    const p = pipeline('local-protected');
+    toLocalBuild(p);
+    const j = localPush(p, 'build', { 'src/feature.js': 'module.exports = 1;\n', '.claude/settings.json': '{"permissions":{"allow":["Bash"]}}\n' });
+    expect(j.rc, j.out).not.toBe(0);
+    const tip = p.tip();
+    // The person's push is the tip: nothing was rewound or forced, and no test result was recorded.
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format=%s ${tip}`)).toBe('factory: evidence for issue-1 (build)');
+    expect(() => p.remoteFile(`${EV}/test-result.json`)).toThrow();
+    const c = (p.gh()['comments'] as string[]).find((x) => x.includes('.claude/settings.json'));
+    expect(c, j.out).toBeDefined();
+    expect(c).toContain('differ from the default branch');
+    expect(j.out).not.toMatch(/branch was rewound|rewinding|REWIND/);
+    expect(agentRan(p)).toBe(false);
+  });
+
+  it('removing factory:local hands the change to the CI agent on /factory', () => {
+    const p = pipeline('local-handover');
+    labelLocal(p);
+    expect(localPush(p, 'draft-spec').out).toContain('stage await-spec-approval');
+    p.approve('spec');
+    const waiting = p.job('run', LABELED);
+    expect(waiting.rc, waiting.out).toBe(0);
+    expect(readyComments(p).some((c) => c.includes('Stage draft-plan is ready for a local run'))).toBe(true);
+    expect(agentRan(p)).toBe(false);
+    p.setGh((s) => { s.issueLabels = ['factory']; s.prLabels = s.prLabels.filter((l: string) => l !== 'factory:local'); });
+    const j = p.job('run', COMMENT);
+    expect(j.rc, j.out).toBe(0);
+    expect(readFileSync(p.log, 'utf8')).toContain('claude stage=draft-plan');
+    expect(j.out).toContain('stage await-plan-approval');
+  });
+
+  it('agents: [] and no factory:local: the stage comment names the local command', () => {
+    const p = pipeline('local-noagent', { noAgent: true });
+    p.setGh((s) => { s.issueLabels = ['factory']; });
+    // No step of either job holds any agent secret.
+    for (const kind of ['run', 'deploy']) for (const st of p.wf['jobs'][kind].steps as Obj[]) expect(JSON.stringify(st['env'] ?? {})).not.toMatch(/ANTHROPIC|secrets\.(?!DEPLOY_TOKEN)/);
+    const j = p.job('run', ISSUE);
+    expect(j.rc, j.out).toBe(0);
+    expect(p.gh()['issueComments']).toEqual([expect.stringContaining(`Stage draft-spec is ready for a local run: ${LOCAL_CMD}`)]);
+    expect(p.job('run', ISSUE).rc).toBe(0);
+    expect(p.gh()['issueComments'].length).toBe(1);
+    expect(agentRan(p)).toBe(false);
+    // A local spec push is accepted like any other.
+    const s = localPush(p, 'draft-spec');
+    expect(s.rc, s.out).toBe(0);
+    expect(s.out).toContain('stage await-spec-approval');
+  });
+
+  it('a local verify without pre-deploy: deploy job fails with the local command, starts no agent', () => {
+    const p = pipeline('local-nopredeploy');
+    toLocalBuild(p);
+    expect(localPush(p, 'build', { 'src/feature.js': 'module.exports = 1;\n' }).rc).toBe(0);
+    const v = localPush(p, 'verify', {}, { preDeploy: false });
+    expect(v.rc, v.out).toBe(0);
+    expect(v.stage, v.out).toBe('deploy');
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).not.toBe(0);
+    expect(d.out).toContain(`pre-deploy is missing: run the verify stage locally again (${LOCAL_CMD})`);
+    expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
+    expect(agentRan(p)).toBe(false);
+  });
+});

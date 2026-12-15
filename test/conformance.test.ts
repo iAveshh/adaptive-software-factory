@@ -286,9 +286,9 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
       const secretName = adapter.ciAuth(config.agents[0]!).secretName!;
       const expected = ['run', 'deploy'].map((j) => `jobs.${j}.steps.${stepsOf(j).findIndex((s) => s['id'] === 'harness')}.env.${secretName}`).sort();
       expect(hits.sort()).toEqual(expected);
-      for (const j of ['run', 'deploy']) {
-        expect(stepsOf(j).find((s) => s['id'] === 'harness')!['env'][secretName]).toBe(`\${{ secrets.${secretName} }}`);
-      }
+      // The run job's step gets an empty credential for a change labelled factory:local.
+      expect(stepsOf('run').find((s) => s['id'] === 'harness')!['env'][secretName]).toBe(`\${{ env.FACTORY_LOCAL != '1' && secrets.${secretName} || '' }}`);
+      expect(stepsOf('deploy').find((s) => s['id'] === 'harness')!['env'][secretName]).toBe(`\${{ secrets.${secretName} }}`);
       // the secret value is never interpolated into a run script
       for (const r of runs()) expect(r.run, r.where).not.toMatch(new RegExp(`secrets\\.${secretName}`));
     });
@@ -307,7 +307,8 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
       for (const r of runs()) {
         // The allow-list entries of each adapter's config syntax, including the `"resource": "..."` rules (and `shell:` policy
         // statements, whose patterns hold escaped quotes) of an OpenCode config.
-        const stripped = r.run.replace(/(Bash|shell)\(node \.factory\/factory\.mjs[^)]*\)/g, '').replace(/"resource": "(?:shell:)?node \.factory\/factory\.mjs(?:[^"\\]|\\.)*"/g, '');
+        // Also stripped: the local command the messages to a member name (node .factory/factory.mjs run $ID).
+        const stripped = r.run.replace(/(Bash|shell)\(node \.factory\/factory\.mjs[^)]*\)/g, '').replace(/"resource": "(?:shell:)?node \.factory\/factory\.mjs(?:[^"\\]|\\.)*"/g, '').replace(/node \.factory\/factory\.mjs run \$ID\b/g, '');
         expect(stripped, r.where).not.toContain('node .factory/factory.mjs');
       }
       expect(stepsOf('run').find((s) => s['id'] === 'config')!['run']).toContain('factory-trusted.mjs');

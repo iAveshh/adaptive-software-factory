@@ -136,7 +136,7 @@ describe('secrets', () => {
       'jobs.deploy.steps.' + wf['jobs'].deploy.steps.indexOf(harnessStep('deploy')) + '.env.ANTHROPIC_API_KEY',
       'jobs.run.steps.' + wf['jobs'].run.steps.indexOf(harnessStep('run')) + '.env.ANTHROPIC_API_KEY',
     ].sort());
-    for (const h of hits) expect(h.s).toBe('${{ secrets.ANTHROPIC_API_KEY }}');
+    for (const h of hits) expect(h.s).toBe(h.path[1] === 'run' ? "${{ env.FACTORY_LOCAL != '1' && secrets.ANTHROPIC_API_KEY || '' }}" : '${{ secrets.ANTHROPIC_API_KEY }}');
     expect(wf['env']).toBeUndefined();
     for (const j of Object.values(wf['jobs'] as Obj)) expect(j['env']).toBeUndefined();
   });
@@ -157,6 +157,9 @@ describe('secrets', () => {
 
 describe('sign-in (agents[0] through adapter.ciAuth)', () => {
   const S = (n: string) => `\${{ secrets.${n} }}`;
+  // The run job's step: an empty credential for a change labelled factory:local.
+  const SL = (n: string) => `\${{ env.FACTORY_LOCAL != '1' && secrets.${n} || '' }}`;
+  const PUSH_RANGE = { BEFORE_SHA: '${{ github.event.before }}', AFTER_SHA: '${{ github.event.after }}' };
   const NON_CREDENTIAL = {
     GH_TOKEN: '${{ github.token }}',
     DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
@@ -199,7 +202,9 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
       const named = Object.entries(row.env).find(([, v]) => v.includes('secrets.'))?.[0] ?? '';
       // Claude Code is also told not to schedule or background anything.
       const noWait = c.agents[0]!.harness === 'claude-code' ? { CLAUDE_CODE_DISABLE_CRON: '1', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' } : {};
-      for (const job of ['run', 'deploy']) expect(hs(job)['env'], job).toEqual({ ...NON_CREDENTIAL, ...noWait, FACTORY_CREDENTIAL_ENV: named, ...row.env });
+      expect(hs('deploy')['env']).toEqual({ ...NON_CREDENTIAL, ...noWait, FACTORY_CREDENTIAL_ENV: named, ...row.env });
+      const runEnv = { ...row.env, ...(named === '' ? {} : { [named]: SL(row.secret!) }) };
+      expect(hs('run')['env']).toEqual({ ...NON_CREDENTIAL, ...noWait, FACTORY_CREDENTIAL_ENV: named, ...runEnv, ...PUSH_RANGE });
     });
     it('no other secrets. reference appears anywhere except deploy.secrets', () => {
       const hits = allStrings(w).filter((x) => x.s.includes('secrets.')).map((x) => `${x.path.join('.')}=${x.s}`);
@@ -207,7 +212,7 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
       const credKey = Object.entries(row.env).find(([, v]) => v.includes('secrets.'))?.[0];
       const expected = [
         `jobs.deploy.steps.${at('deploy', 'deploy')}.env.DEPLOY_TOKEN=${S('DEPLOY_TOKEN')}`,
-        ...(credKey === undefined ? [] : ['run', 'deploy'].map((j) => `jobs.${j}.steps.${at(j, 'harness')}.env.${credKey}=${S(row.secret!)}`)),
+        ...(credKey === undefined ? [] : [`jobs.run.steps.${at('run', 'harness')}.env.${credKey}=${SL(row.secret!)}`, `jobs.deploy.steps.${at('deploy', 'harness')}.env.${credKey}=${S(row.secret!)}`]),
       ];
       expect(hits.sort()).toEqual(expected.sort());
     });
@@ -510,7 +515,7 @@ describe('opencode workflow', () => {
     for (const job of ['run', 'deploy']) {
       const h = (w['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'harness')!;
       const refs = Object.entries(h['env'] as Obj).filter(([, v]) => String(v).includes('secrets.'));
-      expect(refs).toEqual([['ANTHROPIC_API_KEY', '${{ secrets.ANTHROPIC_API_KEY }}']]);
+      expect(refs).toEqual([['ANTHROPIC_API_KEY', job === 'run' ? "${{ env.FACTORY_LOCAL != '1' && secrets.ANTHROPIC_API_KEY || '' }}" : '${{ secrets.ANTHROPIC_API_KEY }}']]);
     }
   });
 });
@@ -537,7 +542,8 @@ describe('harness step', () => {
   it('sets stage env and keeps secrets scoped', () => {
     const env = harnessStep('run')['env'];
     expect(env['FACTORY_STATE_DIR']).toBe('${{ runner.temp }}');
-    expect(env['ANTHROPIC_API_KEY']).toBe('${{ secrets.ANTHROPIC_API_KEY }}');
+    expect(env['ANTHROPIC_API_KEY']).toBe("${{ env.FACTORY_LOCAL != '1' && secrets.ANTHROPIC_API_KEY || '' }}");
+    expect(harnessStep('deploy')['env']['ANTHROPIC_API_KEY']).toBe('${{ secrets.ANTHROPIC_API_KEY }}');
     expect(env['CLAUDE_CODE_DISABLE_ADVISOR_TOOL']).toBeUndefined();
   });
   it('every Claude agent step switches off scheduling and background work, and the prompt says not to wait', () => {
@@ -705,7 +711,8 @@ describe('action pins option', () => {
 
 describe('trusted CLI and protected paths (static)', () => {
   it('no workflow run string executes the in-tree CLI; the trusted default-branch copy is used', () => {
-    for (const b of runBodies()) expect(b.run.replace(/Bash\(node \.factory\/factory\.mjs [a-z -]+ \*\)/g, ''), `${b.job}/${b.name}`).not.toContain('node .factory/factory.mjs');
+    // Also stripped: the local command the messages to a member name (node .factory/factory.mjs run $ID).
+    for (const b of runBodies()) expect(b.run.replace(/Bash\(node \.factory\/factory\.mjs [a-z -]+ \*\)/g, '').replace(/node \.factory\/factory\.mjs run \$ID\b/g, ''), `${b.job}/${b.name}`).not.toContain('node .factory/factory.mjs');
     for (const job of ['run', 'deploy']) {
       const c = steps(job).find((x) => x['id'] === 'config')!['run'] as string;
       expect(c).toContain('git show "origin/$DEFAULT_BRANCH:.factory/factory.mjs" > "$RUNNER_TEMP/factory-trusted.mjs"');
@@ -1100,8 +1107,11 @@ describe('no CI agent (agents: [] with localHarnesses)', () => {
     expect(ids('run')).toEqual(expect.arrayContaining(['config', 'resolve', 'ticket', 'stale', 'deps', 'harness']));
     expect(ids('run')).not.toContain('harness-setup');
     const h = (doc['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!;
-    expect(h['run']).toContain('::error::no CI agent: run this stage locally (node .factory/factory.mjs run');
-    expect(h['run']).toContain('run_harness');
+    expect(h['run']).toContain('LOCAL_MODE=1');
+    expect(h['run']).toContain('Stage $1 is ready for a local run: node .factory/factory.mjs run $ID');
+    expect(h['env']['BEFORE_SHA']).toBe('${{ github.event.before }}');
+    expect(h['env']['AFTER_SHA']).toBe('${{ github.event.after }}');
+    expect(h['run']).not.toContain('FACTORY_LOCAL:-0}" = 1 ]; then LOCAL_MODE=1');
     for (const s of [...doc['jobs']['run'].steps, ...doc['jobs']['deploy'].steps] as Obj[]) {
       if (typeof s['run'] === 'string') expect(spawnSync('bash', ['-n', '-c', s['run']]).status, String(s['id'])).toBe(0);
     }
@@ -1109,8 +1119,11 @@ describe('no CI agent (agents: [] with localHarnesses)', () => {
     expect(h['env']['FACTORY_SIGN_IN']).toBe(signInFingerprint(cfgLocalOnly));
     expect(doc['jobs']['run']['permissions']).toBeUndefined();
   });
-  it('the deploy job has no harness step', () => {
+  it('the deploy job has no harness step; predeploy refuses a missing pre-deploy checkpoint', () => {
     expect(ids('deploy')).not.toContain('harness');
+    const pre = (doc['jobs']['deploy'].steps as Obj[]).find((s) => s['id'] === 'predeploy')!['run'] as string;
+    expect(pre).toContain('NO_CI_AGENT=1');
+    expect(pre).toContain('pre-deploy is missing: run the verify stage locally again (node .factory/factory.mjs run $ID)');
     expect(ids('deploy')).not.toContain('harness-setup');
     expect(ids('deploy')).toEqual(expect.arrayContaining(['predeploy', 'restore', 'deploy']));
     expect(doc['jobs']['deploy']['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write', actions: 'read' });
@@ -1118,5 +1131,39 @@ describe('no CI agent (agents: [] with localHarnesses)', () => {
   it('the sign-in fingerprint is the hash of ["none"]', async () => {
     const { createHash } = await import('node:crypto');
     expect(signInFingerprint(cfgLocalOnly)).toBe(createHash('sha256').update(JSON.stringify(['none'])).digest('hex'));
+  });
+});
+
+describe('a change labelled factory:local with a CI agent configured', () => {
+  const doc = render(config);
+  const harness = (doc['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!;
+
+  it('the run job step gets an empty credential for it and runs the loop in local mode', () => {
+    expect(harness['env']['ANTHROPIC_API_KEY']).toBe("${{ env.FACTORY_LOCAL != '1' && secrets.ANTHROPIC_API_KEY || '' }}");
+    expect(harness['env']['BEFORE_SHA']).toBe('${{ github.event.before }}');
+    const run = harness['run'] as string;
+    expect(run).toContain('if [ "${FACTORY_LOCAL:-0}" = 1 ]; then LOCAL_MODE=1; fi');
+    expect(run).toContain('[ "${FACTORY_LOCAL:-0}" = 1 ] || [ -n "${ANTHROPIC_API_KEY:-}" ]');
+    expect(run).toContain('if [ -n "$LOCAL_MODE" ] && [ -n "${ANTHROPIC_API_KEY:-}" ]; then');
+    expect(run).toContain('stamp_push');
+    expect(spawnSync('bash', ['-n', '-c', run]).status).toBe(0);
+  });
+  it('the deploy agent step never runs for it, keeps its plain credential, and predeploy fails instead', () => {
+    const dh = (doc['jobs']['deploy'].steps as Obj[]).find((s) => s['id'] === 'harness')!;
+    expect(dh['if']).toBe("env.FACTORY_SKIP != '1' && steps.predeploy.outputs.need_agent == '1' && env.FACTORY_LOCAL != '1'");
+    expect(dh['env']['ANTHROPIC_API_KEY']).toBe('${{ secrets.ANTHROPIC_API_KEY }}');
+    expect(dh['env']['BEFORE_SHA']).toBeUndefined();
+    expect(dh['run']).not.toContain('stamp_push');
+    expect(dh['run']).toContain('[ -n "${ANTHROPIC_API_KEY:-}" ] ||');
+    expect(dh['run']).not.toContain('[ "${FACTORY_LOCAL:-0}" = 1 ] || [ -n');
+    const pre = (doc['jobs']['deploy'].steps as Obj[]).find((s) => s['id'] === 'predeploy')!['run'] as string;
+    expect(pre).toContain('NO_CI_AGENT=""');
+    expect(pre).toContain('"${FACTORY_LOCAL:-0}" = 1');
+  });
+  it('resolve publishes FACTORY_LOCAL from the labels of the issue and the pull request', () => {
+    const r = (doc['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'resolve')!['run'] as string;
+    expect(r).toContain('echo "FACTORY_LOCAL=$LOCAL"');
+    expect(r).toContain('labelled_local issue');
+    expect(r).toContain('labelled_local pr "$PR"');
   });
 });

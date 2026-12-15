@@ -42,11 +42,13 @@ function json(text: string | undefined): unknown {
 
 /** The tier comes from meta.json ONLY. Returns undefined when unreadable. */
 function readMeta(folder: string): { tier: Tier; gates?: Gate[]; harness?: string } | undefined {
-  const m = json(readText(folder, 'meta.json')) as { tier?: unknown; gates?: unknown; harness?: unknown } | null | undefined;
+  const m = json(readText(folder, 'meta.json')) as { tier?: unknown; gates?: unknown; harness?: unknown; localRun?: { harness?: unknown } | null } | null | undefined;
   const t = m?.tier;
   if (t !== 'low' && t !== 'medium' && t !== 'high') return undefined;
   const g = m?.gates;
-  const harness = typeof m?.harness === 'string' ? { harness: m.harness } : {};
+  // With no CI agent meta.json records harness null; a local run records its own harness under localRun.
+  const h = typeof m?.harness === 'string' ? m.harness : typeof m?.localRun?.harness === 'string' ? m.localRun.harness : undefined;
+  const harness = h === undefined ? {} : { harness: h };
   if (g === undefined) return { tier: t, ...harness };
   if (!Array.isArray(g) || !g.every((x): x is Gate => GATE_NAMES.includes(x as Gate))) return undefined;
   return { tier: t, gates: g, ...harness };

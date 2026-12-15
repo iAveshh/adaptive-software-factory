@@ -3,7 +3,7 @@ import { hasCiAgent, type FactoryConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESOLVE_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, agentSecretCheck,
-  STEP_SHELL, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, runHarnessScript,
+  STEP_SHELL, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, runHarnessScript,
 } from './script.js';
 import { stackCommandPrefixes } from './prefixes.js';
 import { commandsFingerprint, signInFingerprint } from './sign-in.js';
@@ -147,7 +147,18 @@ function credentialEnv(auth: CiAuth): string | null {
   return refs[0]![0];
 }
 
-function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], transient: readonly string[]) => string, extraIf = ''): Step {
+/**
+ * The push range of a pull_request synchronize event (empty for other events): the loop of a locally run change stamps a
+ * pushed spec or plan with its own date (stamp_push).
+ */
+const PUSH_RANGE_ENV = (): Record<string, string> => ({ BEFORE_SHA: '${{ github.event.before }}', AFTER_SHA: '${{ github.event.after }}' });
+
+/**
+ * runJob: the run job's agent step, which also runs the loop of a change labelled factory:local (FACTORY_LOCAL=1, set by
+ * resolve) in local mode. For such a change GitHub gives it an EMPTY credential (the expression below), so no model
+ * credential reaches the runner; the script refuses to go on if one arrives anyway, and never starts the agent then.
+ */
+function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], transient: readonly string[], mode: LoopMode) => string, extraIf = '', runJob = false): Step {
   // Throws for adapters without a headless implementation; the error propagates to the caller.
   const prefixes = stackCommandPrefixes(config);
   const entry = config.agents[0]!;
@@ -162,12 +173,14 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
     if (k in fixed) throw new Error(`the harness env may not override ${k}`);
   }
   for (const k of Object.keys(h.env)) if (k in auth.env) throw new Error(`the harness env may not override ${k}`);
+  const authEnv = { ...auth.env };
+  if (runJob && cred !== null) authEnv[cred] = `\${{ env.FACTORY_LOCAL != '1' && secrets.${auth.secretName} || '' }}`;
   return {
     id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD + extraIf,
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
     // adapter's ciAuth gives it.
-    env: { ...fixed, ...auth.env, ...h.env },
-    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!), cred, prefixes, adapter.transientEventTypes ?? []),
+    env: { ...fixed, ...authEnv, ...h.env, ...(runJob ? PUSH_RANGE_ENV() : {}) },
+    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, adapter.transientEventTypes ?? [], runJob ? 'either' : 'agent'),
   };
 }
 
@@ -187,20 +200,16 @@ function harnessFixedEnv(config: FactoryConfig, cred: string | null): Record<str
 }
 
 /**
- * The command the run loop starts in place of an agent when factory.yaml has no CI agent (`agents: []`). It starts
- * nothing: it fails the stage and names the local command, so the loop stops. Placeholder until the local-change
- * branch of the loop lands (local runs plan, Task 5).
+ * Step `harness` of the run job when factory.yaml has no CI agent (`agents: []`): the loop in local mode, with no
+ * credential and no agent; it checks what members pushed with `factory run` (the command `false` is never started:
+ * run_harness refuses in local mode).
  */
-export const NO_CI_AGENT_COMMAND =
-  `bash -c 'echo "::error::no CI agent: run this stage locally (node .factory/factory.mjs run $FACTORY_CHANGE_ID)" >&2; exit 1'`;
-
-/** Step `harness` of the run job without a CI agent: the trusted loop, no credential, no agent. */
 function noAgentHarnessStep(config: FactoryConfig): Step {
   const prefixes = stackCommandPrefixes(config);
   return {
-    id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD,
-    env: harnessFixedEnv(config, null),
-    run: runHarnessScript(NO_CI_AGENT_COMMAND, '', null, prefixes, []),
+    id: 'harness', name: 'Run the factory harness (no CI agent)', if: SKIP_GUARD,
+    env: { ...harnessFixedEnv(config, null), ...PUSH_RANGE_ENV() },
+    run: runHarnessScript('false', '', null, prefixes, [], 'local'),
   };
 }
 
@@ -258,8 +267,9 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
   // No CI agent (agents: [], a local-only team): no agent step, no credential and no deploy agent step. The deploy
   // step's own checkpoint check refuses a deploy whose pre-deploy checkpoint was not recorded.
   const auth = hasCiAgent(config) ? adapter.ciAuth(config.agents[0]!) : null;
-  const run = auth === null ? noAgentHarnessStep(config) : harnessStep(config, adapter, auth, runHarnessScript);
-  const deployAgent = auth === null ? [] : [harnessStep(config, adapter, auth, deployHarnessScript, " && steps.predeploy.outputs.need_agent == '1'")];
+  const run = auth === null ? noAgentHarnessStep(config) : harnessStep(config, adapter, auth, runHarnessScript, '', true);
+  // A change labelled factory:local never runs the deploy agent: predeploy refuses a missing pre-deploy checkpoint.
+  const deployAgent = auth === null ? [] : [harnessStep(config, adapter, auth, deployHarnessScript, " && steps.predeploy.outputs.need_agent == '1' && env.FACTORY_LOCAL != '1'")];
   const authPermissions = auth?.permissions ?? {};
   // A job-level block replaces the workflow's, so a sign-in that needs more (copilot-org) gets the whole set again.
   const agentJobPermissions = (): Record<string, unknown> =>
@@ -310,7 +320,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
           ...prepSteps(config, adapter, false),
           // Trusted checks FIRST (no secrets): the stage must be deploy and the evidence complete; outputs the
           // verified remote tip.
-          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_CODE: VERIFIED_CODE, FACTORY_JOB_ENVIRONMENT: config.deploy.environment }, run: predeployScript() },
+          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_CODE: VERIFIED_CODE, FACTORY_JOB_ENVIRONMENT: config.deploy.environment }, run: predeployScript(auth === null) },
           // The agent runs only to record a missing pre-deploy checkpoint; it never runs the deploy.
           ...deployAgent,
           // Trusted (no deploy secrets): the tree := the verified remote tip, with no untracked or ignored file.

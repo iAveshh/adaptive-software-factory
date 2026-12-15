@@ -291,10 +291,30 @@ fi
 if [ -z "$PR" ]; then
   PR="$(gh pr list --head "$BR" --state open --json number --jq '.[0].number // empty')"
 fi
+# A change a member runs locally (factory run) carries the label factory:local on its issue or pull request: no agent
+# step runs for it (FACTORY_LOCAL=1). Labels that cannot be read stop the run (fail closed).
+LABEL_JS='let j;try{j=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(2)}const l=j&&j.labels;if(!Array.isArray(l))process.exit(2);process.exit(l.some((x)=>x&&x.name==="factory:local")?0:1)'
+labelled_local() {
+  local json rc=0
+  if ! json="$(gh "$1" view "$2" --json labels)"; then
+    echo "::error::could not read the labels of $1 #$2"
+    exit 1
+  fi
+  printf '%s' "$json" | node -e "$LABEL_JS" || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    echo "::error::the labels of $1 #$2 are unreadable"
+    exit 1
+  fi
+  return "$rc"
+}
+LOCAL=0
+if [[ "$ID" =~ ^issue-([0-9]+)$ ]] && labelled_local issue "\${BASH_REMATCH[1]}"; then LOCAL=1; fi
+if [ "$LOCAL" = 0 ] && [ -n "$PR" ] && labelled_local pr "$PR"; then LOCAL=1; fi
 {
   echo "FACTORY_CHANGE_ID=$ID"
   echo "FACTORY_PR=$PR"
   echo "FACTORY_BRANCH=$BR"
+  echo "FACTORY_LOCAL=$LOCAL"
 } >> "$GITHUB_ENV"
 `;
 
@@ -371,9 +391,11 @@ const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
  * Trusted first line of a harness step: refuses to start when the agent's secret reached the step empty (a missing
  * repository secret renders as ''). Names the secret, never its value.
  */
-export function agentSecretCheck(envName: string, secretName: string): string {
+export function agentSecretCheck(envName: string, secretName: string, localSkip = false): string {
   if (!ENV_NAME.test(envName) || !ENV_NAME.test(secretName)) throw new Error(`invalid secret name ${JSON.stringify(secretName)} / ${JSON.stringify(envName)}`);
-  return `[ -n "\${${envName}:-}" ] || { echo "::error::secret ${secretName} is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }\n`;
+  // localSkip: the run job's step, which gets no credential for a change labelled factory:local (and runs no agent then).
+  const skip = localSkip ? '[ "${FACTORY_LOCAL:-0}" = 1 ] || ' : '';
+  return `${skip}[ -n "\${${envName}:-}" ] || { echo "::error::secret ${secretName} is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }\n`;
 }
 
 /**
@@ -1227,6 +1249,11 @@ remote_check() {
 rewind() {
   local fail=0 now
   REWIND_DROPPED=""
+  # A locally run change: no agent ran in this step, so every commit on the branch is a person's push. Never rewound.
+  if [ -n "\${LOCAL_MODE:-}" ]; then
+    echo "::error::refusing to rewind factory/$ID: its commits are a person's push (factory:local)"
+    return 1
+  fi
   rm_locks
   tgit symbolic-ref HEAD "refs/heads/factory/$ID" || true
   tgit reset --hard "$PRE_HEAD" || true
@@ -1401,6 +1428,10 @@ run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why
   result="$RUNS/run-$ITER-$stage.json"
   LAST_RESULT="$result"
+  if [ -n "\${LOCAL_MODE:-}" ]; then
+    echo "::error::no agent runs for a locally run change"
+    return 1
+  fi
   guard_before || return 1
   work_open || return 1
   export FACTORY_STAGE="$stage"
@@ -1527,6 +1558,189 @@ compute_stage() {
 }
 
 /**
+ * LOCAL MODE of the run job's loop: a change labelled factory:local (FACTORY_LOCAL=1), or a factory with no CI agent.
+ * The step holds no model credential and starts no agent. For each agent stage the member ran with `factory run`, CI does
+ * the trusted part exactly as after a CI run (sync_to_pushed, trusted_tests, persist_evidence, the verified-code record);
+ * a stage not run yet gets one comment per branch tip naming the local command. Every commit on the branch is a person's
+ * push, so nothing is ever rewound: a failed check comments and fails.
+ */
+const LOCAL_FUNCTIONS = `LOCAL_MARK='<!-- factory:local-ready -->'
+# The stage waits for a member's local run: say so once per branch tip (and stage), on the pull request, else the issue.
+local_ready() {
+  local tip n text jq
+  tip="$(fgit rev-parse -q --verify 'refs/remotes/tip^{commit}' 2> /dev/null || true)"
+  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || tip="$BASE_SHA"
+  text="Stage $1 is ready for a local run: node .factory/factory.mjs run $ID"
+  jq="[.comments[].body | select(contains(\\"$LOCAL_MARK\\") and contains(\\"$text\\") and contains(\\"$tip\\"))] | length"
+  if [ -n "$PR" ]; then
+    n="$(gh pr view "$PR" --json comments --jq "$jq" || echo 0)"
+    if [ "\${n:-0}" = "0" ]; then
+      comment "$LOCAL_MARK
+$text
+Branch tip: $tip."
+    fi
+  else
+    printf 'factory: %s\\n' "$text"
+    if [ -n "$ISSUE" ]; then
+      n="$(gh issue view "$ISSUE" --json comments --jq "$jq" || echo 0)"
+      if [ "\${n:-0}" = "0" ]; then
+        COMMENTED=1
+        gh issue comment "$ISSUE" --body "$LOCAL_MARK
+$text
+Branch tip: $tip." > /dev/null || echo "::warning::could not post the issue comment"
+      fi
+    fi
+  fi
+}
+# The protected paths on the remote tip (refs/remotes/tip, when the branch exists) must equal BASE_SHA's. A person's push
+# is never rewound: the files are named and the run stops.
+local_protected_ok() {
+  local list
+  fgit rev-parse -q --verify 'refs/remotes/tip^{commit}' > /dev/null 2>&1 || return 0
+  if protected_as_default refs/remotes/tip; then return 0; fi
+  list="$({ fgit diff --name-only "$BASE_SHA" refs/remotes/tip -- "\${PROTECTED[@]}" 2> /dev/null || true; } | awk 'NR <= 20' | tr '\\n' ' ')"
+  list="\${list//[^A-Za-z0-9._\/ -]/?}"
+  list="\${list% }"
+  echo "::error::protected paths on factory/$ID differ from the default branch: \${list:-unreadable}"
+  comment "Factory stopped: the protected files on factory/$ID (\${list:-unreadable}) differ from the default branch ($DEFAULT_BRANCH). Nothing was run, and the branch was not changed (a person's push is never rewound). Revert them on factory/$ID, or, if $DEFAULT_BRANCH changed them after the branch was cut, merge $DEFAULT_BRANCH into factory/$ID; then push again."
+  return 1
+}
+# LOCAL_COMMIT := the newest evidence commit on refs/remotes/tip (subject "factory: evidence for ...", topological order)
+# when it is a local run's commit of stage $1: subject exactly "factory: evidence for <id> ($1)", a Factory-Local-Run line
+# and no Factory-Verified-Code line (only the workflow's own persist commits carry one). Empty otherwise.
+local_pushed() {
+  local c b
+  LOCAL_COMMIT=""
+  c="$({ fgit log --topo-order --format='%H %s' refs/remotes/tip 2> /dev/null || true; } | awk '{ s = $0; sub(/^[0-9a-f]+ /, "", s); if (index(s, "factory: evidence for ") == 1) { print $1; exit } }')"
+  [[ "$c" =~ ^[0-9a-f]{40}$ ]] || return 0
+  [ "$(fgit log -1 --format=%s "$c" 2> /dev/null || true)" = "factory: evidence for $ID ($1)" ] || return 0
+  b="$(fgit log -1 --format=%B "$c" 2> /dev/null || true)"
+  grep -q '^Factory-Local-Run: ' <<< "$b" || return 0
+  if grep -q '^Factory-Verified-Code' <<< "$b"; then return 0; fi
+  LOCAL_COMMIT="$c"
+}
+# persist_evidence with the run loop's lease retries; never rewinds. $2: the tip the trusted tests ran on.
+local_persist() {
+  local stage="$1" ref="$2" attempt pok=0
+  for attempt in 1 2 3; do
+    if persist_evidence "$stage" "$ref"; then
+      pok=1
+      break
+    fi
+    [ -n "$PERSIST_LEASE_FAIL" ] || break
+    echo "::warning::a concurrent push raced the evidence persist (attempt $attempt); retrying on top of the new tip"
+  done
+  if [ "$pok" -eq 1 ] && [ "$attempt" -gt 1 ]; then
+    comment "Factory: a concurrent push to factory/$ID raced the evidence persist of stage $stage; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
+  fi
+  if [ "$pok" -eq 0 ]; then
+    echo "::error::could not persist the evidence"
+    if [ -n "$PERSIST_LEASE_FAIL" ]; then
+      concurrent_push_stop "$stage"
+    else
+      comment "Factory stopped: the trusted results of the local $stage run could not be persisted (see the workflow logs). Nothing was rewound. Comment /factory to try again."
+    fi
+    return 1
+  fi
+}
+# One agent stage of a local change. 0: CI checked the member's pushed run of it (the loop goes on); 2: the stage waits
+# for a local run (commented); 1: a check failed (commented).
+local_stage() {
+  local stage="$1" why
+  local_protected_ok || return 1
+  LOCAL_COMMIT=""
+  if [ "$stage" = build ] || [ "$stage" = verify ]; then local_pushed "$stage"; fi
+  # A local verify counts only for the code it reviewed: the tip's code must be that commit's.
+  if [ "$stage" = verify ] && [ -n "$LOCAL_COMMIT" ]; then
+    if [ -z "$TIP_CODE" ] || [ "$(code_sig "$LOCAL_COMMIT" || true)" != "$TIP_CODE" ]; then LOCAL_COMMIT=""; fi
+  fi
+  if [ -z "$LOCAL_COMMIT" ]; then
+    local_ready "$stage"
+    return 2
+  fi
+  echo "the local $stage run $LOCAL_COMMIT is checked (trusted tests and evidence)"
+  TESTS_RAN=""
+  TESTED_SIG=""
+  TESTS_FAILED=""
+  SYNC_FAILED=""
+  if ! sync_to_pushed; then
+    comment "Factory stopped: the work tree could not be brought to the code pushed to factory/$ID, so the local $stage run was not tested. Comment /factory to try again."
+    return 1
+  fi
+  if [ -n "$DISCARDED" ]; then
+    comment "Factory: before the trusted tests of stage $stage the work tree was brought to the code pushed to factory/$ID. These uncommitted, unpushed or untracked files were discarded (push them if they were meant to be part of the change): $DISCARDED"
+  fi
+  if [ "$stage" = build ] && ! branch_has_code; then
+    comment "Factory stopped: the local build run left no code on factory/$ID; it is not counted as built. Run the stage locally again: node .factory/factory.mjs run $ID"
+    return 1
+  fi
+  if [ "$stage" = verify ]; then tested_code; fi
+  if ! trusted_tests; then
+    TESTED_SIG=""
+    TESTS_FAILED=1
+    echo "::warning::tests failed or produced no result; recorded in test-result.json"
+  fi
+  local_persist "$stage" "$RTIP" || return 1
+  if [ "$stage" != verify ] && [ -n "\${PERSIST_FORGED:-}" ]; then
+    comment "Factory: the verification record of stage $stage was cleared: a commit pushed while CI checked the local run carries a Factory-Verified-Code line (or that range could not be read)."
+  fi
+  if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
+    if [ -n "\${PERSIST_FORGED:-}" ]; then why="a commit pushed while CI checked it carries a Factory-Verified-Code line, which only the factory's own evidence commits may carry (or that range could not be read)"
+    elif [ -n "\${LINKS_BAD:-}" ]; then why="the tree has a symlink that resolves into factory-evidence/, or a symlink inside it ($LINKS_BAD); remove it (code must not reach the evidence folder)"
+    elif [ -n "$TESTS_FAILED" ]; then why="the trusted tests failed (see factory-evidence/$ID/test-output.txt)"
+    else why="the code on factory/$ID changed while CI checked it, or the work tree could not be compared with it"; fi
+    comment "Factory stopped: the verification of the local verify run was not recorded: $why. Run the stage locally again: node .factory/factory.mjs run $ID"
+    return 1
+  fi
+  if [ -n "$TESTS_FAILED" ]; then
+    comment "Factory stopped: the trusted tests failed on the code of the local $stage run (see factory-evidence/$ID/test-output.txt). Fix it and run the stage locally again: node .factory/factory.mjs run $ID"
+    return 1
+  fi
+}
+# STAMP: a person's push (BEFORE_SHA..AFTER_SHA of pull_request synchronize) that touched spec.md or plan.md gets an empty
+# trusted commit naming them in Factory-Evidence-Changed, made and pushed like persist_evidence's (factory-bot, the real
+# date, a lease on the tip it read), so path_time takes CI's date and a backdated commit cannot keep an earlier
+# approval. A range that cannot be read (force push) names both, those that exist.
+stamp_push() {
+  local tip changed names n commit attempt
+  [[ "\${BEFORE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] && [[ "\${AFTER_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || return 0
+  for attempt in 1 2 3; do
+    fresh_repo
+    tip="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
+    [ -n "$tip" ] || return 0
+    fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
+    [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
+    names=""
+    if { fgit cat-file -e "$BEFORE_SHA^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$BEFORE_SHA" 2> /dev/null; } \\
+      && { fgit cat-file -e "$AFTER_SHA^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$AFTER_SHA" 2> /dev/null; } \\
+      && changed="$(fgit diff --name-only "$BEFORE_SHA" "$AFTER_SHA" --)"; then
+      for n in spec.md plan.md; do
+        if grep -qxF "$EV/$n" <<< "$changed"; then names="$names $n"; fi
+      done
+    else
+      echo "::notice::the pushed range cannot be read (force push?); spec.md and plan.md are stamped"
+      for n in spec.md plan.md; do
+        if [ -n "$(fgit ls-tree refs/remotes/tip -- "$EV/$n")" ]; then names="$names $n"; fi
+      done
+    fi
+    [ -n "$names" ] || return 0
+    commit="$(printf 'factory: stamp for %s\\n\\nFactory-Evidence-Changed:%s\\n' "$ID" "$names" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \\
+      GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tip^{tree}" -p "$tip")" || return 1
+    if fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID"; then
+      tgit fetch -q --no-tags "$FR" "$commit" || return 1
+      tgit update-ref "refs/remotes/origin/factory/$ID" "$commit" || return 1
+      tgit reset -q --mixed "$commit" || return 1
+      echo "stamped$names with the date of this run"
+      return 0
+    fi
+    [ "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" != "$tip" ] || return 1
+    echo "::warning::a concurrent push raced the stamp (attempt $attempt); retrying on top of the new tip"
+  done
+  return 1
+}
+`;
+
+/**
  * First thing a harness step's body does, in both jobs that run an agent: the sign-in rendered into the step must be
  * the one the default branch's factory.yaml configures now (see signInFingerprint).
  */
@@ -1547,10 +1761,39 @@ fi
  * verified code; the other await-* stages and done end the loop; deploy sets the job
  * output stage=deploy. A stage that repeats back to back made no progress and fails the job.
  */
-export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], transient: readonly string[] = []): string {
+/**
+ * How the run loop treats agent stages. agent: it runs the agent (and refuses a change labelled factory:local). local: it
+ * never runs an agent (no CI agent configured). either: local mode when resolve set FACTORY_LOCAL=1, else agent; the
+ * workflow then gives the step an empty credential for a local change (see workflow.ts) and the step refuses to go on
+ * when one arrives anyway.
+ */
+export type LoopMode = 'agent' | 'local' | 'either';
+
+function loopModeHead(mode: LoopMode, credential: string | null): string {
+  if (mode === 'local') return 'LOCAL_MODE=1\n';
+  if (mode === 'agent') {
+    return `LOCAL_MODE=""
+if [ "\${FACTORY_LOCAL:-0}" = 1 ]; then
+  echo "::error::factory/$ID is run locally (label factory:local): the agent step must not run"
+  exit 1
+fi
+`;
+  }
+  return `LOCAL_MODE=""
+if [ "\${FACTORY_LOCAL:-0}" = 1 ]; then LOCAL_MODE=1; fi
+${credential === null ? '' : `if [ -n "$LOCAL_MODE" ] && [ -n "\${${credential}:-}" ]; then
+  echo "::error::the agent credential reached the step of a locally run change; refusing"
+  exit 1
+fi
+`}`;
+}
+
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], transient: readonly string[] = [], mode: LoopMode = 'agent'): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
+  if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
   return `${prelude(command, head, projectCommands, transient)}
-${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
+# LOCAL_MODE: the loop of a locally run change (factory:local) or of a factory with no CI agent; no agent runs.
+${loopModeHead(mode, credential)}${mode === 'agent' ? '' : LOCAL_FUNCTIONS}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
 # Opens the pull request after intake (trusted; the agent never needs gh pr create). Fixed title and body only.
 open_pr() {
@@ -1600,6 +1843,12 @@ $text"
 FAILED=0
 DONE=0
 LAST=""
+if [ -n "$LOCAL_MODE" ] && ! stamp_push; then
+  echo "::error::the spec or plan change pushed to factory/$ID could not be stamped with the date of this run"
+  revoke_approvals || true
+  revoke_comment "the spec or plan change pushed to factory/$ID could not be stamped with the date of this run, so its approval state cannot be trusted"
+  exit 1
+fi
 for i in 1 2 3 4 5 6; do
   ITER="$i"
   extract_trusted
@@ -1659,6 +1908,17 @@ for i in 1 2 3 4 5 6; do
       break
       ;;
   esac
+  # A locally run stage: CI checks what the member pushed, or says the stage is ready for a local run. No agent.
+  if [ -n "$LOCAL_MODE" ]; then
+    LRC=0
+    local_stage "$STAGE" || LRC=$?
+    if [ "$LRC" -eq 0 ]; then
+      LAST="$STAGE"
+      continue
+    fi
+    if [ "$LRC" -eq 2 ]; then DONE=1; else FAILED=1; fi
+    break
+  fi
   if [ "$STAGE" = "$LAST" ]; then
     echo "::error::stage $STAGE repeated without progress"
     node -e '${reportSay(300)}${REPORT_ACTIONS}' "$LAST_RESULT" 2> /dev/null || echo "agent: no readable output"
@@ -1700,8 +1960,9 @@ tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CON
  * Step `predeploy` of the deploy job (trusted, no secrets): stage and evidence checks first; sets the step output
  * need_agent=1 when the pre-deploy checkpoint is missing, so the agent step runs only to record it.
  */
-export function predeployScript(): string {
+export function predeployScript(noCiAgent = false): string {
   return `${prelude('false')}
+NO_CI_AGENT=${noCiAgent ? '1' : '""'}
 # FIRST: with deploy.approval: environment, an environment without required reviewers approves nothing, so refuse.
 if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG" --environment="\${FACTORY_JOB_ENVIRONMENT:-}"; then
   comment "Factory stopped: nothing was deployed (see the workflow logs). Either the deploy environment has no required reviewers or its protection rules could not be read: add required reviewers to it, or set deploy.approval: label in factory.yaml on the default branch. Or deploy.environment changed since the workflow was installed: re-run the factory install and commit the workflow."
@@ -1726,6 +1987,11 @@ VTIP="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")"
 echo "tip=$VTIP" >> "$GITHUB_OUTPUT"
 if tcli checkpoint check --change "$ID" --before deploy > /dev/null; then
   echo "need_agent=0" >> "$GITHUB_OUTPUT"
+elif [ -n "$NO_CI_AGENT" ] || [ "\${FACTORY_LOCAL:-0}" = 1 ]; then
+  # No agent may record it here (no CI agent, or a locally run change): the member's local verify records it.
+  echo "::error::pre-deploy is missing: run the verify stage locally again (node .factory/factory.mjs run $ID)"
+  comment "Factory stopped: nothing was deployed. pre-deploy is missing: run the verify stage locally again (node .factory/factory.mjs run $ID)"
+  exit 1
 else
   echo "need_agent=1" >> "$GITHUB_OUTPUT"
 fi
