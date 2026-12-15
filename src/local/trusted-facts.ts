@@ -18,7 +18,7 @@ import { deriveFacts } from '../gates/facts.js';
 export type Git = (args: string[]) => Promise<string>;
 
 /** The factory record files (the workflow's RECORD_NAMES): excluded from the CODE SIG. */
-export const RECORD_NAMES: readonly string[] = ['meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json', 'deploy.json'];
+export const RECORD_NAMES: readonly string[] = ['meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json', 'deploy.json', 'pr.md'];
 
 /** codeSig cannot reproduce the shell's bytes: a path name of the commit is not UTF-8. */
 class UndecodablePaths extends Error {

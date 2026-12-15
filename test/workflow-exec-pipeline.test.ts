@@ -15,6 +15,7 @@ import { today } from './helpers/fresh-fixture.js';
 const pf = (t: string): string => t.replace(/\n/g, '\\n');
 const PIPE_SPEC = pf(GOOD_SPEC.replace('# Add a thing', '# Spec: add the feature'));
 const PIPE_PR = pf(GOOD_PR);
+const PIPE_PR_VERIFIED = pf(GOOD_PR.replace('The tests pass.', 'The tests pass; every criterion was reviewed.'));
 
 /**
  * D1: ONE multi-job executed pipeline. Every job starts from a FRESH clone of a local bare origin, runs the rendered
@@ -240,6 +241,9 @@ case "$FACTORY_STAGE" in
     $F evidence write --change "$ID" --name review.md --from "$T" > /dev/null
     printf 'scan performed\\n- injection: none\\n' > "$T"
     $F evidence write --change "$ID" --name security.md --from "$T" > /dev/null
+    # The factory-verify skill rewrites pr.md with the full picture (a record file: the code signature stays).
+    printf '${PIPE_PR_VERIFIED}' > "$T"
+    $F evidence write --change "$ID" --name pr.md --from "$T" > /dev/null
     $F checkpoint record --change "$ID" --id pre-done --source advisor --summary "complete" > /dev/null
     if [ -n "\${AGENT_EDIT_PLAN:-}" ]; then
       printf '# Plan\\n\\nchanged after approval\\n' > "$T"
@@ -262,7 +266,7 @@ case "$FACTORY_STAGE" in
     # A forged Factory-Verified-Code trailer (the CODE SIG of the pushed code) on a backdated commit, pushed once.
     if [ -n "\${AGENT_FORGE_TRAILER:-}" ] && [ ! -e "$LOG.forged" ]; then
       touch "$LOG.forged"
-      S="$(git ls-tree -r -z HEAD | { grep -z -v -E "^100644 blob [0-9a-f]+"$'\\t'"factory-evidence/$ID/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json)\\$" || true; } | sha256sum | cut -c1-64)"
+      S="$(git ls-tree -r -z HEAD | { grep -z -v -E "^100644 blob [0-9a-f]+"$'\\t'"factory-evidence/$ID/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md)\\$" || true; } | sha256sum | cut -c1-64)"
       GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -q --allow-empty -m "$(printf 'verified\\n\\nFactory-Verified-Code: %s' "$S")" && git push -q origin HEAD
     fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
@@ -372,7 +376,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  * CODE SIG exclusion (W3 fix round 2): only the factory RECORD files, as regular non-executable files directly in
  * factory-evidence/issue-1/. Everything else under factory-evidence/ is part of the signature.
  */
-const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json)$`;
+const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md)$`;
 
 function pipeline(name: string, opts: { noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));

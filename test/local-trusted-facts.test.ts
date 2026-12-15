@@ -79,7 +79,7 @@ describe('RECORD_NAMES', () => {
     const m = /\nRECORD_NAMES='([^'\n]*)'\n/.exec(runHarnessScript('cmd'));
     expect(m).not.toBeNull();
     expect([...RECORD_NAMES]).toEqual(m![1]!.split('|').map((s) => s.replace(/\\\./g, '.')));
-    expect([...RECORD_NAMES]).toEqual(['meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json', 'deploy.json']);
+    expect([...RECORD_NAMES]).toEqual(['meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json', 'deploy.json', 'pr.md']);
   });
 });
 
