@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { modelId } from '../config/schema.js';
 import { GhCliClient } from '../github/client.js';
 import { gitRunner, runLocal } from '../local/run.js';
 import { parseWithPositional, UsageError } from './context.js';
@@ -44,18 +45,20 @@ export async function runCmd(argv: string[]): Promise<number> {
   const { values: v, positional } = parseWithPositional(argv, {
     issue: { type: 'string' },
     harness: { type: 'string' },
+    model: { type: 'string' },
     keep: { type: 'boolean' },
     repo: { type: 'string' },
     timeout: { type: 'string' },
   });
   const timeoutMinutes = parseTimeout(v['timeout']);
+  if (typeof v['model'] === 'string' && !modelId.safeParse(v['model']).success) throw new UsageError('--model must be a model id of letters, digits and . _ : / - starting with a letter or digit (128 at most)');
   let changeId: string;
   if (typeof v['issue'] === 'string') {
     if (positional !== undefined) throw new UsageError('give either a change id or --issue, not both');
     if (!/^[1-9][0-9]*$/.test(v['issue'])) throw new UsageError('--issue must be a positive integer');
     changeId = `issue-${v['issue']}`;
   } else {
-    if (positional === undefined) throw new UsageError('usage: factory run <change-id> | --issue <n> [--harness <id>] [--keep] [--timeout <minutes>] [--repo <owner/name>]');
+    if (positional === undefined) throw new UsageError('usage: factory run <change-id> | --issue <n> [--harness <id>] [--model <id>] [--keep] [--timeout <minutes>] [--repo <owner/name>]');
     changeId = positional;
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(changeId) || changeId.endsWith('.lock') || changeId.includes('..')) throw new UsageError(`invalid change id "${changeId}"`);
@@ -70,6 +73,7 @@ export async function runCmd(argv: string[]): Promise<number> {
     {
       changeId, repo, cwd: process.cwd(), keep: v['keep'] === true, timeoutMinutes, selfPath: selfPath(),
       ...(typeof v['harness'] === 'string' ? { harness: v['harness'] } : {}),
+      ...(typeof v['model'] === 'string' ? { model: v['model'] } : {}),
     },
     { gh },
   );

@@ -498,6 +498,8 @@ export function installFactory(opts: InstallOptions): InstallResult {
     ops.push({ path: 'factory.yaml', content: cfgExisting, managed: false }); // never modified; reported as unchanged
   }
 
+  if (config.localHarnesses.length > 0) result.next.push('create the label for local runs: gh label create factory:local --repo <owner>/<repo>');
+
   // sign-in: who pays, and the one secret to set
   if (!hasCiAgent(config)) {
     result.next.push(`no secret to set: no CI agent (agents: []), so members run the agent stages locally with node .factory/factory.mjs run <id> (localHarnesses: ${config.localHarnesses.join(', ')})`);

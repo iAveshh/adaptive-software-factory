@@ -463,6 +463,64 @@ env > "$DIR/env"`);
     expect(readFileSync(join(s.dir, 'args'), 'utf8')).not.toContain('gh-secret-value');
   }, 60_000);
 
+  it('names the fix when the label factory:local cannot be added', async () => {
+    const s = scenario('nolabel', DRAFT_SPEC);
+    const gh = fakeGh();
+    gh.addLabel = async () => { throw new Error('label not found'); };
+    const r = await run(s, {}, gh);
+    expect(r.code).toBe(1);
+    expect(r.err.trim()).toBe('could not add the label factory:local to #1: label not found. Create it once with: gh label create factory:local --repo o/r');
+    // Opening the pull request is the other place the label is added.
+    const t = scenario('nolabel-pr', DRAFT_SPEC);
+    const g2 = fakeGh();
+    g2.addLabel = async (n) => { if (n === 7) throw new Error('label not found'); };
+    const r2 = await run(t, {}, g2);
+    expect(r2.err).toContain('could not add the label factory:local to #7: label not found. Create it once with: gh label create factory:local --repo o/r');
+  }, 60_000);
+
+  describe('the local model', () => {
+    const modelArg = (s: Scn): string | null => {
+      const a = readFileSync(join(s.dir, 'args'), 'utf8').split('\n');
+      const i = a.indexOf('--model');
+      return i < 0 ? null : a[i + 1]!;
+    };
+    const metaModel = (s: Scn): unknown => JSON.parse(s.remoteFile(BR, `factory-evidence/${ID}/meta.json`)!).localRun.model;
+    const withYaml = (extra: string) => ({ yaml: (y: string) => y + extra });
+
+    it('--model reaches the harness and meta.json', async () => {
+      const s = scenario('m-flag', DRAFT_SPEC);
+      const r = await run(s, { model: 'claude-haiku-5-5' });
+      expect(r.code, r.err).toBe(0);
+      expect(modelArg(s)).toBe('claude-haiku-5-5');
+      expect(metaModel(s)).toBe('claude-haiku-5-5');
+    }, 60_000);
+    it('localModel is used without --model', async () => {
+      const s = scenario('m-cfg', DRAFT_SPEC, withYaml('localModel: claude-sonnet-5-5\n'));
+      const r = await run(s);
+      expect(r.code, r.err).toBe(0);
+      expect(modelArg(s)).toBe('claude-sonnet-5-5');
+      expect(metaModel(s)).toBe('claude-sonnet-5-5');
+    }, 60_000);
+    it('--model beats localModel, and localModel beats the agents entry', async () => {
+      const s = scenario('m-prec', DRAFT_SPEC, withYaml('localModel: claude-sonnet-5-5\n'));
+      const r = await run(s, { model: 'claude-haiku-5-5' });
+      expect(r.code, r.err).toBe(0);
+      expect(modelArg(s)).toBe('claude-haiku-5-5');
+      const t = scenario('m-prec2', DRAFT_SPEC, { yaml: (y) => y.replace(/^harness: claude-code\n/m, 'agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: claude-opus-5-5\n') + 'localModel: claude-sonnet-5-5\n' });
+      expect(t.work).toBeTruthy();
+      const rt = await run(t); expect(rt.code, rt.err).toBe(0);
+      expect(modelArg(t)).toBe('claude-sonnet-5-5');
+    }, 60_000);
+    it('the agents entry model is the fallback, and no model passes none', async () => {
+      const s = scenario('m-agent', DRAFT_SPEC, { yaml: (y) => y.replace(/^harness: claude-code\n/m, 'agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: claude-opus-5-5\n') });
+      const rs = await run(s); expect(rs.code, rs.err).toBe(0);
+      expect(modelArg(s)).toBe('claude-opus-5-5');
+      const t = scenario('m-none', DRAFT_SPEC);
+      const rt = await run(t); expect(rt.code, rt.err).toBe(0);
+      expect(modelArg(t)).toBeNull();
+    }, 60_000);
+  });
+
   it('refuses a harness not in localHarnesses, and claude older than 2.1.300', async () => {
     const s = scenario('harness', DRAFT_SPEC);
     let r = await run(s, { harness: 'copilot' });

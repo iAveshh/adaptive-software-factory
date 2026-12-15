@@ -46,11 +46,14 @@ const secretName = (example: string) => z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$
  */
 const RESERVED_SECRET = /^(?:(?:GITHUB_|GH_|ACTIONS_|RUNNER_|LD_)|(?:PATH|HOME|SHELL|BASH_ENV|ENV|NODE_OPTIONS)$)/;
 
+/** `model` is interpolated into the workflow and passed to a harness CLI, so its characters are restricted. */
+export const modelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/, 'must be a model id of letters, digits and . _ : / - starting with a letter or digit (128 at most)');
+
 const agentEntry = z.strictObject({
   harness,
   auth: z.enum(['anthropic-key', 'openrouter-key', 'openai-compatible', 'claude-licence', 'copilot-org', 'copilot-licence']),
   /** `model` and `baseUrl` are interpolated into the workflow, so their characters are restricted. */
-  model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/, 'must be a model id of letters, digits and . _ : / - starting with a letter or digit (128 at most)').optional(),
+  model: modelId.optional(),
   version: exactVersion.optional(),
   baseUrl: z.string().regex(/^https:\/\/[A-Za-z0-9._:/-]+$/, 'must be an https URL of letters, digits and . _ : / -').optional(),
   /** Name of the secret that holds the endpoint's key (openai-compatible only). */
@@ -96,6 +99,8 @@ export const factoryConfigSchema = z.strictObject({
   agents: z.array(agentEntry).optional(),
   /** Harnesses members may run locally (`factory run`); the install writes their files too. */
   localHarnesses: z.array(z.enum(LOCAL_HARNESS_IDS, { error: 'must be an implemented harness: claude-code, copilot or opencode' })).default([]),
+  /** The model local runs use (`factory run --model` overrides it); default: the harness's own default. */
+  localModel: modelId.optional(),
   stack: z.strictObject({
     language: z.string().min(1),
     testCommand: z.string().min(1),

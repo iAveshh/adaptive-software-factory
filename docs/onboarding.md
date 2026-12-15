@@ -16,6 +16,7 @@ Consultant-side procedure. `factory install` runs from the factory repo against 
    gh label create factory:spec-approved --repo <owner>/<repo>
    gh label create factory:plan-approved --repo <owner>/<repo>
    gh label create factory:deploy-approved --repo <owner>/<repo>   # only needed with deploy.approval: label
+   gh label create factory:local --repo <owner>/<repo>   # only needed with localHarnesses
    ```
 8. **Factory repo ready.** `npm ci && npm run bundle` (writes `dist/factory.mjs`), and `npm run check:third-party` passes. Registry entries older than 180 days fail the check and make `factory install` refuse: re-review the entries, then bump `reviewedAt` in `third-party.json` (see `docs/third-party.md`). Before onboarding a client, also close the open TODO in `docs/third-party.md`: review the Claude Code license and add its registry entry.
 
@@ -174,7 +175,7 @@ Re-run the install with `--pins actions.pins.json`. The workflow is then rendere
 
 **The client's own tools.** Where the client uses Prettier, the installer adds a managed block to `.prettierignore`. Where it uses ESLint, add `.factory/**` to its ignores by hand (the installer warns). The default branch is read from the `origin` remote; pass `--default-branch` if the warning says it was not found.
 
-**One person cannot do this alone.** With code-owner review required for admins, the author of an install or update PR cannot approve it: there must be a second code owner. A later push to the install PR also starts a `run` job that fails with "factory.yaml is missing on the default branch"; it is not a required check.
+**One person cannot do this alone.** With code-owner review required for admins, the author of an install or update PR cannot approve it: there must be a second code owner. A locally run change opens its pull request as the member who ran it, so that member cannot approve it as code owner: another code owner must review it. A later push to the install PR also starts a `run` job that fails with "factory.yaml is missing on the default branch"; it is not a required check.
 
 Commit everything on a branch and open a PR that the code owner reviews; merge it into the default branch (the workflow reads `factory.yaml` and `.factory/factory.mjs` from the default branch).
 
@@ -212,7 +213,9 @@ In `factory.yaml` on the default branch, list the harnesses members may use:
 localHarnesses: [claude-code]
 ```
 
-Allowed values: `claude-code`, `copilot`, `opencode`. The first one is the default for `factory run`. A team with no model credential in GitHub sets `agents: []` and lists at least one local harness. Then every change is run locally: CI never starts an agent. Re-run the factory install after changing `agents`. Run `node .factory/factory.mjs validate-config` to check the file.
+Allowed values: `claude-code`, `copilot`, `opencode`. The first one is the default for `factory run`. A team with no model credential in GitHub sets `agents: []` and lists at least one local harness. Then every change is run locally: CI never starts an agent. Re-run the factory install after changing `agents`.
+
+`localModel` sets the model local runs use, for example `localModel: claude-haiku-5-5`. Without it (and without a `model` on an `agents` entry for the same harness) the harness runs with your own default model, which may be an expensive one for every stage. Set a small model to save licence usage. `factory run --model <id>` overrides it for one run. Order: `--model`, then `localModel`, then the `model` of the `agents` entry for the same harness, then the harness's default. The model is recorded in `meta.json` (`localRun.model`). Create the label once: `gh label create factory:local --repo <owner>/<repo>`. Run `node .factory/factory.mjs validate-config` to check the file.
 
 ### Run a change
 
@@ -221,6 +224,7 @@ In a checkout of the repository, on a current copy of the default branch:
 ```
 node .factory/factory.mjs run --issue 12
 node .factory/factory.mjs run issue-12 --harness opencode --timeout 45 --keep
+node .factory/factory.mjs run --issue 12 --model claude-haiku-5-5
 ```
 
 The command runs the next agent stage of the change (spec, plan, build or verify) in a throwaway worktree, then commits the evidence and pushes `factory/<id>` as you. It opens the pull request after the spec. `--keep` leaves the worktree. `--timeout` is in minutes (30 by default). `docs/cli.md` lists all options.

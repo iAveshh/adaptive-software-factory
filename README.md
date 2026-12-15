@@ -122,6 +122,7 @@ gh label create factory --repo <owner>/<repo>
 gh label create factory:spec-approved --repo <owner>/<repo>
 gh label create factory:plan-approved --repo <owner>/<repo>
 gh label create factory:deploy-approved --repo <owner>/<repo>
+gh label create factory:local --repo <owner>/<repo>   # only needed with localHarnesses
 ```
 
 (`factory:deploy-approved` is only needed with `deploy.approval: label`. Use your sign-in's secret name; the installer prints it.)

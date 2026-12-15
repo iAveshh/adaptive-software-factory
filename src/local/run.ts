@@ -26,6 +26,8 @@ export interface RunOptions {
   changeId: string;
   /** Harness id; default localHarnesses[0]. */
   harness?: string;
+  /** Model for the harness; overrides localModel and the agents entry. */
+  model?: string;
   /** Keep the worktree after a successful run. */
   keep: boolean;
   /** owner/name of the GitHub repository. */
@@ -135,7 +137,7 @@ const spawnStreaming: SpawnHarness = (cmd, args, o) =>
   });
 
 /** Opens the change's pull request and labels it factory:local; resolves to its number. */
-async function openPr(gh: LocalGithubClient, branch: string, base: string, id: string, issueNumber: number | null): Promise<number> {
+async function openPr(gh: LocalGithubClient, branch: string, base: string, id: string, issueNumber: number | null, repo: string): Promise<number> {
   let n: number;
   try {
     n = await gh.openPr({
@@ -148,7 +150,7 @@ async function openPr(gh: LocalGithubClient, branch: string, base: string, id: s
   try {
     await gh.addLabel(n, 'factory:local');
   } catch (e) {
-    throw new Stop(`could not add the label factory:local to #${n}: ${firstLine(e)}`);
+    throw new Stop(`could not add the label factory:local to #${n}: ${firstLine(e)}. Create it once with: gh label create factory:local --repo ${repo}`);
   }
   return n;
 }
@@ -310,7 +312,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     let pr = await d.gh.prForBranch(branch);
     // A pushed spec always has its pull request (an earlier run may have pushed it and then failed to open one).
     if (pr === null && startRemote !== null && (await wt(['ls-tree', '--name-only', start, '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
-      pr = await openPr(d.gh, branch, defaultBranch, id, issueNumber);
+      pr = await openPr(d.gh, branch, defaultBranch, id, issueNumber, o.repo);
     }
     let st: Awaited<ReturnType<typeof localStage>>;
     try {
@@ -332,7 +334,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       try {
         await d.gh.addLabel(n, 'factory:local');
       } catch (e) {
-        throw new Stop(`could not add the label factory:local to #${n}: ${firstLine(e)}`);
+        throw new Stop(`could not add the label factory:local to #${n}: ${firstLine(e)}. Create it once with: gh label create factory:local --repo ${o.repo}`);
       }
     }
 
@@ -345,7 +347,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const before = await protectedSig(wt, path, 'HEAD');
 
     // 9. The agent.
-    const model = config.agents.find((a) => a.harness === adapter.id)?.model;
+    const model = o.model ?? config.localModel ?? config.agents.find((a) => a.harness === adapter.id)?.model;
     const prefixes = stackCommandPrefixes(config);
     const prompt = stagePrompt({ skill, changeId: id, stage: st.stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true });
     const h = adapter.headless(prompt, {
@@ -443,7 +445,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // 13. The pull request, once a spec is on the branch (idempotent: only when there is none).
     if (pr === null && (await hw(['ls-tree', '--name-only', 'HEAD', '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
       try {
-        await openPr(d.gh, branch, defaultBranch, id, issueNumber);
+        await openPr(d.gh, branch, defaultBranch, id, issueNumber, o.repo);
       } catch (e) {
         throw new Stop(`Pushed ${st.stage} for ${id}, but ${firstLine(e)}. Run again to open it.`);
       }

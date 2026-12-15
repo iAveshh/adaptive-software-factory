@@ -246,6 +246,12 @@ describe('localHarnesses, and agents may be empty', () => {
     expect(() => parse({ agents: [] })).toThrow(/agents may be empty only when localHarnesses names at least one harness/);
     expect(() => parse({ agents: [], localHarnesses: [] })).toThrow(/agents may be empty only when localHarnesses/);
   });
+  it('accepts localModel and refuses a bad one', () => {
+    expect(parse({ agents: [], localHarnesses: ['claude-code'], localModel: 'claude-haiku-5-5' }).localModel).toBe('claude-haiku-5-5');
+    expect(parse({ agents: [], localHarnesses: ['claude-code'] }).localModel).toBeUndefined();
+    expect(errors({ agents: [], localHarnesses: ['claude-code'], localModel: 'a b; rm' })).toMatch(/localModel: must be a model id/);
+    expect(errors({ agents: [], localHarnesses: ['claude-code'], localModel: '-x' })).toMatch(/localModel/);
+  });
   it('refuses an unknown or duplicate local harness', () => {
     expect(errors({ agents: [], localHarnesses: ['cursor'] })).toMatch(/localHarnesses\.0/);
     expect(errors({ agents: [], localHarnesses: ['claude-code', 'claude-code'] })).toMatch(/localHarnesses\.1: .*twice/);

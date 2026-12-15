@@ -57,6 +57,7 @@ Limits:
 - The `gh` and push denials are harness permission rules on the agent's own tool calls only. Allowed project commands (`npm test`, say) run code the agent wrote with the member's access: it can push, and it can call `gh` with the member's login to add `factory:spec-approved`, `factory:plan-approved` or `factory:deploy-approved`, which CI counts (the member has write access). A container does not contain this, because `factory run` itself needs `gh` and git credentials inside it. For the low and medium tiers the gates of a local change then rest on the member alone. Teams using local runs should use `deploy.approval: environment` and, for the high tier, a second reviewer (already required).
 - OpenCode in local mode relies on `OPENCODE_CONFIG_CONTENT` to deny push (UNVERIFIED, `oc-config-content`). When OpenCode is also the CI agent, its installed `opencode.json` allows push. A push to another branch is not caught.
 - With `auth: copilot-org`, the job-level `copilot-requests` permission still applies to local changes.
+- A locally run change opens its pull request as the member who ran it, so that member cannot approve it as code owner: another code owner must review it.
 - A person with write access can still forge CI-looking records (existing limit).
 - It is not verified on real GitHub that the agent step's `env:` expression sees `FACTORY_LOCAL` set by an earlier step through `GITHUB_ENV`. If it does not, the step receives the credential and refuses, so local changes fail closed (runbook row L7).
 
