@@ -37,8 +37,8 @@ describe('bundled status app', () => {
       const html = (res.contents[0] as { text: string }).text;
       expect(html.startsWith('<!doctype html>')).toBe(true);
       expect(html).toContain('id="factory-status"');
-      expect(html).toMatch(/class="[^"]*\bboard\b|\.board\b|'board'/);
-      expect(html).toMatch(/class="[^"]*\bchip\b|\.chip\b|'chip'/);
+      expect(html).toMatch(/class:"[^"]*\bboard\b/);
+      expect(html).toMatch(/class:"[^"]*\bchip\b/);
       expect(html).not.toMatch(/<script[^>]*\ssrc=/i);
       expect(html).not.toMatch(/<link[^>]*href="http/i);
       expect(html).not.toContain('View not bundled');

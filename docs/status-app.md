@@ -22,7 +22,7 @@ Three tools give the model its answers and show a card:
 
 `factory_change` shows one change's card and its stage timeline. A fifth tool, `factory_poll`, is for the card only. It refreshes the view and carries the agent lines. The model does not use it.
 
-On the board, a running change has a stage bar that grows and a live timer. A toast appears when a change starts waiting for you. Click a chip or row to open its stage timeline.
+On the board, a running change has a stage bar that grows and a live timer. Toasts (one at a time, 2.5 s) report a stage finishing, a change waiting on you, a failure or a merge. Click a chip or row to open its stage timeline.
 
 Agent lines (what the agent is doing now) are live for local runs only (`factory run`). CI runs show live timers only. Agent lines never reach the model: only the card sees them.
 
