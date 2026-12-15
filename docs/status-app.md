@@ -16,13 +16,13 @@ The app is built and tested offline. The live board is on branch live-board. It 
 
 Three tools give the model its answers and show a card:
 
-- `factory_overview`: the full board. Health figures, in-flight changes, waiting changes and recently merged changes.
+- `factory_overview`: the full board. Health figures, the stage lane, in-flight rows (waiting changes among them) and recently merged changes.
 - `factory_in_flight`: chips for the changes in flight. Yours come first.
 - `factory_waiting`: chips for the changes waiting for a human.
 
 `factory_change` shows one change's card and its stage timeline. A fifth tool, `factory_poll`, is for the card only. It refreshes the view and carries the agent lines. The model does not use it.
 
-On the board, a running change has a stage bar that grows and a live timer. Toasts (one at a time, 2.5 s) report a stage finishing, a change waiting on you, a failure or a merge. Click a chip or row to open its stage timeline.
+On the board, a running change has a stage bar that grows and a live timer. Toasts (one at a time, 2.5 s) report a stage finishing, a change waiting on you, a failure, or a pull request merged or closed without merging. The chips re-sort as changes move: yours and waiting first. A review counts as yours when you are one of the repository's reviewers, and stops counting once it leaves review. Click a chip or row to open its stage timeline.
 
 Agent lines (what the agent is doing now) are live for local runs only (`factory run`). CI runs show live timers only. Agent lines never reach the model: only the card sees them.
 
