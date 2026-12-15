@@ -35,6 +35,36 @@ describe('GhCliClient', () => {
     expect(calls[0]).toEqual({ cmd: 'gh', args: ['api', 'repos/o/r/issues/7/events', '--paginate', '--slurp'] });
   });
 
+  it('addLabel uses gh issue edit --add-label (issues and pull requests alike)', async () => {
+    const { run, calls } = fake('');
+    await new GhCliClient(run, 'o/r').addLabel(5, 'factory:local');
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['issue', 'edit', '5', '--repo', 'o/r', '--add-label', 'factory:local'] });
+  });
+
+  it('issueText reads title, body and author login', async () => {
+    const { run, calls } = fake(JSON.stringify({ title: 'T', body: null, author: { login: 'al' } }));
+    expect(await new GhCliClient(run, 'o/r').issueText(5)).toEqual({ title: 'T', body: '', author: 'al' });
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['issue', 'view', '5', '--repo', 'o/r', '--json', 'title,body,author'] });
+    const { run: r2 } = fake(JSON.stringify({ title: 'T', body: 'b', author: null }));
+    expect((await new GhCliClient(r2, 'o/r').issueText(5)).author).toBe('unknown');
+  });
+
+  it('openPr uses gh pr create and returns the number from the URL it prints', async () => {
+    const { run, calls } = fake('https://github.com/o/r/pull/42\n');
+    expect(await new GhCliClient(run, 'o/r').openPr({ head: 'factory/x', base: 'main', title: 'T', body: 'B' })).toBe(42);
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'create', '--repo', 'o/r', '--head', 'factory/x', '--base', 'main', '--title', 'T', '--body', 'B'] });
+    const { run: bad } = fake('no url');
+    await expect(new GhCliClient(bad, 'o/r').openPr({ head: 'h', base: 'b', title: 't', body: 'b' })).rejects.toThrow();
+  });
+
+  it('prForBranch uses gh pr list --head --state open; null when there is none', async () => {
+    const { run, calls } = fake(JSON.stringify([{ number: 9 }]));
+    expect(await new GhCliClient(run, 'o/r').prForBranch('factory/x')).toBe(9);
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'list', '--repo', 'o/r', '--head', 'factory/x', '--state', 'open', '--json', 'number'] });
+    const { run: none } = fake('[]');
+    expect(await new GhCliClient(none, 'o/r').prForBranch('factory/x')).toBeNull();
+  });
+
   it('changedPaths uses gh pr diff --name-only', async () => {
     const { run, calls } = fake('a.ts\nb/c.ts\n');
     expect(await new GhCliClient(run, 'o/r').changedPaths(3)).toEqual(['a.ts', 'b/c.ts']);

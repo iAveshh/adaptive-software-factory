@@ -30,6 +30,17 @@ export interface GithubClient {
   environmentHasReviewers(name: string): Promise<boolean>;
 }
 
+/** What a local run (`factory run`) needs on top: labels, the ticket text and the pull request of the branch. */
+export interface LocalGithubClient extends GithubClient {
+  /** Adds a label to an issue or a pull request. */
+  addLabel(n: number, label: string): Promise<void>;
+  issueText(n: number): Promise<{ title: string; body: string; author: string }>;
+  /** Opens a pull request; resolves to its number. */
+  openPr(o: { head: string; base: string; title: string; body: string }): Promise<number>;
+  /** The open pull request whose head is `branch`, or null. */
+  prForBranch(branch: string): Promise<number | null>;
+}
+
 /** Marker of the workflow's durable approval revocation comment (see docs/workflow.md, layer 5). */
 export const REVOKE_MARKER = '<!-- factory:revoke-approvals -->';
 /** The login of the workflow's own comments and pushes. */
@@ -54,8 +65,12 @@ export interface Review {
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
  *   revocations:  gh api repos/<repo>/issues/<n>/comments --paginate --slurp
  *   environmentHasReviewers: gh api repos/<repo>/environments/<name>   (name percent-encoded)
+ *   addLabel:     gh issue edit <n> --repo <repo> --add-label <label>   (works for pull requests too)
+ *   issueText:    gh issue view <n> --repo <repo> --json title,body,author
+ *   openPr:       gh pr create --repo <repo> --head <h> --base <b> --title <t> --body <body>
+ *   prForBranch:  gh pr list --repo <repo> --head <branch> --state open --json number
  */
-export class GhCliClient implements GithubClient {
+export class GhCliClient implements LocalGithubClient {
   constructor(
     private readonly run: CommandRunner,
     private readonly repo: string,
@@ -114,6 +129,34 @@ export class GhCliClient implements GithubClient {
 
   async comment(pr: number, body: string): Promise<void> {
     await this.gh(['pr', 'comment', String(pr), '--repo', this.repo, '--body', body]);
+  }
+
+  async addLabel(n: number, label: string): Promise<void> {
+    await this.gh(['issue', 'edit', String(n), '--repo', this.repo, '--add-label', label]);
+  }
+
+  async issueText(n: number): Promise<{ title: string; body: string; author: string }> {
+    const o = JSON.parse(await this.gh(['issue', 'view', String(n), '--repo', this.repo, '--json', 'title,body,author'])) as {
+      title?: unknown; body?: unknown; author?: { login?: unknown } | null;
+    } | null;
+    return {
+      title: typeof o?.title === 'string' ? o.title : '',
+      body: typeof o?.body === 'string' ? o.body : '',
+      author: typeof o?.author?.login === 'string' ? o.author.login : 'unknown',
+    };
+  }
+
+  async openPr(o: { head: string; base: string; title: string; body: string }): Promise<number> {
+    const out = await this.gh(['pr', 'create', '--repo', this.repo, '--head', o.head, '--base', o.base, '--title', o.title, '--body', o.body]);
+    const m = /\/pull\/([0-9]+)\s*$/.exec(out.trim());
+    if (!m) throw new Error(`gh pr create printed no pull request URL: ${scrubSecrets(out).slice(0, 200)}`);
+    return Number(m[1]);
+  }
+
+  async prForBranch(branch: string): Promise<number | null> {
+    const list = JSON.parse(await this.gh(['pr', 'list', '--repo', this.repo, '--head', branch, '--state', 'open', '--json', 'number'])) as { number?: unknown }[];
+    const n = Array.isArray(list) ? list[0]?.number : undefined;
+    return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null;
   }
 
   /** Fails (throws) when the comments cannot be read: the caller must fail closed, never assume "none". */

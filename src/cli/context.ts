@@ -41,6 +41,23 @@ export function parse(argv: string[], options: OptSpec): Record<string, string |
   }
 }
 
+/** As parse, for a command that takes at most one positional argument (`factory run <change-id>`). */
+export function parseWithPositional(argv: string[], options: OptSpec): { values: Record<string, string | boolean | undefined>; positional: string | undefined } {
+  try {
+    const { values, positionals } = parseArgs({
+      args: argv,
+      options: { config: { type: 'string' }, ...options },
+      allowPositionals: true,
+      strict: true,
+    });
+    if (positionals.length > 1) throw new UsageError(`unexpected argument: ${positionals[1]}`);
+    return { values: values as Record<string, string | boolean | undefined>, positional: positionals[0] };
+  } catch (e) {
+    if (e instanceof UsageError) throw e;
+    throw new UsageError((e as Error).message);
+  }
+}
+
 export function required(values: Record<string, unknown>, name: string): string {
   const v = values[name];
   if (typeof v !== 'string' || v === '') throw new UsageError(`--${name} is required`);

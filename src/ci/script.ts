@@ -5,6 +5,7 @@
  * reaches a script through the step's `env:` and is used only as a quoted shell variable, so ticket titles,
  * branch names and comment text can never become shell code.
  */
+import { projectCommandsText, promptText } from '../local/prompt.js';
 
 /**
  * Every workflow-level CLI call uses this copy, extracted from the DEFAULT branch by the config step. The in-tree
@@ -411,9 +412,18 @@ const REPORT_ERROR = String.raw`const t=require("fs").readFileSync(process.argv[
  */
 const REPORT_ACTIONS = String.raw`const t=require("fs").readFileSync(process.argv[1],"utf8");let o;try{o=[JSON.parse(t)]}catch{o=t.split("\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));const what=(i)=>i?i.command||i.path||i.filePath||i.file_path||i.name||JSON.stringify(i):"";const c=[];let last="";for(const x of o){const p=x.part;if(x.type==="tool_use"&&p&&p.state)c.push(p.tool+" "+p.state.status+" "+what(p.state.input)+(p.state.error?" -> "+p.state.error:""));if(x.type==="text"&&p&&p.text)last=p.text;for(const d of x.permission_denials||[])c.push(d.tool_name+" refused "+what(d.tool_input));if(typeof x.result==="string")last=x.result}for(const l of c.slice(-40))say(l);say("said: "+(last||"nothing"))`;
 
+/**
+ * The stage prompt as the shell renders it (inside double quotes): the same text as stagePrompt (src/local/prompt.ts),
+ * with shell expansions for the values. test/local-run.test.ts renders both for the same inputs.
+ */
+const SHELL_PROMPT = promptText({
+  skill: '$skill', changeId: '$ID', stage: '$stage', pr: '${PR:-none}', tier: '$TIER', facts: '$FACTS', projectCommands: '$PROJECT_COMMANDS',
+});
+if (/["`\\]/.test(SHELL_PROMPT)) throw new Error('the stage prompt may not hold a double quote, backtick or backslash');
+
 function prelude(command: string, head = '', projectCommands: string[] = [], transient: readonly string[] = []): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
-  const commands = shellQuote(projectCommands.map((c) => JSON.stringify(c)).join(', '));
+  const commands = shellQuote(projectCommandsText(projectCommands));
   return `set -euo pipefail
 PROJECT_COMMANDS=${commands}
 ${head}${TRUSTED_TOOLS}# env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
@@ -1394,7 +1404,7 @@ run_harness() {
   guard_before || return 1
   work_open || return 1
   export FACTORY_STAGE="$stage"
-  FACTORY_PROMPT="Run the $skill skill for change $ID. Stage: $stage. Do this stage, then end. Never wait, poll or schedule anything: a person's approval starts a new run. Pull request: \${PR:-none}. Tier: $TIER. Ticket file: factory-work/ticket.md. Put temporary and draft files in factory-work/ (removed after the run). Facts: $FACTS. Shell rules: only listed commands are allowed. Run one command per shell call, as the skill writes it, with no ; && || or pipes, and read files with your file tools. A denied call means that command line is not allowed; it does not mean the shell is unavailable, so run the allowed commands one at a time. Apart from the git, gh and factory CLI commands the skill writes, the only project commands you may run are: $PROJECT_COMMANDS. The plan and the build must not rely on any other project command, such as another package script or tool."
+  FACTORY_PROMPT="${SHELL_PROMPT}"
   # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
   rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.

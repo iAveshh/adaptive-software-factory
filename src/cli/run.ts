@@ -1,0 +1,50 @@
+import { resolve } from 'node:path';
+import { GhCliClient } from '../github/client.js';
+import { gitRunner, runLocal } from '../local/run.js';
+import { parseWithPositional, UsageError } from './context.js';
+import { spawnRunner } from './runner.js';
+
+/** owner/name from a GitHub remote URL (https or ssh); null for anything else. */
+export function repoFromUrl(url: string): string | null {
+  const m = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
+  return m ? m[1]! : null;
+}
+
+/** `factory run <change-id>` or `factory run --issue <n>`, options --harness, --keep, --repo. */
+export async function runCmd(argv: string[]): Promise<number> {
+  const { values: v, positional } = parseWithPositional(argv, {
+    issue: { type: 'string' },
+    harness: { type: 'string' },
+    keep: { type: 'boolean' },
+    repo: { type: 'string' },
+  });
+  let changeId: string;
+  if (typeof v['issue'] === 'string') {
+    if (positional !== undefined) throw new UsageError('give either a change id or --issue, not both');
+    if (!/^[1-9][0-9]*$/.test(v['issue'])) throw new UsageError('--issue must be a positive integer');
+    changeId = `issue-${v['issue']}`;
+  } else {
+    if (positional === undefined) throw new UsageError('usage: factory run <change-id> | --issue <n> [--harness <id>] [--keep] [--repo <owner/name>]');
+    changeId = positional;
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(changeId) || changeId.endsWith('.lock') || changeId.includes('..')) throw new UsageError(`invalid change id "${changeId}"`);
+  let repo = typeof v['repo'] === 'string' ? v['repo'] : null;
+  if (repo === null) {
+    const url = await gitRunner(process.cwd())(['remote', 'get-url', 'origin']).catch(() => '');
+    repo = repoFromUrl(url);
+    if (repo === null) throw new UsageError('origin is not a GitHub repository: give --repo <owner/name>');
+  }
+  let gh: GhCliClient;
+  try {
+    gh = new GhCliClient(spawnRunner, repo);
+  } catch (e) {
+    throw new UsageError((e as Error).message);
+  }
+  return runLocal(
+    {
+      changeId, repo, cwd: process.cwd(), keep: v['keep'] === true, selfPath: resolve(process.argv[1] ?? ''),
+      ...(typeof v['harness'] === 'string' ? { harness: v['harness'] } : {}),
+    },
+    { gh },
+  );
+}

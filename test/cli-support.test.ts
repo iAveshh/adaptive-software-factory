@@ -13,7 +13,29 @@ describe('version', () => {
 
 describe('SUBCOMMANDS', () => {
   it('lists all commands', () => {
-    expect([...SUBCOMMANDS]).toEqual(['validate-config', 'classify', 'next-stage', 'evidence init', 'evidence write', 'evidence verify', 'evidence raise-tier', 'checkpoint record', 'checkpoint check', 'deploy', 'hook stop', 'hook pre-deploy', 'facts', 'cost record', 'third-party check', 'install', 'run-tests', 'deploy-gate', 'sign-in-check']);
+    expect([...SUBCOMMANDS]).toEqual(['validate-config', 'classify', 'next-stage', 'evidence init', 'evidence write', 'evidence verify', 'evidence raise-tier', 'checkpoint record', 'checkpoint check', 'deploy', 'hook stop', 'hook pre-deploy', 'facts', 'cost record', 'third-party check', 'install', 'run-tests', 'deploy-gate', 'sign-in-check', 'run']);
+  });
+});
+
+describe('parse positionals', () => {
+  it('rejects a positional unless the command takes one; run takes exactly one', async () => {
+    const { parse, parseWithPositional, UsageError } = await import('../src/cli/context.js');
+    expect(() => parse(['x'], {})).toThrow(UsageError);
+    expect(parseWithPositional(['issue-1', '--keep'], { keep: { type: 'boolean' } })).toEqual({ values: { keep: true }, positional: 'issue-1' });
+    expect(parseWithPositional(['--keep'], { keep: { type: 'boolean' } })).toEqual({ values: { keep: true }, positional: undefined });
+    expect(() => parseWithPositional(['a', 'b'], {})).toThrow('unexpected argument: b');
+  });
+});
+
+describe('factory run --repo default', () => {
+  it('reads owner/name from a GitHub origin URL only', async () => {
+    const { repoFromUrl } = await import('../src/cli/run.js');
+    expect(repoFromUrl('https://github.com/o/r.git')).toBe('o/r');
+    expect(repoFromUrl('https://github.com/o/r')).toBe('o/r');
+    expect(repoFromUrl('git@github.com:o/my.repo.git')).toBe('o/my.repo');
+    expect(repoFromUrl('ssh://git@github.com/o/r.git')).toBe('o/r');
+    expect(repoFromUrl('/tmp/origin.git')).toBeNull();
+    expect(repoFromUrl('https://evil.example/github.com/o/r')).toBeNull();
   });
 });
 

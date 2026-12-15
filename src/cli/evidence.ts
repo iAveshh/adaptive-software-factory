@@ -28,7 +28,7 @@ export function validateEvidenceName(name: string): string {
  * The agent that runs and how it signs in, as meta.json records it (never a secret name or URL). With no CI agent the
  * CI-written meta.json records harness and auth as null (a local run writes its own).
  */
-function signIn(cfg: FactoryConfig): { harness: Harness | null; auth: AuthKind | null; model?: string } {
+export function metaSignIn(cfg: FactoryConfig): { harness: Harness | null; auth: AuthKind | null; model?: string } {
   if (!hasCiAgent(cfg)) return { harness: null, auth: null };
   const a = cfg.agents[0]!;
   return { harness: a.harness, auth: a.auth, ...(a.model === undefined ? {} : { model: a.model }) };
@@ -45,7 +45,7 @@ export async function evidenceInit(argv: string[]): Promise<number> {
   }
   createEvidenceFolder(resolve(base), folder.changeId, {
     factoryVersion: FACTORY_VERSION,
-    ...signIn(cfg),
+    ...metaSignIn(cfg),
     tier,
     gates: requiredGates(cfg, tier),
   });
@@ -103,7 +103,7 @@ export async function evidenceRaiseTier(argv: string[]): Promise<number> {
   }
   const meta = {
     factoryVersion: typeof old['factoryVersion'] === 'string' ? old['factoryVersion'] : FACTORY_VERSION,
-    ...signIn(cfg),
+    ...metaSignIn(cfg),
     tier,
     gates: requiredGates(cfg, tier),
   };
