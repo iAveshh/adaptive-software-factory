@@ -87,7 +87,7 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | REST review `commit_id` field (`gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp`) and fetching a review commit by SHA | `src/github/client.ts` (`reviews`), `docs/workflow.md` ("Verified code", point 4) | 0.xvi | |
 | OpenRouter sign-in variables for Claude Code | ids `cc-openrouter`; `src/harness/claude-code.ts` (ciAuth) | 0.xvii | |
 | `gh pr edit --remove-label` errors on a label the repository does not have | ids `cc-unknown-label`; `src/ci/script.ts` (`revoke_approvals`) | 0.xxi | |
-| the agent step's `env:` expression sees `FACTORY_LOCAL` set by an earlier step through `GITHUB_ENV` (no source tag; docs only) | `docs/status.md`, `docs/workflow.md` ("Local runs"), `src/ci/workflow.ts` | L6 | |
+| the agent step's `env:` expression sees `FACTORY_LOCAL` set by an earlier step through `GITHUB_ENV` (no source tag; docs only) | `docs/status.md`, `docs/workflow.md` ("Local runs"), `src/ci/workflow.ts` | L7 | |
 
 Tag convention: every `UNVERIFIED` in `src/**/*.ts` is written `UNVERIFIED(<id>[, <id>])`; each id must appear in a row of this table (claude ids `cc-*`) or of the Phase 1b table (copilot ids `cp-*`). `test/acceptance-runbook.test.ts` enforces it, so a new unverified assumption cannot be added to the code without a runbook row.
 
@@ -115,9 +115,10 @@ Each step: perform, compare with the expected column, tick the box, record in `p
 | L2 | Local build. Add `factory:spec-approved`, run L1's command again (plan), add `factory:plan-approved`, run it again (build) | Each push is checked by CI without an agent; after the build CI runs the trusted tests and writes `test-result.json`; before the build run CI posts one `<!-- factory:local-ready -->` comment per tip | [ ] |
 | L3 | Local verify and deploy. Run the command again (verify), approve the deploy as in step e | CI records the verified code for the verified commit and deploys; no model secret is set in the repository or the job's agent step; `deploy.json` success | [ ] |
 | L4 | Protected-path refusal. During a local run (or in the kept worktree with a stub agent) change `.github/workflows/factory.yml`, committed or not | The command refuses, names the file, pushes nothing and keeps the worktree; the remote branch is unchanged | [ ] |
-| L5 | Second push refused. After L1 push a commit to `factory/issue-<n>` from another clone while `factory run` is running, then (separately) push a protected-path change to the branch by hand and comment `/factory` | The run refuses with "changed on GitHub during the run" and overwrites nothing; for the manual push CI names the protected files, fails and does not rewind the branch | [ ] |
-| L6 | CI empty-credential expression. With the secret of the sign-in set and a change labelled `factory:local`, read the run job's agent step log and env | The agent step receives an empty credential and runs no agent. If it receives the credential instead, the step must refuse (the change fails closed): record which happened | [ ] |
+| L5 | Push during the run. Start `factory run --issue <n>` and, while the agent runs, push a commit to `factory/issue-<n>` from another clone | The run refuses with "changed on GitHub during the run", pushes nothing and overwrites nothing | [ ] |
+| L6 | Manual protected-path push. Push a change to `.github/workflows/factory.yml` to `factory/issue-<n>` by hand and comment `/factory` | CI names the protected files, fails, and does not rewind the branch | [ ] |
+| L7 | CI empty-credential expression. With the secret of the sign-in set and a change labelled `factory:local`, read the run job's agent step log and env | The agent step receives an empty credential and runs no agent. If it receives the credential instead, the step must refuse (the change fails closed): record which happened | [ ] |
 
 ## Completion
 
-The Phase 1 acceptance is complete when step 0 is fully recorded, steps a to j, k1 and k2 are ticked, and `phase1-results.md` lists every defect with its fix commit. Remove `NOT YET EXECUTED` from the results file only then.
+The Phase 1 acceptance is complete when step 0 is fully recorded, steps a to j, k1, k2 and L1 to L7 are ticked, and `phase1-results.md` lists every defect with its fix commit. Remove `NOT YET EXECUTED` from the results file only then.

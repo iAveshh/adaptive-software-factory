@@ -57,7 +57,7 @@ Limits:
 - OpenCode in local mode relies on `OPENCODE_CONFIG_CONTENT` to deny push (UNVERIFIED, `oc-config-content`). When OpenCode is also the CI agent, its installed `opencode.json` allows push. A push to another branch is not caught.
 - With `auth: copilot-org`, the job-level `copilot-requests` permission still applies to local changes.
 - A person with write access can still forge CI-looking records (existing limit).
-- It is not verified on real GitHub that the agent step's `env:` expression sees `FACTORY_LOCAL` set by an earlier step through `GITHUB_ENV`. If it does not, the step receives the credential and refuses, so local changes fail closed (runbook row L6).
+- It is not verified on real GitHub that the agent step's `env:` expression sees `FACTORY_LOCAL` set by an earlier step through `GITHUB_ENV`. If it does not, the step receives the credential and refuses, so local changes fail closed (runbook row L7).
 
 ## OpenCode adapter
 

@@ -250,9 +250,10 @@ After the run the factory pushes nothing, and keeps the worktree, when:
 - the git configuration, includes, replace refs or grafts changed;
 - a verification line was forged in a commit;
 - history was rewritten;
+- the agent run failed (non-zero exit or an error in its output);
 - the timeout passed.
 
-CI refuses a second push over a local run: it never rewinds a local change, because every commit on its branch is a person's push. A deploy of a local change is refused unless the pre-deploy check passed.
+CI never rewinds a local change, because every commit on its branch is a person's push: it names the protected files, fails and leaves the branch. A deploy of a local change is refused unless the pre-deploy check passed.
 
 ### Limits
 
@@ -262,7 +263,7 @@ CI refuses a second push over a local run: it never rewinds a local change, beca
 - With `auth: copilot-org`, the job-level `copilot-requests` permission still applies to local changes.
 - A person with write access can still forge records that look like CI's. This limit existed before local runs.
 - Claude shows no live progress during a local run. The output appears when it finishes.
-- For a local change CI gives the agent step an empty credential (`env.FACTORY_LOCAL != '1' && secrets.X || ''`) and stops if a credential arrives anyway. It is not verified on real GitHub that this expression sees `FACTORY_LOCAL`, which an earlier step sets through `GITHUB_ENV`. If it does not, local changes fail closed: CI refuses them. Runbook row L6.
+- For a local change CI gives the agent step an empty credential (`env.FACTORY_LOCAL != '1' && secrets.X || ''`) and stops if a credential arrives anyway. It is not verified on real GitHub that this expression sees `FACTORY_LOCAL`, which an earlier step sets through `GITHUB_ENV`. If it does not, local changes fail closed: CI refuses them. Runbook row L7.
 
 ## Phase 1 scope
 

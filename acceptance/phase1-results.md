@@ -35,6 +35,13 @@ Not exercised: high tier, the scheduled health job, `copilot`, `claude-licence`,
 | j high-tier path (ticket 03) | | 2026-12-13, issue 21 / PR 22 (ticket 03, `label` mode): tier `medium` at spec and plan, `high` after the build touched `src/auth/**`; stopped at `await-review` with the reviewer requested; after an approving review and `/factory` it stopped at `await-deploy-approval` with no deploy; the label then deployed (`deploy.json` success, commit 24b2c20). Acceptance check: `ACCEPTANCE: PASS`, cost 0.121437. The review and labels were submitted by Claude with the owner's account on the owner's instruction, so no person read the code. Open: the plan gates only the write routes, spec criterion 10 says every non-GET/HEAD/OPTIONS method | Pass | https://github.com/iAveshh/factory-acceptance/pull/22 |
 | k1 guard before agent (no rewind) | | 2026-12-13: PR 14 changed `.github/workflows/factory.yml`, labelled spec-approved. The run failed with the comment "Factory stopped: protected files differ from the default branch. The agent was not run."; no agent output, no `cost.json`, branch tip unchanged (de641f5), `deploy` skipped. The label was added by Claude on the owner's instruction | Pass | https://github.com/iAveshh/factory-acceptance/actions/runs/49086371792 |
 | k2 guard after agent (rewind; local tests / optional real run) | | 2026-12-14, issue 27 (`claude-haiku-5-5`), with `factory/issue-27` already at ed10982: while the `draft-spec` agent ran, a commit appending a line to `.github/workflows/factory.yml` was pushed to the branch from outside (a real agent is denied that edit, so the push stands in for it). The run failed with `protected files or git state were modified during the run; rewinding`, listed the dropped commit 611f9ca, and the branch was back at ed10982. No PR, no deploy. The spec and the run's cost went with the rewind. With no PR the reason appeared only in the Actions log, not on the issue | Pass | https://github.com/iAveshh/factory-acceptance/actions/runs/49307919867 |
+| L1 local draft-spec | | | | |
+| L2 local build | | | | |
+| L3 local verify and deploy | | | | |
+| L4 protected-path refusal | | | | |
+| L5 push during the run | | | | |
+| L6 manual protected-path push | | | | |
+| L7 CI empty-credential expression | | | | |
 
 ## Defects found
 
@@ -51,12 +58,6 @@ Not exercised: high tier, the scheduled health job, `copilot`, `claude-licence`,
 | 9 | d | The cost of a failed run was not recorded | Major | `cost record` adds it, then refuses |
 | 10 | - | `factory-intake`, `factory-plan` and `factory-build` told the agent to record a reviewer checkpoint with `--advisor-error`, which the CLI rejects | Major | skills now record the two steps separately |
 | 11 | - | GitHub warned that the pinned actions run on the deprecated Node 20 | Minor | pins moved to v7 (confirmed on the second run, step 0.xxii) |
-| L1 local run | | | | |
-| L2 local run | | | | |
-| L3 local run | | | | |
-| L4 local run | | | | |
-| L5 local run | | | | |
-| L6 local run | | | | |
 
 Defects 7 to 11 are fixed in the commits after `fdb6a8d`. The second run (below) exercised the fixes for 7, 8, 10 and 11; the fix for 9 is covered by local tests only, because no run failed.
 
