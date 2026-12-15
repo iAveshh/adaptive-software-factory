@@ -24,6 +24,7 @@ export type ProgressRecord = z.infer<typeof ProgressRecordSchema>;
 
 const MAX_LINE = 160;
 const WRITE_INTERVAL_MS = 1000;
+const KEEPALIVE_MS = 30_000;
 const RUNNING_STALE_MS = 120_000;
 const ENDED_KEEP_MS = 24 * 3600_000;
 
@@ -43,11 +44,13 @@ const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
 
-/** One printable line of a harness's output: escapes and control characters removed, first line only, trimmed, capped. */
+/** One printable line of a harness's output: escapes and control characters removed, first non-empty line only, trimmed, capped. */
 export function cleanLine(text: string): string | null {
-  const first = text.replace(ANSI, '').split('\n')[0] ?? '';
-  const cleaned = first.replace(CONTROL, '').trim().slice(0, MAX_LINE);
-  return cleaned === '' ? null : cleaned;
+  for (const raw of text.replace(ANSI, '').split('\n')) {
+    const cleaned = raw.replace(CONTROL, '').trim().slice(0, MAX_LINE);
+    if (cleaned !== '') return cleaned;
+  }
+  return null;
 }
 
 export interface ProgressWriterOptions {
@@ -59,8 +62,12 @@ export interface ProgressWriterOptions {
   now?: () => number;
   env?: NodeJS.ProcessEnv;
   home?: string;
+  /** Timer functions, injectable for tests. */
+  setInterval?: (fn: () => void, ms: number) => unknown;
+  clearInterval?: (handle: any) => void;
 }
 
+/** Never throws: a failure to write this cosmetic file must not abort a run. */
 export function createProgressWriter(o: ProgressWriterOptions): { line(text: string): void; end(state: 'done' | 'failed'): void } {
   const now = o.now ?? Date.now;
   const pid = o.pid ?? process.pid;
@@ -76,13 +83,27 @@ export function createProgressWriter(o: ProgressWriterOptions): { line(text: str
       v: 1, change: o.change, ...(o.pr === undefined ? {} : { pr: o.pr }), stage: o.stage,
       startedAt, updatedAt: new Date(t).toISOString(), pid, state, latestLine,
     };
-    mkdirSync(dir, { recursive: true });
     const tmp = `${file}.${pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(record));
-    renameSync(tmp, file);
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(tmp, JSON.stringify(record));
+      renameSync(tmp, file);
+    } catch {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // nothing to clean up
+      }
+    }
   };
 
   write('running');
+  // A silent agent (a long tool call) must not look stale: refresh updatedAt while the run is alive.
+  const handle = (o.setInterval ?? setInterval)(() => {
+    write('running');
+    lastWrite = now();
+  }, KEEPALIVE_MS);
+  (handle as { unref?: () => void } | undefined)?.unref?.();
   return {
     line(text) {
       const cleaned = cleanLine(text);
@@ -94,6 +115,7 @@ export function createProgressWriter(o: ProgressWriterOptions): { line(text: str
       lastWrite = t;
     },
     end(state) {
+      (o.clearInterval ?? clearInterval)(handle as never);
       write(state);
     },
   };

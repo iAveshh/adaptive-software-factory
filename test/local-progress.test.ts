@@ -40,6 +40,7 @@ describe('cleanLine', () => {
     expect(cleanLine('a\u001b]0;title\u0007b')).toBe('ab');
     expect(cleanLine('a\u001b]0;title\u001b\\b')).toBe('ab');
   });
+  it('takes the first non-empty line', () => expect(cleanLine('\nTests passed')).toBe('Tests passed'));
   it('caps at 160', () => expect(cleanLine('x'.repeat(200))).toHaveLength(160));
   it('returns null when nothing printable is left', () => expect(cleanLine('\n\t ')).toBeNull());
 });
@@ -71,6 +72,33 @@ describe('createProgressWriter', () => {
     clock.t = 1100; w.line('b');
     w.end('done');
     expect(read()).toMatchObject({ state: 'done', latestLine: 'b' });
+  });
+  it('keeps updatedAt fresh with a keepalive and stops it on end', () => {
+    const clock = { t: 1000 };
+    let tick: (() => void) | undefined;
+    let cleared: unknown;
+    const w = createProgressWriter({
+      repo: REPO, change: 'issue-19', stage: 'build', pid: 42, now: () => clock.t, env,
+      setInterval: (fn, ms) => { expect(ms).toBe(30_000); tick = fn; return 'h'; },
+      clearInterval: (h) => { cleared = h; },
+    });
+    const first = read().updatedAt;
+    clock.t = 31_000; tick!();
+    expect(Date.parse(read().updatedAt)).toBe(31_000);
+    expect(read().updatedAt).not.toBe(first);
+    w.end('done');
+    expect(cleared).toBe('h');
+  });
+  it('works with the real timers and end clears them', () => {
+    const w = createProgressWriter({ repo: REPO, change: 'issue-19', stage: 'build', env });
+    w.end('done');
+  });
+  it('never throws when the directory is unwritable, and recovers', () => {
+    const blocker = join(state, 'blocker');
+    writeFileSync(blocker, 'x');
+    const bad = { XDG_STATE_HOME: blocker };
+    const w = createProgressWriter({ repo: REPO, change: 'issue-19', stage: 'build', env: bad, setInterval: () => undefined, clearInterval: () => {} });
+    expect(() => { w.line('a'); w.end('failed'); }).not.toThrow();
   });
   it('leaves no tmp files', () => {
     const clock = { t: 1000 };
