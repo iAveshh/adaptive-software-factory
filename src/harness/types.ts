@@ -49,6 +49,11 @@ export interface HarnessAdapter {
   headless(prompt: string, opts: HeadlessOpts): { command: string; args: string[]; env: Record<string, string> };
   parseRun(stdout: string): { costUsd: number | null; raw: string; isError: boolean };
   /**
+   * Local runs only: given one stdout line, the assistant text it carries, or null (a tool call, a system event, a line
+   * that is not JSON). Absent: the harness's output is shown raw.
+   */
+  streamLine?(line: string): string | null;
+  /**
    * Output event `type`s that report one failed request the harness retries itself. The workflow's inline output check
    * does not count them as errors unless one is the last event (the retries never recovered). Absent: none.
    */

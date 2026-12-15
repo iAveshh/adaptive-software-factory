@@ -169,6 +169,36 @@ export const copilotAdapter: HarnessAdapter = {
   },
 
   /**
+   * UNVERIFIED(cp-jsonl-schema): defensive like parseRun. An event whose `type` contains `assistant` gives its text from
+   * a string `content`, `text` or `message`, or from `content` / `message.content` / `data.content` (a string, or an
+   * array of `{type:'text', text}` parts); anything else is null.
+   */
+  streamLine(line) {
+    let v: unknown;
+    try {
+      v = JSON.parse(line);
+    } catch {
+      return null;
+    }
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+    const o = v as Record<string, unknown>;
+    if (typeof o['type'] !== 'string' || !o['type'].toLowerCase().includes('assistant')) return null;
+    const rec = (x: unknown): Record<string, unknown> => (typeof x === 'object' && x !== null ? (x as Record<string, unknown>) : {});
+    const textOf = (x: unknown): string | null => {
+      if (typeof x === 'string') return x !== '' ? x : null;
+      if (!Array.isArray(x)) return null;
+      const parts = x.flatMap((c: unknown) => (typeof rec(c)['text'] === 'string' && rec(c)['text'] !== '' ? [rec(c)['text'] as string] : []));
+      return parts.length > 0 ? parts.join('\n') : null;
+    };
+    const msg = rec(o['message']);
+    for (const c of [o['content'], o['text'], o['message'], msg['content'], rec(o['data'])['content']]) {
+      const t = textOf(c);
+      if (t !== null) return t;
+    }
+    return null;
+  },
+
+  /**
    * No hooks file and no `.github/copilot/settings.json`: the hook payload shape and matcher support are UNVERIFIED(cp-hooks).
    * Documented gap: checkpoints are enforced by the skills' `checkpoint check` calls, by `factory deploy` itself and
    * by the workflow guard, not by agent-side hooks. Skills are the same bytes as the Claude install.

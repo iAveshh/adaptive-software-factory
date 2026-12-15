@@ -17,6 +17,7 @@ import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { requiredGates, type Stage } from '../gates/gates.js';
 import type { CommandRunner, LocalGithubClient } from '../github/client.js';
 import { getAdapter, localVersionOk } from '../harness/index.js';
+import { cleanLine, createProgressWriter } from './progress.js';
 import { projectCommandsText, stagePrompt } from './prompt.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
 import { buildPrText, PR_SOURCES } from '../cli/pr-body.js';
@@ -45,7 +46,7 @@ export interface RunOptions {
 }
 
 /** Runs the harness; after `timeoutMs` its whole process group is killed and `timedOut` is true. */
-export type SpawnHarness = (cmd: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }) => Promise<{ exitCode: number; stdout: string; timedOut: boolean }>;
+export type SpawnHarness = (cmd: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; onLine?: (line: string) => void }) => Promise<{ exitCode: number; stdout: string; timedOut: boolean }>;
 
 export interface RunDeps {
   gh: LocalGithubClient;
@@ -96,7 +97,8 @@ function envRunner(env: NodeJS.ProcessEnv): CommandRunner {
 }
 
 /**
- * The harness streams to the terminal; its stdout is also kept, for the run's cost. It runs in its own process group
+ * The harness streams to the terminal; its stdout is also kept, for the run's cost. With `onLine`, each complete stdout
+ * line goes to it instead of the terminal as raw bytes (the caller shows what it wants of the line). It runs in its own process group
  * (so a timeout kills everything it started) with no stdin (the prompt is an argument); Ctrl-C and SIGTERM to this
  * command are passed on to that group.
  */
@@ -104,6 +106,7 @@ const spawnStreaming: SpawnHarness = (cmd, args, o) =>
   new Promise((resolve) => {
     let stdout = '';
     let timedOut = false;
+    let pending = '';
     const child = spawn(cmd, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'inherit'], detached: true });
     const group = (sig: NodeJS.Signals): void => {
       try {
@@ -122,11 +125,20 @@ const spawnStreaming: SpawnHarness = (cmd, args, o) =>
       hard = setTimeout(() => group('SIGKILL'), 5000);
     }, o.timeoutMs);
     child.stdout.on('data', (d: Buffer) => {
-      process.stdout.write(d);
-      stdout += d.toString('utf8');
+      const text = d.toString('utf8');
+      stdout += text;
+      if (o.onLine === undefined) {
+        process.stdout.write(d);
+        return;
+      }
+      pending += text;
+      const lines = pending.split('\n');
+      pending = lines.pop() ?? '';
+      for (const l of lines) o.onLine(l);
     });
     const done = (r: { exitCode: number; stdout: string }): void => {
       clearTimeout(timer);
+      if (pending !== '') o.onLine?.(pending);
       process.off('SIGINT', onSignal);
       process.off('SIGTERM', onSignal);
       // Whatever the agent left running in its group goes too.
@@ -235,6 +247,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
   const branch = `factory/${id}`;
   let worktree: string | null = null;
   let keepWorktree = false;
+  let progress: ReturnType<typeof createProgressWriter> | null = null;
   let git: Git | null = null;
   let snap: GitSnapshot | null = null;
   try {
@@ -380,7 +393,20 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     out(`Running ${st.stage} for ${id} with ${cli} ${version.found} in ${path}`);
     keepWorktree = true;
     const minutes = o.timeoutMinutes ?? 30;
-    const result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000 });
+    try {
+      progress = createProgressWriter({ repo: o.repo, change: id, stage: st.stage, env, ...(pr === null ? {} : { pr }) });
+    } catch (e) {
+      err(`warning: no progress is written for the live board: ${firstLine(e)}`);
+    }
+    const streamLine = adapter.streamLine?.bind(adapter);
+    const onLine = streamLine === undefined ? undefined : (l: string): void => {
+      const text = streamLine(l);
+      const cleaned = text === null ? null : cleanLine(text);
+      if (cleaned === null) return;
+      out(`  › ${cleaned}`);
+      progress?.line(cleaned);
+    };
+    const result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });
     const kept = `the worktree is kept at ${path}`;
     if (result.timedOut) {
       out(`The worktree is kept at ${path}.`);
@@ -451,6 +477,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       throw new Stop(`git push failed: ${firstLine(e)}; ${kept}`);
     }
     keepWorktree = o.keep;
+    progress?.end('done');
+    progress = null;
 
     // 13. The pull request, once a spec is on the branch (idempotent: only when there is none); an open one gets the
     // title and body of what was just pushed (a failure there is only reported).
@@ -469,6 +497,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (o.keep) out(`The worktree is kept at ${path}.`);
     return 0;
   } catch (e) {
+    progress?.end('failed');
+    progress = null;
     if (e instanceof Stop) {
       (e.toStdout ? out : err)(e.message);
       return e.code;

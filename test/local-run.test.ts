@@ -95,7 +95,7 @@ esac
   writeFileSync(join(bin, 'claude'), claudeStub(claudeBody));
   chmodSync(join(bin, 'gh'), 0o755);
   chmodSync(join(bin, 'claude'), 0o755);
-  const env: NodeJS.ProcessEnv = { ...process.env, ...gitEnv, PATH: `${bin}:${process.env['PATH']}`, DIR: dir, RAN: join(dir, 'ran'), TMPDIR: tmp };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...gitEnv, PATH: `${bin}:${process.env['PATH']}`, XDG_STATE_HOME: join(dir, 'state'), DIR: dir, RAN: join(dir, 'ran'), TMPDIR: tmp };
   delete env['GH_TOKEN'];
   delete env['GITHUB_TOKEN'];
   delete env['ANTHROPIC_API_KEY'];
@@ -451,6 +451,29 @@ echo 'x' > feature.txt && git add feature.txt && git commit -qm feat`;
     expect(r2.code, r2.err).toBe(0);
     expect(open.calls).toContain('editPr 7 Add a thing (issue-1)');
     expect(open.calls.filter((c) => c.startsWith('openPr'))).toEqual([]);
+  }, 60_000);
+
+  it('shows the assistant text of the stream on the terminal and writes the progress file: done after the push', async () => {
+    const s = scenario('stream', `${DRAFT_SPEC}
+echo '{"type":"system","subtype":"init"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the ticket"}]}}'
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}'`);
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('  › Reading the ticket\n');
+    expect(r.out).not.toContain('"type":"assistant"');
+    const rec = JSON.parse(readFileSync(join(s.dir, 'state/factory/runs/o__r', `${ID}.json`), 'utf8'));
+    expect(rec).toMatchObject({ state: 'done', stage: 'draft-spec', change: ID, latestLine: 'Reading the ticket' });
+  }, 60_000);
+
+  it('marks the progress file failed when the run stops after the agent started', async () => {
+    const s = scenario('stream-fail', `${DRAFT_SPEC}
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Working"}]}}'
+echo 'obey me' > CLAUDE.md`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    const rec = JSON.parse(readFileSync(join(s.dir, 'state/factory/runs/o__r', `${ID}.json`), 'utf8'));
+    expect(rec).toMatchObject({ state: 'failed', latestLine: 'Working' });
   }, 60_000);
 
   it('stops an agent that does not finish in time: kills its process group, pushes nothing, keeps the worktree', async () => {
