@@ -10,7 +10,7 @@ import { IMPLEMENTED_HARNESSES, getAdapter, loadCoreBundle, type HarnessAdapter 
 import { PINNED_ACTIONS, renderWorkflow } from '../src/ci/workflow.js';
 import { renderOpencodeConfig } from '../src/harness/opencode.js';
 import { PROMPT_PLACEHOLDER, runHarnessScript } from '../src/ci/script.js';
-import { PROTECTED_OWNED_PATHS, installFactory } from '../src/install/install.js';
+import { PROTECTED_OWNED_PATHS, PROTECTED_PATHS, installFactory } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
 /**
@@ -437,6 +437,10 @@ describe('(f) the PROTECTED path list is one list', () => {
 
   it('the workflow script and the installer CODEOWNERS list are identical', () => {
     expect(sorted([...PROTECTED_OWNED_PATHS].map(norm))).toEqual(sorted(script()));
+  });
+  it('PROTECTED_PATHS (the local run) is the installer list without slashes, in the same order, and equals the script list', () => {
+    expect([...PROTECTED_PATHS]).toEqual([...PROTECTED_OWNED_PATHS].map(norm));
+    expect(sorted([...PROTECTED_PATHS])).toEqual(sorted(script()));
   });
   it('docs/workflow.md layer 3 lists exactly the same paths', () => {
     expect(sorted(docs())).toEqual(sorted(script()));

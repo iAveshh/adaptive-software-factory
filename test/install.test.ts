@@ -663,4 +663,11 @@ describe('installFactory: local harnesses', () => {
     expect(r.next.join('\n')).toMatch(/no CI agent/);
     expect(installFactory(base(d)).written).toEqual([]);
   });
+  it('agents: [] accepts --harness for any harness in localHarnesses, and refuses others', () => {
+    const d = repo('local-only-harness');
+    installFactory(base(d));
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'agents: []\nlocalHarnesses: [claude-code, copilot]\n'));
+    expect(() => installFactory({ ...base(d), harness: 'copilot' })).not.toThrow();
+    expect(() => installFactory({ ...base(d), harness: 'opencode' })).toThrow(/localHarnesses/);
+  });
 });

@@ -40,6 +40,13 @@ export const PROTECTED_OWNED_PATHS = [
   '/.github/dependabot.yml', '/.github/dependabot.yaml', '/.npmrc', '/.gitattributes', '/.gitmodules', '/.yarnrc*', '/bunfig.toml',
 ] as const;
 
+/**
+ * The same paths as git pathspecs (no leading or trailing slash), in the same order: the workflow's PROTECTED array
+ * (src/ci/script.ts) and the local run's protected-path check (src/local/run.ts). test/conformance.test.ts keeps the
+ * three lists equal.
+ */
+export const PROTECTED_PATHS: readonly string[] = PROTECTED_OWNED_PATHS.map((p) => p.replace(/^\/+/, '').replace(/\/+$/, ''));
+
 /** In-memory stand-in for the unpinned scaffold placeholder, so the install can still render. The CI install of it fails loudly. */
 const UNPINNED_VERSION = '0.0.0';
 
@@ -466,7 +473,12 @@ export function installFactory(opts: InstallOptions): InstallResult {
     ops.push({ path: 'factory.yaml', content: Buffer.from(text), managed: false });
   } else {
     config = loadConfig(cfgAbs);
-    if (config.harness !== opts.harness) {
+    if (!hasCiAgent(config)) {
+      // A local-only team: any harness it lists for local runs may install.
+      if (!config.localHarnesses.includes(opts.harness as (typeof config.localHarnesses)[number])) {
+        throw new Error(`existing factory.yaml has no CI agent and localHarnesses does not list ${opts.harness} (it lists ${config.localHarnesses.join(', ')})`);
+      }
+    } else if (config.harness !== opts.harness) {
       throw new Error(`existing factory.yaml has harness ${config.harness} but --harness is ${opts.harness}`);
     }
     // The file is never modified: a sign-in given on the command line must match it.
