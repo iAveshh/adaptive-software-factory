@@ -20,6 +20,8 @@ function setup() {
     failChange: 0,
     failWith: null as Error | null,
     progressFail: null as Error | null,
+    /** PRs GitHub shows with an agent stage pending (a local run can only lay over those). */
+    agent: [15, 16, 17] as number[],
   };
   const pr = (n: number, updated = '2026-12-14T11:00:00Z'): PullSummary => ({
     number: n, title: `t${n}`, html_url: '', head: { ref: `factory/issue-${n}`, sha: 'x', repo: { full_name: 'o/r' } },
@@ -49,7 +51,8 @@ function setup() {
     readChange: async (_c: ReadClient, _r: string, p: PullSummary) => {
       if (st.failChange === p.number) throw st.failWith ?? new Error('boom');
       counts.change++;
-      return { pr: p.number, id: `issue-${p.number}`, status: 'waiting', waitingSince: null, updatedAt: p.updated_at, branch: p.head.ref, timeline: [], current: { kind: 'waiting', since: null } } as unknown as ChangeView;
+      const agent = st.agent.includes(p.number);
+      return { pr: p.number, id: `issue-${p.number}`, status: agent ? 'agent' : 'waiting', waitingSince: null, updatedAt: p.updated_at, branch: p.head.ref, timeline: [], current: { kind: agent ? 'waiting-local' : 'waiting', since: null } } as unknown as ChangeView;
     },
     readClosed: async () => { counts.closed++; return []; },
     readConfig: async () => { counts.config++; return cfg; },
@@ -348,7 +351,7 @@ describe('store', () => {
     const { s } = setup();
     // The stubbed readProgress returns nothing, as the real one does for a stale or dead run.
     const r = await s.poll(null);
-    expect(r.changed.every((c) => c.current.kind === 'waiting')).toBe(true);
+    expect(r.changed.every((c) => c.current.kind === 'waiting-local')).toBe(true);
     expect(r.lines).toEqual({});
     s.stop();
   });
@@ -391,7 +394,17 @@ describe('store', () => {
     const { s, progress } = setup();
     progress.push(rec({ change: 'issue-15', startedAt: 'garbage', latestLine: 'hi' }));
     const r = await s.poll(null);
-    expect(r.changed.find((c) => c.pr === 15)?.current.kind).toBe('waiting');
+    expect(r.changed.find((c) => c.pr === 15)?.current.kind).toBe('waiting-local');
+    expect(r.lines).toEqual({});
+    s.stop();
+  });
+
+  it('a running record on a change that waits on a person gives no overlay and no line', async () => {
+    const { s, st, progress } = setup();
+    st.agent = [];
+    progress.push(rec({ change: 'issue-15', latestLine: 'hi' }));
+    const r = await s.poll(null);
+    expect(r.changed.find((c) => c.pr === 15)).toMatchObject({ status: 'waiting', current: { kind: 'waiting' } });
     expect(r.lines).toEqual({});
     s.stop();
   });
@@ -428,10 +441,13 @@ describe('withLocal', () => {
     expect(out.timeline.filter((e) => e.local).length).toBe(1);
   });
 
-  it('a running record marks the agent as working, unless GitHub says done', () => {
-    expect(withLocal(v({ status: 'waiting' }), rec({})).status).toBe('agent');
+  it('a running record marks the agent as working only when GitHub says agent or failed; waiting and done stay as they are', () => {
     expect(withLocal(v({ status: 'failed' }), rec({})).status).toBe('agent');
-    expect(withLocal(v({ status: 'done' }), rec({})).status).toBe('done');
+    expect(withLocal(v({ status: 'agent' }), rec({})).status).toBe('agent');
+    const waiting = v({ status: 'waiting', current: { kind: 'waiting', since: '2026-12-14T11:00:00Z' } });
+    expect(withLocal(waiting, rec({}))).toBe(waiting);
+    const done = v({ status: 'done', current: { kind: 'done', since: null } });
+    expect(withLocal(done, rec({}))).toBe(done);
   });
 
   it('times are rewritten from parsed values; a record whose times do not parse is ignored', () => {

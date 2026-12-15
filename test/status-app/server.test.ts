@@ -23,10 +23,12 @@ const view = (p: PullSummary): ChangeView => ({
   verdict: 'pending', costUsd: 0.5, deployed: null, tier: 'low' as never, branch: p.head.ref, updatedAt: p.updated_at,
   timeline: [], current: { kind: 'waiting', since: '2026-12-14T10:30:00Z' }, owner: 'me',
 });
+const agentView = (p: PullSummary): ChangeView => ({ ...view(p), stage: 'build', status: 'agent', waitingSince: null, current: { kind: 'waiting-local', since: '2026-12-14T10:30:00Z' } });
 
 type Mode = 'ok' | 'empty' | 'no-access' | 'unauthorized';
 
-type Live = { pulls?: PullSummary[]; now?: () => number; setTimer?: typeof setTimeout; progress?: ProgressRecord[] };
+/** `agent`: the PRs GitHub shows with an agent stage pending (a local run can only lay over those). */
+type Live = { pulls?: PullSummary[]; now?: () => number; setTimer?: typeof setTimeout; progress?: ProgressRecord[]; agent?: number[] };
 
 function setup(mode: Mode, live: Live = {}) {
   const seen: string[] = [];
@@ -51,7 +53,7 @@ function setup(mode: Mode, live: Live = {}) {
     setTimer: live.setTimer ?? ((() => 0) as never),
     clearTimer: (() => undefined) as never,
     deps: {
-      readChange: async (_c, _r, p) => view(p),
+      readChange: async (_c, _r, p) => (live.agent?.includes(p.number) ? agentView(p) : view(p)),
       readClosed: async () => [],
       readConfig: async () => cfg,
       readProgress: () => live.progress ?? [],
@@ -160,7 +162,7 @@ describe('status MCP server', () => {
     const progress: ProgressRecord[] = [{
       v: 1, change: 'issue-15', pr: 15, stage: 'build', startedAt: '2026-12-14T11:58:00Z', updatedAt: '2026-12-14T11:59:00Z', pid: 1, state: 'running', latestLine: SECRET,
     }];
-    const { client } = await connect('ok', { progress });
+    const { client } = await connect('ok', { progress, agent: [15] });
     const visible = {
       factory_overview: await call(client, 'factory_overview'),
       factory_in_flight: await call(client, 'factory_in_flight'),
@@ -188,7 +190,7 @@ describe('status MCP server', () => {
       ['SECRET-STAGE-4d2', { ...base, state: 'done', stage: 'SECRET-STAGE-4d2' }],
     ];
     for (const [secret, record] of cases) {
-      const { client } = await connect('ok', { progress: [record] });
+      const { client } = await connect('ok', { progress: [record], agent: [15] });
       const results = [
         await call(client, 'factory_overview'),
         await call(client, 'factory_in_flight'),

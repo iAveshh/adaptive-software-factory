@@ -71,7 +71,7 @@ function isoTime(s: string): string | null {
 /**
  * A change with its local run laid over it: a running record makes the agent local and under way since the record's
  * start, on the current row; a done record gives its stage's row (or the current row) the run as an agent span.
- * A running record also marks the agent as working, unless GitHub says the change is done.
+ * A running record also marks the agent as working; it is ignored when GitHub says the change waits on a person or is done.
  * No text from the record reaches the view: its times are re-written from parsed values (a record whose times do not
  * parse is ignored), its stage only selects a row, and its latest line is never copied.
  */
@@ -81,9 +81,12 @@ export function withLocal(v: ChangeView, r: ProgressRecord | undefined): ChangeV
   const updatedAt = isoTime(r.updatedAt);
   if (startedAt === null || updatedAt === null) return v;
   if (r.state === 'running') {
+    // Only a change GitHub has an agent stage (or a failed run) for can be running locally; one waiting on a person,
+    // or done, keeps its status.
+    if (v.status !== 'agent' && v.status !== 'failed') return v;
     return {
       ...v,
-      status: v.status === 'done' ? 'done' : 'agent',
+      status: 'agent',
       current: { kind: 'agent-local', since: startedAt },
       timeline: v.timeline.map((e) => (e.state === 'current' ? { ...e, local: true } : e)),
     };
