@@ -85,7 +85,7 @@ function scenario(name: string, claudeBody: string, opts: { yaml?: (y: string) =
 echo "gh $*" >> "$DIR/ghlog"
 case "$*" in
   "pr list"*) echo '[]' ;;
-  "pr create"*) echo "https://github.com/o/r/pull/7" ;;
+  "pr create"*) a=("$@"); for i in "\${!a[@]}"; do [ "\${a[$i]}" = --body-file ] && cat -- "\${a[$((i + 1))]}" > "$DIR/pr-body"; done; echo "https://github.com/o/r/pull/7" ;;
   "issue view 1 --repo o/r --json title,body,author") echo '{"title":"Add a thing","body":"Please add it.","author":{"login":"alice"}}' ;;
   *"--json labels"*) echo '{"labels":[]}' ;;
   "issue edit"*) ;;
@@ -173,8 +173,9 @@ describe('factory run', () => {
     expect(s.ghCalls()).toContainEqual(expect.stringMatching(/issue edit 7 .*--add-label factory:local/));
     const create = s.ghCalls().find((c) => c.startsWith('gh pr create'))!;
     // No pr.md yet: the fallback title and body, with the measured facts.
-    expect(create).toContain('--title Factory change issue-1 --body Factory change issue-1 for #1. Tier: medium. Evidence: factory-evidence/issue-1/.');
-    expect(s.ghCalls().join('\n')).toContain('The description is not ready yet (pr.md missing or incomplete).');
+    expect(create).toMatch(/--title Factory change issue-1 --body-file \S+$/);
+    const prBody = readFileSync(join(s.dir, 'pr-body'), 'utf8');
+    expect(prBody.startsWith('Factory change issue-1 for #1. Tier: medium. Evidence: factory-evidence/issue-1/.\n\nThe description is not ready yet (pr.md missing or incomplete).\n')).toBe(true);
     const meta = JSON.parse(s.remoteFile(BR, `factory-evidence/${ID}/meta.json`)!);
     expect(meta.localRun).toEqual({ harness: 'claude-code', version: '2.1.319', model: null });
     expect(meta.tier).toBe('medium');

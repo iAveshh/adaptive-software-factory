@@ -1,4 +1,7 @@
 import type { Approval } from '../gates/gates.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { scrubSecrets } from '../evidence/scrub.js';
 
 export type CommandRunner = (cmd: string, args: string[]) => Promise<{ stdout: string; exitCode: number }>;
@@ -69,8 +72,8 @@ export interface Review {
  *   environmentHasReviewers: gh api repos/<repo>/environments/<name>   (name percent-encoded)
  *   addLabel:     gh issue edit <n> --repo <repo> --add-label <label>   (works for pull requests too)
  *   issueText:    gh issue view <n> --repo <repo> --json title,body,author
- *   openPr:       gh pr create --repo <repo> --head <h> --base <b> --title <t> --body <body>
- *   editPr:       gh pr edit <n> --repo <repo> --title <t> --body <body>
+ *   openPr:       gh pr create --repo <repo> --head <h> --base <b> --title <t> --body-file <private temp file>
+ *   editPr:       gh pr edit <n> --repo <repo> --title <t> --body-file <private temp file>
  *   prForBranch:  gh pr list --repo <repo> --head <branch> --state open --json number
  */
 export class GhCliClient implements LocalGithubClient {
@@ -149,15 +152,30 @@ export class GhCliClient implements LocalGithubClient {
     };
   }
 
+  /**
+   * Runs gh with `--body-file <f>` appended: the body goes through a private (0600) file in a new private directory,
+   * removed afterwards, never as one argument (a long body would exceed the system's per-argument limit).
+   */
+  private async ghWithBody(args: string[], body: string): Promise<string> {
+    const dir = mkdtempSync(join(tmpdir(), 'factory-pr-'));
+    try {
+      const f = join(dir, 'body.md');
+      writeFileSync(f, body, { mode: 0o600, flag: 'wx' });
+      return await this.gh([...args, '--body-file', f]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   async openPr(o: { head: string; base: string; title: string; body: string }): Promise<number> {
-    const out = await this.gh(['pr', 'create', '--repo', this.repo, '--head', o.head, '--base', o.base, '--title', o.title, '--body', o.body]);
+    const out = await this.ghWithBody(['pr', 'create', '--repo', this.repo, '--head', o.head, '--base', o.base, '--title', o.title], o.body);
     const m = /\/pull\/([0-9]+)\s*$/.exec(out.trim());
     if (!m) throw new Error(`gh pr create printed no pull request URL: ${scrubSecrets(out).slice(0, 200)}`);
     return Number(m[1]);
   }
 
   async editPr(n: number, o: { title: string; body: string }): Promise<void> {
-    await this.gh(['pr', 'edit', String(n), '--repo', this.repo, '--title', o.title, '--body', o.body]);
+    await this.ghWithBody(['pr', 'edit', String(n), '--repo', this.repo, '--title', o.title], o.body);
   }
 
   async prForBranch(branch: string): Promise<number | null> {

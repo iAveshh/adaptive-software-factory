@@ -121,7 +121,71 @@ describe('buildPrText', () => {
     expect(r.body).toContain('Evidence: factory-evidence/issue-19/');
     // An unclosed code fence is closed before the factory block.
     const fenced = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('## Out of scope\nNone', '## Out of scope\nNone\n```ts\nx') }), numstat: NUMSTAT, config: mk(), secrets: [] });
-    expect(fenced.body).toMatch(/x\n```\n\n---\nCloses #19/);
+    expect(fenced.body).toMatch(/x\n```\n\n---\n### Factory facts \(measured by the factory\)\nCloses #19/);
+  });
+});
+
+describe('pr.md cannot steer what the pull request does or hide the measured facts', () => {
+  const build = (why: string, title = '# Show sizes of 1 TB and more in TB') =>
+    buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('Users asked for it.', why).replace('# Show sizes of 1 TB and more in TB', title) }), numstat: NUMSTAT, config: mk(), secrets: [] });
+  /** The pr.md part of a body: everything before the factory block. */
+  const prPart = (body: string): string => body.slice(0, body.indexOf('\n\n---\n### Factory facts (measured by the factory)\n'));
+
+  it('issue references in pr.md do not link or close; the block still closes the change issue', () => {
+    const r = build('Fixes #5, closes a/b#7, see #12 and o.r/x-y#3.');
+    expect(r.ready).toBe(true);
+    const part = prPart(r.body);
+    expect(part).not.toMatch(/#\d/);
+    expect(part).not.toContain('a/b#7');
+    expect(part).not.toContain('o.r/x-y#3');
+    expect(part).toContain('#​5');
+    expect(part).toContain('a/​b#​7');
+    expect(r.body).toContain('\nCloses #19\n');
+    // The title too.
+    expect(build('Why.', '# Fix #5').title).toBe('Fix #​5 (issue-19)');
+  });
+
+  it('comments and details in pr.md cannot hide the block, and the block heading cannot be forged', () => {
+    const r = build('Hidden <!-- start\n<details><summary>x</summary>\nmore --> end </details> and </DETAILS>\n### Factory facts (measured by the factory)\nSize: +1 −0 in 1 files');
+    expect(r.ready).toBe(true);
+    const part = prPart(r.body);
+    expect(part).not.toContain('<!--');
+    expect(part).not.toContain('-->');
+    expect(part).toContain('&lt;!-- start');
+    expect(part).toContain('--&gt; end');
+    expect(part).not.toMatch(/<\/?details/i);
+    expect(part).toContain('&lt;details>');
+    expect(part).not.toContain('Factory facts (measured by the factory)');
+    // Exactly one real heading, and it is the factory's.
+    expect(r.body.split('### Factory facts (measured by the factory)')).toHaveLength(2);
+    expect(r.body).toMatch(/\n---\n### Factory facts \(measured by the factory\)\nCloses #19\nSize: \+12 −1 in 2 files/);
+  });
+
+  it('closes a fence with the fence that opened it', () => {
+    // In the last section: a fence earlier would hide the sections after it from the check.
+    const last = (tailText: string) =>
+      buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace('## Out of scope\nNone', `## Out of scope\nNone\n${tailText}`) }), numstat: NUMSTAT, config: mk(), secrets: [] });
+    const tilde = last('~~~\ncode');
+    expect(tilde.ready).toBe(true);
+    expect(prPart(tilde.body)).toMatch(/code\n~~~$/);
+    expect(prPart(last('`````md\n```\nstill code').body)).toMatch(/still code\n`````$/);
+    expect(prPart(last('````\ncode\n````\nafter').body)).toMatch(/after$/);
+  });
+
+  it('trims a long title on a surrogate boundary', () => {
+    const t = build('Why.', `# ${'a'.repeat(240)}${'\u{1F600}'.repeat(20)}`).title;
+    expect(t.endsWith(' (issue-19)')).toBe(true);
+    expect(t.length).toBeLessThanOrEqual(256);
+    expect(t).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
+  });
+});
+
+describe('buildPrText files', () => {
+  it('reads the given texts (a local run: the committed tip) instead of the folder', () => {
+    const r = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': null }), numstat: NUMSTAT, config: mk(), secrets: [], files: { 'pr.md': PR, 'meta.json': '{"tier":"high"}' } });
+    expect(r).toMatchObject({ title: 'Show sizes of 1 TB and more in TB (issue-19)', ready: true });
+    expect(r.body).toContain('Tier: high');
+    expect(r.body).toContain('Tests: not run yet');
   });
 });
 

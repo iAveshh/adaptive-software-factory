@@ -45,7 +45,7 @@ function json(text: string | null): Record<string, unknown> | null {
 }
 
 /** One line of untrusted text: control characters out, whitespace collapsed, at most `max` characters. */
-const oneLine = (s: string, max: number): string => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const oneLine = (s: string, max: number): string => sliceSafe(s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim(), max);
 
 /** The Jira id of the configured key in the spec title: its first token matching ^KEY-[1-9][0-9]*$ (Ruling 3). */
 function jiraId(spec: string | null, key: string | undefined): string | null {
@@ -79,10 +79,61 @@ function sections(pr: string): string {
 }
 
 /** `@` would notify whoever it names: a zero-width space after it keeps the text and drops the mention. */
-const unmention = (s: string): string => s.replace(/@/g, '@\u200b');
+const unmention = (s: string): string => s.replace(/@/g, '@​');
 
-export function buildPrText(o: { id: string; evidenceDir: string; numstat: string | null; config: FactoryConfig; secrets: string[] }): { title: string; body: string; ready: boolean } {
-  const read = (n: string): string | null => readText(join(o.evidenceDir, n));
+/** At most `n` UTF-16 units of `s`, never ending on half a surrogate pair. */
+function sliceSafe(s: string, n: number): string {
+  const t = s.slice(0, n);
+  return /[\ud800-\udbff]$/.test(t) ? t.slice(0, -1) : t;
+}
+
+/**
+ * Agent-written text must not link, close or reopen issues when the pull request merges: a zero-width space after the
+ * `#` of `#5`, after the `/` of `owner/repo#5` and after the `-` of `GH-5`, and inside a closing keyword before a URL.
+ */
+const unlink = (s: string): string =>
+  s
+    .replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?=:?\s+https?:\/\/)/gi, (m) => `${m[0]}​${m.slice(1)}`)
+    .replace(/([A-Za-z0-9_.-]+)\/(?=[A-Za-z0-9_.-]+#\d)/g, '$1/​')
+    .replace(/#(?=\d)/g, '#​')
+    .replace(/\b(GH-)(?=\d)/gi, '$1​');
+
+/** The heading of the factory block: pr.md text that names it is altered, so only the factory's block carries it. */
+const BLOCK_HEADING = 'Factory facts (measured by the factory)';
+
+/** pr.md's part of the body: no issue links, and nothing that hides what follows (comments, details) or forges the block. */
+const defang = (s: string): string =>
+  unlink(s)
+    .replace(/<!--/g, '&lt;!--')
+    .replace(/-->/g, '--&gt;')
+    .replace(/<(\/?details)/gi, '&lt;$1')
+    .replace(/Factory facts \(measured by the factory\)/gi, (m) => `${m.slice(0, 13)}​${m.slice(13)}`);
+
+/** The fence that closes a code block still open at the end of `text` (with a leading newline), or ''. */
+function closer(text: string): string {
+  let open: string | null = null;
+  for (const line of text.split('\n')) {
+    const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (m === null) continue;
+    if (open === null) {
+      if (!(m[1]![0] === '`' && m[2]!.includes('`'))) open = m[1]!;
+    } else if (m[1]![0] === open[0] && m[1]!.length >= open.length && m[2]!.trim() === '') open = null;
+  }
+  return open === null ? '' : `\n${open}`;
+}
+
+/** The evidence files the pull request is built from. */
+export const PR_SOURCES = ['pr.md', 'spec.md', 'meta.json', 'test-result.json'] as const;
+
+/**
+ * `files`, when given, are the evidence files' texts (null: absent) and `evidenceDir` is not read: a local run reads
+ * them from the committed tip.
+ */
+export function buildPrText(o: {
+  id: string; evidenceDir: string; numstat: string | null; config: FactoryConfig; secrets: string[];
+  files?: Partial<Record<(typeof PR_SOURCES)[number], string | null>>;
+}): { title: string; body: string; ready: boolean } {
+  const read = (n: (typeof PR_SOURCES)[number]): string | null => (o.files ? (o.files[n] ?? null)?.slice(0, READ_MAX) ?? null : readText(join(o.evidenceDir, n)));
   const clean = (s: string): string => unmention(scrubSecrets(s, o.secrets));
   const pr = read('pr.md');
   const ready = pr !== null && checkDocument('pr', pr).length === 0;
@@ -97,6 +148,7 @@ export function buildPrText(o: { id: string; evidenceDir: string; numstat: strin
 
   const block = [
     '---',
+    `### ${BLOCK_HEADING}`,
     ...(issue === null ? [] : [`Closes #${issue}`]),
     ...(jira === null ? [] : [`Jira: ${jira}`]),
     `Size: ${sz.text} (against the default branch, without factory-evidence/)`,
@@ -113,19 +165,25 @@ export function buildPrText(o: { id: string; evidenceDir: string; numstat: strin
 
   const head = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
   const suffix = ` (${o.id})`;
-  const title = clean(`${jira === null ? '' : `${jira} `}${head}`).slice(0, TITLE_MAX - suffix.length) + suffix;
+  const title = sliceSafe(unlink(clean(`${jira === null ? '' : `${jira} `}${head}`)), TITLE_MAX - suffix.length) + suffix;
   const tail = `\n\n${clean(block)}\n`;
-  let text = clean(sections(pr));
-  if (text.length + tail.length + 4 > PR_BODY_MAX) {
+  let text = defang(clean(sections(pr)));
+  // A code block still open would swallow the factory block: it is closed with its own fence.
+  let close = closer(text);
+  if (text.length + close.length + tail.length > PR_BODY_MAX) {
     const note = `\n\n(The description was cut: it is longer than GitHub allows. The full text is in ${evidence}pr.md.)`;
-    text = text.slice(0, PR_BODY_MAX - tail.length - note.length - 4);
-    // Never end on half a surrogate pair.
-    if (/[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1);
-    text += note;
+    for (let cut = PR_BODY_MAX - tail.length - note.length; ; ) {
+      const t = sliceSafe(text, cut);
+      close = closer(t);
+      if (t.length + close.length + note.length + tail.length <= PR_BODY_MAX) {
+        text = t + close + note;
+        close = '';
+        break;
+      }
+      cut -= close.length;
+    }
   }
-  // An unclosed code fence in pr.md would swallow the factory block.
-  if ((text.match(/^\s*(```|~~~)/gm) ?? []).length % 2 === 1) text += '\n```';
-  return { title, body: text + tail, ready: true };
+  return { title, body: text + close + tail, ready: true };
 }
 
 /** `factory pr-body --change <id> [--evidence-dir d] --numstat-file f --title-out f --body-out f`: writes both files. */

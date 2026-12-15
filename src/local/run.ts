@@ -19,7 +19,7 @@ import type { CommandRunner, LocalGithubClient } from '../github/client.js';
 import { getAdapter, localVersionOk } from '../harness/index.js';
 import { projectCommandsText, stagePrompt } from './prompt.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
-import { buildPrText } from '../cli/pr-body.js';
+import { buildPrText, PR_SOURCES } from '../cli/pr-body.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { codeSig, localStage, type Git } from './trusted-facts.js';
 import { CI_OWNED, commitEvidence, prepareEvidence, protectedSig, protectedViolations, recordRun, writeWorkFiles } from './run-steps.js';
@@ -139,12 +139,14 @@ const spawnStreaming: SpawnHarness = (cmd, args, o) =>
   });
 
 /**
- * The pull request's title and body (buildPrText) from the worktree's evidence and the size of the code at `tip`
- * against the default branch, measured with `git` (the hardened runner once the agent has run).
+ * The pull request's title and body (buildPrText) from the evidence and the code of the committed `tip` (as CI reads
+ * the remote tip; never the worktree files), read with `git` (the hardened runner once the agent has run).
  */
 async function prText(git: Git, worktree: string, baseSha: string, tip: string, id: string, config: FactoryConfig, env: NodeJS.ProcessEnv): Promise<{ title: string; body: string }> {
   const numstat = await git(['diff', '--numstat', `${baseSha}...${tip}`, '--', '.', ':(exclude)factory-evidence']).catch(() => null);
-  return buildPrText({ id, evidenceDir: join(worktree, 'factory-evidence', id), numstat, config, secrets: secretValuesFrom(env) });
+  const files: Partial<Record<(typeof PR_SOURCES)[number], string | null>> = {};
+  for (const n of PR_SOURCES) files[n] = await git(['cat-file', 'blob', `${tip}:factory-evidence/${id}/${n}`]).catch(() => null);
+  return buildPrText({ id, evidenceDir: join(worktree, 'factory-evidence', id), numstat, config, secrets: secretValuesFrom(env), files });
 }
 
 /** Opens the change's pull request with `text` and labels it factory:local; resolves to its number. */

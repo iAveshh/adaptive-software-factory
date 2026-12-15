@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli/main.js';
@@ -49,18 +49,39 @@ describe('GhCliClient', () => {
     expect((await new GhCliClient(r2, 'o/r').issueText(5)).author).toBe('unknown');
   });
 
-  it('openPr uses gh pr create and returns the number from the URL it prints', async () => {
-    const { run, calls } = fake('https://github.com/o/r/pull/42\n');
-    expect(await new GhCliClient(run, 'o/r').openPr({ head: 'factory/x', base: 'main', title: 'T', body: 'B' })).toBe(42);
-    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'create', '--repo', 'o/r', '--head', 'factory/x', '--base', 'main', '--title', 'T', '--body', 'B'] });
+  /** A runner that also reads the --body-file while gh would (its text and mode), then answers `stdout`. */
+  function bodyFake(stdout: string) {
+    const calls: { cmd: string; args: string[]; body: string; mode: number }[] = [];
+    const run: CommandRunner = async (cmd, args) => {
+      const f = args[args.indexOf('--body-file') + 1]!;
+      calls.push({ cmd, args, body: readFileSync(f, 'utf8'), mode: statSync(f).mode & 0o777 });
+      return { stdout, exitCode: 0 };
+    };
+    return { run, calls };
+  }
+
+  it('openPr uses gh pr create with the body in a private file and returns the number from the URL it prints', async () => {
+    const big = '\u{1F600}'.repeat(40_000);
+    const { run, calls } = bodyFake('https://github.com/o/r/pull/42\n');
+    expect(await new GhCliClient(run, 'o/r').openPr({ head: 'factory/x', base: 'main', title: 'T', body: big })).toBe(42);
+    const f = calls[0]!.args[calls[0]!.args.indexOf('--body-file') + 1]!;
+    expect(calls[0]!.args).toEqual(['pr', 'create', '--repo', 'o/r', '--head', 'factory/x', '--base', 'main', '--title', 'T', '--body-file', f]);
+    expect(calls[0]!.args).not.toContain('--body');
+    expect(calls[0]!.body).toBe(big);
+    expect(calls[0]!.mode).toBe(0o600);
+    expect(existsSync(f)).toBe(false);
     const { run: bad } = fake('no url');
     await expect(new GhCliClient(bad, 'o/r').openPr({ head: 'h', base: 'b', title: 't', body: 'b' })).rejects.toThrow();
   });
 
-  it('editPr sets the title and body with argv only', async () => {
-    const { run, calls } = fake('');
-    await new GhCliClient(run, 'o/r').editPr(7, { title: 'T $(x)', body: 'B\n@\u200ba' });
-    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'edit', '7', '--repo', 'o/r', '--title', 'T $(x)', '--body', 'B\n@\u200ba'] });
+  it('editPr sets the title and body with argv and a private body file, removed afterwards', async () => {
+    const { run, calls } = bodyFake('');
+    await new GhCliClient(run, 'o/r').editPr(7, { title: 'T $(x)', body: 'B\n@​a' });
+    const f = calls[0]!.args[calls[0]!.args.indexOf('--body-file') + 1]!;
+    expect(calls[0]!.args).toEqual(['pr', 'edit', '7', '--repo', 'o/r', '--title', 'T $(x)', '--body-file', f]);
+    expect(calls[0]!.body).toBe('B\n@​a');
+    expect(calls[0]!.mode).toBe(0o600);
+    expect(existsSync(f)).toBe(false);
   });
 
   it('prForBranch uses gh pr list --head --state open; null when there is none', async () => {
