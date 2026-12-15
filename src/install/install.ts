@@ -9,7 +9,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
-import { factoryConfigSchema, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
+import { factoryConfigSchema, hasCiAgent, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
 import { getAdapter, loadCoreBundle } from '../harness/index.js';
 import { checkRegistry, loadRegistry } from '../third-party/registry.js';
 import { FACTORY_VERSION } from '../version.js';
@@ -470,25 +470,35 @@ export function installFactory(opts: InstallOptions): InstallResult {
       throw new Error(`existing factory.yaml has harness ${config.harness} but --harness is ${opts.harness}`);
     }
     // The file is never modified: a sign-in given on the command line must match it.
-    const entry = config.agents[0]!;
-    if (opts.auth !== undefined && opts.auth !== entry.auth) {
-      throw new Error(`existing factory.yaml has auth ${entry.auth} but --auth is ${opts.auth}; edit factory.yaml instead`);
-    }
-    if (opts.model !== undefined && opts.model !== entry.model) {
-      throw new Error(`existing factory.yaml has model ${entry.model ?? '(none)'} but --model is ${opts.model}; edit factory.yaml instead`);
+    if (!hasCiAgent(config)) {
+      if (opts.auth !== undefined || opts.model !== undefined) {
+        throw new Error(`existing factory.yaml has no CI agent (agents: []) but --${opts.auth !== undefined ? 'auth' : 'model'} is given; edit factory.yaml instead`);
+      }
+    } else {
+      const entry = config.agents[0]!;
+      if (opts.auth !== undefined && opts.auth !== entry.auth) {
+        throw new Error(`existing factory.yaml has auth ${entry.auth} but --auth is ${opts.auth}; edit factory.yaml instead`);
+      }
+      if (opts.model !== undefined && opts.model !== entry.model) {
+        throw new Error(`existing factory.yaml has model ${entry.model ?? '(none)'} but --model is ${opts.model}; edit factory.yaml instead`);
+      }
     }
     ops.push({ path: 'factory.yaml', content: cfgExisting, managed: false }); // never modified; reported as unchanged
   }
 
   // sign-in: who pays, and the one secret to set
-  const entry = config.agents[0]!;
-  if (entry.auth === 'claude-licence' || entry.auth === 'copilot-licence') {
-    result.warnings.push(`factory.yaml: auth ${entry.auth}: ${LICENCE_WARNING}; use a dedicated account's token`);
+  if (!hasCiAgent(config)) {
+    result.next.push(`no secret to set: no CI agent (agents: []), so members run the agent stages locally with node .factory/factory.mjs run <id> (localHarnesses: ${config.localHarnesses.join(', ')})`);
+  } else {
+    const entry = config.agents[0]!;
+    if (entry.auth === 'claude-licence' || entry.auth === 'copilot-licence') {
+      result.warnings.push(`factory.yaml: auth ${entry.auth}: ${LICENCE_WARNING}; use a dedicated account's token`);
+    }
+    const secretName = adapter.ciAuth(entry).secretName;
+    result.next.push(secretName === null
+      ? `no secret to set for auth ${entry.auth}: the job token signs in with copilot-requests: write, billed to the organisation (its policy must allow Copilot CLI billed to the organization)`
+      : `set the repository secret ${secretName}: gh secret set ${secretName} --repo <owner>/<repo>`);
   }
-  const secretName = adapter.ciAuth(entry).secretName;
-  result.next.push(secretName === null
-    ? `no secret to set for auth ${entry.auth}: the job token signs in with copilot-requests: write, billed to the organisation (its policy must allow Copilot CLI billed to the organization)`
-    : `set the repository secret ${secretName}: gh secret set ${secretName} --repo <owner>/<repo>`);
 
   // previous manifest (managed-file hashes)
   let prev: Partial<Manifest> = {};
@@ -504,9 +514,13 @@ export function installFactory(opts: InstallOptions): InstallResult {
   }
   const prevFiles = isObj(prev.files) ? (prev.files as Record<string, string>) : {};
 
-  // 3. adapter files
+  // 3. adapter files: for every harness in agents and localHarnesses (the --harness one first). A path two harnesses
+  // share (AGENTS.md) is written once, from the first.
+  const harnesses = [...new Set<Harness>([opts.harness, ...config.agents.map((a) => a.harness), ...config.localHarnesses])];
+  const installFiles = harnesses.flatMap((h) => getAdapter(h).installFiles(core, config))
+    .filter((f, i, all) => all.findIndex((g) => g.path === f.path) === i);
   const managedPaths: string[] = [];
-  for (const f of adapter.installFiles(core, config)) {
+  for (const f of installFiles) {
     const abs = safePath(root, f.path);
     const existing = readExisting(abs, f.path);
     if (f.path === '.claude/settings.json') {
@@ -548,7 +562,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (usesPrettier(root)) {
     const ignorePath = '.prettierignore';
     const existing = readExisting(safePath(root, ignorePath), ignorePath);
-    const entries = ['.factory/', 'factory-evidence/', ...adapter.installFiles(core, config).map((f) => f.path).filter((x) => x !== 'CLAUDE.md')];
+    const entries = ['.factory/', 'factory-evidence/', ...installFiles.map((f) => f.path).filter((x) => x !== 'CLAUDE.md')];
     const content = applyBlock(existing?.toString('utf8'), BEGIN_HASH, END_HASH, entries, ignorePath);
     ops.push({ path: ignorePath, content: Buffer.from(content), managed: false });
   }

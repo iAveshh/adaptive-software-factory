@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import type { AuthKind, FactoryConfig, Harness } from '../config/schema.js';
+import { hasCiAgent, type AuthKind, type FactoryConfig, type Harness } from '../config/schema.js';
 import { readFromFile, readStdin } from './input.js';
 import { createEvidenceFolder, writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
@@ -24,8 +24,12 @@ export function validateEvidenceName(name: string): string {
   return name;
 }
 
-/** The agent that runs and how it signs in, as meta.json records it (never a secret name or URL). */
-function signIn(cfg: FactoryConfig): { harness: Harness; auth: AuthKind; model?: string } {
+/**
+ * The agent that runs and how it signs in, as meta.json records it (never a secret name or URL). With no CI agent the
+ * CI-written meta.json records harness and auth as null (a local run writes its own).
+ */
+function signIn(cfg: FactoryConfig): { harness: Harness | null; auth: AuthKind | null; model?: string } {
+  if (!hasCiAgent(cfg)) return { harness: null, auth: null };
   const a = cfg.agents[0]!;
   return { harness: a.harness, auth: a.auth, ...(a.model === undefined ? {} : { model: a.model }) };
 }

@@ -248,3 +248,12 @@ describe('deploy', () => {
     expect(run(['deploy', '--change', 'd6', '--check-only'], { env: {} }).code).toBe(1);
   });
 });
+
+describe('evidence init without a CI agent', () => {
+  it('records harness: null and auth: null', () => {
+    const y = readFileSync(join(dir, 'factory.yaml'), 'utf8').replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]');
+    writeFileSync(join(dir, 'factory.yaml'), y);
+    expect(run(['evidence', 'init', '--change', 'l1', '--tier', 'low']).code).toBe(0);
+    expect(JSON.parse(readFileSync(ev('l1', 'meta.json'), 'utf8'))).toMatchObject({ harness: null, auth: null, tier: 'low' });
+  });
+});

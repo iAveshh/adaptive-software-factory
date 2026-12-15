@@ -636,3 +636,31 @@ describe("installFactory: the client's own tools (trial findings)", () => {
     expect(r.warnings.join('\n')).toContain('could not find the default branch');
   });
 });
+
+describe('installFactory: local harnesses', () => {
+  it('installs files for local harnesses too', () => {
+    const d = repo('local-h');
+    installFactory(base(d));
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml') + 'localHarnesses: [opencode, claude-code]\n');
+    const r = installFactory(base(d));
+    for (const f of ['opencode.json', '.opencode/agents/reviewer.md', 'AGENTS.md', '.claude/settings.json']) expect(r.written.concat(r.unchanged), f).toContain(f);
+    const oc = JSON.parse(read(d, 'opencode.json'));
+    expect(oc.model).toBeUndefined();
+    expect(oc.permissions[0]).toEqual({ action: '*', resource: '*', effect: 'deny' });
+    expect(JSON.stringify(oc)).not.toContain('provider.use');
+    expect(r.next.join('\n')).toContain('ANTHROPIC_API_KEY');
+  });
+  it('agents: [] installs every local harness, an agent-less workflow and names no secret', () => {
+    const d = repo('local-only');
+    installFactory(base(d));
+    const text = read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'agents: []\nlocalHarnesses: [claude-code, copilot]\n');
+    expect(text).toContain('agents: []');
+    writeFileSync(join(d, 'factory.yaml'), text);
+    const r = installFactory(base(d));
+    expect(read(d, '.github/copilot-instructions.md')).toContain('AGENTS.md');
+    expect(read(d, '.github/workflows/factory.yml')).not.toMatch(/secrets\.|harness-setup/);
+    expect(r.next.join('\n')).not.toMatch(/secret set/);
+    expect(r.next.join('\n')).toMatch(/no CI agent/);
+    expect(installFactory(base(d)).written).toEqual([]);
+  });
+});

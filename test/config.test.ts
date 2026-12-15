@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import { loadConfig, ConfigError } from '../src/config/load.js';
-import { factoryConfigSchema } from '../src/config/schema.js';
+import { factoryConfigSchema, hasCiAgent, LOCAL_HARNESS_IDS } from '../src/config/schema.js';
+import { IMPLEMENTED_HARNESSES } from '../src/harness/index.js';
 
 const FIXTURE = fileURLToPath(new URL('./fixtures/factory.valid.yaml', import.meta.url));
 
@@ -153,7 +154,7 @@ describe('agents and sign-in options', () => {
     ['both keys', { harness: 'claude-code', ...agent({ harness: 'claude-code', auth: 'anthropic-key' }) }, /harness.*agents/],
     ['harnessVersion beside agents', { harnessVersion: '1.2.3', ...agent({ harness: 'claude-code', auth: 'anthropic-key' }) }, /harness.*agents/],
     ['neither key', {}, /harness.*agents|agents.*harness/],
-    ['no entries', { agents: [] }, /one entry/],
+    ['no entries', { agents: [] }, /agents may be empty only when localHarnesses/],
     ['two entries', { agents: [{ harness: 'claude-code', auth: 'anthropic-key' }, { harness: 'claude-code', auth: 'claude-licence' }] }, /one entry/],
     ['unknown auth', agent({ harness: 'claude-code', auth: 'password' }), /auth/],
     ['unknown entry key', agent({ harness: 'claude-code', auth: 'anthropic-key', modle: 'x' }), /modle/],
@@ -228,5 +229,40 @@ describe('agents and sign-in options', () => {
     expect(approval().data?.deploy.approval).toBe('environment');
     expect(approval('label').data?.deploy.approval).toBe('label');
     expect(approval('none').success).toBe(false);
+  });
+});
+
+describe('localHarnesses, and agents may be empty', () => {
+  const parse = (o: Obj) => factoryConfigSchema.parse({ ...base, ...o });
+  it('accepts agents: [] with localHarnesses', () => {
+    const c = parse({ agents: [], localHarnesses: ['claude-code'] });
+    expect(c.harness).toBe('claude-code');
+    expect(c.harnessVersion).toBeUndefined();
+    expect(c.agents).toEqual([]);
+    expect(c.localHarnesses).toEqual(['claude-code']);
+    expect(hasCiAgent(c)).toBe(false);
+  });
+  it('refuses agents: [] without localHarnesses', () => {
+    expect(() => parse({ agents: [] })).toThrow(/agents may be empty only when localHarnesses names at least one harness/);
+    expect(() => parse({ agents: [], localHarnesses: [] })).toThrow(/agents may be empty only when localHarnesses/);
+  });
+  it('refuses an unknown or duplicate local harness', () => {
+    expect(errors({ agents: [], localHarnesses: ['cursor'] })).toMatch(/localHarnesses\.0/);
+    expect(errors({ agents: [], localHarnesses: ['claude-code', 'claude-code'] })).toMatch(/localHarnesses\.1: .*twice/);
+  });
+  it('defaults localHarnesses to [] and still takes harness from agents[0] beside it', () => {
+    const c = parse(agent({ harness: 'copilot', auth: 'copilot-org', version: '1.2.3' }));
+    expect(c.localHarnesses).toEqual([]);
+    expect(hasCiAgent(c)).toBe(true);
+    const d = parse({ ...agent({ harness: 'copilot', auth: 'copilot-org', version: '1.2.3' }), localHarnesses: ['opencode', 'claude-code'] });
+    expect(d.harness).toBe('copilot');
+    expect(d.harnessVersion).toBe('1.2.3');
+    expect(parse({ harness: 'claude-code', localHarnesses: ['copilot'] }).harness).toBe('claude-code');
+  });
+  it('still refuses two agents entries', () => {
+    expect(errors({ agents: [{ harness: 'claude-code', auth: 'anthropic-key' }, { harness: 'claude-code', auth: 'claude-licence' }], localHarnesses: ['claude-code'] })).toMatch(/at most one entry/);
+  });
+  it('the local harness list is the implemented harnesses', () => {
+    expect([...LOCAL_HARNESS_IDS].sort()).toEqual([...IMPLEMENTED_HARNESSES].sort());
   });
 });

@@ -20,7 +20,7 @@ function within(base: string, target: string): string {
 export function createEvidenceFolder(
   baseDir: string,
   changeId: string,
-  meta: { factoryVersion: string; harness: Harness; auth?: AuthKind; model?: string; tier: Tier; gates?: Gate[] },
+  meta: { factoryVersion: string; harness: Harness | null; auth?: AuthKind | null; model?: string; tier: Tier; gates?: Gate[] },
 ): EvidenceFolder {
   if (/[\\/]/.test(changeId)) throw new Error(`Invalid changeId: ${changeId}`);
   const root = within(baseDir, changeId);

@@ -18,6 +18,11 @@ export interface AgentEntry {
 const harness = z.enum(['claude-code', 'copilot', 'cursor', 'opencode']);
 /** Every harness id the config accepts (implemented or not; see IMPLEMENTED_HARNESSES in src/harness/index.ts). */
 export const HARNESS_IDS = harness.options;
+/**
+ * Harnesses a member may run locally: the implemented ones (IMPLEMENTED_HARNESSES in src/harness/index.ts, which this
+ * module cannot import without a cycle; test/config.test.ts keeps the two equal).
+ */
+export const LOCAL_HARNESS_IDS = ['claude-code', 'copilot', 'opencode'] as const satisfies readonly Harness[];
 const tier = z.enum(['low', 'medium', 'high']);
 const gate = z.enum(['spec', 'plan', 'deploy']);
 
@@ -87,7 +92,10 @@ export const factoryConfigSchema = z.strictObject({
   harness: harness.optional(),
   /** Exact CLI version the CI installs. Required for copilot; optional and ignored for claude-code (its pin is an adapter constant). */
   harnessVersion: exactVersion.optional(),
+  /** The CI agent: at most one entry; empty only when localHarnesses names a harness (a local-only team). */
   agents: z.array(agentEntry).optional(),
+  /** Harnesses members may run locally (`factory run`); the install writes their files too. */
+  localHarnesses: z.array(z.enum(LOCAL_HARNESS_IDS, { error: 'must be an implemented harness: claude-code, copilot or opencode' })).default([]),
   stack: z.strictObject({
     language: z.string().min(1),
     testCommand: z.string().min(1),
@@ -151,6 +159,9 @@ export const factoryConfigSchema = z.strictObject({
       issue(['deploy', 'secrets'], `deploy.secrets may not include ${held}: it is the agent's credential, and the deploy command never sees it`);
     }
   };
+  c.localHarnesses.forEach((h, i) => {
+    if (c.localHarnesses.indexOf(h) !== i) issue(['localHarnesses', i], `${h} is listed twice`);
+  });
   if (c.agents === undefined) {
     if (c.harness === undefined) issue(['harness'], 'set either harness or agents');
     if (c.harness === 'copilot' && c.harnessVersion === undefined) {
@@ -165,8 +176,12 @@ export const factoryConfigSchema = z.strictObject({
     issue(['agents'], 'use either harness (with harnessVersion) or agents, not both');
   }
   const [a, ...rest] = c.agents;
-  if (a === undefined || rest.length > 0) {
-    issue(['agents'], 'agents must have exactly one entry');
+  if (rest.length > 0) {
+    issue(['agents'], 'agents must have at most one entry');
+    return;
+  }
+  if (a === undefined) {
+    if (c.localHarnesses.length === 0) issue(['agents'], 'agents may be empty only when localHarnesses names at least one harness');
     return;
   }
   const at = (key: keyof AgentEntry, message: string) => issue(['agents', 0, key], message);
@@ -195,16 +210,23 @@ export const factoryConfigSchema = z.strictObject({
   }
   keepOutOfDeploy(a);
 }).transform((c) => {
-  // The refinement above guarantees that exactly one form is present.
+  // The refinement above guarantees that exactly one form is present, and a harness in agents or localHarnesses.
   const legacy = (id: Harness): AgentEntry => ({
     harness: id,
     auth: id === 'copilot' ? 'copilot-licence' : 'anthropic-key',
     ...(c.harnessVersion === undefined ? {} : { version: c.harnessVersion }),
   });
   const agents: AgentEntry[] = c.agents ?? [legacy(c.harness!)];
-  const { harness: id, version } = agents[0]!;
+  const first = agents[0];
+  const id: Harness = first?.harness ?? c.localHarnesses[0]!;
+  const version: string | undefined = first?.version;
   return { ...c, agents, harness: id, harnessVersion: version };
 });
 
 export type ThirdPartyEntry = z.infer<typeof thirdPartyEntry>;
 export type FactoryConfig = z.infer<typeof factoryConfigSchema>;
+
+/** True when factory.yaml configures a CI agent (`agents` is empty for a local-only team). */
+export function hasCiAgent(config: Pick<FactoryConfig, 'agents'>): boolean {
+  return config.agents.length > 0;
+}

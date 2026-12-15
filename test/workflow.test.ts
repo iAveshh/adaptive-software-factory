@@ -1079,3 +1079,44 @@ describe('the agent report never prints part of a secret', () => {
     }
   });
 });
+
+describe('no CI agent (agents: [] with localHarnesses)', () => {
+  const cfgLocalOnly = mk({ harness: undefined, agents: [], localHarnesses: ['claude-code'], stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci' } });
+  const text = renderWorkflow(cfgLocalOnly, getAdapter('claude-code'));
+  const doc = parse(text) as Obj;
+  const ids = (job: string): unknown[] => (doc['jobs'][job].steps as Obj[]).map((s) => s['id']);
+
+  it('renders no agent step and no secret when agents is empty', () => {
+    expect(text).not.toMatch(/ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|OPENROUTER_API_KEY|COPILOT_GITHUB_TOKEN/);
+    expect(text).not.toContain('Install and check the harness');
+    expect(text).not.toMatch(/secrets\./);
+    expect(text).not.toMatch(/\bclaude -p\b/);
+    for (const id of ['copilot', 'opencode'] as const) {
+      const other = renderWorkflow(mk({ harness: undefined, agents: [], localHarnesses: [id] }), getAdapter(id));
+      expect(other, id).not.toMatch(/secrets\.|harness-setup|npm install -g|copilot-requests/);
+    }
+  });
+  it('keeps config, resolve, ticket, stale, deps and the trusted loop in the run job', () => {
+    expect(ids('run')).toEqual(expect.arrayContaining(['config', 'resolve', 'ticket', 'stale', 'deps', 'harness']));
+    expect(ids('run')).not.toContain('harness-setup');
+    const h = (doc['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!;
+    expect(h['run']).toContain('::error::no CI agent: run this stage locally (node .factory/factory.mjs run');
+    expect(h['run']).toContain('run_harness');
+    for (const s of [...doc['jobs']['run'].steps, ...doc['jobs']['deploy'].steps] as Obj[]) {
+      if (typeof s['run'] === 'string') expect(spawnSync('bash', ['-n', '-c', s['run']]).status, String(s['id'])).toBe(0);
+    }
+    expect(h['env']['FACTORY_CREDENTIAL_ENV']).toBe('');
+    expect(h['env']['FACTORY_SIGN_IN']).toBe(signInFingerprint(cfgLocalOnly));
+    expect(doc['jobs']['run']['permissions']).toBeUndefined();
+  });
+  it('the deploy job has no harness step', () => {
+    expect(ids('deploy')).not.toContain('harness');
+    expect(ids('deploy')).not.toContain('harness-setup');
+    expect(ids('deploy')).toEqual(expect.arrayContaining(['predeploy', 'restore', 'deploy']));
+    expect(doc['jobs']['deploy']['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write', actions: 'read' });
+  });
+  it('the sign-in fingerprint is the hash of ["none"]', async () => {
+    const { createHash } = await import('node:crypto');
+    expect(signInFingerprint(cfgLocalOnly)).toBe(createHash('sha256').update(JSON.stringify(['none'])).digest('hex'));
+  });
+});
