@@ -15,27 +15,36 @@ export function isMine(login: string, reviewers: string[]): (c: ChangeView) => b
   return (c) => (c.issueAuthor !== null && c.issueAuthor.toLowerCase() === me) || (c.stage === 'await-review' && isReviewer);
 }
 
+/** Yours first, then the longest wait first: the order of the waiting list (the server's text and the view's chips). */
+export function sortWaiting<T extends { v: ChangeView; mine: boolean }>(items: T[], now: number): T[] {
+  return [...items].sort((a, b) => Number(b.mine) - Number(a.mine) || waited(b.v, now) - waited(a.v, now));
+}
+
 /**
  * Every change waiting on a person, yours first (you opened the ticket, or it is a review you are a reviewer for),
  * then the rest; within each, the longest wait first.
  */
 export function waitingFor(changes: ChangeView[], login: string, reviewers: string[], now: number): (ChangeView & { mine: boolean })[] {
   const mine = isMine(login, reviewers);
-  return changes
-    .filter((c) => c.status === 'waiting')
-    .map((c) => ({ ...c, mine: mine(c) }))
-    .sort((a, b) => Number(b.mine) - Number(a.mine) || waited(b, now) - waited(a, now));
+  const items = changes.filter((c) => c.status === 'waiting').map((v) => ({ v, mine: mine(v) }));
+  return sortWaiting(items, now).map(({ v, mine }) => ({ ...v, mine }));
 }
 
+/** Waiting on a person, or for a member's local run: amber on the board. */
+const waits = (v: ChangeView): boolean => v.status === 'waiting' || v.current.kind === 'waiting-local';
+
 /**
- * Every open change: yours and waiting on a person first, then the other waiting and failed changes, then the ones an
- * agent is working on (and any others); within each group, the longest in its state first.
+ * The in-flight order of changes already marked yours or not: yours and waiting (on a person or a local run) first,
+ * then the other waiting and failed changes, then the ones an agent is working on (and any others); within each group,
+ * the longest in its state first.
  */
+export function sortInFlight<T extends { v: ChangeView; mine: boolean }>(items: T[], now: number): T[] {
+  const group = (x: T): number => (waits(x.v) && x.mine ? 0 : waits(x.v) || x.v.status === 'failed' ? 1 : 2);
+  return [...items].sort((a, b) => group(a) - group(b) || lasted(b.v, now) - lasted(a.v, now));
+}
+
+/** Every open change in the in-flight order (sortInFlight), each marked yours or not. */
 export function inFlightOrder(open: ChangeView[], login: string, reviewers: string[], now: number): { v: ChangeView; mine: boolean }[] {
   const mine = isMine(login, reviewers);
-  const group = (x: { v: ChangeView; mine: boolean }): number =>
-    x.v.status === 'waiting' && x.mine ? 0 : x.v.status === 'waiting' || x.v.status === 'failed' ? 1 : 2;
-  return open
-    .map((v) => ({ v, mine: mine(v) }))
-    .sort((a, b) => group(a) - group(b) || lasted(b.v, now) - lasted(a.v, now));
+  return sortInFlight(open.map((v) => ({ v, mine: mine(v) })), now);
 }

@@ -108,4 +108,12 @@ describe('text answers', () => {
     const r = view({ pr: 3, stage: 'await-review', issueAuthor: 'x', waitingSince: ago(1) });
     expect(inFlightOrder([a, b, r], 'Me', ['me'], NOW).map((x) => [x.v.pr, x.mine])).toEqual([[3, true], [2, false], [1, false]]);
   });
+  it('inFlightOrder: a change waiting for a local run groups with the waiting changes, not the working ones', () => {
+    const ago = (m: number) => new Date(NOW - m * 60_000).toISOString();
+    const working = view({ pr: 1, status: 'agent', issueAuthor: 'x', waitingSince: null, current: { kind: 'agent-ci', since: ago(90) } });
+    const local = view({ pr: 2, status: 'agent', stage: 'build', issueAuthor: 'x', waitingSince: null, current: { kind: 'waiting-local', since: ago(10) } });
+    const waiting = view({ pr: 3, issueAuthor: 'x', waitingSince: ago(5), current: { kind: 'waiting', since: ago(5) } });
+    const mineLocal = view({ pr: 4, status: 'agent', stage: 'build', issueAuthor: 'me', waitingSince: null, current: { kind: 'waiting-local', since: ago(1) } });
+    expect(inFlightOrder([working, local, waiting, mineLocal], 'me', [], NOW).map((x) => x.v.pr)).toEqual([4, 2, 3, 1]);
+  });
 });
