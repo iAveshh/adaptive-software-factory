@@ -1,10 +1,14 @@
 import { render } from 'preact';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChangeView } from '../change.js';
 import type { Health } from '../health.js';
 import type { PollResult } from '../store.js';
+import { isMine } from '../waiting.js';
 import { createAppBridge, type Bridge, type Initial, type Theme } from './bridge.js';
 import { Board } from './board.js';
 import { Chips } from './chips.js';
+import { TOAST_MS, toastsFrom, useNow } from './live.js';
+import { slideIn } from './motion.js';
 import { Pill, rowStatus } from './timeline.js';
 import { ChangeScreen, Footer, Header, OpenLink, repoOf } from './screens.js';
 
@@ -18,6 +22,9 @@ export interface Model {
   /** The server's list order (waiting, in flight) or the one change (change); the board sorts for itself. */
   order: readonly number[];
   mine: ReadonlyMap<number, boolean>;
+  /** The viewer and the repository's reviewers, when the first answer said, to tell which changes are theirs. */
+  login: string | null;
+  reviewers: readonly string[];
   health: Health | null;
   /** The change shown as a card on the change screen. */
   focus: number | null;
@@ -25,8 +32,10 @@ export interface Model {
   lines: ReadonlyMap<number, string>;
   /** The change whose stage timeline is open on the board or the chips. */
   open: number | null;
-  /** Toasts waiting to show (Task 7 fills these). */
+  /** Toasts to show, one at a time: the first is on screen. */
   toasts: readonly string[];
+  /** How many toasts have been shown and dropped (keys the one on screen, so each slides in afresh). */
+  toastsShown: number;
   updatedAt: number | null;
   paused: boolean;
   error: string | null;
@@ -44,12 +53,19 @@ const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object
 const isView = (x: unknown): x is ChangeView => isObj(x) && typeof x['pr'] === 'number' && typeof x['status'] === 'string';
 
 const blank: Model = {
-  screen: 'error', repo: null, views: new Map(), gone: new Set(), order: [], mine: new Map(), health: null,
-  focus: null, lines: new Map(), open: null, toasts: [], updatedAt: null, paused: false, error: null, lost: false,
+  screen: 'error', repo: null, views: new Map(), gone: new Set(), order: [], mine: new Map(), login: null, reviewers: [],
+  health: null, focus: null, lines: new Map(), open: null, toasts: [], toastsShown: 0, updatedAt: null, paused: false, error: null, lost: false,
 };
 
 const byPr = (vs: ChangeView[]) => new Map(vs.map((v) => [v.pr, v]));
-const status = (s: unknown) => (isObj(s) ? { updatedAt: typeof s['updatedAt'] === 'number' ? s['updatedAt'] : null, paused: s['paused'] === true, error: typeof s['error'] === 'string' ? s['error'] : null } : {});
+const status = (s: unknown) =>
+  isObj(s)
+    ? {
+        updatedAt: typeof s['updatedAt'] === 'number' ? s['updatedAt'] : null, paused: s['paused'] === true, error: typeof s['error'] === 'string' ? s['error'] : null,
+        login: typeof s['login'] === 'string' && s['login'] !== '' ? s['login'] : null,
+        reviewers: Array.isArray(s['reviewers']) ? (s['reviewers'] as unknown[]).filter((r): r is string => typeof r === 'string') : [],
+      }
+    : {};
 
 /** The model for the tool result the card was opened with. */
 export function fromInitial(i: Initial): Model {
@@ -98,6 +114,14 @@ function belongs(screen: Model['screen'], v: ChangeView): boolean {
 
 /** Applies one poll answer; `full` when it was asked with no cursor (then `changed` is every open change). */
 export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
+  const shown = new Map([...m.views].filter(([pr]) => !m.gone.has(pr)));
+  const next = byPr(p.changed);
+  const theirs = m.login === null ? null : isMine(m.login, [...m.reviewers]);
+  const mine = (pr: number) => {
+    const v = next.get(pr);
+    return theirs !== null && v !== undefined ? theirs(v) : m.mine.get(pr) === true;
+  };
+  const toasts = [...m.toasts, ...toastsFrom(shown, p.changed, p.removed, mine)];
   const views = new Map(m.views);
   const gone = new Set(m.gone);
   if (full) for (const pr of views.keys()) gone.add(pr);
@@ -120,7 +144,7 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
   const anyView = [...views.values()][0];
   const repo = m.repo ?? (anyView === undefined ? null : repoOf(anyView.url));
   const lines = new Map(Object.entries(p.lines ?? {}).map(([pr, line]) => [Number(pr), line]));
-  return { ...m, screen, repo, views, gone, health, order, lines, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
+  return { ...m, screen, repo, views, gone, health, order, lines, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
 }
 
 /** The screen's list, in order, without changes that left it. */
@@ -140,7 +164,24 @@ interface Actions {
   board(): void;
 }
 
+/** The toast on screen, over the card's top-right corner (absolutely placed, so the card keeps its height). */
+function Toast(p: { text: string }) {
+  const el = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (el.current !== null) slideIn(el.current);
+  }, []);
+  return (
+    <div ref={el} class="toast" role="status">
+      {p.text}
+    </div>
+  );
+}
+
 function App(p: { model: Model | null; on: Actions }) {
+  // One clock for the whole card: timers and running bars advance every second with no extra polls.
+  const now = useNow(1000);
+  // The waiting stripe starts moving after the first tick, so nothing moves on first paint.
+  const [start] = useState(now);
   const m = p.model;
   if (m === null) return <p class="loading tone-mut">Loading factory status…</p>;
   const error = m.lost ? LOST : m.error;
@@ -148,7 +189,7 @@ function App(p: { model: Model | null; on: Actions }) {
   let body = null;
   if (m.screen === 'board') {
     // The board draws its own header, with live counts.
-    body = <Board repo={m.repo} health={m.health} list={listed(m)} open={m.open} lines={m.lines} onToggle={p.on.toggle} />;
+    body = <Board repo={m.repo} health={m.health} list={listed(m)} open={m.open} lines={m.lines} now={now} onToggle={p.on.toggle} />;
   } else if (m.screen === 'waiting' || m.screen === 'in-flight') {
     // The view objects themselves go to the chips (not copies).
     const items = listed(m).map((v) => ({ v, mine: m.mine.get(v.pr) === true }));
@@ -161,17 +202,18 @@ function App(p: { model: Model | null; on: Actions }) {
       </Header>
     );
     body = (
-      <Chips items={items} open={m.open} lines={m.lines} medianMs={m.health?.medianStageMs ?? null} waitingOnly={m.screen === 'waiting'} onToggle={p.on.toggle} onBoard={p.on.board} />
+      <Chips items={items} open={m.open} lines={m.lines} medianMs={m.health?.medianStageMs ?? null} waitingOnly={m.screen === 'waiting'} now={now} onToggle={p.on.toggle} onBoard={p.on.board} />
     );
   } else if (m.screen === 'change' && m.focus !== null) {
     const v = m.views.get(m.focus);
-    if (v !== undefined) body = <ChangeScreen v={v} gone={m.gone.has(m.focus)} line={m.lines.get(m.focus)} medianMs={m.health?.medianStageMs ?? null} />;
+    if (v !== undefined) body = <ChangeScreen v={v} gone={m.gone.has(m.focus)} line={m.lines.get(m.focus)} medianMs={m.health?.medianStageMs ?? null} now={now} />;
   }
   return (
-    <div class="app">
+    <div class="app" data-live={now === start ? undefined : ''}>
       {head}
       {body ?? (error === null ? <p class="loading tone-mut">Nothing to show yet.</p> : null)}
       <Footer updatedAt={m.updatedAt} paused={m.paused} error={error} />
+      {m.toasts[0] === undefined ? null : <Toast key={m.toastsShown} text={m.toasts[0]} />}
     </div>
   );
 }
@@ -189,6 +231,8 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
   let askAll = false;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  /** Drops the toast on screen once it has had its 2.5 s. */
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
   const theme = (t: Theme) => {
     if (stopped) return;
@@ -210,6 +254,12 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
     if (stopped) return;
     model = next;
     draw();
+    if (toastTimer === null && next.toasts.length > 0) {
+      toastTimer = setTimeout(() => {
+        toastTimer = null;
+        if (model !== null) update({ ...model, toasts: model.toasts.slice(1), toastsShown: model.toastsShown + 1 });
+      }, TOAST_MS);
+    }
   };
   const on: Actions = {
     toggle: (pr) => model && update({ ...model, open: model.open === pr ? null : pr }),
@@ -261,6 +311,7 @@ export function mount(root: HTMLElement, bridge: Bridge, opts: { pollMs?: number
   return () => {
     stopped = true;
     if (timer !== null) clearTimeout(timer);
+    if (toastTimer !== null) clearTimeout(toastTimer);
     render(null, root);
   };
 }

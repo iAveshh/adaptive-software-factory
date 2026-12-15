@@ -1,6 +1,7 @@
 import type { ChangeView } from '../change.js';
 import { ageText } from '../text.js';
 import type { Row, Span, TimelineEntry } from '../timeline.js';
+import { reducedMotion } from './motion.js';
 
 // Types only from ../timeline.js: its runtime code reads GitHub and must stay out of the view bundle.
 export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
@@ -36,6 +37,15 @@ const t = (iso: string | null): number | null => {
   const ms = iso === null ? NaN : Date.parse(iso);
   return Number.isNaN(ms) ? null : ms;
 };
+
+/** Milliseconds since `since`; `null` for a missing or unparsable time, and never negative (a clock ahead of ours reads 0). */
+export function elapsed(since: string | null, now: number): number | null {
+  const at = t(since);
+  return at === null ? null : Math.max(0, now - at);
+}
+
+/** The waiting stripe's classes: it moves, unless the person asked for less motion. */
+const stripe = (tone: string): string | undefined => (tone !== 'y' ? undefined : reducedMotion() ? 'stripe no-motion' : 'stripe');
 
 /** The row the change is on now: its timeline's current row, else its stage's row; null once done. */
 export function currentRow(v: ChangeView): Row | null {
@@ -78,10 +88,10 @@ export function clock(ms: number): string {
 
 /** The timer after the status words: time in the current state; `running` for an agent with no known start. */
 export function timerText(v: ChangeView, now: number): string {
-  const since = t(v.current.since);
-  if (since === null) return v.current.kind === 'agent-ci' || v.current.kind === 'agent-local' ? 'running' : '';
+  const ms = elapsed(v.current.since, now);
+  if (ms === null) return v.current.kind === 'agent-ci' || v.current.kind === 'agent-local' ? 'running' : '';
   if (v.current.kind === 'done') return '';
-  return v.current.kind === 'failed' ? `${clock(now - since)} ago` : clock(now - since);
+  return v.current.kind === 'failed' ? `${clock(ms)} ago` : clock(ms);
 }
 
 const spanMs = (spans: Span[], now: number) =>
@@ -107,16 +117,16 @@ export function segTones(v: ChangeView): SegTone[] {
 export function StageBar(p: { v: ChangeView; medianMs: Record<Row, number> | null; now: number; mini?: boolean }) {
   const tones = segTones(p.v);
   const row = currentRow(p.v);
-  const since = t(p.v.current.since);
-  const running = since !== null && p.v.current.kind.startsWith('agent');
+  const ms = elapsed(p.v.current.since, p.now);
+  const running = ms !== null && p.v.current.kind.startsWith('agent');
   return (
     <span class={p.mini ? 'segs mini' : 'segs'} aria-hidden="true">
       {ROWS.map((r, i) => {
         const tone = tones[i] ?? 'todo';
-        const fill = tone === 'todo' ? 0 : r === row && running && since !== null ? barFill(p.now - since, p.medianMs?.[r] ?? DEFAULT_MEDIAN_MS) : 1;
+        const fill = tone === 'todo' ? 0 : r === row && running && ms !== null ? barFill(ms, p.medianMs?.[r] ?? DEFAULT_MEDIAN_MS) : 1;
         return (
           <span key={r} class="sg" data-tone={tone}>
-            <i style={{ transform: `scaleX(${fill})` }} />
+            <i class={stripe(tone)} style={{ transform: `scaleX(${fill})` }} />
           </span>
         );
       })}
@@ -143,7 +153,7 @@ const MARK: Record<string, string> = { done: '✓', b: '◌', y: '●', r: '✕'
 
 function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number; now: number }) {
   const { e, v, now } = p;
-  const since = t(v.current.since);
+  const ms = elapsed(v.current.since, now);
   let bar = null;
   let time = '';
   let mark = '';
@@ -165,10 +175,11 @@ function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number
       );
   } else if (e.state === 'current') {
     const running = p.tone === 'b';
-    const fill = running ? (since === null ? 0 : barFill(now - since, p.medianMs)) : 1;
-    time = running ? (since === null ? 'running' : clock(now - since)) : p.tone === 'y' ? (since === null ? '' : clock(now - since)) : '—';
+    const fill = running ? (ms === null ? 0 : barFill(ms, p.medianMs)) : 1;
+    time = running ? (ms === null ? 'running' : clock(ms)) : p.tone === 'y' ? (ms === null ? '' : clock(ms)) : '—';
     mark = MARK[p.tone] ?? '';
-    bar = <i class="tl-fill" data-tone={p.tone} style={{ transform: `scaleX(${fill})` }} />;
+    const extra = stripe(p.tone);
+    bar = <i class={extra === undefined ? 'tl-fill' : `tl-fill ${extra}`} data-tone={p.tone} style={{ transform: `scaleX(${fill})` }} />;
   } else if (e.state === 'not-needed') {
     time = 'not needed';
   } else {

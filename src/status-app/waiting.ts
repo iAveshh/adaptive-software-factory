@@ -9,7 +9,7 @@ const waited = (c: ChangeView, now: number): number => ago(c.waitingSince, now);
 const lasted = (c: ChangeView, now: number): number => ago(c.current.since ?? c.waitingSince, now);
 
 /** Yours: you opened the ticket, or it is a review you are a reviewer for. */
-function isMine(login: string, reviewers: string[]): (c: ChangeView) => boolean {
+export function isMine(login: string, reviewers: string[]): (c: ChangeView) => boolean {
   const me = login.toLowerCase();
   const isReviewer = reviewers.some((r) => r.toLowerCase() === me);
   return (c) => (c.issueAuthor !== null && c.issueAuthor.toLowerCase() === me) || (c.stage === 'await-review' && isReviewer);

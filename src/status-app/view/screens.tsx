@@ -245,11 +245,11 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
 const Card = memo(ChangeCard);
 
 /** One change on its own, with its stage timeline under the card. */
-export function ChangeScreen(p: { v: ChangeView; gone: boolean; line: string | undefined; medianMs: Record<Row, number> | null }) {
+export function ChangeScreen(p: { v: ChangeView; gone: boolean; line: string | undefined; medianMs: Record<Row, number> | null; now: number }) {
   return (
     <section class="screen">
       <Card v={p.v} gone={p.gone} />
-      <Timeline v={p.v} line={p.line} medianMs={p.medianMs} now={Date.now()} />
+      <Timeline v={p.v} line={p.line} medianMs={p.medianMs} now={p.now} />
     </section>
   );
 }

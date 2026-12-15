@@ -6,6 +6,9 @@ import { initialFrom } from '../../src/status-app/view/bridge.js';
 import { mount } from '../../src/status-app/view/main.js';
 import { barFill, rowStatus } from '../../src/status-app/view/board.js';
 import { ChangeCard } from '../../src/status-app/view/screens.js';
+import { elapsed, toastsFrom } from '../../src/status-app/view/live.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { board, change, changeScreen, fakeBridge, health, inFlight, iso, MIN, NOW, quiet, REPO, snapshot, waiting, type Initial } from './view-fixtures.js';
 
 let root: HTMLElement;
@@ -458,5 +461,54 @@ describe('status view', () => {
     unmount = mount(root, bridge);
     await flush();
     expect(q('[data-error]')[0]?.textContent).toBe('Could not load the factory status.');
+  });
+  it('elapsed: null for a missing or unparsable time, never negative', () => {
+    expect(elapsed(null, NOW)).toBeNull();
+    expect(elapsed('not a time', NOW)).toBeNull();
+    expect(elapsed(iso(-30_000), NOW)).toBe(0);
+    expect(elapsed(iso(90_000), NOW)).toBe(90_000);
+  });
+
+  it('toastsFrom: a stage done with its tests, waiting on you, failed, merged', () => {
+    const building = change(20, { status: 'agent', stage: 'build', waitingSince: null });
+    const prev = new Map([[20, building], [21, change(21, { status: 'agent', stage: 'verify', waitingSince: null })], [22, change(22)]]);
+    const yes = () => true;
+    expect(toastsFrom(prev, [change(20, { status: 'agent', stage: 'verify', waitingSince: null, tests: 'passed' })], [], yes)).toEqual(['#20 build done · tests passed']);
+    expect(toastsFrom(prev, [change(20, { status: 'agent', stage: 'verify', waitingSince: null, tests: 'failed' })], [], yes)).toEqual(['#20 build done · tests failed']);
+    expect(toastsFrom(prev, [change(20, { status: 'agent', stage: 'verify', waitingSince: null, tests: 'unknown' })], [], yes)).toEqual(['#20 build done']);
+    expect(toastsFrom(prev, [change(21, { status: 'agent', stage: 'deploy', waitingSince: null })], [], yes)).toEqual(['#21 verify done']);
+    // Verify done and now waiting on a deploy approval: yours, or not.
+    expect(toastsFrom(prev, [change(21)], [], yes)).toEqual(['#21 verify done', '#21 waiting on you']);
+    expect(toastsFrom(prev, [change(21)], [], () => false)).toEqual(['#21 verify done']);
+    expect(toastsFrom(prev, [change(20, { status: 'failed', stage: 'build', waitingSince: null })], [], yes)).toEqual(['#20 failed']);
+    expect(toastsFrom(prev, [], [22], yes)).toEqual(['#22 merged']);
+    // Nothing new, a change not seen before, or a removed one never seen: no toast.
+    expect(toastsFrom(prev, [building, change(30)], [31], yes)).toEqual([]);
+  });
+
+  it('the board knows your changes: one you opened that starts waiting says so', async () => {
+    // #18 (opened by me, the viewer) moves from build to waiting on a deploy approval.
+    await start(board(), [quiet({ changed: [change(18)] })]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#18 build done · tests passed']);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#18 waiting on you']);
+  });
+
+  it('25 open changes all render, and a toast does not take room in the card', async () => {
+    const list = Array.from({ length: 25 }, (_, i) => ({ v: change(100 + i, { status: 'agent', stage: 'build', waitingSince: null }) }));
+    await start(inFlight(list), [quiet({ changed: [change(100, { status: 'failed', stage: 'build', waitingSince: null })] })]);
+    expect(q('.chip')).toHaveLength(25);
+    const app = q('.app')[0]!;
+    const flow = () => [...app.children].filter((c) => !c.matches('.toast')).map((c) => c.className);
+    const before = flow();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#100 failed']);
+    expect(q('.chip')).toHaveLength(25);
+    expect(flow()).toEqual(before);
+    // The toast sits over the card's top-right corner, out of the flow, so the card keeps its height.
+    const css = readFileSync(join(process.cwd(), 'src/status-app/view/theme.css'), 'utf8');
+    expect(css).toMatch(/\.app\s*\{[^}]*position:\s*relative/);
+    expect(css).toMatch(/\.toast\s*\{[^}]*position:\s*absolute/);
   });
 });

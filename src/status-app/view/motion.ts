@@ -30,6 +30,12 @@ export function crossFade(el: Element): void {
   el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease-out' });
 }
 
+/** A toast slides down into place and fades in. */
+export function slideIn(el: Element): void {
+  if (!canAnimate(el)) return;
+  el.animate([{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: SLIDE_MS, easing: 'ease-out' });
+}
+
 /** One soft red ring on a card that just failed: opacity only, on the card's ring element. */
 export function pulse(el: Element): void {
   if (!canAnimate(el)) return;

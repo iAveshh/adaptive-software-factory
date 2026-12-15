@@ -11,6 +11,8 @@ export interface ChipsProps {
   medianMs: Record<Row, number> | null;
   /** The waiting screen's chips (only changes that wait on a person). */
   waitingOnly: boolean;
+  /** The card's clock, ticking every second. */
+  now: number;
   onToggle(pr: number): void;
   onBoard(): void;
 }
@@ -42,7 +44,7 @@ export function Chip(p: { v: ChangeView; mine: boolean; now: number; medianMs: R
 
 /** Every change in list order as chips; a chip opens its stage timeline under it. */
 export function Chips(p: ChipsProps) {
-  const now = Date.now();
+  const now = p.now;
   return (
     <section class="screen">
       <FlipList tag="ul" attrs={{ class: 'chips', 'data-chips': '' }} keys={p.items.map(({ v }) => String(v.pr))}>

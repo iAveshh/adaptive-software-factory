@@ -123,6 +123,7 @@ code {
 /* ---- Frame ---------------------------------------------------------------- */
 
 .app {
+  position: relative;
   display: grid;
   gap: var(--s3);
   padding: var(--s3) var(--s4);
@@ -300,7 +301,47 @@ code {
 .sg[data-tone="todo"] i { background: none; }
 .sg[data-tone="y"] i,
 .tl-fill[data-tone="y"] {
+  overflow: hidden;
+  background: none;
+}
+
+/* The waiting stripe: one 10px period wider than its bar, sliding one period every 2 s (transform only). */
+.sg[data-tone="y"] i::before,
+.tl-fill[data-tone="y"]::before {
+  position: absolute;
+  inset: 0 0 0 -10px;
+  content: "";
   background: repeating-linear-gradient(90deg, var(--wait) 0 6px, color-mix(in srgb, var(--wait) 35%, transparent) 6px 10px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app[data-live] .stripe:not(.no-motion)::before { animation: stripe 2s linear infinite; }
+  /* A running bar grows smoothly between the one-second ticks. */
+  .sg i,
+  .tl-fill { transition: transform 1s linear; }
+}
+
+@keyframes stripe {
+  to { transform: translateX(10px); }
+}
+
+/* A toast over the card's top-right corner, out of the flow so the card keeps its height. */
+.toast {
+  position: absolute;
+  top: var(--s2);
+  right: var(--s3);
+  z-index: 2;
+  max-width: calc(100% - 2 * var(--s3));
+  padding: 4px 10px;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
 }
 
 .st {

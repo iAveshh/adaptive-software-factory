@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PollResult } from '../../src/status-app/store.js';
 import { mount } from '../../src/status-app/view/main.js';
-import { board, change, changeScreen, fakeBridge, health, quiet, NOW, REPO, waiting, type Initial } from './view-fixtures.js';
+import { board, change, changeScreen, fakeBridge, health, inFlight, iso, quiet, NOW, REPO, waiting, type Initial } from './view-fixtures.js';
 
 type Call = { el: Element; keyframes: Keyframe[]; opts: KeyframeAnimationOptions; kind: string };
 let animateCalls: Call[] = [];
@@ -258,6 +258,66 @@ describe('motion', () => {
     await start(changeScreen(verifying), [quiet({ changed: [change(16, { stage: 'verify', status: 'failed', waitingSince: null })] })]);
     await nextPoll();
     expect(q('[data-badge]').at(-1)?.textContent).toBe('FAILED');
+    expect(animateCalls).toHaveLength(0);
+  });
+  it('a running timer ticks every second with no poll', async () => {
+    const bridge = await start(inFlight([{ v: change(18, { status: 'agent', stage: 'build', waitingSince: null, current: { kind: 'agent-ci', since: iso(0) } }) }]));
+    const status = () => q('[data-pr="18"] [data-status]')[0]?.textContent;
+    expect(status()).toBe('build · agent · 0m00s');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(status()).toBe('build · agent · 0m03s');
+    expect(bridge.poll).not.toHaveBeenCalled();
+  });
+
+  it('a start time ahead of our clock reads 0m00s, not a negative time', async () => {
+    await start(inFlight([{ v: change(18, { status: 'agent', stage: 'build', waitingSince: null, current: { kind: 'agent-ci', since: iso(-30_000) } }) }]));
+    expect(q('[data-pr="18"] [data-status]')[0]?.textContent).toBe('build · agent · 0m00s');
+  });
+
+  it('a running bar grows with transform: scaleX as the timer ticks', async () => {
+    await start(inFlight([{ v: change(18, { status: 'agent', stage: 'build', waitingSince: null, current: { kind: 'agent-ci', since: iso(0) } }) }]));
+    const bar = () => q('[data-pr="18"] .sg')[2]?.querySelector('i')?.style.transform;
+    expect(bar()).toBe('scaleX(0)');
+    await vi.advanceTimersByTimeAsync(18_000); // a tenth of the 3-minute median
+    expect(bar()).toBe('scaleX(0.1)');
+  });
+
+  it('one toast at a time, each for 2.5 s, the next queued behind it', async () => {
+    await start(board(), [quiet({ changed: [change(18, { status: 'failed', stage: 'build', waitingSince: null })], removed: [21] })]);
+    expect(q('.toast')).toHaveLength(0);
+    await nextPoll();
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#18 failed']);
+    const slide = animateCalls.filter((c) => c.el.matches('.toast'));
+    expect(slide).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2499);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#18 failed']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#21 merged']);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(q('.toast')).toHaveLength(0);
+  });
+
+  it('first render: no toast and no animation class on any row', async () => {
+    await start(board());
+    expect(q('.toast')).toHaveLength(0);
+    for (const li of q('[data-rows] > li')) for (const el of [li, ...li.querySelectorAll('*')]) expect(el.getAttribute('class') ?? '').not.toMatch(/anim|enter|slide|fade/);
+    expect(q('.app[data-live]')).toHaveLength(0); // the waiting stripe starts after the first tick
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(q('.app[data-live]')).toHaveLength(1);
+  });
+
+  it('prefers-reduced-motion: no animation or transition styles, the stripe stopped, toasts without sliding', async () => {
+    reduce(true);
+    await start(board(), [quiet({ changed: [change(18, { status: 'failed', stage: 'build', waitingSince: null })] })]);
+    await nextPoll();
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#18 failed']);
+    const stripes = q('.stripe');
+    expect(stripes.length).toBeGreaterThan(0);
+    for (const s of stripes) expect(s.classList.contains('no-motion')).toBe(true);
+    for (const el of root.querySelectorAll<HTMLElement>('*')) {
+      expect(el.style.animation).toBe('');
+      expect(el.style.transition).toBe('');
+    }
     expect(animateCalls).toHaveLength(0);
   });
 });

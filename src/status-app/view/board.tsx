@@ -186,12 +186,14 @@ export interface RowsProps {
   open: number | null;
   lines: ReadonlyMap<number, string>;
   medianMs: Record<Row, number> | null;
+  /** The card's clock, ticking every second. */
+  now: number;
   onToggle(pr: number): void;
 }
 
 /** Every open change with its owner, stage bar, status and timer; a row opens its stage timeline. */
 export function Rows(p: RowsProps) {
-  const now = Date.now();
+  const now = p.now;
   return (
     <FlipList tag="ul" attrs={{ class: 'rows', 'data-rows': '' }} keys={p.list.map((v) => String(v.pr))}>
       {p.list.map((v) => {
@@ -247,6 +249,8 @@ export interface BoardProps {
   list: readonly ChangeView[];
   open: number | null;
   lines: ReadonlyMap<number, string>;
+  /** The card's clock, ticking every second. */
+  now: number;
   onToggle(pr: number): void;
 }
 
@@ -286,7 +290,7 @@ export function Board(p: BoardProps) {
             In flight <span class="num tone-mut">{rows.length}</span>
           </h2>
           {/* The list stays mounted when empty, so the last row can still fade out. */}
-          <Rows list={rows} open={p.open} lines={p.lines} medianMs={h?.medianStageMs ?? null} onToggle={p.onToggle} />
+          <Rows list={rows} open={p.open} lines={p.lines} medianMs={h?.medianStageMs ?? null} now={p.now} onToggle={p.onToggle} />
           {rows.length === 0 ? <p class="note">Nothing is in flight.</p> : null}
         </div>
         {h === null ? null : <Recent recent={h.recent} />}
