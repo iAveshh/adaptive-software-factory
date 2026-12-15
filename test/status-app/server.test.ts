@@ -177,6 +177,30 @@ describe('status MCP server', () => {
     expect(poll.structuredContent?.['lines']).toEqual({ 15: SECRET });
   });
 
+  it('no text from a progress record reaches model-visible output: times are re-written, stage only selects a row', async () => {
+    const base: ProgressRecord = { v: 1, change: 'issue-15', pr: 15, stage: 'build', startedAt: '2026-12-14T11:58:00Z', updatedAt: '2026-12-14T11:59:00Z', pid: 1, state: 'running', latestLine: null };
+    const cases: [string, ProgressRecord][] = [
+      ['SECRET-START-9c1', { ...base, startedAt: 'SECRET-START-9c1' }],
+      ['SECRET-START-9c1', { ...base, state: 'done', startedAt: 'SECRET-START-9c1' }],
+      ['SECRET-STAGE-4d2', { ...base, stage: 'SECRET-STAGE-4d2' }],
+      ['SECRET-STAGE-4d2', { ...base, state: 'done', stage: 'SECRET-STAGE-4d2' }],
+    ];
+    for (const [secret, record] of cases) {
+      const { client } = await connect('ok', { progress: [record] });
+      const results = [
+        await call(client, 'factory_overview'),
+        await call(client, 'factory_in_flight'),
+        await call(client, 'factory_waiting'),
+        await call(client, 'factory_change', { pr: 15 }),
+      ];
+      for (const r of results) {
+        expect(r.structuredContent).toBeDefined();
+        expect(JSON.stringify(r.content), secret).not.toContain(secret);
+        expect(JSON.stringify(r.structuredContent), secret).not.toContain(secret);
+      }
+    }
+  });
+
   it('the view resource declares no network domains', async () => {
     const { client } = await connect('ok');
     const { resources } = await client.listResources();

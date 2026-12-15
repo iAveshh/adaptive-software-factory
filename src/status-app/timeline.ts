@@ -45,7 +45,7 @@ export interface Current {
   since: string | null;
 }
 
-const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
+export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
 const EVIDENCE: Record<Row, string> = { spec: 'spec.md', plan: 'plan.md', build: 'test-output.txt', verify: 'review.md', deploy: 'deploy.json' };
 /** The bot's evidence push can land just after the run ends. */
 const GRACE = 2 * 60_000;

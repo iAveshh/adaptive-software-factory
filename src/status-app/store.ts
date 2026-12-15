@@ -4,7 +4,7 @@ import { fromRepo, readChange, readConfig, type ChangeView, type PullSummary } f
 import { GithubReadError, type ReadClient } from './github.js';
 import { computeHealth, readClosed, type ClosedChange, type Health } from './health.js';
 import { readProgress, type ProgressRecord } from '../local/progress.js';
-import { ROW_OF_STAGE, type Row, type ViewStage } from './timeline.js';
+import { ROW_OF_STAGE, ROWS, type Row, type ViewStage } from './timeline.js';
 
 export interface Snapshot {
   repo: string;
@@ -52,31 +52,46 @@ interface Run {
 
 const t = (s: string | undefined): number => (s === undefined ? 0 : Date.parse(s) || 0);
 
-const ROWS: readonly string[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
-/** The timeline row of a progress record's stage (a stage name like `draft-spec`, or a row name), or null. */
+/**
+ * The timeline row a progress record's stage selects, by exact match against a row name or a stage name like
+ * `draft-spec`; null otherwise. The record's text is only ever compared, never copied.
+ */
 function rowOfStage(stage: string): Row | null {
-  if (ROWS.includes(stage)) return stage as Row;
+  const row = ROWS.find((r) => r === stage);
+  if (row !== undefined) return row;
   return Object.hasOwn(ROW_OF_STAGE, stage) ? ROW_OF_STAGE[stage as ViewStage] : null;
+}
+
+/** A time from the progress file, rewritten as our own ISO string (the file is written by the local agent's process); null when it does not parse. */
+function isoTime(s: string): string | null {
+  const n = Date.parse(s);
+  return Number.isNaN(n) ? null : new Date(n).toISOString();
 }
 
 /**
  * A change with its local run laid over it: a running record makes the agent local and under way since the record's
  * start, on the current row; a done record gives its stage's row (or the current row) the run as an agent span.
- * The record's latest line is never copied onto the view.
+ * A running record also marks the agent as working, unless GitHub says the change is done.
+ * No text from the record reaches the view: its times are re-written from parsed values (a record whose times do not
+ * parse is ignored), its stage only selects a row, and its latest line is never copied.
  */
 export function withLocal(v: ChangeView, r: ProgressRecord | undefined): ChangeView {
   if (r === undefined) return v;
+  const startedAt = isoTime(r.startedAt);
+  const updatedAt = isoTime(r.updatedAt);
+  if (startedAt === null || updatedAt === null) return v;
   if (r.state === 'running') {
     return {
       ...v,
-      current: { kind: 'agent-local', since: r.startedAt },
+      status: v.status === 'done' ? 'done' : 'agent',
+      current: { kind: 'agent-local', since: startedAt },
       timeline: v.timeline.map((e) => (e.state === 'current' ? { ...e, local: true } : e)),
     };
   }
   if (r.state === 'done') {
     const row = rowOfStage(r.stage) ?? v.timeline.find((e) => e.state === 'current')?.row ?? null;
     if (row === null) return v;
-    const span = { from: r.startedAt, to: r.updatedAt };
+    const span = { from: startedAt, to: updatedAt };
     return {
       ...v,
       timeline: v.timeline.map((e) =>
@@ -176,7 +191,8 @@ export function createStore(o: {
     for (const [pr, raw] of read) {
       const r = byId.get(raw.id);
       const view = withLocal(raw, r);
-      if (r?.state === 'running' && r.latestLine) next.set(pr, r.latestLine);
+      // Only a record the overlay accepted gives a line.
+      if (r?.state === 'running' && r.latestLine && view !== raw) next.set(pr, r.latestLine);
       const last = views.get(pr);
       if (last === undefined || JSON.stringify(last.view) !== JSON.stringify(view) || lines.get(pr) !== next.get(pr)) {
         views.set(pr, { view, v: ++version });

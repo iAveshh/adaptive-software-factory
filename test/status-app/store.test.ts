@@ -19,6 +19,7 @@ function setup() {
     head: 'sha1',
     failChange: 0,
     failWith: null as Error | null,
+    progressFail: null as Error | null,
   };
   const pr = (n: number, updated = '2026-12-14T11:00:00Z'): PullSummary => ({
     number: n, title: `t${n}`, html_url: '', head: { ref: `factory/issue-${n}`, sha: 'x', repo: { full_name: 'o/r' } },
@@ -52,7 +53,7 @@ function setup() {
     },
     readClosed: async () => { counts.closed++; return []; },
     readConfig: async () => { counts.config++; return cfg; },
-    readProgress: () => progress,
+    readProgress: () => { if (st.progressFail) throw st.progressFail; return progress; },
   };
   const delays: number[] = [];
   const setTimer = ((fn: () => void, ms: number) => { delays.push(ms); return setTimeout(fn, ms); }) as typeof setTimeout;
@@ -336,7 +337,7 @@ describe('store', () => {
     const { s, progress } = setup();
     progress.push(rec({ change: 'issue-16', latestLine: 'Writing the plan' }));
     const r = await s.poll(null);
-    expect(r.changed.find((c) => c.pr === 16)?.current).toEqual({ kind: 'agent-local', since: '2026-12-14T11:58:00Z' });
+    expect(r.changed.find((c) => c.pr === 16)?.current).toEqual({ kind: 'agent-local', since: '2026-12-14T11:58:00.000Z' });
     expect(r.lines).toEqual({ 16: 'Writing the plan' });
     expect(JSON.stringify(r.changed)).not.toContain('Writing the plan');
     expect(JSON.stringify(s.snapshot())).not.toContain('Writing the plan');
@@ -377,6 +378,24 @@ describe('store', () => {
     s.stop();
   });
 
+  it('a progress reader that throws leaves the poll intact', async () => {
+    const { s, st } = setup();
+    st.progressFail = new Error('disk on fire');
+    const r = await s.poll(null);
+    expect(r.changed.map((c) => c.pr).sort()).toEqual([15, 16, 17]);
+    expect(r).toMatchObject({ lines: {}, error: null, paused: false });
+    s.stop();
+  });
+
+  it('a running record whose times do not parse gives no overlay and no line', async () => {
+    const { s, progress } = setup();
+    progress.push(rec({ change: 'issue-15', startedAt: 'garbage', latestLine: 'hi' }));
+    const r = await s.poll(null);
+    expect(r.changed.find((c) => c.pr === 15)?.current.kind).toBe('waiting');
+    expect(r.lines).toEqual({});
+    s.stop();
+  });
+
   it('reads the progress folder on every poll, not only on the 15 s tick', async () => {
     const { s, progress } = setup();
     const a = await s.poll(null);
@@ -404,15 +423,38 @@ describe('withLocal', () => {
 
   it('a running record: agent-local since its start, the current row local', () => {
     const out = withLocal(v(), rec({}));
-    expect(out.current).toEqual({ kind: 'agent-local', since: '2026-12-14T11:58:00Z' });
+    expect(out.current).toEqual({ kind: 'agent-local', since: '2026-12-14T11:58:00.000Z' });
     expect(out.timeline.find((e) => e.row === 'build')?.local).toBe(true);
     expect(out.timeline.filter((e) => e.local).length).toBe(1);
+  });
+
+  it('a running record marks the agent as working, unless GitHub says done', () => {
+    expect(withLocal(v({ status: 'waiting' }), rec({})).status).toBe('agent');
+    expect(withLocal(v({ status: 'failed' }), rec({})).status).toBe('agent');
+    expect(withLocal(v({ status: 'done' }), rec({})).status).toBe('done');
+  });
+
+  it('times are rewritten from parsed values; a record whose times do not parse is ignored', () => {
+    expect(withLocal(v(), rec({ startedAt: '2026-12-14T12:58:00+01:00' })).current.since).toBe('2026-12-14T11:58:00.000Z');
+    const base = v();
+    expect(withLocal(base, rec({ startedAt: 'SECRET-START' }))).toBe(base);
+    expect(withLocal(base, rec({ state: 'done', updatedAt: 'nope' }))).toBe(base);
+  });
+
+  it('a stage selects a row only by exact name, and is never copied', () => {
+    const out = withLocal(v({ stage: 'verify', timeline: rows('verify') }), rec({ state: 'done', stage: 'draft-spec' }));
+    expect(out.timeline.find((e) => e.row === 'spec')!.agent.length).toBe(1);
+    // Not an exact name: the current row (verify) gets the span, not build.
+    const odd = withLocal(v({ stage: 'verify', timeline: rows('verify') }), rec({ state: 'done', stage: 'build ' }));
+    expect(odd.timeline.find((e) => e.row === 'build')!.agent.length).toBe(0);
+    expect(odd.timeline.find((e) => e.row === 'verify')!.agent.length).toBe(1);
+    expect(JSON.stringify(withLocal(v(), rec({ state: 'done', stage: 'SECRET-STAGE' })))).not.toContain('SECRET-STAGE');
   });
 
   it('a done record gives its stage row an agent span from start to last update', () => {
     const out = withLocal(v({ stage: 'verify', timeline: rows('verify') }), rec({ state: 'done', stage: 'build' }));
     const build = out.timeline.find((e) => e.row === 'build')!;
-    expect(build.agent).toEqual([{ from: '2026-12-14T11:58:00Z', to: '2026-12-14T11:59:00Z' }]);
+    expect(build.agent).toEqual([{ from: '2026-12-14T11:58:00.000Z', to: '2026-12-14T11:59:00.000Z' }]);
     expect(build.local).toBe(true);
     expect(out.current).toEqual(v().current);
   });
