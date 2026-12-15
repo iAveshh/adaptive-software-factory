@@ -205,7 +205,7 @@ Commit everything on a branch and open a PR that the code owner reviews; merge i
 6. For tiers that include the deploy gate: with `deploy.approval: environment` the `deploy` job waits for approval on the protected environment and a required reviewer approves it in the Actions run; with `label` the run stops at `await-deploy-approval` until a person adds `factory:deploy-approved` to the PR. Phase 1 deploys the PR branch BEFORE merge.
 7. Merge the PR through normal branch protection (re-trigger your own CI first, see prerequisite 5).
 
-Comment `/factory` on a PR to re-run the current stage. Code pushed to `factory/<id>` after verification is never deployed as is: the next run re-verifies it (the deploy job only deploys the exact code the run job verified). Approvals go stale when the trusted persisted commit date of `factory-evidence/<id>/spec.md` or `plan.md` is later than the approval label; in addition a HUMAN push touching those files removes the matching label (agent pushes start no workflow, so the timestamp rule covers them). Re-approve after reviewing the change.
+Comment `/factory` on a PR to re-run the current stage. Code pushed to `factory/<id>` after verification is never deployed as is: the next run re-verifies it (the deploy job only deploys the exact code the run job verified). Approvals go stale when the trusted persisted commit date of `factory-evidence/<id>/spec.md` or `plan.md` is later than the approval label; in addition a HUMAN push touching those files removes the matching label (agent pushes run no job; on a public repository GitHub may list an expired run with no jobs for each, which looks like a failure but ran nothing; the timestamp rule covers them). Re-approve after reviewing the change.
 
 ## Proving the install
 
