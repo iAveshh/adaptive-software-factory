@@ -27,7 +27,7 @@
 | Task 10 | close-out documents, checks, push |
 | Redaction | secrets split by trimming (9aa59bc) and by the shared stdout and stderr buffer (8936ee8) are fixed; the second is tested offline only. Smaller gaps are listed in `docs/status.md` |
 | Claude Code k2 | rewind of a protected-file change passed on GitHub (issue 27), with an outside push standing in for the agent |
-| Live board (spec `2026-12-15-live-board-design.md`) | built on branch live-board, not yet seen on a real host: chips, full board, stage timeline, live timers, local-run progress file and agent lines. Offline-tested only (`acceptance/status-app.md`) |
+| Live board (spec `2026-12-15-live-board-design.md`) | built on branch live-board (final review clean; 1462 tests pass). Seen on real GitHub on the server side: issues 23 and 24 ran locally at the same time and the status server showed both live with agent lines that never reached model output. The card not yet looked at on a host. Findings T20 (fixed), T21, T22 (`acceptance/trial-install-results.md`) |
 | Trial install | two tickets from issue to merge on a public copy of a real app (`docs/superpowers/plans/2026-12-14-trial-install.md`) |
 | Trial fixes seen on GitHub | agent runs end on their own; deploy command gets its own config folder; the pre-deploy reviewer no longer holds over files on the default branch (D12) |
 | Test secrets | every stored key deleted from the four test repositories |
@@ -57,7 +57,7 @@ Every test that calls a model now needs its key stored again first.
 | Local runs rows L4 to L7: protected-path refusal, push during the run, a person's protected-path push (no rewind), and whether the agent step's `env:` expression sees `FACTORY_LOCAL` (the empty-credential check; fails closed if not) | a trial ticket per row; L7 needs a repository with a CI agent and `factory:local` |
 | Local runs with `localModel: claude-haiku-5-5` (the fix is merged; no run has used it yet) | the next trial ticket |
 | Local runs on Copilot or OpenCode, including OpenCode's push denial (`oc-config-content`) | a licence or key, and a local install of that CLI |
-| Documentation standard on a real change: the checked spec, the generated pull-request title and description, the ticket form (with and without Jira) | a factory update on the trial repository, then one ticket |
+| Documentation standard with Jira configured | a trial ticket with `jira.projectKey` set (without Jira: done, issues 23 and 24 on 2026-12-15) |
 | Status app: light and dark, live updates while visible and after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | a change that is moving while a card is open; each host once |
 
 ### Pending: defects
@@ -98,7 +98,7 @@ Order proposed after a review on 2026-12-14; the owner had items 1 to 4 done in 
 | 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | design drafted, not approved |
 | 7 | A production alert opens an issue; a person adds the `factory` label | later, not designed |
 | 8 | Screenshots as proof for web interface changes | later, not designed |
-| 9 | Documentation standard for spec, ticket and pull request: one core per document (repository-type items as guidance, no extra headings); the Jira ticket id required when Jira is configured; a GitHub ticket form installed in client repositories; templates plus a check that refuses a stage with a missing section (owner decisions 2026-12-15) | built and merged (ea6e30f), offline-tested; not yet used on a real change |
+| 9 | Documentation standard for spec, ticket and pull request: one core per document (repository-type items as guidance, no extra headings); the Jira ticket id required when Jira is configured; a GitHub ticket form installed in client repositories; templates plus a check that refuses a stage with a missing section (owner decisions 2026-12-15) | built and merged (ea6e30f); used on real changes without Jira (trial issues 23 and 24, 2026-12-15); spec title fix T20 on branch live-board; Jira path not yet used |
 | 10 | Jira integration: tickets that live in Jira (not GitHub issues) start and track a factory change, with the same ticket fields as the GitHub form | not designed (owner request 2026-12-15) |
 | 11 | Trunk-based practices: warn when a `factory/<id>` branch is more than a day or two behind the default branch | not designed (owner decision 2026-12-15) |
 | 12 | Trunk-based practices: enforce the pull-request size flag from the documentation standard (item 9) | warning shown in every factory pull request (ea6e30f); not a hard block |

@@ -35,8 +35,12 @@ Repository: https://github.com/iAveshh/factory-trial-pastebin (public copy of Sh
 | T17 | Local runs: `factory install` does not create the `factory:local` label, so the first `run` stopped before any agent with `Could not add the label factory:local to #19` | label created by hand | open: the installer or onboarding should create it, like the other factory labels |
 | T18 | Local runs: with `agents: []` there is no model setting, so the member's Claude Code default model ran every stage (issue 19 reported 2.93 USD of licence usage, about 20 times the Haiku tickets) | none | open: add a local model setting (for example `localModel` or `run --model`) |
 | T19 | Local runs open the pull request as the member, so the member cannot approve it as code owner ("Can not approve your own pull request"); a locally run change needs a second code owner | code-owner review lifted for the merge (exception below) | open: document in onboarding next to T7 |
+| T20 | Documentation standard on a real change (issue 23): the spec's title line was `# <title>` without `(<id>, #<issue>)`, because the intake skill asked only for `# <title>` | none | fixed on branch live-board (46b816e): the skill asks for `# <title> (<id>, #<issue>)` |
+| T21 | Live board on a local-only repository: the stage rows and the typical stage times come from CI runs, and here every CI run is only the ~30 s check of a local commit, so a row's time and the median say little about the agent's real work. The local time shows only while the progress file is kept (24 h) | none | open: count a CI run that only checked a local commit as CI time, not agent time, and keep the local span in the evidence |
+| T22 | Live board: for about 20 s after a local run pushes, before CI starts, the change shows "waiting for a local run" although the local run is done | none | open, minor: a `done` progress record newer than the last CI run should read "CI checking" |
+| T23 | T8 again: after the factory bot's last push, PRs 25 and 26 had no `test` check, so they could not merge until closed and reopened | closed and reopened by hand | open (T8) |
 
-Exceptions (owner's choice): code-owner review was off on 2026-12-14 from 15:14:23 to 15:14:29 UTC to merge PR 10, from 16:45:17 to 16:45:24 UTC to merge PR 12 (the T9 fix), from 17:50:04 to 17:50:10 UTC to merge PR 13 (the T12 fix), from 21:26:09 to 21:26:17 UTC to merge PR 14 (the setup fixes), on 2026-12-15 from 13:21:00 to 13:21:08 UTC to merge PR 18 (local runs, no AI credential in GitHub), from 14:08:49 to 14:08:58 UTC to merge PR 20 (issue 19, the first local-run change; T19), and from 15:09:29 to 15:09:37 UTC to merge PR 21 (localModel and the T17/T18 fixes).
+Exceptions (owner's choice): code-owner review was off on 2026-12-14 from 15:14:23 to 15:14:29 UTC to merge PR 10, from 16:45:17 to 16:45:24 UTC to merge PR 12 (the T9 fix), from 17:50:04 to 17:50:10 UTC to merge PR 13 (the T12 fix), from 21:26:09 to 21:26:17 UTC to merge PR 14 (the setup fixes), on 2026-12-15 from 13:21:00 to 13:21:08 UTC to merge PR 18 (local runs, no AI credential in GitHub), from 14:08:49 to 14:08:58 UTC to merge PR 20 (issue 19, the first local-run change; T19), from 15:09:29 to 15:09:37 UTC to merge PR 21 (localModel and the T17/T18 fixes), from 21:01:26 to 21:01:33 UTC to merge PR 22 (factory update: documentation standard and live board), and from 21:24:21 to 21:24:35 UTC to merge PRs 25 and 26 (issues 23 and 24; T19). All done by Claude on the owner's standing instruction for the trial repositories.
 
 ## Ticket 1: issue 9, health check endpoint
 
@@ -62,3 +66,17 @@ Run after the factory update with the setup fixes (PR 14, merged as 8fc66dc; the
 | Build and verify | run 49398154271: `formatSize` changed by two lines plus a new spec file, 283 tests and typecheck passed, review and security notes without blocking findings, total 0.054783 USD |
 | Deploy | run 49399023789: `pre-deploy` APPROVE with no hold over files already on the default branch (D12), trusted tests rerun, sandbox deploy succeeded on the first try, total 0.061828 USD. Notices say the agent stage's `test-output.txt` and `test-result.json` were not persisted, which is intended |
 | Merge | closing and reopening PR 16 started the app's checks; `test` and the coverage jobs passed, including the formatter check on the agent's code (T14). Approved by Claude from the owner's account on the owner's instruction, so no person reviewed it there. Merged as f339def with protection unchanged; issue 15 stayed open (T13) |
+
+## Tickets 3 and 4: issues 23 and 24 at the same time, local runs on Sonnet (2026-12-15)
+
+Factory updated from branch `live-board` (PR 22, merged as f934053; `localModel: claude-sonnet-5-5`). Both tickets written with the new ticket form's sections. Every agent stage ran with `node .factory/factory.mjs run` on the owner's Claude Code login (2.1.319); labels added and PRs merged by Claude on the owner's standing instruction.
+
+| Stage | What happened |
+|---|---|
+| Spec | both runs started 20 s apart; the terminal showed the agent's lines (`  › …`); PRs 25 and 26 opened with titles `<title> (issue-23)` and `<title> (issue-24)` and bodies led by the factory facts block, then Why / What changed / How verified / Risk and rollback / Out of scope; spec headings complete; spec title without the id (T20) |
+| Plan | both runs at once; the status server showed both as `agent-local` with live lines; CI stamped each and stopped at plan approval |
+| Build | both at once; CI's trusted tests (`npm run test:factory && npm run typecheck`) exit 0 for both |
+| Verify | both at once; `evidence verify` complete; the PR descriptions were rewritten from the verify `pr.md` (facts: issue 23 `+22 −14 in 2 files`, tests exit 0) |
+| Deploy | label approval; trusted sandbox deploy (`npm run build`) succeeded for both (`deploy.json` exit 0) |
+| Merge | no `test` check after the bot push (T23); closed and reopened; checks passed; merged as f51bd25 and a63c854; issues 23 and 24 closed by `Closes #n` |
+| Cost | `cost.json`: issue 23 0.96297 USD, issue 24 0.75314 USD (licence usage reported by the CLI, Sonnet 5.5) |

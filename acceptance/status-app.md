@@ -1,6 +1,6 @@
 # Status app acceptance runbook (owner action)
 
-**PARTLY EXECUTED.** Two rows observed (Claude Code, 2026-12-15); everything else is untested. Setup: `docs/status-app.md`. Run each row once per host and write what you saw in the result cell.
+**PARTLY EXECUTED.** Two rows observed in the card (Claude Code, 2026-12-15) and two live-board rows observed on the server side only; everything else is untested. Setup: `docs/status-app.md`. Run each row once per host and write what you saw in the result cell.
 
 How to record: write only what you observed, with the host version and the date. If a row was not run, leave it empty. If it failed, write what happened. Do not write what you expect.
 
@@ -41,5 +41,5 @@ Prerequisites: `npm run bundle` done, the app added to the host, a repository wi
 | Chips render in the Claude Code tab | |
 | Full board renders | |
 | A CI change's timer runs live | |
-| A local run shows its latest line within about 5 s | |
-| A merge moves the change to recently merged | |
+| A local run shows its latest line within about 5 s | Server side only, 2026-12-15: two local runs at once on `iAveshh/factory-trial-pastebin` (issues 23 and 24, PRs 25 and 26, Claude Code 2.1.319, `claude-sonnet-5-5`). A script drove the bundled server over stdio like a host and called `factory_poll` every 5 s: each agent line reached `lines` in the next poll after `factory run` printed it, for both changes, with the change shown as `agent-local`. In 39 checks while lines were live, no line appeared in the text or structuredContent of `factory_in_flight`, `factory_overview` or `factory_waiting`. The card itself was not looked at (needs the owner) |
+| A merge moves the change to recently merged | Server side only, 2026-12-15: after PRs 25 and 26 merged, the next poll removed both, and `factory_overview` listed them first under `health.recent` (ticket to merge 21m 39s and 21m 36s); merged went from 3 to 5. Not looked at in the card |
