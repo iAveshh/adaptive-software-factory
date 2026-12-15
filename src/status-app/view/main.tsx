@@ -57,6 +57,9 @@ const blank: Model = {
   health: null, focus: null, lines: new Map(), open: null, toasts: [], toastsShown: 0, updatedAt: null, paused: false, error: null, lost: false,
 };
 
+/** Toasts that may wait behind the one on screen. */
+const MAX_PENDING = 3;
+
 const byPr = (vs: ChangeView[]) => new Map(vs.map((v) => [v.pr, v]));
 const status = (s: unknown) =>
   isObj(s)
@@ -119,9 +122,12 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
   const theirs = m.login === null ? null : isMine(m.login, [...m.reviewers]);
   const mine = (pr: number) => {
     const v = next.get(pr);
-    return theirs !== null && v !== undefined ? theirs(v) : m.mine.get(pr) === true;
+    // The server's own flag (reviewer-aware) counts, as the "waiting on you" pill does; the login adds changes it never flagged.
+    return m.mine.get(pr) === true || (theirs !== null && v !== undefined && theirs(v));
   };
-  const toasts = [...m.toasts, ...toastsFrom(shown, p.changed, p.removed, mine)];
+  const all = [...m.toasts, ...toastsFrom(shown, p.changed, p.removed, mine)];
+  // At most MAX_PENDING wait behind the one on screen; a burst (say, after a reconnect) drops its oldest.
+  const toasts = all.length <= MAX_PENDING + 1 ? all : m.toasts.length > 0 ? [all[0]!, ...all.slice(-MAX_PENDING)] : all.slice(-(MAX_PENDING + 1));
   const views = new Map(m.views);
   const gone = new Set(m.gone);
   if (full) for (const pr of views.keys()) gone.add(pr);

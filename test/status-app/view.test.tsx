@@ -511,4 +511,24 @@ describe('status view', () => {
     expect(css).toMatch(/\.app\s*\{[^}]*position:\s*relative/);
     expect(css).toMatch(/\.toast\s*\{[^}]*position:\s*absolute/);
   });
+  it('in flight: the server\'s mine flag counts for "waiting on you", even with no reviewers known', async () => {
+    // #40 is someone else's ticket but a review the viewer is a reviewer for: the server marked it mine.
+    const v = change(40, { status: 'agent', stage: 'verify', waitingSince: null, issueAuthor: 'sam' });
+    await start(inFlight([{ v, mine: true }]), [quiet({ changed: [change(40, { stage: 'await-review', issueAuthor: 'sam' })] })]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#40 waiting on you']);
+  });
+
+  it('a burst of toasts keeps the one on screen and only the newest three behind it', async () => {
+    const list = Array.from({ length: 6 }, (_, i) => ({ v: change(50 + i, { status: 'agent', stage: 'build', waitingSince: null }) }));
+    await start(inFlight(list), [quiet({ changed: list.map(({ v }) => ({ ...v, status: 'failed' as const, current: { kind: 'failed' as const, since: iso(0) } })) })]);
+    await vi.advanceTimersByTimeAsync(5000);
+    const seen: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      seen.push(...q('.toast').map((e) => e.textContent ?? ''));
+      await vi.advanceTimersByTimeAsync(2500);
+    }
+    expect(seen).toEqual(['#52 failed', '#53 failed', '#54 failed', '#55 failed']);
+  });
+
 });
