@@ -1,5 +1,6 @@
 import type { ChangeView } from './change.js';
 import type { Snapshot } from './store.js';
+import { inFlightOrder } from './waiting.js';
 
 const WAITING_ON: Record<string, string> = {
   'await-spec-approval': 'waiting on spec approval',
@@ -23,7 +24,10 @@ function stateText(v: ChangeView, now: number): string {
     const since = v.waitingSince === null ? NaN : Date.parse(v.waitingSince);
     return Number.isNaN(since) ? state : `${state} for ${ageText(now - since)}`;
   }
-  if (v.status === 'agent') return `agent working (${v.stage})`;
+  if (v.status === 'agent') {
+    if (v.current.kind === 'waiting-local') return `waiting for a local run (${v.stage})`;
+    return `agent working${v.current.kind === 'agent-local' ? ' locally' : ''} (${v.stage})`;
+  }
   return v.status;
 }
 
@@ -43,7 +47,15 @@ export function waitingText(list: (ChangeView & { mine: boolean })[], now: numbe
   return list.map((v) => lines(v, now, v.mine)).join('\n\n');
 }
 
-/** The whole picture: counts, the last 14 days' figures, and what needs attention. */
+/** Every open change, one line each, in the given (inFlightOrder) order. */
+export function inFlightText(list: { v: ChangeView; mine: boolean }[], now: number = Date.now()): string {
+  if (list.length === 0) return 'No open factory changes.';
+  return list.map((x) => lines(x.v, now, x.mine).split('\n')[0]).join('\n');
+}
+
+const pct = (x: number): string => `${Math.round(x * 100)}%`;
+
+/** The whole picture: counts, the last 14 days' five figures, then one line per open change. */
 export function overviewText(s: Snapshot, now: number = Date.now()): string {
   const h = s.health;
   const out: string[] = [];
@@ -59,12 +71,15 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
   if (!h.enoughHistory || h.medianTicketToMergeMs === null) {
     out.push(`Last 14 days: ${h.merged} merged, $${cost} spent; not enough history yet for the other figures.`);
   } else {
-    const share = h.waitingShare === null ? '' : `, ${Math.round(h.waitingShare * 100)}% of tracked time waiting on people (vs agent work)`;
-    out.push(`Last 14 days: ${h.merged} merged (${h.mergedPrior} before), ticket to merge ${ageText(h.medianTicketToMergeMs)}${share}, $${cost} spent`);
+    out.push(
+      'Last 14 days:',
+      `- merged: ${h.merged} (${h.mergedPrior} before)`,
+      `- ticket to merge: ${ageText(h.medianTicketToMergeMs)}`,
+      `- time waiting on people: ${h.waitingShare === null ? 'not measured' : `${pct(h.waitingShare)} of tracked time (vs agent work)`}`,
+      `- merged without a failed run: ${h.cleanShare === null ? 'not measured' : pct(h.cleanShare)}`,
+      `- spend: $${cost}${h.costPerChange === null ? '' : ` ($${h.costPerChange.toFixed(3)} per change)`}`,
+    );
   }
-  if (h.attention.length > 0) {
-    out.push('Needs attention:');
-    for (const c of h.attention) out.push(lines(c, now, false).split('\n')[0]);
-  }
+  if (s.open.length > 0) out.push('Open changes:', inFlightText(inFlightOrder(s.open, s.login, s.reviewers, now), now));
   return out.join('\n');
 }

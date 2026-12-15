@@ -168,6 +168,22 @@ describe('status view', () => {
     expect(q('[data-pr="20"] [data-mine]').length).toBe(0);
   });
 
+  it('until the board and chips screens land: board shows the overview, in-flight lists every change, and poll lines are ignored', async () => {
+    await start({ screen: 'board', data: { screen: 'board', snapshot: snapshot(), cursor: 1 }, cursor: 1 });
+    expect(q('[data-tile]').length).toBe(4);
+    unmount?.();
+    const list = [{ v: change(15), mine: true }, { v: change(18, { status: 'agent', stage: 'build', waitingSince: null, issueAuthor: 'someone' }), mine: false }];
+    await start(
+      { screen: 'in-flight', data: { screen: 'in-flight', list, snapshot: { repo: REPO, login: 'me', updatedAt: NOW, paused: false, error: null }, cursor: 1 }, cursor: 1 },
+      [quiet({ changed: [change(21, { status: 'failed', stage: 'build', waitingSince: null })], lines: { 18: 'agent says hi' } })],
+    );
+    expect(q('[data-card]').map((e) => e.dataset['pr'])).toEqual(['15', '18']);
+    expect(q('[data-pr="15"] [data-mine]').length).toBe(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('[data-card]').map((e) => e.dataset['pr'])).toEqual(['15', '18', '21']);
+    expect(text()).not.toContain('agent says hi');
+  });
+
   it('the waiting time ticks each minute without re-rendering the card', async () => {
     let renderCount = 0;
     const prev = options.diffed;

@@ -3,8 +3,8 @@ import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ChangeView } from './change.js';
 import type { createStore, PollResult, Snapshot } from './store.js';
-import { changeText, overviewText, waitingText } from './text.js';
-import { waitingFor } from './waiting.js';
+import { changeText, inFlightText, overviewText, waitingText } from './text.js';
+import { inFlightOrder, waitingFor } from './waiting.js';
 
 export const VIEW_URI = 'ui://factory-status/view.html';
 
@@ -34,6 +34,10 @@ async function live(store: Store): Promise<{ snapshot: Snapshot; cursor: number 
   return { snapshot: s, cursor: p.cursor };
 }
 
+/** The snapshot's status fields, for screens that carry their own list instead of the whole snapshot. */
+const status = (s: Snapshot) => ({ repo: s.repo, login: s.login, updatedAt: s.updatedAt, paused: s.paused, error: s.error });
+
+/** Counts only: the poll's agent lines must never reach text the model may read. */
 function pollText(p: PollResult): string {
   const parts = [`${p.changed.length} changed, ${p.removed.length} removed`];
   if (p.paused) parts.push('updates paused');
@@ -55,13 +59,30 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
     'factory_overview',
     {
       title: 'Factory overview',
-      description: 'The software factory at a glance: open changes, what waits on people, failures and the last 14 days of figures.',
+      description: 'The software factory at a glance: the last 14 days of figures, then every open change and where it stands.',
       _meta: ui(['model', 'app']),
     },
     async () => {
       const l = await live(store);
       if ('text' in l) return result(l.text);
-      return result(overviewText(l.snapshot), { screen: 'overview', snapshot: l.snapshot, cursor: l.cursor });
+      return result(overviewText(l.snapshot), { screen: 'board', snapshot: l.snapshot, cursor: l.cursor });
+    },
+  );
+
+  registerAppTool(
+    server,
+    'factory_in_flight',
+    {
+      title: 'Factory changes in flight',
+      description: 'Every open factory change: yours and waiting on you first, then other waiting and failed changes, then those an agent is working on, longest first.',
+      _meta: ui(['model', 'app']),
+    },
+    async () => {
+      const l = await live(store);
+      if ('text' in l) return result(l.text);
+      const s = l.snapshot;
+      const list = inFlightOrder(s.open, s.login, s.reviewers, Date.now());
+      return result(inFlightText(list), { screen: 'in-flight', list, snapshot: status(s), cursor: l.cursor });
     },
   );
 
@@ -81,7 +102,7 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
       return result(waitingText(list), {
         screen: 'waiting',
         list,
-        snapshot: { repo: s.repo, login: s.login, updatedAt: s.updatedAt, paused: s.paused, error: s.error },
+        snapshot: status(s),
         cursor: l.cursor,
       });
     },
@@ -114,7 +135,7 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
     'factory_poll',
     {
       title: 'Poll factory status',
-      description: 'For the status view: what changed since the cursor, and a new cursor.',
+      description: 'For the status view: what changed since the cursor, a new cursor, and the latest line of each running local agent.',
       inputSchema: z.object({ cursor: z.number().int().nonnegative().nullable() }),
       _meta: ui(['app']),
     },

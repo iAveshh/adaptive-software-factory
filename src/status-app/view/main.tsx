@@ -7,7 +7,7 @@ import { ChangeScreen, Footer, Header, OpenLink, Overview, repoOf, WaitingList }
 
 /** What the view knows: the latest view of each change it has seen, and the screen's own order of them. */
 export interface Model {
-  screen: 'overview' | 'waiting' | 'change' | 'error';
+  screen: 'overview' | 'waiting' | 'in-flight' | 'change' | 'error';
   repo: string | null;
   views: ReadonlyMap<number, ChangeView>;
   /** Changes that were merged or closed (or missing from a full answer). */
@@ -45,7 +45,8 @@ const status = (s: unknown) => (isObj(s) ? { updatedAt: typeof s['updatedAt'] ==
 /** The model for the tool result the card was opened with. */
 export function fromInitial(i: Initial): Model {
   const d = isObj(i.data) ? i.data : {};
-  if (i.screen === 'overview' && isObj(d['snapshot'])) {
+  // Until the board has its own screen, it shows as the overview.
+  if ((i.screen === 'overview' || i.screen === 'board') && isObj(d['snapshot'])) {
     const s = d['snapshot'];
     const h = s['health'];
     if (Array.isArray(s['open']) && isObj(h) && Array.isArray(h['attention'])) {
@@ -64,6 +65,15 @@ export function fromInitial(i: Initial): Model {
       views: byPr(list), order: list.map((v) => v.pr), mine: new Map(list.map((v) => [v.pr, v.mine === true])),
     };
   }
+  // Until the chips have their own screen, every change in flight shows as the waiting list does.
+  if (i.screen === 'in-flight' && Array.isArray(d['list'])) {
+    const list = (d['list'] as unknown[]).filter((x): x is { v: ChangeView; mine?: unknown } => isObj(x) && isView(x['v']));
+    const s = isObj(d['snapshot']) ? d['snapshot'] : {};
+    return {
+      ...blank, ...status(s), screen: 'in-flight', repo: typeof s['repo'] === 'string' ? s['repo'] : null,
+      views: byPr(list.map((x) => x.v)), order: list.map((x) => x.v.pr), mine: new Map(list.map((x) => [x.v.pr, x.mine === true])),
+    };
+  }
   if (i.screen === 'change' && isView(d['change'])) {
     const v = d['change'];
     return { ...blank, screen: 'change', repo: repoOf(v.url), views: byPr([v]), order: [v.pr], focus: v.pr };
@@ -77,7 +87,7 @@ const same = (a: ChangeView, b: ChangeView) => JSON.stringify(a) === JSON.string
 function belongs(screen: Model['screen'], v: ChangeView): boolean {
   if (screen === 'overview') return v.status === 'waiting' || v.status === 'failed';
   if (screen === 'waiting') return v.status === 'waiting';
-  return false;
+  return screen === 'in-flight';
 }
 
 /** Applies one poll answer; `full` when it was asked with no cursor (then `changed` is every open change). */
@@ -135,10 +145,10 @@ function App(p: { model: Model | null; on: Actions }) {
     body = (
       <Overview health={m.health} openCount={open} attention={listed(m)} focus={focus} focusGone={m.focus !== null && m.gone.has(m.focus)} onSelect={p.on.select} onBack={p.on.back} />
     );
-  } else if (m.screen === 'waiting') {
+  } else if (m.screen === 'waiting' || m.screen === 'in-flight') {
     // The view objects themselves go to the cards (not copies), so unchanged cards skip re-rendering.
     const items = listed(m).map((v) => ({ v, mine: m.mine.get(v.pr) === true }));
-    head = <Header title="Waiting on people" meta={m.repo ?? undefined} count={String(items.length)} />;
+    head = <Header title={m.screen === 'waiting' ? 'Waiting on people' : 'In flight'} meta={m.repo ?? undefined} count={String(items.length)} />;
     body = <WaitingList items={items} />;
   } else if (m.screen === 'change' && m.focus !== null) {
     const v = m.views.get(m.focus);

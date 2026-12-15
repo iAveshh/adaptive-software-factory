@@ -38,7 +38,7 @@ export const snapshot = (h: Health = health(), over: Record<string, unknown> = {
   health: h, updatedAt: NOW - 2 * MIN, paused: false, error: null, ...over,
 });
 
-export const quiet = (over: Partial<PollResult> = {}): PollResult => ({ cursor: 2, changed: [], removed: [], updatedAt: NOW - 2 * MIN, paused: false, error: null, ...over });
+export const quiet = (over: Partial<PollResult> = {}): PollResult => ({ cursor: 2, changed: [], removed: [], updatedAt: NOW - 2 * MIN, paused: false, error: null, lines: {}, ...over });
 
 export type Initial = Awaited<ReturnType<Bridge['initial']>>;
 

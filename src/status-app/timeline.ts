@@ -49,7 +49,7 @@ const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
 const EVIDENCE: Record<Row, string> = { spec: 'spec.md', plan: 'plan.md', build: 'test-output.txt', verify: 'review.md', deploy: 'deploy.json' };
 /** The bot's evidence push can land just after the run ends. */
 const GRACE = 2 * 60_000;
-const ROW_OF_STAGE: Record<ViewStage, Row | null> = {
+export const ROW_OF_STAGE: Record<ViewStage, Row | null> = {
   'draft-spec': 'spec',
   'await-spec-approval': 'spec',
   'draft-plan': 'plan',
