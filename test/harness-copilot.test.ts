@@ -252,18 +252,19 @@ describe('renderWorkflow with the copilot adapter', () => {
     expect(text.match(/secrets\.COPILOT_GITHUB_TOKEN/g)).toHaveLength(2);
     for (const job of ['run', 'deploy']) {
       const h = (wf['jobs'][job].steps as Record<string, any>[]).find((s) => s['id'] === 'harness')!;
-      expect(h['env']['COPILOT_GITHUB_TOKEN']).toBe('${{ secrets.COPILOT_GITHUB_TOKEN }}');
+      // The run job's agent step also runs factory:local changes, which get an empty credential; deploy gates by `if:` instead.
+      expect(h['env']['COPILOT_GITHUB_TOKEN']).toBe(job === 'run' ? "${{ env.FACTORY_LOCAL != '1' && secrets.COPILOT_GITHUB_TOKEN || '' }}" : '${{ secrets.COPILOT_GITHUB_TOKEN }}');
       expect(h['env']['COPILOT_AUTO_UPDATE']).toBe('false');
       const h0 = adapter.headless(PROMPT_PLACEHOLDER, { cwd: '.', advisorEnabled: true });
       expect(h['run']).toContain('copilot');
       expect(h['run']).toContain('--no-ask-user');
       expect(h['run']).toContain(h0.args[h0.args.indexOf('--allow-tool') + 1]!.split(',')[0]!);
       expect(h['run']).not.toContain('--trust-folder');
-      // The run names the variable only in the trusted empty-secret check at its top and, in the run job, in the
-      // list removed from the trusted test run.
+      // The run names the variable only in the trusted empty-secret check at its top (skipped for factory:local in the
+      // run job) and, in the run job, in the local-mode credential check and the list removed from the trusted test run.
       expect(h['run'].split('\n').filter((l: string) => l.includes('COPILOT_GITHUB_TOKEN'))).toEqual([
-        '[ -n "${COPILOT_GITHUB_TOKEN:-}" ] || { echo "::error::secret COPILOT_GITHUB_TOKEN is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }',
-        ...(job === 'run' ? ['UNSET_FOR_TESTS="COPILOT_GITHUB_TOKEN"'] : []),
+        (job === 'run' ? '[ "${FACTORY_LOCAL:-0}" = 1 ] || ' : '') + '[ -n "${COPILOT_GITHUB_TOKEN:-}" ] || { echo "::error::secret COPILOT_GITHUB_TOKEN is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }',
+        ...(job === 'run' ? ['if [ -n "$LOCAL_MODE" ] && [ -n "${COPILOT_GITHUB_TOKEN:-}" ]; then', 'UNSET_FOR_TESTS="COPILOT_GITHUB_TOKEN"'] : []),
       ]);
     }
   });
