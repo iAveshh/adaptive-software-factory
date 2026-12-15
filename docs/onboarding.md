@@ -250,6 +250,7 @@ After the run the factory pushes nothing, and keeps the worktree, when:
 - the git configuration, includes, replace refs or grafts changed;
 - the hooks or info files of your git directory changed (inspect them before your next git command);
 - a verification line was forged in a commit;
+- an agent commit added or changed a record only CI writes (`test-output.txt`, `test-result.json`, `deploy.json`);
 - history was rewritten;
 - the agent run failed (non-zero exit or an error in its output);
 - the timeout passed.

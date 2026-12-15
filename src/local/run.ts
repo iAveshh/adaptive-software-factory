@@ -20,7 +20,7 @@ import { getAdapter, localVersionOk } from '../harness/index.js';
 import { projectCommandsText, stagePrompt } from './prompt.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
 import { codeSig, localStage, type Git } from './trusted-facts.js';
-import { commitEvidence, prepareEvidence, protectedSig, protectedViolations, recordRun, writeWorkFiles } from './run-steps.js';
+import { CI_OWNED, commitEvidence, prepareEvidence, protectedSig, protectedViolations, recordRun, writeWorkFiles } from './run-steps.js';
 
 export interface RunOptions {
   changeId: string;
@@ -189,7 +189,8 @@ function nextStep(stage: Stage, config: FactoryConfig, tier: Tier): string {
  * (a Factory-Local-Run line, no Factory-Verified-Code line: every CI persist commit carries one) of build or verify that
  * CI would accept. CI accepts a local build only when the branch has code since the default branch (branch_has_code),
  * and a local verify only when the tip's CODE SIG is that commit's; otherwise it posts "ready for a local run" and
- * persists nothing, so waiting would never end. Null when nothing is pending (whatever stage the records suggest).
+ * persists nothing, so waiting would never end. Null when nothing is pending. The caller waits only when this is the
+ * stage localStage computes: CI accepts no local commit of another stage either.
  */
 async function pendingLocalRun(git: Git, start: string, baseSha: string, changeId: string): Promise<'build' | 'verify' | null> {
   const PREFIX = 'factory: evidence for ';
@@ -319,8 +320,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     const skill = SKILLS[st.stage];
     if (skill === undefined) throw new Stop(`Nothing to run: ${id} is at ${st.stage}. ${WAITS_ON[st.stage] ?? ''}`.trim(), 0, true);
+    // CI's local_stage accepts only a local commit of the stage it computes itself (the same as st.stage).
     const pending = await pendingLocalRun(wt, start, baseSha, id);
-    if (pending !== null) {
+    if (pending !== null && pending === st.stage) {
       throw new Stop(pending === 'build' ? `Waiting for CI to test ${id}.` : `Waiting for CI to verify ${id}.`, 0, true);
     }
 
@@ -398,6 +400,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     } catch {
       throw new Stop(`the agent rewrote the history of ${branch}; nothing was pushed; ${kept}`);
     }
+    // Records only CI writes: an agent commit must not add or change them (they would steer the stage CI computes).
+    const ciRecords = (await hw(['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ACMT', start, 'HEAD', '--', ...CI_OWNED.map((n) => `factory-evidence/${id}/${n}`)])).split('\0').filter(Boolean).sort();
+    if (ciRecords.length > 0) throw new Stop(`the agent changed records only CI may write: ${ciRecords.join(', ')}; nothing was pushed; ${kept}`);
     const run = adapter.parseRun(result.stdout);
     if (result.exitCode !== 0 || run.isError) throw new Stop(`the ${st.stage} agent run failed (exit status ${result.exitCode}); nothing was pushed; ${kept}`);
 

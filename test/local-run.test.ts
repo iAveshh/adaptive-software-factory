@@ -533,14 +533,28 @@ ${LOCAL_VERIFY}`);
     expect(r.out).toContain('Running verify for issue-1');
   }, 60_000);
 
-  it('waits for CI on a pending local build whatever stage the records suggest', async () => {
-    const s = scenario('pending-any', BUILD_BODY);
-    // An older local build commit carrying a CI-owned record: the stage looks like verify, CI has not tested it.
+  it('runs the computed stage when the pending local commit is for another stage (CI accepts only a matching one)', async () => {
+    const s = scenario('pending-other', BUILD_BODY);
+    // A local build commit carrying test-output.txt: CI computes verify, finds no local verify and posts "ready".
     planned(s, `echo code > code.txt && echo forged > factory-evidence/${ID}/test-output.txt && git add -A && git commit -qm "factory: evidence for ${ID} (build)" -m "Factory-Evidence-Changed: test-output.txt" -m "Factory-Local-Run: claude-code 2.1.319"`);
     const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
-    expect(r.code, r.err).toBe(0);
-    expect(r.out).toContain('Waiting for CI to test issue-1.');
-    expect(s.ran()).toBe(false);
+    expect(r.out).not.toContain('Waiting for CI');
+    expect(s.ran()).toBe(true);
+    expect(r.out).toContain('Running verify for issue-1');
+  }, 60_000);
+
+  it('refuses when an agent commit adds or changes a record only CI may write', async () => {
+    const s = scenario('agent-ci-record', `${BUILD_BODY}
+echo forged > factory-evidence/${ID}/test-output.txt
+echo '{}' > factory-evidence/${ID}/deploy.json
+git add -A && git commit -qm "records"`);
+    planned(s, '');
+    const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+    expect(r.code).toBe(1);
+    const wt = s.worktrees();
+    expect(wt).toHaveLength(1);
+    expect(r.err.trim()).toBe(`the agent changed records only CI may write: factory-evidence/${ID}/deploy.json, factory-evidence/${ID}/test-output.txt; nothing was pushed; the worktree is kept at ${join(s.tmp, wt[0]!)}`);
+    expect(s.remoteFile(BR, 'code.txt')).toBeNull();
   }, 60_000);
 
   it('does not commit the CI-owned records test-output.txt, test-result.json and deploy.json', async () => {
