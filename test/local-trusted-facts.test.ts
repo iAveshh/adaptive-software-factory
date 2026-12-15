@@ -1,0 +1,283 @@
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runHarnessScript } from '../src/ci/script.js';
+import { loadConfig } from '../src/config/load.js';
+import type { GithubClient, LabelEvent, Review } from '../src/github/client.js';
+import { codeSig, localStage, pathTime, RECORD_NAMES, verifiedAt, type Git } from '../src/local/trusted-facts.js';
+
+const ID = 'issue-1';
+const EV = `factory-evidence/${ID}`;
+let dir: string;
+let clock: number;
+
+const env = (): NodeJS.ProcessEnv => ({
+  ...process.env,
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_SYSTEM: '/dev/null',
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.com',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.com',
+  GIT_AUTHOR_DATE: `@${clock} +0000`,
+  GIT_COMMITTER_DATE: `@${clock} +0000`,
+});
+const run = (args: string[]): string => execFileSync('git', args, { cwd: dir, env: env(), encoding: 'utf8', maxBuffer: 64 << 20 });
+const git: Git = async (args) => run(args);
+
+function write(path: string, text: string): void {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), text);
+}
+/** Commits everything staged under an advancing clock; returns the commit sha. */
+function commit(message: string, files: Record<string, string> = {}): string {
+  for (const [p, t] of Object.entries(files)) write(p, t);
+  clock += 100;
+  run(['add', '-A']);
+  run(['commit', '-q', '--allow-empty', '-m', message]);
+  return run(['rev-parse', 'HEAD']).trim();
+}
+const iso = (t: number): string => new Date(t * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+/** One shell function (name() { ... }) from the rendered workflow script. */
+function fragment(script: string, name: string): string {
+  const start = script.indexOf(`\n${name}() {\n`);
+  expect(start, `${name}() not found in the harness script`).toBeGreaterThan(-1);
+  const end = script.indexOf('\n}\n', start + 1);
+  return script.slice(start + 1, end + 3);
+}
+/** Runs the workflow's own code_sig / verified_trailer / verified_since / path_time on the fixture repo. */
+function shell(command: string, tip?: string): string {
+  const script = runHarnessScript('cmd');
+  const rec = /\nRECORD_NAMES='[^'\n]*'\n/.exec(script);
+  expect(rec, 'RECORD_NAMES not found in the harness script').not.toBeNull();
+  if (tip !== undefined) run(['update-ref', 'refs/remotes/tip', tip]);
+  const body = [
+    'set -euo pipefail',
+    'fgit() { git "$@"; }',
+    `ID='${ID}'`,
+    'EV="factory-evidence/$ID"',
+    rec![0].trim(),
+    ...['code_sig', 'verified_trailer', 'verified_since', 'path_time'].map((n) => fragment(script, n)),
+    command,
+  ].join('\n');
+  // As the workflow's $(...): trailing newlines stripped.
+  return execFileSync('bash', ['-c', body], { cwd: dir, env: { ...env(), TZ: 'UTC' }, encoding: 'utf8' }).replace(/\n+$/, '');
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'ltf-'));
+  clock = 1_800_000_000;
+  run(['init', '-q', '-b', 'main']);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe('RECORD_NAMES', () => {
+  it('is exactly the workflow list', () => {
+    const m = /\nRECORD_NAMES='([^'\n]*)'\n/.exec(runHarnessScript('cmd'));
+    expect(m).not.toBeNull();
+    expect([...RECORD_NAMES]).toEqual(m![1]!.split('|').map((s) => s.replace(/\\\./g, '.')));
+    expect([...RECORD_NAMES]).toEqual(['meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json', 'deploy.json']);
+  });
+});
+
+describe('codeSig', () => {
+  it('codeSig equals the workflow code_sig', async () => {
+    const c1 = commit('base', { 'src/a.ts': 'a\n', 'README.md': 'r\n' });
+    const c2 = commit('spec', { [`${EV}/spec.md`]: 'spec\n', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    const c3 = commit('odd names', { 'src/sp ace.ts': 'x', 'src/ünï.ts': 'y', [`${EV}/sub/spec.md`]: 's', 'factory-evidence/issue-2/spec.md': 'o' });
+    chmodSync(join(dir, `${EV}/spec.md`), 0o755);
+    const c4 = commit('exec record');
+    for (const c of [c1, c2, c3, c4]) expect(await codeSig(git, c, ID)).toBe(shell(`code_sig ${c}`));
+  });
+
+  it('codeSig ignores record files but not other evidence', async () => {
+    const c1 = commit('base', { 'src/a.ts': 'a\n', [`${EV}/review.md`]: 'one' });
+    const c2 = commit('review', { [`${EV}/review.md`]: 'two', [`${EV}/cost.json`]: '{}' });
+    const c3 = commit('notes', { [`${EV}/notes.md`]: 'n' });
+    const c4 = commit('other id', { 'factory-evidence/issue-2/review.md': 'n' });
+    const s1 = await codeSig(git, c1, ID);
+    expect(s1).toMatch(/^[0-9a-f]{64}$/);
+    expect(await codeSig(git, c2, ID)).toBe(s1);
+    expect(await codeSig(git, c3, ID)).not.toBe(s1);
+    expect(await codeSig(git, c4, ID)).not.toBe(await codeSig(git, c3, ID));
+    // A dot in the change id is literal: issue-1 records are not issue_1's.
+    expect(await codeSig(git, c2, 'issue.1')).toBe(shell(`ID=issue.1; code_sig ${c2}`));
+  });
+
+  it('throws for a commit that does not exist', async () => {
+    commit('base', { 'a': 'a' });
+    await expect(codeSig(git, '0'.repeat(40), ID)).rejects.toThrow();
+  });
+});
+
+describe('verifiedAt', () => {
+  const both = async (tip: string): Promise<{ verified: boolean; at: string | null }> => {
+    const ts = await verifiedAt(git, tip, ID);
+    const sig = shell(`code_sig ${tip}`, tip);
+    const trailer = shell(`verified_trailer ${tip}`, tip);
+    const ok = trailer === sig;
+    expect(ts.verified).toBe(ok);
+    expect(ts.at).toBe(ok ? shell(`verified_since ${sig}`, tip) || null : null);
+    return ts;
+  };
+
+  it('verified when the newest trailer equals the tip sig', async () => {
+    commit('base', { 'src/a.ts': 'a' });
+    const built = commit('build', { 'src/a.ts': 'b', [`${EV}/test-output.txt`]: 'ok' });
+    expect(await both(built)).toEqual({ verified: false, at: null });
+    const sig = await codeSig(git, built, ID);
+    const v1 = commit(`evidence: verify\n\nFactory-Verified-Code: ${sig}`, { [`${EV}/review.md`]: 'r' });
+    const at1 = iso(clock);
+    expect(await both(v1)).toEqual({ verified: true, at: at1 });
+    // Evidence-only commits keep it; a later trailer of the same sig keeps the OLDEST time of the run.
+    const e1 = commit('evidence only', { [`${EV}/security.md`]: 's' });
+    expect(await both(e1)).toEqual({ verified: true, at: at1 });
+    const v2 = commit(`evidence: review\n\nFactory-Verified-Code: ${sig}`, { [`${EV}/cost.json`]: '{}' });
+    expect(await both(v2)).toEqual({ verified: true, at: at1 });
+  });
+
+  it('a code commit after verification makes it unverified', async () => {
+    commit('base', { 'src/a.ts': 'a' });
+    const built = commit('build', { 'src/a.ts': 'b' });
+    const sig = await codeSig(git, built, ID);
+    commit(`verify\n\nFactory-Verified-Code: ${sig}`, { [`${EV}/review.md`]: 'r' });
+    const code = commit('more code', { 'src/a.ts': 'c' });
+    expect(await both(code)).toEqual({ verified: false, at: null });
+    // A newer "none" trailer also ends it, and so does a malformed one (valued none).
+    const sig2 = await codeSig(git, code, ID);
+    commit(`verify\n\nFactory-Verified-Code: ${sig2}`);
+    const none = commit('build\n\nFactory-Verified-Code: none');
+    expect(await both(none)).toEqual({ verified: false, at: null });
+    const bad = commit('x\n\nFactory-Verified-Code: nothex');
+    expect(await both(bad)).toEqual({ verified: false, at: null });
+  });
+
+  it('re-verifying changed code starts a new run (later time)', async () => {
+    commit('base', { 'src/a.ts': 'a' });
+    const c1 = commit('build', { 'src/a.ts': 'b' });
+    commit(`verify\n\nFactory-Verified-Code: ${await codeSig(git, c1, ID)}`);
+    const c2 = commit('code', { 'src/a.ts': 'c' });
+    const v = commit(`verify\n\nFactory-Verified-Code: ${await codeSig(git, c2, ID)}`);
+    expect(await both(v)).toEqual({ verified: true, at: iso(clock) });
+  });
+});
+
+describe('pathTime', () => {
+  it('pathTime picks the newest commit touching spec.md or naming it in Factory-Evidence-Changed', async () => {
+    commit('base', { 'src/a.ts': 'a' });
+    const tip0 = run(['rev-parse', 'HEAD']).trim();
+    expect(await pathTime(git, tip0, ID, 'spec.md')).toBeNull();
+    expect(shell('path_time spec.md', tip0)).toBe('');
+    commit('spec', { [`${EV}/spec.md`]: 'one' });
+    const tSpec = clock;
+    commit('code', { 'src/a.ts': 'b' });
+    const t1 = run(['rev-parse', 'HEAD']).trim();
+    expect(await pathTime(git, t1, ID, 'spec.md')).toBe(iso(tSpec));
+    commit('persist\n\nFactory-Evidence-Changed: plan.md spec.md');
+    const tTrailer = clock;
+    commit('persist\n\nFactory-Evidence-Changed: spec.md.bak');
+    commit('code2', { 'src/a.ts': 'c' });
+    const tip = run(['rev-parse', 'HEAD']).trim();
+    for (const f of ['spec.md', 'plan.md'] as const) {
+      expect(await pathTime(git, tip, ID, f)).toBe(shell(`path_time ${f}`, tip).trim() || null);
+    }
+    expect(await pathTime(git, tip, ID, 'spec.md')).toBe(iso(tTrailer));
+    expect(await pathTime(git, tip, ID, 'plan.md')).toBe(iso(tTrailer));
+  });
+});
+
+describe('localStage', () => {
+  const cfg = () => loadConfig(resolve('test/fixtures/factory.valid.yaml'));
+  function fakeGh(o: { events?: LabelEvent[]; reviews?: Review[]; paths?: string[]; issueLabels?: string[] } = {}): GithubClient & { calls: string[] } {
+    const calls: string[] = [];
+    return {
+      calls,
+      labelEvents: async (n) => (calls.push(`labelEvents ${n}`), o.events ?? []),
+      changedPaths: async (n) => (calls.push(`changedPaths ${n}`), o.paths ?? []),
+      labels: async (n) => (calls.push(`labels ${n}`), []),
+      issueLabels: async (n) => (calls.push(`issueLabels ${n}`), o.issueLabels ?? []),
+      permission: async () => 'write',
+      reviews: async () => o.reviews ?? [],
+      comment: async () => {},
+      revocations: async () => [],
+      environmentHasReviewers: async () => false,
+    };
+  }
+  const base = (): string => commit('base', { 'src/a.ts': 'a' });
+
+  it('localStage: spec drafted, no PR → await-spec-approval', async () => {
+    const b = base();
+    const tip = commit('spec', { [`${EV}/spec.md`]: 'spec\n', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    const gh = fakeGh();
+    const r = await localStage({ git, gh, tip, base: b, changeId: ID, pr: null, config: { ...cfg(), tiers: { ...cfg().tiers, default: 'low' } }, evidenceDir: join(dir, 'factory-evidence') });
+    expect(r.stage).toBe('await-spec-approval');
+    expect(r.tier).toBe('low');
+    expect(r.facts.specDrafted).toBe(true);
+    expect(r.facts.specUpdatedAt).toBe(iso(clock));
+    expect(r.facts.verified).toBe(false);
+    expect(gh.calls).toEqual(['issueLabels 1']);
+  });
+
+  it('localStage: a human spec approval after the spec on the PR → draft-plan', async () => {
+    const b = base();
+    const tip = commit('spec', { [`${EV}/spec.md`]: 'spec\n', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    const at = new Date((clock + 50) * 1000).toISOString();
+    const gh = fakeGh({ events: [{ label: 'factory:spec-approved', actor: 'alice', action: 'labeled', createdAt: at }] });
+    const c = { ...cfg(), tiers: { ...cfg().tiers, default: 'low' as const } };
+    const r = await localStage({ git, gh, tip, base: b, changeId: ID, pr: 7, config: c, evidenceDir: join(dir, 'factory-evidence') });
+    expect(r.stage).toBe('draft-plan');
+    // An approval in the same second as the spec commit is stale.
+    const stale = fakeGh({ events: [{ label: 'factory:spec-approved', actor: 'alice', action: 'labeled', createdAt: iso(clock) }] });
+    expect((await localStage({ git, gh: stale, tip, base: b, changeId: ID, pr: 7, config: c, evidenceDir: join(dir, 'factory-evidence') })).stage).toBe('await-spec-approval');
+  });
+
+  it('localStage: tier floor from meta.json and raised by the changed paths', async () => {
+    const b = base();
+    const tip = commit('pay', { 'src/payments/x.ts': 'p', [`${EV}/spec.md`]: 's', [`${EV}/meta.json`]: '{"tier":"low"}' });
+    const ev = join(dir, 'factory-evidence');
+    const c = { ...cfg(), tiers: { ...cfg().tiers, default: 'low' as const } };
+    // No PR: the branch's own changed paths (base...tip).
+    expect((await localStage({ git, gh: fakeGh(), tip, base: b, changeId: ID, pr: null, config: c, evidenceDir: ev })).tier).toBe('high');
+    // With a PR: the PR's changed paths, as the workflow's classify --pr.
+    expect((await localStage({ git, gh: fakeGh({ paths: ['docs/x.md'] }), tip, base: b, changeId: ID, pr: 3, config: c, evidenceDir: ev })).tier).toBe('low');
+    write(`${EV}/meta.json`, '{"tier":"medium"}');
+    expect((await localStage({ git, gh: fakeGh({ paths: ['docs/x.md'] }), tip, base: b, changeId: ID, pr: 3, config: c, evidenceDir: ev })).tier).toBe('medium');
+  });
+
+  it('localStage: verified only with the trusted trailer, and high tier needs a review on current code', async () => {
+    const b = base();
+    const ev = join(dir, 'factory-evidence');
+    const files = {
+      [`${EV}/meta.json`]: '{"tier":"high"}',
+      [`${EV}/spec.md`]: 's',
+      [`${EV}/plan.md`]: 'p',
+      [`${EV}/test-output.txt`]: 'ok',
+      [`${EV}/test-result.json`]: '{"exitCode":0}',
+      [`${EV}/review.md`]: 'r',
+      [`${EV}/security.md`]: 's',
+      [`${EV}/cost.json`]: '{"costUsd":1}',
+      [`${EV}/checkpoints.json`]: JSON.stringify(['pre-design', 'post-plan', 'pre-done'].map((id) => ({ id, source: 'reviewer-subagent', summary: 'ok', at: '2026-01-01T00:00:00Z' }))),
+    };
+    const built = commit('build', { ...files, 'src/a.ts': 'b' });
+    const later = new Date((clock + 1000) * 1000).toISOString();
+    const events: LabelEvent[] = [
+      { label: 'factory:spec-approved', actor: 'alice', action: 'labeled', createdAt: later },
+      { label: 'factory:plan-approved', actor: 'alice', action: 'labeled', createdAt: later },
+    ];
+    const r0 = await localStage({ git, gh: fakeGh({ events }), tip: built, base: b, changeId: ID, pr: 5, config: cfg(), evidenceDir: ev });
+    expect(r0.facts.verified).toBe(false);
+    expect(r0.stage).toBe('verify');
+    const tip = commit(`verify\n\nFactory-Verified-Code: ${await codeSig(git, built, ID)}`);
+    const r1 = await localStage({ git, gh: fakeGh({ events, reviews: [{ login: 'octocat', state: 'APPROVED', commitId: built }] }), tip, base: b, changeId: ID, pr: 5, config: cfg(), evidenceDir: ev });
+    expect(r1.facts.deployUpdatedAt).toBe(iso(clock));
+    expect(r1.facts.reviewApproved).toBe(true);
+    expect(r1.facts.verified).toBe(true);
+    expect(r1.stage).toBe('deploy');
+    // A review on other code does not count.
+    const r2 = await localStage({ git, gh: fakeGh({ events, reviews: [{ login: 'octocat', state: 'APPROVED', commitId: b }] }), tip, base: b, changeId: ID, pr: 5, config: cfg(), evidenceDir: ev });
+    expect(r2.stage).toBe('await-review');
+  });
+});

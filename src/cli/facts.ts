@@ -9,7 +9,9 @@ import { getAdapter } from '../harness/index.js';
 import { readFromFile } from './input.js';
 import { spawnRunner } from './runner.js';
 import { raiseOnly } from '../risk/tier.js';
-import { reviewApproved } from '../github/client.js';
+import { reviewApproved, type GithubClient } from '../github/client.js';
+import type { FactoryConfig, Tier } from '../config/schema.js';
+import type { EvidenceFolder } from '../evidence/folder.js';
 import { ghClient as ghClientFor } from './stage.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, parseTier, required, requireInitialised, tierFromMeta, UsageError } from './context.js';
 
@@ -58,6 +60,61 @@ function later(a: string | undefined, b: string | undefined): string | undefined
   return Date.parse(a) >= Date.parse(b) ? a : b;
 }
 
+export interface FactsInput {
+  folder: EvidenceFolder;
+  /** The effective tier (already raised over meta.json's). */
+  tier: Tier;
+  config: FactoryConfig;
+  /** Trusted: the newest Factory-Verified-Code trailer equals the CODE SIG of the tip. */
+  codeVerified: boolean;
+  specUpdatedAt?: string | undefined;
+  planUpdatedAt?: string | undefined;
+  /** Trusted: when the current code was verified (verified_since). */
+  codeVerifiedAt?: string | undefined;
+  /** With a PR: the review state, counting only reviews on commits whose CODE SIG equals the tip's. */
+  review?: { gh: GithubClient; pr: number; currentCommits: ReadonlySet<string> } | undefined;
+}
+
+/** The run facts from the evidence folder and the trusted inputs (shared by `facts` and the local run). */
+export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
+  const p = (n: string): string => join(o.folder.root, n);
+  let deployed = false;
+  try {
+    deployed = (JSON.parse(readFileSync(p('deploy.json'), 'utf8')) as { success?: unknown } | null)?.success === true;
+  } catch {
+    /* missing or unreadable: not deployed */
+  }
+  const facts: RunFacts = {
+    specDrafted: nonBlank(p('spec.md')),
+    planDrafted: nonBlank(p('plan.md')),
+    built: nonBlank(p('test-output.txt')),
+    // codeVerified (workflow, trusted): the newest Factory-Verified-Code trailer on the remote branch equals the
+    // CODE SIG of its tip, i.e. this exact code passed a trusted verify-stage test run. Evidence files alone never
+    // suffice: without the flag, verified is false (fail closed).
+    verified: verifyEvidence(o.folder, o.tier, requiredGates(o.config, o.tier), { exclude: ['deploy.json'] }).complete && o.codeVerified,
+    deployed,
+  };
+  if (o.specUpdatedAt !== undefined) facts.specUpdatedAt = o.specUpdatedAt;
+  if (o.planUpdatedAt !== undefined) facts.planUpdatedAt = o.planUpdatedAt;
+  if (o.codeVerifiedAt !== undefined) facts.deployUpdatedAt = o.codeVerifiedAt;
+  if (o.review !== undefined) {
+    const { gh, pr, currentCommits } = o.review;
+    // Trusted review state for the high-tier human reviewer (A4): only configured, non-bot reviewers count.
+    facts.reviewApproved = reviewApproved(await gh.reviews(pr), o.config.reviewers, currentCommits);
+    // Durable fail-closed revocation (m-1): every approval older than the newest workflow revocation comment is stale,
+    // whatever happened to the labels. A read failure throws (fail closed).
+    const rev = (await gh.revocations(pr)).map((t) => new Date(Date.parse(t)).toISOString()).sort();
+    const newest = rev[rev.length - 1];
+    if (newest !== undefined) {
+      facts.specUpdatedAt = later(facts.specUpdatedAt, newest);
+      facts.planUpdatedAt = later(facts.planUpdatedAt, newest);
+      // Only raise an existing verification time: a revocation alone must not make a deploy approvable.
+      if (facts.deployUpdatedAt !== undefined) facts.deployUpdatedAt = later(facts.deployUpdatedAt, newest);
+    }
+  }
+  return facts;
+}
+
 export async function factsCmd(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS,
@@ -85,33 +142,14 @@ export async function factsCmd(argv: string[]): Promise<number> {
   if (floor !== undefined) tier = raiseOnly(tier, floor);
   const cfg = config(v);
   const p = (n: string): string => join(folder.root, n);
-  let deployed = false;
-  try {
-    deployed = (JSON.parse(readFileSync(p('deploy.json'), 'utf8')) as { success?: unknown } | null)?.success === true;
-  } catch {
-    /* missing or unreadable: not deployed */
-  }
-  const facts: RunFacts = {
-    specDrafted: nonBlank(p('spec.md')),
-    planDrafted: nonBlank(p('plan.md')),
-    built: nonBlank(p('test-output.txt')),
-    // --code-verified (workflow, trusted): the newest Factory-Verified-Code trailer on the remote branch equals the
-    // CODE SIG of its tip, i.e. this exact code passed a trusted verify-stage test run. Evidence files alone never
-    // suffice: without the flag, verified is false (fail closed).
-    verified: verifyEvidence(folder, tier, requiredGates(cfg, tier), { exclude: ['deploy.json'] }).complete && codeVerified === 'yes',
-    deployed,
-  };
   // Trusted timestamps (the workflow reads them from the persisted commits on the remote branch) win when later.
-  const s = later(await updatedAt(p('spec.md')), isoFlag(v, 'spec-updated-at'));
-  const pl = later(await updatedAt(p('plan.md')), isoFlag(v, 'plan-updated-at'));
-  if (s !== undefined) facts.specUpdatedAt = s;
-  if (pl !== undefined) facts.planUpdatedAt = pl;
+  const specUpdatedAt = later(await updatedAt(p('spec.md')), isoFlag(v, 'spec-updated-at'));
+  const planUpdatedAt = later(await updatedAt(p('plan.md')), isoFlag(v, 'plan-updated-at'));
   // --code-verified-at (workflow, trusted): when the current code was verified. Without it there is no
   // deployUpdatedAt, so no deploy approval counts (fail closed).
-  const verifiedAt = isoFlag(v, 'code-verified-at');
-  if (verifiedAt !== undefined) facts.deployUpdatedAt = verifiedAt;
+  const codeVerifiedAt = isoFlag(v, 'code-verified-at');
+  let review: FactsInput['review'];
   if (typeof v['pr'] === 'string') {
-    // Trusted review state for the high-tier human reviewer (A4): only configured, non-bot reviewers count.
     const gh = ghClientFor(v);
     // --review-commits (workflow, trusted): the review commits whose CODE SIG equals the current tip's; an approval
     // of any other commit (or one without a commit) does not count.
@@ -120,19 +158,9 @@ export async function factsCmd(argv: string[]): Promise<number> {
     if (typeof rc !== 'string') throw new UsageError('--review-commits must be a comma-separated list of commit SHAs');
     const list = rc.split(',').map((x) => x.trim()).filter(Boolean);
     if (list.some((x) => !/^[0-9a-f]{40}$/.test(x))) throw new UsageError('--review-commits must be a comma-separated list of 40-hex commit SHAs');
-    const current = new Set(list);
-    facts.reviewApproved = reviewApproved(await gh.reviews(parsePr(v['pr'])), cfg.reviewers, current);
-    // Durable fail-closed revocation (m-1): every approval older than the newest workflow revocation comment is stale,
-    // whatever happened to the labels. A read failure throws (fail closed).
-    const rev = (await gh.revocations(parsePr(v['pr']))).map((t) => new Date(Date.parse(t)).toISOString()).sort();
-    const newest = rev[rev.length - 1];
-    if (newest !== undefined) {
-      facts.specUpdatedAt = later(facts.specUpdatedAt, newest);
-      facts.planUpdatedAt = later(facts.planUpdatedAt, newest);
-      // Only raise an existing verification time: a revocation alone must not make a deploy approvable.
-      if (facts.deployUpdatedAt !== undefined) facts.deployUpdatedAt = later(facts.deployUpdatedAt, newest);
-    }
+    review = { gh, pr: parsePr(v['pr']), currentCommits: new Set(list) };
   }
+  const facts = await deriveFacts({ folder, tier, config: cfg, codeVerified: codeVerified === 'yes', specUpdatedAt, planUpdatedAt, codeVerifiedAt, review });
   process.stdout.write(JSON.stringify(facts) + '\n');
   return 0;
 }
