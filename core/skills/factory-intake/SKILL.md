@@ -32,7 +32,7 @@ The run never waits. Questions for the requester go into PR/issue comments, neve
 
 ## The documentation standard
 
-The spec is `# <title>` (with the Jira id, see below) followed by these `##` headings, in this order, none missing, none added:
+The spec title line is `# <title> (<id>, #<issue>)`, for example `# Trim trailing zeros in formatted sizes (issue-23, #23)`; leave out `, #<issue>` when the change has no issue, and add the Jira id at the end when Jira is configured (see below), for example `(issue-23, #23, ABC-123)`. It is followed by these `##` headings, in this order, none missing, none added:
 
 ## Problem
 ## Goals
