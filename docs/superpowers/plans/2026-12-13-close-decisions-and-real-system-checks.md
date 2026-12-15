@@ -10,9 +10,9 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md` (also binding: `2026-12-09-adaptive-software-factory-design.md`).
 
-## Status on 2026-12-14
+## Status on 2026-12-15
 
-`main` is pushed up to 8936ee8.
+`main` is pushed up to cd77b0f.
 
 ### Done
 
@@ -30,6 +30,10 @@
 | Trial install | two tickets from issue to merge on a public copy of a real app (`docs/superpowers/plans/2026-12-14-trial-install.md`) |
 | Trial fixes seen on GitHub | agent runs end on their own; deploy command gets its own config folder; the pre-deploy reviewer no longer holds over files on the default branch (D12) |
 | Test secrets | every stored key deleted from the four test repositories |
+| Status app (MCP App, 2026-12-14) | built and merged (bfd3c9a): live cards for one repository, Dense look, motion; read-only; offline-tested. Seen in the Claude Code tab of the desktop app: the health card and a change card render, Open PR opens GitHub (`acceptance/status-app.md`) |
+| Local runs (12-10 design, build step 3) | built and merged (b479c33): `node .factory/factory.mjs run <id>` on the member's own login; CI does the trusted part with no AI credential; `agents: []` plus `localHarnesses` for a team with no AI credential in GitHub |
+| Local runs on real GitHub | issue 19 on the trial repository went from ticket to merge with every agent stage on the owner's login and no AI secret in GitHub; CI ran tests, recorded verified code and deployed with no agent. Rows L1, L2, L3 passed (`acceptance/phase1-results.md`) |
+| Local-run findings T17 to T19 | fixed and merged (f10c726): the installer and docs name the `factory:local` label; `localModel` and `run --model` choose the local model (the trial repository now uses `claude-haiku-5-5`); docs say a locally run change needs another code owner |
 
 ### Pending: not yet tested on a real system
 
@@ -48,6 +52,10 @@ Every test that calls a model now needs its key stored again first.
 | The config step refusing a workflow installed for other commands (only the passing case ran on GitHub) | a scratch change on a test repository |
 | Installer: default branch read from `origin`, and its `.prettierignore` block on its own | a fresh install on another repository |
 | D11 fix on OpenCode (its test repository runs the factory as of a973129) | re-install, then one run |
+| Local runs rows L4 to L7: protected-path refusal, push during the run, a person's protected-path push (no rewind), and whether the agent step's `env:` expression sees `FACTORY_LOCAL` (the empty-credential check; fails closed if not) | a trial ticket per row; L7 needs a repository with a CI agent and `factory:local` |
+| Local runs with `localModel: claude-haiku-5-5` (the fix is merged; no run has used it yet) | the next trial ticket |
+| Local runs on Copilot or OpenCode, including OpenCode's push denial (`oc-config-content`) | a licence or key, and a local install of that CLI |
+| Status app: light and dark, live updates while visible and after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | a change that is moving while a card is open; each host once |
 
 ### Pending: defects
 
@@ -60,12 +68,16 @@ Every test that calls a model now needs its key stored again first.
 | T16: the factory's own pushes leave runs marked failed that ran nothing; `docs/workflow.md` says such pushes start no workflow | open |
 | T8: the client's CI does not start on the factory's pull request | documented limit; a person closes and reopens it |
 | When a run stops before a pull request exists, the reason reaches only the Actions log (seen in k2) | open |
+| Status app: an idle change waiting for a local run shows as "agent working"; a stale high-tier review can show past review; one unreadable closed pull request blocks the history figures | open, low (rulings 27, 28, 31 of the status-app build) |
+| Local runs: a CI agent's own bot comment could pose as a stamp record if the change is later switched to local; includes inside `config.worktree` are not compared | open, low (parked in the local-runs build) |
+| Local Claude runs pass `--setting-sources project --strict-mcp-config`, confirmed only on Claude Code 2.1.319 | open; older versions refuse to run |
 
 ### Pending: owner actions and leftovers
 
-- Decide whether to keep `factory-trial-pastebin` (public). It has 7 open pull requests (the CI baseline and 6 from Dependabot) and issues 9 and 15.
+- Decide whether to keep `factory-trial-pastebin` (public). It runs local-only now (`agents: []`, `localModel: claude-haiku-5-5`, no AI secret). It has 7 open pull requests (the CI baseline and 6 from Dependabot) and issues 9, 15 and 19 (T13).
 - Other test leftovers: PR 2 and issue 1 (`factory-acceptance-env`, public), PR 3 and issue 1 (`factory-acceptance-opencode`), 7 open issues on `factory-acceptance`.
-- Before a first client: Claude Code licence and terms review for running it in a client's CI, and a second code owner (one person cannot merge their own factory update).
+- Before a first client: Claude Code licence and terms review (in a client's CI, and a member's licence for that client's work in local runs); a second code owner (one person cannot merge their own factory update, nor approve a change they ran locally); confirm the `@modelcontextprotocol/ext-apps` licence before shipping the status app (`docs/third-party.md`).
+- Status app setup on this machine: Claude Desktop config `factory-status` points at the trial repository through `~/.local/bin/factory-status` (backup of the earlier config kept next to it).
 
 ## Next: ideas adopted from a software-factory one-pager
 
@@ -79,7 +91,7 @@ Order proposed after a review on 2026-12-14; the owner had items 1 to 4 done in 
 | 2 | Redaction: a command's stdout and stderr share one buffer and can split a secret | fixed and tested offline 2026-12-14; test and deploy logs now show stderr after stdout, not interleaved |
 | 3 | Claude Code k2: rewind after a misbehaving agent, on real GitHub | passed 2026-12-14 (issue 27), with an outside push standing in for the agent |
 | 4 | Trial install on a realistic repository (branch protection, existing CI, required checks) | done: two tickets merged 2026-12-14 (`acceptance/trial-install-results.md`, findings T1 to T16); T11, T13, T14, T16 open |
-| 5 | Report across changes: lead time, waiting at each approval, retries, cost | not designed |
+| 5 | Report across changes: lead time, waiting at each approval, retries, cost | partly done by the status app's health view (merged count, ticket to merge, waiting vs agent work, cost over 14 days); retries and per-approval waits not shown |
 | 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | design drafted, not approved |
 | 7 | A production alert opens an issue; a person adds the `factory` label | later, not designed |
 | 8 | Screenshots as proof for web interface changes | later, not designed |
