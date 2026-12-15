@@ -1,0 +1,205 @@
+import type { ChangeView } from '../change.js';
+import { ageText } from '../text.js';
+import type { Row, Span, TimelineEntry } from '../timeline.js';
+
+// Types only from ../timeline.js: its runtime code reads GitHub and must stay out of the view bundle.
+export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
+const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
+  'draft-spec': 'spec',
+  'await-spec-approval': 'spec',
+  'draft-plan': 'plan',
+  'await-plan-approval': 'plan',
+  build: 'build',
+  verify: 'verify',
+  'await-review': 'verify',
+  'await-deploy-approval': 'deploy',
+  deploy: 'deploy',
+  'pending-deployment': 'deploy',
+  done: null,
+};
+
+/** b agent working, y waiting on a person (or a local run), r failed, g done, m nothing known. */
+export type Tone = 'b' | 'y' | 'r' | 'g' | 'm';
+
+/** The typical stage length when there are too few samples. */
+const DEFAULT_MEDIAN_MS = 180_000;
+
+const WAITING_ON: Partial<Record<ChangeView['stage'], string>> = {
+  'await-spec-approval': 'waiting on spec approval',
+  'await-plan-approval': 'waiting on plan approval',
+  'await-review': 'waiting on review',
+  'await-deploy-approval': 'waiting on deploy approval',
+  'pending-deployment': 'waiting on deploy approval',
+};
+
+const t = (iso: string | null): number | null => {
+  const ms = iso === null ? NaN : Date.parse(iso);
+  return Number.isNaN(ms) ? null : ms;
+};
+
+/** The row the change is on now: its timeline's current row, else its stage's row; null once done. */
+export function currentRow(v: ChangeView): Row | null {
+  return v.timeline.find((e) => e.state === 'current')?.row ?? ROW_OF_STAGE[v.stage];
+}
+
+/** The change's state in words and colour; its timer is rendered apart (see `timerText`). */
+export function rowStatus(v: ChangeView): { text: string; tone: Tone } {
+  const row = currentRow(v) ?? 'deploy';
+  switch (v.current.kind) {
+    case 'agent-ci':
+    case 'agent-local':
+      return { text: `${row} · agent`, tone: 'b' };
+    case 'waiting':
+      return { text: WAITING_ON[v.stage] ?? 'waiting on a person', tone: 'y' };
+    case 'waiting-local':
+      return { text: 'waiting for a local run', tone: 'y' };
+    case 'failed':
+      return { text: `${row} failed`, tone: 'r' };
+    case 'done':
+      return { text: 'done', tone: 'g' };
+    default:
+      return { text: v.status, tone: 'm' };
+  }
+}
+
+/** How far a running stage's bar fills: elapsed over the stage's typical length, never past 0.9 until it ends. */
+export function barFill(elapsedMs: number, medianMs: number): number {
+  if (!(medianMs > 0)) return 0.9;
+  return Math.min(0.9, Math.max(0, elapsedMs / medianMs));
+}
+
+/** A duration as `4m05s` under an hour, `2h 10m` under a day, then `1d 2h`. */
+export function clock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 3600) return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s`;
+  if (s < 86_400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  return ageText(ms);
+}
+
+/** The timer after the status words: time in the current state; `running` for an agent with no known start. */
+export function timerText(v: ChangeView, now: number): string {
+  const since = t(v.current.since);
+  if (since === null) return v.current.kind === 'agent-ci' || v.current.kind === 'agent-local' ? 'running' : '';
+  if (v.current.kind === 'done') return '';
+  return v.current.kind === 'failed' ? `${clock(now - since)} ago` : clock(now - since);
+}
+
+const spanMs = (spans: Span[], now: number) =>
+  spans.reduce((sum, s) => {
+    const from = t(s.from);
+    const to = t(s.to) ?? now;
+    return from === null ? sum : sum + Math.max(0, to - from);
+  }, 0);
+
+/** The state of one stage segment in a stage bar. */
+export type SegTone = Tone | 'n' | 'todo';
+/** Each of the five rows' segment colour: done green, the current row in the change's tone, not-needed grey. */
+export function segTones(v: ChangeView): SegTone[] {
+  const tone = rowStatus(v).tone;
+  return ROWS.map((row) => {
+    const e = v.timeline.find((x) => x.row === row);
+    if (e === undefined) return 'todo';
+    return e.state === 'done' ? 'g' : e.state === 'current' ? tone : e.state === 'not-needed' ? 'n' : 'todo';
+  });
+}
+
+/** Five small segments; a running one fills to `barFill`. */
+export function StageBar(p: { v: ChangeView; medianMs: Record<Row, number> | null; now: number; mini?: boolean }) {
+  const tones = segTones(p.v);
+  const row = currentRow(p.v);
+  const since = t(p.v.current.since);
+  const running = since !== null && p.v.current.kind.startsWith('agent');
+  return (
+    <span class={p.mini ? 'segs mini' : 'segs'} aria-hidden="true">
+      {ROWS.map((r, i) => {
+        const tone = tones[i] ?? 'todo';
+        const fill = tone === 'todo' ? 0 : r === row && running && since !== null ? barFill(p.now - since, p.medianMs?.[r] ?? DEFAULT_MEDIAN_MS) : 1;
+        return (
+          <span key={r} class="sg" data-tone={tone}>
+            <i style={{ transform: `scaleX(${fill})` }} />
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/** A spinner while an agent works, else a dot in the change's colour. */
+export function StatusIcon(p: { tone: Tone }) {
+  return p.tone === 'b' ? <span class="spin" aria-hidden="true" /> : <span class="dot" data-tone={p.tone} aria-hidden="true" />;
+}
+
+const MARK: Record<string, string> = { done: '✓', b: '◌', y: '●', r: '✕' };
+
+function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number; now: number }) {
+  const { e, v, now } = p;
+  const since = t(v.current.since);
+  let bar = null;
+  let time = '';
+  let mark = '';
+  if (e.state === 'done') {
+    const agent = spanMs(e.agent, now);
+    const wait = spanMs(e.wait, now);
+    time = e.local && agent === 0 ? 'done locally' : clock(agent);
+    mark = MARK['done'] ?? '';
+    // Two parts: agent time, then the wait on the gate; a stage with no known times fills whole.
+    bar =
+      agent + wait === 0 ? (
+        <i class="tl-part" data-part="done" style={{ flexGrow: 1 }} />
+      ) : (
+        <>
+          <i class="tl-part" data-part="agent" style={{ flexGrow: agent }} />
+          <i class="tl-part" data-part="wait" style={{ flexGrow: wait }} />
+        </>
+      );
+  } else if (e.state === 'current') {
+    const running = p.tone === 'b';
+    const fill = running ? (since === null ? 0 : barFill(now - since, p.medianMs)) : 1;
+    time = running ? (since === null ? 'running' : clock(now - since)) : p.tone === 'y' ? (since === null ? '' : clock(now - since)) : '—';
+    mark = MARK[p.tone] ?? '';
+    bar = <i class="tl-fill" data-tone={p.tone} style={{ transform: `scaleX(${fill})` }} />;
+  } else if (e.state === 'not-needed') {
+    time = 'not needed';
+  } else {
+    time = '·';
+  }
+  return (
+    <li class="tl-row" data-row={e.row} data-state={e.state}>
+      <span class="tl-n">{e.row}</span>
+      <span class="tl-bar">{bar}</span>
+      <span class="tl-t num">{time}</span>
+      <span class="tl-by" title={e.approvedBy ?? undefined}>
+        {e.approvedBy === null ? '' : `by ${e.approvedBy}`}
+      </span>
+      <span class="tl-m" data-tone={e.state === 'done' ? 'g' : p.tone}>
+        {mark}
+      </span>
+    </li>
+  );
+}
+
+/**
+ * One line per stage: a bar, the time it took (or has taken so far), who approved its gate, and a mark.
+ * Under them, a running agent's latest line, as plain text (it is untrusted agent output).
+ */
+export function Timeline(p: { v: ChangeView; line: string | undefined; medianMs: Record<Row, number> | null; now: number }) {
+  const { v } = p;
+  const tone = rowStatus(v).tone;
+  const running = v.current.kind === 'agent-ci' || v.current.kind === 'agent-local';
+  return (
+    <div class="timeline" data-timeline={String(v.pr)}>
+      <ol class="tl-rows">
+        {v.timeline.map((e) => (
+          <Line key={e.row} e={e} v={v} tone={tone} medianMs={p.medianMs?.[e.row] ?? DEFAULT_MEDIAN_MS} now={p.now} />
+        ))}
+      </ol>
+      {running && p.line !== undefined && p.line !== '' ? (
+        <p class="tl-say" data-line="">
+          <span class="tone-mut">agent: </span>
+          {p.line}
+          <span class="caret" aria-hidden="true" />
+        </p>
+      ) : null}
+    </div>
+  );
+}
