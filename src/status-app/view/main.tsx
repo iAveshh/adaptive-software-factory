@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChangeView } from '../change.js';
 import type { Health } from '../health.js';
 import type { PollResult } from '../store.js';
-import { isMine } from '../waiting.js';
+import { isMine, sortInFlight, sortWaiting } from '../waiting.js';
 import { createAppBridge, type Bridge, type Initial, type Theme } from './bridge.js';
 import { Board } from './board.js';
 import { Chips } from './chips.js';
@@ -19,8 +19,9 @@ export interface Model {
   views: ReadonlyMap<number, ChangeView>;
   /** Changes that were merged or closed (or missing from a full answer). */
   gone: ReadonlySet<number>;
-  /** The server's list order (waiting, in flight) or the one change (change); the board sorts for itself. */
+  /** The changes on the screen's list, in the order they first came (the chips and the board sort for themselves). */
   order: readonly number[];
+  /** Which changes are the viewer's, from the latest view of each (the server's flags until a poll, or with no login). */
   mine: ReadonlyMap<number, boolean>;
   /** The viewer and the repository's reviewers, when the first answer said, to tell which changes are theirs. */
   login: string | null;
@@ -120,12 +121,13 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
   const shown = new Map([...m.views].filter(([pr]) => !m.gone.has(pr)));
   const next = byPr(p.changed);
   const theirs = m.login === null ? null : isMine(m.login, [...m.reviewers]);
-  const mine = (pr: number) => {
-    const v = next.get(pr);
-    // The server's own flag (reviewer-aware) counts, as the "waiting on you" pill does; the login adds changes it never flagged.
-    return m.mine.get(pr) === true || (theirs !== null && v !== undefined && theirs(v));
-  };
-  const all = [...m.toasts, ...toastsFrom(shown, p.changed, p.removed, mine)];
+  // Yours follows the latest view (a change that reaches review becomes a reviewer's, one that leaves it stops being);
+  // without a login, the server's flags from the first answer are all there is.
+  const mineOf = (v: ChangeView): boolean => (theirs === null ? m.mine.get(v.pr) === true : theirs(v));
+  // A removed change was merged when the figures list it among the recent merges; otherwise it was closed.
+  const recent = (p.health ?? m.health)?.recent ?? [];
+  const merged = (pr: number): boolean => recent.some((r) => r.pr === pr);
+  const all = [...m.toasts, ...toastsFrom(shown, p.changed, p.removed, (pr) => { const v = next.get(pr); return v !== undefined && mineOf(v); }, merged)];
   // At most MAX_PENDING wait behind the one on screen; a burst (say, after a reconnect) drops its oldest.
   const toasts = all.length <= MAX_PENDING + 1 ? all : m.toasts.length > 0 ? [all[0]!, ...all.slice(-MAX_PENDING)] : all.slice(-(MAX_PENDING + 1));
   const views = new Map(m.views);
@@ -138,6 +140,7 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
     gone.delete(v.pr);
   }
   for (const pr of p.removed) gone.add(pr);
+  const mine = new Map([...views].map(([pr, v]) => [pr, mineOf(v)]));
   let screen = m.screen;
   let health = m.health;
   let order = [...m.order];
@@ -145,15 +148,15 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
     health = p.health;
     if (screen === 'error') screen = 'board';
   }
-  // A change that newly belongs joins at the end; the server's next full answer orders it.
+  // A change that newly belongs joins the list; the screen sorts it into place.
   for (const v of p.changed) if (belongs(screen, v) && !order.includes(v.pr)) order.push(v.pr);
   const anyView = [...views.values()][0];
   const repo = m.repo ?? (anyView === undefined ? null : repoOf(anyView.url));
   const lines = new Map(Object.entries(p.lines ?? {}).map(([pr, line]) => [Number(pr), line]));
-  return { ...m, screen, repo, views, gone, health, order, lines, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
+  return { ...m, screen, repo, views, gone, mine, health, order, lines, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
 }
 
-/** The screen's list, in order, without changes that left it. */
+/** The screen's list without changes that left it, in the order they came (the board sorts it itself). */
 export function listed(m: Model): ChangeView[] {
   const out: ChangeView[] = [];
   for (const pr of m.order) {
@@ -161,6 +164,15 @@ export function listed(m: Model): ChangeView[] {
     if (v !== undefined && !m.gone.has(pr) && belongs(m.screen, v)) out.push(v);
   }
   return out;
+}
+
+/**
+ * The chips of the waiting or in-flight screen, sorted afresh from the latest views as the server sorts its text
+ * (waitingFor, inFlightOrder), so "needs you first" holds as changes move.
+ */
+export function chipItems(m: Model, now: number): { v: ChangeView; mine: boolean }[] {
+  const items = listed(m).map((v) => ({ v, mine: m.mine.get(v.pr) === true }));
+  return m.screen === 'waiting' ? sortWaiting(items, now) : sortInFlight(items, now);
 }
 
 interface Actions {
@@ -198,7 +210,7 @@ function App(p: { model: Model | null; on: Actions }) {
     body = <Board repo={m.repo} health={m.health} list={listed(m)} open={m.open} lines={m.lines} now={now} onToggle={p.on.toggle} />;
   } else if (m.screen === 'waiting' || m.screen === 'in-flight') {
     // The view objects themselves go to the chips (not copies).
-    const items = listed(m).map((v) => ({ v, mine: m.mine.get(v.pr) === true }));
+    const items = chipItems(m, now);
     const working = items.filter(({ v }) => rowStatus(v).tone === 'b').length;
     const yours = items.filter(({ v, mine }) => mine && rowStatus(v).tone === 'y').length;
     head = (

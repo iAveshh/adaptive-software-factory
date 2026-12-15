@@ -481,7 +481,9 @@ describe('status view', () => {
     expect(toastsFrom(prev, [change(21)], [], yes)).toEqual(['#21 verify done', '#21 waiting on you']);
     expect(toastsFrom(prev, [change(21)], [], () => false)).toEqual(['#21 verify done']);
     expect(toastsFrom(prev, [change(20, { status: 'failed', stage: 'build', waitingSince: null })], [], yes)).toEqual(['#20 failed']);
-    expect(toastsFrom(prev, [], [22], yes)).toEqual(['#22 merged']);
+    expect(toastsFrom(prev, [], [22], yes, (pr) => pr === 22)).toEqual(['#22 merged']);
+    // A removed change the figures do not list as merged was closed without merging.
+    expect(toastsFrom(prev, [], [22], yes, () => false)).toEqual(['#22 closed']);
     // Nothing new, a change not seen before, or a removed one never seen: no toast.
     expect(toastsFrom(prev, [building, change(30)], [31], yes)).toEqual([]);
   });
@@ -511,12 +513,56 @@ describe('status view', () => {
     expect(css).toMatch(/\.app\s*\{[^}]*position:\s*relative/);
     expect(css).toMatch(/\.toast\s*\{[^}]*position:\s*absolute/);
   });
-  it('in flight: the server\'s mine flag counts for "waiting on you", even with no reviewers known', async () => {
-    // #40 is someone else's ticket but a review the viewer is a reviewer for: the server marked it mine.
+  it('in flight: a review reaching a reviewer is theirs ("waiting on you"); once it leaves review it is not', async () => {
+    // #40 is someone else's ticket; the viewer is one of the repository's reviewers.
     const v = change(40, { status: 'agent', stage: 'verify', waitingSince: null, issueAuthor: 'sam' });
-    await start(inFlight([{ v, mine: true }]), [quiet({ changed: [change(40, { stage: 'await-review', issueAuthor: 'sam' })] })]);
+    await start(inFlight([{ v, mine: false }], ['me']), [
+      quiet({ changed: [change(40, { stage: 'await-review', issueAuthor: 'sam' })] }),
+      quiet({ changed: [change(40, { stage: 'await-deploy-approval', issueAuthor: 'sam' })] }),
+    ]);
+    expect(q('.hd [data-pill="waiting"]')[0]?.textContent).toBe('0 waiting on you');
     await vi.advanceTimersByTimeAsync(5000);
     expect(q('.toast').map((e) => e.textContent)).toEqual(['#40 waiting on you']);
+    expect(q('.hd [data-pill="waiting"]')[0]?.textContent).toBe('1 waiting on you');
+    expect(q('[data-pr="40"] [data-mine]')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.hd [data-pill="waiting"]')[0]?.textContent).toBe('0 waiting on you');
+    expect(q('[data-pr="40"] [data-mine]')).toHaveLength(0);
+  });
+
+  it('in flight: the chips re-sort as changes move: one on your ticket that starts waiting on a spec approval goes to the top', async () => {
+    const working = change(60, { status: 'agent', stage: 'build', waitingSince: null, issueAuthor: 'sam', current: { kind: 'agent-ci', since: iso(50 * MIN) } });
+    const other = change(61, { issueAuthor: 'sam' });
+    const yours = change(62, { status: 'agent', stage: 'draft-spec', waitingSince: null, current: { kind: 'agent-ci', since: iso(5 * MIN) } });
+    await start(inFlight([{ v: other }, { v: working }, { v: yours, mine: true }]), [
+      quiet({ changed: [change(62, { stage: 'await-spec-approval', waitingSince: iso(0), current: { kind: 'waiting', since: iso(0) } })] }),
+    ]);
+    const order = () => q('[data-chips] > li').map((e) => e.dataset['pr']);
+    expect(order()).toEqual(['61', '60', '62']);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(order()).toEqual(['62', '61', '60']);
+  });
+
+  it('waiting: the chips follow the waiting order, yours first, then the longest wait', async () => {
+    const a = change(70, { issueAuthor: 'sam', waitingSince: iso(60 * MIN) });
+    const b = change(71, { issueAuthor: 'sam', waitingSince: iso(10 * MIN) });
+    await start(waiting([{ ...b, mine: false }, { ...a, mine: false }]), [quiet({ changed: [change(72, { waitingSince: iso(1 * MIN) })] })]);
+    const order = () => q('[data-chips] > li').map((e) => e.dataset['pr']);
+    expect(order()).toEqual(['70', '71']);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(order()).toEqual(['72', '70', '71']);
+  });
+
+  it('a removed change toasts "merged" only when the figures list it as merged', async () => {
+    const h = health();
+    await start(board(h), [
+      quiet({ removed: [21], health: { ...h, recent: [{ pr: 21, title: 'Change 21', leadMs: 3600_000 }, ...h.recent] } }),
+      quiet({ removed: [15] }),
+    ]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#21 merged']);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#15 closed']);
   });
 
   it('a burst of toasts keeps the one on screen and only the newest three behind it', async () => {

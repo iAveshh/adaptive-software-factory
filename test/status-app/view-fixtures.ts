@@ -83,8 +83,8 @@ export function fakeBridge(initial: Initial, polls: PollResult[] = []) {
 
 export const board = (h?: Health, over?: Record<string, unknown>): Initial => ({ screen: 'board', data: { screen: 'board', snapshot: snapshot(h, over), cursor: 1 }, cursor: 1 });
 
-const status = { repo: REPO, login: 'me', updatedAt: NOW, paused: false, error: null };
-export const inFlight = (list: { v: ChangeView; mine?: boolean }[]): Initial => ({ screen: 'in-flight', data: { screen: 'in-flight', list, snapshot: status, cursor: 1 }, cursor: 1 });
-export const waiting = (list: (ChangeView & { mine?: boolean })[]): Initial => ({ screen: 'waiting', data: { screen: 'waiting', list, snapshot: status, cursor: 1 }, cursor: 1 });
+const status = (reviewers: string[]) => ({ repo: REPO, login: 'me', reviewers, updatedAt: NOW, paused: false, error: null });
+export const inFlight = (list: { v: ChangeView; mine?: boolean }[], reviewers: string[] = []): Initial => ({ screen: 'in-flight', data: { screen: 'in-flight', list, snapshot: status(reviewers), cursor: 1 }, cursor: 1 });
+export const waiting = (list: (ChangeView & { mine?: boolean })[], reviewers: string[] = []): Initial => ({ screen: 'waiting', data: { screen: 'waiting', list, snapshot: status(reviewers), cursor: 1 }, cursor: 1 });
 
 export const changeScreen = (v: ChangeView): Initial => ({ screen: 'change', data: { screen: 'change', change: v, cursor: null }, cursor: null });

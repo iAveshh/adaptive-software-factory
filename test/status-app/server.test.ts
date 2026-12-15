@@ -111,7 +111,9 @@ describe('status MCP server', () => {
       expect(text(r).length, name).toBeGreaterThan(0);
     }
     expect(results.factory_overview.structuredContent?.['screen']).toBe('board');
-    expect(results.factory_in_flight.structuredContent).toMatchObject({ screen: 'in-flight', snapshot: { repo: REPO, login: 'me', paused: false, error: null } });
+    expect(results.factory_in_flight.structuredContent).toMatchObject({ screen: 'in-flight', snapshot: { repo: REPO, login: 'me', reviewers: ['iAveshh'], paused: false, error: null } });
+    // The view tells a reviewer's changes from the latest views, so the chips screens carry the reviewers too.
+    expect(results.factory_waiting.structuredContent).toMatchObject({ snapshot: { reviewers: ['iAveshh'] } });
     expect((results.factory_in_flight.structuredContent?.['list'] as { v: ChangeView; mine: boolean }[]).map((x) => [x.v.pr, x.mine])).toEqual([[15, true], [16, true]]);
     expect(typeof results.factory_in_flight.structuredContent?.['cursor']).toBe('number');
     expect(text(results.factory_in_flight).split('\n')).toHaveLength(2);

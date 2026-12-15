@@ -35,7 +35,7 @@ async function live(store: Store): Promise<{ snapshot: Snapshot; cursor: number 
 }
 
 /** The snapshot's status fields, for screens that carry their own list instead of the whole snapshot. */
-const status = (s: Snapshot) => ({ repo: s.repo, login: s.login, updatedAt: s.updatedAt, paused: s.paused, error: s.error });
+const status = (s: Snapshot) => ({ repo: s.repo, login: s.login, reviewers: s.reviewers, updatedAt: s.updatedAt, paused: s.paused, error: s.error });
 
 /** Counts only: the poll's agent lines must never reach text the model may read. */
 function pollText(p: PollResult): string {

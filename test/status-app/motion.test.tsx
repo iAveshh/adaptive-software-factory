@@ -292,7 +292,7 @@ describe('motion', () => {
     await vi.advanceTimersByTimeAsync(2499);
     expect(q('.toast').map((e) => e.textContent)).toEqual(['#18 failed']);
     await vi.advanceTimersByTimeAsync(1);
-    expect(q('.toast').map((e) => e.textContent)).toEqual(['#21 merged']);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#21 closed']);
     await vi.advanceTimersByTimeAsync(2500);
     expect(q('.toast')).toHaveLength(0);
   });
