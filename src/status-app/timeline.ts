@@ -82,14 +82,35 @@ export function pair(starts: string[], ends: string[]): Span[] {
 /**
  * The row of a finished run: the latest stage with a commit listing its evidence file inside the run's window (its
  * start to its end plus the grace). Any such commit counts, not only the change's earliest one, so each re-run of a
- * stage (after a revoked approval) gets its own span.
+ * stage (after a revoked approval) gets its own span. A local run's commit (a `Factory-Local-Run:` line) is left out.
  */
 export function rowOfRun(run: { from: string; to: string }, cs: EvidenceCommit[]): Row | null {
   let found: Row | null = null;
   for (const row of ROWS) {
-    if (commitsListing(cs, EVIDENCE[row]).some((c) => t(c.at) >= t(run.from) && t(c.at) <= t(run.to) + GRACE)) found = row;
+    // A local run's commit is not what a CI run wrote: it never places a run.
+    if (commitsListing(cs, EVIDENCE[row]).some((c) => !c.localRun && t(c.at) >= t(run.from) && t(c.at) <= t(run.to) + GRACE)) found = row;
   }
   return found;
+}
+
+/**
+ * The finished run, mapped to `row`, only checked a local run's commit: a commit with a `Factory-Local-Run:` line
+ * listing the row's evidence file is the newest such commit before the run started, and came after the last evidence
+ * of every earlier row (the same pass through the stage). Such a run is not agent time.
+ */
+export function checksLocalCommit(run: { from: string; to: string }, row: Row, cs: EvidenceCommit[]): boolean {
+  const start = t(run.from);
+  const before = (c: EvidenceCommit): boolean => t(c.at) < start;
+  const own = commitsListing(cs, EVIDENCE[row]).filter(before).pop();
+  if (own === undefined || !own.localRun) return false;
+  const earlier = ROWS.slice(0, ROWS.indexOf(row)).flatMap((r) => commitsListing(cs, EVIDENCE[r]).filter(before).map((c) => t(c.at)));
+  return earlier.every((at) => at < t(own.at));
+}
+
+/** The row of a finished run that was agent time: null for a run that maps to no row or only checked a local commit. */
+export function agentRowOfRun(run: { from: string; to: string }, cs: EvidenceCommit[]): Row | null {
+  const row = rowOfRun(run, cs);
+  return row !== null && !checksLocalCommit(run, row, cs) ? row : null;
 }
 
 /** A run a person started: the empty runs of the factory's own pushes say nothing about the change. */
@@ -151,7 +172,7 @@ export function buildTimeline(i: {
   for (const r of humans) {
     if (r.status !== 'completed' || !valid(r.run_started_at) || t(r.updated_at) < t(r.run_started_at)) continue;
     const span = { from: r.run_started_at, to: r.updated_at };
-    const row = rowOfRun(span, i.commits);
+    const row = agentRowOfRun(span, i.commits);
     if (row !== null) agent.get(row)!.push(span);
   }
   if (i.status === 'agent' && curRow !== null && running && valid(running.run_started_at)) {
@@ -204,7 +225,8 @@ export function buildTimeline(i: {
       wait: wait.sort(byFrom),
       // Only a gate that is past has an approver.
       approvedBy: state === 'done' ? approverOf[row]() : null,
-      local: i.local && spans.length === 0 && (state === 'done' || state === 'current'),
+      // A row whose evidence a local run committed is local even without the label (or a progress file).
+      local: (i.local || commitsListing(i.commits, EVIDENCE[row]).some((c) => c.localRun)) && spans.length === 0 && (state === 'done' || state === 'current'),
     };
   });
 

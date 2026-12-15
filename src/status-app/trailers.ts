@@ -12,6 +12,8 @@ export interface EvidenceCommit {
   verifiedCode: string | null;
   /** The commit carries a `Factory-Verified-Code: ` line (any value), as the workflow tests it. */
   verifiedTrailer: boolean;
+  /** The commit carries a `Factory-Local-Run:` line: a local run's evidence commit. */
+  localRun: boolean;
 }
 
 type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
@@ -34,6 +36,7 @@ export function parseCommits(commits: RawCommit[]): EvidenceCommit[] {
       changed: changedLine ? changedLine.slice('Factory-Evidence-Changed:'.length).trim().split(/\s+/).filter(Boolean) : [],
       verifiedCode: last && last !== 'none' ? last : null,
       verifiedTrailer: verifiedLines.length > 0,
+      localRun: lines.some((l) => l.startsWith('Factory-Local-Run:')),
     };
   });
 }

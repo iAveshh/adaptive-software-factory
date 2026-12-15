@@ -3,7 +3,7 @@ import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './c
 import { costOf, fromRepo, later, MARKERS, newestMarked, notFound } from './change.js';
 import type { ReadClient } from './github.js';
 import { GithubReadError } from './github.js';
-import { pair, type Row, rowOfRun, type Span } from './timeline.js';
+import { agentRowOfRun, checksLocalCommit, pair, type Row, rowOfRun, type Span } from './timeline.js';
 import { factsFromCommits, parseCommits } from './trailers.js';
 
 export interface ClosedChange {
@@ -101,17 +101,21 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary): Promise<Cl
   ].sort((a, b) => t(a.from) - t(b.from));
 
   const personRuns = (runs.data.workflow_runs ?? []).filter((r) => r.status === 'completed' && !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? ''));
+  const evidence = parseCommits(rawCommits);
+  // Agent time only: a run that just checked a local run's commit is left out of both the split and the medians.
   const agentRuns = personRuns
     .filter((r) => !Number.isNaN(t(r.run_started_at)) && t(r.updated_at) >= t(r.run_started_at))
     .map((r) => ({ from: r.run_started_at!, to: r.updated_at }))
+    .filter((span) => {
+      const row = rowOfRun(span, evidence);
+      return row === null || !checksLocalCommit(span, row, evidence);
+    })
     .sort((a, b) => t(a.from) - t(b.from));
 
-  const evidence = parseCommits(rawCommits);
   const stageMs: Partial<Record<Row, number[]>> = {};
-  for (const r of personRuns) {
-    if (Number.isNaN(t(r.run_started_at)) || t(r.updated_at) < t(r.run_started_at)) continue;
-    const row = rowOfRun({ from: r.run_started_at!, to: r.updated_at }, evidence);
-    if (row !== null) (stageMs[row] ??= []).push(t(r.updated_at) - t(r.run_started_at));
+  for (const span of agentRuns) {
+    const row = agentRowOfRun(span, evidence);
+    if (row !== null) (stageMs[row] ??= []).push(t(span.to) - t(span.from));
   }
 
   return {

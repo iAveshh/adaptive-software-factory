@@ -213,5 +213,29 @@ describe('readClosed (recorded trial repository)', () => {
       { from: '2026-12-14T21:32:46Z', to: '2026-12-14T21:36:12Z' },
       { from: '2026-12-14T21:37:06Z', to: '2026-12-14T21:39:18Z' },
     ]);
+    expect(Object.keys(c.stageMs).sort()).toEqual(['deploy', 'plan', 'verify']);
+  });
+
+  it('a run that only checked a local commit enters neither the stage medians nor the agent runs', async () => {
+    const commits = rec('pulls_16_commits') as any[];
+    const local = {
+      sha: 'd'.repeat(40),
+      commit: {
+        message: 'factory: evidence for issue-15 (verify)\n\nFactory-Evidence-Changed: review.md\nFactory-Local-Run: claude-code 2.1.0',
+        committer: { date: '2026-12-14T21:32:30Z' },
+      },
+    };
+    const withLocal: ReadClient = {
+      ...client,
+      async getAll<T>(path: string) {
+        return (path.endsWith('/pulls/16/commits') ? [...commits.slice(0, 2), local, ...commits.slice(2)] : serve(path)) as T[];
+      },
+    };
+    const [c] = await readClosed(withLocal, REPO, '2026-12-01T00:00:00Z');
+    // The 21:32:46 run maps to verify but only checked the local verify commit.
+    expect(c.stageMs.verify).toBeUndefined();
+    expect(c.stageMs.plan).toEqual([92_000]);
+    expect(c.stageMs.deploy).toHaveLength(1);
+    expect(c.agentRuns.map((r) => r.from)).toEqual(['2026-12-14T21:30:10Z', '2026-12-14T21:37:06Z']);
   });
 });

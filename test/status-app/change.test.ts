@@ -98,6 +98,7 @@ describe('trailers', () => {
       changed: ['checkpoints.json', 'cost.json', 'meta.json', 'spec.md'],
       verifiedCode: null,
       verifiedTrailer: true,
+      localRun: false,
     });
     expect(cs[2]).toMatchObject({ subject: 'test: cover formatSize for 0 and 1 byte sizes', changed: [], verifiedCode: null });
     expect(cs[5].verifiedCode).toBe('dc90ef6637daf79509648d9c608b4aa1924e3ec88a43ae86489c40e2d3e64a76');
@@ -109,6 +110,12 @@ describe('trailers', () => {
     expect(parseCommits(msg(`Factory-Verified-Code: ${hex}`))[0]).toMatchObject({ verifiedCode: hex, verifiedTrailer: true });
     expect(parseCommits(msg(`Factory-Verified-Code: ${hex} `))[0]).toMatchObject({ verifiedCode: null, verifiedTrailer: true });
     expect(parseCommits(msg(`Factory-Verified-Code:${hex}`))[0]).toMatchObject({ verifiedCode: null, verifiedTrailer: false });
+  });
+
+  it('marks a local run\'s evidence commit by its Factory-Local-Run line', () => {
+    const msg = (body: string) => [{ sha: 'b'.repeat(40), commit: { message: `factory: evidence for x (build)\n\n${body}`, committer: { date: '2026-12-14T21:00:00Z' } } }];
+    expect(parseCommits(msg('Factory-Evidence-Changed: test-output.txt\nFactory-Local-Run: claude-code 2.1.0'))[0].localRun).toBe(true);
+    expect(parseCommits(msg('Factory-Evidence-Changed: test-output.txt'))[0].localRun).toBe(false);
   });
 
   it('dates verification from the oldest commit of the newest run carrying the same code', () => {

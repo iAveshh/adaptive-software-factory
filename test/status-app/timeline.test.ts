@@ -16,7 +16,10 @@ const commit = (at: string, ...changed: string[]): EvidenceCommit => ({
   changed,
   verifiedCode: null,
   verifiedTrailer: true,
+  localRun: false,
 });
+/** A local run's evidence commit (a `Factory-Local-Run:` line, no verified trailer). */
+const localCommit = (at: string, ...changed: string[]): EvidenceCommit => ({ ...commit(at, ...changed), verifiedTrailer: false, localRun: true });
 const run = (from: string, to: string, over: Partial<RawRun> = {}): RawRun => ({
   id: ++n,
   status: 'completed',
@@ -200,6 +203,50 @@ describe('buildTimeline', () => {
   it('waiting for a local run after a locally run stage dates from its evidence commit', () => {
     const r = buildTimeline(input({ commits: [commit('10:05', 'spec.md'), commit('10:40', 'plan.md')], stage: 'build', local: true }));
     expect(r.current).toEqual({ kind: 'waiting-local', since: T('10:40') });
+  });
+
+  it('a CI run that only checked a local commit is not agent time, and the row is done locally', () => {
+    // Spec committed locally at 10:05; CI checks it 10:06-10:07 and stamps spec.md inside the grace window.
+    const r = buildTimeline(
+      input({
+        commits: [localCommit('10:05', 'spec.md'), commit('10:07', 'spec.md')],
+        runs: [run('10:06', '10:07')],
+        stage: 'await-spec-approval',
+        status: 'waiting',
+        waitingSince: T('10:07'),
+      }),
+    );
+    expect(row(r, 'spec')).toMatchObject({ agent: [], local: true });
+  });
+
+  it('after a checked local commit, a later CI agent run of the next stage and a CI re-run of the same stage still map', () => {
+    const r = buildTimeline(
+      input({
+        commits: [localCommit('10:05', 'spec.md'), commit('10:07', 'spec.md'), commit('10:40', 'plan.md'), commit('11:05', 'spec.md')],
+        runs: [run('11:00', '11:05'), run('10:35', '10:40'), run('10:06', '10:07')],
+        stage: 'build',
+      }),
+    );
+    expect(row(r, 'plan').agent).toEqual([{ from: T('10:35'), to: T('10:40') }]);
+    // The 11:00 re-run follows CI's own spec commit, not the local one: agent time.
+    expect(row(r, 'spec').agent).toEqual([{ from: T('11:00'), to: T('11:05') }]);
+    expect(row(r, 'plan').local).toBe(false);
+  });
+
+  it('a local commit of a stage before an earlier stage changed again does not make a later CI run of it a check', () => {
+    // Plan done locally at 10:40, then the spec redone (11:00); the CI plan run at 11:10 is the agent's.
+    const r = buildTimeline(
+      input({
+        commits: [commit('10:05', 'spec.md'), localCommit('10:40', 'plan.md'), commit('11:00', 'spec.md'), commit('11:15', 'plan.md')],
+        runs: [run('11:10', '11:15')],
+        stage: 'build',
+      }),
+    );
+    expect(row(r, 'plan').agent).toEqual([{ from: T('11:10'), to: T('11:15') }]);
+  });
+
+  it('a local commit inside a CI run\'s window does not place that run', () => {
+    expect(rowOfRun({ from: T('10:00'), to: T('10:05') }, [commit('10:05', 'spec.md'), localCommit('10:06', 'plan.md')])).toBe('spec');
   });
 
   it('a pending deployment is an open wait on the deploy row since the run last updated', () => {
