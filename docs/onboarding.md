@@ -200,6 +200,70 @@ Before onboarding a real client on Copilot, run `acceptance/phase1b.md` and reco
 
 If a run changes a protected path (`.factory`, `.claude`, workflows, `factory.yaml`, CODEOWNERS, ...) the workflow resets the checkout, rewinds the remote `factory/<id>` branch (deleting it if it did not exist before), comments on the PR and fails. Recover: read the PR comment and the run log, decide whether the change was legitimate. If it was, a human makes it on the default branch through a reviewed PR, then re-trigger (`/factory` comment or relabel). If not, fix the ticket or skill that led the agent there, delete any stray branch and re-trigger. Refs outside `factory/<id>` are report-only and never touched by the workflow.
 
+## Local runs
+
+A member can run the agent stages on their own machine with their own signed-in `claude`, `copilot` or `opencode`. CI then holds no model credential for that change. It checks the result and does the trusted parts: the tests, the evidence, the deploy.
+
+### Set up
+
+In `factory.yaml` on the default branch, list the harnesses members may use:
+
+```yaml
+localHarnesses: [claude-code]
+```
+
+Allowed values: `claude-code`, `copilot`, `opencode`. The first one is the default for `factory run`. A team with no model credential in GitHub sets `agents: []` and lists at least one local harness. Then every change is run locally: CI never starts an agent. Re-run the factory install after changing `agents`. Run `node .factory/factory.mjs validate-config` to check the file.
+
+### Run a change
+
+In a checkout of the repository, on a current copy of the default branch:
+
+```
+node .factory/factory.mjs run --issue 12
+node .factory/factory.mjs run issue-12 --harness opencode --timeout 45 --keep
+```
+
+The command runs the next agent stage of the change (spec, plan, build or verify) in a throwaway worktree, then commits the evidence and pushes `factory/<id>` as you. It opens the pull request after the spec. `--keep` leaves the worktree. `--timeout` is in minutes (30 by default). `docs/cli.md` lists all options.
+
+The command refuses to start when your `.factory/factory.mjs` or `factory.yaml` differs from the default branch's. Pull and re-bundle first.
+
+### Labels and CI
+
+The command adds the label `factory:local` to the issue and the pull request. CI sees the label, starts no agent and uses an empty credential in its agent step. It does the trusted part after your push: it runs the tests after a build, records the verified code after a verify, and stamps the spec and plan. When a stage still waits for a local run, CI posts one comment per branch tip with the command to run (it starts with `<!-- factory:local-ready -->`).
+
+Approvals work as before. A person with write access adds `factory:spec-approved` and `factory:plan-approved` on the pull request. After each stage the command prints what comes next. Run it again for the next stage.
+
+### Hand the change back to CI
+
+Remove the label `factory:local` from the pull request (and the issue), then comment `/factory`. Removing the label does not start a run by itself. The CI agent then runs the next stage. This needs `agents` to have an entry.
+
+Moving a change between CI and local makes the earlier spec and plan approvals stale once. CI stamps the spec and plan with the date of the first run it sees. Approve them again.
+
+### What the factory refuses
+
+The agent runs with no `gh` and cannot push. The factory pushes, as you. `GH_TOKEN`, `GITHUB_TOKEN` and the enterprise tokens are removed from the agent's environment.
+
+After the run the factory pushes nothing, and keeps the worktree, when:
+
+- a protected path changed (committed or not);
+- the branch changed on GitHub during the run;
+- the git configuration, includes, replace refs or grafts changed;
+- a verification line was forged in a commit;
+- history was rewritten;
+- the timeout passed.
+
+CI refuses a second push over a local run: it never rewinds a local change, because every commit on its branch is a person's push. A deploy of a local change is refused unless the pre-deploy check passed.
+
+### Limits
+
+- Local records (spec, plan, review, checkpoints) are only as trustworthy as the member's machine. CI re-checks the tests and the code, not what the agent said.
+- There is no operating-system sandbox. The agent has your access. A process it detaches can act after the factory's checks. Run `factory run` inside a container or a virtual machine.
+- OpenCode: the push denial in local mode relies on `OPENCODE_CONFIG_CONTENT` (UNVERIFIED, `oc-config-content`). When OpenCode is also the CI agent, its installed `opencode.json` allows push. A push to a branch other than `factory/<id>` is not caught.
+- With `auth: copilot-org`, the job-level `copilot-requests` permission still applies to local changes.
+- A person with write access can still forge records that look like CI's. This limit existed before local runs.
+- Claude shows no live progress during a local run. The output appears when it finishes.
+- For a local change CI gives the agent step an empty credential (`env.FACTORY_LOCAL != '1' && secrets.X || ''`) and stops if a credential arrives anyway. It is not verified on real GitHub that this expression sees `FACTORY_LOCAL`, which an earlier step sets through `GITHUB_ENV`. If it does not, local changes fail closed: CI refuses them. Runbook row L6.
+
 ## Phase 1 scope
 
 The deploy job deploys the PR branch to the environment named in `deploy.environment` (staging or sandbox semantics). A post-merge production deployment flow is out of scope for Phase 1; do not point `deploy.environment` at production.

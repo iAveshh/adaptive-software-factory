@@ -192,6 +192,10 @@ Copilot and OpenCode also need `version` (the exact CLI version you tested). Of 
 
 A personal licence token stored as a repository secret pays for **every** run on that repository, whoever opened the ticket. For a team, use an API key or `copilot-org`.
 
+### Local runs
+
+A member can run the agent stages on their own machine instead of in CI: `node .factory/factory.mjs run --issue 12`. List the allowed harnesses in `localHarnesses`. A team with no model credential in GitHub sets `agents: []`. The factory pushes the result as the member, labels the change `factory:local`, and CI runs the tests and records the evidence without an agent. There is no sandbox on the member's machine: run it in a container. Details and limits: [`docs/onboarding.md`](docs/onboarding.md), "Local runs".
+
 ### Deploy approval
 
 - **`environment`** (default): a required reviewer approves the deploy job on a protected GitHub environment. If the environment has no required reviewers, the deploy is refused.

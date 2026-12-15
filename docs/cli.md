@@ -28,6 +28,18 @@ Exit codes: 0 ok; 1 blocked/invalid/missing (reasons on stderr, `{"ok":false,"re
 | `hook stop` | stdin: hook JSON | env `FACTORY_CHANGE_ID`, `FACTORY_STAGE` (`draft-spec`, `draft-plan`, `build`, `verify`, `deploy`), optional `FACTORY_EVIDENCE_DIR` and `FACTORY_STATE_DIR` (default OS temp dir; the workflow sets it to `$RUNNER_TEMP`). Blocks (exit 2) listing `checkpoint:<id>` for the checkpoints required before the next stage (`draft-spec` before plan, `draft-plan` before build, `build` none, `verify` before done, `deploy` before deploy; tier from `meta.json`). Loop guard: allows when `stop_hook_active` is true or the per-stage counter `$FACTORY_STATE_DIR/factory-stop-blocks/<change>/<stage>` (outside the evidence folder) already holds 2; each block increments it and a stop allowed because the checkpoints are satisfied deletes it |
 | `hook pre-deploy` | stdin: hook JSON | env as above plus `FACTORY_CONFIG` (default `./factory.yaml`). If `tool_input.command` invokes `node .factory/factory.mjs deploy` (over-approximate: any segment of `&&`, `;`, `\|`, newline, `$()`, backtick or `bash -c '...'` compounds that has the word `deploy` and mentions `factory`, or has a `$VAR` or script token before `deploy`, counts, whatever the node flags, quoting, path or bin form), requires complete evidence (excluding `deploy.json`) and the `pre-deploy` checkpoint, else blocks; any other command is allowed |
 
+`run` (local runs; `docs/onboarding.md`, "Local runs"):
+
+| Form | Notes |
+|---|---|
+| `run <change-id>` or `run --issue <n>` | the next agent stage of the change on this machine (`--issue 12` is change `issue-12`). Give one of them, not both |
+| `--harness <id>` | one of `localHarnesses`; default the first |
+| `--keep` | keep the worktree after a successful run (a refused run keeps it anyway) |
+| `--timeout <minutes>` | a positive number, default 30; then the agent's process group is killed and nothing is pushed |
+| `--repo <owner/name>` | default: from `origin` (a GitHub URL) |
+
+It must run from the default branch's `.factory/factory.mjs` with the default branch's `factory.yaml`, and needs `git`, the harness CLI and `gh` signed in as you. Exit 0: pushed, or nothing to run now (the reason is on stdout). Exit 1: refused or failed (reason on stderr). Exit 2: usage error.
+
 Hook exit codes follow Claude Code: 0 allows, 2 blocks (message on stderr, seen by the agent); exit 1 is non-blocking and is never used. Any internal error or unparseable stdin fails closed with exit 2, except that an unset `FACTORY_CHANGE_ID` (not a factory run) always allows with exit 0.
 
 `evidence write` and `checkpoint record` refuse with exit 1 and `change not initialised: run evidence init` when the change has no `meta.json`.

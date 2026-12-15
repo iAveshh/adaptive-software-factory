@@ -51,6 +51,12 @@ Not exercised: high tier, the scheduled health job, `copilot`, `claude-licence`,
 | 9 | d | The cost of a failed run was not recorded | Major | `cost record` adds it, then refuses |
 | 10 | - | `factory-intake`, `factory-plan` and `factory-build` told the agent to record a reviewer checkpoint with `--advisor-error`, which the CLI rejects | Major | skills now record the two steps separately |
 | 11 | - | GitHub warned that the pinned actions run on the deprecated Node 20 | Minor | pins moved to v7 (confirmed on the second run, step 0.xxii) |
+| L1 local run | | | | |
+| L2 local run | | | | |
+| L3 local run | | | | |
+| L4 local run | | | | |
+| L5 local run | | | | |
+| L6 local run | | | | |
 
 Defects 7 to 11 are fixed in the commits after `fdb6a8d`. The second run (below) exercised the fixes for 7, 8, 10 and 11; the fix for 9 is covered by local tests only, because no run failed.
 

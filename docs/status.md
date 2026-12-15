@@ -32,7 +32,8 @@ Open defects: a mistyped OpenCode rule is ignored silently (D7). The reviewer at
 - Sign-in options (`agents[0].auth`, `install --auth/--model`): `anthropic-key`, `claude-licence`, `openrouter-key` (Claude Code); `copilot-licence`, `copilot-org`, `openrouter-key`, `openai-compatible` (Copilot); `anthropic-key`, `openrouter-key`, `openai-compatible` (OpenCode). Table: `docs/onboarding.md`, "Sign-in options".
 - Sign-in drift check: both jobs that run an agent stop before it when `agents` / `harness` changed since the install (`sign-in-check`).
 - Deploy approval: `deploy.approval: environment` (default; `deploy-gate` refuses an environment without required reviewers) or `label` (`factory:deploy-approved`, stage `await-deploy-approval`; weaker).
-- NOT built from the 2026-12-10 design: local runs, fallback between `agents` entries, `approvals.secondPerson`.
+- Local runs (`factory run`, `localHarnesses`, `agents: []`, the label `factory:local`, CI local mode): built and tested offline only (`test/local-run.test.ts` and the workflow tests); never run against real GitHub or a real harness. Runbook rows L1 to L6 in `acceptance/phase1.md`. See `docs/onboarding.md`, "Local runs".
+- NOT built from the 2026-12-10 design: fallback between `agents` entries, `approvals.secondPerson`.
 - Owner runbooks: `acceptance/phase1.md` (Claude Code), `acceptance/phase1b.md` (Copilot), `acceptance/phase1c.md` (OpenCode); none executed to completion (`phase1-results.md` is partly filled, the Copilot one is empty, the OpenCode one records step 0 and steps a to f). OpenCode: V2 only, no advisor, no hooks, no cost figure; the `opencode-key` and `copilot-licence` sign-ins are not supported yet.
 - Cursor: DEFERRED (owner decision). Official docs were unreachable; `getAdapter('cursor')` refuses with `adapter not implemented: cursor`. Research and the verification checklist: `docs/harness-research/cursor.md`.
 
@@ -77,6 +78,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | `/etc/opencode` precedence: documented highest, probably the lowest for `permissions` in 2.5.1 (the policies and the protected-path guard are the enforcement) | `oc-managed-dir` | phase1c 0.6 |
 | `update: "disable"` read from the global config only; may be ignored in `/etc/opencode` | `oc-update-scope` | phase1c 0.7 |
 | `OPENCODE_CONFIG_CONTENT` read, and its `git push` deny beats an allow in the installed `opencode.json` (local runs) | `oc-config-content` | phase1c 0.17 |
+| the agent step's `env:` expression sees `FACTORY_LOCAL` set by an earlier step through `GITHUB_ENV` (no source tag; if not, local changes fail closed) | none | phase1 L6 |
 | `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY` read without a `providers` block | `oc-provider-env` | phase1c 0.12 |
 | Credential variables for `opencode-key` and `copilot-licence` (both refused until known) | `oc-credential-vars` | phase1c 0.14 |
 | `gh pr edit --remove-label` errors on an unknown label | `cc-unknown-label` | phase1 0.xxi |
@@ -133,3 +135,4 @@ The design spec (`docs/superpowers/specs/2026-12-09-adaptive-software-factory-de
 - OpenCode has run one ticket on GitHub (2.5.1, a small Anthropic model). Its config files merge: a repository's `opencode.json` or `.opencode/agents/*.md` could re-allow what the permissions deny, and /etc is probably the lowest precedence for `permissions`. Only the policies bind against the repository; the protected-path guard (it refuses to run when those files differ from the default branch and rewinds an agent's change to them) is the control. A `>` is refused in shell commands except inside the final quoted argument of the factory's text commands. It has no hooks, no advisor and no cost figure.
 - Deny and allow rule matching in both CLIs is partly unverified (table above); the workflow guard is the backstop and is the only enforcement for Copilot.
 - superpowers is referenced, not installed: skills say "where available" and fall back to inline steps; `third-party.json` keeps the reviewed entry, but it is not in the shipped bill of materials (`SHIPPED_ENTRIES`, the scaffold, `MANIFEST.json`).
+- Local runs: records made on a member's machine (spec, plan, review, checkpoints) are only as trustworthy as that machine. There is no OS sandbox; run `factory run` in a container. OpenCode's push denial in local mode is UNVERIFIED (`oc-config-content`). See `docs/onboarding.md`, "Local runs", for the full list.
