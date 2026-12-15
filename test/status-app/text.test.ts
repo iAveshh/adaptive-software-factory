@@ -15,7 +15,7 @@ const view = (o: Partial<ChangeView> = {}): ChangeView => ({
 });
 const health = (o: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 0, mergedPrior: 0, medianTicketToMergeMs: null, waitingShare: null, costTotal: 0,
-  costPerChange: null, costMissing: 0, splitLeftOut: 0, enoughHistory: false, attention: [], cleanShare: null,
+  costPerChange: null, costMissing: 0, splitLeftOut: 0, enoughHistory: false, cleanShare: null,
   trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [],
   medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, deploy: 180_000 }, ...o,
 });
@@ -57,7 +57,7 @@ describe('text answers', () => {
     expect(few).toContain('Last 14 days: 2 merged, $0.50 spent;');
     const full = overviewText(snap({
       open: [view(), view({ pr: 3, title: 'Broken', status: 'failed', issueAuthor: 'other' })], paused: true, error: 'rate limited',
-      health: health({ merged: 5, mergedPrior: 3, medianTicketToMergeMs: 26 * 3600_000, waitingShare: 0.62, cleanShare: 0.8, costTotal: 1.234, costPerChange: 0.247, enoughHistory: true, attention: [view()] }),
+      health: health({ merged: 5, mergedPrior: 3, medianTicketToMergeMs: 26 * 3600_000, waitingShare: 0.62, cleanShare: 0.8, costTotal: 1.234, costPerChange: 0.247, enoughHistory: true }),
     }), NOW);
     const out = full.split('\n');
     expect(out[0]).toBe('rate limited');

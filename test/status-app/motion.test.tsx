@@ -215,7 +215,7 @@ describe('motion', () => {
   });
 
   it('the last row leaving still fades out', async () => {
-    await start(board(health({ attention: [change(15)] }), { open: [change(15)] }), [quiet({ removed: [15] })]);
+    await start(board(health(), { open: [change(15)] }), [quiet({ removed: [15] })]);
     await nextPoll();
     expect(q('[data-rows] > li[data-pr]:not([data-ghost])')).toHaveLength(0);
     expect(q('[data-ghost]')).toHaveLength(1);
@@ -224,7 +224,7 @@ describe('motion', () => {
   });
 
   it('the first row joining an empty board fades in', async () => {
-    await start(board(health({ attention: [] }), { open: [] }), [quiet({ changed: [change(18, { status: 'failed', stage: 'build', waitingSince: null })] })]);
+    await start(board(health(), { open: [] }), [quiet({ changed: [change(18, { status: 'failed', stage: 'build', waitingSince: null })] })]);
     await nextPoll();
     expect(animateCalls.filter((c) => c.kind === 'slide' && c.el.getAttribute('data-pr') === '18')).toHaveLength(1);
   });
@@ -248,7 +248,7 @@ describe('motion', () => {
     const h = health();
     await start(board(h), [
       quiet({ changed: [change(15, { status: 'agent', stage: 'build', waitingSince: null }), change(18, { status: 'failed', stage: 'build', waitingSince: null })], removed: [17] }),
-      quiet({ health: { ...h, merged: 21, attention: [h.attention[1]!, change(18, { status: 'failed', stage: 'build', waitingSince: null })].reverse() } }),
+      quiet({ health: { ...h, merged: 21 } }),
     ]);
     await nextPoll();
     await nextPoll();

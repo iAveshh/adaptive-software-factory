@@ -141,17 +141,6 @@ describe('computeHealth', () => {
     const h = computeHealth([closed(1, D), closed(2, 2 * D)], [], now);
     for (const k of ['merged', 'leadMs', 'waitingShare', 'cleanShare', 'spend'] as const) expect(h.trends[k]).toEqual(Array(14).fill(null));
   });
-  it('attention lists waiting and failed changes only, longest first', () => {
-    const open = [
-      view({ pr: 1, status: 'failed', updatedAt: ago(5 * H) }),
-      view({ pr: 2, status: 'waiting', waitingSince: ago(H) }),
-      view({ pr: 3, status: 'failed', updatedAt: ago(H) }),
-      view({ pr: 4, status: 'waiting', waitingSince: ago(2 * H) }),
-      view({ pr: 5, status: 'agent' }),
-      view({ pr: 6, status: 'done' }),
-    ];
-    expect(computeHealth([], open, now).attention.map((x) => x.pr)).toEqual([4, 2, 3, 1]);
-  });
 });
 
 describe('readClosed (recorded trial repository)', () => {

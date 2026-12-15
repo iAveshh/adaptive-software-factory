@@ -47,12 +47,13 @@ export const health = (over: Partial<Health> = {}): Health => ({
   prior: { leadMs: 34 * 3600_000, waitingShare: 0.67, cleanShare: 0.95 },
   recent: [{ pr: 12, title: 'Merged change 12', leadMs: 26 * 3600_000 }, { pr: 11, title: 'Merged change 11', leadMs: 5 * 3600_000 }],
   medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, deploy: 180_000 },
-  attention: [change(15, { stage: 'await-plan-approval' }), change(17, { status: 'failed', stage: 'build', waitingSince: null })], ...over,
+  ...over,
 });
 
 export const snapshot = (h: Health = health(), over: Record<string, unknown> = {}) => ({
   repo: REPO, login: 'me', reviewers: [], open: [
-    ...h.attention,
+    change(15, { stage: 'await-plan-approval' }),
+    change(17, { status: 'failed', stage: 'build', waitingSince: null }),
     change(18, { status: 'agent', stage: 'build', waitingSince: null }),
     change(19, { status: 'agent', stage: 'draft-spec', waitingSince: null, current: { kind: 'agent-local', since: iso(2 * MIN) }, owner: 'priya' }),
     change(20, { status: 'agent', stage: 'verify', waitingSince: null, current: { kind: 'agent-ci', since: iso(30 * MIN) } }),

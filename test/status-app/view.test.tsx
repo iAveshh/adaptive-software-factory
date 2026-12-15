@@ -100,7 +100,7 @@ describe('status view', () => {
   });
 
   it('a fresh repository shows a calm empty state', async () => {
-    await start(board(health({ merged: 0, mergedPrior: 0, enoughHistory: false, attention: [] }), { open: [] }));
+    await start(board(health({ merged: 0, mergedPrior: 0, enoughHistory: false }), { open: [] }));
     expect(text()).toContain('No factory changes yet');
     expect(q('.kpi').length).toBe(0);
   });

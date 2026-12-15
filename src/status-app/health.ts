@@ -42,7 +42,6 @@ export interface Health {
   costMissing: number;
   splitLeftOut: number;
   enoughHistory: boolean;
-  attention: ChangeView[];
 }
 
 const DAY = 24 * 3600_000;
@@ -208,12 +207,6 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     }),
   ) as Record<Row, number>;
 
-  const waitingFirst = (a: ChangeView, b: ChangeView): number => t(a.waitingSince) - t(b.waitingSince) || 0;
-  const attention = [
-    ...open.filter((c) => c.status === 'waiting').sort((a, b) => (Number.isNaN(t(a.waitingSince)) ? 1 : Number.isNaN(t(b.waitingSince)) ? -1 : waitingFirst(a, b))),
-    ...open.filter((c) => c.status === 'failed').sort((a, b) => t(b.updatedAt) - t(a.updatedAt)),
-  ];
-
   return {
     windowDays: 14,
     merged: inWindow.length,
@@ -236,6 +229,5 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     costMissing: inWindow.length - costs.length,
     splitLeftOut: inWindow.length - split.length,
     enoughHistory,
-    attention,
   };
 }
