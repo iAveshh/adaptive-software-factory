@@ -54,6 +54,16 @@ export interface HarnessAdapter {
    */
   streamLine?(line: string): string | null;
   /**
+   * Local runs only: echo every output line raw until streamLine first recognises one (an output schema that is not
+   * verified may give no text at all; the member then still sees the run). Lines that are not JSON are always echoed.
+   */
+  echoUntilRecognised?: boolean;
+  /**
+   * Local runs only: why a failed run failed, from its output (the final result event's subtype and text), raw (the
+   * caller cleans it before showing it); null when the output does not say.
+   */
+  runFailure?(stdout: string): string | null;
+  /**
    * Output event `type`s that report one failed request the harness retries itself. The workflow's inline output check
    * does not count them as errors unless one is the last event (the retries never recovered). Absent: none.
    */

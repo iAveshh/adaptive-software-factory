@@ -168,6 +168,19 @@ export const claudeCodeAdapter: HarnessAdapter = {
     return { costUsd: extractCost(json), raw: stdout, isError };
   },
 
+  runFailure(stdout) {
+    let json: unknown;
+    try {
+      json = JSON.parse(stdout);
+    } catch {
+      json = lastResultLine(stdout);
+    }
+    if (typeof json !== 'object' || json === null) return null;
+    const o = json as Record<string, unknown>;
+    const parts = [o['subtype'], o['result']].filter((x): x is string => typeof x === 'string' && x.trim() !== '');
+    return parts.length > 0 ? parts.join(': ') : null;
+  },
+
   installFiles(core, config) {
     const settings: Record<string, unknown> = {
       hooks: {

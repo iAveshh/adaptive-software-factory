@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { getAdapter } from '../src/harness/index.js';
+import { spawnStreaming, streamHandler } from '../src/local/run.js';
 
 const fixture = readFileSync(new URL('./fixtures/claude-stream.jsonl', import.meta.url), 'utf8');
 const claude = getAdapter('claude-code');
@@ -64,5 +65,59 @@ describe('copilot streamLine', () => {
 describe('opencode', () => {
   it('has no streamLine', () => {
     expect(getAdapter('opencode').streamLine).toBeUndefined();
+  });
+});
+
+describe('claude-code runFailure', () => {
+  it('gives the subtype and the result text of the final result event of a stream', () => {
+    const out = [
+      JSON.stringify({ type: 'system', subtype: 'init' }),
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'earlier' }),
+      JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, result: 'Reached the turn limit\nmore' }),
+    ].join('\n');
+    expect(claude.runFailure?.(out)).toBe('error_max_turns: Reached the turn limit\nmore');
+  });
+  it('reads one JSON object too, and is null when nothing says why', () => {
+    expect(claude.runFailure?.('{"subtype":"error_during_execution","is_error":true}')).toBe('error_during_execution');
+    expect(claude.runFailure?.('not json')).toBeNull();
+    expect(claude.runFailure?.('{"type":"result","is_error":true}')).toBeNull();
+  });
+});
+
+describe('streamHandler', () => {
+  const take = (adapter: Parameters<typeof streamHandler>[0], lines: string[]) => {
+    const shown: string[] = [];
+    const progress: string[] = [];
+    const h = streamHandler(adapter, (l) => shown.push(l), { line: (t) => progress.push(t) });
+    for (const l of lines) h?.(l);
+    return { shown, progress };
+  };
+  const tool = JSON.stringify({ type: 'tool.call', data: {} });
+  const said = (t: string) => JSON.stringify({ type: 'assistant.message', data: { content: t } });
+
+  it('copilot: echoes raw lines until streamLine recognises one, then only assistant text and non-JSON lines', () => {
+    const r = take(copilot, [tool, 'plain', said('Reading'), tool, 'oops: failed']);
+    expect(r.shown).toEqual([tool, 'plain', '  › Reading', 'oops: failed']);
+    expect(r.progress).toEqual(['Reading']);
+  });
+  it('claude-code: never echoes JSON events raw, but always echoes non-JSON lines', () => {
+    const init = JSON.stringify({ type: 'system', subtype: 'init' });
+    const text = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Hi\u001b[31m there\nmore' }] } });
+    const r = take(claude, [init, 'Error: not signed in', text]);
+    expect(r.shown).toEqual(['Error: not signed in', '  › Hi there']);
+    expect(r.progress).toEqual(['Hi there']);
+  });
+  it('is undefined without streamLine', () => expect(streamHandler(getAdapter('opencode'), () => {}, null)).toBeUndefined());
+});
+
+describe('spawnStreaming', () => {
+  it('does not garble a multibyte character split across two chunks', async () => {
+    // "é" is two bytes in UTF-8; the child writes them in separate chunks, 50 ms apart.
+    const script = "process.stdout.write(Buffer.from([0x63, 0x61, 0x66, 0xc3])); setTimeout(() => process.stdout.write(Buffer.from([0xa9, 0x0a])), 50);";
+    const lines: string[] = [];
+    const r = await spawnStreaming(process.execPath, ['-e', script], { cwd: '.', env: process.env, timeoutMs: 10_000, onLine: (l) => lines.push(l) });
+    expect(r.exitCode).toBe(0);
+    expect(lines).toEqual(['café']);
+    expect(r.stdout).toBe('café\n');
   });
 });

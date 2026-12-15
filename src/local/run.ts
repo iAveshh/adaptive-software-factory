@@ -17,7 +17,8 @@ import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { requiredGates, type Stage } from '../gates/gates.js';
 import type { CommandRunner, LocalGithubClient } from '../github/client.js';
 import { getAdapter, localVersionOk } from '../harness/index.js';
-import { cleanLine, createProgressWriter } from './progress.js';
+import type { HarnessAdapter } from '../harness/types.js';
+import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
 import { projectCommandsText, stagePrompt } from './prompt.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
 import { buildPrText, PR_SOURCES } from '../cli/pr-body.js';
@@ -102,7 +103,7 @@ function envRunner(env: NodeJS.ProcessEnv): CommandRunner {
  * (so a timeout kills everything it started) with no stdin (the prompt is an argument); Ctrl-C and SIGTERM to this
  * command are passed on to that group.
  */
-const spawnStreaming: SpawnHarness = (cmd, args, o) =>
+export const spawnStreaming: SpawnHarness = (cmd, args, o) =>
   new Promise((resolve) => {
     let stdout = '';
     let timedOut = false;
@@ -124,11 +125,12 @@ const spawnStreaming: SpawnHarness = (cmd, args, o) =>
       group('SIGTERM');
       hard = setTimeout(() => group('SIGKILL'), 5000);
     }, o.timeoutMs);
-    child.stdout.on('data', (d: Buffer) => {
-      const text = d.toString('utf8');
+    // Decoded as a stream, so a character split across two chunks is not garbled.
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (text: string) => {
       stdout += text;
       if (o.onLine === undefined) {
-        process.stdout.write(d);
+        process.stdout.write(text);
         return;
       }
       pending += text;
@@ -149,6 +151,44 @@ const spawnStreaming: SpawnHarness = (cmd, args, o) =>
     child.on('error', (e) => done({ exitCode: 127, stdout: `spawn failed: ${e.message}` }));
     child.on('close', (code) => done({ exitCode: code ?? 1, stdout }));
   });
+
+/** Whether a line of output is a JSON value (a harness event), not plain text. */
+const isJson = (l: string): boolean => {
+  try {
+    JSON.parse(l);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * What a local run does with each stdout line of a harness that has streamLine (undefined without one: the output is
+ * shown raw). Assistant text goes to the terminal as `  › <line>` and to the progress file, cleaned. Lines that are
+ * not JSON (an error message, say), and for an adapter with echoUntilRecognised every line until the first recognised
+ * one, go to the terminal as they came; never to the progress file.
+ */
+export function streamHandler(
+  adapter: Pick<HarnessAdapter, 'streamLine' | 'echoUntilRecognised'>,
+  show: (line: string) => void,
+  progress: { line(text: string): void } | null,
+): ((line: string) => void) | undefined {
+  const streamLine = adapter.streamLine?.bind(adapter);
+  if (streamLine === undefined) return undefined;
+  let recognised = false;
+  return (l) => {
+    const text = streamLine(l);
+    if (text === null) {
+      if (!isJson(l) || (adapter.echoUntilRecognised === true && !recognised)) show(l);
+      return;
+    }
+    recognised = true;
+    const cleaned = cleanLine(text);
+    if (cleaned === null) return;
+    show(`  › ${cleaned}`);
+    progress?.line(cleaned);
+  };
+}
 
 /**
  * The pull request's title and body (buildPrText) from the evidence and the code of the committed `tip` (as CI reads
@@ -394,18 +434,13 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     keepWorktree = true;
     const minutes = o.timeoutMinutes ?? 30;
     try {
+      // This repository's ended and abandoned progress files go first, so they do not pile up without a status app.
+      pruneProgress(o.repo, { env });
       progress = createProgressWriter({ repo: o.repo, change: id, stage: st.stage, env, ...(pr === null ? {} : { pr }) });
     } catch (e) {
       err(`warning: no progress is written for the live board: ${firstLine(e)}`);
     }
-    const streamLine = adapter.streamLine?.bind(adapter);
-    const onLine = streamLine === undefined ? undefined : (l: string): void => {
-      const text = streamLine(l);
-      const cleaned = text === null ? null : cleanLine(text);
-      if (cleaned === null) return;
-      out(`  › ${cleaned}`);
-      progress?.line(cleaned);
-    };
+    const onLine = streamHandler(adapter, out, { line: (t) => progress?.line(t) });
     const result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });
     const kept = `the worktree is kept at ${path}`;
     if (result.timedOut) {
@@ -442,7 +477,12 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const ciRecords = (await hw(['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ACMT', start, 'HEAD', '--', ...CI_OWNED.map((n) => `factory-evidence/${id}/${n}`)])).split('\0').filter(Boolean).sort();
     if (ciRecords.length > 0) throw new Stop(`the agent changed records only CI may write: ${ciRecords.join(', ')}; nothing was pushed; ${kept}`);
     const run = adapter.parseRun(result.stdout);
-    if (result.exitCode !== 0 || run.isError) throw new Stop(`the ${st.stage} agent run failed (exit status ${result.exitCode}); nothing was pushed; ${kept}`);
+    if (result.exitCode !== 0 || run.isError) {
+      const raw = adapter.runFailure?.(result.stdout) ?? null;
+      const why = raw === null ? null : cleanLine(raw);
+      if (why !== null) out(`The agent's result: ${why}`);
+      throw new Stop(`the ${st.stage} agent run failed (exit status ${result.exitCode}${why === null ? '' : `, ${why}`}); nothing was pushed; ${kept}`);
+    }
 
     // 11. The evidence commit.
     try {

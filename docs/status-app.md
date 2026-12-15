@@ -26,7 +26,7 @@ On the board, a running change has a stage bar that grows and a live timer. Toas
 
 Agent lines (what the agent is doing now) are live for local runs only (`factory run`). CI runs show live timers only. Agent lines never reach the model: only the card sees them.
 
-For a local run, `factory run` writes a progress file at `$XDG_STATE_HOME/factory/runs/<owner>__<repo>/<change-id>.json` (`~/.local/state/factory/runs/...` when `XDG_STATE_HOME` is not set). The status app must run as the same user on the same machine. The file is refreshed every 30 seconds and kept for 24 hours after the run ends. To clear it, delete the `factory/runs` folder.
+For a local run, `factory run` writes a progress file at `$XDG_STATE_HOME/factory/runs/<owner>__<repo>/<change-id>.json` (`~/.local/state/factory/runs/...` when `XDG_STATE_HOME` is not set; the folder name is lower-case). The status app must run as the same user on the same machine. The file is refreshed every 30 seconds and kept for 24 hours after the run ends; then the next `factory run` or status app read removes it. A file whose run died without ending is removed the same way once it is 2 minutes old. To clear it, delete the `factory/runs` folder.
 
 If the host cannot show the card, the tools return plain text with the same facts.
 

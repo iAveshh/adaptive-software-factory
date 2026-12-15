@@ -168,6 +168,9 @@ export const copilotAdapter: HarnessAdapter = {
     return { costUsd: null, raw: stdout, isError: objects.length === 0 || hasError };
   },
 
+  // The event schema is not verified: until one line gives text, the member sees the raw output.
+  echoUntilRecognised: true,
+
   /**
    * UNVERIFIED(cp-jsonl-schema): defensive like parseRun. An event whose `type` contains `assistant` gives its text from
    * a string `content`, `text` or `message`, or from `content` / `message.content` / `data.content` (a string, or an
