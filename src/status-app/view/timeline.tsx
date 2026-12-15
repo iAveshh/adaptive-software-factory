@@ -129,6 +129,16 @@ export function StatusIcon(p: { tone: Tone }) {
   return p.tone === 'b' ? <span class="spin" aria-hidden="true" /> : <span class="dot" data-tone={p.tone} aria-hidden="true" />;
 }
 
+/** A header count: `3 working` with a spinner (a still dot when nothing works), or a toned dot. */
+export function Pill(p: { id: string; tone: Tone; n: number; label: string }) {
+  return (
+    <span class="pill" data-pill={p.id}>
+      {p.tone === 'b' && p.n > 0 ? <span class="spin" aria-hidden="true" /> : <span class="dot" data-tone={p.tone} aria-hidden="true" />}
+      {p.n} {p.label}
+    </span>
+  );
+}
+
 const MARK: Record<string, string> = { done: '✓', b: '◌', y: '●', r: '✕' };
 
 function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number; now: number }) {
@@ -140,7 +150,8 @@ function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number
   if (e.state === 'done') {
     const agent = spanMs(e.agent, now);
     const wait = spanMs(e.wait, now);
-    time = e.local && agent === 0 ? 'done locally' : clock(agent);
+    // No agent run is known for many done stages (a run that left no evidence commit): say done, not 0m00s.
+    time = agent > 0 ? clock(agent) : e.local ? 'done locally' : 'done';
     mark = MARK['done'] ?? '';
     // Two parts: agent time, then the wait on the gate; a stage with no known times fills whole.
     bar =

@@ -1,7 +1,9 @@
 import { Component, createContext, createRef, type ComponentChildren, type FunctionComponent } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChangeView } from '../change.js';
+import type { Row } from '../timeline.js';
 import { ageText } from '../text.js';
+import { Timeline } from './timeline.js';
 import { captureGhosts, captureRects, crossFade, fillSegment, flip, pulse } from './motion.js';
 
 /** Opens a URL through the host; resolves false when the host refuses. */
@@ -242,11 +244,12 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
 
 const Card = memo(ChangeCard);
 
-/** One change on its own. */
-export function ChangeScreen(p: { v: ChangeView; gone: boolean }) {
+/** One change on its own, with its stage timeline under the card. */
+export function ChangeScreen(p: { v: ChangeView; gone: boolean; line: string | undefined; medianMs: Record<Row, number> | null }) {
   return (
     <section class="screen">
       <Card v={p.v} gone={p.gone} />
+      <Timeline v={p.v} line={p.line} medianMs={p.medianMs} now={Date.now()} />
     </section>
   );
 }
@@ -260,13 +263,14 @@ export function Empty(p: { title: string; body: string }) {
   );
 }
 
-export function Header(p: { title: string; meta?: string; count?: string }) {
+export function Header(p: { title: string; meta?: string; count?: string; children?: ComponentChildren }) {
   return (
     <header class="hd">
       <b class="hd-t" title={p.title}>
         {p.title}
       </b>
       {p.meta ? <span class="tone-mut">{p.meta}</span> : null}
+      {p.children}
       {p.count ? <span class="hd-r num tone-mut">{p.count}</span> : null}
     </header>
   );

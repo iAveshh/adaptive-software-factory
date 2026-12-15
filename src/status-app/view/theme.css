@@ -390,6 +390,10 @@ code {
 .kpi-none { line-height: 26px; }
 
 .flow-l {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s1) var(--s3);
   margin-bottom: var(--s1);
   font-size: 11px;
 }
@@ -652,6 +656,7 @@ code {
 
 .card-head .id {
   flex: none;
+  color: var(--muted);
 }
 
 .card-head .title {

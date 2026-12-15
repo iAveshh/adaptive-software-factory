@@ -217,6 +217,43 @@ describe('status view', () => {
     expect(q('.timeline [data-line]')).toHaveLength(0);
   });
 
+  it('timeline: a done row with no agent runs says done, not a zero time', async () => {
+    await start(inFlight([{ v: change(16, { stage: 'build', status: 'agent', waitingSince: null }) }]));
+    await click('.chip');
+    expect(q('.tl-row[data-row="spec"] .tl-t')[0]?.textContent).toBe('done');
+    expect(text()).not.toContain('0m00s');
+  });
+
+  it('the change screen shows the stage timeline under the card, with its agent line', async () => {
+    const v = change(16, { status: 'agent', stage: 'build', waitingSince: null, current: { kind: 'agent-local', since: iso(MIN) } });
+    await start(changeScreen(v), [quiet({ changed: [v], lines: { 16: 'compiling' } })]);
+    expect(q('[data-card]')).toHaveLength(1);
+    expect(q('.timeline .tl-row')).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.timeline [data-line]')[0]?.textContent).toContain('compiling');
+  });
+
+  it('the working pill shows a spinner only while something works; the lane has a colour legend', async () => {
+    await start(board());
+    expect(q('[data-board-head] [data-pill="working"] .spin')).toHaveLength(1);
+    expect(q('[data-lane-legend]')[0]?.textContent).toBe('blue = agent working · amber = waiting on a person · red = failed');
+    unmount?.();
+    await start(board(health(), { open: [change(15)] }));
+    expect(q('[data-board-head] [data-pill="working"] .spin')).toHaveLength(0);
+    expect(q('[data-board-head] [data-pill="working"] .dot')).toHaveLength(1);
+  });
+
+  it('the chips header shows working and waiting-on-you pills', async () => {
+    const list = [
+      { v: change(15), mine: true },
+      { v: change(19), mine: false },
+      { v: change(18, { status: 'agent', stage: 'build', waitingSince: null }), mine: false },
+    ];
+    await start(inFlight(list));
+    expect(q('.hd [data-pill="working"]')[0]?.textContent).toBe('1 working');
+    expect(q('.hd [data-pill="waiting"]')[0]?.textContent).toBe('1 waiting on you');
+  });
+
   it('rowStatus names the stage and what it waits on', () => {
     expect(rowStatus(change(1, { status: 'agent', stage: 'build', waitingSince: null, current: { kind: 'waiting-local', since: null } }))).toEqual({ text: 'waiting for a local run', tone: 'y' });
     expect(rowStatus(change(1, { status: 'agent', stage: 'build', waitingSince: null }))).toEqual({ text: 'build · agent', tone: 'b' });

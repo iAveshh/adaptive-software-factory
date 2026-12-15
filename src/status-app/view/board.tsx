@@ -5,7 +5,7 @@ import { ageText } from '../text.js';
 import type { Row } from '../timeline.js';
 import { countUp, stopCount } from './motion.js';
 import { Empty, FlipList } from './screens.js';
-import { currentRow, ROWS, rowStatus, StageBar, StatusIcon, Timeline, timerText, type Tone } from './timeline.js';
+import { currentRow, Pill, ROWS, rowStatus, StageBar, StatusIcon, Timeline, timerText, type Tone } from './timeline.js';
 
 export { barFill, rowStatus } from './timeline.js';
 
@@ -155,6 +155,7 @@ export function Lane(p: { list: readonly ChangeView[] }) {
     <div class="flow">
       <div class="flow-l tone-mut">
         <span>Where everything is right now</span>
+        <span data-lane-legend="">blue = agent working · amber = waiting on a person · red = failed</span>
       </div>
       <div class="lane" data-lane="">
         {ROWS.map((r) => {
@@ -260,18 +261,9 @@ export function Board(p: BoardProps) {
       <b class="hd-t" title={p.repo ?? 'Factory'}>
         {p.repo ?? 'Factory'}
       </b>
-      <span class="pill">
-        <span class="spin" aria-hidden="true" />
-        {count('b')} working
-      </span>
-      <span class="pill">
-        <span class="dot" data-tone="y" aria-hidden="true" />
-        {count('y')} waiting on people
-      </span>
-      <span class="pill">
-        <span class="dot" data-tone="r" aria-hidden="true" />
-        {count('r')} failed
-      </span>
+      <Pill id="working" tone="b" n={count('b')} label="working" />
+      <Pill id="waiting" tone="y" n={count('y')} label="waiting on people" />
+      <Pill id="failed" tone="r" n={count('r')} label="failed" />
       <span class="hd-r num tone-mut">last 14 days</span>
     </header>
   );

@@ -5,6 +5,7 @@ import type { PollResult } from '../store.js';
 import { createAppBridge, type Bridge, type Initial, type Theme } from './bridge.js';
 import { Board } from './board.js';
 import { Chips } from './chips.js';
+import { Pill, rowStatus } from './timeline.js';
 import { ChangeScreen, Footer, Header, OpenLink, repoOf } from './screens.js';
 
 /** What the view knows: the latest view of each change it has seen, and the screen's own order of them. */
@@ -151,13 +152,20 @@ function App(p: { model: Model | null; on: Actions }) {
   } else if (m.screen === 'waiting' || m.screen === 'in-flight') {
     // The view objects themselves go to the chips (not copies).
     const items = listed(m).map((v) => ({ v, mine: m.mine.get(v.pr) === true }));
-    head = <Header title={m.screen === 'waiting' ? 'Waiting on people' : 'In flight'} meta={m.repo ?? undefined} count={String(items.length)} />;
+    const working = items.filter(({ v }) => rowStatus(v).tone === 'b').length;
+    const yours = items.filter(({ v, mine }) => mine && rowStatus(v).tone === 'y').length;
+    head = (
+      <Header title={m.screen === 'waiting' ? 'Waiting on people' : 'In flight'} meta={m.repo ?? undefined}>
+        <Pill id="working" tone="b" n={working} label="working" />
+        <Pill id="waiting" tone="y" n={yours} label="waiting on you" />
+      </Header>
+    );
     body = (
       <Chips items={items} open={m.open} lines={m.lines} medianMs={m.health?.medianStageMs ?? null} waitingOnly={m.screen === 'waiting'} onToggle={p.on.toggle} onBoard={p.on.board} />
     );
   } else if (m.screen === 'change' && m.focus !== null) {
     const v = m.views.get(m.focus);
-    if (v !== undefined) body = <ChangeScreen v={v} gone={m.gone.has(m.focus)} />;
+    if (v !== undefined) body = <ChangeScreen v={v} gone={m.gone.has(m.focus)} line={m.lines.get(m.focus)} medianMs={m.health?.medianStageMs ?? null} />;
   }
   return (
     <div class="app">
