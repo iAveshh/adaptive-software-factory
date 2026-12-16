@@ -1,6 +1,6 @@
 # AI pull-request reviewer: design
 
-Status: written on 2026-12-16 and waiting for the owner's approval. Nothing built.
+Status: approved by the owner on 2026-12-16. Nothing built.
 
 Builds on the factory's existing stages (`src/gates/gates.ts`), the documentation standard (`2026-12-15-documentation-standard-design.md`) and the live board (`2026-12-15-live-board-design.md`).
 
