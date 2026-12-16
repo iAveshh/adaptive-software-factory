@@ -40,7 +40,7 @@ describe('acceptance runbook coverage', () => {
 
   /**
    * Tag convention: every UNVERIFIED in src/**\/*.ts is `UNVERIFIED(<id>[, <id>])`, ids `cc-*` (Claude, phase1.md),
-   * `cp-*` (Copilot, phase1b.md) or `oc-*` (OpenCode, phase1c.md). A per-line id was chosen over matching the free text after UNVERIFIED: that text is
+   * `cp-*` (Copilot, phase1b.md); `oc-*` (OpenCode, phase1c.md) went with OpenCode support (2026-12-16). A per-line id was chosen over matching the free text after UNVERIFIED: that text is
    * prose that gets reworded, so a phrase match is either noisy or brittle, while an id is stable, greppable and forces
    * a runbook row to exist for each new assumption.
    */
@@ -61,27 +61,34 @@ describe('acceptance runbook coverage', () => {
       const bare = h.line.replace(/UNVERIFIED\([a-z0-9, -]+\)/g, '').includes('UNVERIFIED');
       if (bare) problems.push(`${h.file}:${h.n} has an UNVERIFIED without an id`);
       for (const id of idsOf(h.line)) {
-        const table = id.startsWith('cc-') ? tables[0]! : id.startsWith('cp-') ? tables[1]! : id.startsWith('oc-') ? tables[2]! : '';
-        if (!table) problems.push(`${h.file}:${h.n} id ${id} must start with cc-, cp- or oc-`);
-        else if (!table.includes(`\`${id}\``)) problems.push(`${h.file}:${h.n} id ${id} has no row in the ${id.startsWith('cc-') ? 'phase1' : id.startsWith('cp-') ? 'phase1b' : 'phase1c'} mapping table`);
+        const table = id.startsWith('cc-') ? tables[0]! : id.startsWith('cp-') ? tables[1]! : '';
+        if (!table) problems.push(`${h.file}:${h.n} id ${id} must start with cc- or cp- (OpenCode support, and its oc- ids, were removed)`);
+        else if (!table.includes(`\`${id}\``)) problems.push(`${h.file}:${h.n} id ${id} has no row in the ${id.startsWith('cc-') ? 'phase1' : 'phase1b'} mapping table`);
       }
     }
     expect(problems).toEqual([]);
   });
 
-  it('no runbook table row cites an id that no source line carries (stale rows)', () => {
+  /** A mapping row whose source went with OpenCode support (2026-12-16): kept as history, not deleted. */
+  const REMOVED = 'removed with OpenCode support (2026-12-16)';
+  const removedRows = (t: string): string[] => t.split('\n').filter((l) => l.startsWith('| ') && l.includes(REMOVED));
+
+  it('no runbook table row cites an id that no source line carries (stale rows), unless it is marked removed with OpenCode support', () => {
     const used = new Set(srcLines().flatMap((h) => idsOf(h.line)));
-    for (const t of tables) for (const m of t.matchAll(/`((?:cc|cp|oc)-[a-z0-9-]+)`/g)) expect(used.has(m[1]!), m[1]).toBe(true);
+    for (const t of tables) {
+      const live = t.split('\n').filter((l) => !l.includes(REMOVED)).join('\n');
+      for (const m of live.matchAll(/`((?:cc|cp|oc)-[a-z0-9-]+)`/g)) expect(used.has(m[1]!), m[1]).toBe(true);
+    }
   });
 
   /**
-   * The OpenCode ids still open. The others (oc-v2-schema, oc-base-rule, oc-edit-path-form, oc-policy-syntax, oc-merge,
+   * The OpenCode ids that were still open when OpenCode support was removed (2026-12-16). The others (oc-v2-schema, oc-base-rule, oc-edit-path-form, oc-policy-syntax, oc-merge,
    * oc-npm-pkg, oc-service, oc-run-flags, oc-output-schema, oc-compat-provider) were confirmed on OpenCode 2.5.1 with a
    * local mock model, or refuted and fixed, and are recorded in phase1c-results.md.
    */
   const OC_IDS = ['oc-managed-dir', 'oc-update-scope', 'oc-provider-env', 'oc-credential-vars', 'oc-config-content', 'oc-selftest-output'];
 
-  it('phase1c.md has one mapping row per oc- id, and the OpenCode research Open items list exactly those ids', () => {
+  it('phase1c.md has one mapping row per oc- id, each marked removed, and the OpenCode research Open items list exactly those ids', () => {
     const inTable = [...tables[2]!.matchAll(/^\| [^|]*\| ids `(oc-[a-z0-9-]+)`/gm)].map((m) => m[1]!).sort();
     expect(inTable).toEqual([...OC_IDS].sort());
     const research = readFileSync('docs/harness-research/opencode.md', 'utf8');
@@ -90,9 +97,12 @@ describe('acceptance runbook coverage', () => {
     const listed = [...open.matchAll(/^\d+\. `(oc-[a-z0-9-]+)`/gm)].map((m) => m[1]!);
     expect(listed.sort()).toEqual([...OC_IDS].sort());
     expect([...open.matchAll(/`(oc-[a-z0-9-]+)`/g)].map((m) => m[1]!).every((i) => OC_IDS.includes(i))).toBe(true);
-    // every id has a source line (the UNVERIFIED tag) so no row can go stale
+    // OpenCode support was removed: no source line carries an oc- id any more, and every oc- row says so (kept as history).
     const used = new Set(srcLines().flatMap((h) => idsOf(h.line)));
-    for (const id of OC_IDS) expect(used.has(id), id).toBe(true);
+    for (const id of OC_IDS) expect(used.has(id), id).toBe(false);
+    expect([...used].filter((id) => id.startsWith('oc-'))).toEqual([]);
+    const marked = removedRows(tables[2]!).map((l) => /ids `(oc-[a-z0-9-]+)`/.exec(l)?.[1]).filter((x): x is string => x !== undefined);
+    expect(marked.sort()).toEqual([...OC_IDS].sort());
   });
 
   it('phase1c.md: every step-0 row and scenario cites a conformance guarantee, it is NOT YET EXECUTED in full, and records step 0 and steps a to f', () => {
