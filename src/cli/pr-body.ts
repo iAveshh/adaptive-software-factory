@@ -79,10 +79,10 @@ function sections(pr: string): string {
 }
 
 /** `@` would notify whoever it names: a zero-width space after it keeps the text and drops the mention. */
-const unmention = (s: string): string => s.replace(/@/g, '@​');
+export const unmention = (s: string): string => s.replace(/@/g, '@​');
 
 /** At most `n` UTF-16 units of `s`, never ending on half a surrogate pair. */
-function sliceSafe(s: string, n: number): string {
+export function sliceSafe(s: string, n: number): string {
   const t = s.slice(0, n);
   return /[\ud800-\udbff]$/.test(t) ? t.slice(0, -1) : t;
 }
@@ -91,7 +91,7 @@ function sliceSafe(s: string, n: number): string {
  * Agent-written text must not link, close or reopen issues when the pull request merges: a zero-width space after the
  * `#` of `#5`, after the `/` of `owner/repo#5` and after the `-` of `GH-5`, and inside a closing keyword before a URL.
  */
-const unlink = (s: string): string =>
+export const unlink = (s: string): string =>
   s
     .replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?=:?\s+https?:\/\/)/gi, (m) => `${m[0]}​${m.slice(1)}`)
     .replace(/(?<=[A-Za-z0-9_.-])\/(?=[A-Za-z0-9_.-]+#\d)/g, '/​')
@@ -119,7 +119,7 @@ const BLOCK_HEADING = 'Factory facts (measured by the factory)';
  * escaped, so no comment, details, script, pre or similar block can hide or swallow text), and no copy of the block
  * heading.
  */
-const defang = (s: string): string =>
+export const defang = (s: string): string =>
   unlink(s)
     .replace(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/gi, (m) => `${m[0]}\u200b${m.slice(1)}`)
     .replace(/&(?=num;|commat;|#0*(?:35|64)(?![0-9])|#x0*(?:23|40)(?![0-9a-f]))/gi, '&amp;')
