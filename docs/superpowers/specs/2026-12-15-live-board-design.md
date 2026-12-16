@@ -1,6 +1,6 @@
 # Status app: live board: design
 
-Status: approved; built on branch live-board, not yet seen on a real host.
+Status: approved; built and merged (b1e267c, 2026-12-16). Seen on the trial repository; the owner watched the board and chips cards in the Claude Code tab.
 
 Builds on the approved status app design (`2026-12-14-status-app-design.md`). Everything there still holds unless this document changes it.
 

@@ -10,9 +10,9 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md` (also binding: `2026-12-09-adaptive-software-factory-design.md`).
 
-## Status on 2026-12-15
+## Status on 2026-12-16
 
-`main` is pushed up to ea6e30f.
+`main` is pushed up to c17af07.
 
 ### Done
 
@@ -27,7 +27,7 @@
 | Task 10 | close-out documents, checks, push |
 | Redaction | secrets split by trimming (9aa59bc) and by the shared stdout and stderr buffer (8936ee8) are fixed; the second is tested offline only. Smaller gaps are listed in `docs/status.md` |
 | Claude Code k2 | rewind of a protected-file change passed on GitHub (issue 27), with an outside push standing in for the agent |
-| Live board (spec `2026-12-15-live-board-design.md`) | built on branch live-board (final review clean; 1462 tests pass). Seen on real GitHub on the server side: issues 23 and 24 ran locally at the same time and the status server showed both live with agent lines that never reached model output. The card not yet looked at on a host. Findings T20 (fixed), T21, T22 (`acceptance/trial-install-results.md`) |
+| Live board (spec `2026-12-15-live-board-design.md`) | built, reviewed and merged (b1e267c, 2026-12-16; 1469 tests pass): in-chat chips (`factory_in_flight`), full board (`factory_overview`), stage timelines, live timers, toasts, local-run progress file and agent lines that never reach the model. On the trial repository: two changes ran locally at once (issues 23 and 24) and the server showed both live; the owner watched the board card and the chips card while issues 30 and 32 went from ticket to merge ("It worked well"). Findings T20 to T22 fixed |
 | Trial install | two tickets from issue to merge on a public copy of a real app (`docs/superpowers/plans/2026-12-14-trial-install.md`) |
 | Trial fixes seen on GitHub | agent runs end on their own; deploy command gets its own config folder; the pre-deploy reviewer no longer holds over files on the default branch (D12) |
 | Test secrets | every stored key deleted from the four test repositories |
@@ -35,6 +35,7 @@
 | Local runs (12-10 design, build step 3) | built and merged (b479c33): `node .factory/factory.mjs run <id>` on the member's own login; CI does the trusted part with no AI credential; `agents: []` plus `localHarnesses` for a team with no AI credential in GitHub |
 | Local runs on real GitHub | issue 19 on the trial repository went from ticket to merge with every agent stage on the owner's login and no AI secret referenced by the workflow (correction 2026-12-15: an `ANTHROPIC_API_KEY` secret from the first install, set 2026-12-14, was still stored in the repository; the workflow has had no `secrets.` reference since c1c1d76); CI ran tests, recorded verified code and deployed with no agent. Rows L1, L2, L3 passed (`acceptance/phase1-results.md`) |
 | Local-run findings T17 to T19 | fixed and merged (f10c726): the installer and docs name the `factory:local` label; `localModel` and `run --model` choose the local model (the trial repository now uses `claude-haiku-5-5`); docs say a locally run change needs another code owner |
+| Local runs L4 to L6 | passed on the trial repository 2026-12-15: a protected file changed during a run is refused, a push from elsewhere during a run is refused without overwriting, a person's protected-file push stops CI without a rewind |
 | Documentation standard (roadmap item 9) | built and merged (ea6e30f): fixed spec and pull-request sections checked mechanically for new changes; the factory writes the pull-request title and description (measured facts first: size with a 400-line warning, tests, closing issue, Jira id); agent text in it cannot close issues, mention people or hide the facts; a ticket form installed in client repositories; `jira.projectKey` makes the Jira id required. Offline-tested only |
 
 ### Pending: not yet tested on a real system
@@ -54,30 +55,30 @@ Every test that calls a model now needs its key stored again first.
 | The config step refusing a workflow installed for other commands (only the passing case ran on GitHub) | a scratch change on a test repository |
 | Installer: default branch read from `origin`, and its `.prettierignore` block on its own | a fresh install on another repository |
 | D11 fix on OpenCode (its test repository runs the factory as of a973129) | re-install, then one run |
-| Local runs rows L4 to L7: protected-path refusal, push during the run, a person's protected-path push (no rewind), and whether the agent step's `env:` expression sees `FACTORY_LOCAL` (the empty-credential check; fails closed if not) | a trial ticket per row; L7 needs a repository with a CI agent and `factory:local` |
-| Local runs with `localModel: claude-haiku-5-5` (the fix is merged; no run has used it yet) | the next trial ticket |
+| Local runs row L7: whether a change labelled `factory:local` gets an empty credential in the CI agent step | a CI agent configured with its secret. Deferred 2026-12-16 (trial PR 29 closed): the trial repository's stored `ANTHROPIC_API_KEY` is real, so turning on a CI agent there would spend API credit on any non-local change |
 | Local runs on Copilot or OpenCode, including OpenCode's push denial (`oc-config-content`) | a licence or key, and a local install of that CLI |
 | Documentation standard with Jira configured | a trial ticket with `jira.projectKey` set (without Jira: done, issues 23 and 24 on 2026-12-15) |
-| Status app: light and dark, live updates while visible and after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | a change that is moving while a card is open; each host once |
+| Status app: element-by-element checks of the board and chips cards (rows, timers, agent line, toasts, recently merged), light and dark, after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | the owner, with a change moving while a card is open; each host once |
+| The full test suite in one go | `test/workflow-exec-pipeline.test.ts` alone takes over an hour on this machine (56 tests passed, 0 failed, before a 40-minute cut-off, on `main` too); split it or give it its own time limit |
 
 ### Pending: defects
 
 | Item | State |
 |---|---|
 | D7: a mistyped OpenCode rule is ignored silently | open; fix before any OpenCode install at a client |
-| T11: the evidence scrubber blanks an ordinary sentence naming "Authorization" | open, low |
-| T13: the ticket stays open after its pull request is merged | open, low |
+| T11: the evidence scrubber blanks an ordinary sentence naming "Authorization" | won't fix (2026-12-15): narrowing the rule let real credential shapes through; over-redacting only costs a reworded sentence |
+| T13: the ticket stays open after its pull request is merged | fixed by the documentation standard (`Closes #n`); seen closing issues 23, 24, 30 and 32 |
 | T14: the agent cannot run a client's formatter | open; allowing it widens what the agent may run, owner decides |
-| T16: the factory's own pushes leave runs marked failed that ran nothing; `docs/workflow.md` says such pushes start no workflow | open |
+| T16: the factory's own pushes leave runs marked failed that ran nothing | docs corrected (2026-12-15): such pushes run no job, but GitHub lists an expired run; the Actions list still reads as broken |
 | T8: the client's CI does not start on the factory's pull request | documented limit; a person closes and reopens it |
 | When a run stops before a pull request exists, the reason reaches only the Actions log (seen in k2) | open |
-| Status app: an idle change waiting for a local run shows as "agent working"; a stale high-tier review can show past review; one unreadable closed pull request blocks the history figures | open, low (rulings 27, 28, 31 of the status-app build) |
+| Status app: a stale high-tier review can show past review; one unreadable closed pull request blocks the history figures | open, low (rulings 28, 31 of the status-app build). The "waiting for a local run shows as agent working" defect is fixed by the live board |
 | Local runs: a CI agent's own bot comment could pose as a stamp record if the change is later switched to local; includes inside `config.worktree` are not compared | open, low (parked in the local-runs build) |
 | Local Claude runs pass `--setting-sources project --strict-mcp-config`, confirmed only on Claude Code 2.1.319 | open; older versions refuse to run |
 
 ### Pending: owner actions and leftovers
 
-- Decide whether to keep `factory-trial-pastebin` (public). It runs local-only now (`agents: []`, `localModel: claude-haiku-5-5`, no AI secret referenced by the workflow (one is still stored from the first install)). It has 7 open pull requests (the CI baseline and 6 from Dependabot) and issues 9, 15 and 19 (T13).
+- Decide whether to keep `factory-trial-pastebin` (public). It runs local-only now (`agents: []`, `localModel: claude-sonnet-5-5`, no AI secret referenced by the workflow (one is still stored from the first install)). It has 7 open pull requests (the CI baseline and 6 from Dependabot) and issues 9, 15 and 19 (left open before the T13 fix).
 - Other test leftovers: PR 2 and issue 1 (`factory-acceptance-env`, public), PR 3 and issue 1 (`factory-acceptance-opencode`), 7 open issues on `factory-acceptance`.
 - Before a first client: Claude Code licence and terms review (in a client's CI, and a member's licence for that client's work in local runs); a second code owner (one person cannot merge their own factory update, nor approve a change they ran locally); confirm the `@modelcontextprotocol/ext-apps` licence before shipping the status app (`docs/third-party.md`).
 - Status app setup on this machine: Claude Desktop config `factory-status` points at the trial repository through `~/.local/bin/factory-status` (backup of the earlier config kept next to it).
