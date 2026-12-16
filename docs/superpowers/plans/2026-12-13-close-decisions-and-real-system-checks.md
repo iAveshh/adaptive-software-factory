@@ -68,7 +68,7 @@ Every test that calls a model now needs its key stored again first.
 | D7: a mistyped OpenCode rule is ignored silently | no longer applies: OpenCode support removed (2026-12-16). The `opencode-selftest` command and its fix (merged 2026-12-16) were removed with it; so were the parked D7 minors (the self-test's unblanked "not a deny" text, the policies-order gap) |
 | T11: the evidence scrubber blanks an ordinary sentence naming "Authorization" | won't fix (2026-12-15): narrowing the rule let real credential shapes through; over-redacting only costs a reworded sentence |
 | T13: the ticket stays open after its pull request is merged | fixed by the documentation standard (`Closes #n`); seen closing issues 23, 24, 30 and 32 |
-| T14: the agent cannot run a client's formatter | open; allowing it widens what the agent may run, owner decides |
+| T14: the agent cannot run a client's formatter | fixed offline (trusted format step), not yet seen on GitHub: with `stack.formatCommand` set, a trusted step formats the change's files after build and verify; the agent gets no new permission |
 | T16: the factory's own pushes leave runs marked failed that ran nothing | docs corrected (2026-12-15): such pushes run no job, but GitHub lists an expired run; the Actions list still reads as broken |
 | T8: the client's CI does not start on the factory's pull request | documented limit; a person closes and reopens it |
 | When a run stops before a pull request exists, the reason reaches only the Actions log (seen in k2) | fixed (2026-12-16, merged): the reason goes to the ticket issue (`<!-- factory:stopped -->`); tested offline, not yet seen on GitHub |
