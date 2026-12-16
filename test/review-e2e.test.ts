@@ -1,0 +1,137 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { runCheck, startApp, stopApp, type AppSpawn, type FetchFn } from '../src/review/e2e.js';
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'e2e-'));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const waitFor = async (f: () => boolean, ms = 5000): Promise<void> => {
+  const end = Date.now() + ms;
+  while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+};
+
+describe('startApp', () => {
+  it('is ok when ready answers 200 on the 3rd poll', async () => {
+    let calls = 0;
+    const fetchImpl: FetchFn = async () => ({ status: ++calls < 3 ? 503 : 200 });
+    const r = await startApp({ cmd: 'sleep 60', ready: 'http://localhost:9/', timeoutMs: 10_000, cwd: dir, env: process.env, fetchImpl, pollMs: 20 });
+    expect(r.ok).toBe(true);
+    expect(calls).toBe(3);
+    if (r.ok) {
+      expect(alive(r.pid)).toBe(true);
+      stopApp(r.pid, 300);
+      await waitFor(() => !alive(r.pid));
+      expect(alive(r.pid)).toBe(false);
+    }
+  });
+
+  it('gives one high finding with the scrubbed last 40 log lines when never ready, without hanging', async () => {
+    const cmd = 'for i in $(seq 1 60); do echo "line $i"; done; echo "token=SEEDED-SECRET-VALUE"; sleep 60';
+    const fetchImpl: FetchFn = async () => { throw new Error('refused'); };
+    const t0 = Date.now();
+    const r = await startApp({ cmd, ready: 'http://127.0.0.1:9/', timeoutMs: 2000, cwd: dir, env: { ...process.env, MY_SECRET: 'SEEDED-SECRET-VALUE' }, fetchImpl });
+    expect(Date.now() - t0).toBeLessThan(6000);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      const f = r.finding;
+      expect(f).toMatchObject({ id: 'e2e-app-start', severity: 'high', file: 'PR description', title: 'the app did not start', status: 'open' });
+      expect(f.body).toContain('line 60');
+      expect(f.body).toContain('line 22');
+      expect(f.body).not.toContain('line 21\n');
+      expect(f.body).not.toContain('SEEDED-SECRET-VALUE');
+    }
+  });
+
+  it('reports an app that exits early at once', async () => {
+    const fetchImpl: FetchFn = async () => { throw new Error('refused'); };
+    const t0 = Date.now();
+    const r = await startApp({ cmd: 'echo boom; exit 3', ready: 'http://localhost:9/', timeoutMs: 20_000, cwd: dir, env: process.env, fetchImpl, pollMs: 50 });
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.finding.body).toContain('boom');
+  });
+
+  it('refuses a ready URL that is not local http', async () => {
+    await expect(startApp({ cmd: 'true', ready: 'http://example.com/', timeoutMs: 1000, cwd: dir, env: process.env })).rejects.toThrow(/localhost/);
+  });
+
+  it('starts the process with a minimal environment and its own process group', async () => {
+    let seen: { env: Record<string, string>; detached: boolean } | undefined;
+    const spawnImpl: AppSpawn = (_c, _a, opts) => {
+      seen = { env: opts.env, detached: opts.detached };
+      return { pid: undefined, on: () => undefined, unref: () => undefined };
+    };
+    await startApp({
+      cmd: 'x', ready: 'http://localhost:9/', timeoutMs: 100, cwd: dir, spawnImpl,
+      env: { ...process.env, GH_TOKEN: 'a', GITHUB_TOKEN: 'b', ANTHROPIC_API_KEY: 'c' },
+    });
+    expect(seen!.detached).toBe(true);
+    expect(Object.keys(seen!.env).sort()).toEqual(['CI', 'HOME', 'LANG', 'PATH', 'TMPDIR']);
+  });
+
+  it('really runs the app without the tokens', async () => {
+    const out = join(dir, 'env.txt');
+    const fetchImpl: FetchFn = async () => ({ status: existsSync(out) ? 200 : 503 });
+    const r = await startApp({
+      cmd: `echo "[$GH_TOKEN][$GITHUB_TOKEN][$ANTHROPIC_API_KEY]" > ${out}; sleep 60`, ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir,
+      env: { ...process.env, GH_TOKEN: 'a', GITHUB_TOKEN: 'b', ANTHROPIC_API_KEY: 'c' }, fetchImpl, pollMs: 20,
+    });
+    expect(r.ok).toBe(true);
+    expect(readFileSync(out, 'utf8').trim()).toBe('[][][]');
+    if (r.ok) stopApp(r.pid, 300);
+  });
+});
+
+describe('stopApp', () => {
+  it('kills a child and the grandchild it spawned (process group)', async () => {
+    const gc = join(dir, 'gc.pid');
+    const fetchImpl: FetchFn = async () => ({ status: existsSync(gc) ? 200 : 503 });
+    const r = await startApp({ cmd: `sh -c 'sleep 300 & echo $! > ${gc}; wait'`, ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir, env: process.env, fetchImpl, pollMs: 20 });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    await waitFor(() => readFileSync(gc, 'utf8').trim() !== '');
+    const grandchild = Number(readFileSync(gc, 'utf8').trim());
+    expect(alive(grandchild)).toBe(true);
+    stopApp(r.pid, 300);
+    await waitFor(() => !alive(grandchild));
+    expect(alive(grandchild)).toBe(false);
+    // The leader is this process's child: it is reaped once the event loop turns.
+    await waitFor(() => !alive(r.pid));
+    expect(alive(r.pid)).toBe(false);
+  });
+
+  it('sends SIGKILL to a group that ignores SIGTERM', async () => {
+    const mark = join(dir, 'up');
+    const fetchImpl: FetchFn = async () => ({ status: existsSync(mark) ? 200 : 503 });
+    const r = await startApp({ cmd: `trap '' TERM; touch ${mark}; while true; do sleep 1; done`, ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir, env: process.env, fetchImpl, pollMs: 20 });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    stopApp(r.pid, 300);
+    await waitFor(() => !alive(r.pid));
+    expect(alive(r.pid)).toBe(false);
+  });
+});
+
+describe('runCheck', () => {
+  it('scrubs a seeded secret from the output and returns the exit code', async () => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'f'), 'x');
+    const r = await runCheck('echo "key=SEEDED-SECRET-VALUE"; echo err >&2; exit 4', dir, { PATH: process.env['PATH'], MY_TOKEN: 'SEEDED-SECRET-VALUE' });
+    expect(r.exitCode).toBe(4);
+    expect(r.output).not.toContain('SEEDED-SECRET-VALUE');
+    expect(r.output).toContain('err');
+  });
+});

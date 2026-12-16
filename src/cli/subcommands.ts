@@ -25,6 +25,7 @@ export const SUBCOMMANDS = [
   'review decisions',
   'review post',
   'harness-args',
+  'review e2e',
   'review http',
   'review screenshot',
 ] as const;

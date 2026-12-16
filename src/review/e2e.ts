@@ -1,0 +1,194 @@
+import { spawn as nodeSpawn } from 'node:child_process';
+import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { minimalEnv } from '../cli/run-tests.js';
+import { scrubSecrets } from '../evidence/scrub.js';
+import { secretValuesFrom } from '../evidence/secrets.js';
+import { clean, PR_DESCRIPTION, type Finding } from './findings.js';
+import { ReviewHttpRefused } from './http.js';
+
+export const E2E_DIR = 'factory-work/e2e';
+export const APP_PID = `${E2E_DIR}/app.pid`;
+export const APP_LOG = `${E2E_DIR}/app.log`;
+export const COMMAND_OUT = `${E2E_DIR}/command.txt`;
+/** Findings the failed `review e2e start` leaves for the CI step to merge into the reviewer's findings. */
+export const START_FINDINGS = 'factory-work/review/e2e-start-findings.json';
+
+const LOG_LINES = 40;
+const OUTPUT_CAP = 64 * 1024;
+const CHECK_TIMEOUT_MS = 300_000;
+
+export type FetchFn = (url: string, init: { redirect: 'manual'; signal: AbortSignal }) => Promise<{ status: number }>;
+export interface SpawnedApp {
+  pid?: number;
+  on(event: 'exit', cb: () => void): unknown;
+  on(event: 'error', cb: (e: Error) => void): unknown;
+  unref(): void;
+}
+export type AppSpawn = (command: string, args: string[], opts: { cwd: string; env: Record<string, string>; detached: true; stdio: ['ignore', number, number] }) => SpawnedApp;
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** `ready` must be a plain http://localhost or http://127.0.0.1 URL. */
+export function assertLocalReady(ready: string): void {
+  let u: URL;
+  try {
+    u = new URL(ready);
+  } catch {
+    throw new ReviewHttpRefused('aiReview.e2e.ready is not a URL');
+  }
+  if (u.protocol !== 'http:' || (u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') || u.username !== '' || u.password !== '') {
+    throw new ReviewHttpRefused('aiReview.e2e.ready must be an http://localhost or http://127.0.0.1 URL');
+  }
+}
+
+/** The last `n` lines of the log, scrubbed ('' when there is no log). */
+function logTail(logPath: string, secrets: string[], n = LOG_LINES): string {
+  let text = '';
+  try {
+    text = readFileSync(logPath, 'utf8');
+  } catch {
+    return '';
+  }
+  return scrubSecrets(text.replace(/\n+$/, '').split('\n').slice(-n).join('\n'), secrets);
+}
+
+function notReady(ready: string, timeoutMs: number, tail: string, secrets: string[], why: string): Finding {
+  // The tail matters most: keep the end of the log when it must be cut to fit the finding body.
+  const shown = tail.length > 1500 ? tail.slice(-1500) : tail;
+  const body = `${why} (${ready}, waited ${Math.round(timeoutMs / 1000)} s). Last ${LOG_LINES} log lines:\n\n${shown === '' ? '(the app wrote no log output)' : shown}`;
+  return { id: 'e2e-app-start', severity: 'high', file: PR_DESCRIPTION, title: 'the app did not start', body: clean(body, 2000, secrets), status: 'open' };
+}
+
+/**
+ * Starts the app in its own process group with the run-tests minimal environment (no token, key or deploy secret),
+ * its output going to `logPath`, and polls `ready` every `pollMs` (1 s) until it answers 2xx/3xx or `timeoutMs`
+ * passes. A start that fails kills the group and returns the one high finding (last 40 log lines, scrubbed).
+ */
+export async function startApp(o: {
+  cmd: string; ready: string; timeoutMs: number; cwd: string; env: NodeJS.ProcessEnv;
+  fetchImpl?: FetchFn; spawnImpl?: AppSpawn; logPath?: string; pollMs?: number;
+}): Promise<{ ok: true; pid: number } | { ok: false; finding: Finding }> {
+  assertLocalReady(o.ready);
+  const secrets = secretValuesFrom(o.env);
+  const logPath = o.logPath ?? join(o.cwd, APP_LOG);
+  const home = join(o.cwd, E2E_DIR, 'home');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(logPath, '..'), { recursive: true });
+  const env = minimalEnv(home, o.env);
+  const fd = openSync(logPath, 'w');
+  let child: SpawnedApp;
+  let exited = false;
+  let spawnError: string | undefined;
+  try {
+    child = (o.spawnImpl ?? (nodeSpawn as unknown as AppSpawn))('sh', ['-c', o.cmd], { cwd: o.cwd, env, detached: true, stdio: ['ignore', fd, fd] });
+    child.on('exit', () => { exited = true; });
+    child.on('error', (e) => { exited = true; spawnError = e.message; });
+  } finally {
+    closeSync(fd);
+  }
+  child.unref();
+  const pid = child.pid;
+  const fetchFn: FetchFn = o.fetchImpl ?? ((url, init) => fetch(url, init));
+  const deadline = Date.now() + o.timeoutMs;
+  const pollMs = o.pollMs ?? 1000;
+  let why = 'The app did not answer';
+  for (;;) {
+    if (pid !== undefined && !exited) {
+      try {
+        const res = await fetchFn(o.ready, { redirect: 'manual', signal: AbortSignal.timeout(Math.max(500, Math.min(5000, deadline - Date.now()))) });
+        if (res.status >= 200 && res.status < 400) return { ok: true, pid };
+      } catch {
+        /* not up yet */
+      }
+    }
+    if (pid === undefined || exited) {
+      why = spawnError === undefined ? 'The app exited before it answered' : `The app could not be started (${scrubSecrets(spawnError, secrets)})`;
+      break;
+    }
+    if (Date.now() + pollMs > deadline) {
+      await sleep(Math.max(0, deadline - Date.now()));
+      break;
+    }
+    await sleep(pollMs);
+  }
+  if (pid !== undefined) stopApp(pid, 500);
+  return { ok: false, finding: notReady(o.ready, o.timeoutMs, logTail(logPath, secrets), secrets, why) };
+}
+
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Kills the app's whole process group: SIGTERM, then SIGKILL when anything is left after `graceMs` (5 s). */
+export function stopApp(pid: number, graceMs = 5000): void {
+  if (!Number.isInteger(pid) || pid <= 1) return;
+  try {
+    process.kill(-pid, 'SIGTERM');
+  } catch {
+    return; // group already gone
+  }
+  const end = Date.now() + graceMs;
+  const cell = new Int32Array(new SharedArrayBuffer(4));
+  while (groupAlive(pid) && Date.now() < end) Atomics.wait(cell, 0, 0, 50);
+  if (groupAlive(pid)) {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      /* gone */
+    }
+  }
+}
+
+/** Runs one check command (sh -c) in its own process group with `env` as given; the output is scrubbed and capped. */
+export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeoutMs = CHECK_TIMEOUT_MS): Promise<{ exitCode: number; output: string }> {
+  const secrets = secretValuesFrom(env);
+  return new Promise((resolve) => {
+    let out = '';
+    let settled = false;
+    let timer: NodeJS.Timeout | undefined;
+    const finish = (exitCode: number, extra = ''): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      let text = scrubSecrets(out + extra, secrets);
+      if (text.length > OUTPUT_CAP) text = '[output truncated]\n' + text.slice(-OUTPUT_CAP);
+      resolve({ exitCode, output: text });
+    };
+    const kill = (child: { pid?: number }): void => {
+      try {
+        if (child.pid) process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        /* gone */
+      }
+    };
+    let child;
+    try {
+      child = nodeSpawn('sh', ['-c', cmd], { cwd, env: env as Record<string, string>, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      finish(-1, `spawn failed: ${(e as Error).message}`);
+      return;
+    }
+    const push = (b: Buffer): void => {
+      out += b.toString('utf8');
+      // Keep the end: it is what shows why a check failed.
+      if (out.length > OUTPUT_CAP * 2) out = out.slice(-OUTPUT_CAP * 2);
+    };
+    child.stdout.on('data', push);
+    child.stderr.on('data', push);
+    child.on('error', (e) => finish(-1, `\nspawn failed: ${e.message}`));
+    child.on('close', (code) => {
+      kill(child);
+      finish(code ?? -1);
+    });
+    timer = setTimeout(() => {
+      kill(child);
+      finish(-1, '\ntimed out');
+    }, timeoutMs);
+  });
+}

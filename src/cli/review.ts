@@ -1,7 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
+import { APP_LOG, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
+import { minimalEnv } from './run-tests.js';
+import { scrubSecrets } from '../evidence/scrub.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { z } from 'zod';
@@ -332,5 +335,64 @@ export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: Spawn
   const r = await runScreenshot({ url, origin, n, playwrightDir, cwd: process.cwd(), secrets, ...(deps.spawnImpl ? { spawnImpl: deps.spawnImpl } : {}) });
   if (r.exitCode !== 0) throw new Blocked('the screenshot failed', ['the screenshot failed', ...r.output.split('\n').slice(-20)]);
   process.stdout.write(`${screenshotPath(n)}\n`);
+  return 0;
+}
+
+/** The e2e settings of ./factory.yaml (no --config, as for `review http`). */
+function e2eConfig(): NonNullable<ReturnType<typeof config>['aiReview']['e2e']> {
+  const cfg = config({});
+  if (!cfg.aiReview.enabled || cfg.aiReview.e2e === undefined) throw new UsageError('aiReview.e2e is not configured in ./factory.yaml');
+  return cfg.aiReview.e2e;
+}
+
+/**
+ * `factory review e2e start|stop|command`: the trusted step's app runner. Reads ./factory.yaml only.
+ * - `start`: starts `aiReview.e2e.start` in its own process group with the run-tests minimal environment and waits for
+ *   `ready`. Writes factory-work/e2e/app.pid and app.log; when the app is not ready in `readyTimeoutSeconds` it is
+ *   stopped and the single high finding is written to factory-work/review/e2e-start-findings.json (exit 0: the CI
+ *   step merges that list into the reviewer's findings).
+ * - `stop`: kills the app's process group (pid from app.pid).
+ * - `command`: runs `aiReview.e2e.command` (minimal environment) and writes its scrubbed output and exit code to
+ *   factory-work/e2e/command.txt; a failing command is data, not an error (exit 0).
+ */
+export async function reviewE2e(argv: string[]): Promise<number> {
+  const { positionals } = parseAppArgs(argv, {});
+  const sub = positionals[0];
+  if (positionals.length !== 1 || (sub !== 'start' && sub !== 'stop' && sub !== 'command')) throw new UsageError('usage: factory review e2e start|stop|command');
+  const cwd = process.cwd();
+  if (sub === 'stop') {
+    const pidFile = resolve(APP_PID);
+    if (!existsSync(pidFile)) {
+      process.stdout.write('no app to stop\n');
+      return 0;
+    }
+    const pid = Number(readFileSync(pidFile, 'utf8').trim());
+    stopApp(pid);
+    rmSync(pidFile, { force: true });
+    process.stdout.write('app stopped\n');
+    return 0;
+  }
+  const e2e = e2eConfig();
+  const secrets = secretValuesFrom();
+  mkdirSync(resolve(E2E_DIR), { recursive: true });
+  if (sub === 'command') {
+    if (e2e.command === undefined) throw new UsageError('aiReview.e2e.command is not configured');
+    const r = await runCheck(e2e.command, cwd, minimalEnv(resolve(E2E_DIR, 'home'), process.env));
+    writeFileSync(resolve(COMMAND_OUT), scrubSecrets(`$ ${e2e.command}\n${r.output}\n[exit ${r.exitCode}]\n`, secrets));
+    process.stdout.write(`e2e command exited ${r.exitCode}\n`);
+    return 0;
+  }
+  if (e2e.start === undefined || e2e.ready === undefined) throw new UsageError('aiReview.e2e.start and aiReview.e2e.ready must be configured');
+  refused(() => assertLocalReady(e2e.ready!));
+  rmSync(resolve(START_FINDINGS), { force: true });
+  const r = await startApp({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd, env: process.env });
+  if (r.ok) {
+    writeFileSync(resolve(APP_PID), `${r.pid}\n`);
+    process.stdout.write(`app ready (pid ${r.pid}; log ${APP_LOG})\n`);
+    return 0;
+  }
+  mkdirSync(resolve('factory-work/review'), { recursive: true });
+  writeFileSync(resolve(START_FINDINGS), JSON.stringify([r.finding], null, 2));
+  process.stdout.write(`the app did not start (finding in ${START_FINDINGS})\n`);
   return 0;
 }
