@@ -752,6 +752,38 @@ describe('AI review on the cards', () => {
     expect(q('[data-badge]')[0]?.textContent).toBe('AGENT · REVIEW');
   });
 
+  it('an open chip is marked data-ai only with the reviewer on (the selected-chip border is scoped to it)', async () => {
+    await start(inFlight([{ v: change(15) }, { v: aiChange(33) }]));
+    await click('[data-pr="15"] .chip');
+    expect(q('[data-pr="15"] .chip')[0]?.getAttribute('aria-expanded')).toBe('true');
+    expect(q('[data-pr="15"] .chip')[0]?.hasAttribute('data-ai')).toBe(false);
+    await click('[data-pr="33"] .chip');
+    expect(q('[data-pr="33"] .chip')[0]?.hasAttribute('data-ai')).toBe(true);
+    const css = readFileSync(join(process.cwd(), 'src/status-app/view/theme.css'), 'utf8');
+    expect(css).not.toMatch(/\.chip\[aria-expanded="true"\]/);
+    expect(css).toMatch(/\.chip\[data-ai\]\[aria-expanded="true"\]/);
+  });
+
+  it('while the reviewer runs, the panel and the card show the last round and the running one', async () => {
+    await start(changeScreen(reviewing(34)), [quiet({ cursor: 3, changed: [reviewing(34)], reviewText: { 34: reviewText() } })]);
+    expect(q('[data-ai-review]')[0]?.textContent).toContain('round 1 · round 2 running');
+    expect(q('[data-rounds]')[0]?.textContent).toBe(' · round 1 · round 2 running');
+    unmount?.();
+    await start(inFlight([{ v: reviewing(34) }]));
+    expect(q('[data-pr="34"] [data-status]')[0]?.textContent).toMatch(/^review · round 2/);
+    await click('[data-pr="34"] .chip');
+    expect(q('[data-comments="34"] [data-rounds]')[0]?.textContent).toBe(' · round 1 · round 2 running');
+    unmount?.();
+    // A first round running with no record yet, and a finished round with nothing running.
+    const first = aiChange(35, { stage: 'ai-review', status: 'agent', waitingSince: null, current: { kind: 'ai-review', since: iso(0) }, review: undefined });
+    await start(changeScreen(first));
+    expect(q('[data-ai-review]')[0]?.textContent).toBe('round 1 running ');
+    unmount?.();
+    await start(changeScreen(aiChange(33)));
+    expect(q('[data-ai-review]')[0]?.textContent).toContain('round 2');
+    expect(q('[data-ai-review]')[0]?.textContent).not.toContain('running');
+  });
+
   it('toastsFrom: a review round, waiting on your decision, decided, AI approved', () => {
     const was = reviewing(33);
     const prev = new Map([[33, was]]);
@@ -763,6 +795,8 @@ describe('AI review on the cards', () => {
     const decided = aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(0) },
       review: review(33, { items: review(33).items.map((i) => (i.id === 'd1' ? { ...i, state: 'decided' as const } : i)) }) });
     expect(toastsFrom(new Map([[33, aiChange(33)]]), [decided], [], yes, () => false, (pr, id) => (pr === 33 && id === 'd1' ? 'iAveshh' : null))).toEqual(['iAveshh decided on #33']);
+    // Decided toasts for every change, yours or not (team visibility).
+    expect(toastsFrom(new Map([[33, aiChange(33)]]), [decided], [], () => false, () => false, () => 'sam')).toEqual(['sam decided on #33']);
     const green = aiChange(33, { stage: 'await-review', current: { kind: 'waiting', since: iso(0) }, review: review(33, { round: 3, green: true, counts: { high: 0, medium: 0, low: 0, decision: 0 }, items: [] }) });
     expect(toastsFrom(new Map([[33, decided]]), [green], [], yes)).toEqual(['#33 review r3: 0 high, 0 medium, 0 low', '#33 AI approved · waiting on you']);
   });

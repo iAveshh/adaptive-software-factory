@@ -12,7 +12,7 @@ const ROWS_OFF: readonly Row[] = ROWS.filter((r) => r !== 'review');
 export const rowsOf = (v: ChangeView): readonly Row[] => (v.aiReview === true ? ROWS : ROWS_OFF);
 /** The lane's columns: a review column when any listed change's repository has the AI reviewer on. */
 export const laneRows = (list: readonly ChangeView[]): readonly Row[] => (list.some((v) => v.aiReview === true) ? ROWS : ROWS_OFF);
-const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
+export const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
   'draft-spec': 'spec',
   'await-spec-approval': 'spec',
   'draft-plan': 'plan',
@@ -69,6 +69,18 @@ export function currentRow(v: ChangeView): Row | null {
   return v.timeline.find((e) => e.state === 'current')?.row ?? ROW_OF_STAGE[v.stage];
 }
 
+/** The round the AI reviewer is running: the one after the round recorded at the head. */
+export const runningRound = (v: ChangeView): number => (v.review?.round ?? 0) + 1;
+
+/**
+ * The AI review's rounds in words: the last finished round, and while the reviewer runs, the running one
+ * (`round 1 · round 2 running`); empty with neither.
+ */
+export function roundsText(v: ChangeView): string {
+  const done = v.review === undefined ? [] : [`round ${v.review.round}`];
+  return [...done, ...(v.current.kind === 'ai-review' ? [`round ${runningRound(v)} running`] : [])].join(' · ');
+}
+
 /** The AI reviewer has approved the tip and the change now waits on a person (a review or deploy approval). */
 export const aiApproved = (v: ChangeView): boolean => v.aiReview === true && v.review?.green === true && v.current.kind === 'waiting';
 
@@ -81,7 +93,7 @@ export function rowStatus(v: ChangeView): { text: string; tone: Tone } {
       return { text: `${row} · agent`, tone: 'b' };
     case 'ai-review':
       // The reviewer runs the round after the one recorded at the head.
-      return { text: `review · round ${(v.review?.round ?? 0) + 1}`, tone: 'p' };
+      return { text: `review · round ${runningRound(v)}`, tone: 'p' };
     case 'waiting-decision':
       return { text: 'waiting on your decision', tone: 'o' };
     case 'waiting':

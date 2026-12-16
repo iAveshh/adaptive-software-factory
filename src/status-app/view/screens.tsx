@@ -3,29 +3,12 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact
 import type { ChangeView, ReviewComment, ReviewText } from '../change.js';
 import type { Row } from '../timeline.js';
 import { ageText } from '../text.js';
-import { rowsOf, SevBadges, Timeline } from './timeline.js';
+import { roundsText, ROW_OF_STAGE, rowsOf, SevBadges, Timeline } from './timeline.js';
 import { captureGhosts, captureRects, crossFade, fillSegment, flip, pulse } from './motion.js';
 
 /** Opens a URL through the host; resolves false when the host refuses. */
 export const OpenLink = createContext<(url: string) => Promise<boolean>>(async () => false);
 
-const ROW_OF: Record<ChangeView['stage'], Row | null> = {
-  'draft-spec': 'spec',
-  'await-spec-approval': 'spec',
-  'draft-plan': 'plan',
-  'await-plan-approval': 'plan',
-  build: 'build',
-  verify: 'verify',
-  'await-review': 'verify',
-  'ai-review': 'review',
-  'ai-fix': 'review',
-  'await-decision': 'review',
-  'await-ai-review-help': 'review',
-  'await-deploy-approval': 'deploy',
-  'pending-deployment': 'deploy',
-  deploy: 'deploy',
-  done: null,
-};
 const WAITING_ON: Record<string, string> = {
   'await-spec-approval': 'spec approval',
   'await-plan-approval': 'plan approval',
@@ -42,7 +25,7 @@ export type SegState = 'done' | 'wait' | 'decide' | 'run' | 'review' | 'fail' | 
 /** The index of the segment a change is at (the count of segments once done). */
 function segmentAt(v: ChangeView): number {
   const names = rowsOf(v);
-  const row = ROW_OF[v.stage];
+  const row = ROW_OF_STAGE[v.stage];
   if (row === null) return names.length;
   const i = names.indexOf(row);
   // A review stage with the reviewer off (it cannot be) sits on verify.
@@ -246,12 +229,12 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
         <dd class={v.verdict === 'pending' ? 'tone-mut' : ''} data-review="">
           {v.verdict}
         </dd>
-        {v.aiReview === true && v.review !== undefined ? (
+        {v.aiReview === true && roundsText(v) !== '' ? (
           <>
             <dt>AI review</dt>
             <dd data-ai-review="">
-              <span class="num">round {v.review.round}</span> <SevBadges v={v} />
-              {v.review.green ? <span class="green num">✓ green</span> : null}
+              <span class="num">{roundsText(v)}</span> <SevBadges v={v} />
+              {v.review?.green === true ? <span class="green num">✓ green</span> : null}
             </dd>
           </>
         ) : null}
@@ -336,7 +319,7 @@ export function ReviewPanel(p: { v: ChangeView; text: ReviewText | undefined }) 
       <div class="cmh">
         <span>
           <span class="num">#{v.pr}</span> · {n === 0 ? 'no comments yet' : `comments (${n})`}
-          {v.review !== undefined ? <span class="num tone-mut"> · round {v.review.round}</span> : null}
+          {roundsText(v) !== '' ? <span class="num tone-mut" data-rounds=""> · {roundsText(v)}</span> : null}
           {e2e !== undefined && e2e.passed + e2e.failed > 0 ? (
             <span class="num tone-mut" data-e2e="">
               {' '}· e2e {e2e.passed}/{e2e.passed + e2e.failed}

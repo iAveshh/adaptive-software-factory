@@ -24,7 +24,7 @@ export function Chip(p: { v: ChangeView; mine: boolean; now: number; medianMs: R
   const st = rowStatus(v);
   const timer = timerText(v, p.now);
   return (
-    <button type="button" class="chip" data-tone={st.tone} aria-expanded={p.open} onClick={() => p.onToggle(v.pr)}>
+    <button type="button" class="chip" data-tone={st.tone} data-ai={v.aiReview === true ? '' : undefined} aria-expanded={p.open} onClick={() => p.onToggle(v.pr)}>
       <StatusIcon tone={st.tone} />
       <span class="id num">#{v.pr}</span>
       <StageBar v={v} medianMs={p.medianMs} now={p.now} mini />

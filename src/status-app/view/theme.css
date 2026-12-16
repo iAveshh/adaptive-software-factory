@@ -927,7 +927,7 @@ code {
 }
 
 .chip[data-tone="o"] { border-color: color-mix(in srgb, var(--o) 55%, var(--border)); }
-.chip[aria-expanded="true"] { border-color: var(--run); }
+.chip[data-ai][aria-expanded="true"] { border-color: var(--run); }
 
 .row[data-ai] { grid-template-columns: 12px minmax(0, 1fr) 72px 140px auto minmax(120px, 190px); }
 .rv { display: flex; justify-content: flex-end; min-width: 0; }
