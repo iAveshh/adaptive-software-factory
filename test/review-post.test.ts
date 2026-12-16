@@ -177,11 +177,46 @@ describe('postReview', () => {
   it('posts the approved comment once when green', async () => {
     const gh = new FakePr();
     const rec = record({ green: true, findings: [f({ status: 'fixed' })] });
-    await postReview(gh, 7, rec, {});
-    await postReview(gh, 7, rec, {});
+    await postReview(gh, 7, rec, {}, { code: rec.codeSig });
+    await postReview(gh, 7, rec, {}, { code: rec.codeSig });
     const approved = gh.issue.filter((c) => c.body.startsWith('AI review: approved after 1 rounds'));
     expect(approved).toHaveLength(1);
     expect(approved[0]!.body).toContain('<!-- factory:ai-review-approved 1 -->');
+  });
+
+  it('posts no approved comment without the code or for other code', async () => {
+    const gh = new FakePr();
+    const rec = record({ green: true, findings: [f({ status: 'fixed' })] });
+    await postReview(gh, 7, rec, {});
+    await postReview(gh, 7, rec, {}, { code: 'e'.repeat(64) });
+    expect(gh.issue).toHaveLength(0);
+  });
+
+  it('posts a reopened finding again when its only thread is resolved', async () => {
+    const gh = new FakePr();
+    await postReview(gh, 7, record(), {});
+    await postReview(gh, 7, record({ round: 2, findings: [f({ status: 'fixed' })] }), {});
+    expect(gh.threads[0]!.isResolved).toBe(true);
+    await postReview(gh, 7, record({ round: 3 }), {});
+    expect(gh.reviewsPosted).toHaveLength(3);
+    expect(gh.reviewsPosted[2]!.comments.map((c) => c.body.split('\n')[0])).toEqual(['**HIGH** · Null dereference']);
+  });
+
+  it('posts a builder reply only for a finding that is still a low', async () => {
+    const gh = new FakePr();
+    const rec = record();
+    await postReview(gh, 7, rec, {});
+    await postReview(gh, 7, rec, { h1: { text: 'not a low', at: '2026-12-16T11:00:00.000Z' } });
+    expect(gh.replies).toHaveLength(0);
+  });
+
+  it('logs why a decision falls back from a file comment', async () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const gh = new FakePr();
+    gh.createFileComment = async () => { throw new Error('HTTP 422: path not in diff'); };
+    await postReview(gh, 7, record({ findings: [], bodyOnly: [f({ id: 'd1', severity: 'decision', title: 'Q', line: undefined })] }), {});
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/file comment on src\/a\.ts refused \(HTTP 422: path not in diff\)/);
+    err.mockRestore();
   });
 
   it('posts no approved comment when not green', async () => {
@@ -214,6 +249,12 @@ describe('readDecisionAnswers', () => {
     const { gh, root, rec } = await posted();
     gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
     expect(await readDecisionAnswers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
+  });
+
+  it('never takes a posted builder reply as an answer', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', 'fine\n\n<!-- factory:reply d1 2026-12-16T11:00:00.000Z -->', '2026-12-16T11:05:00Z');
+    expect(await readDecisionAnswers(gh, 7, rec)).toEqual({});
   });
 
   it('keeps the latest answer', async () => {
@@ -281,10 +322,12 @@ describe('decisions without a line', () => {
   });
 
   it('falls back to an issue comment when the file comment is refused', async () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const gh = new FakePr();
     gh.createFileComment = async () => { throw new Error('422'); };
     await postReview(gh, 7, record({ findings: [], bodyOnly: [f({ id: 'd1', severity: 'decision', title: 'Q', line: undefined })] }), {});
     expect(gh.issue.filter((c) => c.body.includes('<!-- factory:finding d1 -->') && c.body.includes('On: src/a.ts'))).toHaveLength(1);
+    vi.restoreAllMocks();
   });
 });
 
@@ -335,6 +378,19 @@ describe('factory review post', () => {
     await expect(reviewPost([...common(), '--pr', '7', '--head', 'abc'], gh)).rejects.toThrow(/--head/);
   });
 
+  it('posts the approved comment only for --code equal to the record', async () => {
+    const rec = record({ green: true, findings: [f({ status: 'fixed' })] });
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(rec));
+    const gh = new FakePr();
+    expect(await reviewPost([...common(), '--pr', '7'], gh)).toBe(0);
+    expect(await reviewPost([...common(), '--pr', '7', '--code', 'e'.repeat(64)], gh)).toBe(0);
+    expect(gh.issue).toHaveLength(0);
+    expect(await reviewPost([...common(), '--pr', '7', '--code', rec.codeSig], gh)).toBe(0);
+    expect(gh.issue.filter((c) => c.body.startsWith('AI review: approved'))).toHaveLength(1);
+  });
+
   it('stops without a review record', async () => {
     await expect(reviewPost([...common(), '--pr', '7'], new FakePr())).rejects.toThrow(/nothing to post/);
   });
@@ -372,6 +428,10 @@ describe('GhCliClient review calls', () => {
       { id: 'T1', isResolved: false, rootCommentId: 5 }, { id: 'T2', isResolved: false, rootCommentId: 6 },
     ]);
     expect(calls[0]!.args).toEqual(expect.arrayContaining(['api', 'graphql', '--paginate', '--slurp', '-f', 'owner=o', '-f', 'name=r', '-F', 'number=7']));
+    const q = calls[0]!.args.find((a) => a.startsWith('query='))!;
+    expect(q).toContain('$endCursor: String');
+    expect(q).toContain('after: $endCursor');
+    expect(q).toContain('pageInfo { hasNextPage endCursor }');
   });
 
   it('resolves a thread through GraphQL', async () => {

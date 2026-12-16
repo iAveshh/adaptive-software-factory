@@ -204,20 +204,22 @@ export async function reviewDecisions(argv: string[]): Promise<number> {
 /**
  * `factory review post`: posts the latest round on the pull request (once per round; on the commit `--head` when
  * given, else the pull request's head), resolves the threads of findings now fixed or accepted, posts each builder
- * reply under its thread, the approved comment once when green, then reads the decision answers (approvers only) and
- * records them in ai-review-decisions.json. `gh` is for tests.
+ * reply under its thread, the approved comment once when green for `--code` (the tip's CODE SIG; it must equal the
+ * record's), then reads the decision answers (approvers only) and records them in ai-review-decisions.json. `gh` is for tests.
  */
 export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, head: { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, head: { type: 'string' }, code: { type: 'string' } });
   const folder = folderFor(v);
   const pr = parsePr(required(v, 'pr'));
   const head = typeof v['head'] === 'string' ? v['head'] : undefined;
   if (head !== undefined && !/^[0-9a-f]{40}$/.test(head)) throw new UsageError('--head must be a full commit sha (40 lowercase hex characters)');
+  const code = typeof v['code'] === 'string' ? v['code'] : undefined;
+  if (code !== undefined && !/^[0-9a-f]{64}$/.test(code)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
   requireInitialised(folder);
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to post`, [`no ${REVIEW_RECORD}: nothing to post`]);
   const client = gh ?? ghClient(v);
-  const r = await postReview(client, pr, rec, replies(folder), head);
+  const r = await postReview(client, pr, rec, replies(folder), { headSha: head, code });
   let kept = 0;
   if (Object.keys(r.answers).length > 0) kept = recordDecisions(folder, rec, r.answers).kept;
   process.stdout.write(`round ${rec.round}: ${r.posted ? 'posted' : 'already posted'}; ${r.resolved} resolved, ${r.replied} replies, ${r.approved ? 'approved comment posted' : 'no approved comment'}, ${kept} decision answers\n`);
