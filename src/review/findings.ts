@@ -35,7 +35,7 @@ const rawFinding = z.object({
 });
 
 /** Untrusted agent text made safe to post: secrets scrubbed, no links, closing keywords, mentions or HTML, capped. */
-function clean(s: string, cap: number, secrets: string[]): string {
+export function clean(s: string, cap: number, secrets: string[]): string {
   return sliceSafe(unmention(defang(scrubSecrets(s, secrets))), cap);
 }
 

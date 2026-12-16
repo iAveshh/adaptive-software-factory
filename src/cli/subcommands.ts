@@ -20,5 +20,8 @@ export const SUBCOMMANDS = [
   'sign-in-check',
   'run',
   'pr-body',
+  'review record',
+  'review replies',
+  'review decisions',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

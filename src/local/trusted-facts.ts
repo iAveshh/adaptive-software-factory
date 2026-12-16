@@ -18,7 +18,16 @@ import { deriveFacts } from '../gates/facts.js';
 export type Git = (args: string[]) => Promise<string>;
 
 /** The factory record files (the workflow's RECORD_NAMES): excluded from the CODE SIG. */
-export const RECORD_NAMES: readonly string[] = ['meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json', 'deploy.json', 'pr.md'];
+export const RECORD_NAMES: readonly string[] = [
+  'meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json',
+  'deploy.json', 'pr.md', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'review-findings.json', 'review-e2e.md',
+  'review-replies-input.json',
+];
+/**
+ * Record file names given as patterns, after RECORD_NAMES in the workflow's list (extended regular expressions that
+ * grep -E and JavaScript read alike): the reviewer's e2e screenshots. Also excluded from the CODE SIG.
+ */
+export const RECORD_PATTERNS: readonly string[] = ['review-e2e-[0-9]+\\.png'];
 
 /** codeSig cannot reproduce the shell's bytes: a path name of the commit is not UTF-8. */
 class UndecodablePaths extends Error {
@@ -31,15 +40,16 @@ const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * CODE SIG of a commit (as code_sig): sha256 hex of `git ls-tree -r -z <commit>` without the records of regular
- * non-executable files named in RECORD_NAMES directly in factory-evidence/<changeId>/. Throws when the commit is not
- * readable, and when the listing holds U+FFFD: the Git callback decodes stdout as UTF-8, so a path name that is not
- * UTF-8 could not be hashed byte-for-byte as the shell does (verifiedAt treats it as not verified).
+ * non-executable files named in RECORD_NAMES (or matching RECORD_PATTERNS) directly in factory-evidence/<changeId>/.
+ * Throws when the commit is not readable, and when the listing holds U+FFFD: the Git callback decodes stdout as UTF-8,
+ * so a path name that is not UTF-8 could not be hashed byte-for-byte as the shell does (verifiedAt treats it as not
+ * verified).
  */
 export async function codeSig(git: Git, commit: string, changeId: string): Promise<string> {
   await git(['cat-file', '-e', `${commit}^{commit}`]);
   const out = await git(['ls-tree', '-r', '-z', commit]);
   if (out.includes('\uFFFD')) throw new UndecodablePaths(commit);
-  const record = new RegExp(`^100644 blob [0-9a-f]+\\tfactory-evidence/${reEscape(changeId)}/(${RECORD_NAMES.map(reEscape).join('|')})$`);
+  const record = new RegExp(`^100644 blob [0-9a-f]+\\tfactory-evidence/${reEscape(changeId)}/(${[...RECORD_NAMES.map(reEscape), ...RECORD_PATTERNS].join('|')})$`);
   const records = out.split('\0');
   if (records[records.length - 1] === '') records.pop();
   const kept = records.filter((r) => !record.test(r)).map((r) => r + '\0').join('');

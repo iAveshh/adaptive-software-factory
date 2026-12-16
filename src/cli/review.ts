@@ -1,0 +1,164 @@
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { writeEvidence } from '../evidence/folder.js';
+import { secretValuesFrom } from '../evidence/secrets.js';
+import { clean, hunksFromDiff, validateFindings, type Finding, type Severity } from '../review/findings.js';
+import {
+  DECISIONS_RECORD, decisionEntry, nextRecord, readDecisions, readReplies, readReviewRecord, REPLIES_RECORD,
+  REVIEW_RECORD, type Decisions, type Replies, type ReviewRecord,
+} from '../review/records.js';
+import { Blocked, COMMON_OPTS, config, folderFor, parse, required, requireInitialised, UsageError } from './context.js';
+import { readFromFile } from './input.js';
+import type { EvidenceFolder } from '../evidence/folder.js';
+
+/** Cap on a builder reply or a decision answer, as for a finding body. */
+const TEXT_CAP = 2000;
+const FINDING_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+
+function readInput(path: string, folder: EvidenceFolder): string {
+  return readFromFile(path, resolve(folder.root, '..'));
+}
+
+function parseJson(text: string, what: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new Blocked(`${what} is not valid JSON`, [`${what} is not valid JSON`]);
+  }
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** The latest review record; a record that exists but cannot be read stops the command (its history would be lost). */
+function latestRecord(folder: EvidenceFolder): ReviewRecord | null {
+  const rec = readReviewRecord(folder.root);
+  if (rec === null && existsSync(join(folder.root, REVIEW_RECORD))) throw new Blocked(`${REVIEW_RECORD} is corrupt`, [`${REVIEW_RECORD} is corrupt`]);
+  return rec;
+}
+
+function idsOf(rec: ReviewRecord, severity: Severity): Set<string> {
+  return new Set([...rec.findings, ...rec.bodyOnly].filter((f: Finding) => f.severity === severity).map((f) => f.id));
+}
+
+/**
+ * `factory review record`: validates the reviewer's findings against the change (changed files, diff hunks), and writes
+ * the next round of ai-review.json bound to the given CODE SIG, with green computed here.
+ */
+export async function reviewRecord(argv: string[]): Promise<number> {
+  const v = parse(argv, {
+    ...COMMON_OPTS, findings: { type: 'string' }, e2e: { type: 'string' }, diff: { type: 'string' },
+    'changed-files': { type: 'string' }, code: { type: 'string' },
+  });
+  const folder = folderFor(v);
+  const codeSig = required(v, 'code');
+  if (!/^[0-9a-f]{64}$/.test(codeSig)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
+  const findingsPath = required(v, 'findings');
+  const e2ePath = required(v, 'e2e');
+  const diffPath = required(v, 'diff');
+  const changedPath = required(v, 'changed-files');
+  requireInitialised(folder);
+  const depth = config(v).aiReview.depth;
+
+  const raw = parseJson(readInput(findingsPath, folder), 'the findings file');
+  // An unreadable shape must never pass as "no findings" (that would be green).
+  if (!Array.isArray(raw) && !(isObject(raw) && Array.isArray(raw['findings']))) {
+    throw new Blocked('the findings file holds no findings list', ['the findings file holds no findings list']);
+  }
+  const e2eRaw = parseJson(readInput(e2ePath, folder), 'the e2e file');
+  const count = (k: string): number | undefined => {
+    const n = isObject(e2eRaw) ? e2eRaw[k] : undefined;
+    return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : undefined;
+  };
+  const passed = count('passed');
+  const failed = count('failed');
+  if (passed === undefined || failed === undefined) {
+    throw new Blocked('the e2e file must be { "passed": <n>, "failed": <n> }', ['the e2e file must be { "passed": <n>, "failed": <n> }']);
+  }
+  const hunks = hunksFromDiff(readInput(diffPath, folder));
+  const changedFiles = readInput(changedPath, folder).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '');
+
+  const prev = latestRecord(folder);
+  const secrets = secretValuesFrom();
+  const validated = validateFindings(raw, {
+    changedFiles, hunks, secrets,
+    previous: prev === null ? [] : [...prev.findings, ...prev.bodyOnly],
+    replies: new Set(Object.keys(readReplies(folder.root))),
+  });
+  const rec = nextRecord(prev, {
+    codeSig, at: new Date().toISOString(), depth, validated, e2e: { passed, failed },
+    answered: new Set(Object.keys(readDecisions(folder.root))),
+  });
+  writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secrets);
+  const c = rec.history[rec.history.length - 1]!.counts;
+  process.stdout.write(`round ${rec.round}: ${rec.green ? 'green' : 'not green'} (open: ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision; ${validated.dropped} dropped)\n`);
+  return 0;
+}
+
+/**
+ * `factory review replies`: records the builder's replies (finding id -> text) in ai-review-replies.json. Only replies
+ * to low findings of the latest round are kept; earlier replies stay unless replaced.
+ */
+export async function reviewReplies(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' } });
+  const folder = folderFor(v);
+  const from = required(v, 'from');
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to reply to`, [`no ${REVIEW_RECORD}: nothing to reply to`]);
+  const input = parseJson(readInput(from, folder), 'the replies file');
+  if (!isObject(input)) throw new Blocked('the replies file must map finding ids to reply text', ['the replies file must map finding ids to reply text']);
+  const lows = idsOf(rec, 'low');
+  const secrets = secretValuesFrom();
+  const at = new Date().toISOString();
+  const out: Replies = readReplies(folder.root);
+  let kept = 0;
+  let ignored = 0;
+  for (const [id, value] of Object.entries(input)) {
+    const text = typeof value === 'string' ? value : isObject(value) && typeof value['text'] === 'string' ? value['text'] : undefined;
+    if (!FINDING_ID.test(id) || !lows.has(id) || text === undefined || text.trim() === '') {
+      ignored++;
+      continue;
+    }
+    out[id] = { text: clean(text, TEXT_CAP, secrets), at };
+    kept++;
+  }
+  writeEvidence(folder, REPLIES_RECORD, JSON.stringify(out, null, 2), secrets);
+  process.stdout.write(`replies: ${kept} recorded, ${ignored} ignored\n`);
+  return 0;
+}
+
+/**
+ * `factory review decisions`: records decision answers (finding id -> { login, at, text }) in ai-review-decisions.json.
+ * The input is already checked (write permission, not a bot); only ids of decisions in the latest round are kept and
+ * earlier answers stay unless replaced.
+ */
+export async function reviewDecisions(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' } });
+  const folder = folderFor(v);
+  const from = required(v, 'from');
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: no decisions to answer`, [`no ${REVIEW_RECORD}: no decisions to answer`]);
+  const input = parseJson(readInput(from, folder), 'the decisions file');
+  if (!isObject(input)) throw new Blocked('the decisions file must map finding ids to answers', ['the decisions file must map finding ids to answers']);
+  const decisions = idsOf(rec, 'decision');
+  const secrets = secretValuesFrom();
+  const out: Decisions = readDecisions(folder.root);
+  let kept = 0;
+  let ignored = 0;
+  for (const [id, value] of Object.entries(input)) {
+    const p = decisionEntry.safeParse(value);
+    if (!FINDING_ID.test(id) || !decisions.has(id) || !p.success || !LOGIN.test(p.data.login) || Number.isNaN(Date.parse(p.data.at))) {
+      ignored++;
+      continue;
+    }
+    out[id] = { login: p.data.login, at: new Date(p.data.at).toISOString(), text: clean(p.data.text, TEXT_CAP, secrets) };
+    kept++;
+  }
+  writeEvidence(folder, DECISIONS_RECORD, JSON.stringify(out, null, 2), secrets);
+  process.stdout.write(`decisions: ${kept} recorded, ${ignored} ignored\n`);
+  return 0;
+}

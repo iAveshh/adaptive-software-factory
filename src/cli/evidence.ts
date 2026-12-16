@@ -12,7 +12,9 @@ import { Blocked, COMMON_OPTS, config, folderFor, parse, parseTier, required, re
 import { resolve } from 'node:path';
 
 const FLAT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-const RESERVED = new Set(['meta.json', 'checkpoints.json', 'deploy.json', 'test-result.json']);
+const RESERVED = new Set([
+  'meta.json', 'checkpoints.json', 'deploy.json', 'test-result.json', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json',
+]);
 
 /** Evidence names are flat file names; reserved trust-anchor files are written only by their own commands. */
 export function validateEvidenceName(name: string): string {
@@ -20,7 +22,7 @@ export function validateEvidenceName(name: string): string {
     throw new Blocked(`invalid evidence name "${name}": use a flat file name such as spec.md`);
   }
   if (RESERVED.has(name.toLowerCase())) {
-    throw new Blocked(`${name} is reserved: written only by evidence init/raise-tier, checkpoint record, deploy or run-tests`);
+    throw new Blocked(`${name} is reserved: written only by evidence init/raise-tier, checkpoint record, deploy, run-tests or review`);
   }
   return name;
 }

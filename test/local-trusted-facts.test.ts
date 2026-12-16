@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runHarnessScript } from '../src/ci/script.js';
 import { loadConfig } from '../src/config/load.js';
 import type { GithubClient, LabelEvent, Review } from '../src/github/client.js';
-import { codeSig, localStage, pathTime, RECORD_NAMES, verifiedAt, type Git } from '../src/local/trusted-facts.js';
+import { codeSig, localStage, pathTime, RECORD_NAMES, RECORD_PATTERNS, verifiedAt, type Git } from '../src/local/trusted-facts.js';
 
 const ID = 'issue-1';
 const EV = `factory-evidence/${ID}`;
@@ -78,8 +78,13 @@ describe('RECORD_NAMES', () => {
   it('is exactly the workflow list', () => {
     const m = /\nRECORD_NAMES='([^'\n]*)'\n/.exec(runHarnessScript('cmd'));
     expect(m).not.toBeNull();
-    expect([...RECORD_NAMES]).toEqual(m![1]!.split('|').map((s) => s.replace(/\\\./g, '.')));
-    expect([...RECORD_NAMES]).toEqual(['meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json', 'deploy.json', 'pr.md']);
+    expect(m![1]!.split('|')).toEqual([...RECORD_NAMES.map((s) => s.replace(/\./g, '\\.')), ...RECORD_PATTERNS]);
+    expect([...RECORD_NAMES]).toEqual([
+      'meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json',
+      'deploy.json', 'pr.md', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'review-findings.json', 'review-e2e.md',
+      'review-replies-input.json',
+    ]);
+    expect([...RECORD_PATTERNS]).toEqual(['review-e2e-[0-9]+\\.png']);
   });
 });
 
@@ -90,7 +95,10 @@ describe('codeSig', () => {
     const c3 = commit('odd names', { 'src/sp ace.ts': 'x', 'src/ünï.ts': 'y', [`${EV}/sub/spec.md`]: 's', 'factory-evidence/issue-2/spec.md': 'o' });
     chmodSync(join(dir, `${EV}/spec.md`), 0o755);
     const c4 = commit('exec record');
-    for (const c of [c1, c2, c3, c4]) expect(await codeSig(git, c, ID)).toBe(shell(`code_sig ${c}`));
+    const c5 = commit('review records', {
+      [`${EV}/ai-review.json`]: '{}', [`${EV}/review-e2e-12.png`]: 'p', [`${EV}/review-e2e-x.png`]: 'p', [`${EV}/review-e2e-1.pngx`]: 'p',
+    });
+    for (const c of [c1, c2, c3, c4, c5]) expect(await codeSig(git, c, ID)).toBe(shell(`code_sig ${c}`));
   });
 
   it('codeSig ignores record files but not other evidence', async () => {
