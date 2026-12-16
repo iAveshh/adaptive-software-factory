@@ -74,7 +74,7 @@ Every test that calls a model now needs its key stored again first.
 | When a run stops before a pull request exists, the reason reaches only the Actions log (seen in k2) | open |
 | Status app: a stale high-tier review can show past review; one unreadable closed pull request blocks the history figures | open, low (rulings 28, 31 of the status-app build). The "waiting for a local run shows as agent working" defect is fixed by the live board |
 | Local runs: a CI agent's own bot comment could pose as a stamp record if the change is later switched to local; includes inside `config.worktree` are not compared | open, low (parked in the local-runs build) |
-| Local Claude runs pass `--setting-sources project --strict-mcp-config`, confirmed only on Claude Code 2.1.319 | open; older versions refuse to run |
+| Local Claude runs pass `--setting-sources project --strict-mcp-config`, confirmed only on Claude Code 2.1.319 | fixed: `factory run` checks `claude --help` lists both flags and stops with a clear message if not |
 
 ### Pending: owner actions and leftovers
 
