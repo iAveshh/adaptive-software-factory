@@ -250,7 +250,7 @@ function parseAppArgs(argv: string[], options: Record<string, { type: 'string' |
 
 /** Refuses (exit 2) a request that would carry a secret value. Names nothing about the value. */
 function refuseSecret(what: string, text: string, secrets: string[]): void {
-  if (holdsSecret(text, secrets)) throw new UsageError(`the ${what} holds a secret value; the request was not sent`);
+  if (holdsSecret(text, secrets)) throw new UsageError(`the ${what} holds a secret value or a malformed %-escape; the request was not sent`);
 }
 
 /** The real path of `p` when it is inside `dir` (both resolved, symlinks followed); otherwise a usage error. */
@@ -310,6 +310,8 @@ export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: Spawn
   const fromEnv = process.env['FACTORY_PLAYWRIGHT_DIR'];
   const flag = typeof values['playwright'] === 'string' ? values['playwright'] : undefined;
   if (fromEnv && flag !== undefined && resolve(flag) !== resolve(fromEnv)) throw new UsageError('--playwright differs from FACTORY_PLAYWRIGHT_DIR');
+  // In CI the trusted step always sets it; a flag alone there would be a path the agent chose.
+  if (!fromEnv && flag !== undefined && process.env['CI']) throw new UsageError('in CI the Playwright install comes from FACTORY_PLAYWRIGHT_DIR, not --playwright');
   const pw = fromEnv || flag;
   if (!pw) throw new UsageError('--playwright <dir> (or FACTORY_PLAYWRIGHT_DIR) is required: a Playwright install outside the repository');
   let playwrightDir: string;

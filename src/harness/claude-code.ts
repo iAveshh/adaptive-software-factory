@@ -124,7 +124,11 @@ function reviewerRules(r: NonNullable<HeadlessOpts['reviewer']>): { allowed: str
   const denied = [
     ...DENIED,
     'Bash(git *)', 'Bash(git)', 'Bash(git push*)', 'Bash(git difftool*)', 'Bash(git * --no-index*)', 'Bash(git * --ext-diff*)',
-    'Bash(gh *)', 'WebFetch', 'WebSearch', ...REVIEWER_DENIED_COMMANDS.map((c) => `Bash(${c} *)`),
+    'Bash(gh *)', 'WebFetch',
+    // Shell operators inside an allowed command: a redirect could overwrite trusted code (`> .factory/factory.mjs`), a
+    // pipe, list, background or substitution could run another command. Mid-pattern `*` as in the --output rules above;
+    // UNVERIFIED(cc-operator-deny) that these match as intended. A newline cannot be expressed here.
+    'Bash(*>*)', 'Bash(*<*)', 'Bash(*|*)', 'Bash(*;*)', 'Bash(*&*)', 'Bash(*`*)', 'Bash(*$(*)', 'Bash(*$*)', 'WebSearch', ...REVIEWER_DENIED_COMMANDS.map((c) => `Bash(${c} *)`),
   ];
   return { allowed, denied };
 }

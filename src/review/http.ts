@@ -112,15 +112,16 @@ export async function httpRequest(o: {
 }
 
 /**
- * True when `text` holds a secret value, as is or percent-decoded. The wrappers refuse such a request before it goes
- * out: a prompt-injected reviewer must not send the credential even to the app.
+ * True when `text` holds a secret value, as is or percent-decoded, or cannot be percent-decoded (a malformed escape
+ * could hide one from the check). The wrappers refuse such a request before it goes out: a prompt-injected reviewer
+ * must not send the credential even to the app.
  */
 export function holdsSecret(text: string, secrets: string[]): boolean {
-  let decoded = text;
+  let decoded: string;
   try {
     decoded = decodeURIComponent(text);
   } catch {
-    /* not percent-encoded */
+    return true;
   }
   return secrets.some((v) => v !== '' && (text.includes(v) || decoded.includes(v)));
 }
@@ -132,34 +133,52 @@ export function screenshotPath(n: number): string {
 
 /**
  * The browser's route guard: a request or navigation may go out only to `origin` (data:, blob: of the origin and
- * about: stay in the page). Self-contained: its source is embedded in SCREENSHOT_SCRIPT.
+ * about: stay in the page), and a redirect response (`status` 3xx) is let through only when its `location`, resolved
+ * against `url`, stays on the origin too. Self-contained (no outside names): its source is embedded in SCREENSHOT_SCRIPT.
  */
+export function hopAllowed(url: string, origin: string, status?: number, location?: string): boolean {
+  const ok = (target: string, base?: string): boolean => {
+    let u;
+    try {
+      u = base === undefined ? new URL(target) : new URL(target, base);
+    } catch {
+      return false;
+    }
+    if (u.protocol === 'data:' || u.protocol === 'about:') return true;
+    return u.origin === origin;
+  };
+  if (!ok(url)) return false;
+  if (status !== undefined && status >= 300 && status < 400 && location !== undefined) return ok(location, url);
+  return true;
+}
+
+/** Whether a request to `url` may go out (hopAllowed without a response). */
 export function routeAllowed(url: string, origin: string): boolean {
-  let u;
-  try {
-    u = new URL(url);
-  } catch {
-    return false;
-  }
-  if (u.protocol === 'data:' || u.protocol === 'about:') return true;
-  return u.origin === origin;
+  return hopAllowed(url, origin);
 }
 
 /**
  * The screenshot driver, run as `node -e` with argv [playwright dir, url, origin, out]. It loads Playwright from the
- * trusted install outside the repository, aborts every request and navigation that leaves the origin (service workers
- * blocked, so none bypasses the route), and saves a full-page screenshot.
+ * trusted install outside the repository, aborts every request and navigation that leaves the origin and every redirect
+ * whose Location leaves it (service workers blocked, so none bypasses the route), and saves a full-page screenshot.
  * UNVERIFIED(pw-websocket): WebSocket connections are not covered by `context.route`.
  */
 export const SCREENSHOT_SCRIPT = `"use strict";
 const [dir, url, origin, out] = process.argv.slice(1);
-const routeAllowed = ${routeAllowed.toString()};
+const hopAllowed = ${hopAllowed.toString()};
 const { chromium } = require(dir);
 (async () => {
   const browser = await chromium.launch();
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
-    await context.route("**/*", (route) => (routeAllowed(route.request().url(), origin) ? route.continue() : route.abort()));
+    await context.route("**/*", async (route) => {
+      const u = route.request().url();
+      if (!hopAllowed(u, origin)) return route.abort();
+      // Fetched here without following redirects, so an off-origin Location is refused before the browser sees it.
+      const res = await route.fetch({ maxRedirects: 0 });
+      if (!hopAllowed(u, origin, res.status(), res.headers()["location"])) return route.abort();
+      return route.fulfill({ response: res });
+    });
     const page = await context.newPage();
     await page.goto(url, { waitUntil: "load", timeout: 60000 });
     await page.screenshot({ path: out, fullPage: true });

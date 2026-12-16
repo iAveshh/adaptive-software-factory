@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import {
-  holdsSecret, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, routeAllowed, runScreenshot,
+  holdsSecret, hopAllowed, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, routeAllowed, runScreenshot,
   SCREENSHOT_SCRIPT, screenshotArgv, type SpawnLike,
 } from '../src/review/http.js';
 import { main } from '../src/cli/main.js';
@@ -104,6 +104,8 @@ describe('holdsSecret', () => {
     expect(holdsSecret('/x?k=sk-SEEDED-1234', ['sk-SEEDED-1234'])).toBe(true);
     expect(holdsSecret('/x?k=sk%2DSEEDED%2D1234', ['sk-SEEDED-1234'])).toBe(true);
     expect(holdsSecret('/x', ['sk-SEEDED-1234'])).toBe(false);
+    // A malformed escape cannot be checked, so it counts as holding one.
+    expect(holdsSecret('/x?k=%2Dsk&z=%', ['sk-SEEDED-1234'])).toBe(true);
   });
 });
 
@@ -115,14 +117,26 @@ describe('screenshot driver', () => {
       expect(routeAllowed(u, ORIGIN), u).toBe(false);
   });
 
-  it('the script embeds the guard, blocks service workers and aborts what the guard refuses', () => {
-    expect(SCREENSHOT_SCRIPT).toContain(`const routeAllowed = ${routeAllowed.toString()}`);
+  it('a redirect is let through only when its Location stays on the origin', () => {
+    expect(hopAllowed('http://localhost:8787/a', ORIGIN, 302, '/b')).toBe(true);
+    expect(hopAllowed('http://localhost:8787/a', ORIGIN, 301, 'http://localhost:8787/c')).toBe(true);
+    for (const loc of ['http://evil.com/steal', '//evil.com/x', 'https://localhost:8787/', 'http://localhost:8788/', 'http://[bad'])
+      expect(hopAllowed('http://localhost:8787/a', ORIGIN, 302, loc), loc).toBe(false);
+    expect(hopAllowed('http://localhost:8787/a', ORIGIN, 200, 'http://evil.com/')).toBe(true); // not a redirect
+    expect(hopAllowed('http://evil.com/a', ORIGIN, 200)).toBe(false);
+  });
+
+  it('the script embeds the guard, blocks service workers, fetches without redirects and aborts what the guard refuses', () => {
+    expect(SCREENSHOT_SCRIPT).toContain(`const hopAllowed = ${hopAllowed.toString()}`);
     expect(SCREENSHOT_SCRIPT).toContain('serviceWorkers: "block"');
+    expect(SCREENSHOT_SCRIPT).toContain('route.fetch({ maxRedirects: 0 })');
+    expect(SCREENSHOT_SCRIPT).toContain('res.headers()["location"]');
     expect(SCREENSHOT_SCRIPT).toContain('route.abort()');
-    // The embedded guard is runnable on its own.
-    const guard = new Function(`return (${routeAllowed.toString()})`)() as typeof routeAllowed;
+    // The embedded guard is runnable on its own (it names nothing outside itself).
+    const guard = new Function(`return (${hopAllowed.toString()})`)() as typeof hopAllowed;
     expect(guard('http://evil.com/', ORIGIN)).toBe(false);
     expect(guard('http://localhost:8787/a', ORIGIN)).toBe(true);
+    expect(guard('http://localhost:8787/a', ORIGIN, 302, 'http://evil.com/')).toBe(false);
   });
 
   it('builds the argv: this node, the script, the Playwright dir, the URL, the origin and a numbered path', () => {
@@ -157,6 +171,7 @@ describe('factory review http / screenshot CLI', () => {
   let pwDir = '';
   const cwd = process.cwd();
   const SEEDED = 'sk-SEEDED-SECRET-VALUE';
+  let ciBefore: string | undefined;
   const useConfig = (e2e: unknown): void => {
     writeFileSync(join(dir, 'factory.yaml'), JSON.stringify({ ...base, aiReview: { enabled: true, e2e } }));
   };
@@ -170,11 +185,14 @@ describe('factory review http / screenshot CLI', () => {
     writeFileSync(join(dir, 'factory-work/review/other.json'), '{}');
     process.chdir(dir);
     process.env['REVIEW_TEST_TOKEN'] = SEEDED;
+    ciBefore = process.env['CI'];
+    delete process.env['CI'];
   });
   afterAll(() => {
     process.chdir(cwd);
     delete process.env['REVIEW_TEST_TOKEN'];
     delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+    if (ciBefore !== undefined) process.env['CI'] = ciBefore;
     rmSync(dir, { recursive: true, force: true });
     rmSync(pwDir, { recursive: true, force: true });
   });
@@ -216,6 +234,7 @@ describe('factory review http / screenshot CLI', () => {
     const http = (...a: string[]) => reviewHttp(a, { fetchImpl: noFetch }).catch((e: Error) => (e.name === 'UsageError' ? 2 : 1));
     expect(await http('GET', `/x?k=${SEEDED}`)).toBe(2);
     expect(await http('GET', `/x?k=${encodeURIComponent(SEEDED).replace(/-/g, '%2D')}`)).toBe(2);
+    expect(await http('GET', '/x?k=%2Dsk&z=%')).toBe(2);
     expect(await http('GET', '/x', '--header', `Authorization: Bearer ${SEEDED}`)).toBe(2);
     expect(await http('POST', '/x', '--data-file', 'factory-work/review/data/secret.json')).toBe(2);
     expect(noFetch).not.toHaveBeenCalled();
@@ -242,6 +261,22 @@ describe('factory review http / screenshot CLI', () => {
     } finally {
       delete process.env['FACTORY_PLAYWRIGHT_DIR'];
     }
+  });
+
+  it('in CI, a --playwright flag without FACTORY_PLAYWRIGHT_DIR is refused', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:8787/', use: ['browser'] });
+    const spawnImpl = vi.fn(() => stubChild(0));
+    process.env['CI'] = 'true';
+    try {
+      await expect(reviewScreenshot(['/', '1', '--playwright', pwDir], { spawnImpl })).rejects.toThrow(/FACTORY_PLAYWRIGHT_DIR/);
+      process.env['FACTORY_PLAYWRIGHT_DIR'] = pwDir;
+      expect(await reviewScreenshot(['/', '1'], { spawnImpl })).toBe(0);
+    } finally {
+      delete process.env['CI'];
+      delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+    }
+    expect(spawnImpl).toHaveBeenCalledTimes(1);
   });
 
   it('screenshot runs the stubbed driver with the trusted Playwright and prints the saved path', async () => {

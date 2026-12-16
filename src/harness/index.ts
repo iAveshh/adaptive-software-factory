@@ -17,9 +17,10 @@ export const IMPLEMENTED_HARNESSES = ['claude-code', 'copilot', 'opencode'] as c
 
 /**
  * Harnesses whose adapter has the reviewer allowance (`HeadlessOpts.reviewer`). OpenCode has none: its support is being
- * removed (owner decision), and its adapter would ignore `reviewer` and give the builder's allowance.
+ * removed (owner decision), and its adapter would ignore `reviewer` and give the builder's allowance. Copilot has none:
+ * it documents no path-scoped read deny, so its reviewer could read /proc/self/environ (the credential).
  */
-export const REVIEWER_HARNESSES = ['claude-code', 'copilot'] as const satisfies readonly Harness[];
+export const REVIEWER_HARNESSES = ['claude-code'] as const satisfies readonly Harness[];
 
 /** Whether the reviewer's HTTP tool use can be limited to the `ready` host (needed for `aiReview.e2e.use: [api]`). */
 export function reviewerCanLimitHttp(h: Harness): boolean {

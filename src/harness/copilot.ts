@@ -1,7 +1,7 @@
 import { EXACT_SEMVER, type AgentEntry } from '../config/schema.js';
-import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI, oneSecret, REVIEW_DIR, REVIEW_OUTPUT_FILES, REVIEW_REQUEST_FILE, REVIEWER_CLI_SUBCOMMANDS, REVIEWER_DENIED_COMMANDS, reviewerHost } from './claude-code.js';
+import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI, oneSecret } from './claude-code.js';
 import { parseJsonLines } from './jsonl.js';
-import type { HarnessAdapter, HeadlessOpts, InstallFile } from './types.js';
+import type { HarnessAdapter, InstallFile } from './types.js';
 
 /**
  * GitHub Copilot CLI adapter. Source: docs/harness-research/copilot.md (official docs, retrieved 2026-12-09).
@@ -53,28 +53,6 @@ const DENIED = [
   'shell(git commit --amend:*)', 'shell(git checkout --:*)', 'shell(git push --delete:*)',
   'shell(git switch -c:*)', 'shell(git checkout -b:*)', 'shell(git switch --create:*)',
 ];
-
-/**
- * The AI reviewer's allowance (stage ai-review): read, writes to the three review output files and the one request body
- * file only (`write(<path>)` is documented as a suffix match, so they are named in full; screenshots are written by the
- * CLI, not a tool), and the two reviewer CLI wrappers, which pin every request to the ready origin. No raw curl or
- * browser, and no git (`git diff` admits `difftool -x` and `--no-index`); the factory writes the diff to a file.
- * The builder's lists above are not used.
- */
-function reviewerRules(r: NonNullable<HeadlessOpts['reviewer']>): { allowed: string[]; denied: string[] } {
-  if (r.host !== undefined) reviewerHost(r.host);
-  const allowed = [
-    'read',
-    ...[...REVIEW_OUTPUT_FILES, REVIEW_REQUEST_FILE].map((f) => `write(${REVIEW_DIR}/${f})`),
-    ...REVIEWER_CLI_SUBCOMMANDS.map((c) => `shell(${FACTORY_CLI} ${c}:*)`),
-  ];
-  const denied = [
-    ...DENIED,
-    'shell(git:*)', 'shell(git push:*)', 'shell(git diff:*)', 'shell(git difftool:*)', 'shell(git show:*)', 'shell(gh:*)',
-    ...REVIEWER_DENIED_COMMANDS.map((c) => `shell(${c}:*)`),
-  ];
-  return { allowed, denied };
-}
 
 /** Variables the Copilot CLI redacts from its output without being asked (research: "Tokens redacted"). */
 const REDACTED_BY_DEFAULT = ['GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN'];
@@ -154,15 +132,12 @@ export const copilotAdapter: HarnessAdapter = {
 
   headless(prompt, opts) {
     // A local run: no push and no gh (it would act with the member's own login, which can add approval labels).
-    let allowed: string[];
-    let denied: string[];
-    if (opts.reviewer) {
-      ({ allowed, denied } = reviewerRules(opts.reviewer));
-    } else {
-      const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW && !r.startsWith('shell(gh ')) : BASE_ALLOWED;
-      denied = opts.local ? [...DENIED, 'shell(git push:*)', 'shell(gh:*)'] : DENIED;
-      allowed = [...base, ...(opts.allowedShellPrefixes ?? []).map((p) => `shell(${validatePrefix(p)}:*)`)];
-    }
+    // No reviewer mode: Copilot documents no path-scoped read deny (only `read`, and `write(<path>)` as a suffix match),
+    // so a reviewer could read /proc/self/environ, which holds the agent credential.
+    if (opts.reviewer) throw new Error('copilot has no reviewer allowance: it cannot deny reads of /proc or ~/.ssh');
+    const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW && !r.startsWith('shell(gh ')) : BASE_ALLOWED;
+    const denied = opts.local ? [...DENIED, 'shell(git push:*)', 'shell(gh:*)'] : DENIED;
+    const allowed = [...base, ...(opts.allowedShellPrefixes ?? []).map((p) => `shell(${validatePrefix(p)}:*)`)];
     // `--trust-folder` is deliberately NOT passed: it would admit workspace hooks, MCP servers and plugins, which
     // the agent can write. No max-turns or budget flag is documented (UNVERIFIED(cp-no-budget-flag)), so none is passed; the workflow's
     // `timeout` bounds a run. No credential is ever placed in args or env here: the workflow supplies the sign-in

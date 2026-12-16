@@ -28,6 +28,8 @@ export async function harnessArgsCmd(argv: string[]): Promise<number> {
   if (stage !== 'ai-review') throw new UsageError(`--stage must be ai-review, not ${JSON.stringify(stage)}`);
   const h = required(v, 'harness');
   if (!(REVIEWER_HARNESSES as readonly string[]).includes(h)) throw new Error(`harness ${h} has no reviewer allowance`);
+  const secretEnvVars = (v['secret-env'] as string[] | undefined) ?? [];
+  for (const n of secretEnvVars) if (!/^[A-Z][A-Z0-9_]*$/.test(n)) throw new UsageError(`invalid --secret-env ${JSON.stringify(n)}`);
   const cfg = config(v);
   const adapter = getAdapter(h as Harness);
   const model = cfg.aiReview.model ?? cfg.agents?.find((a) => a.harness === h)?.model;
@@ -36,7 +38,7 @@ export async function harnessArgsCmd(argv: string[]): Promise<number> {
     advisorEnabled: cfg.advisor.enabled && adapter.advisor === 'native',
     ...(model === undefined ? {} : { model }),
     // Names (never values) of the variables holding the agent credential, for a harness that redacts by name.
-    secretEnvVars: (v['secret-env'] as string[] | undefined) ?? [],
+    secretEnvVars,
     reviewer: { ...(typeof v['host'] === 'string' ? { host: v['host'] } : {}), browser: v['browser'] === true },
   });
   process.stdout.write(JSON.stringify(out) + '\n');
