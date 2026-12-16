@@ -702,7 +702,7 @@ FORMAT_NOTE=${note}
 skill=factory-plan; ID=issue-1; stage=draft-plan; PR='12'; TIER=high; FACTS='${JSON.stringify(facts)}'
 ${prompt}
 printf '%s' "$FACTORY_PROMPT"`);
-    expect(withNote).toContain('the factory formats the files this change touches');
+    expect(withNote).toContain("the factory formats the change's files");
     expect(stagePrompt({ ...o, pr: 12, local: false, format: true })).toBe(withNote);
     expect(stagePrompt({ ...o, pr: 12, local: false, format: false })).toBe(shellText('12'));
   });

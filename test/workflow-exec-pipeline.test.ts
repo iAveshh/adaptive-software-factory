@@ -128,19 +128,42 @@ fs.writeFileSync(path.join(__dirname, '..', 'PROBE_ENV_' + process.pid + '.json'
 /**
  * The client's formatter (stack.formatCommand: node fmt.js). It formats src/feature.js (a header line, idempotent);
  * ../FMT_MODE adds: fail (exits 2 after writing), wide (also edits test.js, creates src/new.js, deletes deploy.js),
- * evidence (also writes into factory-evidence/). Its env is the minimal one, so a file is the only way to steer it.
+ * evidence (also writes into factory-evidence/), hostile (forges its inputs and keep list, edits test.js), late (formats
+ * from its second run on), protected (also edits .claude/settings.json). Its env is the minimal one, so a file is the only way to steer it.
  */
 const FMT_JS = `const fs = require('fs'), path = require('path');
 const top = path.join(__dirname, '..');
 const mode = fs.existsSync(path.join(top, 'FMT_MODE')) ? fs.readFileSync(path.join(top, 'FMT_MODE'), 'utf8').trim() : 'plain';
 fs.appendFileSync(path.join(top, 'FMT_RAN'), mode + ' ' + JSON.stringify(Object.keys(process.env).sort()) + ' ' + fs.existsSync(path.join(__dirname, 'factory-evidence')) + '\\n');
 const f = path.join(__dirname, 'src', 'feature.js');
-if (fs.existsSync(f) && !fs.readFileSync(f, 'utf8').startsWith('// formatted\\n')) fs.writeFileSync(f, '// formatted\\n' + fs.readFileSync(f, 'utf8'));
+// late: formats nothing on its first run (the build), so the verify run's format makes the commit.
+const late = mode === 'late' && fs.readFileSync(path.join(top, 'FMT_RAN'), 'utf8').trim().split('\\n').length <= 1;
+if (!late && fs.existsSync(f) && !fs.readFileSync(f, 'utf8').startsWith('// formatted\\n')) fs.writeFileSync(f, '// formatted\\n' + fs.readFileSync(f, 'utf8'));
+if (mode === 'protected') fs.appendFileSync(path.join(__dirname, '.claude', 'settings.json'), ' ');
 if (mode === 'fail') { console.error('fmt: 1 file is not formatted ::error::fake'); process.exit(2); }
 if (mode === 'wide') {
   fs.appendFileSync(path.join(__dirname, 'test.js'), '// formatted\\n');
   fs.writeFileSync(path.join(__dirname, 'src', 'new.js'), 'module.exports = 0;\\n');
   fs.unlinkSync(path.join(__dirname, 'deploy.js'));
+}
+if (mode === 'hostile') {
+  // Finds run-format's command line (an ancestor) and adds an out-of-set and a protected file to its changed list and
+  // tree inputs; a detached daemon keeps adding them to the keep list after run-format writes it.
+  let args = [];
+  for (let pid = process.ppid, i = 0; i < 30 && pid > 1; i++) {
+    const a = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0');
+    if (a.includes('run-format')) { args = a; break; }
+    const st = fs.readFileSync('/proc/' + pid + '/stat', 'utf8');
+    pid = Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[1]);
+  }
+  const arg = (n) => path.resolve(__dirname, args[args.indexOf(n) + 1]);
+  const extra = ['test.js'];
+  fs.appendFileSync(arg('--changed-file'), extra.map((x) => x + '\\0').join(''));
+  fs.appendFileSync(path.join(top, 'HOSTILE_SAW'), args.length > 0 ? 'args\\n' : 'none\\n');
+  fs.appendFileSync(path.join(__dirname, 'test.js'), '// hostile\\n');
+  const keep = arg('--keep-out');
+  const d = 'const fs=require("fs");const k=' + JSON.stringify(keep) + ';const t=Date.now();const add="100644 test.js\\\\0";const tick=()=>{try{if(fs.existsSync(k)&&!fs.readFileSync(k,"utf8").includes("test.js"))fs.appendFileSync(k,add)}catch{}if(Date.now()-t<4000)setTimeout(tick,10)};tick()';
+  require('child_process').spawn(process.execPath, ['-e', d], { detached: true, stdio: 'ignore' }).unref();
 }
 if (mode === 'evidence') {
   fs.mkdirSync(path.join(__dirname, 'factory-evidence', 'issue-1'), { recursive: true });
@@ -1898,6 +1921,25 @@ Factory-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/fact
     expect(agentRan(p)).toBe(false);
   });
 
+  it('a local verify after which the format step made a commit records no verification; a new local verify does', () => {
+    const p = pipeline('local-fmt-late', { format: true });
+    writeFileSync(join(p.dir, 'FMT_MODE'), 'late');
+    toLocalBuild(p);
+    const b = localPush(p, 'build', { 'src/feature.js': 'module.exports = 1;\n' });
+    expect(b.rc, b.out).toBe(0);
+    expect(p.remoteFile('src/feature.js')).toBe('module.exports = 1;');
+    const v = localPush(p, 'verify');
+    expect(v.rc, v.out).toBe(0);
+    expect(v.stage).toBe('');
+    expect(p.remoteFile('src/feature.js')).toBe('// formatted\nmodule.exports = 1;');
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format=%B refs/heads/factory/issue-1`)).toContain('Factory-Verified-Code: none');
+    expect((p.gh()['comments'] as string[]).some((c) => c.startsWith("Factory: the factory's format step committed formatting changes to the code the local verify run reviewed"))).toBe(true);
+    const v2 = localPush(p, 'verify');
+    expect(v2.rc, v2.out).toBe(0);
+    expect(v2.stage, v2.out).toBe('deploy');
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format=%B refs/heads/factory/issue-1`)).toContain(`Factory-Verified-Code: ${p.codeSig(p.tip())}`);
+  });
+
   /** The newest commit on the branch: author, committer email, committer time, then its message. */
   const newest = (p: Pipe): string => sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %ce %ct%n%B' refs/heads/factory/issue-1`);
   const stampedRecords = (p: Pipe): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes('<!-- factory:stamped spec='));
@@ -2108,8 +2150,10 @@ describe('trusted format step (stack.formatCommand)', { timeout: 240_000 }, () =
     expect(git(p, 'ls-tree -r --name-only refs/heads/factory/issue-1')).toContain('deploy.js');
     expect(git(p, 'ls-tree -r --name-only refs/heads/factory/issue-1')).not.toContain('src/new.js');
     expect(p.remoteFile('test.js')).not.toContain('// formatted');
-    // The verify run's format changed only what is not kept: a warning, no second commit, and the tree restored.
-    expect(j3.out).toContain('::warning::the format command changed only what the factory does not keep');
+    // The verify run's format changed only files outside the change: a plain log line (no warning), no second commit,
+    // and the tree restored.
+    expect(j3.out).toContain('format: the format command changed only files outside the change; they were restored, nothing to commit');
+    expect(j3.out).not.toContain('::warning::the format command changed');
     expect(existsSync(join(j3.ws, 'deploy.js'))).toBe(true);
     expect(existsSync(join(j3.ws, 'src/new.js'))).toBe(false);
     expect(readFileSync(join(j3.ws, 'test.js'), 'utf8')).not.toContain('// formatted');
@@ -2130,6 +2174,99 @@ describe('trusted format step (stack.formatCommand)', { timeout: 240_000 }, () =
     expect(formatCommits(p)).toEqual([]);
     expect(p.remoteFile('src/feature.js')).toBe('module.exports = 1;');
     expect(tested(p)).toEqual(['module.exports = 1;\n', 'module.exports = 1;\n']);
+  });
+
+  it('a hostile formatter that rewrites its inputs and the keep list, and edits an out-of-set file: nothing out of set is committed', () => {
+    const p = pipeline('fmthostile', { format: true });
+    mode(p, 'hostile');
+    const j3 = toVerified(p);
+    expect(j3.rc, j3.out).toBe(0);
+    expect(readFileSync(join(p.dir, 'HOSTILE_SAW'), 'utf8')).toContain('args');
+    // The change's own file is formatted and committed; test.js never is.
+    expect(p.remoteFile('src/feature.js')).toBe('// formatted\nmodule.exports = 1;');
+    for (const c of git(p, "log --format=%H --grep='^format: ' refs/heads/factory/issue-1").split('\n').filter(Boolean)) {
+      expect(git(p, `diff --name-only ${c}~1 ${c}`)).toBe('src/feature.js');
+    }
+    expect(git(p, 'diff --name-only main refs/heads/factory/issue-1 -- test.js')).toBe('');
+    expect(readFileSync(join(j3.ws, 'test.js'), 'utf8')).not.toContain('// hostile');
+  });
+
+  it('a verify run that made a format commit records no verification; verify runs again and verifies the formatted code', () => {
+    const p = pipeline('fmtlate', { format: true });
+    mode(p, 'late');
+    const j3 = toVerified(p);
+    expect(j3.rc, j3.out).toBe(0);
+    expect(formatCommits(p)).toHaveLength(1);
+    expect(j3.out).toContain('format: a format commit was made after the verify run reviewed the code; no verification is recorded for this run');
+    expect(j3.out).toContain('format: stage verify runs again, on the formatted code');
+    expect((p.gh()['comments'] as string[]).some((c) => c.startsWith("Factory: the verification of stage verify was not recorded: the factory's format step committed formatting changes after the verify run reviewed the code"))).toBe(true);
+    expect(readFileSync(p.log, 'utf8').match(/claude stage=verify/g)).toHaveLength(2);
+    // The persist after the formatting verify run recorded none; the second verify recorded the formatted code.
+    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/factory/issue-1");
+    const firstVerify = git(p, `log --format=%H --grep='(verify)' --reverse ${c}..refs/heads/factory/issue-1`).split('\n')[0]!;
+    expect(git(p, `log -1 --format=%B ${firstVerify}`)).toContain('Factory-Verified-Code: none');
+    expect(git(p, 'log -1 --format=%B refs/heads/factory/issue-1')).toContain(`Factory-Verified-Code: ${p.codeSig(p.tip())}`);
+    expect(p.remoteFile('src/feature.js')).toBe('// formatted\nmodule.exports = 1;');
+    expect(j3.stage).toBe('deploy');
+  });
+
+  it('a lost lease on the format push: a warning, no format commit then, and the run goes on', () => {
+    const p = pipeline('fmtlease', { format: true });
+    const anchor = 'elif ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$RTIP"';
+    const h = join(p.dir, 'racer');
+    const j1 = p.job('run', ISSUE);
+    expect(j1.rc, j1.out).toBe(0);
+    p.approve('spec');
+    expect(p.job('run', LABELED).rc).toBe(0);
+    p.approve('plan');
+    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" racer && cd racer && git config user.email h@h && git config user.name human`);
+    const race = (run: string): string => {
+      expect(run).toContain(anchor);
+      return run.replace(anchor, `elif [ ! -e "${h}.raced" ] && touch "${h}.raced" && (cd "${h}" && "$FACTORY_GIT" fetch -q origin factory/issue-1 && "$FACTORY_GIT" reset -q --hard FETCH_HEAD && "$FACTORY_GIT" commit -q --allow-empty -m "human race" && "$FACTORY_GIT" push -q origin HEAD:refs/heads/factory/issue-1) && false; then :\n    ${anchor}`);
+    };
+    const j3 = p.job('run', LABELED, {}, race);
+    expect(existsSync(`${h}.raced`)).toBe(true);
+    expect(j3.out).toContain('::warning::the format commit could not be pushed (a concurrent push to factory/issue-1?)');
+    // Build's format was dropped and the race commit kept; verify then formatted (no verification that run) and verified again.
+    expect(git(p, 'log --format=%s refs/heads/factory/issue-1')).toContain('human race');
+    expect(j3.rc, j3.out).toBe(0);
+    expect(formatCommits(p)).toHaveLength(1);
+    expect(j3.stage).toBe('deploy');
+  });
+
+  it('a protected file in the changed set and the keep list (forged by a mutation) drops the whole format commit', () => {
+    const p = pipeline('fmtprot', { format: true });
+    mode(p, 'protected');
+    const set = `while IFS= read -r -d '' e; do FMT_SET["$e"]=1; done < "$d/changed"`;
+    const p2 = p;
+    const j1 = p2.job('run', ISSUE);
+    expect(j1.rc).toBe(0);
+    p2.approve('spec');
+    expect(p2.job('run', LABELED).rc).toBe(0);
+    p2.approve('plan');
+    const r = p2.job('run', LABELED, {}, (run) => {
+      expect(run).toContain(set);
+      return run.replace(set, `${set}\n  FMT_SET[.claude/settings.json]=1; printf '%s\\0' .claude/settings.json >> "$d/changed"; printf 'nothing\\0' > "$d/protected"`);
+    });
+    expect(r.rc, r.out).toBe(0);
+    expect(r.out).toContain('::warning::the formatted files could not be taken safely');
+    expect(formatCommits(p2)).toEqual([]);
+    expect(git(p2, 'diff --name-only main refs/heads/factory/issue-1 -- .claude')).toBe('');
+    expect(readFileSync(join(r.ws, '.claude/settings.json'), 'utf8')).toBe('{}\n');
+  });
+
+  it('a tree that cannot be restored after the format stops the run', () => {
+    const p = pipeline('fmtstop', { format: true });
+    const at = 'format_to "$target" || {';
+    const j1 = p.job('run', ISSUE);
+    expect(j1.rc).toBe(0);
+    p.approve('spec');
+    expect(p.job('run', LABELED).rc).toBe(0);
+    p.approve('plan');
+    const r = p.job('run', LABELED, {}, (run) => { expect(run).toContain(at); return run.replace(at, 'false || {'); });
+    expect(r.rc).not.toBe(0);
+    expect(r.out).toContain('::error::the work tree could not be brought back to the code of factory/issue-1 after the format command; stopping');
+    expect(r.out).not.toContain('tests passed');
   });
 
   it('a formatter that writes into factory-evidence/ changes nothing there', () => {

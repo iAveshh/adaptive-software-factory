@@ -26,7 +26,7 @@ export function promptText(p: PromptParts): string {
  * The prompt's last sentence when stack.formatCommand is set: the workflow's trusted format step formats the change's
  * files after the build and verify runs. It names no command (the agent may not run it).
  */
-export const FORMAT_NOTE = ' Formatting: after the build and verify runs the factory formats the files this change touches with the configured format command, so do not plan a formatting step and do not report formatting as unchecked.';
+export const FORMAT_NOTE = " Formatting: the factory formats the change's files after the build and verify runs; do not plan a formatting step, and do not list formatting as unverified.";
 
 /** The project commands as the prompt lists them (each JSON-quoted, comma-separated), as the workflow's PROJECT_COMMANDS. */
 export function projectCommandsText(commands: readonly string[]): string {

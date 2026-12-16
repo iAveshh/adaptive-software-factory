@@ -449,7 +449,10 @@ if (/["`\\]/.test(SHELL_PROMPT)) throw new Error('the stage prompt may not hold 
  * stages right after sync_to_pushed, before tested_code and the trusted tests, in CI runs and in the CI part of local
  * runs; never in the deploy job. The trusted run-format runs the formatter the way trusted_tests runs the tests
  * (minimal environment, no token, the evidence folder hidden, a timeout; its output goes to the log only, never to a
- * comment) and lists the files to keep (src/cli/run-format.ts, selectFormatted). Those go on the branch as ONE
+ * comment) and lists the files to keep (src/cli/run-format.ts, selectFormatted). The files it can write are not trusted:
+ * the shell checks every kept path again, and the tree may differ from the tip only in FMT_SET (read into memory
+ * before the formatter runs) and outside PROTECTED. A verify run that made a format commit records no verification
+ * (owner's ruling). Those go on the branch as ONE
  * factory-bot commit: blobs hashed from the work tree into the fresh repo, on top of the tip, pushed with a lease on it.
  * Everything else the formatter did is restored to the tip (untracked files too; ignored ones stay, as after the tests).
  * A failure (the command, nothing safe to keep, the commit or the push): one warning, no commit, the tree restored, and
@@ -458,16 +461,55 @@ if (/["`\\]/.test(SHELL_PROMPT)) throw new Error('the stage prompt may not hold 
  * committed.
  */
 const TRUSTED_FORMAT = `FMT_STOP="the work tree could not be brought back to the code of factory/$ID after the format command; stopping (an unknown tree is never tested or committed)"
+# FMT_SET: the change's files (BASE_SHA...tip, factory-evidence/ excluded), read from the fresh repo into shell memory
+# BEFORE the formatter runs, so nothing it writes can widen it. FMT_COMMITTED=1 when this call pushed a format commit.
+declare -A FMT_SET=()
+FMT_COMMITTED=""
+FMT_AGAIN=""
 # Work tree := commit $1 (in $FR) outside factory-evidence/: tracked files written first (a restored .gitignore then
-# decides what is ignored), untracked, non-ignored files removed; then it must equal $1.
+# decides what is ignored), then untracked, non-ignored files made writable (real folders and files only) and removed,
+# nested repositories too; then it must equal $1.
 format_to() {
-  local idx
+  local idx f p
   idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index" || return 1
+  f="$(mktemp "$RUNNER_TEMP/fmtu.XXXXXX")" || return 1
   GIT_INDEX_FILE="$idx" fgit read-tree "$1" || return 1
   GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit ls-files -z -- . ':(exclude)factory-evidence' \\
     | GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit checkout-index -f -q -z --stdin || return 1
-  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit clean -fdq -- . ':(exclude)factory-evidence' || return 1
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit ls-files -z --others --exclude-standard --directory -- . ':(exclude)factory-evidence' > "$f" || return 1
+  while IFS= read -r -d '' p; do
+    find -P "./\${p%/}" \\( -type d -o -type f \\) -exec chmod u+rwX {} + 2> /dev/null || true
+  done < "$f"
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit clean -ffdq -- . ':(exclude)factory-evidence' || return 1
   worktree_code_is "$1"
+}
+# 0 when every path that tree $1 changes against the tip is one of the change's files (FMT_SET); 1 otherwise or unreadable.
+format_in_set() {
+  local f p
+  f="$(mktemp "$RUNNER_TEMP/fmtd.XXXXXX")" || return 1
+  fgit diff --name-only --no-renames -z "$RTIP" "$1" > "$f" || return 1
+  while IFS= read -r -d '' p; do
+    [ -n "\${FMT_SET[$p]+x}" ] || return 1
+  done < "$f"
+}
+# 0 when the formatter changed (or the work tree cannot show whether it changed) one of the change's files.
+format_touched_set() {
+  local idx f p
+  idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index" || return 0
+  f="$(mktemp "$RUNNER_TEMP/fmtw.XXXXXX")" || return 0
+  GIT_INDEX_FILE="$idx" fgit read-tree "$RTIP" || return 0
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit update-index -q --refresh > /dev/null || true
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit diff-files --name-only -z -- . ':(exclude)factory-evidence' > "$f" || return 0
+  while IFS= read -r -d '' p; do
+    [ -z "\${FMT_SET[$p]+x}" ] || return 0
+  done < "$f"
+  return 1
+}
+# The run loop lets a verify that made a format commit run once more (on the formatted code) instead of stopping.
+fmt_reverify() {
+  [ "$STAGE" = verify ] && [ "$FMT_AGAIN" = 1 ] || return 1
+  FMT_AGAIN=used
+  echo "format: stage verify runs again, on the formatted code"
 }
 # One kept file ($1 mode, $2 path) into the index $3: the tip holds a regular file of that mode there, and the work tree a
 # regular file with no symlink on the way and the same exec bit. 1 when it does not qualify (dropped), 2 on a git error.
@@ -482,6 +524,8 @@ format_take() {
 }
 trusted_format() {
   local d rc=0 target="$RTIP" idx tree commit e m ok=1 r
+  FMT_COMMITTED=""
+  FMT_SET=()
   d="$(mktemp -d "$RUNNER_TEMP/fmt.XXXXXX")" || { echo "::warning::the format step was skipped: no temporary folder"; return 0; }
   printf '%s\\0' "\${PROTECTED[@]}" > "$d/protected"
   if ! { fgit cat-file -e "$BASE_SHA^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA"; } \\
@@ -490,6 +534,7 @@ trusted_format() {
     echo "::warning::the format step was skipped: the files of the change could not be read from factory/$ID"
     return 0
   fi
+  while IFS= read -r -d '' e; do FMT_SET["$e"]=1; done < "$d/changed"
   if ! hide_evidence; then
     echo "::warning::the format step was skipped: the evidence folder could not be hidden"
     unhide_evidence || exit 1
@@ -514,11 +559,17 @@ trusted_format() {
       format_take "\${e%% *}" "\${e#* }" "$idx" || r=$?
       if [ "$r" -eq 2 ]; then ok=""; fi
     done < "$d/keep"
-    # The tree may differ from the tip only outside the protected paths and the factory's folders.
-    if [ -z "$ok" ] || ! tree="$(GIT_INDEX_FILE="$idx" fgit write-tree)" || ! fgit diff --quiet "$RTIP" "$tree" -- "\${PROTECTED[@]}" factory-evidence factory-work; then
+    # The tree may differ from the tip only in the change's files (FMT_SET), outside the protected paths and the
+    # factory's folders; whatever the keep list said, anything else drops the whole format commit.
+    if [ -z "$ok" ] || ! tree="$(GIT_INDEX_FILE="$idx" fgit write-tree)" || ! format_in_set "$tree" \\
+      || ! fgit diff --quiet "$RTIP" "$tree" -- "\${PROTECTED[@]}" factory-evidence factory-work; then
       echo "::warning::the formatted files could not be taken safely; nothing was formatted, and the run goes on with the unformatted code"
     elif [ "$tree" = "$(fgit rev-parse "$RTIP^{tree}")" ]; then
-      echo "::warning::the format command changed only what the factory does not keep (files outside the change, new or deleted files, symlinks or modes); nothing was formatted"
+      if format_touched_set; then
+        echo "::warning::the format command changed the change's files only in ways the factory does not keep (deleted files, symlinks or modes); nothing was formatted"
+      else
+        echo "format: the format command changed only files outside the change; they were restored, nothing to commit"
+      fi
     elif ! IFS= read -r m < "$d/msg" || [[ "$m" != "format: "* ]] || ! commit="$(printf '%s\\n' "$m" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \\
       GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tree" -p "$RTIP")"; then
       echo "::warning::the format commit could not be made; nothing was formatted, and the run goes on with the unformatted code"
@@ -526,6 +577,7 @@ trusted_format() {
       echo "::warning::the format commit could not be pushed (a concurrent push to factory/$ID?); nothing was formatted, and the run goes on with the unformatted code"
     else
       target="$commit"
+      FMT_COMMITTED=1
       echo "format: the formatted files of the change were committed as $commit"
     fi
   fi
@@ -1590,6 +1642,13 @@ run_harness() {
     if [ "$stage" = build ] && { [ "$bad" -ne 0 ] || ! branch_has_code; }; then built=""; fi
 ${format ? `    if [ -z "$SYNC_FAILED" ] && [ -n "$built" ]; then trusted_format; fi
 ` : ''}    if [ "$stage" = verify ]; then tested_code; fi
+${format ? `    # Owner's ruling: formatting committed after the verify run reviewed the code is not verified by that run.
+    if [ "$stage" = verify ] && [ -n "$FMT_COMMITTED" ]; then
+      TESTED_SIG=""
+      echo "format: a format commit was made after the verify run reviewed the code; no verification is recorded for this run"
+      [ -n "$FMT_AGAIN" ] || FMT_AGAIN=1
+    fi
+` : ''}
     if [ -z "$built" ]; then
       echo "::warning::the build run failed or left no code on factory/$ID; it is not counted as built"
     elif ! trusted_tests; then
@@ -1635,7 +1694,8 @@ ${format ? `    if [ -z "$SYNC_FAILED" ] && [ -n "$built" ]; then trusted_format
     comment "Factory: the verification record of stage $stage was cleared: $FORGED_WHY."
   fi
   if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
-    if [ -n "\${PERSIST_FORGED:-}" ]; then why="$FORGED_WHY"
+    ${format ? `if [ -n "$FMT_COMMITTED" ]; then why="the factory's format step committed formatting changes after the verify run reviewed the code, so that review does not cover them; verify runs again on the formatted code"
+    el` : ''}if [ -n "\${PERSIST_FORGED:-}" ]; then why="$FORGED_WHY"
     elif [ -n "\${LINKS_BAD:-}" ]; then why="the tree has a symlink that resolves into factory-evidence/, or a symlink inside it ($LINKS_BAD); remove it (code must not reach the evidence folder) and push again"
     elif [ -n "$TESTS_FAILED" ]; then why="the trusted tests failed (see factory-evidence/$ID/test-output.txt)"
     elif [ -n "$SYNC_FAILED" ] || [ -z "$TESTED_SIG" ]; then why="the work tree could not be brought to, or compared with, the code pushed to factory/$ID"
@@ -1783,13 +1843,20 @@ local_stage() {
   fi
 ${format ? `  trusted_format
 ` : ''}  if [ "$stage" = verify ]; then tested_code; fi
+${format ? `  if [ "$stage" = verify ] && [ -n "$FMT_COMMITTED" ]; then TESTED_SIG=""; fi
+` : ''}
   if ! trusted_tests; then
     TESTED_SIG=""
     TESTS_FAILED=1
     echo "::warning::tests failed or produced no result; recorded in test-result.json"
   fi
   local_persist "$stage" "$RTIP" || return 1
-  if [ "$stage" != verify ] && [ -n "\${PERSIST_FORGED:-}" ]; then
+${format ? `  # Owner's ruling: formatting committed after the local verify reviewed the code is not covered by that review.
+  if [ "$stage" = verify ] && [ -n "$FMT_COMMITTED" ]; then
+    comment "Factory: the factory's format step committed formatting changes to the code the local verify run reviewed, so that review does not cover them and no verification was recorded. Run the stage locally again: node .factory/factory.mjs run $ID"
+    return 2
+  fi
+` : ''}  if [ "$stage" != verify ] && [ -n "\${PERSIST_FORGED:-}" ]; then
     comment "Factory: the verification record of stage $stage was cleared: a commit pushed while CI checked the local run carries a Factory-Verified-Code line (or that range could not be read)."
   fi
   if [ "$stage" = verify ] && [ "\${PERSIST_VCODE:-none}" = none ]; then
@@ -1818,6 +1885,8 @@ stamped_ids() {
 stamp_backed() {
   local c
   for c in $(fgit log --format=%H --committer='^factory-bot <factory-bot@users\\.noreply\\.github\\.com>' --invert-grep --grep='^Factory-Local-Run:' refs/remotes/tip 2> /dev/null); do
+    # Only the stamp and evidence commits (never a format commit, which holds whatever the tip had).
+    case "$(fgit log -1 --format=%s "$c" 2> /dev/null || true)" in "factory: stamp for $ID" | "factory: evidence for $ID ("*) ;; *) continue ;; esac
     [ "$(fgit rev-parse -q --verify "$c:$EV/spec.md" 2> /dev/null || echo none) $(fgit rev-parse -q --verify "$c:$EV/plan.md" 2> /dev/null || echo none)" != "$1 $2" ] || return 0
   done
   return 1
@@ -2069,7 +2138,7 @@ for i in 1 2 3 4 5 6; do
     if [ "$LRC" -eq 2 ]; then DONE=1; else FAILED=1; fi
     break
   fi
-  if [ "$STAGE" = "$LAST" ]; then
+  if [ "$STAGE" = "$LAST" ]${format ? ' && ! fmt_reverify' : ''}; then
     echo "::error::stage $STAGE repeated without progress"
     node -e '${reportSay(300)}${REPORT_ACTIONS}' "$LAST_RESULT" 2> /dev/null || echo "agent: no readable output"
     comment "Factory stopped: stage $STAGE did not advance after a run."

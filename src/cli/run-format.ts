@@ -127,6 +127,12 @@ export async function runFormatCmd(argv: string[]): Promise<number> {
   const t = v['timeout-ms'];
   if (t !== undefined && (typeof t !== 'string' || !/^[1-9][0-9]*$/.test(t))) throw new UsageError('--timeout-ms must be a positive integer');
   const timeoutMs = typeof t === 'string' ? Number(t) : TIMEOUT_MS;
+  // Read before the formatter runs: it could rewrite these files (same UID). The workflow checks the commit again anyway.
+  const inputs = {
+    tree: parseLsTree(readFileSync(treeFile!, 'utf8')),
+    changed: parseZList(readFileSync(changedFile!, 'utf8')),
+    protected: parseZList(readFileSync(protectedFile!, 'utf8')),
+  };
   const secrets = [...removed, ...secretValuesFrom(), ...cfg.deploy.secrets.map((n) => process.env[n] ?? '')];
   const home = mkdtempSync(join(tmpdir(), 'factory-format-'));
   let r: Awaited<ReturnType<typeof runOne>>;
@@ -141,12 +147,7 @@ export async function runFormatCmd(argv: string[]): Promise<number> {
     process.stdout.write(`format: the format command failed (${r.timedOut ? 'timed out' : `exit ${r.exitCode ?? 'none'}`}); nothing is kept\n`);
     return 1;
   }
-  const sel = selectFormatted({
-    tree: parseLsTree(readFileSync(treeFile!, 'utf8')),
-    changed: parseZList(readFileSync(changedFile!, 'utf8')),
-    protected: parseZList(readFileSync(protectedFile!, 'utf8')),
-    probe: fsProbe(process.cwd()),
-  });
+  const sel = selectFormatted({ ...inputs, probe: fsProbe(process.cwd()) });
   writeFileSync(keepOut!, sel.keep.map((k) => `${k.mode} ${k.path}\0`).join(''));
   writeFileSync(messageOut!, `format: ${command}\n`);
   process.stdout.write(`format: the format command passed; ${sel.keep.length} file(s) of the change to keep, ${sel.dropped.length} change(s) to them dropped (deleted, made a symlink or a folder, or a mode change)\n`);

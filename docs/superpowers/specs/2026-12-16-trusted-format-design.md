@@ -39,6 +39,11 @@ any formatting failure by hand. Letting the agent run the format script would le
 - Install: `factory install` writes a commented `# formatCommand:` line next to `testCommand`. Docs: onboarding
   and workflow.md.
 
+- Ruling (owner-delegated, 2026-12-16, review F Important 2): a verify run (CI, or the CI part of a local run) that
+  made a format commit records no verification (no `Factory-Verified-Code`, no tested-code record); the next run
+  verifies the formatted code. The run says so in fixed factory text.
+- Timeout: 10 minutes, the implementer's default (the brief gave no value).
+
 ## Constraints
 
 - Workflow size is no longer a constraint: OpenCode support was removed (2026-12-16), and the claude-code and copilot

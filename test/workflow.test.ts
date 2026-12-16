@@ -1183,7 +1183,8 @@ describe('trusted format step (stack.formatCommand)', () => {
       const yaml = renderWorkflow(c, adapter);
       expect(yaml).not.toContain('run-format');
       expect(yaml).not.toContain('trusted_format');
-      expect(yaml).not.toContain('Formatting: after the build');
+      expect(yaml).not.toContain('Formatting: the factory formats');
+      expect(yaml).not.toContain('FMT_COMMITTED');
     }
   });
 
@@ -1196,12 +1197,16 @@ describe('trusted format step (stack.formatCommand)', () => {
     const at = order.map((x) => rh.indexOf(x));
     expect(at.every((i) => i > -1), JSON.stringify(at)).toBe(true);
     expect([...at].sort((x, y) => x - y)).toEqual(at);
+    // Owner's ruling: a verify run that made a format commit records no verification, and verify may run once more.
+    expect(rh).toContain('if [ "$stage" = verify ] && [ -n "$FMT_COMMITTED" ]; then\n      TESTED_SIG=""');
+    expect(run).toContain('if [ "$STAGE" = "$LAST" ] && ! fmt_reverify; then');
     // In the trusted part after a local run: after the pushed-code checks, before tested_code and trusted_tests.
     if (!run.includes('\nlocal_stage() {\n')) return;
     const ls = fn(run, 'local_stage');
     const lorder = ['if ! sync_to_pushed; then', 'if [ "$stage" = build ] && ! branch_has_code; then', '  trusted_format\n', 'if [ "$stage" = verify ]; then tested_code; fi', 'if ! trusted_tests; then'];
     const lat = lorder.map((x) => ls.indexOf(x));
     expect(lat.every((i) => i > -1), JSON.stringify(lat)).toBe(true);
+    expect(ls).toContain('if [ "$stage" = verify ] && [ -n "$FMT_COMMITTED" ]; then TESTED_SIG=""; fi');
     expect([...lat].sort((x, y) => x - y)).toEqual(lat);
   });
 
@@ -1235,7 +1240,7 @@ describe('trusted format step (stack.formatCommand)', () => {
   it('the prompt says the factory formats the code, in the run job only; the fingerprint covers the command', () => {
     const w = render(withFormat());
     const assign = (job: string): string => ((w['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string).split('\n').find((l) => l.startsWith('FORMAT_NOTE='))!;
-    expect(execFileSync('bash', ['-c', `${assign('run')}\nprintf %s "$FORMAT_NOTE"`], { encoding: 'utf8' })).toContain('the factory formats the files this change touches');
+    expect(execFileSync('bash', ['-c', `${assign('run')}\nprintf %s "$FORMAT_NOTE"`], { encoding: 'utf8' })).toContain("the factory formats the change's files");
     expect(assign('deploy')).toBe("FORMAT_NOTE=''");
     expect((harnessStep('run')['run'] as string).split('\n')).toContain("FORMAT_NOTE=''");
     const prompt = (harnessStep('run')['run'] as string).split('\n').find((l) => l.trim().startsWith('FACTORY_PROMPT='))!;
