@@ -20,7 +20,7 @@ export type Git = (args: string[]) => Promise<string>;
 /** The factory record files (the workflow's RECORD_NAMES): excluded from the CODE SIG. */
 export const RECORD_NAMES: readonly string[] = [
   'meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json',
-  'deploy.json', 'pr.md', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'review-findings.json', 'review-e2e.md',
+  'deploy.json', 'pr.md', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'review-findings.json', 'review-e2e.md', 'review-e2e.json',
   'review-replies-input.json',
 ];
 /**
@@ -237,6 +237,11 @@ export async function localStage(o: {
   await specPlanOk(o.git, o.tip, o.changeId);
   const tier = await effectiveTier({ ...o, folder });
   const code = await verifiedAt(o.git, o.tip, o.changeId);
+  // As the workflow's facts --code: an AI review record counts only for the tip's code (null: never reviewed).
+  const tipSig = await codeSig(o.git, o.tip, o.changeId).catch((e: unknown) => {
+    if (e instanceof UndecodablePaths) return null;
+    throw e;
+  });
   const facts = await deriveFacts({
     folder,
     tier,
@@ -245,12 +250,9 @@ export async function localStage(o: {
     specUpdatedAt: (await pathTime(o.git, o.tip, o.changeId, 'spec.md')) ?? undefined,
     planUpdatedAt: (await pathTime(o.git, o.tip, o.changeId, 'plan.md')) ?? undefined,
     codeVerifiedAt: code.at ?? undefined,
+    code: tipSig ?? undefined,
     review: o.pr === null ? undefined : await (async () => {
       const reviews = await o.gh.reviews(o.pr!);
-      const tipSig = await codeSig(o.git, o.tip, o.changeId).catch((e: unknown) => {
-        if (e instanceof UndecodablePaths) return null;
-        throw e;
-      });
       return { gh: o.gh, pr: o.pr!, reviews, currentCommits: await reviewCommits(o.git, reviews, tipSig, o.changeId) };
     })(),
   });

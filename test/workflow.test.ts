@@ -1199,12 +1199,13 @@ describe('AI review in the workflow', () => {
   const sha = (s: string): string => execFileSync('sha256sum', { input: s, encoding: 'utf8' }).split(' ')[0]!;
 
   it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
-    // The sha256 of the off render at the commit before Task 8 (63077a8), for each kind of sign-in.
+    // The sha256 of the off render at the commit before Task 8 (63077a8), for each kind of sign-in, with review-e2e.json
+    // added to RECORD_NAMES (Task 9; the only difference).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '01b2fefabc4336cb5949be96eb412b30f34e14f8126b789d1e853f70750fa626'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '8097a23f69dcc7f20b4658fc5f20297d2778e1fb290f7eeb24107e070a4290ab'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '235d200dd382f0615adc336b03b7c35bb9245095957397cbf5ba3a3d7b74049e'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '60c6f6ad15d75feddc9705b26a3345563a7d4dc6b371810b1a7b7b552a47dcc3'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '09ce2c02a14ab09ed259e9022a2fa7b96f9f849228c836a5012f143771cd47d7'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '22d5e3a367e1b1281e754f0e9ed5efc58ebb1440cf88da617e099e765b0ef838'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

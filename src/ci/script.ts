@@ -527,7 +527,7 @@ const MERGE_FINDINGS = 'const fs=require("fs");const rd=(p)=>{try{return JSON.pa
 const REVIEW_ARGV = `const j=JSON.parse(require("fs").readFileSync(0,"utf8"));const ok=(s)=>typeof s==="string"&&!s.includes("\\0");const e=j&&j.env&&typeof j.env==="object"?Object.entries(j.env):[];if(!j||!/^[A-Za-z0-9._-]+$/.test(j.command)||!Array.isArray(j.args)||!j.args.every(ok)||!e.every(([k,v])=>/^[A-Z_][A-Z0-9_]*$/.test(k)&&ok(v)))process.exit(1);const out=[...e.map(([k,v])=>k+"="+v),j.command,...j.args.map((a)=>a===${JSON.stringify(PROMPT_PLACEHOLDER)}?process.env.FACTORY_PROMPT:a)];process.stdout.write(out.map((x)=>x+"\\0").join(""))`;
 
 /** The high finding that replaces the reviewer's findings when it changed files outside factory-work/. */
-const TAMPER_FINDINGS = JSON.stringify({ findings: [{
+export const TAMPER_FINDINGS = JSON.stringify({ findings: [{
   id: 'reviewer-changed-files', severity: 'high', file: 'PR description', title: 'the reviewer changed files outside factory-work/',
   body: 'The AI reviewer changed files outside factory-work/. The factory discarded the changes and did not record its findings, so this round is not green; the next round reviews again.',
   status: 'open',
@@ -562,8 +562,20 @@ tree_restore() {
   GIT_INDEX_FILE="$idx" tgit clean -fdq -- . ':(exclude)factory-work' || return 1
   GIT_INDEX_FILE="$idx" tgit checkout-index -a -f -q
 }
+# The review inputs of the pushed tip RTIP, in $RD: its diff against the default branch and its changed files (both
+# excluding factory-evidence/), from the merge base. The reviewer runs no git, so the factory writes them. The merge base
+# is found in the full workspace clone, which gets the authenticated tip first ($FR holds only the tip's history and a
+# shallow base); the diff itself is read in $FR, where the merge base is fetched by SHA if missing. 2: no merge base.
+review_diff() {
+  local mb
+  tgit fetch -q --no-tags "$FR" "$RTIP" || return 1
+  if ! mb="$(tgit merge-base "$BASE_SHA" "$RTIP")" || ! [[ "$mb" =~ ^[0-9a-f]{40}$ ]]; then return 2; fi
+  { fgit cat-file -e "$mb^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$mb"; } || return 1
+  fgit diff --no-color --no-ext-diff --no-renames "$mb" "$RTIP" -- . ':(exclude)factory-evidence' > "$RD/diff.patch" || return 1
+  fgit diff --name-only --no-renames "$mb" "$RTIP" -- . ':(exclude)factory-evidence' > "$RD/changed-files.txt" || return 1
+}
 review_open() {
-  local j mb
+  local j rc=0
   # The reviewer (and the app) see exactly the PUSHED code: an earlier run's uncommitted or unpushed edits are
   # discarded first (fail closed), and the record is bound to the CODE SIG of that tip.
   if ! sync_to_pushed; then
@@ -574,19 +586,11 @@ review_open() {
   TIP_CODE="$(code_sig "$RTIP")" || return 1
   mkdir -p factory-work/review || return 1
   rm -f -- factory-work/review/replies.json factory-work/review/findings.json factory-work/review/e2e.json factory-work/review/e2e.md factory-work/review/e2e-start-findings.json
-  # The reviewer runs no git: the factory writes the diff of the pushed tip against the default branch for it, from the
-  # merge base (found in the full workspace clone, which gets the authenticated tip first; $FR holds only the tip's
-  # history and a shallow base). The diff itself is read in $FR, where the merge base is fetched by SHA if missing.
-  tgit fetch -q --no-tags "$FR" "$RTIP" || return 1
-  if ! mb="$(tgit merge-base "$BASE_SHA" "$RTIP")" || ! [[ "$mb" =~ ^[0-9a-f]{40}$ ]]; then
-    comment "Factory stopped: factory/$ID has no common history with $DEFAULT_BRANCH, so the AI review has no diff. The reviewer was not run."
-    return 1
-  fi
-  { fgit cat-file -e "$mb^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$mb"; } || return 1
-  fgit diff --no-color --no-ext-diff --no-renames "$mb" "$RTIP" -- . ':(exclude)factory-evidence' > factory-work/review/diff.patch || return 1
-  fgit diff --name-only --no-renames "$mb" "$RTIP" -- . ':(exclude)factory-evidence' > factory-work/changed-files.txt || return 1
-  cp -- factory-work/review/diff.patch "$RD/diff.patch" || return 1
-  cp -- factory-work/changed-files.txt "$RD/changed-files.txt" || return 1
+  review_diff || rc=$?
+  if [ "$rc" -eq 2 ]; then comment "Factory stopped: factory/$ID has no common history with $DEFAULT_BRANCH, so the AI review has no diff. The reviewer was not run."; fi
+  [ "$rc" -eq 0 ] || return 1
+  cp -- "$RD/diff.patch" factory-work/review/diff.patch || return 1
+  cp -- "$RD/changed-files.txt" factory-work/changed-files.txt || return 1
   j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG" \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1
   printf '%s' "$j" | FACTORY_PROMPT="$FACTORY_PROMPT" node -e '${REVIEW_ARGV}' > "$RD/argv" || { echo "::error::harness-args gave no usable reviewer command"; return 1; }
   mapfile -d '' -t REVIEW_CMD < "$RD/argv"
@@ -727,7 +731,7 @@ prot_sig() {
 # factory-evidence/<this change id>/. Everything else under factory-evidence/ (other names, subfolders, other change
 # ids, symlinks, mode changes) is part of the signature, so content verified code could reach there cannot change
 # after verification without moving the signature, while evidence-only factory commits keep it.
-RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|review-findings\\.json|review-e2e\\.md|review-replies-input\\.json|review-e2e-[0-9]+\\.png'
+RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-replies-input\\.json|review-e2e-[0-9]+\\.png'
 code_sig() {
   local idre="\${ID//./\\\\.}"
   fgit cat-file -e "$1^{commit}" 2> /dev/null || return 1
@@ -1000,6 +1004,8 @@ ${ai === null ? '' : `  # The AI review records come only from the workspace, wh
   for n in "\${AI_RECORDS[@]}"; do
     if [ ! -f "$EV/$n" ] || [ -L "$EV/$n" ]; then GIT_INDEX_FILE="$idx" fgit update-index --force-remove -- "$EV/$n" || return 1; fi
   done
+  # A local fix's replies input, once review replies consumed it (local_review), leaves the branch.
+  if [ ! -e "$EV/review-replies-input.json" ]; then GIT_INDEX_FILE="$idx" fgit update-index --force-remove -- "$EV/review-replies-input.json" || return 1; fi
 `}  # Evidence files changed ON THE REMOTE since the pre-run tip (agent pushes, skipped files included) are named in
   # the trailer too, so their trusted time is this commit's real date whatever date the agent's commit carries.
   while IFS= read -r n; do
@@ -1790,13 +1796,70 @@ compute_stage() {
 }
 
 /**
+ * A local ai-review or ai-fix run (LOCAL_COMMIT, run by a member with `factory run`; aiReview on). Its outputs are read
+ * from that commit (regular files of at most 5 MiB), never from the work tree, and copied out of the evidence folder
+ * (review record refuses inputs inside it). ai-review: the findings (review-findings.json, the app-start finding merged
+ * in by `factory run`) and the e2e counts (review-e2e.json; 0/0 when absent) are recorded by the trusted CLI for the
+ * tip's CODE SIG, validated there again (green is computed, never taken from the file), persisted, and the round is
+ * posted. ai-fix: the builder's replies (review-replies-input.json) go to `review replies`; the input is consumed (removed
+ * from the branch by the persist). The member never posts.
+ */
+const LOCAL_REVIEW_FUNCTIONS = `LOCAL_TAKEN=""
+# $1 of LOCAL_COMMIT's evidence folder into $2; 1 when it is missing, not a regular file or larger than 5 MiB.
+local_blob() {
+  local meta mode type blob
+  meta="$(fgit ls-tree "$LOCAL_COMMIT" -- "$EV/$1")" || return 1
+  [ -n "$meta" ] || return 1
+  read -r mode type blob <<< "\${meta%%$'\t'*}"
+  if [ "$type" != blob ] || [ "$mode" != 100644 ]; then return 1; fi
+  [ "$(fgit cat-file -s "$blob")" -le 5242880 ] || return 1
+  fgit cat-file blob "$blob" > "$2"
+}
+local_review() {
+  local stage="$1" rc=0
+  RD="$RUNS/review-$ITER"
+  rm -rf -- "$RD"
+  mkdir -p -- "$RD"
+  if [ "$stage" = ai-fix ]; then
+    if local_blob review-replies-input.json "$RD/replies.json"; then review_replies; fi
+    rm -f -- "$EV/review-replies-input.json"
+    local_persist ai-fix "$RTIP"
+    return
+  fi
+  # Code pushed since the local review: that review does not cover it.
+  if [ "$(code_sig "$RTIP" || true)" != "$TIP_CODE" ]; then
+    local_ready ai-review
+    return 2
+  fi
+  if ! local_blob review-findings.json "$RD/findings.json"; then
+    comment "Factory stopped: the local ai-review run carries no factory-evidence/$ID/review-findings.json (a regular file of at most 5 MiB). Run the stage locally again: node .factory/factory.mjs run $ID"
+    return 1
+  fi
+  local_blob review-e2e.json "$RD/e2e.json" || rm -f -- "$RD/e2e.json"
+  review_diff || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    comment "Factory stopped: the diff of factory/$ID against $DEFAULT_BRANCH could not be computed, so the local AI review was not recorded."
+    return 1
+  fi
+  REVIEW_TAMPER=""
+  if ! review_record; then
+    comment "Factory stopped: the findings of the local ai-review run could not be recorded (see the workflow logs). Run the stage locally again: node .factory/factory.mjs run $ID"
+    return 1
+  fi
+  local_persist ai-review "$RTIP" || return 1
+  ai_post
+}
+`;
+
+/**
  * LOCAL MODE of the run job's loop: a change labelled factory:local (FACTORY_LOCAL=1), or a factory with no CI agent.
  * The step holds no model credential and starts no agent. For each agent stage the member ran with `factory run`, CI does
  * the trusted part exactly as after a CI run (sync_to_pushed, trusted_tests, persist_evidence, the verified-code record);
  * a stage not run yet gets one comment per branch tip naming the local command. Every commit on the branch is a person's
- * push, so nothing is ever rewound: a failed check comments and fails.
+ * push, so nothing is ever rewound: a failed check comments and fails. With the AI reviewer on (ai), a local ai-review
+ * run's findings are recorded by the trusted CLI and posted, and a local ai-fix run's replies recorded (localReview).
  */
-const LOCAL_FUNCTIONS = `LOCAL_MARK='<!-- factory:local-ready -->'
+const localFunctions = (ai: AiReviewRender | null): string => `LOCAL_MARK='<!-- factory:local-ready -->'
 # The stage waits for a member's local run: say so once per branch tip (and stage), on the pull request, else the issue.
 local_ready() {
   local tip n text jq
@@ -1875,7 +1938,7 @@ local_persist() {
     return 1
   fi
 }
-# One agent stage of a local change. 0: CI checked the member's pushed run of it (the loop goes on); 2: the stage waits
+${ai === null ? '' : LOCAL_REVIEW_FUNCTIONS}# One agent stage of a local change. 0: CI checked the member's pushed run of it (the loop goes on); 2: the stage waits
 # for a local run (commented); 1: a check failed (commented).
 local_stage() {
   local stage="$1" why
@@ -1887,7 +1950,14 @@ local_stage() {
     LOCAL_SIG="$(code_sig "$LOCAL_COMMIT" || true)"
     if [ -z "$TIP_CODE" ] || [ "$LOCAL_SIG" != "$TIP_CODE" ]; then LOCAL_COMMIT=""; fi
   fi
-  if [ -z "$LOCAL_COMMIT" ]; then
+${ai === null ? '' : `  # A local AI review counts only for the code it reviewed, as a verify. A local run is taken once per job: a fix that
+  # recorded nothing would otherwise be taken again on every iteration.
+  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then
+    local_pushed "$stage"
+    if [ "$stage" = ai-review ] && [ -n "$LOCAL_COMMIT" ] && { [ -z "$TIP_CODE" ] || [ "$(code_sig "$LOCAL_COMMIT" || true)" != "$TIP_CODE" ]; }; then LOCAL_COMMIT=""; fi
+    if [ -n "$LOCAL_COMMIT" ] && [ "$LOCAL_COMMIT" = "$LOCAL_TAKEN" ]; then LOCAL_COMMIT=""; fi
+  fi
+`}  if [ -z "$LOCAL_COMMIT" ]; then
     local_ready "$stage"
     return 2
   fi
@@ -1903,7 +1973,12 @@ local_stage() {
   if [ -n "$DISCARDED" ]; then
     comment "Factory: before the trusted tests of stage $stage the work tree was brought to the code pushed to factory/$ID. These uncommitted, unpushed or untracked files were discarded (push them if they were meant to be part of the change): $DISCARDED"
   fi
-  # Code pushed since the local verify reviewed it: that review does not cover it.
+${ai === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then
+    LOCAL_TAKEN="$LOCAL_COMMIT"
+    local_review "$stage"
+    return
+  fi
+`}  # Code pushed since the local verify reviewed it: that review does not cover it.
   if [ "$stage" = verify ] && [ "$(code_sig "$RTIP" || true)" != "$LOCAL_SIG" ]; then
     local_ready verify
     return 2
@@ -2110,7 +2185,7 @@ export function runHarnessScript(command: string, head = '', credential: string 
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
   return `${prelude(command, head, projectCommands, transient, ai, true)}
 # LOCAL_MODE: the loop of a locally run change (factory:local) or of a factory with no CI agent; no agent runs.
-${loopModeHead(mode, credential)}${mode === 'agent' ? '' : LOCAL_FUNCTIONS}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
+${loopModeHead(mode, credential)}${mode === 'agent' ? '' : localFunctions(ai)}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
 # The pull request title and body (PRT/t, PRT/b), built by the trusted CLI from pr.md, spec.md, meta.json and
 # test-result.json on the authenticated remote tip and the measured size (no size when it cannot be measured).

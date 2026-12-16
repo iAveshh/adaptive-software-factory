@@ -81,7 +81,7 @@ describe('RECORD_NAMES', () => {
     expect(m![1]!.split('|')).toEqual([...RECORD_NAMES.map((s) => s.replace(/\./g, '\\.')), ...RECORD_PATTERNS]);
     expect([...RECORD_NAMES]).toEqual([
       'meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json',
-      'deploy.json', 'pr.md', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'review-findings.json', 'review-e2e.md',
+      'deploy.json', 'pr.md', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'review-findings.json', 'review-e2e.md', 'review-e2e.json',
       'review-replies-input.json',
     ]);
     expect([...RECORD_PATTERNS]).toEqual(['review-e2e-[0-9]+\\.png']);

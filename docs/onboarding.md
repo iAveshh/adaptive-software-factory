@@ -253,6 +253,16 @@ The command adds the label `factory:local` to the issue and the pull request. CI
 
 Approvals work as before. A person with write access adds `factory:spec-approved` and `factory:plan-approved` on the pull request. After each stage the command prints what comes next. Run it again for the next stage.
 
+### AI review in a local run
+
+With `aiReview` on, the stages `ai-review` and `ai-fix` run locally too. The reviewer needs a harness with a reviewer allowance: only `claude-code` (`--harness claude-code`); another harness stops before anything runs.
+
+For `ai-review` the command does what CI's trusted step does. It writes the diff of the pushed branch against the default branch (from their merge base, without `factory-evidence/`) to `factory-work/review/diff.patch`, and the changed files to `factory-work/changed-files.txt`. It makes `.factory/` and `factory.yaml` read-only for the run. It starts the app (`aiReview.e2e.start`, with the same minimal environment as the tests) and stops it afterwards. It then runs the reviewer with the same allowance as in CI: read tools, writes under `factory-work/` only, no git and no `gh`. A reviewer that changes a file outside `factory-work/` has the change discarded, and one high finding replaces its findings. An app that does not start becomes a high finding. The command commits the reviewer's outputs as `review-findings.json`, `review-e2e.json`, `review-e2e.md` and the screenshots `review-e2e-<n>.png`, and pushes. CI then records the findings with the trusted CLI (it computes green itself) and posts the review on the pull request. You never post.
+
+For `ai-fix` the builder runs as for a build. Its replies to low findings (`factory-work/review/replies.json`) are committed as `review-replies-input.json`, and CI records them. A fix run that commits no fix and writes no replies pushes nothing.
+
+Browser checks (`aiReview.e2e.use: [browser]`) need a Playwright the reviewer cannot change. Install it outside the repository and point `FACTORY_PLAYWRIGHT_DIR` at its package, for example `npm install --prefix ~/factory-tools playwright` and `npx --prefix ~/factory-tools playwright install chromium`, then `export FACTORY_PLAYWRIGHT_DIR=~/factory-tools/node_modules/playwright`. Without it, or when it points inside the repository, the reviewer runs without browser checks, and the command says so.
+
 ### Hand the change back to CI
 
 Remove the label `factory:local` from the pull request (and the issue), then comment `/factory`. Removing the label does not start a run by itself. The CI agent then runs the next stage. This needs `agents` to have an entry.
@@ -270,7 +280,7 @@ After the run the factory pushes nothing, and keeps the worktree, when:
 - the git configuration, includes, replace refs or grafts changed;
 - the hooks or info files of your git directory changed (inspect them before your next git command);
 - a verification line was forged in a commit;
-- an agent commit added or changed a record only CI writes (`test-output.txt`, `test-result.json`, `deploy.json`);
+- an agent commit added or changed a record only CI writes (`test-output.txt`, `test-result.json`, `deploy.json`, `ai-review.json`, `ai-review-replies.json`, `ai-review-decisions.json`);
 - history was rewritten;
 - the agent run failed (non-zero exit or an error in its output);
 - the timeout passed.

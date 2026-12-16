@@ -7,6 +7,7 @@ import { runHarnessScript } from '../src/ci/script.js';
 import type { LabelEvent, LocalGithubClient } from '../src/github/client.js';
 import { stagePrompt } from '../src/local/prompt.js';
 import { gitRunner, runLocal, type RunDeps, type RunOptions } from '../src/local/run.js';
+import { codeSig } from '../src/local/trusted-facts.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 
@@ -725,6 +726,131 @@ echo '* -text' > "$c/info/attributes"`);
     expect(args[args.indexOf('--setting-sources') + 1]).toBe('project');
     expect(args).toContain('--strict-mcp-config');
   }, 60_000);
+
+  describe('AI review', () => {
+    const AI_YAML = (y: string): string => `${y}aiReview:\n  enabled: true\n  e2e:\n    start: ./serve.sh\n    ready: http://localhost:8787\n`;
+    const EV = `factory-evidence/${ID}`;
+    /**
+     * A medium change whose code passed a trusted verify (CI's persist commit records its CODE SIG), every record in
+     * place: the next stage is ai-review. `more(sig)` runs on the branch after that commit, before the push.
+     */
+    const verifiedBranch = async (s: Scn, more: (sig: string) => string = () => ''): Promise<void> => {
+      sh(s.work, `git switch -q -c ${BR} && mkdir -p ${EV} && echo ${META} > ${EV}/meta.json && cd ${EV} && echo '# Spec' > spec.md && echo '# Plan' > plan.md && echo ok > test-output.txt && echo '{"exitCode":0}' > test-result.json && echo '# Review' > review.md && echo '# Security' > security.md && echo '{"costUsd":0.5}' > cost.json && cd ../..
+for c in pre-design post-plan pre-done; do node .factory/factory.mjs checkpoint record --change ${ID} --id $c --source advisor --summary ok > /dev/null; done
+echo code > code.txt && git add -A && git commit -qm built`, s.env);
+      const sig = await codeSig(gitRunner(s.work, s.env), 'HEAD', ID);
+      sh(s.work, `git commit -q --allow-empty -m "factory: evidence for ${ID} (verify)" -m "Factory-Verified-Code: ${sig}"
+${more(sig)}
+git push -q origin ${BR} && git switch -q main`, s.env);
+    };
+    const REVIEWER = `mkdir -p factory-work/review factory-work/e2e
+cp factory-work/review/diff.patch "$DIR/diff-copy"
+cp factory-work/changed-files.txt "$DIR/changed-copy"
+if [ -w factory.yaml ] || [ -w .factory ]; then echo writable > "$DIR/ro"; else echo read-only > "$DIR/ro"; fi
+echo "\${FACTORY_PLAYWRIGHT_DIR:-none}" > "$DIR/pw"
+echo '{"findings":[{"id":"f1","severity":"high","file":"code.txt","title":"t","body":"b"}]}' > factory-work/review/findings.json
+echo '{"passed":1,"failed":0}' > factory-work/review/e2e.json
+echo '# e2e' > factory-work/review/e2e.md
+printf png > factory-work/e2e/review-e2e-1.png`;
+    const app = (calls: string[], ok = true): Partial<RunDeps> => ({
+      startApp: async (o) => {
+        calls.push(`start ${o.cmd} ${o.ready} ${o.timeoutMs}`);
+        return ok ? { ok: true, pid: 4242 } : { ok: false, finding: { id: 'e2e-app-start', severity: 'high', file: 'PR description', title: 'the app did not start', body: 'log', status: 'open' } };
+      },
+      stopApp: (pid) => void calls.push(`stop ${pid}`),
+    });
+    const findingsOf = (s: Scn): { id: string; title: string }[] => (JSON.parse(s.remoteFile(BR, `${EV}/review-findings.json`)!) as { findings: { id: string; title: string }[] }).findings;
+
+    it('ai-review: starts and stops the app, runs the reviewer allowance, pushes its outputs in a local evidence commit; nothing is posted', async () => {
+      const s = scenario('ai-review', REVIEWER, { yaml: AI_YAML });
+      await verifiedBranch(s);
+      const calls: string[] = [];
+      const gh = fakeGh({ pr: 7, events: approved });
+      const r = await run(s, {}, gh, app(calls));
+      expect(r.code, r.err).toBe(0);
+      expect(calls).toEqual(['start ./serve.sh http://localhost:8787 120000', 'stop 4242']);
+      expect(r.out).toContain('Running ai-review for issue-1');
+      expect(findingsOf(s).map((f) => f.id)).toEqual(['f1']);
+      expect(JSON.parse(s.remoteFile(BR, `${EV}/review-e2e.json`)!)).toEqual({ passed: 1, failed: 0 });
+      expect(s.remoteFile(BR, `${EV}/review-e2e.md`)).toBe('# e2e');
+      expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBe('png');
+      // CI records and posts the round; the member's run writes no review record.
+      expect(s.remoteFile(BR, `${EV}/ai-review.json`)).toBeNull();
+      expect(s.lastCommitMessage(BR)).toMatch(/^factory: evidence for issue-1 \(ai-review\)\n\nFactory-Evidence-Changed: .*review-findings\.json/);
+      expect(s.lastCommitMessage(BR)).toMatch(/\nFactory-Local-Run: claude-code 2\.1\.319$/);
+      // The reviewer's prompt and allowance (no git, no gh), the inputs CI writes, the trusted files read-only.
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toContain('Run the factory-review skill for change issue-1. Stage: ai-review.');
+      expect(args).toContain('Bash(node .factory/factory.mjs review http *)');
+      expect(args).toMatch(/--disallowedTools\n.*Bash\(git \*\).*Bash\(gh \*\)/);
+      expect(readFileSync(join(s.dir, 'diff-copy'), 'utf8')).toContain('+code');
+      expect(readFileSync(join(s.dir, 'changed-copy'), 'utf8').trim()).toBe('code.txt');
+      expect(readFileSync(join(s.dir, 'ro'), 'utf8').trim()).toBe('read-only');
+      expect(readFileSync(join(s.dir, 'pw'), 'utf8').trim()).toBe('none');
+      // No posting: the factory's GitHub calls are the label and the description only, and no gh CLI ran.
+      expect(gh.calls.filter((c) => !/^(addLabel|editPr) /.test(c))).toEqual([]);
+      expect(s.ghCalls()).toEqual([]);
+      expect(s.worktrees()).toEqual([]);
+      // Until CI has recorded it, a second run waits.
+      const again = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(again.code, again.err).toBe(0);
+      expect(again.out).toContain('Waiting for CI to record and post the AI review of issue-1.');
+    }, 60_000);
+
+    it('ai-review: a reviewer change outside factory-work/ is discarded and recorded as one high finding; an app that did not start is a finding', async () => {
+      const s = scenario('ai-tamper', `echo evil >> code.txt\necho evil > new.txt\n${REVIEWER}`, { yaml: AI_YAML });
+      await verifiedBranch(s);
+      const calls: string[] = [];
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls, false));
+      expect(r.code, r.err).toBe(0);
+      expect(calls).toEqual(['start ./serve.sh http://localhost:8787 120000']);
+      expect(findingsOf(s).map((f) => f.title)).toEqual(['the app did not start', 'the reviewer changed files outside factory-work/']);
+      expect(s.remoteFile(BR, 'code.txt')).toBe('code');
+      expect(s.remoteFile(BR, 'new.txt')).toBeNull();
+      expect(JSON.parse(s.remoteFile(BR, `${EV}/review-e2e.json`)!)).toEqual({ passed: 0, failed: 0 });
+      expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBeNull();
+    }, 60_000);
+
+    it('ai-review: refuses a harness without the reviewer allowance before anything runs', async () => {
+      const s = scenario('ai-copilot', REVIEWER, { yaml: (y) => AI_YAML(y).replace('localHarnesses: [claude-code]', 'localHarnesses: [claude-code, copilot]') });
+      await verifiedBranch(s);
+      const r = await run(s, { harness: 'copilot' }, fakeGh({ pr: 7, events: approved }), { ...app([]), run: async () => ({ stdout: 'copilot 99.0.0', exitCode: 0 }) });
+      expect(r.code).toBe(1);
+      expect(r.err.trim()).toBe('the AI review runs locally only with claude-code: copilot has no reviewer allowance (use --harness claude-code)');
+      expect(s.ran()).toBe(false);
+    }, 60_000);
+
+    it('ai-fix: runs the builder; its replies are committed as review-replies-input.json for CI', async () => {
+      const s = scenario('ai-fix', 'mkdir -p factory-work/review && echo \'{"l1":"intended"}\' > factory-work/review/replies.json', { yaml: AI_YAML });
+      const rec = (sig: string): string => JSON.stringify({
+        round: 1, codeSig: sig, at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 },
+        history: [{ round: 1, codeSig: sig, at: '2026-12-16T10:00:00.000Z', open: ['x'], serious: [], counts: { high: 0, medium: 0, low: 1, decision: 0 } }],
+        findings: [{ id: 'l1', severity: 'low', file: 'code.txt', line: 1, title: 'Nit', body: 'b', status: 'open' }], bodyOnly: [],
+      });
+      await verifiedBranch(s, (sig) => `echo '${rec(sig)}' > ${EV}/ai-review.json && git add -A && git commit -qm "factory: evidence for ${ID} (ai-review)" -m "Factory-Verified-Code: ${sig}"`);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toContain('Running ai-fix for issue-1');
+      expect(readFileSync(join(s.dir, 'args'), 'utf8')).toContain('Run the factory-build skill for change issue-1. Stage: ai-fix.');
+      expect(JSON.parse(s.remoteFile(BR, `${EV}/review-replies-input.json`)!)).toEqual({ l1: 'intended' });
+      expect(s.lastCommitMessage(BR)).toMatch(/^factory: evidence for issue-1 \(ai-fix\)\n/);
+      const again = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(again.out).toContain('Waiting for CI to record the fix of issue-1.');
+    }, 60_000);
+
+    it('ai-fix: a run that neither fixes nor replies pushes nothing', async () => {
+      const s = scenario('ai-fix-none', 'true', { yaml: AI_YAML });
+      await verifiedBranch(s, (sig) => `echo '${JSON.stringify({
+        round: 1, codeSig: sig, at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [],
+        findings: [{ id: 'h1', severity: 'high', file: 'code.txt', line: 1, title: 'Bug', body: 'b', status: 'open' }], bodyOnly: [],
+      })}' > ${EV}/ai-review.json && git add -A && git commit -qm "factory: evidence for ${ID} (ai-review)" -m "Factory-Verified-Code: ${sig}"`);
+      const tip = s.remoteTip(BR);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(r.code).toBe(1);
+      expect(r.err).toContain('the ai-fix run committed no fix and wrote no factory-work/review/replies.json; nothing was pushed');
+      expect(s.remoteTip(BR)).toBe(tip);
+    }, 60_000);
+  });
 
   it('refuses a --repo that does not match origin', async () => {
     const { resolveRepo } = await import('../src/cli/run.js');

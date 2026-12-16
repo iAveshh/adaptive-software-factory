@@ -712,6 +712,78 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(out).toContain('out_of_time=no');
     });
 
+    describe('local runs (factory:local)', () => {
+      /** gh reports the label factory:local on the change: the run job's loop is in local mode (no agent). */
+      const labelLocal = (s: Scn): void => {
+        const bin = join(s.dir, 'bin');
+        sh(s.dir, `mv "${join(bin, 'gh')}" "${join(bin, 'gh-stub')}"`);
+        writeFileSync(join(bin, 'gh'), `#!/bin/bash
+case "$*" in *"--json labels"*) echo "gh $*" >> "$LOG"; echo '{"labels":[{"name":"factory:local"}]}'; exit 0 ;; esac
+exec "${join(bin, 'gh-stub')}" "$@"
+`);
+        chmodSync(join(bin, 'gh'), 0o755);
+      };
+      const EVD = 'factory-evidence/issue-1';
+      /** factory/issue-1 with code and a member's local evidence commit of `stage` carrying `files` (name -> content). */
+      const localCommit = (stage: string, files: Record<string, string>, after = ''): string => `git switch -q -c factory/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && mkdir -p ${EVD} && echo '{"tier":"medium"}' > ${EVD}/meta.json && ${
+        Object.entries(files).map(([n, c]) => `echo '${c}' > ${EVD}/${n}`).join(' && ')
+      } && git add -A && git commit -qm "factory: evidence for issue-1 (${stage})" -m "Factory-Evidence-Changed: ${Object.keys(files).join(' ')}" -m "Factory-Local-Run: claude-code 2.1.319" ${after} && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
+      const recordOf = (s: Scn): Obj => JSON.parse(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:${EVD}/ai-review.json`)) as Obj;
+
+      it('(AIL1) local_stage ai-review records the committed findings with the trusted CLI, persists, then posts; no agent runs', () => {
+        const findings = JSON.stringify({ findings: [{ id: 'f1', severity: 'medium', file: 'legit.txt', title: 't', body: 'b' }] });
+        const s = scenario('ail-review', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' },
+          { wf: wfAi, setup: localCommit('ai-review', { 'review-findings.json': findings, 'review-e2e.json': '{"passed":2,"failed":1}' }) });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        const log = logOf(s);
+        expect(log).not.toContain('AGENT');
+        const rec = log.indexOf('cli review record --change issue-1');
+        const post = log.indexOf('cli review post --change issue-1');
+        expect(rec).toBeGreaterThan(-1);
+        expect(post).toBeGreaterThan(rec);
+        // Read from the commit and copied out of the evidence folder (review record refuses inputs inside it).
+        expect(log.slice(rec).split('\n')[0]).toMatch(/--findings \S+\/factory-runs\/review-1\/findings\.json --e2e \S+\/factory-runs\/review-1\/e2e\.json --diff \S+\/diff\.patch --changed-files \S+\/changed-files\.txt --code [0-9a-f]{64}/);
+        expect(log.slice(post).split('\n')[0]).toMatch(/--pr 42 .*--head [0-9a-f]{40} .*--code [0-9a-f]{64}/);
+        const r = recordOf(s);
+        expect(r['round']).toBe(1);
+        expect(r['e2e']).toEqual({ passed: 2, failed: 1 });
+        expect([...r['findings'], ...r['bodyOnly']].map((f: Obj) => f['id'])).toEqual(['f1']);
+        expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B factory/issue-1`)).toMatch(/^factory: evidence for issue-1 \(ai-review\)\n[\s\S]*Factory-Verified-Code: /);
+      });
+
+      it('(AIL2) a committed findings file that claims green with an open high is recorded not green', () => {
+        const findings = JSON.stringify({ green: true, findings: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'Broken', body: 'b', status: 'fixed' }] });
+        const s = scenario('ail-green', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' },
+          { wf: wfAi, setup: localCommit('ai-review', { 'review-findings.json': findings }) });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        const r = recordOf(s);
+        expect(r['green']).toBe(false);
+        expect(r['history'].at(-1)['counts']['high']).toBe(1);
+      });
+
+      it('(AIL3) a local ai-review of code that changed since is not recorded', () => {
+        const s = scenario('ail-moved', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review', ANTHROPIC_API_KEY: '' },
+          { wf: wfAi, setup: localCommit('ai-review', { 'review-findings.json': '{"findings":[]}' }, '&& echo more >> legit.txt && git commit -qam more') });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        expect(logOf(s)).not.toContain('cli review record');
+        expect(logOf(s)).not.toContain('cli review post');
+      });
+
+      it('(AIL4) local_stage ai-fix passes the committed replies to review replies and removes the input from the branch', () => {
+        const s = scenario('ail-fix', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-fix,await-decision', ANTHROPIC_API_KEY: '' },
+          { wf: wfAi, setup: localCommit('ai-fix', { 'review-replies-input.json': '{"l1":"kept"}' }) });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/factory-runs\/review-1\/replies\.json/);
+        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('review-replies-input.json');
+        expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toBe('factory: evidence for issue-1 (ai-fix)');
+        expect(logOf(s)).not.toContain('AGENT');
+      });
+    });
+
     it('(AI6) a dispatched restart resolves the change from its input and counts the restart', () => {
       const s = scenario('ai-dispatch', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision', EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: 'issue-1', ISSUE_NUMBER: '' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);

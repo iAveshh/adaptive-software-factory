@@ -3,8 +3,9 @@
  * protected-path check and the evidence commit.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { TAMPER_FINDINGS } from '../ci/script.js';
 import { metaSignIn } from '../cli/evidence.js';
 import type { FactoryConfig, Harness, Tier } from '../config/schema.js';
 import { createEvidenceFolder, writeEvidence, type EvidenceFolder } from '../evidence/folder.js';
@@ -15,8 +16,11 @@ import { FACTORY_VERSION } from '../version.js';
 import type { Git } from './trusted-facts.js';
 
 const FLAT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-/** Records only the workflow writes (trusted test results and the deploy record): a local run never commits them. */
-export const CI_OWNED: readonly string[] = ['deploy.json', 'test-output.txt', 'test-result.json'];
+/**
+ * Records only the workflow writes (trusted test results, the deploy record and the AI review records): a local run
+ * never commits them.
+ */
+export const CI_OWNED: readonly string[] = ['deploy.json', 'test-output.txt', 'test-result.json', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json'];
 const MAX_EVIDENCE = 5 * 1024 * 1024;
 
 const isLink = (p: string): boolean => {
@@ -199,4 +203,163 @@ export async function commitEvidence(
   await git(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `factory: evidence for ${changeId} (${stage})`, '-m', trailers]);
   const uncommitted = (await git(['status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'])).split('\0').filter(Boolean).map((l) => l.slice(3)).filter((p) => !dropped.includes(p));
   return { problem: null, anything: true, uncommitted, dropped };
+}
+
+/** The reviewer's outputs a local ai-review run commits (agent-written records, not reserved): CI records them. */
+export const REVIEW_OUTPUTS: readonly string[] = ['review-findings.json', 'review-e2e.md', 'review-e2e.json'];
+const SCREENSHOT_RE = /^review-e2e-([1-9][0-9]?)\.png$/;
+/** The builder's replies a local ai-fix run commits; CI passes them to `review replies` and removes them. */
+export const REPLIES_INPUT = 'review-replies-input.json';
+
+/** A regular file (never a link) of at most `max` bytes, else null. */
+function regularFile(path: string, max = MAX_EVIDENCE): Buffer | null {
+  try {
+    const st = lstatSync(path);
+    return st.isFile() && st.size <= max ? readFileSync(path) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Removes an earlier round's review outputs, screenshots and replies input from the evidence folder. */
+export function clearReviewOutputs(folder: EvidenceFolder): void {
+  for (const n of readdirSync(folder.root)) {
+    if (REVIEW_OUTPUTS.includes(n) || n === REPLIES_INPUT || SCREENSHOT_RE.test(n)) rmSync(join(folder.root, n), { force: true });
+  }
+}
+
+/**
+ * Before a local reviewer run, as the workflow's review_open: factory-work/review/diff.patch (the diff of HEAD against
+ * the default branch from their merge base, factory-evidence/ excluded) and factory-work/changed-files.txt (the same
+ * range), and no earlier outputs.
+ */
+export async function writeReviewInputs(git: Git, worktree: string, baseSha: string): Promise<void> {
+  const mb = (await git(['merge-base', baseSha, 'HEAD'])).trim();
+  if (!/^[0-9a-f]{40}$/.test(mb)) throw new Error('the branch has no common history with the default branch');
+  const review = join(worktree, 'factory-work', 'review');
+  mkdirSync(review, { recursive: true });
+  for (const n of ['replies.json', 'findings.json', 'e2e.json', 'e2e.md', 'e2e-start-findings.json']) rmSync(join(review, n), { force: true });
+  writeFileSync(join(review, 'diff.patch'), await git(['diff', '--no-color', '--no-ext-diff', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)factory-evidence']));
+  writeFileSync(join(worktree, 'factory-work', 'changed-files.txt'), await git(['diff', '--name-only', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)factory-evidence']));
+}
+
+/**
+ * The work tree outside factory-work/ as a tree id (tracked and untracked files; ignored files, factory-work/ among them
+ * (writeWorkFiles), are not seen), through a throwaway index: `withIndex(idx)` is git with GIT_INDEX_FILE=idx.
+ */
+export async function treeOutsideWork(withIndex: (idx: string) => Git, tmp: string): Promise<string> {
+  const dir = mkdtempSync(join(tmp, 'factory-idx-'));
+  try {
+    const g = withIndex(join(dir, 'index'));
+    // No exclude pathspec: naming the ignored factory-work/ makes `git add` fail.
+    await g(['add', '-A', '--', '.']);
+    return (await g(['write-tree'])).trim();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The work tree outside factory-work/ := `tree` (files not in it removed). */
+export async function restoreOutsideWork(withIndex: (idx: string) => Git, tmp: string, tree: string): Promise<void> {
+  const dir = mkdtempSync(join(tmp, 'factory-idx-'));
+  try {
+    const g = withIndex(join(dir, 'index'));
+    await g(['read-tree', tree]);
+    await g(['clean', '-fdq', '--', '.']);
+    await g(['checkout-index', '-a', '-f', '-q']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Makes `paths` (relative to `worktree`; directories recursively, links never followed) read-only; the returned
+ * function puts every mode back as it was.
+ */
+export function makeReadOnly(worktree: string, paths: readonly string[]): () => void {
+  const modes = new Map<string, number>();
+  const visit = (abs: string): void => {
+    let st;
+    try {
+      st = lstatSync(abs);
+    } catch {
+      return;
+    }
+    if (st.isSymbolicLink()) return;
+    modes.set(abs, st.mode & 0o7777);
+    if (st.isDirectory()) for (const n of readdirSync(abs)) visit(join(abs, n));
+  };
+  for (const p of paths) visit(join(worktree, p));
+  for (const [p, m] of modes) chmodSync(p, m & ~0o222);
+  let restored = false;
+  return () => {
+    if (restored) return;
+    restored = true;
+    for (const [p, m] of modes) {
+      try {
+        chmodSync(p, m);
+      } catch {
+        /* gone */
+      }
+    }
+  };
+}
+
+type FindingLike = { id?: unknown } & Record<string, unknown>;
+const findingsList = (x: unknown): unknown[] | null =>
+  Array.isArray(x) ? x : x !== null && typeof x === 'object' && Array.isArray((x as { findings?: unknown }).findings) ? (x as { findings: unknown[] }).findings : null;
+
+/**
+ * After a local reviewer run, as the workflow's review_take and review_record inputs: writes review-findings.json (the
+ * reviewer's findings list, or the one high finding when it changed files outside factory-work/, with the app-start
+ * finding first when the app did not start), review-e2e.json (its counts, when written), review-e2e.md and the
+ * screenshots review-e2e-<n>.png into the evidence folder. CI validates and records them. Returns a problem, or null.
+ */
+export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o: { tampered: boolean; startFinding: object | null; secrets: string[] }): string | null {
+  clearReviewOutputs(folder);
+  const work = join(worktree, 'factory-work');
+  let list: unknown[];
+  if (o.tampered) {
+    list = findingsList(JSON.parse(TAMPER_FINDINGS))!;
+    writeEvidence(folder, 'review-e2e.json', '{"passed":0,"failed":0}\n');
+  } else {
+    const raw = regularFile(join(work, 'review', 'findings.json'));
+    if (raw === null) return 'the reviewer wrote no factory-work/review/findings.json (a regular file of at most 5 MiB)';
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.toString('utf8'));
+    } catch {
+      parsed = null;
+    }
+    const l = findingsList(parsed);
+    if (l === null) return 'factory-work/review/findings.json holds no findings list';
+    list = l;
+    const e2e = regularFile(join(work, 'review', 'e2e.json'), 64 * 1024);
+    if (e2e !== null) writeEvidence(folder, 'review-e2e.json', e2e.toString('utf8'), o.secrets);
+    const md = regularFile(join(work, 'review', 'e2e.md'));
+    if (md !== null) writeEvidence(folder, 'review-e2e.md', md.toString('utf8'), o.secrets);
+    const shots = join(work, 'e2e');
+    let names: string[] = [];
+    try {
+      if (!lstatSync(shots).isSymbolicLink()) names = readdirSync(shots);
+    } catch {
+      /* none */
+    }
+    for (const n of names) if (SCREENSHOT_RE.test(n) && regularFile(join(shots, n)) !== null) copyFileSync(join(shots, n), join(folder.root, n));
+  }
+  if (o.startFinding !== null) {
+    const id = (o.startFinding as FindingLike).id;
+    list = [o.startFinding, ...list.filter((f) => !(f !== null && typeof f === 'object' && (f as FindingLike).id === id))];
+  }
+  writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list }, null, 2), o.secrets);
+  return null;
+}
+
+/** After a local ai-fix run: the builder's factory-work/review/replies.json, when it wrote one, as review-replies-input.json. */
+export function takeReplies(worktree: string, folder: EvidenceFolder, secrets: string[]): boolean {
+  rmSync(join(folder.root, REPLIES_INPUT), { force: true });
+  const raw = regularFile(join(worktree, 'factory-work', 'review', 'replies.json'));
+  if (raw === null) return false;
+  writeEvidence(folder, REPLIES_INPUT, raw.toString('utf8'), secrets);
+  return true;
 }
