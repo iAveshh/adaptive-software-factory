@@ -1,13 +1,14 @@
-import type { ChangeView } from '../change.js';
+import type { ChangeView, ReviewText } from '../change.js';
 import type { Row } from '../timeline.js';
-import { Empty, FlipList } from './screens.js';
-import { rowStatus, StageBar, StatusIcon, Timeline, timerText } from './timeline.js';
+import { Empty, FlipList, ReviewPanel } from './screens.js';
+import { aiApproved, rowStatus, SevBadges, StageBar, StatusIcon, Timeline, timerText } from './timeline.js';
 
 export interface ChipsProps {
   items: { v: ChangeView; mine: boolean }[];
   /** The change whose timeline is open. */
   open: number | null;
   lines: ReadonlyMap<number, string>;
+  reviewText: ReadonlyMap<number, ReviewText>;
   medianMs: Record<Row, number> | null;
   /** The waiting screen's chips (only changes that wait on a person). */
   waitingOnly: boolean;
@@ -17,7 +18,7 @@ export interface ChipsProps {
   onBoard(): void;
 }
 
-/** One compact row: icon, `#pr`, mini stage bar, title, status and timer. */
+/** One compact row: icon, `#pr`, mini stage bar, title, AI review badges (with the reviewer on), status and timer. */
 export function Chip(p: { v: ChangeView; mine: boolean; now: number; medianMs: Record<Row, number> | null; open: boolean; onToggle(pr: number): void }) {
   const { v } = p;
   const st = rowStatus(v);
@@ -35,14 +36,15 @@ export function Chip(p: { v: ChangeView; mine: boolean; now: number; medianMs: R
           yours
         </span>
       ) : null}
-      <span class="st num" data-status="" data-tone={st.tone}>
+      <SevBadges v={v} />
+      <span class="st num" data-status="" data-tone={st.tone} data-green={aiApproved(v) ? '' : undefined}>
         {timer === '' ? st.text : `${st.text} · ${timer}`}
       </span>
     </button>
   );
 }
 
-/** Every change in list order as chips; a chip opens its stage timeline under it. */
+/** Every change in list order as chips; a chip opens its stage timeline under it and, with the AI reviewer on, its comments panel. */
 export function Chips(p: ChipsProps) {
   const now = p.now;
   return (
@@ -52,6 +54,7 @@ export function Chips(p: ChipsProps) {
           <li key={v.pr} data-pr={String(v.pr)}>
             <Chip v={v} mine={mine} now={now} medianMs={p.medianMs} open={p.open === v.pr} onToggle={p.onToggle} />
             {p.open === v.pr ? <Timeline v={v} line={p.lines.get(v.pr)} medianMs={p.medianMs} now={now} /> : null}
+            {p.open === v.pr && v.aiReview === true ? <ReviewPanel v={v} text={p.reviewText.get(v.pr)} /> : null}
           </li>
         ))}
       </FlipList>

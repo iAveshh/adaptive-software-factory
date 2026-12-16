@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { ChangeView } from '../../src/status-app/change.js';
+import type { ChangeView, ReviewText } from '../../src/status-app/change.js';
 import type { Health } from '../../src/status-app/health.js';
 import type { PollResult } from '../../src/status-app/store.js';
 import type { Current, TimelineEntry } from '../../src/status-app/timeline.js';
@@ -89,3 +89,40 @@ export const inFlight = (list: { v: ChangeView; mine?: boolean }[], reviewers: s
 export const waiting = (list: (ChangeView & { mine?: boolean })[], reviewers: string[] = []): Initial => ({ screen: 'waiting', data: { screen: 'waiting', list, snapshot: status(reviewers), cursor: 1 }, cursor: 1 });
 
 export const changeScreen = (v: ChangeView): Initial => ({ screen: 'change', data: { screen: 'change', change: v, cursor: null }, cursor: null });
+
+const SIX: TimelineEntry['row'][] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
+/** Six timeline rows (the AI reviewer on): those before `current` done, the rest todo. */
+export const timeline6 = (current: TimelineEntry['row'] = 'review'): TimelineEntry[] =>
+  SIX.map((row, i) => ({ row, state: i < SIX.indexOf(current) ? 'done' : i === SIX.indexOf(current) ? 'current' : 'todo', agent: [], wait: [], approvedBy: null, local: false }));
+
+export const prUrl = (pr: number, frag: string) => `https://github.com/${REPO}/pull/${pr}#${frag}`;
+
+/** An AI review: one decision waiting, one medium and one low open, one high fixed. */
+export const review = (pr: number, over: Partial<NonNullable<ChangeView['review']>> = {}): NonNullable<ChangeView['review']> => ({
+  round: 2, green: false, counts: { high: 0, medium: 1, low: 1, decision: 1 }, e2e: { passed: 3, failed: 1 },
+  items: [
+    { id: 'h1', severity: 'high', file: 'utils.ts', line: 44, state: 'fixed', round: 1, url: prUrl(pr, 'h1') },
+    { id: 'l1', severity: 'low', file: 'utils.ts', line: 51, state: 'open', round: 1, url: prUrl(pr, 'l1') },
+    { id: 'm1', severity: 'medium', file: 'utils.spec.ts', line: 90, state: 'open', round: 2, url: prUrl(pr, 'm1') },
+    { id: 'd1', severity: 'decision', file: 'worker/index.ts', line: 42, state: 'waiting', round: 2, url: prUrl(pr, 'd1') },
+  ],
+  ...over,
+});
+
+/** A change with the AI reviewer on, waiting on a decision unless told otherwise. */
+export const aiChange = (pr: number, over: Partial<ChangeView> = {}): ChangeView =>
+  change(pr, {
+    stage: 'await-decision', status: 'waiting', aiReview: true, timeline: timeline6('review'),
+    current: { kind: 'waiting-decision', since: iso(5 * MIN) }, review: review(pr), ...over,
+  });
+
+/** The text of `review(pr)`'s findings, plus comments. */
+export const reviewText = (comments: ReviewText['comments'] = []): ReviewText => ({
+  findings: {
+    h1: { title: 'Criterion 1 fails', body: 'b' },
+    l1: { title: 'url_parsed could be parsed', body: 'b' },
+    m1: { title: 'New test does not cover an empty string', body: 'b' },
+    d1: { title: 'Expiry limit: spec says 30 days, config allows 90', body: 'b' },
+  },
+  comments,
+});

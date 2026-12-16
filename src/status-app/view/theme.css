@@ -2,7 +2,7 @@
  * Factory status view: "Dense" — dark first, compact, numbers first.
  * Host CSS variables (MCP Apps `--color-*`, `--font-*`) win when present; otherwise our own palette.
  * Status colours are always ours: green done, amber waiting on people (or a local run), blue agent working,
- * red failed, grey not needed.
+ * purple the AI reviewer working, orange a decision waiting on a person, red failed, grey not needed.
  * Text colours meet WCAG AA (4.5:1) on the background, the tile surface and the badge tints, in both themes.
  * Spacing is a 4px scale. Motion is in motion.ts (Web Animations, transform and opacity only); fills use
  * `transform` so they can fill, and list containers are positioned so leaving items can fade out in place.
@@ -41,6 +41,10 @@
   --wait-fg: var(--wait);
   --run-fg: var(--run);
   --bad-fg: var(--bad);
+  --p: #a371f7;
+  --o: #f0883e;
+  --p-fg: #bc8cff;
+  --o-fg: #ffa657;
   --off: #6e7681;
 }
 
@@ -62,6 +66,10 @@
   --wait-fg: #7d4e00;
   --run-fg: #0550ae;
   --bad-fg: #a40e26;
+  --p: #8250df;
+  --o: #bc4c00;
+  --p-fg: #6639ba;
+  --o-fg: #953800;
   --off: #8c959f;
 }
 
@@ -224,6 +232,8 @@ code {
 [data-tone="y"] { --tone: var(--wait); --tone-fg: var(--wait-fg); }
 [data-tone="r"] { --tone: var(--bad); --tone-fg: var(--bad-fg); }
 [data-tone="g"] { --tone: var(--ok); --tone-fg: var(--ok-fg); }
+[data-tone="p"] { --tone: var(--p); --tone-fg: var(--p-fg); }
+[data-tone="o"] { --tone: var(--o); --tone-fg: var(--o-fg); }
 [data-tone="n"],
 [data-tone="m"] { --tone: var(--off); --tone-fg: var(--muted); }
 
@@ -244,6 +254,8 @@ code {
   border-top-color: var(--run);
   border-radius: 50%;
 }
+
+.spin[data-tone="p"] { border-top-color: var(--p); }
 
 @media (prefers-reduced-motion: no-preference) {
   .spin { animation: spin 1s linear infinite; }
@@ -863,12 +875,204 @@ code {
   -webkit-user-select: all;
 }
 
+/* ---- AI review: sixth stage, badges, comments panel, decisions ------------ */
+
+/* With the AI reviewer on, a review stage between verify and deploy. */
+.segs[data-n="6"],
+.lane[data-n="6"],
+.stages[data-n="6"],
+.kpis.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.segs.mini[data-n="6"] { width: 76px; }
+
+.seg[data-state="review"] .seg-fill { background: var(--p); }
+.seg[data-state="decide"] .seg-fill { background: var(--o); }
+.seg[data-state="review"] .seg-label { color: var(--p-fg); }
+.seg[data-state="decide"] .seg-label { color: var(--o-fg); }
+
+/* `◆n Hn Mn Ln`: decision orange, high red, medium amber, low blue; a zero is dimmed. */
+.sev {
+  display: inline-flex;
+  flex: none;
+  gap: 3px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.sv {
+  padding: 0 5px;
+  font-style: normal;
+  line-height: 16px;
+  color: var(--tone-fg);
+  background: color-mix(in srgb, var(--tone) 12%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--bg));
+  border-radius: var(--r-sm);
+}
+
+.sv[data-sev="D"], .tag[data-sev="decision"] { --tone: var(--o); --tone-fg: var(--o-fg); }
+.sv[data-sev="H"], .tag[data-sev="high"] { --tone: var(--bad); --tone-fg: var(--bad-fg); }
+.sv[data-sev="M"], .tag[data-sev="medium"] { --tone: var(--wait); --tone-fg: var(--wait-fg); }
+.sv[data-sev="L"], .tag[data-sev="low"] { --tone: var(--run); --tone-fg: var(--run-fg); }
+.sv[data-zero] { opacity: 0.35; }
+
+.st[data-green] { color: var(--ok-fg); }
+
+.green {
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--ok-fg);
+  background: color-mix(in srgb, var(--ok) 10%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--ok) 35%, var(--bg));
+  border-radius: var(--r-md);
+}
+
+.chip[data-tone="o"] { border-color: color-mix(in srgb, var(--o) 55%, var(--border)); }
+.chip[aria-expanded="true"] { border-color: var(--run); }
+
+.row[data-ai] { grid-template-columns: 12px minmax(0, 1fr) 72px 140px auto minmax(120px, 190px); }
+.rv { display: flex; justify-content: flex-end; min-width: 0; }
+
+/* The selected change's comments: decisions first. */
+.cm {
+  display: grid;
+  gap: 6px;
+  margin: var(--s1) 0 var(--s2) var(--s4);
+  padding: var(--s1) 0 2px var(--s3);
+  border-left: 1px solid var(--border);
+}
+
+.cmh {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.c {
+  display: grid;
+  gap: var(--s1);
+  min-width: 0;
+  padding: 7px 9px;
+  font-size: 12.5px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+}
+
+.c[data-sev="decision"][data-state="waiting"] {
+  background: color-mix(in srgb, var(--o) 8%, var(--bg));
+  border-color: color-mix(in srgb, var(--o) 55%, var(--border));
+}
+
+.c[data-state="fixed"],
+.c[data-state="accepted"],
+.c[data-state="decided"] { opacity: 0.6; }
+
+.c .top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.tag {
+  flex: none;
+  padding: 0 5px;
+  font-size: 10.5px;
+  color: var(--tone-fg);
+  background: color-mix(in srgb, var(--tone) 12%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--bg));
+  border-radius: var(--r-sm);
+}
+
+.c .loc {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.c .state {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--wait-fg);
+}
+
+.c .state[data-state="waiting"] { color: var(--o-fg); }
+.c .state[data-state="fixed"],
+.c .state[data-state="accepted"],
+.c .state[data-state="decided"] { color: var(--ok-fg); }
+
+.c .body,
+.hum-b {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.c .body {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+.reply {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.reply .btn,
+.attn .btn { padding: 0 9px; font-size: 11.5px; }
+
+.btn.pri {
+  color: var(--o-fg);
+  border-color: color-mix(in srgb, var(--o) 55%, var(--border));
+}
+
+.hum {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  padding: 2px 0 2px 9px;
+  font-size: 12px;
+  border-left: 2px solid color-mix(in srgb, var(--ok) 55%, var(--border));
+}
+
+.hum-a { font-weight: 500; color: var(--ok-fg); }
+.hum-g { margin-left: 6px; font-size: 10.5px; color: var(--ok-fg); }
+
+/* The board's "Decision needed" strip. */
+.attn {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s2) 10px;
+  font-size: 12.5px;
+  background: color-mix(in srgb, var(--o) 8%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--o) 55%, var(--border));
+  border-radius: var(--r-lg);
+}
+
+.attn-l { min-width: 0; overflow-wrap: anywhere; }
+.attn-l .btn { margin-left: var(--s2); }
+.attn-d,
+.attn b { color: var(--o-fg); }
+
 /* ---- Narrow chats --------------------------------------------------------- */
 
 @media (max-width: 480px) {
   .app { padding: var(--s3); }
-  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpis,
+  .kpis.six { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lane { grid-template-columns: repeat(5, minmax(48px, 1fr)); overflow-x: auto; }
+  .lane[data-n="6"] { grid-template-columns: repeat(6, minmax(48px, 1fr)); }
+  .row[data-ai] { grid-template-columns: 12px minmax(0, 1fr) minmax(90px, auto); }
+  .row .rv { display: none; }
   .row { grid-template-columns: 12px minmax(0, 1fr) minmax(90px, auto); }
   .row .own,
   .row .segs { display: none; }

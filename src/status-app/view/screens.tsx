@@ -1,43 +1,62 @@
 import { Component, createContext, createRef, type ComponentChildren, type FunctionComponent } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { ChangeView } from '../change.js';
+import type { ChangeView, ReviewComment, ReviewText } from '../change.js';
 import type { Row } from '../timeline.js';
 import { ageText } from '../text.js';
-import { Timeline } from './timeline.js';
+import { rowsOf, SevBadges, Timeline } from './timeline.js';
 import { captureGhosts, captureRects, crossFade, fillSegment, flip, pulse } from './motion.js';
 
 /** Opens a URL through the host; resolves false when the host refuses. */
 export const OpenLink = createContext<(url: string) => Promise<boolean>>(async () => false);
 
-export const SEGMENTS = ['spec', 'plan', 'build', 'verify', 'deploy'] as const;
-const SEGMENT_OF: Record<string, number> = {
-  'draft-spec': 0,
-  'await-spec-approval': 0,
-  'draft-plan': 1,
-  'await-plan-approval': 1,
-  build: 2,
-  verify: 3,
-  'await-review': 3,
-  'await-deploy-approval': 4,
-  'pending-deployment': 4,
-  deploy: 4,
-  done: 5,
+const ROW_OF: Record<ChangeView['stage'], Row | null> = {
+  'draft-spec': 'spec',
+  'await-spec-approval': 'spec',
+  'draft-plan': 'plan',
+  'await-plan-approval': 'plan',
+  build: 'build',
+  verify: 'verify',
+  'await-review': 'verify',
+  'ai-review': 'review',
+  'ai-fix': 'review',
+  'await-decision': 'review',
+  'await-ai-review-help': 'review',
+  'await-deploy-approval': 'deploy',
+  'pending-deployment': 'deploy',
+  deploy: 'deploy',
+  done: null,
 };
 const WAITING_ON: Record<string, string> = {
   'await-spec-approval': 'spec approval',
   'await-plan-approval': 'plan approval',
+  'await-decision': 'decision',
+  'await-ai-review-help': 'AI review paused',
   'await-review': 'review',
   'await-deploy-approval': 'deploy approval',
   'pending-deployment': 'deploy approval',
 };
 
-export type SegState = 'done' | 'wait' | 'run' | 'fail' | 'todo';
+/** decide: waiting on a person's decision; review: the AI reviewer at work. */
+export type SegState = 'done' | 'wait' | 'decide' | 'run' | 'review' | 'fail' | 'todo';
 
-/** Each of the five segments' state for a change. */
+/** The index of the segment a change is at (the count of segments once done). */
+function segmentAt(v: ChangeView): number {
+  const names = rowsOf(v);
+  const row = ROW_OF[v.stage];
+  if (row === null) return names.length;
+  const i = names.indexOf(row);
+  // A review stage with the reviewer off (it cannot be) sits on verify.
+  return i >= 0 ? i : names.indexOf('verify');
+}
+
+/** Each segment's state for a change (five, or six with the AI reviewer on). */
 export function segments(v: ChangeView): SegState[] {
-  const at = SEGMENT_OF[v.stage] ?? 0;
-  const current: SegState = v.status === 'waiting' ? 'wait' : v.status === 'failed' ? 'fail' : v.status === 'done' ? 'done' : 'run';
-  return SEGMENTS.map((_, i) => (v.status === 'done' || i < at ? 'done' : i === at ? current : 'todo'));
+  const at = segmentAt(v);
+  const current: SegState =
+    v.status === 'waiting'
+      ? v.current.kind === 'waiting-decision' ? 'decide' : 'wait'
+      : v.status === 'failed' ? 'fail' : v.status === 'done' ? 'done' : v.current.kind === 'ai-review' ? 'review' : 'run';
+  return rowsOf(v).map((_, i) => (v.status === 'done' || i < at ? 'done' : i === at ? current : 'todo'));
 }
 
 /** The status badge's words. */
@@ -45,7 +64,8 @@ export function badgeText(v: ChangeView): string {
   if (v.status === 'done') return 'DONE';
   if (v.status === 'failed') return 'FAILED';
   if (v.status === 'waiting') return (WAITING_ON[v.stage] ?? 'waiting').toUpperCase();
-  return `AGENT · ${SEGMENTS[Math.min(SEGMENT_OF[v.stage] ?? 0, 4)]}`.toUpperCase();
+  const names = rowsOf(v);
+  return `AGENT · ${names[Math.min(segmentAt(v), names.length - 1)]}`.toUpperCase();
 }
 
 /** `owner/name` from a pull request URL. */
@@ -160,24 +180,41 @@ function Seg(p: { name: string; state: SegState }) {
 
 const TESTS_TONE = { passed: 'ok', failed: 'bad', unknown: 'mut' } as const;
 
-/** One change: id, title, badge, five-segment stage bar, facts and links. */
-export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean }) {
-  const { v } = p;
+/**
+ * Opens links through the host's open-link bridge. Only GitHub links leave the card; anything else (or a host that
+ * refuses or throws) becomes `refused`, shown as copyable text.
+ */
+function useGo(): { go: (url: string) => () => void; refused: string | null } {
   const open = useContext(OpenLink);
   const [refused, setRefused] = useState<string | null>(null);
-  const repo = repoOf(v.url);
-  const states = segments(v);
-  const waitFrom = v.status === 'waiting' ? since(v.waitingSince) : null;
-  const card = useRef<HTMLElement | null>(null);
-  useCardMotion(v, card);
   const go = (url: string) => () => {
-    // Only GitHub links leave the card; anything else (or a host that refuses or throws) becomes copyable text.
     if (!isGitHub(url)) return setRefused(url);
     open(url).then(
       (ok) => setRefused(ok ? null : url),
       () => setRefused(url),
     );
   };
+  return { go, refused };
+}
+
+function Fallback(p: { url: string | null }) {
+  return p.url === null ? null : (
+    <p class="fallback" data-fallback="">
+      The chat app did not open the link. Copy it: <code class="sel">{p.url}</code>
+    </p>
+  );
+}
+
+/** One change: id, title, badge, stage bar (five segments, six with the AI reviewer on), facts and links. */
+export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean }) {
+  const { v } = p;
+  const { go, refused } = useGo();
+  const repo = repoOf(v.url);
+  const names = rowsOf(v);
+  const states = segments(v);
+  const waitFrom = v.status === 'waiting' ? since(v.waitingSince) : null;
+  const card = useRef<HTMLElement | null>(null);
+  useCardMotion(v, card);
   return (
     <article ref={card} class="card" data-card="" data-pr={String(v.pr)} data-status={v.status}>
       <span class="card-ring" data-ring="" aria-hidden="true" />
@@ -195,8 +232,8 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
           {badgeText(v)}
         </span>
       </header>
-      <ol class="stages" aria-label={`stage: ${v.stage}`}>
-        {SEGMENTS.map((name, i) => (
+      <ol class="stages" data-n={names.length === 6 ? '6' : undefined} aria-label={`stage: ${v.stage}`}>
+        {names.map((name, i) => (
           <Seg key={name} name={name} state={states[i] ?? 'todo'} />
         ))}
       </ol>
@@ -209,6 +246,15 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
         <dd class={v.verdict === 'pending' ? 'tone-mut' : ''} data-review="">
           {v.verdict}
         </dd>
+        {v.aiReview === true && v.review !== undefined ? (
+          <>
+            <dt>AI review</dt>
+            <dd data-ai-review="">
+              <span class="num">round {v.review.round}</span> <SevBadges v={v} />
+              {v.review.green ? <span class="green num">✓ green</span> : null}
+            </dd>
+          </>
+        ) : null}
         <dt>cost</dt>
         <dd class={v.costUsd === null ? 'tone-mut' : 'num'} data-cost="">
           {v.costUsd === null ? 'not reported' : `$${v.costUsd.toFixed(3)}`}
@@ -232,11 +278,7 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
           {v.branch}
         </span>
       </div>
-      {refused !== null ? (
-        <p class="fallback" data-fallback="">
-          The chat app did not open the link. Copy it: <code class="sel">{refused}</code>
-        </p>
-      ) : null}
+      <Fallback url={refused} />
       {p.gone ? <p class="note">No longer open: merged or closed.</p> : null}
     </article>
   );
@@ -244,13 +286,138 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
 
 const Card = memo(ChangeCard);
 
-/** One change on its own, with its stage timeline under the card. */
-export function ChangeScreen(p: { v: ChangeView; gone: boolean; line: string | undefined; medianMs: Record<Row, number> | null; now: number }) {
+/** One change on its own, with its stage timeline under the card and, with the AI reviewer on, its comments panel. */
+export function ChangeScreen(p: {
+  v: ChangeView; gone: boolean; line: string | undefined; text: ReviewText | undefined; medianMs: Record<Row, number> | null; now: number;
+}) {
   return (
     <section class="screen">
       <Card v={p.v} gone={p.gone} />
       <Timeline v={p.v} line={p.line} medianMs={p.medianMs} now={p.now} />
+      {p.v.aiReview === true ? <ReviewPanel v={p.v} text={p.text} /> : null}
     </section>
+  );
+}
+
+type Item = NonNullable<ChangeView['review']>['items'][number];
+const TAG: Record<Item['severity'], string> = { decision: '◆ DECISION', high: 'HIGH', medium: 'MEDIUM', low: 'LOW' };
+const STATE_TEXT: Record<Item['state'], string> = { waiting: 'waiting on you', open: 'open', fixed: 'fixed', accepted: 'accepted', decided: 'decided' };
+const SEV_RANK: Record<Item['severity'], number> = { decision: 0, high: 1, medium: 2, low: 3 };
+/** Decisions waiting first, then open findings, then the settled ones; within each, by severity. */
+const itemRank = (i: Item): number => (i.state === 'waiting' ? 0 : i.state === 'open' ? 1 : 2);
+const where = (i: Item): string => (i.line === undefined ? i.file : `${i.file}:${i.line}`);
+
+/** A person's comment (untrusted text, rendered as text only). */
+function PersonSays(p: { c: ReviewComment; guidance: boolean }) {
+  return (
+    <div class="hum" data-person="">
+      <span class="hum-a">{p.c.author}</span> <span class="hum-b">{p.c.body}</span>
+      {p.guidance ? <span class="hum-g num">→ guidance sent to the builder</span> : null}
+    </div>
+  );
+}
+
+/**
+ * The selected change's AI review: decisions first, each item with its kind, `file:line`, state, title and a
+ * "Reply on GitHub" button opening its comment; people's answers under it; other people's comments last.
+ * Every finding and comment text is untrusted and rendered as text only.
+ */
+export function ReviewPanel(p: { v: ChangeView; text: ReviewText | undefined }) {
+  const { v, text } = p;
+  const { go, refused } = useGo();
+  const items = [...(v.review?.items ?? [])].sort((a, b) => itemRank(a) - itemRank(b) || SEV_RANK[a.severity] - SEV_RANK[b.severity]);
+  const comments = text?.comments ?? [];
+  const people = comments.filter((c) => c.kind === 'person');
+  const loose = people.filter((c) => c.findingId === undefined || !items.some((i) => i.id === c.findingId));
+  const n = items.length + people.length;
+  const e2e = v.review?.e2e;
+  return (
+    <div class="cm" data-comments={String(v.pr)}>
+      <div class="cmh">
+        <span>
+          <span class="num">#{v.pr}</span> · {n === 0 ? 'no comments yet' : `comments (${n})`}
+          {v.review !== undefined ? <span class="num tone-mut"> · round {v.review.round}</span> : null}
+          {e2e !== undefined && e2e.passed + e2e.failed > 0 ? (
+            <span class="num tone-mut" data-e2e="">
+              {' '}· e2e {e2e.passed}/{e2e.passed + e2e.failed}
+            </span>
+          ) : null}
+        </span>
+        <button type="button" class="link" data-action="pr-comments" onClick={go(v.url)}>
+          open on GitHub ↗
+        </button>
+      </div>
+      {items.map((i) => {
+        const found = text?.findings[i.id];
+        const answers = people.filter((c) => c.findingId === i.id);
+        return (
+          <div key={i.id} class="c" data-item={i.id} data-sev={i.severity} data-state={i.state}>
+            <div class="top">
+              <span class="tag num" data-sev={i.severity}>
+                {TAG[i.severity]}
+              </span>
+              <span class="loc num" title={where(i)}>
+                {where(i)}
+              </span>
+              <span class="state num" data-state={i.state}>
+                {STATE_TEXT[i.state]}
+              </span>
+            </div>
+            {found !== undefined && found.title !== '' ? <div class="body">{found.title}</div> : null}
+            {i.url !== undefined ? (
+              <div class="reply">
+                <button type="button" class={i.state === 'waiting' ? 'btn pri' : 'btn'} data-action="reply" onClick={go(i.url)}>
+                  Reply on GitHub ↗
+                </button>
+                {i.state === 'waiting' ? <span class="st">only a person can answer this</span> : null}
+              </div>
+            ) : null}
+            {answers.map((c) => (
+              <PersonSays key={c.id} c={c} guidance={i.severity === 'decision' && i.state === 'decided'} />
+            ))}
+          </div>
+        );
+      })}
+      {loose.map((c) => (
+        <div key={c.id} class="c" data-comment={String(c.id)}>
+          <PersonSays c={c} guidance={false} />
+          <div class="reply">
+            <button type="button" class="btn" data-action="reply" onClick={go(c.url)}>
+              Reply on GitHub ↗
+            </button>
+          </div>
+        </div>
+      ))}
+      <Fallback url={refused} />
+    </div>
+  );
+}
+
+/** The board's strip of changes with a decision waiting on a person: one line each, with a reply button. */
+export function DecisionStrip(p: { list: readonly ChangeView[]; reviewText: ReadonlyMap<number, ReviewText> }) {
+  const { go, refused } = useGo();
+  const waiting = p.list.filter((v) => v.aiReview === true && (v.review?.counts.decision ?? 0) > 0);
+  if (waiting.length === 0) return null;
+  return (
+    <div class="attn" data-decisions="">
+      {waiting.map((v) => {
+        const item = v.review?.items.find((i) => i.severity === 'decision' && i.state === 'waiting');
+        const title = item === undefined ? undefined : p.reviewText.get(v.pr)?.findings[item.id]?.title;
+        return (
+          <p key={v.pr} class="attn-l" data-decision={String(v.pr)}>
+            <span class="attn-d">◆</span> <b>Decision needed</b> on <span class="num">#{v.pr}</span>
+            {title !== undefined && title !== '' ? <span class="attn-t"> · {title}</span> : null}
+            {v.owner !== null ? <span class="tone-mut"> · asked of @{v.owner}</span> : null}
+            {item?.url !== undefined ? (
+              <button type="button" class="btn pri" data-action="reply" onClick={go(item.url)}>
+                Reply on GitHub ↗
+              </button>
+            ) : null}
+          </p>
+        );
+      })}
+      <Fallback url={refused} />
+    </div>
   );
 }
 
