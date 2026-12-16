@@ -2,10 +2,11 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
-import { clean, hunksFromDiff, validateFindings, type Finding, type Severity } from '../review/findings.js';
+import { z } from 'zod';
+import { clean, fingerprint, hunksFromDiff, validateFindings, type Finding } from '../review/findings.js';
 import {
-  DECISIONS_RECORD, decisionEntry, nextRecord, readDecisions, readReplies, readReviewRecord, REPLIES_RECORD,
-  REVIEW_RECORD, type Decisions, type Replies, type ReviewRecord,
+  answeredIds, DECISIONS_RECORD, nextRecord, readDecisions, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
+  roundFindings, type Decisions, type Replies, type ReviewRecord,
 } from '../review/records.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, required, requireInitialised, UsageError } from './context.js';
 import { readFromFile } from './input.js';
@@ -16,8 +17,13 @@ const TEXT_CAP = 2000;
 const FINDING_ID = /^[A-Za-z0-9_.-]{1,64}$/;
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
+/** An already-checked decision answer, as `review decisions` takes it. */
+const answerInput = z.object({ login: z.string(), at: z.string(), text: z.string() });
+
+/** Reads an input file; as for `cost record`, the workflow's RUNNER_TEMP (not the system temp directory) is allowed. */
 function readInput(path: string, folder: EvidenceFolder): string {
-  return readFromFile(path, resolve(folder.root, '..'));
+  const runnerTemp = process.env['RUNNER_TEMP'];
+  return readFromFile(path, resolve(folder.root, '..'), runnerTemp ? [runnerTemp] : []);
 }
 
 function parseJson(text: string, what: string): unknown {
@@ -35,12 +41,29 @@ function isObject(v: unknown): v is Record<string, unknown> {
 /** The latest review record; a record that exists but cannot be read stops the command (its history would be lost). */
 function latestRecord(folder: EvidenceFolder): ReviewRecord | null {
   const rec = readReviewRecord(folder.root);
-  if (rec === null && existsSync(join(folder.root, REVIEW_RECORD))) throw new Blocked(`${REVIEW_RECORD} is corrupt`, [`${REVIEW_RECORD} is corrupt`]);
+  if (rec === null && existsSync(join(folder.root, REVIEW_RECORD))) throw corrupt(REVIEW_RECORD);
   return rec;
 }
 
-function idsOf(rec: ReviewRecord, severity: Severity): Set<string> {
-  return new Set([...rec.findings, ...rec.bodyOnly].filter((f: Finding) => f.severity === severity).map((f) => f.id));
+function corrupt(name: string): Blocked {
+  return new Blocked(`${name} is corrupt`, [`${name} is corrupt`]);
+}
+
+function replies(folder: EvidenceFolder): Replies {
+  const r = readReplies(folder.root);
+  if (r === null) throw corrupt(REPLIES_RECORD);
+  return r;
+}
+
+function decisions(folder: EvidenceFolder): Decisions {
+  const d = readDecisions(folder.root);
+  if (d === null) throw corrupt(DECISIONS_RECORD);
+  return d;
+}
+
+/** The latest round's findings of one severity, by id. */
+function byId(rec: ReviewRecord, severity: Finding['severity']): Map<string, Finding> {
+  return new Map([...rec.findings, ...rec.bodyOnly].filter((f) => f.severity === severity).map((f) => [f.id, f]));
 }
 
 /**
@@ -85,11 +108,13 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const validated = validateFindings(raw, {
     changedFiles, hunks, secrets,
     previous: prev === null ? [] : [...prev.findings, ...prev.bodyOnly],
-    replies: new Set(Object.keys(readReplies(folder.root))),
+    replies: new Set(Object.keys(replies(folder))),
   });
+  const current = { changedFiles, hunks };
+  const round = roundFindings(prev, validated, current);
   const rec = nextRecord(prev, {
-    codeSig, at: new Date().toISOString(), depth, validated, e2e: { passed, failed },
-    answered: new Set(Object.keys(readDecisions(folder.root))),
+    codeSig, at: new Date().toISOString(), depth, validated, current, e2e: { passed, failed },
+    answered: answeredIds(decisions(folder), [...round.findings, ...round.bodyOnly]),
   });
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secrets);
   const c = rec.history[rec.history.length - 1]!.counts;
@@ -110,10 +135,10 @@ export async function reviewReplies(argv: string[]): Promise<number> {
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to reply to`, [`no ${REVIEW_RECORD}: nothing to reply to`]);
   const input = parseJson(readInput(from, folder), 'the replies file');
   if (!isObject(input)) throw new Blocked('the replies file must map finding ids to reply text', ['the replies file must map finding ids to reply text']);
-  const lows = idsOf(rec, 'low');
+  const lows = byId(rec, 'low');
   const secrets = secretValuesFrom();
   const at = new Date().toISOString();
-  const out: Replies = readReplies(folder.root);
+  const out: Replies = replies(folder);
   let kept = 0;
   let ignored = 0;
   for (const [id, value] of Object.entries(input)) {
@@ -132,8 +157,8 @@ export async function reviewReplies(argv: string[]): Promise<number> {
 
 /**
  * `factory review decisions`: records decision answers (finding id -> { login, at, text }) in ai-review-decisions.json.
- * The input is already checked (write permission, not a bot); only ids of decisions in the latest round are kept and
- * earlier answers stay unless replaced.
+ * The input is already checked (write permission, not a bot); only ids of decisions in the latest round are kept, each
+ * bound to its decision's fingerprint, and earlier answers stay unless replaced.
  */
 export async function reviewDecisions(argv: string[]): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' } });
@@ -144,18 +169,19 @@ export async function reviewDecisions(argv: string[]): Promise<number> {
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: no decisions to answer`, [`no ${REVIEW_RECORD}: no decisions to answer`]);
   const input = parseJson(readInput(from, folder), 'the decisions file');
   if (!isObject(input)) throw new Blocked('the decisions file must map finding ids to answers', ['the decisions file must map finding ids to answers']);
-  const decisions = idsOf(rec, 'decision');
+  const open = byId(rec, 'decision');
   const secrets = secretValuesFrom();
-  const out: Decisions = readDecisions(folder.root);
+  const out: Decisions = decisions(folder);
   let kept = 0;
   let ignored = 0;
   for (const [id, value] of Object.entries(input)) {
-    const p = decisionEntry.safeParse(value);
-    if (!FINDING_ID.test(id) || !decisions.has(id) || !p.success || !LOGIN.test(p.data.login) || Number.isNaN(Date.parse(p.data.at))) {
+    const p = answerInput.safeParse(value);
+    const d = open.get(id);
+    if (!FINDING_ID.test(id) || d === undefined || !p.success || !LOGIN.test(p.data.login) || Number.isNaN(Date.parse(p.data.at))) {
       ignored++;
       continue;
     }
-    out[id] = { login: p.data.login, at: new Date(p.data.at).toISOString(), text: clean(p.data.text, TEXT_CAP, secrets) };
+    out[id] = { login: p.data.login, at: new Date(p.data.at).toISOString(), text: clean(p.data.text, TEXT_CAP, secrets), fingerprint: fingerprint(d) };
     kept++;
   }
   writeEvidence(folder, DECISIONS_RECORD, JSON.stringify(out, null, 2), secrets);

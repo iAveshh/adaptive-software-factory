@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,9 +38,10 @@ function file(name: string, content: unknown): string {
   return p;
 }
 const common = (): string[] => ['--change', ID, '--evidence-dir', ev, '--config', cfg];
-async function record(findings: unknown, code = SIG1, e2e: unknown = { passed: 2, failed: 0 }): Promise<number> {
+async function record(findings: unknown, code = SIG1, e2e: unknown = { passed: 2, failed: 0 },
+  o: { diff?: string; changed?: string } = {}): Promise<number> {
   return main(['review', 'record', ...common(), '--findings', file('findings.json', findings), '--e2e', file('e2e.json', e2e),
-    '--diff', file('diff', DIFF), '--changed-files', file('changed', 'src/a.ts\nsrc/b.ts\n'), '--code', code]);
+    '--diff', file('diff', o.diff ?? DIFF), '--changed-files', file('changed', o.changed ?? 'src/a.ts\nsrc/b.ts\n'), '--code', code]);
 }
 const rec = (): ReviewRecord => readReviewRecord(join(ev, ID))!;
 const readJson = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(ev, ID, name), 'utf8')) as Record<string, unknown>;
@@ -109,6 +110,57 @@ describe('factory review record', () => {
     expect(r.green).toBe(true);
   });
 
+  it('a carried finding is re-checked against the current diff: a line outside the hunks moves to the body', async () => {
+    expect(await record([finding()])).toBe(0);
+    const moved = DIFF.replace('@@ -10,2 +10,4 @@', '@@ -50,2 +50,4 @@');
+    expect(await record([], SIG2, undefined, { diff: moved })).toBe(0);
+    const r = rec();
+    expect(r.findings).toEqual([]);
+    expect(r.bodyOnly.map((x) => [x.id, x.status])).toEqual([['h1', 'open']]);
+    expect('line' in r.bodyOnly[0]!).toBe(false);
+    expect(r.green).toBe(false);
+  });
+
+  it('a carried finding on a file the change no longer touches is fixed, and the round can be green', async () => {
+    expect(await record([finding()])).toBe(0);
+    expect(await record([], SIG2, undefined, { diff: '', changed: 'src/b.ts\n' })).toBe(0);
+    const r = rec();
+    expect([...r.findings, ...r.bodyOnly].map((x) => [x.id, x.status])).toEqual([['h1', 'fixed']]);
+    expect(r.green).toBe(true);
+  });
+
+  it('a corrupt replies or decisions record is refused, not read as empty', async () => {
+    expect(await record([finding()])).toBe(0);
+    writeFileSync(join(ev, ID, 'ai-review-replies.json'), '[');
+    expect(await record([finding()])).toBe(1);
+    expect(await main(['review', 'replies', ...common(), '--from', file('r.json', {})])).toBe(1);
+    writeFileSync(join(ev, ID, 'ai-review-replies.json'), '{}');
+    writeFileSync(join(ev, ID, 'ai-review-decisions.json'), '{"d1": {"login": "x"}}');
+    expect(await record([finding()])).toBe(1);
+    expect(await main(['review', 'decisions', ...common(), '--from', file('d.json', {})])).toBe(1);
+  });
+
+  // GitHub's RUNNER_TEMP is neither the working directory nor the system temp directory.
+  it('accepts input files from RUNNER_TEMP', async () => {
+    const runnerTemp = join(base, 'runner');
+    mkdirSync(runnerTemp);
+    const inRunner = (name: string, content: string): string => {
+      const p = join(runnerTemp, name);
+      copyFileSync(file(name, content), p);
+      return p;
+    };
+    const args = ['review', 'record', ...common(), '--findings', inRunner('f.json', '[]'), '--e2e', inRunner('e.json', '{"passed":0,"failed":0}'),
+      '--diff', inRunner('d', DIFF), '--changed-files', inRunner('c', 'src/a.ts\n'), '--code', SIG1];
+    vi.stubEnv('TMPDIR', join(base, 'elsewhere'));
+    try {
+      expect(await main(args)).toBe(1);
+      vi.stubEnv('RUNNER_TEMP', runnerTemp);
+      expect(await main(args)).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('a findings file with no findings list, or not JSON, is refused (never green)', async () => {
     expect(await record({ green: true })).toBe(1);
     expect(await record('not json')).toBe(1);
@@ -145,18 +197,21 @@ describe('factory review decisions', () => {
     expect(rec().green).toBe(false);
     const answers = { d1: { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'Keep it' }, h1: { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'x' } };
     expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', answers)])).toBe(0);
-    expect(readJson('ai-review-decisions.json')).toEqual({ d1: { login: 'owner', at: '2026-12-16T10:00:00.000Z', text: 'Keep it' } });
+    expect(readJson('ai-review-decisions.json')).toEqual({ d1: { login: 'owner', at: '2026-12-16T10:00:00.000Z', text: 'Keep it', fingerprint: 'src/a.ts\u0000API shape' } });
     expect(await record([d], SIG2)).toBe(0);
     expect(rec().green).toBe(true);
+    // The same id reused for a different decision is unanswered.
+    expect(await record([finding({ id: 'd1', severity: 'decision', title: 'Data format' })], SIG2)).toBe(0);
+    expect(rec().green).toBe(false);
   });
 });
 
 describe('nextRecord', () => {
   const ctx = { changedFiles: ['src/a.ts'], hunks: { 'src/a.ts': [[10, 13]] as [number, number][] } };
   it('carries restarts, appends history and leaves decisions out of the pause fingerprints', () => {
-    const prev = { ...nextRecord(null, { codeSig: SIG1, at: 't1', depth: 'balanced', validated: validateFindings([], ctx), e2e: { passed: 0, failed: 0 }, answered: new Set() }), restarts: 2 };
+    const prev = { ...nextRecord(null, { codeSig: SIG1, at: 't1', depth: 'balanced', validated: validateFindings([], ctx), current: ctx, e2e: { passed: 0, failed: 0 }, answered: new Set() }), restarts: 2 };
     const validated = validateFindings([finding({ id: 'm1', severity: 'medium' }), finding({ id: 'd1', severity: 'decision', title: 'Q' }), finding({ id: 'l1', severity: 'low', title: 'L' })], ctx);
-    const r = nextRecord(prev, { codeSig: SIG2, at: 't2', depth: 'balanced', validated, e2e: { passed: 1, failed: 1 }, answered: new Set(['d1']) });
+    const r = nextRecord(prev, { codeSig: SIG2, at: 't2', depth: 'balanced', validated, current: ctx, e2e: { passed: 1, failed: 1 }, answered: new Set(['d1']) });
     expect(r.round).toBe(2);
     expect(r.restarts).toBe(2);
     expect(r.history).toHaveLength(2);
@@ -164,9 +219,21 @@ describe('nextRecord', () => {
     expect(r.history[1]!.serious).toEqual(['src/a.ts\u0000Null dereference']);
     expect(r.green).toBe(false);
     const allFixed: Finding[] = [...r.findings, ...r.bodyOnly].map((x) => ({ ...x, status: 'fixed' }));
-    expect(nextRecord(r, { codeSig: SIG2, at: 't3', depth: 'balanced', validated: { findings: allFixed, bodyOnly: [], dropped: 0 }, e2e: { passed: 1, failed: 0 }, answered: new Set(['d1']) }).green).toBe(true);
+    expect(nextRecord(r, { codeSig: SIG2, at: 't3', depth: 'balanced', validated: { findings: allFixed, bodyOnly: [], dropped: 0 }, current: ctx, e2e: { passed: 1, failed: 0 }, answered: new Set(['d1']) }).green).toBe(true);
     // Left out entirely, the open findings are carried: not green.
-    expect(nextRecord(r, { codeSig: SIG2, at: 't3', depth: 'balanced', validated: { findings: [], bodyOnly: [], dropped: 0 }, e2e: { passed: 1, failed: 0 }, answered: new Set(['d1']) }).green).toBe(false);
+    expect(nextRecord(r, { codeSig: SIG2, at: 't3', depth: 'balanced', validated: { findings: [], bodyOnly: [], dropped: 0 }, current: ctx, e2e: { passed: 1, failed: 0 }, answered: new Set(['d1']) }).green).toBe(false);
+  });
+});
+
+describe('nextRecord history', () => {
+  it('holds each fingerprint once', () => {
+    const ctx = { changedFiles: ['src/a.ts'], hunks: { 'src/a.ts': [[10, 13]] as [number, number][] } };
+    const opts = { codeSig: SIG1, at: 't', depth: 'balanced' as const, current: ctx, e2e: { passed: 0, failed: 0 }, answered: new Set<string>() };
+    const r1 = nextRecord(null, { ...opts, validated: validateFindings([finding()], ctx) });
+    const r2 = nextRecord(r1, { ...opts, validated: validateFindings([finding({ id: 'h2' })], ctx) });
+    expect([...r2.findings, ...r2.bodyOnly].map((x) => x.id).sort()).toEqual(['h1', 'h2']);
+    expect(r2.history[1]!.open).toEqual(['src/a.ts\u0000Null dereference']);
+    expect(r2.history[1]!.serious).toEqual(['src/a.ts\u0000Null dereference']);
   });
 });
 

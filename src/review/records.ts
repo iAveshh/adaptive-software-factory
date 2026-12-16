@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { counts, fingerprint, isGreen, type Finding, type validateFindings } from './findings.js';
+import { counts, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
 
 export const REVIEW_RECORD = 'ai-review.json';
 export const REPLIES_RECORD = 'ai-review-replies.json';
@@ -34,7 +34,8 @@ export interface ReviewRecord {
 }
 
 export type Replies = Record<string, { text: string; at: string }>;
-export type Decisions = Record<string, { login: string; at: string; text: string }>;
+/** A decision answer, bound to the fingerprint of the decision it answered: it counts only while the id still means that. */
+export type Decisions = Record<string, { login: string; at: string; text: string; fingerprint: string }>;
 
 const findingSchema = z.object({
   id: z.string(),
@@ -82,53 +83,98 @@ export function readReviewRecord(folder: string): ReviewRecord | null {
   return p.success ? (p.data as ReviewRecord) : null;
 }
 
-/** An id-keyed record read into a null-prototype map, keeping only entries that match `entry`. */
-function readIdMap<T>(path: string, entry: z.ZodType<T>): Record<string, T> {
+/**
+ * An id-keyed record read into a null-prototype map: {} when the file is absent, null when it exists but is not an
+ * object of valid entries (a corrupt record is never read as empty).
+ */
+function readIdMap<T>(path: string, entry: z.ZodType<T>): Record<string, T> | null {
   const out = Object.create(null) as Record<string, T>;
+  if (!existsSync(path)) return out;
   const raw = readJson(path);
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
   for (const [id, v] of Object.entries(raw)) {
     const p = entry.safeParse(v);
-    if (p.success) out[id] = p.data;
+    if (!p.success) return null;
+    out[id] = p.data;
   }
   return out;
 }
 
 export const replyEntry = z.object({ text: z.string(), at: z.string() });
-export const decisionEntry = z.object({ login: z.string(), at: z.string(), text: z.string() });
+export const decisionEntry = z.object({ login: z.string(), at: z.string(), text: z.string(), fingerprint: z.string() });
 
-export function readReplies(folder: string): Replies {
+/** The builder's replies; null when the record is corrupt. */
+export function readReplies(folder: string): Replies | null {
   return readIdMap(join(folder, REPLIES_RECORD), replyEntry);
 }
 
-export function readDecisions(folder: string): Decisions {
+/** The decision answers; null when the record is corrupt. */
+export function readDecisions(folder: string): Decisions | null {
   return readIdMap(join(folder, DECISIONS_RECORD), decisionEntry);
 }
 
 /**
+ * The ids of the decisions answered in `decisions`: an answer counts only when its fingerprint is the current one of
+ * its id (`current`, the round's findings), so an id reused for a different decision is unanswered.
+ */
+export function answeredIds(decisions: Decisions, current: Finding[]): Set<string> {
+  const out = new Set<string>();
+  for (const f of current) {
+    if (f.severity === 'decision' && Object.hasOwn(decisions, f.id) && decisions[f.id]!.fingerprint === fingerprint(f)) out.add(f.id);
+  }
+  return out;
+}
+
+/**
+ * A previous finding the new round left out, checked against the current change: a file the change no longer touches
+ * makes it fixed; a line outside the file's current hunks moves it to the review body without its line.
+ */
+function recheck(f: Finding, current: { changedFiles: ReadonlySet<string>; hunks: Record<string, [number, number][]> }): { f: Finding; inline: boolean } {
+  const { line, ...rest } = f;
+  const out: Finding = f.file !== PR_DESCRIPTION && !current.changedFiles.has(f.file) ? { ...rest, status: 'fixed' } : { ...rest };
+  const hunks = Object.hasOwn(current.hunks, f.file) ? current.hunks[f.file] : undefined;
+  if (line !== undefined && Array.isArray(hunks) && hunks.some(([a, b]) => line >= a && line <= b)) return { f: { ...out, line }, inline: true };
+  return { f: out, inline: false };
+}
+
+/**
+ * The findings of the next round: the validated ones, plus every previous finding whose id is missing from them,
+ * carried with its status (silence never makes a round green) but re-checked against the current change.
+ */
+export function roundFindings(prev: ReviewRecord | null, validated: { findings: Finding[]; bodyOnly: Finding[] },
+  current: { changedFiles: string[]; hunks: Record<string, [number, number][]> }): { findings: Finding[]; bodyOnly: Finding[] } {
+  const seen = new Set([...validated.findings, ...validated.bodyOnly].map((f) => f.id));
+  const findings = [...validated.findings];
+  const bodyOnly = [...validated.bodyOnly];
+  const cur = { changedFiles: new Set(current.changedFiles), hunks: current.hunks };
+  for (const p of [...(prev?.findings ?? []), ...(prev?.bodyOnly ?? [])]) {
+    if (seen.has(p.id)) continue;
+    const { f, inline } = recheck(p, cur);
+    (inline ? findings : bodyOnly).push(f);
+  }
+  return { findings, bodyOnly };
+}
+
+/**
  * The record of the next round. The round number counts up from the previous record and history keeps every round
- * (for the no-progress pause); green is computed here from the validated findings and the answered decisions, never
- * taken from the agent. A previous finding whose id is missing from this round is carried forward unchanged. Restarts
- * carry over: they are counted by the self-restart step.
+ * (for the no-progress pause); green is computed here from the round's findings (see `roundFindings`) and the
+ * answered decisions, never taken from the agent. Restarts carry over: they are counted by the self-restart step.
  */
 export function nextRecord(prev: ReviewRecord | null, input: {
   codeSig: string; at: string; depth: Depth; validated: ReturnType<typeof validateFindings>;
+  current: { changedFiles: string[]; hunks: Record<string, [number, number][]> };
   e2e: { passed: number; failed: number }; answered: ReadonlySet<string>;
 }): ReviewRecord {
   const round = (prev?.round ?? 0) + 1;
-  // A previous finding the reviewer left out is carried as it was (open stays open): silence never makes a round green.
-  const seen = new Set([...input.validated.findings, ...input.validated.bodyOnly].map((f) => f.id));
-  const carried = (list: Finding[] | undefined): Finding[] => (list ?? []).filter((f) => !seen.has(f.id));
-  const findings = [...input.validated.findings, ...carried(prev?.findings)];
-  const bodyOnly = [...input.validated.bodyOnly, ...carried(prev?.bodyOnly)];
+  const { findings, bodyOnly } = roundFindings(prev, input.validated, input.current);
   const all = [...findings, ...bodyOnly];
   const open = all.filter((f) => f.status === 'open' && f.severity !== 'decision');
   const entry: ReviewRound = {
     round,
     codeSig: input.codeSig,
     at: input.at,
-    open: open.map(fingerprint),
-    serious: open.filter((f) => f.severity === 'high' || f.severity === 'medium').map(fingerprint),
+    open: [...new Set(open.map(fingerprint))],
+    serious: [...new Set(open.filter((f) => f.severity === 'high' || f.severity === 'medium').map(fingerprint))],
     counts: counts(all),
   };
   return {
