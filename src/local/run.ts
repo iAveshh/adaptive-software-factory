@@ -433,7 +433,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // 9. The agent.
     const model = o.model ?? config.localModel ?? config.agents.find((a) => a.harness === adapter.id)?.model;
     const prefixes = stackCommandPrefixes(config);
-    const prompt = stagePrompt({ skill, changeId: id, stage: st.stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true });
+    const prompt = stagePrompt({ skill, changeId: id, stage: st.stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined });
     const h = adapter.headless(prompt, {
       cwd: path, local: true, advisorEnabled: config.advisor.enabled && adapter.advisor === 'native',
       allowedBashPrefixes: prefixes, allowedShellPrefixes: prefixes, ...(model === undefined ? {} : { model }),

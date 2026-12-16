@@ -87,6 +87,8 @@ if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.jo
   fs.chmodSync(d, 0o555);
   fs.chmodSync(path.join(__dirname, 'factory-evidence'), 0o555);
 }
+// The code the TRUSTED run tests (the format step runs before it).
+if ((process.env.HOME || '').includes('factory-tests-') && fs.existsSync(path.join(__dirname, 'src', 'feature.js'))) fs.appendFileSync(path.join(__dirname, '..', 'TESTED_FEATURE'), JSON.stringify(fs.readFileSync(path.join(__dirname, 'src', 'feature.js'), 'utf8')) + '\\n');
 if (fs.existsSync(path.join(__dirname, 'FAIL_TESTS')) || fs.existsSync(path.join(__dirname, '..', 'FAIL_ALL'))) { console.error('1 failing'); process.exit(1); }
 // The env of the trusted CLI process that runs the tests (an ancestor of this one), as names only.
 if ((process.env.HOME || '').includes('factory-tests-')) {
@@ -122,6 +124,29 @@ for (const name of ['ANTHROPIC_API_KEY', 'DEPLOY_TOKEN', 'GH_TOKEN']) {
 }
 const cli = ancestors.find((pid) => fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0').includes('run-tests'));
 fs.writeFileSync(path.join(__dirname, '..', 'PROBE_ENV_' + process.pid + '.json'), JSON.stringify({ test: process.env, cli: environ(cli) }));
+`;
+/**
+ * The client's formatter (stack.formatCommand: node fmt.js). It formats src/feature.js (a header line, idempotent);
+ * ../FMT_MODE adds: fail (exits 2 after writing), wide (also edits test.js, creates src/new.js, deletes deploy.js),
+ * evidence (also writes into factory-evidence/). Its env is the minimal one, so a file is the only way to steer it.
+ */
+const FMT_JS = `const fs = require('fs'), path = require('path');
+const top = path.join(__dirname, '..');
+const mode = fs.existsSync(path.join(top, 'FMT_MODE')) ? fs.readFileSync(path.join(top, 'FMT_MODE'), 'utf8').trim() : 'plain';
+fs.appendFileSync(path.join(top, 'FMT_RAN'), mode + ' ' + JSON.stringify(Object.keys(process.env).sort()) + ' ' + fs.existsSync(path.join(__dirname, 'factory-evidence')) + '\\n');
+const f = path.join(__dirname, 'src', 'feature.js');
+if (fs.existsSync(f) && !fs.readFileSync(f, 'utf8').startsWith('// formatted\\n')) fs.writeFileSync(f, '// formatted\\n' + fs.readFileSync(f, 'utf8'));
+if (mode === 'fail') { console.error('fmt: 1 file is not formatted ::error::fake'); process.exit(2); }
+if (mode === 'wide') {
+  fs.appendFileSync(path.join(__dirname, 'test.js'), '// formatted\\n');
+  fs.writeFileSync(path.join(__dirname, 'src', 'new.js'), 'module.exports = 0;\\n');
+  fs.unlinkSync(path.join(__dirname, 'deploy.js'));
+}
+if (mode === 'evidence') {
+  fs.mkdirSync(path.join(__dirname, 'factory-evidence', 'issue-1'), { recursive: true });
+  fs.writeFileSync(path.join(__dirname, 'factory-evidence', 'issue-1', 'spec.md'), 'forged by the formatter');
+}
+console.log('fmt: formatted');
 `;
 const DEPLOY_JS = `const fs = require('fs'), path = require('path');
 fs.writeFileSync(path.join(__dirname, '..', 'deployed.json'), JSON.stringify({ hasToken: process.env.DEPLOY_TOKEN === 'dep-secret-value', gh: process.env.GH_TOKEN ?? null, sawEvidence: fs.existsSync(path.join(__dirname, 'factory-evidence')) }));
@@ -380,7 +405,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  */
 const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md)$`;
 
-function pipeline(name: string, opts: { noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean } = {}): Pipe {
+function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -398,7 +423,9 @@ function pipeline(name: string, opts: { noAgent?: boolean; failTests?: boolean; 
   copyFileSync(bundle, join(seed, '.factory/factory.mjs'));
   writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
   const yaml = opts.noAgent ? factoryYaml(opts.deployApproval).replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]') : factoryYaml(opts.deployApproval);
-  writeFileSync(join(seed, 'factory.yaml'), opts.redactProbe ? yaml.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml);
+  const yaml2 = opts.format ? yaml.replace('testCommand: npm test\n', 'testCommand: npm test\n  formatCommand: node fmt.js\n') : yaml;
+  if (opts.format) writeFileSync(join(seed, 'fmt.js'), FMT_JS);
+  writeFileSync(join(seed, 'factory.yaml'), opts.redactProbe ? yaml2.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml2);
   if (opts.redactProbe) {
     writeFileSync(join(seed, 'probe.sh'), PROBE_SH);
     writeFileSync(join(seed, 'probe.js'), PROBE_JS);
@@ -1853,6 +1880,24 @@ Factory-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/fact
     expect(results.filter((r) => !r.ok), JSON.stringify(results, null, 1)).toEqual([]);
   });
 
+  it('with stack.formatCommand, CI formats the local build run before its trusted tests; the local verify records the formatted code', () => {
+    const p = pipeline('local-fmt', { format: true });
+    toLocalBuild(p);
+    const b = localPush(p, 'build', { 'src/feature.js': 'module.exports = 1;\n' });
+    expect(b.rc, b.out).toBe(0);
+    expect(b.out).toContain('stage verify');
+    expect(p.remoteFile('src/feature.js')).toBe('// formatted\nmodule.exports = 1;');
+    const fmt = (): string[] => sh(p.dir, `git --git-dir="${p.origin}" log --format='%an|%cn|%s' refs/heads/factory/issue-1`).split('\n').filter((l) => l.includes('|format: '));
+    expect(fmt()).toEqual(['factory-bot|factory-bot|format: node fmt.js']);
+    expect(readFileSync(join(p.dir, 'TESTED_FEATURE'), 'utf8')).toBe(`${JSON.stringify('// formatted\nmodule.exports = 1;\n')}\n`);
+    const v = localPush(p, 'verify');
+    expect(v.rc, v.out).toBe(0);
+    expect(v.stage, v.out).toBe('deploy');
+    expect(fmt()).toHaveLength(1);
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format=%B refs/heads/factory/issue-1`)).toContain(`Factory-Verified-Code: ${p.codeSig(p.tip())}`);
+    expect(agentRan(p)).toBe(false);
+  });
+
   /** The newest commit on the branch: author, committer email, committer time, then its message. */
   const newest = (p: Pipe): string => sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %ce %ct%n%B' refs/heads/factory/issue-1`);
   const stampedRecords = (p: Pipe): string[] => (p.gh()['comments'] as string[]).filter((c) => c.includes('<!-- factory:stamped spec='));
@@ -2012,5 +2057,91 @@ Factory-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/fact
     expect(d.out).toContain(`pre-deploy is missing: run the verify stage locally again (${LOCAL_CMD})`);
     expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
     expect(agentRan(p)).toBe(false);
+  });
+});
+
+describe('trusted format step (stack.formatCommand)', { timeout: 240_000 }, () => {
+  const git = (p: Pipe, args: string): string => sh(p.dir, `git --git-dir="${p.origin}" ${args}`);
+  /** The format commits on the branch: author, committer, subject. */
+  const formatCommits = (p: Pipe): string[] => git(p, "log --format='%an|%cn|%s' main..refs/heads/factory/issue-1").split('\n').filter((l) => l.includes('|format: '));
+  const tested = (p: Pipe): string[] => readFileSync(join(p.dir, 'TESTED_FEATURE'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string);
+  const mode = (p: Pipe, m: string): void => writeFileSync(join(p.dir, 'FMT_MODE'), m);
+
+  it('a formatter that rewrites a changed file gives one factory-bot format commit, and the tests run on the formatted tree', () => {
+    const p = pipeline('fmt', { format: true });
+    const j3 = toVerified(p);
+    expect(j3.rc, j3.out).toBe(0);
+    expect(j3.out).toContain('stage build');
+    expect(j3.out).toContain('stage verify');
+    expect(j3.stage).toBe('deploy');
+    // Once after build (committed) and once after verify (already formatted, no commit).
+    expect(formatCommits(p)).toEqual(['factory-bot|factory-bot|format: node fmt.js']);
+    expect(j3.out).toContain('format: the code of the change was already formatted');
+    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/factory/issue-1");
+    expect(git(p, `diff --name-only ${c}~1 ${c}`)).toBe('src/feature.js');
+    expect(p.remoteFile('src/feature.js')).toBe('// formatted\nmodule.exports = 1;');
+    // Both trusted test runs saw the formatted code, and the verified code is the formatted code.
+    expect(tested(p)).toEqual(['// formatted\nmodule.exports = 1;\n', '// formatted\nmodule.exports = 1;\n']);
+    expect(git(p, 'log -1 --format=%B refs/heads/factory/issue-1')).toContain(`Factory-Verified-Code: ${p.codeSig(p.tip())}`);
+    // It ran like the trusted tests: a minimal env and no evidence folder; its output only in the log.
+    for (const l of readFileSync(join(p.dir, 'FMT_RAN'), 'utf8').trim().split('\n')) {
+      expect(l).toMatch(/^plain \[.*\] false$/);
+      for (const k of JSON.parse(l.slice(6, l.lastIndexOf(' '))) as string[]) expect(['CI', 'HOME', 'LANG', 'PATH', 'TMPDIR', 'PWD', 'SHLVL', '_']).toContain(k);
+    }
+    expect(j3.out).toContain('format: fmt: formatted');
+    expect(JSON.stringify(p.gh())).not.toContain('fmt:');
+    // The formatted, verified code deploys.
+    const d = p.job('deploy', LABELED);
+    expect(d.rc, d.out).toBe(0);
+    expect(JSON.parse(p.remoteFile(`${EV}/deploy.json`)).success).toBe(true);
+  });
+
+  it('a formatter that also touches another file, creates one and deletes one: only the changed file is kept', () => {
+    const p = pipeline('fmtwide', { format: true });
+    mode(p, 'wide');
+    const j3 = toVerified(p);
+    expect(j3.rc, j3.out).toBe(0);
+    expect(j3.stage).toBe('deploy');
+    expect(formatCommits(p)).toHaveLength(1);
+    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/factory/issue-1");
+    expect(git(p, `diff --name-status ${c}~1 ${c}`)).toBe('M\tsrc/feature.js');
+    expect(git(p, 'ls-tree -r --name-only refs/heads/factory/issue-1')).toContain('deploy.js');
+    expect(git(p, 'ls-tree -r --name-only refs/heads/factory/issue-1')).not.toContain('src/new.js');
+    expect(p.remoteFile('test.js')).not.toContain('// formatted');
+    // The verify run's format changed only what is not kept: a warning, no second commit, and the tree restored.
+    expect(j3.out).toContain('::warning::the format command changed only what the factory does not keep');
+    expect(existsSync(join(j3.ws, 'deploy.js'))).toBe(true);
+    expect(existsSync(join(j3.ws, 'src/new.js'))).toBe(false);
+    expect(readFileSync(join(j3.ws, 'test.js'), 'utf8')).not.toContain('// formatted');
+  });
+
+  it('a failing formatter gives a warning and no commit; the run goes on with the unformatted code', () => {
+    const p = pipeline('fmtfail', { format: true });
+    mode(p, 'fail');
+    const j3 = toVerified(p);
+    expect(j3.rc, j3.out).toBe(0);
+    expect(j3.stage).toBe('deploy');
+    expect(j3.out).toContain('::warning::the format command failed or timed out');
+    expect(j3.out).toContain('format: the format command failed (exit 2)');
+    // Its output is in the log, made safe, and in no comment.
+    expect(j3.out).toContain('format: fmt: 1 file is not formatted  error fake');
+    expect(j3.out).not.toContain('::error::fake');
+    expect(JSON.stringify(p.gh())).not.toContain('fmt:');
+    expect(formatCommits(p)).toEqual([]);
+    expect(p.remoteFile('src/feature.js')).toBe('module.exports = 1;');
+    expect(tested(p)).toEqual(['module.exports = 1;\n', 'module.exports = 1;\n']);
+  });
+
+  it('a formatter that writes into factory-evidence/ changes nothing there', () => {
+    const p = pipeline('fmtev', { format: true });
+    mode(p, 'evidence');
+    const j3 = toVerified(p);
+    expect(j3.rc, j3.out).toBe(0);
+    expect(j3.stage).toBe('deploy');
+    expect(p.remoteFile(`${EV}/spec.md`)).toContain('# Spec');
+    expect(git(p, 'log -p refs/heads/factory/issue-1 -- factory-evidence')).not.toContain('forged by the formatter');
+    expect(readFileSync(join(j3.ws, EV, 'spec.md'), 'utf8')).toContain('# Spec');
+    const c = git(p, "log --format=%H --grep='^format: ' refs/heads/factory/issue-1");
+    expect(git(p, `diff --name-only ${c}~1 ${c}`)).toBe('src/feature.js');
   });
 });

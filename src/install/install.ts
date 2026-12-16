@@ -328,6 +328,7 @@ ${model === undefined ? '' : `    model: ${q(model)}
 ` : ''}stack:
   language: typescript   # TODO: the client's primary language
   testCommand: npm test  # TODO: the command that runs the full test suite
+  # formatCommand: npm run format   # optional: the factory formats the agent's changes with it
   # buildCommand: npm run build   # TODO: optional build command
   # Dependency install, run by the workflow's trusted deps step with NO secrets (install scripts run repo code).
   installCommand: npm ci

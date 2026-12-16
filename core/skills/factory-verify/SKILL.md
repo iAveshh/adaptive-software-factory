@@ -25,7 +25,7 @@ Follow `superpowers:verification-before-completion` and `superpowers:requesting-
 ## Risk and rollback
 ## Out of scope
 
-"What changed" describes what was built, not what was planned. "How verified" names the tests run and their result, the manual checks, and what was not verified; cover what applies to the repository type (factory-build, "Repository type"). The pull request shows this text as plain text and the factory adds the measured facts (size, tests, tier, evidence) above it; never write issue references or HTML. Without a well-formed `pr.md`, `evidence verify` fails.
+"What changed" describes what was built, not what was planned. "How verified" names the tests run and their result, the manual checks, and what was not verified (when the run prompt says the factory formats the files this change touches, formatting is checked: do not list it as unverified); cover what applies to the repository type (factory-build, "Repository type"). The pull request shows this text as plain text and the factory adds the measured facts (size, tests, tier, evidence) above it; never write issue references or HTML. Without a well-formed `pr.md`, `evidence verify` fails.
 8. Run `node .factory/factory.mjs evidence verify --change <id> --exclude deploy.json`. It must exit 0; if not, fix what it names and run it again. Once it passes, end the run. The workflow requests the human reviewer for a high-tier change and moves on to deploy when the gates allow it.
 9. In a local run, also do the pre-deploy review and record it: `node .factory/factory.mjs checkpoint record --change <id> --id pre-deploy --source <advisor|reviewer-subagent> --summary "<verdict and why>"`. Deploy then needs no agent.
 

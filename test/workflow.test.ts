@@ -1162,3 +1162,84 @@ describe('a change labelled factory:local with a CI agent configured', () => {
     expect(r).toContain('labelled_local pr "$PR"');
   });
 });
+
+describe('trusted format step (stack.formatCommand)', () => {
+  const withFormat = (over: Record<string, unknown> = {}): FactoryConfig => mk({ stack: { language: 'ts', testCommand: 'npm test', formatCommand: 'pnpm fmt' }, ...over });
+  const variants: [string, FactoryConfig, HarnessAdapter][] = [
+    ['claude-code', withFormat(), adapter],
+    ['copilot', withFormat({ harness: 'copilot', harnessVersion: '1.2.3' }), getAdapter('copilot')],
+    ['no CI agent', withFormat({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }), adapter],
+  ];
+  const jobRuns = (w: Obj, job: string): string[] => (w['jobs'][job].steps as Obj[]).filter((s) => typeof s['run'] === 'string').map((s) => s['run'] as string);
+  /** The text of one shell function in a script. */
+  const fn = (script: string, name: string): string => {
+    const at = script.indexOf(`\n${name}() {\n`);
+    expect(at, name).toBeGreaterThan(-1);
+    return script.slice(at, script.indexOf('\n}\n', at) + 3);
+  };
+
+  it('is absent when formatCommand is not set', () => {
+    for (const c of [config, mk({ harness: undefined, agents: [], localHarnesses: ['claude-code'] })]) {
+      const yaml = renderWorkflow(c, adapter);
+      expect(yaml).not.toContain('run-format');
+      expect(yaml).not.toContain('trusted_format');
+      expect(yaml).not.toContain('Formatting: after the build');
+    }
+  });
+
+  it.each(variants)('%s: runs before the trusted tests in build and verify, after the work tree is the pushed code', (_n, c, a) => {
+    const run = (render(c, a)['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string;
+    expect(run).toContain('tcli run-format --config "$FACTORY_CONFIG"');
+    // In run_harness (the CI agent's runs): after sync_to_pushed, only when the build counts, before tested_code and trusted_tests.
+    const rh = fn(run, 'run_harness');
+    const order = ['if ! sync_to_pushed; then', 'built=""; fi', 'if [ -z "$SYNC_FAILED" ] && [ -n "$built" ]; then trusted_format; fi', 'if [ "$stage" = verify ]; then tested_code; fi', 'elif ! trusted_tests; then'];
+    const at = order.map((x) => rh.indexOf(x));
+    expect(at.every((i) => i > -1), JSON.stringify(at)).toBe(true);
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    // In the trusted part after a local run: after the pushed-code checks, before tested_code and trusted_tests.
+    if (!run.includes('\nlocal_stage() {\n')) return;
+    const ls = fn(run, 'local_stage');
+    const lorder = ['if ! sync_to_pushed; then', 'if [ "$stage" = build ] && ! branch_has_code; then', '  trusted_format\n', 'if [ "$stage" = verify ]; then tested_code; fi', 'if ! trusted_tests; then'];
+    const lat = lorder.map((x) => ls.indexOf(x));
+    expect(lat.every((i) => i > -1), JSON.stringify(lat)).toBe(true);
+    expect([...lat].sort((x, y) => x - y)).toEqual(lat);
+  });
+
+  it.each(variants)('%s: never runs in the deploy job', (_n, c, a) => {
+    for (const r of jobRuns(render(c, a), 'deploy')) {
+      expect(r).not.toContain('run-format');
+      expect(r).not.toContain('trusted_format');
+    }
+  });
+
+  it('runs like the trusted tests: no token, the evidence folder hidden, the runner files restored; its output never reaches a comment', () => {
+    const r = (render(withFormat())['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string;
+    const tf = fn(r, 'trusted_format');
+    expect(tf).toContain('( unset GH_TOKEN GITHUB_TOKEN ${UNSET_FOR_TESTS:-}; tcli run-format');
+    expect(tf).toContain('--redact-fd 3 3<&0 < /dev/null )');
+    expect(tf.indexOf('if ! hide_evidence; then')).toBeLessThan(tf.indexOf('tcli run-format'));
+    expect(tf.indexOf('unhide_evidence || {')).toBeGreaterThan(tf.indexOf('tcli run-format'));
+    expect(tf).toContain('rf_restore || true');
+    // Pushed with a lease on the tip, as factory-bot, through the hardened git of the fresh repo.
+    expect(tf).toContain('fgit push -q --force-with-lease="refs/heads/factory/$ID:$RTIP"');
+    expect(tf).toContain('GIT_COMMITTER_NAME=factory-bot');
+    // A tree that cannot be restored stops the run.
+    expect(tf).toContain('format_to "$target" || { echo "::error::$FMT_STOP"; exit 1; }');
+    for (const f of ['trusted_format', 'format_to', 'format_take']) {
+      const body = fn(r, f);
+      expect(body, f).not.toMatch(/\bcomment\b|post_why|\bgh\b/);
+      expect(body, f).not.toMatch(/(^|[^ft])git /m);
+    }
+  });
+
+  it('the prompt says the factory formats the code, in the run job only; the fingerprint covers the command', () => {
+    const w = render(withFormat());
+    const assign = (job: string): string => ((w['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string).split('\n').find((l) => l.startsWith('FORMAT_NOTE='))!;
+    expect(execFileSync('bash', ['-c', `${assign('run')}\nprintf %s "$FORMAT_NOTE"`], { encoding: 'utf8' })).toContain('the factory formats the files this change touches');
+    expect(assign('deploy')).toBe("FORMAT_NOTE=''");
+    expect((harnessStep('run')['run'] as string).split('\n')).toContain("FORMAT_NOTE=''");
+    const prompt = (harnessStep('run')['run'] as string).split('\n').find((l) => l.trim().startsWith('FACTORY_PROMPT='))!;
+    expect(prompt).toContain('such as another package script or tool.$FORMAT_NOTE"');
+    for (const job of ['run', 'deploy']) expect((w['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['FACTORY_COMMANDS']).toBe(commandsFingerprint(withFormat()));
+  });
+});

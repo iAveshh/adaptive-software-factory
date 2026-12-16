@@ -5,7 +5,7 @@
  * reaches a script through the step's `env:` and is used only as a quoted shell variable, so ticket titles,
  * branch names and comment text can never become shell code.
  */
-import { projectCommandsText, promptText } from '../local/prompt.js';
+import { FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
 
 /**
  * Every workflow-level CLI call uses this copy, extracted from the DEFAULT branch by the config step. The in-tree
@@ -440,16 +440,109 @@ const REPORT_ACTIONS = String.raw`const t=require("fs").readFileSync(process.arg
  * with shell expansions for the values. test/local-run.test.ts renders both for the same inputs.
  */
 const SHELL_PROMPT = promptText({
-  skill: '$skill', changeId: '$ID', stage: '$stage', pr: '${PR:-none}', tier: '$TIER', facts: '$FACTS', projectCommands: '$PROJECT_COMMANDS',
+  skill: '$skill', changeId: '$ID', stage: '$stage', pr: '${PR:-none}', tier: '$TIER', facts: '$FACTS', projectCommands: '$PROJECT_COMMANDS', format: '$FORMAT_NOTE',
 });
 if (/["`\\]/.test(SHELL_PROMPT)) throw new Error('the stage prompt may not hold a double quote, backtick or backslash');
 
-function prelude(command: string, head = '', projectCommands: string[] = []): string {
+/**
+ * TRUSTED FORMAT (stack.formatCommand; rendered only when it is set). trusted_format runs in the build and verify
+ * stages right after sync_to_pushed, before tested_code and the trusted tests, in CI runs and in the CI part of local
+ * runs; never in the deploy job. The trusted run-format runs the formatter the way trusted_tests runs the tests
+ * (minimal environment, no token, the evidence folder hidden, a timeout; its output goes to the log only, never to a
+ * comment) and lists the files to keep (src/cli/run-format.ts, selectFormatted). Those go on the branch as ONE
+ * factory-bot commit: blobs hashed from the work tree into the fresh repo, on top of the tip, pushed with a lease on it.
+ * Everything else the formatter did is restored to the tip (untracked files too; ignored ones stay, as after the tests).
+ * A failure (the command, nothing safe to keep, the commit or the push): one warning, no commit, the tree restored, and
+ * the run goes on with the unformatted code. A lost lease is such a failure: the concurrent push is then met by the
+ * persist that follows, as before. A tree that cannot be restored stops the run: an unknown tree is never tested or
+ * committed.
+ */
+const TRUSTED_FORMAT = `FMT_STOP="the work tree could not be brought back to the code of factory/$ID after the format command; stopping (an unknown tree is never tested or committed)"
+# Work tree := commit $1 (in $FR) outside factory-evidence/: tracked files written first (a restored .gitignore then
+# decides what is ignored), untracked, non-ignored files removed; then it must equal $1.
+format_to() {
+  local idx
+  idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index" || return 1
+  GIT_INDEX_FILE="$idx" fgit read-tree "$1" || return 1
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit ls-files -z -- . ':(exclude)factory-evidence' \\
+    | GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit checkout-index -f -q -z --stdin || return 1
+  GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit clean -fdq -- . ':(exclude)factory-evidence' || return 1
+  worktree_code_is "$1"
+}
+# One kept file ($1 mode, $2 path) into the index $3: the tip holds a regular file of that mode there, and the work tree a
+# regular file with no symlink on the way and the same exec bit. 1 when it does not qualify (dropped), 2 on a git error.
+format_take() {
+  local mode="$1" p="$2" blob
+  [[ "$mode" =~ ^100(644|755)$ ]] || return 1
+  [ "$(fgit ls-tree -z "$RTIP" -- "$p" | tr '\\0' '\\n')" = "$mode blob $(fgit rev-parse -q --verify "$RTIP:$p")"$'\\t'"$p" ] || return 1
+  if [ -L "$p" ] || [ ! -f "$p" ] || [ "$(realpath -e -- "$p")" != "$WORKTREE/$p" ]; then return 1; fi
+  if [ "$mode" = 100755 ]; then [ -x "$p" ] || return 1; else [ ! -x "$p" ] || return 1; fi
+  blob="$(fgit hash-object -w --no-filters --stdin < "$p")" || return 2
+  GIT_INDEX_FILE="$3" fgit update-index --cacheinfo "$mode,$blob,$p" || return 2
+}
+trusted_format() {
+  local d rc=0 target="$RTIP" idx tree commit e m ok=1 r
+  d="$(mktemp -d "$RUNNER_TEMP/fmt.XXXXXX")" || { echo "::warning::the format step was skipped: no temporary folder"; return 0; }
+  printf '%s\\0' "\${PROTECTED[@]}" > "$d/protected"
+  if ! { fgit cat-file -e "$BASE_SHA^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA"; } \\
+    || ! fgit ls-tree -r -z "$RTIP" > "$d/tree" \\
+    || ! fgit diff --name-only --no-renames -z "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > "$d/changed"; then
+    echo "::warning::the format step was skipped: the files of the change could not be read from factory/$ID"
+    return 0
+  fi
+  if ! hide_evidence; then
+    echo "::warning::the format step was skipped: the evidence folder could not be hidden"
+    unhide_evidence || exit 1
+    return 0
+  fi
+  rf_snap
+  # As trusted_tests: the values removed from its environment reach run-format on fd 3, to be masked in its output.
+  for _factory_n in GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; do printf '%s\\0' "\${!_factory_n:-}"; done |
+    ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-format --config "$FACTORY_CONFIG" --tree-file "$d/tree" --changed-file "$d/changed" --protected-file "$d/protected" --keep-out "$d/keep" --message-out "$d/msg" --redact-fd 3 3<&0 < /dev/null ) || rc=1
+  tools_dirty
+  rf_restore || true
+  unhide_evidence || { echo "::error::could not put the evidence folder back"; exit 1; }
+  if [ "$rc" -ne 0 ] || [ ! -f "$d/keep" ]; then
+    echo "::warning::the format command failed or timed out (see its output above); nothing was formatted, and the run goes on with the unformatted code"
+  elif worktree_code_is "$RTIP"; then
+    echo "format: the code of the change was already formatted"
+  else
+    idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
+    GIT_INDEX_FILE="$idx" fgit read-tree "$RTIP" || ok=""
+    while [ -n "$ok" ] && IFS= read -r -d '' e; do
+      r=0
+      format_take "\${e%% *}" "\${e#* }" "$idx" || r=$?
+      if [ "$r" -eq 2 ]; then ok=""; fi
+    done < "$d/keep"
+    # The tree may differ from the tip only outside the protected paths and the factory's folders.
+    if [ -z "$ok" ] || ! tree="$(GIT_INDEX_FILE="$idx" fgit write-tree)" || ! fgit diff --quiet "$RTIP" "$tree" -- "\${PROTECTED[@]}" factory-evidence factory-work; then
+      echo "::warning::the formatted files could not be taken safely; nothing was formatted, and the run goes on with the unformatted code"
+    elif [ "$tree" = "$(fgit rev-parse "$RTIP^{tree}")" ]; then
+      echo "::warning::the format command changed only what the factory does not keep (files outside the change, new or deleted files, symlinks or modes); nothing was formatted"
+    elif ! IFS= read -r m < "$d/msg" || [[ "$m" != "format: "* ]] || ! commit="$(printf '%s\\n' "$m" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \\
+      GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tree" -p "$RTIP")"; then
+      echo "::warning::the format commit could not be made; nothing was formatted, and the run goes on with the unformatted code"
+    elif ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$RTIP" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID"; then
+      echo "::warning::the format commit could not be pushed (a concurrent push to factory/$ID?); nothing was formatted, and the run goes on with the unformatted code"
+    else
+      target="$commit"
+      echo "format: the formatted files of the change were committed as $commit"
+    fi
+  fi
+  format_to "$target" || { echo "::error::$FMT_STOP"; exit 1; }
+  [ "$target" != "$RTIP" ] || return 0
+  # The workspace branch follows, as after persist_evidence (mixed reset: the work tree is already the commit).
+  { tgit fetch -q --no-tags "$FR" "$target" && tgit update-ref "refs/remotes/origin/factory/$ID" "$target" && tgit reset -q --mixed "$target"; } || { echo "::error::$FMT_STOP"; exit 1; }
+}
+`;
+
+function prelude(command: string, head = '', projectCommands: string[] = [], format = false): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   return `set -euo pipefail
 PROJECT_COMMANDS=${commands}
-${head}${TRUSTED_TOOLS}# env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
+${head}FORMAT_NOTE=${shellQuote(format ? FORMAT_NOTE : '')}
+${TRUSTED_TOOLS}# env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
 # Trusted gh calls use a fresh config dir (auth comes from GH_TOKEN), renewed after every agent run.
 export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
 # Never let gh resolve the repository through the agent-writable workspace git config.
@@ -969,7 +1062,7 @@ trusted_tests() {
   TESTS_RAN=1
   return "$rc"
 }
-# Fetch the remote factory/<id> tip into a fresh repo. Sets RTIP.
+${format ? TRUSTED_FORMAT : ''}# Fetch the remote factory/<id> tip into a fresh repo. Sets RTIP.
 fetch_tip() {
   RTIP=""
   fresh_repo
@@ -1430,7 +1523,7 @@ work_open() {
   fi
 }
 run_harness() {
-  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why
+  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built
   result="$RUNS/run-$ITER-$stage.json"
   LAST_RESULT="$result"
   if [ -n "\${LOCAL_MODE:-}" ]; then
@@ -1491,10 +1584,13 @@ run_harness() {
     elif [ -n "$DISCARDED" ]; then
       comment "Factory: before the trusted tests of stage $stage the work tree was brought to the code pushed to factory/$ID. These uncommitted, unpushed or untracked files were discarded (push them if they were meant to be part of the change): $DISCARDED"
     fi
-    if [ "$stage" = verify ]; then tested_code; fi
     # A saved test result is what marks a change as built: a build run that failed, or left no code on the branch,
     # gets none, so the next run builds again instead of verifying nothing.
-    if [ "$stage" = build ] && { [ "$bad" -ne 0 ] || ! branch_has_code; }; then
+    built=1
+    if [ "$stage" = build ] && { [ "$bad" -ne 0 ] || ! branch_has_code; }; then built=""; fi
+${format ? `    if [ -z "$SYNC_FAILED" ] && [ -n "$built" ]; then trusted_format; fi
+` : ''}    if [ "$stage" = verify ]; then tested_code; fi
+    if [ -z "$built" ]; then
       echo "::warning::the build run failed or left no code on factory/$ID; it is not counted as built"
     elif ! trusted_tests; then
       TESTED_SIG=""
@@ -1569,7 +1665,7 @@ compute_stage() {
  * a stage not run yet gets one comment per branch tip naming the local command. Every commit on the branch is a person's
  * push, so nothing is ever rewound: a failed check comments and fails.
  */
-const LOCAL_FUNCTIONS = `LOCAL_MARK='<!-- factory:local-ready -->'
+const localFunctions = (format: boolean): string => `LOCAL_MARK='<!-- factory:local-ready -->'
 # The stage waits for a member's local run: say so once per branch tip (and stage), on the pull request, else the issue.
 local_ready() {
   local tip n text jq
@@ -1685,7 +1781,8 @@ local_stage() {
     comment "Factory stopped: the local build run left no code on factory/$ID; it is not counted as built. Run the stage locally again: node .factory/factory.mjs run $ID"
     return 1
   fi
-  if [ "$stage" = verify ]; then tested_code; fi
+${format ? `  trusted_format
+` : ''}  if [ "$stage" = verify ]; then tested_code; fi
   if ! trusted_tests; then
     TESTED_SIG=""
     TESTS_FAILED=1
@@ -1829,12 +1926,12 @@ fi
 `}`;
 }
 
-export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent'): string {
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
-  return `${prelude(command, head, projectCommands)}
+  return `${prelude(command, head, projectCommands, format)}
 # LOCAL_MODE: the loop of a locally run change (factory:local) or of a factory with no CI agent; no agent runs.
-${loopModeHead(mode, credential)}${mode === 'agent' ? '' : LOCAL_FUNCTIONS}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
+${loopModeHead(mode, credential)}${mode === 'agent' ? '' : localFunctions(format)}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
 # The pull request title and body (PRT/t, PRT/b), built by the trusted CLI from pr.md, spec.md, meta.json and
 # test-result.json on the authenticated remote tip and the measured size (no size when it cannot be measured).

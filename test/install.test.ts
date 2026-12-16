@@ -51,6 +51,9 @@ describe('installFactory: fresh repo', () => {
     expect(cfg.thirdParty.map((e) => e.name)).toEqual(['zod', 'yaml', 'picomatch']);
     expect(JSON.parse(read(d, '.factory/MANIFEST.json')).thirdParty.map((e: { name: string }) => e.name)).toEqual(['zod', 'yaml', 'picomatch']);
     expect(read(d, 'factory.yaml')).toContain('# TODO');
+    // The format command is offered commented out: without it the factory formats nothing.
+    expect(read(d, 'factory.yaml')).toContain("  # formatCommand: npm run format   # optional: the factory formats the agent's changes with it\n");
+    expect(cfg.stack.formatCommand).toBeUndefined();
     expect(readFileSync(join(d, '.factory/factory.mjs')).equals(readFileSync(cli))).toBe(true);
     expect(statSync(join(d, '.factory/factory.mjs')).mode & 0o111).not.toBe(0);
     expect(read(d, '.github/workflows/factory.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code')));

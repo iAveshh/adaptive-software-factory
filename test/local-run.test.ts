@@ -694,6 +694,17 @@ printf '%s' "$FACTORY_PROMPT"`);
     expect(stagePrompt({ ...o, pr: 12, local: false })).toBe(shellText('12'));
     expect(stagePrompt({ ...o, pr: null, local: false })).toBe(shellText(''));
     expect(stagePrompt({ ...o, pr: null, local: true })).toBe(`${shellText('')} Local run: never push; the factory pushes for you.`);
+    // With stack.formatCommand: the same note in both.
+    const fscript = runHarnessScript('cmd', '', null, ['npm test', `it's "quoted"`], 'agent', true);
+    const note = /\nFORMAT_NOTE=(.*)\n/.exec(fscript)![1]!;
+    const withNote = sh(root, `PROJECT_COMMANDS=${cmds}
+FORMAT_NOTE=${note}
+skill=factory-plan; ID=issue-1; stage=draft-plan; PR='12'; TIER=high; FACTS='${JSON.stringify(facts)}'
+${prompt}
+printf '%s' "$FACTORY_PROMPT"`);
+    expect(withNote).toContain('the factory formats the files this change touches');
+    expect(stagePrompt({ ...o, pr: 12, local: false, format: true })).toBe(withNote);
+    expect(stagePrompt({ ...o, pr: 12, local: false, format: false })).toBe(shellText('12'));
   });
 
   // A branch at build with spec and plan approved; `more` adds further commands (run on the factory branch).
