@@ -2,8 +2,9 @@ import { stringify } from 'yaml';
 import { hasCiAgent, type FactoryConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
-  CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESOLVE_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, agentSecretCheck,
-  STEP_SHELL, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, runHarnessScript,
+  CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, agentSecretCheck,
+  STEP_SHELL, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript,
+  resolveScript, runHarnessScript,
 } from './script.js';
 import { stackCommandPrefixes } from './prefixes.js';
 import { commandsFingerprint, signInFingerprint } from './sign-in.js';
@@ -42,6 +43,19 @@ const RUN_IF = [
     " || github.event.comment.author_association == 'MEMBER'" +
     " || github.event.comment.author_association == 'COLLABORATOR'))",
 ].join(' || ');
+/** With the AI reviewer on, the restart job's workflow_dispatch runs the job too (a person with write access can as well). */
+const DISPATCH_IF = "(github.event_name == 'workflow_dispatch')";
+
+/** The AI reviewer's part of the render, or null when it is off (the workflow is then exactly as without it). */
+function aiRender(config: FactoryConfig): AiReviewRender | null {
+  const r = config.aiReview;
+  if (!r.enabled) return null;
+  const harness = config.agents[0]?.harness ?? config.localHarnesses[0] ?? 'claude-code';
+  return { harness, e2eStart: r.e2e?.start !== undefined, e2eCommand: r.e2e?.command !== undefined };
+}
+const aiBrowser = (config: FactoryConfig): boolean => config.aiReview.enabled && config.aiReview.e2e?.use.includes('browser') === true;
+/** Where the review-tools step installs Playwright and its browser (outside the repository). */
+const TOOLS = `${TEMP}/factory-tools`;
 
 export interface RenderOptions {
   /** Maps a PINNED_ACTIONS ref (`owner/repo@tag`) to a 40-hex commit SHA; that action is then rendered as `owner/repo@<sha>`. */
@@ -83,6 +97,7 @@ const EVENT_ENV = {
 
 /** Steps shared by the run and deploy jobs, up to (not including) the harness step. */
 function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: boolean): Step[] {
+  const dispatch = config.aiReview.enabled;
   const steps: Step[] = [
     checkout(),
     setupNode(),
@@ -99,8 +114,9 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
         PR_HEAD_REF: '${{ github.event.pull_request.head.ref }}',
         DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
         GH_TOKEN: '${{ github.token }}',
+        ...(dispatch ? { DISPATCH_CHANGE: '${{ github.event.inputs.change }}' } : {}),
       },
-      run: RESOLVE_SCRIPT,
+      run: resolveScript(dispatch),
     },
     {
       id: 'ticket', name: 'Fetch ticket text to a file', if: SKIP_GUARD,
@@ -130,6 +146,15 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
       run: ['set -euo pipefail', 'cd "$RUNNER_TEMP"', ...setup].join('\n') + '\n',
     });
   }
+  if (withStale && aiBrowser(config)) {
+    // Run job only, before resolve as harness-setup: the reviewer's screenshots use this Playwright, never the repository's.
+    steps.splice(steps.findIndex((st) => st['id'] === 'resolve'), 0, {
+      id: 'review-tools', name: 'Install the reviewer browser (outside the repository)',
+      if: "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'factory/')",
+      env: { NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_GLOBALCONFIG: '/nonexistent/factory-npmrc', PLAYWRIGHT_BROWSERS_PATH: `${TOOLS}/browsers` },
+      run: REVIEW_TOOLS_SCRIPT,
+    });
+  }
   return steps;
 }
 
@@ -152,7 +177,7 @@ function credentialEnv(auth: CiAuth): string | null {
  * resolve) in local mode. For such a change GitHub gives it an EMPTY credential (the expression below), so no model
  * credential reaches the runner; the script refuses to go on if one arrives anyway, and never starts the agent then.
  */
-function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], transient: readonly string[], mode: LoopMode) => string, extraIf = '', runJob = false): Step {
+function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], transient: readonly string[], mode: LoopMode, ai: AiReviewRender | null) => string, extraIf = '', runJob = false): Step {
   // Throws for adapters without a headless implementation; the error propagates to the caller.
   const prefixes = stackCommandPrefixes(config);
   const entry = config.agents[0]!;
@@ -169,12 +194,15 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
   for (const k of Object.keys(h.env)) if (k in auth.env) throw new Error(`the harness env may not override ${k}`);
   const authEnv = { ...auth.env };
   if (runJob && cred !== null) authEnv[cred] = `\${{ env.FACTORY_LOCAL != '1' && secrets.${auth.secretName} || '' }}`;
+  // The reviewer's screenshots load the Playwright the review-tools step installed (run job only).
+  const tools: Record<string, string> = runJob && aiBrowser(config)
+    ? { FACTORY_PLAYWRIGHT_DIR: `${TOOLS}/node_modules/playwright`, PLAYWRIGHT_BROWSERS_PATH: `${TOOLS}/browsers` } : {};
   return {
     id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD + extraIf,
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
     // adapter's ciAuth gives it.
-    env: { ...fixed, ...authEnv, ...h.env },
-    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, adapter.transientEventTypes ?? [], runJob ? 'either' : 'agent'),
+    env: { ...fixed, ...authEnv, ...h.env, ...tools },
+    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, adapter.transientEventTypes ?? [], runJob ? 'either' : 'agent', aiRender(config)),
   };
 }
 
@@ -203,7 +231,7 @@ function noAgentHarnessStep(config: FactoryConfig): Step {
   return {
     id: 'harness', name: 'Run the factory harness (no CI agent)', if: SKIP_GUARD,
     env: harnessFixedEnv(config, null),
-    run: runHarnessScript('false', '', null, prefixes, [], 'local'),
+    run: runHarnessScript('false', '', null, prefixes, [], 'local', aiRender(config)),
   };
 }
 
@@ -236,6 +264,38 @@ const TRUSTED_ENV = (): Record<string, string> => ({
   FACTORY_STATE_DIR: TEMP,
   FACTORY_TICKET: `${TEMP}/ticket.md`,
 });
+
+/**
+ * The restart job (aiReview on): after the run job, whatever its result, when the loop stopped inside an open AI review
+ * round. The ONLY job with actions: write, and its only step besides the trusted setup is `factory review restart`,
+ * which decides (shouldRestart, with the run job's result) and dispatches the next run on factory/<id>. No secret, no
+ * PR code runs.
+ */
+function restartJob(config: FactoryConfig): Record<string, unknown> {
+  return {
+    needs: 'run',
+    if: "always() && needs.run.outputs.ai_stage != ''",
+    permissions: { contents: 'read', actions: 'write' },
+    'runs-on': 'ubuntu-latest',
+    'timeout-minutes': 5,
+    steps: [
+      checkout(), setupNode(),
+      {
+        id: 'config', name: 'Take factory.yaml from the default branch',
+        env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config) },
+        run: CONFIG_SCRIPT,
+      },
+      {
+        id: 'restart', name: 'Start the next run of the AI review (trusted)',
+        env: {
+          GH_TOKEN: '${{ github.token }}', JOB_OUTCOME: '${{ needs.run.result }}', CHANGE: '${{ needs.run.outputs.change }}',
+          AI_STAGE: '${{ needs.run.outputs.ai_stage }}', ITERATIONS: '${{ needs.run.outputs.iterations }}', OUT_OF_TIME: '${{ needs.run.outputs.out_of_time }}',
+        },
+        run: RESTART_SCRIPT,
+      },
+    ],
+  };
+}
 
 /** Render .github/workflows/factory.yml. Throws if the adapter cannot run headless. */
 export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, opts: RenderOptions = {}): string {
@@ -270,6 +330,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
     Object.keys(authPermissions).length === 0 ? {} : { permissions: { ...workflowPermissions(), ...authPermissions } };
   const deploySecrets: Record<string, string> = {};
   for (const n of config.deploy.secrets) deploySecrets[n] = `\${{ secrets.${n} }}`;
+  const ai = aiRender(config);
   const doc = {
     name: 'factory',
     on: {
@@ -277,25 +338,37 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
       pull_request: { types: ['labeled', 'synchronize'] },
       issue_comment: { types: ['created'] },
       schedule: [{ cron: '17 5 * * 1' }],
+      // The restart job's next run of a change whose AI review round is still open.
+      ...(ai === null ? {} : { workflow_dispatch: { inputs: { change: { description: 'Factory change id (the restart job sets it)', required: true, type: 'string' } } } }),
     },
     permissions: workflowPermissions(),
     concurrency: {
       // Keyed on the change id. issue_comment payloads do not carry the PR head ref, so there the group is the PR
-      // number (pr-<n>) and may not serialise against runs keyed on the head ref; see docs/workflow.md.
+      // number (pr-<n>) and may not serialise against runs keyed on the head ref; see docs/workflow.md. A dispatched
+      // restart is keyed on its change input, the same group as the change's pull request runs.
       group:
         "factory-${{ github.event_name == 'schedule' && 'health' || github.event.pull_request.head.ref || " +
+        (ai === null ? '' : "(github.event.inputs.change && format('factory/{0}', github.event.inputs.change)) || ") +
         "(github.event.issue.pull_request && format('pr-{0}', github.event.issue.number)) || " +
         "format('factory/issue-{0}', github.event.issue.number) }}",
       'cancel-in-progress': false,
     },
     jobs: {
       run: {
-        if: RUN_IF,
+        if: ai === null ? RUN_IF : `${RUN_IF} || ${DISPATCH_IF}`,
         ...agentJobPermissions(),
         'runs-on': 'ubuntu-latest',
-        'timeout-minutes': 60,
+        // With the reviewer a job runs review-loop stages for up to AI_TIME_BUDGET (30 minutes), plus one run and its tests.
+        'timeout-minutes': ai === null ? 60 : 90,
         // code: the CODE SIG of the verified tip (set with stage=deploy); the deploy job deploys only that code.
-        outputs: { stage: '${{ steps.harness.outputs.stage }}', code: '${{ steps.harness.outputs.code }}' },
+        // ai_stage, iterations, out_of_time, change: set when the loop stopped inside an open AI review round (restart).
+        outputs: {
+          stage: '${{ steps.harness.outputs.stage }}', code: '${{ steps.harness.outputs.code }}',
+          ...(ai === null ? {} : {
+            ai_stage: '${{ steps.harness.outputs.ai_stage }}', iterations: '${{ steps.harness.outputs.iterations }}',
+            out_of_time: '${{ steps.harness.outputs.out_of_time }}', change: '${{ steps.harness.outputs.change }}',
+          }),
+        },
         steps: [...prepSteps(config, adapter, true), ...depsStep(config), run, artifactStep()],
       },
       deploy: {
@@ -314,7 +387,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
           ...prepSteps(config, adapter, false),
           // Trusted checks FIRST (no secrets): the stage must be deploy and the evidence complete; outputs the
           // verified remote tip.
-          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_CODE: VERIFIED_CODE, FACTORY_JOB_ENVIRONMENT: config.deploy.environment }, run: predeployScript(auth === null) },
+          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_CODE: VERIFIED_CODE, FACTORY_JOB_ENVIRONMENT: config.deploy.environment }, run: predeployScript(auth === null, ai) },
           // The agent runs only to record a missing pre-deploy checkpoint; it never runs the deploy.
           ...deployAgent,
           // Trusted (no deploy secrets): the tree := the verified remote tip, with no untracked or ignored file.
@@ -329,11 +402,12 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
             // Environment secrets reach ONLY this trusted step (deploy.secrets), never the agent step.
             id: 'deploy', name: 'Deploy (trusted)', if: SKIP_GUARD,
             env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', FACTORY_VERIFIED_CODE: VERIFIED_CODE, ...deploySecrets },
-            run: deployStepScript(config.deploy.secrets),
+            run: deployStepScript(config.deploy.secrets, ai),
           },
           artifactStep(),
         ],
       },
+      ...(ai === null ? {} : { restart: restartJob(config) }),
       health: {
         if: "github.event_name == 'schedule'",
         permissions: { contents: 'read' },

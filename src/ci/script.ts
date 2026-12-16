@@ -238,7 +238,15 @@ ${CLI} sign-in-check --config "$RUNNER_TEMP/factory.yaml" --commands="\${FACTORY
  * through GITHUB_ENV (FACTORY_CHANGE_ID, FACTORY_PR, FACTORY_BRANCH, or FACTORY_SKIP=1).
  * env: EVENT_NAME, ISSUE_NUMBER, PR_NUMBER, PR_HEAD_REF, DEFAULT_BRANCH, GH_TOKEN.
  */
-export const RESOLVE_SCRIPT = `set -euo pipefail
+export const RESOLVE_SCRIPT = resolveScript(false);
+
+/**
+ * `dispatch` (aiReview on): also a workflow_dispatch run (the restart job's), whose change id comes from its `change`
+ * input (env DISPATCH_CHANGE) and whose branch must exist. Its checkout already has the local branch factory/<id>, so
+ * the branch is (re)created with switch -C.
+ */
+export function resolveScript(dispatch: boolean): string {
+  return `set -euo pipefail
 ${TRUSTED_TOOLS}gh auth setup-git
 PR=""
 ${TRAP}ID_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
@@ -267,7 +275,11 @@ case "$EVENT_NAME" in
     HEAD_REF="\${INFO% *}"
     [ "\${INFO##* }" = "false" ] || skip "pull request comes from a fork; not running"
     ;;
-  *)
+${dispatch ? `  workflow_dispatch)
+    [[ "factory/\${DISPATCH_CHANGE:-}" =~ $BRANCH_RE ]] || skip "invalid change id"
+    ID="\${BASH_REMATCH[1]}"
+    ;;
+` : ''}  *)
     skip "unsupported event"
     ;;
 esac
@@ -282,7 +294,7 @@ git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 if git ls-remote --exit-code --heads origin "$BR" > /dev/null 2>&1; then
   git fetch origin "+refs/heads/$BR:refs/remotes/origin/$BR"
-  git switch -c "$BR" "origin/$BR"
+  git switch ${dispatch ? '-C' : '-c'} "$BR" "origin/$BR"
 else
   # Only an issue event may create the branch, and always from the default branch.
   [ "$EVENT_NAME" = "issues" ] || skip "branch $BR does not exist on origin"
@@ -317,6 +329,7 @@ if [ "$LOCAL" = 0 ] && [ -n "$PR" ] && labelled_local pr "$PR"; then LOCAL=1; fi
   echo "FACTORY_LOCAL=$LOCAL"
 } >> "$GITHUB_ENV"
 `;
+}
 
 /** Step `ticket`: ticket text goes to a file; the agent prompt only ever names the path. env: EVENT_NAME, ISSUE_NUMBER, FACTORY_TICKET, GH_TOKEN. */
 export const TICKET_SCRIPT = `set -euo pipefail
@@ -360,6 +373,31 @@ else
   remove factory:spec-approved
   remove factory:plan-approved
 fi
+`;
+
+/**
+ * Step `restart` of the restart job (aiReview on; the only step with actions: write): the trusted CLI decides with
+ * shouldRestart from the run job's outcome and outputs, and starts the next run with gh workflow run when it says so.
+ * env: GH_TOKEN, CHANGE, AI_STAGE, ITERATIONS, OUT_OF_TIME, JOB_OUTCOME (all from needs.run).
+ */
+export const RESTART_SCRIPT = `set -euo pipefail
+${TRUSTED_TOOLS}export GH_REPO="$GITHUB_REPOSITORY"
+export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
+${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUTCOME" --iterations-used "$ITERATIONS" --max-iterations 6 --out-of-time "$OUT_OF_TIME" --config "$RUNNER_TEMP/factory.yaml"
+`;
+
+/** The Playwright the reviewer's screenshots use (aiReview.e2e.use: browser), installed outside the repository. UNVERIFIED(pw-version): pick the release the client tested. */
+export const PLAYWRIGHT_VERSION = '1.57.0';
+
+/**
+ * Step `review-tools` (aiReview.e2e.use: browser): before the PR branch is checked out, from RUNNER_TEMP with npm config
+ * neutralised (as harness-setup), installs the pinned Playwright and Chromium into $RUNNER_TEMP/factory-tools, which
+ * `review screenshot` loads through FACTORY_PLAYWRIGHT_DIR (never the repository's own, agent-writable Playwright).
+ */
+export const REVIEW_TOOLS_SCRIPT = `set -euo pipefail
+cd "$RUNNER_TEMP"
+npm install --prefix "$RUNNER_TEMP/factory-tools" --no-audit --no-fund playwright@${PLAYWRIGHT_VERSION}
+"$RUNNER_TEMP/factory-tools/node_modules/.bin/playwright" install --with-deps chromium
 `;
 
 /** env: DEFAULT_BRANCH. The checkout is the default branch; the trusted copy is still taken from its ref. */
@@ -444,9 +482,159 @@ const SHELL_PROMPT = promptText({
 });
 if (/["`\\]/.test(SHELL_PROMPT)) throw new Error('the stage prompt may not hold a double quote, backtick or backslash');
 
-function prelude(command: string, head = '', projectCommands: string[] = [], transient: readonly string[] = []): string {
+/**
+ * The AI reviewer's part of the workflow (aiReview on). null renders every script exactly as without the reviewer.
+ * harness: the CI agent's harness (the reviewer runs on it); e2eStart / e2eCommand: aiReview.e2e.start / .command set.
+ */
+export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand: boolean }
+
+/**
+ * The AI review records are written only by trusted steps (review record, replies, post, restart --count). Around every
+ * agent run they are saved and put back as they were, so a record an agent wrote (a forged green, a forged answer) is
+ * never persisted; persist_evidence also removes one that is missing from the workspace (an agent's push).
+ */
+const AI_RECORD_FUNCTIONS = `AI_RECORDS=(ai-review.json ai-review-replies.json ai-review-decisions.json)
+AI_HOLD=""
+ai_records_save() {
+  local n
+  AI_HOLD="$(mktemp -d "$RUNNER_TEMP/aihold.XXXXXX")" || return 1
+  for n in "\${AI_RECORDS[@]}"; do
+    if [ -f "$EV/$n" ] && [ ! -L "$EV/$n" ]; then cp -- "$EV/$n" "$AI_HOLD/$n" || return 1; fi
+  done
+}
+ai_records_restore() {
+  local n
+  [ -n "$AI_HOLD" ] || return 0
+  # A missing or symlinked evidence folder fails the persist anyway.
+  if [ -L "$EV" ] || [ ! -d "$EV" ]; then return 0; fi
+  for n in "\${AI_RECORDS[@]}"; do
+    rm -rf -- "\${EV:?}/$n"
+    if [ -f "$AI_HOLD/$n" ]; then cp -- "$AI_HOLD/$n" "$EV/$n" || return 1; fi
+  done
+}
+`;
+
+/** Merges the trusted app-start finding (first) into the reviewer's findings; exit 1 when the reviewer's are unreadable. */
+const MERGE_FINDINGS = 'const fs=require("fs");const rd=(p)=>{try{return JSON.parse(fs.readFileSync(p,"utf8"))}catch{return null}};const list=(x)=>Array.isArray(x)?x:x&&Array.isArray(x.findings)?x.findings:null;const s=list(rd(process.argv[1]))||[];const r=list(rd(process.argv[2]));if(r===null)process.exit(1);const ids=new Set(s.map((f)=>f&&f.id));process.stdout.write(JSON.stringify({findings:[...s,...r.filter((f)=>!(f&&ids.has(f.id)))]}))';
+
+/**
+ * The reviewer's argv from harness-args JSON ({command, args, env}), NUL-separated for `env`: the env pairs, then the
+ * command (a bare name) and its arguments, with the prompt placeholder replaced by FACTORY_PROMPT. Exit 1 on any other shape.
+ */
+const REVIEW_ARGV = `const j=JSON.parse(require("fs").readFileSync(0,"utf8"));const ok=(s)=>typeof s==="string"&&!s.includes("\\0");const e=j&&j.env&&typeof j.env==="object"?Object.entries(j.env):[];if(!j||!/^[A-Za-z0-9._-]+$/.test(j.command)||!Array.isArray(j.args)||!j.args.every(ok)||!e.every(([k,v])=>/^[A-Z_][A-Z0-9_]*$/.test(k)&&ok(v)))process.exit(1);const out=[...e.map(([k,v])=>k+"="+v),j.command,...j.args.map((a)=>a===${JSON.stringify(PROMPT_PLACEHOLDER)}?process.env.FACTORY_PROMPT:a)];process.stdout.write(out.map((x)=>x+"\\0").join(""))`;
+
+/** The high finding that replaces the reviewer's findings when it changed files outside factory-work/. */
+const TAMPER_FINDINGS = JSON.stringify({ findings: [{
+  id: 'reviewer-changed-files', severity: 'high', file: 'PR description', title: 'the reviewer changed files outside factory-work/',
+  body: 'The AI reviewer changed files outside factory-work/. The factory discarded the changes and did not record its findings, so this round is not green; the next round reviews again.',
+  status: 'open',
+}] });
+
+/**
+ * Shell functions of the AI review stage (run job only). The trusted step writes the reviewer's inputs (the diff and
+ * the changed files, also kept under RUNNER_TEMP for review record), builds its command with harness-args, starts the
+ * app (trusted CLI, minimal environment) and, after the run, takes its outputs into RUNNER_TEMP before factory-work/
+ * is removed, checks that nothing outside factory-work/ changed (discarding any change and recording a high finding
+ * instead) and records the round. The protected paths (.factory/, factory.yaml, ...) are read-only during the run, as
+ * for every agent run (guard_before).
+ */
+function reviewFunctions(ai: AiReviewRender): string {
+  if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
+  return `REVIEW_TREE=""
+REVIEW_TAMPER=""
+REVIEW_CMD=()
+RD=""
+# Content signature of the work tree outside factory-work/ (tracked and untracked files; ignored files are not seen).
+tree_sig() {
+  local idx
+  idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
+  GIT_INDEX_FILE="$idx" tgit add -A -- . ':(exclude)factory-work' > /dev/null 2>&1 || return 1
+  GIT_INDEX_FILE="$idx" tgit write-tree
+}
+# Work tree outside factory-work/ := tree $1 (untracked files not in it removed).
+tree_restore() {
+  local idx
+  idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
+  GIT_INDEX_FILE="$idx" tgit read-tree "$1" || return 1
+  GIT_INDEX_FILE="$idx" tgit clean -fdq -- . ':(exclude)factory-work' || return 1
+  GIT_INDEX_FILE="$idx" tgit checkout-index -a -f -q
+}
+review_open() {
+  local j
+  mkdir -p factory-work/review || return 1
+  rm -f -- factory-work/review/replies.json factory-work/review/findings.json factory-work/review/e2e.json factory-work/review/e2e.md factory-work/review/e2e-start-findings.json
+  # The reviewer runs no git: the factory writes the diff against the default branch for it.
+  tgit diff --no-color --no-ext-diff --no-renames "$BASE_SHA...HEAD" -- . ':(exclude)factory-evidence' > factory-work/review/diff.patch || return 1
+  cp -- factory-work/review/diff.patch "$RD/diff.patch" || return 1
+  cp -- factory-work/changed-files.txt "$RD/changed-files.txt" || return 1
+  j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG" \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1
+  printf '%s' "$j" | FACTORY_PROMPT="$FACTORY_PROMPT" node -e '${REVIEW_ARGV}' > "$RD/argv" || { echo "::error::harness-args gave no usable reviewer command"; return 1; }
+  mapfile -d '' -t REVIEW_CMD < "$RD/argv"
+  REVIEW_TREE="$(tree_sig)" || return 1
+}
+${ai.e2eStart || ai.e2eCommand ? `# The app (PR code) and the e2e command start inside the runner-file bracket, before the reviewer; a failure is data.
+review_e2e() {
+${ai.e2eStart ? `  tcli review e2e start || echo "::warning::the app could not be started"
+  # Kept where the reviewer cannot change them: the app-start finding and the app's pid.
+  if [ -f factory-work/review/e2e-start-findings.json ] && [ ! -L factory-work/review/e2e-start-findings.json ]; then cp -- factory-work/review/e2e-start-findings.json "$RD/start-findings.json"; fi
+  if [ -f factory-work/e2e/app.pid ] && [ ! -L factory-work/e2e/app.pid ]; then cp -- factory-work/e2e/app.pid "$RD/app.pid"; fi
+` : ''}${ai.e2eCommand ? '  tcli review e2e command || echo "::warning::the e2e command could not be run"\n' : ''}  tools_dirty
+}
+` : ''}# After the run, before factory-work/ goes: stop the app, keep the outputs (regular files only) under RUNNER_TEMP.
+review_take() {
+  local w=factory-work/review f
+${ai.e2eStart ? `  if [ "$1" = ai-review ]; then
+    if [ -L factory-work/e2e ]; then rm -f factory-work/e2e; fi
+    rm -f -- factory-work/e2e/app.pid
+    if [ -f "$RD/app.pid" ]; then mkdir -p factory-work/e2e && cp -- "$RD/app.pid" factory-work/e2e/app.pid; fi
+    tcli review e2e stop || echo "::warning::could not stop the app"
+  fi
+` : ''}  if [ -L factory-work ] || [ -L "$w" ] || [ ! -d "$w" ]; then return 0; fi
+  for f in findings.json e2e.json replies.json; do
+    if [ -f "$w/$f" ] && [ ! -L "$w/$f" ]; then head -c 5242880 -- "$w/$f" > "$RD/$f" || return 1; fi
+  done
+}
+# After guard_after (git state restored): anything the reviewer changed outside factory-work/ is discarded.
+review_check() {
+  local now
+  REVIEW_TAMPER=""
+  now="$(tree_sig)" || now=unreadable
+  [ "$now" = "$REVIEW_TREE" ] && return 0
+  REVIEW_TAMPER=1
+  echo "::warning::the reviewer changed files outside factory-work/; the changes were discarded"
+  tree_restore "$REVIEW_TREE"
+}
+review_record() {
+  local f="$RD/findings.json"
+  if [ -n "$REVIEW_TAMPER" ]; then
+    printf '%s\\n' '${TAMPER_FINDINGS}' > "$f"
+    printf '{"passed":0,"failed":0}\\n' > "$RD/e2e.json"
+  fi
+  if [ ! -f "$f" ]; then
+    echo "::error::the reviewer wrote no factory-work/review/findings.json"
+    return 1
+  fi
+  [ -f "$RD/e2e.json" ] || printf '{"passed":0,"failed":0}\\n' > "$RD/e2e.json"
+  if [ -f "$RD/start-findings.json" ]; then
+    node -e '${MERGE_FINDINGS}' "$RD/start-findings.json" "$f" > "$RD/merged.json" || { echo "::error::the reviewer's findings are unreadable"; return 1; }
+    f="$RD/merged.json"
+  fi
+  [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no CODE SIG of the reviewed code"; return 1; }
+  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG"
+}
+# The builder's replies to low findings (ai-fix), then the input is gone.
+review_replies() {
+  [ -f "$RD/replies.json" ] || return 0
+  tcli review replies --change "$ID" --from "$RD/replies.json" --config "$FACTORY_CONFIG" || echo "::warning::the builder's replies could not be recorded"
+  rm -f -- "$RD/replies.json"
+}
+`;
+}
+
+function prelude(command: string, head = '', projectCommands: string[] = [], transient: readonly string[] = [], ai: AiReviewRender | null = null, loop = false): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
+  const rv = ai !== null && loop ? ai : null;
   return `set -euo pipefail
 PROJECT_COMMANDS=${commands}
 ${head}${TRUSTED_TOOLS}# env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
@@ -682,7 +870,9 @@ compute_facts() {
   if [ -n "$PLAN_AT" ]; then args+=(--plan-updated-at "$PLAN_AT"); fi
   # Without a verification time no deploy approval counts (facts sets no deployUpdatedAt; fail closed).
   if [ -n "\${VERIFIED_AT:-}" ]; then args+=(--code-verified-at "$VERIFIED_AT"); fi
-  FACTS="$(tcli facts "\${args[@]}")"
+${ai === null ? '' : `  # The tip's CODE SIG: an AI review record counts only for the code it reviewed.
+  if [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then args+=(--code "$TIP_CODE"); fi
+`}  FACTS="$(tcli facts "\${args[@]}")"
 }
 # EVIDENCE PERSISTENCE (the only way trusted evidence reaches the remote). In a fresh authenticated repo: start
 # from the remote factory/<id> tip (or BASE_SHA when the branch does not exist), add every flat regular file of the
@@ -785,7 +975,12 @@ persist_evidence() {
     old="$(fgit rev-parse -q --verify "$ref:$EV/$name" 2> /dev/null || true)"
     if [ "$old" != "$blob" ]; then changed="$changed $name"; fi
   done
-  # Evidence files changed ON THE REMOTE since the pre-run tip (agent pushes, skipped files included) are named in
+${ai === null ? '' : `  # The AI review records come only from the workspace, where only trusted steps write them (ai_records_restore): one
+  # missing there (or not a regular file) is removed, so a copy an agent pushed never stays on the branch.
+  for n in "\${AI_RECORDS[@]}"; do
+    if [ ! -f "$EV/$n" ] || [ -L "$EV/$n" ]; then GIT_INDEX_FILE="$idx" fgit update-index --force-remove -- "$EV/$n" || return 1; fi
+  done
+`}  # Evidence files changed ON THE REMOTE since the pre-run tip (agent pushes, skipped files included) are named in
   # the trailer too, so their trusted time is this commit's real date whatever date the agent's commit carries.
   while IFS= read -r n; do
     n="\${n#"$EV/"}"
@@ -1425,7 +1620,7 @@ work_open() {
     return 1
   fi
 }
-run_harness() {
+${ai === null ? '' : AI_RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why
   result="$RUNS/run-$ITER-$stage.json"
   LAST_RESULT="$result"
@@ -1434,27 +1629,39 @@ run_harness() {
     return 1
   fi
   guard_before || return 1
-  work_open || return 1
+${ai === null ? '' : '  ai_records_save || return 1\n'}  work_open || return 1
   export FACTORY_STAGE="$stage"
   FACTORY_PROMPT="${SHELL_PROMPT}"
-  # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
+${rv === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then
+    RD="$RUNS/review-$ITER"
+    rm -rf -- "$RD"
+    mkdir -p -- "$RD"
+  fi
+  if [ "$stage" = ai-review ]; then review_open || return 1; fi
+`}  # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
   rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
   REWIND_PENDING=1
-  set +e
-  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
-  pid=$!
+${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}  set +e
+${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
+` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
+  if [ "$stage" = ai-review ]; then
+    setsid timeout -k 30 "$HARNESS_TIMEOUT" env "\${REVIEW_CMD[@]}" > "$result" &
+  else
+    setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
+  fi
+`}  pid=$!
   wait "$pid"
   rc=$?
   set -e
   kill_session "$pid" || viol=1
-  work_close || viol=1
+${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
   tools_dirty
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
   rf_restore || true
   guard_after || viol=1
   extract_trusted
-  if [ "$rc" -ne 0 ]; then bad=1; fi
+${ai === null ? '' : '  ai_records_restore || viol=1\n'}${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then review_check || viol=1; fi\n'}  if [ "$rc" -ne 0 ]; then bad=1; fi
   # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
   if ! node -e '${outputCheck(transient)}' "$result" 2> /dev/null; then bad=1; fi
   if [ "$bad" -ne 0 ]; then
@@ -1473,7 +1680,10 @@ run_harness() {
     rewind_unpersisted "the agent run could not be contained"
     return 1
   fi
-  # The AUTHORITATIVE test-output.txt / test-result.json: after EVERY build or verify run, whatever the agent's exit
+${rv === null ? '' : `  # The reviewer's findings (or the builder's replies) become trusted records before the persist below.
+  if [ "$stage" = ai-review ] && [ "$bad" -eq 0 ]; then review_record || bad=1; fi
+  if [ "$stage" = ai-fix ]; then review_replies; fi
+`}  # The AUTHORITATIVE test-output.txt / test-result.json: after EVERY build or verify run, whatever the agent's exit
   # status, the trusted CLI runs the configured test (and build) command with a minimal environment. Only a result of
   # this run is ever persisted (TESTS_RAN). A failing test is recorded, not fatal. A failed or empty build gets none.
   TESTS_RAN=""
@@ -1811,10 +2021,78 @@ fi
 `}`;
 }
 
-export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], transient: readonly string[] = [], mode: LoopMode = 'agent'): string {
+/**
+ * The run loop's AI review functions (aiReview on). ai_post: `review post` of the latest round on the remote tip, for
+ * the tip's CODE SIG. ai_wait (await-decision, await-ai-review-help): posts (which reads decision answers), posts the
+ * paused comment once per CODE SIG, and when new answers were recorded persists them and computes the stage again
+ * (AI_AGAIN). ai_round_open: when the loop ran out of iterations or time while the review round is open (the next stage
+ * is ai-review or ai-fix, or the verify of a fix), sets the job outputs the restart job reads.
+ */
+const AI_LOOP_FUNCTIONS = `AI_RAN=""
+AI_AGAIN=""
+OUT_OF_TIME=""
+# Seconds of this step after which no new review-loop run starts (the run job allows 90 minutes; a run and its tests
+# can take 40).
+AI_TIME_BUDGET=1800
+remote_tip() {
+  fresh_repo
+  ref_sha "$(remote_refs)" "refs/heads/factory/$ID"
+}
+ai_post() {
+  local head
+  [ -n "$PR" ] || { echo "::error::no pull request to post the AI review on"; return 1; }
+  head="$(remote_tip)" || return 1
+  [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
+  tcli review post --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --head "$head" --code "$TIP_CODE" --config "$FACTORY_CONFIG"
+}
+ai_wait() {
+  local before after
+  AI_AGAIN=""
+  before="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
+  ai_post || return 1
+  if [ "$STAGE" = await-ai-review-help ]; then
+    tcli review paused --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --code "$TIP_CODE" --config "$FACTORY_CONFIG" || return 1
+  fi
+  after="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
+  [ "$before" != "$after" ] || return 0
+  TESTS_RAN=""
+  persist_evidence "$STAGE" "$(remote_tip)" || return 1
+  AI_AGAIN=1
+}
+ai_round_open() {
+  local r="" n="$ITER"
+  # At the iteration cap STAGE is the stage that ran last: the next one decides.
+  if [ -z "$OUT_OF_TIME" ]; then
+    extract_trusted
+    effective_tier
+    evidence_times
+    compute_facts
+    compute_stage
+  else
+    n=$((ITER - 1))
+  fi
+  case "$STAGE" in
+    ai-review | ai-fix) r="$STAGE" ;;
+    verify) if [ -n "$AI_RAN" ]; then r=ai-fix; fi ;;
+  esac
+  [ -n "$r" ] || return 1
+  {
+    echo "ai_stage=$r"
+    echo "iterations=$n"
+    echo "change=$ID"
+    if [ -n "$OUT_OF_TIME" ]; then echo "out_of_time=yes"; else echo "out_of_time=no"; fi
+  } >> "$GITHUB_OUTPUT"
+}
+# A run started by the restart job (workflow_dispatch) is counted in ai-review.json.
+if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+  tcli review restart --change "$ID" --count --config "$FACTORY_CONFIG" || echo "::warning::the restart could not be counted"
+fi
+`;
+
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], transient: readonly string[] = [], mode: LoopMode = 'agent', ai: AiReviewRender | null = null): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
-  return `${prelude(command, head, projectCommands, transient)}
+  return `${prelude(command, head, projectCommands, transient, ai, true)}
 # LOCAL_MODE: the loop of a locally run change (factory:local) or of a factory with no CI agent; no agent runs.
 ${loopModeHead(mode, credential)}${mode === 'agent' ? '' : LOCAL_FUNCTIONS}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
@@ -1874,7 +2152,7 @@ request_deploy_approval() {
 $text"
   fi
 }
-FAILED=0
+${ai === null ? '' : AI_LOOP_FUNCTIONS}FAILED=0
 DONE=0
 LAST=""
 if [ -n "$LOCAL_MODE" ] && [ -z "$PR" ]; then PR="$(gh pr list --head "factory/$ID" --state open --json number --jq '.[0].number // empty')"; fi
@@ -1895,12 +2173,29 @@ for i in 1 2 3 4 5 6; do
   compute_facts
   compute_stage
   echo "iteration $i: tier $TIER stage $STAGE"
+${ai === null ? '' : `  # A run of the review loop starts only while the job has time for it (AI_TIME_BUDGET); the restart job goes on.
   case "$STAGE" in
+    ai-review | ai-fix | verify)
+      if [ "$SECONDS" -ge "$AI_TIME_BUDGET" ] && { [ "$STAGE" != verify ] || [ -n "$AI_RAN" ]; }; then
+        OUT_OF_TIME=1
+        break
+      fi
+      ;;
+  esac
+`}  case "$STAGE" in
     draft-spec) SKILL=factory-intake ;;
     draft-plan) SKILL=factory-plan ;;
     build) SKILL=factory-build ;;
     verify) SKILL=factory-verify ;;
-    await-review)
+${ai === null ? '' : `    ai-review) SKILL=factory-review ;;
+    ai-fix) SKILL=factory-build ;;
+    await-decision | await-ai-review-help)
+      ai_wait || { FAILED=1; break; }
+      if [ -n "$AI_AGAIN" ]; then continue; fi
+      DONE=1
+      break
+      ;;
+`}    await-review)
       request_review
       DONE=1
       break
@@ -1966,13 +2261,24 @@ for i in 1 2 3 4 5 6; do
     FAILED=1
     break
   fi
-  if [ "$STAGE" = draft-spec ] && [ -z "$PR" ]; then open_pr || { echo "::error::could not open the pull request"; FAILED=1; break; }; fi
+${ai === null ? '' : `  if [ "$STAGE" = ai-review ] || [ "$STAGE" = ai-fix ]; then AI_RAN=1; fi
+  # Persisted above; now the round goes on the pull request.
+  if [ "$STAGE" = ai-review ]; then ai_post || { FAILED=1; break; }; fi
+`}  if [ "$STAGE" = draft-spec ] && [ -z "$PR" ]; then open_pr || { echo "::error::could not open the pull request"; FAILED=1; break; }; fi
 done
 if [ "$DONE" -eq 0 ] && [ "$FAILED" -eq 0 ]; then
-  echo "::error::iteration cap reached"
+${ai === null ? `  echo "::error::iteration cap reached"
   comment "Factory iteration cap reached; re-trigger to continue."
   FAILED=1
-fi
+` : `  # Out of iterations or time inside the review loop: the job succeeds and the restart job starts the next run.
+  if ai_round_open; then
+    echo "::notice::the AI review round goes on in a new run"
+  else
+    echo "::error::iteration cap reached"
+    comment "Factory iteration cap reached; re-trigger to continue."
+    FAILED=1
+  fi
+`}fi
 # The pull request's title and body follow what is on the branch now (idempotent; a failure is only a warning).
 [ -z "$PR" ] || { pr_text && gh pr edit "$PR" --title "$(cat "$PRT/t")" --body-file "$PRT/b" > /dev/null; } || echo "::warning::could not update the pull request description"
 exit "$FAILED"
@@ -1997,8 +2303,8 @@ tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CON
  * Step `predeploy` of the deploy job (trusted, no secrets): stage and evidence checks first; sets the step output
  * need_agent=1 when the pre-deploy checkpoint is missing, so the agent step runs only to record it.
  */
-export function predeployScript(noCiAgent = false): string {
-  return `${prelude('false')}
+export function predeployScript(noCiAgent = false, ai: AiReviewRender | null = null): string {
+  return `${prelude('false', '', [], [], ai)}
 NO_CI_AGENT=${noCiAgent ? '1' : '""'}
 # FIRST: with deploy.approval: environment, an environment without required reviewers approves nothing, so refuse.
 if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG" --environment="\${FACTORY_JOB_ENVIRONMENT:-}"; then
@@ -2052,8 +2358,8 @@ fi
 }
 
 /** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
-export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], transient: readonly string[] = []): string {
-  return `${prelude(command, head, projectCommands, transient)}
+export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], transient: readonly string[] = [], _mode: LoopMode = 'agent', ai: AiReviewRender | null = null): string {
+  return `${prelude(command, head, projectCommands, transient, ai)}
 ${SIGN_IN_CHECK}[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
 effective_tier
 evidence_times
@@ -2072,9 +2378,9 @@ fi
  * Step \`deploy\` of the deploy job (trusted): re-checks, then runs the trusted \`deploy\` with FACTORY_DEPLOY_ALLOWED=1
  * and without GH_TOKEN (the deploy command sees only the deploy.secrets environment secrets), then persists deploy.json.
  */
-export function deployStepScript(secretNames: string[] = []): string {
+export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null): string {
   const unset = secretNames.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)).join(' ');
-  return `${prelude('false')}
+  return `${prelude('false', '', [], [], ai)}
 ${DEPLOY_CHECKS}tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CONFIG"
 if ! deploy_tree_ok; then
   [ -n "$COMMENTED" ] || comment "Factory stopped: the code to deploy differs from the verified commit (a change after verification, or a dirty work tree); nothing was deployed."

@@ -1189,3 +1189,131 @@ describe('a change labelled factory:local with a CI agent configured', () => {
     expect(r).toContain('labelled_local pr "$PR"');
   });
 });
+
+describe('AI review in the workflow', () => {
+  const ai = (over: Record<string, unknown> = {}, aiReview: Record<string, unknown> = { enabled: true }): FactoryConfig => mk({ ...over, aiReview });
+  const on = render(ai());
+  const text = renderWorkflow(ai(), adapter);
+  const runOf = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
+  const sha = (s: string): string => execFileSync('sha256sum', { input: s, encoding: 'utf8' }).split(' ')[0]!;
+
+  it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
+    // The sha256 of the off render at the commit before Task 8 (63077a8), for each kind of sign-in.
+    const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+    const cases: [Record<string, unknown>, string, string][] = [
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '01b2fefabc4336cb5949be96eb412b30f34e14f8126b789d1e853f70750fa626'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '8097a23f69dcc7f20b4658fc5f20297d2778e1fb290f7eeb24107e070a4290ab'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '235d200dd382f0615adc336b03b7c35bb9245095957397cbf5ba3a3d7b74049e'],
+    ];
+    for (const [c, h, want] of cases) {
+      const a = getAdapter(h as never);
+      expect(sha(renderWorkflow(factoryConfigSchema.parse(c), a)), h).toBe(want);
+      // A disabled block with every other field set renders the same bytes.
+      const off = factoryConfigSchema.parse({ ...c, aiReview: { enabled: false, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:1/', use: ['browser'], command: 'x' }, rules: [{ paths: ['a'], check: 'b' }] } });
+      expect(sha(renderWorkflow(off, a)), h).toBe(want);
+    }
+    const plain = renderWorkflow(config, adapter);
+    expect(plain).not.toContain('workflow_dispatch');
+    expect(plain).not.toMatch(/actions: write/);
+    expect(plain).not.toContain('harness-args');
+  });
+
+  it('on: a workflow_dispatch trigger with a change input, accepted by the run job', () => {
+    expect(Object.keys(on['on']).sort()).toEqual(['issue_comment', 'issues', 'pull_request', 'schedule', 'workflow_dispatch']);
+    expect(on['on']['workflow_dispatch']['inputs']['change']).toMatchObject({ required: true, type: 'string' });
+    expect(on['jobs']['run']['if']).toContain("github.event_name == 'workflow_dispatch'");
+    expect(text).not.toMatch(/pull_request_target|workflow_run/);
+  });
+
+  it('on: the concurrency key holds the dispatch input, so a restart serialises with the change', () => {
+    const g: string = on['concurrency']['group'];
+    expect(g).toContain("format('factory/{0}', github.event.inputs.change)");
+    expect(g).toContain('github.event.pull_request.head.ref');
+    expect(on['concurrency']['cancel-in-progress']).toBe(false);
+  });
+
+  it('on: actions: write only on the restart step, whose job does nothing else', () => {
+    expect(text.match(/actions: write/g)).toHaveLength(1);
+    const restart = on['jobs']['restart'];
+    expect(restart['permissions']).toEqual({ contents: 'read', actions: 'write' });
+    expect(restart['needs']).toBe('run');
+    expect(restart['if']).toContain('always()');
+    expect(restart['if']).toContain('needs.run.outputs.ai_stage');
+    expect(typeof restart['timeout-minutes']).toBe('number');
+    const runs = (restart.steps as Obj[]).filter((s) => typeof s['run'] === 'string');
+    expect(runs.map((s) => s['id'])).toEqual(['config', 'restart']);
+    const step = runs[1]!;
+    expect(step['run']).toContain('factory-trusted.mjs review restart');
+    expect(step['env']['JOB_OUTCOME']).toBe('${{ needs.run.result }}');
+    expect(step['env']['GH_TOKEN']).toBe('${{ github.token }}');
+    for (const [job, j] of Object.entries(on['jobs'] as Obj)) {
+      if (job !== 'restart') expect(JSON.stringify(j['permissions'] ?? {}), job).not.toContain('"actions":"write"');
+    }
+    expect(on['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
+    expect(on['jobs']['run']['outputs']).toMatchObject({ ai_stage: '${{ steps.harness.outputs.ai_stage }}', change: '${{ steps.harness.outputs.change }}' });
+  });
+
+  it('on: the loop runs the reviewer from harness-args, records then persists then posts', () => {
+    const run = runOf(on, 'run', 'harness');
+    expect(run).toContain('ai-review) SKILL=factory-review');
+    expect(run).toContain('ai-fix) SKILL=factory-build');
+    expect(run).toContain('harness-args --stage ai-review --harness claude-code');
+    expect(run).toContain('review record --change "$ID"');
+    expect(run).toContain('review replies --change "$ID"');
+    expect(run).toContain('review paused --change "$ID"');
+    expect(run).toContain('review post --change "$ID"');
+    expect(run.indexOf('review record --change')).toBeLessThan(run.indexOf('review post --change'));
+    // The tip's CODE SIG reaches facts, so a review record counts only for the code it reviewed.
+    expect(run).toMatch(/args\+=\(--code "\$TIP_CODE"\)/);
+    // The deploy job's agent step is unchanged by the reviewer.
+    expect(runOf(on, 'deploy', 'harness')).not.toContain('harness-args');
+  });
+
+  it('on: e2e start, command and stop only when configured; a pinned Playwright outside the repo only for browser', () => {
+    expect(runOf(on, 'run', 'harness')).not.toContain('review e2e');
+    expect((on['jobs']['run'].steps as Obj[]).map((s) => s['id'])).not.toContain('review-tools');
+    const e2e = render(ai({}, { enabled: true, e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } }));
+    const run = runOf(e2e, 'run', 'harness');
+    for (const c of ['review e2e start', 'review e2e command', 'review e2e stop']) expect(run).toContain(c);
+    const tools = (e2e['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'review-tools')!;
+    expect(tools['run']).toMatch(/npm install --prefix "\$RUNNER_TEMP\/factory-tools" .*playwright@\d+\.\d+\.\d+/);
+    expect(JSON.stringify(tools['env'] ?? {})).not.toContain('secrets.');
+    const env = (e2e['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env'];
+    expect(env['FACTORY_PLAYWRIGHT_DIR']).toBe('${{ runner.temp }}/factory-tools/node_modules/playwright');
+    const cmdOnly = render(ai({}, { enabled: true, e2e: { command: 'dbt build' } }));
+    expect(runOf(cmdOnly, 'run', 'harness')).toContain('review e2e command');
+    expect(runOf(cmdOnly, 'run', 'harness')).not.toContain('review e2e start');
+  });
+
+  it('on: the fingerprint of the installed commands covers the reviewer, so turning it on needs a re-install', () => {
+    expect(commandsFingerprint(ai())).not.toBe(commandsFingerprint(config));
+    expect(commandsFingerprint(mk({ aiReview: { enabled: false, e2e: { start: 'x' } } }))).toBe(commandsFingerprint(config));
+    expect(commandsFingerprint(ai({}, { enabled: true, e2e: { start: 'x', ready: 'http://localhost:1/' } }))).not.toBe(commandsFingerprint(ai()));
+  });
+
+  const FULL = {
+    stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci' },
+    deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] },
+  };
+  const E2E = { enabled: true, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } };
+  const HARNESSES: [string, FactoryConfig, HarnessAdapter][] = [
+    ['claude-code', ai(FULL, E2E), adapter],
+    ['copilot', ai({ ...FULL, harness: 'copilot', harnessVersion: '1.2.3' }, E2E), getAdapter('copilot')],
+  ];
+  it.each(HARNESSES)('on, %s: the rendered size stays under WORKFLOW_MAX_BYTES and every script parses', (_n, c, a) => {
+    const yaml = renderWorkflow(c, a);
+    expect(Buffer.byteLength(yaml)).toBeLessThan(WORKFLOW_MAX_BYTES);
+    const w = parse(yaml) as Obj;
+    for (const [job, j] of Object.entries(w['jobs'] as Obj)) {
+      for (const s of (j.steps as Obj[]).filter((x) => typeof x['run'] === 'string')) {
+        expect(s['run'], `${job} ${s['name']}`).not.toContain('${{');
+        const r = spawnSync('bash', ['-n'], { input: s['run'], encoding: 'utf8' });
+        expect(r.status, `${job} ${s['name']}: ${r.stderr}`).toBe(0);
+      }
+    }
+    // Comment lines are left out without changing what bash reads.
+    const full = parse(renderWorkflow(c, a, { keepComments: true })) as Obj;
+    const decl = (script: string): string => execFileSync('bash', ['--noprofile', '--norc'], { input: `f() {\n${script}\n}\ndeclare -f f\n`, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    expect(decl(runOf(w, 'run', 'harness'))).toBe(decl(runOf(full, 'run', 'harness')));
+  });
+});

@@ -17,9 +17,14 @@ export function signInFingerprint(config: FactoryConfig): string {
 
 /**
  * The stack commands are also fixed at install: the deps step, the agent's allow list and its prompt are rendered with
- * them. Editing factory.yaml without re-installing ran the old ones, so the config step compares this first.
+ * them (and, when on, the AI reviewer's steps). Editing factory.yaml without re-installing ran the old ones, so the config step compares this first.
  */
 export function commandsFingerprint(config: FactoryConfig): string {
   const { testCommand, buildCommand, installCommand } = config.stack;
-  return createHash('sha256').update(JSON.stringify([testCommand, buildCommand ?? null, installCommand ?? null])).digest('hex');
+  const parts: unknown[] = [testCommand, buildCommand ?? null, installCommand ?? null];
+  // With the AI reviewer on, the render also fixes the review loop, the restart job and which e2e steps run (and the
+  // Playwright install for browser checks). Off adds nothing, so the fingerprint of a workflow without it is unchanged.
+  const r = config.aiReview;
+  if (r.enabled) parts.push({ aiReview: [r.e2e?.start !== undefined, r.e2e?.command !== undefined, r.e2e?.use.includes('browser') === true] });
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }

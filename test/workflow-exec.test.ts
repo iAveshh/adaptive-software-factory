@@ -55,6 +55,11 @@ else if (a[0] === 'next-stage') {
   writeFileSync(f, String(n + 1));
   console.log(stages[Math.min(n, stages.length - 1)]);
 } else if (a[0] === 'cost') { if (process.env.COST_FAIL) process.exit(1); }
+else if (a[0] === 'harness-args') console.log(JSON.stringify({ command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--reviewer-allowance'], env: { REVIEWER_RUN: '1' } }));
+else if (a[0] === 'review' && process.env.REAL_CLI && process.env.REAL_REVIEW && process.env.REAL_REVIEW.split(',').includes(a[1])) {
+  const { spawnSync } = await import('node:child_process');
+  process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
+}
 `;
 
 beforeAll(() => {
@@ -551,6 +556,106 @@ describe('executed workflow scripts', () => {
       setup: 'echo a > ".claude/café.md"; echo b > ".claude/a b.md"; git add -A; git commit -qm names; git push -q origin main',
     });
     expect(s.run('run')).toBe(0);
+  });
+
+  describe('AI review', () => {
+    const aiConfig = factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true } });
+    const wfAi = parse(renderWorkflow(aiConfig, getAdapter('claude-code'))) as Obj;
+    /** The stub reviewer: the reviewer command (from harness-args) writes findings; anything else is the plain stub. */
+    const REVIEWER = 'echo "agent $REVIEWER_RUN $1 last=${@: -1}" >> "$LOG"; printf "%s\\n" "$2" | grep -o "Stage: [a-z-]*" >> "$LOG"; mkdir -p factory-work/review; ' +
+      'echo \'{"findings":[{"id":"f1","severity":"high","file":"legit.txt","title":"t","body":"b"}]}\' > factory-work/review/findings.json; ' +
+      'echo \'{"passed":1,"failed":0}\' > factory-work/review/e2e.json; cat "$FIXTURE"';
+
+    it('(AI1) the ai-review loop case runs the reviewer from harness-args, then review record, persist and review post, in that order', () => {
+      const s = scenario('ai-review', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log).toContain('cli harness-args --stage ai-review --harness claude-code');
+      expect(log).toContain('agent 1 -p last=--reviewer-allowance');
+      expect(log).toContain('Stage: ai-review');
+      const rec = log.indexOf('cli review record --change issue-1');
+      const post = log.indexOf('cli review post --change issue-1');
+      expect(rec).toBeGreaterThan(-1);
+      expect(post).toBeGreaterThan(rec);
+      // The findings the reviewer wrote reach review record from RUNNER_TEMP (factory-work/ is gone by then).
+      const recLine = log.slice(rec).split('\n')[0]!;
+      expect(recLine).toMatch(/--findings \S+\/factory-runs\/review-1\/findings\.json/);
+      expect(recLine).toMatch(/--code [0-9a-f]{64}/);
+      expect(log.slice(post).split('\n')[0]).toMatch(/--pr 42 .*--head [0-9a-f]{40} .*--code [0-9a-f]{64}/);
+      // The evidence commit (persist) lands before the post.
+      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toContain('factory: evidence for issue-1 (ai-review)');
+      // await-decision posts too (it reads the answers) and ends the job.
+      expect(log.split('cli review post --change issue-1').length - 1).toBe(2);
+      expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=ai');
+    });
+
+    it('(AI2) a reviewer that changes a file outside factory-work/ is undone and recorded as one high finding instead', () => {
+      const s = scenario('ai-tamper', 'fake', 'echo evil >> legit.txt; ' + REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      expect(readFileSync(join(s.work, 'legit.txt'), 'utf8')).toBe('legit\n');
+      const findings = readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8');
+      expect(findings).toContain('the reviewer changed files outside factory-work/');
+      expect(findings).not.toContain('"f1"');
+    });
+
+    it('(AI3) the builder replies of an ai-fix run reach review replies; an agent-written review record is not persisted', () => {
+      const FIXER = 'mkdir -p factory-work/review; echo \'{"l1":"kept"}\' > factory-work/review/replies.json; ' +
+        'echo \'{"green":true}\' > factory-evidence/issue-1/ai-review.json; cat "$FIXTURE"';
+      const s = scenario('ai-fix', 'fake', FIXER, { STUB_PR: '42', STAGES: 'ai-fix,await-decision' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/factory-runs\/review-1\/replies\.json/);
+      expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('ai-review.json');
+    });
+
+    it('(AI4) await-ai-review-help posts the paused comment once per CODE SIG', () => {
+      const rec = { round: 3, codeSig: 'a'.repeat(64), at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [],
+        findings: [], bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'Still broken', body: 'b', status: 'open' }] };
+      const setup = `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo '${JSON.stringify(rec)}' > factory-evidence/issue-1/ai-review.json && git add -A && git commit -qm ev && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
+      const s = scenario('ai-paused', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-ai-review-help', REAL_CLI: bundle, REAL_REVIEW: 'paused' }, { setup, wf: wfAi });
+      // gh stand-in that keeps the comments it is given and lists them back.
+      const bin = join(s.dir, 'bin');
+      const store = join(s.dir, 'comments.json');
+      writeFileSync(store, '[]');
+      chmodSync(join(bin, 'gh'), 0o755);
+      sh(s.dir, `mv "${join(bin, 'gh')}" "${join(bin, 'gh-stub')}"`);
+      writeFileSync(join(bin, 'gh'), `#!/bin/bash
+if [ "$1 $2" = "pr comment" ]; then echo "gh pr comment $3" >> "$LOG"; node -e 'const f=process.argv[1],c=JSON.parse(require("fs").readFileSync(f,"utf8"));c.push({body:process.argv[2],user:{login:"github-actions[bot]"},created_at:"2026-12-16T12:00:00Z"});require("fs").writeFileSync(f,JSON.stringify(c))' "${store}" "\${@: -1}"; exit 0; fi
+case "$*" in "api repos/"*"/issues/"*"/comments"*) node -e 'process.stdout.write(JSON.stringify([JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))]))' "${store}"; exit 0 ;; esac
+exec "${join(bin, 'gh-stub')}" "$@"
+`);
+      chmodSync(join(bin, 'gh'), 0o755);
+      expect(s.run('run')).toBe(0);
+      // A second job on the same code: resolve checks the branch out again.
+      sh(s.work, 'git switch -q -f main && git branch -q -D factory/issue-1');
+      expect(s.run('run')).toBe(0);
+      const posted = JSON.parse(readFileSync(store, 'utf8')) as { body: string }[];
+      const paused = posted.filter((c) => c.body.includes('<!-- factory:ai-review-paused -->'));
+      expect(paused).toHaveLength(1);
+      expect(paused[0]!.body).toContain('Still broken');
+      expect(logOf(s)).not.toContain('AGENT');
+      expect(logOf(s).split('cli review post --change issue-1').length - 1).toBe(2);
+    });
+
+    it('(AI5) a job that runs out of iterations inside the review loop succeeds and asks for a restart', () => {
+      const s = scenario('ai-cap', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,ai-fix,ai-review,ai-fix,ai-review,ai-fix,ai-review' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      const out = readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8');
+      expect(out).toContain('ai_stage=ai-review');
+      expect(out).toContain('iterations=6');
+      expect(out).toContain('change=issue-1');
+      expect(s.out()).not.toContain('iteration cap reached');
+      expect(logOf(s)).not.toMatch(/gh pr comment 42 .*iteration cap/);
+    });
+
+    it('(AI6) a dispatched restart resolves the change from its input and counts the restart', () => {
+      const s = scenario('ai-dispatch', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision', EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: 'issue-1', ISSUE_NUMBER: '' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      expect(readFileSync(s.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_CHANGE_ID=issue-1');
+      expect(logOf(s)).toContain('cli review restart --change issue-1 --count');
+      const bad = scenario('ai-dispatch-bad', 'fake', REVIEWER, { STAGES: 'await-decision', EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: '../x', ISSUE_NUMBER: '' }, { preBranch: true, wf: wfAi });
+      expect(bad.run('run')).toBe(0);
+      expect(readFileSync(bad.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_SKIP=1');
+    });
   });
 });
 
