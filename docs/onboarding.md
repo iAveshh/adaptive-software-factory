@@ -131,6 +131,8 @@ OpenCode support was removed on 2026-12-16. For a repository installed with Open
 2. Re-run the install with the new `--harness` and commit the workflow. Until `factory.yaml` stops naming OpenCode, the install, `validate-config` and the workflow's config step fail with the removal message.
 3. The install leaves `opencode.json`, `opencode.jsonc` and `.opencode/` in place and warns about them: the factory no longer writes, updates or uses them. They stay protected, so the agent cannot change them. Delete them in a reviewed pull request once no member runs OpenCode locally.
 
+A change in flight under OpenCode goes on with the new harness at its next run, but its `meta.json` still records `harness: opencode`, so the owner's acceptance check (`scripts/acceptance-check.ts`) fails its cost row (OpenCode reported no cost); finish it and expect that row, or start the change again.
+
 **Reserved folder.** The factory uses `factory-work/` at the repository root for each run's temporary files. The client repository must not track anything under that name.
 
 ## Fill in factory.yaml

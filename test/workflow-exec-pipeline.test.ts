@@ -193,7 +193,7 @@ set -e
 echo "claude stage=$FACTORY_STAGE" >> "$LOG"
 F="node .factory/factory.mjs"
 ID="$FACTORY_CHANGE_ID"
-# The prompt names the ticket inside the repository; drafts go to the same folder (OpenCode refuses outside paths).
+# The prompt names the ticket inside the repository; drafts go to the same folder (a harness may refuse outside paths).
 case "$*" in *"Ticket file: factory-work/ticket.md."*) ;; *) echo "stub: no in-repo ticket in the prompt" >&2; exit 1 ;; esac
 grep -q "UNTRUSTED TICKET TEXT" factory-work/ticket.md
 if [ -f factory-work/changed-files.txt ]; then cp factory-work/changed-files.txt "$LOG.changed-$FACTORY_STAGE"; fi

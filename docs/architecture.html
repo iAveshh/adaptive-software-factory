@@ -101,7 +101,7 @@ const STEPS=[
 const ALL=STEPS.flatMap(s=>s.f);
 const AGENTS={
  built:'Claude Code (with the advisor on an Anthropic key or Claude licence) or Copilot CLI, set per repository, each with at most one repository secret. OpenCode support was removed on 2026-12-16. Everything runs in GitHub Actions.',
- next:'Claude Code or Copilot CLI. A list in factory.yaml sets the order for CI, and the next entry is used when one cannot run. Organisation keys stay in CI. A personal Claude or Copilot licence is used only on its owner’s machine, which then pushes the branch for CI to check. Of this, local runs, fallback between entries and second-person approval are not built yet.'};
+ next:'Claude Code or Copilot CLI. A list in factory.yaml sets the order for CI, and the next entry is used when one cannot run. Organisation keys stay in CI. A personal Claude or Copilot licence is used only on its owner’s machine, which then pushes the branch for CI to check. Of this, local runs are built; fallback between entries and second-person approval are not built yet.'};
 let ver='built', high=false, local=false, step=0, sub=0, playing=!matchMedia('(prefers-reduced-motion: reduce)').matches, timer;
 
 const el=(tag,a,parent)=>{const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);parent&&parent.appendChild(e);return e};

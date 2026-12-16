@@ -41,8 +41,9 @@ any formatting failure by hand. Letting the agent run the format script would le
 
 ## Constraints
 
-- The OpenCode workflow has about 4.7 KB left under the 500,000-byte limit. The logic lives in the trusted CLI
-  (TypeScript), with only a few shell lines in the workflow. The new size is reported.
+- Workflow size is no longer a constraint: OpenCode support was removed (2026-12-16), and the claude-code and copilot
+  workflows are at about 376 KB of the 500,000-byte limit. The logic still lives in the trusted CLI (TypeScript), with
+  only a few shell lines in the workflow. The new size is reported.
 - Fail closed on what gets committed: anything ambiguous (symlinks, mode changes, paths outside the changed set)
   is dropped, never kept.
 - Agent text never reaches a comment. The formatter's output goes to the Actions log only, cleaned like the
