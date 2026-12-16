@@ -1,9 +1,10 @@
 import { Component, createContext, createRef, type ComponentChildren, type FunctionComponent } from 'preact';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChangeView } from '../change.js';
-import type { Health } from '../health.js';
+import type { Row } from '../timeline.js';
 import { ageText } from '../text.js';
-import { captureGhosts, captureRects, countUp, crossFade, fillSegment, flip, pulse, stopCount } from './motion.js';
+import { Timeline } from './timeline.js';
+import { captureGhosts, captureRects, crossFade, fillSegment, flip, pulse } from './motion.js';
 
 /** Opens a URL through the host; resolves false when the host refuses. */
 export const OpenLink = createContext<(url: string) => Promise<boolean>>(async () => false);
@@ -100,7 +101,7 @@ function memo<P extends object>(C: FunctionComponent<P>) {
  * Before each update it notes where children are and copies the ones leaving (compared by PR number);
  * after it, `flip` animates. Nothing moves on first paint.
  */
-class FlipList extends Component<{ tag: 'ul' | 'section'; keys: readonly string[]; attrs: Record<string, string>; children?: ComponentChildren }> {
+export class FlipList extends Component<{ tag: 'ul' | 'section'; keys: readonly string[]; attrs: Record<string, string>; children?: ComponentChildren }> {
   private el = createRef<HTMLElement>();
   override getSnapshotBeforeUpdate(prev: { keys: readonly string[] }) {
     const el = this.el.current;
@@ -243,167 +244,17 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
 
 const Card = memo(ChangeCard);
 
-/** A tile's figure; with `n` and `fmt`, a change counts from the old number to the new one. */
-function Tile(p: { id: string; label: string; value: string; detail: ComponentChildren; tone?: string; n?: number | null; fmt?: (n: number) => string }) {
-  const value = useRef<HTMLDivElement | null>(null);
-  const prev = useRef<number | null>(null);
-  const n = p.fmt === undefined ? null : (p.n ?? null);
-  useLayoutEffect(() => {
-    const was = prev.current;
-    prev.current = n;
-    const el = value.current;
-    if (el === null || was === n) return;
-    if (was !== null && n !== null && p.fmt !== undefined) countUp(el, was, n, p.fmt);
-    else stopCount(el); // the figure became (or stopped being) unknown: show the rendered text as it is
-  });
-  // Only on unmount (layout-effect cleanups run before every re-run): a count must not outlive its tile.
-  useEffect(() => {
-    const el = value.current;
-    return () => {
-      if (el !== null) stopCount(el);
-    };
-  }, []);
-  return (
-    <div class="tile" data-tile={p.id}>
-      <div class="tile-l">{p.label}</div>
-      <div ref={value} class="tile-v num" data-value="">
-        {p.value}
-      </div>
-      <div class={`tile-d tone-${p.tone ?? 'mut'}`}>{p.detail}</div>
-    </div>
-  );
-}
-
-const pct = (x: number) => `${Math.round(x * 100)}%`;
-const usd = (x: number) => `$${x.toFixed(2)}`;
-const whole = (x: number) => String(Math.round(x));
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-function Figures(p: { h: Health }) {
-  const { h } = p;
-  const enough = h.enoughHistory;
-  const delta = h.merged - h.mergedPrior;
-  return (
-    <>
-      <div class="tiles">
-        <Tile id="merged" label="Merged" value={String(h.merged)} n={h.merged} fmt={whole} detail={delta === 0 ? 'same as prior' : `${delta > 0 ? '+' : '−'}${Math.abs(delta)} vs prior`} tone={delta > 0 ? 'ok' : 'mut'} />
-        <Tile id="lead" label="Ticket → merge" value={enough && h.medianTicketToMergeMs !== null ? ageText(h.medianTicketToMergeMs) : '—'} n={enough ? h.medianTicketToMergeMs : null} fmt={ageText} detail="median" />
-        <Tile id="waiting" label="Waiting vs agent work" value={enough && h.waitingShare !== null ? pct(h.waitingShare) : '—'} n={enough ? h.waitingShare : null} fmt={pct} detail="share waiting on people" tone={enough && h.waitingShare !== null ? 'wait' : 'mut'} />
-        <Tile id="cost" label="Cost" value={usd(h.costTotal)} n={h.costTotal} fmt={usd} detail={h.costPerChange === null ? 'none reported' : `${usd(h.costPerChange)} / change`} />
-      </div>
-      {!enough ? (
-        <p class="note">Lead time and split: not enough history yet (3 merged changes in 14 days needed).</p>
-      ) : h.waitingShare === null ? (
-        <p class="note">No stage times yet to split agent work from waiting.</p>
-      ) : (
-        <div class="split" data-split="">
-          <SplitRow part="agent" label="agent work" share={1 - h.waitingShare} />
-          <SplitRow part="people" label="waiting on people" share={h.waitingShare} />
-          {h.splitLeftOut > 0 ? <p class="note">{plural(h.splitLeftOut, 'change', 'changes')} left out: stage times unknown.</p> : null}
-        </div>
-      )}
-      {h.costMissing > 0 ? <p class="note">{plural(h.costMissing, 'change', 'changes')} did not report a cost.</p> : null}
-    </>
-  );
-}
-
-function SplitRow(p: { part: 'agent' | 'people'; label: string; share: number }) {
-  return (
-    <div class="split-row" data-part={p.part}>
-      <span class="split-l">{p.label}</span>
-      <span class="split-track">
-        <span class="split-fill" style={{ transform: `scaleX(${Math.max(0, Math.min(1, p.share))})` }} />
-      </span>
-      <span class="split-v num">{pct(p.share)}</span>
-    </div>
-  );
-}
-
-function AttentionItem(p: { v: ChangeView; onSelect: (pr: number) => void }) {
-  const { v } = p;
-  const failed = v.status === 'failed';
-  const from = failed ? since(v.updatedAt) : since(v.waitingSince);
-  return (
-    <li data-pr={String(v.pr)} data-tone={v.status} onClick={() => p.onSelect(v.pr)}>
-      <button type="button" class="att">
-        <span class="dot" aria-hidden="true" />
-        <span class="id num">#{v.pr}</span>
-        <span class="title" title={v.title}>
-          {v.title}
-        </span>
-        <span class="what">{failed ? `${SEGMENTS[Math.min(SEGMENT_OF[v.stage] ?? 0, 4)]} failed` : (WAITING_ON[v.stage] ?? 'waiting')}</span>
-        <span class="att-age">{from === null ? '' : <Age from={from} />}</span>
-      </button>
-    </li>
-  );
-}
-
-export interface OverviewProps {
-  health: Health;
-  openCount: number;
-  attention: ChangeView[];
-  focus: ChangeView | null;
-  focusGone: boolean;
-  onSelect: (pr: number) => void;
-  onBack: () => void;
-}
-
-/** Figures for 14 days, where the time goes, then what needs attention; a picked change opens in place. */
-export function Overview(p: OverviewProps) {
-  if (p.focus !== null) {
-    return (
-      <section class="screen">
-        <button type="button" class="back" data-back="" onClick={p.onBack}>
-          ← Overview
-        </button>
-        <Card v={p.focus} gone={p.focusGone} />
-      </section>
-    );
-  }
-  if (p.openCount === 0 && p.health.merged === 0) return <Empty title="No factory changes yet" body="Cards appear here when the factory opens its first pull request." />;
-  return (
-    <section class="screen">
-      <Figures h={p.health} />
-      <div class="attention">
-        <h2 class="sub">
-          Needs attention <span class="num tone-mut">{p.attention.length}</span>
-        </h2>
-        {/* The list stays mounted when empty, so the last item can still fade out. */}
-        <FlipList tag="ul" attrs={{ 'data-attention': '' }} keys={p.attention.map((v) => String(v.pr))}>
-          {p.attention.map((v) => (
-            <AttentionItem key={v.pr} v={v} onSelect={p.onSelect} />
-          ))}
-        </FlipList>
-        {p.attention.length === 0 ? <p class="note">Nothing is waiting on a person or failed.</p> : null}
-      </div>
-    </section>
-  );
-}
-
-/** Every change waiting on a person, yours first. */
-export function WaitingList(p: { items: { v: ChangeView; mine: boolean }[] }) {
-  return (
-    <>
-      <FlipList tag="section" attrs={{ class: 'screen stack' }} keys={p.items.map(({ v }) => String(v.pr))}>
-        {p.items.map(({ v, mine }) => (
-          <Card key={v.pr} v={v} mine={mine} />
-        ))}
-      </FlipList>
-      {p.items.length === 0 ? <Empty title="Nothing is waiting on a person" body="Changes that need an approval or a review show up here." /> : null}
-    </>
-  );
-}
-
-/** One change on its own. */
-export function ChangeScreen(p: { v: ChangeView; gone: boolean }) {
+/** One change on its own, with its stage timeline under the card. */
+export function ChangeScreen(p: { v: ChangeView; gone: boolean; line: string | undefined; medianMs: Record<Row, number> | null; now: number }) {
   return (
     <section class="screen">
       <Card v={p.v} gone={p.gone} />
+      <Timeline v={p.v} line={p.line} medianMs={p.medianMs} now={p.now} />
     </section>
   );
 }
 
-function Empty(p: { title: string; body: string }) {
+export function Empty(p: { title: string; body: string }) {
   return (
     <div class="empty" data-empty="">
       <p class="empty-t">{p.title}</p>
@@ -412,13 +263,14 @@ function Empty(p: { title: string; body: string }) {
   );
 }
 
-export function Header(p: { title: string; meta?: string; count?: string }) {
+export function Header(p: { title: string; meta?: string; count?: string; children?: ComponentChildren }) {
   return (
     <header class="hd">
       <b class="hd-t" title={p.title}>
         {p.title}
       </b>
       {p.meta ? <span class="tone-mut">{p.meta}</span> : null}
+      {p.children}
       {p.count ? <span class="hd-r num tone-mut">{p.count}</span> : null}
     </header>
   );

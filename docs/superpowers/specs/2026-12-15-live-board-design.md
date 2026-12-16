@@ -1,6 +1,6 @@
 # Status app: live board: design
 
-Status: approved by the owner on 2026-12-15. Nothing built.
+Status: approved; built on branch live-board, not yet seen on a real host.
 
 Builds on the approved status app design (`2026-12-14-status-app-design.md`). Everything there still holds unless this document changes it.
 

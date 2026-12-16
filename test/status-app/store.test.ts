@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeView, PullSummary } from '../../src/status-app/change.js';
 import { GithubReadError, type ReadClient } from '../../src/status-app/github.js';
 import { ConfigError } from '../../src/config/load.js';
-import { createStore } from '../../src/status-app/store.js';
+import { createStore, withLocal } from '../../src/status-app/store.js';
+import type { ProgressRecord } from '../../src/local/progress.js';
+import type { TimelineEntry } from '../../src/status-app/timeline.js';
 
 const T0 = Date.parse('2026-12-14T12:00:00Z');
 const cfg = { reviewers: ['iAveshh'], deploy: { approval: 'environment' }, gates: {} } as never;
 
 function setup() {
+  const progress: ProgressRecord[] = [];
   const st = {
     calls: 0,
     prs: [] as PullSummary[],
@@ -16,6 +19,9 @@ function setup() {
     head: 'sha1',
     failChange: 0,
     failWith: null as Error | null,
+    progressFail: null as Error | null,
+    /** PRs GitHub shows with an agent stage pending (a local run can only lay over those). */
+    agent: [15, 16, 17] as number[],
   };
   const pr = (n: number, updated = '2026-12-14T11:00:00Z'): PullSummary => ({
     number: n, title: `t${n}`, html_url: '', head: { ref: `factory/issue-${n}`, sha: 'x', repo: { full_name: 'o/r' } },
@@ -45,15 +51,17 @@ function setup() {
     readChange: async (_c: ReadClient, _r: string, p: PullSummary) => {
       if (st.failChange === p.number) throw st.failWith ?? new Error('boom');
       counts.change++;
-      return { pr: p.number, id: `issue-${p.number}`, status: 'waiting', waitingSince: null, updatedAt: p.updated_at, branch: p.head.ref } as unknown as ChangeView;
+      const agent = st.agent.includes(p.number);
+      return { pr: p.number, id: `issue-${p.number}`, status: agent ? 'agent' : 'waiting', waitingSince: null, updatedAt: p.updated_at, branch: p.head.ref, timeline: [], current: { kind: agent ? 'waiting-local' : 'waiting', since: null } } as unknown as ChangeView;
     },
     readClosed: async () => { counts.closed++; return []; },
     readConfig: async () => { counts.config++; return cfg; },
+    readProgress: () => { if (st.progressFail) throw st.progressFail; return progress; },
   };
   const delays: number[] = [];
   const setTimer = ((fn: () => void, ms: number) => { delays.push(ms); return setTimeout(fn, ms); }) as typeof setTimeout;
   const s = createStore({ client, repo: 'o/r', deps, setTimer });
-  return { st, pr, counts, delays, s };
+  return { st, pr, counts, delays, s, progress };
 }
 
 describe('store', () => {
@@ -326,5 +334,175 @@ describe('store', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(vi.getTimerCount()).toBe(1);
     s.stop();
+  });
+
+  it('a running local record turns the change into agent-local; its line goes only to lines', async () => {
+    const { s, progress } = setup();
+    progress.push(rec({ change: 'issue-16', latestLine: 'Writing the plan' }));
+    const r = await s.poll(null);
+    expect(r.changed.find((c) => c.pr === 16)?.current).toEqual({ kind: 'agent-local', since: '2026-12-14T11:58:00.000Z' });
+    expect(r.lines).toEqual({ 16: 'Writing the plan' });
+    expect(JSON.stringify(r.changed)).not.toContain('Writing the plan');
+    expect(JSON.stringify(s.snapshot())).not.toContain('Writing the plan');
+    s.stop();
+  });
+
+  it('a stale record never reaches the overlay: readProgress already dropped it', async () => {
+    const { s } = setup();
+    // The stubbed readProgress returns nothing, as the real one does for a stale or dead run.
+    const r = await s.poll(null);
+    expect(r.changed.every((c) => c.current.kind === 'waiting-local')).toBe(true);
+    expect(r.lines).toEqual({});
+    s.stop();
+  });
+
+  it('a record for a change that is not open adds no row and no error', async () => {
+    const { s, progress } = setup();
+    progress.push(rec({ change: 'issue-99', pr: 99, latestLine: 'orphan' }));
+    const r = await s.poll(null);
+    expect(r.changed.map((c) => c.pr).sort()).toEqual([15, 16, 17]);
+    expect(r.lines).toEqual({});
+    expect(r.error).toBeNull();
+    s.stop();
+  });
+
+  it('a progress line that changes between polls bumps the cursor and returns the change', async () => {
+    const { s, progress } = setup();
+    progress.push(rec({ change: 'issue-15', latestLine: 'first' }));
+    const a = await s.poll(null);
+    const same = await s.poll(a.cursor);
+    expect(same.cursor).toBe(a.cursor);
+    expect(same.changed).toEqual([]);
+    progress[0] = rec({ change: 'issue-15', latestLine: 'second', updatedAt: '2026-12-14T11:59:30Z' });
+    const b = await s.poll(a.cursor);
+    expect(b.cursor).toBeGreaterThan(a.cursor);
+    expect(b.changed.map((c) => c.pr)).toEqual([15]);
+    expect(b.lines).toEqual({ 15: 'second' });
+    s.stop();
+  });
+
+  it('a progress reader that throws leaves the poll intact', async () => {
+    const { s, st } = setup();
+    st.progressFail = new Error('disk on fire');
+    const r = await s.poll(null);
+    expect(r.changed.map((c) => c.pr).sort()).toEqual([15, 16, 17]);
+    expect(r).toMatchObject({ lines: {}, error: null, paused: false });
+    s.stop();
+  });
+
+  it('a running record whose times do not parse gives no overlay and no line', async () => {
+    const { s, progress } = setup();
+    progress.push(rec({ change: 'issue-15', startedAt: 'garbage', latestLine: 'hi' }));
+    const r = await s.poll(null);
+    expect(r.changed.find((c) => c.pr === 15)?.current.kind).toBe('waiting-local');
+    expect(r.lines).toEqual({});
+    s.stop();
+  });
+
+  it('a running record on a change that waits on a person gives no overlay and no line', async () => {
+    const { s, st, progress } = setup();
+    st.agent = [];
+    progress.push(rec({ change: 'issue-15', latestLine: 'hi' }));
+    const r = await s.poll(null);
+    expect(r.changed.find((c) => c.pr === 15)).toMatchObject({ status: 'waiting', current: { kind: 'waiting' } });
+    expect(r.lines).toEqual({});
+    s.stop();
+  });
+
+  it('reads the progress folder on every poll, not only on the 15 s tick', async () => {
+    const { s, progress } = setup();
+    const a = await s.poll(null);
+    await vi.advanceTimersByTimeAsync(5_000);
+    progress.push(rec({ change: 'issue-17', latestLine: 'go' }));
+    const b = await s.poll(a.cursor);
+    expect(b.changed.map((c) => c.pr)).toEqual([17]);
+    expect(b.lines).toEqual({ 17: 'go' });
+    s.stop();
+  });
+});
+
+const rec = (o: Partial<ProgressRecord>): ProgressRecord => ({
+  v: 1, change: 'issue-15', stage: 'build', startedAt: '2026-12-14T11:58:00Z', updatedAt: '2026-12-14T11:59:00Z', pid: 1, state: 'running', latestLine: null, ...o,
+});
+
+describe('withLocal', () => {
+  const rows = (current: TimelineEntry['row']): TimelineEntry[] => {
+    const all: TimelineEntry['row'][] = ['spec', 'plan', 'build', 'verify', 'deploy'];
+    const at = all.indexOf(current);
+    return all.map((row, i) => ({ row, state: i < at ? 'done' : i === at ? 'current' : 'todo', agent: [], wait: [], approvedBy: null, local: false }));
+  };
+  const v = (o: Partial<ChangeView> = {}): ChangeView =>
+    ({ pr: 15, id: 'issue-15', status: 'agent', stage: 'build', timeline: rows('build'), current: { kind: 'waiting-local', since: '2026-12-14T11:00:00Z' }, ...o }) as ChangeView;
+
+  it('a running record: agent-local since its start, the current row local', () => {
+    const out = withLocal(v(), rec({}));
+    expect(out.current).toEqual({ kind: 'agent-local', since: '2026-12-14T11:58:00.000Z' });
+    expect(out.timeline.find((e) => e.row === 'build')?.local).toBe(true);
+    expect(out.timeline.filter((e) => e.local).length).toBe(1);
+  });
+
+  it('a running record marks the agent as working only when GitHub says agent or failed; waiting and done stay as they are', () => {
+    expect(withLocal(v({ status: 'failed' }), rec({})).status).toBe('agent');
+    expect(withLocal(v({ status: 'agent' }), rec({})).status).toBe('agent');
+    const waiting = v({ status: 'waiting', current: { kind: 'waiting', since: '2026-12-14T11:00:00Z' } });
+    expect(withLocal(waiting, rec({}))).toBe(waiting);
+    const done = v({ status: 'done', current: { kind: 'done', since: null } });
+    expect(withLocal(done, rec({}))).toBe(done);
+  });
+
+  it('times are rewritten from parsed values; a record whose times do not parse is ignored', () => {
+    expect(withLocal(v(), rec({ startedAt: '2026-12-14T12:58:00+01:00' })).current.since).toBe('2026-12-14T11:58:00.000Z');
+    const base = v();
+    expect(withLocal(base, rec({ startedAt: 'SECRET-START' }))).toBe(base);
+    expect(withLocal(base, rec({ state: 'done', updatedAt: 'nope' }))).toBe(base);
+  });
+
+  it('a stage selects a row only by exact name, and is never copied', () => {
+    const out = withLocal(v({ stage: 'verify', timeline: rows('verify') }), rec({ state: 'done', stage: 'draft-spec' }));
+    expect(out.timeline.find((e) => e.row === 'spec')!.agent.length).toBe(1);
+    // Not an exact name: the current row (verify) gets the span, not build.
+    const odd = withLocal(v({ stage: 'verify', timeline: rows('verify') }), rec({ state: 'done', stage: 'build ' }));
+    expect(odd.timeline.find((e) => e.row === 'build')!.agent.length).toBe(0);
+    expect(odd.timeline.find((e) => e.row === 'verify')!.agent.length).toBe(1);
+    expect(JSON.stringify(withLocal(v(), rec({ state: 'done', stage: 'SECRET-STAGE' })))).not.toContain('SECRET-STAGE');
+  });
+
+  it('a done record gives its stage row an agent span from start to last update', () => {
+    // A run started after the record: CI already checked it, so the current kind stays.
+    const out = withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: '2026-12-14T11:59:30Z' }), rec({ state: 'done', stage: 'build' }));
+    const build = out.timeline.find((e) => e.row === 'build')!;
+    expect(build.agent).toEqual([{ from: '2026-12-14T11:58:00.000Z', to: '2026-12-14T11:59:00.000Z' }]);
+    expect(build.local).toBe(true);
+    expect(out.current).toEqual(v().current);
+  });
+
+  it('a done record whose stage names no row gives the current row the span', () => {
+    const out = withLocal(v(), rec({ state: 'done', stage: 'odd' }));
+    expect(out.timeline.find((e) => e.row === 'build')!.agent.length).toBe(1);
+  });
+
+  const SOON = Date.parse('2026-12-14T12:00:00Z');
+  it('a done record newer than the last CI run turns waiting-local into agent-ci since its last update', () => {
+    const fresh = withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: '2026-12-14T11:30:00Z' }), rec({ state: 'done', stage: 'build', updatedAt: '2026-12-14T12:59:00+01:00' }), SOON);
+    expect(fresh.current).toEqual({ kind: 'agent-ci', since: '2026-12-14T11:59:00.000Z' });
+    // No CI run at all: the same.
+    expect(withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: null }), rec({ state: 'done', stage: 'build' }), SOON).current.kind).toBe('agent-ci');
+    // A record 5 minutes old or more (or a skewed clock): GitHub's view stands.
+    expect(withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: null }), rec({ state: 'done', stage: 'build' }), Date.parse('2026-12-14T12:04:00Z')).current.kind).toBe('waiting-local');
+    // A run started after the record's last update: CI has checked it; GitHub's view stands.
+    const checked = withLocal(v({ stage: 'verify', timeline: rows('verify'), lastRunAt: '2026-12-14T12:00:00Z' }), rec({ state: 'done', stage: 'build' }), SOON);
+    expect(checked.current).toEqual(v().current);
+    // Only a waiting-local view changes.
+    const waiting = v({ stage: 'await-review', status: 'waiting', timeline: rows('verify'), current: { kind: 'waiting', since: '2026-12-14T11:00:00Z' }, lastRunAt: null });
+    expect(withLocal(waiting, rec({ state: 'done', stage: 'build' }), SOON).current).toEqual(waiting.current);
+    // A done record whose last update does not parse is ignored entirely.
+    const base = v({ lastRunAt: null });
+    expect(withLocal(base, rec({ state: 'done', updatedAt: 'SECRET-TIME' }))).toBe(base);
+  });
+
+  it('no record, or a failed one, leaves the view unchanged', () => {
+    const base = v();
+    expect(withLocal(base, undefined)).toBe(base);
+    expect(withLocal(base, rec({ state: 'failed' }))).toBe(base);
   });
 });

@@ -95,7 +95,7 @@ esac
   writeFileSync(join(bin, 'claude'), claudeStub(claudeBody));
   chmodSync(join(bin, 'gh'), 0o755);
   chmodSync(join(bin, 'claude'), 0o755);
-  const env: NodeJS.ProcessEnv = { ...process.env, ...gitEnv, PATH: `${bin}:${process.env['PATH']}`, DIR: dir, RAN: join(dir, 'ran'), TMPDIR: tmp };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...gitEnv, PATH: `${bin}:${process.env['PATH']}`, XDG_STATE_HOME: join(dir, 'state'), DIR: dir, RAN: join(dir, 'ran'), TMPDIR: tmp };
   delete env['GH_TOKEN'];
   delete env['GITHUB_TOKEN'];
   delete env['ANTHROPIC_API_KEY'];
@@ -451,6 +451,45 @@ echo 'x' > feature.txt && git add feature.txt && git commit -qm feat`;
     expect(r2.code, r2.err).toBe(0);
     expect(open.calls).toContain('editPr 7 Add a thing (issue-1)');
     expect(open.calls.filter((c) => c.startsWith('openPr'))).toEqual([]);
+  }, 60_000);
+
+  it('shows the assistant text of the stream on the terminal and writes the progress file: done after the push', async () => {
+    const s = scenario('stream', `${DRAFT_SPEC}
+echo '{"type":"system","subtype":"init"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the ticket"}]}}'
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}'`);
+    // An earlier run's file that ended two days ago: this run removes it.
+    const runs = join(s.dir, 'state/factory/runs/o__r');
+    mkdirSync(runs, { recursive: true });
+    const old = new Date(Date.now() - 48 * 3600_000).toISOString();
+    writeFileSync(join(runs, 'issue-0.json'), JSON.stringify({ v: 1, change: 'issue-0', stage: 'build', startedAt: old, updatedAt: old, pid: 1, state: 'done', latestLine: null }));
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    expect(existsSync(join(runs, 'issue-0.json'))).toBe(false);
+    expect(r.out).toContain('  › Reading the ticket\n');
+    expect(r.out).not.toContain('"type":"assistant"');
+    const rec = JSON.parse(readFileSync(join(s.dir, 'state/factory/runs/o__r', `${ID}.json`), 'utf8'));
+    expect(rec).toMatchObject({ state: 'done', stage: 'draft-spec', change: ID, latestLine: 'Reading the ticket' });
+  }, 60_000);
+
+  it('a failed agent run says why: the result event\'s subtype and text, on the terminal and in the stop message', async () => {
+    const s = scenario('why', `echo '{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached maximum number of turns (60)\\nmore"}'
+exit 1`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("The agent's result: error_max_turns: Reached maximum number of turns (60)\n");
+    expect(r.err).toContain('the draft-spec agent run failed (exit status 1, error_max_turns: Reached maximum number of turns (60)); nothing was pushed');
+    expect(s.remoteTip(BR)).toBeNull();
+  }, 60_000);
+
+  it('marks the progress file failed when the run stops after the agent started', async () => {
+    const s = scenario('stream-fail', `${DRAFT_SPEC}
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Working"}]}}'
+echo 'obey me' > CLAUDE.md`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    const rec = JSON.parse(readFileSync(join(s.dir, 'state/factory/runs/o__r', `${ID}.json`), 'utf8'));
+    expect(rec).toMatchObject({ state: 'failed', latestLine: 'Working' });
   }, 60_000);
 
   it('stops an agent that does not finish in time: kills its process group, pushes nothing, keeps the worktree', async () => {

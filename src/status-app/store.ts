@@ -3,6 +3,8 @@ import type { FactoryConfig } from '../config/schema.js';
 import { fromRepo, readChange, readConfig, type ChangeView, type PullSummary } from './change.js';
 import { GithubReadError, type ReadClient } from './github.js';
 import { computeHealth, readClosed, type ClosedChange, type Health } from './health.js';
+import { readProgress, type ProgressRecord } from '../local/progress.js';
+import { ROW_OF_STAGE, ROWS, type Row, type ViewStage } from './timeline.js';
 
 export interface Snapshot {
   repo: string;
@@ -23,12 +25,18 @@ export interface PollResult {
   updatedAt: number;
   paused: boolean;
   error: string | null;
+  /**
+   * Pull request number to the latest line of its running local agent, for the view only: agent text never goes on a
+   * ChangeView or the Snapshot, which model-visible tools return.
+   */
+  lines: Record<number, string>;
 }
 
 export interface StoreDeps {
   readChange: typeof readChange;
   readClosed: typeof readClosed;
   readConfig: typeof readConfig;
+  readProgress: (repo: string) => ProgressRecord[];
 }
 
 const TICK_MS = 15_000;
@@ -44,6 +52,69 @@ interface Run {
 
 const t = (s: string | undefined): number => (s === undefined ? 0 : Date.parse(s) || 0);
 
+/**
+ * The timeline row a progress record's stage selects, by exact match against a row name or a stage name like
+ * `draft-spec`; null otherwise. The record's text is only ever compared, never copied.
+ */
+function rowOfStage(stage: string): Row | null {
+  const row = ROWS.find((r) => r === stage);
+  if (row !== undefined) return row;
+  return Object.hasOwn(ROW_OF_STAGE, stage) ? ROW_OF_STAGE[stage as ViewStage] : null;
+}
+
+/** How long after a local run's last update CI is taken to be about to check it. */
+const JUST_PUSHED_MS = 5 * 60_000;
+
+/** A time from the progress file, rewritten as our own ISO string (the file is written by the local agent's process); null when it does not parse. */
+function isoTime(s: string): string | null {
+  const n = Date.parse(s);
+  return Number.isNaN(n) ? null : new Date(n).toISOString();
+}
+
+/**
+ * A change with its local run laid over it: a running record makes the agent local and under way since the record's
+ * start, on the current row; a done record gives its stage's row (or the current row) the run as an agent span, and,
+ * when GitHub says the change waits for a local run but no run started after the record's last update, shows CI
+ * about to check it (agent-ci since that update).
+ * A running record also marks the agent as working; it is ignored when GitHub says the change waits on a person or is done.
+ * No text from the record reaches the view: its times are re-written from parsed values (a record whose times do not
+ * parse is ignored), its stage only selects a row, and its latest line is never copied.
+ */
+export function withLocal(v: ChangeView, r: ProgressRecord | undefined, now: number = Date.now()): ChangeView {
+  if (r === undefined) return v;
+  const startedAt = isoTime(r.startedAt);
+  const updatedAt = isoTime(r.updatedAt);
+  if (startedAt === null || updatedAt === null) return v;
+  if (r.state === 'running') {
+    // Only a change GitHub has an agent stage (or a failed run) for can be running locally; one waiting on a person,
+    // or done, keeps its status.
+    if (v.status !== 'agent' && v.status !== 'failed') return v;
+    return {
+      ...v,
+      status: 'agent',
+      current: { kind: 'agent-local', since: startedAt },
+      timeline: v.timeline.map((e) => (e.state === 'current' ? { ...e, local: true } : e)),
+    };
+  }
+  if (r.state === 'done') {
+    const row = rowOfStage(r.stage) ?? v.timeline.find((e) => e.state === 'current')?.row ?? null;
+    if (row === null) return v;
+    const span = { from: startedAt, to: updatedAt };
+    // Just pushed: GitHub's view waits for a local run, but the run is done and CI (no run started since) is about to
+    // check it. Only a recent record counts, so a skewed clock cannot pin the change at agent-ci.
+    const recent = now - Date.parse(updatedAt) < JUST_PUSHED_MS;
+    const pushedSinceLastRun = recent && (v.lastRunAt == null || Number.isNaN(Date.parse(v.lastRunAt)) || Date.parse(updatedAt) > Date.parse(v.lastRunAt));
+    return {
+      ...v,
+      ...(v.current.kind === 'waiting-local' && pushedSinceLastRun ? { current: { kind: 'agent-ci' as const, since: updatedAt } } : {}),
+      timeline: v.timeline.map((e) =>
+        e.row !== row || e.agent.some((a) => a.from === span.from && a.to === span.to) ? e : { ...e, agent: [...e.agent, span].sort((a, b) => t(a.from) - t(b.from)), local: true },
+      ),
+    };
+  }
+  return v;
+}
+
 export function createStore(o: {
   client: ReadClient;
   repo: string;
@@ -56,14 +127,19 @@ export function createStore(o: {
   const now = o.now ?? Date.now;
   const setTimer = o.setTimer ?? setTimeout;
   const clearTimer = o.clearTimer ?? clearTimeout;
-  const deps: StoreDeps = { readChange, readClosed, readConfig, ...o.deps };
+  const deps: StoreDeps = { readChange, readClosed, readConfig, readProgress: (r) => readProgress(r), ...o.deps };
 
   let login: string | null = null;
   let defaultBranch: string | null = null;
   let headSha: string | null = null;
   let cfg: FactoryConfig | null = null;
   let version = 0;
+  /** Each open change as read from GitHub. */
+  const read = new Map<number, ChangeView>();
+  /** Each open change as sent: the GitHub view with its local run laid over it, and the version it last changed at. */
   const views = new Map<number, { view: ChangeView; v: number }>();
+  /** The latest line of each running local agent, kept apart from the views (see PollResult.lines). */
+  let lines = new Map<number, string>();
   const seenUpdated = new Map<number, string>();
   const seenRun = new Map<number, number>();
   const removals: { pr: number; v: number }[] = [];
@@ -112,6 +188,32 @@ export function createStore(o: {
     };
   }
 
+  /**
+   * Lays the local progress records over the changes read from GitHub (by change id), bumping the version of each
+   * change whose overlaid view or latest line differs from what was last sent. Reads only local files.
+   */
+  function overlay(): void {
+    let records: ProgressRecord[];
+    try {
+      records = deps.readProgress(repo);
+    } catch {
+      records = [];
+    }
+    const byId = new Map(records.map((r) => [r.change, r]));
+    const next = new Map<number, string>();
+    for (const [pr, raw] of read) {
+      const r = byId.get(raw.id);
+      const view = withLocal(raw, r, now());
+      // Only a record the overlay accepted gives a line.
+      if (r?.state === 'running' && r.latestLine && view !== raw) next.set(pr, r.latestLine);
+      const last = views.get(pr);
+      if (last === undefined || JSON.stringify(last.view) !== JSON.stringify(view) || lines.get(pr) !== next.get(pr)) {
+        views.set(pr, { view, v: ++version });
+      }
+    }
+    lines = next;
+  }
+
   /** Reads everything; returns a one-line note naming the changes that could not be read, or null. */
   async function load(): Promise<string | null> {
     if (login === null) login = ((await client.get<{ login?: string }>('/user')).data.login ?? '');
@@ -134,9 +236,12 @@ export function createStore(o: {
       if (!(e instanceof GithubReadError && e.status === 404)) throw e;
     }
     const open = new Set(prs.map((p) => p.number));
-    for (const [n] of views) {
+    // Every change read is also in `views` once overlaid; `read` is the fuller of the two after a pass that failed midway.
+    for (const [n] of read) {
       if (open.has(n)) continue;
       views.delete(n);
+      read.delete(n);
+      lines.delete(n);
       seenUpdated.delete(n);
       seenRun.delete(n);
       removals.push({ pr: n, v: ++version });
@@ -158,11 +263,12 @@ export function createStore(o: {
         unreadable.push(`#${p.number}: ${e instanceof GithubReadError ? `HTTP ${e.status}` : oneLine(e instanceof Error ? e.message : String(e))}`);
         continue;
       }
-      views.set(p.number, { view, v: ++version });
+      read.set(p.number, view);
       seenUpdated.set(p.number, p.updated_at);
       seenRun.set(p.number, run);
       healthStale = true;
     }
+    overlay();
     const at = now();
     if (closedDue || closedAt === null || at - closedAt >= CLOSED_EVERY_MS) {
       closed = await deps.readClosed(client, repo, new Date(at - CLOSED_DAYS * 86_400_000).toISOString());
@@ -171,7 +277,7 @@ export function createStore(o: {
       healthStale = true;
     }
     if (healthStale) {
-      health = computeHealth(closed, [...views.values()].map((x) => x.view), at);
+      health = computeHealth(closed, [...read.values()], at);
       healthV = ++version;
       healthStale = false;
     }
@@ -242,6 +348,7 @@ export function createStore(o: {
     } else if (inflight) {
       await inflight;
     }
+    overlay();
     // A cursor newer than anything here comes from before a restart: answer in full.
     const all = cursor === null || cursor > version;
     return {
@@ -252,6 +359,7 @@ export function createStore(o: {
       updatedAt,
       paused,
       error,
+      lines: Object.fromEntries(lines),
     };
   }
 

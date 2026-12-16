@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { ChangeView } from '../../src/status-app/change.js';
 import type { Health } from '../../src/status-app/health.js';
 import type { Snapshot } from '../../src/status-app/store.js';
-import { ageText, changeText, overviewText, waitingText } from '../../src/status-app/text.js';
+import { ageText, changeText, inFlightText, overviewText, waitingText } from '../../src/status-app/text.js';
+import { inFlightOrder } from '../../src/status-app/waiting.js';
 
 const NOW = Date.parse('2026-12-14T12:12:00Z');
 const view = (o: Partial<ChangeView> = {}): ChangeView => ({
@@ -10,11 +11,13 @@ const view = (o: Partial<ChangeView> = {}): ChangeView => ({
   url: 'https://github.com/iAveshh/factory-trial-pastebin/pull/16', issue: 15, issueAuthor: 'me',
   stage: 'await-deploy-approval', status: 'waiting', waitingSince: '2026-12-14T12:00:00Z',
   tests: 'passed', verdict: 'APPROVE', costUsd: 0.055, deployed: null, tier: 'low', branch: 'factory/issue-15',
-  updatedAt: '2026-12-14T12:00:00Z', ...o,
+  updatedAt: '2026-12-14T12:00:00Z', timeline: [], current: { kind: 'waiting', since: '2026-12-14T12:00:00Z' }, owner: 'me', ...o,
 });
 const health = (o: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 0, mergedPrior: 0, medianTicketToMergeMs: null, waitingShare: null, costTotal: 0,
-  costPerChange: null, costMissing: 0, splitLeftOut: 0, enoughHistory: false, attention: [], ...o,
+  costPerChange: null, costMissing: 0, splitLeftOut: 0, enoughHistory: false, cleanShare: null,
+  trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [],
+  medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, deploy: 180_000 }, ...o,
 });
 const snap = (o: Partial<Snapshot> = {}): Snapshot => ({
   repo: 'iAveshh/x', login: 'me', reviewers: [], open: [], health: health(), updatedAt: NOW, paused: false, error: null, ...o,
@@ -53,13 +56,64 @@ describe('text answers', () => {
     expect(few).toContain('not enough history yet');
     expect(few).toContain('Last 14 days: 2 merged, $0.50 spent;');
     const full = overviewText(snap({
-      open: [view(), view({ pr: 3, status: 'failed' })], paused: true, error: 'rate limited',
-      health: health({ merged: 5, mergedPrior: 3, medianTicketToMergeMs: 26 * 3600_000, waitingShare: 0.62, costTotal: 1.234, enoughHistory: true, attention: [view()] }),
+      open: [view(), view({ pr: 3, title: 'Broken', status: 'failed', issueAuthor: 'other' })], paused: true, error: 'rate limited',
+      health: health({ merged: 5, mergedPrior: 3, medianTicketToMergeMs: 26 * 3600_000, waitingShare: 0.62, cleanShare: 0.8, costTotal: 1.234, costPerChange: 0.247, enoughHistory: true }),
     }), NOW);
-    expect(full.split('\n')[0]).toBe('rate limited');
-    expect(full).toContain('iAveshh/x: 2 open, 1 waiting on people, 1 failed. (updates paused)');
-    expect(full).toContain('Last 14 days: 5 merged (3 before), ticket to merge 1d 2h, 62% of tracked time waiting on people (vs agent work), $1.23 spent');
-    expect(full).toContain('Needs attention:\n#16 Show sensible file sizes for empty and one-byte pastes — waiting on deploy approval for 12m');
+    const out = full.split('\n');
+    expect(out[0]).toBe('rate limited');
+    expect(out[1]).toBe('iAveshh/x: 2 open, 1 waiting on people, 1 failed. (updates paused)');
+    expect(out.slice(2, 8)).toEqual([
+      'Last 14 days:',
+      '- merged: 5 (3 before)',
+      '- ticket to merge: 1d 2h',
+      '- time waiting on people: 62% of tracked time (vs agent work)',
+      '- merged without a failed run: 80%',
+      '- spend: $1.23 ($0.247 per change)',
+    ]);
+    expect(out.slice(8)).toEqual([
+      'Open changes:',
+      '#16 Show sensible file sizes for empty and one-byte pastes (yours) — waiting on deploy approval for 12m',
+      '#3 Broken — failed',
+    ]);
     expect(full).not.toContain('tests passed');
+  });
+  it('overviewText with too little history still lists every open change', () => {
+    const t = overviewText(snap({ open: [view({ status: 'agent', stage: 'build', current: { kind: 'agent-local', since: null } })], health: health({ merged: 1 }) }), NOW);
+    expect(t).toContain('not enough history yet');
+    expect(t.split('\n').slice(-2)).toEqual(['Open changes:', '#16 Show sensible file sizes for empty and one-byte pastes (yours) — agent working locally (build)']);
+  });
+  it('a change waiting for a local run says so', () => {
+    expect(changeText(view({ status: 'agent', stage: 'build', current: { kind: 'waiting-local', since: null } }), NOW).split('\n')[0]).toMatch(/ — waiting for a local run \(build\)$/);
+  });
+  it('inFlightText: one line per change, in inFlightOrder', () => {
+    expect(inFlightText([])).toBe('No open factory changes.');
+    const ago = (m: number) => new Date(NOW - m * 60_000).toISOString();
+    const working = view({ pr: 1, title: 'W', status: 'agent', stage: 'build', waitingSince: null, issueAuthor: 'other', current: { kind: 'agent-ci', since: ago(10) } });
+    const waitLong = view({ pr: 2, title: 'L', issueAuthor: 'other', waitingSince: ago(120), current: { kind: 'waiting', since: ago(120) } });
+    const failed = view({ pr: 3, title: 'F', status: 'failed', stage: 'build', waitingSince: null, issueAuthor: 'other', current: { kind: 'failed', since: ago(30) } });
+    const mineShort = view({ pr: 4, title: 'M', waitingSince: ago(5), current: { kind: 'waiting', since: ago(5) } });
+    const list = inFlightOrder([working, waitLong, failed, mineShort], 'me', [], NOW);
+    expect(list.map((x) => [x.v.pr, x.mine])).toEqual([[4, true], [2, false], [3, false], [1, false]]);
+    expect(inFlightText(list, NOW).split('\n')).toEqual([
+      '#4 M (yours) — waiting on deploy approval for 5m',
+      '#2 L — waiting on deploy approval for 2h',
+      '#3 F — failed',
+      '#1 W — agent working (build)',
+    ]);
+  });
+  it('inFlightOrder: working changes longest-running first; a review is yours when you are a reviewer', () => {
+    const ago = (m: number) => new Date(NOW - m * 60_000).toISOString();
+    const a = view({ pr: 1, status: 'agent', issueAuthor: 'x', current: { kind: 'agent-ci', since: ago(5) } });
+    const b = view({ pr: 2, status: 'agent', issueAuthor: 'x', current: { kind: 'agent-local', since: ago(50) } });
+    const r = view({ pr: 3, stage: 'await-review', issueAuthor: 'x', waitingSince: ago(1) });
+    expect(inFlightOrder([a, b, r], 'Me', ['me'], NOW).map((x) => [x.v.pr, x.mine])).toEqual([[3, true], [2, false], [1, false]]);
+  });
+  it('inFlightOrder: a change waiting for a local run groups with the waiting changes, not the working ones', () => {
+    const ago = (m: number) => new Date(NOW - m * 60_000).toISOString();
+    const working = view({ pr: 1, status: 'agent', issueAuthor: 'x', waitingSince: null, current: { kind: 'agent-ci', since: ago(90) } });
+    const local = view({ pr: 2, status: 'agent', stage: 'build', issueAuthor: 'x', waitingSince: null, current: { kind: 'waiting-local', since: ago(10) } });
+    const waiting = view({ pr: 3, issueAuthor: 'x', waitingSince: ago(5), current: { kind: 'waiting', since: ago(5) } });
+    const mineLocal = view({ pr: 4, status: 'agent', stage: 'build', issueAuthor: 'me', waitingSince: null, current: { kind: 'waiting-local', since: ago(1) } });
+    expect(inFlightOrder([working, local, waiting, mineLocal], 'me', [], NOW).map((x) => x.v.pr)).toEqual([4, 2, 3, 1]);
   });
 });

@@ -4,8 +4,12 @@ import { options } from 'preact';
 import type { PollResult } from '../../src/status-app/store.js';
 import { initialFrom } from '../../src/status-app/view/bridge.js';
 import { mount } from '../../src/status-app/view/main.js';
+import { barFill, rowStatus } from '../../src/status-app/view/board.js';
 import { ChangeCard } from '../../src/status-app/view/screens.js';
-import { change, fakeBridge, health, MIN, NOW, overview, quiet, REPO, snapshot, changeScreen, type Initial } from './view-fixtures.js';
+import { elapsed, toastsFrom } from '../../src/status-app/view/live.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { board, change, changeScreen, fakeBridge, health, inFlight, iso, MIN, NOW, quiet, REPO, snapshot, waiting, type Initial } from './view-fixtures.js';
 
 let root: HTMLElement;
 let unmount: (() => void) | null = null;
@@ -42,32 +46,231 @@ afterEach(async () => {
 });
 
 describe('status view', () => {
-  it('renders the overview tiles and attention list from the initial result', async () => {
-    await start(overview());
-    expect(q('[data-tile]').length).toBe(4);
-    expect(q('[data-attention] li').length).toBe(2);
-    expect(text()).toContain(REPO);
+  it('the board header counts working, waiting and failed changes', async () => {
+    await start(board());
+    const hd = q('[data-board-head]')[0]?.textContent ?? '';
+    expect(hd).toContain(REPO);
+    expect(hd).toContain('3 working');
+    expect(hd).toContain('2 waiting on people');
+    expect(hd).toContain('1 failed');
+  });
+
+  it('five figures in order, each with a trend line', async () => {
+    await start(board());
+    const kpis = q('.kpi');
+    expect(kpis.map((e) => e.dataset['tile'])).toEqual(['merged', 'lead', 'waiting', 'clean', 'spend']);
+    expect(kpis.map((e) => e.querySelector('.kpi-n')?.textContent)).toEqual(['merged', 'ticket → merge', 'waiting on people', 'merged without a failed run', 'spend']);
+    for (const k of kpis) expect(k.querySelector('svg path')).not.toBeNull();
     expect(q('[data-tile="merged"] [data-value]')[0]?.textContent).toBe('11');
     expect(q('[data-tile="lead"] [data-value]')[0]?.textContent).toBe('1d 4h');
     expect(q('[data-tile="waiting"] [data-value]')[0]?.textContent).toBe('62%');
-    // The share is waits / (waits + agent runs), not a share of lead time.
-    expect(q('[data-tile="waiting"]')[0]?.textContent).toContain('Waiting vs agent work');
-    expect(text()).not.toContain('lead time');
-    expect(q('[data-tile="cost"] [data-value]')[0]?.textContent).toBe('$0.94');
-    expect(q('[data-split] [data-part]').map((e) => e.dataset['part'])).toEqual(['agent', 'people']);
+    expect(q('[data-tile="clean"] [data-value]')[0]?.textContent).toBe('90%');
+    expect(q('[data-tile="spend"] [data-value]')[0]?.textContent).toBe('$0.94');
+    expect(text()).not.toContain('not enough history yet');
   });
 
-  it('shows not enough history instead of figures', async () => {
-    await start(overview(health({ enoughHistory: false, merged: 2, medianTicketToMergeMs: null, waitingShare: null })));
-    expect(text()).toContain('not enough history yet');
+  it('figure changes compare with the prior window, green when better, spend uncoloured', async () => {
+    await start(board());
+    const d = (id: string) => q(`[data-tile="${id}"] [data-delta]`)[0];
+    expect(d('merged')?.textContent).toBe('+3');
+    expect(d('merged')?.className).toContain('tone-ok');
+    expect(d('lead')?.textContent).toBe('−6h'); // 28h now, 34h before: lower is better
+    expect(d('lead')?.className).toContain('tone-ok');
+    expect(d('waiting')?.textContent).toBe('−5 pts');
+    expect(d('waiting')?.className).toContain('tone-ok');
+    expect(d('clean')?.textContent).toBe('−5 pts'); // 90% now, 95% before: worse, so not green
+    expect(d('clean')?.className).not.toContain('tone-ok');
+    expect(d('spend')?.textContent).toBe('$0.09/change');
+    expect(d('spend')?.className).not.toMatch(/tone-(ok|bad)/);
+  });
+
+  it('a trend gap breaks the line', async () => {
+    await start(board());
+    const lines = q('[data-tile="merged"] svg path[data-line]');
+    expect(lines).toHaveLength(2);
+  });
+
+  it('without enough history each figure says so, with no trend line', async () => {
+    await start(board(health({ enoughHistory: false, merged: 2, medianTicketToMergeMs: null, waitingShare: null })));
+    for (const k of q('.kpi')) {
+      expect(k.querySelector('svg path')).toBeNull();
+      expect(k.textContent).toContain('not enough history yet');
+    }
     expect(q('[data-tile="lead"] [data-value]')[0]?.textContent).toBe('—');
-    expect(q('[data-split]').length).toBe(0);
   });
 
   it('a fresh repository shows a calm empty state', async () => {
-    await start(overview(health({ merged: 0, mergedPrior: 0, enoughHistory: false, attention: [] }), { open: [] }));
+    await start(board(health({ merged: 0, mergedPrior: 0, enoughHistory: false }), { open: [] }));
     expect(text()).toContain('No factory changes yet');
-    expect(q('[data-tile]').length).toBe(0);
+    expect(q('.kpi').length).toBe(0);
+  });
+
+  it('the stage lane puts each open change in the column of its current row', async () => {
+    await start(board());
+    const cols = q('[data-lane] [data-col]');
+    expect(cols.map((c) => c.dataset['col'])).toEqual(['spec', 'plan', 'build', 'verify', 'deploy']);
+    const where = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-tok]')].map((t) => t.dataset['tok']);
+    expect(cols.map(where)).toEqual([['19'], ['15'], ['17', '18'], ['21', '20'], []]); // in board order
+    expect(q('[data-tok="17"]')[0]?.dataset['tone']).toBe('r');
+    expect(q('[data-tok="18"]')[0]?.dataset['tone']).toBe('b');
+    expect(q('[data-tok="15"]')[0]?.dataset['tone']).toBe('y');
+  });
+
+  it('rows: waiting first, then failed, then working, longest first, each with its owner', async () => {
+    await start(board());
+    const rows = q('[data-rows] > li[data-pr]');
+    expect(rows.map((r) => r.dataset['pr'])).toEqual(['21', '15', '17', '20', '18', '19']);
+    expect(rows.map((r) => r.querySelector('.own')?.textContent)).toEqual(['@sam', '@me', '@me', '@me', '@me', '@priya']);
+    expect(rows[0]?.querySelector('[data-status]')?.textContent).toContain('waiting on review');
+    expect(rows[0]?.querySelector('[data-status]')?.textContent).toContain('40m');
+    expect(rows[2]?.querySelector('[data-status]')?.textContent).toContain('build failed');
+  });
+
+  it('a board row opens its stage timeline, and again closes it', async () => {
+    await start(board());
+    expect(q('.timeline')).toHaveLength(0);
+    await click('[data-rows] li[data-pr="20"] .row');
+    expect(q('[data-rows] li[data-pr="20"] .timeline .tl-row')).toHaveLength(5);
+    await click('[data-rows] li[data-pr="20"] .row');
+    expect(q('.timeline')).toHaveLength(0);
+  });
+
+  it('recently merged lists the recent changes with their ticket-to-merge time', async () => {
+    await start(board());
+    expect(q('[data-recent] [data-pr]').map((e) => e.textContent)).toEqual(['#12 · 1d 2h', '#11 · 5h']);
+  });
+
+  it('in flight: one chip per change in list order; a click opens its timeline, another closes it', async () => {
+    const list = [{ v: change(15), mine: true }, { v: change(18, { status: 'agent', stage: 'build', waitingSince: null }), mine: false }];
+    await start(inFlight(list));
+    expect(q('.chip').map((e) => e.closest('[data-pr]')?.getAttribute('data-pr'))).toEqual(['15', '18']);
+    expect(q('[data-pr="15"] [data-mine]')).toHaveLength(1);
+    expect(q('[data-pr="18"] [data-mine]')).toHaveLength(0);
+    await click('[data-pr="18"] .chip');
+    expect(q('.timeline')).toHaveLength(1);
+    expect(q('[data-pr="18"] .timeline .tl-row')).toHaveLength(5);
+    await click('[data-pr="18"] .chip');
+    expect(q('.timeline')).toHaveLength(0);
+  });
+
+  it('in flight: a change that appears in a poll joins the chips', async () => {
+    await start(inFlight([{ v: change(15) }]), [quiet({ changed: [change(21, { status: 'failed', stage: 'build', waitingSince: null })] })]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('[data-chips] > li[data-pr]').map((e) => e.dataset['pr'])).toEqual(['15', '21']);
+  });
+
+  it('the full-board link switches the chips to the board in place, asking for the figures', async () => {
+    const s = snapshot();
+    const bridge = await start(inFlight(s.open.map((v) => ({ v }))), [quiet({ cursor: 5, changed: s.open, health: health() })]);
+    await click('[data-action="board"]');
+    expect(q('.chip')).toHaveLength(0);
+    expect(q('[data-rows] > li[data-pr]')).toHaveLength(6);
+    await vi.advanceTimersByTimeAsync(5000);
+    // Switched without figures: the next poll asks for everything, so they arrive.
+    expect(bridge.poll).toHaveBeenLastCalledWith(null);
+    expect(q('.kpi')).toHaveLength(5);
+  });
+
+  it('the waiting screen shows chips for waiting changes, yours marked, following polls', async () => {
+    const list = [{ ...change(15), mine: true }, { ...change(19, { issueAuthor: 'someone' }), mine: false }];
+    await start(waiting(list), [quiet({ changed: [change(15, { status: 'agent', stage: 'deploy', waitingSince: null }), change(20)], removed: [19] })]);
+    expect(q('[data-chips] > li[data-pr]').map((e) => e.dataset['pr'])).toEqual(['15', '19']);
+    expect(q('[data-pr="15"] [data-mine]')).toHaveLength(1);
+    expect(q('[data-card]')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('[data-chips] > li[data-pr]:not([data-ghost])').map((e) => e.dataset['pr'])).toEqual(['20']);
+  });
+
+  it('timeline: a done row shows its summed agent time and approver; a not-needed row says so', async () => {
+    const tl = change(16, { stage: 'build', status: 'agent', waitingSince: null }).timeline.map((e) =>
+      e.row === 'spec'
+        ? { ...e, agent: [{ from: iso(60 * MIN), to: iso(59 * MIN) }, { from: iso(50 * MIN), to: iso(48 * MIN) }], wait: [{ from: iso(48 * MIN), to: iso(40 * MIN) }], approvedBy: 'sam' }
+        : e.row === 'deploy'
+          ? { ...e, state: 'not-needed' as const }
+          : e,
+    );
+    await start(inFlight([{ v: change(16, { stage: 'build', status: 'agent', waitingSince: null, timeline: tl }) }]));
+    await click('.chip');
+    const spec = q('.tl-row[data-row="spec"]')[0]!;
+    expect(spec.querySelector('.tl-t')?.textContent).toBe('3m00s');
+    expect(spec.textContent).toContain('sam');
+    expect(spec.textContent).toContain('✓');
+    expect(q('.tl-row[data-row="deploy"]')[0]?.dataset['state']).toBe('not-needed');
+    expect(q('.tl-row[data-row="deploy"]')[0]?.textContent).toContain('not needed');
+  });
+
+  it('timeline: a running local stage shows its agent line as text, never as HTML', async () => {
+    const v = change(19, { status: 'agent', stage: 'build', waitingSince: null, current: { kind: 'agent-local', since: iso(MIN) } });
+    await start(inFlight([{ v }]), [quiet({ changed: [v], lines: { 19: '<b>x</b> running tests' } })]);
+    await vi.advanceTimersByTimeAsync(5000);
+    await click('.chip');
+    const say = q('.timeline [data-line]')[0];
+    expect(say?.textContent).toContain('<b>x</b> running tests');
+    expect(root.querySelector('.timeline b')).toBeNull();
+    expect(q('.tl-row[data-row="build"]')[0]?.dataset['state']).toBe('current');
+  });
+
+  it('a line that stops arriving leaves the timeline', async () => {
+    const v = change(19, { status: 'agent', stage: 'build', waitingSince: null, current: { kind: 'agent-local', since: iso(MIN) } });
+    await start(inFlight([{ v }]), [quiet({ lines: { 19: 'step one' } }), quiet({ lines: {} })]);
+    await vi.advanceTimersByTimeAsync(5000);
+    await click('.chip');
+    expect(q('.timeline [data-line]')[0]?.textContent).toContain('step one');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.timeline [data-line]')).toHaveLength(0);
+  });
+
+  it('timeline: a done row with no agent runs says done, not a zero time', async () => {
+    await start(inFlight([{ v: change(16, { stage: 'build', status: 'agent', waitingSince: null }) }]));
+    await click('.chip');
+    expect(q('.tl-row[data-row="spec"] .tl-t')[0]?.textContent).toBe('done');
+    expect(text()).not.toContain('0m00s');
+  });
+
+  it('the change screen shows the stage timeline under the card, with its agent line', async () => {
+    const v = change(16, { status: 'agent', stage: 'build', waitingSince: null, current: { kind: 'agent-local', since: iso(MIN) } });
+    await start(changeScreen(v), [quiet({ changed: [v], lines: { 16: 'compiling' } })]);
+    expect(q('[data-card]')).toHaveLength(1);
+    expect(q('.timeline .tl-row')).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.timeline [data-line]')[0]?.textContent).toContain('compiling');
+  });
+
+  it('the working pill shows a spinner only while something works; the lane has a colour legend', async () => {
+    await start(board());
+    expect(q('[data-board-head] [data-pill="working"] .spin')).toHaveLength(1);
+    expect(q('[data-lane-legend]')[0]?.textContent).toBe('blue = agent working · amber = waiting on a person · red = failed');
+    unmount?.();
+    await start(board(health(), { open: [change(15)] }));
+    expect(q('[data-board-head] [data-pill="working"] .spin')).toHaveLength(0);
+    expect(q('[data-board-head] [data-pill="working"] .dot')).toHaveLength(1);
+  });
+
+  it('the chips header shows working and waiting-on-you pills', async () => {
+    const list = [
+      { v: change(15), mine: true },
+      { v: change(19), mine: false },
+      { v: change(18, { status: 'agent', stage: 'build', waitingSince: null }), mine: false },
+    ];
+    await start(inFlight(list));
+    expect(q('.hd [data-pill="working"]')[0]?.textContent).toBe('1 working');
+    expect(q('.hd [data-pill="waiting"]')[0]?.textContent).toBe('1 waiting on you');
+  });
+
+  it('rowStatus names the stage and what it waits on', () => {
+    expect(rowStatus(change(1, { status: 'agent', stage: 'build', waitingSince: null, current: { kind: 'waiting-local', since: null } }))).toEqual({ text: 'waiting for a local run', tone: 'y' });
+    expect(rowStatus(change(1, { status: 'agent', stage: 'build', waitingSince: null }))).toEqual({ text: 'build · agent', tone: 'b' });
+    expect(rowStatus(change(1, { status: 'agent', stage: 'draft-plan', waitingSince: null, current: { kind: 'agent-local', since: null } }))).toEqual({ text: 'plan · agent', tone: 'b' });
+    expect(rowStatus(change(1, { stage: 'await-spec-approval' }))).toEqual({ text: 'waiting on spec approval', tone: 'y' });
+    expect(rowStatus(change(1, { stage: 'await-review' }))).toEqual({ text: 'waiting on review', tone: 'y' });
+    expect(rowStatus(change(1, { stage: 'pending-deployment' }))).toEqual({ text: 'waiting on deploy approval', tone: 'y' });
+    expect(rowStatus(change(1, { status: 'failed', stage: 'verify', waitingSince: null }))).toEqual({ text: 'verify failed', tone: 'r' });
+  });
+
+  it('barFill is elapsed over the median, capped at 0.9', () => {
+    expect(barFill(60_000, 180_000)).toBeCloseTo(0.333, 3);
+    expect(barFill(1e9, 180_000)).toBe(0.9);
+    expect(barFill(-5, 180_000)).toBe(0);
   });
 
   it('polls every 5 s and applies differences', async () => {
@@ -92,23 +295,6 @@ describe('status view', () => {
     expect(q('[data-badge]')[0]?.textContent).toBe('FAILED');
   });
 
-  it('clicking an attention item opens its card in place, and back returns', async () => {
-    await start(overview());
-    await click('[data-attention] li');
-    expect(q('[data-card]').length).toBe(1);
-    expect(q('[data-card]')[0]?.dataset['pr']).toBe('15');
-    expect(q('[data-tile]').length).toBe(0);
-    await click('[data-back]');
-    expect(q('[data-card]').length).toBe(0);
-    expect(q('[data-tile]').length).toBe(4);
-  });
-
-  it('a change that stops waiting leaves the attention list after a poll; a newly failed one joins', async () => {
-    await start(overview(), [quiet({ changed: [change(15, { status: 'agent', stage: 'build', waitingSince: null }), change(18, { status: 'failed', stage: 'build', waitingSince: null })] })]);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(q('[data-attention] li').map((e) => e.dataset['pr'])).toEqual(['17', '18']);
-  });
-
   it('buttons open the pull request, its diff and the evidence folder', async () => {
     const bridge = await start({ screen: 'change', data: { screen: 'change', change: change(16), cursor: null }, cursor: null });
     await click('[data-action="pr"]');
@@ -131,41 +317,27 @@ describe('status view', () => {
   });
 
   it('paused footer while the server backs off', async () => {
-    await start(overview(), [quiet({ paused: true, updatedAt: NOW - 3 * MIN })]);
+    await start(board(), [quiet({ paused: true, updatedAt: NOW - 3 * MIN })]);
     expect(text()).toMatch(/updated 2m(?! ·)/);
     await vi.advanceTimersByTimeAsync(5000);
     expect(text()).toMatch(/updated \d+m · paused/);
   });
 
   it('shows the error line without hiding the content', async () => {
-    await start(overview(), [quiet({ error: 'GitHub said 403: no access to deployments' })]);
+    await start(board(), [quiet({ error: 'GitHub said 403: no access to deployments' })]);
     await vi.advanceTimersByTimeAsync(5000);
     expect(q('[data-error]')[0]?.textContent).toContain('no access to deployments');
-    expect(q('[data-tile]').length).toBe(4);
+    expect(q('.kpi').length).toBe(5);
   });
 
   it('a failing poll shows a line and keeps polling', async () => {
-    const bridge = await start(overview());
+    const bridge = await start(board());
     bridge.poll.mockRejectedValueOnce(new Error('host gone'));
     await vi.advanceTimersByTimeAsync(5000);
     expect(q('[data-error]').length).toBe(1);
     await vi.advanceTimersByTimeAsync(5000);
     expect(bridge.poll).toHaveBeenCalledTimes(2);
     expect(q('[data-error]').length).toBe(0);
-  });
-
-  it('the waiting list marks yours, drops changes that stop waiting and adds new ones', async () => {
-    const list = [{ ...change(15), mine: true }, { ...change(19, { issueAuthor: 'someone' }), mine: false }];
-    await start(
-      { screen: 'waiting', data: { screen: 'waiting', list, snapshot: { repo: REPO, login: 'me', updatedAt: NOW, paused: false, error: null }, cursor: 1 }, cursor: 1 },
-      [quiet({ changed: [change(15, { status: 'agent', stage: 'deploy', waitingSince: null }), change(20)], removed: [19] })],
-    );
-    expect(q('[data-card]').map((e) => e.dataset['pr'])).toEqual(['15', '19']);
-    expect(q('[data-pr="15"] [data-mine]').length).toBe(1);
-    expect(q('[data-pr="19"] [data-mine]').length).toBe(0);
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(q('[data-card]').map((e) => e.dataset['pr'])).toEqual(['20']);
-    expect(q('[data-pr="20"] [data-mine]').length).toBe(0);
   });
 
   it('the waiting time ticks each minute without re-rendering the card', async () => {
@@ -188,7 +360,7 @@ describe('status view', () => {
   });
 
   it('follows the host theme', async () => {
-    const bridge = await start(overview());
+    const bridge = await start(board());
     expect(document.documentElement.dataset['theme']).toBe('dark');
     bridge.setTheme('light');
     expect(document.documentElement.dataset['theme']).toBe('light');
@@ -206,13 +378,13 @@ describe('status view', () => {
     expect(initialFrom({ content: [{ type: 'text', text: 'Bad credentials' }] })).toEqual({ screen: 'error', data: 'Bad credentials', cursor: null });
   });
 
-  it('a text-only first answer shows its line, then the overview once a poll brings figures', async () => {
+  it('a text-only first answer shows its line, then the board once a poll brings figures', async () => {
     await start({ screen: 'error', data: 'Cannot reach GitHub right now; updates are paused and will retry.', cursor: null }, [
       quiet({ changed: snapshot().open, health: health() }),
     ]);
     expect(q('[data-error]')[0]?.textContent).toContain('Cannot reach GitHub');
     await vi.advanceTimersByTimeAsync(5000);
-    expect(q('[data-tile]').length).toBe(4);
+    expect(q('.kpi').length).toBe(5);
     expect(text()).toContain(REPO);
     expect(q('[data-error]').length).toBe(0);
   });
@@ -233,7 +405,7 @@ describe('status view', () => {
   });
 
   it('a failed first answer shows a calm one-line error instead of loading forever', async () => {
-    const bridge = fakeBridge(overview());
+    const bridge = fakeBridge(board());
     bridge.initial = () => Promise.reject(new Error('host gone'));
     unmount = mount(root, bridge);
     await flush();
@@ -242,7 +414,7 @@ describe('status view', () => {
   });
 
   it('no first answer within 10 s shows the same error', async () => {
-    const bridge = fakeBridge(overview());
+    const bridge = fakeBridge(board());
     bridge.initial = () => new Promise<Initial>(() => undefined);
     unmount = mount(root, bridge);
     await vi.advanceTimersByTimeAsync(9999);
@@ -253,7 +425,7 @@ describe('status view', () => {
   });
 
   it('polling stops after unmount', async () => {
-    const bridge = await start(overview());
+    const bridge = await start(board());
     await vi.advanceTimersByTimeAsync(5000);
     expect(bridge.poll).toHaveBeenCalledTimes(1);
     unmount?.();
@@ -270,7 +442,7 @@ describe('status view', () => {
   });
 
   it('a first-answer request that throws at once shows the error at once', async () => {
-    const bridge = fakeBridge(overview());
+    const bridge = fakeBridge(board());
     bridge.initial = () => {
       throw new Error('no host');
     };
@@ -290,4 +462,119 @@ describe('status view', () => {
     await flush();
     expect(q('[data-error]')[0]?.textContent).toBe('Could not load the factory status.');
   });
+  it('elapsed: null for a missing or unparsable time, never negative', () => {
+    expect(elapsed(null, NOW)).toBeNull();
+    expect(elapsed('not a time', NOW)).toBeNull();
+    expect(elapsed(iso(-30_000), NOW)).toBe(0);
+    expect(elapsed(iso(90_000), NOW)).toBe(90_000);
+  });
+
+  it('toastsFrom: a stage done with its tests, waiting on you, failed, merged', () => {
+    const building = change(20, { status: 'agent', stage: 'build', waitingSince: null });
+    const prev = new Map([[20, building], [21, change(21, { status: 'agent', stage: 'verify', waitingSince: null })], [22, change(22)]]);
+    const yes = () => true;
+    expect(toastsFrom(prev, [change(20, { status: 'agent', stage: 'verify', waitingSince: null, tests: 'passed' })], [], yes)).toEqual(['#20 build done · tests passed']);
+    expect(toastsFrom(prev, [change(20, { status: 'agent', stage: 'verify', waitingSince: null, tests: 'failed' })], [], yes)).toEqual(['#20 build done · tests failed']);
+    expect(toastsFrom(prev, [change(20, { status: 'agent', stage: 'verify', waitingSince: null, tests: 'unknown' })], [], yes)).toEqual(['#20 build done']);
+    expect(toastsFrom(prev, [change(21, { status: 'agent', stage: 'deploy', waitingSince: null })], [], yes)).toEqual(['#21 verify done']);
+    // Verify done and now waiting on a deploy approval: yours, or not.
+    expect(toastsFrom(prev, [change(21)], [], yes)).toEqual(['#21 verify done', '#21 waiting on you']);
+    expect(toastsFrom(prev, [change(21)], [], () => false)).toEqual(['#21 verify done']);
+    expect(toastsFrom(prev, [change(20, { status: 'failed', stage: 'build', waitingSince: null })], [], yes)).toEqual(['#20 failed']);
+    expect(toastsFrom(prev, [], [22], yes, (pr) => pr === 22)).toEqual(['#22 merged']);
+    // A removed change the figures do not list as merged was closed without merging.
+    expect(toastsFrom(prev, [], [22], yes, () => false)).toEqual(['#22 closed']);
+    // Nothing new, a change not seen before, or a removed one never seen: no toast.
+    expect(toastsFrom(prev, [building, change(30)], [31], yes)).toEqual([]);
+  });
+
+  it('the board knows your changes: one you opened that starts waiting says so', async () => {
+    // #18 (opened by me, the viewer) moves from build to waiting on a deploy approval.
+    await start(board(), [quiet({ changed: [change(18)] })]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#18 build done · tests passed']);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#18 waiting on you']);
+  });
+
+  it('25 open changes all render, and a toast does not take room in the card', async () => {
+    const list = Array.from({ length: 25 }, (_, i) => ({ v: change(100 + i, { status: 'agent', stage: 'build', waitingSince: null }) }));
+    await start(inFlight(list), [quiet({ changed: [change(100, { status: 'failed', stage: 'build', waitingSince: null })] })]);
+    expect(q('.chip')).toHaveLength(25);
+    const app = q('.app')[0]!;
+    const flow = () => [...app.children].filter((c) => !c.matches('.toast')).map((c) => c.className);
+    const before = flow();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#100 failed']);
+    expect(q('.chip')).toHaveLength(25);
+    expect(flow()).toEqual(before);
+    // The toast sits over the card's top-right corner, out of the flow, so the card keeps its height.
+    const css = readFileSync(join(process.cwd(), 'src/status-app/view/theme.css'), 'utf8');
+    expect(css).toMatch(/\.app\s*\{[^}]*position:\s*relative/);
+    expect(css).toMatch(/\.toast\s*\{[^}]*position:\s*absolute/);
+  });
+  it('in flight: a review reaching a reviewer is theirs ("waiting on you"); once it leaves review it is not', async () => {
+    // #40 is someone else's ticket; the viewer is one of the repository's reviewers.
+    const v = change(40, { status: 'agent', stage: 'verify', waitingSince: null, issueAuthor: 'sam' });
+    await start(inFlight([{ v, mine: false }], ['me']), [
+      quiet({ changed: [change(40, { stage: 'await-review', issueAuthor: 'sam' })] }),
+      quiet({ changed: [change(40, { stage: 'await-deploy-approval', issueAuthor: 'sam' })] }),
+    ]);
+    expect(q('.hd [data-pill="waiting"]')[0]?.textContent).toBe('0 waiting on you');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#40 waiting on you']);
+    expect(q('.hd [data-pill="waiting"]')[0]?.textContent).toBe('1 waiting on you');
+    expect(q('[data-pr="40"] [data-mine]')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.hd [data-pill="waiting"]')[0]?.textContent).toBe('0 waiting on you');
+    expect(q('[data-pr="40"] [data-mine]')).toHaveLength(0);
+  });
+
+  it('in flight: the chips re-sort as changes move: one on your ticket that starts waiting on a spec approval goes to the top', async () => {
+    const working = change(60, { status: 'agent', stage: 'build', waitingSince: null, issueAuthor: 'sam', current: { kind: 'agent-ci', since: iso(50 * MIN) } });
+    const other = change(61, { issueAuthor: 'sam' });
+    const yours = change(62, { status: 'agent', stage: 'draft-spec', waitingSince: null, current: { kind: 'agent-ci', since: iso(5 * MIN) } });
+    await start(inFlight([{ v: other }, { v: working }, { v: yours, mine: true }]), [
+      quiet({ changed: [change(62, { stage: 'await-spec-approval', waitingSince: iso(0), current: { kind: 'waiting', since: iso(0) } })] }),
+    ]);
+    const order = () => q('[data-chips] > li').map((e) => e.dataset['pr']);
+    expect(order()).toEqual(['61', '60', '62']);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(order()).toEqual(['62', '61', '60']);
+  });
+
+  it('waiting: the chips follow the waiting order, yours first, then the longest wait', async () => {
+    const a = change(70, { issueAuthor: 'sam', waitingSince: iso(60 * MIN) });
+    const b = change(71, { issueAuthor: 'sam', waitingSince: iso(10 * MIN) });
+    await start(waiting([{ ...b, mine: false }, { ...a, mine: false }]), [quiet({ changed: [change(72, { waitingSince: iso(1 * MIN) })] })]);
+    const order = () => q('[data-chips] > li').map((e) => e.dataset['pr']);
+    expect(order()).toEqual(['70', '71']);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(order()).toEqual(['72', '70', '71']);
+  });
+
+  it('a removed change toasts "merged" only when the figures list it as merged', async () => {
+    const h = health();
+    await start(board(h), [
+      quiet({ removed: [21], health: { ...h, recent: [{ pr: 21, title: 'Change 21', leadMs: 3600_000 }, ...h.recent] } }),
+      quiet({ removed: [15] }),
+    ]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#21 merged']);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#15 closed']);
+  });
+
+  it('a burst of toasts keeps the one on screen and only the newest three behind it', async () => {
+    const list = Array.from({ length: 6 }, (_, i) => ({ v: change(50 + i, { status: 'agent', stage: 'build', waitingSince: null }) }));
+    await start(inFlight(list), [quiet({ changed: list.map(({ v }) => ({ ...v, status: 'failed' as const, current: { kind: 'failed' as const, since: iso(0) } })) })]);
+    await vi.advanceTimersByTimeAsync(5000);
+    const seen: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      seen.push(...q('.toast').map((e) => e.textContent ?? ''));
+      await vi.advanceTimersByTimeAsync(2500);
+    }
+    expect(seen).toEqual(['#52 failed', '#53 failed', '#54 failed', '#55 failed']);
+  });
+
 });

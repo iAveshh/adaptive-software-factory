@@ -29,11 +29,17 @@ const view = (o: Partial<ChangeView> & { pr: number }): ChangeView => ({
   tier: 'medium',
   branch: `factory/issue-${o.pr}`,
   updatedAt: ago(0),
+  timeline: [],
+  current: { kind: 'waiting', since: null },
+  owner: 'bob',
   ...o,
 });
 
 const closed = (pr: number, mergedAgo: number | null, o: Partial<ClosedChange> = {}): ClosedChange => ({
   pr,
+  title: `t${pr}`,
+  failedRun: false,
+  stageMs: {},
   mergedAt: mergedAgo === null ? null : ago(mergedAgo),
   ticketAt: ago((mergedAgo ?? 0) + H),
   costUsd: null,
@@ -94,16 +100,46 @@ describe('computeHealth', () => {
     const h = computeHealth([closed(1, D, { waits: [span(H)], agentRuns: [span(H)] }), closed(2, D)], [], now);
     expect(h).toMatchObject({ enoughHistory: false, medianTicketToMergeMs: null, waitingShare: null });
   });
-  it('attention lists waiting and failed changes only, longest first', () => {
-    const open = [
-      view({ pr: 1, status: 'failed', updatedAt: ago(5 * H) }),
-      view({ pr: 2, status: 'waiting', waitingSince: ago(H) }),
-      view({ pr: 3, status: 'failed', updatedAt: ago(H) }),
-      view({ pr: 4, status: 'waiting', waitingSince: ago(2 * H) }),
-      view({ pr: 5, status: 'agent' }),
-      view({ pr: 6, status: 'done' }),
-    ];
-    expect(computeHealth([], open, now).attention.map((x) => x.pr)).toEqual([4, 2, 3, 1]);
+  it('cleanShare is the share merged without a failed run', () => {
+    const h = computeHealth([closed(1, D), closed(2, 2 * D), closed(3, 3 * D), closed(4, 4 * D, { failedRun: true }), closed(5, 5 * D)], [], now);
+    expect(h.cleanShare).toBe(0.8);
+    expect(h.trends.cleanShare[13]).toBe(0.8);
+  });
+  it('trends have 14 points; merged ends at the count; a window under 3 is a gap', () => {
+    const h = computeHealth([closed(1, D / 2, { costUsd: 1 }), closed(2, 1.5 * D, { costUsd: 2 }), closed(3, 2.5 * D, { costUsd: 3 })], [], now);
+    expect(h.trends.merged).toHaveLength(14);
+    expect(h.trends.merged[13]).toBe(h.merged);
+    expect(h.trends.merged[12]).toBe(2);
+    expect(h.trends.leadMs[12]).toBeNull();
+    expect(h.trends.leadMs[13]).toBe(h.medianTicketToMergeMs);
+  });
+  it('spend is cumulative and ends at costTotal', () => {
+    const h = computeHealth([closed(1, D / 2, { costUsd: 1 }), closed(2, 1.5 * D, { costUsd: 2 }), closed(3, 2.5 * D, { costUsd: 3 })], [], now);
+    expect(h.trends.spend[11]).toBe(3);
+    expect(h.trends.spend[12]).toBe(5);
+    expect(h.trends.spend[13]).toBe(h.costTotal);
+    expect(h.costTotal).toBe(6);
+  });
+  it('prior holds the figures of the window 14 days ago', () => {
+    const h = computeHealth([closed(1, 15 * D, { ticketAt: ago(15 * D + H) }), closed(2, 16 * D, { ticketAt: ago(16 * D + 3 * H) }), closed(3, 17 * D, { ticketAt: ago(17 * D + 2 * H), failedRun: true })], [], now);
+    expect(h.prior).toMatchObject({ leadMs: 2 * H, cleanShare: 2 / 3 });
+    expect(computeHealth([closed(1, D)], [], now).prior).toEqual({ leadMs: null, waitingShare: null, cleanShare: null });
+  });
+  it('recent holds merges of the last 7 days, newest first, at most 8', () => {
+    const many = Array.from({ length: 10 }, (_, i) => closed(i + 1, (i + 1) * 0.5 * D));
+    const h = computeHealth([...many, closed(50, 8 * D)], [], now);
+    expect(h.recent.map((r) => r.pr)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(h.recent[0]).toEqual({ pr: 1, title: 't1', leadMs: H });
+    expect(computeHealth([closed(1, 8 * D)], [], now).recent).toEqual([]);
+  });
+  it('medianStageMs is the median with 3 or more samples, else 180000', () => {
+    const c = (pr: number, build: number[]) => closed(pr, D, { stageMs: { build } });
+    expect(computeHealth([c(1, [1000, 9000]), c(2, [5000])], [], now).medianStageMs).toMatchObject({ build: 5000, spec: 180000 });
+    expect(computeHealth([c(1, [1000, 9000])], [], now).medianStageMs.build).toBe(180000);
+  });
+  it('fewer than 3 merged: every trend is all null', () => {
+    const h = computeHealth([closed(1, D), closed(2, 2 * D)], [], now);
+    for (const k of ['merged', 'leadMs', 'waitingShare', 'cleanShare', 'spend'] as const) expect(h.trends[k]).toEqual(Array(14).fill(null));
   });
 });
 
@@ -177,5 +213,29 @@ describe('readClosed (recorded trial repository)', () => {
       { from: '2026-12-14T21:32:46Z', to: '2026-12-14T21:36:12Z' },
       { from: '2026-12-14T21:37:06Z', to: '2026-12-14T21:39:18Z' },
     ]);
+    expect(Object.keys(c.stageMs).sort()).toEqual(['deploy', 'plan', 'verify']);
+  });
+
+  it('a run that only checked a local commit enters neither the stage medians nor the agent runs', async () => {
+    const commits = rec('pulls_16_commits') as any[];
+    const local = {
+      sha: 'd'.repeat(40),
+      commit: {
+        message: 'factory: evidence for issue-15 (verify)\n\nFactory-Evidence-Changed: review.md\nFactory-Local-Run: claude-code 2.1.0',
+        committer: { date: '2026-12-14T21:32:30Z' },
+      },
+    };
+    const withLocal: ReadClient = {
+      ...client,
+      async getAll<T>(path: string) {
+        return (path.endsWith('/pulls/16/commits') ? [...commits.slice(0, 2), local, ...commits.slice(2)] : serve(path)) as T[];
+      },
+    };
+    const [c] = await readClosed(withLocal, REPO, '2026-12-01T00:00:00Z');
+    // The 21:32:46 run maps to verify but only checked the local verify commit.
+    expect(c.stageMs.verify).toBeUndefined();
+    expect(c.stageMs.plan).toEqual([92_000]);
+    expect(c.stageMs.deploy).toHaveLength(1);
+    expect(c.agentRuns.map((r) => r.from)).toEqual(['2026-12-14T21:30:10Z', '2026-12-14T21:37:06Z']);
   });
 });

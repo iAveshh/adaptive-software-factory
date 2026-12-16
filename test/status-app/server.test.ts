@@ -6,6 +6,7 @@ import type { ChangeView, PullSummary } from '../../src/status-app/change.js';
 import { createReadClient, type Fetch } from '../../src/status-app/github.js';
 import { createStore } from '../../src/status-app/store.js';
 import { createStatusServer, VIEW_URI } from '../../src/status-app/server.js';
+import type { ProgressRecord } from '../../src/local/progress.js';
 
 const REPO = 'iAveshh/x';
 const TOKEN = 'tok_secret';
@@ -20,11 +21,14 @@ const view = (p: PullSummary): ChangeView => ({
   pr: p.number, id: `issue-${p.number}`, title: p.title, url: p.html_url, issue: p.number, issueAuthor: 'me',
   stage: 'await-spec-approval', status: 'waiting', waitingSince: '2026-12-14T10:30:00Z', tests: 'unknown',
   verdict: 'pending', costUsd: 0.5, deployed: null, tier: 'low' as never, branch: p.head.ref, updatedAt: p.updated_at,
+  timeline: [], current: { kind: 'waiting', since: '2026-12-14T10:30:00Z' }, owner: 'me',
 });
+const agentView = (p: PullSummary): ChangeView => ({ ...view(p), stage: 'build', status: 'agent', waitingSince: null, current: { kind: 'waiting-local', since: '2026-12-14T10:30:00Z' } });
 
 type Mode = 'ok' | 'empty' | 'no-access' | 'unauthorized';
 
-type Live = { pulls?: PullSummary[]; now?: () => number; setTimer?: typeof setTimeout };
+/** `agent`: the PRs GitHub shows with an agent stage pending (a local run can only lay over those). */
+type Live = { pulls?: PullSummary[]; now?: () => number; setTimer?: typeof setTimeout; progress?: ProgressRecord[]; agent?: number[] };
 
 function setup(mode: Mode, live: Live = {}) {
   const seen: string[] = [];
@@ -49,9 +53,10 @@ function setup(mode: Mode, live: Live = {}) {
     setTimer: live.setTimer ?? ((() => 0) as never),
     clearTimer: (() => undefined) as never,
     deps: {
-      readChange: async (_c, _r, p) => view(p),
+      readChange: async (_c, _r, p) => (live.agent?.includes(p.number) ? agentView(p) : view(p)),
       readClosed: async () => [],
       readConfig: async () => cfg,
+      readProgress: () => live.progress ?? [],
     },
   });
   return { store, seen };
@@ -79,12 +84,13 @@ const call = async (client: Client, name: string, args: Record<string, unknown> 
 const text = (r: Result) => r.content[0]?.text ?? '';
 
 describe('status MCP server', () => {
-  it('lists four tools; factory_poll is app-only', async () => {
+  it('lists five tools; factory_poll is app-only', async () => {
     const { client } = await connect('ok');
     const { tools } = await client.listTools();
     const vis = Object.fromEntries(tools.map((t) => [t.name, (t._meta?.ui as { visibility?: string[] } | undefined)?.visibility]));
     expect(vis).toEqual({
       factory_overview: ['model', 'app'],
+      factory_in_flight: ['model', 'app'],
       factory_waiting: ['model', 'app'],
       factory_change: ['model', 'app'],
       factory_poll: ['app'],
@@ -97,6 +103,7 @@ describe('status MCP server', () => {
     for (const t of tools) expect((t._meta?.ui as { resourceUri?: string }).resourceUri, t.name).toBe(VIEW_URI);
     const results = {
       factory_overview: await call(client, 'factory_overview'),
+      factory_in_flight: await call(client, 'factory_in_flight'),
       factory_waiting: await call(client, 'factory_waiting'),
       factory_change: await call(client, 'factory_change', { pr: 15 }),
       factory_poll: await call(client, 'factory_poll', { cursor: null }),
@@ -105,7 +112,13 @@ describe('status MCP server', () => {
       expect(r.content[0]?.type, name).toBe('text');
       expect(text(r).length, name).toBeGreaterThan(0);
     }
-    expect(results.factory_overview.structuredContent?.['screen']).toBe('overview');
+    expect(results.factory_overview.structuredContent?.['screen']).toBe('board');
+    expect(results.factory_in_flight.structuredContent).toMatchObject({ screen: 'in-flight', snapshot: { repo: REPO, login: 'me', reviewers: ['iAveshh'], paused: false, error: null } });
+    // The view tells a reviewer's changes from the latest views, so the chips screens carry the reviewers too.
+    expect(results.factory_waiting.structuredContent).toMatchObject({ snapshot: { reviewers: ['iAveshh'] } });
+    expect((results.factory_in_flight.structuredContent?.['list'] as { v: ChangeView; mine: boolean }[]).map((x) => [x.v.pr, x.mine])).toEqual([[15, true], [16, true]]);
+    expect(typeof results.factory_in_flight.structuredContent?.['cursor']).toBe('number');
+    expect(text(results.factory_in_flight).split('\n')).toHaveLength(2);
     expect(results.factory_waiting.structuredContent?.['screen']).toBe('waiting');
     expect(results.factory_change.structuredContent?.['screen']).toBe('change');
     expect((results.factory_change.structuredContent?.['change'] as ChangeView).pr).toBe(15);
@@ -144,6 +157,54 @@ describe('status MCP server', () => {
     expect(text(await call(client, 'factory_change', { pr: 15 }))).toContain('#15 Change 15 renamed');
   });
 
+  it('the agent\'s latest line never reaches model-visible output; only factory_poll carries it', async () => {
+    const SECRET = 'SECRET-LINE-7f3a';
+    const progress: ProgressRecord[] = [{
+      v: 1, change: 'issue-15', pr: 15, stage: 'build', startedAt: '2026-12-14T11:58:00Z', updatedAt: '2026-12-14T11:59:00Z', pid: 1, state: 'running', latestLine: SECRET,
+    }];
+    const { client } = await connect('ok', { progress, agent: [15] });
+    const visible = {
+      factory_overview: await call(client, 'factory_overview'),
+      factory_in_flight: await call(client, 'factory_in_flight'),
+      factory_waiting: await call(client, 'factory_waiting'),
+      factory_change: await call(client, 'factory_change', { pr: 15 }),
+    };
+    for (const [name, r] of Object.entries(visible)) {
+      expect(r.structuredContent, name).toBeDefined();
+      expect(JSON.stringify(r.content), name).not.toContain(SECRET);
+      expect(JSON.stringify(r.structuredContent), name).not.toContain(SECRET);
+    }
+    // The overlay itself did reach the model-visible card (the line did not).
+    expect((visible.factory_change.structuredContent?.['change'] as ChangeView).current.kind).toBe('agent-local');
+    const poll = await call(client, 'factory_poll', { cursor: null });
+    expect(JSON.stringify(poll.content)).not.toContain(SECRET);
+    expect(poll.structuredContent?.['lines']).toEqual({ 15: SECRET });
+  });
+
+  it('no text from a progress record reaches model-visible output: times are re-written, stage only selects a row', async () => {
+    const base: ProgressRecord = { v: 1, change: 'issue-15', pr: 15, stage: 'build', startedAt: '2026-12-14T11:58:00Z', updatedAt: '2026-12-14T11:59:00Z', pid: 1, state: 'running', latestLine: null };
+    const cases: [string, ProgressRecord][] = [
+      ['SECRET-START-9c1', { ...base, startedAt: 'SECRET-START-9c1' }],
+      ['SECRET-START-9c1', { ...base, state: 'done', startedAt: 'SECRET-START-9c1' }],
+      ['SECRET-STAGE-4d2', { ...base, stage: 'SECRET-STAGE-4d2' }],
+      ['SECRET-STAGE-4d2', { ...base, state: 'done', stage: 'SECRET-STAGE-4d2' }],
+    ];
+    for (const [secret, record] of cases) {
+      const { client } = await connect('ok', { progress: [record], agent: [15] });
+      const results = [
+        await call(client, 'factory_overview'),
+        await call(client, 'factory_in_flight'),
+        await call(client, 'factory_waiting'),
+        await call(client, 'factory_change', { pr: 15 }),
+      ];
+      for (const r of results) {
+        expect(r.structuredContent).toBeDefined();
+        expect(JSON.stringify(r.content), secret).not.toContain(secret);
+        expect(JSON.stringify(r.structuredContent), secret).not.toContain(secret);
+      }
+    }
+  });
+
   it('the view resource declares no network domains', async () => {
     const { client } = await connect('ok');
     const { resources } = await client.listResources();
@@ -162,6 +223,7 @@ describe('status MCP server', () => {
       const { client, seen } = await connect(mode);
       expect(seen.length).toBe(0);
       all.push(await call(client, 'factory_overview'));
+      all.push(await call(client, 'factory_in_flight'));
       all.push(await call(client, 'factory_waiting'));
       all.push(await call(client, 'factory_change', { pr: 15 }));
       all.push(await call(client, 'factory_poll', { cursor: null }));
@@ -174,11 +236,12 @@ describe('status MCP server', () => {
     const { client } = await connect('empty');
     expect(text(await call(client, 'factory_overview'))).toBe('iAveshh/x: no factory changes yet.');
     expect(text(await call(client, 'factory_waiting'))).toBe('Nothing is waiting on a person.');
+    expect(text(await call(client, 'factory_in_flight'))).toBe('No open factory changes.');
   });
 
   it('no access: a one-line explanation, not a stack trace', async () => {
     const { client } = await connect('no-access');
-    for (const r of [await call(client, 'factory_overview'), await call(client, 'factory_waiting'), await call(client, 'factory_change', { pr: 15 })]) {
+    for (const r of [await call(client, 'factory_overview'), await call(client, 'factory_in_flight'), await call(client, 'factory_waiting'), await call(client, 'factory_change', { pr: 15 })]) {
       expect(text(r)).toMatch(/^Cannot read iAveshh\/x: check the token has read access/);
       expect(text(r)).not.toContain('\n');
     }

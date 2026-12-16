@@ -20,7 +20,7 @@ beforeAll(async () => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('bundled status app', () => {
-  it('serves four tools and one self-contained HTML view over stdio', async () => {
+  it('serves five tools and one self-contained HTML view over stdio', async () => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [outfile, '--repo', 'o/r'],
@@ -30,12 +30,15 @@ describe('bundled status app', () => {
     try {
       await client.connect(transport);
       const tools = await client.listTools();
-      expect(tools.tools).toHaveLength(4);
+      expect(tools.tools).toHaveLength(5);
+      expect(tools.tools.map((t) => t.name)).toContain('factory_in_flight');
       const res = await client.readResource({ uri: VIEW_URI });
       expect(res.contents).toHaveLength(1);
       const html = (res.contents[0] as { text: string }).text;
       expect(html.startsWith('<!doctype html>')).toBe(true);
       expect(html).toContain('id="factory-status"');
+      expect(html).toMatch(/class:"[^"]*\bboard\b/);
+      expect(html).toMatch(/class:"[^"]*\bchip\b/);
       expect(html).not.toMatch(/<script[^>]*\ssrc=/i);
       expect(html).not.toMatch(/<link[^>]*href="http/i);
       expect(html).not.toContain('View not bundled');

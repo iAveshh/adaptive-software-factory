@@ -12,6 +12,8 @@ export interface EvidenceCommit {
   verifiedCode: string | null;
   /** The commit carries a `Factory-Verified-Code: ` line (any value), as the workflow tests it. */
   verifiedTrailer: boolean;
+  /** A local run's evidence commit: a `Factory-Local-Run: ` line and no `Factory-Verified-Code` line, as the workflow tests it. */
+  localRun: boolean;
 }
 
 type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
@@ -34,9 +36,16 @@ export function parseCommits(commits: RawCommit[]): EvidenceCommit[] {
       changed: changedLine ? changedLine.slice('Factory-Evidence-Changed:'.length).trim().split(/\s+/).filter(Boolean) : [],
       verifiedCode: last && last !== 'none' ? last : null,
       verifiedTrailer: verifiedLines.length > 0,
+      // As the workflow's local_pushed: a `Factory-Local-Run: ` line and no Factory-Verified-Code line (CI's own persist
+      // commits carry one).
+      localRun: lines.some((l) => l.startsWith('Factory-Local-Run: ')) && !lines.some((l) => l.startsWith('Factory-Verified-Code')),
     };
   });
 }
+
+/** Every commit whose `Factory-Evidence-Changed:` lists `name`, oldest first. */
+export const commitsListing = (cs: EvidenceCommit[], name: string): EvidenceCommit[] =>
+  cs.filter((c) => c.changed.includes(name)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
 const newestChanging = (cs: EvidenceCommit[], name: string): EvidenceCommit | undefined =>
   [...cs].reverse().find((c) => c.changed.includes(name));

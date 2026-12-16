@@ -120,7 +120,8 @@ export const claudeCodeAdapter: HarnessAdapter = {
     const allowed = [...base, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
     const args = [
       '-p', prompt,
-      '--output-format', 'json',
+      '--output-format', opts.local ? 'stream-json' : 'json',
+      ...(opts.local ? ['--verbose'] : []),
       '--permission-mode', 'dontAsk',
       '--allowedTools', allowed.join(','),
       '--disallowedTools', denied.join(','),
@@ -137,15 +138,47 @@ export const claudeCodeAdapter: HarnessAdapter = {
     return { command: 'claude', args, env };
   },
 
+  streamLine(line) {
+    let v: unknown;
+    try {
+      v = JSON.parse(line);
+    } catch {
+      return null;
+    }
+    if (typeof v !== 'object' || v === null || (v as Record<string, unknown>)['type'] !== 'assistant') return null;
+    const content = ((v as { message?: { content?: unknown } }).message ?? {}).content;
+    if (!Array.isArray(content)) return null;
+    const texts = content.flatMap((c: unknown) => {
+      const t = c as { type?: unknown; text?: unknown };
+      return t?.type === 'text' && typeof t.text === 'string' && t.text !== '' ? [t.text] : [];
+    });
+    return texts.length > 0 ? texts.join('\n') : null;
+  },
+
   parseRun(stdout) {
     let json: unknown;
     try {
       json = JSON.parse(stdout);
     } catch {
-      return { costUsd: null, raw: stdout, isError: true };
+      // A local run streams one JSON object per line; the last `result` line is the run's outcome.
+      json = lastResultLine(stdout);
+      if (json === undefined) return { costUsd: null, raw: stdout, isError: true };
     }
     const isError = typeof json === 'object' && json !== null && (json as Record<string, unknown>)['is_error'] === true;
     return { costUsd: extractCost(json), raw: stdout, isError };
+  },
+
+  runFailure(stdout) {
+    let json: unknown;
+    try {
+      json = JSON.parse(stdout);
+    } catch {
+      json = lastResultLine(stdout);
+    }
+    if (typeof json !== 'object' || json === null) return null;
+    const o = json as Record<string, unknown>;
+    const parts = [o['subtype'], o['result']].filter((x): x is string => typeof x === 'string' && x.trim() !== '');
+    return parts.length > 0 ? parts.join(': ') : null;
   },
 
   installFiles(core, config) {
@@ -172,3 +205,17 @@ export const claudeCodeAdapter: HarnessAdapter = {
     ] satisfies InstallFile[];
   },
 };
+
+/** The last stdout line that is a JSON object of `type` `result`, or undefined. */
+function lastResultLine(stdout: string): unknown {
+  const lines = stdout.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const v: unknown = JSON.parse(lines[i]!);
+      if (typeof v === 'object' && v !== null && (v as Record<string, unknown>)['type'] === 'result') return v;
+    } catch {
+      /* not a JSON line */
+    }
+  }
+  return undefined;
+}

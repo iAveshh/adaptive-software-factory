@@ -1,6 +1,6 @@
 import { ConfigError, parseConfig } from '../config/load.js';
 import type { FactoryConfig, Tier } from '../config/schema.js';
-import { nextStage, requiredGates, type Stage } from '../gates/gates.js';
+import { nextStage, requiredGates } from '../gates/gates.js';
 import {
   approvalsFromEvents,
   isBotLogin,
@@ -13,9 +13,10 @@ import {
   WORKFLOW_BOT,
 } from '../github/client.js';
 import { GithubReadError, type ReadClient } from './github.js';
+import { buildTimeline, type Current, MARKERS, type RawComment, type RawRun, type Row, type Status, type TimelineEntry, type ViewStage } from './timeline.js';
 import { factsFromCommits, parseCommits } from './trailers.js';
 
-export type Status = 'agent' | 'waiting' | 'failed' | 'done';
+export { MARKERS, type Status } from './timeline.js';
 
 /** What a card shows for one factory pull request. */
 export interface ChangeView {
@@ -25,7 +26,7 @@ export interface ChangeView {
   url: string;
   issue: number | null;
   issueAuthor: string | null;
-  stage: Stage | 'pending-deployment';
+  stage: ViewStage;
   status: Status;
   waitingSince: string | null;
   tests: 'passed' | 'failed' | 'unknown';
@@ -35,6 +36,12 @@ export interface ChangeView {
   tier: Tier;
   branch: string;
   updatedAt: string;
+  timeline: TimelineEntry[];
+  current: Current;
+  /** The ticket opener, or the pull request's author. */
+  owner: string | null;
+  /** When the newest workflow run a person started began; null (or absent) when there is none. */
+  lastRunAt?: string | null;
 }
 
 /** The fields of a REST pull request list item that a change needs. */
@@ -47,22 +54,18 @@ export interface PullSummary {
   created_at: string;
   merged_at: string | null;
   state: string;
+  labels?: { name?: string }[];
+  user?: { login?: string } | null;
 }
 
 export type RawCommit = { sha: string; commit: { message: string; committer: { date: string } } };
-export type Login = { login?: string } | null;
-export type RawRun = { id: number; status: string; conclusion: string | null; updated_at: string; triggering_actor?: Login; actor?: Login };
-export type RawComment = { body?: string; created_at: string; user?: Login };
+export type { Login, RawComment, RawRun } from './timeline.js';
 
 /** Runs looked at to find the latest one a person started (each factory bot push adds an empty run). */
 const RUNS_PAGE = 20;
 
 const WAITING_STAGES: ReadonlySet<string> = new Set(['await-spec-approval', 'await-plan-approval', 'await-review', 'await-deploy-approval']);
 const TIERS: readonly string[] = ['low', 'medium', 'high'];
-export const MARKERS: Partial<Record<Stage, string>> = {
-  'await-review': '<!-- factory:await-review',
-  'await-deploy-approval': '<!-- factory:await-deploy-approval',
-};
 
 /** A JSON evidence file at `ref`: undefined when it is missing (404) or not valid JSON. */
 export async function evidence(c: ReadClient, repo: string, id: string, name: string, ref: string): Promise<unknown> {
@@ -134,7 +137,7 @@ export async function readConfig(c: ReadClient, repo: string, defaultBranch: str
 }
 
 /** One factory pull request as a card shows it: its stage by the factory's own rule, and its evidence. */
-export async function readChange(c: ReadClient, repo: string, pr: PullSummary, cfg: FactoryConfig): Promise<ChangeView> {
+export async function readChange(c: ReadClient, repo: string, pr: PullSummary, cfg: FactoryConfig, now: number = Date.now()): Promise<ChangeView> {
   const base = `/repos/${repo}`;
   const n = pr.number;
   const id = pr.head.ref.replace(/^factory\//, '');
@@ -170,9 +173,11 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     facts.planUpdatedAt = later(facts.planUpdatedAt, revoked);
     if (facts.deployUpdatedAt !== undefined) facts.deployUpdatedAt = later(facts.deployUpdatedAt, revoked);
   }
+  const gates = requiredGates(cfg, tier);
+  const labelEvents = labelEventsFromRest(rawEvents);
   let stage: ChangeView['stage'] = nextStage(
-    requiredGates(cfg, tier),
-    approvalsFromEvents(labelEventsFromRest(rawEvents)),
+    gates,
+    approvalsFromEvents(labelEvents),
     [],
     facts,
     tier,
@@ -205,13 +210,32 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
   else if (stage === 'await-review' || stage === 'await-deploy-approval') waitingSince = newestMarked(comments, MARKERS[stage]!);
 
   const issueInfo = issueData?.data;
+  // Every change drafts a spec and a plan, builds and verifies; only a deploy gate makes the deploy stage happen.
+  const needed = new Set<Row>(['spec', 'plan', 'build', 'verify']);
+  if (gates.includes('deploy')) needed.add('deploy');
+  const { timeline, current } = buildTimeline({
+    commits,
+    runs: runs.data.workflow_runs ?? [],
+    labelEvents,
+    reviews: rawReviews,
+    comments,
+    stage,
+    status,
+    waitingSince,
+    reviewers: cfg.reviewers,
+    needed,
+    local: pr.labels?.some((l) => l.name === 'factory:local') ?? false,
+    updatedAt: pr.updated_at,
+    now,
+  });
+  const issueAuthor = issueInfo?.user?.login ?? null;
   return {
     pr: n,
     id,
     title: (issueInfo && typeof issueInfo.title === 'string' ? issueInfo.title : null) ?? pr.title,
     url: pr.html_url,
     issue,
-    issueAuthor: issueInfo?.user?.login ?? null,
+    issueAuthor,
     stage,
     status,
     waitingSince,
@@ -222,5 +246,9 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     tier,
     branch: pr.head.ref,
     updatedAt: pr.updated_at,
+    timeline,
+    current,
+    owner: issueAuthor ?? pr.user?.login ?? null,
+    lastRunAt: run?.run_started_at && !Number.isNaN(Date.parse(run.run_started_at)) ? run.run_started_at : null,
   };
 }

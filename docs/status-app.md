@@ -2,7 +2,7 @@
 
 A small local MCP App. It shows the state of the factory's changes as cards in a chat app. It is read-only. The buttons only open GitHub in your browser.
 
-The app is built and tested offline. It has not been seen in any chat app yet. See `acceptance/status-app.md`.
+The app is built and tested offline. The live board is on branch live-board. It has not been seen in any chat app yet. See `acceptance/status-app.md`.
 
 ## What it shows
 
@@ -11,6 +11,22 @@ The app is built and tested offline. It has not been seen in any chat app yet. S
 - One card per change: stage, checks, gates, cost.
 - Health figures for the last 14 days. The merged count and the cost always show. The median ticket-to-merge time and the waiting share need 3 merged changes in the window.
 - The waiting share is the share of tracked time spent waiting on people, against the time the agent's runs took (waits ÷ (waits + agent runs)). It is not a share of lead time.
+
+## Tools and the live board
+
+Three tools give the model its answers and show a card:
+
+- `factory_overview`: the full board. Health figures, the stage lane, in-flight rows (waiting changes among them) and recently merged changes.
+- `factory_in_flight`: chips for the changes in flight. Yours come first.
+- `factory_waiting`: chips for the changes waiting for a human.
+
+`factory_change` shows one change's card and its stage timeline. A fifth tool, `factory_poll`, is for the card only. It refreshes the view and carries the agent lines. The model does not use it.
+
+On the board, a running change has a stage bar that grows and a live timer. Toasts (one at a time, 2.5 s) report a stage finishing, a change waiting on you, a failure, or a pull request merged or closed without merging. The chips re-sort as changes move: yours and waiting first. A review counts as yours when you are one of the repository's reviewers, and stops counting once it leaves review. Click a chip or row to open its stage timeline.
+
+Agent lines (what the agent is doing now) are live for local runs only (`factory run`). CI runs show live timers only. Agent lines never reach the model: only the card sees them.
+
+For a local run, `factory run` writes a progress file at `$XDG_STATE_HOME/factory/runs/<owner>__<repo>/<change-id>.json` (`~/.local/state/factory/runs/...` when `XDG_STATE_HOME` is not set; the folder name is lower-case). The status app must run as the same user on the same machine. The file is refreshed every 30 seconds and kept for 24 hours after the run ends; then the next `factory run` or status app read removes it. A file whose run died without ending is removed the same way once it is 2 minutes old. To clear it, delete the `factory/runs` folder.
 
 If the host cannot show the card, the tools return plain text with the same facts.
 
