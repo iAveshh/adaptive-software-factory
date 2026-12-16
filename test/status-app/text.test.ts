@@ -15,9 +15,9 @@ const view = (o: Partial<ChangeView> = {}): ChangeView => ({
 });
 const health = (o: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 0, mergedPrior: 0, medianTicketToMergeMs: null, waitingShare: null, costTotal: 0,
-  costPerChange: null, costMissing: 0, splitLeftOut: 0, enoughHistory: false, cleanShare: null,
-  trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [],
-  medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, deploy: 180_000 }, ...o,
+  costPerChange: null, costMissing: 0, splitLeftOut: 0, enoughHistory: false, cleanShare: null, avgReviewRounds: null,
+  trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [], reviewRounds: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [],
+  medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, review: 180_000, deploy: 180_000 }, ...o,
 });
 const snap = (o: Partial<Snapshot> = {}): Snapshot => ({
   repo: 'iAveshh/x', login: 'me', reviewers: [], open: [], health: health(), updatedAt: NOW, paused: false, error: null, ...o,

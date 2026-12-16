@@ -13,7 +13,7 @@ export type RawRun = {
   triggering_actor?: Login;
   actor?: Login;
 };
-export type RawComment = { body?: string; created_at: string; user?: Login };
+export type RawComment = { id?: number; body?: string; created_at: string; user?: Login; html_url?: string };
 
 export type Status = 'agent' | 'waiting' | 'failed' | 'done';
 export type ViewStage = Stage | 'pending-deployment';
@@ -23,7 +23,7 @@ export const MARKERS: Partial<Record<Stage, string>> = {
   'await-deploy-approval': '<!-- factory:await-deploy-approval',
 };
 
-export type Row = 'spec' | 'plan' | 'build' | 'verify' | 'deploy';
+export type Row = 'spec' | 'plan' | 'build' | 'verify' | 'review' | 'deploy';
 export interface Span {
   from: string;
   to: string;
@@ -41,12 +41,13 @@ export interface TimelineEntry {
   local: boolean;
 }
 export interface Current {
-  kind: 'agent-ci' | 'agent-local' | 'waiting' | 'waiting-local' | 'failed' | 'done';
+  /** `ai-review`: the AI reviewer runs in CI; `waiting-decision`: the review waits on a person's decision. */
+  kind: 'agent-ci' | 'agent-local' | 'ai-review' | 'waiting' | 'waiting-decision' | 'waiting-local' | 'failed' | 'done';
   since: string | null;
 }
 
-export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
-const EVIDENCE: Record<Row, string> = { spec: 'spec.md', plan: 'plan.md', build: 'test-output.txt', verify: 'review.md', deploy: 'deploy.json' };
+export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
+const EVIDENCE: Record<Row, string> = { spec: 'spec.md', plan: 'plan.md', build: 'test-output.txt', verify: 'review.md', review: 'ai-review.json', deploy: 'deploy.json' };
 /** The bot's evidence push can land just after the run ends. */
 const GRACE = 2 * 60_000;
 export const ROW_OF_STAGE: Record<ViewStage, Row | null> = {
@@ -56,11 +57,11 @@ export const ROW_OF_STAGE: Record<ViewStage, Row | null> = {
   'await-plan-approval': 'plan',
   build: 'build',
   verify: 'verify',
-  // The AI review stages sit on the verify row until the timeline gets a review row of its own.
-  'ai-review': 'verify',
-  'ai-fix': 'verify',
-  'await-decision': 'verify',
-  'await-ai-review-help': 'verify',
+  // The view keeps its own copy of this map (src/status-app/view/timeline.tsx): keep the two in step.
+  'ai-review': 'review',
+  'ai-fix': 'review',
+  'await-decision': 'review',
+  'await-ai-review-help': 'review',
   'await-review': 'verify',
   'await-deploy-approval': 'deploy',
   deploy: 'deploy',
@@ -209,6 +210,8 @@ export function buildTimeline(i: {
     plan: () => inEffect.get('plan') ?? null,
     build: () => null,
     verify: () => reviewApprover(i.reviews, i.reviewers),
+    // The AI review's gate passes on green (or an override label), never on a person's approval of the row.
+    review: () => null,
     // A deployment approved in the GitHub environment has no label: no name to show.
     deploy: () => inEffect.get('deploy') ?? null,
   };
@@ -241,9 +244,9 @@ export function buildTimeline(i: {
   } else if (i.status === 'done') {
     current = { kind: 'done', since: null };
   } else if (i.status === 'waiting') {
-    current = { kind: 'waiting', since: i.waitingSince };
+    current = { kind: i.stage === 'await-decision' ? 'waiting-decision' : 'waiting', since: i.waitingSince };
   } else if (running) {
-    current = { kind: 'agent-ci', since: valid(running.run_started_at) ? running.run_started_at : null };
+    current = { kind: i.stage === 'ai-review' ? 'ai-review' : 'agent-ci', since: valid(running.run_started_at) ? running.run_started_at : null };
   } else if (i.local) {
     // The previous stage's end: a CI run's end, an approval, or (for a stage run locally) its evidence commit.
     const ends = [
@@ -253,7 +256,7 @@ export function buildTimeline(i: {
     const prev = ends.filter(valid).sort((a, b) => t(a) - t(b)).pop();
     current = { kind: 'waiting-local', since: prev ?? i.updatedAt };
   } else {
-    current = { kind: 'agent-ci', since: null };
+    current = { kind: i.stage === 'ai-review' ? 'ai-review' : 'agent-ci', since: null };
   }
   return { timeline, current };
 }

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { options } from 'preact';
 import type { PollResult } from '../../src/status-app/store.js';
 import { initialFrom } from '../../src/status-app/view/bridge.js';
-import { mount } from '../../src/status-app/view/main.js';
+import { applyPoll, fromInitial, mount } from '../../src/status-app/view/main.js';
 import { barFill, rowStatus } from '../../src/status-app/view/board.js';
 import { ChangeCard } from '../../src/status-app/view/screens.js';
 import { elapsed, toastsFrom } from '../../src/status-app/view/live.js';
@@ -108,9 +108,9 @@ describe('status view', () => {
   it('the stage lane puts each open change in the column of its current row', async () => {
     await start(board());
     const cols = q('[data-lane] [data-col]');
-    expect(cols.map((c) => c.dataset['col'])).toEqual(['spec', 'plan', 'build', 'verify', 'deploy']);
+    expect(cols.map((c) => c.dataset['col'])).toEqual(['spec', 'plan', 'build', 'verify', 'review', 'deploy']);
     const where = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-tok]')].map((t) => t.dataset['tok']);
-    expect(cols.map(where)).toEqual([['19'], ['15'], ['17', '18'], ['21', '20'], []]); // in board order
+    expect(cols.map(where)).toEqual([['19'], ['15'], ['17', '18'], ['21', '20'], [], []]); // in board order
     expect(q('[data-tok="17"]')[0]?.dataset['tone']).toBe('r');
     expect(q('[data-tok="18"]')[0]?.dataset['tone']).toBe('b');
     expect(q('[data-tok="15"]')[0]?.dataset['tone']).toBe('y');
@@ -577,4 +577,19 @@ describe('status view', () => {
     expect(seen).toEqual(['#52 failed', '#53 failed', '#54 failed', '#55 failed']);
   });
 
+});
+
+describe('applyPoll review text', () => {
+  const text = (title: string) => ({ findings: { h1: { title, body: 'b' } }, comments: [] });
+  it('keeps each change\'s text from the poll that last sent it, and drops it when the change goes or comes without any', () => {
+    let m = applyPoll(fromInitial(board()), quiet({ changed: [change(15), change(17)], reviewText: { 15: text('a'), 17: text('c') } }), true);
+    expect([...m.reviewText.keys()].sort()).toEqual([15, 17]);
+    m = applyPoll(m, quiet({ changed: [change(18)] }), false);
+    expect(m.reviewText.get(15)).toEqual(text('a'));
+    m = applyPoll(m, quiet({ changed: [change(15)], reviewText: { 15: text('b') }, removed: [17] }), false);
+    expect(m.reviewText.get(15)).toEqual(text('b'));
+    expect(m.reviewText.has(17)).toBe(false);
+    m = applyPoll(m, quiet({ changed: [change(15)] }), false);
+    expect(m.reviewText.has(15)).toBe(false);
+  });
 });

@@ -5,7 +5,7 @@ import { checkDocument } from '../evidence/document.js';
 import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { approverCheck, reviewApproved, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
-import { answeredIds, readDecisions, readReplies, readReviewRecord, type ReviewRecord } from '../review/records.js';
+import { answeredIds, readDecisions, readReplies, readReviewRecord, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { noProgress } from '../review/findings.js';
 import { requiredGates, type AiReviewFacts, type RunFacts } from './gates.js';
 
@@ -83,6 +83,15 @@ async function resumeAsked(comments: { login: string; at: string }[], rec: Revie
 
 /** The AI reviewer's facts from its records, bound to the tip's CODE SIG (`code`; none: nothing counts as reviewed); `rec` is the latest record. */
 function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | undefined): AiReviewFacts {
+  // A corrupt replies or decisions record reads as empty: green comes only from the record, so this never makes it green.
+  return rec === null ? aiReviewFactsOf(null, {}, {}, code) : aiReviewFactsOf(rec, readReplies(root) ?? {}, readDecisions(root) ?? {}, code);
+}
+
+/**
+ * The AI reviewer's facts from the latest record and its replies and decision answers, bound to the tip's CODE SIG
+ * (`code`); labels and comments (override, resume) are left false for the caller.
+ */
+export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, decisions: Decisions, code: string | undefined): AiReviewFacts {
   const reviewedCode = rec !== null && code !== undefined && rec.codeSig === code;
   const out: AiReviewFacts = {
     enabled: true, reviewedCode, green: false, repliesNewer: false, onlyDecisionsOpen: false, resumeRequested: false, paused: false, overridden: false,
@@ -92,9 +101,6 @@ function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | un
     out.green = true;
     out.greenAt = rec.at;
   }
-  // A corrupt replies or decisions record reads as empty: green comes only from the record, so this never makes it green.
-  const replies = readReplies(root) ?? {};
-  const decisions = readDecisions(root) ?? {};
   const answers = [...Object.values(replies), ...Object.values(decisions)].map((x) => ms(x.at));
   out.repliesNewer = answers.some((t) => t > ms(rec.at));
   const all = [...rec.findings, ...rec.bodyOnly];

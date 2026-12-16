@@ -50,6 +50,17 @@ export const commitsListing = (cs: EvidenceCommit[], name: string): EvidenceComm
 const newestChanging = (cs: EvidenceCommit[], name: string): EvidenceCommit | undefined =>
   [...cs].reverse().find((c) => c.changed.includes(name));
 
+/** Newest first: a code commit or a trailer decides; an evidence commit without a trailer is passed over. */
+const deciderIndex = (newestFirst: EvidenceCommit[]): number =>
+  newestFirst.findIndex((c) => !c.subject.startsWith(EVIDENCE_SUBJECT) || c.verifiedTrailer);
+
+/** The CODE SIG the tip was verified at (the deciding commit's `Factory-Verified-Code:`); null when the tip is not verified. */
+export function verifiedCodeOf(cs: EvidenceCommit[]): string | null {
+  const newestFirst = [...cs].reverse();
+  const decider = deciderIndex(newestFirst);
+  return decider >= 0 ? newestFirst[decider].verifiedCode : null;
+}
+
 /** The gate facts the commits show; `deployJson` is `deploy.json` at the head (anything but `success: true` is not deployed). */
 export function factsFromCommits(cs: EvidenceCommit[], deployJson: unknown): RunFacts {
   const spec = newestChanging(cs, 'spec.md');
@@ -64,9 +75,8 @@ export function factsFromCommits(cs: EvidenceCommit[], deployJson: unknown): Run
   if (spec) facts.specUpdatedAt = spec.at;
   if (plan) facts.planUpdatedAt = plan.at;
 
-  // Newest first: a code commit or a trailer decides; an evidence commit without a trailer is passed over.
   const newestFirst = [...cs].reverse();
-  const decider = newestFirst.findIndex((c) => !c.subject.startsWith(EVIDENCE_SUBJECT) || c.verifiedTrailer);
+  const decider = deciderIndex(newestFirst);
   const code = decider >= 0 ? newestFirst[decider].verifiedCode : null;
   if (code !== null) {
     facts.verified = true;

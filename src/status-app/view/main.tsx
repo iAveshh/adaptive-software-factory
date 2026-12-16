@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { ChangeView } from '../change.js';
+import type { ChangeView, ReviewText } from '../change.js';
 import type { Health } from '../health.js';
 import type { PollResult } from '../store.js';
 import { isMine, sortInFlight, sortWaiting } from '../waiting.js';
@@ -31,6 +31,8 @@ export interface Model {
   focus: number | null;
   /** Each running local agent's latest line, by PR: view-only text, replaced by every poll. */
   lines: ReadonlyMap<number, string>;
+  /** Each change's AI review and comment text, by PR: view-only untrusted text, kept from the poll that last sent the change. */
+  reviewText: ReadonlyMap<number, ReviewText>;
   /** The change whose stage timeline is open on the board or the chips. */
   open: number | null;
   /** Toasts to show, one at a time: the first is on screen. */
@@ -55,7 +57,7 @@ const isView = (x: unknown): x is ChangeView => isObj(x) && typeof x['pr'] === '
 
 const blank: Model = {
   screen: 'error', repo: null, views: new Map(), gone: new Set(), order: [], mine: new Map(), login: null, reviewers: [],
-  health: null, focus: null, lines: new Map(), open: null, toasts: [], toastsShown: 0, updatedAt: null, paused: false, error: null, lost: false,
+  health: null, focus: null, lines: new Map(), reviewText: new Map(), open: null, toasts: [], toastsShown: 0, updatedAt: null, paused: false, error: null, lost: false,
 };
 
 /** Toasts that may wait behind the one on screen. */
@@ -153,7 +155,15 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
   const anyView = [...views.values()][0];
   const repo = m.repo ?? (anyView === undefined ? null : repoOf(anyView.url));
   const lines = new Map(Object.entries(p.lines ?? {}).map(([pr, line]) => [Number(pr), line]));
-  return { ...m, screen, repo, views, gone, mine, health, order, lines, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
+  // A changed change brings its whole text (none when it has no entry); a removed one takes its text away.
+  const reviewText = new Map(full ? [] : m.reviewText);
+  for (const v of p.changed) {
+    const text = p.reviewText?.[v.pr];
+    if (text === undefined) reviewText.delete(v.pr);
+    else reviewText.set(v.pr, text);
+  }
+  for (const pr of p.removed) reviewText.delete(pr);
+  return { ...m, screen, repo, views, gone, mine, health, order, lines, reviewText, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
 }
 
 /** The screen's list without changes that left it, in the order they came (the board sorts it itself). */

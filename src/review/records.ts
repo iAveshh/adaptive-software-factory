@@ -79,7 +79,12 @@ function readJson(path: string): unknown {
 
 /** The latest review record of the change in `folder` (its evidence root); null when absent or malformed. */
 export function readReviewRecord(folder: string): ReviewRecord | null {
-  const p = recordSchema.safeParse(readJson(join(folder, REVIEW_RECORD)));
+  return parseReviewRecord(readJson(join(folder, REVIEW_RECORD)));
+}
+
+/** A review record from its parsed JSON; null when it is not one. */
+export function parseReviewRecord(raw: unknown): ReviewRecord | null {
+  const p = recordSchema.safeParse(raw);
   return p.success ? (p.data as ReviewRecord) : null;
 }
 
@@ -88,9 +93,13 @@ export function readReviewRecord(folder: string): ReviewRecord | null {
  * object of valid entries (a corrupt record is never read as empty).
  */
 function readIdMap<T>(path: string, entry: z.ZodType<T>): Record<string, T> | null {
+  if (!existsSync(path)) return Object.create(null) as Record<string, T>;
+  return parseIdMap(readJson(path), entry);
+}
+
+/** An id-keyed record from its parsed JSON, as a null-prototype map; null when it is not an object of valid entries. */
+export function parseIdMap<T>(raw: unknown, entry: z.ZodType<T>): Record<string, T> | null {
   const out = Object.create(null) as Record<string, T>;
-  if (!existsSync(path)) return out;
-  const raw = readJson(path);
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
   for (const [id, v] of Object.entries(raw)) {
     const p = entry.safeParse(v);

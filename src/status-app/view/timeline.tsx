@@ -4,7 +4,7 @@ import type { Row, Span, TimelineEntry } from '../timeline.js';
 import { reducedMotion } from './motion.js';
 
 // Types only from ../timeline.js: its runtime code reads GitHub and must stay out of the view bundle.
-export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
+export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
 const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
   'draft-spec': 'spec',
   'await-spec-approval': 'spec',
@@ -12,11 +12,11 @@ const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
   'await-plan-approval': 'plan',
   build: 'build',
   verify: 'verify',
-  // The AI review stages sit on the verify row until the timeline gets a review row of its own.
-  'ai-review': 'verify',
-  'ai-fix': 'verify',
-  'await-decision': 'verify',
-  'await-ai-review-help': 'verify',
+  // A copy of ROW_OF_STAGE in ../timeline.ts: keep the two in step.
+  'ai-review': 'review',
+  'ai-fix': 'review',
+  'await-decision': 'review',
+  'await-ai-review-help': 'review',
   'await-review': 'verify',
   'await-deploy-approval': 'deploy',
   deploy: 'deploy',
@@ -33,6 +33,8 @@ const DEFAULT_MEDIAN_MS = 180_000;
 const WAITING_ON: Partial<Record<ChangeView['stage'], string>> = {
   'await-spec-approval': 'waiting on spec approval',
   'await-plan-approval': 'waiting on plan approval',
+  'await-decision': 'waiting on a decision',
+  'await-ai-review-help': 'AI review paused · waiting on a person',
   'await-review': 'waiting on review',
   'await-deploy-approval': 'waiting on deploy approval',
   'pending-deployment': 'waiting on deploy approval',
@@ -63,8 +65,10 @@ export function rowStatus(v: ChangeView): { text: string; tone: Tone } {
   switch (v.current.kind) {
     case 'agent-ci':
     case 'agent-local':
+    case 'ai-review':
       return { text: `${row} · agent`, tone: 'b' };
     case 'waiting':
+    case 'waiting-decision':
       return { text: WAITING_ON[v.stage] ?? 'waiting on a person', tone: 'y' };
     case 'waiting-local':
       return { text: 'waiting for a local run', tone: 'y' };
@@ -91,10 +95,13 @@ export function clock(ms: number): string {
   return ageText(ms);
 }
 
+/** An agent (the builder or the AI reviewer) is at work on the change. */
+const agentAtWork = (v: ChangeView): boolean => v.current.kind === 'agent-ci' || v.current.kind === 'agent-local' || v.current.kind === 'ai-review';
+
 /** The timer after the status words: time in the current state; `running` for an agent with no known start. */
 export function timerText(v: ChangeView, now: number): string {
   const ms = elapsed(v.current.since, now);
-  if (ms === null) return v.current.kind === 'agent-ci' || v.current.kind === 'agent-local' ? 'running' : '';
+  if (ms === null) return agentAtWork(v) ? 'running' : '';
   if (v.current.kind === 'done') return '';
   return v.current.kind === 'failed' ? `${clock(ms)} ago` : clock(ms);
 }
@@ -123,7 +130,7 @@ export function StageBar(p: { v: ChangeView; medianMs: Record<Row, number> | nul
   const tones = segTones(p.v);
   const row = currentRow(p.v);
   const ms = elapsed(p.v.current.since, p.now);
-  const running = ms !== null && p.v.current.kind.startsWith('agent');
+  const running = ms !== null && agentAtWork(p.v);
   return (
     <span class={p.mini ? 'segs mini' : 'segs'} aria-hidden="true">
       {ROWS.map((r, i) => {
@@ -212,7 +219,7 @@ function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number
 export function Timeline(p: { v: ChangeView; line: string | undefined; medianMs: Record<Row, number> | null; now: number }) {
   const { v } = p;
   const tone = rowStatus(v).tone;
-  const running = v.current.kind === 'agent-ci' || v.current.kind === 'agent-local';
+  const running = agentAtWork(v);
   return (
     <div class="timeline" data-timeline={String(v.pr)}>
       <ol class="tl-rows">

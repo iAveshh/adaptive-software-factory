@@ -1,9 +1,11 @@
 import { ConfigError, parseConfig } from '../config/load.js';
 import type { FactoryConfig, Tier } from '../config/schema.js';
-import { nextStage, requiredGates } from '../gates/gates.js';
+import { AI_REVIEW_OVERRIDE, aiReviewFactsOf } from '../gates/facts.js';
+import { nextStage, requiredGates, type AiReviewFacts } from '../gates/gates.js';
 import {
   approvalsFromEvents,
   isBotLogin,
+  type LabelEvent,
   labelEventsFromRest,
   REVOKE_MARKER,
   reviewApproved,
@@ -12,9 +14,11 @@ import {
   type RestReview,
   WORKFLOW_BOT,
 } from '../github/client.js';
+import { fingerprint, type Finding, type Severity } from '../review/findings.js';
+import { answeredIds, DECISIONS_RECORD, decisionEntry, parseIdMap, parseReviewRecord, REPLIES_RECORD, replyEntry, REVIEW_RECORD, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { GithubReadError, type ReadClient } from './github.js';
-import { buildTimeline, type Current, MARKERS, type RawComment, type RawRun, type Row, type Status, type TimelineEntry, type ViewStage } from './timeline.js';
-import { factsFromCommits, parseCommits } from './trailers.js';
+import { buildTimeline, type Current, type Login, MARKERS, type RawComment, type RawRun, type Row, type Status, type TimelineEntry, type ViewStage } from './timeline.js';
+import { factsFromCommits, parseCommits, verifiedCodeOf } from './trailers.js';
 
 export { MARKERS, type Status } from './timeline.js';
 
@@ -42,7 +46,54 @@ export interface ChangeView {
   owner: string | null;
   /** When the newest workflow run a person started began; null (or absent) when there is none. */
   lastRunAt?: string | null;
+  /** The AI review of the tip, with the reviewer on and a record at the head. Model-visible: no agent or comment text. */
+  review?: ReviewView;
 }
+
+export type ReviewItemState = 'open' | 'fixed' | 'accepted' | 'waiting' | 'decided';
+
+/** The AI review as a card shows it: counts, severities and validated `file:line` only (titles and bodies are in ReviewText). */
+export interface ReviewView {
+  round: number;
+  /** Green for the tip's code (a record for older code is never green). */
+  green: boolean;
+  /** Open high, medium and low findings, and decisions waiting on an answer. */
+  counts: { high: number; medium: number; low: number; decision: number };
+  e2e: { passed: number; failed: number };
+  items: {
+    id: string;
+    severity: Severity;
+    file: string;
+    line?: number;
+    /** A decision is waiting until answered, then decided; any other finding has its record status. */
+    state: ReviewItemState;
+    /** The round the finding was first seen open in (the latest round when the history does not show it). */
+    round: number;
+    /** The factory's comment posting the finding. */
+    url?: string;
+  }[];
+}
+
+/** One pull request comment, for the view only: its body is untrusted text (anyone can comment). */
+export interface ReviewComment {
+  id: number;
+  author: string;
+  at: string;
+  body: string;
+  /** factory: a factory marker in a comment by the workflow or the factory's own login; person: any other comment. */
+  kind: 'factory' | 'person';
+  url: string;
+  findingId?: string;
+}
+
+/** The text of a change's AI review and its pull request comments: app-only (factory_poll), never on a ChangeView. */
+export interface ReviewText {
+  findings: Record<string, { title: string; body: string }>;
+  comments: ReviewComment[];
+}
+
+/** A pull request review comment (on a line of the code), as `/pulls/{n}/comments` lists it. */
+export type RawReviewComment = { id: number; body?: string; created_at: string; user?: Login; html_url?: string; in_reply_to_id?: number };
 
 /** The fields of a REST pull request list item that a change needs. */
 export interface PullSummary {
@@ -64,7 +115,7 @@ export type { Login, RawComment, RawRun } from './timeline.js';
 /** Runs looked at to find the latest one a person started (each factory bot push adds an empty run). */
 const RUNS_PAGE = 20;
 
-const WAITING_STAGES: ReadonlySet<string> = new Set(['await-spec-approval', 'await-plan-approval', 'await-review', 'await-deploy-approval']);
+const WAITING_STAGES: ReadonlySet<string> = new Set(['await-spec-approval', 'await-plan-approval', 'await-decision', 'await-ai-review-help', 'await-review', 'await-deploy-approval']);
 const TIERS: readonly string[] = ['low', 'medium', 'high'];
 
 /** A JSON evidence file at `ref`: undefined when it is missing (404) or not valid JSON. */
@@ -138,6 +189,16 @@ export async function readConfig(c: ReadClient, repo: string, defaultBranch: str
 
 /** One factory pull request as a card shows it: its stage by the factory's own rule, and its evidence. */
 export async function readChange(c: ReadClient, repo: string, pr: PullSummary, cfg: FactoryConfig, now: number = Date.now()): Promise<ChangeView> {
+  return (await readChangeAndText(c, repo, pr, cfg, { now })).view;
+}
+
+/**
+ * A change as `readChange` reads it, plus the text of its AI review and pull request comments (null with the reviewer
+ * off), which only the view may get. `factoryLogin` is the login the factory posts as in local runs.
+ */
+export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSummary, cfg: FactoryConfig,
+  o: { now?: number; factoryLogin?: string } = {}): Promise<{ view: ChangeView; reviewText: ReviewText | null }> {
+  const now = o.now ?? Date.now();
   const base = `/repos/${repo}`;
   const n = pr.number;
   const id = pr.head.ref.replace(/^factory\//, '');
@@ -145,7 +206,7 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
   const issue = issueMatch ? Number(issueMatch[1]) : null;
   const file = (name: string) => evidence(c, repo, id, name, pr.head.sha);
 
-  const [rawCommits, rawEvents, rawReviews, comments, runs, meta, testResult, checkpoints, cost, deploy, issueData] = await Promise.all([
+  const [rawCommits, rawEvents, rawReviews, comments, runs, meta, testResult, checkpoints, cost, deploy, issueData, ai] = await Promise.all([
     c.getAll<RawCommit>(`${base}/pulls/${n}/commits`),
     c.getAll<RestLabelEvent>(`${base}/issues/${n}/events`),
     c.getAll<RestReview>(`${base}/pulls/${n}/reviews`),
@@ -159,13 +220,25 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     file('cost.json'),
     file('deploy.json'),
     issue === null ? null : c.get<{ title?: string; user?: { login?: string } | null }>(`${base}/issues/${issue}`).catch(notFound),
+    // With the reviewer off nothing more is read: the change reads exactly as before.
+    cfg.aiReview.enabled ? readAi(c, base, n, file) : null,
   ]);
 
   const metaTier = (meta as { tier?: unknown } | undefined)?.tier;
   const tier: Tier = typeof metaTier === 'string' && TIERS.includes(metaTier) ? (metaTier as Tier) : cfg.tiers.default;
   const commits = parseCommits(rawCommits);
   const facts = factsFromCommits(commits, deploy);
-  facts.reviewApproved = reviewApproved(reviewsFromRest(rawReviews), cfg.reviewers);
+  const labelEvents = labelEventsFromRest(rawEvents);
+  let reviews = reviewsFromRest(rawReviews);
+  if (ai !== null) {
+    facts.aiReview = aiFacts(ai, verifiedCodeOf(commits), labelEvents);
+    // As src/gates/facts.ts: with the reviewer on (not overridden), an approval counts only after the green record.
+    if (!facts.aiReview.overridden) {
+      const greenAt = Date.parse(facts.aiReview.greenAt ?? '');
+      reviews = reviews.filter((r) => r.state.toUpperCase() !== 'APPROVED' || Date.parse(r.submittedAt ?? '') > greenAt);
+    }
+  }
+  facts.reviewApproved = reviewApproved(reviews, cfg.reviewers);
   // As src/cli/facts.ts: every approval older than the workflow's newest revocation comment is stale.
   const revoked = newestMarked(comments, REVOKE_MARKER, WORKFLOW_BOT);
   if (revoked !== null) {
@@ -174,7 +247,6 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     if (facts.deployUpdatedAt !== undefined) facts.deployUpdatedAt = later(facts.deployUpdatedAt, revoked);
   }
   const gates = requiredGates(cfg, tier);
-  const labelEvents = labelEventsFromRest(rawEvents);
   let stage: ChangeView['stage'] = nextStage(
     gates,
     approvalsFromEvents(labelEvents),
@@ -208,10 +280,12 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
   else if (stage === 'await-spec-approval') waitingSince = facts.specUpdatedAt ?? null;
   else if (stage === 'await-plan-approval') waitingSince = facts.planUpdatedAt ?? null;
   else if (stage === 'await-review' || stage === 'await-deploy-approval') waitingSince = newestMarked(comments, MARKERS[stage]!);
+  else if (stage === 'await-decision' || stage === 'await-ai-review-help') waitingSince = ai?.rec?.at ?? null;
 
   const issueInfo = issueData?.data;
   // Every change drafts a spec and a plan, builds and verifies; only a deploy gate makes the deploy stage happen.
   const needed = new Set<Row>(['spec', 'plan', 'build', 'verify']);
+  if (cfg.aiReview.enabled) needed.add('review');
   if (gates.includes('deploy')) needed.add('deploy');
   const { timeline, current } = buildTimeline({
     commits,
@@ -229,7 +303,8 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     now,
   });
   const issueAuthor = issueInfo?.user?.login ?? null;
-  return {
+  const read = ai === null ? null : reviewOf(ai, facts.aiReview!, comments, o.factoryLogin);
+  const view: ChangeView = {
     pr: n,
     id,
     title: (issueInfo && typeof issueInfo.title === 'string' ? issueInfo.title : null) ?? pr.title,
@@ -250,5 +325,140 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
     current,
     owner: issueAuthor ?? pr.user?.login ?? null,
     lastRunAt: run?.run_started_at && !Number.isNaN(Date.parse(run.run_started_at)) ? run.run_started_at : null,
+    ...(read?.review ? { review: read.review } : {}),
+  };
+  return { view, reviewText: read?.text ?? null };
+}
+
+/** What the AI reviewer left at the head, and the line comments of the pull request. */
+interface AiRead {
+  rec: ReviewRecord | null;
+  replies: Replies;
+  decisions: Decisions;
+  lineComments: RawReviewComment[];
+}
+
+async function readAi(c: ReadClient, base: string, n: number, file: (name: string) => Promise<unknown>): Promise<AiRead> {
+  const [rec, replies, decisions, lineComments] = await Promise.all([
+    file(REVIEW_RECORD),
+    file(REPLIES_RECORD),
+    file(DECISIONS_RECORD),
+    c.getAll<RawReviewComment>(`${base}/pulls/${n}/comments`).catch(refused([] as RawReviewComment[])),
+  ]);
+  // A corrupt replies or decisions record reads as empty, as in src/gates/facts.ts: it can never make a review green.
+  return {
+    rec: parseReviewRecord(rec),
+    replies: (replies === undefined ? null : parseIdMap(replies, replyEntry)) ?? {},
+    decisions: (decisions === undefined ? null : parseIdMap(decisions, decisionEntry)) ?? {},
+    lineComments,
+  };
+}
+
+/** The AI reviewer's facts as the CLI derives them, with the override label read from the label events. */
+function aiFacts(ai: AiRead, code: string | null, labelEvents: LabelEvent[]): AiReviewFacts {
+  const out = aiReviewFactsOf(ai.rec, ai.replies, ai.decisions, code ?? undefined);
+  // A person's /factory (resume) is not read: it starts a run, which the card shows as the agent at work.
+  if (ai.rec !== null && out.reviewedCode) out.overridden = overrideAdded(labelEvents, ai.rec.at);
+  return out;
+}
+
+/** The override label is on, and its last add, by a person, came after the record (as src/gates/facts.ts, without the permission check). */
+function overrideAdded(events: LabelEvent[], recAt: string): boolean {
+  const ms = (s: string | undefined): number => Date.parse(s ?? '') || 0;
+  const last = events
+    .map((e, i) => ({ e, i }))
+    .filter(({ e }) => e.label === AI_REVIEW_OVERRIDE)
+    .sort((a, b) => ms(a.e.createdAt) - ms(b.e.createdAt) || (a.e.id ?? 0) - (b.e.id ?? 0) || a.i - b.i)
+    .pop()?.e;
+  return last !== undefined && last.action === 'labeled' && !isBotLogin(last.actor) && Date.parse(last.createdAt ?? '') > Date.parse(recAt);
+}
+
+/** Finding ids as the reviewer's output is validated: plain tokens only (anything else is left off the card). */
+const PLAIN_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+/** The factory's hidden markers (finding, reply, review round, status): `<!-- factory:` and a name. */
+const FACTORY_MARKER = '<!-- factory:';
+const FINDING_MARK = /<!-- factory:finding ([A-Za-z0-9_.-]{1,64}) -->/;
+const REPLY_MARK = /<!-- factory:reply ([A-Za-z0-9_.-]{1,64}) /;
+const DECIDE = /^\/decide ([A-Za-z0-9_.-]{1,64}) /;
+const githubUrl = (u: unknown): u is string => typeof u === 'string' && u.startsWith('https://');
+
+/**
+ * The card's review (counts, severities, `file:line`, states, links) and, apart, its text: finding titles and bodies,
+ * and every pull request comment. A comment is the factory's only when it carries a factory marker AND is by the
+ * workflow or `factoryLogin`: a marker from anyone else is a person's comment and links nothing.
+ */
+function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[], factoryLogin: string | undefined):
+  { review: ReviewView | null; text: ReviewText } {
+  const rec = ai.rec;
+  const all: Finding[] = rec === null ? [] : [...rec.findings, ...rec.bodyOnly].filter((f) => PLAIN_ID.test(f.id));
+  const ids = new Set(all.map((f) => f.id));
+  const trusted = (login: string): boolean =>
+    login === WORKFLOW_BOT || (factoryLogin !== undefined && factoryLogin !== '' && login.toLowerCase() === factoryLogin.toLowerCase());
+  const isFactory = (body: string, login: string): boolean => body.includes(FACTORY_MARKER) && trusted(login);
+  const markedId = (body: string): string | undefined => {
+    const id = (FINDING_MARK.exec(body) ?? REPLY_MARK.exec(body))?.[1];
+    return id !== undefined && ids.has(id) ? id : undefined;
+  };
+
+  const comments: ReviewComment[] = [];
+  /** The finding each factory line comment is about, by comment id: a reply in its thread is about it too. */
+  const threadOf = new Map<number, string>();
+  /** The factory comment posting each finding (the earliest). */
+  const postOf = new Map<string, { at: string; url: string }>();
+  const add = (raw: { id?: number; body?: string; created_at: string; user?: Login; html_url?: string }, inReplyTo?: number): void => {
+    const body = typeof raw.body === 'string' ? raw.body : '';
+    const author = raw.user?.login ?? '';
+    if (typeof raw.id !== 'number' || !githubUrl(raw.html_url) || Number.isNaN(Date.parse(raw.created_at))) return;
+    const kind = isFactory(body, author) ? 'factory' : 'person';
+    let findingId: string | undefined;
+    if (kind === 'factory') {
+      findingId = markedId(body);
+      const posted = FINDING_MARK.exec(body)?.[1];
+      if (findingId !== undefined && posted === findingId) {
+        const had = postOf.get(findingId);
+        if (had === undefined || Date.parse(raw.created_at) < Date.parse(had.at)) postOf.set(findingId, { at: raw.created_at, url: raw.html_url });
+      }
+    } else if (inReplyTo !== undefined) {
+      findingId = threadOf.get(inReplyTo);
+    } else {
+      const id = DECIDE.exec(body)?.[1];
+      findingId = id !== undefined && ids.has(id) ? id : undefined;
+    }
+    if (kind === 'factory' && findingId !== undefined && inReplyTo === undefined) threadOf.set(raw.id, findingId);
+    comments.push({ id: raw.id, author, at: raw.created_at, body, kind, url: raw.html_url, ...(findingId === undefined ? {} : { findingId }) });
+  };
+  // Thread roots before their replies, so a reply finds the finding of its root.
+  const lines = [...ai.lineComments].sort((a, b) => Number(a.in_reply_to_id !== undefined) - Number(b.in_reply_to_id !== undefined));
+  for (const m of lines) add(m, m.in_reply_to_id);
+  for (const m of issueComments) add(m);
+  comments.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id);
+
+  const text: ReviewText = { findings: Object.fromEntries(all.map((f) => [f.id, { title: f.title, body: f.body }])), comments };
+  if (rec === null) return { review: null, text };
+
+  const answered = answeredIds(ai.decisions, all);
+  const firstOpen = (f: Finding): number => rec.history.find((h) => h.open.includes(fingerprint(f)))?.round ?? rec.round;
+  const items: ReviewView['items'] = all.map((f) => {
+    const url = postOf.get(f.id)?.url;
+    return {
+      id: f.id,
+      severity: f.severity,
+      file: f.file,
+      ...(f.line === undefined ? {} : { line: f.line }),
+      state: f.severity === 'decision' ? (answered.has(f.id) ? 'decided' : 'waiting') : f.status,
+      round: firstOpen(f),
+      ...(url === undefined ? {} : { url }),
+    };
+  });
+  const open = (s: Severity): number => items.filter((i) => i.severity === s && i.state === 'open').length;
+  return {
+    review: {
+      round: rec.round,
+      green: facts.green,
+      counts: { high: open('high'), medium: open('medium'), low: open('low'), decision: items.filter((i) => i.state === 'waiting').length },
+      e2e: { passed: rec.e2e.passed, failed: rec.e2e.failed },
+      items,
+    },
+    text,
   };
 }
