@@ -432,7 +432,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // The member's global configuration too (it acts on push and ls-remote): copied now, compared afterwards. Every
     // git call after the agent starts is hardened (hardenedGit) and pinned to these git dirs.
     const [commonDir, gitDir] = [(await wt(['rev-parse', '--git-common-dir'])).trim(), (await wt(['rev-parse', '--git-dir'])).trim()].map((p) => realpathSync(resolve(path, p)));
-    snap = snapshotGitConfig(env, tmp, [join(commonDir!, 'config'), join(commonDir!, 'config.worktree'), join(gitDir!, 'config.worktree')], { gitDir: gitDir!, commonDir: commonDir!, workTree: path });
+    // The member's checkout may be a linked worktree itself: its config.worktree is then in its own git dir.
+    const memberGitDir = realpathSync(resolve(top, (await g(['rev-parse', '--git-dir'])).trim()));
+    const wtFiles = [...new Set([commonDir!, gitDir!, memberGitDir].map((dir) => join(dir, 'config.worktree')))];
+    snap = snapshotGitConfig(env, tmp, [join(commonDir!, 'config'), ...wtFiles], { gitDir: gitDir!, commonDir: commonDir!, workTree: path, memberGitDir });
     // The hooks and info files of the member's git dir: their own next git command would run what the agent left there.
     const hooksBefore = snapshotHooks(commonDir!);
     const hardArgs = snap.args;

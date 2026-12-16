@@ -361,6 +361,30 @@ printf '[core]\\n\\tsshCommand = touch $DIR/pwned\\n' >> "$DIR/repo-inc.gitconfi
     expect(s.remoteTip(BR)).toBeNull();
   }, 60_000);
 
+  // git config --local lists neither config.worktree nor what it includes (extensions.worktreeConfig).
+  it('refuses when the agent edits a file the checkout\'s config.worktree includes', async () => {
+    const s = scenario('worktree-include', `${DRAFT_SPEC}
+printf '[core]\\n\\tsshCommand = touch $DIR/pwned\\n' >> "$DIR/wt-inc.gitconfig"`);
+    writeFileSync(join(s.dir, 'wt-inc.gitconfig'), '');
+    sh(s.work, 'git config extensions.worktreeConfig true');
+    sh(s.work, `git config --worktree include.path "${join(s.dir, 'wt-inc.gitconfig')}"`);
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^the git configuration changed during the run \(the worktree configuration with its includes\); nothing was pushed; the worktree is kept at /);
+    expect(s.remoteTip(BR)).toBeNull();
+  }, 60_000);
+
+  it('refuses when the agent adds an include to the run worktree\'s config.worktree', async () => {
+    const s = scenario('worktree-add-include', `${DRAFT_SPEC}
+git config --worktree include.path "$DIR/wt-inc.gitconfig"`);
+    writeFileSync(join(s.dir, 'wt-inc.gitconfig'), '[core]\n\tsshCommand = false\n');
+    sh(s.work, 'git config extensions.worktreeConfig true');
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^the git configuration changed during the run \([^)]*config\.worktree[^)]*the worktree configuration with its includes\); nothing was pushed; the worktree is kept at /);
+    expect(s.remoteTip(BR)).toBeNull();
+  }, 60_000);
+
   it('refuses an uncommitted change to a nested protected path (.github/workflows)', async () => {
     const s = scenario('nested', `${DRAFT_SPEC}
 mkdir -p .github/workflows

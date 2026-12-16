@@ -25,6 +25,8 @@ export interface GitPins {
   gitDir: string;
   commonDir: string;
   workTree: string;
+  /** The git dir of the member's checkout, whose config.worktree the calls made there read. */
+  memberGitDir?: string;
 }
 
 export interface GitSnapshot {
@@ -43,6 +45,9 @@ export interface GitSnapshot {
   memberEnv: NodeJS.ProcessEnv;
   globalList: string;
   repoList: string;
+  /** The worktree configurations (config.worktree) of the run's worktree and the member's checkout, includes followed. */
+  worktreeList: string;
+  memberGitDir: string | undefined;
 }
 
 const read = (f: string): string => {
@@ -54,7 +59,7 @@ const read = (f: string): string => {
 };
 
 /** `git config <scope> --list --includes -z`, or '' when there is nothing to list. */
-function list(scope: '--global' | '--local', env: NodeJS.ProcessEnv, cwd?: string): string {
+function list(scope: '--global' | '--local' | '--worktree', env: NodeJS.ProcessEnv, cwd?: string): string {
   try {
     return execFileSync('git', [...HARDENED_ARGS, 'config', scope, '--list', '--includes', '-z'], { env, cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 << 20 });
   } catch {
@@ -102,9 +107,20 @@ export function snapshotGitConfig(env: NodeJS.ProcessEnv, tmp: string, repoFiles
     files,
     contents: files.map(read),
     memberEnv: env,
+    memberGitDir: pins.memberGitDir,
     globalList,
     repoList: list('--local', { ...env, ...pinned }, pins.workTree),
+    worktreeList: worktreeList(env, pinned, pins.workTree, pins.memberGitDir),
   };
+}
+
+/**
+ * With extensions.worktreeConfig, git also reads config.worktree, and `--local` lists neither it nor what it includes:
+ * so it is listed on its own, for the run's worktree and for the member's checkout (empty when the extension is off).
+ */
+function worktreeList(env: NodeJS.ProcessEnv, pinned: Record<string, string | undefined>, workTree: string | undefined, memberGitDir: string | undefined): string {
+  const member = memberGitDir === undefined ? '' : list('--worktree', { ...env, GIT_DIR: memberGitDir });
+  return `${list('--worktree', { ...env, ...pinned }, workTree)}\0\0${member}`;
 }
 
 /** What changed since the snapshot: config files, or the global or repository configuration with its includes. */
@@ -113,6 +129,7 @@ export function changedConfig(s: GitSnapshot): string[] {
   const pinned = { GIT_DIR: s.env['GIT_DIR'], GIT_COMMON_DIR: s.env['GIT_COMMON_DIR'], GIT_WORK_TREE: s.env['GIT_WORK_TREE'] };
   if (list('--global', { ...s.memberEnv, ...pinned }, s.env['GIT_WORK_TREE']) !== s.globalList) out.push('the global configuration with its includes');
   if (list('--local', { ...s.memberEnv, ...pinned }, s.env['GIT_WORK_TREE']) !== s.repoList) out.push('the repository configuration with its includes');
+  if (worktreeList(s.memberEnv, pinned, s.env['GIT_WORK_TREE'], s.memberGitDir) !== s.worktreeList) out.push('the worktree configuration with its includes');
   return out;
 }
 

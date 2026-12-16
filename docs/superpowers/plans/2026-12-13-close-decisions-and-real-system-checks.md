@@ -73,7 +73,7 @@ Every test that calls a model now needs its key stored again first.
 | T8: the client's CI does not start on the factory's pull request | documented limit; a person closes and reopens it |
 | When a run stops before a pull request exists, the reason reaches only the Actions log (seen in k2) | fixed (2026-12-16, branch `defects`): the reason goes to the ticket issue (`<!-- factory:stopped -->`); tested offline, not yet seen on GitHub |
 | Status app: a stale high-tier review can show past review; one unreadable closed pull request blocks the history figures | open, low (rulings 28, 31 of the status-app build). The "waiting for a local run shows as agent working" defect is fixed by the live board |
-| Local runs: a CI agent's own bot comment could pose as a stamp record if the change is later switched to local; includes inside `config.worktree` are not compared | open, low (parked in the local-runs build) |
+| Local runs: a CI agent's own bot comment could pose as a stamp record if the change is later switched to local; includes inside `config.worktree` are not compared | fixed offline (2026-12-16, branch `defects`): a stamp record counts only when a factory commit on the branch holds its blobs; `config.worktree` and its includes (the run worktree's and the member checkout's) are compared |
 | Local Claude runs pass `--setting-sources project --strict-mcp-config`, confirmed only on Claude Code 2.1.319 | open; older versions refuse to run |
 
 ### Pending: owner actions and leftovers

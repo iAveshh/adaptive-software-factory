@@ -269,7 +269,7 @@ After the run the factory pushes nothing, and keeps the worktree, when:
 
 - a protected path changed (committed or not);
 - the branch changed on GitHub during the run;
-- the git configuration, includes, replace refs or grafts changed;
+- the git configuration (`config.worktree` too), includes, replace refs or grafts changed;
 - the hooks or info files of your git directory changed (inspect them before your next git command);
 - a verification line was forged in a commit;
 - an agent commit added or changed a record only CI writes (`test-output.txt`, `test-result.json`, `deploy.json`);

@@ -1718,6 +1718,16 @@ stamped_ids() {
   json="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --slurp)" || return 1
   printf '%s' "$json" | node -e 'let p;try{p=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(1)}let s="none none";for(const c of [p].flat(2)){const m=c&&c.user&&c.user.login==="github-actions[bot]"&&typeof c.body==="string"&&/<!-- factory:stamped spec=([0-9a-f]{40}|none) plan=([0-9a-f]{40}|none) -->/.exec(c.body);if(m)s=m[1]+" "+m[2]}process.stdout.write(s)'
 }
+# A CI agent comments with the job token, as github-actions[bot] too, so a record counts only when a factory commit on
+# the branch (committer factory-bot, no Factory-Local-Run) holds exactly its spec and plan blobs: the commit the stamp
+# pushed before posting it. A record the agent made up names blobs no such commit holds, and is ignored.
+stamp_backed() {
+  local c
+  for c in $(fgit log --format=%H --committer='^factory-bot <factory-bot@users\\.noreply\\.github\\.com>' --invert-grep --grep='^Factory-Local-Run:' refs/remotes/tip 2> /dev/null); do
+    [ "$(fgit rev-parse -q --verify "$c:$EV/spec.md" 2> /dev/null || echo none) $(fgit rev-parse -q --verify "$c:$EV/plan.md" 2> /dev/null || echo none)" != "$1 $2" ] || return 0
+  done
+  return 1
+}
 # Before facts, one trusted empty commit when needed, made and pushed like persist_evidence's (factory-bot, the real
 # date, a lease on the tip it read; the workspace is moved to it):
 # STAMP (by content, never by push range: GitHub cancels a pending run when a later push arrives): spec.md / plan.md
@@ -1736,6 +1746,10 @@ local_records() {
     [ -n "$tip" ] || return 0
     fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
     [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
+    if [ "$rs $rp" != "none none" ] && ! stamp_backed "$rs" "$rp"; then
+      echo "::warning::a stamp record names blobs no factory commit on factory/$ID holds; it is ignored"
+      rs=none rp=none
+    fi
     bs="$(fgit rev-parse -q --verify "refs/remotes/tip:$EV/spec.md" 2> /dev/null || echo none)"
     bp="$(fgit rev-parse -q --verify "refs/remotes/tip:$EV/plan.md" 2> /dev/null || echo none)"
     names=""
