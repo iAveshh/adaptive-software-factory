@@ -158,6 +158,27 @@ export const factoryConfigSchema = z.strictObject({
   thirdParty: z.array(thirdPartyEntry).default([]),
   /** Optional Jira: when set, specs, pull requests and tickets carry an id of this project. */
   jira: z.strictObject({ projectKey: z.string().regex(/^[A-Z][A-Z0-9_]{1,9}$/, 'must be a Jira project key such as ABC (capitals, digits or _, 2 to 10 characters)') }).optional(),
+  /**
+   * The AI pull-request reviewer. Off by default. Values that validate-config checks (ready host, empty check, timeout)
+   * are accepted here and reported by validateConfigProblems so the message names the field.
+   */
+  aiReview: z
+    .strictObject({
+      enabled: z.boolean().default(false),
+      depth: z.enum(['balanced', 'thorough']).default('balanced'),
+      model: modelId.optional(),
+      e2e: z
+        .strictObject({
+          start: z.string().optional(),
+          ready: z.string().optional(),
+          readyTimeoutSeconds: z.number().int().default(120),
+          use: z.array(z.enum(['api', 'browser'])).default([]),
+          command: z.string().optional(),
+        })
+        .optional(),
+      rules: z.array(z.strictObject({ paths: z.array(z.string()), check: z.string() })).default([]),
+    })
+    .prefault({}),
 }).superRefine((c, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
   const keepOutOfDeploy = (a: Pick<AgentEntry, 'harness' | 'auth' | 'secret'>): void => {

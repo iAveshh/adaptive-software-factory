@@ -15,6 +15,11 @@ export { loadCoreBundle } from './bundle.js';
  */
 export const IMPLEMENTED_HARNESSES = ['claude-code', 'copilot', 'opencode'] as const satisfies readonly Harness[];
 
+/** Whether the reviewer's HTTP tool use can be limited to the `ready` host (needed for `aiReview.e2e.use: [api]`). */
+export function reviewerCanLimitHttp(h: Harness): boolean {
+  return h === 'claude-code' || h === 'copilot' || h === 'opencode';
+}
+
 export function getAdapter(id: Harness): HarnessAdapter {
   if (id === 'claude-code') return claudeCodeAdapter;
   if (id === 'copilot') return copilotAdapter;

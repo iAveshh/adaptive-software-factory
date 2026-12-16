@@ -1,7 +1,8 @@
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
-import type { FactoryConfig } from '../config/schema.js';
+import type { FactoryConfig, Harness } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
+import { reviewerCanLimitHttp } from '../harness/index.js';
 import { spawnRunner } from './runner.js';
 import { checkRegistry } from '../third-party/registry.js';
 import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
@@ -17,7 +18,34 @@ export function configProblems(cfg: FactoryConfig): string[] {
 
 /** Everything validate-config checks beyond the schema; `now` is injectable so tests never depend on the wall clock. */
 export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date()): string[] {
-  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg)];
+  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg)];
+}
+
+/** aiReview checks beyond the schema (only when the reviewer is enabled). */
+export function aiReviewProblems(cfg: FactoryConfig): string[] {
+  const r = cfg.aiReview;
+  if (!r.enabled) return [];
+  const out: string[] = [];
+  r.rules.forEach((rule, i) => {
+    if (rule.check.trim() === '') out.push(`aiReview.rules[${i}].check: must not be empty`);
+    if (rule.paths.length === 0 || rule.paths.some((p) => p.trim() === '')) out.push(`aiReview.rules[${i}].paths: needs at least one non-empty glob`);
+  });
+  const e = r.e2e;
+  if (e === undefined) return out;
+  if (e.ready !== undefined && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(e.ready)) {
+    out.push('aiReview.e2e.ready: must be an http://localhost or http://127.0.0.1 URL');
+  }
+  if (!Number.isInteger(e.readyTimeoutSeconds) || e.readyTimeoutSeconds < 1) out.push('aiReview.e2e.readyTimeoutSeconds: must be a positive whole number');
+  if (e.use.length > 0 && (e.start === undefined || e.start.trim() === '')) out.push('aiReview.e2e.use: browser or api needs aiReview.e2e.start');
+  if (e.use.includes('api')) {
+    const harnesses = new Set<Harness>(cfg.localHarnesses);
+    if (cfg.harness !== undefined) harnesses.add(cfg.harness);
+    for (const a of cfg.agents ?? []) harnesses.add(a.harness);
+    for (const h of harnesses) {
+      if (!reviewerCanLimitHttp(h)) out.push(`aiReview.e2e.use: api needs a harness that can limit HTTP to the ready host; ${h} cannot`);
+    }
+  }
+  return out;
 }
 
 export async function validateConfig(argv: string[]): Promise<number> {
