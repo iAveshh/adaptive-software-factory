@@ -2,7 +2,7 @@ import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
 import type { FactoryConfig, Harness } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
-import { reviewerCanLimitHttp } from '../harness/index.js';
+import { REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
 import { spawnRunner } from './runner.js';
 import { checkRegistry } from '../third-party/registry.js';
 import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
@@ -26,6 +26,14 @@ export function aiReviewProblems(cfg: FactoryConfig): string[] {
   const r = cfg.aiReview;
   if (!r.enabled) return [];
   const out: string[] = [];
+  // The reviewer runs on the CI agent's harness and on each local harness: every one must be able to hold the reviewer
+  // to its allowance (REVIEWER_HARNESSES), whatever aiReview.e2e allows.
+  const harnesses = new Set<Harness>(cfg.localHarnesses);
+  if (cfg.harness !== undefined) harnesses.add(cfg.harness);
+  for (const a of cfg.agents ?? []) harnesses.add(a.harness);
+  for (const h of harnesses) {
+    if (!reviewerCanLimitHttp(h)) out.push(`aiReview.enabled: the AI reviewer needs a harness that can hold it to its allowance (${REVIEWER_HARNESSES.join(', ')}); ${h} cannot`);
+  }
   r.rules.forEach((rule, i) => {
     if (rule.check.trim() === '') out.push(`aiReview.rules[${i}].check: must not be empty`);
     if (rule.paths.length === 0 || rule.paths.some((p) => p.trim() === '')) out.push(`aiReview.rules[${i}].paths: needs at least one non-empty glob`);
@@ -37,14 +45,6 @@ export function aiReviewProblems(cfg: FactoryConfig): string[] {
   }
   if (!Number.isInteger(e.readyTimeoutSeconds) || e.readyTimeoutSeconds < 1) out.push('aiReview.e2e.readyTimeoutSeconds: must be a positive whole number');
   if (e.use.length > 0 && (e.start === undefined || e.start.trim() === '')) out.push('aiReview.e2e.use: browser or api needs aiReview.e2e.start');
-  if (e.use.includes('api')) {
-    const harnesses = new Set<Harness>(cfg.localHarnesses);
-    if (cfg.harness !== undefined) harnesses.add(cfg.harness);
-    for (const a of cfg.agents ?? []) harnesses.add(a.harness);
-    for (const h of harnesses) {
-      if (!reviewerCanLimitHttp(h)) out.push(`aiReview.e2e.use: api needs a harness that can limit HTTP to the ready host; ${h} cannot`);
-    }
-  }
   return out;
 }
 

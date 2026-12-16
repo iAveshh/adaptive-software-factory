@@ -320,6 +320,16 @@ describe('aiReview config', () => {
     expect(validateConfigProblems(withAi({ enabled: false, e2e: { ready: 'http://example.com' } }))).toEqual([]);
   });
 
+  it('refuses the reviewer when the CI agent or any local harness cannot hold it to its allowance, whatever e2e allows', async () => {
+    const { validateConfigProblems } = await import('../src/cli/stage.js');
+    const problems = (mutate: (o: Obj) => void) => validateConfigProblems(withAi({ enabled: true }, mutate));
+    expect(problems(() => {})).toEqual([]);
+    expect(problems((o) => { o.localHarnesses = ['claude-code']; })).toEqual([]);
+    expect(problems((o) => { delete o.agents; o.harness = 'copilot'; o.harnessVersion = '1.2.3'; }).join()).toMatch(/aiReview.enabled: .*claude-code.*; copilot cannot/);
+    expect(problems((o) => { o.localHarnesses = ['claude-code', 'copilot']; }).join()).toMatch(/copilot cannot/);
+    expect(validateConfigProblems(withAi({ enabled: false }, (o) => { o.localHarnesses = ['copilot']; }))).toEqual([]);
+  });
+
   it('reviewerCanLimitHttp', async () => {
     const { reviewerCanLimitHttp } = await import('../src/harness/index.js');
     expect(['claude-code', 'copilot', 'opencode'].map((h) => reviewerCanLimitHttp(h as never))).toEqual([true, false, false]);
