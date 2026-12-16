@@ -652,6 +652,15 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(s.run('run')).toBe(0);
       expect(readFileSync(s.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_CHANGE_ID=issue-1');
       expect(logOf(s)).toContain('cli review restart --change issue-1 --count');
+      // Input change=issue-7 resolves to factory/issue-7, checked out from origin (the run itself is on the default branch).
+      const seven = scenario('ai-dispatch-7', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision', EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: 'issue-7', ISSUE_NUMBER: '' },
+        { wf: wfAi, setup: 'git switch -q -c factory/issue-7 && echo s > seven.txt && git add seven.txt && git commit -qm seven && git push -q origin factory/issue-7 && git switch -q main && git branch -q -D factory/issue-7' });
+      expect(seven.run('run')).toBe(0);
+      const env7 = readFileSync(seven.env['GITHUB_ENV']!, 'utf8');
+      expect(env7).toContain('FACTORY_CHANGE_ID=issue-7');
+      expect(env7).toContain('FACTORY_BRANCH=factory/issue-7');
+      expect(sh(seven.work, 'git symbolic-ref --short HEAD')).toBe('factory/issue-7');
+      expect(existsSync(join(seven.work, 'seven.txt'))).toBe(true);
       const bad = scenario('ai-dispatch-bad', 'fake', REVIEWER, { STAGES: 'await-decision', EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: '../x', ISSUE_NUMBER: '' }, { preBranch: true, wf: wfAi });
       expect(bad.run('run')).toBe(0);
       expect(readFileSync(bad.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_SKIP=1');

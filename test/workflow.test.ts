@@ -1246,6 +1246,8 @@ describe('AI review in the workflow', () => {
     expect(step['run']).toContain('factory-trusted.mjs review restart');
     expect(step['env']['JOB_OUTCOME']).toBe('${{ needs.run.result }}');
     expect(step['env']['GH_TOKEN']).toBe('${{ github.token }}');
+    expect(step['env']['DEFAULT_BRANCH']).toBe('${{ github.event.repository.default_branch }}');
+    expect(step['run']).toContain('--ref "$DEFAULT_BRANCH"');
     for (const [job, j] of Object.entries(on['jobs'] as Obj)) {
       if (job !== 'restart') expect(JSON.stringify(j['permissions'] ?? {}), job).not.toContain('"actions":"write"');
     }

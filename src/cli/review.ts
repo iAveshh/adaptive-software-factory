@@ -261,16 +261,16 @@ const intFlag = (v: Record<string, unknown>, name: string): number => {
 
 /**
  * `factory review restart`: the self-restart of the review loop.
- * - `--change id --stage s --outcome success|failure|cancelled --iterations-used n --max-iterations m [--out-of-time yes|no]`
+ * - `--change id --stage s --outcome success|failure|cancelled --iterations-used n --max-iterations m [--out-of-time yes|no] [--ref branch]`
  *   (the restart job, which alone has `actions: write`): when `shouldRestart` says so, starts the next run with
- *   `gh workflow run factory.yml -f change=<id> --ref factory/<id>`. Prints what it decided.
+ *   `gh workflow run factory.yml -f change=<id> --ref <default branch>` (`--ref`, else codeHost.defaultBranch). Prints what it decided.
  * - `--change id --count` (the run job of a dispatched run): adds one to `restarts` in ai-review.json, when there is one.
  * `run` is for tests.
  */
 export async function reviewRestart(argv: string[], run: (args: string[]) => ReturnType<CommandRunner> = (a) => spawnRunner('gh', a)): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, count: { type: 'boolean' }, stage: { type: 'string' }, outcome: { type: 'string' },
-    'iterations-used': { type: 'string' }, 'max-iterations': { type: 'string' }, 'out-of-time': { type: 'string' },
+    'iterations-used': { type: 'string' }, 'max-iterations': { type: 'string' }, 'out-of-time': { type: 'string' }, ref: { type: 'string' },
   });
   const folder = folderFor(v);
   if (v['count'] === true) {
@@ -291,17 +291,21 @@ export async function reviewRestart(argv: string[], run: (args: string[]) => Ret
   if (outcome !== 'success' && outcome !== 'failure' && outcome !== 'cancelled') throw new UsageError('--outcome must be success, failure or cancelled');
   const ot = v['out-of-time'] ?? 'no';
   if (ot !== 'yes' && ot !== 'no') throw new UsageError('--out-of-time must be yes or no');
+  const cfg = config(v);
+  // The default branch the workflow runs from: --ref (the event's default branch), else codeHost.defaultBranch.
+  const ref = typeof v['ref'] === 'string' && v['ref'] !== '' ? v['ref'] : cfg.codeHost.defaultBranch;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(ref) || ref.includes('..')) throw new UsageError('--ref must be a branch name');
   const restart = shouldRestart({
-    stage: stage as Stage, jobOutcome: outcome as JobOutcome, aiReviewEnabled: config(v).aiReview.enabled,
+    stage: stage as Stage, jobOutcome: outcome as JobOutcome, aiReviewEnabled: cfg.aiReview.enabled,
     iterationsUsed: intFlag(v, 'iterations-used'), maxIterations: intFlag(v, 'max-iterations'), outOfTime: ot === 'yes',
   });
   if (!restart) {
     process.stdout.write('no restart\n');
     return 0;
   }
-  const r = await run(dispatchArgs(folder.changeId));
+  const r = await run(dispatchArgs(folder.changeId, ref));
   if (r.exitCode !== 0) throw new Blocked('could not start the next run (gh workflow run failed)', ['could not start the next run (gh workflow run failed)']);
-  process.stdout.write(`restarted: factory.yml on factory/${folder.changeId}\n`);
+  process.stdout.write(`restarted: factory.yml from ${ref} for change ${folder.changeId}\n`);
   return 0;
 }
 

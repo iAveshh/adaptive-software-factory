@@ -268,7 +268,8 @@ const TRUSTED_ENV = (): Record<string, string> => ({
 /**
  * The restart job (aiReview on): after the run job, whatever its result, when the loop stopped inside an open AI review
  * round. The ONLY job with actions: write, and its only step besides the trusted setup is `factory review restart`,
- * which decides (shouldRestart, with the run job's result) and dispatches the next run on factory/<id>. No secret, no
+ * which decides (shouldRestart, with the run job's result) and dispatches the next run from the default branch with
+ * the change id as its input. No secret, no
  * PR code runs.
  */
 function restartJob(config: FactoryConfig): Record<string, unknown> {
@@ -288,7 +289,8 @@ function restartJob(config: FactoryConfig): Record<string, unknown> {
       {
         id: 'restart', name: 'Start the next run of the AI review (trusted)',
         env: {
-          GH_TOKEN: '${{ github.token }}', JOB_OUTCOME: '${{ needs.run.result }}', CHANGE: '${{ needs.run.outputs.change }}',
+          GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
+          JOB_OUTCOME: '${{ needs.run.result }}', CHANGE: '${{ needs.run.outputs.change }}',
           AI_STAGE: '${{ needs.run.outputs.ai_stage }}', ITERATIONS: '${{ needs.run.outputs.iterations }}', OUT_OF_TIME: '${{ needs.run.outputs.out_of_time }}',
         },
         run: RESTART_SCRIPT,

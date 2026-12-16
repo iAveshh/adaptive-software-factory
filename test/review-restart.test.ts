@@ -34,7 +34,7 @@ describe('shouldRestart', () => {
     expect(shouldRestart({ ...base, aiReviewEnabled: false, outOfTime: true })).toBe(false);
   });
   it('dispatches factory.yml on the change branch with the change input', () => {
-    expect(dispatchArgs('issue-7')).toEqual(['workflow', 'run', 'factory.yml', '-f', 'change=issue-7', '--ref', 'factory/issue-7']);
+    expect(dispatchArgs('issue-7', 'main')).toEqual(['workflow', 'run', 'factory.yml', '-f', 'change=issue-7', '--ref', 'main']);
   });
 });
 
@@ -64,7 +64,11 @@ describe('factory review restart', () => {
     const calls: string[][] = [];
     const run = async (a: string[]) => { calls.push(a); return { stdout: '', exitCode: 0 }; };
     expect(await reviewRestart(args(), run)).toBe(0);
-    expect(calls).toEqual([['workflow', 'run', 'factory.yml', '-f', `change=${ID}`, '--ref', `factory/${ID}`]]);
+    // From codeHost.defaultBranch, never the change branch.
+    expect(calls).toEqual([['workflow', 'run', 'factory.yml', '-f', `change=${ID}`, '--ref', 'main']]);
+    calls.length = 0;
+    expect(await reviewRestart([...args(), '--ref', 'trunk'], run)).toBe(0);
+    expect(calls).toEqual([['workflow', 'run', 'factory.yml', '-f', `change=${ID}`, '--ref', 'trunk']]);
     for (const over of <Record<string, string>[]>[{ outcome: 'failure' }, { outcome: 'cancelled' }, { stage: 'await-decision' }, { 'iterations-used': '2' }]) {
       calls.length = 0;
       expect(await reviewRestart(args(over), run), JSON.stringify(over)).toBe(0);
@@ -80,7 +84,7 @@ describe('factory review restart', () => {
 
   it('fails when the dispatch fails, and refuses bad input', async () => {
     await expect(reviewRestart(args(), async () => ({ stdout: '', exitCode: 1 }))).rejects.toThrow(/gh workflow run failed/);
-    for (const over of <Record<string, string>[]>[{ change: '../x' }, { stage: 'nope' }, { outcome: 'skipped' }, { 'iterations-used': 'x' }, { 'out-of-time': 'maybe' }]) {
+    for (const over of <Record<string, string>[]>[{ change: '../x' }, { stage: 'nope' }, { outcome: 'skipped' }, { 'iterations-used': 'x' }, { 'out-of-time': 'maybe' }, { ref: '../main' }]) {
       expect(await main(['review', 'restart', ...args(over)]), JSON.stringify(over)).toBe(2);
     }
   });

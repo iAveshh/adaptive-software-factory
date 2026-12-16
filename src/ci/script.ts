@@ -242,8 +242,8 @@ export const RESOLVE_SCRIPT = resolveScript(false);
 
 /**
  * `dispatch` (aiReview on): also a workflow_dispatch run (the restart job's), whose change id comes from its `change`
- * input (env DISPATCH_CHANGE) and whose branch must exist. Its checkout already has the local branch factory/<id>, so
- * the branch is (re)created with switch -C.
+ * input (env DISPATCH_CHANGE) and whose branch must exist. The run is dispatched on the default branch, so the
+ * workflow file is the default branch's; switch -C also copes with a person dispatching on factory/<id> itself.
  */
 export function resolveScript(dispatch: boolean): string {
   return `set -euo pipefail
@@ -378,12 +378,12 @@ fi
 /**
  * Step `restart` of the restart job (aiReview on; the only step with actions: write): the trusted CLI decides with
  * shouldRestart from the run job's outcome and outputs, and starts the next run with gh workflow run when it says so.
- * env: GH_TOKEN, CHANGE, AI_STAGE, ITERATIONS, OUT_OF_TIME, JOB_OUTCOME (all from needs.run).
+ * env: GH_TOKEN, DEFAULT_BRANCH (the dispatch ref), CHANGE, AI_STAGE, ITERATIONS, OUT_OF_TIME, JOB_OUTCOME (from needs.run).
  */
 export const RESTART_SCRIPT = `set -euo pipefail
 ${TRUSTED_TOOLS}export GH_REPO="$GITHUB_REPOSITORY"
 export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
-${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUTCOME" --iterations-used "$ITERATIONS" --max-iterations 6 --out-of-time "$OUT_OF_TIME" --config "$RUNNER_TEMP/factory.yaml"
+${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUTCOME" --iterations-used "$ITERATIONS" --max-iterations 6 --out-of-time "$OUT_OF_TIME" --ref "$DEFAULT_BRANCH" --config "$RUNNER_TEMP/factory.yaml"
 `;
 
 /** The Playwright the reviewer's screenshots use (aiReview.e2e.use: browser), installed outside the repository. UNVERIFIED(pw-version): pick the release the client tested. */

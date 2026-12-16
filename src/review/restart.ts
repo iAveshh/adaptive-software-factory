@@ -16,7 +16,10 @@ export function shouldRestart(o: {
   return o.iterationsUsed >= o.maxIterations || o.outOfTime === true;
 }
 
-/** `gh` arguments of the restart: the factory workflow on the change's branch, with the change id as its input. */
-export function dispatchArgs(change: string): string[] {
-  return ['workflow', 'run', 'factory.yml', '-f', `change=${change}`, '--ref', `factory/${change}`];
+/**
+ * `gh` arguments of the restart: the factory workflow from the DEFAULT branch (`ref`), so the restarted run's workflow
+ * file always comes from the protected default branch; the change id travels only in the `change` input.
+ */
+export function dispatchArgs(change: string, ref: string): string[] {
+  return ['workflow', 'run', 'factory.yml', '-f', `change=${change}`, '--ref', ref];
 }
