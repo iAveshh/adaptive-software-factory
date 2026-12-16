@@ -1629,7 +1629,9 @@ run_harness() {
   TESTED_SIG=""
   TESTS_FAILED=""
   SYNC_FAILED=""
-  if [ "$stage" = build ] || [ "$stage" = verify ]; then
+${format ? `  # Set only by this run's own format step (a skipped step must not inherit an earlier run's commit).
+  FMT_COMMITTED=""
+` : ''}  if [ "$stage" = build ] || [ "$stage" = verify ]; then
     if ! sync_to_pushed; then
       SYNC_FAILED=1
       echo "::warning::the work tree could not be brought to the pushed code"
@@ -1825,7 +1827,8 @@ local_stage() {
   TESTED_SIG=""
   TESTS_FAILED=""
   SYNC_FAILED=""
-  if ! sync_to_pushed; then
+${format ? `  FMT_COMMITTED=""
+` : ''}  if ! sync_to_pushed; then
     comment "Factory stopped: the work tree could not be brought to the code pushed to factory/$ID, so the local $stage run was not tested. Comment /factory to try again."
     return 1
   fi
@@ -2138,7 +2141,9 @@ for i in 1 2 3 4 5 6; do
     if [ "$LRC" -eq 2 ]; then DONE=1; else FAILED=1; fi
     break
   fi
-  if [ "$STAGE" = "$LAST" ]${format ? ' && ! fmt_reverify' : ''}; then
+${format ? `  # The repeat a formatting verify run granted holds for the very next pass only.
+  if [ "$STAGE" != "$LAST" ] && [ "$FMT_AGAIN" = 1 ]; then FMT_AGAIN=used; fi
+` : ''}  if [ "$STAGE" = "$LAST" ]${format ? ' && ! fmt_reverify' : ''}; then
     echo "::error::stage $STAGE repeated without progress"
     node -e '${reportSay(300)}${REPORT_ACTIONS}' "$LAST_RESULT" 2> /dev/null || echo "agent: no readable output"
     comment "Factory stopped: stage $STAGE did not advance after a run."

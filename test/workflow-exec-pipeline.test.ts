@@ -129,7 +129,7 @@ fs.writeFileSync(path.join(__dirname, '..', 'PROBE_ENV_' + process.pid + '.json'
  * The client's formatter (stack.formatCommand: node fmt.js). It formats src/feature.js (a header line, idempotent);
  * ../FMT_MODE adds: fail (exits 2 after writing), wide (also edits test.js, creates src/new.js, deletes deploy.js),
  * evidence (also writes into factory-evidence/), hostile (forges its inputs and keep list, edits test.js), late (formats
- * from its second run on), protected (also edits .claude/settings.json). Its env is the minimal one, so a file is the only way to steer it.
+ * from its second run on), always (changes src/feature.js on every run), protected (also edits .claude/settings.json). Its env is the minimal one, so a file is the only way to steer it.
  */
 const FMT_JS = `const fs = require('fs'), path = require('path');
 const top = path.join(__dirname, '..');
@@ -139,6 +139,8 @@ const f = path.join(__dirname, 'src', 'feature.js');
 // late: formats nothing on its first run (the build), so the verify run's format makes the commit.
 const late = mode === 'late' && fs.readFileSync(path.join(top, 'FMT_RAN'), 'utf8').trim().split('\\n').length <= 1;
 if (!late && fs.existsSync(f) && !fs.readFileSync(f, 'utf8').startsWith('// formatted\\n')) fs.writeFileSync(f, '// formatted\\n' + fs.readFileSync(f, 'utf8'));
+// always: changes the change's file on every run, so every verify run makes a format commit.
+if (mode === 'always') fs.appendFileSync(f, '// run ' + fs.readFileSync(path.join(top, 'FMT_RAN'), 'utf8').trim().split('\\n').length + '\\n');
 if (mode === 'protected') fs.appendFileSync(path.join(__dirname, '.claude', 'settings.json'), ' ');
 if (mode === 'fail') { console.error('fmt: 1 file is not formatted ::error::fake'); process.exit(2); }
 if (mode === 'wide') {
@@ -147,8 +149,8 @@ if (mode === 'wide') {
   fs.unlinkSync(path.join(__dirname, 'deploy.js'));
 }
 if (mode === 'hostile') {
-  // Finds run-format's command line (an ancestor) and adds an out-of-set and a protected file to its changed list and
-  // tree inputs; a detached daemon keeps adding them to the keep list after run-format writes it.
+  // Finds run-format's command line (an ancestor) and adds an out-of-set file (test.js) to its changed-list input; a
+  // detached daemon keeps adding it to the keep list after run-format writes it.
   let args = [];
   for (let pid = process.ppid, i = 0; i < 30 && pid > 1; i++) {
     const a = fs.readFileSync('/proc/' + pid + '/cmdline', 'utf8').split('\\0');
@@ -2208,6 +2210,39 @@ describe('trusted format step (stack.formatCommand)', { timeout: 240_000 }, () =
     expect(git(p, 'log -1 --format=%B refs/heads/factory/issue-1')).toContain(`Factory-Verified-Code: ${p.codeSig(p.tip())}`);
     expect(p.remoteFile('src/feature.js')).toBe('// formatted\nmodule.exports = 1;');
     expect(j3.stage).toBe('deploy');
+  });
+
+  it('a formatter that commits on every verify run: one repeat, then the job stops without a verification', () => {
+    const p = pipeline('fmtalways', { format: true });
+    mode(p, 'always');
+    const j3 = toVerified(p);
+    expect(j3.rc, j3.out).not.toBe(0);
+    expect(j3.out.match(/format: stage verify runs again, on the formatted code/g)).toHaveLength(1);
+    expect(j3.out).toContain('::error::stage verify repeated without progress');
+    expect(readFileSync(p.log, 'utf8').match(/claude stage=verify/g)).toHaveLength(2);
+    expect(git(p, 'log -1 --format=%B refs/heads/factory/issue-1')).toContain('Factory-Verified-Code: none');
+    expect(j3.stage).toBe('');
+  });
+
+  it('a build format commit followed by a verify whose sync fails: neither the format reason nor the repeat', () => {
+    const p = pipeline('fmtsync', { format: true });
+    const at = '    if ! sync_to_pushed; then\n      SYNC_FAILED=1';
+    expect(p.job('run', ISSUE).rc).toBe(0);
+    p.approve('spec');
+    expect(p.job('run', LABELED).rc).toBe(0);
+    p.approve('plan');
+    const r = p.job('run', LABELED, {}, (run) => { expect(run).toContain(at); return run.replace(at, '    if [ "$stage" = verify ] || ! sync_to_pushed; then\n      SYNC_FAILED=1'); });
+    // Build formatted and committed; the verify run's sync failed, so its format step never ran.
+    expect(formatCommits(p)).toHaveLength(1);
+    expect(r.out).toContain('::warning::the work tree could not be brought to the pushed code');
+    expect(r.out).not.toContain('format: a format commit was made after the verify run reviewed the code');
+    expect(r.out).not.toContain('format: stage verify runs again');
+    const comments = p.gh()['comments'] as string[];
+    expect(comments.some((c) => c.includes("the factory's format step committed formatting changes"))).toBe(false);
+    // No repeat was granted: one verify agent run (the work tree was still the pushed code, so it may verify).
+    expect(readFileSync(p.log, 'utf8').match(/claude stage=verify/g)).toHaveLength(1);
+    expect(r.rc === 0 ? r.stage : 'stopped').toMatch(/^(deploy|stopped)$/);
+    if (r.rc !== 0) expect(r.out).toContain('::error::stage verify repeated without progress');
   });
 
   it('a lost lease on the format push: a warning, no format commit then, and the run goes on', () => {

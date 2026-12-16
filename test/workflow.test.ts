@@ -1200,6 +1200,9 @@ describe('trusted format step (stack.formatCommand)', () => {
     // Owner's ruling: a verify run that made a format commit records no verification, and verify may run once more.
     expect(rh).toContain('if [ "$stage" = verify ] && [ -n "$FMT_COMMITTED" ]; then\n      TESTED_SIG=""');
     expect(run).toContain('if [ "$STAGE" = "$LAST" ] && ! fmt_reverify; then');
+    expect(run).toContain('if [ "$STAGE" != "$LAST" ] && [ "$FMT_AGAIN" = 1 ]; then FMT_AGAIN=used; fi');
+    expect(rh.indexOf('FMT_COMMITTED=""')).toBeGreaterThan(rh.indexOf('SYNC_FAILED=""'));
+    expect(rh.indexOf('FMT_COMMITTED=""')).toBeLessThan(rh.indexOf('if ! sync_to_pushed; then'));
     // In the trusted part after a local run: after the pushed-code checks, before tested_code and trusted_tests.
     if (!run.includes('\nlocal_stage() {\n')) return;
     const ls = fn(run, 'local_stage');
