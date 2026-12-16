@@ -12,7 +12,7 @@
 
 ## Status on 2026-12-16
 
-`main` is pushed up to 6aebc54. Branch `defects` (1320e3d, not yet merged into `main`) fixes the open defects below except T14 and T8; offline suite without the pipeline file 1501/1501, pipeline file run in groups 86/86 plus the new revocation test.
+`main` is pushed with the `defects` branch merged (2026-12-16), which fixes the open defects below except T14 and T8; offline suite without the pipeline file 1501/1501, pipeline file run in groups 86/86 plus the new revocation test.
 
 ### Done
 
@@ -65,16 +65,16 @@ Every test that calls a model now needs its key stored again first.
 
 | Item | State |
 |---|---|
-| D7: a mistyped OpenCode rule is ignored silently | fixed offline (2026-12-16, branch `defects`): `opencode debug config` must load every generated rule with no WARN before the agent runs (CI setup and local runs); the output shape is assumed, so run it once against a real OpenCode before a client install |
+| D7: a mistyped OpenCode rule is ignored silently | fixed offline (2026-12-16, merged): `opencode debug config` must load every generated rule with no WARN before the agent runs (CI setup and local runs); the output shape is assumed, so run it once against a real OpenCode before a client install |
 | T11: the evidence scrubber blanks an ordinary sentence naming "Authorization" | won't fix (2026-12-15): narrowing the rule let real credential shapes through; over-redacting only costs a reworded sentence |
 | T13: the ticket stays open after its pull request is merged | fixed by the documentation standard (`Closes #n`); seen closing issues 23, 24, 30 and 32 |
 | T14: the agent cannot run a client's formatter | open; allowing it widens what the agent may run, owner decides |
 | T16: the factory's own pushes leave runs marked failed that ran nothing | docs corrected (2026-12-15): such pushes run no job, but GitHub lists an expired run; the Actions list still reads as broken |
 | T8: the client's CI does not start on the factory's pull request | documented limit; a person closes and reopens it |
-| When a run stops before a pull request exists, the reason reaches only the Actions log (seen in k2) | fixed (2026-12-16, branch `defects`): the reason goes to the ticket issue (`<!-- factory:stopped -->`); tested offline, not yet seen on GitHub |
-| Status app: a stale high-tier review can show past review; one unreadable closed pull request blocks the history figures | fixed and tested offline (2026-12-16, branch `defects`): an approval counts only if no code was pushed after it, as in the factory; an unreadable closed pull request is left out and counted. Not yet seen on GitHub. The "waiting for a local run shows as agent working" defect is fixed by the live board |
-| Local runs: a CI agent's own bot comment could pose as a stamp record if the change is later switched to local; includes inside `config.worktree` are not compared | fixed offline (2026-12-16, branch `defects`): a stamp record counts only when a factory commit on the branch holds its blobs; `config.worktree` and its includes (the run worktree's and the member checkout's) are compared |
-| Local Claude runs pass `--setting-sources project --strict-mcp-config`, confirmed only on Claude Code 2.1.319 | fixed offline (2026-12-16, branch `defects`): `factory run` checks `claude --help` lists both flags and stops with a clear message if not |
+| When a run stops before a pull request exists, the reason reaches only the Actions log (seen in k2) | fixed (2026-12-16, merged): the reason goes to the ticket issue (`<!-- factory:stopped -->`); tested offline, not yet seen on GitHub |
+| Status app: a stale high-tier review can show past review; one unreadable closed pull request blocks the history figures | fixed and tested offline (2026-12-16, merged): an approval counts only if no code was pushed after it, as in the factory; an unreadable closed pull request is left out and counted. Not yet seen on GitHub. The "waiting for a local run shows as agent working" defect is fixed by the live board |
+| Local runs: a CI agent's own bot comment could pose as a stamp record if the change is later switched to local; includes inside `config.worktree` are not compared | fixed offline (2026-12-16, merged): a stamp record counts only when a factory commit on the branch holds its blobs; `config.worktree` and its includes (the run worktree's and the member checkout's) are compared |
+| Local Claude runs pass `--setting-sources project --strict-mcp-config`, confirmed only on Claude Code 2.1.319 | fixed offline (2026-12-16, merged): `factory run` checks `claude --help` lists both flags and stops with a clear message if not |
 
 ### Pending: owner actions and leftovers
 
