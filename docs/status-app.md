@@ -24,6 +24,8 @@ Three tools give the model its answers and show a card:
 
 On the board, a running change has a stage bar that grows and a live timer. Toasts (one at a time, 2.5 s) report a stage finishing, a change waiting on you, a failure, or a pull request merged or closed without merging. The chips re-sort as changes move: yours and waiting first. A review counts as yours when you are one of the repository's reviewers, and stops counting once it leaves review. Click a chip or row to open its stage timeline.
 
+A reviewer's approval counts only for the code it was given on, as in the factory. If code is pushed after it, the card waits on review again and names no reviewer. Evidence commits after it do not matter. This check is an approximation of the factory's code-signature check. It goes by commit subjects, and on a pull request with more than 250 commits it may miss the newest commit. The factory's own review gate decides.
+
 Agent lines (what the agent is doing now) are live for local runs only (`factory run`). CI runs show live timers only. Agent lines never reach the model: only the card sees them.
 
 For a local run, `factory run` writes a progress file at `$XDG_STATE_HOME/factory/runs/<owner>__<repo>/<change-id>.json` (`~/.local/state/factory/runs/...` when `XDG_STATE_HOME` is not set; the folder name is lower-case). The status app must run as the same user on the same machine. The file is refreshed every 30 seconds and kept for 24 hours after the run ends; then the next `factory run` or status app read removes it. A file whose run died without ending is removed the same way once it is 2 minutes old. To clear it, delete the `factory/runs` folder.
@@ -85,5 +87,6 @@ Restart the host after you change its config.
 - The card can be up to about 20 seconds behind GitHub.
 - The median ticket-to-merge time and the waiting share need 3 merged changes in the last 14 days; the merged count and cost always show.
 - With `deploy.approval: environment`, waits for changes that were closed are not counted.
+- A closed change that GitHub refuses (403), no longer has (404) or answers with malformed data is left out of the figures. The overview says how many ("N closed changes could not be read"). A rate limit (GitHub's secondary rate limit too) or a network failure still pauses the updates.
 - The view never contacts the network. Only the server talks to GitHub, with read requests.
 - Buttons open GitHub in your browser. They change nothing.

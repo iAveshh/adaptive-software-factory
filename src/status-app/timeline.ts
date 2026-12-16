@@ -1,6 +1,6 @@
 import type { Stage } from '../gates/gates.js';
 import { approvalsFromEvents, isBotLogin, type LabelEvent, type RestReview } from '../github/client.js';
-import { commitsListing, type EvidenceCommit } from './trailers.js';
+import { commitsListing, currentCodeCommits, type EvidenceCommit } from './trailers.js';
 
 /** What readChange reads from GitHub's runs and comments lists. */
 export type Login = { login?: string } | null;
@@ -119,8 +119,9 @@ const humanRun = (r: RawRun): boolean => !isBotLogin(r.triggering_actor?.login ?
 /**
  * The configured reviewer whose approval the stage machine counts (as `reviewApproved`: each reviewer's last
  * approve, changes-requested or dismiss decides, and any changes-requested blocks); the latest such approver, or null.
+ * An approval on a commit outside `current` (code was pushed after it) is stale and ignored, as there.
  */
-function reviewApprover(reviews: RestReview[], reviewers: string[]): string | null {
+function reviewApprover(reviews: RestReview[], reviewers: string[], current: ReadonlySet<string>): string | null {
   const allowed = new Set(reviewers.map((r) => r.toLowerCase()));
   const last = new Map<string, { state: string; login: string; order: number }>();
   const ordered = reviews
@@ -134,6 +135,7 @@ function reviewApprover(reviews: RestReview[], reviewers: string[]): string | nu
     const login = r.user?.login ?? '';
     const st = String(r.state ?? '').toUpperCase();
     if (login === '' || isBotLogin(login) || !allowed.has(login.toLowerCase())) return;
+    if (st === 'APPROVED' && !(typeof r.commit_id === 'string' && current.has(r.commit_id))) return;
     if (st === 'APPROVED' || st === 'CHANGES_REQUESTED' || st === 'DISMISSED') last.set(login.toLowerCase(), { state: st, login, order });
   });
   const states = [...last.values()];
@@ -203,7 +205,7 @@ export function buildTimeline(i: {
     spec: () => inEffect.get('spec') ?? null,
     plan: () => inEffect.get('plan') ?? null,
     build: () => null,
-    verify: () => reviewApprover(i.reviews, i.reviewers),
+    verify: () => reviewApprover(i.reviews, i.reviewers, currentCodeCommits(i.commits)),
     // A deployment approved in the GitHub environment has no label: no name to show.
     deploy: () => inEffect.get('deploy') ?? null,
   };

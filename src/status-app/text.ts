@@ -60,8 +60,10 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
   const h = s.health;
   const out: string[] = [];
   if (s.error) out.push(s.error);
+  const leftOut = h.closedLeftOut > 0 ? `${h.closedLeftOut} closed change${h.closedLeftOut === 1 ? '' : 's'} could not be read.` : null;
   if (s.open.length === 0 && h.merged === 0) {
     out.push(`${s.repo}: no factory changes yet.`);
+    if (leftOut) out.push(leftOut);
     return out.join('\n');
   }
   const waiting = s.open.filter((c) => c.status === 'waiting').length;
@@ -80,6 +82,7 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
       `- spend: $${cost}${h.costPerChange === null ? '' : ` ($${h.costPerChange.toFixed(3)} per change)`}`,
     );
   }
+  if (leftOut) out.push(leftOut);
   if (s.open.length > 0) out.push('Open changes:', inFlightText(inFlightOrder(s.open, s.login, s.reviewers, now), now));
   return out.join('\n');
 }

@@ -15,7 +15,7 @@ const view = (o: Partial<ChangeView> = {}): ChangeView => ({
 });
 const health = (o: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 0, mergedPrior: 0, medianTicketToMergeMs: null, waitingShare: null, costTotal: 0,
-  costPerChange: null, costMissing: 0, splitLeftOut: 0, enoughHistory: false, cleanShare: null,
+  costPerChange: null, costMissing: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: false, cleanShare: null,
   trends: { merged: [], leadMs: [], waitingShare: [], cleanShare: [], spend: [] }, prior: { leadMs: null, waitingShare: null, cleanShare: null }, recent: [],
   medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, deploy: 180_000 }, ...o,
 });
@@ -76,6 +76,11 @@ describe('text answers', () => {
       '#3 Broken — failed',
     ]);
     expect(full).not.toContain('tests passed');
+  });
+  it('overviewText says how many closed changes could not be read', () => {
+    expect(overviewText(snap({ health: health({ merged: 2, closedLeftOut: 1 }) }))).toContain('1 closed change could not be read.');
+    expect(overviewText(snap({ health: health({ closedLeftOut: 3 }) }))).toBe('iAveshh/x: no factory changes yet.\n3 closed changes could not be read.');
+    expect(overviewText(snap({ health: health({ merged: 2 }) }))).not.toContain('could not be read');
   });
   it('overviewText with too little history still lists every open change', () => {
     const t = overviewText(snap({ open: [view({ status: 'agent', stage: 'build', current: { kind: 'agent-local', since: null } })], health: health({ merged: 1 }) }), NOW);
