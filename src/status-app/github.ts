@@ -33,6 +33,9 @@ export const isNetworkError = (e: unknown): boolean => {
   return e instanceof TypeError && (x?.message === 'fetch failed' || x?.cause !== undefined);
 };
 
+/** How long to wait after a secondary rate limit that names no retry-after time (GitHub asks for at least a minute). */
+const SECONDARY_WAIT_MS = 60_000;
+
 interface Cached {
   etag: string;
   data: unknown;
@@ -78,6 +81,16 @@ export function createReadClient(opts: { token: string; fetch?: Fetch; base?: st
       const reset = Number(res.headers.get('x-ratelimit-reset'));
       if (Number.isFinite(reset) && reset > 0) limitedUntil = reset * 1000;
       throw new GithubReadError(res.status, `GitHub rate limit reached reading ${path}`);
+    }
+    if (res.status === 403 || res.status === 429) {
+      // GitHub's secondary rate limit: a retry-after header, or only its message. The body is read for that test only
+      // and never put in the error.
+      const retry = Number(res.headers.get('retry-after'));
+      const body = (await res.json().catch(() => null)) as { message?: unknown } | null;
+      if (res.headers.get('retry-after') !== null || (typeof body?.message === 'string' && /secondary rate limit/i.test(body.message))) {
+        limitedUntil = Date.now() + (Number.isFinite(retry) && retry > 0 ? retry * 1000 : SECONDARY_WAIT_MS);
+        throw new GithubReadError(res.status, `GitHub secondary rate limit reached reading ${path}`);
+      }
     }
     throw new GithubReadError(res.status, `GitHub read of ${path} failed with status ${res.status}`);
   }

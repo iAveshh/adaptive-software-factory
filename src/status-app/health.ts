@@ -2,7 +2,7 @@ import { approvalsFromEvents, isBotLogin, labelEventsFromRest, REVOKE_MARKER, ty
 import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './change.js';
 import { costOf, fromRepo, later, MARKERS, newestMarked, notFound } from './change.js';
 import type { ReadClient } from './github.js';
-import { GithubReadError, isNetworkError, isRateLimitError } from './github.js';
+import { GithubReadError, isRateLimitError } from './github.js';
 import { checksLocalCommit, pair, type Row, rowOfRun, type Span } from './timeline.js';
 import { factsFromCommits, parseCommits } from './trailers.js';
 
@@ -83,6 +83,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary): Promise<Cl
       }),
   ]);
 
+  checkShape(`${base}/pulls/${n}`, rawCommits, [rawEvents, rawReviews, comments], runs.data);
   const facts = factsFromCommits(parseCommits(rawCommits), undefined);
   // As change.ts: a revocation makes every earlier approval stale, so the wait restarts there.
   const revoked = newestMarked(comments, REVOKE_MARKER, WORKFLOW_BOT);
@@ -137,7 +138,22 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary): Promise<Cl
  */
 function unreadable(c: ReadClient, e: unknown): boolean {
   if (e instanceof GithubReadError) return e.status === 0 || ((e.status === 403 || e.status === 404) && !isRateLimitError(c, e));
-  return (e instanceof TypeError && !isNetworkError(e)) || e instanceof SyntaxError;
+  return e instanceof SyntaxError;
+}
+
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
+
+/** Throws GithubReadError(0) unless the answers have the shape readOne reads; a later TypeError is then a bug, not bad data. */
+function checkShape(path: string, rawCommits: unknown[], lists: unknown[][], runs: unknown): void {
+  const bad = (what: string) => new GithubReadError(0, `GitHub read of ${path} returned malformed ${what}`);
+  for (const x of rawCommits) {
+    const commit = isObject(x) ? x.commit : undefined;
+    if (!isObject(x) || typeof x.sha !== 'string' || !isObject(commit) || typeof commit.message !== 'string') throw bad('commits');
+    if (!isObject(commit.committer) || typeof commit.committer.date !== 'string') throw bad('commits');
+  }
+  if (lists.some((l) => !Array.isArray(l) || l.some((x) => !isObject(x)))) throw bad('lists');
+  const workflowRuns = isObject(runs) ? runs.workflow_runs : undefined;
+  if (!isObject(runs) || (workflowRuns !== undefined && (!Array.isArray(workflowRuns) || workflowRuns.some((r) => !isObject(r))))) throw bad('runs');
 }
 
 /**

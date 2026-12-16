@@ -239,6 +239,7 @@ describe('readClosed (recorded trial repository)', () => {
       ['gone (404)', thrower(new GithubReadError(404, 'GitHub read of /pulls/17/commits failed with status 404'))],
       ['not a list', thrower(new GithubReadError(0, 'GitHub list read of /pulls/17/commits did not return an array'))],
       ['malformed', () => [{ sha: 'x' }]],
+      ['a commit without a date', () => [{ sha: 'x', commit: { message: 'fix: x', committer: {} } }]],
     ])('%s is left out and counted; the rest is read', async (_name, fail) => {
       const { changes, leftOut } = await readClosed(twoWith(fail), REPO, '2026-12-01T00:00:00Z');
       expect(changes.map((c) => c.pr)).toEqual([16]);
@@ -254,6 +255,11 @@ describe('readClosed (recorded trial repository)', () => {
       await expect(readClosed(twoWith(thrower(net)), REPO, '2026-12-01T00:00:00Z')).rejects.toBe(net);
       const server = new GithubReadError(502, 'GitHub read of /pulls/17/commits failed with status 502');
       await expect(readClosed(twoWith(thrower(server)), REPO, '2026-12-01T00:00:00Z')).rejects.toBe(server);
+      const secondary = new GithubReadError(403, 'GitHub secondary rate limit reached reading /pulls/17/commits');
+      await expect(readClosed(twoWith(thrower(secondary)), REPO, '2026-12-01T00:00:00Z')).rejects.toBe(secondary);
+      // A bug (a plain TypeError, not malformed data) fails the read instead of shrinking the figures.
+      const bug = new TypeError('x is not a function');
+      await expect(readClosed(twoWith(thrower(bug)), REPO, '2026-12-01T00:00:00Z')).rejects.toBe(bug);
     });
 
     it('the health figures carry the count', () => {

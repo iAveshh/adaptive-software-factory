@@ -97,6 +97,32 @@ describe('read client', () => {
     expect(c.rateLimited()).toBeNull();
   });
 
+  it('treats a secondary rate limit as a rate limit: by retry-after, or by the message when there is none', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1797289000_000);
+    const { fetch } = stub([
+      { status: 403, headers: { 'retry-after': '30' }, body: { message: 'You have exceeded a secondary rate limit.' } },
+      { status: 429, body: { message: 'You have exceeded a secondary rate limit. Please wait.' } },
+      { status: 403, body: { message: 'Resource not accessible by integration' } },
+    ]);
+    const c = createReadClient({ token: 't', fetch });
+    const first = await c.get('/x').catch((e: unknown) => e);
+    expect(first).toBeInstanceOf(GithubReadError);
+    expect((first as Error).message).toMatch(/rate limit/i);
+    expect((first as Error).message).not.toContain('exceeded');
+    expect(c.rateLimited()).toEqual({ until: 1797289030_000 });
+    vi.setSystemTime(1797289031_000);
+    expect(c.rateLimited()).toBeNull();
+    const second = await c.get('/y').catch((e: unknown) => e);
+    expect((second as Error).message).toMatch(/rate limit/i);
+    expect(c.rateLimited()).toEqual({ until: 1797289031_000 + 60_000 });
+    vi.setSystemTime(1797289031_000 + 61_000);
+    const plain = await c.get('/z').catch((e: unknown) => e);
+    expect((plain as GithubReadError).status).toBe(403);
+    expect((plain as Error).message).not.toMatch(/rate limit/i);
+    expect(c.rateLimited()).toBeNull();
+  });
+
   it('never sends the token to another host', async () => {
     const { fetch, calls } = stub([
       { status: 200, headers: { link: '<https://evil.example/x>; rel="next"' }, body: [1] },
