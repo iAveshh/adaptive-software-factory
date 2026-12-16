@@ -54,7 +54,7 @@ function setup(mode: Mode, live: Live = {}) {
     clearTimer: (() => undefined) as never,
     deps: {
       readChange: async (_c, _r, p) => (live.agent?.includes(p.number) ? agentView(p) : view(p)),
-      readClosed: async () => [],
+      readClosed: async () => ({ changes: [], leftOut: 0 }),
       readConfig: async () => cfg,
       readProgress: () => live.progress ?? [],
     },

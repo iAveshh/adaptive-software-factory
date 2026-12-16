@@ -87,5 +87,6 @@ Restart the host after you change its config.
 - The card can be up to about 20 seconds behind GitHub.
 - The median ticket-to-merge time and the waiting share need 3 merged changes in the last 14 days; the merged count and cost always show.
 - With `deploy.approval: environment`, waits for changes that were closed are not counted.
+- A closed change that GitHub refuses (403), no longer has (404) or answers with malformed data is left out of the figures. The overview says how many ("N closed changes could not be read"). A rate limit or a network failure still pauses the updates.
 - The view never contacts the network. Only the server talks to GitHub, with read requests.
 - Buttons open GitHub in your browser. They change nothing.

@@ -54,7 +54,7 @@ function setup() {
       const agent = st.agent.includes(p.number);
       return { pr: p.number, id: `issue-${p.number}`, status: agent ? 'agent' : 'waiting', waitingSince: null, updatedAt: p.updated_at, branch: p.head.ref, timeline: [], current: { kind: agent ? 'waiting-local' : 'waiting', since: null } } as unknown as ChangeView;
     },
-    readClosed: async () => { counts.closed++; return []; },
+    readClosed: async () => { counts.closed++; return { changes: [], leftOut: 0 }; },
     readConfig: async () => { counts.config++; return cfg; },
     readProgress: () => { if (st.progressFail) throw st.progressFail; return progress; },
   };
@@ -197,7 +197,7 @@ describe('store', () => {
     const boom = createStore({
       client: { get: async () => ({ status: 200 as const, data: { login: 'me', default_branch: 'main', commit: { sha: 'a' } } as never, changed: true }), getAll: async () => [{ number: 1, head: { ref: 'factory/x', repo: { full_name: 'o/r' } }, updated_at: 'z' }] as never, rateLimited: () => null } as ReadClient,
       repo: 'o/r',
-      deps: { readConfig: async () => cfg, readClosed: async () => [], readChange: async () => { throw new Error('kaboom\nmore'); } },
+      deps: { readConfig: async () => cfg, readClosed: async () => ({ changes: [], leftOut: 0 }), readChange: async () => { throw new Error('kaboom\nmore'); } },
     });
     const snap2 = await boom.refresh();
     // A change that cannot be read is named; the rest still load.

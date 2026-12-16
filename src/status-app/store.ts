@@ -1,7 +1,7 @@
 import { ConfigError } from '../config/load.js';
 import type { FactoryConfig } from '../config/schema.js';
 import { fromRepo, readChange, readConfig, type ChangeView, type PullSummary } from './change.js';
-import { GithubReadError, type ReadClient } from './github.js';
+import { GithubReadError, isNetworkError, isRateLimitError, type ReadClient } from './github.js';
 import { computeHealth, readClosed, type ClosedChange, type Health } from './health.js';
 import { readProgress, type ProgressRecord } from '../local/progress.js';
 import { ROW_OF_STAGE, ROWS, type Row, type ViewStage } from './timeline.js';
@@ -144,6 +144,7 @@ export function createStore(o: {
   const seenRun = new Map<number, number>();
   const removals: { pr: number; v: number }[] = [];
   let closed: ClosedChange[] = [];
+  let closedLeftOut = 0;
   let closedAt: number | null = null;
   let closedDue = true;
   let health: Health | null = null;
@@ -159,16 +160,10 @@ export function createStore(o: {
   let gen = 0;
   let healthStale = true;
 
-  const isRateLimit = (e: GithubReadError): boolean =>
-    (e.status === 403 || e.status === 429) && (client.rateLimited() !== null || /rate limit/i.test(e.message));
+  const isRateLimit = (e: GithubReadError): boolean => isRateLimitError(client, e);
 
   const oneLine = (m: string): string => m.replace(/\s+/g, ' ').trim().slice(0, 300);
-  /** A failed fetch (Node's fetch rejects with TypeError('fetch failed') and the socket error as its cause) or an aborted one; not any other TypeError. */
-  const isNetwork = (e: unknown): boolean => {
-    const x = e as { name?: string; message?: string; cause?: unknown } | null;
-    if (x?.name === 'AbortError') return true;
-    return e instanceof TypeError && (x?.message === 'fetch failed' || x?.cause !== undefined);
-  };
+  const isNetwork = isNetworkError;
 
   const empty = (): Health => computeHealth([], [], now());
 
@@ -271,13 +266,13 @@ export function createStore(o: {
     overlay();
     const at = now();
     if (closedDue || closedAt === null || at - closedAt >= CLOSED_EVERY_MS) {
-      closed = await deps.readClosed(client, repo, new Date(at - CLOSED_DAYS * 86_400_000).toISOString());
+      ({ changes: closed, leftOut: closedLeftOut } = await deps.readClosed(client, repo, new Date(at - CLOSED_DAYS * 86_400_000).toISOString()));
       closedAt = at;
       closedDue = false;
       healthStale = true;
     }
     if (healthStale) {
-      health = computeHealth(closed, [...read.values()], at);
+      health = computeHealth(closed, [...read.values()], at, closedLeftOut);
       healthV = ++version;
       healthStale = false;
     }

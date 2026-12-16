@@ -2,7 +2,7 @@ import { approvalsFromEvents, isBotLogin, labelEventsFromRest, REVOKE_MARKER, ty
 import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './change.js';
 import { costOf, fromRepo, later, MARKERS, newestMarked, notFound } from './change.js';
 import type { ReadClient } from './github.js';
-import { GithubReadError } from './github.js';
+import { GithubReadError, isNetworkError, isRateLimitError } from './github.js';
 import { checksLocalCommit, pair, type Row, rowOfRun, type Span } from './timeline.js';
 import { factsFromCommits, parseCommits } from './trailers.js';
 
@@ -41,6 +41,8 @@ export interface Health {
   costPerChange: number | null;
   costMissing: number;
   splitLeftOut: number;
+  /** Closed factory changes left out of every figure because they could not be read (refused, gone or malformed). */
+  closedLeftOut: number;
   enoughHistory: boolean;
 }
 
@@ -129,8 +131,20 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary): Promise<Cl
   };
 }
 
-/** Closed `factory/*` pull requests of the repository itself (not forks) updated since `since`, newest update first, read for the figures. */
-export async function readClosed(c: ReadClient, repo: string, since: string): Promise<ClosedChange[]> {
+/**
+ * A closed change that cannot be read and is left out: GitHub refused it (403) or it is gone (404), or the answer was
+ * malformed. A rate limit, a network failure or any other error is not: the whole read fails and the store backs off.
+ */
+function unreadable(c: ReadClient, e: unknown): boolean {
+  if (e instanceof GithubReadError) return e.status === 0 || ((e.status === 403 || e.status === 404) && !isRateLimitError(c, e));
+  return (e instanceof TypeError && !isNetworkError(e)) || e instanceof SyntaxError;
+}
+
+/**
+ * Closed `factory/*` pull requests of the repository itself (not forks) updated since `since`, newest update first, read
+ * for the figures. One that cannot be read is left out and counted in `leftOut`, so it does not block the rest.
+ */
+export async function readClosed(c: ReadClient, repo: string, since: string): Promise<{ changes: ClosedChange[]; leftOut: number }> {
   const prs: PullSummary[] = [];
   for (let page = 1; ; page++) {
     const { data } = await c.get<PullSummary[]>(`/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=${PAGE}&page=${page}`);
@@ -140,9 +154,17 @@ export async function readClosed(c: ReadClient, repo: string, since: string): Pr
     if (data.length < PAGE || data.some((p) => t(p.updated_at) < t(since))) break;
   }
   const factory = prs.filter((p) => p.head.ref.startsWith('factory/') && fromRepo(p, repo));
-  const out: ClosedChange[] = [];
-  for (const p of factory) out.push(await readOne(c, repo, p));
-  return out;
+  const changes: ClosedChange[] = [];
+  let leftOut = 0;
+  for (const p of factory) {
+    try {
+      changes.push(await readOne(c, repo, p));
+    } catch (e) {
+      if (!unreadable(c, e)) throw e;
+      leftOut++;
+    }
+  }
+  return { changes, leftOut };
 }
 
 const sum = (spans: Span[]): number => spans.reduce((s, x) => s + Math.max(0, t(x.to) - t(x.from)), 0);
@@ -180,7 +202,7 @@ function figures(inWindow: ClosedChange[]): Figures {
 }
 
 /** The health figures for the last 14 days, from the closed changes and the open ones. */
-export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: number): Health {
+export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: number, closedLeftOut = 0): Health {
   const inWindow = mergedIn(closed, now);
   const prior = mergedIn(closed, now - WINDOW);
   const enoughHistory = inWindow.length >= MIN_MERGED;
@@ -230,6 +252,7 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     costPerChange: costs.length > 0 ? costTotal / costs.length : null,
     costMissing: inWindow.length - costs.length,
     splitLeftOut: inWindow.length - split.length,
+    closedLeftOut,
     enoughHistory,
   };
 }

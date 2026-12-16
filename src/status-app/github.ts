@@ -22,6 +22,17 @@ export class GithubReadError extends Error {
   }
 }
 
+/** A read refused because GitHub's rate limit is spent (as the client marks it, or as GitHub says). */
+export const isRateLimitError = (c: ReadClient, e: GithubReadError): boolean =>
+  (e.status === 403 || e.status === 429) && (c.rateLimited() !== null || /rate limit/i.test(e.message));
+
+/** A failed fetch (Node's fetch rejects with TypeError('fetch failed') and the socket error as its cause) or an aborted one; not any other TypeError. */
+export const isNetworkError = (e: unknown): boolean => {
+  const x = e as { name?: string; message?: string; cause?: unknown } | null;
+  if (x?.name === 'AbortError') return true;
+  return e instanceof TypeError && (x?.message === 'fetch failed' || x?.cause !== undefined);
+};
+
 interface Cached {
   etag: string;
   data: unknown;
