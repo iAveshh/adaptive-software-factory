@@ -73,12 +73,21 @@ describe('acceptance runbook coverage', () => {
   const REMOVED = 'removed with OpenCode support (2026-12-16)';
   const removedRows = (t: string): string[] => t.split('\n').filter((l) => l.startsWith('| ') && l.includes(REMOVED));
 
-  it('no runbook table row cites an id that no source line carries (stale rows), unless it is marked removed with OpenCode support', () => {
+  it('no runbook table row cites an id that no source line carries (stale rows); only an oc- id on a row marked removed is exempt', () => {
     const used = new Set(srcLines().flatMap((h) => idsOf(h.line)));
     for (const t of tables) {
-      const live = t.split('\n').filter((l) => !l.includes(REMOVED)).join('\n');
-      for (const m of live.matchAll(/`((?:cc|cp|oc)-[a-z0-9-]+)`/g)) expect(used.has(m[1]!), m[1]).toBe(true);
+      for (const l of t.split('\n')) {
+        // cc- and cp- ids are checked on every row; an oc- id only on a row without the removed mark.
+        const ids = [...l.matchAll(/`((?:cc|cp|oc)-[a-z0-9-]+)`/g)].map((m) => m[1]!).filter((id) => !(id.startsWith('oc-') && l.includes(REMOVED)));
+        for (const id of ids) expect(used.has(id), id).toBe(true);
+      }
     }
+  });
+
+  it('the removed mark appears only in the OpenCode table (phase1c.md), never on a Claude Code or Copilot row', () => {
+    expect(removedRows(tables[0]!)).toEqual([]);
+    expect(removedRows(tables[1]!)).toEqual([]);
+    for (const l of removedRows(tables[2]!)) expect(l, l).not.toMatch(/`(?:cc|cp)-[a-z0-9-]+`/);
   });
 
   /**
