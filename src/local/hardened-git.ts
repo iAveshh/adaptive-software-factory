@@ -116,7 +116,9 @@ export function snapshotGitConfig(env: NodeJS.ProcessEnv, tmp: string, repoFiles
 
 /**
  * With extensions.worktreeConfig, git also reads config.worktree, and `--local` lists neither it nor what it includes:
- * so it is listed on its own, for the run's worktree and for the member's checkout (empty when the extension is off).
+ * so it is listed on its own, for the run's worktree and for the member's checkout. With the extension off, `--worktree`
+ * reads the repository config like `--local` (or fails when there are several worktrees, an empty listing): a duplicate
+ * of the repository listing, compared the same way, which is harmless.
  */
 function worktreeList(env: NodeJS.ProcessEnv, pinned: Record<string, string | undefined>, workTree: string | undefined, memberGitDir: string | undefined): string {
   const member = memberGitDir === undefined ? '' : list('--worktree', { ...env, GIT_DIR: memberGitDir });
