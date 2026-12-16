@@ -16,10 +16,13 @@ export function signInFingerprint(config: FactoryConfig): string {
 }
 
 /**
- * The stack commands are also fixed at install: the deps step, the agent's allow list and its prompt are rendered with
- * them. Editing factory.yaml without re-installing ran the old ones, so the config step compares this first.
+ * The stack commands are also fixed at install: the deps step, the agent's allow list, its prompt and the format step
+ * are rendered with them. Editing factory.yaml without re-installing ran the old ones, so the config step compares this first.
  */
 export function commandsFingerprint(config: FactoryConfig): string {
-  const { testCommand, buildCommand, installCommand } = config.stack;
-  return createHash('sha256').update(JSON.stringify([testCommand, buildCommand ?? null, installCommand ?? null])).digest('hex');
+  const { testCommand, buildCommand, installCommand, formatCommand } = config.stack;
+  // formatCommand only when set: the workflow renders the format step (and its prompt note) for it, and an install
+  // without it keeps the fingerprint it had before the field existed.
+  const parts = [testCommand, buildCommand ?? null, installCommand ?? null, ...(formatCommand === undefined ? [] : [formatCommand])];
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }

@@ -9,6 +9,7 @@ import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
 import { prBodyCmd } from './pr-body.js';
 import { runCmd } from './run.js';
+import { runFormatCmd } from './run-format.js';
 import { runTestsCmd } from './run-tests.js';
 import { signInCheckCmd } from './sign-in-check.js';
 import { classify, nextStageCmd, validateConfig } from './stage.js';
@@ -35,6 +36,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'third-party check': thirdPartyCheck,
   install: installCmd,
   'run-tests': runTestsCmd,
+  'run-format': runFormatCmd,
   'deploy-gate': deployGateCmd,
   'sign-in-check': signInCheckCmd,
   run: runCmd,

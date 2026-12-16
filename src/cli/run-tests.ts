@@ -8,7 +8,7 @@ import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { Blocked, COMMON_OPTS, UsageError, config, folderFor, parse, requireInitialised } from './context.js';
 
-const MAX_OUTPUT = 256 * 1024;
+export const MAX_OUTPUT = 256 * 1024;
 const TIMEOUT_MS = 20 * 60 * 1000;
 
 /**
@@ -26,7 +26,7 @@ export function minimalEnv(home: string, parent: NodeJS.ProcessEnv = process.env
   };
 }
 
-function runOne(command: string, env: Record<string, string>, secrets: string[], timeoutMs: number): Promise<{ exitCode: number | null; output: string; timedOut: boolean; cut: boolean }> {
+export function runOne(command: string, env: Record<string, string>, secrets: string[], timeoutMs: number): Promise<{ exitCode: number | null; output: string; timedOut: boolean; cut: boolean }> {
   return new Promise((resolve) => {
     let timedOut = false;
     let settled = false;
@@ -77,11 +77,11 @@ function runOne(command: string, env: Record<string, string>, secrets: string[],
  * strings on an inherited pipe (or file). Read fully and closed before anything is spawned. Anything short of a
  * complete read fails the run; it never continues unmasked.
  */
-function readRedactions(spec: string): string[] {
+export function readRedactions(spec: string, nothingRan = 'no tests were run'): string[] {
   if (!/^([3-9]|[1-9][0-9]+)$/.test(spec)) throw new UsageError('--redact-fd must be a descriptor number, 3 or higher');
   const fd = Number(spec);
   const fail = (why: string): Blocked => {
-    const m = `--redact-fd ${fd}: cannot read the values to mask (${why}); no tests were run`;
+    const m = `--redact-fd ${fd}: cannot read the values to mask (${why}); ${nothingRan}`;
     return new Blocked(m, [m]);
   };
   let data: string;

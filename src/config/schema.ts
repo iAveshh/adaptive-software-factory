@@ -107,6 +107,12 @@ export const factoryConfigSchema = z.strictObject({
   stack: z.strictObject({
     language: z.string().min(1),
     testCommand: z.string().min(1),
+    /**
+     * The client's formatter (e.g. `pnpm fmt`). Never given to the agent: the workflow's trusted `run-format` runs it
+     * after the build and verify runs and keeps only its changes to the files the change touches. One line: it is the
+     * subject of the format commit.
+     */
+    formatCommand: z.string().min(1).regex(/^[^\r\n]*$/, 'must be a single line').optional(),
     buildCommand: z.string().min(1).optional(),
     /** Dependency install, run by the trusted `deps` workflow step with NO secrets in its env (e.g. `npm ci`). */
     installCommand: z.string().min(1).optional(),

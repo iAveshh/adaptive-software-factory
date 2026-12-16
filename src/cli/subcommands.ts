@@ -16,6 +16,7 @@ export const SUBCOMMANDS = [
   'third-party check',
   'install',
   'run-tests',
+  'run-format',
   'deploy-gate',
   'sign-in-check',
   'run',
