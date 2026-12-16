@@ -1323,12 +1323,15 @@ revoke_approvals() {
 # The DURABLE fail-closed record: a workflow comment carrying the revocation marker. facts --pr treats every approval
 # older than the newest such comment (by github-actions[bot]) as stale, whatever happened to the labels.
 REVOKE_MARK='<!-- factory:revoke-approvals -->'
+# Before the pull request exists post_why puts it on the ticket issue: the reason is seen, but approvals live on the
+# pull request, so only a pull request comment is the durable revocation.
 revoke_comment() {
-  COMMENTED=1
-  if [ -z "\${PR:-}" ] || ! gh pr comment "$PR" --body "$REVOKE_MARK
+  if [ -n "\${PR:-}\${ISSUE:-}" ] && post_why "$REVOKE_MARK
 Factory stopped: $1. Approvals: \${REVOKE_TEXT:-not revoked}. Review the branch and approve again." > /dev/null; then
-    echo "::error::NO durable approval revocation could be recorded (\${REVOKE_TEXT:-not revoked}); treat every existing approval of change $ID as void"
+    COMMENTED=1
+    [ -z "\${PR:-}" ] || return 0
   fi
+  echo "::error::NO durable approval revocation could be recorded (\${REVOKE_TEXT:-not revoked}); treat every existing approval of change $ID as void"
 }
 # After the run (agent already finished): unlock, restore git-side state, re-check; on violation rewind and fail.
 guard_after() {

@@ -623,6 +623,22 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(p2.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- factory:stopped -->\n/)]);
   });
 
+  it('a revocation stop before the pull request exists (rewind FAILED) is posted on the ticket issue', () => {
+    const p = pipeline('noprrevoke');
+    const r = p.job('run', ISSUE, {}, (x) => {
+      const viol = '  if [ "$viol" -eq 0 ]; then\n    return $soft';
+      const rw = '  if rewind; then\n    comment "Factory stopped: the agent modified';
+      expect(x).toContain(viol);
+      expect(x).toContain(rw);
+      return x.replace(viol, `  viol=1\n${viol}`).replace(rw, '  if false; then\n    comment "Factory stopped: the agent modified');
+    });
+    expect(r.rc, r.out).not.toBe(0);
+    expect(p.gh()['pr']).toBeFalsy();
+    const c = p.gh()['issueComments'] as string[];
+    expect(c).toHaveLength(1);
+    expect(c[0]).toMatch(/^<!-- factory:stopped -->\n<!-- factory:revoke-approvals -->\nFactory stopped: the agent modified protected files or git state and the automatic rewind FAILED/);
+  });
+
   // Seen on a real run: the build agent ran out of credit, the trusted tests passed on the untouched code, and the
   // next run went to verify with nothing built.
   it('a build run that fails, or leaves no code on the branch, is not counted as built', () => {
