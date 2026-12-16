@@ -12,7 +12,7 @@
 
 ## Status on 2026-12-16
 
-`main` is pushed with the `defects` branch merged (2026-12-16), which fixes the open defects below except T14 and T8; offline suite without the pipeline file 1501/1501, pipeline file run in groups 86/86 plus the new revocation test.
+`main` is pushed with the `defects` branch merged (2026-12-16), which fixes the open defects below except T14 and T8; offline suite without the pipeline file 1501/1501, pipeline file run in groups 86/86 plus the new revocation test. Branch `trusted-format` (not yet merged into `main`) removes OpenCode support (owner decision) and adds the trusted format step (T14); both reviewed by Fable 5.2 and approved.
 
 ### Done
 
@@ -94,7 +94,7 @@ Order proposed after a review on 2026-12-14; the owner had items 1 to 4 done in 
 | 1 | D12: tell the `pre-deploy` reviewer which files the change touches | fixed; seen working on GitHub in the trial, 2026-12-14 |
 | 2 | Redaction: a command's stdout and stderr share one buffer and can split a secret | fixed and tested offline 2026-12-14; test and deploy logs now show stderr after stdout, not interleaved |
 | 3 | Claude Code k2: rewind after a misbehaving agent, on real GitHub | passed 2026-12-14 (issue 27), with an outside push standing in for the agent |
-| 4 | Trial install on a realistic repository (branch protection, existing CI, required checks) | done: two tickets merged 2026-12-14 (`acceptance/trial-install-results.md`, findings T1 to T16); T11, T13, T16 open, T14 fixed offline |
+| 4 | Trial install on a realistic repository (branch protection, existing CI, required checks) | done: two tickets merged 2026-12-14 (`acceptance/trial-install-results.md`, findings T1 to T16); T11 won't fix, T13 fixed, T16 docs corrected, T14 fixed offline |
 | 5 | Report across changes: lead time, waiting at each approval, retries, cost | partly done by the status app's health view (merged count, ticket to merge, waiting vs agent work, cost over 14 days); retries and per-approval waits not shown |
 | 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | design drafted, not approved |
 | 7 | A production alert opens an issue; a person adds the `factory` label | later, not designed |
