@@ -18,7 +18,8 @@ import { requiredGates, type Stage } from '../gates/gates.js';
 import type { CommandRunner, LocalGithubClient } from '../github/client.js';
 import { getAdapter, localVersionOk } from '../harness/index.js';
 import type { HarnessAdapter } from '../harness/types.js';
-import { expectedRuleSets, opencodeSelftest, type SelftestSpawn } from '../harness/opencode-selftest.js';
+import { expectedRuleSets, opencodeSelftest, REINSTALL_HINT, type SelftestSpawn } from '../harness/opencode-selftest.js';
+import { installedOpencodeJson } from '../harness/opencode.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
 import { projectCommandsText, stagePrompt } from './prompt.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
@@ -420,13 +421,6 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       cwd: path, local: true, advisorEnabled: config.advisor.enabled && adapter.advisor === 'native',
       allowedBashPrefixes: prefixes, allowedShellPrefixes: prefixes, ...(model === undefined ? {} : { model }),
     });
-    // D7: OpenCode drops a mistyped rule without failing, so it must load every generated rule and the push denies first.
-    if (adapter.id === 'opencode') {
-      const selfEnv: NodeJS.ProcessEnv = { ...env, ...h.env };
-      for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete selfEnv[k];
-      const problems = await opencodeSelftest(expectedRuleSets(config, true), { cwd: path, env: selfEnv, ...(d.selftestSpawn === undefined ? {} : { spawn: d.selftestSpawn }) });
-      if (problems.length > 0) throw new Stop(`the OpenCode config self-test failed, so the agent was not run: ${problems.join('; ')}`);
-    }
     // The repository's git configuration: trusted git commands after the run would obey a change to it (an
     // fsmonitor or alias), so it must come back unchanged.
     // The member's global configuration too (it acts on push and ls-remote): copied now, compared afterwards. Every
@@ -443,6 +437,20 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(top, snap.baseEnv));
     const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, FACTORY_CHANGE_ID: id, FACTORY_STAGE: st.stage };
     for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete harnessEnv[k];
+    // D7: OpenCode drops a mistyped rule without failing, so it must load every generated rule and the push denies first.
+    // After the snapshots, so whatever `debug config` loads is under the same before/after comparison as the agent.
+    if (adapter.id === 'opencode') {
+      let committed = '';
+      try {
+        committed = readFileSync(join(path, 'opencode.json'), 'utf8');
+      } catch {
+        /* missing: refused below */
+      }
+      if (committed !== installedOpencodeJson(config)) throw new Stop(`opencode.json on ${branch} is not the one this factory generates; ${REINSTALL_HINT}`);
+      const r = await opencodeSelftest(expectedRuleSets(config, true), { cwd: path, env: harnessEnv, ...(d.selftestSpawn === undefined ? {} : { spawn: d.selftestSpawn }) });
+      for (const l of r.logs) err(`opencode log: ${l}`);
+      if (r.problems.length > 0) throw new Stop(`the OpenCode config self-test failed, so the agent was not run: ${r.problems.join('; ')}; ${REINSTALL_HINT}`);
+    }
     out(`Running ${st.stage} for ${id} with ${cli} ${version.found} in ${path}`);
     keepWorktree = true;
     const minutes = o.timeoutMinutes ?? 30;

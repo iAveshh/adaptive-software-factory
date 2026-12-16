@@ -1,4 +1,4 @@
-import { EXACT_SEMVER, type AgentEntry } from '../config/schema.js';
+import { EXACT_SEMVER, type AgentEntry, type FactoryConfig } from '../config/schema.js';
 import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI, oneSecret } from './claude-code.js';
 import { parseJsonLines } from './jsonl.js';
@@ -213,6 +213,13 @@ export function opencodeLocalConfig(shellPrefixes: string[]): Record<string, unk
   return { update: 'disable', snapshots: false, share: 'disabled', permissions: perms, policies: toolPolicies };
 }
 
+/** The repository's opencode.json as the install writes it: the CI config when OpenCode is the CI agent, else the local one. */
+export function installedOpencodeJson(config: FactoryConfig): string {
+  return config.agents[0]?.harness === 'opencode'
+    ? renderOpencodeConfig(firstAgent(config), stackCommandPrefixes(config))
+    : JSON.stringify(opencodeLocalConfig(stackCommandPrefixes(config)), null, 2) + '\n';
+}
+
 /** The core agent as an OpenCode subagent: keep `description`, add `mode: subagent`, drop `name`. */
 function asSubagent(name: string, content: string): string {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(content);
@@ -343,12 +350,7 @@ export const opencodeAdapter: HarnessAdapter = {
       ...core.skills.map((s) => ({ path: `.opencode/skills/${s.name}/SKILL.md`, content: s.content })),
       ...core.agents.map((a) => ({ path: `.opencode/agents/${a.name}.md`, content: asSubagent(a.name, a.content) })),
       { path: 'AGENTS.md', content: core.agentsMd },
-      {
-        path: 'opencode.json',
-        content: config.agents[0]?.harness === 'opencode'
-          ? renderOpencodeConfig(firstAgent(config), stackCommandPrefixes(config))
-          : JSON.stringify(opencodeLocalConfig(stackCommandPrefixes(config)), null, 2) + '\n',
-      },
+      { path: 'opencode.json', content: installedOpencodeJson(config) },
     ];
     return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   },

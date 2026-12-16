@@ -7,7 +7,8 @@ import { LOCAL_DENY, opencodeConfig, opencodeLocalConfig } from './opencode.js';
  * The OpenCode config self-test (defect D7). OpenCode 2.5.1 ignores an unknown key or action and drops a malformed rule
  * with a WARN that only `--print-logs` shows, so a typo in the generated config would remove the deny-all posture without
  * failing the run. Before an OpenCode agent runs, `opencode debug config` must show every rule the factory generated, in
- * the same order, and print no WARN or ERROR line; otherwise the run stops before the agent starts.
+ * the same order, as one block with only denies after it, and print no WARN or ERROR line; otherwise the run stops
+ * before the agent starts.
  * UNVERIFIED(oc-selftest-output): the output shape is assumed (the resolved config as one JSON object with `permissions`
  * and `policies` arrays of `{action, resource, effect}`, logs as lines outside it). Any other shape fails closed.
  */
@@ -52,13 +53,29 @@ function missing(want: Rule[], got: unknown[]): Rule | null {
   return null;
 }
 
-/** What is wrong with the output of `opencode debug config`; empty when every expected rule is loaded and no WARN shows. */
-export function checkOpencodeConfig(expected: RuleSet[], stdout: string, stderr: string): string[] {
+/** The index after the last place `want` appears in `got` as one unbroken block, or -1. */
+function blockEnd(want: Rule[], got: unknown[]): number {
+  for (let i = got.length - want.length; i >= 0; i--) if (want.every((w, k) => same(w, got[i + k]))) return i + want.length;
+  return -1;
+}
+
+/** A log line for the Actions log: workflow commands and control characters blanked, cut to 300 characters. */
+const logLine = (l: string): string => l.replace(/::|##\[|[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300);
+
+/** Install hint, for a committed opencode.json or a workflow older than this factory. */
+export const REINSTALL_HINT = 'if the factory or factory.yaml changed since the install, re-run the factory install (node dist/factory.mjs install, see docs/onboarding.md) and commit the result';
+
+/**
+ * What is wrong with the output of `opencode debug config`. Each expected set must be loaded as one block (a file is
+ * loaded whole), in order; rules before it are overridden by its leading deny-all, and after it only a deny may follow
+ * (last match wins, so a later allow or ask would loosen it). Any WARN or ERROR line fails. `problems` never holds
+ * OpenCode's own text: its log lines are in `logs`, for the Actions log only.
+ */
+export function checkOpencodeConfig(expected: RuleSet[], stdout: string, stderr: string): { problems: string[]; logs: string[] } {
   const problems: string[] = [];
-  const { json, logs } = split(stdout);
-  for (const l of [...logs, ...stderr.split(/\r?\n/)]) {
-    if (/\b(WARN|ERROR)\b/.test(l)) problems.push(`OpenCode logged a warning while loading its config: ${l.trim().slice(0, 300)}`);
-  }
+  const { json, logs: other } = split(stdout);
+  const logs = [...other, ...stderr.split(/\r?\n/)].filter((l) => /\b(WARN|ERROR)\b/.test(l)).map(logLine);
+  if (logs.length > 0) problems.push(`OpenCode logged ${logs.length} warning or error line${logs.length === 1 ? '' : 's'} while loading its config (the lines are in the log above)`);
   let loaded: Record<string, unknown> | null = null;
   try {
     const v: unknown = json === null ? null : JSON.parse(json);
@@ -66,7 +83,7 @@ export function checkOpencodeConfig(expected: RuleSet[], stdout: string, stderr:
   } catch {
     loaded = null;
   }
-  if (loaded === null) return [...problems, 'the output of opencode debug config holds no config object'];
+  if (loaded === null) return { problems: [...problems, 'the output of opencode debug config holds no config object'], logs };
   for (const key of ['permissions', 'policies'] as const) {
     const got = loaded[key];
     if (!Array.isArray(got)) {
@@ -75,10 +92,20 @@ export function checkOpencodeConfig(expected: RuleSet[], stdout: string, stderr:
     }
     for (const set of expected) {
       const m = missing(set[key], got);
-      if (m !== null) problems.push(`OpenCode did not load the ${key} rule ${JSON.stringify(m)} of ${set.name} (or not in its order)`);
+      if (m !== null) {
+        problems.push(`OpenCode did not load the ${key} rule ${JSON.stringify(m)} of ${set.name} (or not in its order)`);
+        continue;
+      }
+      const end = blockEnd(set[key], got);
+      if (end < 0) {
+        problems.push(`the ${key} of ${set.name} were not loaded as one block (other rules sit between them)`);
+        continue;
+      }
+      const loose = got.slice(end).find((r) => (r as Partial<Rule> | null)?.effect !== 'deny');
+      if (loose !== undefined) problems.push(`a ${key} rule after ${set.name} is not a deny: ${JSON.stringify(loose).slice(0, 200)}`);
     }
   }
-  return problems;
+  return { problems, logs };
 }
 
 export type SelftestSpawn = (cmd: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv }) => Promise<{ exitCode: number; stdout: string; stderr: string }>;
@@ -95,11 +122,11 @@ export const spawnCollect: SelftestSpawn = (cmd, args, o) =>
     p.on('close', (code) => resolve({ exitCode: code ?? 1, stdout, stderr }));
   });
 
-/** Runs `opencode debug config` with the run's env and checks it; returns the problems (empty: the agent may run). */
-export async function opencodeSelftest(expected: RuleSet[], o: { cwd: string; env: NodeJS.ProcessEnv; spawn?: SelftestSpawn }): Promise<string[]> {
+/** Runs `opencode debug config` with the run's env and checks it; no problems: the agent may run. */
+export async function opencodeSelftest(expected: RuleSet[], o: { cwd: string; env: NodeJS.ProcessEnv; spawn?: SelftestSpawn }): Promise<{ problems: string[]; logs: string[] }> {
   const env = { ...o.env, OPENCODE_DISABLE_FREE_MODELS: '1', OPENCODE_DISABLE_MODELS_FETCH: '1' };
   const r = await (o.spawn ?? spawnCollect)('opencode', OPENCODE_SELFTEST_ARGS, { cwd: o.cwd, env });
-  const problems = checkOpencodeConfig(expected, r.stdout, r.stderr);
-  if (r.exitCode !== 0) problems.unshift(`opencode debug config failed (exit ${r.exitCode})`);
-  return problems;
+  const out = checkOpencodeConfig(expected, r.stdout, r.stderr);
+  if (r.exitCode !== 0) out.problems.unshift(`opencode debug config failed (exit ${r.exitCode})`);
+  return out;
 }
