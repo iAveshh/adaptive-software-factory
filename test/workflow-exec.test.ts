@@ -777,10 +777,24 @@ exec "${join(bin, 'gh-stub')}" "$@"
           { wf: wfAi, setup: localCommit('ai-fix', { 'review-replies-input.json': '{"l1":"kept"}' }) });
         labelLocal(s);
         expect(s.run('run')).toBe(0);
-        expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/factory-runs\/review-1\/replies\.json/);
+        expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/factory-runs\/replies-1\/replies\.json/);
         expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('review-replies-input.json');
         expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toBe('factory: evidence for issue-1 (ai-fix)');
         expect(logOf(s)).not.toContain('AGENT');
+      });
+
+      it('(AIL5) a local fix with code and replies: verify comes next, and the replies are recorded first and leave the branch', () => {
+        const s = scenario('ail-fix-code', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'verify', ANTHROPIC_API_KEY: '' },
+          { wf: wfAi, setup: localCommit('ai-fix', { 'review-replies-input.json': '{"l1":"kept"}' }) });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        const log = logOf(s);
+        const replies = log.search(/cli review replies --change issue-1 --from \S+\/factory-runs\/replies-1\/replies\.json/);
+        expect(replies).toBeGreaterThan(-1);
+        expect(log.indexOf('cli facts')).toBeGreaterThan(replies);
+        expect(log.split('cli review replies').length - 1).toBe(1);
+        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('review-replies-input.json');
+        expect(log).not.toContain('AGENT');
       });
     });
 

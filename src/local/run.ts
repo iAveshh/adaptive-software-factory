@@ -7,7 +7,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir as osTmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -443,6 +443,11 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const skill = SKILLS[st.stage];
     if (skill === undefined) throw new Stop(`Nothing to run: ${id} is at ${st.stage}. ${WAITS_ON[st.stage] ?? ''}`.trim(), 0, true);
     // CI's local_stage accepts only a local commit of the stage it computes itself (the same as st.stage).
+    // A member's replies CI has not recorded yet: they change the facts (and so the stage), and CI consumes them in its
+    // next run whatever stage it computes.
+    if ((await wt(['ls-tree', '--name-only', start, '--', `factory-evidence/${id}/${REPLIES_INPUT}`])).trim() !== '') {
+      throw new Stop(`Waiting for CI to record the replies of ${id}.`, 0, true);
+    }
     const pending = await pendingLocalRun(wt, start, baseSha, id);
     if (pending !== null && pending === st.stage) throw new Stop(`${WAITING[pending]} ${id}.`, 0, true);
     // The reviewer's allowance (read tools, writes under factory-work/ only, no git) exists only for these harnesses.
@@ -544,6 +549,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
           }
         }
         if (e2e?.command !== undefined) {
+          mkdirSync(join(path, E2E_DIR, 'home'), { recursive: true });
           const r = await runCheck(e2e.command, path, minimalEnv(join(path, E2E_DIR, 'home'), env));
           writeFileSync(join(path, COMMAND_OUT), scrubSecrets(`$ ${e2e.command}\n${r.output}\n[exit ${r.exitCode}]\n`, secretValuesFrom(env)));
         }

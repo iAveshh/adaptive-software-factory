@@ -1805,6 +1805,31 @@ compute_stage() {
  * from the branch by the persist). The member never posts.
  */
 const LOCAL_REVIEW_FUNCTIONS = `LOCAL_TAKEN=""
+# The builder's replies of a member's local ai-fix (review-replies-input.json on the remote tip, whichever local commit
+# carries it: a fix that also changed code goes to verify next, not back to ai-review) go to review replies before the
+# facts are computed (from a copy under RUNNER_TEMP, never the evidence folder), and the input leaves the branch through
+# the persist, so it is consumed once. A missing, oversized or non-regular file is only removed. Moves the remote tip:
+# evidence_times is read again.
+local_replies() {
+  local meta mode type blob d tip
+  meta="$(fgit ls-tree refs/remotes/tip -- "$EV/review-replies-input.json" 2> /dev/null || true)"
+  [ -n "$meta" ] || return 0
+  tip="$(fgit rev-parse refs/remotes/tip)" || return 1
+  d="$RUNS/replies-$ITER"
+  rm -rf -- "$d"
+  mkdir -p -- "$d"
+  read -r mode type blob <<< "\${meta%%$'\t'*}"
+  if [ "$type" = blob ] && [ "$mode" = 100644 ] && [ "$(fgit cat-file -s "$blob")" -le 5242880 ]; then
+    fgit cat-file blob "$blob" > "$d/replies.json" || return 1
+    tcli review replies --change "$ID" --from "$d/replies.json" --config "$FACTORY_CONFIG" || echo "::warning::the builder's replies could not be recorded"
+  else
+    echo "::warning::review-replies-input.json on factory/$ID is not a regular file of at most 5 MiB; it is removed"
+  fi
+  rm -f -- "$EV/review-replies-input.json"
+  TESTS_RAN=""
+  local_persist ai-fix "$tip" || return 1
+  evidence_times
+}
 # $1 of LOCAL_COMMIT's evidence folder into $2; 1 when it is missing, not a regular file or larger than 5 MiB.
 local_blob() {
   local meta mode type blob
@@ -2261,7 +2286,9 @@ for i in ${Array.from({ length: MAX_ITERATIONS }, (_, k) => k + 1).join(' ')}; d
   fi
   effective_tier
   evidence_times
-  compute_facts
+${ai === null ? '' : `  # A member's replies to low findings are recorded before the facts, whatever stage comes next.
+  if [ -n "$LOCAL_MODE" ]; then local_replies; fi
+`}  compute_facts
   compute_stage
   echo "iteration $i: tier $TIER stage $STAGE"
 ${ai === null ? '' : `  # A run of the review loop starts only while the job has time for it (AI_TIME_BUDGET); the restart job goes on.

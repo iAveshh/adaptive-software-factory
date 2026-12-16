@@ -221,10 +221,13 @@ function regularFile(path: string, max = MAX_EVIDENCE): Buffer | null {
   }
 }
 
-/** Removes an earlier round's review outputs, screenshots and replies input from the evidence folder. */
+/**
+ * Removes an earlier round's review outputs and screenshots from the evidence folder. Never the replies input: CI
+ * consumes (and removes) it, whatever stage comes next.
+ */
 export function clearReviewOutputs(folder: EvidenceFolder): void {
   for (const n of readdirSync(folder.root)) {
-    if (REVIEW_OUTPUTS.includes(n) || n === REPLIES_INPUT || SCREENSHOT_RE.test(n)) rmSync(join(folder.root, n), { force: true });
+    if (REVIEW_OUTPUTS.includes(n) || SCREENSHOT_RE.test(n)) rmSync(join(folder.root, n), { force: true });
   }
 }
 
@@ -316,8 +319,10 @@ const findingsList = (x: unknown): unknown[] | null =>
  * screenshots review-e2e-<n>.png into the evidence folder. CI validates and records them. Returns a problem, or null.
  */
 export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o: { tampered: boolean; startFinding: object | null; secrets: string[] }): string | null {
-  clearReviewOutputs(folder);
   const work = join(worktree, 'factory-work');
+  // As the workflow's review_take: outputs behind a link are never read.
+  for (const rel of ['factory-work', 'factory-work/review', 'factory-work/e2e']) if (isLink(join(worktree, rel))) return `${rel} is a symlink`;
+  clearReviewOutputs(folder);
   let list: unknown[];
   if (o.tampered) {
     list = findingsList(JSON.parse(TAMPER_FINDINGS))!;

@@ -1199,8 +1199,8 @@ describe('AI review in the workflow', () => {
   const sha = (s: string): string => execFileSync('sha256sum', { input: s, encoding: 'utf8' }).split(' ')[0]!;
 
   it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
-    // The sha256 of the off render at the commit before Task 8 (63077a8), for each kind of sign-in, with review-e2e.json
-    // added to RECORD_NAMES (Task 9; the only difference).
+    // The sha256 of the current off render, for each kind of sign-in. It differs from the render before the AI reviewer
+    // (63077a8) only in the RECORD_NAMES list (the reviewer's agent-written records, review-e2e.json among them).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
       [{ ...base, harness: 'claude-code' }, 'claude-code', '60c6f6ad15d75feddc9705b26a3345563a7d4dc6b371810b1a7b7b552a47dcc3'],

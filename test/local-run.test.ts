@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -835,8 +835,71 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       expect(JSON.parse(s.remoteFile(BR, `${EV}/review-replies-input.json`)!)).toEqual({ l1: 'intended' });
       expect(s.lastCommitMessage(BR)).toMatch(/^factory: evidence for issue-1 \(ai-fix\)\n/);
       const again = await run(s, {}, fakeGh({ pr: 7, events: approved }));
-      expect(again.out).toContain('Waiting for CI to record the fix of issue-1.');
+      expect(again.out).toContain('Waiting for CI to record the replies of issue-1.');
     }, 60_000);
+
+    it('ai-fix with a code fix and replies: the next run (verify) waits until CI has recorded the replies, never burying them', async () => {
+      const s = scenario('ai-fix-code', 'echo fixed >> code.txt && git commit -qam fix && mkdir -p factory-work/review && echo \'{"l1":"intended"}\' > factory-work/review/replies.json', { yaml: AI_YAML });
+      await verifiedBranch(s, (sig) => `echo '${JSON.stringify({
+        round: 1, codeSig: sig, at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [],
+        findings: [{ id: 'l1', severity: 'low', file: 'code.txt', line: 1, title: 'Nit', body: 'b', status: 'open' }], bodyOnly: [],
+      })}' > ${EV}/ai-review.json && git add -A && git commit -qm "factory: evidence for ${ID} (ai-review)" -m "Factory-Verified-Code: ${sig}"`);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(r.code, r.err).toBe(0);
+      expect(s.remoteFile(BR, 'code.txt')).toBe('code\nfixed');
+      expect(JSON.parse(s.remoteFile(BR, `${EV}/review-replies-input.json`)!)).toEqual({ l1: 'intended' });
+      // The code changed, so the next stage is verify; it waits for CI to record the replies first.
+      rmSync(join(s.dir, 'ran'));
+      const again = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(again.code, again.err).toBe(0);
+      expect(again.out).toContain('Waiting for CI to record the replies of issue-1.');
+      expect(s.ran()).toBe(false);
+      expect(s.remoteFile(BR, `${EV}/review-replies-input.json`)).not.toBeNull();
+    }, 60_000);
+
+    it('ai-review: the e2e command runs without an app (its folder is created) and its output reaches the reviewer', async () => {
+      const s = scenario('ai-cmd', `cp factory-work/e2e/command.txt "$DIR/cmd-copy"\n${REVIEWER}`, { yaml: (y) => `${y}aiReview:\n  enabled: true\n  e2e:\n    command: echo checked\n` });
+      await verifiedBranch(s);
+      const calls: string[] = [];
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls));
+      expect(r.code, r.err).toBe(0);
+      expect(calls).toEqual([]);
+      expect(readFileSync(join(s.dir, 'cmd-copy'), 'utf8')).toBe('$ echo checked\nchecked\n\n[exit 0]\n');
+    }, 60_000);
+
+    it('ai-review: FACTORY_PLAYWRIGHT_DIR outside the repository reaches the reviewer; inside it is dropped with a note', async () => {
+      const yaml = (y: string): string => AI_YAML(y).replace('    ready: http://localhost:8787\n', '    ready: http://localhost:8787\n    use: [browser]\n');
+      const out = scenario('ai-pw-out', REVIEWER, { yaml });
+      await verifiedBranch(out);
+      const pw = join(out.dir, 'tools', 'node_modules', 'playwright');
+      mkdirSync(pw, { recursive: true });
+      let r = await run(out, { env: { ...out.env, FACTORY_PLAYWRIGHT_DIR: pw } }, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      expect(readFileSync(join(out.dir, 'pw'), 'utf8').trim()).toBe(realpathSync(pw));
+      expect(r.out).not.toContain('Browser checks are skipped');
+      const inside = scenario('ai-pw-in', REVIEWER, { yaml });
+      await verifiedBranch(inside);
+      const pwIn = join(inside.work, 'pw-inside');
+      mkdirSync(pwIn);
+      r = await run(inside, { env: { ...inside.env, FACTORY_PLAYWRIGHT_DIR: pwIn } }, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      expect(readFileSync(join(inside.dir, 'pw'), 'utf8').trim()).toBe('none');
+      expect(r.out).toContain('Browser checks are skipped: set FACTORY_PLAYWRIGHT_DIR to a Playwright package installed outside the repository');
+    }, 60_000);
+
+    it('writeReviewEvidence refuses outputs behind a symlinked factory-work, review or e2e folder', async () => {
+      const { writeReviewEvidence } = await import('../src/local/run-steps.js');
+      for (const rel of ['factory-work', 'factory-work/review', 'factory-work/e2e']) {
+        const wt = mkdtempSync(join(root, 'links-'));
+        const elsewhere = mkdtempSync(join(root, 'elsewhere-'));
+        mkdirSync(join(wt, 'factory-evidence', ID), { recursive: true });
+        mkdirSync(join(wt, 'factory-work'), { recursive: true });
+        if (rel !== 'factory-work') mkdirSync(join(wt, 'factory-work', rel === 'factory-work/review' ? 'e2e' : 'review'));
+        else rmSync(join(wt, 'factory-work'), { recursive: true });
+        symlinkSync(elsewhere, join(wt, rel));
+        expect(writeReviewEvidence(wt, { root: join(wt, 'factory-evidence', ID), changeId: ID }, { tampered: false, startFinding: null, secrets: [] })).toBe(`${rel} is a symlink`);
+      }
+    });
 
     it('ai-fix: a run that neither fixes nor replies pushes nothing', async () => {
       const s = scenario('ai-fix-none', 'true', { yaml: AI_YAML });
