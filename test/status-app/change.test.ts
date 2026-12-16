@@ -374,6 +374,51 @@ describe('readChange timeline and owner', () => {
     expect(v.timeline[3].wait.at(-1)?.from).toBe('2026-12-14T21:36:30Z');
   });
 
+  describe('a reviewer approval binds to the code it was given on (as the factory)', () => {
+    const comments16 = recorded(`/repos/${REPO}/issues/16/comments`) as unknown[];
+    const marker = { body: '<!-- factory:await-review -->', created_at: '2026-12-14T21:36:30Z', user: { login: 'github-actions[bot]' } };
+    const verifySha = upTo('3e463c0').at(-1)!.sha;
+    const approval = { user: { login: 'iAveshh' }, state: 'APPROVED', submitted_at: '2026-12-14T21:37:00Z', commit_id: verifySha };
+    const commit = (sha: string, date: string, message: string): RawCommit => ({ sha: sha.repeat(40), commit: { message, committer: { date } } });
+    const code = commit('c', '2026-12-14T21:37:30Z', 'fix: one more change');
+    const reverify = commit(
+      'd',
+      '2026-12-14T21:38:00Z',
+      `factory: evidence for issue-15 (verify)\n\nFactory-Evidence-Changed: checkpoints.json test-output.txt test-result.json\nFactory-Verified-Code: ${'e'.repeat(64)}`,
+    );
+    const evidenceOnly = commit('f', '2026-12-14T21:38:00Z', 'factory: evidence for issue-15 (verify)\n\nFactory-Evidence-Changed: checkpoints.json cost.json');
+    async function withCommits(cs: RawCommit[]) {
+      const cfg = await config((c) => ({ ...c, tiers: { ...c.tiers, default: 'high' } }));
+      const pr = { ...open16, head: { ...pr16.head, sha: cs.at(-1)!.sha } };
+      const over = {
+        '/pulls/16/commits': cs,
+        '/issues/16/events': events16.filter((e) => e.label?.name !== 'factory:deploy-approved'),
+        '/issues/16/comments': [...comments16, marker],
+        '/pulls/16/reviews': [approval],
+        [RUNS16]: RUN_OK,
+      };
+      return readChange(fake(over), REPO, pr, cfg);
+    }
+
+    it('an approval on the verified code counts', async () => {
+      const v = await withCommits(upTo('3e463c0'));
+      expect(v.stage).not.toBe('await-review');
+      expect(v.timeline[3].approvedBy).toBe('iAveshh');
+    });
+
+    it('code pushed after the approval makes it stale: the card waits on review, with no approver', async () => {
+      const v = await withCommits([...upTo('3e463c0'), code, reverify]);
+      expect(v).toMatchObject({ stage: 'await-review', status: 'waiting' });
+      expect(v.timeline[3].approvedBy).toBeNull();
+    });
+
+    it('only an evidence commit after the approval keeps it', async () => {
+      const v = await withCommits([...upTo('3e463c0'), evidenceOnly]);
+      expect(v.stage).not.toBe('await-review');
+      expect(v.timeline[3].approvedBy).toBe('iAveshh');
+    });
+  });
+
   it('after a revocation the open wait starts at the revocation, as the card says', async () => {
     const comments16 = recorded(`/repos/${REPO}/issues/16/comments`) as unknown[];
     const revoke = { body: '<!-- factory:revoke-approvals -->', created_at: '2026-12-14T21:37:30Z', user: { login: 'github-actions[bot]' } };

@@ -43,6 +43,19 @@ export function parseCommits(commits: RawCommit[]): EvidenceCommit[] {
   });
 }
 
+/**
+ * The commits that carry the head's code: the newest commit that is not an evidence commit and every commit after it
+ * (all commits when there is no such commit). As the factory's review commits: an approval given on any other commit
+ * is stale, because code was pushed after it.
+ */
+export function currentCodeCommits(cs: EvidenceCommit[]): Set<string> {
+  let from = 0;
+  cs.forEach((c, i) => {
+    if (!c.subject.startsWith(EVIDENCE_SUBJECT)) from = i;
+  });
+  return new Set(cs.slice(from).map((c) => c.sha));
+}
+
 /** Every commit whose `Factory-Evidence-Changed:` lists `name`, oldest first. */
 export const commitsListing = (cs: EvidenceCommit[], name: string): EvidenceCommit[] =>
   cs.filter((c) => c.changed.includes(name)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));

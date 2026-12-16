@@ -14,7 +14,7 @@ import {
 } from '../github/client.js';
 import { GithubReadError, type ReadClient } from './github.js';
 import { buildTimeline, type Current, MARKERS, type RawComment, type RawRun, type Row, type Status, type TimelineEntry, type ViewStage } from './timeline.js';
-import { factsFromCommits, parseCommits } from './trailers.js';
+import { currentCodeCommits, factsFromCommits, parseCommits } from './trailers.js';
 
 export { MARKERS, type Status } from './timeline.js';
 
@@ -165,7 +165,8 @@ export async function readChange(c: ReadClient, repo: string, pr: PullSummary, c
   const tier: Tier = typeof metaTier === 'string' && TIERS.includes(metaTier) ? (metaTier as Tier) : cfg.tiers.default;
   const commits = parseCommits(rawCommits);
   const facts = factsFromCommits(commits, deploy);
-  facts.reviewApproved = reviewApproved(reviewsFromRest(rawReviews), cfg.reviewers);
+  // As the factory: an approval counts only on a commit that carries the head's code (no code pushed after it).
+  facts.reviewApproved = reviewApproved(reviewsFromRest(rawReviews), cfg.reviewers, currentCodeCommits(commits));
   // As src/cli/facts.ts: every approval older than the workflow's newest revocation comment is stale.
   const revoked = newestMarked(comments, REVOKE_MARKER, WORKFLOW_BOT);
   if (revoked !== null) {

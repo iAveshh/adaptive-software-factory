@@ -156,14 +156,27 @@ describe('buildTimeline', () => {
   });
 
   it('a review approval names the reviewer on the verify row', () => {
+    const verified = commit('09:50', 'test-result.json');
     const r = buildTimeline(
       input({
+        commits: [verified],
         comments: [{ body: '<!-- factory:await-review -->', created_at: T('10:00'), user: { login: 'github-actions[bot]' } }],
-        reviews: [{ user: { login: 'kim' }, state: 'APPROVED', submitted_at: T('10:20') }],
+        reviews: [{ user: { login: 'kim' }, state: 'APPROVED', submitted_at: T('10:20'), commit_id: verified.sha }],
         stage: 'deploy',
       }),
     );
     expect(row(r, 'verify')).toMatchObject({ state: 'done', approvedBy: 'kim', wait: [{ from: T('10:00'), to: T('10:20') }] });
+  });
+
+  it('an approval on a commit older than the newest code commit, or on no known commit, names no approver', () => {
+    const verified = commit('09:50', 'test-result.json');
+    const code: EvidenceCommit = { ...commit('10:30'), subject: 'fix: one more change', verifiedTrailer: false };
+    const evidence = commit('10:40', 'checkpoints.json');
+    const approve = (commit_id?: string): RestReview[] => [{ user: { login: 'kim' }, state: 'APPROVED', submitted_at: T('10:20'), commit_id }];
+    const at = (commits: EvidenceCommit[], reviews: RestReview[]) => row(buildTimeline(input({ commits, reviews, stage: 'deploy' })), 'verify').approvedBy;
+    expect(at([verified, code, evidence], approve(verified.sha))).toBeNull();
+    expect(at([verified, evidence], approve(verified.sha))).toBe('kim');
+    expect(at([verified], approve())).toBeNull();
   });
 
   it('a review by someone who is not a configured reviewer, or overridden by changes requested, names no approver', () => {
