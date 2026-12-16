@@ -16,7 +16,11 @@ import {
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
-import { postReview } from '../review/post.js';
+import { postPaused, postReview } from '../review/post.js';
+import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
+import { STAGES, type Stage } from '../gates/gates.js';
+import { spawnRunner } from './runner.js';
+import type { CommandRunner } from '../github/client.js';
 import { readFromFile } from './input.js';
 import type { EvidenceFolder } from '../evidence/folder.js';
 
@@ -228,6 +232,76 @@ export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<num
   let kept = 0;
   if (Object.keys(r.answers).length > 0) kept = recordDecisions(folder, rec, r.answers).kept;
   process.stdout.write(`round ${rec.round}: ${r.posted ? 'posted' : 'already posted'}; ${r.resolved} resolved, ${r.replied} replies, ${r.approved ? 'approved comment posted' : 'no approved comment'}, ${kept} decision answers\n`);
+  return 0;
+}
+
+/**
+ * `factory review paused --change id --pr n --code sig`: at await-ai-review-help, posts one comment (once per CODE SIG)
+ * listing the open findings and the builder's replies, and the three ways on. `gh` is for tests.
+ */
+export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, code: { type: 'string' } });
+  const folder = folderFor(v);
+  const pr = parsePr(required(v, 'pr'));
+  const code = required(v, 'code');
+  if (!/^[0-9a-f]{64}$/.test(code)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
+  const posted = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code);
+  process.stdout.write(posted ? 'paused comment posted\n' : 'paused comment already posted for this code\n');
+  return 0;
+}
+
+const intFlag = (v: Record<string, unknown>, name: string): number => {
+  const s = required(v, name);
+  if (!/^[0-9]{1,4}$/.test(s)) throw new UsageError(`--${name} must be a whole number`);
+  return Number(s);
+};
+
+/**
+ * `factory review restart`: the self-restart of the review loop.
+ * - `--change id --stage s --outcome success|failure|cancelled --iterations-used n --max-iterations m [--out-of-time yes|no]`
+ *   (the restart job, which alone has `actions: write`): when `shouldRestart` says so, starts the next run with
+ *   `gh workflow run factory.yml -f change=<id> --ref factory/<id>`. Prints what it decided.
+ * - `--change id --count` (the run job of a dispatched run): adds one to `restarts` in ai-review.json, when there is one.
+ * `run` is for tests.
+ */
+export async function reviewRestart(argv: string[], run: (args: string[]) => ReturnType<CommandRunner> = (a) => spawnRunner('gh', a)): Promise<number> {
+  const v = parse(argv, {
+    ...COMMON_OPTS, count: { type: 'boolean' }, stage: { type: 'string' }, outcome: { type: 'string' },
+    'iterations-used': { type: 'string' }, 'max-iterations': { type: 'string' }, 'out-of-time': { type: 'string' },
+  });
+  const folder = folderFor(v);
+  if (v['count'] === true) {
+    requireInitialised(folder);
+    const rec = latestRecord(folder);
+    if (rec === null) {
+      process.stdout.write('no review record: no restart counted\n');
+      return 0;
+    }
+    const next: ReviewRecord = { ...rec, restarts: rec.restarts + 1 };
+    writeEvidence(folder, REVIEW_RECORD, JSON.stringify(next, null, 2), secretValuesFrom());
+    process.stdout.write(`restart ${next.restarts} counted\n`);
+    return 0;
+  }
+  const stage = required(v, 'stage');
+  if (!(STAGES as readonly string[]).includes(stage)) throw new UsageError(`--stage ${JSON.stringify(stage)} is not a stage`);
+  const outcome = required(v, 'outcome');
+  if (outcome !== 'success' && outcome !== 'failure' && outcome !== 'cancelled') throw new UsageError('--outcome must be success, failure or cancelled');
+  const ot = v['out-of-time'] ?? 'no';
+  if (ot !== 'yes' && ot !== 'no') throw new UsageError('--out-of-time must be yes or no');
+  const restart = shouldRestart({
+    stage: stage as Stage, jobOutcome: outcome as JobOutcome, aiReviewEnabled: config(v).aiReview.enabled,
+    iterationsUsed: intFlag(v, 'iterations-used'), maxIterations: intFlag(v, 'max-iterations'), outOfTime: ot === 'yes',
+  });
+  if (!restart) {
+    process.stdout.write('no restart\n');
+    return 0;
+  }
+  const r = await run(dispatchArgs(folder.changeId));
+  if (r.exitCode !== 0) throw new Blocked('could not start the next run (gh workflow run failed)', ['could not start the next run (gh workflow run failed)']);
+  process.stdout.write(`restarted: factory.yml on factory/${folder.changeId}\n`);
   return 0;
 }
 

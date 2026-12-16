@@ -259,3 +259,41 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   const answers = await answersFrom(rec, threads, comments, posts, isApprover);
   return { posted, resolved, replied, approved, answers };
 }
+
+/** Hidden marker of the comment posted when the review pauses for lack of progress (await-ai-review-help). */
+export const PAUSED_MARKER = '<!-- factory:ai-review-paused -->';
+/** Binds a paused comment to the CODE SIG it was posted for: one comment per code. */
+const pausedCodeMarker = (code: string): string => `<!-- factory:ai-review-paused-code ${code} -->`;
+
+/**
+ * The comment of a paused review: the open findings (record text, already cleaned), the builder's replies to them, and
+ * the three ways on. `code` is the tip's CODE SIG.
+ */
+export function pausedComment(rec: ReviewRecord, replies: Replies, code: string): string {
+  const open = all(rec).filter((f) => f.status === 'open');
+  const lines = [
+    `AI review paused after round ${rec.round}: the same findings stayed open without progress, so the factory stopped asking the builder to fix them.`,
+    '',
+    'Open findings:',
+    ...open.map((f) => `- ${TAG[f.severity]} · ${shownPath(f.file)}${f.line === undefined ? '' : `:${f.line}`} · ${f.title}`),
+  ];
+  const answered = open.filter((f) => replies[f.id] !== undefined);
+  if (answered.length > 0) lines.push('', 'Builder replies:', ...answered.map((f) => `- ${f.id}: ${replies[f.id]!.text}`));
+  lines.push(
+    '',
+    'Ways on: (1) push a fix to this branch; (2) comment `/factory` to run another review round; (3) a person with write access adds the label `factory:ai-review-override`, which counts as green for the current code and records who added it.',
+    '',
+    PAUSED_MARKER,
+    pausedCodeMarker(code),
+  );
+  return lines.join('\n');
+}
+
+/** Posts the paused comment once per CODE SIG (only the factory's own comments count). True when it posted. */
+export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string): Promise<boolean> {
+  const isFactory = factoryAuthor(approverCheck((l) => gh.permission(l)));
+  const m = pausedCodeMarker(code);
+  for (const c of await gh.issueComments(pr)) if (c.body.includes(PAUSED_MARKER) && c.body.includes(m) && (await isFactory(c.login))) return false;
+  await gh.comment(pr, pausedComment(rec, replies, code));
+  return true;
+}

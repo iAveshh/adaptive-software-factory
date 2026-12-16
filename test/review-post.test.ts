@@ -6,7 +6,7 @@ import { main } from '../src/cli/main.js';
 import { reviewPost } from '../src/cli/review.js';
 import { GhCliClient, type CommandRunner, type IssueComment, type ReviewClient, type ReviewComment, type ReviewSubmission, type ReviewThread } from '../src/github/client.js';
 import type { Finding } from '../src/review/findings.js';
-import { approvedComment, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
+import { approvedComment, pausedComment, PAUSED_MARKER, postPaused, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
 import type { ReviewRecord } from '../src/review/records.js';
 
 const SHA = 'c'.repeat(40);
@@ -468,5 +468,66 @@ describe('GhCliClient review calls', () => {
     expect(await new GhCliClient(run, 'o/r').headSha(7)).toBe(SHA);
     const { run: bad } = fake(JSON.stringify({ headRefOid: 'nope' }));
     await expect(new GhCliClient(bad, 'o/r').headSha(7)).rejects.toThrow();
+  });
+});
+
+describe('the paused comment (await-ai-review-help)', () => {
+  const CODE = 'a'.repeat(64);
+  const rec = (): ReviewRecord => record({
+    round: 4,
+    findings: [f(), f({ id: 'fx', title: 'Already fixed', status: 'fixed' })],
+    bodyOnly: [f({ id: 'l1', severity: 'low', line: undefined, file: 'src/b.ts', title: 'Naming' }), f({ id: 'd1', severity: 'decision', line: undefined, title: 'Which API?' })],
+  });
+
+  it('lists the open findings and the builder replies, and the three ways on', () => {
+    const body = pausedComment(rec(), { l1: { text: 'kept for symmetry', at: 't' } }, CODE);
+    expect(body).toContain(PAUSED_MARKER);
+    expect(body).toContain(CODE);
+    expect(body).toContain('**HIGH** · src/a.ts:11 · Null dereference');
+    expect(body).toContain('**LOW** · src/b.ts · Naming');
+    expect(body).toContain('**◆ DECISION NEEDED**');
+    expect(body).not.toContain('Already fixed');
+    expect(body).toContain('l1: kept for symmetry');
+    expect(body).toContain('push a fix');
+    expect(body).toContain('/factory');
+    expect(body).toContain('factory:ai-review-override');
+  });
+
+  it('is posted once per CODE SIG, and again for new code', async () => {
+    const pr = new FakePr();
+    expect(await postPaused(pr, 7, rec(), {}, CODE)).toBe(true);
+    expect(await postPaused(pr, 7, rec(), {}, CODE)).toBe(false);
+    expect(pr.issue).toHaveLength(1);
+    expect(await postPaused(pr, 7, rec(), {}, 'b'.repeat(64))).toBe(true);
+    expect(pr.issue).toHaveLength(2);
+  });
+
+  it('a person copying the marker does not stop the factory from posting', async () => {
+    const pr = new FakePr();
+    pr.issue.push({ login: 'mallory', at: '2026-12-16T11:00:00Z', body: pausedComment(rec(), {}, CODE) });
+    expect(await postPaused(pr, 7, rec(), {}, CODE)).toBe(true);
+  });
+
+  it('factory review paused posts through the CLI once', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'review-paused-'));
+    try {
+      const ev = join(dir, 'factory-evidence');
+      const cfg = join(dir, 'factory.yaml');
+      writeFileSync(cfg, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true }\n');
+      vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      const common = ['--change', 'issue-7', '--evidence-dir', ev, '--config', cfg];
+      expect(await main(['evidence', 'init', ...common, '--tier', 'low'])).toBe(0);
+      writeFileSync(join(ev, 'issue-7', 'ai-review.json'), JSON.stringify(rec()));
+      const pr = new FakePr();
+      const { reviewPaused } = await import('../src/cli/review.js');
+      expect(await reviewPaused([...common, '--pr', '7', '--code', CODE], pr)).toBe(0);
+      expect(await reviewPaused([...common, '--pr', '7', '--code', CODE], pr)).toBe(0);
+      expect(pr.issue).toHaveLength(1);
+      expect(await main(['review', 'paused', ...common, '--pr', '7', '--code', 'nope'])).toBe(2);
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
