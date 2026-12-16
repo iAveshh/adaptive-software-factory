@@ -608,6 +608,21 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(p.gh()['pr']).toBe(5);
   });
 
+  // Seen in acceptance k2: with no pull request yet, the reason a run stopped reached only the Actions log.
+  it('a run that stops before the pull request exists says why on the ticket issue', () => {
+    const p = pipeline('noprwhy');
+    const stopped = p.job('run', ISSUE, { AGENT_EXIT_FAIL_AT: 'draft-spec' });
+    expect(stopped.rc, stopped.out).not.toBe(0);
+    expect(p.gh()['pr']).toBeFalsy();
+    expect(p.gh()['comments']).toEqual([]);
+    expect(p.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- factory:stopped -->\nFactory run failed at stage draft-spec/)]);
+    // A failure with no reason of its own (the trap's fallback) is posted there too.
+    const p2 = pipeline('noprtrap');
+    const failed = p2.job('run', ISSUE, {}, (x) => x.replace('if ! tcli cost record', 'if ! false tcli cost record'));
+    expect(failed.rc, failed.out).not.toBe(0);
+    expect(p2.gh()['issueComments']).toEqual([expect.stringMatching(/^<!-- factory:stopped -->\n/)]);
+  });
+
   // Seen on a real run: the build agent ran out of credit, the trusted tests passed on the untouched code, and the
   // next run went to verify with nothing built.
   it('a build run that fails, or leaves no code on the branch, is not counted as built', () => {

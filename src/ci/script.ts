@@ -106,6 +106,13 @@ rf_restore() {
 
 /** Best-effort generic failure comment on exit; never masks the exit code, carries no untrusted data. */
 const TRAP = `COMMENTED=""
+# Posts $1 on the pull request; before it exists, on the ticket issue (change id issue-<n>) with a marker, so the reason a
+# run stopped is not only in the log. The same trusted text either way. comment() and the fallback below use it.
+post_why() {
+  if [ -n "\${PR:-}" ]; then gh pr comment "$PR" --body "$1"
+  elif [ -n "\${ISSUE:-}" ]; then gh issue comment "$ISSUE" --body "<!-- factory:stopped -->
+$1"; fi
+}
 LOCKED=""
 REWIND_PENDING=""
 on_exit() {
@@ -128,8 +135,8 @@ on_exit() {
       ( revoke_approvals; revoke_comment "the run failed before its evidence was persisted and the automatic rewind FAILED (nothing was forced)" ) > /dev/null 2>&1 || true
     fi
   fi
-  if [ "$rc" -ne 0 ] && [ -z "$COMMENTED" ] && [ -n "\${PR:-}" ]; then
-    gh pr comment "$PR" --body "Factory run failed; see workflow logs." > /dev/null 2>&1 || true
+  if [ "$rc" -ne 0 ] && [ -z "$COMMENTED" ]; then
+    post_why "Factory run failed; see workflow logs." > /dev/null 2>&1 || true
   fi
   exit "$rc"
 }
@@ -1054,7 +1061,7 @@ comment() {
   local m="\${1//[$'\\r\\n']/ }"
   m="\${m//::/ }"
   printf 'factory: %s\\n' "\${m//##\\[/ }"
-  if [ -n "$PR" ]; then gh pr comment "$PR" --body "$1" || echo "::warning::could not post PR comment"; fi
+  post_why "$1" || echo "::warning::could not post the comment"
 }
 # Git-side state the agent could abuse. Always cleaned; returns 1 if a forbidden file was present.
 scrub_git() {

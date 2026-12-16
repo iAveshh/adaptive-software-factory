@@ -957,12 +957,21 @@ describe('a failed agent run says why', () => {
 
 describe('a factory stop is never silent', () => {
   const run = harnessStep('run')['run'] as string;
-  /** The rendered `comment` function, run with no pull request (the draft-spec case). */
-  const say = (msg: string): string => {
+  /** The rendered `comment` function (and `post_why`, which it calls), run with no pull request (the draft-spec case). */
+  const fns = (): string => {
     const fn = /^comment\(\) \{\n[\s\S]*?\n\}$/m.exec(run)?.[0];
+    const post = /^post_why\(\) \{\n[\s\S]*?\n\}$/m.exec(run)?.[0];
     expect(fn, 'comment function').toBeDefined();
-    return execFileSync('bash', ['-c', `PR=""\n${fn}\ncomment "$1"`, 'x', msg], { encoding: 'utf8' });
+    expect(post, 'post_why function').toBeDefined();
+    return `${post}\n${fn}`;
   };
+  const say = (msg: string, pre = 'PR=""'): string => execFileSync('bash', ['-c', `${pre}\n${fns()}\ncomment "$1"`, 'x', msg], { encoding: 'utf8' });
+  it('posts the reason on the ticket issue, with a marker, when there is no pull request', () => {
+    // gh stands in as a function that prints its arguments.
+    const out = say('Factory stopped: x.', 'PR=""; ISSUE=7; gh() { printf "<%s>" "$@"; }');
+    expect(out).toBe('factory: Factory stopped: x.\n<issue><comment><7><--body><<!-- factory:stopped -->\nFactory stopped: x.>');
+    expect(say('y', 'PR=5; ISSUE=7; gh() { printf "<%s>" "$@"; }')).toBe('factory: y\n<pr><comment><5><--body><y>');
+  });
   it('writes the reason to the log when there is no pull request', () => {
     expect(say('Factory stopped: protected files differ from the default branch.')).toBe('factory: Factory stopped: protected files differ from the default branch.\n');
   });
