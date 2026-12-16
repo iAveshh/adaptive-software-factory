@@ -1,15 +1,16 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import {
-  httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotArgv, type SpawnLike,
+  holdsSecret, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, routeAllowed, runScreenshot,
+  SCREENSHOT_SCRIPT, screenshotArgv, type SpawnLike,
 } from '../src/review/http.js';
 import { main } from '../src/cli/main.js';
-import { reviewScreenshot } from '../src/cli/review.js';
+import { reviewHttp, reviewScreenshot } from '../src/cli/review.js';
 
 const base = {
   client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' },
@@ -98,82 +99,174 @@ describe('httpRequest against a local server', () => {
   });
 });
 
-describe('screenshot', () => {
-  it('builds the argv with no shell and a numbered output path', () => {
-    expect(screenshotArgv('http://localhost:8787/', 3)).toEqual({
-      command: 'npx', args: ['--no-install', 'playwright', 'screenshot', '--full-page', 'http://localhost:8787/', 'factory-work/e2e/review-e2e-3.png'],
+describe('holdsSecret', () => {
+  it('finds a secret as is or percent-encoded', () => {
+    expect(holdsSecret('/x?k=sk-SEEDED-1234', ['sk-SEEDED-1234'])).toBe(true);
+    expect(holdsSecret('/x?k=sk%2DSEEDED%2D1234', ['sk-SEEDED-1234'])).toBe(true);
+    expect(holdsSecret('/x', ['sk-SEEDED-1234'])).toBe(false);
+  });
+});
+
+describe('screenshot driver', () => {
+  it('the route guard lets only the pinned origin through', () => {
+    expect(routeAllowed('http://localhost:8787/app.js', ORIGIN)).toBe(true);
+    expect(routeAllowed('data:image/png;base64,AA', ORIGIN)).toBe(true);
+    for (const u of ['http://evil.com/x', 'https://localhost:8787/', 'http://localhost:8788/', 'http://127.0.0.1:8787/', 'ws://localhost:8787/', 'file:///etc/passwd', 'not a url'])
+      expect(routeAllowed(u, ORIGIN), u).toBe(false);
+  });
+
+  it('the script embeds the guard, blocks service workers and aborts what the guard refuses', () => {
+    expect(SCREENSHOT_SCRIPT).toContain(`const routeAllowed = ${routeAllowed.toString()}`);
+    expect(SCREENSHOT_SCRIPT).toContain('serviceWorkers: "block"');
+    expect(SCREENSHOT_SCRIPT).toContain('route.abort()');
+    // The embedded guard is runnable on its own.
+    const guard = new Function(`return (${routeAllowed.toString()})`)() as typeof routeAllowed;
+    expect(guard('http://evil.com/', ORIGIN)).toBe(false);
+    expect(guard('http://localhost:8787/a', ORIGIN)).toBe(true);
+  });
+
+  it('builds the argv: this node, the script, the Playwright dir, the URL, the origin and a numbered path', () => {
+    expect(screenshotArgv({ url: 'http://localhost:8787/', origin: ORIGIN, n: 3, playwrightDir: '/opt/pw', node: '/usr/bin/node' })).toEqual({
+      command: '/usr/bin/node', args: ['-e', SCREENSHOT_SCRIPT, '/opt/pw', 'http://localhost:8787/', ORIGIN, 'factory-work/e2e/review-e2e-3.png'],
     });
-    for (const n of [0, 100, 1.5]) expect(() => screenshotArgv('http://localhost:8787/', n)).toThrow(ReviewHttpRefused);
+    for (const n of [0, 100, 1.5]) expect(() => screenshotArgv({ url: 'http://localhost:8787/', origin: ORIGIN, n, playwrightDir: '/opt/pw' })).toThrow(ReviewHttpRefused);
   });
 
   it('spawns without a shell and without credentials in the env', async () => {
     const calls: { command: string; args: string[]; opts: Parameters<SpawnLike>[2] }[] = [];
     const spawnImpl: SpawnLike = (command, args, opts) => {
       calls.push({ command, args, opts });
-      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter() as never, stderr: new EventEmitter() as never, kill: () => true });
-      setImmediate(() => child.emit('close', 0));
-      return child as never;
+      return stubChild(0);
     };
-    const r = await runScreenshot({ url: 'http://localhost:8787/x', n: 1, cwd: '/w', secrets: [], spawnImpl, parentEnv: { PATH: '/bin', HOME: '/h', GH_TOKEN: 't', ANTHROPIC_API_KEY: 'k' } });
+    const r = await runScreenshot({ url: 'http://localhost:8787/x', origin: ORIGIN, n: 1, playwrightDir: '/opt/pw', cwd: '/w', secrets: [], spawnImpl, parentEnv: { PATH: '/bin', HOME: '/h', GH_TOKEN: 't', ANTHROPIC_API_KEY: 'k', NODE_OPTIONS: '--require /x' } });
     expect(r.exitCode).toBe(0);
-    expect(calls[0]!.command).toBe('npx');
+    expect(calls[0]!.command).toBe(process.execPath);
     expect(calls[0]!.opts.shell).toBe(false);
-    expect(Object.keys(calls[0]!.opts.env)).not.toContain('GH_TOKEN');
-    expect(Object.keys(calls[0]!.opts.env)).not.toContain('ANTHROPIC_API_KEY');
+    for (const k of ['GH_TOKEN', 'ANTHROPIC_API_KEY', 'NODE_OPTIONS']) expect(Object.keys(calls[0]!.opts.env)).not.toContain(k);
   });
 });
 
+function stubChild(code: number): ReturnType<SpawnLike> {
+  const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter() as never, stderr: new EventEmitter() as never, kill: () => true });
+  setImmediate(() => child.emit('close', code));
+  return child as never;
+}
+
 describe('factory review http / screenshot CLI', () => {
   let dir = '';
+  let pwDir = '';
   const cwd = process.cwd();
-  const write = (e2e: unknown): string => {
-    const p = join(dir, `factory-${Math.random().toString(36).slice(2)}.yaml`);
-    writeFileSync(p, JSON.stringify({ ...base, aiReview: { enabled: true, e2e } }));
-    return p;
+  const SEEDED = 'sk-SEEDED-SECRET-VALUE';
+  const useConfig = (e2e: unknown): void => {
+    writeFileSync(join(dir, 'factory.yaml'), JSON.stringify({ ...base, aiReview: { enabled: true, e2e } }));
   };
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'review-http-'));
-    mkdirSync(join(dir, 'factory-work/review'), { recursive: true });
-    writeFileSync(join(dir, 'factory-work/review/body.json'), '{}');
-    writeFileSync(join(dir, 'outside.json'), '{}');
+    pwDir = mkdtempSync(join(tmpdir(), 'review-pw-'));
+    mkdirSync(join(dir, 'factory-work/review/data'), { recursive: true });
+    mkdirSync(join(dir, 'node_modules/playwright'), { recursive: true });
+    writeFileSync(join(dir, 'factory-work/review/data/request.json'), '{"a":1}');
+    writeFileSync(join(dir, 'factory-work/review/data/secret.json'), `{"k":"${SEEDED}"}`);
+    writeFileSync(join(dir, 'factory-work/review/other.json'), '{}');
     process.chdir(dir);
+    process.env['REVIEW_TEST_TOKEN'] = SEEDED;
   });
-  afterAll(() => { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }); });
+  afterAll(() => {
+    process.chdir(cwd);
+    delete process.env['REVIEW_TEST_TOKEN'];
+    delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(pwDir, { recursive: true, force: true });
+  });
   afterEach(() => vi.restoreAllMocks());
   const quiet = () => {
     vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
   };
+  const noFetch = vi.fn(async () => new Response('ok'));
 
-  it('refuses a path that leaves the origin, a missing api use, a bad method and a data file outside factory-work (exit 2)', async () => {
+  it('refuses --config: the origin always comes from ./factory.yaml', async () => {
     quiet();
-    const api = write({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
-    expect(await main(['review', 'http', 'GET', 'http://evil.com/', '--config', api])).toBe(2);
-    expect(await main(['review', 'http', 'GET', '//evil.com/', '--config', api])).toBe(2);
-    expect(await main(['review', 'http', 'TRACE', '/', '--config', api])).toBe(2);
-    expect(await main(['review', 'http', 'GET', '/', '--header', 'Host: evil.com', '--config', api])).toBe(2);
-    expect(await main(['review', 'http', 'POST', '/', '--data-file', 'outside.json', '--config', api])).toBe(2);
-    expect(await main(['review', 'http', 'POST', '/', '--data-file', 'factory-work/../outside.json', '--config', api])).toBe(2);
-    const browserOnly = write({ start: 'x', ready: 'http://localhost:1/', use: ['browser'] });
-    expect(await main(['review', 'http', 'GET', '/', '--config', browserOnly])).toBe(2);
-    expect(await main(['review', 'screenshot', '/', '1', '--config', api])).toBe(2);
-    expect(await main(['review', 'screenshot', '//evil.com', '1', '--config', browserOnly])).toBe(2);
-    expect(await main(['review', 'screenshot', '/', '0', '--config', browserOnly])).toBe(2);
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api', 'browser'] });
+    expect(await main(['review', 'http', 'GET', '/', '--config', 'other.yaml'])).toBe(2);
+    expect(await main(['review', 'screenshot', '/', '1', '--playwright', pwDir, '--config', 'other.yaml'])).toBe(2);
   });
 
-  it('screenshot runs the stubbed browser and prints the saved path', async () => {
+  it('refuses a path that leaves the origin, a missing use, a bad method, header or data file (exit 2, nothing sent)', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
+    const http = (...a: string[]) => reviewHttp(a, { fetchImpl: noFetch }).catch((e: Error) => (e.name === 'UsageError' ? 2 : 1));
+    expect(await http('GET', 'http://evil.com/')).toBe(2);
+    expect(await http('GET', '//evil.com/')).toBe(2);
+    expect(await http('GET', '/\\evil.com')).toBe(2);
+    expect(await http('TRACE', '/')).toBe(2);
+    expect(await http('GET', '/', '--header', 'Host: evil.com')).toBe(2);
+    expect(await http('POST', '/', '--data-file', 'factory-work/review/other.json')).toBe(2);
+    expect(await http('POST', '/', '--data-file', 'factory-work/review/data/../other.json')).toBe(2);
+    expect(await http('POST', '/', '--data-file', 'factory-work/review/data/missing.json')).toBe(2);
+    expect(noFetch).not.toHaveBeenCalled();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['browser'] });
+    expect(await http('GET', '/')).toBe(2);
+    expect(noFetch).not.toHaveBeenCalled();
+  });
+
+  it('refuses a request carrying a secret value in the path, a header or the body (exit 2, nothing sent)', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api', 'browser'] });
+    const http = (...a: string[]) => reviewHttp(a, { fetchImpl: noFetch }).catch((e: Error) => (e.name === 'UsageError' ? 2 : 1));
+    expect(await http('GET', `/x?k=${SEEDED}`)).toBe(2);
+    expect(await http('GET', `/x?k=${encodeURIComponent(SEEDED).replace(/-/g, '%2D')}`)).toBe(2);
+    expect(await http('GET', '/x', '--header', `Authorization: Bearer ${SEEDED}`)).toBe(2);
+    expect(await http('POST', '/x', '--data-file', 'factory-work/review/data/secret.json')).toBe(2);
+    expect(noFetch).not.toHaveBeenCalled();
+    expect(await http('POST', '/x', '--data-file', 'factory-work/review/data/request.json')).toBe(0);
+    expect(noFetch).toHaveBeenCalledTimes(1);
+    const spawnImpl = vi.fn(() => stubChild(0));
+    await expect(reviewScreenshot([`/x?k=${SEEDED}`, '1', '--playwright', pwDir], { spawnImpl })).rejects.toThrow(/secret/);
+    expect(spawnImpl).not.toHaveBeenCalled();
+  });
+
+  it('screenshot refuses a missing browser use, a bad number, and a Playwright inside the repository', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
+    expect(await main(['review', 'screenshot', '/', '1', '--playwright', pwDir])).toBe(2);
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['browser'] });
+    expect(await main(['review', 'screenshot', '//evil.com', '1', '--playwright', pwDir])).toBe(2);
+    expect(await main(['review', 'screenshot', '/', '0', '--playwright', pwDir])).toBe(2);
+    expect(await main(['review', 'screenshot', '/', '1'])).toBe(2);
+    expect(await main(['review', 'screenshot', '/', '1', '--playwright', 'node_modules/playwright'])).toBe(2);
+    expect(await main(['review', 'screenshot', '/', '1', '--playwright', '.'])).toBe(2);
+    process.env['FACTORY_PLAYWRIGHT_DIR'] = pwDir;
+    try {
+      expect(await main(['review', 'screenshot', '/', '1', '--playwright', 'node_modules/playwright'])).toBe(2);
+    } finally {
+      delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+    }
+  });
+
+  it('screenshot runs the stubbed driver with the trusted Playwright and prints the saved path', async () => {
     let out = '';
     vi.spyOn(process.stdout, 'write').mockImplementation((s) => { out += String(s); return true; });
-    const browserOnly = write({ start: 'x', ready: 'http://localhost:8787/', use: ['browser'] });
+    useConfig({ start: 'x', ready: 'http://localhost:8787/', use: ['browser'] });
     let argv: string[] = [];
     const spawnImpl: SpawnLike = (_c, args) => {
       argv = args;
-      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter() as never, stderr: new EventEmitter() as never, kill: () => true });
-      setImmediate(() => child.emit('close', 0));
-      return child as never;
+      return stubChild(0);
     };
-    expect(await reviewScreenshot(['/dash', '2', '--config', browserOnly], { spawnImpl })).toBe(0);
-    expect(argv).toEqual(['--no-install', 'playwright', 'screenshot', '--full-page', 'http://localhost:8787/dash', 'factory-work/e2e/review-e2e-2.png']);
+    process.env['FACTORY_PLAYWRIGHT_DIR'] = pwDir;
+    try {
+      expect(await reviewScreenshot(['/dash', '2'], { spawnImpl })).toBe(0);
+    } finally {
+      delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+    }
+    expect(argv).toEqual(['-e', SCREENSHOT_SCRIPT, realpathSync(pwDir), 'http://localhost:8787/dash', ORIGIN, 'factory-work/e2e/review-e2e-2.png']);
     expect(out).toBe('factory-work/e2e/review-e2e-2.png\n');
+  });
+
+  it('a missing factory-work folder is a usage error', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
+    rmSync(join(dir, 'factory-work'), { recursive: true, force: true });
+    expect(await main(['review', 'http', 'POST', '/', '--data-file', 'factory-work/review/data/request.json'])).toBe(2);
   });
 });

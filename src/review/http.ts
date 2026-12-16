@@ -111,14 +111,68 @@ export async function httpRequest(o: {
   return scrubSecrets(text, o.secrets);
 }
 
+/**
+ * True when `text` holds a secret value, as is or percent-decoded. The wrappers refuse such a request before it goes
+ * out: a prompt-injected reviewer must not send the credential even to the app.
+ */
+export function holdsSecret(text: string, secrets: string[]): boolean {
+  let decoded = text;
+  try {
+    decoded = decodeURIComponent(text);
+  } catch {
+    /* not percent-encoded */
+  }
+  return secrets.some((v) => v !== '' && (text.includes(v) || decoded.includes(v)));
+}
+
 /** Where screenshot `n` is saved, relative to the repository root. */
 export function screenshotPath(n: number): string {
   return `factory-work/e2e/review-e2e-${n}.png`;
 }
 
-export function screenshotArgv(url: string, n: number): { command: string; args: string[] } {
-  if (!Number.isInteger(n) || n < 1 || n > 99) throw new ReviewHttpRefused('the screenshot number must be 1 to 99');
-  return { command: 'npx', args: ['--no-install', 'playwright', 'screenshot', '--full-page', url, screenshotPath(n)] };
+/**
+ * The browser's route guard: a request or navigation may go out only to `origin` (data:, blob: of the origin and
+ * about: stay in the page). Self-contained: its source is embedded in SCREENSHOT_SCRIPT.
+ */
+export function routeAllowed(url: string, origin: string): boolean {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol === 'data:' || u.protocol === 'about:') return true;
+  return u.origin === origin;
+}
+
+/**
+ * The screenshot driver, run as `node -e` with argv [playwright dir, url, origin, out]. It loads Playwright from the
+ * trusted install outside the repository, aborts every request and navigation that leaves the origin (service workers
+ * blocked, so none bypasses the route), and saves a full-page screenshot.
+ * UNVERIFIED(pw-websocket): WebSocket connections are not covered by `context.route`.
+ */
+export const SCREENSHOT_SCRIPT = `"use strict";
+const [dir, url, origin, out] = process.argv.slice(1);
+const routeAllowed = ${routeAllowed.toString()};
+const { chromium } = require(dir);
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    await context.route("**/*", (route) => (routeAllowed(route.request().url(), origin) ? route.continue() : route.abort()));
+    const page = await context.newPage();
+    await page.goto(url, { waitUntil: "load", timeout: 60000 });
+    await page.screenshot({ path: out, fullPage: true });
+  } finally {
+    await browser.close();
+  }
+})().catch((e) => { console.error(String((e && e.message) || e)); process.exit(1); });
+`;
+
+/** The driver's argv: this node, the script, then the Playwright dir, the URL, the origin and the output path. */
+export function screenshotArgv(o: { url: string; origin: string; n: number; playwrightDir: string; node?: string }): { command: string; args: string[] } {
+  if (!Number.isInteger(o.n) || o.n < 1 || o.n > 99) throw new ReviewHttpRefused('the screenshot number must be 1 to 99');
+  return { command: o.node ?? process.execPath, args: ['-e', SCREENSHOT_SCRIPT, o.playwrightDir, o.url, o.origin, screenshotPath(o.n)] };
 }
 
 export type SpawnLike = (command: string, args: string[], opts: { cwd: string; env: Record<string, string>; stdio: ['ignore', 'pipe', 'pipe']; shell: false }) => {
@@ -128,11 +182,11 @@ export type SpawnLike = (command: string, args: string[], opts: { cwd: string; e
 };
 
 /**
- * Runs the headless browser (argv, no shell) with a minimal environment: no token or key reaches it. Resolves to the
+ * Runs the screenshot driver (argv, no shell) with a minimal environment: no token or key reaches it. Resolves to the
  * exit code and the scrubbed, capped output.
  */
-export function runScreenshot(o: { url: string; n: number; cwd: string; secrets: string[]; spawnImpl?: SpawnLike; parentEnv?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<{ exitCode: number | null; output: string }> {
-  const { command, args } = screenshotArgv(o.url, o.n);
+export function runScreenshot(o: { url: string; origin: string; n: number; playwrightDir: string; cwd: string; secrets: string[]; spawnImpl?: SpawnLike; parentEnv?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<{ exitCode: number | null; output: string }> {
+  const { command, args } = screenshotArgv(o);
   const parent = o.parentEnv ?? process.env;
   const env: Record<string, string> = { ...minimalEnv(parent['HOME'] ?? tmpdir(), parent), TMPDIR: tmpdir() };
   if (parent['PLAYWRIGHT_BROWSERS_PATH']) env['PLAYWRIGHT_BROWSERS_PATH'] = parent['PLAYWRIGHT_BROWSERS_PATH'];

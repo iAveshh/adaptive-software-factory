@@ -1,5 +1,5 @@
 import { EXACT_SEMVER, type AgentEntry } from '../config/schema.js';
-import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI, oneSecret, REVIEW_DIR, REVIEWER_CLI_SUBCOMMANDS, REVIEWER_DENIED_COMMANDS, reviewerHost } from './claude-code.js';
+import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI, oneSecret, REVIEW_DIR, REVIEW_OUTPUT_FILES, REVIEW_REQUEST_FILE, REVIEWER_CLI_SUBCOMMANDS, REVIEWER_DENIED_COMMANDS, reviewerHost } from './claude-code.js';
 import { parseJsonLines } from './jsonl.js';
 import type { HarnessAdapter, HeadlessOpts, InstallFile } from './types.js';
 
@@ -55,22 +55,22 @@ const DENIED = [
 ];
 
 /**
- * The AI reviewer's allowance (stage ai-review): read, `git diff` and `git show`, writes to the three review output
- * files only (`write(<path>)` is documented as a suffix match, so they are named in full; screenshots are written by
- * the CLI, not a tool), and the two reviewer CLI wrappers, which pin every request to the ready origin. No raw curl or
- * browser. The builder's lists above are not used.
+ * The AI reviewer's allowance (stage ai-review): read, writes to the three review output files and the one request body
+ * file only (`write(<path>)` is documented as a suffix match, so they are named in full; screenshots are written by the
+ * CLI, not a tool), and the two reviewer CLI wrappers, which pin every request to the ready origin. No raw curl or
+ * browser, and no git (`git diff` admits `difftool -x` and `--no-index`); the factory writes the diff to a file.
+ * The builder's lists above are not used.
  */
 function reviewerRules(r: NonNullable<HeadlessOpts['reviewer']>): { allowed: string[]; denied: string[] } {
   if (r.host !== undefined) reviewerHost(r.host);
   const allowed = [
-    'read', 'shell(git diff:*)', 'shell(git show:*)',
-    ...['findings.json', 'e2e.md', 'e2e.json'].map((f) => `write(${REVIEW_DIR}/${f})`),
+    'read',
+    ...[...REVIEW_OUTPUT_FILES, REVIEW_REQUEST_FILE].map((f) => `write(${REVIEW_DIR}/${f})`),
     ...REVIEWER_CLI_SUBCOMMANDS.map((c) => `shell(${FACTORY_CLI} ${c}:*)`),
   ];
   const denied = [
     ...DENIED,
-    'shell(git push:*)', 'shell(gh:*)', 'shell(git add:*)', 'shell(git commit:*)', 'shell(git checkout:*)', 'shell(git switch:*)',
-    'shell(git clone:*)', 'shell(git ls-remote:*)', 'shell(git remote:*)',
+    'shell(git:*)', 'shell(git push:*)', 'shell(git diff:*)', 'shell(git difftool:*)', 'shell(git show:*)', 'shell(gh:*)',
     ...REVIEWER_DENIED_COMMANDS.map((c) => `shell(${c}:*)`),
   ];
   return { allowed, denied };

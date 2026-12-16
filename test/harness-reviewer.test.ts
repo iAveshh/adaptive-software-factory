@@ -24,6 +24,16 @@ const WRAPPERS: Record<string, string[]> = {
 };
 const RAW = ['curl', 'wget', 'nc', 'npx', 'playwright'];
 
+/** Whether a rule admits a shell command line: `*` is any text; Copilot's `:*` admits any further arguments. */
+function admits(rule: string, cmd: string): boolean {
+  const m = /^(?:Bash|shell)\((.*)\)$/.exec(rule);
+  if (!m) return false;
+  const body = m[1]!.endsWith(':*') ? `${m[1]!.slice(0, -2)}*` : m[1]!;
+  const re = new RegExp(`^${body.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+  return re.test(cmd);
+}
+const GIT_ESCAPES = ['git diff', 'git diff HEAD', 'git difftool -x evil', 'git diff --no-index /dev/null /proc/self/environ', 'git diff --ext-diff', 'git show HEAD', 'git log'];
+
 const LIMITED = IMPLEMENTED_HARNESSES.filter((h) => reviewerCanLimitHttp(h));
 
 describe('reviewer allowance', () => {
@@ -52,6 +62,7 @@ describe('reviewer allowance', () => {
         const { allowed, denied } = rules(h, run({ reviewer: REVIEWER }).args);
         for (const r of allowed) {
           if (/^(Edit|Write|NotebookEdit|write)\b/.test(r)) expect(r, r).toMatch(/^(Edit|Write|write)\((\.\/)?factory-work\/(review|e2e)\//);
+          expect(r, r).not.toMatch(/\bgit\b/);
         }
         expect(allowed).not.toContain('Edit');
         expect(allowed).not.toContain('Write');
@@ -63,12 +74,27 @@ describe('reviewer allowance', () => {
         expect(denied).toContain(h === 'claude-code' ? 'Bash(git push*)' : 'shell(git push:*)');
       });
 
-      it('allows read tools, git diff and git show', () => {
+      it('allows read tools and no git command at all (difftool, --no-index and plain git diff are denied)', () => {
+        const { allowed, denied } = rules(h, run({ reviewer: REVIEWER }).args);
+        for (const r of h === 'claude-code' ? ['Read', 'Glob', 'Grep'] : ['read']) expect(allowed).toContain(r);
+        for (const cmd of GIT_ESCAPES) {
+          expect(allowed.some((r) => admits(r, cmd)), cmd).toBe(false);
+          expect(denied.some((r) => admits(r, cmd)), cmd).toBe(true);
+        }
+        // The wrappers stay allowed and are not denied.
+        for (const cmd of ['node .factory/factory.mjs review http GET /x', 'node .factory/factory.mjs review screenshot /x 1']) {
+          expect(allowed.some((r) => admits(r, cmd)), cmd).toBe(true);
+          expect(denied.some((r) => admits(r, cmd)), cmd).toBe(false);
+        }
+      });
+
+      it('writes only the output files, request bodies and e2e files', () => {
         const { allowed } = rules(h, run({ reviewer: REVIEWER }).args);
+        const writes = allowed.filter((r) => /^(Edit|Write|write)\(/.test(r));
         const want = h === 'claude-code'
-          ? ['Read', 'Glob', 'Grep', 'Bash(git diff*)', 'Bash(git show*)']
-          : ['read', 'shell(git diff:*)', 'shell(git show:*)'];
-        for (const r of want) expect(allowed).toContain(r);
+          ? ['findings.json', 'e2e.md', 'e2e.json', 'data/**'].map((f) => `./factory-work/review/${f}`).concat('./factory-work/e2e/**').flatMap((p) => [`Edit(${p})`, `Write(${p})`])
+          : ['findings.json', 'e2e.md', 'e2e.json', 'data/request.json'].map((f) => `write(factory-work/review/${f})`);
+        expect(writes.sort()).toEqual(want.sort());
       });
 
       it('ignores the builder prefixes and keeps the denials in a local run', () => {
@@ -129,12 +155,13 @@ describe('factory harness-args', () => {
   });
 
   it('takes a prompt and works without host or browser', async () => {
-    const r = await capture(['harness-args', '--stage', 'ai-review', '--harness', 'copilot', '--prompt', 'Review it', '--config', CONFIG]);
+    const r = await capture(['harness-args', '--stage', 'ai-review', '--harness', 'copilot', '--prompt', 'Review it', '--secret-env', 'LLM_KEY', '--config', CONFIG]);
     expect(r.code).toBe(0);
     const v = JSON.parse(r.out) as { command: string; args: string[] };
     expect(v.command).toBe('copilot');
     expect(v.args[v.args.indexOf('-p') + 1]).toBe('Review it');
     expect(rules('copilot', v.args).allowed).toContain('shell(node .factory/factory.mjs review screenshot:*)');
+    expect(v.args).toContain('--secret-env-vars=LLM_KEY');
   });
 
   it('refuses another stage, a harness that cannot limit the reviewer, and a bad host', async () => {

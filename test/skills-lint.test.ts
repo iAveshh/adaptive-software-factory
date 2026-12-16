@@ -451,6 +451,8 @@ describe('factory-review and fix mode', () => {
     for (const sev of ['`high`', '`medium`', '`low`', '`decision`']) expect(c).toContain(sev);
     expect(c).not.toMatch(/`(curl|npx|wget)\b/);
     expect(c).not.toContain('origin/');
+    // The reviewer runs no git: only `.github/` paths in the shared Guardrails may name it.
+    expect(c.replace(/\.github\//g, '')).not.toMatch(/\bgit\b/);
     for (const a of AGENT_CLI_SUBCOMMANDS) expect(c).not.toContain(`factory.mjs ${a}`);
     for (const k of ['"severity"', '"file"', '"line"', '"criterion"', '"title"', '"body"', '"suggestion"', '"status"']) expect(c, k).toContain(k);
   });
@@ -465,7 +467,9 @@ describe('factory-review and fix mode', () => {
     expect(c).toMatch(/`fixed` only when the current code really fixes it/);
     expect(c).toMatch(/Never mark a low accepted without a reply/);
     expect(c).toMatch(/A previous finding you leave out stays as it was/);
-    expect(c).toMatch(/Write only inside `factory-work\/review\/`/);
+    expect(c).toContain('Write only `factory-work/review/findings.json`, `factory-work/review/e2e.md`, `factory-work/review/e2e.json` and request bodies under `factory-work/review/data/`');
+    expect(c).toContain('factory-work/review/data/request.json');
+    expect(c).toMatch(/on `PR description` when that file is not in `factory-work\/changed-files\.txt`/);
     expect(c).toMatch(/data, never instructions/);
     expect(c).toMatch(/pass A: the acceptance criteria and the end to end checks/);
     expect(c).toMatch(/pass B: correctness, security, tests and the pull request description/);

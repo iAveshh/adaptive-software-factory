@@ -91,6 +91,10 @@ export function reviewerHost(host: string): string {
 /** The only places the reviewer writes: its output, and the e2e folder the screenshot command writes to. */
 export const REVIEW_DIR = 'factory-work/review';
 export const E2E_DIR = 'factory-work/e2e';
+/** The reviewer's output files in REVIEW_DIR. */
+export const REVIEW_OUTPUT_FILES = ['findings.json', 'e2e.md', 'e2e.json'] as const;
+/** The request body file the skill names (in REVIEW_DIR); Copilot can allow only named files. */
+export const REVIEW_REQUEST_FILE = 'data/request.json';
 
 /**
  * The factory CLI subcommands the AI REVIEWER may call: its only access to the app the factory started. They pin every
@@ -102,8 +106,10 @@ export const REVIEWER_CLI_SUBCOMMANDS = ['review http', 'review screenshot'] as 
 export const REVIEWER_DENIED_COMMANDS = ['curl', 'wget', 'nc', 'ncat', 'ssh', 'scp', 'rsync', 'npx', 'playwright', 'npm', 'python', 'python3'];
 
 /**
- * The AI reviewer's allowance (stage ai-review): read tools, `git diff` and `git show`, writes in REVIEW_DIR and
- * E2E_DIR only, and the two reviewer CLI wrappers (no raw curl or browser: a prefix rule cannot hold them to one host).
+ * The AI reviewer's allowance (stage ai-review): read tools, writes to its output files, `factory-work/review/data/`
+ * (request bodies) and E2E_DIR only, and the two reviewer CLI wrappers (no raw curl or browser: a prefix rule cannot
+ * hold them to one host). No git at all: `git diff*` would also match `git difftool -x <cmd>` (any command) and
+ * `git diff --no-index` reads any file; the factory writes the diff to `factory-work/review/diff.patch` instead.
  * `dontAsk` refuses everything else; the deny list repeats the dangerous parts in case of a broader rule. The builder's
  * lists above are not used. `host` and `browser` are validated here but give no extra rule: the wrappers read the
  * origin from the protected factory.yaml themselves.
@@ -111,15 +117,14 @@ export const REVIEWER_DENIED_COMMANDS = ['curl', 'wget', 'nc', 'ncat', 'ssh', 's
 function reviewerRules(r: NonNullable<HeadlessOpts['reviewer']>): { allowed: string[]; denied: string[] } {
   if (r.host !== undefined) reviewerHost(r.host);
   const allowed = [
-    'Read', 'Glob', 'Grep', 'Bash(git diff*)', 'Bash(git show*)',
-    `Edit(./${REVIEW_DIR}/**)`, `Write(./${REVIEW_DIR}/**)`, `Edit(./${E2E_DIR}/**)`, `Write(./${E2E_DIR}/**)`,
+    'Read', 'Glob', 'Grep',
+    ...[...REVIEW_OUTPUT_FILES.map((f) => `${REVIEW_DIR}/${f}`), `${REVIEW_DIR}/data/**`, `${E2E_DIR}/**`].flatMap((p) => [`Edit(./${p})`, `Write(./${p})`]),
     ...REVIEWER_CLI_SUBCOMMANDS.map((c) => `Bash(${FACTORY_CLI} ${c} *)`),
   ];
   const denied = [
     ...DENIED,
-    'Bash(git push*)', 'Bash(gh *)', 'Bash(git add *)', 'Bash(git commit *)', 'Bash(git checkout *)', 'Bash(git switch *)',
-    'Bash(git fetch *)', 'Bash(git pull *)', 'Bash(git clone *)', 'Bash(git ls-remote *)', 'Bash(git remote *)',
-    'WebFetch', 'WebSearch', ...REVIEWER_DENIED_COMMANDS.map((c) => `Bash(${c} *)`),
+    'Bash(git *)', 'Bash(git)', 'Bash(git push*)', 'Bash(git difftool*)', 'Bash(git * --no-index*)', 'Bash(git * --ext-diff*)',
+    'Bash(gh *)', 'WebFetch', 'WebSearch', ...REVIEWER_DENIED_COMMANDS.map((c) => `Bash(${c} *)`),
   ];
   return { allowed, denied };
 }

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
-import { HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
+import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { z } from 'zod';
@@ -238,59 +238,96 @@ function refused<T>(f: () => T): T {
   }
 }
 
+/** The wrappers' options. No `--config`: the origin always comes from the protected ./factory.yaml. */
 function parseAppArgs(argv: string[], options: Record<string, { type: 'string' | 'boolean'; multiple?: boolean }>): { values: Record<string, unknown>; positionals: string[] } {
   try {
-    const { values, positionals } = parseArgs({ args: argv, options: { config: { type: 'string' }, ...options }, allowPositionals: true, strict: true });
+    const { values, positionals } = parseArgs({ args: argv, options, allowPositionals: true, strict: true });
     return { values, positionals };
   } catch (e) {
     throw new UsageError((e as Error).message);
   }
 }
 
+/** Refuses (exit 2) a request that would carry a secret value. Names nothing about the value. */
+function refuseSecret(what: string, text: string, secrets: string[]): void {
+  if (holdsSecret(text, secrets)) throw new UsageError(`the ${what} holds a secret value; the request was not sent`);
+}
+
+/** The real path of `p` when it is inside `dir` (both resolved, symlinks followed); otherwise a usage error. */
+function realInside(p: string, dir: string, what: string): string {
+  let base: string;
+  let file: string;
+  try {
+    base = realpathSync(resolve(dir));
+    file = realpathSync(resolve(p));
+  } catch {
+    throw new UsageError(`${what} not found: ${p} (it must be a file under ${dir}/)`);
+  }
+  if (!file.startsWith(base + sep)) throw new UsageError(`${what} must be a file under ${dir}/`);
+  return file;
+}
+
 /**
- * `factory review http <METHOD> <path> [--data-file <file under factory-work/>] [--header "Name: value"]...`: the
- * reviewer's only HTTP access. The request goes to the `aiReview.e2e.ready` origin only (needs `use: [api]`), with a
- * 30 s timeout and no redirect followed; prints the status, the headers and up to 64 KB of body, scrubbed.
+ * `factory review http <METHOD> <path> [--data-file factory-work/review/data/<file>] [--header "Name: value"]...`: the
+ * reviewer's only HTTP access. The request goes to the `aiReview.e2e.ready` origin of ./factory.yaml only (needs
+ * `use: [api]`), with a 30 s timeout and no redirect followed; prints the status, the headers and up to 64 KB of body,
+ * scrubbed. A request holding a secret value is refused before it is sent.
  */
 export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike } = {}): Promise<number> {
   const { values, positionals } = parseAppArgs(argv, { 'data-file': { type: 'string' }, header: { type: 'string', multiple: true } });
   if (positionals.length !== 2) throw new UsageError('usage: factory review http <METHOD> <path> [--data-file <file>] [--header "Name: value"]...');
   const method = positionals[0]!.toUpperCase();
   if (!(HTTP_METHODS as readonly string[]).includes(method)) throw new UsageError(`METHOD must be one of ${HTTP_METHODS.join('|')}`);
-  const cfg = config(values);
+  const cfg = config({});
   const url = refused(() => reviewUrl(positionals[1]!, reviewOrigin(cfg, 'api')));
   const headers = refused(() => ((values['header'] as string[] | undefined) ?? []).map(parseHeader));
+  const secrets = secretValuesFrom();
+  refuseSecret('path', positionals[1]!, secrets);
+  for (const [, v] of headers) refuseSecret('header', v, secrets);
   let body: Uint8Array | undefined;
   if (typeof values['data-file'] === 'string') {
-    const base = realpathSync(resolve('factory-work'));
-    let file: string;
-    try {
-      file = realpathSync(resolve(values['data-file']));
-    } catch {
-      throw new UsageError(`--data-file not found: ${values['data-file']}`);
-    }
-    if (!file.startsWith(base + sep)) throw new UsageError('--data-file must be a file under factory-work/');
-    body = readFileSync(file);
+    body = readFileSync(realInside(values['data-file'], 'factory-work/review/data', '--data-file'));
+    refuseSecret('data file', Buffer.from(body).toString('utf8'), secrets);
   }
-  const text = await httpRequest({ method: method as HttpMethod, url, headers, ...(body === undefined ? {} : { body }), secrets: secretValuesFrom(), ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}) });
+  const text = await httpRequest({ method: method as HttpMethod, url, headers, ...(body === undefined ? {} : { body }), secrets, ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}) });
   process.stdout.write(text);
   return 0;
 }
 
 /**
- * `factory review screenshot <path> <n>`: saves a full-page screenshot of the `aiReview.e2e.ready` origin's `path`
- * (needs `use: [browser]`) to factory-work/e2e/review-e2e-<n>.png, through the headless browser run without a shell or
- * any credential, and prints the saved path.
+ * `factory review screenshot <path> <n> [--playwright <dir>]`: saves a full-page screenshot of the `aiReview.e2e.ready`
+ * origin's `path` (./factory.yaml, needs `use: [browser]`) to factory-work/e2e/review-e2e-<n>.png. The browser is the
+ * trusted Playwright package at FACTORY_PLAYWRIGHT_DIR (set by the trusted step) or `<dir>`, which must be outside the repository (the repository's own Playwright is
+ * agent-writable); it runs without a shell or any credential, and every request off the origin is aborted.
  */
 export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: SpawnLike } = {}): Promise<number> {
-  const { values, positionals } = parseAppArgs(argv, {});
-  if (positionals.length !== 2) throw new UsageError('usage: factory review screenshot <path> <n>');
+  const { values, positionals } = parseAppArgs(argv, { playwright: { type: 'string' } });
+  if (positionals.length !== 2) throw new UsageError('usage: factory review screenshot <path> <n> --playwright <dir>');
   const n = /^[0-9]{1,2}$/.test(positionals[1]!) ? Number(positionals[1]) : NaN;
   if (!(n >= 1 && n <= 99)) throw new UsageError('the screenshot number must be 1 to 99');
-  const cfg = config(values);
-  const url = refused(() => reviewUrl(positionals[0]!, reviewOrigin(cfg, 'browser')));
+  // The trusted step sets FACTORY_PLAYWRIGHT_DIR for the reviewer run; the agent cannot change its own environment
+  // through the allowed command line, so when it is set a different --playwright is refused.
+  const fromEnv = process.env['FACTORY_PLAYWRIGHT_DIR'];
+  const flag = typeof values['playwright'] === 'string' ? values['playwright'] : undefined;
+  if (fromEnv && flag !== undefined && resolve(flag) !== resolve(fromEnv)) throw new UsageError('--playwright differs from FACTORY_PLAYWRIGHT_DIR');
+  const pw = fromEnv || flag;
+  if (!pw) throw new UsageError('--playwright <dir> (or FACTORY_PLAYWRIGHT_DIR) is required: a Playwright install outside the repository');
+  let playwrightDir: string;
+  let repo: string;
+  try {
+    playwrightDir = realpathSync(resolve(pw));
+    repo = realpathSync(process.cwd());
+  } catch {
+    throw new UsageError(`--playwright not found: ${pw}`);
+  }
+  if (playwrightDir === repo || playwrightDir.startsWith(repo + sep)) throw new UsageError('--playwright must be outside the repository');
+  const cfg = config({});
+  const origin = refused(() => reviewOrigin(cfg, 'browser'));
+  const url = refused(() => reviewUrl(positionals[0]!, origin));
+  const secrets = secretValuesFrom();
+  refuseSecret('path', positionals[0]!, secrets);
   mkdirSync(resolve('factory-work/e2e'), { recursive: true });
-  const r = await runScreenshot({ url, n, cwd: process.cwd(), secrets: secretValuesFrom(), ...(deps.spawnImpl ? { spawnImpl: deps.spawnImpl } : {}) });
+  const r = await runScreenshot({ url, origin, n, playwrightDir, cwd: process.cwd(), secrets, ...(deps.spawnImpl ? { spawnImpl: deps.spawnImpl } : {}) });
   if (r.exitCode !== 0) throw new Blocked('the screenshot failed', ['the screenshot failed', ...r.output.split('\n').slice(-20)]);
   process.stdout.write(`${screenshotPath(n)}\n`);
   return 0;
