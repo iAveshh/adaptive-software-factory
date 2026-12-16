@@ -5,6 +5,13 @@ import { reducedMotion } from './motion.js';
 
 // Types only from ../timeline.js: its runtime code reads GitHub and must stay out of the view bundle.
 export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
+/** The rows of a repository with the AI reviewer off: no review row. */
+const ROWS_OFF: readonly Row[] = ROWS.filter((r) => r !== 'review');
+
+/** The rows a change shows: the review row only when its repository has the AI reviewer on. */
+export const rowsOf = (v: ChangeView): readonly Row[] => (v.aiReview === true ? ROWS : ROWS_OFF);
+/** The lane's columns: a review column when any listed change's repository has the AI reviewer on. */
+export const laneRows = (list: readonly ChangeView[]): readonly Row[] => (list.some((v) => v.aiReview === true) ? ROWS : ROWS_OFF);
 const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
   'draft-spec': 'spec',
   'await-spec-approval': 'spec',
@@ -118,7 +125,7 @@ export type SegTone = Tone | 'n' | 'todo';
 /** Each of the five rows' segment colour: done green, the current row in the change's tone, not-needed grey. */
 export function segTones(v: ChangeView): SegTone[] {
   const tone = rowStatus(v).tone;
-  return ROWS.map((row) => {
+  return rowsOf(v).map((row) => {
     const e = v.timeline.find((x) => x.row === row);
     if (e === undefined) return 'todo';
     return e.state === 'done' ? 'g' : e.state === 'current' ? tone : e.state === 'not-needed' ? 'n' : 'todo';
@@ -133,7 +140,7 @@ export function StageBar(p: { v: ChangeView; medianMs: Record<Row, number> | nul
   const running = ms !== null && agentAtWork(p.v);
   return (
     <span class={p.mini ? 'segs mini' : 'segs'} aria-hidden="true">
-      {ROWS.map((r, i) => {
+      {rowsOf(p.v).map((r, i) => {
         const tone = tones[i] ?? 'todo';
         const fill = tone === 'todo' ? 0 : r === row && running && ms !== null ? barFill(ms, p.medianMs?.[r] ?? DEFAULT_MEDIAN_MS) : 1;
         return (

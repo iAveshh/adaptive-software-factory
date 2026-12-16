@@ -5,7 +5,7 @@ import { ageText } from '../text.js';
 import type { Row } from '../timeline.js';
 import { countUp, stopCount } from './motion.js';
 import { Empty, FlipList } from './screens.js';
-import { currentRow, Pill, ROWS, rowStatus, StageBar, StatusIcon, Timeline, timerText, type Tone } from './timeline.js';
+import { currentRow, laneRows, Pill, rowStatus, StageBar, StatusIcon, Timeline, timerText, type Tone } from './timeline.js';
 
 export { barFill, rowStatus } from './timeline.js';
 
@@ -146,7 +146,8 @@ function Kpis(p: { h: Health }) {
 
 /** One column per stage with each open change as a chip where it sits now. */
 export function Lane(p: { list: readonly ChangeView[] }) {
-  const at = new Map<Row, ChangeView[]>(ROWS.map((r) => [r, []]));
+  const rows = laneRows(p.list);
+  const at = new Map<Row, ChangeView[]>(rows.map((r) => [r, []]));
   for (const v of p.list) {
     const row = currentRow(v);
     if (row !== null) at.get(row)?.push(v);
@@ -158,7 +159,7 @@ export function Lane(p: { list: readonly ChangeView[] }) {
         <span data-lane-legend="">blue = agent working · amber = waiting on a person · red = failed</span>
       </div>
       <div class="lane" data-lane="">
-        {ROWS.map((r) => {
+        {rows.map((r) => {
           const here = at.get(r) ?? [];
           return (
             <div key={r} class="lane-col" data-col={r}>

@@ -46,6 +46,8 @@ export interface ChangeView {
   owner: string | null;
   /** When the newest workflow run a person started began; null (or absent) when there is none. */
   lastRunAt?: string | null;
+  /** The repository has the AI reviewer on: the timeline, lane and stage bars then have a review row. Absent when off. */
+  aiReview?: boolean;
   /** The AI review of the tip, with the reviewer on and a record at the head. Model-visible: no agent or comment text. */
   review?: ReviewView;
 }
@@ -325,6 +327,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     current,
     owner: issueAuthor ?? pr.user?.login ?? null,
     lastRunAt: run?.run_started_at && !Number.isNaN(Date.parse(run.run_started_at)) ? run.run_started_at : null,
+    ...(cfg.aiReview.enabled ? { aiReview: true } : {}),
     ...(read?.review ? { review: read.review } : {}),
   };
   return { view, reviewText: read?.text ?? null };

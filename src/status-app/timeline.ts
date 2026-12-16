@@ -46,6 +46,7 @@ export interface Current {
   since: string | null;
 }
 
+/** Every row; a change whose repository has the AI reviewer off has no `review` row (see buildTimeline). */
 export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
 const EVIDENCE: Record<Row, string> = { spec: 'spec.md', plan: 'plan.md', build: 'test-output.txt', verify: 'review.md', review: 'ai-review.json', deploy: 'deploy.json' };
 /** The bot's evidence push can land just after the run ends. */
@@ -168,7 +169,9 @@ export function buildTimeline(i: {
 }): { timeline: TimelineEntry[]; current: Current } {
   const nowIso = new Date(i.now).toISOString();
   const curRow = ROW_OF_STAGE[i.stage];
-  const curIdx = curRow === null ? ROWS.length : ROWS.indexOf(curRow);
+  // The review row exists only for a repository with the AI reviewer on (it is then needed): off, the five rows of old.
+  const rows = ROWS.filter((r) => r !== 'review' || i.needed.has('review'));
+  const curIdx = curRow === null ? rows.length : rows.filter((r) => ROWS.indexOf(r) < ROWS.indexOf(curRow)).length;
   const humans = i.runs.filter(humanRun);
   // The API lists runs newest first.
   const latest = humans[0];
@@ -216,7 +219,7 @@ export function buildTimeline(i: {
     deploy: () => inEffect.get('deploy') ?? null,
   };
 
-  const timeline: TimelineEntry[] = ROWS.map((row, idx) => {
+  const timeline: TimelineEntry[] = rows.map((row, idx) => {
     const state: TimelineEntry['state'] = !i.needed.has(row) ? 'not-needed' : idx < curIdx ? 'done' : idx === curIdx ? 'current' : 'todo';
     const gate = gates[row];
     let wait = gate ? pair(gate.starts, gate.ends) : [];
@@ -251,7 +254,7 @@ export function buildTimeline(i: {
     // The previous stage's end: a CI run's end, an approval, or (for a stage run locally) its evidence commit.
     const ends = [
       ...timeline.slice(0, curIdx).flatMap((e) => [...e.agent, ...e.wait].map((s) => s.to)),
-      ...ROWS.slice(0, curIdx).flatMap(commitTimes),
+      ...rows.slice(0, curIdx).flatMap(commitTimes),
     ];
     const prev = ends.filter(valid).sort((a, b) => t(a) - t(b)).pop();
     current = { kind: 'waiting-local', since: prev ?? i.updatedAt };

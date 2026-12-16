@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { options } from 'preact';
 import type { PollResult } from '../../src/status-app/store.js';
+import type { TimelineEntry } from '../../src/status-app/timeline.js';
 import { initialFrom } from '../../src/status-app/view/bridge.js';
 import { applyPoll, fromInitial, mount } from '../../src/status-app/view/main.js';
 import { barFill, rowStatus } from '../../src/status-app/view/board.js';
@@ -108,12 +109,24 @@ describe('status view', () => {
   it('the stage lane puts each open change in the column of its current row', async () => {
     await start(board());
     const cols = q('[data-lane] [data-col]');
-    expect(cols.map((c) => c.dataset['col'])).toEqual(['spec', 'plan', 'build', 'verify', 'review', 'deploy']);
+    expect(cols.map((c) => c.dataset['col'])).toEqual(['spec', 'plan', 'build', 'verify', 'deploy']);
     const where = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-tok]')].map((t) => t.dataset['tok']);
-    expect(cols.map(where)).toEqual([['19'], ['15'], ['17', '18'], ['21', '20'], [], []]); // in board order
+    expect(cols.map(where)).toEqual([['19'], ['15'], ['17', '18'], ['21', '20'], []]); // in board order
     expect(q('[data-tok="17"]')[0]?.dataset['tone']).toBe('r');
     expect(q('[data-tok="18"]')[0]?.dataset['tone']).toBe('b');
     expect(q('[data-tok="15"]')[0]?.dataset['tone']).toBe('y');
+  });
+
+  it('with the AI reviewer on, the lane and stage bars gain a review column; off, they keep five', async () => {
+    const rows: TimelineEntry['row'][] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
+    const tl = rows.map((row, i): TimelineEntry => ({ row, state: i < 4 ? 'done' : i === 4 ? 'current' : 'todo', agent: [], wait: [], approvedBy: null, local: false }));
+    const reviewing = change(30, { stage: 'ai-review', status: 'agent', waitingSince: null, aiReview: true, timeline: tl, current: { kind: 'ai-review', since: iso(MIN) } });
+    await start(board(health(), { open: [...snapshot().open, reviewing] }));
+    expect(q('[data-lane] [data-col]').map((c) => c.dataset['col'])).toEqual(rows);
+    expect(q('[data-lane] [data-col="review"] [data-tok]').map((t) => t.dataset['tok'])).toEqual(['30']);
+    const bars = q('.segs').map((b) => b.querySelectorAll('.sg').length);
+    expect(bars).toContain(6);
+    expect(bars).toContain(5);
   });
 
   it('rows: waiting first, then failed, then working, longest first, each with its owner', async () => {

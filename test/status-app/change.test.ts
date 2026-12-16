@@ -333,16 +333,15 @@ describe('readChange timeline and owner', () => {
 
   it('a done change has every needed row done and the timeline names the spec approver', async () => {
     const v = await readChange(fake(), REPO, pr16, await config());
-    expect(v.timeline.map((e) => e.row)).toEqual(['spec', 'plan', 'build', 'verify', 'review', 'deploy']);
-    // With the AI reviewer off the review row is not needed; every other row is done.
-    expect(v.timeline.map((e) => e.state)).toEqual(['done', 'done', 'done', 'done', 'not-needed', 'done']);
+    expect(v.timeline.map((e) => e.row)).toEqual(['spec', 'plan', 'build', 'verify', 'deploy']);
+    expect(v.timeline.every((e) => e.state === 'done')).toBe(true);
     expect(v.timeline[0].approvedBy).not.toBeNull();
     expect(v.current.kind).toBe('done');
   });
 
   it('a tier whose gates leave out deploy shows the deploy row not needed', async () => {
     const v = await readChange(fake(), REPO, pr16, await config((c) => ({ ...c, gates: { ...c.gates, medium: ['spec', 'plan'] } })));
-    expect(v.timeline[5].state).toBe('not-needed');
+    expect(v.timeline[4].state).toBe('not-needed');
   });
 
   it('a spec approval labeled then removed: still waiting since the card says, and no approver', async () => {
@@ -445,6 +444,8 @@ describe('readChange with the AI reviewer on', () => {
   it('gives the review as counts, severities, file:line, states and links, with no finding or comment text', async () => {
     const { view } = await read();
     expect(view.stage).toBe('ai-fix');
+    expect(view.aiReview).toBe(true);
+    expect(view.timeline.map((e) => e.row)).toEqual(['spec', 'plan', 'build', 'verify', 'review', 'deploy']);
     expect(view.timeline.find((e) => e.row === 'review')?.state).toBe('current');
     expect(view.review).toEqual({
       round: 2,
@@ -502,7 +503,8 @@ describe('readChange with the AI reviewer on', () => {
     expect(view.review).toBeUndefined();
     expect(reviewText).toBeNull();
     expect(client.paths.some((p) => p.includes('ai-review') || p.endsWith('/pulls/16/comments'))).toBe(false);
-    expect(view.timeline.find((e) => e.row === 'review')?.state).toBe('not-needed');
+    expect(view.aiReview).toBeUndefined();
+    expect(view.timeline.map((e) => e.row)).toEqual(['spec', 'plan', 'build', 'verify', 'deploy']);
   });
 });
 
