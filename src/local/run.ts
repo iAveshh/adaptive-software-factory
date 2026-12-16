@@ -335,8 +335,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     try {
       config = parseConfig(yamlText, `factory.yaml on ${defaultBranch}`);
     } catch (e) {
-      // The error is printed on one line: keep every issue (one that names OpenCode says it was removed).
-      if (e instanceof ConfigError) throw new Stop(e.message.split('\n').map((l) => l.trim()).filter((l) => l !== '').join(' '));
+      // The error is printed on one line: keep every issue (one that names OpenCode says it was removed). Each line is
+      // cleaned (zod echoes an unknown key, which may hold control characters) and kept to cleanLine's length.
+      if (e instanceof ConfigError) throw new Stop(e.message.split('\n').map((l) => cleanLine(l)).filter((l): l is string => l !== null).join(' '));
       throw e;
     }
 

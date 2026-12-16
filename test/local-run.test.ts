@@ -357,6 +357,28 @@ printf '[core]\\n\\tsshCommand = touch $DIR/pwned\\n' >> "$DIR/repo-inc.gitconfi
     expect(s.remoteTip(BR)).toBeNull();
   }, 60_000);
 
+  it('a factory.yaml with several issues shows each on the one error line, with control characters removed', async () => {
+    // An unknown key is echoed by zod, so a key holding escape codes would reach the terminal raw.
+    const s = scenario('cfg-two', DRAFT_SPEC, { yaml: (y) => y.replace('localHarnesses: [claude-code]', 'localHarnesses: [vim]\nlocalModel: "-x"\n"bad\\e[31mkey\\a": 1') });
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    const lines = r.err.trim().split('\n');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^Invalid config factory\.yaml on main: - localHarnesses\.0: must be an implemented harness: claude-code or copilot - localModel: must be a model id/);
+    expect(lines[0]).toContain('Unrecognized key: "badkey"');
+    expect(r.err).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+    expect(s.ran()).toBe(false);
+  }, 60_000);
+
+  it('a YAML syntax error in factory.yaml stops the run with one line, before the config is validated', async () => {
+    // Step 1 reads codeHost.defaultBranch from the same file, so a syntax error stops there, not in parseConfig.
+    const s = scenario('cfg-yaml', DRAFT_SPEC, { yaml: (y) => `${y}bad: [unclosed \u001b[31mred\u0007\n` });
+    const r = await run(s);
+    expect(r.code).toBe(1);
+    expect(r.err.trim().split('\n')).toEqual(['factory.yaml in this checkout names no valid codeHost.defaultBranch']);
+    expect(s.ran()).toBe(false);
+  }, 60_000);
+
   // git config --local lists neither config.worktree nor what it includes (extensions.worktreeConfig).
   it('refuses when the agent edits a file the checkout\'s config.worktree includes', async () => {
     const s = scenario('worktree-include', `${DRAFT_SPEC}
