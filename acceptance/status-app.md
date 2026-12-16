@@ -39,7 +39,7 @@ Prerequisites: `npm run bundle` done, the app added to the host, a repository wi
 | Open PR works | 2026-12-15, Claude desktop app, Code tab: Open PR on the PR 2 card opened GitHub, as reported by the owner |
 | Reduced motion respected | |
 | Chips render in the Claude Code tab | |
-| Full board renders | |
+| Full board renders | 2026-12-16, Claude desktop app, Code tab (server in WSL): the `factory_overview` board card was shown and kept open while trial issue 30 ran from plan to merge (PR 31); the owner reported "It worked well". No detail was given per element (rows, timers, agent line, toasts, recently merged), so those rows stay empty |
 | A CI change's timer runs live | |
 | A local run shows its latest line within about 5 s | Server side only, 2026-12-15: two local runs at once on `iAveshh/factory-trial-pastebin` (issues 23 and 24, PRs 25 and 26, Claude Code 2.1.319, `claude-sonnet-5-5`). A script drove the bundled server over stdio like a host and called `factory_poll` every 5 s: each agent line reached `lines` in the next poll after `factory run` printed it, for both changes, with the change shown as `agent-local`. In 39 checks while lines were live, no line appeared in the text or structuredContent of `factory_in_flight`, `factory_overview` or `factory_waiting`. The card itself was not looked at (needs the owner) |
 | A merge moves the change to recently merged | Server side only, 2026-12-15: after PRs 25 and 26 merged, the next poll removed both, and `factory_overview` listed them first under `health.recent` (ticket to merge 21m 39s and 21m 36s); merged went from 3 to 5. Not looked at in the card |
