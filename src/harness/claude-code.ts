@@ -1,5 +1,5 @@
 import { extractCost } from '../evidence/cost.js';
-import type { CiAuth, HarnessAdapter, InstallFile } from './types.js';
+import type { CiAuth, HarnessAdapter, HeadlessOpts, InstallFile } from './types.js';
 
 /** Fixed path convention for the factory CLI inside a client repo (built in a later task). */
 export const FACTORY_CLI = 'node .factory/factory.mjs';
@@ -82,6 +82,47 @@ const DENIED = [
   'ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'Monitor',
 ];
 
+/** The reviewer's HTTP host: `localhost` or `127.0.0.1`, with an optional port, and nothing else (it goes into rules). */
+export function reviewerHost(host: string): string {
+  if (!/^(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$/.test(host)) throw new Error(`invalid reviewer host ${JSON.stringify(host)}: localhost or 127.0.0.1, with an optional port`);
+  return host;
+}
+
+/** The only paths the reviewer writes (its output); screenshots are written by the browser command, not a tool. */
+export const REVIEW_DIR = 'factory-work/review';
+
+/**
+ * The AI reviewer's allowance (stage ai-review): read tools, `git diff` and `git show`, writes in REVIEW_DIR only,
+ * curl to the ready host and the headless browser commands. `dontAsk` refuses everything else; the deny list repeats
+ * the dangerous parts in case of a broader rule. The builder's lists above are not used.
+ * UNVERIFIED(cc-reviewer-match): `Bash(curl http://<host>*)` is a prefix rule, so its `*` also admits further arguments;
+ * the mid-pattern denies below refuse the documented ways off the host (userinfo, a second URL) and writing a file.
+ * Whether those mid-pattern rules match as intended is unverified. The browser commands take any URL (not host-limited).
+ */
+function reviewerRules(r: NonNullable<HeadlessOpts['reviewer']>): { allowed: string[]; denied: string[] } {
+  const host = r.host === undefined ? undefined : reviewerHost(r.host);
+  const allowed = [
+    'Read', 'Glob', 'Grep', 'Bash(git diff*)', 'Bash(git show*)',
+    `Edit(./${REVIEW_DIR}/**)`, `Write(./${REVIEW_DIR}/**)`,
+    ...(host === undefined ? [] : [`Bash(curl http://${host}*)`]),
+    ...(r.browser ? ['Bash(npx --no-install playwright screenshot*)', 'Bash(npx --no-install playwright pdf*)'] : []),
+  ];
+  const curl = host === undefined
+    ? ['Bash(curl *)']
+    : ['Bash(curl *@*)', 'Bash(curl *://*://*)', 'Bash(curl * -o*)', 'Bash(curl * -O*)', 'Bash(curl * --output*)',
+        'Bash(curl * --remote-name*)', 'Bash(curl * -K*)', 'Bash(curl * --config*)', 'Bash(curl * -T*)',
+        'Bash(curl * --upload-file*)', 'Bash(curl * -x*)', 'Bash(curl * --proxy*)', 'Bash(curl * --next*)'];
+  const denied = [
+    ...DENIED,
+    'Bash(git push*)', 'Bash(gh *)', 'Bash(git add *)', 'Bash(git commit *)', 'Bash(git checkout *)', 'Bash(git switch *)',
+    'Bash(git fetch *)', 'Bash(git pull *)', 'Bash(git clone *)', 'Bash(git ls-remote *)', 'Bash(git remote *)',
+    'WebFetch', 'WebSearch', 'Bash(wget *)', 'Bash(nc *)', 'Bash(ncat *)', 'Bash(ssh *)', 'Bash(scp *)', 'Bash(rsync *)',
+    'Bash(node *)', 'Bash(python *)', 'Bash(python3 *)', 'Bash(npm *)', ...(r.browser ? [] : ['Bash(npx *)']),
+    ...curl,
+  ];
+  return { allowed, denied };
+}
+
 function validatePrefix(p: string): string {
   if (p.trim() === '' || /[,()*]/.test(p)) throw new Error(`invalid allowedBashPrefixes entry: ${JSON.stringify(p)}`);
   return p;
@@ -115,9 +156,15 @@ export const claudeCodeAdapter: HarnessAdapter = {
   headless(prompt, opts) {
     // A local run: no push (the factory pushes) and no gh at all. gh would act with the member's own login, which can
     // add approval labels; the ticket is in factory-work/ticket.md and the factory reads GitHub itself.
-    const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW && !r.startsWith('Bash(gh ')) : BASE_ALLOWED;
-    const denied = opts.local ? [...DENIED, 'Bash(git push*)', 'Bash(gh *)'] : DENIED;
-    const allowed = [...base, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
+    let allowed: string[];
+    let denied: string[];
+    if (opts.reviewer) {
+      ({ allowed, denied } = reviewerRules(opts.reviewer));
+    } else {
+      const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW && !r.startsWith('Bash(gh ')) : BASE_ALLOWED;
+      denied = opts.local ? [...DENIED, 'Bash(git push*)', 'Bash(gh *)'] : DENIED;
+      allowed = [...base, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
+    }
     const args = [
       '-p', prompt,
       '--output-format', opts.local ? 'stream-json' : 'json',

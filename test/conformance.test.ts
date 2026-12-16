@@ -135,8 +135,8 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
   describe('(a) installFiles', () => {
     const files = adapter.installFiles(core, config);
     const byPath = new Map(files.map((f) => [f.path, f.content]));
-    it('contains all six core skills, byte-identical to core (factory-ship deleted: its duties are trusted workflow code)', () => {
-      expect(SKILLS).toHaveLength(6);
+    it('contains all seven core skills, byte-identical to core (factory-ship deleted: its duties are trusted workflow code)', () => {
+      expect(SKILLS).toHaveLength(7);
       for (const s of core.skills) {
         const hit = files.filter((f) => f.path.endsWith(`/${s.name}/SKILL.md`));
         expect(hit, s.name).toHaveLength(1);

@@ -1,7 +1,7 @@
 import { EXACT_SEMVER, type AgentEntry } from '../config/schema.js';
-import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI, oneSecret } from './claude-code.js';
+import { AGENT_CLI_SUBCOMMANDS, FACTORY_CLI, oneSecret, REVIEW_DIR, reviewerHost } from './claude-code.js';
 import { parseJsonLines } from './jsonl.js';
-import type { HarnessAdapter, InstallFile } from './types.js';
+import type { HarnessAdapter, HeadlessOpts, InstallFile } from './types.js';
 
 /**
  * GitHub Copilot CLI adapter. Source: docs/harness-research/copilot.md (official docs, retrieved 2026-12-09).
@@ -53,6 +53,32 @@ const DENIED = [
   'shell(git commit --amend:*)', 'shell(git checkout --:*)', 'shell(git push --delete:*)',
   'shell(git switch -c:*)', 'shell(git checkout -b:*)', 'shell(git switch --create:*)',
 ];
+
+/**
+ * The AI reviewer's allowance (stage ai-review): read, `git diff` and `git show`, writes to the review output files only,
+ * curl to the ready host and the headless browser commands. `write(<path>)` is documented as a suffix match, so the
+ * three output paths are named in full. UNVERIFIED(cp-shell-match): `shell(curl http://<host>:*)` matches when the
+ * first argument is exactly the host's root URL (the skill gives `--request-target` for a path), and admits any further
+ * argument, a second URL included; prefix deny rules cannot refuse one mid-command. The browser commands take any URL.
+ */
+function reviewerRules(r: NonNullable<HeadlessOpts['reviewer']>): { allowed: string[]; denied: string[] } {
+  const host = r.host === undefined ? undefined : reviewerHost(r.host);
+  const allowed = [
+    'read', 'shell(git diff:*)', 'shell(git show:*)',
+    ...['findings.json', 'e2e.md', 'e2e.json'].map((f) => `write(${REVIEW_DIR}/${f})`),
+    ...(host === undefined ? [] : [`shell(curl http://${host}:*)`]),
+    ...(r.browser ? ['shell(npx --no-install playwright screenshot:*)', 'shell(npx --no-install playwright pdf:*)'] : []),
+  ];
+  const denied = [
+    ...DENIED,
+    'shell(git push:*)', 'shell(gh:*)', 'shell(git add:*)', 'shell(git commit:*)', 'shell(git checkout:*)', 'shell(git switch:*)',
+    'shell(git clone:*)', 'shell(git ls-remote:*)', 'shell(git remote:*)',
+    'shell(wget:*)', 'shell(nc:*)', 'shell(ncat:*)', 'shell(ssh:*)', 'shell(scp:*)', 'shell(rsync:*)',
+    'shell(node:*)', 'shell(python:*)', 'shell(python3:*)', 'shell(npm:*)', ...(r.browser ? [] : ['shell(npx:*)']),
+    ...(host === undefined ? ['shell(curl:*)'] : []),
+  ];
+  return { allowed, denied };
+}
 
 /** Variables the Copilot CLI redacts from its output without being asked (research: "Tokens redacted"). */
 const REDACTED_BY_DEFAULT = ['GITHUB_TOKEN', 'COPILOT_GITHUB_TOKEN'];
@@ -132,9 +158,15 @@ export const copilotAdapter: HarnessAdapter = {
 
   headless(prompt, opts) {
     // A local run: no push and no gh (it would act with the member's own login, which can add approval labels).
-    const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW && !r.startsWith('shell(gh ')) : BASE_ALLOWED;
-    const denied = opts.local ? [...DENIED, 'shell(git push:*)', 'shell(gh:*)'] : DENIED;
-    const allowed = [...base, ...(opts.allowedShellPrefixes ?? []).map((p) => `shell(${validatePrefix(p)}:*)`)];
+    let allowed: string[];
+    let denied: string[];
+    if (opts.reviewer) {
+      ({ allowed, denied } = reviewerRules(opts.reviewer));
+    } else {
+      const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW && !r.startsWith('shell(gh ')) : BASE_ALLOWED;
+      denied = opts.local ? [...DENIED, 'shell(git push:*)', 'shell(gh:*)'] : DENIED;
+      allowed = [...base, ...(opts.allowedShellPrefixes ?? []).map((p) => `shell(${validatePrefix(p)}:*)`)];
+    }
     // `--trust-folder` is deliberately NOT passed: it would admit workspace hooks, MCP servers and plugins, which
     // the agent can write. No max-turns or budget flag is documented (UNVERIFIED(cp-no-budget-flag)), so none is passed; the workflow's
     // `timeout` bounds a run. No credential is ever placed in args or env here: the workflow supplies the sign-in

@@ -322,7 +322,7 @@ describe('aiReview config', () => {
 
   it('reviewerCanLimitHttp', async () => {
     const { reviewerCanLimitHttp } = await import('../src/harness/index.js');
-    expect(['claude-code', 'copilot', 'opencode'].map((h) => reviewerCanLimitHttp(h as never))).toEqual([true, true, true]);
+    expect(['claude-code', 'copilot', 'opencode'].map((h) => reviewerCanLimitHttp(h as never))).toEqual([true, true, false]);
     expect(reviewerCanLimitHttp('cursor')).toBe(false);
   });
 });

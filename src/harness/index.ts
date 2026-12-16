@@ -15,9 +15,15 @@ export { loadCoreBundle } from './bundle.js';
  */
 export const IMPLEMENTED_HARNESSES = ['claude-code', 'copilot', 'opencode'] as const satisfies readonly Harness[];
 
+/**
+ * Harnesses whose adapter has the reviewer allowance (`HeadlessOpts.reviewer`). OpenCode has none: its support is being
+ * removed (owner decision), and its adapter would ignore `reviewer` and give the builder's allowance.
+ */
+export const REVIEWER_HARNESSES = ['claude-code', 'copilot'] as const satisfies readonly Harness[];
+
 /** Whether the reviewer's HTTP tool use can be limited to the `ready` host (needed for `aiReview.e2e.use: [api]`). */
 export function reviewerCanLimitHttp(h: Harness): boolean {
-  return h === 'claude-code' || h === 'copilot' || h === 'opencode';
+  return (REVIEWER_HARNESSES as readonly Harness[]).includes(h);
 }
 
 export function getAdapter(id: Harness): HarnessAdapter {

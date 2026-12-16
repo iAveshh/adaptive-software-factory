@@ -1,0 +1,207 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`without reviewer the headless args are unchanged > claude-code advisor 1`] = `
+{
+  "args": [
+    "-p",
+    "PROMPT",
+    "--output-format",
+    "json",
+    "--permission-mode",
+    "dontAsk",
+    "--allowedTools",
+    "Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git switch *),Bash(git branch *),Bash(git push origin HEAD),Bash(gh pr create *),Bash(gh pr view *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh pr edit *),Bash(node .factory/factory.mjs evidence write *),Bash(node .factory/factory.mjs evidence verify *),Bash(node .factory/factory.mjs checkpoint record *),Bash(node .factory/factory.mjs checkpoint check *)",
+    "--disallowedTools",
+    "Edit(.git/**),Edit(./.claude/**),Edit(./.factory/**),Edit(./.github/workflows/**),Edit(./factory.yaml),Edit(./CODEOWNERS),Edit(./.github/CODEOWNERS),Edit(./.npmrc),Edit(./.gitattributes),Edit(./.gitmodules),Edit(~/.gitconfig),Edit(~/.config/git/**),Edit(~/.npmrc),Edit(~/.config/gh/**),Edit(~/.config/npm/**),Edit(~/.bashrc),Edit(~/.profile),Edit(~/.bash_profile),Edit(~/.zshrc),Read(~/.ssh/**),Read(~/.config/gh/**),Read(//proc/**),Bash(git show *--output*),Bash(git diff *--output*),Bash(git log *--output*),Bash(git branch -D *),Bash(git branch -d *),Bash(git branch -m *),Bash(git branch --delete *),Bash(git commit --amend *),Bash(git checkout -- *),Bash(git push --delete *),Bash(git switch -c *),Bash(git checkout -b *),Bash(git switch --create *),Bash(git push --force *),Bash(git reset *),Bash(git config *),Bash(gh pr merge *),Bash(gh api *),Bash(gh secret *),Bash(git worktree *),ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor",
+    "--max-turns",
+    "5",
+    "--max-budget-usd",
+    "2",
+  ],
+  "command": "claude",
+  "env": {
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+    "CLAUDE_CODE_DISABLE_CRON": "1",
+  },
+}
+`;
+
+exports[`without reviewer the headless args are unchanged > claude-code ci 1`] = `
+{
+  "args": [
+    "-p",
+    "PROMPT",
+    "--output-format",
+    "json",
+    "--permission-mode",
+    "dontAsk",
+    "--allowedTools",
+    "Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git switch *),Bash(git branch *),Bash(git push origin HEAD),Bash(gh pr create *),Bash(gh pr view *),Bash(gh pr checks *),Bash(gh pr comment *),Bash(gh pr edit *),Bash(node .factory/factory.mjs evidence write *),Bash(node .factory/factory.mjs evidence verify *),Bash(node .factory/factory.mjs checkpoint record *),Bash(node .factory/factory.mjs checkpoint check *),Bash(npm test *)",
+    "--disallowedTools",
+    "Edit(.git/**),Edit(./.claude/**),Edit(./.factory/**),Edit(./.github/workflows/**),Edit(./factory.yaml),Edit(./CODEOWNERS),Edit(./.github/CODEOWNERS),Edit(./.npmrc),Edit(./.gitattributes),Edit(./.gitmodules),Edit(~/.gitconfig),Edit(~/.config/git/**),Edit(~/.npmrc),Edit(~/.config/gh/**),Edit(~/.config/npm/**),Edit(~/.bashrc),Edit(~/.profile),Edit(~/.bash_profile),Edit(~/.zshrc),Read(~/.ssh/**),Read(~/.config/gh/**),Read(//proc/**),Bash(git show *--output*),Bash(git diff *--output*),Bash(git log *--output*),Bash(git branch -D *),Bash(git branch -d *),Bash(git branch -m *),Bash(git branch --delete *),Bash(git commit --amend *),Bash(git checkout -- *),Bash(git push --delete *),Bash(git switch -c *),Bash(git checkout -b *),Bash(git switch --create *),Bash(git push --force *),Bash(git reset *),Bash(git config *),Bash(gh pr merge *),Bash(gh api *),Bash(gh secret *),Bash(git worktree *),ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor",
+    "--max-turns",
+    "60",
+    "--max-budget-usd",
+    "10",
+  ],
+  "command": "claude",
+  "env": {
+    "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+    "CLAUDE_CODE_DISABLE_CRON": "1",
+  },
+}
+`;
+
+exports[`without reviewer the headless args are unchanged > claude-code local 1`] = `
+{
+  "args": [
+    "-p",
+    "PROMPT",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--permission-mode",
+    "dontAsk",
+    "--allowedTools",
+    "Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git commit *),Bash(git checkout *),Bash(git switch *),Bash(git branch *),Bash(node .factory/factory.mjs evidence write *),Bash(node .factory/factory.mjs evidence verify *),Bash(node .factory/factory.mjs checkpoint record *),Bash(node .factory/factory.mjs checkpoint check *),Bash(npm test *)",
+    "--disallowedTools",
+    "Edit(.git/**),Edit(./.claude/**),Edit(./.factory/**),Edit(./.github/workflows/**),Edit(./factory.yaml),Edit(./CODEOWNERS),Edit(./.github/CODEOWNERS),Edit(./.npmrc),Edit(./.gitattributes),Edit(./.gitmodules),Edit(~/.gitconfig),Edit(~/.config/git/**),Edit(~/.npmrc),Edit(~/.config/gh/**),Edit(~/.config/npm/**),Edit(~/.bashrc),Edit(~/.profile),Edit(~/.bash_profile),Edit(~/.zshrc),Read(~/.ssh/**),Read(~/.config/gh/**),Read(//proc/**),Bash(git show *--output*),Bash(git diff *--output*),Bash(git log *--output*),Bash(git branch -D *),Bash(git branch -d *),Bash(git branch -m *),Bash(git branch --delete *),Bash(git commit --amend *),Bash(git checkout -- *),Bash(git push --delete *),Bash(git switch -c *),Bash(git checkout -b *),Bash(git switch --create *),Bash(git push --force *),Bash(git reset *),Bash(git config *),Bash(gh pr merge *),Bash(gh api *),Bash(gh secret *),Bash(git worktree *),ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,Bash(git push*),Bash(gh *)",
+    "--max-turns",
+    "60",
+    "--max-budget-usd",
+    "10",
+    "--model",
+    "m",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+  ],
+  "command": "claude",
+  "env": {
+    "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+    "CLAUDE_CODE_DISABLE_CRON": "1",
+  },
+}
+`;
+
+exports[`without reviewer the headless args are unchanged > copilot advisor 1`] = `
+{
+  "args": [
+    "-p",
+    "PROMPT",
+    "--output-format",
+    "json",
+    "--no-ask-user",
+    "--no-auto-update",
+    "--allow-tool",
+    "read,write,shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git add:*),shell(git commit:*),shell(git checkout:*),shell(git switch:*),shell(git branch:*),shell(git push origin HEAD),shell(gh pr create:*),shell(gh pr view:*),shell(gh pr checks:*),shell(gh pr comment:*),shell(gh pr edit:*),shell(node .factory/factory.mjs evidence write:*),shell(node .factory/factory.mjs evidence verify:*),shell(node .factory/factory.mjs checkpoint record:*),shell(node .factory/factory.mjs checkpoint check:*)",
+    "--deny-tool",
+    "shell(git push --force:*),shell(git push -f:*),shell(git reset:*),shell(git config:*),shell(gh pr merge:*),shell(gh api:*),shell(gh secret:*),shell(gh pr review:*),shell(git worktree:*),shell(git fetch:*),shell(git pull:*),shell(git merge:*),shell(git rebase:*),shell(git stash:*),shell(git restore:*),shell(git clean:*),shell(git show --output:*),shell(git diff --output:*),shell(git log --output:*),shell(git branch -D:*),shell(git branch -d:*),shell(git branch -m:*),shell(git branch --delete:*),shell(git commit --amend:*),shell(git checkout --:*),shell(git push --delete:*),shell(git switch -c:*),shell(git checkout -b:*),shell(git switch --create:*)",
+  ],
+  "command": "copilot",
+  "env": {
+    "COPILOT_AUTO_UPDATE": "false",
+  },
+}
+`;
+
+exports[`without reviewer the headless args are unchanged > copilot ci 1`] = `
+{
+  "args": [
+    "-p",
+    "PROMPT",
+    "--output-format",
+    "json",
+    "--no-ask-user",
+    "--no-auto-update",
+    "--allow-tool",
+    "read,write,shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git add:*),shell(git commit:*),shell(git checkout:*),shell(git switch:*),shell(git branch:*),shell(git push origin HEAD),shell(gh pr create:*),shell(gh pr view:*),shell(gh pr checks:*),shell(gh pr comment:*),shell(gh pr edit:*),shell(node .factory/factory.mjs evidence write:*),shell(node .factory/factory.mjs evidence verify:*),shell(node .factory/factory.mjs checkpoint record:*),shell(node .factory/factory.mjs checkpoint check:*),shell(npm test:*)",
+    "--deny-tool",
+    "shell(git push --force:*),shell(git push -f:*),shell(git reset:*),shell(git config:*),shell(gh pr merge:*),shell(gh api:*),shell(gh secret:*),shell(gh pr review:*),shell(git worktree:*),shell(git fetch:*),shell(git pull:*),shell(git merge:*),shell(git rebase:*),shell(git stash:*),shell(git restore:*),shell(git clean:*),shell(git show --output:*),shell(git diff --output:*),shell(git log --output:*),shell(git branch -D:*),shell(git branch -d:*),shell(git branch -m:*),shell(git branch --delete:*),shell(git commit --amend:*),shell(git checkout --:*),shell(git push --delete:*),shell(git switch -c:*),shell(git checkout -b:*),shell(git switch --create:*)",
+    "--secret-env-vars=OPENROUTER_API_KEY",
+  ],
+  "command": "copilot",
+  "env": {
+    "COPILOT_AUTO_UPDATE": "false",
+  },
+}
+`;
+
+exports[`without reviewer the headless args are unchanged > copilot local 1`] = `
+{
+  "args": [
+    "-p",
+    "PROMPT",
+    "--output-format",
+    "json",
+    "--no-ask-user",
+    "--no-auto-update",
+    "--allow-tool",
+    "read,write,shell(git status:*),shell(git diff:*),shell(git log:*),shell(git show:*),shell(git add:*),shell(git commit:*),shell(git checkout:*),shell(git switch:*),shell(git branch:*),shell(node .factory/factory.mjs evidence write:*),shell(node .factory/factory.mjs evidence verify:*),shell(node .factory/factory.mjs checkpoint record:*),shell(node .factory/factory.mjs checkpoint check:*),shell(npm test:*)",
+    "--deny-tool",
+    "shell(git push --force:*),shell(git push -f:*),shell(git reset:*),shell(git config:*),shell(gh pr merge:*),shell(gh api:*),shell(gh secret:*),shell(gh pr review:*),shell(git worktree:*),shell(git fetch:*),shell(git pull:*),shell(git merge:*),shell(git rebase:*),shell(git stash:*),shell(git restore:*),shell(git clean:*),shell(git show --output:*),shell(git diff --output:*),shell(git log --output:*),shell(git branch -D:*),shell(git branch -d:*),shell(git branch -m:*),shell(git branch --delete:*),shell(git commit --amend:*),shell(git checkout --:*),shell(git push --delete:*),shell(git switch -c:*),shell(git checkout -b:*),shell(git switch --create:*),shell(git push:*),shell(gh:*)",
+    "--model",
+    "m",
+  ],
+  "command": "copilot",
+  "env": {
+    "COPILOT_AUTO_UPDATE": "false",
+  },
+}
+`;
+
+exports[`without reviewer the headless args are unchanged > opencode advisor 1`] = `
+{
+  "args": [
+    "run",
+    "--standalone",
+    "--format",
+    "json",
+    "PROMPT",
+  ],
+  "command": "opencode",
+  "env": {
+    "OPENCODE_DISABLE_FREE_MODELS": "1",
+    "OPENCODE_DISABLE_MODELS_FETCH": "1",
+  },
+}
+`;
+
+exports[`without reviewer the headless args are unchanged > opencode ci 1`] = `
+{
+  "args": [
+    "run",
+    "--standalone",
+    "--format",
+    "json",
+    "PROMPT",
+  ],
+  "command": "opencode",
+  "env": {
+    "OPENCODE_DISABLE_FREE_MODELS": "1",
+    "OPENCODE_DISABLE_MODELS_FETCH": "1",
+  },
+}
+`;
+
+exports[`without reviewer the headless args are unchanged > opencode local 1`] = `
+{
+  "args": [
+    "run",
+    "--standalone",
+    "--format",
+    "json",
+    "--model",
+    "endpoint/m",
+    "PROMPT",
+  ],
+  "command": "opencode",
+  "env": {
+    "OPENCODE_CONFIG_CONTENT": "{"permissions":[{"action":"shell","resource":"git push *","effect":"deny"},{"action":"shell","resource":"gh *","effect":"deny"}],"policies":[{"action":"tool.use","resource":"shell:git push *","effect":"deny"},{"action":"tool.use","resource":"shell:gh *","effect":"deny"}]}",
+    "OPENCODE_DISABLE_FREE_MODELS": "1",
+    "OPENCODE_DISABLE_MODELS_FETCH": "1",
+  },
+}
+`;

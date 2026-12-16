@@ -43,6 +43,7 @@ describe('installFactory: fresh repo', () => {
       '.claude/agents/reviewer.md', '.github/ISSUE_TEMPLATE/factory-change.yml', ...readdirSync(join(CORE, 'skills')).map((s) => `.claude/skills/${s}/SKILL.md`),
     ];
     expect([...r.written].sort()).toEqual([...files].sort());
+    expect(r.written).toContain('.claude/skills/factory-review/SKILL.md');
     expect(r.unchanged).toEqual([]);
     const cfg = loadConfig(join(d, 'factory.yaml'));
     expect(cfg.client).toBe('acme');
@@ -521,6 +522,7 @@ describe('installFactory: copilot', () => {
     expect(r.warnings.join('\n')).toMatch(/agents\[0\]\.version is a placeholder; validate-config fails/);
     const expected = ['.github/agents/reviewer.agent.md', '.github/copilot-instructions.md', 'AGENTS.md', ...readdirSync(join(CORE, 'skills')).map((s) => `.github/skills/${s}/SKILL.md`)];
     for (const f of expected) expect(r.written, f).toContain(f);
+    expect(r.written).toContain('.github/skills/factory-review/SKILL.md');
     expect(existsSync(join(d, '.claude'))).toBe(false);
     expect(existsSync(join(d, '.github/hooks'))).toBe(false);
     expect(existsSync(join(d, '.github/copilot'))).toBe(false);
@@ -574,6 +576,7 @@ describe('installFactory: opencode', () => {
     expect(r.warnings.join('\n')).toMatch(/agents\[0\]\.version is a placeholder.*OpenCode CLI version/);
     const expected = ['.opencode/agents/reviewer.md', 'opencode.json', 'AGENTS.md', '.github/workflows/factory.yml', ...readdirSync(join(CORE, 'skills')).map((s) => `.opencode/skills/${s}/SKILL.md`)];
     for (const f of expected) expect(r.written, f).toContain(f);
+    expect(r.written).toContain('.opencode/skills/factory-review/SKILL.md');
     expect(existsSync(join(d, '.claude'))).toBe(false);
     expect(r.next.join('\n')).toContain('set the repository secret ANTHROPIC_API_KEY');
   });

@@ -8,6 +8,7 @@ import { installCmd } from './install.js';
 import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
 import { prBodyCmd } from './pr-body.js';
+import { harnessArgsCmd } from './harness-args.js';
 import { reviewDecisions, reviewPost, reviewRecord, reviewReplies } from './review.js';
 import { runCmd } from './run.js';
 import { runTestsCmd } from './run-tests.js';
@@ -44,6 +45,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'review replies': reviewReplies,
   'review decisions': reviewDecisions,
   'review post': (argv: string[]) => reviewPost(argv),
+  'harness-args': harnessArgsCmd,
 };
 
 export async function main(argv: string[]): Promise<number> {
