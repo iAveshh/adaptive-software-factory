@@ -126,7 +126,7 @@ export function parseFacts(text: string): RunFacts {
   return r as unknown as RunFacts;
 }
 
-const AI_BOOLS = ['enabled', 'reviewedCode', 'green', 'repliesNewer', 'onlyDecisionsOpen', 'paused', 'overridden'] as const;
+const AI_BOOLS = ['enabled', 'reviewedCode', 'green', 'repliesNewer', 'onlyDecisionsOpen', 'resumeRequested', 'paused', 'overridden'] as const;
 
 function parseAiReview(x: unknown): void {
   if (typeof x !== 'object' || x === null || Array.isArray(x)) throw new UsageError('--facts.aiReview must be an object');
@@ -146,7 +146,7 @@ function withAiReview(facts: RunFacts, enabled: boolean): RunFacts {
   if (!enabled) return rest;
   return {
     ...rest,
-    aiReview: { ...(aiReview ?? { reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, paused: false, overridden: false }), enabled: true },
+    aiReview: { ...(aiReview ?? { reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, resumeRequested: false, paused: false, overridden: false }), enabled: true },
   };
 }
 

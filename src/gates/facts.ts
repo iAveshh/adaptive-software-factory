@@ -61,26 +61,43 @@ export const AI_REVIEW_OVERRIDE = 'factory:ai-review-override';
 
 const ms = (s: string | undefined): number => (s === undefined ? NaN : Date.parse(s));
 
+/** A non-bot login with write, maintain or admin access; a failed lookup is not (fail closed). One lookup per login. */
+function authorised(permission: (login: string) => Promise<string | null>): (login: string) => Promise<boolean> {
+  const cache = new Map<string, Promise<boolean>>();
+  return (login) => {
+    const key = login.toLowerCase();
+    if (login === '' || isBotLogin(login)) return Promise.resolve(false);
+    if (!cache.has(key)) cache.set(key, permission(login).catch(() => null).then((role) => role !== null && APPROVER_ROLES.has(role)));
+    return cache.get(key)!;
+  };
+}
+
 /**
- * True when the override label is on (its last event is an add) and that add was made after the latest record by a
- * non-bot login with write, maintain or admin access. A failed permission lookup does not count (fail closed).
+ * True when the override label is on (its last event is an add) and that add was made by a person with write access
+ * after the latest record, a record for the tip's code: any later code change needs a fresh review.
  */
-async function overrideAdded(events: LabelEvent[], rec: ReviewRecord | null, permission: (login: string) => Promise<string | null>): Promise<boolean> {
+async function overrideAdded(events: LabelEvent[], rec: ReviewRecord, isPerson: (login: string) => Promise<boolean>): Promise<boolean> {
   const ordered = events
     .map((e, i) => ({ e, i }))
     .filter(({ e }) => e.label === AI_REVIEW_OVERRIDE)
     .sort((a, b) => (ms(a.e.createdAt) || 0) - (ms(b.e.createdAt) || 0) || (a.e.id ?? 0) - (b.e.id ?? 0) || a.i - b.i);
   const last = ordered[ordered.length - 1]?.e;
-  if (last === undefined || last.action !== 'labeled' || last.actor === '' || isBotLogin(last.actor)) return false;
-  if (Number.isNaN(ms(last.createdAt)) || (rec !== null && !(ms(last.createdAt) > ms(rec.at)))) return false;
-  const role = await permission(last.actor).catch(() => null);
-  return role !== null && APPROVER_ROLES.has(role);
+  if (last === undefined || last.action !== 'labeled' || !(ms(last.createdAt) > ms(rec.at))) return false;
+  return isPerson(last.actor);
+}
+
+/** True when a person with write access commented `/factory` after the latest record. */
+async function resumeAsked(comments: { login: string; at: string }[], rec: ReviewRecord, isPerson: (login: string) => Promise<boolean>): Promise<boolean> {
+  for (const c of comments) if (ms(c.at) > ms(rec.at) && (await isPerson(c.login))) return true;
+  return false;
 }
 
 /** The AI reviewer's facts from its records, bound to the tip's CODE SIG (`code`; none: nothing counts as reviewed); `rec` is the latest record. */
 function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | undefined): AiReviewFacts {
   const reviewedCode = rec !== null && code !== undefined && rec.codeSig === code;
-  const out: AiReviewFacts = { enabled: true, reviewedCode, green: false, repliesNewer: false, onlyDecisionsOpen: false, paused: false, overridden: false };
+  const out: AiReviewFacts = {
+    enabled: true, reviewedCode, green: false, repliesNewer: false, onlyDecisionsOpen: false, resumeRequested: false, paused: false, overridden: false,
+  };
   if (rec === null) return out;
   if (reviewedCode && rec.green) {
     out.green = true;
@@ -126,9 +143,13 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
   if (o.config.aiReview.enabled) {
     const rec = readReviewRecord(o.folder.root);
     ai = aiReviewFacts(o.folder.root, rec, o.code);
-    // Labels need the pull request: without one nothing is overridden.
+    // Labels and comments need the pull request: without one nothing is overridden or resumed.
     const r = o.review;
-    if (r !== undefined) ai.overridden = await overrideAdded(await r.gh.labelEvents(r.pr), rec, (l) => r.gh.permission(l));
+    if (r !== undefined && rec !== null) {
+      const isPerson = authorised((l) => r.gh.permission(l));
+      ai.overridden = ai.reviewedCode && (await overrideAdded(await r.gh.labelEvents(r.pr), rec, isPerson));
+      ai.resumeRequested = await resumeAsked(await r.gh.factoryComments(r.pr), rec, isPerson);
+    }
     facts.aiReview = ai;
   }
   if (o.review !== undefined) {

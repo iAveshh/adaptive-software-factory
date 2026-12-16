@@ -138,6 +138,7 @@ function fakeGh(o: { pr?: number | null; events?: LabelEvent[] } = {}): LocalGit
     reviews: async () => [],
     comment: async () => {},
     revocations: async () => [],
+    factoryComments: async () => [],
     environmentHasReviewers: async () => false,
     addLabel: async (n, l) => void calls.push(`addLabel ${n} ${l}`),
     issueText: async () => ({ title: 'Add a thing', body: 'Please add it.', author: 'alice' }),

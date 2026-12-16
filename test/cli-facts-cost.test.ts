@@ -289,14 +289,16 @@ describe('ai review facts', () => {
   };
   const CODE = ['--code', SIG];
   // A gh that answers from files: issue events, reviews; every login has write, except a login named nobody.
-  const stubGh = (events: unknown[], reviews: unknown[] = []) => {
+  const stubGh = (events: unknown[], reviews: unknown[] = [], comments: unknown[] = []) => {
     writeFileSync(join(dir, 'events.json'), JSON.stringify([events]));
     writeFileSync(join(dir, 'reviews.json'), JSON.stringify([reviews]));
+    writeFileSync(join(dir, 'comments.json'), JSON.stringify([comments]));
     writeFileSync(join(dir, 'gh'), [
       '#!/bin/sh',
       'case "$2" in',
       `  */issues/*/events) cat '${join(dir, 'events.json')}' ;;`,
       `  */pulls/*/reviews) cat '${join(dir, 'reviews.json')}' ;;`,
+      `  */issues/*/comments) cat '${join(dir, 'comments.json')}' ;;`,
       `  */collaborators/nobody/permission) echo '{"permission":"read"}' ;;`,
       `  */collaborators/*/permission) echo '{"permission":"write"}' ;;`,
       `  *) echo '[[]]' ;;`,
@@ -314,7 +316,7 @@ describe('ai review facts', () => {
   it('on, no record: nothing reviewed', () => {
     enable(); init('x');
     expect(ai('x', CODE)['aiReview']).toEqual({
-      enabled: true, reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, paused: false, overridden: false,
+      enabled: true, reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, resumeRequested: false, paused: false, overridden: false,
     });
   });
   it('a record for the current code that is not green', () => {
@@ -379,9 +381,31 @@ describe('ai review facts', () => {
     // Without a pull request there are no labels.
     expect(ai('x', CODE)['aiReview']!['overridden']).toBe(false);
   });
+  it('an override is bound to the reviewed code: a later code change needs a fresh review', () => {
+    enable(); init('x'); record('x', { codeSig: OLD, findings: [finding('h1', 'high')] });
+    expect(ai('x', [...CODE, ...PR], stubGh([label('alice', '2026-01-04T00:00:00Z')]))['aiReview']).toMatchObject({ reviewedCode: false, overridden: false });
+  });
+  it('paused: a push (record for older code) leaves the pause to a fresh review', () => {
+    enable(); init('x');
+    record('x', { codeSig: OLD, findings: [finding('h1', 'high')], history: [round(1, OLD, ['f'], ['f']), round(2, OLD, ['f'], ['f'])] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ reviewedCode: false, paused: true });
+  });
+  it('resumeRequested: a /factory comment after the record by a person with write access; bots, read-only and older ones are ignored', () => {
+    enable(); init('x');
+    record('x', { findings: [finding('h1', 'high')], history: [round(1, SIG, ['f'], ['f']), round(2, SIG, ['f'], ['f'])] });
+    const c = (login: string, at: string, body = '/factory') => ({ body, user: { login }, created_at: at });
+    const resume = (comments: unknown[]) => ai('x', [...CODE, ...PR], stubGh([], [], comments))['aiReview']!['resumeRequested'];
+    expect(resume([c('alice', '2026-01-04T00:00:00Z')])).toBe(true);
+    expect(resume([c('github-actions[bot]', '2026-01-04T00:00:00Z')])).toBe(false);
+    expect(resume([c('other[bot]', '2026-01-04T00:00:00Z')])).toBe(false);
+    expect(resume([c('nobody', '2026-01-04T00:00:00Z')])).toBe(false);
+    expect(resume([c('alice', '2026-01-02T00:00:00Z')])).toBe(false);
+    expect(resume([c('alice', '2026-01-04T00:00:00Z', 'thanks /factory')])).toBe(false);
+    expect(ai('x', CODE)['aiReview']!['resumeRequested']).toBe(false);
+  });
   it('next-stage: ai-review stages only when the config enables the reviewer', () => {
     const F = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, deployUpdatedAt: '2026-01-02T00:00:00Z',
-      aiReview: { enabled: true, reviewedCode: true, green: false, repliesNewer: false, onlyDecisionsOpen: true, paused: false, overridden: false } };
+      aiReview: { enabled: true, reviewedCode: true, green: false, repliesNewer: false, onlyDecisionsOpen: true, resumeRequested: false, paused: false, overridden: false } };
     const ns = (facts: unknown) => run(['next-stage', '--tier', 'medium', '--facts', JSON.stringify(facts), '--approvals', JSON.stringify([{ gate: 'spec', actor: 'alice' }, { gate: 'plan', actor: 'alice' }])]);
     expect(ns(F).out.trim()).toBe('deploy');
     enable();

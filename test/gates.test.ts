@@ -195,7 +195,7 @@ describe('ai review stages', () => {
   const GREEN_AT = '2026-01-03T00:00:00Z';
   const ready: RunFacts = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, deployUpdatedAt: T };
   const off: NonNullable<RunFacts['aiReview']> = {
-    enabled: true, reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, paused: false, overridden: false,
+    enabled: true, reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, resumeRequested: false, paused: false, overridden: false,
   };
   const dep = (at: string) => ({ gate: 'deploy' as const, actor: 'alice', at });
   const stage = (ai: Partial<NonNullable<RunFacts['aiReview']>>, deploy: ReturnType<typeof dep>[] = [], f: RunFacts = ready, tier: 'medium' | 'high' = 'medium') =>
@@ -223,9 +223,14 @@ describe('ai review stages', () => {
     expect(stage({ reviewedCode: true, onlyDecisionsOpen: true, repliesNewer: true })).toBe('ai-review');
     expect(stage({ reviewedCode: true, repliesNewer: true })).toBe('ai-review');
   });
-  it('paused => await-ai-review-help, before any other review stage', () => {
+  it('paused => await-ai-review-help, before await-decision and ai-fix', () => {
     expect(stage({ reviewedCode: true, paused: true })).toBe('await-ai-review-help');
-    expect(stage({ reviewedCode: false, repliesNewer: true, paused: true })).toBe('await-ai-review-help');
+    expect(stage({ reviewedCode: true, paused: true, onlyDecisionsOpen: true })).toBe('await-ai-review-help');
+  });
+  it('a paused review resumes on a code push, a reply or answer, or a person\'s /factory', () => {
+    expect(stage({ reviewedCode: false, paused: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, repliesNewer: true, paused: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, resumeRequested: true, paused: true })).toBe('ai-review');
   });
   it('green => await-deploy-approval (label mode), deploy with an approval after greenAt', () => {
     expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT })).toBe('await-deploy-approval');

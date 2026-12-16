@@ -220,6 +220,7 @@ describe('localStage', () => {
       reviews: async () => o.reviews ?? [],
       comment: async () => {},
       revocations: async () => [],
+      factoryComments: async () => [],
       environmentHasReviewers: async () => false,
     };
   }

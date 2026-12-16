@@ -36,9 +36,11 @@ export interface AiReviewFacts {
   repliesNewer: boolean;
   /** Nothing is open but at least one unanswered decision. */
   onlyDecisionsOpen: boolean;
+  /** A person with write access commented `/factory` after the latest record: review again. */
+  resumeRequested: boolean;
   /** The no-progress pause fired on the record history. */
   paused: boolean;
-  /** A person with write access added factory:ai-review-override after the latest record. */
+  /** A person with write access added factory:ai-review-override after the latest record, which is for the tip's code. */
   overridden: boolean;
 }
 
@@ -97,8 +99,9 @@ export function nextStage(
   if (!facts.built) return 'build';
   if (!facts.verified) return 'verify';
   if (ai !== undefined && !ai.overridden && !ai.green) {
+    // A pushed fix, a reply or answer, or a person's /factory resumes a paused review.
+    if (!ai.reviewedCode || ai.repliesNewer || ai.resumeRequested) return 'ai-review';
     if (ai.paused) return 'await-ai-review-help';
-    if (!ai.reviewedCode || ai.repliesNewer) return 'ai-review';
     return ai.onlyDecisionsOpen ? 'await-decision' : 'ai-fix';
   }
   // High tier: a configured human reviewer must approve the verified change before deploy or done.

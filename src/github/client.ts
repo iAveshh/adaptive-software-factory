@@ -29,6 +29,8 @@ export interface GithubClient {
   comment(pr: number, body: string): Promise<void>;
   /** created_at of every workflow revocation comment (REVOKE_MARKER, by github-actions[bot]) on the PR. */
   revocations(pr: number): Promise<string[]>;
+  /** Login and created_at of every comment on the PR whose body starts with `/factory` (as the workflow trigger). */
+  factoryComments(pr: number): Promise<{ login: string; at: string }[]>;
   /** True only when the environment has a required-reviewers protection rule that names at least one reviewer. */
   environmentHasReviewers(name: string): Promise<boolean>;
 }
@@ -69,6 +71,7 @@ export interface Review {
  *   reviews:      gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp   (REST: commit_id per review)
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
  *   revocations:  gh api repos/<repo>/issues/<n>/comments --paginate --slurp
+ *   factoryComments: gh api repos/<repo>/issues/<n>/comments --paginate --slurp
  *   environmentHasReviewers: gh api repos/<repo>/environments/<name>   (name percent-encoded)
  *   addLabel:     gh issue edit <n> --repo <repo> --add-label <label>   (works for pull requests too)
  *   issueText:    gh issue view <n> --repo <repo> --json title,body,author
@@ -191,6 +194,14 @@ export class GhCliClient implements LocalGithubClient {
     return raw
       .filter((c) => c.user?.login === WORKFLOW_BOT && typeof c.body === 'string' && c.body.includes(REVOKE_MARKER) && typeof c.created_at === 'string' && !Number.isNaN(Date.parse(c.created_at)))
       .map((c) => c.created_at as string);
+  }
+
+  async factoryComments(pr: number): Promise<{ login: string; at: string }[]> {
+    const out = await this.gh(['api', `repos/${this.repo}/issues/${pr}/comments`, '--paginate', '--slurp']);
+    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ body?: string; user?: { login?: string } | null; created_at?: string }>;
+    return raw
+      .filter((c) => typeof c.body === 'string' && c.body.startsWith('/factory') && typeof c.created_at === 'string' && !Number.isNaN(Date.parse(c.created_at)))
+      .map((c) => ({ login: c.user?.login ?? '', at: c.created_at as string }));
   }
 
   /**
