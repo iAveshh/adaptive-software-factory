@@ -347,6 +347,17 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       if (version.found !== null && adapter.minVersion !== null) throw new Stop(`${cli} ${version.found} is older than ${adapter.minVersion}`);
       throw new Stop(`${cli} did not run (${cli} ${adapter.id === 'copilot' ? 'version' : '--version'} failed): install it and sign in`);
     }
+    if (adapter.id === 'claude-code') {
+      // Local runs pass --setting-sources and --strict-mcp-config; a CLI that does not list both must not run.
+      let help = '';
+      try {
+        help = (await (d.run ?? envRunner(env))('claude', ['--help'])).stdout;
+      } catch {
+        /* treated as no flags listed */
+      }
+      if (!help.includes('--setting-sources') || !help.includes('--strict-mcp-config'))
+        throw new Stop(`claude ${version.found} does not list --setting-sources and --strict-mcp-config in its help; local runs need both (update Claude Code)`);
+    }
 
     // 4. The branch: from the remote factory/<id> when it exists, else from the default branch.
     const startRemote = await remoteTip(g, branch);

@@ -40,6 +40,8 @@ function sh(cwd: string, cmd: string, env: NodeJS.ProcessEnv = { ...process.env,
 /** The stub claude: `--version` prints $CLAUDE_VERSION; a run touches $RAN, then runs `body` in the worktree. */
 const claudeStub = (body: string): string => `#!/bin/bash
 if [ "$1" = "--version" ]; then echo "\${CLAUDE_VERSION:-2.1.319} (Claude Code)"; exit 0; fi
+if [ "$1" = "--help" ]; then printf '%s\\n' "\${CLAUDE_HELP:-  --setting-sources <sources>  Setting sources
+  --strict-mcp-config  Only MCP servers from --mcp-config}"; exit 0; fi
 touch "$RAN"
 printf '%s\\n' "$@" > "$DIR/args"
 ${body}
@@ -694,6 +696,17 @@ env > "$DIR/env"`);
     expect(r.err.trim()).toBe('claude 2.1.299 is older than 2.1.300');
     expect(s.ran()).toBe(false);
     expect(s.worktrees()).toEqual([]);
+  }, 60_000);
+
+  it('stops when claude --help does not list both local-run flags', async () => {
+    const s = scenario('helpflags', DRAFT_SPEC);
+    for (const help of ['  --setting-sources <s>  x', '  --strict-mcp-config  x', 'nothing']) {
+      const r = await run(s, { env: { ...s.env, CLAUDE_HELP: help } });
+      expect(r.code).toBe(1);
+      expect(r.err.trim()).toBe('claude 2.1.319 does not list --setting-sources and --strict-mcp-config in its help; local runs need both (update Claude Code)');
+      expect(s.ran()).toBe(false);
+      expect(s.worktrees()).toEqual([]);
+    }
   }, 60_000);
 
   it('stagePrompt equals the workflow prompt for the same inputs', () => {
