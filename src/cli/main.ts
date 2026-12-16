@@ -8,7 +8,7 @@ import { installCmd } from './install.js';
 import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
 import { prBodyCmd } from './pr-body.js';
-import { reviewDecisions, reviewRecord, reviewReplies } from './review.js';
+import { reviewDecisions, reviewPost, reviewRecord, reviewReplies } from './review.js';
 import { runCmd } from './run.js';
 import { runTestsCmd } from './run-tests.js';
 import { signInCheckCmd } from './sign-in-check.js';
@@ -43,6 +43,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'review record': reviewRecord,
   'review replies': reviewReplies,
   'review decisions': reviewDecisions,
+  'review post': (argv: string[]) => reviewPost(argv),
 };
 
 export async function main(argv: string[]): Promise<number> {

@@ -4,7 +4,7 @@ import type { FactoryConfig, Tier } from '../config/schema.js';
 import { checkDocument } from '../evidence/document.js';
 import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
-import { APPROVER_ROLES, isBotLogin, reviewApproved, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
+import { approverCheck, reviewApproved, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
 import { answeredIds, readDecisions, readReplies, readReviewRecord, type ReviewRecord } from '../review/records.js';
 import { noProgress } from '../review/findings.js';
 import { requiredGates, type AiReviewFacts, type RunFacts } from './gates.js';
@@ -60,17 +60,6 @@ export interface FactsInput {
 export const AI_REVIEW_OVERRIDE = 'factory:ai-review-override';
 
 const ms = (s: string | undefined): number => (s === undefined ? NaN : Date.parse(s));
-
-/** A non-bot login with write, maintain or admin access; a failed lookup is not (fail closed). One lookup per login. */
-function authorised(permission: (login: string) => Promise<string | null>): (login: string) => Promise<boolean> {
-  const cache = new Map<string, Promise<boolean>>();
-  return (login) => {
-    const key = login.toLowerCase();
-    if (login === '' || isBotLogin(login)) return Promise.resolve(false);
-    if (!cache.has(key)) cache.set(key, permission(login).catch(() => null).then((role) => role !== null && APPROVER_ROLES.has(role)));
-    return cache.get(key)!;
-  };
-}
 
 /**
  * True when the override label is on (its last event is an add) and that add was made by a person with write access
@@ -146,7 +135,7 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
     // Labels and comments need the pull request: without one nothing is overridden or resumed.
     const r = o.review;
     if (r !== undefined && rec !== null) {
-      const isPerson = authorised((l) => r.gh.permission(l));
+      const isPerson = approverCheck((l) => r.gh.permission(l));
       ai.overridden = ai.reviewedCode && (await overrideAdded(await r.gh.labelEvents(r.pr), rec, isPerson));
       ai.resumeRequested = await resumeAsked(await r.gh.factoryComments(r.pr), rec, isPerson);
     }

@@ -8,7 +8,10 @@ import {
   answeredIds, DECISIONS_RECORD, nextRecord, readDecisions, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
   roundFindings, type Decisions, type Replies, type ReviewRecord,
 } from '../review/records.js';
-import { Blocked, COMMON_OPTS, config, folderFor, parse, required, requireInitialised, UsageError } from './context.js';
+import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
+import { ghClient } from './stage.js';
+import type { ReviewClient } from '../github/client.js';
+import { postReview } from '../review/post.js';
 import { readFromFile } from './input.js';
 import type { EvidenceFolder } from '../evidence/folder.js';
 
@@ -156,19 +159,10 @@ export async function reviewReplies(argv: string[]): Promise<number> {
 }
 
 /**
- * `factory review decisions`: records decision answers (finding id -> { login, at, text }) in ai-review-decisions.json.
- * The input is already checked (write permission, not a bot); only ids of decisions in the latest round are kept, each
- * bound to its decision's fingerprint, and earlier answers stay unless replaced.
+ * Records already-checked decision answers (finding id -> { login, at, text }) in ai-review-decisions.json: only ids of
+ * decisions in `rec` are kept, each bound to its decision's fingerprint; earlier answers stay unless replaced.
  */
-export async function reviewDecisions(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' } });
-  const folder = folderFor(v);
-  const from = required(v, 'from');
-  requireInitialised(folder);
-  const rec = latestRecord(folder);
-  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: no decisions to answer`, [`no ${REVIEW_RECORD}: no decisions to answer`]);
-  const input = parseJson(readInput(from, folder), 'the decisions file');
-  if (!isObject(input)) throw new Blocked('the decisions file must map finding ids to answers', ['the decisions file must map finding ids to answers']);
+function recordDecisions(folder: EvidenceFolder, rec: ReviewRecord, input: Record<string, unknown>): { kept: number; ignored: number } {
   const open = byId(rec, 'decision');
   const secrets = secretValuesFrom();
   const out: Decisions = decisions(folder);
@@ -185,6 +179,44 @@ export async function reviewDecisions(argv: string[]): Promise<number> {
     kept++;
   }
   writeEvidence(folder, DECISIONS_RECORD, JSON.stringify(out, null, 2), secrets);
+  return { kept, ignored };
+}
+
+/**
+ * `factory review decisions`: records decision answers (finding id -> { login, at, text }) in ai-review-decisions.json.
+ * The input is already checked (write permission, not a bot); only ids of decisions in the latest round are kept, each
+ * bound to its decision's fingerprint, and earlier answers stay unless replaced.
+ */
+export async function reviewDecisions(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' } });
+  const folder = folderFor(v);
+  const from = required(v, 'from');
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: no decisions to answer`, [`no ${REVIEW_RECORD}: no decisions to answer`]);
+  const input = parseJson(readInput(from, folder), 'the decisions file');
+  if (!isObject(input)) throw new Blocked('the decisions file must map finding ids to answers', ['the decisions file must map finding ids to answers']);
+  const { kept, ignored } = recordDecisions(folder, rec, input);
   process.stdout.write(`decisions: ${kept} recorded, ${ignored} ignored\n`);
+  return 0;
+}
+
+/**
+ * `factory review post`: posts the latest round on the pull request (once per round), resolves the threads of findings
+ * now fixed or accepted, posts each builder reply under its thread, the approved comment once when green, then reads
+ * the decision answers (approvers only) and records them in ai-review-decisions.json. `gh` is for tests.
+ */
+export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' } });
+  const folder = folderFor(v);
+  const pr = parsePr(required(v, 'pr'));
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to post`, [`no ${REVIEW_RECORD}: nothing to post`]);
+  const client = gh ?? ghClient(v);
+  const r = await postReview(client, pr, rec, replies(folder));
+  let kept = 0;
+  if (Object.keys(r.answers).length > 0) kept = recordDecisions(folder, rec, r.answers).kept;
+  process.stdout.write(`round ${rec.round}: ${r.posted ? 'posted' : 'already posted'}; ${r.resolved} resolved, ${r.replied} replies, ${r.approved ? 'approved comment posted' : 'no approved comment'}, ${kept} decision answers\n`);
   return 0;
 }

@@ -23,5 +23,6 @@ export const SUBCOMMANDS = [
   'review record',
   'review replies',
   'review decisions',
+  'review post',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];
