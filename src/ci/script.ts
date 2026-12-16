@@ -563,7 +563,7 @@ tree_restore() {
   GIT_INDEX_FILE="$idx" tgit checkout-index -a -f -q
 }
 review_open() {
-  local j
+  local j mb
   # The reviewer (and the app) see exactly the PUSHED code: an earlier run's uncommitted or unpushed edits are
   # discarded first (fail closed), and the record is bound to the CODE SIG of that tip.
   if ! sync_to_pushed; then
@@ -574,10 +574,17 @@ review_open() {
   TIP_CODE="$(code_sig "$RTIP")" || return 1
   mkdir -p factory-work/review || return 1
   rm -f -- factory-work/review/replies.json factory-work/review/findings.json factory-work/review/e2e.json factory-work/review/e2e.md factory-work/review/e2e-start-findings.json
-  # The reviewer runs no git: the factory writes the diff of the pushed tip against the default branch for it.
-  { fgit cat-file -e "$BASE_SHA^{commit}" 2> /dev/null || fetch_base; } || return 1
-  fgit diff --no-color --no-ext-diff --no-renames "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > factory-work/review/diff.patch || return 1
-  fgit diff --name-only --no-renames "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > factory-work/changed-files.txt || return 1
+  # The reviewer runs no git: the factory writes the diff of the pushed tip against the default branch for it, from the
+  # merge base (found in the full workspace clone, which gets the authenticated tip first; $FR holds only the tip's
+  # history and a shallow base). The diff itself is read in $FR, where the merge base is fetched by SHA if missing.
+  tgit fetch -q --no-tags "$FR" "$RTIP" || return 1
+  if ! mb="$(tgit merge-base "$BASE_SHA" "$RTIP")" || ! [[ "$mb" =~ ^[0-9a-f]{40}$ ]]; then
+    comment "Factory stopped: factory/$ID has no common history with $DEFAULT_BRANCH, so the AI review has no diff. The reviewer was not run."
+    return 1
+  fi
+  { fgit cat-file -e "$mb^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$mb"; } || return 1
+  fgit diff --no-color --no-ext-diff --no-renames "$mb" "$RTIP" -- . ':(exclude)factory-evidence' > factory-work/review/diff.patch || return 1
+  fgit diff --name-only --no-renames "$mb" "$RTIP" -- . ':(exclude)factory-evidence' > factory-work/changed-files.txt || return 1
   cp -- factory-work/review/diff.patch "$RD/diff.patch" || return 1
   cp -- factory-work/changed-files.txt "$RD/changed-files.txt" || return 1
   j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG" \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1

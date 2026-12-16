@@ -664,6 +664,18 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(readFileSync(join(s.rt, 'factory-runs/review-2/diff.patch'), 'utf8')).not.toContain('dirty');
     });
 
+    it('(AI12) the review diff is from the merge base when the default branch moved past the branch point', () => {
+      const STUB = 'if [ "$REVIEWER_RUN" = 1 ]; then ' + REVIEWER + '; else cat "$FIXTURE"; fi';
+      const s = scenario('ai-moved', 'fake', STUB, { STUB_PR: '42', STAGES: 'ai-review,await-decision' },
+        { wf: wfAi, setup: 'git switch -q -c factory/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1 && echo later > later.txt && git add later.txt && git commit -qm later && git push -q origin main && echo again >> later.txt && git commit -qam again && git push -q origin main' });
+      expect(s.run('run')).toBe(0);
+      const diff = readFileSync(join(s.rt, 'factory-runs/review-1/diff.patch'), 'utf8');
+      expect(diff).toContain('+legit');
+      expect(diff).not.toContain('later');
+      expect(readFileSync(join(s.rt, 'factory-runs/review-1/changed-files.txt'), 'utf8').trim()).toBe('legit.txt');
+      expect(logOf(s)).toContain('cli review record --change issue-1');
+    });
+
     it('(AI8) a failure computing the next stage after the loop fails the job and asks for no restart', () => {
       const s = scenario('ai-round-fail', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,ai-fix,ai-review,ai-fix,ai-review,ai-fix,ai-review', FACTS_FAIL: '6' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).not.toBe(0);
