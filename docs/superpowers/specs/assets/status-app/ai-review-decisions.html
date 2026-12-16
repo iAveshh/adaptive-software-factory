@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>AI review: decisions and comments on the cards</title>
+<style>
+:root{--bg:#0b0d10;--panel:#111418;--line:#22272e;--mut:#7d8590;--txt:#e6edf3;--g:#3fb950;--b:#4493f8;--a:#e3b341;--r:#f85149;--p:#a371f7;--o:#f0883e;--mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 -apple-system,"Inter","Segoe UI",system-ui,sans-serif;padding:26px}
+h1{font-size:18px;margin:0 0 4px}.sub{color:var(--mut);margin:0 0 20px;max-width:1050px}
+.grid{display:grid;grid-template-columns:470px 1fr;gap:26px;align-items:start;max-width:1360px}
+.label{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:0 0 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;position:relative}
+.hd{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap}.hd b{font-size:14px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;padding:2px 8px;border-radius:999px;background:#161b22;border:1px solid var(--line)}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid #2b3540;border-top-color:var(--p);animation:sp 1s linear infinite;flex:none;display:inline-block}
+.spin.b{border-top-color:var(--b)}@keyframes sp{to{transform:rotate(360deg)}}
+.chip{display:flex;align-items:center;gap:8px;background:#151a20;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12.5px;cursor:pointer;margin-bottom:6px}
+.chip.dec{border-color:#7a4a1a;box-shadow:0 0 0 1px rgba(240,136,62,.15)}
+.chip .id{font-family:var(--mono);color:var(--mut)}.chip .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini{width:78px;display:grid;grid-template-columns:repeat(6,1fr);gap:2px;flex:none}.mini span{height:3px;border-radius:2px;background:#1e242b}
+.st{font-family:var(--mono);font-size:11.5px;color:var(--mut);white-space:nowrap}
+.sev{display:inline-flex;gap:3px;font-family:var(--mono);font-size:11px}
+.sev i{font-style:normal;padding:0 5px;border-radius:4px;border:1px solid}
+.H{color:#ffaba5;border-color:#7a2622;background:#2a0f0e}.M{color:#f0d27a;border-color:#6b5414;background:#251d07}.L{color:#9cc4ff;border-color:#1f4b8a;background:#0d1d33}.D{color:#ffc58f;border-color:#7a4a1a;background:#2b1708}
+.z{opacity:.35}
+.green{color:#7ee787;border:1px solid #2a5c32;background:#132a16;border-radius:6px;padding:1px 7px;font-size:11px;font-family:var(--mono)}
+.cm{margin:4px 0 10px 18px;border-left:1px solid var(--line);padding:4px 0 2px 12px}
+.cmh{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--mut);margin:2px 0 6px}
+.cmh a{color:var(--b);text-decoration:none}
+.c{border:1px solid var(--line);border-radius:8px;padding:7px 9px;margin-bottom:6px;font-size:12.5px;transition:opacity .5s, border-color .5s}
+.c.dec{border-color:#7a4a1a;background:#1a1208}
+.c.done{opacity:.55}
+.c .top{display:flex;gap:7px;align-items:center}
+.c .tag{font-family:var(--mono);font-size:10.5px;border:1px solid;border-radius:4px;padding:0 5px}
+.c .loc{font-family:var(--mono);font-size:11px;color:var(--mut)}
+.c .state{margin-left:auto;font-family:var(--mono);font-size:11px}
+.c .body{margin-top:4px;color:#c9d1d9}
+.c .reply{margin-top:6px;display:flex;gap:8px;align-items:center}
+.btn{font-size:11.5px;border:1px solid #30363d;background:#161b22;color:var(--txt);border-radius:6px;padding:2px 9px;cursor:pointer}
+.btn.pri{border-color:#7a4a1a;color:#ffc58f}
+.hum{margin:6px 0 0 14px;border-left:2px solid #2a5c32;padding:4px 0 2px 9px;font-size:12px}
+.hum b{color:#7ee787;font-weight:500}.hum .g{font-family:var(--mono);font-size:10.5px;color:var(--g);margin-left:6px}
+.row{display:grid;grid-template-columns:14px 1fr 70px 110px 210px;gap:10px;align-items:center;padding:8px 6px;border-radius:8px;font-size:13px}
+.row:hover{background:#151a20}.row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row .id{color:var(--mut);font-family:var(--mono);font-size:12px;margin-right:6px}
+.segs{display:grid;grid-template-columns:repeat(6,1fr);gap:3px}.segs span{height:5px;border-radius:3px;background:#1e242b}
+.lane{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:4px 0 12px}
+.lane div{background:#141920;border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:50px;font-size:11px;color:var(--mut)}
+.tok{display:inline-block;font-family:var(--mono);font-size:11px;padding:1px 6px;border-radius:5px;border:1px solid;margin-top:5px;margin-right:3px}
+.tok.p{border-color:#4b2f7a;color:#d2b8ff;background:#1e1330}.tok.b{border-color:#1f4b8a;color:#9cc4ff;background:#0d1d33}.tok.y{border-color:#6b5414;color:#f0d27a;background:#251d07}.tok.o{border-color:#7a4a1a;color:#ffc58f;background:#2b1708}
+.attn{border:1px solid #7a4a1a;background:#1a1208;border-radius:10px;padding:8px 10px;margin-bottom:10px;font-size:12.5px}
+.attn b{color:#ffc58f}
+.toast{position:absolute;right:14px;top:12px;font-size:12px;background:#2b1708;border:1px solid #7a4a1a;color:#ffc58f;padding:4px 10px;border-radius:8px;opacity:0;transform:translateY(-6px);transition:all .4s;z-index:2}.toast.show{opacity:1;transform:none}
+.note{font-size:12px;color:var(--mut);margin-top:10px}
+.ghc{background:#0d1117;border:1px solid #30363d;border-radius:10px;font-size:13px;overflow:hidden;margin-top:6px}
+.ghh{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#161b22;border-bottom:1px solid #30363d;font-size:12.5px}
+.av{width:20px;height:20px;border-radius:50%;background:linear-gradient(135deg,#a371f7,#4493f8)}.av.h{background:linear-gradient(135deg,#3fb950,#238636)}
+.ghb{padding:10px 12px;border-bottom:1px solid #30363d}
+</style></head><body>
+<h1>AI review: "Decision needed" and comments on the cards</h1>
+<p class="sub">A fourth kind of finding, <b style="color:#ffc58f">◆ Decision</b> (orange), for questions that need a person's judgement. The builder fixes everything else and leaves decisions alone; when only decisions are left the change waits on you. Comments now appear on the cards, decisions first, each with a Reply button that opens that comment on GitHub. Simulated, sped up: click any chip or row to switch between pull requests; watch #33 reach "waiting on your decision", then iAveshh replies, the guidance goes to the builder, and the change turns green.</p>
+<div class="grid">
+<div>
+ <p class="label">Dev card · chips, with #33 open</p>
+ <div class="card"><div class="toast" id="toast1"></div>
+  <div class="hd"><b>In flight · trial-pastebin</b><span class="pill" id="p1"></span><span class="pill" id="p2"></span></div>
+  <div id="chips"></div>
+  <div id="comments"></div>
+ </div>
+ <p class="label" style="margin-top:18px">The same decision on GitHub</p>
+ <div class="ghc">
+  <div class="ghh"><span class="av"></span><b>factory</b> <span style="color:var(--mut)">· worker/index.ts line 42</span></div>
+  <div class="ghb"><span class="tag D" style="font-family:var(--mono);font-size:11px;border:1px solid;border-radius:4px;padding:0 5px">◆ DECISION NEEDED</span> <b>Expiry limit</b><br><span style="color:var(--mut)">Spec criterion 3 says pastes expire after at most 30 days, but <code>MAX_EXPIRATION</code> in wrangler.toml allows 90. Which is right? The builder will not change either until a person answers.</span></div>
+  <div class="ghh" id="ghreply" style="opacity:.35"><span class="av h"></span><b>iAveshh</b> <span style="color:var(--mut)">· "Keep 90 days; update the spec and the docs."</span></div>
+ </div>
+ <p class="note">Only replies from people with write access count as an answer. The card never posts or approves anything: Reply just opens this thread.</p>
+</div>
+<div>
+ <p class="label">TPM card · full board</p>
+ <div class="card"><div class="toast" id="toast2"></div>
+  <div class="hd"><b>trial-pastebin</b><span class="pill"><span class="spin b"></span>1 working</span><span class="pill" id="p3"></span><span class="pill" id="p4"></span></div>
+  <div id="attn"></div>
+  <div class="lane" id="lane"></div>
+  <div id="rows"></div>
+  <div id="boardDetail"></div>
+ </div>
+ <p class="note">Decisions waiting on people get their own strip at the top of the board, so the TPM sees which changes are blocked on a judgement call and who should answer.</p>
+</div>
+</div>
+<script>
+const ST=['spec','plan','build','verify','review','deploy'];
+const COL={done:'var(--g)',agent:'var(--b)',review:'var(--p)',wait:'var(--a)',dec:'var(--o)'};
+let C=[
+ {pr:33,t:'Say "Invalid manage URL" for a bad URL',o:'iAveshh',s:4,k:'review',round:2,H:0,M:1,L:1,D:1,green:false,mine:true},
+ {pr:35,t:'Show PB for sizes of one petabyte and more',o:'priya',s:2,k:'agent',round:0,H:0,M:0,L:0,D:0},
+ {pr:31,t:'Rate limit the login endpoint',o:'sam',s:4,k:'wait',round:2,H:0,M:0,L:0,D:0,green:true}
+];
+let SEL=33;
+const KS={35:[{kind:'L',loc:'utils.ts:24',title:'formatSize: PB branch duplicates the TB branch',st:'open'}],31:[{kind:'M',loc:'worker/rate.ts:12',title:'Limit not applied to the password-reset route',st:'fixed r1'},{kind:'L',loc:'worker/rate.ts:30',title:'Magic number 10 could be a named constant',st:'answered r2'}]};
+let K=[
+ {kind:'D',loc:'worker/index.ts:42',title:'Expiry limit: spec says 30 days, config allows 90 — which is right?',st:'waiting on you'},
+ {kind:'M',loc:'utils.spec.ts:90',title:'New test does not cover an empty string',st:'open'},
+ {kind:'L',loc:'utils.ts:51',title:'url_parsed could be parsed',st:'open'},
+ {kind:'H',loc:'utils.ts:44',title:'Criterion 1 fails: "not a url" still says "Invalid URL"',st:'fixed r2'}
+];
+let human=null;
+const tagName={D:'◆ DECISION',H:'HIGH',M:'MEDIUM',L:'LOW'};
+const badges=c=>c.round||c.D?`<span class="sev">${c.D?`<i class="D">◆${c.D}</i>`:''}<i class="H ${c.H?'':'z'}">H${c.H}</i><i class="M ${c.M?'':'z'}">M${c.M}</i><i class="L ${c.L?'':'z'}">L${c.L}</i></span>`:'';
+function seg(c,i){if(i<c.s)return COL.done;if(i>c.s)return'';return c.k==='review'?COL.review:c.k==='agent'?COL.agent:c.k==='dec'?COL.dec:COL.wait}
+function status(c){if(c.k==='review')return`review · round ${c.round}`;if(c.k==='agent')return`${ST[c.s]} · agent`;if(c.k==='dec')return'waiting on your decision';if(c.green)return'AI approved · waiting on you';return'waiting'}
+function icon(c){return c.k==='review'?'<span class="spin"></span>':c.k==='agent'?'<span class="spin b"></span>':`<span class="dot" style="background:${c.k==='dec'?'var(--o)':'var(--a)'}"></span>`}
+function stateColor(s){return s.startsWith('waiting')?'var(--o)':s.startsWith('fixed')||s.startsWith('answered')||s.startsWith('decided')?'var(--g)':'var(--a)'}
+function comments(){
+ const KK=SEL===33?K:(KS[SEL]||[]); const sel=C.find(c=>c.pr===SEL);
+ if(KK.length===0) return `<div class="cm"><div class="cmh"><span>#${SEL} · no comments yet</span></div></div>`;
+ const ord=[...KK].sort((a,b)=>(a.kind==='D'&&!a.st.startsWith('decided')?-1:0)-(b.kind==='D'&&!b.st.startsWith('decided')?-1:0)||(a.st.startsWith('fixed')?1:0)-(b.st.startsWith('fixed')?1:0));
+ return `<div class="cm"><div class="cmh"><span>#${SEL} · comments (${KK.length + (SEL===33&&human?1:0)})</span><a href="#">open on GitHub ↗</a></div>${ord.map(k=>`<div class="c ${k.kind==='D'?'dec':''} ${/^(fixed|answered|decided)/.test(k.st)?'done':''}"><div class="top"><span class="tag ${k.kind}">${tagName[k.kind]}</span><span class="loc">${k.loc}</span><span class="state" style="color:${stateColor(k.st)}">${k.st}</span></div><div class="body">${k.title}</div>${k.kind==='D'?`<div class="reply">${k.st.startsWith('waiting')?'<button class="btn pri">Reply on GitHub ↗</button><span class="st">only you can answer this</span>':''}</div>${SEL===33&&human?`<div class="hum"><b>👤 ${human.who}</b> "${human.text}"<span class="g">→ guidance sent to the builder</span></div>`:''}`:''}</div>`).join('')}</div>`}
+function render(){
+ const ord=[...C].sort((a,b)=>(b.k==='dec')-(a.k==='dec')||(b.mine?1:0)-(a.mine?1:0));
+ const nDec=C.filter(c=>c.k==='dec').length, nRev=C.filter(c=>c.k==='review').length;
+ document.getElementById('p1').innerHTML=nRev?`<span class="spin"></span>${nRev} in review`:`<span class="dot" style="background:var(--p)"></span>0 in review`;
+ document.getElementById('p2').innerHTML=`<span class="dot" style="background:var(--o)"></span>${nDec} decision${nDec===1?'':'s'} for you`;
+ document.getElementById('p3').innerHTML=document.getElementById('p1').innerHTML;
+ document.getElementById('p4').innerHTML=`<span class="dot" style="background:var(--o)"></span>${nDec} waiting on a decision`;
+ document.getElementById('chips').innerHTML=ord.map(c=>`<div class="chip ${c.k==='dec'?'dec':''}" onclick="SEL=${c.pr};render()" style="${c.pr===SEL?'outline:1px solid #4493f8':''}">${icon(c)}<span class="id">#${c.pr}</span><span class="mini">${ST.map((_,i)=>`<span style="background:${seg(c,i)||'#1e242b'}"></span>`).join('')}</span><span class="t">${c.t}</span>${badges(c)}<span class="st" style="color:${c.k==='dec'?'var(--o)':c.green?'var(--g)':c.k==='review'?'#d2b8ff':'var(--mut)'}">${status(c)}</span></div>`).join('');
+ document.getElementById('comments').innerHTML=comments();
+ const d=C.find(c=>c.k==='dec');
+ document.getElementById('attn').innerHTML=d?`<div class="attn">◆ <b>Decision needed</b> on <span style="font-family:var(--mono)">#${d.pr}</span> · Expiry limit: spec says 30 days, config allows 90 · <span style="color:var(--mut)">asked of @${d.o}</span> <button class="btn pri" style="margin-left:8px">Reply on GitHub ↗</button></div>`:'';
+ document.getElementById('lane').innerHTML=ST.map((s,i)=>`<div>${s}<br>${C.filter(c=>c.s===i).map(c=>`<span class="tok ${c.k==='review'?'p':c.k==='agent'?'b':c.k==='dec'?'o':'y'}">#${c.pr}</span>`).join('')}</div>`).join('');
+ document.getElementById('boardDetail').innerHTML=comments();
+ document.getElementById('rows').innerHTML=ord.map(c=>`<div class="row" onclick="SEL=${c.pr};render()" style="cursor:pointer;${c.pr===SEL?'background:#151a20':''}">${icon(c)}<div class="t"><span class="id">#${c.pr}</span>${c.t}</div><span class="st">@${c.o}</span><div class="segs">${ST.map((_,i)=>`<span style="background:${seg(c,i)||'#1e242b'}"></span>`).join('')}</div><span class="st" style="text-align:right">${badges(c)} ${c.round?`r${c.round}`:''} ${c.green?'<span class="green">AI ✓</span>':''}${c.k==='dec'?' <span style="color:var(--o)">◆ your call</span>':''}</span></div>`).join('')}
+function toast(t){['toast1','toast2'].forEach(id=>{const e=document.getElementById(id);e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2600)})}
+const c33=()=>C.find(x=>x.pr===33);
+const S=[
+ [3,()=>{Object.assign(c33(),{k:'agent',s:2});toast('#33 builder fixing M and L · decision left for you')}],
+ [6,()=>{K[1].st='fixed r3';K[2].st='answered r3';Object.assign(c33(),{k:'dec',s:4,round:3,M:0,L:0});toast('#33 waiting on your decision')}],
+ [10,()=>{human={who:'iAveshh',text:'Keep 90 days; update the spec and the docs.'};K[0].st='decided';document.getElementById('ghreply').style.opacity=1;Object.assign(c33(),{k:'agent',s:2,D:0});toast('iAveshh decided on #33 · guidance sent to the builder')}],
+ [14,()=>{Object.assign(c33(),{k:'review',s:4,round:4});toast('#33 review r4')}],
+ [17,()=>{Object.assign(c33(),{k:'wait',green:true});toast('#33 AI approved · waiting on you')}],
+];
+let t=0;setInterval(()=>{t++;S.forEach(s=>{if(s[0]===t)s[1]()});if(t>25)location.reload();render()},1000);render();
+</script></body></html>
