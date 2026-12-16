@@ -108,14 +108,19 @@ export function readDecisions(folder: string): Decisions {
 /**
  * The record of the next round. The round number counts up from the previous record and history keeps every round
  * (for the no-progress pause); green is computed here from the validated findings and the answered decisions, never
- * taken from the agent. Restarts carry over: they are counted by the self-restart step.
+ * taken from the agent. A previous finding whose id is missing from this round is carried forward unchanged. Restarts
+ * carry over: they are counted by the self-restart step.
  */
 export function nextRecord(prev: ReviewRecord | null, input: {
   codeSig: string; at: string; depth: Depth; validated: ReturnType<typeof validateFindings>;
   e2e: { passed: number; failed: number }; answered: ReadonlySet<string>;
 }): ReviewRecord {
   const round = (prev?.round ?? 0) + 1;
-  const { findings, bodyOnly } = input.validated;
+  // A previous finding the reviewer left out is carried as it was (open stays open): silence never makes a round green.
+  const seen = new Set([...input.validated.findings, ...input.validated.bodyOnly].map((f) => f.id));
+  const carried = (list: Finding[] | undefined): Finding[] => (list ?? []).filter((f) => !seen.has(f.id));
+  const findings = [...input.validated.findings, ...carried(prev?.findings)];
+  const bodyOnly = [...input.validated.bodyOnly, ...carried(prev?.bodyOnly)];
   const all = [...findings, ...bodyOnly];
   const open = all.filter((f) => f.status === 'open' && f.severity !== 'decision');
   const entry: ReviewRound = {

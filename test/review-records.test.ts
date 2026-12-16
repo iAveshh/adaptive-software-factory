@@ -93,6 +93,22 @@ describe('factory review record', () => {
     expect(r.green).toBe(true);
   });
 
+  it('a previous finding left out of the next round is carried forward unchanged (silence is never green)', async () => {
+    expect(await record([finding()])).toBe(0);
+    expect(await record([], SIG2)).toBe(0);
+    let r = rec();
+    expect(r.round).toBe(2);
+    expect(r.findings.map((x) => [x.id, x.status])).toEqual([['h1', 'open']]);
+    expect(r.green).toBe(false);
+    expect(r.history[1]!.serious).toEqual(['src/a.ts\u0000Null dereference']);
+    expect(await record([finding({ status: 'fixed' }), finding({ id: 'b1', severity: 'low', line: 99, title: 'Body' })], SIG2)).toBe(0);
+    expect(await record([finding({ id: 'b1', severity: 'low', line: 99, title: 'Body', status: 'fixed' })], SIG2)).toBe(0);
+    r = rec();
+    expect(r.findings.map((x) => [x.id, x.status])).toEqual([['h1', 'fixed']]);
+    expect(r.bodyOnly.map((x) => [x.id, x.status])).toEqual([['b1', 'fixed']]);
+    expect(r.green).toBe(true);
+  });
+
   it('a findings file with no findings list, or not JSON, is refused (never green)', async () => {
     expect(await record({ green: true })).toBe(1);
     expect(await record('not json')).toBe(1);
@@ -147,8 +163,10 @@ describe('nextRecord', () => {
     expect(r.history[1]!.open).toEqual(['src/a.ts\u0000Null dereference', 'src/a.ts\u0000L']);
     expect(r.history[1]!.serious).toEqual(['src/a.ts\u0000Null dereference']);
     expect(r.green).toBe(false);
-    const allFixed: Finding[] = [];
-    expect(nextRecord(r, { codeSig: SIG2, at: 't3', depth: 'balanced', validated: { findings: allFixed, bodyOnly: [], dropped: 0 }, e2e: { passed: 1, failed: 0 }, answered: new Set() }).green).toBe(true);
+    const allFixed: Finding[] = [...r.findings, ...r.bodyOnly].map((x) => ({ ...x, status: 'fixed' }));
+    expect(nextRecord(r, { codeSig: SIG2, at: 't3', depth: 'balanced', validated: { findings: allFixed, bodyOnly: [], dropped: 0 }, e2e: { passed: 1, failed: 0 }, answered: new Set(['d1']) }).green).toBe(true);
+    // Left out entirely, the open findings are carried: not green.
+    expect(nextRecord(r, { codeSig: SIG2, at: 't3', depth: 'balanced', validated: { findings: [], bodyOnly: [], dropped: 0 }, e2e: { passed: 1, failed: 0 }, answered: new Set(['d1']) }).green).toBe(false);
   });
 });
 
