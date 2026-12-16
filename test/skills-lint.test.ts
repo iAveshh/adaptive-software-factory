@@ -8,7 +8,7 @@ import { STAGES } from '../src/gates/gates.js';
 import { main } from '../src/cli/main.js';
 import { SUBCOMMANDS } from '../src/cli/subcommands.js';
 import { loadCoreBundle } from '../src/harness/bundle.js';
-import { AGENT_CLI_SUBCOMMANDS } from '../src/harness/claude-code.js';
+import { AGENT_CLI_SUBCOMMANDS, REVIEWER_CLI_SUBCOMMANDS } from '../src/harness/claude-code.js';
 import { PR_HEADINGS, SPEC_HEADINGS } from '../src/evidence/document.js';
 
 const coreDir = fileURLToPath(new URL('../core', import.meta.url));
@@ -107,14 +107,10 @@ describe('core skills lint', () => {
         expect(fm.description.startsWith('Use when')).toBe(true);
         expect(fm.description.length).toBeLessThan(300);
       });
-      // The reviewer has no factory CLI allowance; its skill says so instead.
-      it(s.name === 'factory-review' ? 'says it does not run the CLI' : 'calls the CLI and states the fallback', () => {
+      it('calls the CLI and states the fallback', () => {
         expect(s.content).toContain('node .factory/factory.mjs');
-        if (s.name === 'factory-review') {
-          expect(s.content).toContain('You do not run the factory CLI (`node .factory/factory.mjs`)');
-          expect(s.content).not.toMatch(/node \.factory\/factory\.mjs [a-z]/);
-          return;
-        }
+        // The reviewer works alone and uses no other skill, so it has no fallback to state.
+        if (s.name === 'factory-review') return;
         expect(s.content).toContain('if that skill is unavailable');
         for (const sp of superpowers[s.name] ?? []) expect(s.content).toContain(sp);
       });
@@ -271,7 +267,9 @@ describe('core skills content versus the library', () => {
       for (const m of text.matchAll(/node \.factory\/factory\.mjs ([a-z-]+)(?: ([a-z-]+))?/g)) {
         n += 1;
         const two = m[2] ? `${m[1]} ${m[2]}` : m[1];
-        expect((AGENT_CLI_SUBCOMMANDS as readonly string[]).includes(two!), `${name}: ${m[0]}`).toBe(true);
+        // The reviewer has its own, separate allowance; the builder's never includes the reviewer's wrappers.
+        const allow: readonly string[] = name === 'factory-review' ? REVIEWER_CLI_SUBCOMMANDS : AGENT_CLI_SUBCOMMANDS;
+        expect(allow.includes(two!), `${name}: ${m[0]}`).toBe(true);
       }
     }
     expect(n).toBeGreaterThan(10);
@@ -443,13 +441,17 @@ describe('factory-review and fix mode', () => {
     const c = skill('factory-review');
     for (const k of [
       'factory-evidence/<change-id>/spec.md', 'factory-evidence/<change-id>/plan.md', 'factory-work/changed-files.txt',
-      'git diff origin/<default-branch>...HEAD', 'factory-evidence/<change-id>/pr.md', 'aiReview.rules',
+      'factory-work/review/diff.patch', 'factory-evidence/<change-id>/pr.md', 'aiReview.rules',
+      'node .factory/factory.mjs review http <METHOD> <path>', 'node .factory/factory.mjs review screenshot <path> <n>',
       'factory-evidence/<change-id>/ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json',
       'factory-work/review/findings.json', 'factory-work/review/e2e.md', 'factory-work/review/e2e.json',
       '{ "findings": [ ... ] }', '{ "passed": <n>, "failed": <n> }', 'factory-work/e2e/review-e2e-<n>.png',
       '^[A-Za-z0-9_.-]{1,64}$', '`PR description`', 'Stage: <stage>', '`ai-review`',
     ]) expect(c, k).toContain(k);
     for (const sev of ['`high`', '`medium`', '`low`', '`decision`']) expect(c).toContain(sev);
+    expect(c).not.toMatch(/`(curl|npx|wget)\b/);
+    expect(c).not.toContain('origin/');
+    for (const a of AGENT_CLI_SUBCOMMANDS) expect(c).not.toContain(`factory.mjs ${a}`);
     for (const k of ['"severity"', '"file"', '"line"', '"criterion"', '"title"', '"body"', '"suggestion"', '"status"']) expect(c, k).toContain(k);
   });
 

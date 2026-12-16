@@ -1,0 +1,150 @@
+import { spawn as nodeSpawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import type { FactoryConfig } from '../config/schema.js';
+import { minimalEnv } from '../cli/run-tests.js';
+import { scrubSecrets } from '../evidence/scrub.js';
+
+/**
+ * The reviewer's only ways to reach the app the factory started (`factory review http` and `review screenshot`). The
+ * reviewer gets no raw curl or browser: a prefix rule cannot hold those to one host, and the reviewer's environment
+ * holds the agent credential. Every URL here is the `aiReview.e2e.ready` origin plus a path, checked again after joining.
+ */
+
+export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'] as const;
+export type HttpMethod = (typeof HTTP_METHODS)[number];
+
+export const BODY_CAP = 64 * 1024;
+export const HTTP_TIMEOUT_MS = 30_000;
+export const SCREENSHOT_TIMEOUT_MS = 120_000;
+
+/** A request the reviewer may not make (exit 2). */
+export class ReviewHttpRefused extends Error {}
+
+/**
+ * The origin of `aiReview.e2e.ready`, when `aiReview.e2e.use` includes `need`. Only `http://localhost` and
+ * `http://127.0.0.1` (any port) count, as validate-config requires.
+ */
+export function reviewOrigin(cfg: FactoryConfig, need: 'api' | 'browser'): string {
+  const e2e = cfg.aiReview.e2e;
+  if (e2e === undefined || e2e.ready === undefined) throw new ReviewHttpRefused('aiReview.e2e.ready is not configured');
+  if (!e2e.use.includes(need)) throw new ReviewHttpRefused(`aiReview.e2e.use does not include ${need}`);
+  let u: URL;
+  try {
+    u = new URL(e2e.ready);
+  } catch {
+    throw new ReviewHttpRefused('aiReview.e2e.ready is not a URL');
+  }
+  if (u.protocol !== 'http:' || (u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') || u.username !== '' || u.password !== '') {
+    throw new ReviewHttpRefused('aiReview.e2e.ready must be an http://localhost or http://127.0.0.1 URL');
+  }
+  return u.origin;
+}
+
+/** The URL for `path` on `origin`; refused unless the path starts with one `/` and the joined URL keeps the origin. */
+export function reviewUrl(path: string, origin: string): string {
+  if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\') || /[\u0000- \u007f]/.test(path)) {
+    throw new ReviewHttpRefused(`the path must start with a single "/" and hold no spaces, control characters or backslashes: ${JSON.stringify(path)}`);
+  }
+  let u: URL;
+  try {
+    u = new URL(path, origin);
+  } catch {
+    throw new ReviewHttpRefused(`not a valid path: ${JSON.stringify(path)}`);
+  }
+  if (u.origin !== origin || u.username !== '' || u.password !== '') throw new ReviewHttpRefused(`the path leaves ${origin}: ${JSON.stringify(path)}`);
+  return u.href;
+}
+
+/** One `Name: value` request header. Host, and headers that change the connection or the target, are refused. */
+export function parseHeader(h: string): [string, string] {
+  const i = h.indexOf(':');
+  const name = i < 0 ? '' : h.slice(0, i).trim();
+  const value = i < 0 ? '' : h.slice(i + 1).trim();
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(name) || /[\r\n\u0000]/.test(value)) throw new ReviewHttpRefused(`invalid header ${JSON.stringify(h)}`);
+  if (/^(host|connection|proxy-.*|transfer-encoding|content-length|upgrade|te|trailer|keep-alive)$/i.test(name)) {
+    throw new ReviewHttpRefused(`header ${name} is not allowed`);
+  }
+  return [name, value];
+}
+
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: Uint8Array; redirect: 'manual'; signal: AbortSignal }) => Promise<Response>;
+
+/**
+ * Sends one request and returns the response as text: the status line, the headers (set-cookie values hidden), a blank
+ * line and up to BODY_CAP bytes of body, scrubbed of `secrets`. Redirects are never followed (the Location is shown).
+ */
+export async function httpRequest(o: {
+  method: HttpMethod; url: string; headers: [string, string][]; body?: Uint8Array; secrets: string[];
+  fetchImpl?: FetchLike; timeoutMs?: number;
+}): Promise<string> {
+  const f: FetchLike = o.fetchImpl ?? ((url, init) => fetch(url, init as RequestInit));
+  const headers: Record<string, string> = {};
+  for (const [k, v] of o.headers) headers[k] = v;
+  const res = await f(o.url, {
+    method: o.method, headers, ...(o.body === undefined ? {} : { body: o.body }), redirect: 'manual',
+    signal: AbortSignal.timeout(o.timeoutMs ?? HTTP_TIMEOUT_MS),
+  });
+  const lines = [`HTTP ${res.status} ${res.statusText}`.trimEnd()];
+  res.headers.forEach((value, name) => {
+    lines.push(`${name}: ${name.toLowerCase() === 'set-cookie' ? '[value hidden]' : value}`);
+  });
+  let body = '';
+  let cut = false;
+  if (o.method !== 'HEAD' && res.body !== null) {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let n = 0;
+    for (;;) {
+      const r = await reader.read();
+      if (r.done) break;
+      chunks.push(r.value);
+      n += r.value.byteLength;
+      if (n > BODY_CAP) {
+        cut = true;
+        await reader.cancel();
+        break;
+      }
+    }
+    body = Buffer.concat(chunks).subarray(0, BODY_CAP).toString('utf8');
+  }
+  const text = `${lines.join('\n')}\n\n${body}${cut ? `\n[body cut at ${BODY_CAP} bytes]` : ''}\n`;
+  return scrubSecrets(text, o.secrets);
+}
+
+/** Where screenshot `n` is saved, relative to the repository root. */
+export function screenshotPath(n: number): string {
+  return `factory-work/e2e/review-e2e-${n}.png`;
+}
+
+export function screenshotArgv(url: string, n: number): { command: string; args: string[] } {
+  if (!Number.isInteger(n) || n < 1 || n > 99) throw new ReviewHttpRefused('the screenshot number must be 1 to 99');
+  return { command: 'npx', args: ['--no-install', 'playwright', 'screenshot', '--full-page', url, screenshotPath(n)] };
+}
+
+export type SpawnLike = (command: string, args: string[], opts: { cwd: string; env: Record<string, string>; stdio: ['ignore', 'pipe', 'pipe']; shell: false }) => {
+  stdout: NodeJS.ReadableStream | null; stderr: NodeJS.ReadableStream | null;
+  on(event: 'close', cb: (code: number | null) => void): unknown; on(event: 'error', cb: (e: Error) => void): unknown;
+  kill(signal?: NodeJS.Signals): unknown;
+};
+
+/**
+ * Runs the headless browser (argv, no shell) with a minimal environment: no token or key reaches it. Resolves to the
+ * exit code and the scrubbed, capped output.
+ */
+export function runScreenshot(o: { url: string; n: number; cwd: string; secrets: string[]; spawnImpl?: SpawnLike; parentEnv?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<{ exitCode: number | null; output: string }> {
+  const { command, args } = screenshotArgv(o.url, o.n);
+  const parent = o.parentEnv ?? process.env;
+  const env: Record<string, string> = { ...minimalEnv(parent['HOME'] ?? tmpdir(), parent), TMPDIR: tmpdir() };
+  if (parent['PLAYWRIGHT_BROWSERS_PATH']) env['PLAYWRIGHT_BROWSERS_PATH'] = parent['PLAYWRIGHT_BROWSERS_PATH'];
+  const sp = o.spawnImpl ?? (nodeSpawn as unknown as SpawnLike);
+  return new Promise((resolve) => {
+    const child = sp(command, args, { cwd: o.cwd, env, stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+    let out = '';
+    const add = (d: Buffer | string): void => { if (out.length < BODY_CAP) out += String(d); };
+    child.stdout?.on('data', add);
+    child.stderr?.on('data', add);
+    const timer = setTimeout(() => child.kill('SIGKILL'), o.timeoutMs ?? SCREENSHOT_TIMEOUT_MS);
+    child.on('error', (e) => { clearTimeout(timer); resolve({ exitCode: null, output: scrubSecrets(e.message, o.secrets) }); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ exitCode: code, output: scrubSecrets(out.slice(0, BODY_CAP), o.secrets) }); });
+  });
+}

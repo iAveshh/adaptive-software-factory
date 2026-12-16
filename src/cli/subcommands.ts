@@ -25,5 +25,7 @@ export const SUBCOMMANDS = [
   'review decisions',
   'review post',
   'harness-args',
+  'review http',
+  'review screenshot',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

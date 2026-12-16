@@ -88,37 +88,38 @@ export function reviewerHost(host: string): string {
   return host;
 }
 
-/** The only paths the reviewer writes (its output); screenshots are written by the browser command, not a tool. */
+/** The only places the reviewer writes: its output, and the e2e folder the screenshot command writes to. */
 export const REVIEW_DIR = 'factory-work/review';
+export const E2E_DIR = 'factory-work/e2e';
 
 /**
- * The AI reviewer's allowance (stage ai-review): read tools, `git diff` and `git show`, writes in REVIEW_DIR only,
- * curl to the ready host and the headless browser commands. `dontAsk` refuses everything else; the deny list repeats
- * the dangerous parts in case of a broader rule. The builder's lists above are not used.
- * UNVERIFIED(cc-reviewer-match): `Bash(curl http://<host>*)` is a prefix rule, so its `*` also admits further arguments;
- * the mid-pattern denies below refuse the documented ways off the host (userinfo, a second URL) and writing a file.
- * Whether those mid-pattern rules match as intended is unverified. The browser commands take any URL (not host-limited).
+ * The factory CLI subcommands the AI REVIEWER may call: its only access to the app the factory started. They pin every
+ * request to the `aiReview.e2e.ready` origin. Not part of AGENT_CLI_SUBCOMMANDS: the builder's allowance does not change.
+ */
+export const REVIEWER_CLI_SUBCOMMANDS = ['review http', 'review screenshot'] as const;
+
+/** Commands the reviewer never runs: raw HTTP and browser tools could reach any host, with the credential in the env. */
+export const REVIEWER_DENIED_COMMANDS = ['curl', 'wget', 'nc', 'ncat', 'ssh', 'scp', 'rsync', 'npx', 'playwright', 'npm', 'python', 'python3'];
+
+/**
+ * The AI reviewer's allowance (stage ai-review): read tools, `git diff` and `git show`, writes in REVIEW_DIR and
+ * E2E_DIR only, and the two reviewer CLI wrappers (no raw curl or browser: a prefix rule cannot hold them to one host).
+ * `dontAsk` refuses everything else; the deny list repeats the dangerous parts in case of a broader rule. The builder's
+ * lists above are not used. `host` and `browser` are validated here but give no extra rule: the wrappers read the
+ * origin from the protected factory.yaml themselves.
  */
 function reviewerRules(r: NonNullable<HeadlessOpts['reviewer']>): { allowed: string[]; denied: string[] } {
-  const host = r.host === undefined ? undefined : reviewerHost(r.host);
+  if (r.host !== undefined) reviewerHost(r.host);
   const allowed = [
     'Read', 'Glob', 'Grep', 'Bash(git diff*)', 'Bash(git show*)',
-    `Edit(./${REVIEW_DIR}/**)`, `Write(./${REVIEW_DIR}/**)`,
-    ...(host === undefined ? [] : [`Bash(curl http://${host}*)`]),
-    ...(r.browser ? ['Bash(npx --no-install playwright screenshot*)', 'Bash(npx --no-install playwright pdf*)'] : []),
+    `Edit(./${REVIEW_DIR}/**)`, `Write(./${REVIEW_DIR}/**)`, `Edit(./${E2E_DIR}/**)`, `Write(./${E2E_DIR}/**)`,
+    ...REVIEWER_CLI_SUBCOMMANDS.map((c) => `Bash(${FACTORY_CLI} ${c} *)`),
   ];
-  const curl = host === undefined
-    ? ['Bash(curl *)']
-    : ['Bash(curl *@*)', 'Bash(curl *://*://*)', 'Bash(curl * -o*)', 'Bash(curl * -O*)', 'Bash(curl * --output*)',
-        'Bash(curl * --remote-name*)', 'Bash(curl * -K*)', 'Bash(curl * --config*)', 'Bash(curl * -T*)',
-        'Bash(curl * --upload-file*)', 'Bash(curl * -x*)', 'Bash(curl * --proxy*)', 'Bash(curl * --next*)'];
   const denied = [
     ...DENIED,
     'Bash(git push*)', 'Bash(gh *)', 'Bash(git add *)', 'Bash(git commit *)', 'Bash(git checkout *)', 'Bash(git switch *)',
     'Bash(git fetch *)', 'Bash(git pull *)', 'Bash(git clone *)', 'Bash(git ls-remote *)', 'Bash(git remote *)',
-    'WebFetch', 'WebSearch', 'Bash(wget *)', 'Bash(nc *)', 'Bash(ncat *)', 'Bash(ssh *)', 'Bash(scp *)', 'Bash(rsync *)',
-    'Bash(node *)', 'Bash(python *)', 'Bash(python3 *)', 'Bash(npm *)', ...(r.browser ? [] : ['Bash(npx *)']),
-    ...curl,
+    'WebFetch', 'WebSearch', ...REVIEWER_DENIED_COMMANDS.map((c) => `Bash(${c} *)`),
   ];
   return { allowed, denied };
 }

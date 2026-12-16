@@ -1,5 +1,7 @@
-import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
+import { parseArgs } from 'node:util';
+import { HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { z } from 'zod';
@@ -223,5 +225,73 @@ export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<num
   let kept = 0;
   if (Object.keys(r.answers).length > 0) kept = recordDecisions(folder, rec, r.answers).kept;
   process.stdout.write(`round ${rec.round}: ${r.posted ? 'posted' : 'already posted'}; ${r.resolved} resolved, ${r.replied} replies, ${r.approved ? 'approved comment posted' : 'no approved comment'}, ${kept} decision answers\n`);
+  return 0;
+}
+
+/** Refusals of the reviewer's app commands are usage errors (exit 2); a refused request never goes out. */
+function refused<T>(f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    if (e instanceof ReviewHttpRefused) throw new UsageError(e.message);
+    throw e;
+  }
+}
+
+function parseAppArgs(argv: string[], options: Record<string, { type: 'string' | 'boolean'; multiple?: boolean }>): { values: Record<string, unknown>; positionals: string[] } {
+  try {
+    const { values, positionals } = parseArgs({ args: argv, options: { config: { type: 'string' }, ...options }, allowPositionals: true, strict: true });
+    return { values, positionals };
+  } catch (e) {
+    throw new UsageError((e as Error).message);
+  }
+}
+
+/**
+ * `factory review http <METHOD> <path> [--data-file <file under factory-work/>] [--header "Name: value"]...`: the
+ * reviewer's only HTTP access. The request goes to the `aiReview.e2e.ready` origin only (needs `use: [api]`), with a
+ * 30 s timeout and no redirect followed; prints the status, the headers and up to 64 KB of body, scrubbed.
+ */
+export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike } = {}): Promise<number> {
+  const { values, positionals } = parseAppArgs(argv, { 'data-file': { type: 'string' }, header: { type: 'string', multiple: true } });
+  if (positionals.length !== 2) throw new UsageError('usage: factory review http <METHOD> <path> [--data-file <file>] [--header "Name: value"]...');
+  const method = positionals[0]!.toUpperCase();
+  if (!(HTTP_METHODS as readonly string[]).includes(method)) throw new UsageError(`METHOD must be one of ${HTTP_METHODS.join('|')}`);
+  const cfg = config(values);
+  const url = refused(() => reviewUrl(positionals[1]!, reviewOrigin(cfg, 'api')));
+  const headers = refused(() => ((values['header'] as string[] | undefined) ?? []).map(parseHeader));
+  let body: Uint8Array | undefined;
+  if (typeof values['data-file'] === 'string') {
+    const base = realpathSync(resolve('factory-work'));
+    let file: string;
+    try {
+      file = realpathSync(resolve(values['data-file']));
+    } catch {
+      throw new UsageError(`--data-file not found: ${values['data-file']}`);
+    }
+    if (!file.startsWith(base + sep)) throw new UsageError('--data-file must be a file under factory-work/');
+    body = readFileSync(file);
+  }
+  const text = await httpRequest({ method: method as HttpMethod, url, headers, ...(body === undefined ? {} : { body }), secrets: secretValuesFrom(), ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}) });
+  process.stdout.write(text);
+  return 0;
+}
+
+/**
+ * `factory review screenshot <path> <n>`: saves a full-page screenshot of the `aiReview.e2e.ready` origin's `path`
+ * (needs `use: [browser]`) to factory-work/e2e/review-e2e-<n>.png, through the headless browser run without a shell or
+ * any credential, and prints the saved path.
+ */
+export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: SpawnLike } = {}): Promise<number> {
+  const { values, positionals } = parseAppArgs(argv, {});
+  if (positionals.length !== 2) throw new UsageError('usage: factory review screenshot <path> <n>');
+  const n = /^[0-9]{1,2}$/.test(positionals[1]!) ? Number(positionals[1]) : NaN;
+  if (!(n >= 1 && n <= 99)) throw new UsageError('the screenshot number must be 1 to 99');
+  const cfg = config(values);
+  const url = refused(() => reviewUrl(positionals[0]!, reviewOrigin(cfg, 'browser')));
+  mkdirSync(resolve('factory-work/e2e'), { recursive: true });
+  const r = await runScreenshot({ url, n, cwd: process.cwd(), secrets: secretValuesFrom(), ...(deps.spawnImpl ? { spawnImpl: deps.spawnImpl } : {}) });
+  if (r.exitCode !== 0) throw new Blocked('the screenshot failed', ['the screenshot failed', ...r.output.split('\n').slice(-20)]);
+  process.stdout.write(`${screenshotPath(n)}\n`);
   return 0;
 }

@@ -18,10 +18,11 @@ function rules(h: string, args: string[]): { allowed: string[]; denied: string[]
   throw new Error(`no reviewer rules for ${h}`);
 }
 
-const CURL_ALLOW: Record<string, string> = {
-  'claude-code': 'Bash(curl http://localhost:8787*)',
-  copilot: 'shell(curl http://localhost:8787:*)',
+const WRAPPERS: Record<string, string[]> = {
+  'claude-code': ['Bash(node .factory/factory.mjs review http *)', 'Bash(node .factory/factory.mjs review screenshot *)'],
+  copilot: ['shell(node .factory/factory.mjs review http:*)', 'shell(node .factory/factory.mjs review screenshot:*)'],
 };
+const RAW = ['curl', 'wget', 'nc', 'npx', 'playwright'];
 
 const LIMITED = IMPLEMENTED_HARNESSES.filter((h) => reviewerCanLimitHttp(h));
 
@@ -33,34 +34,41 @@ describe('reviewer allowance', () => {
   for (const h of LIMITED) {
     describe(h, () => {
       const run = (o: Partial<HeadlessOpts> = {}) => getAdapter(h).headless('P', { cwd: '.', advisorEnabled: false, ...o });
+      const deny = (c: string): string => (h === 'claude-code' ? `Bash(${c} *)` : `shell(${c}:*)`);
 
-      it('allows curl to the ready host only, and no unscoped edit or write', () => {
+      it('allows the two app wrappers and no raw curl, npx or playwright, which are denied', () => {
+        for (const reviewer of [REVIEWER, { browser: false }]) {
+          const { allowed, denied } = rules(h, run({ reviewer }).args);
+          for (const w of WRAPPERS[h]!) expect(allowed).toContain(w);
+          expect(allowed.filter((r) => /factory\.mjs/.test(r))).toEqual(WRAPPERS[h]);
+          expect(allowed.some((r) => /curl|npx|playwright|wget/.test(r.replace(/factory\.mjs review (http|screenshot)/, '')))).toBe(false);
+          for (const c of RAW) expect(denied).toContain(deny(c));
+          // A deny of node itself would override the wrapper allow rules.
+          expect(denied).not.toContain(deny('node'));
+        }
+      });
+
+      it('has no unscoped edit or write, no builder git or gh, and denies gh and git push', () => {
         const { allowed, denied } = rules(h, run({ reviewer: REVIEWER }).args);
-        expect(allowed).toContain(CURL_ALLOW[h]);
-        expect(allowed.filter((r) => /curl/.test(r))).toEqual([CURL_ALLOW[h]]);
-        // Only the review output folder may be written.
         for (const r of allowed) {
-          if (/^(Edit|Write|NotebookEdit|write)\b/.test(r)) expect(r, r).toMatch(/^(Edit|Write|write)\((\.\/)?factory-work\/review\//);
+          if (/^(Edit|Write|NotebookEdit|write)\b/.test(r)) expect(r, r).toMatch(/^(Edit|Write|write)\((\.\/)?factory-work\/(review|e2e)\//);
         }
         expect(allowed).not.toContain('Edit');
         expect(allowed).not.toContain('Write');
         expect(allowed).not.toContain('write');
         expect(allowed.some((r) => /git (add|commit|push|checkout|switch|branch)/.test(r))).toBe(false);
         expect(allowed.some((r) => /\bgh\b/.test(r))).toBe(false);
+        expect(allowed.some((r) => /evidence write|checkpoint record/.test(r))).toBe(false);
         expect(denied).toContain(h === 'claude-code' ? 'Bash(gh *)' : 'shell(gh:*)');
         expect(denied).toContain(h === 'claude-code' ? 'Bash(git push*)' : 'shell(git push:*)');
       });
 
-      it('allows read tools, git diff and git show, and the browser commands only with browser', () => {
+      it('allows read tools, git diff and git show', () => {
         const { allowed } = rules(h, run({ reviewer: REVIEWER }).args);
         const want = h === 'claude-code'
-          ? ['Read', 'Glob', 'Grep', 'Bash(git diff*)', 'Bash(git show*)', 'Bash(npx --no-install playwright screenshot*)', 'Bash(npx --no-install playwright pdf*)']
-          : ['read', 'shell(git diff:*)', 'shell(git show:*)', 'shell(npx --no-install playwright screenshot:*)', 'shell(npx --no-install playwright pdf:*)'];
+          ? ['Read', 'Glob', 'Grep', 'Bash(git diff*)', 'Bash(git show*)']
+          : ['read', 'shell(git diff:*)', 'shell(git show:*)'];
         for (const r of want) expect(allowed).toContain(r);
-        const plain = rules(h, run({ reviewer: { browser: false } }).args);
-        expect(plain.allowed.some((r) => /playwright|curl/.test(r))).toBe(false);
-        // Without a host, curl is denied outright.
-        expect(plain.denied).toContain(h === 'claude-code' ? 'Bash(curl *)' : 'shell(curl:*)');
       });
 
       it('ignores the builder prefixes and keeps the denials in a local run', () => {
@@ -77,10 +85,9 @@ describe('reviewer allowance', () => {
     });
   }
 
-  it('claude-code denies curl tricks that leave the host (userinfo, a second URL, writing a file)', () => {
+  it('claude-code denies web tools', () => {
     const { denied } = rules('claude-code', getAdapter('claude-code').headless('P', { cwd: '.', advisorEnabled: false, reviewer: REVIEWER }).args);
-    for (const r of ['Bash(curl *@*)', 'Bash(curl *://*://*)', 'Bash(curl * -o*)', 'Bash(curl * --output*)', 'WebFetch', 'WebSearch', 'Bash(wget *)'])
-      expect(denied).toContain(r);
+    for (const r of ['WebFetch', 'WebSearch']) expect(denied).toContain(r);
   });
 });
 
@@ -116,8 +123,8 @@ describe('factory harness-args', () => {
     const v = JSON.parse(r.out) as { command: string; args: string[]; env: Record<string, string> };
     expect(v.command).toBe('claude');
     expect(v.args[v.args.indexOf('-p') + 1]).toBe('__FACTORY_PROMPT__');
-    expect(rules('claude-code', v.args).allowed).toContain('Bash(curl http://localhost:8787*)');
-    expect(rules('claude-code', v.args).allowed).toContain('Bash(npx --no-install playwright screenshot*)');
+    expect(rules('claude-code', v.args).allowed).toContain('Bash(node .factory/factory.mjs review http *)');
+    expect(rules('claude-code', v.args).allowed.some((x) => /curl|npx/.test(x))).toBe(false);
     expect(typeof v.env).toBe('object');
   });
 
@@ -127,7 +134,7 @@ describe('factory harness-args', () => {
     const v = JSON.parse(r.out) as { command: string; args: string[] };
     expect(v.command).toBe('copilot');
     expect(v.args[v.args.indexOf('-p') + 1]).toBe('Review it');
-    expect(rules('copilot', v.args).allowed.some((x) => /curl|playwright/.test(x))).toBe(false);
+    expect(rules('copilot', v.args).allowed).toContain('shell(node .factory/factory.mjs review screenshot:*)');
   });
 
   it('refuses another stage, a harness that cannot limit the reviewer, and a bad host', async () => {
