@@ -122,7 +122,32 @@ export function parseFacts(text: string): RunFacts {
       throw new UsageError(`--facts.${k} must be an ISO timestamp string`);
     }
   }
+  if (r['aiReview'] !== undefined) parseAiReview(r['aiReview']);
   return r as unknown as RunFacts;
+}
+
+const AI_BOOLS = ['enabled', 'reviewedCode', 'green', 'repliesNewer', 'onlyDecisionsOpen', 'paused', 'overridden'] as const;
+
+function parseAiReview(x: unknown): void {
+  if (typeof x !== 'object' || x === null || Array.isArray(x)) throw new UsageError('--facts.aiReview must be an object');
+  const a = x as Record<string, unknown>;
+  for (const k of AI_BOOLS) if (typeof a[k] !== 'boolean') throw new UsageError(`--facts.aiReview.${k} must be a boolean`);
+  if (a['greenAt'] !== undefined && (typeof a['greenAt'] !== 'string' || Number.isNaN(Date.parse(a['greenAt'])))) {
+    throw new UsageError('--facts.aiReview.greenAt must be an ISO timestamp string');
+  }
+}
+
+/**
+ * The config decides whether the AI reviewer runs, not the facts: off drops any aiReview fact; on without one (an
+ * older caller) means nothing was reviewed (fail closed).
+ */
+function withAiReview(facts: RunFacts, enabled: boolean): RunFacts {
+  const { aiReview, ...rest } = facts;
+  if (!enabled) return rest;
+  return {
+    ...rest,
+    aiReview: { ...(aiReview ?? { reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, paused: false, overridden: false }), enabled: true },
+  };
 }
 
 export function parseApprovals(text: string): Approval[] {
@@ -165,6 +190,7 @@ export async function nextStageCmd(argv: string[]): Promise<number> {
     throw new UsageError('--pr or --approvals is required');
   }
   const cfg = config(v);
-  process.stdout.write(nextStage(requiredGates(cfg, tier), approvals, ['github-actions[bot]', ...extraBots(v)], facts, tier, cfg.deploy.approval) + '\n');
+  const f = withAiReview(facts, cfg.aiReview.enabled);
+  process.stdout.write(nextStage(requiredGates(cfg, tier), approvals, ['github-actions[bot]', ...extraBots(v)], f, tier, cfg.deploy.approval) + '\n');
   return 0;
 }

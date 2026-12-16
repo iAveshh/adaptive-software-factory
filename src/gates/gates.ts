@@ -20,6 +20,26 @@ export interface RunFacts {
   deployUpdatedAt?: string;
   /** A configured human reviewer approved the PR (trusted, from the PR reviews). Required for the high tier. */
   reviewApproved?: boolean;
+  /** The AI reviewer's state for the tip (trusted, from the review records); absent or disabled: no review stages. */
+  aiReview?: AiReviewFacts;
+}
+
+export interface AiReviewFacts {
+  enabled: boolean;
+  /** The latest review record is bound to the CODE SIG of the tip. */
+  reviewedCode: boolean;
+  /** That record is green (never true for a stale record). */
+  green: boolean;
+  /** The green record's time: deploy and high-tier review approvals must be later. */
+  greenAt?: string;
+  /** A reply or decision answer is newer than the record (code unchanged): review again. */
+  repliesNewer: boolean;
+  /** Nothing is open but at least one unanswered decision. */
+  onlyDecisionsOpen: boolean;
+  /** The no-progress pause fired on the record history. */
+  paused: boolean;
+  /** A person with write access added factory:ai-review-override after the latest record. */
+  overridden: boolean;
 }
 
 export const STAGES = [
@@ -29,6 +49,10 @@ export const STAGES = [
   'await-plan-approval',
   'build',
   'verify',
+  'ai-review',
+  'ai-fix',
+  'await-decision',
+  'await-ai-review-help',
   'await-review',
   'await-deploy-approval',
   'deploy',
@@ -53,8 +77,9 @@ export function nextStage(
   deployApproval: 'environment' | 'label' = 'environment',
 ): Stage {
   const bots = new Set(botActors.map((b) => b.toLowerCase()));
+  const ai = facts.aiReview?.enabled === true ? facts.aiReview : undefined;
   const approved = (gate: Gate): boolean => {
-    const updatedAt = { spec: facts.specUpdatedAt, plan: facts.planUpdatedAt, deploy: facts.deployUpdatedAt }[gate];
+    const updatedAt = { spec: facts.specUpdatedAt, plan: facts.planUpdatedAt, deploy: deployAfter(facts.deployUpdatedAt, ai) }[gate];
     return approvals.some((a) => {
       if (a.gate !== gate || bots.has(a.actor.toLowerCase()) || /\[bot\]$/i.test(a.actor)) return false;
       // A deploy approval needs a verification time to post-date: without one it never counts (fail closed).
@@ -71,6 +96,11 @@ export function nextStage(
   if (required.includes('plan') && !approved('plan')) return 'await-plan-approval';
   if (!facts.built) return 'build';
   if (!facts.verified) return 'verify';
+  if (ai !== undefined && !ai.overridden && !ai.green) {
+    if (ai.paused) return 'await-ai-review-help';
+    if (!ai.reviewedCode || ai.repliesNewer) return 'ai-review';
+    return ai.onlyDecisionsOpen ? 'await-decision' : 'ai-fix';
+  }
   // High tier: a configured human reviewer must approve the verified change before deploy or done.
   if (tier !== undefined && humanReviewerRequired(tier) && facts.reviewApproved !== true) return 'await-review';
   if (required.includes('deploy') && !facts.deployed) {
@@ -78,4 +108,14 @@ export function nextStage(
     return deployApproval === 'label' && !approved('deploy') ? 'await-deploy-approval' : 'deploy';
   }
   return 'done';
+}
+
+/**
+ * The time a deploy approval must post-date: the verification time, and with the AI reviewer on (not overridden) also
+ * the green record's time. A green fact without a valid time never lets an approval count (fail closed).
+ */
+function deployAfter(deployUpdatedAt: string | undefined, ai: AiReviewFacts | undefined): string | undefined {
+  if (ai === undefined || ai.overridden || deployUpdatedAt === undefined) return deployUpdatedAt;
+  if (ai.greenAt === undefined || Number.isNaN(Date.parse(ai.greenAt))) return undefined;
+  return Date.parse(ai.greenAt) > Date.parse(deployUpdatedAt) ? ai.greenAt : deployUpdatedAt;
 }

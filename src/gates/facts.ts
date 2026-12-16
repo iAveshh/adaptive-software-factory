@@ -4,8 +4,10 @@ import type { FactoryConfig, Tier } from '../config/schema.js';
 import { checkDocument } from '../evidence/document.js';
 import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
-import { reviewApproved, type GithubClient, type Review } from '../github/client.js';
-import { requiredGates, type RunFacts } from './gates.js';
+import { APPROVER_ROLES, isBotLogin, reviewApproved, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
+import { answeredIds, readDecisions, readReplies, readReviewRecord, type ReviewRecord } from '../review/records.js';
+import { noProgress } from '../review/findings.js';
+import { requiredGates, type AiReviewFacts, type RunFacts } from './gates.js';
 
 function nonBlank(path: string): boolean {
   try {
@@ -50,6 +52,51 @@ export interface FactsInput {
   /** With a PR: the review state, counting only reviews on commits whose CODE SIG equals the tip's. */
   /** `reviews`: the PR reviews when the caller already read them (else read here). */
   review?: { gh: GithubClient; pr: number; currentCommits: ReadonlySet<string>; reviews?: Review[] | undefined } | undefined;
+  /** Trusted: the CODE SIG of the tip (the AI review records must be bound to it). */
+  code?: string | undefined;
+}
+
+/** The label a person adds to go on without the AI reviewer's green. */
+export const AI_REVIEW_OVERRIDE = 'factory:ai-review-override';
+
+const ms = (s: string | undefined): number => (s === undefined ? NaN : Date.parse(s));
+
+/**
+ * True when the override label is on (its last event is an add) and that add was made after the latest record by a
+ * non-bot login with write, maintain or admin access. A failed permission lookup does not count (fail closed).
+ */
+async function overrideAdded(events: LabelEvent[], rec: ReviewRecord | null, permission: (login: string) => Promise<string | null>): Promise<boolean> {
+  const ordered = events
+    .map((e, i) => ({ e, i }))
+    .filter(({ e }) => e.label === AI_REVIEW_OVERRIDE)
+    .sort((a, b) => (ms(a.e.createdAt) || 0) - (ms(b.e.createdAt) || 0) || (a.e.id ?? 0) - (b.e.id ?? 0) || a.i - b.i);
+  const last = ordered[ordered.length - 1]?.e;
+  if (last === undefined || last.action !== 'labeled' || last.actor === '' || isBotLogin(last.actor)) return false;
+  if (Number.isNaN(ms(last.createdAt)) || (rec !== null && !(ms(last.createdAt) > ms(rec.at)))) return false;
+  const role = await permission(last.actor).catch(() => null);
+  return role !== null && APPROVER_ROLES.has(role);
+}
+
+/** The AI reviewer's facts from its records, bound to the tip's CODE SIG (`code`; none: nothing counts as reviewed); `rec` is the latest record. */
+function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | undefined): AiReviewFacts {
+  const reviewedCode = rec !== null && code !== undefined && rec.codeSig === code;
+  const out: AiReviewFacts = { enabled: true, reviewedCode, green: false, repliesNewer: false, onlyDecisionsOpen: false, paused: false, overridden: false };
+  if (rec === null) return out;
+  if (reviewedCode && rec.green) {
+    out.green = true;
+    out.greenAt = rec.at;
+  }
+  // A corrupt replies or decisions record reads as empty: green comes only from the record, so this never makes it green.
+  const replies = readReplies(root) ?? {};
+  const decisions = readDecisions(root) ?? {};
+  const answers = [...Object.values(replies), ...Object.values(decisions)].map((x) => ms(x.at));
+  out.repliesNewer = answers.some((t) => t > ms(rec.at));
+  const all = [...rec.findings, ...rec.bodyOnly];
+  const answered = answeredIds(decisions, all);
+  out.onlyDecisionsOpen = all.every((f) => f.severity === 'decision' || (f.severity === 'low' ? f.status !== 'open' : f.status === 'fixed'))
+    && all.some((f) => f.severity === 'decision' && !answered.has(f.id));
+  out.paused = !rec.green && noProgress(rec.history);
+  return out;
 }
 
 /** The run facts from the evidence folder and the trusted inputs (shared by `facts` and the local run). */
@@ -75,10 +122,25 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
   if (o.specUpdatedAt !== undefined) facts.specUpdatedAt = o.specUpdatedAt;
   if (o.planUpdatedAt !== undefined) facts.planUpdatedAt = o.planUpdatedAt;
   if (o.codeVerifiedAt !== undefined) facts.deployUpdatedAt = o.codeVerifiedAt;
+  let ai: AiReviewFacts | undefined;
+  if (o.config.aiReview.enabled) {
+    const rec = readReviewRecord(o.folder.root);
+    ai = aiReviewFacts(o.folder.root, rec, o.code);
+    // Labels need the pull request: without one nothing is overridden.
+    const r = o.review;
+    if (r !== undefined) ai.overridden = await overrideAdded(await r.gh.labelEvents(r.pr), rec, (l) => r.gh.permission(l));
+    facts.aiReview = ai;
+  }
   if (o.review !== undefined) {
     const { gh, pr, currentCommits } = o.review;
+    let reviews = o.review.reviews ?? (await gh.reviews(pr));
+    // With the AI reviewer on (not overridden), an approval counts only when submitted after the green record.
+    if (ai !== undefined && !ai.overridden) {
+      const greenAt = ms(ai.greenAt);
+      reviews = reviews.filter((r) => r.state.toUpperCase() !== 'APPROVED' || ms(r.submittedAt) > greenAt);
+    }
     // Trusted review state for the high-tier human reviewer (A4): only configured, non-bot reviewers count.
-    facts.reviewApproved = reviewApproved(o.review.reviews ?? (await gh.reviews(pr)), o.config.reviewers, currentCommits);
+    facts.reviewApproved = reviewApproved(reviews, o.config.reviewers, currentCommits);
     // Durable fail-closed revocation (m-1): every approval older than the newest workflow revocation comment is stale,
     // whatever happened to the labels. A read failure throws (fail closed).
     const rev = (await gh.revocations(pr)).map((t) => new Date(Date.parse(t)).toISOString()).sort();

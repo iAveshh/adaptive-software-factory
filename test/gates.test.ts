@@ -188,3 +188,71 @@ describe('deploy approval (label mode)', () => {
     expect(stage([], { ...ready, deployed: true })).toBe('done');
   });
 });
+
+describe('ai review stages', () => {
+  const med = ['spec', 'plan', 'deploy'] as const;
+  const T = '2026-01-02T00:00:00Z';
+  const GREEN_AT = '2026-01-03T00:00:00Z';
+  const ready: RunFacts = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, deployUpdatedAt: T };
+  const off: NonNullable<RunFacts['aiReview']> = {
+    enabled: true, reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, paused: false, overridden: false,
+  };
+  const dep = (at: string) => ({ gate: 'deploy' as const, actor: 'alice', at });
+  const stage = (ai: Partial<NonNullable<RunFacts['aiReview']>>, deploy: ReturnType<typeof dep>[] = [], f: RunFacts = ready, tier: 'medium' | 'high' = 'medium') =>
+    nextStage([...med], [human, planHuman, ...deploy], bots, { ...f, aiReview: { ...off, ...ai } }, tier, 'label');
+
+  it('off (absent or enabled: false) leaves every stage unchanged', () => {
+    const later = [dep('2026-01-02T00:00:01Z')];
+    expect(nextStage([...med], [human, planHuman, ...later], bots, ready, 'medium', 'label')).toBe('deploy');
+    expect(nextStage([...med], [human, planHuman, ...later], bots, { ...ready, aiReview: { ...off, enabled: false } }, 'medium', 'label')).toBe('deploy');
+    expect(nextStage([...med], [human, planHuman], bots, { ...ready, aiReview: { ...off, enabled: false } }, 'medium')).toBe('deploy');
+  });
+  it('never comes before verification', () => {
+    expect(stage({}, [], { ...ready, verified: false })).toBe('verify');
+  });
+  it('verified and no record => ai-review', () => {
+    expect(stage({})).toBe('ai-review');
+  });
+  it('a record for the current code that is not green => ai-fix', () => {
+    expect(stage({ reviewedCode: true })).toBe('ai-fix');
+  });
+  it('only an unanswered decision open => await-decision', () => {
+    expect(stage({ reviewedCode: true, onlyDecisionsOpen: true })).toBe('await-decision');
+  });
+  it('a newer reply or decision answer => ai-review', () => {
+    expect(stage({ reviewedCode: true, onlyDecisionsOpen: true, repliesNewer: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, repliesNewer: true })).toBe('ai-review');
+  });
+  it('paused => await-ai-review-help, before any other review stage', () => {
+    expect(stage({ reviewedCode: true, paused: true })).toBe('await-ai-review-help');
+    expect(stage({ reviewedCode: false, repliesNewer: true, paused: true })).toBe('await-ai-review-help');
+  });
+  it('green => await-deploy-approval (label mode), deploy with an approval after greenAt', () => {
+    expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT })).toBe('await-deploy-approval');
+    expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT }, [dep('2026-01-03T00:00:01Z')])).toBe('deploy');
+  });
+  it('a deploy label before greenAt (but after verification) stays at await-deploy-approval', () => {
+    expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT }, [dep('2026-01-02T12:00:00Z')])).toBe('await-deploy-approval');
+    expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT }, [dep(GREEN_AT)])).toBe('await-deploy-approval');
+  });
+  it('green with a high tier still needs the human review first', () => {
+    expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT }, [], ready, 'high')).toBe('await-review');
+    expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT }, [dep('2026-01-04T00:00:00Z')], { ...ready, reviewApproved: true }, 'high')).toBe('deploy');
+  });
+  it('green for an older code is not green: ai-review (stale)', () => {
+    // deriveFacts never reports green without reviewedCode; the stage machine re-reviews regardless.
+    expect(stage({ reviewedCode: false, green: false })).toBe('ai-review');
+  });
+  it('overridden => goes on to the deploy gate, compared against the verification time', () => {
+    expect(stage({ overridden: true })).toBe('await-deploy-approval');
+    expect(stage({ overridden: true }, [dep('2026-01-02T00:00:01Z')])).toBe('deploy');
+    expect(stage({ overridden: true, paused: true }, [dep('2026-01-02T00:00:01Z')])).toBe('deploy');
+  });
+  it('environment mode: green goes on to deploy', () => {
+    expect(nextStage([...med], [human, planHuman], bots, { ...ready, aiReview: { ...off, reviewedCode: true, green: true, greenAt: GREEN_AT } }, 'medium')).toBe('deploy');
+  });
+  it('low tier without a deploy gate: green => done', () => {
+    expect(nextStage(['spec'], [human], bots, { ...ready, aiReview: { ...off, reviewedCode: true, green: true, greenAt: GREEN_AT } }, 'low')).toBe('done');
+    expect(nextStage(['spec'], [human], bots, { ...ready, aiReview: off }, 'low')).toBe('ai-review');
+  });
+});

@@ -12,6 +12,11 @@ const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
   'await-plan-approval': 'plan',
   build: 'build',
   verify: 'verify',
+  // The AI review stages sit on the verify row until the timeline gets a review row of its own.
+  'ai-review': 'verify',
+  'ai-fix': 'verify',
+  'await-decision': 'verify',
+  'await-ai-review-help': 'verify',
   'await-review': 'verify',
   'await-deploy-approval': 'deploy',
   deploy: 'deploy',
