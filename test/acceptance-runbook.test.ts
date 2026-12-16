@@ -79,7 +79,7 @@ describe('acceptance runbook coverage', () => {
    * oc-npm-pkg, oc-service, oc-run-flags, oc-output-schema, oc-compat-provider) were confirmed on OpenCode 2.5.1 with a
    * local mock model, or refuted and fixed, and are recorded in phase1c-results.md.
    */
-  const OC_IDS = ['oc-managed-dir', 'oc-update-scope', 'oc-provider-env', 'oc-credential-vars', 'oc-config-content'];
+  const OC_IDS = ['oc-managed-dir', 'oc-update-scope', 'oc-provider-env', 'oc-credential-vars', 'oc-config-content', 'oc-selftest-output'];
 
   it('phase1c.md has one mapping row per oc- id, and the OpenCode research Open items list exactly those ids', () => {
     const inTable = [...tables[2]!.matchAll(/^\| [^|]*\| ids `(oc-[a-z0-9-]+)`/gm)].map((m) => m[1]!).sort();
@@ -98,7 +98,7 @@ describe('acceptance runbook coverage', () => {
   it('phase1c.md: every step-0 row and scenario cites a conformance guarantee, it is NOT YET EXECUTED in full, and records step 0 and steps a to f', () => {
     const t = readFileSync('acceptance/phase1c.md', 'utf8');
     expect(t).toContain('NOT YET EXECUTED');
-    expect(t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \(conformance: [a-g](,[a-g])*\) \|/.test(l))).toHaveLength(17 + 12);
+    expect(t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \(conformance: [a-g](,[a-g])*\) \|/.test(l))).toHaveLength(18 + 12);
     expect(t.split('\n').filter((l) => /^\| (0\.\d+|[a-k][12]?) \|/.test(l))).toEqual([]);
     const r = readFileSync('acceptance/phase1c-results.md', 'utf8');
     expect(r).toContain('NOT YET EXECUTED');
@@ -109,7 +109,7 @@ describe('acceptance runbook coverage', () => {
     for (const step of ['b', 'c', 'd', 'e', 'f']) expect(cells[step]![1], step).toBe('Pass');
     // step 0 was run with a local mock model: every row has a result and evidence, and says what it ran against
     const rows = r.split('\n').filter((x) => /^\| 0\.\d+ /.test(x));
-    expect(rows).toHaveLength(17);
+    expect(rows).toHaveLength(18);
     for (const l of rows) {
       const [result, evidence, updated] = l.split('|').slice(3, 6).map((c) => c.trim());
       expect(result, l).not.toBe('');
@@ -119,7 +119,7 @@ describe('acceptance runbook coverage', () => {
     }
     // a row that is not fully confirmed keeps its tag; a removed tag belongs to a confirmed (or fixed) row
     const open = rows.filter((l) => /^(NOT TESTABLE|PARTLY)/.test(l.split('|')[3]!.trim()));
-    expect(open.map((l) => l.split('|')[1]!.trim())).toEqual(['0.6', '0.7', '0.12', '0.14', '0.17']);
+    expect(open.map((l) => l.split('|')[1]!.trim())).toEqual(['0.6', '0.7', '0.12', '0.14', '0.17', '0.18']);
     for (const l of rows) {
       for (const m of l.matchAll(/`(oc-[a-z0-9-]+)` (removed|kept)/g)) expect(OC_IDS.includes(m[1]!), `${m[1]} ${m[2]}`).toBe(m[2] === 'kept');
     }

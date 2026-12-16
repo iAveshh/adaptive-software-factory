@@ -83,6 +83,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | `/etc/opencode` precedence: documented highest, probably the lowest for `permissions` in 2.5.1 (the policies and the protected-path guard are the enforcement) | `oc-managed-dir` | phase1c 0.6 |
 | `update: "disable"` read from the global config only; may be ignored in `/etc/opencode` | `oc-update-scope` | phase1c 0.7 |
 | `OPENCODE_CONFIG_CONTENT` read, and its `git push` deny beats an allow in the installed `opencode.json` (local runs) | `oc-config-content` | phase1c 0.17 |
+| The output shape of `opencode debug config` that the D7 self-test parses (a different shape fails closed: every OpenCode run stops until the parser is fixed) | `oc-selftest-output` | phase1c 0.18 |
 | the agent step's `env:` expression sees `FACTORY_LOCAL` set by an earlier step through `GITHUB_ENV` (no source tag; if not, local changes fail closed) | none | phase1 L7 |
 | `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY` read without a `providers` block | `oc-provider-env` | phase1c 0.12 |
 | Credential variables for `opencode-key` and `copilot-licence` (both refused until known) | `oc-credential-vars` | phase1c 0.14 |

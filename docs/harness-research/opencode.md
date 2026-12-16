@@ -138,3 +138,5 @@ list were confirmed on 2.5.1 with a local mock model (above) and are closed.
 4. `oc-credential-vars`: the credential variables for `opencode-key` and `copilot-licence`, which the docs do not name.
 5. `oc-config-content`: `OPENCODE_CONFIG_CONTENT` (inline config, undocumented) is read and its `git push` deny beats an
    allow in the installed `opencode.json`; used for local runs (not run).
+6. `oc-selftest-output`: the output of `opencode debug config --standalone --print-logs --log-level warn` is one JSON
+   object with `permissions` and `policies`, and its log lines are separate; the D7 self-test parses it (not run).
