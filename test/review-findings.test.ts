@@ -64,10 +64,50 @@ describe('validateFindings', () => {
     expect(out.findings[0]!.body).toBe('token [REDACTED]');
   });
 
-  it('merges findings with the same fingerprint', () => {
+  it('merges findings with the same fingerprint, keeping the most severe', () => {
     const out = validateFindings([raw(), raw({ id: 'f2', line: 15, body: 'again' })], ctx);
     expect(out.findings).toHaveLength(1);
     expect(out.findings[0]!.id).toBe('f1');
+    const sev = validateFindings([raw({ severity: 'low' }), raw({ id: 'f2', severity: 'decision' }), raw({ id: 'f3', severity: 'medium' })], ctx);
+    expect(sev.findings.map((x) => [x.id, x.severity])).toEqual([['f2', 'decision']]);
+  });
+});
+
+describe('validateFindings statuses', () => {
+  const prev = [f({ id: 'h1', severity: 'high' }), f({ id: 'l1', severity: 'low' }), f({ id: 'm1' })];
+  const v = (over: Record<string, unknown>, replies: string[] = []): Finding =>
+    validateFindings([raw(over)], { ...ctx, previous: prev, replies: new Set(replies) }).findings[0]!;
+  it('forces a new id to open, even when it claims fixed', () => {
+    expect(v({ id: 'new1', status: 'fixed' }).status).toBe('open');
+  });
+  it('lets the reviewer mark a carried id fixed', () => {
+    expect(v({ id: 'm1', status: 'fixed' }).status).toBe('fixed');
+  });
+  it('forces an agent-accepted high to open, so it is not green', () => {
+    const h = v({ id: 'h1', severity: 'high', status: 'accepted' }, ['h1']);
+    expect(h.status).toBe('open');
+    expect(isGreen([h], new Set())).toBe(false);
+  });
+  it('keeps accepted on a low only when the builder replied', () => {
+    expect(v({ id: 'l1', severity: 'low', status: 'accepted' }).status).toBe('open');
+    expect(v({ id: 'l1', severity: 'low', status: 'accepted' }, ['l1']).status).toBe('accepted');
+  });
+});
+
+describe('prototype-named files', () => {
+  const names = ['constructor', '__proto__', 'toString'];
+  it('reads diffs of files named like Object members', () => {
+    const diff = names.flatMap((n) => [`--- a/${n}`, `+++ b/${n}`, '@@ -1 +1 @@', '-x', '+y']).join('\n');
+    const h = hunksFromDiff(diff);
+    for (const n of names) {
+      expect(Object.hasOwn(h, n)).toBe(true);
+      expect(h[n]).toEqual([[1, 1]]);
+    }
+  });
+  it('validates findings on files named like Object members', () => {
+    const out = validateFindings(names.map((n, i) => raw({ id: `p${i}`, file: n, line: 1 })), { changedFiles: names, hunks: {} });
+    expect(out.bodyOnly.map((x) => x.file)).toEqual(names);
+    expect(out.dropped).toBe(0);
   });
 });
 
@@ -92,6 +132,12 @@ describe('isGreen', () => {
     expect(isGreen([f({ severity: 'low', status: 'accepted' }), f({ severity: 'high', status: 'fixed' })], new Set())).toBe(true);
     expect(isGreen([f({ severity: 'low' })], new Set())).toBe(false);
   });
+  it('is false with an unanswered decision marked fixed', () => {
+    expect(isGreen([f({ id: 'd1', severity: 'decision', status: 'fixed' })], new Set())).toBe(false);
+  });
+  it('is false with an accepted high', () => {
+    expect(isGreen([f({ severity: 'high', status: 'accepted' })], new Set())).toBe(false);
+  });
   it('is true with an answered decision', () => {
     expect(isGreen([f({ id: 'd1', severity: 'decision' })], new Set(['d1']))).toBe(true);
   });
@@ -100,21 +146,25 @@ describe('isGreen', () => {
 describe('noProgress', () => {
   const A = 'src/a.ts\u0000A';
   const B = 'src/a.ts\u0000B';
+  const r = (codeSig: string, open: string[], serious: string[] = open) => ({ codeSig, open, serious });
   it('is true for two rounds on the same code with the same open set', () => {
-    expect(noProgress([{ codeSig: 'c1', open: [A, B] }, { codeSig: 'c1', open: [B, A] }])).toBe(true);
+    expect(noProgress([r('c1', [A, B]), r('c1', [B, A])])).toBe(true);
   });
   it('is false for the same set on different code', () => {
-    expect(noProgress([{ codeSig: 'c1', open: [A, B] }, { codeSig: 'c2', open: [A, B] }])).toBe(false);
+    expect(noProgress([r('c1', [A, B]), r('c2', [A, B])])).toBe(false);
   });
-  it('is true when the same fingerprint stays open for 3 rounds on 3 codes', () => {
-    expect(noProgress([{ codeSig: 'c1', open: [A, B] }, { codeSig: 'c2', open: [A] }, { codeSig: 'c3', open: [A] }])).toBe(true);
-    expect(noProgress([{ codeSig: 'c1', open: [B] }, { codeSig: 'c2', open: [A] }, { codeSig: 'c3', open: [A] }])).toBe(false);
+  it('is true when the same high fingerprint stays open for 3 rounds on 3 codes', () => {
+    expect(noProgress([r('c1', [A, B]), r('c2', [A]), r('c3', [A])])).toBe(true);
+    expect(noProgress([r('c1', [B]), r('c2', [A]), r('c3', [A])])).toBe(false);
+  });
+  it('is false when a low stays open for 3 rounds on 3 codes', () => {
+    expect(noProgress([r('c1', [A], []), r('c2', [A], []), r('c3', [A], [])])).toBe(false);
   });
   it('is false when only decisions remain', () => {
-    expect(noProgress([{ codeSig: 'c1', open: [] }, { codeSig: 'c1', open: [] }, { codeSig: 'c1', open: [] }])).toBe(false);
+    expect(noProgress([r('c1', []), r('c1', []), r('c1', [])])).toBe(false);
   });
   it('is false for a single round', () => {
-    expect(noProgress([{ codeSig: 'c1', open: [A] }])).toBe(false);
+    expect(noProgress([r('c1', [A])])).toBe(false);
   });
 });
 
@@ -130,7 +180,7 @@ describe('hunksFromDiff', () => {
       '+b',
       ' c',
       ' d',
-      '@@ -40,2 +41,6 @@ function x() {',
+      '@@ -40,1 +41,2 @@ function x() {',
       ' e',
       '+f',
       'diff --git a/src/gone.ts b/src/gone.ts',
@@ -146,7 +196,7 @@ describe('hunksFromDiff', () => {
       '-x',
       '+y',
     ].join('\n');
-    expect(hunksFromDiff(diff)).toEqual({ 'src/a.ts': [[1, 4], [41, 46]], 'src/one.ts': [[5, 5]] });
+    expect(hunksFromDiff(diff)).toEqual({ 'src/a.ts': [[1, 4], [41, 42]], 'src/one.ts': [[5, 5]] });
   });
 
   it('does not read a changed line that looks like a header as one', () => {

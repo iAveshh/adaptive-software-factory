@@ -43,15 +43,34 @@ export function fingerprint(f: Finding): string {
   return `${f.file}\u0000${f.title}`;
 }
 
+/** Rank for merging a repeated fingerprint: the most severe finding wins. */
+const RANK: Record<Severity, number> = { high: 0, decision: 1, medium: 2, low: 3 };
+
+/**
+ * The status the factory gives a finding; the agent's own status is a claim, never taken as is. A finding not in the
+ * previous round is open. A carried one may be marked fixed; accepted stays only on a low the builder replied to.
+ */
+function trustedStatus(r: { id: string; severity: Severity; status: Finding['status'] }, previousIds: ReadonlySet<string>,
+  replies: ReadonlySet<string>): Finding['status'] {
+  if (!previousIds.has(r.id)) return 'open';
+  if (r.status === 'fixed') return 'fixed';
+  if (r.status === 'accepted' && r.severity === 'low' && replies.has(r.id)) return 'accepted';
+  return 'open';
+}
+
 /**
  * The agent's findings, checked against the change. `findings` can be posted inline (line inside a hunk of a changed
  * file); `bodyOnly` go in the review body (no line, a line outside every hunk, or the PR description). `dropped`
  * counts entries that fail the schema, name a file that did not change, or repeat an id. A repeated fingerprint is
- * merged into the first and not counted.
+ * merged into its most severe finding and not counted. `previous` is the previous round's findings and `replies` the
+ * ids the builder replied to: they decide which statuses are kept (see `trustedStatus`).
  */
 export function validateFindings(
   raw: unknown,
-  ctx: { changedFiles: string[]; hunks: Record<string, [number, number][]>; secrets?: string[] },
+  ctx: {
+    changedFiles: string[]; hunks: Record<string, [number, number][]>; secrets?: string[];
+    previous?: Finding[]; replies?: ReadonlySet<string>;
+  },
 ): { findings: Finding[]; bodyOnly: Finding[]; dropped: number } {
   const list: unknown[] = Array.isArray(raw)
     ? raw
@@ -60,10 +79,11 @@ export function validateFindings(
       : [];
   const changed = new Set(ctx.changedFiles);
   const secrets = ctx.secrets ?? [];
-  const findings: Finding[] = [];
-  const bodyOnly: Finding[] = [];
+  const previousIds = new Set((ctx.previous ?? []).map((f) => f.id));
+  const replies = ctx.replies ?? new Set<string>();
   const ids = new Set<string>();
-  const seen = new Set<string>();
+  // Insertion order is kept when a more severe finding replaces a less severe one.
+  const byFp = new Map<string, { f: Finding; line: number | undefined }>();
   let dropped = 0;
   for (const item of list) {
     const p = rawFinding.safeParse(item);
@@ -79,15 +99,19 @@ export function validateFindings(
       file: r.file,
       title: clean(r.title, CAPS.title, secrets),
       body: clean(r.body, CAPS.body, secrets),
-      status: r.status,
+      status: trustedStatus(r, previousIds, replies),
     };
     if (r.criterion !== undefined) f.criterion = r.criterion;
     if (r.suggestion !== undefined) f.suggestion = clean(r.suggestion, CAPS.suggestion, secrets);
     const fp = fingerprint(f);
-    if (seen.has(fp)) continue;
-    seen.add(fp);
-    const line = r.line;
-    if (line !== undefined && (ctx.hunks[r.file] ?? []).some(([a, b]) => line >= a && line <= b)) {
+    const had = byFp.get(fp);
+    if (had === undefined || RANK[f.severity] < RANK[had.f.severity]) byFp.set(fp, { f, line: r.line });
+  }
+  const findings: Finding[] = [];
+  const bodyOnly: Finding[] = [];
+  for (const { f, line } of byFp.values()) {
+    const hunks = Object.hasOwn(ctx.hunks, f.file) ? ctx.hunks[f.file] : undefined;
+    if (line !== undefined && Array.isArray(hunks) && hunks.some(([a, b]) => line >= a && line <= b)) {
       f.line = line;
       findings.push(f);
     } else bodyOnly.push(f);
@@ -95,9 +119,15 @@ export function validateFindings(
   return { findings, bodyOnly, dropped };
 }
 
-/** No open high or medium, no unanswered open decision, and every low fixed or accepted. */
+/** Every high and medium fixed, every decision answered (whatever its status), every low fixed or accepted. */
 export function isGreen(findings: Finding[], answeredDecisionIds: ReadonlySet<string>): boolean {
-  return findings.every((f) => f.status !== 'open' || (f.severity === 'decision' && answeredDecisionIds.has(f.id)));
+  return findings.every((f) => {
+    switch (f.severity) {
+      case 'decision': return answeredDecisionIds.has(f.id);
+      case 'low': return f.status !== 'open';
+      default: return f.status === 'fixed';
+    }
+  });
 }
 
 export function counts(findings: Finding[]): { high: number; medium: number; low: number; decision: number } {
@@ -108,10 +138,10 @@ export function counts(findings: Finding[]): { high: number; medium: number; low
 
 /**
  * The no-progress pause. `rounds` oldest first; `open` holds the fingerprints of open high, medium and low findings
- * (decisions never count). True when the last two rounds have the same non-empty open set on the same code, or a
- * fingerprint is open in each of the last three rounds.
+ * and `serious` those of open high and medium only (decisions never count). True when the last two rounds have the
+ * same non-empty open set on the same code, or a serious fingerprint is open in each of the last three rounds.
  */
-export function noProgress(rounds: { codeSig: string; open: string[] }[]): boolean {
+export function noProgress(rounds: { codeSig: string; open: string[]; serious: string[] }[]): boolean {
   const n = rounds.length;
   if (n >= 2) {
     const prev = new Set(rounds[n - 2]!.open);
@@ -120,7 +150,7 @@ export function noProgress(rounds: { codeSig: string; open: string[] }[]): boole
       && [...last].every((x) => prev.has(x))) return true;
   }
   if (n >= 3) {
-    const [a, b, c] = rounds.slice(-3).map((r) => new Set(r.open));
+    const [a, b, c] = rounds.slice(-3).map((r) => new Set(r.serious));
     if ([...c!].some((x) => a!.has(x) && b!.has(x))) return true;
   }
   return false;
@@ -138,7 +168,7 @@ function newPath(s: string): string | null {
  * bodies are skipped by their line counts, so a changed line that starts with `+++` or `@@` is never read as a header.
  */
 export function hunksFromDiff(unifiedDiff: string): Record<string, [number, number][]> {
-  const out: Record<string, [number, number][]> = {};
+  const out: Record<string, [number, number][]> = Object.create(null) as Record<string, [number, number][]>;
   let file: string | null = null;
   let oldLeft = 0;
   let newLeft = 0;
@@ -159,7 +189,7 @@ export function hunksFromDiff(unifiedDiff: string): Record<string, [number, numb
       oldLeft = m[1] === undefined ? 1 : Number(m[1]);
       newLeft = m[3] === undefined ? 1 : Number(m[3]);
       const start = Number(m[2]);
-      if (file !== null && newLeft > 0) (out[file] ??= []).push([start, start + newLeft - 1]);
+      if (file !== null && newLeft > 0) (Object.hasOwn(out, file) ? out[file]! : (out[file] = [])).push([start, start + newLeft - 1]);
     }
   }
   return out;
