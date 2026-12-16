@@ -265,8 +265,8 @@ describe('opencode ciSetup', () => {
       '{"update":"disable"}', 'FACTORY_OPENCODE_USER_EOF',
       'sudo mkdir -p /etc/opencode', "sudo tee /etc/opencode/opencode.json >/dev/null <<'FACTORY_OPENCODE_EOF'",
     ]);
-    expect(lines[lines.length - 1]).toBe('FACTORY_OPENCODE_EOF');
-    expect(lines.slice(9, -1).join('\n') + '\n').toBe(renderOpencodeConfig(anthropic, prefixes));
+    expect(lines.slice(-2)).toEqual(['FACTORY_OPENCODE_EOF', 'node "$RUNNER_TEMP/factory-trusted.mjs" opencode-selftest --config "$RUNNER_TEMP/factory.yaml"']);
+    expect(lines.slice(9, -2).join('\n') + '\n').toBe(renderOpencodeConfig(anthropic, prefixes));
     expect(lines.some((l) => l.includes('${{'))).toBe(false);
   });
   it('refuses a missing version', () => {

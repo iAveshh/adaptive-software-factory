@@ -339,6 +339,28 @@ printf '[core]\\n\\tsshCommand = touch $DIR/pwned\\n' >> "$DIR/repo-inc.gitconfi
     expect(s.remoteTip(BR)).toBeNull();
   }, 60_000);
 
+  it('OpenCode: a config self-test that does not show every generated rule stops the run before the agent (D7)', async () => {
+    const s = scenario('oc-selftest', DRAFT_SPEC, { yaml: (y) => y.replace('localHarnesses: [claude-code]', 'localHarnesses: [opencode]') });
+    writeFileSync(join(s.dir, 'bin', 'opencode'), '#!/bin/bash\nif [ "$1" = --version ]; then echo 2.5.1; exit 0; fi\ntouch "$RAN"\n');
+    chmodSync(join(s.dir, 'bin', 'opencode'), 0o755);
+    const calls: { args: string[]; cwd: string; env: NodeJS.ProcessEnv }[] = [];
+    const selftestSpawn: RunDeps['selftestSpawn'] = async (_cmd, args, o) => {
+      calls.push({ args, ...o });
+      return { exitCode: 0, stdout: '{\n"permissions": [],\n"policies": []\n}\n', stderr: '' };
+    };
+    const r = await run(s, {}, fakeGh(), { selftestSpawn });
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/^the OpenCode config self-test failed, so the agent was not run: OpenCode did not load the permissions rule \{"action":"\*","resource":"\*","effect":"deny"\} of opencode\.json/);
+    expect(s.ran()).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.args).toEqual(['debug', 'config', '--standalone', '--print-logs', '--log-level', 'warn']);
+    expect(calls[0]!.cwd).toContain('factory-run-');
+    // The run's own env: the push denies are in it, the member's GitHub token is not.
+    expect(calls[0]!.env['OPENCODE_CONFIG_CONTENT']).toContain('git push *');
+    expect(calls[0]!.env['GH_TOKEN']).toBeUndefined();
+    expect(s.remoteTip(BR)).toBeNull();
+  }, 60_000);
+
   it('refuses an uncommitted change to a nested protected path (.github/workflows)', async () => {
     const s = scenario('nested', `${DRAFT_SPEC}
 mkdir -p .github/workflows

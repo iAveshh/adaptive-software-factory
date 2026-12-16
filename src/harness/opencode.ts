@@ -92,7 +92,7 @@ function redirectRules(): Rule[] {
  * The inline config of a local run: every `git push` form and every gh command denied (a bare command too: a trailing
  * ` *` also matches it). gh would act with the member's own login, which can add approval labels.
  */
-const LOCAL_DENY = {
+export const LOCAL_DENY = {
   permissions: [{ action: 'shell', resource: 'git push *', effect: 'deny' }, { action: 'shell', resource: 'gh *', effect: 'deny' }],
   policies: [{ action: 'tool.use', resource: 'shell:git push *', effect: 'deny' }, { action: 'tool.use', resource: 'shell:gh *', effect: 'deny' }],
 };
@@ -270,6 +270,9 @@ export const opencodeAdapter: HarnessAdapter = {
       "sudo tee /etc/opencode/opencode.json >/dev/null <<'FACTORY_OPENCODE_EOF'",
       ...body,
       'FACTORY_OPENCODE_EOF',
+      // D7: OpenCode drops a mistyped rule without failing, so the trusted CLI (taken from the default branch by the
+      // config step) checks that `opencode debug config` loads every rule above and logs no WARN; else no agent runs.
+      'node "$RUNNER_TEMP/factory-trusted.mjs" opencode-selftest --config "$RUNNER_TEMP/factory.yaml"',
     ];
   },
 

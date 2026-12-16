@@ -18,6 +18,7 @@ import { requiredGates, type Stage } from '../gates/gates.js';
 import type { CommandRunner, LocalGithubClient } from '../github/client.js';
 import { getAdapter, localVersionOk } from '../harness/index.js';
 import type { HarnessAdapter } from '../harness/types.js';
+import { expectedRuleSets, opencodeSelftest, type SelftestSpawn } from '../harness/opencode-selftest.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
 import { projectCommandsText, stagePrompt } from './prompt.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
@@ -54,6 +55,8 @@ export interface RunDeps {
   /** git in a directory, with the given env (default: the member's). */
   git?: (cwd: string, env?: NodeJS.ProcessEnv) => Git;
   spawnHarness?: SpawnHarness;
+  /** Runs `opencode debug config` for the OpenCode config self-test. */
+  selftestSpawn?: SelftestSpawn;
   /** Runs the harness version command. */
   run?: CommandRunner;
   now?: () => Date;
@@ -417,6 +420,13 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       cwd: path, local: true, advisorEnabled: config.advisor.enabled && adapter.advisor === 'native',
       allowedBashPrefixes: prefixes, allowedShellPrefixes: prefixes, ...(model === undefined ? {} : { model }),
     });
+    // D7: OpenCode drops a mistyped rule without failing, so it must load every generated rule and the push denies first.
+    if (adapter.id === 'opencode') {
+      const selfEnv: NodeJS.ProcessEnv = { ...env, ...h.env };
+      for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete selfEnv[k];
+      const problems = await opencodeSelftest(expectedRuleSets(config, true), { cwd: path, env: selfEnv, ...(d.selftestSpawn === undefined ? {} : { spawn: d.selftestSpawn }) });
+      if (problems.length > 0) throw new Stop(`the OpenCode config self-test failed, so the agent was not run: ${problems.join('; ')}`);
+    }
     // The repository's git configuration: trusted git commands after the run would obey a change to it (an
     // fsmonitor or alias), so it must come back unchanged.
     // The member's global configuration too (it acts on push and ls-remote): copied now, compared afterwards. Every

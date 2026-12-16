@@ -263,6 +263,8 @@ Moving a change between CI and local makes the earlier spec and plan approvals s
 
 The agent's own tool rules deny `gh` and `git push`; the factory pushes, as you. `GH_TOKEN`, `GITHUB_TOKEN` and the enterprise tokens are removed from the agent's environment. These rules do not contain code the agent writes and then runs through an allowed command (your test command, for example): that code runs as you, with your `gh` login and git credentials (see Limits).
 
+With OpenCode, the run stops before the agent starts when `opencode debug config` does not show every rule the factory generated, or logs a warning (a mistyped rule would otherwise be dropped silently).
+
 After the run the factory pushes nothing, and keeps the worktree, when:
 
 - a protected path changed (committed or not);

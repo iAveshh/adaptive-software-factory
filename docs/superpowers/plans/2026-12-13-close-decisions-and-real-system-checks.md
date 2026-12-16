@@ -65,7 +65,7 @@ Every test that calls a model now needs its key stored again first.
 
 | Item | State |
 |---|---|
-| D7: a mistyped OpenCode rule is ignored silently | open; fix before any OpenCode install at a client |
+| D7: a mistyped OpenCode rule is ignored silently | fixed offline (2026-12-16, branch `defects`): `opencode debug config` must load every generated rule with no WARN before the agent runs (CI setup and local runs); the output shape is assumed, so run it once against a real OpenCode before a client install |
 | T11: the evidence scrubber blanks an ordinary sentence naming "Authorization" | won't fix (2026-12-15): narrowing the rule let real credential shapes through; over-redacting only costs a reworded sentence |
 | T13: the ticket stays open after its pull request is merged | fixed by the documentation standard (`Closes #n`); seen closing issues 23, 24, 30 and 32 |
 | T14: the agent cannot run a client's formatter | open; allowing it widens what the agent may run, owner decides |
