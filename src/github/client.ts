@@ -78,6 +78,8 @@ export interface ReviewClient {
   /** Login and body of every review on the pull request. */
   reviewBodies(pr: number): Promise<{ login: string; body: string }[]>;
   createReview(pr: number, review: ReviewSubmission): Promise<void>;
+  /** A file-level review comment (no line) on `path` at `commitId`. */
+  createFileComment(pr: number, c: { commitId: string; path: string; body: string }): Promise<void>;
   listReviewComments(pr: number): Promise<ReviewComment[]>;
   listReviewThreads(pr: number): Promise<ReviewThread[]>;
   resolveThread(threadId: string): Promise<void>;
@@ -123,6 +125,7 @@ export interface Review {
  *   headSha:      gh pr view <n> --repo <repo> --json headRefOid
  *   reviewBodies: gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp
  *   createReview: gh api -X POST repos/<repo>/pulls/<n>/reviews --input <private temp file>
+ *   createFileComment: gh api -X POST repos/<repo>/pulls/<n>/comments --input <private temp file>   (subject_type: file)
  *   listReviewComments: gh api repos/<repo>/pulls/<n>/comments --paginate --slurp
  *   listReviewThreads: gh api graphql --paginate --slurp -f query=<q> -f owner=<o> -f name=<r> -F number=<n>
  *   resolveThread: gh api graphql -f query=<resolveReviewThread mutation> -f id=<thread id>
@@ -223,6 +226,11 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
     if (r.event !== 'COMMENT') throw new Error(`refusing to submit a ${String(r.event)} review: the factory only comments`);
     if (!/^[0-9a-f]{40}$/.test(r.commitId)) throw new Error('createReview: commitId must be a full commit sha');
     await this.ghPost(`repos/${this.repo}/pulls/${pr}/reviews`, { commit_id: r.commitId, event: 'COMMENT', body: r.body, comments: r.comments });
+  }
+
+  async createFileComment(pr: number, c: { commitId: string; path: string; body: string }): Promise<void> {
+    if (!/^[0-9a-f]{40}$/.test(c.commitId)) throw new Error('createFileComment: commitId must be a full commit sha');
+    await this.ghPost(`repos/${this.repo}/pulls/${pr}/comments`, { commit_id: c.commitId, path: c.path, body: c.body, subject_type: 'file' });
   }
 
   async listReviewComments(pr: number): Promise<ReviewComment[]> {

@@ -29,6 +29,7 @@ class FakePr implements ReviewClient {
   issue: IssueComment[] = [];
   resolved: string[] = [];
   replies: { commentId: number; body: string }[] = [];
+  fileComments: { commitId: string; path: string; body: string; subjectType: 'file' }[] = [];
   roles: Record<string, string> = { alice: 'write', bob: 'read', carol: 'admin' };
   private nextId = 100;
 
@@ -41,6 +42,12 @@ class FakePr implements ReviewClient {
     this.reviewsPosted.push(r);
     this.reviewList.push({ login: BOT, body: r.body });
     for (const c of r.comments) this.addRoot(BOT, c.path, c.line, c.body);
+  }
+  async createFileComment(_pr: number, c: { commitId: string; path: string; body: string }): Promise<void> {
+    this.fileComments.push({ ...c, subjectType: 'file' });
+    const root: ReviewComment = { id: this.nextId++, login: BOT, at: '2026-12-16T10:30:00Z', body: c.body, path: c.path };
+    this.comments.push(root);
+    this.threads.push({ id: `T_${root.id}`, isResolved: false, rootCommentId: root.id });
   }
   async listReviewComments(): Promise<ReviewComment[]> { return this.comments; }
   async listReviewThreads(): Promise<ReviewThread[]> { return this.threads; }
@@ -232,6 +239,55 @@ describe('readDecisionAnswers', () => {
   });
 });
 
+describe('decisions without a line', () => {
+  it('posts a decision on a changed file as a file-level comment, once, answered by a thread reply', async () => {
+    const gh = new FakePr();
+    const d = f({ id: 'd1', severity: 'decision', title: 'Which API?', line: undefined });
+    const rec = record({ findings: [], bodyOnly: [d] });
+    await postReview(gh, 7, rec, {});
+    await postReview(gh, 7, rec, {});
+    expect(gh.fileComments).toHaveLength(1);
+    expect(gh.fileComments[0]).toMatchObject({ commitId: SHA, path: 'src/a.ts', subjectType: 'file' });
+    expect(gh.fileComments[0]!.body).toContain('<!-- factory:finding d1 -->');
+    const root = gh.comments.find((c) => c.body === gh.fileComments[0]!.body)!;
+    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    expect(await readDecisionAnswers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
+  });
+
+  const pd = f({ id: 'd1', severity: 'decision', file: 'PR description', title: 'Retention?', line: undefined });
+
+  it('posts a PR-description decision as an issue comment once, answered by /decide from a write login', async () => {
+    const gh = new FakePr();
+    const rec = record({ findings: [], bodyOnly: [pd] });
+    await postReview(gh, 7, rec, {});
+    await postReview(gh, 7, rec, {});
+    const posts = gh.issue.filter((c) => c.body.includes('<!-- factory:finding d1 -->'));
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body.startsWith('**◆ DECISION NEEDED** · Retention?')).toBe(true);
+    expect(gh.fileComments).toHaveLength(0);
+    gh.issue.push({ login: 'alice', at: '2026-12-16T13:00:00Z', body: '/decide d1 keep 90 days' });
+    expect(await readDecisionAnswers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T13:00:00Z', text: 'keep 90 days' } });
+  });
+
+  it('ignores /decide from a read login or a bot', async () => {
+    const gh = new FakePr();
+    const rec = record({ findings: [], bodyOnly: [pd] });
+    await postReview(gh, 7, rec, {});
+    gh.roles['renovate[bot]'] = 'admin';
+    gh.issue.push({ login: 'bob', at: '2026-12-16T13:00:00Z', body: '/decide d1 keep 90 days' });
+    gh.issue.push({ login: BOT, at: '2026-12-16T13:01:00Z', body: '/decide d1 keep 10 days' });
+    gh.issue.push({ login: 'renovate[bot]', at: '2026-12-16T13:02:00Z', body: '/decide d1 keep 1 day' });
+    expect(await readDecisionAnswers(gh, 7, rec)).toEqual({});
+  });
+
+  it('falls back to an issue comment when the file comment is refused', async () => {
+    const gh = new FakePr();
+    gh.createFileComment = async () => { throw new Error('422'); };
+    await postReview(gh, 7, record({ findings: [], bodyOnly: [f({ id: 'd1', severity: 'decision', title: 'Q', line: undefined })] }), {});
+    expect(gh.issue.filter((c) => c.body.includes('<!-- factory:finding d1 -->') && c.body.includes('On: src/a.ts'))).toHaveLength(1);
+  });
+});
+
 describe('factory review post', () => {
   let base: string;
   let ev: string;
@@ -266,6 +322,17 @@ describe('factory review post', () => {
     expect(gh.reviewsPosted).toHaveLength(1);
     const d = JSON.parse(readFileSync(join(ev, ID, 'ai-review-decisions.json'), 'utf8')) as Record<string, unknown>;
     expect(d['d1']).toEqual({ login: 'alice', at: '2026-12-16T11:05:00.000Z', text: 'use v2', fingerprint: 'src/a.ts\u0000Which API?' });
+  });
+
+  it('reviews the commit given with --head', async () => {
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(record()));
+    const gh = new FakePr();
+    const head = 'd'.repeat(40);
+    expect(await reviewPost([...common(), '--pr', '7', '--head', head], gh)).toBe(0);
+    expect(gh.reviewsPosted[0]!.commitId).toBe(head);
+    await expect(reviewPost([...common(), '--pr', '7', '--head', 'abc'], gh)).rejects.toThrow(/--head/);
   });
 
   it('stops without a review record', async () => {
@@ -320,6 +387,13 @@ describe('GhCliClient review calls', () => {
       { id: 1, login: 'a', at: 't', body: 'x', path: 'p', line: 3 },
       { id: 2, inReplyTo: 1, login: '', at: 't2', body: 'y', path: 'p' },
     ]);
+  });
+
+  it('creates a file-level review comment', async () => {
+    const { run, calls } = fake('{}');
+    await new GhCliClient(run, 'o/r').createFileComment(7, { commitId: SHA, path: 'a.ts', body: 'b' });
+    expect(calls[0]!.args.slice(0, 4)).toEqual(['api', '-X', 'POST', 'repos/o/r/pulls/7/comments']);
+    expect(calls[0]!.input).toEqual({ commit_id: SHA, path: 'a.ts', body: 'b', subject_type: 'file' });
   });
 
   it('replies to a review comment', async () => {

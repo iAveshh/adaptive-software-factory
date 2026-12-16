@@ -1,5 +1,5 @@
-import { approverCheck, WORKFLOW_BOT, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
-import { counts, type Finding, type Severity } from './findings.js';
+import { approverCheck, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
+import { counts, PR_DESCRIPTION, type Finding, type Severity } from './findings.js';
 import type { Replies, ReviewRecord } from './records.js';
 
 /*
@@ -19,6 +19,9 @@ export const approvedMarker = (round: number): string => `<!-- factory:ai-review
 export const replyMarker = (id: string, at: string): string => `<!-- factory:reply ${id} ${at} -->`;
 
 const all = (rec: ReviewRecord): Finding[] => [...rec.findings, ...rec.bodyOnly];
+
+/** A file path shown in posted text: paths come from the change (agent-chosen names), so `<` is escaped. */
+const shownPath = (p: string): string => p.replace(/</g, '&lt;');
 
 /** A fence longer than any run of backticks in `s` (at least three). */
 function fence(s: string): string {
@@ -51,7 +54,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
     `Reviewed commit ${headSha.slice(0, 12)}.`,
   ];
   for (const f of rec.bodyOnly) {
-    const where = f.line === undefined ? f.file : `${f.file}:${f.line}`;
+    const where = f.line === undefined ? shownPath(f.file) : `${shownPath(f.file)}:${f.line}`;
     const state = f.status === 'open' ? '' : ` (${f.status})`;
     lines.push(`---\n\n${where}${state}\n\n${findingText(f)}`);
   }
@@ -108,51 +111,106 @@ async function findingThreads(gh: ReviewClient, pr: number, rec: ReviewRecord): 
 
 type Answers = Record<string, { login: string; at: string; text: string }>;
 
-/** Per decision of the record, the latest reply in its thread by an approver. */
-async function answersFrom(rec: ReviewRecord, threads: Map<string, FindingThread[]>, isApprover: (login: string) => Promise<boolean>): Promise<Answers> {
-  const out = Object.create(null) as Answers;
+/** An open decision with no postable line: on a changed file (file-level comment) or on the PR description (issue comment). */
+const lineless = (rec: ReviewRecord): Finding[] => rec.bodyOnly.filter((f) => f.severity === 'decision' && f.status === 'open');
+
+/** The issue comment of a decision that cannot be anchored to a file: its text, where it is, the answer form, its marker. */
+function decisionIssueText(f: Finding): string {
+  return `${TAG[f.severity]} · ${f.title}\n\n${f.body}\n\nOn: ${shownPath(f.file)}\n\nAnswer with a comment starting \`/decide ${f.id} \` followed by your answer.\n\n${findingMarker(f.id)}`;
+}
+
+/** The factory's issue comments of the record's decisions, by id: marker, title line and file all match (id + fingerprint). */
+async function decisionIssueComments(comments: IssueComment[], rec: ReviewRecord, isFactory: (login: string) => Promise<boolean>): Promise<Map<string, IssueComment>> {
+  const out = new Map<string, IssueComment>();
   for (const f of all(rec)) {
     if (f.severity !== 'decision') continue;
-    let best: ReviewComment | undefined;
-    for (const t of threads.get(f.id) ?? []) {
-      for (const r of t.replies) {
-        if (Number.isNaN(Date.parse(r.at)) || !(await isApprover(r.login))) continue;
-        if (best === undefined || Date.parse(r.at) > Date.parse(best.at)) best = r;
-      }
+    for (const c of comments) {
+      if (!c.body.includes(findingMarker(f.id)) || c.body.split('\n', 1)[0] !== `${TAG[f.severity]} · ${f.title}`
+        || !c.body.includes(`\n\nOn: ${shownPath(f.file)}\n\n`) || !(await isFactory(c.login))) continue;
+      const had = out.get(f.id);
+      if (had === undefined || Date.parse(c.at) < Date.parse(had.at)) out.set(f.id, c);
     }
-    if (best !== undefined) out[f.id] = { login: best.login, at: best.at, text: best.body };
   }
   return out;
 }
 
 /**
- * The decision answers on the pull request: per decision of the record, the latest reply in its thread by a non-bot
- * login with write, maintain or admin access (the approval-label check). The text is raw: `review decisions` cleans it.
+ * Per decision of the record, the latest answer by an approver: a reply in its thread, or, for a decision posted as an
+ * issue comment, a later issue comment `/decide <id> <answer>`.
  */
-export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: ReviewRecord): Promise<Answers> {
-  return answersFrom(rec, await findingThreads(gh, pr, rec), approverCheck((l) => gh.permission(l)));
+async function answersFrom(rec: ReviewRecord, threads: Map<string, FindingThread[]>, comments: IssueComment[],
+  posts: Map<string, IssueComment>, isApprover: (login: string) => Promise<boolean>): Promise<Answers> {
+  const out = Object.create(null) as Answers;
+  for (const f of all(rec)) {
+    if (f.severity !== 'decision') continue;
+    const candidates: { login: string; at: string; text: string }[] = [];
+    for (const t of threads.get(f.id) ?? []) for (const r of t.replies) candidates.push({ login: r.login, at: r.at, text: r.body });
+    const post = posts.get(f.id);
+    if (post !== undefined) {
+      const prefix = `/decide ${f.id} `;
+      for (const c of comments) {
+        if (c.body.startsWith(prefix) && Date.parse(c.at) > Date.parse(post.at)) candidates.push({ login: c.login, at: c.at, text: c.body.slice(prefix.length).trim() });
+      }
+    }
+    let best: { login: string; at: string; text: string } | undefined;
+    for (const a of candidates) {
+      if (Number.isNaN(Date.parse(a.at)) || a.text.trim() === '' || !(await isApprover(a.login))) continue;
+      if (best === undefined || Date.parse(a.at) > Date.parse(best.at)) best = a;
+    }
+    if (best !== undefined) out[f.id] = best;
+  }
+  return out;
 }
 
 /**
- * Posts the record's round: the review once per round (round marker in the body), then resolves the threads of
- * findings now fixed or accepted, posts each builder reply under its thread once, and the approved comment once when
- * green. Returns what it did and the decision answers it read.
+ * The decision answers on the pull request: per decision of the record, the latest answer (a reply in its thread, or
+ * `/decide <id> <answer>` for a decision posted as an issue comment) by a non-bot login with write, maintain or admin
+ * access (the approval-label check). The text is raw: `review decisions` cleans it.
+ */
+export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: ReviewRecord): Promise<Answers> {
+  const [threads, comments] = await Promise.all([findingThreads(gh, pr, rec), gh.issueComments(pr)]);
+  const posts = await decisionIssueComments(comments, rec, factoryAuthor(gh));
+  return answersFrom(rec, threads, comments, posts, approverCheck((l) => gh.permission(l)));
+}
+
+/**
+ * Posts the record's round: the review once per round (round marker in the body); each open decision without a line
+ * once, as a file-level comment on its changed file or, on the PR description (or when the file comment is refused),
+ * as an issue comment; then resolves the threads of findings now fixed or accepted, posts each builder reply under its
+ * thread once, and the approved comment once when green. `headSha` is the commit to review (default: the PR head).
+ * Returns what it did and the decision answers it read.
  */
 export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, headSha?: string): Promise<{
   posted: boolean; resolved: number; replied: number; approved: boolean; answers: Answers;
 }> {
   const isFactory = factoryAuthor(gh);
-  const threads = await findingThreads(gh, pr, rec);
+  const [threads, comments] = await Promise.all([findingThreads(gh, pr, rec), gh.issueComments(pr)]);
+  const posts = await decisionIssueComments(comments, rec, isFactory);
+  let sha = headSha;
+  const commit = async (): Promise<string> => (sha ??= await gh.headSha(pr));
 
   let posted = false;
   const marker = roundMarker(rec.round);
   let seen = false;
   for (const r of await gh.reviewBodies(pr)) if (r.body.includes(marker) && (await isFactory(r.login))) seen = true;
   if (!seen) {
-    const sha = headSha ?? (await gh.headSha(pr));
-    const p = reviewPayload(rec, sha, new Set(threads.keys()));
-    await gh.createReview(pr, { commitId: sha, ...p });
+    const c = await commit();
+    const p = reviewPayload(rec, c, new Set(threads.keys()));
+    await gh.createReview(pr, { commitId: c, ...p });
     posted = true;
+  }
+
+  for (const f of lineless(rec)) {
+    if (threads.has(f.id) || posts.has(f.id)) continue;
+    if (f.file !== PR_DESCRIPTION) {
+      try {
+        await gh.createFileComment(pr, { commitId: await commit(), path: f.file, body: findingText(f) });
+        continue;
+      } catch {
+        /* the file cannot carry a comment: post the decision as an issue comment */
+      }
+    }
+    await gh.comment(pr, decisionIssueText(f));
   }
 
   let resolved = 0;
@@ -181,13 +239,13 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   if (rec.green) {
     const am = approvedMarker(rec.round);
     let done = false;
-    for (const c of await gh.issueComments(pr)) if (c.body.includes(am) && (await isFactory(c.login))) done = true;
+    for (const c of comments) if (c.body.includes(am) && (await isFactory(c.login))) done = true;
     if (!done) {
       await gh.comment(pr, `${approvedComment(rec)}\n\n${am}`);
       approved = true;
     }
   }
 
-  const answers = await answersFrom(rec, threads, approverCheck((l) => gh.permission(l)));
+  const answers = await answersFrom(rec, threads, comments, posts, approverCheck((l) => gh.permission(l)));
   return { posted, resolved, replied, approved, answers };
 }
