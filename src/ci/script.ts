@@ -389,7 +389,7 @@ export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
 ${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUTCOME" --iterations-used "$ITERATIONS" --max-iterations ${MAX_ITERATIONS} --out-of-time "$OUT_OF_TIME" --ref "$DEFAULT_BRANCH" --config "$RUNNER_TEMP/factory.yaml"
 `;
 
-/** The Playwright the reviewer's screenshots use (aiReview.e2e.use: browser), installed outside the repository. UNVERIFIED(pw-version): pick the release the client tested. */
+/** The Playwright the reviewer's screenshots use (aiReview.e2e.use: browser), installed outside the repository. UNVERIFIED(cc-pw-version): pick the release the client tested. */
 export const PLAYWRIGHT_VERSION = '1.57.0';
 
 /**

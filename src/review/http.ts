@@ -161,7 +161,7 @@ export function routeAllowed(url: string, origin: string): boolean {
  * The screenshot driver, run as `node -e` with argv [playwright dir, url, origin, out]. It loads Playwright from the
  * trusted install outside the repository, aborts every request and navigation that leaves the origin and every redirect
  * whose Location leaves it (service workers blocked, so none bypasses the route), and saves a full-page screenshot.
- * UNVERIFIED(pw-websocket): WebSocket connections are not covered by `context.route`.
+ * UNVERIFIED(cc-pw-websocket): WebSocket connections are not covered by `context.route`.
  */
 export const SCREENSHOT_SCRIPT = `"use strict";
 const [dir, url, origin, out] = process.argv.slice(1);

@@ -2,7 +2,7 @@
 
 A small local MCP App. It shows the state of the factory's changes as cards in a chat app. It is read-only. The buttons only open GitHub in your browser.
 
-The app is built and tested offline. The live board is on branch live-board. It has not been seen in any chat app yet. See `acceptance/status-app.md`.
+The app is built and tested offline. The live board is merged. The AI review cards are on branch ai-review-design and have not been seen in any chat app yet. See `acceptance/status-app.md`.
 
 ## What it shows
 
@@ -27,6 +27,16 @@ On the board, a running change has a stage bar that grows and a live timer. Toas
 Agent lines (what the agent is doing now) are live for local runs only (`factory run`). CI runs show live timers only. Agent lines never reach the model: only the card sees them.
 
 For a local run, `factory run` writes a progress file at `$XDG_STATE_HOME/factory/runs/<owner>__<repo>/<change-id>.json` (`~/.local/state/factory/runs/...` when `XDG_STATE_HOME` is not set; the folder name is lower-case). The status app must run as the same user on the same machine. The file is refreshed every 30 seconds and kept for 24 hours after the run ends; then the next `factory run` or status app read removes it. A file whose run died without ending is removed the same way once it is 2 minutes old. To clear it, delete the `factory/runs` folder.
+
+With `aiReview` on, the change card also shows the AI review:
+
+- a review stage on the stage bar (purple) and a decisions stage (orange, with a diamond mark);
+- the counts of open findings by severity and the round number;
+- a comments panel for the change (the findings as posted on the pull request, switching with the change you pick);
+- a decision strip listing the decisions waiting for an answer;
+- on the board, an `AI review · avg rounds` figure for the last 14 days.
+
+With `aiReview` off the cards look as they did before. The text of findings and comments reaches the card only; it never reaches the model or the plain-text fallback.
 
 If the host cannot show the card, the tools return plain text with the same facts.
 

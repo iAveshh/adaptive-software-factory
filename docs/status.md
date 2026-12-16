@@ -21,6 +21,7 @@ Seen on real GitHub (private test repositories unless said otherwise):
 | OpenCode `openrouter-key` and `openai-compatible` | OpenRouter credit ran out |
 | OpenCode steps g to k2, step 0 rows 0.6, 0.7 and 0.14 | not run (0.14 needs credentials nobody has) |
 | Claude Code: the human re-add in step h | not run |
+| AI reviewer on GitHub (two rounds on the trial repository, line comments, resolved threads, a decision answered, the approved comment, the cards, the human gate after green) | nothing has run on a real repository; a trial ticket with `aiReview` on, recorded in `acceptance/ai-review.md` (browser checks also need a Playwright outside the repository) |
 | The weekly `health` job | GitHub started no scheduled run on any of three test repositories, including over Monday 2026-12-14 05:17 UTC, nor in 90 minutes on a temporary five-minute schedule on one of them, nor in 3 hours for a separate workflow that only prints the date; cause unknown, not specific to the factory workflow |
 
 Open defects: a mistyped OpenCode rule is ignored silently (D7). The reviewer at `pre-deploy` once held a deploy over files already on `main` (D12): fixed, the workflow now lists the files the change touches in `factory-work/changed-files.txt` for the reviewer; seen working on GitHub in the trial install (2026-12-14). Redaction has smaller gaps left: a command killed while it is writing a secret records the part already written; `describeRun` in `src/cli/facts.ts` and the GitHub client's error text are trimmed after a partial scrub.
@@ -38,6 +39,7 @@ Open defects: a mistyped OpenCode rule is ignored silently (D7). The reviewer at
 - Sign-in drift check: both jobs that run an agent stop before it when `agents` / `harness` changed since the install (`sign-in-check`).
 - Deploy approval: `deploy.approval: environment` (default; `deploy-gate` refuses an environment without required reviewers) or `label` (`factory:deploy-approved`, stage `await-deploy-approval`; weaker).
 - Local runs (`factory run`, `localHarnesses`, `localModel`/`run --model`, `agents: []`, the label `factory:local`, CI local mode): rows L1 to L3 passed on real GitHub with Claude Code (2026-12-15); L4 to L7 (refusals and the empty-credential check) and the other harnesses not yet run. See `docs/onboarding.md`, "Local runs".
+- AI pull-request reviewer (`src/review`, `src/cli/review.ts`, `src/cli/harness-args.ts`, skill `factory-review`; spec `docs/superpowers/specs/2026-12-16-ai-reviewer-design.md`): built on branch ai-review-design, offline-tested only. Off by default (`aiReview.enabled`); Claude Code only. Stages `ai-review`, `ai-fix`, `await-decision` and `await-ai-review-help`, findings records, one GitHub review per round, a self-restart job, deploy and review approvals that count only after the green record, and the status cards. Not seen on a real repository: the unverified items are in `acceptance/ai-review.md`.
 - NOT built from the 2026-12-10 design: fallback between `agents` entries, `approvals.secondPerson`.
 - Owner runbooks: `acceptance/phase1.md` (Claude Code), `acceptance/phase1b.md` (Copilot), `acceptance/phase1c.md` (OpenCode); none executed to completion (`phase1-results.md` is partly filled, the Copilot one is empty, the OpenCode one records step 0 and steps a to f). OpenCode: V2 only, no advisor, no hooks, no cost figure; the `opencode-key` and `copilot-licence` sign-ins are not supported yet.
 - Cursor: DEFERRED (owner decision). Official docs were unreachable; `getAdapter('cursor')` refuses with `adapter not implemented: cursor`. Research and the verification checklist: `docs/harness-research/cursor.md`.
@@ -64,6 +66,10 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Claude Code npm package name and pinned version | `cc-npm-pkg` | phase1 0.ii |
 | `--disallowedTools` separator; `Read(//proc/**)` blocking `/proc/self/environ` | `cc-disallowed-sep`, `cc-proc-deny` | phase1 0.iii, 0.iv |
 | `Bash(git show *--output*)` deny | `cc-output-deny` | phase1 0.iv |
+| `gh api --paginate --slurp` returns GraphQL pages as an array | `cc-graphql-slurp` | phase1 mapping table, `acceptance/ai-review.md` |
+| The reviewer's shell-operator deny rules match as intended | `cc-operator-deny` | phase1 mapping table, `acceptance/ai-review.md` |
+| The pinned Playwright (1.57.0) installs and runs on the runner | `cc-pw-version` | phase1 mapping table, `acceptance/ai-review.md` |
+| WebSockets are not covered by the browser route guard | `cc-pw-websocket` | phase1 mapping table, `acceptance/ai-review.md` |
 | Whether `Bash(git x -y *)` also matches the bare `git x` | `cc-bare-match` | phase1 0.xv |
 | Hook `timeout` units, `stop_hook_active` | `cc-hook-timeout` | phase1 0.viii |
 | `total_cost_usd` on a successful run | `cc-cost-field` | phase1 0.i |

@@ -153,6 +153,78 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 
 Then validate: `node .factory/factory.mjs validate-config` (run in the client repo; prints `ok`).
 
+## AI review (optional)
+
+The AI reviewer reads each change against its spec and plan, checks it end to end, comments on the pull request and loops with the builder until it is green. A person then reviews once. It is off by default. Turn it on in `factory.yaml`, then re-run the install: the workflow changes.
+
+It runs only on Claude Code. `validate-config` refuses `aiReview.enabled: true` when the CI agent or a local harness is Copilot or OpenCode (Copilot cannot deny reads of `/proc`; OpenCode is being removed).
+
+Fields:
+
+- `enabled`: `true` to turn it on.
+- `depth`: `balanced` (one reviewer pass per round, the default) or `thorough` (two passes, merged).
+- `model`: the reviewer's model; default is the agent entry's.
+- `e2e.start`: the command that starts the app. The app must stay in the foreground; a command that backgrounds the app and exits is not supported.
+- `e2e.ready`: an `http://localhost` or `http://127.0.0.1` URL the app answers on. The reviewer can reach this origin only.
+- `e2e.readyTimeoutSeconds`: how long to wait for the app (default 120). An app that does not start becomes one high finding.
+- `e2e.use`: `api` (the reviewer may send requests with `factory review http`) and/or `browser` (it may take screenshots with `factory review screenshot`). Either needs `e2e.start`.
+- `e2e.command`: an optional end-to-end test command, run before the reviewer; its output goes to the reviewer as data.
+- `rules`: extra checks for paths, each `{paths: [globs], check: "what to check"}`.
+
+Frontend repository (browser checks):
+
+```yaml
+aiReview:
+  enabled: true
+  depth: thorough
+  e2e:
+    start: npm run dev
+    ready: http://localhost:5173
+    use: [browser]
+  rules:
+    - paths: ["src/components/**"]
+      check: "Every interactive element is reachable by keyboard and has an accessible name."
+```
+
+Backend repository (API checks):
+
+```yaml
+aiReview:
+  enabled: true
+  e2e:
+    start: npm run start:test
+    ready: http://localhost:3000/health
+    use: [api]
+    command: npm run test:e2e
+  rules:
+    - paths: ["src/routes/**"]
+      check: "Every route checks authentication and validates its input."
+```
+
+Data repository (no app to run):
+
+```yaml
+aiReview:
+  enabled: true
+  rules:
+    - paths: ["migrations/**"]
+      check: "Each migration can be rolled back and does not lock a large table."
+    - paths: ["pipelines/**"]
+      check: "Jobs are idempotent: running one twice gives the same result."
+```
+
+The reviewer has narrow tools. It reads the change, the spec, the plan and the diff, and writes only under `factory-work/`. It has no `git`, `gh`, push, raw `curl`, `wget`, `npx` or `playwright`. It reaches the app only through `factory review http` and `factory review screenshot`, and only the `ready` origin. In a `factory review http` command `&` and `$` cannot appear: write `&` as `%26`, or put the body in a file under `factory-work/review/data/` and use `--data-file`.
+
+Browser checks need a Playwright installed outside the repository. In CI the workflow installs a pinned version into `$RUNNER_TEMP/factory-tools` and sets `FACTORY_PLAYWRIGHT_DIR`. On your machine, install it yourself and set `FACTORY_PLAYWRIGHT_DIR` (see "AI review in a local run"); without it the browser checks are skipped and the review says so.
+
+The app is the change's own code. It runs on the runner as the same user as the reviewer, which holds the agent credential. Use credentials with low limits, and do not point `ready` at a real service.
+
+How decisions are answered. When the reviewer cannot judge something it posts a `decision` finding. The change is not green until a person has answered every one. Reply in the decision's thread on the pull request. For a decision about the pull-request description, comment `/decide <id> <answer>` (the id is in the comment). Only people with write, maintain or admin access count; bots do not.
+
+Pause and override. When the same open findings stand on unchanged code, or the same high or medium finding stays open for 3 rounds, the factory stops at `await-ai-review-help` and posts one comment. To go on, push a fix, answer a decision or reply as the builder, comment `/factory` to run the reviewer again, or have a person with write access add the label `factory:ai-review-override`. The override counts as green for the reviewed code only; a new push needs it again.
+
+The records `ai-review.json`, `ai-review-replies.json` and `ai-review-decisions.json` are written by CI only. See `docs/workflow.md`, "AI review".
+
 ## The documentation standard
 
 Every spec (`spec.md`) and pull-request description (`pr.md`) has a title line and the same `##` headings, in this order. A section needs real content: empty, `N/A`, `None`, `-` or `TBD` count as missing, except the optional ones below. `###` and deeper headings are free inside a section; any other `##` heading is refused.
