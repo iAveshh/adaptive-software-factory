@@ -117,7 +117,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     });
   }
   // No CI agent (a local-only team): nothing to install.
-  const setup = !hasCiAgent(config) ? undefined : typeof adapter.ciSetup === 'function' ? adapter.ciSetup(config, { shellPrefixes: stackCommandPrefixes(config) }) : adapter.ciSetup;
+  const setup = !hasCiAgent(config) ? undefined : typeof adapter.ciSetup === 'function' ? adapter.ciSetup(config) : adapter.ciSetup;
   if (setup && setup.length > 0) {
     // Runs BEFORE resolve (before the PR branch is checked out), from RUNNER_TEMP with npm config neutralised, so an
     // agent-committed .npmrc or package.json cannot redirect the registry or script shell.

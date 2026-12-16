@@ -45,7 +45,7 @@ export interface HarnessAdapter {
   /** False when the harness reports no USD cost; `cost record` then stores `{costUsd:0,reported:false}`. */
   costReporting: boolean;
   /** Shell lines the CI workflow runs before the harness step (install, version check); may depend on the config. */
-  ciSetup?: string[] | ((config: FactoryConfig, ctx: { shellPrefixes: string[] }) => string[]);
+  ciSetup?: string[] | ((config: FactoryConfig) => string[]);
   headless(prompt: string, opts: HeadlessOpts): { command: string; args: string[]; env: Record<string, string> };
   parseRun(stdout: string): { costUsd: number | null; raw: string; isError: boolean };
   /**

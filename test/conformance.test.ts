@@ -53,7 +53,7 @@ const SYNTAX: Record<string, Syntax> = {
 };
 
 /** The allow and deny rules an adapter emits for a headless call, from its flags. */
-const rulesOf = (id: string, _adapter: HarnessAdapter, _o: Parameters<HarnessAdapter['headless']>[1], args: string[]): { allow: string[]; deny: string[] } => {
+const rulesOf = (id: string, args: string[]): { allow: string[]; deny: string[] } => {
   const syn = SYNTAX[id]!;
   return { allow: list(flagValue(args, syn.allowFlag)), deny: list(flagValue(args, syn.denyFlag)) };
 };
@@ -202,20 +202,20 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
       const mode = h.args.indexOf('--permission-mode');
       if (mode >= 0) expect(FORBIDDEN_MODE_VALUES).not.toContain(h.args[mode + 1]);
       // also the single comma-joined rule strings
-      expect(rulesOf(id, adapter, opts, h.args).allow.join(',')).not.toMatch(/--(bare|yolo|dangerously|allow-all)/);
+      expect(rulesOf(id, h.args).allow.join(',')).not.toMatch(/--(bare|yolo|dangerously|allow-all)/);
     });
     it('always denies the shared dangerous commands, in the adapter syntax', () => {
-      const deny = rulesOf(id, adapter, opts, h.args).deny;
+      const deny = rulesOf(id, h.args).deny;
       for (const c of SHARED_DENIED) expect(deny, c).toContain(syn.wrap(c));
       // also without optional inputs
       const bareOpts = { cwd: '/x', advisorEnabled: false };
       const bare = adapter.headless('p', bareOpts);
-      const deny2 = rulesOf(id, adapter, bareOpts, bare.args).deny;
+      const deny2 = rulesOf(id, bare.args).deny;
       for (const c of SHARED_DENIED) expect(deny2, c).toContain(syn.wrap(c));
     });
     it('never allows a blanket git/gh/shell entry', () => {
       for (const o of [opts, { cwd: '/x', advisorEnabled: true }]) {
-        const allow = rulesOf(id, adapter, o, adapter.headless('p', o).args).allow;
+        const allow = rulesOf(id, adapter.headless('p', o).args).allow;
         for (const r of allow) {
           expect(['*', 'Bash', 'shell', 'Bash(*)', 'shell(*)'], r).not.toContain(r);
           const inner = syn.unwrap(r);
@@ -439,7 +439,7 @@ describe('(g) skills never instruct a command an adapter denies (deadlock guard)
     const syn = SYNTAX[id]!;
     const adapter = getAdapter(id);
     const o = { cwd: '/x', advisorEnabled: true };
-    const deny = rulesOf(id, adapter, o, adapter.headless('p', o).args).deny;
+    const deny = rulesOf(id, adapter.headless('p', o).args).deny;
     return deny
       .map((r) => syn.unwrap(r))
       .filter((x): x is string => x !== null)
