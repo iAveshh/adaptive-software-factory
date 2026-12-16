@@ -45,18 +45,18 @@ Every test that calls a model now needs its key stored again first.
 | What | Needed to test it |
 |---|---|
 | Copilot, every sign-in (Task 9, steps 2 and 3) | a Copilot licence |
-| OpenCode `openai-compatible` and `openrouter-key` (Task 8, step 5; row 0.12) | OpenRouter credit |
-| OpenCode scenarios g, h, i, j, k1, k2 (`acceptance/phase1c.md`) | the Anthropic key; model cost |
-| OpenCode step 0 rows 0.6, 0.7 and 0.14 | 0.6: a machine with sudo; 0.14: `opencode-key` or `copilot-licence` credentials |
+| OpenCode `openai-compatible` and `openrouter-key` (Task 8, step 5; row 0.12) | no longer applies: OpenCode support removed (2026-12-16) |
+| OpenCode scenarios g, h, i, j, k1, k2 (`acceptance/phase1c.md`) | no longer applies: OpenCode support removed (2026-12-16) |
+| OpenCode step 0 rows 0.6, 0.7 and 0.14 | no longer applies: OpenCode support removed (2026-12-16) |
 | Claude Code scenario h: a person removes and re-adds the label | the owner |
 | Claude Code on `openrouter-key` past the first stages (it stopped in `build`) | OpenRouter credit |
 | Claude Code step 0 rows with no result (0.iii, 0.iv, 0.v, 0.vii, 0.viii, 0.xi to 0.xv, 0.xxi) or a partial one (0.ix, 0.xvii, 0.xix) in `acceptance/phase1-results.md` | scratch runs; OpenRouter credit for 0.xvii |
 | Weekly `health` job (Task 5, step 5) | a scheduled run from GitHub; cause of none being created is unknown, GitHub Support could say |
 | The config step refusing a workflow installed for other commands (only the passing case ran on GitHub) | a scratch change on a test repository |
 | Installer: default branch read from `origin`, and its `.prettierignore` block on its own | a fresh install on another repository |
-| D11 fix on OpenCode (its test repository runs the factory as of a973129) | re-install, then one run |
+| D11 fix on OpenCode (its test repository runs the factory as of a973129) | no longer applies: OpenCode support removed (2026-12-16) |
 | Local runs row L7: whether a change labelled `factory:local` gets an empty credential in the CI agent step | a CI agent configured with its secret. Deferred 2026-12-16 (trial PR 29 closed): the trial repository's stored `ANTHROPIC_API_KEY` is real, so turning on a CI agent there would spend API credit on any non-local change |
-| Local runs on Copilot or OpenCode, including OpenCode's push denial (`oc-config-content`) | a licence or key, and a local install of that CLI |
+| Local runs on Copilot (OpenCode, with its push denial `oc-config-content`: no longer applies: OpenCode support removed (2026-12-16)) | a licence, and a local install of the Copilot CLI |
 | Documentation standard with Jira configured | a trial ticket with `jira.projectKey` set (without Jira: done, issues 23 and 24 on 2026-12-15) |
 | Status app: element-by-element checks of the board and chips cards (rows, timers, agent line, toasts, recently merged), light and dark, after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | the owner, with a change moving while a card is open; each host once |
 | The full test suite in one go | `test/workflow-exec-pipeline.test.ts` alone takes over an hour on this machine (56 tests passed, 0 failed, before a 40-minute cut-off, on `main` too); split it or give it its own time limit |
@@ -65,7 +65,7 @@ Every test that calls a model now needs its key stored again first.
 
 | Item | State |
 |---|---|
-| D7: a mistyped OpenCode rule is ignored silently | fixed offline (2026-12-16, merged): `opencode debug config` must load every generated rule with no WARN before the agent runs (CI setup and local runs); the output shape is assumed, so run it once against a real OpenCode before a client install |
+| D7: a mistyped OpenCode rule is ignored silently | no longer applies: OpenCode support removed (2026-12-16). The `opencode-selftest` command and its fix (merged 2026-12-16) were removed with it; so were the parked D7 minors (the self-test's unblanked "not a deny" text, the policies-order gap) |
 | T11: the evidence scrubber blanks an ordinary sentence naming "Authorization" | won't fix (2026-12-15): narrowing the rule let real credential shapes through; over-redacting only costs a reworded sentence |
 | T13: the ticket stays open after its pull request is merged | fixed by the documentation standard (`Closes #n`); seen closing issues 23, 24, 30 and 32 |
 | T14: the agent cannot run a client's formatter | open; allowing it widens what the agent may run, owner decides |
@@ -105,7 +105,7 @@ Order proposed after a review on 2026-12-14; the owner had items 1 to 4 done in 
 | 12 | Trunk-based practices: enforce the pull-request size flag from the documentation standard (item 9) | warning shown in every factory pull request (ea6e30f); not a hard block |
 | 13 | Trunk-based option: post-merge deploys behind feature flags, for clients who want full trunk-based delivery (Phase 1 deploys the pull-request branch before merge) | later, not designed |
 
-D7 (a mistyped OpenCode rule is ignored silently) comes before any OpenCode install at a client.
+D7 (a mistyped OpenCode rule is ignored silently): no longer applies: OpenCode support removed (2026-12-16).
 
 Not adopted: shared sessions from Slack or the web (needs a hosted service, which the 2026-12-09 design rules out). Already there: one agent per task, named people at the gates, automated checks.
 
@@ -126,7 +126,7 @@ Not adopted: shared sessions from Slack or the web (needs a hosted service, whic
 | 4, 5 | Anthropic key (already a secret on the test repo); one full Haiku ticket cost about $0.09 | nothing to do |
 | 6 | Claude subscription and `claude setup-token` | row 0.xviii stays open |
 | 7 | a public throwaway repository, or a paid GitHub plan | `environment` mode stays untested |
-| 8 | Anthropic key; OpenRouter credit for `openai-compatible` | OpenCode stays unverified |
+| 8 | Anthropic key; OpenRouter credit for `openai-compatible` | no longer applies: OpenCode support removed (2026-12-16) |
 | 9 | a Copilot licence (personal or organisation) | Copilot stays unverified |
 
 ## Review Focus
@@ -195,13 +195,15 @@ Record in `acceptance/phase1-results.md`.
 
 ### Task 8: OpenCode
 
+_No longer applies: OpenCode support removed (2026-12-16); the open steps below are not run._
+
 **Files:** `src/harness/opencode.ts`, `test/harness-opencode.test.ts`, `acceptance/phase1c-results.md`.
 
 - [x] **Step 1:** In an empty scratch directory, `npm view @opencode/cli version`, install that exact version locally (rows `oc-npm-pkg`), record `opencode run --help`. If the package or `run --format json` does not exist, stop and report before changing the adapter.
-- [ ] **Step 2:** Run `acceptance/phase1c.md` all of step 0 (rows 0.1 to 0.16) with the owner's key exported in that shell only. Add one control: a config with a misspelled key must be rejected or warned about, not silently ignored. _Partial: run against a local mock model, not the owner's key. Open: row 0.6 (not testable without sudo), 0.7 (partly), 0.14 (no credentials), the OpenRouter half of 0.12._
+- [ ] **Step 2:** Run `acceptance/phase1c.md` all of step 0 (rows 0.1 to 0.16) with the owner's key exported in that shell only. Add one control: a config with a misspelled key must be rejected or warned about, not silently ignored. _Partial: run against a local mock model, not the owner's key. Open: row 0.6 (not testable without sudo), 0.7 (partly), 0.14 (no credentials), the OpenRouter half of 0.12. No longer applies: OpenCode support removed (2026-12-16)._
 - [x] **Step 3:** Apply the mismatch rule to every failed row. A failed deny row (0.2, 0.3, 0.5) blocks Step 4 until fixed.
 - [x] **Step 4:** New private repo `factory-acceptance-opencode`, `anthropic-key`, model `anthropic/claude-haiku-5-5`: scenarios a to e. Record; commit. _Step a Partial, b to f Pass._
-- [ ] **Step 5:** Same repo, `openai-compatible` with `baseUrl: https://openrouter.ai/api/v1` and secret `LLM_API_KEY`: one ticket to `await-spec-approval`. Delete the secret afterwards. _Not run: OpenRouter credit ran out._
+- [ ] **Step 5:** Same repo, `openai-compatible` with `baseUrl: https://openrouter.ai/api/v1` and secret `LLM_API_KEY`: one ticket to `await-spec-approval`. Delete the secret afterwards. _Not run: OpenRouter credit ran out. No longer applies: OpenCode support removed (2026-12-16)._
 
 ### Task 9: Copilot
 
@@ -221,4 +223,4 @@ Record in `acceptance/phase1-results.md`.
 
 ## Not in this plan
 
-Plans 3 (local runs) and 4 (fallback, second-person approval); `opencode-key` and `copilot-licence` on OpenCode (until row `oc-credential-vars` finds the variables, which would be its own change); the parked trim-before-scrub redaction gap (fixed afterwards in 9aa59bc; see Status above).
+Plans 3 (local runs) and 4 (fallback, second-person approval); `opencode-key` and `copilot-licence` on OpenCode (no longer applies: OpenCode support removed (2026-12-16)); the parked trim-before-scrub redaction gap (fixed afterwards in 9aa59bc; see Status above).

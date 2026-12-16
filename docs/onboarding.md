@@ -26,10 +26,10 @@ The harness (which agent runs) and the sign-in (who pays) are set in `factory.ya
 
 ```yaml
 agents:                        # exactly one entry
-  - harness: claude-code       # claude-code | copilot | opencode
+  - harness: claude-code       # claude-code | copilot
     auth: anthropic-key        # see the table
     # model: <model id>        # optional unless the table says required
-    # version: "1.2.3"         # required for copilot and opencode; ignored for claude-code
+    # version: "1.2.3"         # required for copilot; ignored for claude-code
 ```
 
 | `auth` | Harness | Repository secret | How to create the credential | Also needed |
@@ -40,14 +40,11 @@ agents:                        # exactly one entry
 | `openrouter-key` | `copilot` | `OPENROUTER_API_KEY` | an OpenRouter API key | `model` required |
 | `openai-compatible` | `copilot` | the name you give in `secret` | a key of your endpoint | `baseUrl` (https), `secret` and `model` required |
 | `copilot-licence` (default for `copilot`) | `copilot` | `COPILOT_GITHUB_TOKEN` | a fine-grained personal access token with ONLY the account permission "Copilot Requests" and no repository permissions (classic `ghp_` tokens do not work) | |
-| `anthropic-key` | `opencode` | `ANTHROPIC_API_KEY` | an API key with a low limit from the Anthropic Console | `model` required, starting `anthropic/`; `version` required |
-| `openrouter-key` | `opencode` | `OPENROUTER_API_KEY` | an OpenRouter API key | `model` required, starting `openrouter/`; `version` required |
-| `openai-compatible` | `opencode` | the name you give in `secret` | a key of your endpoint | `baseUrl` (https), `secret` and a bare `model` (no `/`) required; `version` required |
 | `copilot-org` | `copilot` | none | the job's own token; the workflow adds `copilot-requests: write` | an organisation repository whose organisation Copilot policy allows Copilot CLI billed to the organisation |
 
 Store a secret with `gh secret set <NAME> --repo <owner>/<repo>` (it prompts for the value; do not put the value on the command line). The install prints the exact secret name as a `next:` line. The workflow refuses to start the agent while that secret is empty.
 
-Against a real provider these have run: `anthropic-key` and `claude-licence` (spec stage only) with Claude Code, `openrouter-key` with Claude Code (early stages only) and `anthropic-key` with OpenCode (`acceptance/phase1-results.md`, `acceptance/phase1c-results.md`). Each is written from vendor documentation; the checks are rows in `acceptance/phase1.md`, `acceptance/phase1b.md` and `acceptance/phase1c.md`.
+Against a real provider these have run: `anthropic-key` and `claude-licence` (spec stage only) with Claude Code, `openrouter-key` with Claude Code (early stages only) (`acceptance/phase1-results.md`). Each is written from vendor documentation; the checks are rows in `acceptance/phase1.md` and `acceptance/phase1b.md`.
 
 **Shared-licence warning.** `claude-licence` and `copilot-licence` are one person's licence paying for every run on the repository, whoever opened the ticket. On a repository more than one person uses, prefer an organisation credential (an API key or `copilot-org`), and check that the licence terms allow this use. On your own repository it is your choice. The install warns for both.
 
@@ -57,7 +54,7 @@ Against a real provider these have run: `anthropic-key` and `claude-licence` (sp
 
 **Changing the sign-in.** The workflow fixes the sign-in when it is installed. After any change to `agents` (or `harness` / `harnessVersion`) in `factory.yaml` (harness, `auth`, `model`, `version`, `baseUrl` or `secret`), re-run the install and commit the workflow. Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
 
-**Not supported on OpenCode yet:** `opencode-key` (an OpenCode account key) and `copilot-licence`. The OpenCode docs name no environment variable that carries either credential into `opencode run` (only an interactive `/connect` login), so the adapter refuses them instead of guessing (`oc-credential-vars`, `acceptance/phase1c.md` 0.14).
+**OpenCode is not supported.** Its support was removed on 2026-12-16 (`docs/decisions.md`). A `factory.yaml` that names `opencode` (as `harness`, in `agents` or in `localHarnesses`) fails with "OpenCode support was removed (2026-12-16); use claude-code or copilot".
 
 Not built: running a stage on your own machine, and a fallback to a second `agents` entry.
 
@@ -89,9 +86,9 @@ git -C <client-repo> status            # a clean checkout on a new branch, e.g. 
 node dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>
 ```
 
-`--auth <kind>` and `--model <id>` choose the sign-in the new `factory.yaml` is written with (default: `anthropic-key` for `claude-code` and `opencode`, `copilot-licence` for `copilot`). They only apply when the file is created: an existing `factory.yaml` is never modified, and a flag that differs from it is refused. To change the sign-in later, edit `factory.yaml`, then re-run the install so the workflow is rendered again (the workflow refuses to run the agent until you do; see "Sign-in options"). If the install reports the workflow as `skipped` because of local edits, merge it by hand or use `--force`.
+`--auth <kind>` and `--model <id>` choose the sign-in the new `factory.yaml` is written with (default: `anthropic-key` for `claude-code`, `copilot-licence` for `copilot`). They only apply when the file is created: an existing `factory.yaml` is never modified, and a flag that differs from it is refused. To change the sign-in later, edit `factory.yaml`, then re-run the install so the workflow is rendered again (the workflow refuses to run the agent until you do; see "Sign-in options"). If the install reports the workflow as `skipped` because of local edits, merge it by hand or use `--force`.
 
-`openai-compatible` cannot be scaffolded. Run the install with `--harness copilot` (OpenCode supports it too, see "Sign-in options", but that sign-in has run only with a local mock model) and without `--auth`, replace the `agents` entry in `factory.yaml` by hand, then re-run the install with `--harness copilot`:
+`openai-compatible` cannot be scaffolded. Run the install with `--harness copilot` and without `--auth`, replace the `agents` entry in `factory.yaml` by hand, then re-run the install with `--harness copilot`:
 
 ```yaml
 agents:
@@ -126,14 +123,13 @@ What it does:
    - No path-scoped write deny: the `write` permission cannot be limited to paths, so the agent can attempt to write `.git`, workflows or CODEOWNERS. The workflow guard (protected-path check before and after, chmod lock, rewind) is the only enforcement; keep CODEOWNERS and branch protection on. The Copilot customisation paths (`.github/skills`, `.github/agents`, `.github/hooks`, `.github/copilot`, `.github/instructions`, `.github/mcp.json`, `.mcp.json`, `.agents`) are protected for every harness for the same reason.
    - No native advisor: checkpoints go straight to the `reviewer` subagent (`--source reviewer-subagent`).
 
-## Using OpenCode
+## Moving off OpenCode
 
-`--harness opencode` installs the OpenCode adapter (sign-ins: see "Sign-in options"; research and open items: `docs/harness-research/opencode.md`; every open assumption is a step-0 row in `acceptance/phase1c.md`). With OpenCode 2.5.1 and `anthropic-key` it has taken one ticket to a sandbox deploy on GitHub (`acceptance/phase1c-results.md`); the failure, tamper and high-tier scenarios have not run: do not onboard a real client before the rest of that runbook is executed and recorded.
+OpenCode support was removed on 2026-12-16. For a repository installed with OpenCode:
 
-1. **Install with a model.** `node dist/factory.mjs install --harness opencode --model anthropic/<model> --target <repo> --client "<name>"`. `--model` is required; without it the install stops. The default sign-in is `anthropic-key`: store `ANTHROPIC_API_KEY` as the repository secret.
-2. **Pin the CLI version.** The installer writes `version: "TODO-pin-the-version"` under `agents` in `factory.yaml` and prints a warning. Replace it with the exact OpenCode V2 version you tested, then re-run the install to re-render the workflow. Until then `validate-config` fails and the workflow would install `@opencode/cli@0.0.0`.
-3. **Files.** `.opencode/skills/<name>/SKILL.md`, `.opencode/agents/reviewer.md`, `opencode.json` (the limits: deny first, then narrow allows, then denies; protected like `factory.yaml`) and the `AGENTS.md` block. In CI the setup step also writes the same configuration to `/etc/opencode/opencode.json` with `sudo` and `{"update":"disable"}` to `~/.config/opencode/opencode.json`. OpenCode merges its config files: a repository's `opencode.json` or `.opencode/agents/*.md` could re-allow what the permissions deny, and the `/etc` file, documented as the highest precedence, is probably the lowest for permissions (`oc-managed-dir`, `acceptance/phase1c.md` row 0.6). Only the `policies` bind; the protected-path guard, which refuses to run when those files differ from the default branch and rewinds an agent's change to them, is the enforcement and must not be relaxed.
-4. **Limits to accept.** No hooks (checkpoints rest on the skills' `checkpoint check` calls and the workflow guard, as for Copilot); no cost figure (`cost.json` is `{"costUsd":0,"reported":false}`); no advisor (checkpoints use the `reviewer` subagent); a `>` in a shell command is refused unless it is inside the last quoted argument of a commit message, PR comment or checkpoint summary (the agent rewords or uses `--body-file` with a file under `factory-work/`). A commit whose `Co-Authored-By: Name <email>` trailer (or any other `>`) sits in a second `-m` (`git commit -m "title" -m "Co-Authored-By: ..."`) is refused, because a `>` is allowed only in the final quoted argument and that command has two: put the whole message, trailer included, in one `-m "..."` (newlines are fine) or use `git commit -F <file>`; the core skills only say "commit with `git commit` using the message from the plan" and never instruct the two-`-m` form. The model must be in the bundled model catalog of the pinned OpenCode version, because the workflow turns the catalog download off (`OPENCODE_DISABLE_MODELS_FETCH=1`) and names the model with `--model`: an id missing from that catalog fails the run with `provider.no-route` (observed on 2.5.1 with the network cut, for a made-up id; a real model newer than the pinned version is expected to fail the same way). Check with `opencode models` at the pinned version; pick a newer model by pinning a newer OpenCode. V2 only; `opencode-key` and `copilot-licence` not supported (above). Use ephemeral runners.
+1. In `factory.yaml` on a branch, replace the `opencode` entry of `agents` (and any `opencode` in `localHarnesses`) with `claude-code` or `copilot` (see "Sign-in options"), and set the matching repository secret.
+2. Re-run the install with the new `--harness` and commit the workflow. Until `factory.yaml` stops naming OpenCode, the install, `validate-config` and the workflow's config step fail with the removal message.
+3. The install leaves `opencode.json`, `opencode.jsonc` and `.opencode/` in place and warns about them: the factory no longer writes, updates or uses them. They stay protected, so the agent cannot change them. Delete them in a reviewed pull request once no member runs OpenCode locally.
 
 **Reserved folder.** The factory uses `factory-work/` at the repository root for each run's temporary files. The client repository must not track anything under that name.
 
@@ -147,7 +143,7 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 - `deploy.approval`: `environment` (default) or `label`; see "Deploy approval".
 - `deploy.command`: the scaffold's `echo "TODO..." && exit 1` fails loudly on purpose. Replace it with the real deploy command; set `deploy.environment` to the environment from the prerequisites.
 - `tiers.rules`: paths and labels that raise the risk tier (`low`, `medium`, `high`; default `medium`).
-- `agents`: see "Sign-in options"; for `copilot` and `opencode` also `version` (see "Using Copilot" and "Using OpenCode").
+- `agents`: see "Sign-in options"; for `copilot` also `version` (see "Using Copilot").
 - `jira.projectKey` (optional, e.g. `ABC`): requires a Jira ticket id on tickets, specs and pull requests (see "The documentation standard"). Re-run the install after setting it, so the ticket form gets the Jira field.
 - Leave `thirdParty` as installed; it records the bill of materials shipped.
 
@@ -219,7 +215,7 @@ If a run changes a protected path (`.factory`, `.claude`, workflows, `factory.ya
 
 ## Local runs
 
-A member can run the agent stages on their own machine with their own signed-in `claude`, `copilot` or `opencode`. CI then holds no model credential for that change. It checks the result and does the trusted parts: the tests, the evidence, the deploy.
+A member can run the agent stages on their own machine with their own signed-in `claude` or `copilot`. CI then holds no model credential for that change. It checks the result and does the trusted parts: the tests, the evidence, the deploy.
 
 ### Set up
 
@@ -229,7 +225,7 @@ In `factory.yaml` on the default branch, list the harnesses members may use:
 localHarnesses: [claude-code]
 ```
 
-Allowed values: `claude-code`, `copilot`, `opencode`. The first one is the default for `factory run`. A team with no model credential in GitHub sets `agents: []` and lists at least one local harness. Then every change is run locally: CI never starts an agent. Re-run the factory install after changing `agents`.
+Allowed values: `claude-code`, `copilot`. The first one is the default for `factory run`. A team with no model credential in GitHub sets `agents: []` and lists at least one local harness. Then every change is run locally: CI never starts an agent. Re-run the factory install after changing `agents`.
 
 `localModel` sets the model local runs use, for example `localModel: claude-haiku-5-5`. Without it (and without a `model` on an `agents` entry for the same harness) the harness runs with your own default model, which may be an expensive one for every stage. Set a small model to save licence usage. `factory run --model <id>` overrides it for one run. Order: `--model`, then `localModel`, then the `model` of the `agents` entry for the same harness, then the harness's default. The model is recorded in `meta.json` (`localRun.model`). Create the label once: `gh label create factory:local --repo <owner>/<repo>`. Run `node .factory/factory.mjs validate-config` to check the file.
 
@@ -239,7 +235,7 @@ In a checkout of the repository, on a current copy of the default branch:
 
 ```
 node .factory/factory.mjs run --issue 12
-node .factory/factory.mjs run issue-12 --harness opencode --timeout 45 --keep
+node .factory/factory.mjs run issue-12 --harness copilot --timeout 45 --keep
 node .factory/factory.mjs run --issue 12 --model claude-haiku-5-5
 ```
 
@@ -263,8 +259,6 @@ Moving a change between CI and local makes the earlier spec and plan approvals s
 
 The agent's own tool rules deny `gh` and `git push`; the factory pushes, as you. `GH_TOKEN`, `GITHUB_TOKEN` and the enterprise tokens are removed from the agent's environment. These rules do not contain code the agent writes and then runs through an allowed command (your test command, for example): that code runs as you, with your `gh` login and git credentials (see Limits).
 
-With OpenCode, the run stops before the agent starts when `opencode debug config` does not show every rule the factory generated, or logs a warning (a mistyped rule would otherwise be dropped silently).
-
 After the run the factory pushes nothing, and keeps the worktree, when:
 
 - a protected path changed (committed or not);
@@ -286,7 +280,6 @@ CI never rewinds a local change, because every commit on its branch is a person'
 - The "no `gh`, no push" rules bind only the agent's own tool calls (its harness permission rules). The project commands it may run (`stack.testCommand` and the others) run code the agent wrote, as you, with your git credentials and your `gh` login. That code can push, and it can call `gh` to add `factory:spec-approved`, `factory:plan-approved` or `factory:deploy-approved` as you, and CI counts those labels because you have write access. A container does not help: `factory run` itself needs `gh` and git credentials inside it. For the low and medium tiers the gates of a locally run change then rest on you alone. Teams using local runs should set `deploy.approval: environment` (the protected environment's required reviewers approve the deploy, not a label) and keep a second reviewer for the high tier (required already).
 - Claude Code local runs load only the repository's project settings (`--setting-sources project`) and no MCP server (`--strict-mcp-config`), so your user-level allow rules, hooks and MCP servers do not apply. Both flags are in `claude --help` of 2.1.319, the pinned version. Before a run, `factory run` reads `claude --help` and stops with a clear message if either flag is not listed (update Claude Code); nothing is pushed. An `apiKeyHelper` in your user settings is not loaded either: sign in with `claude` itself.
 - The factory compares your git directory's `hooks/` and `info/` before and after the run and refuses when they changed. It cannot see what code the agent ran changed elsewhere on your machine (your shell profile, other repositories).
-- OpenCode: the push denial in local mode relies on `OPENCODE_CONFIG_CONTENT` (UNVERIFIED, `oc-config-content`). When OpenCode is also the CI agent, its installed `opencode.json` allows push. A push to a branch other than `factory/<id>` is not caught.
 - With `auth: copilot-org`, the job-level `copilot-requests` permission still applies to local changes.
 - A person with write access can still forge records that look like CI's. This limit existed before local runs.
 - Claude shows no live progress during a local run. The output appears when it finishes.

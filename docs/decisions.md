@@ -96,3 +96,17 @@ Build rulings:
 - The await-deploy-approval comment is posted per code and verification time, not once per change. Cost: more comments.
 - `environment` mode refuses unless required reviewers are confirmed (`deploy-gate`), and the environment the job was rendered with must equal `deploy.environment`. Cost: plans without reviewers must opt into `label`; a rename needs a re-install; if the job token cannot read the rules (unverified), every deploy in this mode is refused.
 
+
+## OpenCode support removed (2026-12-16)
+
+Owner decision:
+
+- The factory no longer supports OpenCode, in CI or in local runs. Only Claude Code and Copilot remain; Cursor stays deferred. Reason: the OpenCode CI workflow had reached 495 KB of GitHub's 500 KB limit (Claude Code and Copilot were at about 376 KB), and the owner chose to drop OpenCode rather than shrink it. Cost if wrong: re-adding an adapter, its self-test (D7) and its runbook later; the code is in git history before this change.
+
+Build rulings:
+
+- A `factory.yaml` that names `opencode` (as `harness`, in `agents` or in `localHarnesses`), `install --harness opencode` and `factory run --harness opencode` fail with "OpenCode support was removed (2026-12-16); use claude-code or copilot", not a list of allowed values. Cost: none.
+- `.opencode/`, `opencode.json` and `opencode.jsonc` stay protected (workflow guard, local run, CODEOWNERS), because a member may still have OpenCode installed locally and it would read them. Cost: none.
+- The install neither updates nor deletes those files over an earlier OpenCode install: it warns, and a person deletes them in a reviewed commit. They may hold a client's own changes. Cost: a stale file until someone deletes it.
+- Kept although OpenCode added them, because Claude Code and Copilot also pass through them: the `factory-work/` folder, the credential redaction by `FACTORY_CREDENTIAL_ENV`, and the agent action report's `tool_use`/`part` reading (Copilot's output schema is unverified, `cp-jsonl-schema`). Removed: the output check's retry exemption, which only OpenCode's adapter used. The Claude Code and Copilot workflows render byte for byte as before.
+- History stays: `docs/harness-research/opencode.md`, `acceptance/phase1c.md` (rows marked "removed with OpenCode support") and `acceptance/phase1c-results.md`.

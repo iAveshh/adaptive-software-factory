@@ -1,5 +1,7 @@
 # Phase 1c (OpenCode) acceptance results
 
+OpenCode support was removed on 2026-12-16 (docs/decisions.md).
+
 **NOT YET EXECUTED in full.** Follow `acceptance/phase1c.md`. Steps a to f ran once on 2026-12-13 with a real model (below); steps g to k2 have not run and their rows stay empty. The prerequisites are not ticked: there is no branch protection (the plan of this account refuses it on a private repository). Step 0 was run once in the build environment, against OpenCode 2.5.1 with a LOCAL MOCK MODEL (no real model, no real API key, no CI, no sudo); its rows record what that showed, each marked "local mock model, 2.5.1". Rows the probe could not test say NOT TESTABLE and stay open for the owner's run with a real key.
 
 Run date: 2026-12-13  Executed by: the agent on the owner's instructions (each approval label was added with the owner's account after the owner said so)  Repository: `iAveshh/factory-acceptance-opencode` (private)  Factory version: 1.0.0, commits 4d25b2d to a973129  OpenCode CLI version (`agents[0].version`): 2.5.1  Model: `anthropic/claude-haiku-5-5`, sign-in `anthropic-key`, `deploy.approval: label`

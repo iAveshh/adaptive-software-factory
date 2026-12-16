@@ -1,5 +1,7 @@
 # OpenCode: what the official documentation says
 
+OpenCode support was removed on 2026-12-16 (docs/decisions.md).
+
 Retrieved 2026-12-11 from opencode.ai/docs (pages: index, cli, config, permissions, policies, providers, rules, skills,
 agents, github). Only what the pages state is recorded; "not documented" means the page read did not say. What a probe of
 OpenCode 2.5.1 with a local mock model then showed (2026-12-13; no real model, no CI) is in "Observed on 2.5.1" below and

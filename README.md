@@ -12,8 +12,8 @@ Early. Read this before relying on it.
 
 - **Run on real GitHub:** with Claude Code and the `label` deploy approval, tickets went from spec to a sandbox deploy. The protected-environment approval was seen once, on a public repository.
 - **Trial on a real app:** on a public copy of an existing project, with branch protection and its own CI, two tickets went from issue to merge. The first needed several fixes to the factory; the second needed none. Open findings: [`acceptance/trial-install-results.md`](acceptance/trial-install-results.md).
-- **Sign-ins tried for real:** `anthropic-key` with Claude Code and with OpenCode; `claude-licence` (spec stage only) and `openrouter-key` (that run stopped part-way when the credit ran out) with Claude Code. No other sign-in, and nothing on Copilot, has run against a real provider.
-- **OpenCode:** one ticket has gone from issue to sandbox deploy (2.5.1); the failure, tamper and high-tier scenarios have not run with it.
+- **Sign-ins tried for real:** `anthropic-key` with Claude Code; `claude-licence` (spec stage only) and `openrouter-key` (that run stopped part-way when the credit ran out) with Claude Code. No other sign-in, and nothing on Copilot, has run against a real provider.
+- **OpenCode is no longer supported** (removed 2026-12-16; see [`docs/decisions.md`](docs/decisions.md)). Use Claude Code or Copilot.
 - **Everything else is tested against stand-ins** for GitHub and the agent tools. That proves the factory behaves as designed, not that real tools behave as assumed.
 - **Not yet exercised for real:** Copilot and the weekly `health` job (GitHub started no scheduled run). The rewind of a protected-file change has been seen once, with an outside push standing in for the agent.
 
@@ -59,8 +59,7 @@ Every change gets a tier from the paths it touches and its labels. The agent can
 | `factory.yaml` | your settings (written once, never overwritten) |
 | `.factory/factory.mjs` | the factory tool, a single file |
 | `.github/workflows/factory.yml` | the generated workflow |
-| `.claude/`, `.github/skills` and `.github/agents`, or `.opencode/` | the stage instructions and reviewer, for Claude Code, Copilot or OpenCode |
-| `opencode.json` | OpenCode only: the agent's permissions |
+| `.claude/`, or `.github/skills` and `.github/agents` | the stage instructions and reviewer, for Claude Code or Copilot |
 | `.github/ISSUE_TEMPLATE/factory-change.yml` | the ticket form (Jira field only when `jira` is set) |
 | `AGENTS.md`, `.github/CODEOWNERS` | a managed block is added; your own content is kept (`CODEOWNERS` only with `--owner`) |
 | `CLAUDE.md` (Claude Code) or `.github/copilot-instructions.md` (Copilot) | one line pointing at `AGENTS.md` is added; your own content is kept |
@@ -97,7 +96,7 @@ node dist/factory.mjs install \
   --owner @your-username
 ```
 
-Add `--model <model-id>` to choose the model (a small model keeps trial runs cheap). For Copilot use `--harness copilot`. For OpenCode use `--harness opencode --model anthropic/<model-id>` (the model is required).
+Add `--model <model-id>` to choose the model (a small model keeps trial runs cheap). For Copilot use `--harness copilot`.
 
 ### 3. Fill in `factory.yaml`
 
@@ -186,11 +185,8 @@ tiers:
 | `openai-compatible` | Copilot CLI | the name you set in `secret` | needs `baseUrl`, `secret`, `model` |
 | `copilot-licence` | Copilot CLI | `COPILOT_GITHUB_TOKEN` | token with only "Copilot Requests" |
 | `copilot-org` | Copilot CLI | none | billed to the organisation |
-| `anthropic-key` | OpenCode | `ANTHROPIC_API_KEY` | `model` must be an `anthropic/...` id |
-| `openrouter-key` | OpenCode | `OPENROUTER_API_KEY` | `model` must be an `openrouter/...` id |
-| `openai-compatible` | OpenCode | the name you set in `secret` | needs `baseUrl`, `secret`, `model` (no `/`) |
 
-Copilot and OpenCode also need `version` (the exact CLI version you tested). Of the OpenCode sign-ins only `anthropic-key` has run for real. After changing the agent or sign-in, run the install again and commit the workflow.
+Copilot also needs `version` (the exact CLI version you tested). After changing the agent or sign-in, run the install again and commit the workflow.
 
 A personal licence token stored as a repository secret pays for **every** run on that repository, whoever opened the ticket. For a team, use an API key or `copilot-org`.
 
@@ -247,12 +243,12 @@ These behaviours are covered by the offline tests. Only some have been seen on r
 
 ## What it does not do
 
-- **OpenCode is barely proven:** one ticket has run on it, and `opencode-key` and `copilot-licence` are not supported on it.
+- **No OpenCode:** its support was removed on 2026-12-16. A `factory.yaml` that still names it fails with "OpenCode support was removed (2026-12-16); use claude-code or copilot". Files an earlier install wrote (`opencode.json`, `.opencode/`) stay in place and stay protected; the install warns about them, and you delete them in a reviewed commit.
 - **Not built yet:** running a stage on your own machine with your own login, falling back to a second agent, and requiring a second person to approve. An [approved design](docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md) covers these.
 - **Deferred:** Cursor.
 - **GitHub only.** No GitLab, Bitbucket or Azure DevOps.
 - **No production release flow.** It deploys the pull request branch to a staging or sandbox environment before merge. Do not point it at production.
-- **No cost figure on Copilot or OpenCode**: none is reported.
+- **No cost figure on Copilot**: none is reported.
 - **No self-improvement loop yet** (planned as a later phase).
 
 ## Security model and limits
@@ -268,7 +264,6 @@ So:
 - Use **ephemeral runners** only.
 - **Read the diff** before approving, especially without branch protection or environment reviewers.
 - Copilot offers **weaker** restrictions on the agent than Claude Code.
-- OpenCode's restrictions were probed on 2.5.1 with a stand-in model; one real ticket has run under them. It gets no hooks and no advisor.
 - With OpenRouter or another third-party endpoint, the job's GitHub token can reach that provider if the agent prints it.
 - Local runs (`factory run`): the agent's `gh` and push denials bind only its own tool calls. Code it writes and runs through an allowed command runs with the member's `gh` login and git credentials, and can add approval labels as the member; a container does not change that. Low and medium tiers then rest on the member alone: use `deploy.approval: environment`, and a second reviewer for the high tier.
 
