@@ -13,6 +13,7 @@ import { claudeCodeAdapter, CLAUDE_CODE_VERSION } from '../src/harness/claude-co
 import type { HarnessAdapter } from '../src/harness/types.js';
 import { PINNED_ACTIONS, renderWorkflow, stackCommandPrefixes, WORKFLOW_MAX_BYTES } from '../src/ci/workflow.js';
 import { commandsFingerprint, signInFingerprint } from '../src/ci/sign-in.js';
+import { MAX_ITERATIONS } from '../src/ci/script.js';
 import { main } from '../src/cli/main.js';
 
 const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
@@ -1240,6 +1241,8 @@ describe('AI review in the workflow', () => {
     expect(restart['if']).toContain('always()');
     expect(restart['if']).toContain('needs.run.outputs.ai_stage');
     expect(typeof restart['timeout-minutes']).toBe('number');
+    // The default branch is checked out, never the event's ref.
+    expect((restart.steps as Obj[])[0]['with']['ref']).toBe('${{ github.event.repository.default_branch }}');
     const runs = (restart.steps as Obj[]).filter((s) => typeof s['run'] === 'string');
     expect(runs.map((s) => s['id'])).toEqual(['config', 'restart']);
     const step = runs[1]!;
@@ -1248,6 +1251,11 @@ describe('AI review in the workflow', () => {
     expect(step['env']['GH_TOKEN']).toBe('${{ github.token }}');
     expect(step['env']['DEFAULT_BRANCH']).toBe('${{ github.event.repository.default_branch }}');
     expect(step['run']).toContain('--ref "$DEFAULT_BRANCH"');
+    // One constant for the loop and the restart decision.
+    expect(step['run']).toContain(`--max-iterations ${MAX_ITERATIONS}`);
+    expect(runOf(on, 'run', 'harness')).toContain(`for i in ${Array.from({ length: MAX_ITERATIONS }, (_, k) => k + 1).join(' ')}; do`);
+    // The reviewer gets no GitHub token or git credential helper.
+    expect(runOf(on, 'run', 'harness')).toContain('env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_CMD[@]}"');
     for (const [job, j] of Object.entries(on['jobs'] as Obj)) {
       if (job !== 'restart') expect(JSON.stringify(j['permissions'] ?? {}), job).not.toContain('"actions":"write"');
     }

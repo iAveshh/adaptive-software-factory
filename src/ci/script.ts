@@ -14,6 +14,9 @@ import { projectCommandsText, promptText } from '../local/prompt.js';
  */
 const CLI = 'node $RUNNER_TEMP/factory-trusted.mjs';
 
+/** Iterations of the run job's loop; the restart job's `review restart --max-iterations` is the same number. */
+export const MAX_ITERATIONS = 6;
+
 /**
  * Hardened git for every TRUSTED git call. The agent can write .git/config, hooks, info/* and ~/.gitconfig, so a
  * trusted call must not read any of them: no global/system config, no replace refs, no fsmonitor, hooks or ssh
@@ -383,7 +386,7 @@ fi
 export const RESTART_SCRIPT = `set -euo pipefail
 ${TRUSTED_TOOLS}export GH_REPO="$GITHUB_REPOSITORY"
 export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
-${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUTCOME" --iterations-used "$ITERATIONS" --max-iterations 6 --out-of-time "$OUT_OF_TIME" --ref "$DEFAULT_BRANCH" --config "$RUNNER_TEMP/factory.yaml"
+${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUTCOME" --iterations-used "$ITERATIONS" --max-iterations ${MAX_ITERATIONS} --out-of-time "$OUT_OF_TIME" --ref "$DEFAULT_BRANCH" --config "$RUNNER_TEMP/factory.yaml"
 `;
 
 /** The Playwright the reviewer's screenshots use (aiReview.e2e.use: browser), installed outside the repository. UNVERIFIED(pw-version): pick the release the client tested. */
@@ -561,10 +564,20 @@ tree_restore() {
 }
 review_open() {
   local j
+  # The reviewer (and the app) see exactly the PUSHED code: an earlier run's uncommitted or unpushed edits are
+  # discarded first (fail closed), and the record is bound to the CODE SIG of that tip.
+  if ! sync_to_pushed; then
+    comment "Factory stopped: the work tree could not be brought to the code pushed to factory/$ID before the AI review. The reviewer was not run."
+    return 1
+  fi
+  if [ -n "$DISCARDED" ]; then echo "::warning::before the AI review these files not pushed to factory/$ID were discarded: $DISCARDED"; fi
+  TIP_CODE="$(code_sig "$RTIP")" || return 1
   mkdir -p factory-work/review || return 1
   rm -f -- factory-work/review/replies.json factory-work/review/findings.json factory-work/review/e2e.json factory-work/review/e2e.md factory-work/review/e2e-start-findings.json
-  # The reviewer runs no git: the factory writes the diff against the default branch for it.
-  tgit diff --no-color --no-ext-diff --no-renames "$BASE_SHA...HEAD" -- . ':(exclude)factory-evidence' > factory-work/review/diff.patch || return 1
+  # The reviewer runs no git: the factory writes the diff of the pushed tip against the default branch for it.
+  { fgit cat-file -e "$BASE_SHA^{commit}" 2> /dev/null || fetch_base; } || return 1
+  fgit diff --no-color --no-ext-diff --no-renames "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > factory-work/review/diff.patch || return 1
+  fgit diff --name-only --no-renames "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > factory-work/changed-files.txt || return 1
   cp -- factory-work/review/diff.patch "$RD/diff.patch" || return 1
   cp -- factory-work/changed-files.txt "$RD/changed-files.txt" || return 1
   j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG" \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1
@@ -1646,7 +1659,8 @@ ${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]
 ${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then
-    setsid timeout -k 30 "$HARNESS_TIMEOUT" env "\${REVIEW_CMD[@]}" > "$result" &
+    # No GitHub token and no git credential helper reach the reviewer: it never talks to GitHub.
+    setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "\${REVIEW_CMD[@]}" > "$result" &
   else
     setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
   fi
@@ -2048,6 +2062,7 @@ ai_post() {
 ai_wait() {
   local before after
   AI_AGAIN=""
+  local tip
   before="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
   ai_post || return 1
   if [ "$STAGE" = await-ai-review-help ]; then
@@ -2056,21 +2071,15 @@ ai_wait() {
   after="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
   [ "$before" != "$after" ] || return 0
   TESTS_RAN=""
-  persist_evidence "$STAGE" "$(remote_tip)" || return 1
+  tip="$(remote_tip)" || return 1
+  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
+  persist_evidence "$STAGE" "$tip" || return 1
   AI_AGAIN=1
 }
+# STAGE must be the NEXT stage (computed at top level after the loop, so a failure fails the job).
 ai_round_open() {
   local r="" n="$ITER"
-  # At the iteration cap STAGE is the stage that ran last: the next one decides.
-  if [ -z "$OUT_OF_TIME" ]; then
-    extract_trusted
-    effective_tier
-    evidence_times
-    compute_facts
-    compute_stage
-  else
-    n=$((ITER - 1))
-  fi
+  if [ -n "$OUT_OF_TIME" ]; then n=$((ITER - 1)); fi
   case "$STAGE" in
     ai-review | ai-fix) r="$STAGE" ;;
     verify) if [ -n "$AI_RAN" ]; then r=ai-fix; fi ;;
@@ -2162,7 +2171,7 @@ if [ -n "$LOCAL_MODE" ] && ! local_records; then
   revoke_comment "the spec, plan or verification record of factory/$ID could not be stamped with the date of this run, so its approval state cannot be trusted"
   exit 1
 fi
-for i in 1 2 3 4 5 6; do
+for i in ${Array.from({ length: MAX_ITERATIONS }, (_, k) => k + 1).join(' ')}; do
   ITER="$i"
   extract_trusted
   if [ -z "$PR" ]; then
@@ -2270,7 +2279,15 @@ if [ "$DONE" -eq 0 ] && [ "$FAILED" -eq 0 ]; then
 ${ai === null ? `  echo "::error::iteration cap reached"
   comment "Factory iteration cap reached; re-trigger to continue."
   FAILED=1
-` : `  # Out of iterations or time inside the review loop: the job succeeds and the restart job starts the next run.
+` : `  # Out of iterations or time inside the review loop: the job succeeds and the restart job starts the next run. At the
+  # cap STAGE is the stage that ran last, so the next one is computed here (errexit: a failure fails the job).
+  if [ -z "$OUT_OF_TIME" ]; then
+    extract_trusted
+    effective_tier
+    evidence_times
+    compute_facts
+    compute_stage
+  fi
   if ai_round_open; then
     echo "::notice::the AI review round goes on in a new run"
   else

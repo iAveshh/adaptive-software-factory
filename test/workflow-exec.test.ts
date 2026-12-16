@@ -47,7 +47,12 @@ const flag = (n) => a[a.indexOf(n) + 1];
 if (a[0] === 'classify') console.log('medium');
 else if (a[0] === 'validate-config') console.log('ok');
 else if (a[0] === 'evidence') { mkdirSync('factory-evidence/' + flag('--change'), { recursive: true }); writeFileSync('factory-evidence/' + flag('--change') + '/meta.json', '{"tier":"medium"}'); }
-else if (a[0] === 'facts') console.log('{}');
+else if (a[0] === 'facts') {
+  // FACTS_FAIL=n: facts fails once next-stage has answered n times.
+  const c = process.env.RUNNER_TEMP + '/count';
+  if (process.env.FACTS_FAIL && existsSync(c) && Number(readFileSync(c, 'utf8')) >= Number(process.env.FACTS_FAIL)) process.exit(1);
+  console.log('{}');
+}
 else if (a[0] === 'next-stage') {
   const stages = process.env.STAGES.split(',');
   const f = process.env.RUNNER_TEMP + '/count';
@@ -55,6 +60,7 @@ else if (a[0] === 'next-stage') {
   writeFileSync(f, String(n + 1));
   console.log(stages[Math.min(n, stages.length - 1)]);
 } else if (a[0] === 'cost') { if (process.env.COST_FAIL) process.exit(1); }
+else if (a[0] === 'review' && a[1] === 'post' && process.env.DECIDE) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.DECIDE);
 else if (a[0] === 'harness-args') console.log(JSON.stringify({ command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--reviewer-allowance'], env: { REVIEWER_RUN: '1' } }));
 else if (a[0] === 'review' && process.env.REAL_CLI && process.env.REAL_REVIEW && process.env.REAL_REVIEW.split(',').includes(a[1])) {
   const { spawnSync } = await import('node:child_process');
@@ -645,6 +651,53 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(out).toContain('change=issue-1');
       expect(s.out()).not.toContain('iteration cap reached');
       expect(logOf(s)).not.toMatch(/gh pr comment 42 .*iteration cap/);
+    });
+
+    it('(AI7) the reviewer sees the pushed tree: an ai-fix run\'s uncommitted edit is discarded before the review', () => {
+      const STUB = 'if [ "$REVIEWER_RUN" = 1 ]; then echo "reviewer sees $(cat legit.txt | tr "\\n" " ")" >> "$LOG"; ' + REVIEWER +
+        '; else echo dirty >> legit.txt; mkdir -p factory-work/review; echo \'{"l1":"kept"}\' > factory-work/review/replies.json; cat "$FIXTURE"; fi';
+      const s = scenario('ai-dirty', 'fake', STUB, { STUB_PR: '42', STAGES: 'ai-fix,ai-review,await-decision' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log).toContain('reviewer sees legit ');
+      expect(log).not.toMatch(/reviewer sees .*dirty/);
+      expect(readFileSync(join(s.rt, 'factory-runs/review-2/diff.patch'), 'utf8')).not.toContain('dirty');
+    });
+
+    it('(AI8) a failure computing the next stage after the loop fails the job and asks for no restart', () => {
+      const s = scenario('ai-round-fail', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,ai-fix,ai-review,ai-fix,ai-review,ai-fix,ai-review', FACTS_FAIL: '6' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).not.toBe(0);
+      expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=');
+    });
+
+    it('(AI9) new decision answers at await-decision are persisted and the stage is computed again', () => {
+      const s = scenario('ai-answers', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision,await-decision', DECIDE: '{"d1":{"login":"alice","at":"2026-12-16T10:00:00Z","text":"A","fingerprint":"x"}}' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log.split('cli review post --change issue-1').length - 1).toBe(2);
+      expect(log.split('cli next-stage').length - 1).toBe(2);
+      expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
+      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toContain('(await-decision)');
+    });
+
+    it('(AI10) out of time inside the review loop: the job succeeds with out_of_time=yes', () => {
+      const s = scenario('ai-time', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review' }, { preBranch: true, wf: wfAi });
+      let changed = false;
+      expect(s.run('run', {}, (x) => { const y = x.replace('AI_TIME_BUDGET=1800', 'AI_TIME_BUDGET=0'); changed = y !== x; return y; })).toBe(0);
+      expect(changed).toBe(true);
+      const out = readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8');
+      expect(out).toContain('ai_stage=ai-review');
+      expect(out).toContain('out_of_time=yes');
+      expect(out).toContain('iterations=0');
+      expect(logOf(s)).not.toContain('agent 1');
+    });
+
+    it('(AI11) at the cap with the verify of a fix next, the round is reported as ai-fix for the restart', () => {
+      const s = scenario('ai-verify-next', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,ai-fix,ai-review,ai-fix,ai-review,ai-fix,verify' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      const out = readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8');
+      expect(out).toContain('ai_stage=ai-fix');
+      expect(out).toContain('out_of_time=no');
     });
 
     it('(AI6) a dispatched restart resolves the change from its input and counts the restart', () => {

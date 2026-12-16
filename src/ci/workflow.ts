@@ -85,7 +85,7 @@ function validatePins(pins: Record<string, string>): void {
   }
 }
 
-const checkout = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/checkout']), with: { 'fetch-depth': 0, 'persist-credentials': false } });
+const checkout = (ref?: string): Step => ({ uses: pinned(PINNED_ACTIONS['actions/checkout']), with: { ...(ref === undefined ? {} : { ref }), 'fetch-depth': 0, 'persist-credentials': false } });
 // package-manager-cache off: from v5 setup-node caches npm on its own when package.json names it, and a cache that
 // agent-authored code can fill is a way to poison a later job.
 const setupNode = (): Step => ({ uses: pinned(PINNED_ACTIONS['actions/setup-node']), with: { 'node-version': 22, 'package-manager-cache': false } });
@@ -280,7 +280,8 @@ function restartJob(config: FactoryConfig): Record<string, unknown> {
     'runs-on': 'ubuntu-latest',
     'timeout-minutes': 5,
     steps: [
-      checkout(), setupNode(),
+      // The default branch, never the event's ref: nothing of the change is checked out here.
+      checkout('${{ github.event.repository.default_branch }}'), setupNode(),
       {
         id: 'config', name: 'Take factory.yaml from the default branch',
         env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config) },
