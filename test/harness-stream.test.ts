@@ -62,12 +62,6 @@ describe('copilot streamLine', () => {
   });
 });
 
-describe('opencode', () => {
-  it('has no streamLine', () => {
-    expect(getAdapter('opencode').streamLine).toBeUndefined();
-  });
-});
-
 describe('claude-code runFailure', () => {
   it('gives the subtype and the result text of the final result event of a stream', () => {
     const out = [
@@ -107,7 +101,7 @@ describe('streamHandler', () => {
     expect(r.shown).toEqual(['Error: not signed in', '  › Hi there']);
     expect(r.progress).toEqual(['Hi there']);
   });
-  it('is undefined without streamLine', () => expect(streamHandler(getAdapter('opencode'), () => {}, null)).toBeUndefined());
+  it('is undefined without streamLine', () => expect(streamHandler({ ...copilot, streamLine: undefined }, () => {}, null)).toBeUndefined());
 });
 
 describe('spawnStreaming', () => {

@@ -1,7 +1,6 @@
-import type { Harness } from '../config/schema.js';
+import { OPENCODE_REMOVED, type Harness } from '../config/schema.js';
 import { claudeCodeAdapter } from './claude-code.js';
 import { copilotAdapter } from './copilot.js';
-import { opencodeAdapter } from './opencode.js';
 import type { CommandRunner } from '../github/client.js';
 import type { HarnessAdapter } from './types.js';
 
@@ -13,12 +12,12 @@ export { loadCoreBundle } from './bundle.js';
  * docs/harness-research/cursor.md), so `getAdapter('cursor')` refuses. test/conformance.test.ts runs every shared
  * guarantee over this list.
  */
-export const IMPLEMENTED_HARNESSES = ['claude-code', 'copilot', 'opencode'] as const satisfies readonly Harness[];
+export const IMPLEMENTED_HARNESSES = ['claude-code', 'copilot'] as const satisfies readonly Harness[];
 
 export function getAdapter(id: Harness): HarnessAdapter {
   if (id === 'claude-code') return claudeCodeAdapter;
   if (id === 'copilot') return copilotAdapter;
-  if (id === 'opencode') return opencodeAdapter;
+  if ((id as string) === 'opencode') throw new Error(OPENCODE_REMOVED);
   throw new Error(`adapter not implemented: ${id}`);
 }
 
@@ -37,7 +36,7 @@ export function compareVersions(a: string, b: string): -1 | 0 | 1 {
   return 0;
 }
 
-const VERSION_ARGS: Record<string, string[]> = { 'claude-code': ['--version'], copilot: ['version'], opencode: ['--version'] };
+const VERSION_ARGS: Record<string, string[]> = { 'claude-code': ['--version'], copilot: ['version'] };
 
 /** Runs the harness's own version command; ok when it is at least `minVersion` (any successful run when there is none). */
 export async function localVersionOk(adapter: HarnessAdapter, run: CommandRunner): Promise<{ ok: boolean; found: string | null }> {

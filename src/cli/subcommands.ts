@@ -20,6 +20,5 @@ export const SUBCOMMANDS = [
   'sign-in-check',
   'run',
   'pr-body',
-  'opencode-selftest',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

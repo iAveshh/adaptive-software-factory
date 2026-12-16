@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import type { AuthKind, Harness } from '../config/schema.js';
+import { OPENCODE_REMOVED, type AuthKind, type Harness } from '../config/schema.js';
 import { installFactory } from '../install/install.js';
 import { UsageError, parse, required } from './context.js';
 
@@ -12,8 +12,9 @@ export async function installCmd(argv: string[]): Promise<number> {
     registry: { type: 'string' }, pins: { type: 'string' }, core: { type: 'string' },
   });
   const harness = required(v, 'harness');
-  if (harness !== 'claude-code' && harness !== 'copilot' && harness !== 'cursor' && harness !== 'opencode') {
-    throw new UsageError('--harness must be claude-code, copilot, cursor or opencode');
+  if (harness === 'opencode') throw new UsageError(OPENCODE_REMOVED);
+  if (harness !== 'claude-code' && harness !== 'copilot' && harness !== 'cursor') {
+    throw new UsageError('--harness must be claude-code, copilot or cursor');
   }
   const str = (k: string): string | undefined => (typeof v[k] === 'string' ? (v[k] as string) : undefined);
   const auth = str('auth');

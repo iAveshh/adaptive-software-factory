@@ -412,14 +412,16 @@ describe('factory install CLI', () => {
     expect(run(['--harness', 'claude-code', '--auth', 'nope', '--target', d, '--client', 'a']).status).toBe(2);
   });
 
-  it('--harness opencode passes the argument check; --harness nope names opencode in its message', () => {
+  it('--harness opencode is a usage error that names the removal; --harness nope no longer offers opencode', () => {
     const d = repo('cli-opencode');
     const r = run(['--harness', 'opencode', '--target', d, '--client', 'acme', '--cli', cli, '--registry', registry]);
-    expect(r.status).toBe(1);
-    expect(r.stderr).not.toContain('adapter not implemented'); // the adapter exists; the install stops for the missing --model
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('OpenCode support was removed (2026-12-16); use claude-code or copilot');
+    expect(existsSync(join(d, 'factory.yaml'))).toBe(false);
     const bad = run(['--harness', 'nope', '--target', d, '--client', 'a']);
     expect(bad.status).toBe(2);
-    expect(bad.stderr).toMatch(/opencode/);
+    expect(bad.stderr).toContain('--harness must be claude-code, copilot or cursor');
+    expect(bad.stderr).not.toMatch(/opencode/i);
   });
 
   it('--auth and --model reach the scaffold; the next step names the secret on stdout', () => {
@@ -562,32 +564,41 @@ describe('installFactory: copilot', () => {
   });
 });
 
-describe('installFactory: opencode', () => {
-  const oc = (d: string) => ({ ...base(d), harness: 'opencode' as const, model: 'anthropic/claude-haiku-5-5' });
-  it('writes the OpenCode files, scaffolds a version placeholder, warns, and names the secret', () => {
-    const d = repo('oc');
-    const r = installFactory({ ...oc(d), owner: '@acme/security' });
-    const text = read(d, 'factory.yaml');
-    expect(text).toContain('version: "TODO-pin-the-version"');
-    expect(parse(text).agents).toEqual([{ harness: 'opencode', auth: 'anthropic-key', model: 'anthropic/claude-haiku-5-5', version: 'TODO-pin-the-version' }]);
-    expect(() => loadConfig(join(d, 'factory.yaml'))).toThrow(/agents\.0\.version/);
-    expect(r.warnings.join('\n')).toMatch(/agents\[0\]\.version is a placeholder.*OpenCode CLI version/);
-    const expected = ['.opencode/agents/reviewer.md', 'opencode.json', 'AGENTS.md', '.github/workflows/factory.yml', ...readdirSync(join(CORE, 'skills')).map((s) => `.opencode/skills/${s}/SKILL.md`)];
-    for (const f of expected) expect(r.written, f).toContain(f);
-    expect(existsSync(join(d, '.claude'))).toBe(false);
-    expect(r.next.join('\n')).toContain('set the repository secret ANTHROPIC_API_KEY');
+describe('installFactory: an earlier OpenCode install (support removed 2026-12-16)', () => {
+  const REMOVED = 'OpenCode support was removed (2026-12-16); use claude-code or copilot';
+  it('refuses a factory.yaml that still names opencode, and writes nothing', () => {
+    for (const [name, yaml] of [
+      ['oc-agents', 'agents:\n  - harness: opencode\n    auth: anthropic-key\n    model: anthropic/x\n    version: 2.5.1\n'],
+      ['oc-local', 'agents: []\nlocalHarnesses: [opencode]\n'],
+    ] as const) {
+      const d = repo(name);
+      installFactory(base(d));
+      const before = read(d, '.github/workflows/factory.yml');
+      writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, yaml));
+      expect(() => installFactory(base(d)), name).toThrow(ConfigError);
+      expect(() => installFactory(base(d)), name).toThrow(REMOVED);
+      expect(read(d, '.github/workflows/factory.yml')).toBe(before);
+    }
   });
-  it('a second install is all unchanged', () => {
-    const d = repo('oc2');
-    installFactory(oc(d));
-    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace('"TODO-pin-the-version"', '"2.0.0"'));
-    installFactory(oc(d)); // renders the pinned workflow
-    const r = installFactory(oc(d));
-    expect(r.written).toEqual([]);
-    expect(r.unchanged.length).toBeGreaterThan(0);
+  it('the API refuses harness opencode with the same message', () => {
+    expect(() => installFactory({ ...base(repo('oc-api')), harness: 'opencode' as never })).toThrow(REMOVED);
   });
-  it('without a model the install throws naming --model', () => {
-    expect(() => installFactory({ ...base(repo('oc3')), harness: 'opencode' })).toThrow(/--model/);
+  it('leaves opencode.json and .opencode/ in place, warns that nothing uses them, and keeps them protected', () => {
+    const d = repo('oc-leftover');
+    installFactory(base(d));
+    writeFileSync(join(d, 'opencode.json'), '{"permissions":[]}\n');
+    mkdirSync(join(d, '.opencode/agents'), { recursive: true });
+    writeFileSync(join(d, '.opencode/agents/reviewer.md'), 'old\n');
+    const r = installFactory(base(d));
+    expect(read(d, 'opencode.json')).toBe('{"permissions":[]}\n');
+    expect(read(d, '.opencode/agents/reviewer.md')).toBe('old\n');
+    const w = r.warnings.join('\n');
+    expect(w).toMatch(/opencode\.json, \.opencode\/: .*OpenCode support was removed \(2026-12-16\).*no longer installs, updates or uses them.*delete them in a reviewed commit/);
+    expect(r.written.concat(r.unchanged).some((f) => /opencode/.test(f))).toBe(false);
+    expect(Object.keys(JSON.parse(read(d, '.factory/MANIFEST.json')).files).some((f) => /opencode/.test(f))).toBe(false);
+    const wf = read(d, '.github/workflows/factory.yml');
+    expect(wf).toContain(' .opencode opencode.json opencode.jsonc ');
+    expect(installFactory(base(repo('oc-none'))).warnings.join('\n')).not.toMatch(/opencode/i);
   });
 });
 
@@ -641,13 +652,9 @@ describe('installFactory: local harnesses', () => {
   it('installs files for local harnesses too', () => {
     const d = repo('local-h');
     installFactory(base(d));
-    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml') + 'localHarnesses: [opencode, claude-code]\n');
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml') + 'localHarnesses: [copilot, claude-code]\n');
     const r = installFactory(base(d));
-    for (const f of ['opencode.json', '.opencode/agents/reviewer.md', 'AGENTS.md', '.claude/settings.json']) expect(r.written.concat(r.unchanged), f).toContain(f);
-    const oc = JSON.parse(read(d, 'opencode.json'));
-    expect(oc.model).toBeUndefined();
-    expect(oc.permissions[0]).toEqual({ action: '*', resource: '*', effect: 'deny' });
-    expect(JSON.stringify(oc)).not.toContain('provider.use');
+    for (const f of ['.github/copilot-instructions.md', '.github/agents/reviewer.agent.md', 'AGENTS.md', '.claude/settings.json']) expect(r.written.concat(r.unchanged), f).toContain(f);
     expect(r.next.join('\n')).toContain('ANTHROPIC_API_KEY');
   });
   it('agents: [] installs every local harness, an agent-less workflow and names no secret', () => {
@@ -669,7 +676,8 @@ describe('installFactory: local harnesses', () => {
     installFactory(base(d));
     writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace(/agents:\n  - harness: claude-code\n    auth: anthropic-key\n/, 'agents: []\nlocalHarnesses: [claude-code, copilot]\n'));
     expect(() => installFactory({ ...base(d), harness: 'copilot' })).not.toThrow();
-    expect(() => installFactory({ ...base(d), harness: 'opencode' })).toThrow(/localHarnesses/);
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace('localHarnesses: [claude-code, copilot]', 'localHarnesses: [copilot]'));
+    expect(() => installFactory(base(d))).toThrow(/localHarnesses/);
   });
 });
 

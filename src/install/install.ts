@@ -9,7 +9,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
-import { factoryConfigSchema, hasCiAgent, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
+import { factoryConfigSchema, hasCiAgent, OPENCODE_REMOVED, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
 import { getAdapter, loadCoreBundle } from '../harness/index.js';
 import { checkRegistry, loadRegistry } from '../third-party/registry.js';
 import { FACTORY_VERSION } from '../version.js';
@@ -32,7 +32,8 @@ export const PROTECTED_OWNED_PATHS = [
   // Workspace-writable customisation a Copilot (or other) run loads: skills, agents, hooks, instructions, MCP.
   '/.github/skills/', '/.github/agents/', '/.github/hooks/', '/.github/copilot/', '/.github/copilot-instructions.md',
   '/.github/instructions/', '/.github/mcp.json', '/.mcp.json', '/.agents/',
-  // OpenCode: its project config and the skills and agents it loads from `.opencode/`.
+  // OpenCode's project config, skills and agents. The factory no longer supports OpenCode (2026-12-16), but a member
+  // may still have it installed locally, and it would load these files, so they stay protected.
   '/.opencode/', '/opencode.json', '/opencode.jsonc',
   // The agent's own instruction files are policy.
   '/AGENTS.md', '/CLAUDE.md',
@@ -78,7 +79,7 @@ export interface InstallResult {
 }
 
 /** Sign-in scaffolded when `--auth` is not given. */
-export const DEFAULT_AUTH: Record<Harness, AuthKind> = { 'claude-code': 'anthropic-key', copilot: 'copilot-licence', cursor: 'anthropic-key', opencode: 'anthropic-key' };
+export const DEFAULT_AUTH: Record<Harness, AuthKind> = { 'claude-code': 'anthropic-key', copilot: 'copilot-licence', cursor: 'anthropic-key' };
 const LICENCE_WARNING = "one person's licence pays for every run on this repository";
 
 /** The factory repo root, found from this module (src/install/ under tsx, dist/ in the bundle). */
@@ -322,7 +323,7 @@ agents:
   - harness: ${harness}
     auth: ${auth}
 ${model === undefined ? '' : `    model: ${q(model)}
-`}${harness === 'copilot' || harness === 'opencode' ? `    # TODO: pin the ${harness === 'copilot' ? 'Copilot' : 'OpenCode'} CLI version you tested (exact semver). validate-config fails until you do; then re-run \`factory install\` to refresh the workflow.
+`}${harness === 'copilot' ? `    # TODO: pin the Copilot CLI version you tested (exact semver). validate-config fails until you do; then re-run \`factory install\` to refresh the workflow.
     version: "TODO-pin-the-version"
 ` : ''}stack:
   language: typescript   # TODO: the client's primary language
@@ -485,19 +486,12 @@ export function installFactory(opts: InstallOptions): InstallResult {
     if (auth === 'openai-compatible') {
       throw new Error('auth openai-compatible needs baseUrl, secret and model: write the agents entry in factory.yaml by hand (docs/onboarding.md), then re-run the install');
     }
-    if (opts.harness === 'opencode' && opts.model === undefined) {
-      throw new Error('harness opencode needs a model: pass --model <provider/model> (for anthropic-key, an id such as anthropic/<model>)');
-    }
     const text = scaffold(opts.client, opts.harness, auth, opts.model, branch, shipped);
     if (found === undefined) result.warnings.push("factory.yaml: could not find the default branch, wrote 'main'; check codeHost.defaultBranch or re-run with --default-branch");
     const parsed = parseYaml(text) as { agents: Record<string, unknown>[] } & Record<string, unknown>;
     if (opts.harness === 'copilot') {
       parsed.agents[0]!['version'] = UNPINNED_VERSION;
       result.warnings.push('factory.yaml: agents[0].version is a placeholder; validate-config fails until you pin the Copilot CLI version you tested, then re-run the install (the generated workflow installs @github/copilot@0.0.0 until then and fails)');
-    }
-    if (opts.harness === 'opencode') {
-      parsed.agents[0]!['version'] = UNPINNED_VERSION;
-      result.warnings.push('factory.yaml: agents[0].version is a placeholder; validate-config fails until you pin the OpenCode CLI version you tested, then re-run the install (the generated workflow installs @opencode/cli@0.0.0 until then and fails)');
     }
     const checked = factoryConfigSchema.safeParse(parsed);
     if (!checked.success) {
@@ -531,6 +525,13 @@ export function installFactory(opts: InstallOptions): InstallResult {
       }
     }
     ops.push({ path: 'factory.yaml', content: cfgExisting, managed: false }); // never modified; reported as unchanged
+  }
+
+  // Files an earlier OpenCode install wrote are neither updated nor deleted (a member's own OpenCode may still read
+  // them, and they may hold the client's own changes); they stay protected, so the agent cannot change them either.
+  const leftover = ['opencode.json', 'opencode.jsonc', '.opencode/'].filter((p) => existsSync(join(root, p)));
+  if (leftover.length > 0) {
+    result.warnings.push(`${leftover.join(', ')}: ${OPENCODE_REMOVED}. The factory no longer installs, updates or uses them; delete them in a reviewed commit (they stay protected, so the agent cannot)`);
   }
 
   if (config.localHarnesses.length > 0) result.next.push('create the label for local runs: gh label create factory:local --repo <owner>/<repo>');

@@ -448,34 +448,7 @@ describe('jobs', () => {
   });
 });
 
-describe('opencode workflow', () => {
-  const oc = factoryConfigSchema.parse({
-    client: 'c', agents: [{ harness: 'opencode', auth: 'anthropic-key', model: 'anthropic/claude-haiku-5-5', version: '2.0.0' }],
-    stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' },
-    deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
-  });
-  const w = render(oc, getAdapter('opencode'));
-  it('harness-setup writes the config by heredoc under set -euo pipefail and holds no secret', () => {
-    for (const job of ['run', 'deploy']) {
-      const setup = (w['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'harness-setup');
-      if (job === 'deploy' && !setup) continue;
-      expect(setup, job).toBeDefined();
-      const run = setup!['run'] as string;
-      expect(run).toContain('set -euo pipefail');
-      expect(run).toContain("<<'FACTORY_OPENCODE_EOF'");
-      expect(JSON.stringify(setup!['env'] ?? {})).not.toContain('secrets.');
-      expect(run).not.toContain('secrets.');
-    }
-    expect((w['jobs']['run'].steps as Obj[]).find((x) => x['id'] === 'harness-setup')).toBeDefined();
-  });
-  it('the harness runs standalone with the model named and the hosted free models and catalog fetch off', () => {
-    for (const job of ['run', 'deploy']) {
-      const h = (w['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'harness')!;
-      expect(h['run']).toContain('opencode run --standalone --format json --model anthropic/claude-haiku-5-5 "$FACTORY_PROMPT"');
-      expect(h['env']['OPENCODE_DISABLE_FREE_MODELS']).toBe('1');
-      expect(h['env']['OPENCODE_DISABLE_MODELS_FETCH']).toBe('1');
-    }
-  });
+describe('the inline output check', () => {
   /** Runs the run step's inline output check on a result file: 0 when the run's output is accepted. */
   const inlineCheck = (run: string, out: string): number | null => {
     const m = /if ! (node -e '[^']*') "\$result" 2> \/dev\/null; then bad=1; fi/.exec(run);
@@ -486,36 +459,22 @@ describe('opencode workflow', () => {
   };
   const RETRY = '{"type":"retry","attempt":2,"error":{"type":"provider.internal","message":"mock error 500","status":500}}';
   const OK = '{"type":"step_start","part":{}}\n{"type":"text","part":{"text":"done"}}\n{"type":"step_finish","part":{"reason":"stop"}}\n';
-  it('the inline output check accepts an OpenCode run that retried a request and then finished', () => {
-    const run = (w['jobs']['run'].steps as Obj[]).find((x) => x['id'] === 'harness')!['run'] as string;
-    expect(inlineCheck(run, OK)).toBe(0);
-    expect(inlineCheck(run, `${RETRY}\n${OK}`)).toBe(0);
-    expect(inlineCheck(run, `${OK}${RETRY}\n`)).toBe(1);
-    expect(inlineCheck(run, `${RETRY}\n{"type":"error","error":{"type":"provider.auth","status":401}}\n`)).toBe(1);
-    expect(inlineCheck(run, `${OK}{"type":"x","error":"boom"}\n`)).toBe(1);
-    expect(inlineCheck(run, '')).toBe(1);
-    expect(inlineCheck(run, 'not json')).toBe(1);
-  });
-  /** The strict inline output check exactly as rendered before OpenCode's retry exemption (commit d00965d). */
+  /** The strict inline output check, byte for byte (OpenCode's retry exemption, commit d00965d, went with OpenCode). */
   const STRICT_CHECK = "if ! node -e 'const t=require(\"fs\").readFileSync(process.argv[1],\"utf8\");let o;try{o=[JSON.parse(t)]}catch{o=t.split(\"\\n\").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x===\"object\"&&!Array.isArray(x));if(o.length===0||o.some((x)=>x.is_error===true||x.type===\"error\"||x.level===\"error\"||x.status===\"error\"||(typeof x.error===\"string\"&&x.error!==\"\")||(typeof x.error===\"object\"&&x.error!==null)))process.exit(1)' \"$result\" 2> /dev/null; then bad=1; fi";
   it('Claude Code and Copilot render the strict inline check byte for byte as before', () => {
     expect(harnessStep('run')['run']).toContain(STRICT_CHECK);
     expect(harnessStep('deploy')['run']).toContain(STRICT_CHECK);
     const cp = render(mk({ harness: 'copilot', harnessVersion: '1.2.3' }), getAdapter('copilot'));
     for (const job of ['run', 'deploy']) expect((cp['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'harness')!['run'], job).toContain(STRICT_CHECK);
-    expect((w['jobs']['run'].steps as Obj[]).find((x) => x['id'] === 'harness')!['run']).not.toContain(STRICT_CHECK);
   });
-  it('other harnesses keep the strict inline check (a retry line still fails them)', () => {
+  it('the strict inline check fails on a retry line, an error, empty or non-JSON output, and accepts a clean run', () => {
     const run = harnessStep('run')['run'] as string;
+    expect(inlineCheck(run, OK)).toBe(0);
     expect(inlineCheck(run, `${RETRY}\n${OK}`)).toBe(1);
+    expect(inlineCheck(run, `${OK}{"type":"x","error":"boom"}\n`)).toBe(1);
+    expect(inlineCheck(run, '')).toBe(1);
+    expect(inlineCheck(run, 'not json')).toBe(1);
     expect(run).not.toContain('"retry"');
-  });
-  it('the harness step env holds exactly one secret reference', () => {
-    for (const job of ['run', 'deploy']) {
-      const h = (w['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'harness')!;
-      const refs = Object.entries(h['env'] as Obj).filter(([, v]) => String(v).includes('secrets.'));
-      expect(refs).toEqual([['ANTHROPIC_API_KEY', job === 'run' ? "${{ env.FACTORY_LOCAL != '1' && secrets.ANTHROPIC_API_KEY || '' }}" : '${{ secrets.ANTHROPIC_API_KEY }}']]);
-    }
   });
 });
 
@@ -889,7 +848,6 @@ describe('workflow size', () => {
   const HARNESSES: [string, FactoryConfig, HarnessAdapter][] = [
     ['claude-code', mk(FULL), adapter],
     ['copilot', mk({ ...FULL, harness: 'copilot', harnessVersion: '1.2.3' }), getAdapter('copilot')],
-    ['opencode', mk({ ...FULL, harness: undefined, agents: [{ harness: 'opencode', auth: 'anthropic-key', model: 'anthropic/m', version: '2.5.1' }] }), getAdapter('opencode')],
   ];
   const scripts = (yaml: string): [string, string][] =>
     Object.entries((parse(yaml) as Obj)['jobs'] as Obj).flatMap(([job, j]) =>
@@ -992,7 +950,8 @@ describe('a stage that does not advance shows what the agent did', () => {
     return execFileSync('bash', ['-c', `${m![1]} "$1"`, 'x', join(d, 'r.jsonl')], { encoding: 'utf8' });
   };
   const tool = (name: string, state: Obj): string => JSON.stringify({ type: 'tool_use', part: { tool: name, state } });
-  it('lists OpenCode tool calls with their status and refusal, and the last text', () => {
+  // The tool_use/part shape came from OpenCode; it stays because Copilot's JSONL schema is unverified (cp-jsonl-schema).
+  it('lists tool calls in the tool_use/part shape with their status and refusal, and the last text', () => {
     const out = report([
       tool('read', { status: 'completed', input: { path: '/tmp/ticket.md' } }),
       tool('shell', { status: 'error', input: { command: 'date' }, error: 'Permission denied: shell' }),
@@ -1085,14 +1044,19 @@ describe('the pull request title and body', () => {
 
 describe('the agent report never prints part of a secret', () => {
   const SECRET = 'S3cr3t-0123456789abcdefghijklmnopqrstuvwxyz';
-  const acme = render(mk({ harness: undefined, agents: [{ harness: 'opencode', auth: 'openai-compatible', baseUrl: 'https://llm.example.com/v1', secret: 'ACME_LLM', model: 'm', version: '2.5.1' }] }), getAdapter('opencode'));
+  const acme = render(mk({ harness: undefined, agents: [{ harness: 'copilot', auth: 'openai-compatible', baseUrl: 'https://llm.example.com/v1', secret: 'ACME_LLM', model: 'm', version: '1.2.3' }] }), getAdapter('copilot'));
   const runOf = (w: Obj): string => (w['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string;
+  /**
+   * A credential variable whose name holds no TOKEN, KEY or SECRET is scrubbed through FACTORY_CREDENTIAL_ENV. No
+   * Claude Code or Copilot sign-in has one today (OpenCode's openai-compatible did), so ACME_LLM sets it directly.
+   */
+  const credEnv = (w: Obj, name: string): string => (name === 'ACME_LLM' ? name : (w['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_CREDENTIAL_ENV']);
   const report = (w: Obj, marker: RegExp, name: string, out: string, value = SECRET): string => {
     const m = marker.exec(runOf(w));
     expect(m, 'reporter').not.toBeNull();
     const d = mkdtempSync(join(tmpdir(), 'sec-'));
     writeFileSync(join(d, 'r.jsonl'), out);
-    return execFileSync('bash', ['-c', `${m![1]} "$1"`, 'x', join(d, 'r.jsonl')], { encoding: 'utf8', env: { PATH: process.env['PATH'], [name]: value, FACTORY_CREDENTIAL_ENV: (w['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_CREDENTIAL_ENV'] } });
+    return execFileSync('bash', ['-c', `${m![1]} "$1"`, 'x', join(d, 'r.jsonl')], { encoding: 'utf8', env: { PATH: process.env['PATH'], [name]: value, FACTORY_CREDENTIAL_ENV: credEnv(w, name) } });
   };
   const ERR = /(node -e '[^']*') "\$result" 2> \/dev\/null \|\| echo "agent: no readable output"/;
   const ACT = /(node -e '[^']*') "\$LAST_RESULT" 2> \/dev\/null/;
@@ -1106,7 +1070,7 @@ describe('the agent report never prints part of a secret', () => {
     expect(out).not.toContain('5678');
   });
   // The secret is placed across every place the line could be cut.
-  it.each([['ANTHROPIC_API_KEY', () => wf], ['GH_TOKEN', () => wf], ['ACME_LLM', () => acme]] as const)('%s', (name, w) => {
+  it.each([['ANTHROPIC_API_KEY', () => wf], ['GH_TOKEN', () => wf], ['COPILOT_PROVIDER_API_KEY', () => acme], ['ACME_LLM', () => wf]] as const)('%s', (name, w) => {
     for (let pad = 200; pad <= 600; pad += 10) {
       const err = report(w(), ERR, name, JSON.stringify({ type: 'error', error: 'x'.repeat(pad) + SECRET }));
       const act = report(w(), ACT, name, JSON.stringify({ type: 'text', part: { text: 'x'.repeat(pad) + SECRET } }));
@@ -1130,7 +1094,7 @@ describe('no CI agent (agents: [] with localHarnesses)', () => {
     expect(text).not.toContain('Install and check the harness');
     expect(text).not.toMatch(/secrets\./);
     expect(text).not.toMatch(/\bclaude -p\b/);
-    for (const id of ['copilot', 'opencode'] as const) {
+    for (const id of ['copilot'] as const) {
       const other = renderWorkflow(mk({ harness: undefined, agents: [], localHarnesses: [id] }), getAdapter(id));
       expect(other, id).not.toMatch(/secrets\.|harness-setup|npm install -g|copilot-requests/);
     }

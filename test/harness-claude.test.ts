@@ -194,8 +194,8 @@ describe('localVersionOk', () => {
     expect(await localVersionOk(getAdapter('claude-code'), run('2.1.319 (Claude Code)'))).toEqual({ ok: true, found: '2.1.319' });
   });
   it('a harness without a minimum is ok when the command runs', async () => {
-    expect((await localVersionOk(getAdapter('opencode'), run('2.5.1'))).ok).toBe(true);
-    expect((await localVersionOk(getAdapter('opencode'), run('', 127))).ok).toBe(false);
+    expect((await localVersionOk(getAdapter('copilot'), run('1.2.3'))).ok).toBe(true);
+    expect((await localVersionOk(getAdapter('copilot'), run('', 127))).ok).toBe(false);
   });
   it('a command that throws is not ok', async () => {
     expect(await localVersionOk(getAdapter('claude-code'), async () => { throw new Error('ENOENT'); })).toEqual({ ok: false, found: null });

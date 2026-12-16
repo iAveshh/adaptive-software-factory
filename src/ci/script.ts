@@ -406,18 +406,11 @@ export function agentSecretCheck(envName: string, secretName: string, localSkip 
   return `${skip}[ -n "\${${envName}:-}" ] || { echo "::error::secret ${secretName} is empty: set it under Settings > Secrets and variables > Actions"; exit 1; }\n`;
 }
 
-/**
- * The inline check of a harness run's output: bad when no JSON object parses, or any object carries an error marker.
- * `transient` names event types that report a retried request (OpenCode's `retry`): those are skipped unless one is the
- * last object. With none, the check is the strict one every harness had.
- */
-function outputCheck(transient: readonly string[]): string {
-  for (const t of transient) if (!/^[a-z_]+$/.test(t)) throw new Error(`invalid transient event type ${JSON.stringify(t)}`);
+/** The inline check of a harness run's output: bad when no JSON object parses, or any object carries an error marker. */
+function outputCheck(): string {
   const marker = 'x.is_error===true||x.type==="error"||x.level==="error"||x.status==="error"||(typeof x.error==="string"&&x.error!=="")||(typeof x.error==="object"&&x.error!==null)';
   const parse = 'const t=require("fs").readFileSync(process.argv[1],"utf8");let o;try{o=[JSON.parse(t)]}catch{o=t.split("\\n").map((l)=>{try{return JSON.parse(l)}catch{return null}})}o=o.filter((x)=>x&&typeof x==="object"&&!Array.isArray(x));';
-  if (transient.length === 0) return `${parse}if(o.length===0||o.some((x)=>${marker}))process.exit(1)`;
-  const list = JSON.stringify(transient);
-  return `${parse}const T=${list},tr=(x)=>T.includes(x.type);if(o.length===0||tr(o[o.length-1])||o.some((x)=>!tr(x)&&(${marker})))process.exit(1)`;
+  return `${parse}if(o.length===0||o.some((x)=>${marker}))process.exit(1)`;
 }
 
 /**
@@ -451,7 +444,7 @@ const SHELL_PROMPT = promptText({
 });
 if (/["`\\]/.test(SHELL_PROMPT)) throw new Error('the stage prompt may not hold a double quote, backtick or backslash');
 
-function prelude(command: string, head = '', projectCommands: string[] = [], transient: readonly string[] = []): string {
+function prelude(command: string, head = '', projectCommands: string[] = []): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   return `set -euo pipefail
@@ -498,6 +491,7 @@ FR=""
 TDIR=""
 HARNESS_TIMEOUT=1200
 # Paths the agent must never change; nonexistent ones are fine as pathspecs.
+# The OpenCode paths stay although its support was removed (2026-12-16): a member's local OpenCode would read them.
 PROTECTED=(.factory .claude .github/workflows .github/actions .github/skills .github/agents .github/hooks .github/copilot .github/instructions .agents .opencode opencode.json opencode.jsonc .github/copilot-instructions.md .github/mcp.json .mcp.json AGENTS.md CLAUDE.md factory.yaml CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS .github/dependabot.yml .github/dependabot.yaml .npmrc .gitattributes .gitmodules '.yarnrc*' bunfig.toml)
 PROTECTED_RE=$'\\t(\\\\.factory/|\\\\.claude/|\\\\.github/workflows/|\\\\.github/actions/|\\\\.github/(skills|agents|hooks|copilot|instructions)/|\\\\.agents/|\\\\.opencode/|opencode\\\\.jsonc?$|\\\\.github/copilot-instructions\\\\.md$|\\\\.github/mcp\\\\.json$|\\\\.mcp\\\\.json$|AGENTS\\\\.md$|CLAUDE\\\\.md$|factory\\\\.yaml$|CODEOWNERS$|\\\\.github/CODEOWNERS$|docs/CODEOWNERS$|\\\\.github/dependabot\\\\.ya?ml$|\\\\.npmrc$|\\\\.gitattributes$|\\\\.gitmodules$|bunfig\\\\.toml$|\\\\.yarnrc[^/]*$)'
 # TRUST MODEL: the workspace .git object database is untrusted after the first agent run. Trust anchors are captured
@@ -1412,8 +1406,8 @@ remote_settled() {
   [ "$now" = "$PRE_REMOTE_TIP" ] && return 0
   [ -n "$PERSIST_CREATED" ] && [ "$now" = "$PERSIST_CREATED" ]
 }
-# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts (OpenCode refuses paths
-# outside the project). Git ignores it, and it exists only while the agent runs, so tests and deploy never see it.
+# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
+# exists only while the agent runs, so tests and deploy never see it.
 work_close() {
   # Unlock real directories only (find does not follow links), each before it is read.
   if [ -d factory-work ] && [ ! -L factory-work ]; then find factory-work -type d -exec chmod u+rwx {} \\; 2> /dev/null || true; fi
@@ -1466,7 +1460,7 @@ run_harness() {
   extract_trusted
   if [ "$rc" -ne 0 ]; then bad=1; fi
   # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
-  if ! node -e '${outputCheck(transient)}' "$result" 2> /dev/null; then bad=1; fi
+  if ! node -e '${outputCheck()}' "$result" 2> /dev/null; then bad=1; fi
   if [ "$bad" -ne 0 ]; then
     echo "::error::the $stage agent run failed (exit status $rc); what it reported follows"
     node -e '${reportSay(600)}${REPORT_ERROR}' "$result" 2> /dev/null || echo "agent: no readable output"
@@ -1835,10 +1829,10 @@ fi
 `}`;
 }
 
-export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], transient: readonly string[] = [], mode: LoopMode = 'agent'): string {
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent'): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
-  return `${prelude(command, head, projectCommands, transient)}
+  return `${prelude(command, head, projectCommands)}
 # LOCAL_MODE: the loop of a locally run change (factory:local) or of a factory with no CI agent; no agent runs.
 ${loopModeHead(mode, credential)}${mode === 'agent' ? '' : LOCAL_FUNCTIONS}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
@@ -2076,8 +2070,8 @@ fi
 }
 
 /** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
-export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], transient: readonly string[] = []): string {
-  return `${prelude(command, head, projectCommands, transient)}
+export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = []): string {
+  return `${prelude(command, head, projectCommands)}
 ${SIGN_IN_CHECK}[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
 effective_tier
 evidence_times

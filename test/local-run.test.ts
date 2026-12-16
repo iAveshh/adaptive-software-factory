@@ -9,8 +9,6 @@ import { stagePrompt } from '../src/local/prompt.js';
 import { gitRunner, runLocal, type RunDeps, type RunOptions } from '../src/local/run.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { loadConfig } from '../src/config/load.js';
-import { installedOpencodeJson } from '../src/harness/opencode.js';
-import { expectedRuleSets } from '../src/harness/opencode-selftest.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 
 const ID = 'issue-1';
@@ -344,67 +342,19 @@ printf '[core]\\n\\tsshCommand = touch $DIR/pwned\\n' >> "$DIR/repo-inc.gitconfi
     expect(s.remoteTip(BR)).toBeNull();
   }, 60_000);
 
-  /** A scenario with OpenCode as the local harness: its stub, and the opencode.json the install writes, committed. */
-  const ocScenario = (name: string, json?: string): Scn => {
-    const s = scenario(name, DRAFT_SPEC, { yaml: (y) => y.replace('localHarnesses: [claude-code]', 'localHarnesses: [opencode]') });
-    writeFileSync(join(s.dir, 'bin', 'opencode'), `#!/bin/bash
-if [ "$1" = --version ]; then echo 2.5.1; exit 0; fi
-touch "$RAN"
-${DRAFT_SPEC}
-echo '{"type":"step_finish","part":{"type":"step-finish"}}'
-`);
-    chmodSync(join(s.dir, 'bin', 'opencode'), 0o755);
-    const cfg = loadConfig(join(s.work, 'factory.yaml'));
-    writeFileSync(join(s.work, 'opencode.json'), json ?? installedOpencodeJson(cfg));
-    sh(s.work, 'git add opencode.json && git commit -qm opencode && git push -q origin main');
-    return s;
-  };
-  type Call = { args: string[]; cwd: string; env: NodeJS.ProcessEnv };
-  const recorder = (out: (cfg: ReturnType<typeof loadConfig>) => string, calls: Call[], s: Scn): RunDeps['selftestSpawn'] => async (_cmd, args, o) => {
-    calls.push({ args, ...o });
-    return { exitCode: 0, stdout: out(loadConfig(join(s.work, 'factory.yaml'))), stderr: '' };
-  };
-  /** What a good `debug config` prints: the installed rules, then the local push denies. */
-  const goodDump = (cfg: ReturnType<typeof loadConfig>): string => {
-    const [inst, deny] = expectedRuleSets(cfg, true);
-    return JSON.stringify({ permissions: [...inst!.permissions, ...deny!.permissions], policies: [...inst!.policies, ...deny!.policies] }, null, 2) + '\n';
-  };
-
-  it('OpenCode: a config self-test that does not show every generated rule stops the run before the agent (D7)', async () => {
-    const s = ocScenario('oc-selftest');
-    const calls: Call[] = [];
-    const r = await run(s, {}, fakeGh(), { selftestSpawn: recorder(() => '{\n"permissions": [],\n"policies": []\n}\n', calls, s) });
+  it('OpenCode support was removed (2026-12-16): --harness opencode and localHarnesses: [opencode] stop before any agent', async () => {
+    const removed = 'OpenCode support was removed (2026-12-16); use claude-code or copilot';
+    const s = scenario('oc-removed', DRAFT_SPEC);
+    let r = await run(s, { harness: 'opencode' });
     expect(r.code).toBe(1);
-    expect(r.err).toMatch(/^the OpenCode config self-test failed, so the agent was not run: OpenCode did not load the permissions rule \{"action":"\*","resource":"\*","effect":"deny"\} of opencode\.json/);
-    expect(r.err).toContain('re-run the factory install');
-    expect(s.ran()).toBe(false);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.args).toEqual(['debug', 'config', '--standalone', '--print-logs', '--log-level', 'warn']);
-    expect(calls[0]!.cwd).toContain('factory-run-');
-    // The run's own env: the push denies are in it, the member's GitHub token is not.
-    expect(calls[0]!.env['OPENCODE_CONFIG_CONTENT']).toContain('git push *');
-    expect(calls[0]!.env['GH_TOKEN']).toBeUndefined();
+    expect(r.err.trim()).toBe(removed);
+    const t = scenario('oc-removed-yaml', DRAFT_SPEC, { yaml: (y) => y.replace('localHarnesses: [claude-code]', 'localHarnesses: [opencode]') });
+    r = await run(t);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`localHarnesses.0: ${removed}`);
+    expect(r.err).not.toMatch(/Invalid option|expected one of/);
+    expect(s.ran() || t.ran()).toBe(false);
     expect(s.remoteTip(BR)).toBeNull();
-  }, 60_000);
-
-  it('OpenCode: a passing config self-test lets the agent run', async () => {
-    const s = ocScenario('oc-selftest-ok');
-    const calls: Call[] = [];
-    const r = await run(s, {}, fakeGh(), { selftestSpawn: recorder(goodDump, calls, s) });
-    expect(r.code, r.err).toBe(0);
-    expect(calls).toHaveLength(1);
-    expect(s.ran()).toBe(true);
-    expect(s.remoteFile(BR, `factory-evidence/${ID}/spec.md`)).toBeTruthy();
-  }, 60_000);
-
-  it('OpenCode: a committed opencode.json this factory would not write stops the run with the install hint', async () => {
-    const s = ocScenario('oc-stale', '{"permissions":[]}\n');
-    const calls: Call[] = [];
-    const r = await run(s, {}, fakeGh(), { selftestSpawn: recorder(goodDump, calls, s) });
-    expect(r.code).toBe(1);
-    expect(r.err).toMatch(/^opencode\.json on factory\/issue-1 is not the one this factory generates; if the factory or factory\.yaml changed since the install, re-run the factory install \(node dist\/factory\.mjs install/);
-    expect(calls).toHaveLength(0);
-    expect(s.ran()).toBe(false);
   }, 60_000);
 
   // git config --local lists neither config.worktree nor what it includes (extensions.worktreeConfig).

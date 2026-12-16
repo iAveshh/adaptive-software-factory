@@ -11,15 +11,13 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { tmpdir as osTmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { parseConfig } from '../config/load.js';
-import type { FactoryConfig, Harness, Tier } from '../config/schema.js';
+import { ConfigError, parseConfig } from '../config/load.js';
+import { OPENCODE_REMOVED, type FactoryConfig, type Harness, type Tier } from '../config/schema.js';
 import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { requiredGates, type Stage } from '../gates/gates.js';
 import type { CommandRunner, LocalGithubClient } from '../github/client.js';
 import { getAdapter, localVersionOk } from '../harness/index.js';
 import type { HarnessAdapter } from '../harness/types.js';
-import { expectedRuleSets, opencodeSelftest, REINSTALL_HINT, type SelftestSpawn } from '../harness/opencode-selftest.js';
-import { installedOpencodeJson } from '../harness/opencode.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
 import { projectCommandsText, stagePrompt } from './prompt.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
@@ -56,8 +54,6 @@ export interface RunDeps {
   /** git in a directory, with the given env (default: the member's). */
   git?: (cwd: string, env?: NodeJS.ProcessEnv) => Git;
   spawnHarness?: SpawnHarness;
-  /** Runs `opencode debug config` for the OpenCode config self-test. */
-  selftestSpawn?: SelftestSpawn;
   /** Runs the harness version command. */
   run?: CommandRunner;
   now?: () => Date;
@@ -334,11 +330,20 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       same = false;
     }
     if (!same) throw outdated;
-    const config = parseConfig(await g(['show', `${baseSha}:factory.yaml`]), `factory.yaml on ${defaultBranch}`);
+    const yamlText = await g(['show', `${baseSha}:factory.yaml`]);
+    let config: FactoryConfig;
+    try {
+      config = parseConfig(yamlText, `factory.yaml on ${defaultBranch}`);
+    } catch (e) {
+      // The error is printed on one line: keep every issue (one that names OpenCode says it was removed).
+      if (e instanceof ConfigError) throw new Stop(e.message.split('\n').map((l) => l.trim()).filter((l) => l !== '').join(' '));
+      throw e;
+    }
 
     // 3. The harness: listed for local runs, and new enough.
     const harnessId = o.harness ?? config.localHarnesses[0];
     if (harnessId === undefined) throw new Stop('factory.yaml lists no localHarnesses');
+    if (harnessId === 'opencode') throw new Stop(OPENCODE_REMOVED);
     if (!(config.localHarnesses as readonly string[]).includes(harnessId)) throw new Stop(`${harnessId} is not in localHarnesses`);
     const adapter = getAdapter(harnessId as Harness);
     const cli = adapter.id === 'claude-code' ? 'claude' : adapter.id;
@@ -448,20 +453,6 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(top, snap.baseEnv));
     const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, FACTORY_CHANGE_ID: id, FACTORY_STAGE: st.stage };
     for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete harnessEnv[k];
-    // D7: OpenCode drops a mistyped rule without failing, so it must load every generated rule and the push denies first.
-    // After the snapshots, so whatever `debug config` loads is under the same before/after comparison as the agent.
-    if (adapter.id === 'opencode') {
-      let committed = '';
-      try {
-        committed = readFileSync(join(path, 'opencode.json'), 'utf8');
-      } catch {
-        /* missing: refused below */
-      }
-      if (committed !== installedOpencodeJson(config)) throw new Stop(`opencode.json on ${branch} is not the one this factory generates; ${REINSTALL_HINT}`);
-      const r = await opencodeSelftest(expectedRuleSets(config, true), { cwd: path, env: harnessEnv, ...(d.selftestSpawn === undefined ? {} : { spawn: d.selftestSpawn }) });
-      for (const l of r.logs) err(`opencode log: ${l}`);
-      if (r.problems.length > 0) throw new Stop(`the OpenCode config self-test failed, so the agent was not run: ${r.problems.join('; ')}; ${REINSTALL_HINT}`);
-    }
     out(`Running ${st.stage} for ${id} with ${cli} ${version.found} in ${path}`);
     keepWorktree = true;
     const minutes = o.timeoutMinutes ?? 30;

@@ -26,13 +26,6 @@ let root: string;
 let bundle: string;
 const FIXTURE = join(process.cwd(), 'test/fixtures/claude-run.json');
 const FACTORY_YAML = join(process.cwd(), 'test/fixtures/factory.valid.yaml');
-const wfOpencode = parse(renderWorkflow(
-  factoryConfigSchema.parse({
-    ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), harness: undefined,
-    agents: [{ harness: 'opencode', auth: 'anthropic-key', model: 'anthropic/claude-haiku-5-5', version: '2.0.0' }],
-  }),
-  getAdapter('opencode'),
-)) as Obj;
 const wfCopilot = parse(renderWorkflow(
   factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), harness: 'copilot', harnessVersion: '1.2.3' }),
   getAdapter('copilot'),
@@ -76,7 +69,7 @@ const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): str
 
 interface Scn { dir: string; work: string; origin: string; rt: string; log: string; env: NodeJS.ProcessEnv; run: (id: string, extra?: NodeJS.ProcessEnv, mutate?: (script: string) => string) => number; out: () => string }
 
-function scenario(name: string, cliContent: 'real' | 'fake', claude: string, extraEnv: NodeJS.ProcessEnv = {}, opts: { preBranch?: boolean; setup?: string; copilot?: boolean; opencode?: boolean; yaml?: (fresh: string) => string; wf?: Obj } = {}): Scn {
+function scenario(name: string, cliContent: 'real' | 'fake', claude: string, extraEnv: NodeJS.ProcessEnv = {}, opts: { preBranch?: boolean; setup?: string; copilot?: boolean; yaml?: (fresh: string) => string; wf?: Obj } = {}): Scn {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const work = join(dir, 'work');
@@ -94,9 +87,7 @@ function scenario(name: string, cliContent: 'real' | 'fake', claude: string, ext
   // The config step runs validate-config (180-day registry rule): always a fixture with reviewedAt = today (B1).
   const fresh = readFileSync(freshFixture(dir, 'fresh-factory.yaml'), 'utf8');
   if (opts.copilot) writeFileSync(join(work, 'factory.yaml'), fresh.replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));
-  else if (opts.opencode) {
-    writeFileSync(join(work, 'factory.yaml'), fresh.replace('harness: claude-code', 'agents:\n  - harness: opencode\n    auth: anthropic-key\n    model: anthropic/claude-haiku-5-5\n    version: "2.0.0"'));
-  } else writeFileSync(join(work, 'factory.yaml'), opts.yaml ? opts.yaml(fresh) : fresh);
+  else writeFileSync(join(work, 'factory.yaml'), opts.yaml ? opts.yaml(fresh) : fresh);
   writeFileSync(join(work, '.claude/settings.json'), '{}\n');
   sh(work, 'git add -A && git commit -qm init && git push -q origin main');
   if (opts.setup) sh(work, opts.setup);
@@ -116,7 +107,7 @@ case "$*" in
 esac
 exit 0
 `);
-  const agentBin = opts.copilot ? 'copilot' : opts.opencode ? 'opencode' : 'claude';
+  const agentBin = opts.copilot ? 'copilot' : 'claude';
   writeFileSync(join(bin, agentBin), `#!/bin/bash\n${claude}\n`);
   chmodSync(join(bin, 'gh'), 0o755);
   chmodSync(join(bin, agentBin), 0o755);
@@ -141,7 +132,7 @@ exit 0
       const cur = { ...env, ...over };
       for (const l of readFileSync(env['GITHUB_ENV']!, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) cur[l.slice(0, i)] = l.slice(i + 1); }
       if (cur['FACTORY_SKIP'] === '1' && step !== 'config' && step !== 'resolve') return 0;
-      const rendered = opts.wf ?? (opts.copilot ? wfCopilot : opts.opencode ? wfOpencode : wf);
+      const rendered = opts.wf ?? (opts.copilot ? wfCopilot : wf);
       // The literal values of a step's env that its script depends on.
       if (step === 'config' && !('FACTORY_COMMANDS' in over)) cur['FACTORY_COMMANDS'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['FACTORY_COMMANDS']);
       if (step === 'harness' && !('FACTORY_SIGN_IN' in over)) cur['FACTORY_SIGN_IN'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_SIGN_IN']);
@@ -246,14 +237,15 @@ describe('executed workflow scripts', () => {
     expect(existsSync(join(s.work, '.github/skills/x'))).toBe(false);
   });
 
-  it('(i-opencode) an agent rewriting opencode.json in the work tree is rewound as a protected-path change', () => {
+  // OpenCode support was removed (2026-12-16), but a member's local OpenCode would still read these files.
+  it('(i-opencode) an agent writing opencode.json or .opencode/ in the work tree is rewound as a protected-path change', () => {
     const s = scenario('tamper-oc', 'real',
-      'echo \'{"permissions":[]}\' > opencode.json; git add opencode.json; git commit -qm evil; git push -q origin HEAD; echo \'{"type":"a"}\'',
-      {}, { opencode: true });
+      'mkdir -p .opencode/agents; echo evil > .opencode/agents/x.md; echo \'{"permissions":[]}\' > opencode.json; git add opencode.json .opencode; git commit -qm evil; git push -q origin HEAD; echo \'{"type":"a"}\'');
     expect(s.run('run')).not.toBe(0);
     expect(s.out()).toContain('protected');
     expect(remoteRef(s)).toBe('');
     expect(existsSync(join(s.work, 'opencode.json'))).toBe(false);
+    expect(existsSync(join(s.work, '.opencode'))).toBe(false);
   });
 
   const POLICY = 'mkdir -p .agents .github; echo orig > AGENTS.md; echo orig > CLAUDE.md; echo \'{}\' > .mcp.json; echo orig > .agents/run.sh; chmod 755 .agents/run.sh; git add -A; git commit -qm policy; git push -q origin main';

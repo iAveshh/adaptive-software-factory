@@ -63,10 +63,5 @@ export interface HarnessAdapter {
    * caller cleans it before showing it); null when the output does not say.
    */
   runFailure?(stdout: string): string | null;
-  /**
-   * Output event `type`s that report one failed request the harness retries itself. The workflow's inline output check
-   * does not count them as errors unless one is the last event (the retries never recovered). Absent: none.
-   */
-  transientEventTypes?: readonly string[];
   installFiles(core: CoreBundle, config: FactoryConfig): InstallFile[];
 }
