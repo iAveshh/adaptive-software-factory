@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
@@ -51,6 +51,30 @@ function logTail(logPath: string, secrets: string[], n = LOG_LINES): string {
     return '';
   }
   return scrubSecrets(text.replace(/\n+$/, '').split('\n').slice(-n).join('\n'), secrets);
+}
+
+/** The trusted install of the dependencies before the app starts (a local run; CI's deps step does the same). */
+export const INSTALL_TIMEOUT_MS = 600_000;
+
+/**
+ * Runs `stack.installCommand` in `cwd` with the run-tests minimal environment (no token or key), under a timeout. Its
+ * output goes to `logPath` (the app log). Returns null when it succeeded, else the one high finding (last log lines).
+ */
+export async function installDeps(o: { cmd: string; cwd: string; env: NodeJS.ProcessEnv; logPath?: string; timeoutMs?: number }): Promise<Finding | null> {
+  const secrets = secretValuesFrom(o.env);
+  const logPath = o.logPath ?? join(o.cwd, APP_LOG);
+  const home = join(o.cwd, E2E_DIR, 'home');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(join(logPath, '..'), { recursive: true });
+  const r = await runCheck(o.cmd, o.cwd, minimalEnv(home, o.env), o.timeoutMs ?? INSTALL_TIMEOUT_MS);
+  writeFileSync(logPath, scrubSecrets(`$ ${o.cmd}\n${r.output}\n[exit ${r.exitCode}]\n`, secrets));
+  if (r.exitCode === 0) return null;
+  const tail = logTail(logPath, secrets);
+  const shown = tail.length > 1500 ? tail.slice(-1500) : tail;
+  return {
+    id: 'e2e-install-failed', severity: 'high', file: PR_DESCRIPTION, title: 'The dependency install failed', status: 'open',
+    body: clean(`The install command (stack.installCommand) exited ${r.exitCode} before the app was started, so the app was not started and the change was not exercised. Last ${LOG_LINES} log lines:\n\n${shown}`, 2000, secrets),
+  };
 }
 
 /** The finding for an origin that answered before the app was started (computed here, not by the agent). */
@@ -230,6 +254,7 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
 export const NO_E2E_ID = 'e2e-none-ran';
 const APP_START_ID = 'e2e-app-start';
 export const PORT_IN_USE_ID = 'e2e-port-in-use';
+const INSTALL_FAILED_ID = 'e2e-install-failed';
 /**
  * The trusted log of the e2e that ran: the wrappers (`review http`, `review screenshot`) and the trusted step's e2e
  * command run append one JSON line per call to the file this variable names. The trusted step points it outside the
@@ -275,7 +300,7 @@ export function applyNoE2eFinding(validated: { findings: Finding[]; bodyOnly: Fi
   const findings = validated.findings.filter((f) => f.id !== NO_E2E_ID);
   const bodyOnly = validated.bodyOnly.filter((f) => f.id !== NO_E2E_ID);
   const configured = o.use.length > 0 || o.command !== undefined;
-  const appFailedToStart = [...findings, ...bodyOnly].some((f) => (f.id === APP_START_ID || f.id === PORT_IN_USE_ID) && f.status === 'open');
+  const appFailedToStart = [...findings, ...bodyOnly].some((f) => (f.id === APP_START_ID || f.id === PORT_IN_USE_ID || f.id === INSTALL_FAILED_ID) && f.status === 'open');
   const dropped = validated.dropped + (findings.length + bodyOnly.length === validated.findings.length + validated.bodyOnly.length ? 0 : 1);
   const what = o.use.length > 0 ? `use: ${o.use.join(', ')}` : `command: ${clean(oneLine(o.command ?? ''), 200, o.secrets)}`;
   const base: Finding = {

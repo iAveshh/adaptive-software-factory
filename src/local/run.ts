@@ -31,7 +31,8 @@ import {
 import { reviewerCommand } from '../cli/harness-args.js';
 import { minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
-import { appendReviewLog, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
+import type { Finding } from '../review/findings.js';
+import { appendReviewLog, installDeps, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
 
 export interface RunOptions {
   changeId: string;
@@ -69,6 +70,7 @@ export interface RunDeps {
   err?: (line: string) => void;
   /** Starts the app before a local AI review (default: src/review/e2e.ts startApp). */
   startApp?: typeof startApp;
+  installDeps?: typeof installDeps;
   /** Stops it afterwards (default: stopApp). */
   stopApp?: (pid: number) => void;
 }
@@ -526,6 +528,14 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       delete harnessEnv['FACTORY_PLAYWRIGHT_DIR'];
       if (playwright !== null) harnessEnv['FACTORY_PLAYWRIGHT_DIR'] = playwright;
     }
+    // The dependencies the app needs (CI's trusted deps step): stack.installCommand, minimal environment, no tokens, a
+    // timeout. A failure is one high finding (the app is then not started) and its output goes to the app log.
+    let installFinding: Finding | null = null;
+    if (reviewing && e2e?.start !== undefined && config.stack.installCommand !== undefined) {
+      out(`Installing dependencies: ${config.stack.installCommand}`);
+      installFinding = await (d.installDeps ?? installDeps)({ cmd: config.stack.installCommand, cwd: path, env });
+      if (installFinding !== null) out('The install failed; that is recorded as a high finding and the app is not started.');
+    }
     // The work tree outside factory-work/ before the reviewer (and the app, which is the branch's code) runs.
     const withIndex = (idx: string): Git => ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(path, { ...snap!.env, GIT_INDEX_FILE: idx }));
     const treeBefore = reviewing ? await treeOutsideWork(withIndex, tmp) : null;
@@ -548,7 +558,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         unlock = makeReadOnly(path, REVIEW_READ_ONLY);
         // The app and the e2e command run the branch's code with the run-tests minimal environment (no token, no
         // credential), as the workflow's review e2e start / command; a failure to start is a finding, not a stop.
-        if (e2e?.start !== undefined && e2e.ready !== undefined) {
+        if (installFinding !== null) startFinding = installFinding;
+        else if (e2e?.start !== undefined && e2e.ready !== undefined) {
           out(`Starting the app: ${e2e.start}`);
           const app = await (d.startApp ?? startApp)({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd: path, env });
           if (app.ok) appPid = app.pid;

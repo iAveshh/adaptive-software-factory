@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { runCheck, startApp, stopApp, type AppSpawn, type FetchFn } from '../src/review/e2e.js';
+import { installDeps, runCheck, startApp, stopApp, type AppSpawn, type FetchFn } from '../src/review/e2e.js';
 
 let dir: string;
 beforeEach(() => {
@@ -109,6 +109,22 @@ describe('startApp', () => {
     expect(readFileSync(out, 'utf8').trim()).toBe('[][][]');
     if (r.ok) stopApp(r.pid, 300);
   });
+});
+
+describe('installDeps', () => {
+  it('runs the command in the cwd with no token or key, and is null on success', async () => {
+    const f = await installDeps({ cmd: 'printenv GH_TOKEN ANTHROPIC_API_KEY', cwd: dir, env: { ...process.env, GH_TOKEN: 'a', ANTHROPIC_API_KEY: 'c' } });
+    expect(f).not.toBeNull(); // printenv exits 1 when the variables are unset: they never reached the command
+    expect(await installDeps({ cmd: 'touch installed', cwd: dir, env: process.env })).toBeNull();
+    expect(existsSync(join(dir, 'installed'))).toBe(true);
+  });
+  it('a failure is one high finding with the scrubbed output; a timeout fails too', async () => {
+    const f = await installDeps({ cmd: 'echo token=SEEDED-SECRET-VALUE; vite', cwd: dir, env: { ...process.env, MY_SECRET: 'SEEDED-SECRET-VALUE' } });
+    expect(f).toMatchObject({ id: 'e2e-install-failed', severity: 'high', title: 'The dependency install failed', status: 'open' });
+    expect(f!.body).toContain('not found');
+    expect(f!.body).not.toContain('SEEDED-SECRET-VALUE');
+    expect(await installDeps({ cmd: 'sleep 30', cwd: dir, env: process.env, timeoutMs: 300 })).not.toBeNull();
+  }, 20_000);
 });
 
 describe('stopApp', () => {

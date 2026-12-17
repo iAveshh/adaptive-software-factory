@@ -825,6 +825,29 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBeNull();
     }, 60_000);
 
+    const withInstall = (cmd: string) => (y: string): string => AI_YAML(y).replace('testCommand: npm test', `testCommand: npm test\n  installCommand: ${JSON.stringify(cmd)}`);
+
+    it('ai-review: stack.installCommand runs in the worktree before the app starts', async () => {
+      const s = scenario('ai-install', `ls deps-installed && echo yes > "$DIR/inst"\n${REVIEWER}`, { yaml: withInstall('touch deps-installed') });
+      await verifiedBranch(s);
+      const calls: string[] = [];
+      const r = await run(s, { env: { ...s.env, GH_TOKEN: 'tok', ANTHROPIC_API_KEY: 'key' } }, fakeGh({ pr: 7, events: approved }), app(calls));
+      expect(r.code, r.err).toBe(0);
+      expect(readFileSync(join(s.dir, 'inst'), 'utf8').trim()).toBe('yes');
+      expect(calls[0]).toContain('start ./serve.sh');
+    }, 60_000);
+
+    it('ai-review: a failed install is one high finding, the app is not started, and its output is in the app log', async () => {
+      const s = scenario('ai-install-fail', `cp factory-work/e2e/app.log "$DIR/applog"\n${REVIEWER}`, { yaml: withInstall('vite') });
+      await verifiedBranch(s);
+      const calls: string[] = [];
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls));
+      expect(r.code, r.err).toBe(0);
+      expect(calls).toEqual([]);
+      expect(findingsOf(s).map((f) => f.title)).toContain('The dependency install failed');
+      expect(readFileSync(join(s.dir, 'applog'), 'utf8')).toContain('vite: not found');
+    }, 60_000);
+
     it('ai-review: an app port already in use is one high finding, and the reviewer sees the origin blocked', async () => {
       const s = scenario('ai-port', `if [ -e "$FACTORY_REVIEW_LOG.blocked" ]; then echo blocked > "$DIR/blk"; else echo open > "$DIR/blk"; fi\n${REVIEWER}`, { yaml: AI_YAML });
       await verifiedBranch(s);
