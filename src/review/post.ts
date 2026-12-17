@@ -200,6 +200,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   const commit = async (): Promise<string> => (sha ??= await gh.headSha(pr));
 
   let posted = false;
+  let fellBack = false;
   const marker = roundMarker(rec.round);
   let seen = false;
   for (const r of await gh.reviewBodies(pr)) if (r.body.includes(marker) && (await isFactory(r.login))) seen = true;
@@ -213,8 +214,18 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
       if (p.comments.length === 0 || !unprocessable(e)) throw e;
       process.stderr.write(`review post: GitHub refused the inline comments (${(e as Error).message.split('\n', 1)[0]}); posting them in the review body\n`);
       await gh.createReview(pr, { commitId: c, ...reviewPayload(rec, c, visible, false) });
+      fellBack = true;
     }
     posted = true;
+  }
+
+  // A decision with a line that has no thread (its inline comment went into the body after a refusal, now or in an
+  // earlier post of this round) is posted the lineless way: an issue comment answered by `/decide <id> <answer>`.
+  if (fellBack || seen) {
+    for (const f of rec.findings) {
+      if (f.severity !== 'decision' || f.status !== 'open' || f.line === undefined || threads.has(f.id) || posts.has(f.id)) continue;
+      await gh.comment(pr, decisionIssueText(f));
+    }
   }
 
   for (const f of lineless(rec)) {

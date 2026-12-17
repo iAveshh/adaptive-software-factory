@@ -267,6 +267,35 @@ describe('postReview', () => {
     await expect(postReview(gh, 7, record(), {})).rejects.toThrow(/502/);
   });
 
+  it('after the fallback, an open decision that had a line is posted as an issue comment, once', async () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const gh = new FakePr();
+    const real = gh.createReview.bind(gh);
+    gh.createReview = async (pr, r) => {
+      if (r.comments.length > 0) throw new Error('command failed (exit 1): gh api\n{"message":"Unprocessable Entity","status":"422"}');
+      return real(pr, r);
+    };
+    const d = f({ id: 'd1', severity: 'decision', line: 12, title: 'Which API?' });
+    const rec = record({ findings: [f(), d] });
+    await postReview(gh, 7, rec, {});
+    const issues = () => gh.issue.filter((c) => c.body.includes('<!-- factory:finding d1 -->'));
+    expect(issues()).toHaveLength(1);
+    expect(issues()[0]!.body).toContain('/decide d1 ');
+    // Once per id and fingerprint: a later post of the round adds none.
+    await postReview(gh, 7, rec, {});
+    expect(issues()).toHaveLength(1);
+    // The answer is read from a `/decide` comment.
+    gh.issue.push({ login: 'alice', at: '2026-12-16T13:00:00Z', body: '/decide d1 use v2' });
+    const out = await postReview(gh, 7, rec, {});
+    expect(out.answers['d1']).toMatchObject({ login: 'alice', text: 'use v2' });
+    // A decision with a thread (no fallback) gets no issue comment.
+    const ok = new FakePr();
+    await postReview(ok, 7, rec, {});
+    await postReview(ok, 7, rec, {});
+    expect(ok.issue).toHaveLength(0);
+    err.mockRestore();
+  });
+
   it('shows a file path without a mention and with < escaped', () => {
     const p = reviewPayload(record({ findings: [], bodyOnly: [f({ file: 'src/@team/<x>.ts', line: undefined })] }), SHA);
     expect(p.body).toContain('src/@\u200bteam/&lt;x>.ts');
