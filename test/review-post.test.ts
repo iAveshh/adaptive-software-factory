@@ -261,10 +261,15 @@ describe('postReview', () => {
     err.mockRestore();
   });
 
-  it('does not retry another error', async () => {
+  it('does not retry another error, even on pull request 422', async () => {
     const gh = new FakePr();
-    gh.createReview = async () => { throw new Error('HTTP 502: bad gateway'); };
+    let calls = 0;
+    gh.createReview = async () => { calls++; throw new Error('command failed (exit 1): gh api -X POST repos/o/r/pulls/422/reviews --input f\n{"message":"Bad Gateway","status":"502"}'); };
+    await expect(postReview(gh, 422, record(), {})).rejects.toThrow(/502/);
+    expect(calls).toBe(1);
+    gh.createReview = async () => { calls++; throw new Error('HTTP 502: bad gateway'); };
     await expect(postReview(gh, 7, record(), {})).rejects.toThrow(/502/);
+    expect(calls).toBe(2);
   });
 
   it('after the fallback, an open decision that had a line is posted as an issue comment, once', async () => {

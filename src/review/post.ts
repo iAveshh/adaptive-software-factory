@@ -78,8 +78,13 @@ async function isFactory(login: string): Promise<boolean> {
   return login === WORKFLOW_BOT;
 }
 
-/** GitHub refused the review as unprocessable (HTTP 422), e.g. a line it does not accept for an inline comment. */
-const unprocessable = (e: unknown): boolean => /\b422\b|Unprocessable/i.test(e instanceof Error ? e.message : String(e));
+/**
+ * GitHub refused the review as unprocessable (HTTP 422), e.g. a line it does not accept for an inline comment. Read only
+ * from the response markers (`"status": "422"`, `Unprocessable Entity`, `HTTP 422`), never from any number in the
+ * message (pull request 422, for one).
+ */
+const unprocessable = (e: unknown): boolean =>
+  /"status"\s*:\s*"?422\b|\bUnprocessable Entity\b|\bHTTP 422\b/i.test(e instanceof Error ? e.message : String(e));
 
 interface FindingThread {
   thread: ReviewThread;
