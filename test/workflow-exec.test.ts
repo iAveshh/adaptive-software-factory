@@ -790,6 +790,23 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/review-e2e-1.png`)).toBe('PNG1');
     });
 
+    it('(AI18) an answer recorded by the post after a round: ai-review runs again, no "did not advance", and it is persisted', () => {
+      const s = scenario('ai-review-twice', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,ai-review,await-decision', DECIDE: '{"d1":{"login":"alice","at":"2026-12-16T10:00:00Z","text":"A","fingerprint":"x"}}' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log.split('cli review record --change issue-1').length - 1).toBe(2);
+      expect(s.out()).not.toContain('repeated without progress');
+      // Persisted right after the first post, before the second round.
+      const subjects = sh(s.work, `git --git-dir="${s.origin}" log --reverse --format=%s factory/issue-1`).split('\n').filter((l) => l.startsWith('factory: evidence'));
+      // (The fake review record writes nothing, so the second round's persist has nothing new to commit.)
+      expect(subjects.slice(0, 2)).toEqual(['factory: evidence for issue-1 (ai-review)', 'factory: evidence for issue-1 (await-decision)']);
+      expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
+      // Nothing new between two rounds: the guard still stops the job.
+      const same = scenario('ai-review-twice-same', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,ai-review' }, { preBranch: true, wf: wfAi });
+      expect(same.run('run')).not.toBe(0);
+      expect(same.out()).toContain('repeated without progress');
+    });
+
     it('(AI17) a review-thread reply (pull_request_review_comment) resolves like a pull_request event; off it is skipped', () => {
       const ev = { STUB_PR: '42', STAGES: 'await-decision', EVENT_NAME: 'pull_request_review_comment', PR_NUMBER: '42', PR_HEAD_REF: 'factory/issue-1', ISSUE_NUMBER: '' };
       const s = scenario('ai-review-comment', 'fake', REVIEWER, ev, { preBranch: true, wf: wfAi });

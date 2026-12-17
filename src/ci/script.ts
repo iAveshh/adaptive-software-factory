@@ -2202,6 +2202,7 @@ const AI_LOOP_FUNCTIONS = `AI_RAN=""
 AI_AGAIN=""
 OUT_OF_TIME=""
 AT_CAP=""
+AI_REVIEWED=""
 # Seconds of this step after which no new review-loop run starts (the run job allows 90 minutes; a run and its tests
 # can take 40).
 AI_TIME_BUDGET=1800
@@ -2209,12 +2210,24 @@ remote_tip() {
   fresh_repo
   ref_sha "$(remote_refs)" "refs/heads/factory/$ID"
 }
+# The decision answers and builder replies as recorded now (a review round done since they changed is progress).
+ai_answers_sig() {
+  cat -- "$EV/ai-review-decisions.json" "$EV/ai-review-replies.json" 2> /dev/null || true
+}
 ai_post() {
-  local head
+  local head before tip
   [ -n "$PR" ] || { echo "::error::no pull request to post the AI review on"; return 1; }
   head="$(remote_tip)" || return 1
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
-  tcli review post --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --head "$head" --code "$TIP_CODE" --config "$FACTORY_CONFIG"
+  before="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
+  tcli review post --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --head "$head" --code "$TIP_CODE" --config "$FACTORY_CONFIG" || return 1
+  # Answers the post read are persisted at once (the job may end at a wait right after).
+  [ "$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)" != "$before" ] || return 0
+  TESTS_RAN=""
+  tip="$(remote_tip)" || return 1
+  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
+  persist_evidence await-decision "$tip" || return 1
+  evidence_times
 }
 # Decision answers given since the last post are read and recorded (review answers, posts nothing) and persisted before
 # the facts of every iteration, so the stage and the reviewer see them. Moves the remote tip: evidence_times is read again.
@@ -2440,7 +2453,9 @@ ${ai === null ? '' : `    ai-review) SKILL=factory-review ;;
     if [ "$LRC" -eq 2 ]; then DONE=1; else FAILED=1; fi
     break
   fi
-  if [ "$STAGE" = "$LAST" ]; then
+${ai === null ? '' : `  # A decision answer or builder reply recorded since the last review round was computed: another round is progress.
+  if [ "$STAGE" = ai-review ] && [ "$LAST" = ai-review ] && [ "$(ai_answers_sig)" != "$AI_REVIEWED" ]; then LAST=""; fi
+`}  if [ "$STAGE" = "$LAST" ]; then
     echo "::error::stage $STAGE repeated without progress"
     node -e '${reportSay(300)}${REPORT_ACTIONS}' "$LAST_RESULT" 2> /dev/null || echo "agent: no readable output"
     comment "Factory stopped: stage $STAGE did not advance after a run."
@@ -2453,6 +2468,8 @@ ${ai === null ? '' : `    ai-review) SKILL=factory-review ;;
     break
   fi
 ${ai === null ? '' : `  if [ "$STAGE" = ai-review ] || [ "$STAGE" = ai-fix ]; then AI_RAN=1; fi
+  # The records the round was computed with (before the post reads new answers).
+  if [ "$STAGE" = ai-review ]; then AI_REVIEWED="$(ai_answers_sig)"; fi
   # Persisted above; now the round goes on the pull request.
   if [ "$STAGE" = ai-review ]; then ai_post || { FAILED=1; break; }; fi
 `}  if [ "$STAGE" = draft-spec ] && [ -z "$PR" ]; then open_pr || { echo "::error::could not open the pull request"; FAILED=1; break; }; fi
