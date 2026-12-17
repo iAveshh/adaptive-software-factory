@@ -10,9 +10,9 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md` (also binding: `2026-12-09-adaptive-software-factory-design.md`).
 
-## Status on 2026-12-16
+## Status on 2026-12-17
 
-`main` is pushed with the `defects` branch merged (2026-12-16), which fixes the open defects below except T14 and T8; offline suite without the pipeline file 1501/1501, pipeline file run in groups 86/86 plus the new revocation test. Branch `trusted-format` is merged into `main` and pushed (2026-12-17): it removes OpenCode support (owner decision) and adds the trusted format step (T14); both reviewed by Fable 5.2 and approved; offline suite without the pipeline file 1426/1426, pipeline file 100/100. The format step is not yet seen on real GitHub. Branch `ai-review-design` (the AI pull-request reviewer) is merged into `main` (2026-12-17) after an independent Fable review of the branch, its fixes and the merge; offline suite 1809/1809.
+`main` is pushed (6b0474d) with the `defects` branch merged (2026-12-16), which fixes the open defects below except T14 and T8; offline suite without the pipeline file 1501/1501, pipeline file run in groups 86/86 plus the new revocation test. Branch `trusted-format` is merged into `main` and pushed (2026-12-17): it removes OpenCode support (owner decision) and adds the trusted format step (T14); both reviewed by Fable 5.2 and approved; offline suite without the pipeline file 1426/1426, pipeline file 100/100. The format step is not yet seen on real GitHub. Branch `ai-review-design` (the AI pull-request reviewer) is merged into `main` (2026-12-17) after an independent Fable review of the branch, its fixes and the merge; offline suite 1809/1809.
 
 ### Done
 
@@ -28,7 +28,8 @@
 | Redaction | secrets split by trimming (9aa59bc) and by the shared stdout and stderr buffer (8936ee8) are fixed; the second is tested offline only. Smaller gaps are listed in `docs/status.md` |
 | Claude Code k2 | rewind of a protected-file change passed on GitHub (issue 27), with an outside push standing in for the agent |
 | Live board (spec `2026-12-15-live-board-design.md`) | built, reviewed and merged (b1e267c, 2026-12-16; 1469 tests pass): in-chat chips (`factory_in_flight`), full board (`factory_overview`), stage timelines, live timers, toasts, local-run progress file and agent lines that never reach the model. On the trial repository: two changes ran locally at once (issues 23 and 24) and the server showed both live; the owner watched the board card and the chips card while issues 30 and 32 went from ticket to merge ("It worked well"). Findings T20 to T22 fixed |
-| AI pull-request reviewer (spec `2026-12-16-ai-reviewer-design.md`) | built on branch ai-review-design, offline-tested only; not yet seen on GitHub |
+| AI pull-request reviewer (spec `2026-12-16-ai-reviewer-design.md`) | merged into `main` and pushed (6b0474d, 2026-12-17) after Fable reviews of the branch, its fixes and the merge; offline suite 1809/1809, pipeline file 100/100. Seen on the trial repository (PRs 36, 39, 43): one-round and three-round reviews, the empty-fix pause, a resolved thread, two `/decide` answers checked by the next round, then sandbox deploys (`acceptance/ai-review.md`). Owner approved its two extra run triggers (a review-thread reply, a `/decide` comment) |
+| OpenCode removal and trusted format step (T14) | merged into `main` and pushed (948ed98, 2026-12-17); Fable-reviewed; offline-tested only |
 | Trial install | two tickets from issue to merge on a public copy of a real app (`docs/superpowers/plans/2026-12-14-trial-install.md`) |
 | Trial fixes seen on GitHub | agent runs end on their own; deploy command gets its own config folder; the pre-deploy reviewer no longer holds over files on the default branch (D12) |
 | Test secrets | every stored key deleted from the four test repositories |
@@ -60,8 +61,10 @@ Every test that calls a model now needs its key stored again first.
 | Local runs on Copilot (OpenCode, with its push denial `oc-config-content`: no longer applies: OpenCode support removed (2026-12-16)) | a licence, and a local install of the Copilot CLI |
 | Documentation standard with Jira configured | a trial ticket with `jira.projectKey` set (without Jira: done, issues 23 and 24 on 2026-12-15) |
 | Status app: element-by-element checks of the board and chips cards (rows, timers, agent line, toasts, recently merged), light and dark, after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | the owner, with a change moving while a card is open; each host once |
-| AI reviewer on real GitHub | a trial ticket with `aiReview` on through at least two rounds; record it in `acceptance/ai-review.md` |
-| The full test suite in one go | `test/workflow-exec-pipeline.test.ts` alone takes over an hour on this machine (56 tests passed, 0 failed, before a 40-minute cut-off, on `main` too); split it or give it its own time limit |
+| AI reviewer paths not yet seen: a decision answered by a thread reply, a reopened finding, the `factory:ai-review-override` label, a self-restart, browser screenshots (Playwright 1.57.0 pin unverified), an approval before green, the reviewer refused for another origin, the AI review status cards, and the fixes H3/H4 (approved comments edited to "no longer holds", "DECISION ANSWERED by") | a trial ticket with `aiReview` on; the trial install needs the factory update from `main` first |
+| Trusted format step (T14) on GitHub, alone and with the AI reviewer on (each verify after an `ai-fix` may make one format commit; no offline test covers the two together) | a trial ticket with `stack.formatCommand` set |
+| The full test suite in one go | `test/workflow-exec-pipeline.test.ts` alone takes 73 to 76 minutes (100/100 on `main` 2026-12-17 with `--testTimeout=600000`); split it or give it its own time limit |
+| `workflow-exec` test AI10 (out-of-time check) | failed once under full-suite load (iterations 1 instead of 0); likely the WSL2 clock stepping back (Fable, not confirmed); the test now prints the harness output on failure; if confirmed, use a budget far below zero |
 
 ### Pending: defects
 
@@ -70,7 +73,7 @@ Every test that calls a model now needs its key stored again first.
 | D7: a mistyped OpenCode rule is ignored silently | no longer applies: OpenCode support removed (2026-12-16). The `opencode-selftest` command and its fix (merged 2026-12-16) were removed with it; so were the parked D7 minors (the self-test's unblanked "not a deny" text, the policies-order gap) |
 | T11: the evidence scrubber blanks an ordinary sentence naming "Authorization" | won't fix (2026-12-15): narrowing the rule let real credential shapes through; over-redacting only costs a reworded sentence |
 | T13: the ticket stays open after its pull request is merged | fixed by the documentation standard (`Closes #n`); seen closing issues 23, 24, 30 and 32 |
-| T14: the agent cannot run a client's formatter | fixed offline (trusted format step), not yet seen on GitHub: with `stack.formatCommand` set, a trusted step formats the change's files after build and verify; the agent gets no new permission |
+| T14: the agent cannot run a client's formatter | fixed and merged (2026-12-17, trusted format step), not yet seen on GitHub: with `stack.formatCommand` set, a trusted step formats the change's files after build and verify; the agent gets no new permission |
 | T16: the factory's own pushes leave runs marked failed that ran nothing | docs corrected (2026-12-15): such pushes run no job, but GitHub lists an expired run; the Actions list still reads as broken |
 | T8: the client's CI does not start on the factory's pull request | documented limit; a person closes and reopens it |
 | When a run stops before a pull request exists, the reason reaches only the Actions log (seen in k2) | fixed (2026-12-16, merged): the reason goes to the ticket issue (`<!-- factory:stopped -->`); tested offline, not yet seen on GitHub |
@@ -81,6 +84,9 @@ Every test that calls a model now needs its key stored again first.
 ### Pending: owner actions and leftovers
 
 - Decide whether to keep `factory-trial-pastebin` (public). It runs local-only now (`agents: []`, `localModel: claude-sonnet-5-5`, no AI secret referenced by the workflow (one is still stored from the first install)). It has 7 open pull requests (the CI baseline and 6 from Dependabot) and issues 9, 15 and 19 (left open before the T13 fix).
+- Trial PRs 36, 39 and 43 on `factory-trial-pastebin` (AI reviewer runs) are deployed to the sandbox but unmerged: each needs a code-owner approval, which the owner cannot give on PRs opened under their own account. Merge them with an admin override, or close them.
+- Leftover branches and worktrees in the factory repository: `defects`, `defects-a`, `defects-b`, `live-board`, `worktree-agent-*` (all merged), the two agent worktrees under `.claude/worktrees/`, and `ai-review-design` with its worktree `/home/admin1/asf-ai-review` (merged; owned by the fork session).
+- AI reviewer minors parked for later (ledger `.superpowers/sdd/2026-12-16-ai-reviewer/progress.md` and Fable reviews): the reviewer's facts sentence carries agent-chosen finding ids; docs should say the e2e log is trusted against the reviewer only; a thread reply and a `/decide` within a minute can start two loops; a stale "approved" comment stays until the next round; Playwright has no integrity pin.
 - Other test leftovers: PR 2 and issue 1 (`factory-acceptance-env`, public), PR 3 and issue 1 (`factory-acceptance-opencode`), 7 open issues on `factory-acceptance`.
 - Before a first client: Claude Code licence and terms review (in a client's CI, and a member's licence for that client's work in local runs); a second code owner (one person cannot merge their own factory update, nor approve a change they ran locally); confirm the `@modelcontextprotocol/ext-apps` licence before shipping the status app (`docs/third-party.md`).
 - Status app setup on this machine: Claude Desktop config `factory-status` points at the trial repository through `~/.local/bin/factory-status` (backup of the earlier config kept next to it).
@@ -100,7 +106,7 @@ Order proposed after a review on 2026-12-14; the owner had items 1 to 4 done in 
 | 5 | Report across changes: lead time, waiting at each approval, retries, cost | partly done by the status app's health view (merged count, ticket to merge, waiting vs agent work, cost over 14 days); retries and per-approval waits not shown |
 | 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | design drafted, not approved |
 | 7 | A production alert opens an issue; a person adds the `factory` label | later, not designed |
-| 8 | Screenshots as proof for web interface changes | later, not designed |
+| 8 | Screenshots as proof for web interface changes | partly: the AI reviewer takes screenshots through `factory review screenshot` when `aiReview.e2e.use: [browser]`; not yet seen on GitHub |
 | 9 | Documentation standard for spec, ticket and pull request: one core per document (repository-type items as guidance, no extra headings); the Jira ticket id required when Jira is configured; a GitHub ticket form installed in client repositories; templates plus a check that refuses a stage with a missing section (owner decisions 2026-12-15) | built and merged (ea6e30f); used on real changes without Jira (trial issues 23 and 24, 2026-12-15); spec title fix T20 on branch live-board; Jira path not yet used |
 | 10 | Jira integration: tickets that live in Jira (not GitHub issues) start and track a factory change, with the same ticket fields as the GitHub form | not designed (owner request 2026-12-15) |
 | 11 | Trunk-based practices: warn when a `factory/<id>` branch is more than a day or two behind the default branch | not designed (owner decision 2026-12-15) |
