@@ -12,7 +12,7 @@
 
 ## Status on 2026-12-16
 
-`main` is pushed with the `defects` branch merged (2026-12-16), which fixes the open defects below except T14 and T8; offline suite without the pipeline file 1501/1501, pipeline file run in groups 86/86 plus the new revocation test. Branch `trusted-format` is merged into `main` and pushed (2026-12-17): it removes OpenCode support (owner decision) and adds the trusted format step (T14); both reviewed by Fable 5.2 and approved; offline suite without the pipeline file 1426/1426, pipeline file 100/100. The format step is not yet seen on real GitHub.
+`main` is pushed with the `defects` branch merged (2026-12-16), which fixes the open defects below except T14 and T8; offline suite without the pipeline file 1501/1501, pipeline file run in groups 86/86 plus the new revocation test. Branch `trusted-format` is merged into `main` and pushed (2026-12-17): it removes OpenCode support (owner decision) and adds the trusted format step (T14); both reviewed by Fable 5.2 and approved; offline suite without the pipeline file 1426/1426, pipeline file 100/100. The format step is not yet seen on real GitHub. Branch `ai-review-design` (the AI pull-request reviewer) is merged into `main` (2026-12-17) after an independent Fable review of the branch, its fixes and the merge; offline suite 1809/1809.
 
 ### Done
 

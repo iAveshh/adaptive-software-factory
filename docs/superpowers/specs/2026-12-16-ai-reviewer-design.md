@@ -57,7 +57,7 @@ Today the factory's checks have two gaps:
 
 ## Constraints
 
-- **The rendered workflow stays under `WORKFLOW_MAX_BYTES`** (500 KB; the OpenCode variant is about 493 KB). New logic goes in the trusted CLI (`dist/factory.mjs`), with at most a few workflow lines.
+- **The rendered workflow stays under `WORKFLOW_MAX_BYTES`** (500 KB; with the AI reviewer and the format step both on, the workflow is about 418 KB after the OpenCode removal). New logic goes in the trusted CLI (`dist/factory.mjs`), with at most a few workflow lines.
 - **The GitHub Reviews API** accepts line comments only on lines in the diff. Others go in the review body.
 - **Works for CI agent runs and local runs** (`factory run`):
   - in CI, the trusted steps post with the job token;
