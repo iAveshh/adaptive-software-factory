@@ -1,6 +1,6 @@
 # AI pull-request reviewer: design
 
-Status: approved; built on branch ai-review-design, not yet seen on a real repository.
+Status: approved; built and offline-tested, not yet seen on a real repository.
 
 Builds on the factory's existing stages (`src/gates/gates.ts`), the documentation standard (`2026-12-15-documentation-standard-design.md`) and the live board (`2026-12-15-live-board-design.md`).
 

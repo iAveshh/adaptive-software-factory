@@ -165,10 +165,10 @@ Fields:
 - `depth`: `balanced` (one reviewer pass per round, the default) or `thorough` (two passes, merged).
 - `model`: the reviewer's model; default is the agent entry's.
 - `e2e.start`: the command that starts the app. The app must stay in the foreground; a command that backgrounds the app and exits is not supported.
-- `e2e.ready`: an `http://localhost` or `http://127.0.0.1` URL the app answers on. The reviewer can reach this origin only.
+- `e2e.ready`: an `http://localhost` or `http://127.0.0.1` URL the app answers on. The factory waits for it to answer, then the reviewer can reach this origin (the scheme, host and port), not only this path: `http://localhost:3000/health` lets it reach any path on `http://localhost:3000`.
 - `e2e.readyTimeoutSeconds`: how long to wait for the app (default 120). An app that does not start becomes one high finding.
 - `e2e.use`: `api` (the reviewer may send requests with `factory review http`) and/or `browser` (it may take screenshots with `factory review screenshot`). Either needs `e2e.start`.
-- `e2e.command`: an optional end-to-end test command, run before the reviewer; its output goes to the reviewer as data.
+- `e2e.command`: an optional end-to-end test command, run before the reviewer; its output goes to the reviewer as data. A failing command does not stop the run: its output and exit code go to `factory-work/e2e/command.txt`, the reviewer reads them, and the failures show up as its findings (and in the e2e counts of the review).
 - `rules`: extra checks for paths, each `{paths: [globs], check: "what to check"}`.
 
 Frontend repository (browser checks):
@@ -219,9 +219,9 @@ Browser checks need a Playwright installed outside the repository. In CI the wor
 
 The app is the change's own code. It runs on the runner as the same user as the reviewer, which holds the agent credential. Use credentials with low limits, and do not point `ready` at a real service.
 
-How decisions are answered. When the reviewer cannot judge something it posts a `decision` finding. The change is not green until a person has answered every one. Reply in the decision's thread on the pull request. For a decision about the pull-request description, comment `/decide <id> <answer>` (the id is in the comment). Only people with write, maintain or admin access count; bots do not.
+How decisions are answered. When the reviewer cannot judge something it posts a `decision` finding. The change is not green until a person has answered every one. Reply in the decision's thread on the pull request. For a decision about the pull-request description, comment `/decide <id> <answer>` (the id is in the comment). Only people with write, maintain or admin access count; bots do not. An answer starts a run by itself (no `/factory` needed): the factory reads it, and once every decision is answered it runs one more review round, which turns green when nothing else is open.
 
-Pause and override. When the same open findings stand on unchanged code, or the same high or medium finding stays open for 3 rounds, the factory stops at `await-ai-review-help` and posts one comment. To go on, push a fix, answer a decision or reply as the builder, comment `/factory` to run the reviewer again, or have a person with write access add the label `factory:ai-review-override`. The override counts as green for the reviewed code only; a new push needs it again.
+Pause and override. When the same open findings stand on unchanged code, the same high or medium finding stays open for 3 rounds, or a fix run changes no code and replies to nothing, the factory stops at `await-ai-review-help` and posts one comment. To go on, push a fix, answer a decision or reply as the builder, comment `/factory` to run the reviewer again, or have a person with write access add the label `factory:ai-review-override`. The override counts as green for the reviewed code only; a new push needs it again.
 
 The records `ai-review.json`, `ai-review-replies.json` and `ai-review-decisions.json` are written by CI only. See `docs/workflow.md`, "AI review".
 
