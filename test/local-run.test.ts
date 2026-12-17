@@ -690,6 +690,18 @@ git add -A && git commit -qm "records"`);
     expect(s.remoteFile(BR, 'code.txt')).toBeNull();
   }, 60_000);
 
+  it('refuses when an agent commit deletes a CI record, or adds the replies input outside an ai-fix run', async () => {
+    const s = scenario('agent-ci-delete', `${BUILD_BODY}
+git rm -q factory-evidence/${ID}/ai-review-decisions.json
+echo '{"l1":"x"}' > factory-evidence/${ID}/review-replies-input.json
+git add -A && git commit -qm "records"`);
+    planned(s, `echo '{}' > factory-evidence/${ID}/ai-review-decisions.json && git add -A && git commit -qm decisions`);
+    const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+    expect(r.code).toBe(1);
+    expect(r.err.trim()).toMatch(new RegExp(`^the agent changed records only CI may write: factory-evidence/${ID}/ai-review-decisions\\.json, factory-evidence/${ID}/review-replies-input\\.json; nothing was pushed`));
+    expect(s.remoteFile(BR, 'code.txt')).toBeNull();
+  }, 60_000);
+
   it('does not commit the CI-owned records test-output.txt, test-result.json and deploy.json', async () => {
     const s = scenario('ci-records', `${DRAFT_SPEC}
 echo forged > factory-evidence/${ID}/test-output.txt

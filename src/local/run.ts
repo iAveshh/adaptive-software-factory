@@ -602,8 +602,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     } catch {
       throw new Stop(`the agent rewrote the history of ${branch}; nothing was pushed; ${kept}`);
     }
-    // Records only CI writes: an agent commit must not add or change them (they would steer the stage CI computes).
-    const ciRecords = (await hw(['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ACMT', start, 'HEAD', '--', ...CI_OWNED.map((n) => `factory-evidence/${id}/${n}`)])).split('\0').filter(Boolean).sort();
+    // Records only CI writes: an agent commit must not add, change or delete them (they would steer the stage CI
+    // computes). Outside an ai-fix run the builder's replies input is one of them too (CI passes it to review replies).
+    const owned = st.stage === 'ai-fix' ? CI_OWNED : [...CI_OWNED, REPLIES_INPUT];
+    const ciRecords = (await hw(['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ACDMT', start, 'HEAD', '--', ...owned.map((n) => `factory-evidence/${id}/${n}`)])).split('\0').filter(Boolean).sort();
     if (ciRecords.length > 0) throw new Stop(`the agent changed records only CI may write: ${ciRecords.join(', ')}; nothing was pushed; ${kept}`);
     const run = adapter.parseRun(result.stdout);
     if (result.exitCode !== 0 || run.isError) {
