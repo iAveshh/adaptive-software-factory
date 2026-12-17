@@ -58,7 +58,7 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 |---|---|---|
 | F1 | The stop hook accepts only draft-spec, draft-plan, build, verify, deploy, so it failed closed on `ai-review` eight times (the reviewer's turns spent on it); `ai-fix` would fail the same way, in CI too | on branch: `ai-review` and `ai-fix` need no checkpoints at stop |
 | F2 | A multipart upload cannot pass the reviewer's `Bash(*;*)` deny rule (the Content-Type has `;`), so the reviewer could not test the upload end to end | on branch: `factory review http --form name=value` / `--form-file`, deny rules unchanged |
-| F3 | Green with e2e configured and 0/0 checks run | on branch: the trusted record step adds a high finding "No end-to-end check ran" |
+| F3 | Green with e2e configured and 0/0 checks run | on branch (round 2: from a trusted log the wrappers write outside the repository, not the agent's counts): the trusted record step adds a high finding "No end-to-end check ran" |
 | F4 | "approved after 1 rounds" | on branch |
 | F5 | PR title "… (issue-35) (issue-35)": the agent put the id in `pr.md`'s title and the factory appended it again | on branch: one trailing id removed before appending |
 | F6 | After verify the local command said "next step is the deploy approval"; CI then asked for `ai-review` | on branch |
