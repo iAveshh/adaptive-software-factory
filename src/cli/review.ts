@@ -252,7 +252,7 @@ export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<num
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to post`, [`no ${REVIEW_RECORD}: nothing to post`]);
   const client = gh ?? ghClient(v);
-  const r = await postReview(client, pr, rec, replies(folder), { headSha: head, code, log: postedLog(folder) });
+  const r = await postReview(client, pr, rec, replies(folder), { headSha: head, code, log: postedLog(folder), decisions: decisions(folder) });
   let kept = 0;
   if (Object.keys(r.answers).length > 0) kept = recordDecisions(folder, rec, r.answers).kept;
   process.stdout.write(`round ${rec.round}: ${r.posted ? 'posted' : 'already posted'}; ${r.resolved} resolved, ${r.replied} replies, ${r.approved ? 'approved comment posted' : 'no approved comment'}, ${kept} decision answers\n`);

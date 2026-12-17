@@ -82,6 +82,8 @@ export interface ReviewClient {
   /** Posts an issue comment on the pull request; resolves to its id. */
   postComment(pr: number, body: string): Promise<number>;
   issueComments(pr: number): Promise<IssueComment[]>;
+  /** Replaces the body of an issue comment (by id; the repository is the client's). */
+  updateComment(commentId: number, body: string): Promise<void>;
   /** The pull request's head commit. */
   headSha(pr: number): Promise<string>;
   /** Id, login and body of every review on the pull request. */
@@ -236,12 +238,12 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
   }
 
   /** Runs `gh api -X POST <path> --input <f>` with `body` as JSON in a private (0600) file in a new private directory. */
-  private async ghPost(path: string, body: unknown): Promise<string> {
+  private async ghPost(path: string, body: unknown, method: 'POST' | 'PATCH' = 'POST'): Promise<string> {
     const dir = mkdtempSync(join(tmpdir(), 'factory-api-'));
     try {
       const f = join(dir, 'input.json');
       writeFileSync(f, JSON.stringify(body), { mode: 0o600, flag: 'wx' });
-      return await this.gh(['api', '-X', 'POST', path, '--input', f]);
+      return await this.gh(['api', '-X', method, path, '--input', f]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -261,6 +263,11 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
 
   async postComment(pr: number, body: string): Promise<number> {
     return postedId(await this.ghPost(`repos/${this.repo}/issues/${pr}/comments`, { body }));
+  }
+
+  async updateComment(commentId: number, body: string): Promise<void> {
+    if (!Number.isSafeInteger(commentId) || commentId <= 0) throw new Error('invalid comment id');
+    await this.ghPost(`repos/${this.repo}/issues/comments/${commentId}`, { body }, 'PATCH');
   }
 
   async listReviewComments(pr: number): Promise<ReviewComment[]> {

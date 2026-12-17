@@ -35,6 +35,7 @@ With `aiReview` on, the change card also shows the AI review:
 - a comments panel for the change (the findings as posted on the pull request, switching with the change you pick);
 - a decision strip listing the decisions waiting for an answer;
 - on the board, an `AI review · avg rounds` figure for the last 14 days.
+- The AI approval shown here comes from the review record (`green` for the tip's code), never from the text of a pull request comment: an approved comment the factory later marks as superseded (`<!-- factory:ai-review-approved-superseded <n> -->`) cannot count.
 
 With `aiReview` off the cards look as they did before. The text of findings and comments reaches the card only; it never reaches the model or the plain-text fallback.
 

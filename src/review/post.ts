@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { sliceSafe, unmention } from '../cli/pr-body.js';
 import { approverCheck, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import { clean, counts, fingerprint, PR_DESCRIPTION, type Finding, type Severity } from './findings.js';
-import { emptyPosted, type PostedIds, type Replies, type ReviewRecord } from './records.js';
+import { answeredIds, emptyPosted, type Decisions, type PostedIds, type Replies, type ReviewRecord } from './records.js';
 
 /*
  * Finding text in a ReviewRecord is already cleaned (scrubbed, defanged with every `<` escaped, capped) by
@@ -99,7 +99,7 @@ function capped(head: string[], entries: { full: string; cut: string }[], tail: 
  * (GitHub refused an inline line) puts those inline comments in the body too, each with its file:line and marker. The
  * body stays under BODY_CAP: finding texts are cut from the last one back, with a note.
  */
-export function reviewPayload(rec: ReviewRecord, headSha: string, posted: ReadonlySet<string> = new Set(), inline = true): {
+export function reviewPayload(rec: ReviewRecord, headSha: string, posted: ReadonlySet<string> = new Set(), inline = true, decisions: Decisions = {}): {
   event: 'COMMENT'; body: string; comments: { path: string; line: number; side: 'RIGHT'; body: string }[];
 } {
   const c = counts(all(rec));
@@ -108,6 +108,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
     `AI review · round ${rec.round} · ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision · e2e ${rec.e2e.passed}/${total}`,
     `Reviewed commit ${headSha.slice(0, 12)}.`,
   ];
+  const answeredBy = answeredDecisions(rec, decisions);
   const toPost = rec.findings.filter((f) => f.line !== undefined && f.status === 'open' && !posted.has(f.id));
   // The previous round's open fingerprints: a finding closed since is listed in this round's body once.
   const prev = rec.history.length >= 2 ? new Set(rec.history[rec.history.length - 2]!.open) : undefined;
@@ -117,7 +118,8 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
     if (f.status === 'open') {
       entries.push({ full: `---\n\n${where}\n\n${findingText(f)}`, cut: `---\n\n${where}\n\n${findingText(f, true)}` });
     } else if (prev === undefined || prev.has(fingerprint(f)) || f.severity === 'decision') {
-      const line = `---\n\n${where} (${f.status}) · ${TAG[f.severity]} · ${f.title}`;
+      const by = f.severity === 'decision' ? answeredBy.get(f.id) : undefined;
+      const line = by === undefined ? `---\n\n${where} (${f.status}) · ${TAG[f.severity]} · ${f.title}` : `---\n\n${where} · **◆ DECISION ANSWERED by @${by}** · ${f.title}`;
       entries.push({ full: line, cut: line });
     }
   }
@@ -160,6 +162,11 @@ export class PostedLog {
   private same(body: string): boolean {
     return this.ids.bodies.includes(bodyHash(body));
   }
+  /** The factory edited one of its own comments to this body: it stays the factory's. */
+  edited(body: string): void {
+    this.body(body);
+    this.save(this.ids);
+  }
   /** A review the factory submitted. */
   isReview(r: { id: number; login: string }): boolean {
     return r.login === WORKFLOW_BOT && this.ids.reviews.includes(r.id);
@@ -176,10 +183,26 @@ export class PostedLog {
 }
 
 /** The comment posted once when a round is green. */
-export function approvedComment(rec: ReviewRecord): string {
+export function approvedComment(rec: ReviewRecord, decisions: Decisions = {}): string {
   const answered = all(rec).filter((f) => f.severity === 'low' && f.status === 'accepted').length;
-  return `AI review: approved after ${rec.round} ${rec.round === 1 ? 'round' : 'rounds'} (no open high or medium; ${answered} low answered)`;
+  const d = answeredDecisions(rec, decisions).size;
+  const dec = d === 0 ? '' : `; ${d} ${d === 1 ? 'decision' : 'decisions'} answered`;
+  return `AI review: approved after ${rec.round} ${rec.round === 1 ? 'round' : 'rounds'} (no open high or medium; ${answered} low answered${dec})`;
 }
+
+/** The decisions of the round a person answered (answers from the trusted record, bound to the decision's fingerprint), by id. */
+function answeredDecisions(rec: ReviewRecord, decisions: Decisions): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const id of answeredIds(decisions, all(rec))) {
+    const login = decisions[id]!.login;
+    if (/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login)) out.set(id, login);
+  }
+  return out;
+}
+
+/** The text an approved comment becomes when a later round is not green. */
+export const supersededComment = (n: number, m: number): string =>
+  `AI review: approval from round ${n} no longer holds: round ${m} has open findings or decisions.\n\n<!-- factory:ai-review-approved-superseded ${n} -->`;
 
 /**
  * GitHub refused the review as unprocessable (HTTP 422), e.g. a line it does not accept for an inline comment. Read only
@@ -310,7 +333,7 @@ export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: Rev
  * what it did and the decision answers it read.
  */
 export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies,
-  o: { headSha?: string | undefined; code?: string | undefined; log?: PostedLog } = {}): Promise<{
+  o: { headSha?: string | undefined; code?: string | undefined; log?: PostedLog; decisions?: Decisions } = {}): Promise<{
   posted: boolean; resolved: number; replied: number; approved: boolean; answers: Answers;
 }> {
   const log = o.log ?? new PostedLog();
@@ -329,14 +352,14 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   const seen = (await gh.reviewBodies(pr)).some((r) => r.body.includes(marker) && log.isReview(r));
   if (!seen) {
     const c = await commit();
-    const p = reviewPayload(rec, c, visible);
+    const p = reviewPayload(rec, c, visible, true, o.decisions);
     try {
       log.review(await gh.createReview(pr, { commitId: c, ...p }), p.body, p.comments.map((x) => x.body));
     } catch (e) {
       // One line GitHub will not take would fail every post of the round: once more, every inline comment in the body.
       if (p.comments.length === 0 || !unprocessable(e)) throw e;
       process.stderr.write(`review post: GitHub refused the inline comments (${(e as Error).message.split('\n', 1)[0]}); posting them in the review body\n`);
-      const q = reviewPayload(rec, c, visible, false);
+      const q = reviewPayload(rec, c, visible, false, o.decisions);
       log.review(await gh.createReview(pr, { commitId: c, ...q }), q.body, []);
       fellBack = true;
     }
@@ -399,8 +422,24 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   if (rec.green && o.code !== undefined && o.code === rec.codeSig) {
     const am = approvedMarker(rec.round);
     if (!comments.some((c) => c.body.includes(am) && log.isIssueComment(c))) {
-      await issueComment(`${approvedComment(rec)}\n\n${am}`);
+      await issueComment(`${approvedComment(rec, o.decisions)}\n\n${am}`);
       approved = true;
+    }
+  } else if (!rec.green) {
+    // An approval of an earlier round no longer holds: each of the factory's own approved comments (bot login, id
+    // recorded, body unedited) is edited, so readers do not see a stale approval. A failed edit is logged only.
+    for (const c of comments) {
+      const m = /<!-- factory:ai-review-approved (\d+) -->/.exec(c.body);
+      if (m === null || c.id === undefined || !log.isIssueComment(c)) continue;
+      const n = Number(m[1]);
+      if (!(n < rec.round)) continue;
+      const body = supersededComment(n, rec.round);
+      try {
+        await gh.updateComment(c.id, body);
+        log.edited(body);
+      } catch (e) {
+        process.stderr.write(`review post: could not mark the approval of round ${n} as superseded (${(e as Error).message.split('\n', 1)[0]})\n`);
+      }
     }
   }
 

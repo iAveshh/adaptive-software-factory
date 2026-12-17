@@ -7,7 +7,7 @@ import { reviewAnswers, reviewPost } from '../src/cli/review.js';
 import { GhCliClient, type CommandRunner, type IssueComment, type ReviewClient, type ReviewComment, type ReviewSubmission, type ReviewThread } from '../src/github/client.js';
 import type { Finding } from '../src/review/findings.js';
 import { approvedComment, pausedComment, PAUSED_MARKER, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
-import type { ReviewRecord } from '../src/review/records.js';
+import type { Decisions, ReviewRecord } from '../src/review/records.js';
 
 const SHA = 'c'.repeat(40);
 const BOT = 'github-actions[bot]';
@@ -40,6 +40,15 @@ class FakePr implements ReviewClient {
     const id = this.nextId++;
     this.issue.push({ id, login: BOT, at: '2026-12-16T12:00:00Z', body });
     return id;
+  }
+  edits: { id: number; body: string }[] = [];
+  failUpdate = false;
+  async updateComment(id: number, body: string): Promise<void> {
+    if (this.failUpdate) throw new Error('HTTP 500');
+    const c = this.issue.find((x) => x.id === id);
+    if (c === undefined) throw new Error('no such comment');
+    c.body = body;
+    this.edits.push({ id, body });
   }
   async issueComments(): Promise<IssueComment[]> { return this.issue; }
   async headSha(): Promise<string> { return SHA; }
@@ -84,7 +93,7 @@ class FakePr implements ReviewClient {
 
 
 /** postReview, readDecisionAnswers and postPaused with the pull request's record of what the factory posted. */
-const post = (gh: FakePr, pr: number, rec: ReviewRecord, replies: Parameters<typeof postReview>[3], o: { headSha?: string; code?: string } = {}) =>
+const post = (gh: FakePr, pr: number, rec: ReviewRecord, replies: Parameters<typeof postReview>[3], o: { headSha?: string; code?: string; decisions?: Decisions } = {}) =>
   postReview(gh, pr, rec, replies, { ...o, log: gh.log });
 const answers = (gh: FakePr, pr: number, rec: ReviewRecord) => readDecisionAnswers(gh, pr, rec, gh.log.ids);
 const paused = (gh: FakePr, pr: number, rec: ReviewRecord, replies: Parameters<typeof postPaused>[3], code: string) => postPaused(gh, pr, rec, replies, code, gh.log);
@@ -125,6 +134,97 @@ describe('reviewPayload', () => {
   it('leaves out findings that are not open or already have a thread', () => {
     const rec = record({ findings: [f(), f({ id: 'x', status: 'fixed', title: 'Fixed' }), f({ id: 'm1', title: 'Posted' })] });
     expect(reviewPayload(rec, SHA, new Set(['m1'])).comments.map((c) => c.body.split('\n')[0])).toEqual(['**HIGH** · Null dereference']);
+  });
+});
+
+describe('a round that is not green supersedes the earlier approved comments (H3)', () => {
+  const green = (round: number): ReviewRecord => record({ round, green: true, findings: [f({ status: 'fixed' })] });
+  const notGreen = (round: number): ReviewRecord => record({ round, green: false, findings: [f({ id: 'd1', severity: 'decision', title: 'Q?' })] });
+  const SUP = (n: number): string => `<!-- factory:ai-review-approved-superseded ${n} -->`;
+
+  it('edits the factory\'s round 1 approval when round 2 is not green', async () => {
+    const gh = new FakePr();
+    const r1 = green(1);
+    await post(gh, 7, r1, {}, { code: r1.codeSig });
+    const id = gh.issue.find((c) => c.body.includes('<!-- factory:ai-review-approved 1 -->'))!.id!;
+    await post(gh, 7, notGreen(2), {});
+    expect(gh.edits).toEqual([{ id, body: `AI review: approval from round 1 no longer holds: round 2 has open findings or decisions.\n\n${SUP(1)}` }]);
+    // The superseded comment is still the factory's own (a later post does not treat it as foreign) and is not an approval.
+    expect(gh.issue.find((c) => c.id === id)!.body).not.toContain('<!-- factory:ai-review-approved 1 -->');
+    await post(gh, 7, notGreen(2), {});
+    expect(gh.edits).toHaveLength(1);
+  });
+
+  it('does not edit a marker comment from another user, or one the factory did not record', async () => {
+    const gh = new FakePr();
+    gh.issue.push({ id: 801, login: 'mallory', at: '2026-12-16T09:00:00Z', body: 'x\n\n<!-- factory:ai-review-approved 1 -->' });
+    gh.issue.push({ id: 802, login: BOT, at: '2026-12-16T09:00:00Z', body: 'x\n\n<!-- factory:ai-review-approved 1 -->' });
+    await post(gh, 7, notGreen(2), {});
+    expect(gh.edits).toEqual([]);
+    expect(gh.issue.find((c) => c.id === 801)!.body).toContain('<!-- factory:ai-review-approved 1 -->');
+  });
+
+  it('an edit that fails is logged and does not fail the post', async () => {
+    const gh = new FakePr();
+    const r1 = green(1);
+    await post(gh, 7, r1, {}, { code: r1.codeSig });
+    gh.failUpdate = true;
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await expect(post(gh, 7, notGreen(2), {})).resolves.toMatchObject({ posted: true });
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toContain('could not mark the approval of round 1 as superseded');
+    err.mockRestore();
+  });
+
+  it('a green round 3 posts a new approved comment; a green round never edits earlier ones', async () => {
+    const gh = new FakePr();
+    const r1 = green(1);
+    await post(gh, 7, r1, {}, { code: r1.codeSig });
+    await post(gh, 7, notGreen(2), {});
+    const r3 = green(3);
+    const out = await post(gh, 7, r3, {}, { code: r3.codeSig });
+    expect(out.approved).toBe(true);
+    expect(gh.issue.filter((c) => c.body.includes('<!-- factory:ai-review-approved 3 -->'))).toHaveLength(1);
+    expect(gh.edits).toHaveLength(1);
+    // Round 1 again (same number as the superseded one) is approved afresh: the superseded marker is no approval.
+    const again = await post(gh, 7, green(1), {}, { code: r1.codeSig });
+    expect(again.approved).toBe(true);
+  });
+});
+
+describe('answered decisions in the posts (H4)', () => {
+  const dec = (over: Partial<Finding> = {}): Finding => f({ id: 'd1', severity: 'decision', line: undefined, title: 'Hash the IP?', ...over });
+  const answeredBy = (finding: Finding, login = 'alice'): Decisions => ({ [finding.id]: { login, at: 't', text: 'SECRET ANSWER TEXT', fingerprint: `${finding.file}\u0000${finding.title}` } });
+
+  it('lists a closed, answered decision as DECISION ANSWERED by the login, never echoing the answer; open ones stay NEEDED', () => {
+    const d = dec({ status: 'fixed' });
+    const open = dec({ id: 'd2', title: 'Still open?' });
+    const p = reviewPayload(record({ findings: [], bodyOnly: [d, open] }), SHA, new Set(), true, answeredBy(d));
+    expect(p.body).toContain('**◆ DECISION ANSWERED by @alice** · Hash the IP?');
+    expect(p.body).not.toContain('(fixed)');
+    expect(p.body).not.toContain('SECRET ANSWER TEXT');
+    expect(p.body).toContain('**◆ DECISION NEEDED** · Still open?');
+    // Without an answer on record a closed decision keeps the old line.
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA).body).toContain('(fixed) · **◆ DECISION NEEDED** · Hash the IP?');
+  });
+
+  it('ignores an answer whose login is not a plain login, or bound to another decision', () => {
+    const d = dec({ status: 'fixed' });
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, answeredBy(d, 'x y@evil')).body).toContain('(fixed) · **◆ DECISION NEEDED**');
+    const wrong: Decisions = { d1: { login: 'alice', at: 't', text: 'x', fingerprint: 'other' } };
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, wrong).body).toContain('(fixed) · **◆ DECISION NEEDED**');
+  });
+
+  it('the approved comment counts the answered decisions, and leaves the part out when there are none', async () => {
+    const d = dec({ status: 'fixed' });
+    const d2 = dec({ id: 'd2', title: 'Second?', status: 'fixed' });
+    const rec = record({ round: 3, green: true, findings: [], bodyOnly: [d, d2] });
+    expect(approvedComment(rec, { ...answeredBy(d), ...{ d2: { login: 'bob', at: 't', text: 'y', fingerprint: `${d2.file}\u0000${d2.title}` } } }))
+      .toBe('AI review: approved after 3 rounds (no open high or medium; 0 low answered; 2 decisions answered)');
+    expect(approvedComment(rec, answeredBy(d))).toBe('AI review: approved after 3 rounds (no open high or medium; 0 low answered; 1 decision answered)');
+    expect(approvedComment(rec)).toBe('AI review: approved after 3 rounds (no open high or medium; 0 low answered)');
+    const gh = new FakePr();
+    await post(gh, 7, rec, {}, { code: rec.codeSig, decisions: answeredBy(d) });
+    expect(gh.issue.some((c) => c.body.startsWith('AI review: approved after 3 rounds (no open high or medium; 0 low answered; 1 decision answered)'))).toBe(true);
   });
 });
 
