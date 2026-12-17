@@ -735,6 +735,16 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(sh(s.work, `git --git-dir="${s.origin}" log --format=%s factory/issue-1`).split('\n').filter((l) => l.includes('(await-decision)'))).toHaveLength(1);
     });
 
+    it('(AI13b) the reviewer prompt carries the trusted Review facts: the previous round and its open ids, no agent text', () => {
+      const probe = REVIEWER + '; printf "%s\\n" "$2" | grep -o "Review facts:.*" >> "$LOG"';
+      const s = scenario('ai-facts', 'fake', probe, { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'facts' },
+        { wf: wfAi, setup: withRecord([{ id: 'f-1', severity: 'high', file: 'legit.txt', title: 'INJECTED TITLE', body: 'b', status: 'open' }]) });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log).toContain('Review facts: Previous round 1 left these findings open: f-1 (high); give each a status (fixed/open/accepted) in findings.json.');
+      expect(log).not.toContain('INJECTED TITLE');
+    });
+
     it('(AI14) an ai-fix run that changes no code and writes no replies is marked: the job pauses, no restart', () => {
       const s = scenario('ai-noop', 'fake', OK_CLAUDE, { STUB_PR: '42', STAGES: 'ai-fix,await-ai-review-help' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);

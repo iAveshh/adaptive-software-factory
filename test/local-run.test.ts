@@ -795,6 +795,7 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       // The reviewer's prompt and allowance (no git, no gh), the inputs CI writes, the trusted files read-only.
       const args = readFileSync(join(s.dir, 'args'), 'utf8');
       expect(args).toContain('Run the factory-review skill for change issue-1. Stage: ai-review.');
+      expect(args).toContain('Review facts: The app is running at http://localhost:8787; e2e use: none. Exercise every acceptance criterion against it with node .factory/factory.mjs review http/screenshot before writing findings; a review that sends no request is not green.');
       expect(args).toContain('Bash(node .factory/factory.mjs review http *)');
       expect(args).toMatch(/--disallowedTools\n.*Bash\(git \*\).*Bash\(gh \*\)/);
       expect(readFileSync(join(s.dir, 'diff-copy'), 'utf8')).toContain('+code');
@@ -818,11 +819,25 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls, false));
       expect(r.code, r.err).toBe(0);
       expect(calls).toEqual(['start ./serve.sh http://localhost:8787 120000']);
+      expect(readFileSync(join(s.dir, 'args'), 'utf8')).toContain('Review facts: The app did not start this round; do not exercise it.');
       expect(findingsOf(s).map((f) => f.title)).toEqual(['the app did not start', 'the reviewer changed files outside factory-work/']);
       expect(s.remoteFile(BR, 'code.txt')).toBe('code');
       expect(s.remoteFile(BR, 'new.txt')).toBeNull();
       expect(JSON.parse(s.remoteFile(BR, `${EV}/review-e2e.json`)!)).toEqual({ passed: 0, failed: 0 });
       expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBeNull();
+    }, 60_000);
+
+    it('ai-review: the prompt names the previous round and its open finding ids (never their text)', async () => {
+      const s = scenario('ai-prev', REVIEWER, { yaml: AI_YAML });
+      await verifiedBranch(s, () => `echo '${JSON.stringify({
+        round: 1, codeSig: 'f'.repeat(64), at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [],
+        findings: [{ id: 'f-1', severity: 'high', file: 'code.txt', line: 1, title: 'INJECTED TITLE', body: 'b', status: 'open' }], bodyOnly: [],
+      })}' > ${EV}/ai-review.json && git add -A && git commit -qm "previous round record"`);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toContain('Previous round 1 left these findings open: f-1 (high); give each a status (fixed/open/accepted) in findings.json.');
+      expect(args).not.toContain('INJECTED TITLE');
     }, 60_000);
 
     const withInstall = (cmd: string) => (y: string): string => AI_YAML(y).replace('testCommand: npm test', `testCommand: npm test\n  installCommand: ${JSON.stringify(cmd)}`);

@@ -32,6 +32,8 @@ import { reviewerCommand } from '../cli/harness-args.js';
 import { minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import type { Finding } from '../review/findings.js';
+import { reviewFactsText } from '../review/prompt-facts.js';
+import { readReviewRecord } from '../review/records.js';
 import { appendReviewLog, installDeps, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
 
 export interface RunOptions {
@@ -500,12 +502,13 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const prefixes = stackCommandPrefixes(config);
     const prompt = stagePrompt({ skill, changeId: id, stage: st.stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true });
     // The reviewer's command comes from the same builder as CI's (harness-args), never from the builder's allowance.
-    const h = reviewing
-      ? reviewerCommand(config, adapter.id, { prompt, cwd: path, local: true, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(model === undefined ? {} : { model }) })
-      : adapter.headless(prompt, {
+    const buildCommand = (p: string): ReturnType<typeof adapter.headless> => reviewing
+      ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(model === undefined ? {} : { model }) })
+      : adapter.headless(p, {
         cwd: path, local: true, advisorEnabled: config.advisor.enabled && adapter.advisor === 'native',
         allowedBashPrefixes: prefixes, allowedShellPrefixes: prefixes, ...(model === undefined ? {} : { model }),
       });
+    let h = buildCommand(prompt);
     // The repository's git configuration: trusted git commands after the run would obey a change to it (an
     // fsmonitor or alias), so it must come back unchanged.
     // The member's global configuration too (it acts on push and ls-remote): copied now, compared afterwards. Every
@@ -575,6 +578,12 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
           writeFileSync(join(path, COMMAND_OUT), scrubSecrets(`$ ${e2e.command}\n${r.output}\n[exit ${r.exitCode}]\n`, secretValuesFrom(env)));
           appendReviewLog({ kind: 'command', exit: r.exitCode }, { [REVIEW_LOG_ENV]: reviewLog });
         }
+      }
+      if (reviewing) {
+        // The reviewer's run prompt also carries the factory-computed facts (the same text as CI's `review facts`): whether
+        // the app is up, and the ids of the previous round's open findings.
+        const facts = reviewFactsText({ e2e, appStarted: startFinding === null, previous: readReviewRecord(evidence.folder.root) });
+        if (facts !== '') h = buildCommand(`${prompt} ${facts}`);
       }
       result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });
     } finally {

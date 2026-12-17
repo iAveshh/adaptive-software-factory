@@ -601,9 +601,21 @@ review_open() {
   cp -- "$RD/diff.patch" factory-work/review/diff.patch || return 1
   cp -- "$RD/changed-files.txt" factory-work/changed-files.txt || return 1
   j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG" \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1
+  printf '%s' "$j" > "$RD/harness.json" || return 1
   printf '%s' "$j" | FACTORY_PROMPT="$FACTORY_PROMPT" node -e '${REVIEW_ARGV}' > "$RD/argv" || { echo "::error::harness-args gave no usable reviewer command"; return 1; }
   mapfile -d '' -t REVIEW_CMD < "$RD/argv"
   REVIEW_TREE="$(tree_sig)" || return 1
+}
+# After the app start (and the e2e command): the reviewer's prompt gets the factory-computed Review facts (whether the app
+# is up, the previous round's open finding ids), built by the trusted CLI from the config and the last record; none of
+# the agent's own text goes into it. The same text a local run gives (review facts).
+review_prompt() {
+  local started=yes facts
+  if [ -f "$RD/start-findings.json" ]; then started=no; fi
+  facts="$(tcli review facts --change "$ID" --app-started "$started" --config "$FACTORY_CONFIG")" || return 1
+  [ -n "$facts" ] || return 0
+  FACTORY_PROMPT="$FACTORY_PROMPT $facts" node -e '${REVIEW_ARGV}' < "$RD/harness.json" > "$RD/argv" || { echo "::error::harness-args gave no usable reviewer command"; return 1; }
+  mapfile -d '' -t REVIEW_CMD < "$RD/argv"
 }
 ${ai.e2eStart || ai.e2eCommand ? `# The app (PR code) and the e2e command start inside the runner-file bracket, before the reviewer; a failure is data.
 review_e2e() {
@@ -1722,7 +1734,7 @@ ${rv === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; th
   rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
   REWIND_PENDING=1
-${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}  set +e
+${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ]; then review_prompt || viol=1; fi\n'}  set +e
 ${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then

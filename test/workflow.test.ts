@@ -1253,6 +1253,14 @@ describe('AI review in the workflow', () => {
     expect(run.slice(stop, stop + 200)).toContain('exit 0');
   });
 
+  it('on: the reviewer prompt gets the Review facts from the trusted CLI after the app start, before the launch', () => {
+    const run = runOf(on, 'run', 'harness');
+    expect(run).toContain('review_prompt() {');
+    expect(run).toContain('tcli review facts --change "$ID" --app-started "$started" --config "$FACTORY_CONFIG"');
+    expect(run.indexOf('review_prompt || viol=1')).toBeGreaterThan(run.indexOf('review_e2e; fi'));
+    expect(run.indexOf('review_prompt || viol=1')).toBeLessThan(run.indexOf('"\${REVIEW_CMD[@]}" > "$result" &'));
+  });
+
   it('on: the trusted e2e log lives under RUNNER_TEMP (RD), is exported for the run only, and review record reads it', () => {
     const run = runOf(on, 'run', 'harness');
     const open = run.indexOf('export FACTORY_REVIEW_LOG="$RD/review-log.jsonl"');
