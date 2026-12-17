@@ -1234,6 +1234,7 @@ describe('AI review in the workflow', () => {
     const cond: string = on['jobs']['run']['if'];
     const review = cond.split(' || (').find((c) => c.includes("'pull_request_review_comment'"))!;
     expect(review).toContain('github.event.pull_request.head.repo.full_name == github.repository');
+    expect(review).toContain("startsWith(github.event.pull_request.head.ref, 'factory/')");
     expect(review).toContain("github.event.sender.type != 'Bot'");
     expect(review).toContain('github.event.comment.in_reply_to_id');
     expect(review).toContain("github.event.comment.author_association == 'COLLABORATOR'");

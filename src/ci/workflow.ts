@@ -54,6 +54,7 @@ const PERSON_IF = " && (github.event.comment.author_association == 'OWNER'" +
  */
 const ANSWER_IF = [
   "(github.event_name == 'pull_request_review_comment' && github.event.pull_request.head.repo.full_name == github.repository" +
+    " && startsWith(github.event.pull_request.head.ref, 'factory/')" +
     " && github.event.sender.type != 'Bot' && github.event.comment.in_reply_to_id" + PERSON_IF,
   "(github.event_name == 'issue_comment' && github.event.issue.pull_request" +
     " && github.event.sender.type != 'Bot'" +
