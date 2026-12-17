@@ -59,6 +59,9 @@ async function guarded(body: (folder: EvidenceFolder, input: Record<string, unkn
 
 const STAGE_BEFORE = { 'draft-spec': 'plan', 'draft-plan': 'build', verify: 'done', deploy: 'deploy' } as const;
 
+/** Stages that need no checkpoints at stop. */
+const NO_CHECKPOINT_STAGES = new Set(['build', 'ai-review', 'ai-fix']);
+
 function readCounter(path: string): number {
   try {
     const n = Number.parseInt(readFileSync(path, 'utf8').trim(), 10);
@@ -71,11 +74,11 @@ function readCounter(path: string): number {
 export async function hookStop(_argv: string[]): Promise<number> {
   return guarded(async (folder, input) => {
     const stage = process.env['FACTORY_STAGE'];
-    if (stage === undefined || !(stage === 'build' || stage in STAGE_BEFORE)) {
-      throw new Error(`FACTORY_STAGE must be draft-spec, draft-plan, build, verify or deploy (got ${stage ?? 'unset'})`);
+    if (stage === undefined || !(NO_CHECKPOINT_STAGES.has(stage) || stage in STAGE_BEFORE)) {
+      throw new Error(`FACTORY_STAGE must be draft-spec, draft-plan, build, verify, deploy, ai-review or ai-fix (got ${stage ?? 'unset'})`);
     }
     if (input['stop_hook_active'] === true) return [];
-    if (stage === 'build') return [];
+    if (NO_CHECKPOINT_STAGES.has(stage)) return [];
     const before = STAGE_BEFORE[stage as keyof typeof STAGE_BEFORE];
     const required: CheckpointId[] = requiredCheckpointsBefore(before, tierFromMeta(folder));
     const missing = missingCheckpoints(folder, required).map((id) => `checkpoint:${id}`);
