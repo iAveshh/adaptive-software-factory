@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
 import { APP_LOG, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
@@ -412,8 +413,11 @@ function realInside(p: string, dir: string, what: string): string {
  * scrubbed. A request holding a secret value is refused before it is sent.
  */
 export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike } = {}): Promise<number> {
-  const { values, positionals } = parseAppArgs(argv, { 'data-file': { type: 'string' }, header: { type: 'string', multiple: true } });
-  if (positionals.length !== 2) throw new UsageError('usage: factory review http <METHOD> <path> [--data-file <file>] [--header "Name: value"]...');
+  const { values, positionals } = parseAppArgs(argv, {
+    'data-file': { type: 'string' }, header: { type: 'string', multiple: true },
+    form: { type: 'string', multiple: true }, 'form-file': { type: 'string', multiple: true },
+  });
+  if (positionals.length !== 2) throw new UsageError('usage: factory review http <METHOD> <path> [--data-file <file> | --form name=value... --form-file name=path...] [--header "Name: value"]...');
   const method = positionals[0]!.toUpperCase();
   if (!(HTTP_METHODS as readonly string[]).includes(method)) throw new UsageError(`METHOD must be one of ${HTTP_METHODS.join('|')}`);
   const cfg = config({});
@@ -426,6 +430,35 @@ export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike }
   if (typeof values['data-file'] === 'string') {
     body = readFileSync(realInside(values['data-file'], 'factory-work/review/data', '--data-file'));
     refuseSecret('data file', Buffer.from(body).toString('utf8'), secrets);
+  }
+  const forms = (values['form'] as string[] | undefined) ?? [];
+  const formFiles = (values['form-file'] as string[] | undefined) ?? [];
+  if (forms.length + formFiles.length > 0) {
+    if (body !== undefined) throw new UsageError('--form/--form-file cannot be combined with --data-file');
+    if (headers.some(([k]) => k.toLowerCase() === 'content-type')) throw new UsageError('--form/--form-file set the Content-Type; do not pass a Content-Type --header');
+    const boundary = `factory-form-${randomBytes(16).toString('hex')}`;
+    const parts: Buffer[] = [];
+    const field = (spec: string, flag: string): [string, string] => {
+      const at = spec.indexOf('=');
+      const name = at < 0 ? '' : spec.slice(0, at);
+      if (!/^[A-Za-z0-9_.-]{1,64}$/.test(name)) throw new UsageError(`${flag} must be name=value with a name of letters, digits, _ . - (1 to 64)`);
+      return [name, spec.slice(at + 1)];
+    };
+    for (const f of forms) {
+      const [name, value] = field(f, '--form');
+      refuseSecret('form value', value, secrets);
+      parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`));
+    }
+    for (const f of formFiles) {
+      const [name, path] = field(f, '--form-file');
+      const real = realInside(path, 'factory-work/review/data', '--form-file');
+      const content = readFileSync(real);
+      refuseSecret('form file', content.toString('utf8'), secrets);
+      parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename="${basename(real).replace(/[^A-Za-z0-9_. -]/g, '_')}"\r\nContent-Type: application/octet-stream\r\n\r\n`), content, Buffer.from('\r\n'));
+    }
+    parts.push(Buffer.from(`--${boundary}--\r\n`));
+    body = Buffer.concat(parts);
+    headers.push(['Content-Type', `multipart/form-data; boundary=${boundary}`]);
   }
   const text = await httpRequest({ method: method as HttpMethod, url, headers, ...(body === undefined ? {} : { body }), secrets, ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}) });
   process.stdout.write(text);

@@ -213,7 +213,7 @@ aiReview:
       check: "Jobs are idempotent: running one twice gives the same result."
 ```
 
-The reviewer has narrow tools. It reads the change, the spec, the plan and the diff, and writes only under `factory-work/`. It has no `git`, `gh`, push, raw `curl`, `wget`, `npx` or `playwright`. It reaches the app only through `factory review http` and `factory review screenshot`, and only the `ready` origin. In a `factory review http` command `&` and `$` cannot appear: write `&` as `%26`, or put the body in a file under `factory-work/review/data/` and use `--data-file`.
+The reviewer has narrow tools. It reads the change, the spec, the plan and the diff, and writes only under `factory-work/`. It has no `git`, `gh`, push, raw `curl`, `wget`, `npx` or `playwright`. It reaches the app only through `factory review http` and `factory review screenshot`, and only the `ready` origin. In a `factory review http` command `&` and `$` cannot appear: write `&` as `%26`, or put the body in a file under `factory-work/review/data/` and use `--data-file`. `;` is refused too, so a form is sent with `--form name=value` (the CLI builds the multipart body).
 
 Browser checks need a Playwright installed outside the repository. In CI the workflow installs a pinned version into `$RUNNER_TEMP/factory-tools` and sets `FACTORY_PLAYWRIGHT_DIR`. On your machine, install it yourself and set `FACTORY_PLAYWRIGHT_DIR` (see "AI review in a local run"); without it the browser checks are skipped and the review says so.
 

@@ -245,6 +245,34 @@ describe('factory review http / screenshot CLI', () => {
     expect(spawnImpl).not.toHaveBeenCalled();
   });
 
+  it('--form builds a multipart body with its own boundary; --form-file sends a file part; misuse is a usage error', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
+    const sent: { headers: Record<string, string>; body: string }[] = [];
+    const fetchImpl = vi.fn(async (_u: string, init?: { headers?: Record<string, string>; body?: unknown }) => {
+      sent.push({ headers: init?.headers ?? {}, body: Buffer.from(init?.body as Uint8Array).toString('utf8') });
+      return new Response('ok');
+    });
+    const http = (...a: string[]) => reviewHttp(a, { fetchImpl: fetchImpl as never }).catch((e: Error) => (e.name === 'UsageError' ? 2 : 1));
+    expect(await http('POST', '/x', '--form', 'c=hello', '--form', 'e=30s', '--form-file', 'up=factory-work/review/data/request.json')).toBe(0);
+    const ct = sent[0]!.headers['Content-Type']!;
+    const boundary = /^multipart\/form-data; boundary=(.+)$/.exec(ct)![1]!;
+    expect(sent[0]!.body).toContain(`--${boundary}\r\nContent-Disposition: form-data; name="c"\r\n\r\nhello\r\n`);
+    expect(sent[0]!.body).toContain('name="e"\r\n\r\n30s\r\n');
+    expect(sent[0]!.body).toContain('name="up"; filename="request.json"\r\nContent-Type: application/octet-stream\r\n\r\n{"a":1}\r\n');
+    expect(sent[0]!.body.endsWith(`--${boundary}--\r\n`)).toBe(true);
+    // misuse: nothing more is sent
+    expect(await http('POST', '/x', '--form', 'c=1', '--data', 'x')).toBe(2);
+    expect(await http('POST', '/x', '--form', 'c=1', '--data-file', 'factory-work/review/data/request.json')).toBe(2);
+    expect(await http('POST', '/x', '--form', 'c=1', '--header', 'content-type: text/plain')).toBe(2);
+    expect(await http('POST', '/x', '--form', 'bad name=1')).toBe(2);
+    expect(await http('POST', '/x', '--form', 'novalue')).toBe(2);
+    expect(await http('POST', '/x', '--form-file', 'up=factory-work/review/other.json')).toBe(2);
+    expect(await http('POST', '/x', '--form', `k=${SEEDED}`)).toBe(2);
+    expect(await http('POST', '/x', '--form-file', 'up=factory-work/review/data/secret.json')).toBe(2);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('screenshot refuses a missing browser use, a bad number, and a Playwright inside the repository', async () => {
     quiet();
     useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
