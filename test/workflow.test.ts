@@ -1216,15 +1216,32 @@ describe('AI review in the workflow', () => {
     }
     const plain = renderWorkflow(config, adapter);
     expect(plain).not.toContain('workflow_dispatch');
+    expect(plain).not.toContain('pull_request_review_comment');
+    expect(plain).not.toContain('/decide');
     expect(plain).not.toMatch(/actions: write/);
     expect(plain).not.toContain('harness-args');
   });
 
   it('on: a workflow_dispatch trigger with a change input, accepted by the run job', () => {
-    expect(Object.keys(on['on']).sort()).toEqual(['issue_comment', 'issues', 'pull_request', 'schedule', 'workflow_dispatch']);
+    expect(Object.keys(on['on']).sort()).toEqual(['issue_comment', 'issues', 'pull_request', 'pull_request_review_comment', 'schedule', 'workflow_dispatch']);
     expect(on['on']['workflow_dispatch']['inputs']['change']).toMatchObject({ required: true, type: 'string' });
     expect(on['jobs']['run']['if']).toContain("github.event_name == 'workflow_dispatch'");
     expect(text).not.toMatch(/pull_request_target|workflow_run/);
+  });
+
+  it('on: a decision answer starts a run (a review-thread reply or /decide), with the /factory author checks', () => {
+    expect(on['on']['pull_request_review_comment']).toEqual({ types: ['created'] });
+    const cond: string = on['jobs']['run']['if'];
+    const review = cond.split(' || (').find((c) => c.includes("'pull_request_review_comment'"))!;
+    expect(review).toContain('github.event.pull_request.head.repo.full_name == github.repository');
+    expect(review).toContain("github.event.sender.type != 'Bot'");
+    expect(review).toContain('github.event.comment.in_reply_to_id');
+    expect(review).toContain("github.event.comment.author_association == 'COLLABORATOR'");
+    expect(cond).toContain("startsWith(github.event.comment.body, '/decide ')");
+    const decide = cond.slice(cond.indexOf("startsWith(github.event.comment.body, '/decide ')"));
+    expect(decide.slice(0, 300)).toContain("github.event.comment.author_association == 'OWNER'");
+    // resolve treats a review-comment event like a pull_request event (the head ref must be factory/<id>).
+    expect(runOf(on, 'run', 'resolve')).toContain('pull_request | pull_request_review_comment)');
   });
 
   it('on: the concurrency key holds the dispatch input, so a restart serialises with the change', () => {
@@ -1254,7 +1271,9 @@ describe('AI review in the workflow', () => {
     expect(step['run']).toContain('--ref "$DEFAULT_BRANCH"');
     // One constant for the loop and the restart decision.
     expect(step['run']).toContain(`--max-iterations ${MAX_ITERATIONS}`);
-    expect(runOf(on, 'run', 'harness')).toContain(`for i in ${Array.from({ length: MAX_ITERATIONS }, (_, k) => k + 1).join(' ')}; do`);
+    // One pass past the cap, in which only a stage that runs no agent acts.
+    expect(runOf(on, 'run', 'harness')).toContain(`for i in ${Array.from({ length: MAX_ITERATIONS + 1 }, (_, k) => k + 1).join(' ')}; do`);
+    expect(runOf(on, 'run', 'harness')).toContain(`if [ "$i" -gt ${MAX_ITERATIONS} ]; then`);
     // The reviewer gets no GitHub token or git credential helper.
     expect(runOf(on, 'run', 'harness')).toContain('env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_CMD[@]}"');
     for (const [job, j] of Object.entries(on['jobs'] as Obj)) {

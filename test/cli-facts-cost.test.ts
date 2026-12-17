@@ -356,6 +356,25 @@ describe('ai review facts', () => {
     writeFileSync(ev('x', 'ai-review-decisions.json'), JSON.stringify({ d1: { login: 'alice', at: '2026-01-02T00:00:00Z', text: 'yes', fingerprint: `${d.file}\u0000${d.title}` } }));
     expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyAnsweredDecisions: false });
   });
+  it('a decision answered while a round was running: next-stage is ai-review, and that round is green (no ai-fix loop)', () => {
+    enable(); init('x');
+    const d = finding('d1', 'decision');
+    record('x', { findings: [d] });
+    writeFileSync(ev('x', 'ai-review-decisions.json'), JSON.stringify({ d1: { login: 'alice', at: '2026-01-02T00:00:00Z', text: 'yes', fingerprint: `${d.file}\u0000${d.title}` } }));
+    const facts = { ...ai('x', CODE), specDrafted: true, planDrafted: true, built: true, verified: true, deployUpdatedAt: '2026-01-01T00:00:00Z' };
+    const ns = run(['next-stage', '--tier', 'low', '--facts', JSON.stringify(facts), '--approvals', JSON.stringify([{ gate: 'spec', actor: 'alice' }, { gate: 'plan', actor: 'alice' }])]);
+    expect(ns.out.trim()).toBe('ai-review');
+    // The reviewer repeats the decision: the round counts the answer and is green.
+    writeFileSync(join(dir, 'f.json'), JSON.stringify({ findings: [{ id: 'd1', severity: 'decision', file: d.file, title: d.title, body: 'b' }] }));
+    writeFileSync(join(dir, 'e.json'), '{"passed":0,"failed":0}');
+    writeFileSync(join(dir, 'd.patch'), '');
+    writeFileSync(join(dir, 'c.txt'), `${d.file}\n`);
+    const r = run(['review', 'record', '--change', 'x', '--findings', 'f.json', '--e2e', 'e.json', '--diff', 'd.patch', '--changed-files', 'c.txt', '--code', SIG]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('green');
+    expect(r.out).not.toContain('not green');
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ green: true, onlyAnsweredDecisions: false });
+  });
   it('fixNoop: set by review fix-noop for the reviewed code only; a stale record or a new round drops it', () => {
     enable(); init('x'); record('x', { findings: [finding('h1', 'high')] });
     expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: false });

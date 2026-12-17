@@ -246,7 +246,8 @@ export const RESOLVE_SCRIPT = resolveScript(false);
 /**
  * `dispatch` (aiReview on): also a workflow_dispatch run (the restart job's), whose change id comes from its `change`
  * input (env DISPATCH_CHANGE) and whose branch must exist. The run is dispatched on the default branch, so the
- * workflow file is the default branch's; switch -C also copes with a person dispatching on factory/<id> itself.
+ * workflow file is the default branch's; switch -C also copes with a person dispatching on factory/<id> itself. And a
+ * pull_request_review_comment run (a decision answer in a review thread), resolved like a pull_request event.
  */
 export function resolveScript(dispatch: boolean): string {
   return `set -euo pipefail
@@ -266,7 +267,7 @@ case "$EVENT_NAME" in
     [[ "$ISSUE_NUMBER" =~ $NUM_RE ]] || skip "bad issue number"
     ID="issue-$ISSUE_NUMBER"
     ;;
-  pull_request)
+  pull_request${dispatch ? ' | pull_request_review_comment' : ''})
     [[ "$PR_NUMBER" =~ $NUM_RE ]] || skip "bad pull request number"
     PR="$PR_NUMBER"
     HEAD_REF="$PR_HEAD_REF"
@@ -545,6 +546,8 @@ function reviewFunctions(ai: AiReviewRender): string {
   if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
   return `REVIEW_TREE=""
 REVIEW_TAMPER=""
+FIX_CODE=""
+FIX_REPLIES=""
 REVIEW_CMD=()
 RD=""
 # Content signature of the work tree outside factory-work/ (tracked and untracked files; ignored files are not seen).
@@ -613,9 +616,29 @@ ${ai.e2eStart ? `  if [ "$1" = ai-review ]; then
     if [ -f "$RD/app.pid" ]; then mkdir -p factory-work/e2e && cp -- "$RD/app.pid" factory-work/e2e/app.pid; fi
     tcli review e2e stop || echo "::warning::could not stop the app"
   fi
-` : ''}  if [ -L factory-work ] || [ -L "$w" ] || [ ! -d "$w" ]; then return 0; fi
-  for f in findings.json e2e.json replies.json; do
+` : ''}  if [ -L factory-work ]; then return 0; fi
+  # The reviewer's screenshots (regular files of at most 5 MiB named review-e2e-<n>.png, n 1 to 99), for the evidence.
+  if [ "$1" = ai-review ] && [ -d factory-work/e2e ] && [ ! -L factory-work/e2e ]; then
+    mkdir -p -- "$RD/shots" || return 1
+    for f in factory-work/e2e/review-e2e-*.png; do
+      [[ "\${f##*/}" =~ ^review-e2e-[1-9][0-9]?\\.png$ ]] || continue
+      if [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %s -- "$f")" -le 5242880 ]; then cp -- "$f" "$RD/shots/\${f##*/}" || return 1; fi
+    done
+  fi
+  if [ -L "$w" ] || [ ! -d "$w" ]; then return 0; fi
+  for f in findings.json e2e.json replies.json e2e.md; do
     if [ -f "$w/$f" ] && [ ! -L "$w/$f" ]; then head -c 5242880 -- "$w/$f" > "$RD/$f" || return 1; fi
+  done
+}
+# After review_check: the reviewer's e2e notes (scrubbed by evidence write) and screenshots, kept by review_take, become
+# this round's review-e2e.md and review-e2e-<n>.png in the evidence folder (an earlier round's are removed first).
+review_evidence() {
+  local f
+  if [ -L "$EV" ] || [ ! -d "$EV" ]; then return 0; fi
+  rm -f -- "$EV/review-e2e.md" "$EV"/review-e2e-*.png
+  if [ -f "$RD/e2e.md" ]; then tcli evidence write --change "$ID" --name review-e2e.md --config "$FACTORY_CONFIG" < "$RD/e2e.md" > /dev/null || return 1; fi
+  for f in "$RD"/shots/review-e2e-*.png; do
+    if [ -f "$f" ]; then cp -- "$f" "$EV/\${f##*/}" || return 1; fi
   done
 }
 # After guard_after (git state restored): anything the reviewer changed outside factory-work/ is discarded.
@@ -645,6 +668,20 @@ review_record() {
   fi
   [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no CODE SIG of the reviewed code"; return 1; }
   tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG"
+}
+# An ai-fix run that left the pushed code as it was ($1: the CODE SIG before the run) and recorded no replies ($2: the
+# replies record before it) is marked with review fix-noop: the next stage is await-ai-review-help, never another ai-fix.
+review_fix_noop() {
+  local tip now
+  [ "$(cat -- "$EV/ai-review-replies.json" 2> /dev/null || true)" = "$2" ] || return 0
+  [[ "$1" =~ ^[0-9a-f]{64}$ ]] || return 0
+  fresh_repo
+  tip="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
+  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 1
+  fgit fetch -q --no-tags "$ORIGIN_URL" "$tip" || return 1
+  now="$(code_sig "$tip")" || return 1
+  [ "$now" = "$1" ] || return 0
+  tcli review fix-noop --change "$ID" --code "$now" --config "$FACTORY_CONFIG"
 }
 # The builder's replies to low findings (ai-fix), then the input is gone.
 review_replies() {
@@ -1664,6 +1701,11 @@ ${rv === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; th
     mkdir -p -- "$RD"
   fi
   if [ "$stage" = ai-review ]; then review_open || return 1; fi
+  # What an ai-fix run starts from: the pushed code and the trusted replies record (review_fix_noop).
+  if [ "$stage" = ai-fix ]; then
+    FIX_CODE="$TIP_CODE"
+    FIX_REPLIES="$(cat -- "$EV/ai-review-replies.json" 2> /dev/null || true)"
+  fi
 `}  # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
   rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
@@ -1708,8 +1750,10 @@ ${ai === null ? '' : '  ai_records_restore || viol=1\n'}${rv === null ? '' : '  
     return 1
   fi
 ${rv === null ? '' : `  # The reviewer's findings (or the builder's replies) become trusted records before the persist below.
+  if [ "$stage" = ai-review ] && [ "$bad" -eq 0 ] && [ -z "$REVIEW_TAMPER" ]; then review_evidence || bad=1; fi
   if [ "$stage" = ai-review ] && [ "$bad" -eq 0 ]; then review_record || bad=1; fi
   if [ "$stage" = ai-fix ]; then review_replies; fi
+  if [ "$stage" = ai-fix ] && [ "$bad" -eq 0 ]; then review_fix_noop "$FIX_CODE" "$FIX_REPLIES" || bad=1; fi
 `}  # The AUTHORITATIVE test-output.txt / test-result.json: after EVERY build or verify run, whatever the agent's exit
   # status, the trusted CLI runs the configured test (and build) command with a minimal environment. Only a result of
   # this run is ever persisted (TESTS_RAN). A failing test is recorded, not fatal. A failed or empty build gets none.
@@ -1841,13 +1885,16 @@ local_blob() {
   fgit cat-file blob "$blob" > "$2"
 }
 local_review() {
-  local stage="$1" rc=0
+  local stage="$1" rc=0 before
   RD="$RUNS/review-$ITER"
   rm -rf -- "$RD"
   mkdir -p -- "$RD"
   if [ "$stage" = ai-fix ]; then
+    before="$(cat -- "$EV/ai-review-replies.json" 2> /dev/null || true)"
     if local_blob review-replies-input.json "$RD/replies.json"; then review_replies; fi
     rm -f -- "$EV/review-replies-input.json"
+    # The stage is ai-fix only while the tip's code is the reviewed code: a local fix that recorded no replies did nothing.
+    review_fix_noop "$TIP_CODE" "$before" || return 1
     local_persist ai-fix "$RTIP"
     return
   fi
@@ -2143,8 +2190,9 @@ fi
 }
 
 /**
- * The run loop's AI review functions (aiReview on). ai_post: `review post` of the latest round on the remote tip, for
- * the tip's CODE SIG. ai_wait (await-decision, await-ai-review-help): posts (which reads decision answers), posts the
+ * The run loop's AI review functions (aiReview on). ai_answers (start of every iteration): `review answers` records the
+ * decision answers on the pull request and persists them when new. ai_post: `review post` of the latest round on the
+ * remote tip, for the tip's CODE SIG. ai_wait (await-decision, await-ai-review-help): posts (which reads decision answers), posts the
  * paused comment once per CODE SIG, and when new answers were recorded persists them and computes the stage again
  * (AI_AGAIN). ai_round_open: when the loop ran out of iterations or time while the review round is open (the next stage
  * is ai-review or ai-fix, or the verify of a fix), sets the job outputs the restart job reads.
@@ -2152,6 +2200,7 @@ fi
 const AI_LOOP_FUNCTIONS = `AI_RAN=""
 AI_AGAIN=""
 OUT_OF_TIME=""
+AT_CAP=""
 # Seconds of this step after which no new review-loop run starts (the run job allows 90 minutes; a run and its tests
 # can take 40).
 AI_TIME_BUDGET=1800
@@ -2165,6 +2214,21 @@ ai_post() {
   head="$(remote_tip)" || return 1
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
   tcli review post --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --head "$head" --code "$TIP_CODE" --config "$FACTORY_CONFIG"
+}
+# Decision answers given since the last post are read and recorded (review answers, posts nothing) and persisted before
+# the facts of every iteration, so the stage and the reviewer see them. Moves the remote tip: evidence_times is read again.
+ai_answers() {
+  local before after tip
+  [ -f "$EV/ai-review.json" ] || return 0
+  before="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
+  tcli review answers --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG" || return 1
+  after="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
+  [ "$before" != "$after" ] || return 0
+  TESTS_RAN=""
+  tip="$(remote_tip)" || return 1
+  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
+  persist_evidence await-decision "$tip" || return 1
+  evidence_times
 }
 ai_wait() {
   local before after
@@ -2186,7 +2250,7 @@ ai_wait() {
 # STAGE must be the NEXT stage (computed at top level after the loop, so a failure fails the job).
 ai_round_open() {
   local r="" n="$ITER"
-  if [ -n "$OUT_OF_TIME" ]; then n=$((ITER - 1)); fi
+  if [ -n "$OUT_OF_TIME" ] || [ -n "$AT_CAP" ]; then n=$((ITER - 1)); fi
   case "$STAGE" in
     ai-review | ai-fix) r="$STAGE" ;;
     verify) if [ -n "$AI_RAN" ]; then r=ai-fix; fi ;;
@@ -2278,7 +2342,7 @@ if [ -n "$LOCAL_MODE" ] && ! local_records; then
   revoke_comment "the spec, plan or verification record of factory/$ID could not be stamped with the date of this run, so its approval state cannot be trusted"
   exit 1
 fi
-for i in ${Array.from({ length: MAX_ITERATIONS }, (_, k) => k + 1).join(' ')}; do
+for i in ${Array.from({ length: ai === null ? MAX_ITERATIONS : MAX_ITERATIONS + 1 }, (_, k) => k + 1).join(' ')}; do
   ITER="$i"
   extract_trusted
   if [ -z "$PR" ]; then
@@ -2288,10 +2352,18 @@ for i in ${Array.from({ length: MAX_ITERATIONS }, (_, k) => k + 1).join(' ')}; d
   evidence_times
 ${ai === null ? '' : `  # A member's replies to low findings are recorded before the facts, whatever stage comes next.
   if [ -n "$LOCAL_MODE" ]; then local_replies; fi
+  if [ -n "$PR" ]; then ai_answers || { FAILED=1; break; }; fi
 `}  compute_facts
   compute_stage
   echo "iteration $i: tier $TIER stage $STAGE"
-${ai === null ? '' : `  # A run of the review loop starts only while the job has time for it (AI_TIME_BUDGET); the restart job goes on.
+${ai === null ? '' : `  # One pass past the cap: a stage that runs no agent (a wait, deploy, done) still acts; any other ends the loop.
+  if [ "$i" -gt ${MAX_ITERATIONS} ]; then
+    case "$STAGE" in
+      await-* | deploy | done) ;;
+      *) AT_CAP=1; break ;;
+    esac
+  fi
+  # A run of the review loop starts only while the job has time for it (AI_TIME_BUDGET); the restart job goes on.
   case "$STAGE" in
     ai-review | ai-fix | verify)
       if [ "$SECONDS" -ge "$AI_TIME_BUDGET" ] && { [ "$STAGE" != verify ] || [ -n "$AI_RAN" ]; }; then
@@ -2388,9 +2460,10 @@ if [ "$DONE" -eq 0 ] && [ "$FAILED" -eq 0 ]; then
 ${ai === null ? `  echo "::error::iteration cap reached"
   comment "Factory iteration cap reached; re-trigger to continue."
   FAILED=1
-` : `  # Out of iterations or time inside the review loop: the job succeeds and the restart job starts the next run. At the
-  # cap STAGE is the stage that ran last, so the next one is computed here (errexit: a failure fails the job).
-  if [ -z "$OUT_OF_TIME" ]; then
+` : `  # Out of iterations or time inside the review loop: the job succeeds and the restart job starts the next run. Past the
+  # cap (AT_CAP) STAGE is already the next stage; otherwise it is the stage that ran last, so the next one is computed
+  # here (errexit: a failure fails the job).
+  if [ -z "$OUT_OF_TIME" ] && [ -z "$AT_CAP" ]; then
     extract_trusted
     effective_tier
     evidence_times

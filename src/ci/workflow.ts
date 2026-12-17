@@ -45,6 +45,20 @@ const RUN_IF = [
 ].join(' || ');
 /** With the AI reviewer on, the restart job's workflow_dispatch runs the job too (a person with write access can as well). */
 const DISPATCH_IF = "(github.event_name == 'workflow_dispatch')";
+const PERSON_IF = " && (github.event.comment.author_association == 'OWNER'" +
+  " || github.event.comment.author_association == 'MEMBER'" +
+  " || github.event.comment.author_association == 'COLLABORATOR'))";
+/**
+ * With the AI reviewer on, a decision answer starts a run too, with the same author checks as `/factory`: a reply in a
+ * review thread (pull_request_review_comment) or an issue comment starting `/decide `. The run reads the answers first.
+ */
+const ANSWER_IF = [
+  "(github.event_name == 'pull_request_review_comment' && github.event.pull_request.head.repo.full_name == github.repository" +
+    " && github.event.sender.type != 'Bot' && github.event.comment.in_reply_to_id" + PERSON_IF,
+  "(github.event_name == 'issue_comment' && github.event.issue.pull_request" +
+    " && github.event.sender.type != 'Bot'" +
+    " && startsWith(github.event.comment.body, '/decide ')" + PERSON_IF,
+].join(' || ');
 
 /** The AI reviewer's part of the render, or null when it is off (the workflow is then exactly as without it). */
 function aiRender(config: FactoryConfig): AiReviewRender | null {
@@ -342,7 +356,11 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
       issue_comment: { types: ['created'] },
       schedule: [{ cron: '17 5 * * 1' }],
       // The restart job's next run of a change whose AI review round is still open.
-      ...(ai === null ? {} : { workflow_dispatch: { inputs: { change: { description: 'Factory change id (the restart job sets it)', required: true, type: 'string' } } } }),
+      ...(ai === null ? {} : {
+        // A decision answer in a review thread.
+        pull_request_review_comment: { types: ['created'] },
+        workflow_dispatch: { inputs: { change: { description: 'Factory change id (the restart job sets it)', required: true, type: 'string' } } },
+      }),
     },
     permissions: workflowPermissions(),
     concurrency: {
@@ -358,7 +376,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
     },
     jobs: {
       run: {
-        if: ai === null ? RUN_IF : `${RUN_IF} || ${DISPATCH_IF}`,
+        if: ai === null ? RUN_IF : `${RUN_IF} || ${ANSWER_IF} || ${DISPATCH_IF}`,
         ...agentJobPermissions(),
         'runs-on': 'ubuntu-latest',
         // With the reviewer a job runs review-loop stages for up to AI_TIME_BUDGET (30 minutes), plus one run and its tests.
