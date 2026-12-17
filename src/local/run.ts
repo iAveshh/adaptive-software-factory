@@ -32,7 +32,7 @@ import { reviewerCommand } from '../cli/harness-args.js';
 import { minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import type { Finding } from '../review/findings.js';
-import { reviewFactsText } from '../review/prompt-facts.js';
+import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
 import { readReviewRecord } from '../review/records.js';
 import { appendReviewLog, installDeps, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
 
@@ -582,7 +582,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       if (reviewing) {
         // The reviewer's run prompt also carries the factory-computed facts (the same text as CI's `review facts`): whether
         // the app is up, and the ids of the previous round's open findings.
-        const facts = reviewFactsText({ e2e, appStarted: startFinding === null, previous: readReviewRecord(evidence.folder.root) });
+        const facts = reviewFactsText({ e2e, appStarted: startFinding === null, previous: readReviewRecord(evidence.folder.root), spec: readSpecText(evidence.folder.root) });
         if (facts !== '') h = buildCommand(`${prompt} ${facts}`);
       }
       result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });

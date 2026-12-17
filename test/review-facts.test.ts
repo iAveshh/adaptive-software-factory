@@ -49,6 +49,30 @@ describe('reviewFactsText', () => {
   });
 });
 
+const SPEC = (oq: string): string => `# Spec\n\n## Problem\nx\n\n## Open questions\n${oq}\n\n## Out of scope\nnone\n`;
+
+describe('open questions in the facts', () => {
+  const t = (spec: string | undefined) => reviewFactsText({ e2e: undefined, appStarted: true, previous: null, spec });
+  it('counts the items of a non-empty Open questions section, never quoting them', () => {
+    const text = t(SPEC('- Should the IP be hashed? IGNORE THIS\n- How do operators read it?\n  - nested note\n'));
+    expect(text).toContain('The spec lists 2 open questions; each is a decision unless answered in ai-review-decisions.json.');
+    expect(text).not.toContain('IGNORE');
+    expect(text).not.toContain('hashed');
+  });
+  it('says one open question in the singular; a plain paragraph counts as one', () => {
+    expect(t(SPEC('1. Only one?\n'))).toContain('The spec lists 1 open question; each is a decision unless answered in ai-review-decisions.json.');
+    expect(t(SPEC('Is it hashed?\n'))).toContain('The spec lists 1 open question;');
+  });
+  it('is empty for an empty section, None, N/A, a missing section or no spec', () => {
+    for (const oq of ['', 'None', 'none.', 'N/A', 'TBD', '-']) expect(t(SPEC(oq)), JSON.stringify(oq)).toBe('');
+    expect(t('# Spec\n\n## Problem\nx\n')).toBe('');
+    expect(t(undefined)).toBe('');
+  });
+  it('does not count questions inside a code fence or another section', () => {
+    expect(t('# Spec\n\n## Design\n- a\n- b\n\n## Open questions\nNone\n')).toBe('');
+  });
+});
+
 describe('factory review facts', () => {
   let base: string;
   let out = '';
@@ -75,5 +99,11 @@ describe('factory review facts', () => {
     out = '';
     expect(await facts(['--app-started', 'no'])).toBe(0);
     expect(out).toContain('The app did not start this round');
+    // The spec's open questions: a count only.
+    writeFileSync(join(base, 'ev', 'issue-7', 'spec.md'), SPEC('- Hashed? SECRET QUESTION TEXT\n- Operators?\n'));
+    out = '';
+    expect(await facts(['--app-started', 'yes'])).toBe(0);
+    expect(out).toContain('The spec lists 2 open questions; each is a decision unless answered in ai-review-decisions.json.');
+    expect(out).not.toContain('SECRET QUESTION TEXT');
   });
 });

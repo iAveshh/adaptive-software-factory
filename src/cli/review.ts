@@ -3,7 +3,7 @@ import { basename, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
-import { reviewFactsText } from '../review/prompt-facts.js';
+import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
 import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
 import { minimalEnv } from './run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
@@ -293,7 +293,7 @@ export async function reviewFacts(argv: string[]): Promise<number> {
   const started = required(v, 'app-started');
   if (started !== 'yes' && started !== 'no') throw new UsageError('--app-started must be yes or no');
   const e2e = config(v).aiReview.e2e;
-  const text = reviewFactsText({ e2e, appStarted: started === 'yes', previous: readReviewRecord(folder.root) });
+  const text = reviewFactsText({ e2e, appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root) });
   if (text !== '') process.stdout.write(`${text}\n`);
   return 0;
 }

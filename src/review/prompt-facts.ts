@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openQuestionCount } from '../evidence/document.js';
 import type { ReviewRecord } from './records.js';
 
 /** Ids of findings the factory computes itself: the reviewer cannot act on them, so the prompt does not list them. */
@@ -10,6 +13,8 @@ export const TRUSTED_FINDING_IDS: readonly string[] = ['e2e-none-ran', 'e2e-app-
  * backtick or backslash (the workflow renders prompts inside double quotes). '' when there is nothing to say.
  */
 export function reviewFactsText(o: {
+  /** The change's spec.md text, when it can be read. */
+  spec?: string | undefined;
   e2e: { start?: string | undefined; ready?: string | undefined; use: readonly string[] } | undefined; appStarted: boolean; previous: ReviewRecord | null;
 }): string {
   const parts: string[] = [];
@@ -28,5 +33,16 @@ export function reviewFactsText(o: {
       parts.push(`Previous round ${o.previous.round} left these findings open: ${open.map((f) => `${f.id} (${f.severity})`).join(', ')}; give each a status (fixed/open/accepted) in findings.json.`);
     }
   }
+  const n = o.spec === undefined ? 0 : openQuestionCount(o.spec);
+  if (n > 0) parts.push(`The spec lists ${n} open question${n === 1 ? '' : 's'}; each is a decision unless answered in ai-review-decisions.json.`);
   return parts.length === 0 ? '' : `Review facts: ${parts.join(' ')}`;
+}
+
+/** The change's spec.md in its evidence folder, or undefined when it is missing or unreadable. */
+export function readSpecText(root: string): string | undefined {
+  try {
+    return readFileSync(join(root, 'spec.md'), 'utf8');
+  } catch {
+    return undefined;
+  }
 }

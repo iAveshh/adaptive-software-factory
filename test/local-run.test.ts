@@ -840,6 +840,16 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       expect(args).not.toContain('INJECTED TITLE');
     }, 60_000);
 
+    it('ai-review: the prompt carries the count of the spec open questions, never their text', async () => {
+      const s = scenario('ai-oq', REVIEWER, { yaml: AI_YAML });
+      await verifiedBranch(s, () => `printf '# Spec\\n\\n## Open questions\\n- Hash the SECRETQUESTION address?\\n- Who reads it?\\n' > ${EV}/spec.md && git add -A && git commit -qm "spec questions"`);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toContain('The spec lists 2 open questions; each is a decision unless answered in ai-review-decisions.json.');
+      expect(args).not.toContain('SECRETQUESTION');
+    }, 60_000);
+
     const withInstall = (cmd: string) => (y: string): string => AI_YAML(y).replace('testCommand: npm test', `testCommand: npm test\n  installCommand: ${JSON.stringify(cmd)}`);
 
     it('ai-review: stack.installCommand runs in the worktree before the app starts', async () => {
