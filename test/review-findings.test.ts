@@ -28,16 +28,34 @@ describe('validateFindings', () => {
     expect('line' in out.bodyOnly[0]!).toBe(false);
   });
 
-  it('drops a finding on a file that did not change and keeps one on the PR description', () => {
-    const out = validateFindings([raw({ file: 'src/other.ts' }), raw({ id: 'f2', file: 'PR description', line: undefined })], ctx);
-    expect(out.dropped).toBe(1);
+  it('keeps a finding on a file outside the change on the PR description, the named path first in its body', () => {
+    const out = validateFindings([raw({ file: 'src/other.ts', title: 'Breaks a caller' }), raw({ id: 'f2', file: 'PR description', line: undefined, title: 'Other' })], ctx);
+    expect(out.dropped).toBe(0);
     expect(out.findings).toEqual([]);
-    expect(out.bodyOnly.map((x) => x.file)).toEqual(['PR description']);
+    expect(out.bodyOnly.map((x) => x.file)).toEqual(['PR description', 'PR description']);
+    expect(out.bodyOnly[0]).toMatchObject({ id: 'f1', severity: 'medium', status: 'open' });
+    expect(out.bodyOnly[0]!.body.startsWith('On src/other.ts:12 (not a file this change touches):\n\n')).toBe(true);
+    expect('line' in out.bodyOnly[0]!).toBe(false);
+  });
+
+  it('a High on an unchanged file keeps the round from being green (never silenced)', () => {
+    const out = validateFindings([raw({ file: './src/a.ts' })], ctx);
+    expect(out.bodyOnly).toHaveLength(1);
+    expect(isGreen([...out.findings, ...out.bodyOnly], new Set())).toBe(false);
+  });
+
+  it('a named path outside the change is shown safely: one line, no mention, `<` escaped, capped', () => {
+    const out = validateFindings([raw({ file: `@team/<x>\n${'p'.repeat(400)}`, line: undefined })], ctx);
+    const body = out.bodyOnly[0]!.body;
+    const first = body.split('\n', 1)[0]!;
+    expect(first).not.toMatch(/(^|[^\u200b])@team/);
+    expect(first).not.toContain('<x>');
+    expect(first.length).toBeLessThan(400);
   });
 
   it('takes at most 50 findings; the rest are dropped and counted', () => {
     const list = Array.from({ length: 53 }, (_, i) => raw({ id: `f${i}`, title: `t${i}` }));
-    const out = validateFindings([raw({ id: 'bad', file: 'src/other.ts' }), ...list], ctx);
+    const out = validateFindings([raw({ id: 'bad', severity: 'critical' }), ...list], ctx);
     expect(MAX_FINDINGS).toBe(50);
     expect(out.findings.length + out.bodyOnly.length).toBe(50);
     expect(out.findings.at(-1)!.id).toBe('f49');
@@ -174,6 +192,33 @@ describe('noProgress', () => {
   });
   it('is false for a single round', () => {
     expect(noProgress([r('c1', [A])])).toBe(false);
+  });
+  it('backstop: any fingerprint (a low too) open in 5 rounds in a row pauses, whatever the code', () => {
+    const low = (c: string) => r(c, [A], []);
+    expect(noProgress([low('c1'), low('c2'), low('c3'), low('c4')])).toBe(false);
+    expect(noProgress([low('c1'), low('c2'), low('c3'), low('c4'), low('c5')])).toBe(true);
+    // Eight rounds with the same low open and new code each round (the reviewer's probe): paused.
+    expect(noProgress(Array.from({ length: 8 }, (_, i) => low(`c${i}`)))).toBe(true);
+    // A gap in the run: not five in a row.
+    expect(noProgress([low('c1'), r('c2', [B], []), low('c3'), low('c4'), low('c5'), low('c6')])).toBe(false);
+  });
+});
+
+describe('validateFindings text', () => {
+  it('reduces a title to one line before fingerprinting; a title with nothing left is dropped', () => {
+    const out = validateFindings([raw({ title: 'Break the API?\nsecond\tline\u0007 ' }), raw({ id: 'f2', title: ' \n\t ' })], ctx);
+    expect(out.findings.map((x) => x.title)).toEqual(['Break the API? second line']);
+    expect(fingerprint(out.findings[0]!)).toBe('src/a.ts\u0000Break the API? second line');
+    expect(out.dropped).toBe(1);
+  });
+
+  it('keeps a suggestion as code: only secrets scrubbed and capped, never defanged or unmentioned', () => {
+    const code = 'const x: Array<string> = fixes(@Inject() y, "#1 closes");';
+    const out = validateFindings([raw({ suggestion: code }), raw({ id: 'f2', title: 'Two', suggestion: `token sekrit-123 ${'x'.repeat(5000)}` })], { ...ctx, secrets: ['sekrit-123'] });
+    expect(out.findings[0]!.suggestion).toBe(code);
+    expect(out.findings[1]!.suggestion).not.toContain('sekrit-123');
+    expect(out.findings[1]!.suggestion!.length).toBe(4000);
+    expect(out.findings[0]!.body).toBe('The loop skips the last item.');
   });
 });
 

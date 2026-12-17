@@ -41,6 +41,22 @@ export function clean(s: string, cap: number, secrets: string[]): string {
   return sliceSafe(unmention(defang(scrubSecrets(s, secrets))), cap);
 }
 
+/** One line: control characters and line breaks become spaces, runs of white space one space, trimmed. */
+export function oneLine(s: string): string {
+  return s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * A suggestion is posted inside a fence, where nothing links, mentions or renders as HTML: only secrets are scrubbed
+ * and the text capped, so "Commit suggestion" commits exactly the suggested code.
+ */
+export function cleanSuggestion(s: string, secrets: string[]): string {
+  return sliceSafe(scrubSecrets(s, secrets), CAPS.suggestion);
+}
+
+/** Longest shown part of a path a finding named outside the change. */
+const NAMED_PATH_CAP = 300;
+
 export function fingerprint(f: Finding): string {
   return `${f.file}\u0000${f.title}`;
 }
@@ -62,9 +78,11 @@ function trustedStatus(r: { id: string; severity: Severity; status: Finding['sta
 
 /**
  * The agent's findings, checked against the change. `findings` can be posted inline (line inside a hunk of a changed
- * file); `bodyOnly` go in the review body (no line, a line outside every hunk, or the PR description). `dropped`
- * counts entries that fail the schema, name a file that did not change, repeat an id, or come after the first 50. A repeated fingerprint is
- * merged into its most severe finding and not counted. `previous` is the previous round's findings and `replies` the
+ * file); `bodyOnly` go in the review body (no line, a line outside every hunk, or the PR description). A finding on a
+ * file that is not a changed path is kept (never silenced): it moves to the PR description, its body starting with the
+ * path it named (and line). The title is made one line. `dropped` counts entries that fail the schema, have an empty
+ * title, repeat an id, or come after the first 50. A repeated fingerprint is merged into its most severe finding and
+ * not counted. `previous` is the previous round's findings and `replies` the
  * ids the builder replied to: they decide which statuses are kept (see `trustedStatus`).
  */
 export function validateFindings(
@@ -90,25 +108,30 @@ export function validateFindings(
   for (const item of list) {
     const p = rawFinding.safeParse(item);
     // At most MAX_FINDINGS are taken; any more are dropped (and counted).
-    if (!p.success || ids.has(p.data.id) || (p.data.file !== PR_DESCRIPTION && !changed.has(p.data.file)) || ids.size >= MAX_FINDINGS) {
+    const title = p.success ? clean(oneLine(p.data.title), CAPS.title, secrets).trim() : '';
+    if (!p.success || title === '' || ids.has(p.data.id) || ids.size >= MAX_FINDINGS) {
       dropped++;
       continue;
     }
     ids.add(p.data.id);
     const r = p.data;
+    // A file outside the change (an unchanged caller, a path the change does not name as such): kept on the PR
+    // description, the named path first in its body, so a reported problem is never silenced.
+    const outside = r.file !== PR_DESCRIPTION && !changed.has(r.file);
+    const named = outside ? `${sliceSafe(oneLine(r.file), NAMED_PATH_CAP)}${r.line === undefined ? '' : `:${r.line}`}` : '';
     const f: Finding = {
       id: r.id,
       severity: r.severity,
-      file: r.file,
-      title: clean(r.title, CAPS.title, secrets),
-      body: clean(r.body, CAPS.body, secrets),
+      file: outside ? PR_DESCRIPTION : r.file,
+      title,
+      body: clean(outside ? `On ${named} (not a file this change touches):\n\n${r.body}` : r.body, CAPS.body, secrets),
       status: trustedStatus(r, previousIds, replies),
     };
     if (r.criterion !== undefined) f.criterion = r.criterion;
-    if (r.suggestion !== undefined) f.suggestion = clean(r.suggestion, CAPS.suggestion, secrets);
+    if (r.suggestion !== undefined) f.suggestion = cleanSuggestion(r.suggestion, secrets);
     const fp = fingerprint(f);
     const had = byFp.get(fp);
-    if (had === undefined || RANK[f.severity] < RANK[had.f.severity]) byFp.set(fp, { f, line: r.line });
+    if (had === undefined || RANK[f.severity] < RANK[had.f.severity]) byFp.set(fp, { f, line: outside ? undefined : r.line });
   }
   const findings: Finding[] = [];
   const bodyOnly: Finding[] = [];
@@ -139,10 +162,15 @@ export function counts(findings: Finding[]): { high: number; medium: number; low
   return out;
 }
 
+/** Rounds in a row in which one fingerprint (any severity but decision, lows too) stays open before the review pauses. */
+export const BACKSTOP_ROUNDS = 5;
+
 /**
  * The no-progress pause. `rounds` oldest first; `open` holds the fingerprints of open high, medium and low findings
  * and `serious` those of open high and medium only (decisions never count). True when the last two rounds have the
- * same non-empty open set on the same code, or a serious fingerprint is open in each of the last three rounds.
+ * same non-empty open set on the same code, a serious fingerprint is open in each of the last three rounds, or any
+ * open fingerprint (a low too) is open in each of the last five (the backstop: a low the reviewer keeps open while the
+ * code changes every round would otherwise loop for ever).
  */
 export function noProgress(rounds: { codeSig: string; open: string[]; serious: string[] }[]): boolean {
   const n = rounds.length;
@@ -155,6 +183,10 @@ export function noProgress(rounds: { codeSig: string; open: string[]; serious: s
   if (n >= 3) {
     const [a, b, c] = rounds.slice(-3).map((r) => new Set(r.serious));
     if ([...c!].some((x) => a!.has(x) && b!.has(x))) return true;
+  }
+  if (n >= BACKSTOP_ROUNDS) {
+    const sets = rounds.slice(-BACKSTOP_ROUNDS).map((r) => new Set(r.open));
+    if (rounds[n - 1]!.open.some((x) => sets.every((s) => s.has(x)))) return true;
   }
   return false;
 }
