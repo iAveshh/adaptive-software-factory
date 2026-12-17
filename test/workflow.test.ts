@@ -1256,7 +1256,13 @@ describe('AI review in the workflow', () => {
   it('on: the reviewer prompt gets the Review facts from the trusted CLI after the app start, before the launch', () => {
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('review_prompt() {');
-    expect(run).toContain('tcli review facts --change "$ID" --app-started "$started" --config "$FACTORY_CONFIG"');
+    expect(run).toContain('tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG"');
+    // Held in memory before any PR code runs: review_prompt reads no file of the run directory.
+    const from = run.indexOf('review_prompt() {');
+    const fn = run.slice(from, run.indexOf('\n}\n', from));
+    expect(fn).not.toContain('harness.json');
+    expect(fn).not.toContain('start-findings.json');
+    expect(fn).toContain('printf \'%s\' "$REVIEW_HARNESS"');
     expect(run.indexOf('review_prompt || viol=1')).toBeGreaterThan(run.indexOf('review_e2e; fi'));
     expect(run.indexOf('review_prompt || viol=1')).toBeLessThan(run.indexOf('"\${REVIEW_CMD[@]}" > "$result" &'));
   });

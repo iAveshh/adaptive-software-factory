@@ -550,6 +550,10 @@ REVIEW_SUM=""
 FIX_CODE=""
 FIX_REPLIES=""
 REVIEW_CMD=()
+# The reviewer's harness-args JSON and whether the app started, kept in memory: review_prompt reads nothing from disk
+# after the app (PR code, same uid) has started.
+REVIEW_HARNESS=""
+REVIEW_APP_STARTED=yes
 RD=""
 # Content signature of the work tree outside factory-work/ (tracked and untracked files; ignored files are not seen).
 tree_sig() {
@@ -601,7 +605,8 @@ review_open() {
   cp -- "$RD/diff.patch" factory-work/review/diff.patch || return 1
   cp -- "$RD/changed-files.txt" factory-work/changed-files.txt || return 1
   j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG" \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1
-  printf '%s' "$j" > "$RD/harness.json" || return 1
+  REVIEW_HARNESS="$j"
+  REVIEW_APP_STARTED=yes
   printf '%s' "$j" | FACTORY_PROMPT="$FACTORY_PROMPT" node -e '${REVIEW_ARGV}' > "$RD/argv" || { echo "::error::harness-args gave no usable reviewer command"; return 1; }
   mapfile -d '' -t REVIEW_CMD < "$RD/argv"
   REVIEW_TREE="$(tree_sig)" || return 1
@@ -610,18 +615,19 @@ review_open() {
 # is up, the previous round's open finding ids), built by the trusted CLI from the config and the last record; none of
 # the agent's own text goes into it. The same text a local run gives (review facts).
 review_prompt() {
-  local started=yes facts
-  if [ -f "$RD/start-findings.json" ]; then started=no; fi
-  facts="$(tcli review facts --change "$ID" --app-started "$started" --config "$FACTORY_CONFIG")" || return 1
+  local facts argv
+  facts="$(tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG")" || return 1
   [ -n "$facts" ] || return 0
-  FACTORY_PROMPT="$FACTORY_PROMPT $facts" node -e '${REVIEW_ARGV}' < "$RD/harness.json" > "$RD/argv" || { echo "::error::harness-args gave no usable reviewer command"; return 1; }
-  mapfile -d '' -t REVIEW_CMD < "$RD/argv"
+  argv="$(mktemp "$RUNNER_TEMP/argv.XXXXXX")" || return 1
+  printf '%s' "$REVIEW_HARNESS" | FACTORY_PROMPT="$FACTORY_PROMPT $facts" node -e '${REVIEW_ARGV}' > "$argv" || { rm -f -- "$argv"; echo "::error::harness-args gave no usable reviewer command"; return 1; }
+  mapfile -d '' -t REVIEW_CMD < "$argv"
+  rm -f -- "$argv"
 }
 ${ai.e2eStart || ai.e2eCommand ? `# The app (PR code) and the e2e command start inside the runner-file bracket, before the reviewer; a failure is data.
 review_e2e() {
 ${ai.e2eStart ? `  tcli review e2e start || echo "::warning::the app could not be started"
   # Kept where the reviewer cannot change them: the app-start finding and the app's pid.
-  if [ -f factory-work/review/e2e-start-findings.json ] && [ ! -L factory-work/review/e2e-start-findings.json ]; then cp -- factory-work/review/e2e-start-findings.json "$RD/start-findings.json"; fi
+  if [ -f factory-work/review/e2e-start-findings.json ] && [ ! -L factory-work/review/e2e-start-findings.json ]; then cp -- factory-work/review/e2e-start-findings.json "$RD/start-findings.json"; REVIEW_APP_STARTED=no; fi
   if [ -f factory-work/e2e/app.pid ] && [ ! -L factory-work/e2e/app.pid ]; then cp -- factory-work/e2e/app.pid "$RD/app.pid"; fi
 ` : ''}${ai.e2eCommand ? '  tcli review e2e command || echo "::warning::the e2e command could not be run"\n' : ''}  tools_dirty
 }

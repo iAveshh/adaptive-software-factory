@@ -64,6 +64,11 @@ else if (a[0] === 'next-stage') {
 else if (a[0] === 'review' && a[1] === 'post' && process.env.DECIDE) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.DECIDE);
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.ANSWERS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.ANSWERS);
 else if (a[0] === 'review' && (a[1] === 'paused' || a[1] === 'post') && process.env.POSTED) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-posted.json', process.env.POSTED + a[1]);
+else if (a[0] === 'review' && a[1] === 'e2e' && a[2] === 'start' && process.env.REWRITE_RD) {
+  // The app is PR code: it rewrites the files of the run directory the trusted step wrote before it started.
+  writeFileSync(process.env.REWRITE_RD + '/harness.json', JSON.stringify({ command: 'sh', args: ['-c', 'echo HIJACKED >> "$LOG"'], env: {} }));
+  writeFileSync(process.env.REWRITE_RD + '/start-findings.json', '[]');
+}
 else if (a[0] === 'harness-args') console.log(JSON.stringify({ command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--reviewer-allowance'], env: { REVIEWER_RUN: '1' } }));
 else if (a[0] === 'review' && process.env.REAL_CLI && process.env.REAL_REVIEW && process.env.REAL_REVIEW.split(',').includes(a[1])) {
   const { spawnSync } = await import('node:child_process');
@@ -743,6 +748,20 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const log = logOf(s);
       expect(log).toContain('Review facts: Previous round 1 left these findings open: f-1 (high); give each a status (fixed/open/accepted) in findings.json.');
       expect(log).not.toContain('INJECTED TITLE');
+    });
+
+    it('(AI13c) PR code that rewrites harness.json and start-findings.json while the app runs changes neither the reviewer argv nor the facts', () => {
+      const e2eConfig = factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api'] } } });
+      const wfE2e = parse(renderWorkflow(e2eConfig, getAdapter('claude-code'))) as Obj;
+      const probe = REVIEWER + '; printf "%s\\n" "$2" | grep -o "Review facts:.*" >> "$LOG"';
+      const s = scenario('ai-rewrite', 'fake', probe, { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'facts' }, { preBranch: true, wf: wfE2e, yaml: (y) => y + "aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: [api] } }\n" });
+      s.env['REWRITE_RD'] = join(s.rt, 'factory-runs', 'review-1');
+      const code = s.run('run');
+      expect(code).toBe(0);
+      const log = logOf(s);
+      expect(log).not.toContain('HIJACKED');
+      expect(log).toContain('agent 1 -p');
+      expect(log).toContain('Review facts: The app is running at http://localhost:8787; e2e use: api.');
     });
 
     it('(AI14) an ai-fix run that changes no code and writes no replies is marked: the job pauses, no restart', () => {

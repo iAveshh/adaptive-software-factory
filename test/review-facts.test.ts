@@ -11,7 +11,7 @@ const f = (over: Partial<Finding>): Finding => ({ id: 'f-1', severity: 'high', f
 const rec = (findings: Finding[], round = 1): ReviewRecord => ({
   round, codeSig: 'a'.repeat(64), at: 't', depth: 'balanced', restarts: 0, findings, bodyOnly: [], e2e: { passed: 0, failed: 0 }, green: false, history: [],
 });
-const e2e = { ready: 'http://localhost:8787/health', use: ['api', 'browser'] as ('api' | 'browser')[] };
+const e2e = { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api', 'browser'] as ('api' | 'browser')[] };
 
 describe('reviewFactsText', () => {
   it('names the running app, its use list and the rule that a review with no request is not green', () => {
@@ -31,6 +31,15 @@ describe('reviewFactsText', () => {
     expect(t).not.toContain('rm -rf');
     expect(t).not.toContain('e2e-none-ran');
     expect(t).not.toContain('is running');
+  });
+  it('says nothing about the app when no start command is configured (the factory never ran one)', () => {
+    expect(reviewFactsText({ e2e: { ready: 'http://localhost:8787/', use: ['api'] }, appStarted: true, previous: null })).toBe('');
+    expect(reviewFactsText({ e2e: { ready: 'http://localhost:8787/', use: ['api'] }, appStarted: false, previous: null })).toBe('');
+  });
+  it('does not list the tamper finding the factory computes', () => {
+    const t = reviewFactsText({ e2e: undefined, appStarted: true, previous: rec([f({ id: 'reviewer-changed-files' }), f({ id: 'f-2' })]) });
+    expect(t).toContain('f-2 (high)');
+    expect(t).not.toContain('reviewer-changed-files');
   });
   it('is empty with nothing to say, and has no quote, dollar, backtick or backslash', () => {
     expect(reviewFactsText({ e2e: undefined, appStarted: true, previous: rec([f({ status: 'fixed' })]) })).toBe('');
