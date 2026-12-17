@@ -707,8 +707,9 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(changed).toBe(true);
       const out = readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8');
       expect(out).toContain('ai_stage=ai-review');
-      expect(out).toContain('out_of_time=yes');
-      expect(out).toContain('iterations=0');
+      // Seen once under full-suite load (2026-12-17): iterations=1. The harness output names each iteration's stage.
+      expect(out, `harness output:\n${s.out()}`).toContain('out_of_time=yes');
+      expect(out, `harness output:\n${s.out()}`).toContain('iterations=0');
       expect(logOf(s)).not.toContain('agent 1');
     });
 
