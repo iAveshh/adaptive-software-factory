@@ -10,10 +10,10 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 
 | Check | Result |
 |---|---|
-| Two review rounds ran on the trial repository | |
+| Two review rounds ran on the trial repository | 2026-12-17, PR 39 (issue 38): round 1 (1 high, e2e 2/5, against a stale app, G2) and round 2 after the update (2 high: f-1 carried, `No end-to-end check ran`) |
 | The review was posted as one `COMMENT` review per round (not approve or request changes) | 2026-12-17, PR 36: round 1 posted as one review with state COMMENTED, body "AI review · round 1 · 0 high, 0 medium, 0 low, 0 decision · e2e 0/0", reviewed commit c8600c4 |
-| Line comments appeared on the changed lines | |
-| Findings off the diff appeared in the review body | |
+| Line comments appeared on the changed lines | 2026-12-17, PR 39: f-1 posted as a line comment on worker/handlers/handleRead.ts:454 |
+| Findings off the diff appeared in the review body | 2026-12-17, PR 39 round 2: "No end-to-end check ran" in the review body under "PR description" |
 | Threads of fixed findings were resolved | |
 | A reopened finding got a fresh comment | |
 | A decision was posted, and an answer in its thread was recorded | |
@@ -38,7 +38,7 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 
 | Check | Result |
 |---|---|
-| The same open findings on unchanged code paused at `await-ai-review-help`, with one comment | |
+| The same open findings on unchanged code paused at `await-ai-review-help`, with one comment | 2026-12-17, PR 39: after a local ai-fix that changed nothing (G3 marker), CI posted one comment "AI review paused after round 2: the builder's last fix run changed no code and replied to nothing" listing both open highs and the ways on |
 | `/factory` ran the reviewer again | |
 | The label `factory:ai-review-override` counted as green for that code only | |
 | A job that ran out of iterations or time restarted itself with `workflow_dispatch` | |
@@ -62,6 +62,7 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 | F4 | "approved after 1 rounds" | on branch |
 | F5 | PR title "… (issue-35) (issue-35)": the agent put the id in `pr.md`'s title and the factory appended it again | on branch: one trailing id removed before appending |
 | F6 | After verify the local command said "next step is the deploy approval"; CI then asked for `ai-review` | on branch |
-| G1 | A local `ai-review` does not install dependencies in its worktree, so the app could not start (`vite: not found`) | in progress |
-| G2 | `ready` already answered by another process (a stale manual `wrangler dev`) counted as the app being ready; issue 38's review then found the header missing on that stale app (high f-1, e2e 2/5) | in progress |
-| G3 | A local `ai-fix` that changes nothing pushes nothing, so CI keeps asking for `ai-fix` and never pauses (issue 38: the builder rightly changed no code, finding f-1 was about the environment) | in progress |
+| G1 | A local `ai-review` does not install dependencies in its worktree, so the app could not start (`vite: not found`) | fixed (2529cc3); seen working 2026-12-17: "Installing dependencies" then the app started (PR 39 round 2) |
+| G2 | (fixed 36fa789; not yet seen on GitHub) `ready` already answered by another process (a stale manual `wrangler dev`) counted as the app being ready; issue 38's review then found the header missing on that stale app (high f-1, e2e 2/5) | in progress |
+| G3 | A local `ai-fix` that changes nothing pushes nothing, so CI keeps asking for `ai-fix` and never pauses (issue 38: the builder rightly changed no code, finding f-1 was about the environment) | fixed (72553fc); seen working 2026-12-17 (the pause row above) |
+| H1 | With the app running (round 2, PR 39) the reviewer read only the diff and spec, sent no request and dropped the open f-1; the trusted `No end-to-end check ran` finding kept it from going green | in progress: the run prompt names the app origin and the open finding ids |
