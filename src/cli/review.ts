@@ -10,13 +10,13 @@ import { secretValuesFrom } from '../evidence/secrets.js';
 import { z } from 'zod';
 import { clean, fingerprint, hunksFromDiff, validateFindings, type Finding } from '../review/findings.js';
 import {
-  answeredIds, DECISIONS_RECORD, nextRecord, readDecisions, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
-  roundFindings, type Decisions, type Replies, type ReviewRecord,
+  answeredIds, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
+  roundFindings, type Decisions, type PostedIds, type Replies, type ReviewRecord,
 } from '../review/records.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
-import { postPaused, postReview, readDecisionAnswers } from '../review/post.js';
+import { PostedLog, postPaused, postReview, readDecisionAnswers } from '../review/post.js';
 import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
 import { STAGES, type Stage } from '../gates/gates.js';
 import { spawnRunner } from './runner.js';
@@ -71,6 +71,17 @@ function decisions(folder: EvidenceFolder): Decisions {
   const d = readDecisions(folder.root);
   if (d === null) throw corrupt(DECISIONS_RECORD);
   return d;
+}
+
+function posted(folder: EvidenceFolder): PostedIds {
+  const p = readPosted(folder.root);
+  if (p === null) throw corrupt(POSTED_RECORD);
+  return p;
+}
+
+/** What the factory posted so far, written back to ai-review-posted.json after every new post. */
+function postedLog(folder: EvidenceFolder): PostedLog {
+  return new PostedLog(posted(folder), (ids) => writeEvidence(folder, POSTED_RECORD, JSON.stringify(ids, null, 2)));
 }
 
 /** The latest round's findings of one severity, by id. */
@@ -228,7 +239,7 @@ export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<num
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to post`, [`no ${REVIEW_RECORD}: nothing to post`]);
   const client = gh ?? ghClient(v);
-  const r = await postReview(client, pr, rec, replies(folder), { headSha: head, code });
+  const r = await postReview(client, pr, rec, replies(folder), { headSha: head, code, log: postedLog(folder) });
   let kept = 0;
   if (Object.keys(r.answers).length > 0) kept = recordDecisions(folder, rec, r.answers).kept;
   process.stdout.write(`round ${rec.round}: ${r.posted ? 'posted' : 'already posted'}; ${r.resolved} resolved, ${r.replied} replies, ${r.approved ? 'approved comment posted' : 'no approved comment'}, ${kept} decision answers\n`);
@@ -251,9 +262,9 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
     process.stdout.write('no decisions to read\n');
     return 0;
   }
-  // A corrupt decisions record stops here, before the pull request is read.
+  // A corrupt decisions or posted record stops here, before the pull request is read.
   decisions(folder);
-  const answers = await readDecisionAnswers(gh ?? ghClient(v), pr, rec);
+  const answers = await readDecisionAnswers(gh ?? ghClient(v), pr, rec, posted(folder));
   const kept = Object.keys(answers).length > 0 ? recordDecisions(folder, rec, answers).kept : 0;
   process.stdout.write(`decisions: ${kept} answers read\n`);
   return 0;
@@ -294,8 +305,8 @@ export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<n
   requireInitialised(folder);
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
-  const posted = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code);
-  process.stdout.write(posted ? 'paused comment posted\n' : 'paused comment already posted for this code\n');
+  const done = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code, postedLog(folder));
+  process.stdout.write(done ? 'paused comment posted\n' : 'paused comment already posted for this code\n');
   return 0;
 }
 

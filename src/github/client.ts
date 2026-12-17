@@ -37,6 +37,8 @@ export interface GithubClient {
 
 /** An issue (conversation) comment of a pull request, with a valid created_at; login '' when the account is gone. */
 export interface IssueComment {
+  /** The comment's id (REST); absent when the API gave none. */
+  id?: number;
   login: string;
   at: string;
   body: string;
@@ -45,6 +47,8 @@ export interface IssueComment {
 /** A pull request review comment (REST `/pulls/{n}/comments`); `inReplyTo` is the root comment of its thread. */
 export interface ReviewComment {
   id: number;
+  /** The review the comment belongs to (REST pull_request_review_id). */
+  reviewId?: number;
   inReplyTo?: number;
   login: string;
   at: string;
@@ -69,21 +73,40 @@ export interface ReviewSubmission {
 }
 
 /** What posting the AI review needs (`factory review post`). */
+/**
+ * What the AI review's trusted post needs. Every method that posts resolves to the id GitHub gave the new review or
+ * comment: the factory records those ids (ai-review-posted.json) and trusts only its own posts.
+ */
 export interface ReviewClient {
   permission(login: string): Promise<string | null>;
-  comment(pr: number, body: string): Promise<void>;
+  /** Posts an issue comment on the pull request; resolves to its id. */
+  postComment(pr: number, body: string): Promise<number>;
   issueComments(pr: number): Promise<IssueComment[]>;
   /** The pull request's head commit. */
   headSha(pr: number): Promise<string>;
-  /** Login and body of every review on the pull request. */
-  reviewBodies(pr: number): Promise<{ login: string; body: string }[]>;
-  createReview(pr: number, review: ReviewSubmission): Promise<void>;
-  /** A file-level review comment (no line) on `path` at `commitId`. */
-  createFileComment(pr: number, c: { commitId: string; path: string; body: string }): Promise<void>;
+  /** Id, login and body of every review on the pull request. */
+  reviewBodies(pr: number): Promise<{ id: number; login: string; body: string }[]>;
+  /** Resolves to the new review's id (its inline comments carry it as reviewId). */
+  createReview(pr: number, review: ReviewSubmission): Promise<number>;
+  /** A file-level review comment (no line) on `path` at `commitId`; resolves to its id. */
+  createFileComment(pr: number, c: { commitId: string; path: string; body: string }): Promise<number>;
   listReviewComments(pr: number): Promise<ReviewComment[]>;
   listReviewThreads(pr: number): Promise<ReviewThread[]>;
   resolveThread(threadId: string): Promise<void>;
-  replyToReviewComment(pr: number, commentId: number, body: string): Promise<void>;
+  /** Resolves to the reply's id. */
+  replyToReviewComment(pr: number, commentId: number, body: string): Promise<number>;
+}
+
+/** The id of the object a REST POST answered with; throws on any other answer. */
+function postedId(out: string): number {
+  let id: unknown;
+  try {
+    id = (JSON.parse(out) as { id?: unknown } | null)?.id;
+  } catch {
+    id = undefined;
+  }
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) throw new Error('GitHub answered the post without an id');
+  return id;
 }
 
 /** What a local run (`factory run`) needs on top: labels, the ticket text and the pull request of the branch. */
@@ -121,6 +144,7 @@ export interface Review {
  *   permission:   gh api repos/<repo>/collaborators/<login>/permission
  *   reviews:      gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp   (REST: commit_id per review)
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
+ *   postComment:  gh api -X POST repos/<repo>/issues/<n>/comments --input <private temp file>
  *   issueComments, revocations, factoryComments: gh api repos/<repo>/issues/<n>/comments --paginate --slurp
  *   headSha:      gh pr view <n> --repo <repo> --json headRefOid
  *   reviewBodies: gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp
@@ -198,8 +222,10 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
     return reviewsFromRest(await this.restReviews(pr));
   }
 
-  async reviewBodies(pr: number): Promise<{ login: string; body: string }[]> {
-    return (await this.restReviews(pr)).map((r) => ({ login: r.user?.login ?? '', body: typeof r.body === 'string' ? r.body : '' }));
+  async reviewBodies(pr: number): Promise<{ id: number; login: string; body: string }[]> {
+    return (await this.restReviews(pr))
+      .filter((r) => typeof r.id === 'number')
+      .map((r) => ({ id: r.id as number, login: r.user?.login ?? '', body: typeof r.body === 'string' ? r.body : '' }));
   }
 
   async headSha(pr: number): Promise<string> {
@@ -221,27 +247,32 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
     }
   }
 
-  async createReview(pr: number, r: ReviewSubmission): Promise<void> {
+  async createReview(pr: number, r: ReviewSubmission): Promise<number> {
     // The factory never approves or requests changes, whatever the caller passes.
     if (r.event !== 'COMMENT') throw new Error(`refusing to submit a ${String(r.event)} review: the factory only comments`);
     if (!/^[0-9a-f]{40}$/.test(r.commitId)) throw new Error('createReview: commitId must be a full commit sha');
-    await this.ghPost(`repos/${this.repo}/pulls/${pr}/reviews`, { commit_id: r.commitId, event: 'COMMENT', body: r.body, comments: r.comments });
+    return postedId(await this.ghPost(`repos/${this.repo}/pulls/${pr}/reviews`, { commit_id: r.commitId, event: 'COMMENT', body: r.body, comments: r.comments }));
   }
 
-  async createFileComment(pr: number, c: { commitId: string; path: string; body: string }): Promise<void> {
+  async createFileComment(pr: number, c: { commitId: string; path: string; body: string }): Promise<number> {
     if (!/^[0-9a-f]{40}$/.test(c.commitId)) throw new Error('createFileComment: commitId must be a full commit sha');
-    await this.ghPost(`repos/${this.repo}/pulls/${pr}/comments`, { commit_id: c.commitId, path: c.path, body: c.body, subject_type: 'file' });
+    return postedId(await this.ghPost(`repos/${this.repo}/pulls/${pr}/comments`, { commit_id: c.commitId, path: c.path, body: c.body, subject_type: 'file' }));
+  }
+
+  async postComment(pr: number, body: string): Promise<number> {
+    return postedId(await this.ghPost(`repos/${this.repo}/issues/${pr}/comments`, { body }));
   }
 
   async listReviewComments(pr: number): Promise<ReviewComment[]> {
     const out = await this.gh(['api', `repos/${this.repo}/pulls/${pr}/comments`, '--paginate', '--slurp']);
     const raw = (JSON.parse(out) as unknown[]).flat() as Array<{
-      id?: unknown; in_reply_to_id?: unknown; user?: { login?: string } | null; created_at?: unknown; body?: unknown; path?: unknown; line?: unknown;
+      id?: unknown; pull_request_review_id?: unknown; in_reply_to_id?: unknown; user?: { login?: string } | null; created_at?: unknown; body?: unknown; path?: unknown; line?: unknown;
     }>;
     const out2: ReviewComment[] = [];
     for (const c of raw) {
       if (typeof c.id !== 'number' || typeof c.created_at !== 'string' || typeof c.body !== 'string') continue;
       const v: ReviewComment = { id: c.id, login: c.user?.login ?? '', at: c.created_at, body: c.body, path: typeof c.path === 'string' ? c.path : '' };
+      if (typeof c.pull_request_review_id === 'number') v.reviewId = c.pull_request_review_id;
       if (typeof c.in_reply_to_id === 'number') v.inReplyTo = c.in_reply_to_id;
       if (typeof c.line === 'number') v.line = c.line;
       out2.push(v);
@@ -275,9 +306,9 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
     await this.gh(['api', 'graphql', '-f', `query=${m}`, '-f', `id=${threadId}`]);
   }
 
-  async replyToReviewComment(pr: number, commentId: number, body: string): Promise<void> {
+  async replyToReviewComment(pr: number, commentId: number, body: string): Promise<number> {
     if (!Number.isInteger(commentId) || commentId <= 0) throw new Error('invalid review comment id');
-    await this.ghPost(`repos/${this.repo}/pulls/${pr}/comments/${commentId}/replies`, { body });
+    return postedId(await this.ghPost(`repos/${this.repo}/pulls/${pr}/comments/${commentId}/replies`, { body }));
   }
 
   async comment(pr: number, body: string): Promise<void> {
@@ -337,10 +368,10 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
    */
   async issueComments(pr: number): Promise<IssueComment[]> {
     const out = await this.gh(['api', `repos/${this.repo}/issues/${pr}/comments`, '--paginate', '--slurp']);
-    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ body?: string; user?: { login?: string } | null; created_at?: string }>;
+    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ id?: unknown; body?: string; user?: { login?: string } | null; created_at?: string }>;
     return raw
       .filter((c) => typeof c.body === 'string' && typeof c.created_at === 'string' && !Number.isNaN(Date.parse(c.created_at)))
-      .map((c) => ({ login: c.user?.login ?? '', at: c.created_at as string, body: c.body as string }));
+      .map((c) => ({ ...(typeof c.id === 'number' ? { id: c.id } : {}), login: c.user?.login ?? '', at: c.created_at as string, body: c.body as string }));
   }
 
   async revocations(pr: number): Promise<string[]> {
@@ -384,7 +415,7 @@ export function labelEventsFromRest(raw: RestLabelEvent[]): LabelEvent[] {
 }
 
 /** A REST pull request review (`/pulls/{n}/reviews`), the fields a Review uses. */
-export type RestReview = { user?: { login?: string } | null; state?: string; submitted_at?: string; commit_id?: string | null; body?: string | null };
+export type RestReview = { id?: number; user?: { login?: string } | null; state?: string; submitted_at?: string; commit_id?: string | null; body?: string | null };
 
 export function reviewsFromRest(raw: RestReview[]): Review[] {
   return raw.map((r) => {

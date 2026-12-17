@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 describe('reserved review records', () => {
-  it.each(['ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'AI-Review.json'])('evidence write refuses %s', async (name) => {
+  it.each(['ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json', 'AI-Review.json'])('evidence write refuses %s', async (name) => {
     expect(await main(['evidence', 'write', ...common(), '--name', name, '--from', file('x.json', '{}')])).toBe(1);
   });
   it('agent-written review files stay writable', async () => {

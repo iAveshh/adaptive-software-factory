@@ -20,7 +20,7 @@ const FLAT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
  * Records only the workflow writes (trusted test results, the deploy record and the AI review records): a local run
  * never commits them.
  */
-export const CI_OWNED: readonly string[] = ['deploy.json', 'test-output.txt', 'test-result.json', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json'];
+export const CI_OWNED: readonly string[] = ['deploy.json', 'test-output.txt', 'test-result.json', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json'];
 const MAX_EVIDENCE = 5 * 1024 * 1024;
 
 const isLink = (p: string): boolean => {

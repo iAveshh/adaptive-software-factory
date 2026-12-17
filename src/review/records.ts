@@ -6,6 +6,8 @@ import { counts, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type valida
 export const REVIEW_RECORD = 'ai-review.json';
 export const REPLIES_RECORD = 'ai-review-replies.json';
 export const DECISIONS_RECORD = 'ai-review-decisions.json';
+/** The ids (and body hashes) of what the factory posted for the AI review; written only by trusted CI steps. */
+export const POSTED_RECORD = 'ai-review-posted.json';
 
 export type Depth = 'balanced' | 'thorough';
 
@@ -114,6 +116,28 @@ export function parseIdMap<T>(raw: unknown, entry: z.ZodType<T>): Record<string,
 
 export const replyEntry = z.object({ text: z.string(), at: z.string() });
 export const decisionEntry = z.object({ login: z.string(), at: z.string(), text: z.string(), fingerprint: z.string() });
+
+/**
+ * What the factory posted: review ids, review comment ids (file comments, replies), issue comment ids, and the sha256
+ * of every posted body (line endings normalised). Only these count as the factory's posts: the CI builder holds the job
+ * token and can post or edit as the same bot login.
+ */
+export interface PostedIds { reviews: number[]; comments: number[]; issueComments: number[]; bodies: string[] }
+
+const postedId = z.number().int().positive();
+const postedSchema = z.object({
+  reviews: z.array(postedId), comments: z.array(postedId), issueComments: z.array(postedId), bodies: z.array(z.string().regex(/^[0-9a-f]{64}$/)),
+}).strict();
+
+export const emptyPosted = (): PostedIds => ({ reviews: [], comments: [], issueComments: [], bodies: [] });
+
+/** The posted record: empty when absent, null when it exists but is not one (never read as empty). */
+export function readPosted(folder: string): PostedIds | null {
+  const path = join(folder, POSTED_RECORD);
+  if (!existsSync(path)) return emptyPosted();
+  const p = postedSchema.safeParse(readJson(path));
+  return p.success ? p.data : null;
+}
 
 /** The builder's replies; null when the record is corrupt. */
 export function readReplies(folder: string): Replies | null {
