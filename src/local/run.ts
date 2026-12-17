@@ -280,10 +280,12 @@ async function remoteTip(git: Git, branch: string): Promise<string | null> {
 }
 
 /** What comes after a pushed stage: its human gate, or another run. */
-function nextStep(stage: Stage, config: FactoryConfig, tier: Tier): string {
+export function nextStep(stage: Stage, config: FactoryConfig, tier: Tier): string {
   const gates = requiredGates(config, tier);
   if (stage === 'draft-spec' && gates.includes('spec')) return 'spec approval (a person with write access adds the label factory:spec-approved)';
   if (stage === 'draft-plan' && gates.includes('plan')) return 'plan approval (a person with write access adds the label factory:plan-approved)';
+  if (stage === 'verify' && config.aiReview.enabled) return 'the AI review (run again; it runs the reviewer)';
+  if (stage === 'ai-review' || stage === 'ai-fix') return 'CI records and posts the review; run again when it asks';
   if (stage === 'verify' && tier === 'high') return 'the review (a configured reviewer approves the pull request)';
   if (stage === 'verify' && gates.includes('deploy')) return 'the deploy approval';
   return 'run again';

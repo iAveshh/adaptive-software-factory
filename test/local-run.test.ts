@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runHarnessScript } from '../src/ci/script.js';
 import type { LabelEvent, LocalGithubClient } from '../src/github/client.js';
 import { stagePrompt } from '../src/local/prompt.js';
-import { gitRunner, runLocal, type RunDeps, type RunOptions } from '../src/local/run.js';
+import { gitRunner, nextStep, runLocal, type RunDeps, type RunOptions } from '../src/local/run.js';
+import { factoryConfigSchema } from '../src/config/schema.js';
 import { codeSig } from '../src/local/trusted-facts.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
@@ -957,5 +958,22 @@ describe('docStandard in the local run', () => {
     writeFileSync(join(old, 'factory-evidence', ID, 'meta.json'), '{"factoryVersion":"0","harness":null,"auth":null,"tier":"low","gates":[]}');
     prepareEvidence(old, ID, cfg, 'high');
     expect('docStandard' in JSON.parse(readFileSync(join(old, 'factory-evidence', ID, 'meta.json'), 'utf8'))).toBe(false);
+  });
+});
+
+describe('nextStep', () => {
+  const cfg = (ai: boolean) => factoryConfigSchema.parse({
+    client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' },
+    codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'prod' },
+    ...(ai ? { aiReview: { enabled: true } } : {}),
+  });
+  it('after verify with aiReview on, the AI review runs next, whatever the tier', () => {
+    for (const tier of ['low', 'medium', 'high'] as const) expect(nextStep('verify', cfg(true), tier)).toBe('the AI review (run again; it runs the reviewer)');
+  });
+  it('after verify with aiReview off, the high tier waits for review and others for deploy approval as before', () => {
+    expect(nextStep('verify', cfg(false), 'high')).toBe('the review (a configured reviewer approves the pull request)');
+  });
+  it('after ai-review or ai-fix, CI records and posts, then run again', () => {
+    for (const st of ['ai-review', 'ai-fix'] as const) expect(nextStep(st, cfg(true), 'medium')).toBe('CI records and posts the review; run again when it asks');
   });
 });
