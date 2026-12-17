@@ -27,10 +27,11 @@ const waitFor = async (f: () => boolean, ms = 5000): Promise<void> => {
 describe('startApp', () => {
   it('is ok when ready answers 200 on the 3rd poll', async () => {
     let calls = 0;
-    const fetchImpl: FetchFn = async () => ({ status: ++calls < 3 ? 503 : 200 });
+    // The first call is the probe before the spawn: nothing answers yet.
+    const fetchImpl: FetchFn = async () => { if (++calls === 1) throw new Error('refused'); return { status: calls < 4 ? 503 : 200 }; };
     const r = await startApp({ cmd: 'sleep 60', ready: 'http://localhost:9/', timeoutMs: 10_000, cwd: dir, env: process.env, fetchImpl, pollMs: 20 });
     expect(r.ok).toBe(true);
-    expect(calls).toBe(3);
+    expect(calls).toBe(4);
     if (r.ok) {
       expect(alive(r.pid)).toBe(true);
       stopApp(r.pid, 300);
@@ -65,6 +66,20 @@ describe('startApp', () => {
     if (!r.ok) expect(r.finding.body).toContain('boom');
   });
 
+  it('does not start the app when ready already answers: one high finding, the command never runs, the origin is blocked', async () => {
+    const fetchImpl: FetchFn = async () => ({ status: 503 });
+    const marker = join(dir, 'ran');
+    const r = await startApp({ cmd: `touch ${marker}`, ready: 'http://localhost:8787/health', timeoutMs: 2000, cwd: dir, env: process.env, fetchImpl, pollMs: 20 });
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.finding).toMatchObject({ id: 'e2e-port-in-use', severity: 'high', file: 'PR description', title: "The app's port was already in use", status: 'open' });
+      expect(r.finding.body).toContain('http://localhost:8787');
+      expect(r.finding.body).toContain('before the app was started');
+    }
+    await new Promise((res) => setTimeout(res, 300));
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it('refuses a ready URL that is not local http', async () => {
     await expect(startApp({ cmd: 'true', ready: 'http://example.com/', timeoutMs: 1000, cwd: dir, env: process.env })).rejects.toThrow(/localhost/);
   });
@@ -85,7 +100,7 @@ describe('startApp', () => {
 
   it('really runs the app without the tokens', async () => {
     const out = join(dir, 'env.txt');
-    const fetchImpl: FetchFn = async () => ({ status: existsSync(out) ? 200 : 503 });
+    const fetchImpl: FetchFn = async () => { if (!existsSync(out)) throw new Error('refused'); return { status: 200 }; };
     const r = await startApp({
       cmd: `echo "[$GH_TOKEN][$GITHUB_TOKEN][$ANTHROPIC_API_KEY]" > ${out}; sleep 60`, ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir,
       env: { ...process.env, GH_TOKEN: 'a', GITHUB_TOKEN: 'b', ANTHROPIC_API_KEY: 'c' }, fetchImpl, pollMs: 20,
@@ -99,7 +114,7 @@ describe('startApp', () => {
 describe('stopApp', () => {
   it('kills a child and the grandchild it spawned (process group)', async () => {
     const gc = join(dir, 'gc.pid');
-    const fetchImpl: FetchFn = async () => ({ status: existsSync(gc) ? 200 : 503 });
+    const fetchImpl: FetchFn = async () => { if (!existsSync(gc)) throw new Error('refused'); return { status: 200 }; };
     const r = await startApp({ cmd: `sh -c 'sleep 300 & echo $! > ${gc}; wait'`, ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir, env: process.env, fetchImpl, pollMs: 20 });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
@@ -116,7 +131,7 @@ describe('stopApp', () => {
 
   it('kills a child that left the app\'s process group (same session)', async () => {
     const gc = join(dir, 'gc2.pid');
-    const fetchImpl: FetchFn = async () => ({ status: existsSync(gc) ? 200 : 503 });
+    const fetchImpl: FetchFn = async () => { if (!existsSync(gc)) throw new Error('refused'); return { status: 200 }; };
     // setpgrp: the child moves to a process group of its own, still in the app's session.
     const r = await startApp({ cmd: `perl -e "setpgrp(0,0); exec q(sleep), q(300)" & echo $! > ${gc}; wait`, ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir, env: process.env, fetchImpl, pollMs: 20 });
     expect(r.ok).toBe(true);
@@ -131,7 +146,7 @@ describe('stopApp', () => {
 
   it('sends SIGKILL to a group that ignores SIGTERM', async () => {
     const mark = join(dir, 'up');
-    const fetchImpl: FetchFn = async () => ({ status: existsSync(mark) ? 200 : 503 });
+    const fetchImpl: FetchFn = async () => { if (!existsSync(mark)) throw new Error('refused'); return { status: 200 }; };
     const r = await startApp({ cmd: `trap '' TERM; touch ${mark}; while true; do sleep 1; done`, ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir, env: process.env, fetchImpl, pollMs: 20 });
     expect(r.ok).toBe(true);
     if (!r.ok) return;

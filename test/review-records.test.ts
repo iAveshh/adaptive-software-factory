@@ -74,6 +74,7 @@ describe('configured e2e that ran nothing', () => {
     expect(none()).toHaveLength(1);
     expect(none()[0]).toMatchObject({ severity: 'high', title: 'No end-to-end check ran', status: 'open' });
     expect(none()[0]!.body).toContain('use: api');
+    expect(none()[0]!.body).toContain('no request reached the app and no e2e command ran');
     expect(none()[0]!.body).toContain('factory:ai-review-override');
     expect(rec().e2e).toEqual({ passed: 1, failed: 0 });
     expect(rec().green).toBe(false);
@@ -127,6 +128,11 @@ describe('configured e2e that ran nothing', () => {
   it('the app not starting is its own finding: no second one', async () => {
     writeFileSync(cfg, E2E_CFG(USE));
     expect(await record([finding({ id: 'e2e-app-start', file: 'PR description', line: undefined, title: 'the app did not start' })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(none()).toHaveLength(0);
+  });
+  it('the port being in use is its own finding: no second one', async () => {
+    writeFileSync(cfg, E2E_CFG(USE));
+    expect(await record([finding({ id: 'e2e-port-in-use', file: 'PR description', line: undefined, title: "The app's port was already in use" })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
     expect(none()).toHaveLength(0);
   });
   it('no e2e configured and an empty log is green as before', async () => {

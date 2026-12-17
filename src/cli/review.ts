@@ -3,7 +3,7 @@ import { basename, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
-import { appendReviewLog, applyNoE2eFinding, APP_LOG, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
+import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
 import { minimalEnv } from './run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { writeEvidence } from '../evidence/folder.js';
@@ -401,6 +401,12 @@ function parseAppArgs(argv: string[], options: Record<string, { type: 'string' |
   }
 }
 
+/** The app origin is off limits when the trusted step found its port already in use (see startApp): nothing is sent. */
+function assertNotBlocked(): void {
+  const m = blockedMarker();
+  if (m !== '' && existsSync(m)) throw new UsageError("the app's port was already in use before the app was started; the app origin is not available for this review");
+}
+
 /** Refuses (exit 2) a request that would carry a secret value. Names nothing about the value. */
 function refuseSecret(what: string, text: string, secrets: string[]): void {
   if (holdsSecret(text, secrets)) throw new UsageError(`the ${what} holds a secret value or a malformed %-escape; the request was not sent`);
@@ -434,6 +440,7 @@ export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike }
   if (positionals.length !== 2) throw new UsageError('usage: factory review http <METHOD> <path> [--data-file <file> | --form name=value... --form-file name=path...] [--header "Name: value"]...');
   const method = positionals[0]!.toUpperCase();
   if (!(HTTP_METHODS as readonly string[]).includes(method)) throw new UsageError(`METHOD must be one of ${HTTP_METHODS.join('|')}`);
+  assertNotBlocked();
   const cfg = config({});
   const url = refused(() => reviewUrl(positionals[1]!, reviewOrigin(cfg, 'api')));
   const headers = refused(() => ((values['header'] as string[] | undefined) ?? []).map(parseHeader));
@@ -513,6 +520,7 @@ export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: Spawn
     throw new UsageError(`--playwright not found: ${pw}`);
   }
   if (playwrightDir === repo || playwrightDir.startsWith(repo + sep)) throw new UsageError('--playwright must be outside the repository');
+  assertNotBlocked();
   const cfg = config({});
   const origin = refused(() => reviewOrigin(cfg, 'browser'));
   const url = refused(() => reviewUrl(positionals[0]!, origin));
@@ -580,6 +588,8 @@ export async function reviewE2e(argv: string[]): Promise<number> {
     process.stdout.write(`app ready (pid ${r.pid}; log ${APP_LOG})\n`);
     return 0;
   }
+  const marker = blockedMarker();
+  if (r.portInUse === true && marker !== '') writeFileSync(marker, 'port in use\n');
   mkdirSync(resolve('factory-work/review'), { recursive: true });
   writeFileSync(resolve(START_FINDINGS), JSON.stringify([r.finding], null, 2));
   process.stdout.write(`the app did not start (finding in ${START_FINDINGS})\n`);

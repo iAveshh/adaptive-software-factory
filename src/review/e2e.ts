@@ -53,6 +53,21 @@ function logTail(logPath: string, secrets: string[], n = LOG_LINES): string {
   return scrubSecrets(text.replace(/\n+$/, '').split('\n').slice(-n).join('\n'), secrets);
 }
 
+/** The finding for an origin that answered before the app was started (computed here, not by the agent). */
+function portInUse(ready: string): Finding {
+  const origin = new URL(ready).origin;
+  return {
+    id: PORT_IN_USE_ID, severity: 'high', file: PR_DESCRIPTION, title: "The app's port was already in use", status: 'open',
+    body: `Something answered at ${origin} before the app was started, so another process holds the port and the review would not test this change. The app was not started and the reviewer was not given access to ${origin}. Stop that process and run the review again.`,
+  };
+}
+
+/** The marker next to the trusted log that tells the wrappers the app origin must not be used (empty when unset). */
+export function blockedMarker(env: NodeJS.ProcessEnv = process.env): string {
+  const p = env[REVIEW_LOG_ENV];
+  return p ? `${p}.blocked` : '';
+}
+
 function notReady(ready: string, timeoutMs: number, tail: string, secrets: string[], why: string): Finding {
   // The tail matters most: keep the end of the log when it must be cut to fit the finding body.
   const shown = tail.length > 1500 ? tail.slice(-1500) : tail;
@@ -68,9 +83,17 @@ function notReady(ready: string, timeoutMs: number, tail: string, secrets: strin
 export async function startApp(o: {
   cmd: string; ready: string; timeoutMs: number; cwd: string; env: NodeJS.ProcessEnv;
   fetchImpl?: FetchFn; spawnImpl?: AppSpawn; logPath?: string; pollMs?: number;
-}): Promise<{ ok: true; pid: number } | { ok: false; finding: Finding }> {
+}): Promise<{ ok: true; pid: number } | { ok: false; finding: Finding; portInUse?: true }> {
   assertLocalReady(o.ready);
   const secrets = secretValuesFrom(o.env);
+  const fetchFn: FetchFn = o.fetchImpl ?? ((url, init) => fetch(url, init));
+  // Something that answers before the app is started holds the port: the review would test that, not this change.
+  try {
+    await fetchFn(o.ready, { redirect: 'manual', signal: AbortSignal.timeout(2000) });
+    return { ok: false, portInUse: true, finding: portInUse(o.ready) };
+  } catch {
+    /* nothing answers: the port is free */
+  }
   const logPath = o.logPath ?? join(o.cwd, APP_LOG);
   const home = join(o.cwd, E2E_DIR, 'home');
   mkdirSync(home, { recursive: true });
@@ -89,7 +112,6 @@ export async function startApp(o: {
   }
   child.unref();
   const pid = child.pid;
-  const fetchFn: FetchFn = o.fetchImpl ?? ((url, init) => fetch(url, init));
   const deadline = Date.now() + o.timeoutMs;
   const pollMs = o.pollMs ?? 1000;
   let why = 'The app did not answer';
@@ -207,6 +229,7 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
 /** The stable id of the finding the factory adds when a configured end-to-end check ran nothing. */
 export const NO_E2E_ID = 'e2e-none-ran';
 const APP_START_ID = 'e2e-app-start';
+export const PORT_IN_USE_ID = 'e2e-port-in-use';
 /**
  * The trusted log of the e2e that ran: the wrappers (`review http`, `review screenshot`) and the trusted step's e2e
  * command run append one JSON line per call to the file this variable names. The trusted step points it outside the
@@ -252,12 +275,12 @@ export function applyNoE2eFinding(validated: { findings: Finding[]; bodyOnly: Fi
   const findings = validated.findings.filter((f) => f.id !== NO_E2E_ID);
   const bodyOnly = validated.bodyOnly.filter((f) => f.id !== NO_E2E_ID);
   const configured = o.use.length > 0 || o.command !== undefined;
-  const appFailedToStart = [...findings, ...bodyOnly].some((f) => f.id === APP_START_ID && f.status === 'open');
+  const appFailedToStart = [...findings, ...bodyOnly].some((f) => (f.id === APP_START_ID || f.id === PORT_IN_USE_ID) && f.status === 'open');
   const dropped = validated.dropped + (findings.length + bodyOnly.length === validated.findings.length + validated.bodyOnly.length ? 0 : 1);
   const what = o.use.length > 0 ? `use: ${o.use.join(', ')}` : `command: ${clean(oneLine(o.command ?? ''), 200, o.secrets)}`;
   const base: Finding = {
     id: NO_E2E_ID, severity: 'high', file: PR_DESCRIPTION, title: 'No end-to-end check ran', status: 'open',
-    body: `End-to-end checks are configured (${what}), but the review recorded no passed or failed check, so the change was not exercised end to end. A person can add the label factory:ai-review-override to accept it without one.`,
+    body: `End-to-end checks are configured (${what}), but no request reached the app and no e2e command ran, so the change was not exercised end to end. A person can add the label factory:ai-review-override to accept it without one.`,
   };
   if (configured && !o.ran && !appFailedToStart) return { findings, bodyOnly: [...bodyOnly, base], dropped };
   const was = o.previous.find((f) => f.id === NO_E2E_ID && f.status === 'open');

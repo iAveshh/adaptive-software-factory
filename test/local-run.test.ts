@@ -765,9 +765,10 @@ echo '{"findings":[{"id":"f1","severity":"high","file":"code.txt","title":"t","b
 echo '{"passed":1,"failed":0}' > factory-work/review/e2e.json
 echo '# e2e' > factory-work/review/e2e.md
 printf png > factory-work/e2e/review-e2e-1.png`;
-    const app = (calls: string[], ok = true): Partial<RunDeps> => ({
+    const app = (calls: string[], ok: boolean | 'port' = true): Partial<RunDeps> => ({
       startApp: async (o) => {
         calls.push(`start ${o.cmd} ${o.ready} ${o.timeoutMs}`);
+        if (ok === 'port') return { ok: false, portInUse: true, finding: { id: 'e2e-port-in-use', severity: 'high', file: 'PR description', title: "The app's port was already in use", body: 'busy', status: 'open' } };
         return ok ? { ok: true, pid: 4242 } : { ok: false, finding: { id: 'e2e-app-start', severity: 'high', file: 'PR description', title: 'the app did not start', body: 'log', status: 'open' } };
       },
       stopApp: (pid) => void calls.push(`stop ${pid}`),
@@ -822,6 +823,15 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       expect(s.remoteFile(BR, 'new.txt')).toBeNull();
       expect(JSON.parse(s.remoteFile(BR, `${EV}/review-e2e.json`)!)).toEqual({ passed: 0, failed: 0 });
       expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBeNull();
+    }, 60_000);
+
+    it('ai-review: an app port already in use is one high finding, and the reviewer sees the origin blocked', async () => {
+      const s = scenario('ai-port', `if [ -e "$FACTORY_REVIEW_LOG.blocked" ]; then echo blocked > "$DIR/blk"; else echo open > "$DIR/blk"; fi\n${REVIEWER}`, { yaml: AI_YAML });
+      await verifiedBranch(s);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([], 'port'));
+      expect(r.code, r.err).toBe(0);
+      expect(readFileSync(join(s.dir, 'blk'), 'utf8').trim()).toBe('blocked');
+      expect(findingsOf(s).map((f) => f.title)).toContain("The app's port was already in use");
     }, 60_000);
 
     it('ai-review: refuses a harness without the reviewer allowance before anything runs', async () => {

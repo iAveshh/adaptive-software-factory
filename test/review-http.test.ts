@@ -294,6 +294,24 @@ describe('factory review http / screenshot CLI', () => {
     expect(typeof lines[0]!.time).toBe('string');
   });
 
+  it('refuses every request while the port-in-use marker next to the trusted log exists (nothing sent)', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api', 'browser'] });
+    const logFile = join(pwDir, 'blocked-log.jsonl');
+    writeFileSync(`${logFile}.blocked`, 'port in use\n');
+    process.env['FACTORY_REVIEW_LOG'] = logFile;
+    try {
+      const f = vi.fn(async () => new Response('ok'));
+      await expect(reviewHttp(['GET', '/'], { fetchImpl: f as never })).rejects.toThrow(/port was already in use/);
+      expect(f).not.toHaveBeenCalled();
+      const spawnImpl = vi.fn(() => stubChild(0));
+      await expect(reviewScreenshot(['/', '1', '--playwright', pwDir], { spawnImpl })).rejects.toThrow(/port was already in use/);
+      expect(spawnImpl).not.toHaveBeenCalled();
+    } finally {
+      delete process.env['FACTORY_REVIEW_LOG'];
+    }
+  });
+
   it('--form-file naming a directory or a missing file is a usage error; the built body is capped at 1 MiB', async () => {
     quiet();
     useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });

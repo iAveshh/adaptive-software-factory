@@ -554,6 +554,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
           if (app.ok) appPid = app.pid;
           else {
             startFinding = app.finding;
+            if (app.portInUse === true) writeFileSync(`${reviewLog}.blocked`, 'port in use\n');
             out('The app did not start; that is recorded as a high finding.');
           }
         }
@@ -629,6 +630,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (reviewing) {
       const problem = writeReviewEvidence(path, evidence.folder, { tampered, startFinding, secrets: secretValuesFrom(env), e2eLog: reviewLog });
       rmSync(reviewLog, { force: true });
+      rmSync(`${reviewLog}.blocked`, { force: true });
       if (problem !== null) throw new Stop(`${problem}; nothing was pushed; ${kept}`);
     }
     if (st.stage === 'ai-fix') {
