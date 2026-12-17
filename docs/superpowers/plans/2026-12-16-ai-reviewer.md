@@ -29,7 +29,7 @@
 - **Green and every review record are bound to the CODE SIG of the tip.** Any code change makes green stale.
 - **Reserved records** (added to `RESERVED` in `src/cli/evidence.ts`): `ai-review.json`, `ai-review-replies.json`, `ai-review-decisions.json`.
 - **Finding text is untrusted.** Before posting it is scrubbed (existing scrub), defanged like `pr-body.ts` (no closing keywords, no `@` mentions, every `<` escaped) and length-capped: title 120, body 2000, suggestion 4000 characters.
-- **Lines:** a finding line outside a diff hunk of its file is dropped and the finding goes in the review body. `file` must be in the changed-files list or be the literal `PR description`.
+- **Lines:** a finding line outside a diff hunk of its file is dropped and the finding goes in the review body. `file` must be in the changed-files list or be the literal `PR description` (main-session review I7: a finding on another file is kept on `PR description` with the named path in its body, not dropped).
 - **The no-progress pause** fires when either:
   - the same open fingerprint set (`file + "\u0000" + title`, high/medium/low only) appears on the same CODE SIG as the previous round; or
   - the same high or medium fingerprint is still open for 3 consecutive rounds.
@@ -48,7 +48,7 @@
 
 ## Review Focus
 
-1. **A finding on a file not in the change, or on a deleted line:** the factory never posts it inline. It goes in the review body, or it is dropped if the file is not in the change. Test in Task 2.
+1. **A finding on a file not in the change, or on a deleted line:** the factory never posts it inline. It goes in the review body; on a file not in the change it is kept on `PR description` with the path in its body (changed by the main-session review, I7; it was dropped). Test in Task 2.
 2. **The builder edits `ai-review.json` to look green:** the next record is rebuilt only from the reviewer run's own output, and green is recomputed. Test in Task 3.
 3. **A decision answered by a commenter without write access, or by a bot:** ignored; the change still waits. Test in Task 5.
 4. **The app never gets ready (a crash or a wrong URL):** one high finding with log lines, and no hang past the timeout. Test in Task 7.
@@ -111,7 +111,7 @@
 - [ ] **Step 1: Write failing tests:**
   - a finding on `src/a.ts:12` with a hunk `[10, 20]` goes to `findings`;
   - line 50 moves to `bodyOnly`, with its `line` removed;
-  - a file not in `changedFiles` is dropped (`dropped: 1`); `PR description` is kept;
+  - a file not in `changedFiles` is kept on `PR description`, the path first in its body (main-session review I7; it was dropped); `PR description` is kept;
   - a title of 300 characters is cut to 120;
   - `Fixes #12 @alice <b>` comes out without the closing keyword, without a live mention, and with `<` escaped;
   - two findings with the same fingerprint become one;

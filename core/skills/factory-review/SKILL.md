@@ -85,7 +85,7 @@ Write only `factory-work/review/findings.json`, `factory-work/review/e2e.md`, `f
 
 - `id`: 1 to 64 characters, letters, digits, `_`, `.` or `-` only (`^[A-Za-z0-9_.-]{1,64}$`), unique in the file;
 - `severity`: `high`, `medium`, `low` or `decision`;
-- `file`: a path listed in `factory-work/changed-files.txt`, or the literal `PR description`. A finding on any other file is dropped;
+- `file`: a path listed in `factory-work/changed-files.txt`, or the literal `PR description`. A finding on any other file is kept but moved to `PR description`, the path you named first in its body; for a problem in an unchanged file, use `PR description` and name the file in the body;
 - `line`: optional, a line number in the new version of the file, inside a changed hunk; otherwise the finding goes in the review body;
 - `criterion`: optional, the acceptance criterion's number in the spec;
 - `title`: one line, at most 120 characters; `body`: at most 2000; `suggestion`: optional replacement text for the lines, at most 4000;

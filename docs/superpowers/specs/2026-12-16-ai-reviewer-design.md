@@ -164,10 +164,11 @@ It also writes `factory-work/review/e2e.md`: what was exercised, criterion by cr
 1. **Record.** Right after the reviewer run, the trusted step checks `findings.json`:
    - the schema;
    - severity values;
-   - `file` is in the change's changed-files list or is `PR description`;
+   - `file` is in the change's changed-files list or is `PR description`; a finding on any other file is kept on `PR description` (review body), the named path first in its body, so it is never silenced (main-session review I7);
+   - the title is one line (control characters and line breaks become spaces);
    - `line` is inside a diff hunk of that file, otherwise the line is dropped and the finding goes to the review body;
    - lengths are capped;
-   - text is scrubbed, defanged (as in `pr-body.ts`: no closing keywords, no mentions, `<` escaped) and deduplicated.
+   - text is scrubbed, defanged (as in `pr-body.ts`: no closing keywords, no mentions, `<` escaped) and deduplicated; a suggestion is only scrubbed and capped (it is code inside its fence).
 
    It then writes the reserved record `factory-evidence/<id>/ai-review.json`: `{ round, codeSig, at, depth, findings[], e2e: { passed, failed }, green }`. `green` is computed by the CLI from the findings, not taken from the agent. `ai-review.json` is a reserved name (`RESERVED` in `src/cli/evidence.ts`), so `evidence write` refuses it and agents cannot change the record through the CLI. As with the other records, the trusted step that persists it overwrites anything an agent wrote there directly (see "Honest limits"). `e2e.md` and the screenshots go to evidence as ordinary files.
 2. **Post.** One GitHub review per round, `event: COMMENT`:
