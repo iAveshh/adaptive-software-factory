@@ -27,7 +27,7 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 
 | Check | Result |
 |---|---|
-| The app started and `ready` answered | 2026-12-17, local run: `npm run build:frontend && npm run dev` started; the reviewer's `factory review http GET /` reached it |
+| The app started and `ready` answered | not yet: 2026-12-17 (issues 35 and 38) the app never started in the local worktree (no dependencies installed: `vite: not found`, G1); `ready` was answered by a stale `wrangler dev` Claude had started by hand at 06:58 UTC in the trial checkout, so both reviews reached that process, not the change (G2). Correction: an earlier version of this row said it started |
 | `factory review http` reached the app and was refused for another origin | |
 | A screenshot was saved (Playwright outside the repository) | |
 | Without `FACTORY_PLAYWRIGHT_DIR`, browser checks were skipped with a note | |
@@ -62,3 +62,6 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 | F4 | "approved after 1 rounds" | on branch |
 | F5 | PR title "… (issue-35) (issue-35)": the agent put the id in `pr.md`'s title and the factory appended it again | on branch: one trailing id removed before appending |
 | F6 | After verify the local command said "next step is the deploy approval"; CI then asked for `ai-review` | on branch |
+| G1 | A local `ai-review` does not install dependencies in its worktree, so the app could not start (`vite: not found`) | in progress |
+| G2 | `ready` already answered by another process (a stale manual `wrangler dev`) counted as the app being ready; issue 38's review then found the header missing on that stale app (high f-1, e2e 2/5) | in progress |
+| G3 | A local `ai-fix` that changes nothing pushes nothing, so CI keeps asking for `ai-fix` and never pauses (issue 38: the builder rightly changed no code, finding f-1 was about the environment) | in progress |
