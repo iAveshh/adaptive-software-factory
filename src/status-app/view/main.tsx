@@ -130,8 +130,8 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
   const recent = (p.health ?? m.health)?.recent ?? [];
   const merged = (pr: number): boolean => recent.some((r) => r.pr === pr);
   // Who answered a decision: the newest person's comment on it in this poll's text.
-  const decider = (pr: number, id: string): string | null =>
-    (p.reviewText?.[pr]?.comments ?? []).filter((c) => c.kind === 'person' && c.findingId === id).at(-1)?.author || null;
+  const decider = (pr: number, key: string): string | null =>
+    (p.reviewText?.[pr]?.comments ?? []).filter((c) => c.kind === 'person' && c.findingKey === key).at(-1)?.author || null;
   const all = [...m.toasts, ...toastsFrom(shown, p.changed, p.removed, (pr) => { const v = next.get(pr); return v !== undefined && mineOf(v); }, merged, decider)];
   // At most MAX_PENDING wait behind the one on screen; a burst (say, after a reconnect) drops its oldest.
   const toasts = all.length <= MAX_PENDING + 1 ? all : m.toasts.length > 0 ? [all[0]!, ...all.slice(-MAX_PENDING)] : all.slice(-(MAX_PENDING + 1));

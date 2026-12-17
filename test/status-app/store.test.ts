@@ -374,7 +374,7 @@ describe('store', () => {
 
   it('review text goes only to reviewText, with its change; new text alone bumps the cursor; a removed change takes it away', async () => {
     const { s, st, pr } = setup();
-    const text = (body: string): ReviewText => ({ findings: { h1: { title: 't', body } }, comments: [] });
+    const text = (body: string): ReviewText => ({ findings: { h1: { id: 'h1', title: 't', body } }, comments: [] });
     st.text = { 15: text('one') };
     const a = await s.poll(null);
     expect(st.factoryLogins.every((l) => l === 'me')).toBe(true);

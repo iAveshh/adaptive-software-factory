@@ -63,8 +63,10 @@ export interface ReviewView {
   counts: { high: number; medium: number; low: number; decision: number };
   e2e: { passed: number; failed: number };
   items: {
-    id: string;
+    /** An opaque key (the finding's place in the record): the reviewer-chosen id stays out of model-visible output. */
+    key: string;
     severity: Severity;
+    /** The finding's file when it is short plain text (at most 300 characters, no control characters), else "(file)". */
     file: string;
     line?: number;
     /** A decision is waiting until answered, then decided; any other finding has its record status. */
@@ -85,12 +87,16 @@ export interface ReviewComment {
   /** factory: a factory marker in a comment by the workflow or the factory's own login; person: any other comment. */
   kind: 'factory' | 'person';
   url: string;
-  findingId?: string;
+  /** The key of the review item the comment is about (ReviewView items). */
+  findingKey?: string;
 }
 
-/** The text of a change's AI review and its pull request comments: app-only (factory_poll), never on a ChangeView. */
+/**
+ * The text of a change's AI review and its pull request comments: app-only (factory_poll), never on a ChangeView.
+ * `findings` maps each item key to the finding's id, title and body.
+ */
 export interface ReviewText {
-  findings: Record<string, { title: string; body: string }>;
+  findings: Record<string, { id: string; title: string; body: string }>;
   comments: ReviewComment[];
 }
 
@@ -376,8 +382,8 @@ function overrideAdded(events: LabelEvent[], recAt: string): boolean {
   return last !== undefined && last.action === 'labeled' && !isBotLogin(last.actor) && Date.parse(last.createdAt ?? '') > Date.parse(recAt);
 }
 
-/** Finding ids as the reviewer's output is validated: plain tokens only (anything else is left off the card). */
-const PLAIN_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+/** A finding file shown model-visible: short, one line, no control characters (an agent-chosen name otherwise). */
+const shownFile = (file: string): string => (file.length <= 300 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(file) ? file : '(file)');
 /** The factory's hidden markers (finding, reply, review round, status): `<!-- factory:` and a name. */
 const FACTORY_MARKER = '<!-- factory:';
 const FINDING_MARK = /<!-- factory:finding ([A-Za-z0-9_.-]{1,64}) -->/;
@@ -393,8 +399,11 @@ const githubUrl = (u: unknown): u is string => typeof u === 'string' && u.starts
 function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[], factoryLogin: string | undefined):
   { review: ReviewView | null; text: ReviewText } {
   const rec = ai.rec;
-  const all: Finding[] = rec === null ? [] : [...rec.findings, ...rec.bodyOnly].filter((f) => PLAIN_ID.test(f.id));
-  const ids = new Set(all.map((f) => f.id));
+  const all: Finding[] = rec === null ? [] : [...rec.findings, ...rec.bodyOnly];
+  // Model-visible output names a finding only by its place in the record; the id maps to it here and in the text.
+  const keyOf = new Map<string, string>();
+  all.forEach((f, i) => { if (!keyOf.has(f.id)) keyOf.set(f.id, String(i)); });
+  const ids = new Set(keyOf.keys());
   const trusted = (login: string): boolean =>
     login === WORKFLOW_BOT || (factoryLogin !== undefined && factoryLogin !== '' && login.toLowerCase() === factoryLogin.toLowerCase());
   const isFactory = (body: string, login: string): boolean => body.includes(FACTORY_MARKER) && trusted(login);
@@ -428,7 +437,8 @@ function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[],
       findingId = id !== undefined && ids.has(id) ? id : undefined;
     }
     if (kind === 'factory' && findingId !== undefined && inReplyTo === undefined) threadOf.set(raw.id, findingId);
-    comments.push({ id: raw.id, author, at: raw.created_at, body, kind, url: raw.html_url, ...(findingId === undefined ? {} : { findingId }) });
+    const findingKey = findingId === undefined ? undefined : keyOf.get(findingId);
+    comments.push({ id: raw.id, author, at: raw.created_at, body, kind, url: raw.html_url, ...(findingKey === undefined ? {} : { findingKey }) });
   };
   // Thread roots before their replies, so a reply finds the finding of its root.
   const lines = [...ai.lineComments].sort((a, b) => Number(a.in_reply_to_id !== undefined) - Number(b.in_reply_to_id !== undefined));
@@ -436,17 +446,17 @@ function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[],
   for (const m of issueComments) add(m);
   comments.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id - b.id);
 
-  const text: ReviewText = { findings: Object.fromEntries(all.map((f) => [f.id, { title: f.title, body: f.body }])), comments };
+  const text: ReviewText = { findings: Object.fromEntries(all.map((f, i) => [String(i), { id: f.id, title: f.title, body: f.body }])), comments };
   if (rec === null) return { review: null, text };
 
   const answered = answeredIds(ai.decisions, all);
   const firstOpen = (f: Finding): number => rec.history.find((h) => h.open.includes(fingerprint(f)))?.round ?? rec.round;
-  const items: ReviewView['items'] = all.map((f) => {
+  const items: ReviewView['items'] = all.map((f, i) => {
     const url = postOf.get(f.id)?.url;
     return {
-      id: f.id,
+      key: String(i),
       severity: f.severity,
-      file: f.file,
+      file: shownFile(f.file),
       ...(f.line === undefined ? {} : { line: f.line }),
       state: f.severity === 'decision' ? (answered.has(f.id) ? 'decided' : 'waiting') : f.status,
       round: firstOpen(f),

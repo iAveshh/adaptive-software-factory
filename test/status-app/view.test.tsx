@@ -593,7 +593,7 @@ describe('status view', () => {
 });
 
 describe('applyPoll review text', () => {
-  const text = (title: string) => ({ findings: { h1: { title, body: 'b' } }, comments: [] });
+  const text = (title: string) => ({ findings: { h1: { id: 'h1', title, body: 'b' } }, comments: [] });
   it('keeps each change\'s text from the poll that last sent it, and drops it when the change goes or comes without any', () => {
     let m = applyPoll(fromInitial(board()), quiet({ changed: [change(15), change(17)], reviewText: { 15: text('a'), 17: text('c') } }), true);
     expect([...m.reviewText.keys()].sort()).toEqual([15, 17]);
@@ -610,8 +610,8 @@ describe('applyPoll review text', () => {
 describe('AI review on the cards', () => {
   const reviewing = (pr: number) =>
     aiChange(pr, { stage: 'ai-review', status: 'agent', waitingSince: null, current: { kind: 'ai-review', since: iso(MIN) }, review: review(pr, { counts: { high: 1, medium: 0, low: 0, decision: 0 }, round: 1 }) });
-  const person = (id: number, body: string, findingId?: string) =>
-    ({ id, author: 'sam', at: iso(MIN), body, kind: 'person' as const, url: prUrl(33, `c${id}`), ...(findingId === undefined ? {} : { findingId }) });
+  const person = (id: number, body: string, findingKey?: string) =>
+    ({ id, author: 'sam', at: iso(MIN), body, kind: 'person' as const, url: prUrl(33, `c${id}`), ...(findingKey === undefined ? {} : { findingKey }) });
   const panelItems = () => q('[data-comments] [data-item]').map((e) => e.dataset['item']);
 
   it('the chip shows ◆1 H0 M1 L1, the status and the review stage in six segments', async () => {
@@ -645,9 +645,9 @@ describe('AI review on the cards', () => {
   });
 
   it('clicking a chip opens its comments, decisions first; clicking another switches to that change', async () => {
-    const other = aiChange(31, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(MIN) }, review: review(31, { items: [{ id: 'x1', severity: 'low', file: 'a.ts', state: 'open', round: 1 }] }) });
+    const other = aiChange(31, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(MIN) }, review: review(31, { items: [{ key: 'x1', severity: 'low', file: 'a.ts', state: 'open', round: 1 }] }) });
     await start(inFlight([{ v: aiChange(33), mine: true }, { v: other }]), [
-      quiet({ changed: [aiChange(33), other], reviewText: { 33: reviewText(), 31: { findings: { x1: { title: 'Rename it', body: '' } }, comments: [] } } }),
+      quiet({ changed: [aiChange(33), other], reviewText: { 33: reviewText(), 31: { findings: { x1: { id: 'x1', title: 'Rename it', body: '' } }, comments: [] } } }),
     ]);
     await vi.advanceTimersByTimeAsync(5000);
     await click('[data-pr="33"] .chip');
@@ -689,9 +689,9 @@ describe('AI review on the cards', () => {
 
   it('comment and finding text render as text only; a person\'s answer to a decided decision says guidance was sent', async () => {
     const decided = aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(MIN) },
-      review: review(33, { counts: { high: 0, medium: 1, low: 1, decision: 0 }, items: review(33).items.map((i) => (i.id === 'd1' ? { ...i, state: 'decided' as const } : i)) }) });
+      review: review(33, { counts: { high: 0, medium: 1, low: 1, decision: 0 }, items: review(33).items.map((i) => (i.key === 'd1' ? { ...i, state: 'decided' as const } : i)) }) });
     const text = reviewText([person(7, '<b>x</b>', 'd1'), person(8, '<img src=x onerror=alert(1)>')]);
-    text.findings['m1'] = { title: '<i>t</i>', body: '' };
+    text.findings['m1'] = { id: 'm1', title: '<i>t</i>', body: '' };
     await start(inFlight([{ v: decided, mine: true }]), [quiet({ changed: [decided], reviewText: { 33: text } })]);
     await vi.advanceTimersByTimeAsync(5000);
     await click('[data-pr="33"] .chip');
@@ -793,7 +793,7 @@ describe('AI review on the cards', () => {
     expect(toastsFrom(new Map([[33, r2]]), [aiChange(33)], [], yes)).toEqual(['#33 waiting on your decision']);
     expect(toastsFrom(new Map([[33, r2]]), [aiChange(33)], [], () => false)).toEqual([]);
     const decided = aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(0) },
-      review: review(33, { items: review(33).items.map((i) => (i.id === 'd1' ? { ...i, state: 'decided' as const } : i)) }) });
+      review: review(33, { items: review(33).items.map((i) => (i.key === 'd1' ? { ...i, state: 'decided' as const } : i)) }) });
     expect(toastsFrom(new Map([[33, aiChange(33)]]), [decided], [], yes, () => false, (pr, id) => (pr === 33 && id === 'd1' ? 'iAveshh' : null))).toEqual(['iAveshh decided on #33']);
     // Decided toasts for every change, yours or not (team visibility).
     expect(toastsFrom(new Map([[33, aiChange(33)]]), [decided], [], () => false, () => false, () => 'sam')).toEqual(['sam decided on #33']);
@@ -803,7 +803,7 @@ describe('AI review on the cards', () => {
 
   it('the toasts fire on the poll transitions', async () => {
     const decided = aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(0) },
-      review: review(33, { counts: { high: 0, medium: 1, low: 1, decision: 0 }, items: review(33).items.map((i) => (i.id === 'd1' ? { ...i, state: 'decided' as const } : i)) }) });
+      review: review(33, { counts: { high: 0, medium: 1, low: 1, decision: 0 }, items: review(33).items.map((i) => (i.key === 'd1' ? { ...i, state: 'decided' as const } : i)) }) });
     await start(inFlight([{ v: reviewing(33), mine: true }]), [
       quiet({ changed: [aiChange(33)] }),
       quiet({ changed: [decided], reviewText: { 33: reviewText([person(9, 'Keep 90 days', 'd1')]) } }),

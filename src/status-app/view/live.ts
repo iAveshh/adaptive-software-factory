@@ -32,7 +32,7 @@ export function toastsFrom(
   removed: number[],
   mine: (pr: number) => boolean,
   merged: (pr: number) => boolean = () => false,
-  decider: (pr: number, findingId: string) => string | null = () => null,
+  decider: (pr: number, findingKey: string) => string | null = () => null,
 ): string[] {
   const out: string[] = [];
   for (const v of changed) {
@@ -47,10 +47,10 @@ export function toastsFrom(
     const r = v.aiReview === true ? v.review : undefined;
     if (r !== undefined && r.round > (was.review?.round ?? 0)) out.push(`#${v.pr} review r${r.round}: ${roundText(r)}`);
     if (r !== undefined) {
-      const waited = new Set((was.review?.items ?? []).filter((i) => i.state === 'waiting').map((i) => i.id));
+      const waited = new Set((was.review?.items ?? []).filter((i) => i.state === 'waiting').map((i) => i.key));
       // One toast per change, however many decisions one poll shows answered.
-      const answered = r.items.find((i) => i.state === 'decided' && waited.has(i.id));
-      if (answered !== undefined) out.push(`${decider(v.pr, answered.id) ?? 'someone'} decided on #${v.pr}`);
+      const answered = r.items.find((i) => i.state === 'decided' && waited.has(i.key));
+      if (answered !== undefined) out.push(`${decider(v.pr, answered.key) ?? 'someone'} decided on #${v.pr}`);
     }
     if (mine(v.pr)) {
       if (v.current.kind === 'waiting-decision' && was.current.kind !== 'waiting-decision') out.push(`#${v.pr} waiting on your decision`);

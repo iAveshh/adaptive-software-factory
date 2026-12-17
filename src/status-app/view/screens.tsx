@@ -311,7 +311,7 @@ export function ReviewPanel(p: { v: ChangeView; text: ReviewText | undefined }) 
   const items = [...(v.review?.items ?? [])].sort((a, b) => itemRank(a) - itemRank(b) || SEV_RANK[a.severity] - SEV_RANK[b.severity]);
   const comments = text?.comments ?? [];
   const people = comments.filter((c) => c.kind === 'person');
-  const loose = people.filter((c) => c.findingId === undefined || !items.some((i) => i.id === c.findingId));
+  const loose = people.filter((c) => c.findingKey === undefined || !items.some((i) => i.key === c.findingKey));
   const n = items.length + people.length;
   const e2e = v.review?.e2e;
   return (
@@ -331,10 +331,10 @@ export function ReviewPanel(p: { v: ChangeView; text: ReviewText | undefined }) 
         </button>
       </div>
       {items.map((i) => {
-        const found = text?.findings[i.id];
-        const answers = people.filter((c) => c.findingId === i.id);
+        const found = text?.findings[i.key];
+        const answers = people.filter((c) => c.findingKey === i.key);
         return (
-          <div key={i.id} class="c" data-item={i.id} data-sev={i.severity} data-state={i.state}>
+          <div key={i.key} class="c" data-item={i.key} data-sev={i.severity} data-state={i.state}>
             <div class="top">
               <span class="tag num" data-sev={i.severity}>
                 {TAG[i.severity]}
@@ -385,7 +385,7 @@ export function DecisionStrip(p: { list: readonly ChangeView[]; reviewText: Read
     <div class="attn" data-decisions="">
       {waiting.map((v) => {
         const item = v.review?.items.find((i) => i.severity === 'decision' && i.state === 'waiting');
-        const title = item === undefined ? undefined : p.reviewText.get(v.pr)?.findings[item.id]?.title;
+        const title = item === undefined ? undefined : p.reviewText.get(v.pr)?.findings[item.key]?.title;
         return (
           <p key={v.pr} class="attn-l" data-decision={String(v.pr)}>
             <span class="attn-d">◆</span> <b>Decision needed</b> on <span class="num">#{v.pr}</span>

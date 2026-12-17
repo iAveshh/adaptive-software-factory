@@ -188,14 +188,16 @@ describe('status MCP server', () => {
   it('finding and comment text never reach model-visible output; only factory_poll carries it', async () => {
     const FINDING = 'SECRET-FINDING-1b2';
     const COMMENT = 'SECRET-COMMENT-3c4';
+    const ID = 'SECRET-ID-8e7';
+    const FILE = 'SECRET-FILE-2a1';
     const url = `https://github.com/${REPO}/pull/15#discussion_r1`;
     const review: ChangeView['review'] = {
       round: 2, green: false, counts: { high: 1, medium: 0, low: 0, decision: 1 }, e2e: { passed: 2, failed: 0 },
-      items: [{ id: 'h1', severity: 'high', file: 'src/a.ts', line: 4, state: 'open', round: 1, url }, { id: 'd1', severity: 'decision', file: 'PR description', state: 'waiting', round: 2 }],
+      items: [{ key: '0', severity: 'high', file: 'src/a.ts', line: 4, state: 'open', round: 1, url }, { key: '1', severity: 'decision', file: '(file)', state: 'waiting', round: 2 }],
     };
     const text15: ReviewText = {
-      findings: { h1: { title: FINDING, body: 'b' }, d1: { title: 'd', body: 'b' } },
-      comments: [{ id: 1, author: 'kim', at: '2026-12-14T11:00:00Z', body: COMMENT, kind: 'person', url, findingId: 'h1' }],
+      findings: { 0: { id: ID, title: FINDING, body: 'b' }, 1: { id: 'd1', title: 'd', body: FILE } },
+      comments: [{ id: 1, author: 'kim', at: '2026-12-14T11:00:00Z', body: COMMENT, kind: 'person', url, findingKey: '0' }],
     };
     const view15 = { stage: 'await-decision' as const, current: { kind: 'waiting-decision' as const, since: '2026-12-14T10:30:00Z' }, review };
     const { client } = await connect('ok', { review: { 15: { view: view15, text: text15 } } });
@@ -207,7 +209,7 @@ describe('status MCP server', () => {
     };
     for (const [name, r] of Object.entries(results)) {
       expect(r.structuredContent, name).toBeDefined();
-      for (const secret of [FINDING, COMMENT]) {
+      for (const secret of [FINDING, COMMENT, ID, FILE]) {
         expect(JSON.stringify(r.content), name).not.toContain(secret);
         expect(JSON.stringify(r.structuredContent), name).not.toContain(secret);
       }
@@ -218,6 +220,7 @@ describe('status MCP server', () => {
     const poll = await call(client, 'factory_poll', { cursor: null });
     expect(JSON.stringify(poll.content)).not.toContain(FINDING);
     expect(JSON.stringify(poll.content)).not.toContain(COMMENT);
+    expect(JSON.stringify(poll.content)).not.toContain(ID);
     expect(poll.structuredContent?.['reviewText']).toEqual({ 15: text15 });
     // A poll that changes nothing sends no text again.
     const again = await call(client, 'factory_poll', { cursor: poll.structuredContent?.['cursor'] as number });
