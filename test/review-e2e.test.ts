@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
 import { runCheck, startApp, stopApp, type AppSpawn, type FetchFn } from '../src/review/e2e.js';
 
 let dir: string;
@@ -134,4 +135,61 @@ describe('runCheck', () => {
     expect(r.output).not.toContain('SEEDED-SECRET-VALUE');
     expect(r.output).toContain('err');
   });
+});
+
+describe('factory review e2e (CLI)', () => {
+  const CLI = join(process.cwd(), 'src/cli.ts');
+  const FIXTURE = join(process.cwd(), 'test/fixtures/factory.valid.yaml');
+  const cli = (args: string[]) => {
+    const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), CLI, 'review', 'e2e', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, CI: '' } });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+  const yaml = (e2e: string) => writeFileSync(join(dir, 'factory.yaml'), `${readFileSync(FIXTURE, 'utf8')}aiReview:\n  enabled: true\n  e2e:\n${e2e}`);
+
+  it('start: an app that is not ready in time leaves the one high finding and no pid (exit 0)', () => {
+    yaml('    start: "sleep 30"\n    ready: "http://127.0.0.1:1/"\n    readyTimeoutSeconds: 1\n');
+    const r = cli(['start']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('the app did not start');
+    const f = JSON.parse(readFileSync(join(dir, 'factory-work/review/e2e-start-findings.json'), 'utf8')) as { severity: string; title: string }[];
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ severity: 'high' });
+    expect(f[0]!.title).toContain('the app did not start');
+    expect(existsSync(join(dir, 'factory-work/e2e/app.pid'))).toBe(false);
+  }, 30_000);
+
+  it('stop: without a pid file there is nothing to stop; with one the process group is killed and the file removed', async () => {
+    yaml('    start: "sleep 30"\n    ready: "http://127.0.0.1:1/"\n');
+    const none = cli(['stop']);
+    expect(none.code, none.err).toBe(0);
+    expect(none.out).toContain('no app to stop');
+    const child = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
+    child.unref();
+    mkdirSync(join(dir, 'factory-work/e2e'), { recursive: true });
+    writeFileSync(join(dir, 'factory-work/e2e/app.pid'), `${child.pid}\n`);
+    const r = cli(['stop']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('app stopped');
+    await waitFor(() => !alive(child.pid!));
+    expect(alive(child.pid!)).toBe(false);
+    expect(existsSync(join(dir, 'factory-work/e2e/app.pid'))).toBe(false);
+  }, 30_000);
+
+  it('command: the output and exit code go to command.txt; a failing command is data (exit 0)', () => {
+    yaml('    command: "echo checked; exit 3"\n');
+    const r = cli(['command']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('e2e command exited 3');
+    const txt = readFileSync(join(dir, 'factory-work/e2e/command.txt'), 'utf8');
+    expect(txt).toContain('$ echo checked; exit 3');
+    expect(txt).toContain('checked');
+    expect(txt).toContain('[exit 3]');
+  }, 30_000);
+
+  it('refuses a ready URL that is not local, and runs nothing without aiReview.e2e', () => {
+    yaml('    start: "sleep 30"\n    ready: "http://example.com/"\n');
+    expect(cli(['start']).code).toBe(2);
+    writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8'));
+    expect(cli(['command']).code).toBe(2);
+  }, 30_000);
 });
