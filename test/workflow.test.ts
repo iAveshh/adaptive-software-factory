@@ -1200,12 +1200,13 @@ describe('AI review in the workflow', () => {
 
   it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
     // The sha256 of the current off render, for each kind of sign-in. It differs from the render before the AI reviewer
-    // (63077a8) only in the RECORD_NAMES list (the reviewer's agent-written records, review-e2e.json among them).
+    // (63077a8) only in the RECORD_NAMES list (the reviewer's agent-written records, review-e2e.json among them, and the
+    // CI-only ai-review-posted.json), as docs/workflow.md lists.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '60c6f6ad15d75feddc9705b26a3345563a7d4dc6b371810b1a7b7b552a47dcc3'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '09ce2c02a14ab09ed259e9022a2fa7b96f9f849228c836a5012f143771cd47d7'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '22d5e3a367e1b1281e754f0e9ed5efc58ebb1440cf88da617e099e765b0ef838'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '1315b7e97830866439e5e007eecd4de375a123c2a6948261a0dc8b8330ce06b5'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '33ad82db9b3e0b11edfbe55451ed2e17826952dbc1669f21621fe626c159f2fc'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'ffddece0a468eac651a9def9e86235679a3fbed124570ec00ed1769e45fac439'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1220,6 +1221,57 @@ describe('AI review in the workflow', () => {
     expect(plain).not.toContain('/decide');
     expect(plain).not.toMatch(/actions: write/);
     expect(plain).not.toContain('harness-args');
+  });
+
+  it('on: a review comment that does not start the run job never enters the change\'s concurrency group', () => {
+    const g = on['concurrency']['group'] as string;
+    expect(g.startsWith("factory-${{ (github.event_name == 'pull_request_review_comment' && !(github.event_name == 'pull_request_review_comment'")).toBe(true);
+    expect(g).toContain("format('ignored-{0}', github.run_id)");
+    expect(g).toContain("github.event.comment.in_reply_to_id");
+    // The run job is serialised per change as before (workflow level: run, deploy and restart jobs together).
+    expect(on['jobs']['run']['concurrency']).toBeUndefined();
+    expect(render(config)['concurrency']['group']).not.toContain('ignored-');
+  });
+
+  it('on: an answer run is marked by a boolean expression only (never comment text) in the run job\'s harness step', () => {
+    const env = (on['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env'];
+    expect(env['FACTORY_ANSWER_RUN']).toBe("${{ github.event_name == 'pull_request_review_comment' || (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/decide ')) }}");
+    expect(JSON.stringify((on['jobs']['deploy'].steps as Obj[]).map((s) => s['env'] ?? {}))).not.toContain('FACTORY_ANSWER_RUN');
+    const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
+    expect((local['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_ANSWER_RUN']).toBeDefined();
+    const run = runOf(on, 'run', 'harness');
+    expect(run).toContain('if [ "${FACTORY_ANSWER_RUN:-}" = true ]; then ANSWER_RUN=1; fi');
+    // The stage is computed first; at any stage but a wait the run ends before it reads or pushes anything.
+    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts\s+compute_stage\s+case "\$STAGE" in\s+await-decision \| await-ai-review-help\) ;;[\s\S]*?DONE=1\s+break[\s\S]*?esac\s+fi\s+if \[ -n "\$PR" \]; then ai_answers/);
+  });
+
+  it('on: a dispatched run of a change without an open pull request stops before anything runs', () => {
+    const run = runOf(on, 'run', 'harness');
+    const stop = run.indexOf('if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ -z "$PR" ]; then');
+    expect(stop).toBeGreaterThan(0);
+    expect(stop).toBeLessThan(run.indexOf('review restart --change "$ID" --count'));
+    expect(run.slice(stop, stop + 200)).toContain('exit 0');
+  });
+
+  it('on: the review record is hashed after review record and compared before the persist (fail closed)', () => {
+    const run = runOf(on, 'run', 'harness');
+    const sum = run.indexOf('REVIEW_SUM="$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || echo missing)"');
+    expect(sum).toBeGreaterThan(run.indexOf('review_record || bad=1'));
+    const check = run.indexOf('!= "$REVIEW_SUM" ]; then');
+    expect(check).toBeGreaterThan(sum);
+    expect(check).toBeLessThan(run.indexOf('if persist_evidence "$stage" "${PRE_REMOTE_TIP:-$BASE_SHA}"'));
+  });
+
+  it('on: the review diff keeps paths unquoted; ai-review-posted.json is a CI-only record', () => {
+    const run = runOf(on, 'run', 'harness');
+    expect(run).toContain('fgit -c core.quotePath=false diff --no-color');
+    expect(run).toContain('fgit -c core.quotePath=false diff --name-only');
+    expect(run).toContain('AI_RECORDS=(ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json)');
+  });
+
+  it('on (local mode): a review or fix commit by the workflow bot is not taken as a local run', () => {
+    const run = runOf(render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] })), 'run', 'harness');
+    expect(run).toContain("grep -q 'github-actions\\[bot\\]' <<< \"$(fgit log -1 --format='%an%n%ae%n%cn%n%ce' \"$LOCAL_COMMIT\"");
   });
 
   it('on: a workflow_dispatch trigger with a change input, accepted by the run job', () => {
@@ -1305,7 +1357,11 @@ describe('AI review in the workflow', () => {
     expect((on['jobs']['run'].steps as Obj[]).map((s) => s['id'])).not.toContain('review-tools');
     const e2e = render(ai({}, { enabled: true, e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } }));
     const run = runOf(e2e, 'run', 'harness');
-    for (const c of ['review e2e start', 'review e2e command', 'review e2e stop']) expect(run).toContain(c);
+    for (const c of ['review e2e start', 'review e2e command']) expect(run).toContain(c);
+    // The app is stopped by its session, from the pid kept in RUNNER_TEMP, before anything goes through factory-work/.
+    expect(run).toContain('kill_session "$pid"');
+    expect(run.indexOf('kill_session "$pid"')).toBeLessThan(run.indexOf('if [ -L factory-work ]; then return 0; fi'));
+    expect(run).not.toMatch(/cp -- "\$RD\/app\.pid" factory-work/);
     const tools = (e2e['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'review-tools')!;
     expect(tools['run']).toMatch(/npm install --prefix "\$RUNNER_TEMP\/factory-tools" .*playwright@\d+\.\d+\.\d+/);
     expect(JSON.stringify(tools['env'] ?? {})).not.toContain('secrets.');

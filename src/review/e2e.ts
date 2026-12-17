@@ -1,4 +1,4 @@
-import { spawn as nodeSpawn } from 'node:child_process';
+import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { minimalEnv } from '../cli/run-tests.js';
@@ -61,7 +61,7 @@ function notReady(ready: string, timeoutMs: number, tail: string, secrets: strin
 }
 
 /**
- * Starts the app in its own process group with the run-tests minimal environment (no token, key or deploy secret),
+ * Starts the app in its own session (and process group; `detached` makes the shell a session leader) with the run-tests minimal environment (no token, key or deploy secret),
  * its output going to `logPath`, and polls `ready` every `pollMs` (1 s) until it answers 2xx/3xx or `timeoutMs`
  * passes. A start that fails kills the group and returns the one high finding (last 40 log lines, scrubbed).
  */
@@ -125,23 +125,34 @@ function groupAlive(pid: number): boolean {
   }
 }
 
-/** Kills the app's whole process group: SIGTERM, then SIGKILL when anything is left after `graceMs` (5 s). */
+/** A process is left in the session `sid` (one that left the app's process group, too). */
+function sessionAlive(sid: number): boolean {
+  return spawnSync('pgrep', ['-s', String(sid)], { stdio: 'ignore' }).status === 0;
+}
+
+/**
+ * Kills the app: SIGTERM to its process group, then, when anything is left after `graceMs` (5 s), SIGKILL to the group
+ * and to every process of its session (the app is a session leader: a child that moved to another process group is
+ * still in the session).
+ */
 export function stopApp(pid: number, graceMs = 5000): void {
   if (!Number.isInteger(pid) || pid <= 1) return;
   try {
     process.kill(-pid, 'SIGTERM');
   } catch {
-    return; // group already gone
+    /* group already gone; the session may not be */
   }
   const end = Date.now() + graceMs;
   const cell = new Int32Array(new SharedArrayBuffer(4));
-  while (groupAlive(pid) && Date.now() < end) Atomics.wait(cell, 0, 0, 50);
-  if (groupAlive(pid)) {
+  while ((groupAlive(pid) || sessionAlive(pid)) && Date.now() < end) Atomics.wait(cell, 0, 0, 50);
+  for (let i = 0; i < 3 && (groupAlive(pid) || sessionAlive(pid)); i++) {
     try {
       process.kill(-pid, 'SIGKILL');
     } catch {
       /* gone */
     }
+    spawnSync('pkill', ['-KILL', '-s', String(pid)], { stdio: 'ignore' });
+    Atomics.wait(cell, 0, 0, 100);
   }
 }
 

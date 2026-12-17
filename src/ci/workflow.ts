@@ -52,14 +52,21 @@ const PERSON_IF = " && (github.event.comment.author_association == 'OWNER'" +
  * With the AI reviewer on, a decision answer starts a run too, with the same author checks as `/factory`: a reply in a
  * review thread (pull_request_review_comment) or an issue comment starting `/decide `. The run reads the answers first.
  */
+const REVIEW_COMMENT_IF = "(github.event_name == 'pull_request_review_comment' && github.event.pull_request.head.repo.full_name == github.repository" +
+  " && startsWith(github.event.pull_request.head.ref, 'factory/')" +
+  " && github.event.sender.type != 'Bot' && github.event.comment.in_reply_to_id" + PERSON_IF;
 const ANSWER_IF = [
-  "(github.event_name == 'pull_request_review_comment' && github.event.pull_request.head.repo.full_name == github.repository" +
-    " && startsWith(github.event.pull_request.head.ref, 'factory/')" +
-    " && github.event.sender.type != 'Bot' && github.event.comment.in_reply_to_id" + PERSON_IF,
+  REVIEW_COMMENT_IF,
   "(github.event_name == 'issue_comment' && github.event.issue.pull_request" +
     " && github.event.sender.type != 'Bot'" +
     " && startsWith(github.event.comment.body, '/decide ')" + PERSON_IF,
 ].join(' || ');
+
+/**
+ * Set in the run job's harness step (aiReview on): the run was started by a decision answer, so it only reads and
+ * persists answers unless the change waits for them (see the run loop). 'true' or 'false', never comment text.
+ */
+const ANSWER_RUN = "${{ github.event_name == 'pull_request_review_comment' || (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/decide ')) }}";
 
 /** The AI reviewer's part of the render, or null when it is off (the workflow is then exactly as without it). */
 function aiRender(config: FactoryConfig): AiReviewRender | null {
@@ -212,6 +219,7 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
   // The reviewer's screenshots load the Playwright the review-tools step installed (run job only).
   const tools: Record<string, string> = runJob && aiBrowser(config)
     ? { FACTORY_PLAYWRIGHT_DIR: `${TOOLS}/node_modules/playwright`, PLAYWRIGHT_BROWSERS_PATH: `${TOOLS}/browsers` } : {};
+  if (runJob && config.aiReview.enabled) tools['FACTORY_ANSWER_RUN'] = ANSWER_RUN;
   return {
     id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD + extraIf,
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
@@ -245,7 +253,7 @@ function noAgentHarnessStep(config: FactoryConfig): Step {
   const prefixes = stackCommandPrefixes(config);
   return {
     id: 'harness', name: 'Run the factory harness (no CI agent)', if: SKIP_GUARD,
-    env: harnessFixedEnv(config, null),
+    env: { ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { FACTORY_ANSWER_RUN: ANSWER_RUN } : {}) },
     run: runHarnessScript('false', '', null, prefixes, [], 'local', aiRender(config)),
   };
 }
@@ -368,8 +376,12 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
       // Keyed on the change id. issue_comment payloads do not carry the PR head ref, so there the group is the PR
       // number (pr-<n>) and may not serialise against runs keyed on the head ref; see docs/workflow.md. A dispatched
       // restart is keyed on its change input, the same group as the change's pull request runs.
+      // With the reviewer on, a review comment that does not start the run job (not a reply by a person on a factory
+      // pull request) gets a group of its own: it never enters the change's group, where it would replace a pending
+      // run (a restart) with one that does nothing.
       group:
-        "factory-${{ github.event_name == 'schedule' && 'health' || github.event.pull_request.head.ref || " +
+        "factory-${{ " + (ai === null ? '' : `(github.event_name == 'pull_request_review_comment' && !${REVIEW_COMMENT_IF} && format('ignored-{0}', github.run_id)) || `) +
+        "github.event_name == 'schedule' && 'health' || github.event.pull_request.head.ref || " +
         (ai === null ? '' : "(github.event.inputs.change && format('factory/{0}', github.event.inputs.change)) || ") +
         "(github.event.issue.pull_request && format('pr-{0}', github.event.issue.number)) || " +
         "format('factory/issue-{0}', github.event.issue.number) }}",

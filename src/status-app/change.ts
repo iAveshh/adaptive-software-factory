@@ -388,7 +388,7 @@ const shownFile = (file: string): string => (file.length <= 300 && !/[\u0000-\u0
 const FACTORY_MARKER = '<!-- factory:';
 const FINDING_MARK = /<!-- factory:finding ([A-Za-z0-9_.-]{1,64}) -->/;
 const REPLY_MARK = /<!-- factory:reply ([A-Za-z0-9_.-]{1,64}) /;
-const DECIDE = /^\/decide ([A-Za-z0-9_.-]{1,64}) /;
+const DECIDE = /^\/decide ([A-Za-z0-9_.-]{1,64})\s/;
 const githubUrl = (u: unknown): u is string => typeof u === 'string' && u.startsWith('https://');
 
 /**

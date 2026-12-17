@@ -114,6 +114,21 @@ describe('stopApp', () => {
     expect(alive(r.pid)).toBe(false);
   });
 
+  it('kills a child that left the app\'s process group (same session)', async () => {
+    const gc = join(dir, 'gc2.pid');
+    const fetchImpl: FetchFn = async () => ({ status: existsSync(gc) ? 200 : 503 });
+    // setpgrp: the child moves to a process group of its own, still in the app's session.
+    const r = await startApp({ cmd: `perl -e "setpgrp(0,0); exec q(sleep), q(300)" & echo $! > ${gc}; wait`, ready: 'http://localhost:9/', timeoutMs: 5000, cwd: dir, env: process.env, fetchImpl, pollMs: 20 });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    await waitFor(() => readFileSync(gc, 'utf8').trim() !== '');
+    const child = Number(readFileSync(gc, 'utf8').trim());
+    expect(alive(child)).toBe(true);
+    stopApp(r.pid, 300);
+    await waitFor(() => !alive(child));
+    expect(alive(child)).toBe(false);
+  });
+
   it('sends SIGKILL to a group that ignores SIGTERM', async () => {
     const mark = join(dir, 'up');
     const fetchImpl: FetchFn = async () => ({ status: existsSync(mark) ? 200 : 503 });

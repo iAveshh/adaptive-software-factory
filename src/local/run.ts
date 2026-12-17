@@ -15,7 +15,7 @@ import { parseConfig } from '../config/load.js';
 import type { FactoryConfig, Harness, Tier } from '../config/schema.js';
 import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { requiredGates, type Stage } from '../gates/gates.js';
-import type { CommandRunner, LocalGithubClient } from '../github/client.js';
+import { WORKFLOW_BOT, type CommandRunner, type LocalGithubClient } from '../github/client.js';
 import { getAdapter, localVersionOk, REVIEWER_HARNESSES } from '../harness/index.js';
 import type { HarnessAdapter } from '../harness/types.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
@@ -317,6 +317,8 @@ async function pendingLocalRun(git: Git, start: string, baseSha: string, changeI
   const m = /^factory: evidence for (\S+) \((build|verify|ai-review|ai-fix)\)$/.exec(line.slice(41));
   if (m === null || m[1] !== changeId) return null;
   const stage = m[2] as LocalStage;
+  // As local_stage: a review or fix commit made by the workflow bot is never a member's local run.
+  if ((stage === 'ai-review' || stage === 'ai-fix') && (await git(['log', '-1', '--format=%an%n%ae%n%cn%n%ce', commit])).includes(WORKFLOW_BOT)) return null;
   if (stage === 'ai-fix') {
     if ((await git(['ls-tree', '--name-only', commit, '--', `factory-evidence/${changeId}/${REPLIES_INPUT}`])).trim() !== '') return 'ai-fix';
     return (await verifiedAt(git, commit, changeId)).verified ? null : 'ai-fix';

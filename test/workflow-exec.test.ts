@@ -63,6 +63,7 @@ else if (a[0] === 'next-stage') {
 } else if (a[0] === 'cost') { if (process.env.COST_FAIL) process.exit(1); }
 else if (a[0] === 'review' && a[1] === 'post' && process.env.DECIDE) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.DECIDE);
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.ANSWERS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.ANSWERS);
+else if (a[0] === 'review' && (a[1] === 'paused' || a[1] === 'post') && process.env.POSTED) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-posted.json', process.env.POSTED + a[1]);
 else if (a[0] === 'harness-args') console.log(JSON.stringify({ command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--reviewer-allowance'], env: { REVIEWER_RUN: '1' } }));
 else if (a[0] === 'review' && process.env.REAL_CLI && process.env.REAL_REVIEW && process.env.REAL_REVIEW.split(',').includes(a[1])) {
   const { spawnSync } = await import('node:child_process');
@@ -627,7 +628,7 @@ describe('executed workflow scripts', () => {
       chmodSync(join(bin, 'gh'), 0o755);
       sh(s.dir, `mv "${join(bin, 'gh')}" "${join(bin, 'gh-stub')}"`);
       writeFileSync(join(bin, 'gh'), `#!/bin/bash
-if [ "$1 $2" = "pr comment" ]; then echo "gh pr comment $3" >> "$LOG"; node -e 'const f=process.argv[1],c=JSON.parse(require("fs").readFileSync(f,"utf8"));c.push({body:process.argv[2],user:{login:"github-actions[bot]"},created_at:"2026-12-16T12:00:00Z"});require("fs").writeFileSync(f,JSON.stringify(c))' "${store}" "\${@: -1}"; exit 0; fi
+case "$*" in "api -X POST repos/"*"/issues/"*"/comments --input "*) echo "gh post comment" >> "$LOG"; node -e 'const fs=require("fs"),f=process.argv[1],c=JSON.parse(fs.readFileSync(f,"utf8")),b=JSON.parse(fs.readFileSync(process.argv[2],"utf8")).body,id=500+c.length;c.push({id,body:b,user:{login:"github-actions[bot]"},created_at:"2026-12-16T12:00:00Z"});fs.writeFileSync(f,JSON.stringify(c));process.stdout.write(JSON.stringify({id}))' "${store}" "\${@: -1}"; exit 0 ;; esac
 case "$*" in "api repos/"*"/issues/"*"/comments"*) node -e 'process.stdout.write(JSON.stringify([JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))]))' "${store}"; exit 0 ;; esac
 exec "${join(bin, 'gh-stub')}" "$@"
 `);
@@ -862,6 +863,20 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B factory/issue-1`)).toMatch(/^factory: evidence for issue-1 \(ai-review\)\n[\s\S]*Factory-Verified-Code: /);
       });
 
+      it('(AIL6) a review commit by the workflow bot is not taken as a member\'s local run', () => {
+        const findings = JSON.stringify({ findings: [] });
+        const setup = localCommit('ai-review', { 'review-findings.json': findings })
+          .replace('git add -A && git commit -qm "factory', 'git add -A && GIT_COMMITTER_NAME="github-actions[bot]" GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" git commit -qm "factory');
+        expect(setup).toContain('GIT_COMMITTER_NAME');
+        const s = scenario('ail-bot', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' }, { wf: wfAi, setup });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        const log = logOf(s);
+        expect(log).not.toContain('cli review record');
+        expect(log).not.toContain('AGENT');
+        expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).toContain('was made by the workflow bot');
+      });
+
       it('(AIL2) a committed findings file that claims green with an open high is recorded not green', () => {
         const findings = JSON.stringify({ green: true, findings: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'Broken', body: 'b', status: 'fixed' }] });
         const s = scenario('ail-green', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' },
@@ -906,6 +921,50 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('review-replies-input.json');
         expect(log).not.toContain('AGENT');
       });
+    });
+
+    it('(AI19) an answer run (/decide or a thread reply) only records the answers unless the change waits for them', () => {
+      const answers = '{"d1":{"login":"alice","at":"2026-12-16T10:00:00.000Z","text":"A","fingerprint":"x"}}';
+      const setup = withRecord([{ id: 'd1', severity: 'decision', file: 'legit.txt', title: 'Which?', body: 'b', status: 'open' }]);
+      // The loop of the change is at ai-fix (it may be running): the answer run ends before it reads or pushes anything.
+      const s = scenario('ai-answer-run', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-fix', ANSWERS: answers, FACTORY_ANSWER_RUN: 'true' }, { wf: wfAi, setup });
+      const before = sh(s.work, `git --git-dir="${s.origin}" rev-parse factory/issue-1`);
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log.split('cli next-stage').length - 1).toBe(1);
+      expect(log).not.toContain('cli review answers');
+      expect(log).not.toContain('agent ');
+      expect(log).not.toContain('cli review post');
+      expect(sh(s.work, `git --git-dir="${s.origin}" rev-parse factory/issue-1`)).toBe(before);
+      expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=');
+      // At a decision wait it goes on: the stage is computed again and the wait posts.
+      const w = scenario('ai-answer-wait', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision,await-decision', ANSWERS: answers, FACTORY_ANSWER_RUN: 'true' }, { wf: wfAi, setup });
+      expect(w.run('run')).toBe(0);
+      const wl = logOf(w);
+      expect(wl.split('cli next-stage').length - 1).toBe(2);
+      expect(wl.indexOf('cli next-stage')).toBeLessThan(wl.indexOf('cli review answers'));
+      expect(wl).toContain('cli review post --change issue-1');
+      expect(sh(w.work, `git --git-dir="${w.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review-decisions.json`)).toContain('"alice"');
+      // Not an answer run (FACTORY_ANSWER_RUN=false): the loop runs as before.
+      const n = scenario('ai-answer-not', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision', FACTORY_ANSWER_RUN: 'false' }, { preBranch: true, wf: wfAi });
+      expect(n.run('run')).toBe(0);
+      expect(logOf(n)).toContain('cli review record --change issue-1');
+    });
+
+    it('(AI20) a dispatched run of a change with no open pull request stops at once', () => {
+      const s = scenario('ai-dispatch-nopr', 'fake', REVIEWER, { STAGES: 'ai-review', EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: 'issue-1', ISSUE_NUMBER: '' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log).not.toContain('cli review restart --change issue-1 --count');
+      expect(log).not.toContain('cli next-stage');
+      expect(log).not.toContain('agent ');
+    });
+
+    it('(AI21) what review post and review paused posted (ai-review-posted.json) is persisted at once', () => {
+      const s = scenario('ai-posted', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-ai-review-help', POSTED: '{"reviews":[1],"comments":[],"issueComments":[],"bodies":[]}' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      expect(logOf(s)).toContain('cli review paused --change issue-1');
+      expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review-posted.json`)).toContain('paused');
     });
 
     it('(AI6) a dispatched restart resolves the change from its input and counts the restart', () => {

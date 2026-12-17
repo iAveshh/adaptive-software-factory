@@ -242,8 +242,9 @@ export async function writeReviewInputs(git: Git, worktree: string, baseSha: str
   const review = join(worktree, 'factory-work', 'review');
   mkdirSync(review, { recursive: true });
   for (const n of ['replies.json', 'findings.json', 'e2e.json', 'e2e.md', 'e2e-start-findings.json']) rmSync(join(review, n), { force: true });
-  writeFileSync(join(review, 'diff.patch'), await git(['diff', '--no-color', '--no-ext-diff', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)factory-evidence']));
-  writeFileSync(join(worktree, 'factory-work', 'changed-files.txt'), await git(['diff', '--name-only', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)factory-evidence']));
+  // Paths as they are (no octal quoting of non-ASCII names), so a finding's file matches the changed path.
+  writeFileSync(join(review, 'diff.patch'), await git(['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)factory-evidence']));
+  writeFileSync(join(worktree, 'factory-work', 'changed-files.txt'), await git(['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)factory-evidence']));
 }
 
 /**

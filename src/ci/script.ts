@@ -497,7 +497,7 @@ export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand
  * agent run they are saved and put back as they were, so a record an agent wrote (a forged green, a forged answer) is
  * never persisted; persist_evidence also removes one that is missing from the workspace (an agent's push).
  */
-const AI_RECORD_FUNCTIONS = `AI_RECORDS=(ai-review.json ai-review-replies.json ai-review-decisions.json)
+const AI_RECORD_FUNCTIONS = `AI_RECORDS=(ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json)
 AI_HOLD=""
 ai_records_save() {
   local n
@@ -546,6 +546,7 @@ function reviewFunctions(ai: AiReviewRender): string {
   if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
   return `REVIEW_TREE=""
 REVIEW_TAMPER=""
+REVIEW_SUM=""
 FIX_CODE=""
 FIX_REPLIES=""
 REVIEW_CMD=()
@@ -574,8 +575,9 @@ review_diff() {
   tgit fetch -q --no-tags "$FR" "$RTIP" || return 1
   if ! mb="$(tgit merge-base "$BASE_SHA" "$RTIP")" || ! [[ "$mb" =~ ^[0-9a-f]{40}$ ]]; then return 2; fi
   { fgit cat-file -e "$mb^{commit}" 2> /dev/null || fgit fetch -q --no-tags "$ORIGIN_URL" "$mb"; } || return 1
-  fgit diff --no-color --no-ext-diff --no-renames "$mb" "$RTIP" -- . ':(exclude)factory-evidence' > "$RD/diff.patch" || return 1
-  fgit diff --name-only --no-renames "$mb" "$RTIP" -- . ':(exclude)factory-evidence' > "$RD/changed-files.txt" || return 1
+  # Paths as they are (no octal quoting of non-ASCII names), so a finding's file matches the changed path.
+  fgit -c core.quotePath=false diff --no-color --no-ext-diff --no-renames "$mb" "$RTIP" -- . ':(exclude)factory-evidence' > "$RD/diff.patch" || return 1
+  fgit -c core.quotePath=false diff --name-only --no-renames "$mb" "$RTIP" -- . ':(exclude)factory-evidence' > "$RD/changed-files.txt" || return 1
 }
 review_open() {
   local j rc=0
@@ -609,12 +611,13 @@ ${ai.e2eStart ? `  tcli review e2e start || echo "::warning::the app could not b
 }
 ` : ''}# After the run, before factory-work/ goes: stop the app, keep the outputs (regular files only) under RUNNER_TEMP.
 review_take() {
-  local w=factory-work/review f
-${ai.e2eStart ? `  if [ "$1" = ai-review ]; then
-    if [ -L factory-work/e2e ]; then rm -f factory-work/e2e; fi
-    rm -f -- factory-work/e2e/app.pid
-    if [ -f "$RD/app.pid" ]; then mkdir -p factory-work/e2e && cp -- "$RD/app.pid" factory-work/e2e/app.pid; fi
-    tcli review e2e stop || echo "::warning::could not stop the app"
+  local w=factory-work/review f pid
+${ai.e2eStart ? `  # The app was started in its own session (review e2e start), its pid kept in $RD: every process of that session is
+  # killed (one that left the process group too), without writing anything through factory-work/.
+  if [ "$1" = ai-review ] && [ -f "$RD/app.pid" ]; then
+    pid="$(head -c 32 -- "$RD/app.pid")"
+    pid="\${pid//[^0-9]/}"
+    if [[ "$pid" =~ ^[1-9][0-9]{0,9}$ ]] && [ "$pid" -gt 1 ]; then kill_session "$pid" || return 1; fi
   fi
 ` : ''}  if [ -L factory-work ]; then return 0; fi
   # The reviewer's screenshots (regular files of at most 5 MiB named review-e2e-<n>.png, n 1 to 99), for the evidence.
@@ -769,7 +772,7 @@ prot_sig() {
 # factory-evidence/<this change id>/. Everything else under factory-evidence/ (other names, subfolders, other change
 # ids, symlinks, mode changes) is part of the signature, so content verified code could reach there cannot change
 # after verification without moving the signature, while evidence-only factory commits keep it.
-RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-replies-input\\.json|review-e2e-[0-9]+\\.png'
+RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|ai-review-posted\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-replies-input\\.json|review-e2e-[0-9]+\\.png'
 code_sig() {
   local idre="\${ID//./\\\\.}"
   fgit cat-file -e "$1^{commit}" 2> /dev/null || return 1
@@ -1752,7 +1755,10 @@ ${ai === null ? '' : '  ai_records_restore || viol=1\n'}${rv === null ? '' : '  
   fi
 ${rv === null ? '' : `  # The reviewer's findings (or the builder's replies) become trusted records before the persist below.
   if [ "$stage" = ai-review ] && [ "$bad" -eq 0 ] && [ -z "$REVIEW_TAMPER" ]; then review_evidence || bad=1; fi
+  REVIEW_SUM=""
   if [ "$stage" = ai-review ] && [ "$bad" -eq 0 ]; then review_record || bad=1; fi
+  # The record as review record wrote it: it must be the same when it is persisted (nothing may rewrite it in between).
+  if [ "$stage" = ai-review ] && [ "$bad" -eq 0 ]; then REVIEW_SUM="$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || echo missing)"; fi
   if [ "$stage" = ai-fix ]; then review_replies; fi
   if [ "$stage" = ai-fix ] && [ "$bad" -eq 0 ]; then review_fix_noop "$FIX_CODE" "$FIX_REPLIES" || bad=1; fi
 `}  # The AUTHORITATIVE test-output.txt / test-result.json: after EVERY build or verify run, whatever the agent's exit
@@ -1784,7 +1790,12 @@ ${rv === null ? '' : `  # The reviewer's findings (or the builder's replies) bec
   # A lease lost to a concurrent push is retried ON TOP of the new tip (never forcing): the trusted commit then names
   # every evidence change since the pre-run tip, the other push's included, so approvals go stale whatever happens
   # to the labels. Only when every attempt loses does the run stop with a durable revocation (concurrent_push_stop).
-  pok=0
+${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || echo missing)" != "$REVIEW_SUM" ]; then
+    echo "::error::ai-review.json changed after review record wrote it; it is not persisted"
+    rewind_unpersisted "the review record changed after it was recorded"
+    return 1
+  fi
+`}  pok=0
   for attempt in 1 2 3; do
     if persist_evidence "$stage" "\${PRE_REMOTE_TIP:-$BASE_SHA}"; then
       pok=1
@@ -2029,6 +2040,12 @@ ${ai === null ? '' : `  # A local AI review counts only for the code it reviewed
     local_pushed "$stage"
     if [ "$stage" = ai-review ] && [ -n "$LOCAL_COMMIT" ] && { [ -z "$TIP_CODE" ] || [ "$(code_sig "$LOCAL_COMMIT" || true)" != "$TIP_CODE" ]; }; then LOCAL_COMMIT=""; fi
     if [ -n "$LOCAL_COMMIT" ] && [ "$LOCAL_COMMIT" = "$LOCAL_TAKEN" ]; then LOCAL_COMMIT=""; fi
+    # A commit made by the workflow bot (a CI agent run, e.g. before the change was switched to local mode) is never a
+    # member's local run.
+    if [ -n "$LOCAL_COMMIT" ] && grep -q 'github-actions\\[bot\\]' <<< "$(fgit log -1 --format='%an%n%ae%n%cn%n%ce' "$LOCAL_COMMIT" 2> /dev/null || echo 'github-actions[bot]')"; then
+      echo "::warning::$LOCAL_COMMIT was made by the workflow bot, not by a member's local run; it is not taken"
+      LOCAL_COMMIT=""
+    fi
   fi
 `}  if [ -z "$LOCAL_COMMIT" ]; then
     local_ready "$stage"
@@ -2214,20 +2231,30 @@ remote_tip() {
 ai_answers_sig() {
   cat -- "$EV/ai-review-decisions.json" "$EV/ai-review-replies.json" 2> /dev/null || true
 }
-ai_post() {
-  local head before tip
-  [ -n "$PR" ] || { echo "::error::no pull request to post the AI review on"; return 1; }
-  head="$(remote_tip)" || return 1
-  [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
-  before="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
-  tcli review post --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --head "$head" --code "$TIP_CODE" --config "$FACTORY_CONFIG" || return 1
-  # Answers the post read are persisted at once (the job may end at a wait right after).
-  [ "$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)" != "$before" ] || return 0
+# The records a post writes: the decision answers it read and what it posted (ai-review-posted.json).
+ai_post_sig() {
+  cat -- "$EV/ai-review-decisions.json" "$EV/ai-review-posted.json" 2> /dev/null || true
+}
+# Persists the evidence when ai_post_sig is no longer $1 (the job may end at a wait right after a post).
+ai_persist_posts() {
+  local tip
+  [ "$(ai_post_sig)" != "$1" ] || return 0
   TESTS_RAN=""
   tip="$(remote_tip)" || return 1
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
   persist_evidence await-decision "$tip" || return 1
   evidence_times
+}
+ai_post() {
+  local head before rc=0
+  [ -n "$PR" ] || { echo "::error::no pull request to post the AI review on"; return 1; }
+  head="$(remote_tip)" || return 1
+  [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
+  before="$(ai_post_sig)"
+  tcli review post --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --head "$head" --code "$TIP_CODE" --config "$FACTORY_CONFIG" || rc=$?
+  # What it posted (recorded post by post) and the answers it read are persisted at once, also when it failed half way.
+  ai_persist_posts "$before" || return 1
+  return "$rc"
 }
 # Decision answers given since the last post are read and recorded (review answers, posts nothing) and persisted before
 # the facts of every iteration, so the stage and the reviewer see them. Moves the remote tip: evidence_times is read again.
@@ -2245,20 +2272,19 @@ ai_answers() {
   evidence_times
 }
 ai_wait() {
-  local before after
+  local before after posts rc=0
   AI_AGAIN=""
-  local tip
   before="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
+  # Posts, and persists what it posted and the answers it read.
   ai_post || return 1
   if [ "$STAGE" = await-ai-review-help ]; then
-    tcli review paused --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --code "$TIP_CODE" --config "$FACTORY_CONFIG" || return 1
+    posts="$(ai_post_sig)"
+    tcli review paused --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --code "$TIP_CODE" --config "$FACTORY_CONFIG" || rc=$?
+    ai_persist_posts "$posts" || return 1
+    [ "$rc" -eq 0 ] || return 1
   fi
   after="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
   [ "$before" != "$after" ] || return 0
-  TESTS_RAN=""
-  tip="$(remote_tip)" || return 1
-  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
-  persist_evidence "$STAGE" "$tip" || return 1
   AI_AGAIN=1
 }
 # STAGE must be the NEXT stage (computed at top level after the loop, so a failure fails the job).
@@ -2277,6 +2303,15 @@ ai_round_open() {
     if [ -n "$OUT_OF_TIME" ]; then echo "out_of_time=yes"; else echo "out_of_time=no"; fi
   } >> "$GITHUB_OUTPUT"
 }
+# A run started by a decision answer (/decide, or a reply in a review thread; FACTORY_ANSWER_RUN from the workflow).
+ANSWER_RUN=""
+if [ "\${FACTORY_ANSWER_RUN:-}" = true ]; then ANSWER_RUN=1; fi
+# A dispatched run (the restart job's, or a person's) of a change with no open pull request has nothing to review or
+# post on (merged or closed meanwhile): it stops here.
+if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ -z "$PR" ]; then
+  echo "::notice::factory/$ID has no open pull request; the dispatched run stops"
+  exit 0
+fi
 # A run started by the restart job (workflow_dispatch) is counted in ai-review.json.
 if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
   tcli review restart --change "$ID" --count --config "$FACTORY_CONFIG" || echo "::warning::the restart could not be counted"
@@ -2366,6 +2401,22 @@ for i in ${Array.from({ length: ai === null ? MAX_ITERATIONS : MAX_ITERATIONS + 
   evidence_times
 ${ai === null ? '' : `  # A member's replies to low findings are recorded before the facts, whatever stage comes next.
   if [ -n "$LOCAL_MODE" ]; then local_replies; fi
+  # A run started by an answer reads and persists the answers and goes on only when the stage before them is a
+  # decision wait or a pause (nothing else of the change can be running then). At any other stage it ends at once,
+  # before it reads or pushes anything: a loop of the change may be running (a /decide run is not serialised with it),
+  # and that loop, or the next run, reads the answers from the pull request at its next iteration.
+  if [ "$i" = 1 ] && [ -n "$ANSWER_RUN" ]; then
+    compute_facts
+    compute_stage
+    case "$STAGE" in
+      await-decision | await-ai-review-help) ;;
+      *)
+        echo "::notice::stage $STAGE is not a wait for answers: this answer run ends; the change's next iteration reads the answers"
+        DONE=1
+        break
+        ;;
+    esac
+  fi
   if [ -n "$PR" ]; then ai_answers || { FAILED=1; break; }; fi
 `}  compute_facts
   compute_stage
