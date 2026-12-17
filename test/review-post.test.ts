@@ -129,6 +129,9 @@ describe('reviewPayload', () => {
 });
 
 describe('approvedComment', () => {
+  it('says "1 round" in the singular', () => {
+    expect(approvedComment(record({ round: 1, green: true, findings: [f({ status: 'fixed' })] }))).toBe('AI review: approved after 1 round (no open high or medium; 0 low answered)');
+  });
   it('names the rounds and the answered lows', () => {
     const rec = record({ round: 3, green: true, findings: [f({ status: 'fixed' }), f({ id: 'l1', severity: 'low', status: 'accepted', title: 'L' })],
       bodyOnly: [f({ id: 'l2', severity: 'low', status: 'accepted', title: 'L2', line: undefined })] });
@@ -197,7 +200,7 @@ describe('postReview', () => {
     const rec = record({ green: true, findings: [f({ status: 'fixed' })] });
     await post(gh, 7, rec, {}, { code: rec.codeSig });
     await post(gh, 7, rec, {}, { code: rec.codeSig });
-    const approved = gh.issue.filter((c) => c.body.startsWith('AI review: approved after 1 rounds'));
+    const approved = gh.issue.filter((c) => c.body.startsWith('AI review: approved after 1 round '));
     expect(approved).toHaveLength(1);
     expect(approved[0]!.body).toContain('<!-- factory:ai-review-approved 1 -->');
   });

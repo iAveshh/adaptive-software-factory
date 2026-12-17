@@ -178,7 +178,7 @@ export class PostedLog {
 /** The comment posted once when a round is green. */
 export function approvedComment(rec: ReviewRecord): string {
   const answered = all(rec).filter((f) => f.severity === 'low' && f.status === 'accepted').length;
-  return `AI review: approved after ${rec.round} rounds (no open high or medium; ${answered} low answered)`;
+  return `AI review: approved after ${rec.round} ${rec.round === 1 ? 'round' : 'rounds'} (no open high or medium; ${answered} low answered)`;
 }
 
 /**
