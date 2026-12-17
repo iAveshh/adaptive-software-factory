@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { ChangeView } from '../../src/status-app/change.js';
+import type { ChangeView, ReviewText } from '../../src/status-app/change.js';
 import type { Health } from '../../src/status-app/health.js';
 import type { PollResult } from '../../src/status-app/store.js';
 import type { Current, TimelineEntry } from '../../src/status-app/timeline.js';
@@ -43,10 +43,10 @@ const trend = (from: number, step: number) => Array.from({ length: 14 }, (_, i) 
 export const health = (over: Partial<Health> = {}): Health => ({
   windowDays: 14, merged: 11, mergedPrior: 8, medianTicketToMergeMs: 28 * 3600_000, waitingShare: 0.62, costTotal: 0.94,
   costPerChange: 0.09, costMissing: 0, splitLeftOut: 0, closedLeftOut: 0, enoughHistory: true,
-  cleanShare: 0.9, trends: { merged: trend(3, 0.6), leadMs: trend(40 * 3600_000, -900_000), waitingShare: trend(0.7, -0.006), cleanShare: trend(0.8, 0.008), spend: trend(0.05, 0.07) },
+  cleanShare: 0.9, avgReviewRounds: 2.3, trends: { merged: trend(3, 0.6), leadMs: trend(40 * 3600_000, -900_000), waitingShare: trend(0.7, -0.006), cleanShare: trend(0.8, 0.008), spend: trend(0.05, 0.07), reviewRounds: trend(2, 0.05) },
   prior: { leadMs: 34 * 3600_000, waitingShare: 0.67, cleanShare: 0.95 },
   recent: [{ pr: 12, title: 'Merged change 12', leadMs: 26 * 3600_000 }, { pr: 11, title: 'Merged change 11', leadMs: 5 * 3600_000 }],
-  medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, deploy: 180_000 },
+  medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, review: 180_000, deploy: 180_000 },
   ...over,
 });
 
@@ -62,7 +62,7 @@ export const snapshot = (h: Health = health(), over: Record<string, unknown> = {
   health: h, updatedAt: NOW - 2 * MIN, paused: false, error: null, ...over,
 });
 
-export const quiet = (over: Partial<PollResult> = {}): PollResult => ({ cursor: 2, changed: [], removed: [], updatedAt: NOW - 2 * MIN, paused: false, error: null, lines: {}, ...over });
+export const quiet = (over: Partial<PollResult> = {}): PollResult => ({ cursor: 2, changed: [], removed: [], updatedAt: NOW - 2 * MIN, paused: false, error: null, lines: {}, reviewText: {}, ...over });
 
 export type Initial = Awaited<ReturnType<Bridge['initial']>>;
 
@@ -89,3 +89,40 @@ export const inFlight = (list: { v: ChangeView; mine?: boolean }[], reviewers: s
 export const waiting = (list: (ChangeView & { mine?: boolean })[], reviewers: string[] = []): Initial => ({ screen: 'waiting', data: { screen: 'waiting', list, snapshot: status(reviewers), cursor: 1 }, cursor: 1 });
 
 export const changeScreen = (v: ChangeView): Initial => ({ screen: 'change', data: { screen: 'change', change: v, cursor: null }, cursor: null });
+
+const SIX: TimelineEntry['row'][] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
+/** Six timeline rows (the AI reviewer on): those before `current` done, the rest todo. */
+export const timeline6 = (current: TimelineEntry['row'] = 'review'): TimelineEntry[] =>
+  SIX.map((row, i) => ({ row, state: i < SIX.indexOf(current) ? 'done' : i === SIX.indexOf(current) ? 'current' : 'todo', agent: [], wait: [], approvedBy: null, local: false }));
+
+export const prUrl = (pr: number, frag: string) => `https://github.com/${REPO}/pull/${pr}#${frag}`;
+
+/** An AI review: one decision waiting, one medium and one low open, one high fixed. */
+export const review = (pr: number, over: Partial<NonNullable<ChangeView['review']>> = {}): NonNullable<ChangeView['review']> => ({
+  round: 2, green: false, counts: { high: 0, medium: 1, low: 1, decision: 1 }, e2e: { passed: 3, failed: 1 },
+  items: [
+    { key: 'h1', severity: 'high', file: 'utils.ts', line: 44, state: 'fixed', round: 1, url: prUrl(pr, 'h1') },
+    { key: 'l1', severity: 'low', file: 'utils.ts', line: 51, state: 'open', round: 1, url: prUrl(pr, 'l1') },
+    { key: 'm1', severity: 'medium', file: 'utils.spec.ts', line: 90, state: 'open', round: 2, url: prUrl(pr, 'm1') },
+    { key: 'd1', severity: 'decision', file: 'worker/index.ts', line: 42, state: 'waiting', round: 2, url: prUrl(pr, 'd1') },
+  ],
+  ...over,
+});
+
+/** A change with the AI reviewer on, waiting on a decision unless told otherwise. */
+export const aiChange = (pr: number, over: Partial<ChangeView> = {}): ChangeView =>
+  change(pr, {
+    stage: 'await-decision', status: 'waiting', aiReview: true, timeline: timeline6('review'),
+    current: { kind: 'waiting-decision', since: iso(5 * MIN) }, review: review(pr), ...over,
+  });
+
+/** The text of `review(pr)`'s findings, plus comments. */
+export const reviewText = (comments: ReviewText['comments'] = []): ReviewText => ({
+  findings: {
+    h1: { id: 'h1', title: 'Criterion 1 fails', body: 'b' },
+    l1: { id: 'l1', title: 'url_parsed could be parsed', body: 'b' },
+    m1: { id: 'm1', title: 'New test does not cover an empty string', body: 'b' },
+    d1: { id: 'd1', title: 'Expiry limit: spec says 30 days, config allows 90', body: 'b' },
+  },
+  comments,
+});

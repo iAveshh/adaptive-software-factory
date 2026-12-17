@@ -285,3 +285,56 @@ describe('jira config', () => {
     expect(() => loadConfig(writeVariant((o) => { o.jira = { projectKey: 'ABC', extra: 1 }; }))).toThrow(ConfigError);
   });
 });
+
+describe('aiReview config', () => {
+  const withAi = (ai: Obj, mutate?: (o: Obj) => void) =>
+    loadConfig(writeVariant((o) => { o.aiReview = ai; mutate?.(o); }));
+
+  it('is off by default', () => {
+    const c = loadConfig(FIXTURE);
+    expect(c.aiReview).toEqual({ enabled: false, depth: 'balanced', rules: [] });
+  });
+
+  it('parses the full example', () => {
+    const c = withAi({
+      enabled: true, depth: 'thorough', model: 'claude-sonnet-5-5',
+      e2e: { start: 'npm run dev', ready: 'http://localhost:8787/health', readyTimeoutSeconds: 60, use: ['api', 'browser'], command: 'dbt build' },
+      rules: [{ paths: ['frontend/**'], check: 'accessible markup' }],
+    });
+    expect(c.aiReview.e2e?.use).toEqual(['api', 'browser']);
+    expect(c.aiReview.rules).toHaveLength(1);
+    expect(withAi({ enabled: true, e2e: { start: 'x' } }).aiReview.e2e?.readyTimeoutSeconds).toBe(120);
+    expect(withAi({ enabled: true, e2e: { start: 'x' } }).aiReview.e2e?.use).toEqual([]);
+    expect(() => withAi({ enabled: true, extra: 1 })).toThrow(ConfigError);
+  });
+
+  it('reports problems beyond the schema', async () => {
+    const { validateConfigProblems } = await import('../src/cli/stage.js');
+    const problems = (ai: Obj, mutate?: (o: Obj) => void) => validateConfigProblems(withAi({ enabled: true, ...ai }, mutate));
+    expect(problems({ e2e: { start: 'x', ready: 'http://localhost:1/h' } })).toEqual([]);
+    expect(problems({ e2e: { ready: 'http://example.com' } }).join()).toMatch(/ready/);
+    expect(problems({ e2e: { use: ['browser'] } }).join()).toMatch(/needs aiReview.e2e.start/);
+    expect(problems({ rules: [{ paths: ['a/**'], check: '' }] }).join()).toMatch(/check/);
+    expect(problems({ e2e: { start: 'x', readyTimeoutSeconds: 0 } }).join()).toMatch(/readyTimeoutSeconds/);
+    expect(problems({ e2e: { start: 'x', use: ['api'] } }, (o) => { o.localHarnesses = ['claude-code']; })).toEqual([]);
+    const cursor = problems({ e2e: { start: 'x', use: ['api'] } }, (o) => { delete o.agents; o.harness = 'cursor'; });
+    expect(cursor.join()).toMatch(/cursor cannot/);
+    expect(validateConfigProblems(withAi({ enabled: false, e2e: { ready: 'http://example.com' } }))).toEqual([]);
+  });
+
+  it('refuses the reviewer when the CI agent or any local harness cannot hold it to its allowance, whatever e2e allows', async () => {
+    const { validateConfigProblems } = await import('../src/cli/stage.js');
+    const problems = (mutate: (o: Obj) => void) => validateConfigProblems(withAi({ enabled: true }, mutate));
+    expect(problems(() => {})).toEqual([]);
+    expect(problems((o) => { o.localHarnesses = ['claude-code']; })).toEqual([]);
+    expect(problems((o) => { delete o.agents; o.harness = 'copilot'; o.harnessVersion = '1.2.3'; }).join()).toMatch(/aiReview.enabled: .*claude-code.*; copilot cannot/);
+    expect(problems((o) => { o.localHarnesses = ['claude-code', 'copilot']; }).join()).toMatch(/copilot cannot/);
+    expect(validateConfigProblems(withAi({ enabled: false }, (o) => { o.localHarnesses = ['copilot']; }))).toEqual([]);
+  });
+
+  it('reviewerCanLimitHttp', async () => {
+    const { reviewerCanLimitHttp } = await import('../src/harness/index.js');
+    expect(['claude-code', 'copilot', 'opencode'].map((h) => reviewerCanLimitHttp(h as never))).toEqual([true, false, false]);
+    expect(reviewerCanLimitHttp('cursor')).toBe(false);
+  });
+});

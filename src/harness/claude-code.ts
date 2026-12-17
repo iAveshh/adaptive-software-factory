@@ -1,5 +1,5 @@
 import { extractCost } from '../evidence/cost.js';
-import type { CiAuth, HarnessAdapter, InstallFile } from './types.js';
+import type { CiAuth, HarnessAdapter, HeadlessOpts, InstallFile } from './types.js';
 
 /** Fixed path convention for the factory CLI inside a client repo (built in a later task). */
 export const FACTORY_CLI = 'node .factory/factory.mjs';
@@ -82,6 +82,57 @@ const DENIED = [
   'ScheduleWakeup', 'CronCreate', 'CronDelete', 'CronList', 'Monitor',
 ];
 
+/** The reviewer's HTTP host: `localhost` or `127.0.0.1`, with an optional port, and nothing else (it goes into rules). */
+export function reviewerHost(host: string): string {
+  if (!/^(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$/.test(host)) throw new Error(`invalid reviewer host ${JSON.stringify(host)}: localhost or 127.0.0.1, with an optional port`);
+  return host;
+}
+
+/** The only places the reviewer writes: its output, and the e2e folder the screenshot command writes to. */
+export const REVIEW_DIR = 'factory-work/review';
+export const E2E_DIR = 'factory-work/e2e';
+/** The reviewer's output files in REVIEW_DIR. */
+export const REVIEW_OUTPUT_FILES = ['findings.json', 'e2e.md', 'e2e.json'] as const;
+/** The request body file the skill names (in REVIEW_DIR); Copilot can allow only named files. */
+export const REVIEW_REQUEST_FILE = 'data/request.json';
+
+/**
+ * The factory CLI subcommands the AI REVIEWER may call: its only access to the app the factory started. They pin every
+ * request to the `aiReview.e2e.ready` origin. Not part of AGENT_CLI_SUBCOMMANDS: the builder's allowance does not change.
+ */
+export const REVIEWER_CLI_SUBCOMMANDS = ['review http', 'review screenshot'] as const;
+
+/** Commands the reviewer never runs: raw HTTP and browser tools could reach any host, with the credential in the env. */
+export const REVIEWER_DENIED_COMMANDS = ['curl', 'wget', 'nc', 'ncat', 'ssh', 'scp', 'rsync', 'npx', 'playwright', 'npm', 'python', 'python3'];
+
+/**
+ * The AI reviewer's allowance (stage ai-review): read tools, writes to its output files, `factory-work/review/data/`
+ * (request bodies) and E2E_DIR only, and the two reviewer CLI wrappers (no raw curl or browser: a prefix rule cannot
+ * hold them to one host). No git at all: `git diff*` would also match `git difftool -x <cmd>` (any command) and
+ * `git diff --no-index` reads any file; the factory writes the diff to `factory-work/review/diff.patch` instead.
+ * `dontAsk` refuses everything else; the deny list repeats the dangerous parts in case of a broader rule. The builder's
+ * lists above are not used. `host` and `browser` are validated here but give no extra rule: the wrappers read the
+ * origin from the protected factory.yaml themselves.
+ */
+function reviewerRules(r: NonNullable<HeadlessOpts['reviewer']>): { allowed: string[]; denied: string[] } {
+  if (r.host !== undefined) reviewerHost(r.host);
+  const allowed = [
+    'Read', 'Glob', 'Grep',
+    ...[...REVIEW_OUTPUT_FILES.map((f) => `${REVIEW_DIR}/${f}`), `${REVIEW_DIR}/data/**`, `${E2E_DIR}/**`].flatMap((p) => [`Edit(./${p})`, `Write(./${p})`]),
+    ...REVIEWER_CLI_SUBCOMMANDS.map((c) => `Bash(${FACTORY_CLI} ${c} *)`),
+  ];
+  const denied = [
+    ...DENIED,
+    'Bash(git *)', 'Bash(git)', 'Bash(git push*)', 'Bash(git difftool*)', 'Bash(git * --no-index*)', 'Bash(git * --ext-diff*)',
+    'Bash(gh *)', 'WebFetch',
+    // Shell operators inside an allowed command: a redirect could overwrite trusted code (`> .factory/factory.mjs`), a
+    // pipe, list, background or substitution could run another command. Mid-pattern `*` as in the --output rules above;
+    // UNVERIFIED(cc-operator-deny) that these match as intended. A newline cannot be expressed here.
+    'Bash(*>*)', 'Bash(*<*)', 'Bash(*|*)', 'Bash(*;*)', 'Bash(*&*)', 'Bash(*`*)', 'Bash(*$(*)', 'Bash(*$*)', 'WebSearch', ...REVIEWER_DENIED_COMMANDS.map((c) => `Bash(${c} *)`),
+  ];
+  return { allowed, denied };
+}
+
 function validatePrefix(p: string): string {
   if (p.trim() === '' || /[,()*]/.test(p)) throw new Error(`invalid allowedBashPrefixes entry: ${JSON.stringify(p)}`);
   return p;
@@ -115,9 +166,15 @@ export const claudeCodeAdapter: HarnessAdapter = {
   headless(prompt, opts) {
     // A local run: no push (the factory pushes) and no gh at all. gh would act with the member's own login, which can
     // add approval labels; the ticket is in factory-work/ticket.md and the factory reads GitHub itself.
-    const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW && !r.startsWith('Bash(gh ')) : BASE_ALLOWED;
-    const denied = opts.local ? [...DENIED, 'Bash(git push*)', 'Bash(gh *)'] : DENIED;
-    const allowed = [...base, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
+    let allowed: string[];
+    let denied: string[];
+    if (opts.reviewer) {
+      ({ allowed, denied } = reviewerRules(opts.reviewer));
+    } else {
+      const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW && !r.startsWith('Bash(gh ')) : BASE_ALLOWED;
+      denied = opts.local ? [...DENIED, 'Bash(git push*)', 'Bash(gh *)'] : DENIED;
+      allowed = [...base, ...(opts.allowedBashPrefixes ?? []).map((p) => `Bash(${validatePrefix(p)} *)`)];
+    }
     const args = [
       '-p', prompt,
       '--output-format', opts.local ? 'stream-json' : 'json',

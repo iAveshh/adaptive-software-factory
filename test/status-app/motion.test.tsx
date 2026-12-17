@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PollResult } from '../../src/status-app/store.js';
 import { mount } from '../../src/status-app/view/main.js';
-import { board, change, changeScreen, fakeBridge, health, inFlight, iso, quiet, NOW, REPO, waiting, type Initial } from './view-fixtures.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { aiChange, board, change, changeScreen, fakeBridge, health, inFlight, iso, quiet, NOW, REPO, review, reviewText, waiting, type Initial } from './view-fixtures.js';
 
 type Call = { el: Element; keyframes: Keyframe[]; opts: KeyframeAnimationOptions; kind: string };
 let animateCalls: Call[] = [];
@@ -319,5 +321,32 @@ describe('motion', () => {
       expect(el.style.transition).toBe('');
     }
     expect(animateCalls).toHaveLength(0);
+  });
+
+  it('prefers-reduced-motion with AI review: the card, badges, panel and toasts land without animating', async () => {
+    reduce(true);
+    const reviewing = aiChange(33, { stage: 'ai-review', status: 'agent', waitingSince: null, current: { kind: 'ai-review', since: iso(0) }, review: review(33, { round: 1 }) });
+    await start(changeScreen(reviewing), [quiet({ cursor: 3, changed: [aiChange(33)], reviewText: { 33: reviewText() } })]);
+    await nextPoll();
+    expect(q('[data-badge]')[0]?.textContent).toBe('DECISION');
+    expect(q('[data-comments="33"] [data-item]')).toHaveLength(4);
+    await start(inFlight([{ v: reviewing, mine: true }]), [quiet({ changed: [aiChange(33)], reviewText: { 33: reviewText() } })]);
+    await nextPoll();
+    expect(q('.toast').map((e) => e.textContent)).toEqual(['#33 review r2: 0 high, 1 medium, 1 low']);
+    await q('[data-pr="33"] .chip')[0]!.click();
+    await flush();
+    expect(q('[data-comments="33"]')).toHaveLength(1);
+    for (const el of root.querySelectorAll<HTMLElement>('*')) {
+      expect(el.style.animation).toBe('');
+      expect(el.style.transition).toBe('');
+    }
+    expect(animateCalls).toHaveLength(0);
+  });
+
+  it('AI review styles keep motion to the existing rules: no new animations or transitions in the AI review section', () => {
+    const css = readFileSync(join(process.cwd(), 'src/status-app/view/theme.css'), 'utf8');
+    const section = css.slice(css.indexOf('/* ---- AI review'), css.indexOf('/* ---- Narrow chats'));
+    expect(section.length).toBeGreaterThan(0);
+    expect(section).not.toMatch(/animation|transition/);
   });
 });

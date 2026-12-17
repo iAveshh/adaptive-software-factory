@@ -1,9 +1,10 @@
 import { approvalsFromEvents, isBotLogin, labelEventsFromRest, REVOKE_MARKER, type RestLabelEvent, type RestReview, WORKFLOW_BOT } from '../github/client.js';
 import type { ChangeView, PullSummary, RawComment, RawCommit, RawRun } from './change.js';
-import { costOf, fromRepo, later, MARKERS, newestMarked, notFound } from './change.js';
+import { costOf, evidence as evidenceFile, fromRepo, later, MARKERS, newestMarked, notFound } from './change.js';
 import type { ReadClient } from './github.js';
 import { GithubReadError, isRateLimitError } from './github.js';
-import { checksLocalCommit, pair, type Row, rowOfRun, type Span } from './timeline.js';
+import { checksLocalCommit, pair, type Row, ROWS, rowOfRun, type Span } from './timeline.js';
+import { parseReviewRecord, REVIEW_RECORD } from '../review/records.js';
 import { factsFromCommits, parseCommits } from './trailers.js';
 
 export interface ClosedChange {
@@ -18,6 +19,8 @@ export interface ClosedChange {
   costUsd: number | null;
   waits: { from: string; to: string }[];
   agentRuns: { from: string; to: string }[];
+  /** The AI review's last round at the head; null (or absent) when there is no review record. */
+  reviewRounds?: number | null;
 }
 
 export interface Health {
@@ -29,14 +32,22 @@ export interface Health {
   waitingShare: number | null;
   /** Of the merged changes, the share that never had a failed run. */
   cleanShare: number | null;
-  /** 14 daily points, oldest first; the last is today's value. A point is null where its trailing window holds fewer than 3 merged changes. */
-  trends: Record<'merged' | 'leadMs' | 'waitingShare' | 'cleanShare' | 'spend', (number | null)[]>;
+  /**
+   * Of the merged changes with an AI review record, the mean of their last rounds; null with fewer than 3 such changes.
+   * Absent with the AI reviewer off (the figures are then exactly as without it).
+   */
+  avgReviewRounds?: number | null;
+  /**
+   * 14 daily points, oldest first; the last is today's value. A point is null where its trailing window holds fewer than
+   * 3 merged changes. `reviewRounds` only with the AI reviewer on.
+   */
+  trends: Record<'merged' | 'leadMs' | 'waitingShare' | 'cleanShare' | 'spend', (number | null)[]> & { reviewRounds?: (number | null)[] };
   /** The figures for the window ending 14 days ago. */
   prior: { leadMs: number | null; waitingShare: number | null; cleanShare: number | null };
   /** Merged in the last 7 days, newest first, at most 8. */
   recent: { pr: number; title: string; leadMs: number }[];
-  /** Median agent duration per row; 3 minutes when fewer than 3 samples. */
-  medianStageMs: Record<Row, number>;
+  /** Median agent duration per row; 3 minutes when fewer than 3 samples. The review row only with the AI reviewer on. */
+  medianStageMs: Record<Exclude<Row, 'review'>, number> & { review?: number };
   costTotal: number;
   costPerChange: number | null;
   costMissing: number;
@@ -51,7 +62,6 @@ const WINDOW = 14 * DAY;
 const MIN_MERGED = 3;
 const PAGE = 100;
 const DEFAULT_STAGE_MS = 180_000;
-const ROW_NAMES: Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
 const POINTS = 14;
 const RECENT_DAYS = 7;
 const RECENT_MAX = 8;
@@ -61,13 +71,13 @@ const allMarked = (comments: RawComment[], marker: string): string[] =>
   comments.filter((m) => m.body?.includes(marker)).map((m) => m.created_at);
 
 /** One closed factory pull request: when its ticket opened, what it cost, how long it waited on people and how long the agent worked. */
-async function readOne(c: ReadClient, repo: string, pr: PullSummary): Promise<ClosedChange> {
+async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: boolean): Promise<ClosedChange> {
   const base = `/repos/${repo}`;
   const n = pr.number;
   const id = pr.head.ref.replace(/^factory\//, '');
   const issue = /^issue-(\d+)$/.exec(id)?.[1];
   const costPath = `${base}/contents/factory-evidence/${encodeURIComponent(id)}/cost.json?ref=${encodeURIComponent(pr.head.sha)}`;
-  const [rawCommits, rawEvents, rawReviews, comments, runs, issueData, cost] = await Promise.all([
+  const [rawCommits, rawEvents, rawReviews, comments, runs, issueData, cost, review] = await Promise.all([
     c.getAll<RawCommit>(`${base}/pulls/${n}/commits`),
     c.getAll<RestLabelEvent>(`${base}/issues/${n}/events`),
     c.getAll<RestReview>(`${base}/pulls/${n}/reviews`),
@@ -81,6 +91,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary): Promise<Cl
         if ((e instanceof GithubReadError && e.status === 404) || e instanceof SyntaxError) return undefined;
         throw e;
       }),
+    aiReview ? evidenceFile(c, repo, id, REVIEW_RECORD, pr.head.sha) : undefined,
   ]);
 
   checkShape(`${base}/pulls/${n}`, rawCommits, [rawEvents, rawReviews, comments], runs.data);
@@ -129,6 +140,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary): Promise<Cl
     costUsd: costOf(cost),
     waits,
     agentRuns,
+    ...(aiReview ? { reviewRounds: parseReviewRecord(review)?.round ?? null } : {}),
   };
 }
 
@@ -158,9 +170,10 @@ function checkShape(path: string, rawCommits: unknown[], lists: unknown[][], run
 
 /**
  * Closed `factory/*` pull requests of the repository itself (not forks) updated since `since`, newest update first, read
- * for the figures. One that cannot be read is left out and counted in `leftOut`, so it does not block the rest.
+ * for the figures; with `aiReview` each one's review record too. One that cannot be read is left out and counted in
+ * `leftOut`, so it does not block the rest.
  */
-export async function readClosed(c: ReadClient, repo: string, since: string): Promise<{ changes: ClosedChange[]; leftOut: number }> {
+export async function readClosed(c: ReadClient, repo: string, since: string, o: { aiReview?: boolean } = {}): Promise<{ changes: ClosedChange[]; leftOut: number }> {
   const prs: PullSummary[] = [];
   for (let page = 1; ; page++) {
     const { data } = await c.get<PullSummary[]>(`/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=${PAGE}&page=${page}`);
@@ -174,7 +187,7 @@ export async function readClosed(c: ReadClient, repo: string, since: string): Pr
   let leftOut = 0;
   for (const p of factory) {
     try {
-      changes.push(await readOne(c, repo, p));
+      changes.push(await readOne(c, repo, p, o.aiReview === true));
     } catch (e) {
       if (!unreadable(c, e)) throw e;
       leftOut++;
@@ -198,10 +211,17 @@ interface Figures {
   leadMs: number | null;
   waitingShare: number | null;
   cleanShare: number | null;
+  reviewRounds: number | null;
 }
 
 const mergedTime = (c: ClosedChange): number => (c.mergedAt === null ? NaN : t(c.mergedAt));
 const mergedIn = (closed: ClosedChange[], end: number): ClosedChange[] => closed.filter((c) => mergedTime(c) > end - WINDOW && mergedTime(c) <= end);
+
+/** The mean last round of the changes with a review record; null with fewer than 3 of them. */
+function meanRounds(inWindow: ClosedChange[]): number | null {
+  const rounds = inWindow.map((c) => c.reviewRounds).filter((r): r is number => typeof r === 'number');
+  return rounds.length >= MIN_MERGED ? rounds.reduce((s, r) => s + r, 0) / rounds.length : null;
+}
 
 /** The figures over the 14 days ending at `end`; all but the count are null when fewer than 3 changes merged. */
 function figures(inWindow: ClosedChange[]): Figures {
@@ -214,11 +234,13 @@ function figures(inWindow: ClosedChange[]): Figures {
     leadMs: enough ? median(inWindow.map((c) => mergedTime(c) - t(c.ticketAt)).filter((x) => !Number.isNaN(x))) : null,
     waitingShare: enough && split.length > 0 && waits + runs > 0 ? waits / (waits + runs) : null,
     cleanShare: enough ? inWindow.filter((c) => !c.failedRun).length / inWindow.length : null,
+    reviewRounds: meanRounds(inWindow),
   };
 }
 
-/** The health figures for the last 14 days, from the closed changes and the open ones. */
-export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: number, closedLeftOut = 0): Health {
+/** The health figures for the last 14 days, from the closed changes and the open ones; `aiReview` adds the review figures. */
+export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: number, closedLeftOut = 0, o: { aiReview?: boolean } = {}): Health {
+  const ai = o.aiReview === true;
   const inWindow = mergedIn(closed, now);
   const prior = mergedIn(closed, now - WINDOW);
   const enoughHistory = inWindow.length >= MIN_MERGED;
@@ -241,11 +263,11 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     .map((c) => ({ pr: c.pr, title: c.title, leadMs: mergedTime(c) - t(c.ticketAt) }));
 
   const medianStageMs = Object.fromEntries(
-    ROW_NAMES.map((row) => {
+    ROWS.filter((row) => ai || row !== 'review').map((row) => {
       const samples = closed.flatMap((c) => c.stageMs[row] ?? []);
       return [row, samples.length >= MIN_MERGED ? median(samples)! : DEFAULT_STAGE_MS];
     }),
-  ) as Record<Row, number>;
+  ) as Health['medianStageMs'];
 
   return {
     windowDays: 14,
@@ -254,12 +276,14 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     medianTicketToMergeMs: today.leadMs,
     waitingShare: today.waitingShare,
     cleanShare: today.cleanShare,
+    ...(ai ? { avgReviewRounds: today.reviewRounds } : {}),
     trends: {
       merged: gap((p) => p.merged),
       leadMs: gap((p) => p.leadMs),
       waitingShare: gap((p) => p.waitingShare),
       cleanShare: gap((p) => p.cleanShare),
       spend,
+      ...(ai ? { reviewRounds: gap((p) => p.reviewRounds) } : {}),
     },
     prior: { leadMs: before.leadMs, waitingShare: before.waitingShare, cleanShare: before.cleanShare },
     recent,

@@ -1,0 +1,981 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { main } from '../src/cli/main.js';
+import { reviewAnswers, reviewPost } from '../src/cli/review.js';
+import { GhCliClient, type CommandRunner, type IssueComment, type ReviewClient, type ReviewComment, type ReviewSubmission, type ReviewThread } from '../src/github/client.js';
+import type { Finding } from '../src/review/findings.js';
+import { approvedComment, pausedComment, PAUSED_MARKER, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
+import type { Decisions, ReviewRecord } from '../src/review/records.js';
+
+const SHA = 'c'.repeat(40);
+const BOT = 'github-actions[bot]';
+
+const f = (over: Partial<Finding> = {}): Finding => ({
+  id: 'h1', severity: 'high', file: 'src/a.ts', line: 11, title: 'Null dereference', body: 'the body', status: 'open', ...over,
+});
+const record = (over: Partial<ReviewRecord> = {}): ReviewRecord => ({
+  round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0,
+  findings: [f()], bodyOnly: [], e2e: { passed: 3, failed: 1 }, green: false, history: [], ...over,
+});
+
+/** An in-memory pull request: posting a review creates one thread per inline comment. */
+class FakePr implements ReviewClient {
+  /** What the factory posted on this pull request (ai-review-posted.json). */
+  log = new PostedLog();
+  reviewsPosted: ReviewSubmission[] = [];
+  reviewList: { id: number; login: string; body: string }[] = [];
+  comments: ReviewComment[] = [];
+  threads: ReviewThread[] = [];
+  issue: IssueComment[] = [];
+  resolved: string[] = [];
+  replies: { commentId: number; body: string }[] = [];
+  fileComments: { commitId: string; path: string; body: string; subjectType: 'file' }[] = [];
+  roles: Record<string, string> = { alice: 'write', bob: 'read', carol: 'admin' };
+  private nextId = 100;
+
+  async permission(login: string): Promise<string | null> { return this.roles[login] ?? null; }
+  async postComment(_pr: number, body: string): Promise<number> {
+    const id = this.nextId++;
+    this.issue.push({ id, login: BOT, at: '2026-12-16T12:00:00Z', body });
+    return id;
+  }
+  edits: { id: number; body: string }[] = [];
+  failUpdate = false;
+  async updateComment(id: number, body: string): Promise<void> {
+    if (this.failUpdate) throw new Error('HTTP 500');
+    const c = this.issue.find((x) => x.id === id);
+    if (c === undefined) throw new Error('no such comment');
+    c.body = body;
+    this.edits.push({ id, body });
+  }
+  async issueComments(): Promise<IssueComment[]> { return this.issue; }
+  async headSha(): Promise<string> { return SHA; }
+  async reviewBodies(): Promise<{ id: number; login: string; body: string }[]> { return this.reviewList; }
+  async createReview(_pr: number, r: ReviewSubmission): Promise<number> {
+    const id = this.nextId++;
+    this.reviewsPosted.push(r);
+    this.reviewList.push({ id, login: BOT, body: r.body });
+    for (const c of r.comments) this.addRoot(BOT, c.path, c.line, c.body, id);
+    return id;
+  }
+  async createFileComment(_pr: number, c: { commitId: string; path: string; body: string }): Promise<number> {
+    this.fileComments.push({ ...c, subjectType: 'file' });
+    const root: ReviewComment = { id: this.nextId++, login: BOT, at: '2026-12-16T10:30:00Z', body: c.body, path: c.path };
+    this.comments.push(root);
+    this.threads.push({ id: `T_${root.id}`, isResolved: false, rootCommentId: root.id });
+    return root.id;
+  }
+  async listReviewComments(): Promise<ReviewComment[]> { return this.comments; }
+  async listReviewThreads(): Promise<ReviewThread[]> { return this.threads; }
+  async resolveThread(id: string): Promise<void> {
+    this.resolved.push(id);
+    const t = this.threads.find((x) => x.id === id);
+    if (t) t.isResolved = true;
+  }
+  async replyToReviewComment(_pr: number, commentId: number, body: string): Promise<number> {
+    const id = this.nextId++;
+    this.replies.push({ commentId, body });
+    this.comments.push({ id, inReplyTo: commentId, login: BOT, at: '2026-12-16T12:00:00Z', body, path: '' });
+    return id;
+  }
+  addRoot(login: string, path: string, line: number, body: string, reviewId?: number): ReviewComment {
+    const c: ReviewComment = { id: this.nextId++, login, at: '2026-12-16T10:30:00Z', body, path, line, ...(reviewId === undefined ? {} : { reviewId }) };
+    this.comments.push(c);
+    this.threads.push({ id: `T_${c.id}`, isResolved: false, rootCommentId: c.id });
+    return c;
+  }
+  reply(to: ReviewComment, login: string, body: string, at = '2026-12-16T11:00:00Z'): void {
+    this.comments.push({ id: this.nextId++, inReplyTo: to.id, login, at, body, path: to.path });
+  }
+}
+
+
+/** postReview, readDecisionAnswers and postPaused with the pull request's record of what the factory posted. */
+const post = (gh: FakePr, pr: number, rec: ReviewRecord, replies: Parameters<typeof postReview>[3], o: { headSha?: string; code?: string; decisions?: Decisions } = {}) =>
+  postReview(gh, pr, rec, replies, { ...o, log: gh.log });
+const answers = (gh: FakePr, pr: number, rec: ReviewRecord) => readDecisionAnswers(gh, pr, rec, gh.log.ids);
+const paused = (gh: FakePr, pr: number, rec: ReviewRecord, replies: Parameters<typeof postPaused>[3], code: string) => postPaused(gh, pr, rec, replies, code, gh.log);
+
+describe('reviewPayload', () => {
+  it('is a COMMENT review, never APPROVE or REQUEST_CHANGES, with one inline comment per finding with a line', () => {
+    const rec = record({
+      findings: [f(), f({ id: 'm1', severity: 'medium', line: 12, title: 'Second' })],
+      bodyOnly: [f({ id: 'l1', severity: 'low', line: undefined, title: 'No line here', body: 'low body' })],
+    });
+    const p = reviewPayload(rec, SHA);
+    expect(p.event).toBe('COMMENT');
+    expect(JSON.stringify(p)).not.toMatch(/APPROVE|REQUEST_CHANGES/);
+    expect(p.comments).toHaveLength(2);
+    expect(p.comments[0]).toMatchObject({ path: 'src/a.ts', line: 11, side: 'RIGHT' });
+    expect(p.comments[0]!.body.startsWith('**HIGH** · Null dereference\n\nthe body')).toBe(true);
+    expect(p.comments[0]!.body).toContain('<!-- factory:finding h1 -->');
+    expect(p.comments[1]!.body.startsWith('**MEDIUM** · Second')).toBe(true);
+    expect(p.body).toContain('AI review · round 1 · 1 high, 1 medium, 1 low, 0 decision · e2e 3/4');
+    expect(p.body).toContain('**LOW** · No line here');
+    expect(p.body).toContain('low body');
+    expect(p.body).toContain('<!-- factory:finding l1 -->');
+    expect(p.body).toContain('<!-- factory:ai-review-round 1 -->');
+  });
+
+  it('adds a fenced suggestion block, longer than any backtick run in it', () => {
+    const p = reviewPayload(record({ findings: [f({ suggestion: 'const x = 1;' })] }), SHA);
+    expect(p.comments[0]!.body).toContain('\n```suggestion\nconst x = 1;\n```');
+    const q = reviewPayload(record({ findings: [f({ suggestion: 'a ``` b' })] }), SHA);
+    expect(q.comments[0]!.body).toContain('\n````suggestion\na ``` b\n````');
+  });
+
+  it('tags a decision ◆ DECISION NEEDED', () => {
+    const p = reviewPayload(record({ findings: [f({ id: 'd1', severity: 'decision', title: 'Which API?' })] }), SHA);
+    expect(p.comments[0]!.body.startsWith('**◆ DECISION NEEDED** · Which API?')).toBe(true);
+  });
+
+  it('leaves out findings that are not open or already have a thread', () => {
+    const rec = record({ findings: [f(), f({ id: 'x', status: 'fixed', title: 'Fixed' }), f({ id: 'm1', title: 'Posted' })] });
+    expect(reviewPayload(rec, SHA, new Set(['m1'])).comments.map((c) => c.body.split('\n')[0])).toEqual(['**HIGH** · Null dereference']);
+  });
+});
+
+describe('a round that is not green supersedes the earlier approved comments (H3)', () => {
+  const green = (round: number): ReviewRecord => record({ round, green: true, findings: [f({ status: 'fixed' })] });
+  const notGreen = (round: number): ReviewRecord => record({ round, green: false, findings: [f({ id: 'd1', severity: 'decision', title: 'Q?' })] });
+  const SUP = (n: number): string => `<!-- factory:ai-review-approved-superseded ${n} -->`;
+
+  it('edits the factory\'s round 1 approval when round 2 is not green', async () => {
+    const gh = new FakePr();
+    const r1 = green(1);
+    await post(gh, 7, r1, {}, { code: r1.codeSig });
+    const id = gh.issue.find((c) => c.body.includes('<!-- factory:ai-review-approved 1 -->'))!.id!;
+    await post(gh, 7, notGreen(2), {});
+    expect(gh.edits).toEqual([{ id, body: `AI review: approval from round 1 no longer holds: round 2 has open findings or decisions.\n\n${SUP(1)}` }]);
+    // The superseded comment is still the factory's own (a later post does not treat it as foreign) and is not an approval.
+    expect(gh.issue.find((c) => c.id === id)!.body).not.toContain('<!-- factory:ai-review-approved 1 -->');
+    await post(gh, 7, notGreen(2), {});
+    expect(gh.edits).toHaveLength(1);
+  });
+
+  it('does not edit a marker comment from another user, or one the factory did not record', async () => {
+    const gh = new FakePr();
+    gh.issue.push({ id: 801, login: 'mallory', at: '2026-12-16T09:00:00Z', body: 'x\n\n<!-- factory:ai-review-approved 1 -->' });
+    gh.issue.push({ id: 802, login: BOT, at: '2026-12-16T09:00:00Z', body: 'x\n\n<!-- factory:ai-review-approved 1 -->' });
+    await post(gh, 7, notGreen(2), {});
+    expect(gh.edits).toEqual([]);
+    expect(gh.issue.find((c) => c.id === 801)!.body).toContain('<!-- factory:ai-review-approved 1 -->');
+  });
+
+  it('an edit that fails is logged and does not fail the post', async () => {
+    const gh = new FakePr();
+    const r1 = green(1);
+    await post(gh, 7, r1, {}, { code: r1.codeSig });
+    gh.failUpdate = true;
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await expect(post(gh, 7, notGreen(2), {})).resolves.toMatchObject({ posted: true });
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toContain('could not mark the approval of round 1 as superseded');
+    err.mockRestore();
+  });
+
+  it('a green round 3 posts a new approved comment; a green round never edits earlier ones', async () => {
+    const gh = new FakePr();
+    const r1 = green(1);
+    await post(gh, 7, r1, {}, { code: r1.codeSig });
+    await post(gh, 7, notGreen(2), {});
+    const r3 = green(3);
+    const out = await post(gh, 7, r3, {}, { code: r3.codeSig });
+    expect(out.approved).toBe(true);
+    expect(gh.issue.filter((c) => c.body.includes('<!-- factory:ai-review-approved 3 -->'))).toHaveLength(1);
+    expect(gh.edits).toHaveLength(1);
+    // Round 1 again (same number as the superseded one) is approved afresh: the superseded marker is no approval.
+    const again = await post(gh, 7, green(1), {}, { code: r1.codeSig });
+    expect(again.approved).toBe(true);
+  });
+});
+
+describe('answered decisions in the posts (H4)', () => {
+  const dec = (over: Partial<Finding> = {}): Finding => f({ id: 'd1', severity: 'decision', line: undefined, title: 'Hash the IP?', ...over });
+  const answeredBy = (finding: Finding, login = 'alice'): Decisions => ({ [finding.id]: { login, at: 't', text: 'SECRET ANSWER TEXT', fingerprint: `${finding.file}\u0000${finding.title}` } });
+
+  it('lists a closed, answered decision as DECISION ANSWERED by the login, never echoing the answer; open ones stay NEEDED', () => {
+    const d = dec({ status: 'fixed' });
+    const open = dec({ id: 'd2', title: 'Still open?' });
+    const p = reviewPayload(record({ findings: [], bodyOnly: [d, open] }), SHA, new Set(), true, answeredBy(d));
+    expect(p.body).toContain('**◆ DECISION ANSWERED by `alice`** · Hash the IP?');
+    expect(p.body).not.toContain('(fixed)');
+    expect(p.body).not.toContain('SECRET ANSWER TEXT');
+    expect(p.body).toContain('**◆ DECISION NEEDED** · Still open?');
+    // Without an answer on record a closed decision keeps the old line.
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA).body).toContain('(fixed) · **◆ DECISION NEEDED** · Hash the IP?');
+  });
+
+  it('ignores an answer whose login is not a plain login, or bound to another decision', () => {
+    const d = dec({ status: 'fixed' });
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, answeredBy(d, 'x y@evil')).body).toContain('(fixed) · **◆ DECISION NEEDED**');
+    const wrong: Decisions = { d1: { login: 'alice', at: 't', text: 'x', fingerprint: 'other' } };
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, wrong).body).toContain('(fixed) · **◆ DECISION NEEDED**');
+  });
+
+  it('the approved comment counts the answered decisions, and leaves the part out when there are none', async () => {
+    const d = dec({ status: 'fixed' });
+    const d2 = dec({ id: 'd2', title: 'Second?', status: 'fixed' });
+    const rec = record({ round: 3, green: true, findings: [], bodyOnly: [d, d2] });
+    expect(approvedComment(rec, { ...answeredBy(d), ...{ d2: { login: 'bob', at: 't', text: 'y', fingerprint: `${d2.file}\u0000${d2.title}` } } }))
+      .toBe('AI review: approved after 3 rounds (no open high or medium; 0 low answered; 2 decisions answered)');
+    expect(approvedComment(rec, answeredBy(d))).toBe('AI review: approved after 3 rounds (no open high or medium; 0 low answered; 1 decision answered)');
+    expect(approvedComment(rec)).toBe('AI review: approved after 3 rounds (no open high or medium; 0 low answered)');
+    const gh = new FakePr();
+    await post(gh, 7, rec, {}, { code: rec.codeSig, decisions: answeredBy(d) });
+    expect(gh.issue.some((c) => c.body.startsWith('AI review: approved after 3 rounds (no open high or medium; 0 low answered; 1 decision answered)'))).toBe(true);
+  });
+});
+
+describe('approvedComment', () => {
+  it('says "1 round" in the singular', () => {
+    expect(approvedComment(record({ round: 1, green: true, findings: [f({ status: 'fixed' })] }))).toBe('AI review: approved after 1 round (no open high or medium; 0 low answered)');
+  });
+  it('names the rounds and the answered lows', () => {
+    const rec = record({ round: 3, green: true, findings: [f({ status: 'fixed' }), f({ id: 'l1', severity: 'low', status: 'accepted', title: 'L' })],
+      bodyOnly: [f({ id: 'l2', severity: 'low', status: 'accepted', title: 'L2', line: undefined })] });
+    expect(approvedComment(rec)).toBe('AI review: approved after 3 rounds (no open high or medium; 2 low answered)');
+  });
+});
+
+describe('postReview', () => {
+  it('posts the same round once', async () => {
+    const gh = new FakePr();
+    const rec = record();
+    await post(gh, 7, rec, {});
+    await post(gh, 7, rec, {});
+    expect(gh.reviewsPosted).toHaveLength(1);
+    expect(gh.reviewsPosted[0]!.commitId).toBe(SHA);
+    expect(gh.reviewsPosted[0]!.event).toBe('COMMENT');
+  });
+
+  it('does not take a round marker from a review by someone without write access', async () => {
+    const gh = new FakePr();
+    gh.reviewList.push({ id: 1, login: 'bob', body: '<!-- factory:ai-review-round 1 -->' });
+    await post(gh, 7, record(), {});
+    expect(gh.reviewsPosted).toHaveLength(1);
+  });
+
+  it('does not post a new thread for a finding carried from the previous round', async () => {
+    const gh = new FakePr();
+    await post(gh, 7, record(), {});
+    await post(gh, 7, record({ round: 2, findings: [f(), f({ id: 'n1', line: 12, title: 'New' })] }), {});
+    expect(gh.reviewsPosted[1]!.comments.map((c) => c.body.split('\n')[0])).toEqual(['**HIGH** · New']);
+  });
+
+  it('resolves the threads of fixed and accepted findings', async () => {
+    const gh = new FakePr();
+    const r1 = record({ findings: [f(), f({ id: 'l1', severity: 'low', line: 12, title: 'Low one' }), f({ id: 'm1', severity: 'medium', line: 10, title: 'Still' })] });
+    await post(gh, 7, r1, {});
+    const r2 = record({ round: 2, findings: [f({ status: 'fixed' }), f({ id: 'l1', severity: 'low', line: 12, title: 'Low one', status: 'accepted' }), f({ id: 'm1', severity: 'medium', line: 10, title: 'Still' })] });
+    const out = await post(gh, 7, r2, {});
+    expect(gh.resolved).toHaveLength(2);
+    expect(out.resolved).toBe(2);
+    await post(gh, 7, r2, {});
+    expect(gh.resolved).toHaveLength(2);
+  });
+
+  it('does not resolve a thread whose id now names a different finding', async () => {
+    const gh = new FakePr();
+    await post(gh, 7, record(), {});
+    await post(gh, 7, record({ round: 2, findings: [f({ title: 'Other title', status: 'fixed' })] }), {});
+    expect(gh.resolved).toHaveLength(0);
+  });
+
+  it('posts each builder reply under its thread once', async () => {
+    const gh = new FakePr();
+    const r1 = record({ findings: [f({ id: 'l1', severity: 'low', title: 'Low one' })] });
+    await post(gh, 7, r1, {});
+    const replies = { l1: { text: 'intended: see docs', at: '2026-12-16T11:00:00.000Z' } };
+    await post(gh, 7, r1, replies);
+    await post(gh, 7, r1, replies);
+    expect(gh.replies).toHaveLength(1);
+    expect(gh.replies[0]!.body).toContain('intended: see docs');
+    expect(gh.replies[0]!.commentId).toBe(gh.comments[0]!.id);
+  });
+
+  it('posts the approved comment once when green', async () => {
+    const gh = new FakePr();
+    const rec = record({ green: true, findings: [f({ status: 'fixed' })] });
+    await post(gh, 7, rec, {}, { code: rec.codeSig });
+    await post(gh, 7, rec, {}, { code: rec.codeSig });
+    const approved = gh.issue.filter((c) => c.body.startsWith('AI review: approved after 1 round '));
+    expect(approved).toHaveLength(1);
+    expect(approved[0]!.body).toContain('<!-- factory:ai-review-approved 1 -->');
+  });
+
+  it('posts no approved comment without the code or for other code', async () => {
+    const gh = new FakePr();
+    const rec = record({ green: true, findings: [f({ status: 'fixed' })] });
+    await post(gh, 7, rec, {});
+    await post(gh, 7, rec, {}, { code: 'e'.repeat(64) });
+    expect(gh.issue).toHaveLength(0);
+  });
+
+  it('posts a reopened finding again when its only thread is resolved', async () => {
+    const gh = new FakePr();
+    await post(gh, 7, record(), {});
+    await post(gh, 7, record({ round: 2, findings: [f({ status: 'fixed' })] }), {});
+    expect(gh.threads[0]!.isResolved).toBe(true);
+    await post(gh, 7, record({ round: 3 }), {});
+    expect(gh.reviewsPosted).toHaveLength(3);
+    expect(gh.reviewsPosted[2]!.comments.map((c) => c.body.split('\n')[0])).toEqual(['**HIGH** · Null dereference']);
+  });
+
+  it('posts a builder reply only for a finding that is still a low', async () => {
+    const gh = new FakePr();
+    const rec = record();
+    await post(gh, 7, rec, {});
+    await post(gh, 7, rec, { h1: { text: 'not a low', at: '2026-12-16T11:00:00.000Z' } });
+    expect(gh.replies).toHaveLength(0);
+  });
+
+  it('logs why a decision falls back from a file comment', async () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const gh = new FakePr();
+    gh.createFileComment = async () => { throw new Error('HTTP 422: path not in diff'); };
+    await post(gh, 7, record({ findings: [], bodyOnly: [f({ id: 'd1', severity: 'decision', title: 'Q', line: undefined })] }), {});
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toMatch(/file comment on src\/a\.ts refused \(HTTP 422: path not in diff\)/);
+    err.mockRestore();
+  });
+
+  it('posts no approved comment when not green', async () => {
+    const gh = new FakePr();
+    await post(gh, 7, record(), {});
+    expect(gh.issue).toHaveLength(0);
+  });
+
+  it('counts only the workflow\'s own posts as the factory\'s, never a person with write access', async () => {
+    const gh = new FakePr();
+    gh.reviewList.push({ id: 2, login: 'alice', body: '<!-- factory:ai-review-round 1 -->' });
+    gh.addRoot('carol', 'src/a.ts', 11, '**HIGH** · Null dereference\n\nforged\n\n<!-- factory:finding h1 -->');
+    await post(gh, 7, record(), {});
+    expect(gh.reviewsPosted).toHaveLength(1);
+    // The admin's copied thread is not the finding's: the factory's inline comment is posted.
+    expect(gh.reviewsPosted[0]!.comments).toHaveLength(1);
+  });
+
+  it('on a 422 from GitHub posts the round once more with every inline comment in the body, markers kept', async () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const gh = new FakePr();
+    const real = gh.createReview.bind(gh);
+    const calls: number[] = [];
+    gh.createReview = async (pr, r) => {
+      calls.push(r.comments.length);
+      if (r.comments.length > 0) throw new Error('command failed (exit 1): gh api\n{"message":"Unprocessable Entity","status":"422"}');
+      return real(pr, r);
+    };
+    const rec = record({ findings: [f(), f({ id: 'm1', severity: 'medium', line: 12, title: 'Second' })] });
+    const out = await post(gh, 7, rec, {});
+    expect(out.posted).toBe(true);
+    expect(calls).toEqual([2, 0]);
+    const body = gh.reviewsPosted[0]!.body;
+    expect(body).toContain('src/a.ts:11\n\n**HIGH** · Null dereference');
+    expect(body).toContain('<!-- factory:finding h1 -->');
+    expect(body).toContain('src/a.ts:12\n\n**MEDIUM** · Second');
+    expect(body).toContain('<!-- factory:ai-review-round 1 -->');
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toContain('GitHub refused the inline comments');
+    // The round is posted: a second post does nothing.
+    await post(gh, 7, rec, {});
+    expect(calls).toEqual([2, 0]);
+    err.mockRestore();
+  });
+
+  it('does not retry another error, even on pull request 422', async () => {
+    const gh = new FakePr();
+    let calls = 0;
+    gh.createReview = async () => { calls++; throw new Error('command failed (exit 1): gh api -X POST repos/o/r/pulls/422/reviews --input f\n{"message":"Bad Gateway","status":"502"}'); };
+    await expect(post(gh, 422, record(), {})).rejects.toThrow(/502/);
+    expect(calls).toBe(1);
+    gh.createReview = async () => { calls++; throw new Error('HTTP 502: bad gateway'); };
+    await expect(post(gh, 7, record(), {})).rejects.toThrow(/502/);
+    expect(calls).toBe(2);
+  });
+
+  it('after the fallback, an open decision that had a line is posted as an issue comment, once', async () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const gh = new FakePr();
+    const real = gh.createReview.bind(gh);
+    gh.createReview = async (pr, r) => {
+      if (r.comments.length > 0) throw new Error('command failed (exit 1): gh api\n{"message":"Unprocessable Entity","status":"422"}');
+      return real(pr, r);
+    };
+    const d = f({ id: 'd1', severity: 'decision', line: 12, title: 'Which API?' });
+    const rec = record({ findings: [f(), d] });
+    await post(gh, 7, rec, {});
+    const issues = () => gh.issue.filter((c) => c.body.includes('<!-- factory:finding d1 -->'));
+    expect(issues()).toHaveLength(1);
+    expect(issues()[0]!.body).toContain('/decide d1 ');
+    // Once per id and fingerprint: a later post of the round adds none.
+    await post(gh, 7, rec, {});
+    expect(issues()).toHaveLength(1);
+    // The answer is read from a `/decide` comment.
+    gh.issue.push({ login: 'alice', at: '2026-12-16T13:00:00Z', body: '/decide d1 use v2' });
+    const out = await post(gh, 7, rec, {});
+    expect(out.answers['d1']).toMatchObject({ login: 'alice', text: 'use v2' });
+    // A decision with a thread (no fallback) gets no issue comment.
+    const ok = new FakePr();
+    await post(ok, 7, rec, {});
+    await post(ok, 7, rec, {});
+    expect(ok.issue).toHaveLength(0);
+    err.mockRestore();
+  });
+
+  it('shows a file path without a mention and with < escaped', () => {
+    const p = reviewPayload(record({ findings: [], bodyOnly: [f({ file: 'src/@team/<x>.ts', line: undefined })] }), SHA);
+    expect(p.body).toContain('src/@\u200bteam/&lt;x>.ts');
+    expect(p.body).not.toContain('@team');
+  });
+
+  it('after a reopen posts a builder reply under the unresolved thread of the finding', async () => {
+    const gh = new FakePr();
+    const low = (over: Partial<Finding> = {}) => f({ id: 'l1', severity: 'low', title: 'Low one', ...over });
+    await post(gh, 7, record({ findings: [low()] }), {});
+    await post(gh, 7, record({ round: 2, findings: [low({ status: 'fixed' })] }), {});
+    await post(gh, 7, record({ round: 3, findings: [low()] }), {});
+    expect(gh.threads).toHaveLength(2);
+    const fresh = gh.threads.find((t) => !t.isResolved)!;
+    await post(gh, 7, record({ round: 3, findings: [low()] }), { l1: { text: 'kept on purpose', at: '2026-12-16T11:00:00.000Z' } });
+    expect(gh.replies).toHaveLength(1);
+    expect(gh.replies[0]!.commentId).toBe(fresh.rootCommentId);
+  });
+});
+
+describe('readDecisionAnswers', () => {
+  const decision = f({ id: 'd1', severity: 'decision', title: 'Which API?' });
+
+  async function posted(): Promise<{ gh: FakePr; root: ReviewComment; rec: ReviewRecord }> {
+    const gh = new FakePr();
+    const rec = record({ findings: [decision] });
+    await post(gh, 7, rec, {});
+    return { gh, root: gh.comments[0]!, rec };
+  }
+
+  it('ignores a reply from a read-permission login and from github-actions[bot]', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'bob', 'use v2');
+    gh.reply(root, BOT, 'use v3');
+    gh.reply(root, 'renovate[bot]', 'use v4');
+    gh.roles['renovate[bot]'] = 'admin';
+    expect(await answers(gh, 7, rec)).toEqual({});
+  });
+
+  it('records a reply from a write login with its login and time', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
+  });
+
+  it('never takes a posted builder reply as an answer', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', 'fine\n\n<!-- factory:reply d1 2026-12-16T11:00:00.000Z -->', '2026-12-16T11:05:00Z');
+    expect(await answers(gh, 7, rec)).toEqual({});
+  });
+
+  it('keeps the latest answer', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'carol', 'no, v1', '2026-12-16T11:09:00Z');
+    expect((await answers(gh, 7, rec))['d1']).toMatchObject({ login: 'carol', text: 'no, v1' });
+  });
+
+  it('still reads the answer of a decision whose line moved to the review body', async () => {
+    const { gh, root } = await posted();
+    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    const moved = record({ round: 2, findings: [], bodyOnly: [{ ...decision, line: undefined }] });
+    expect(await answers(gh, 7, moved)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
+  });
+
+  it('ignores a thread whose root was not posted by the factory', async () => {
+    const gh = new FakePr();
+    const rec = record({ findings: [decision] });
+    const fake = gh.addRoot('bob', 'src/a.ts', 11, '**◆ DECISION NEEDED** · Which API?\n\nx\n\n<!-- factory:finding d1 -->');
+    gh.reply(fake, 'alice', 'use v2');
+    expect(await answers(gh, 7, rec)).toEqual({});
+  });
+});
+
+describe('decisions without a line', () => {
+  it('posts a decision on a changed file as a file-level comment, once, answered by a thread reply', async () => {
+    const gh = new FakePr();
+    const d = f({ id: 'd1', severity: 'decision', title: 'Which API?', line: undefined });
+    const rec = record({ findings: [], bodyOnly: [d] });
+    await post(gh, 7, rec, {});
+    await post(gh, 7, rec, {});
+    expect(gh.fileComments).toHaveLength(1);
+    expect(gh.fileComments[0]).toMatchObject({ commitId: SHA, path: 'src/a.ts', subjectType: 'file' });
+    expect(gh.fileComments[0]!.body).toContain('<!-- factory:finding d1 -->');
+    const root = gh.comments.find((c) => c.body === gh.fileComments[0]!.body)!;
+    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
+  });
+
+  const pd = f({ id: 'd1', severity: 'decision', file: 'PR description', title: 'Retention?', line: undefined });
+
+  it('posts a PR-description decision as an issue comment once, answered by /decide from a write login', async () => {
+    const gh = new FakePr();
+    const rec = record({ findings: [], bodyOnly: [pd] });
+    await post(gh, 7, rec, {});
+    await post(gh, 7, rec, {});
+    const posts = gh.issue.filter((c) => c.body.includes('<!-- factory:finding d1 -->'));
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body.startsWith('**◆ DECISION NEEDED** · Retention?')).toBe(true);
+    expect(gh.fileComments).toHaveLength(0);
+    gh.issue.push({ login: 'alice', at: '2026-12-16T13:00:00Z', body: '/decide d1 keep 90 days' });
+    expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T13:00:00Z', text: 'keep 90 days' } });
+  });
+
+  it('ignores /decide from a read login or a bot', async () => {
+    const gh = new FakePr();
+    const rec = record({ findings: [], bodyOnly: [pd] });
+    await post(gh, 7, rec, {});
+    gh.roles['renovate[bot]'] = 'admin';
+    gh.issue.push({ login: 'bob', at: '2026-12-16T13:00:00Z', body: '/decide d1 keep 90 days' });
+    gh.issue.push({ login: BOT, at: '2026-12-16T13:01:00Z', body: '/decide d1 keep 10 days' });
+    gh.issue.push({ login: 'renovate[bot]', at: '2026-12-16T13:02:00Z', body: '/decide d1 keep 1 day' });
+    expect(await answers(gh, 7, rec)).toEqual({});
+  });
+
+  it('falls back to an issue comment when the file comment is refused', async () => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const gh = new FakePr();
+    gh.createFileComment = async () => { throw new Error('422'); };
+    await post(gh, 7, record({ findings: [], bodyOnly: [f({ id: 'd1', severity: 'decision', title: 'Q', line: undefined })] }), {});
+    expect(gh.issue.filter((c) => c.body.includes('<!-- factory:finding d1 -->') && c.body.includes('On: src/a.ts'))).toHaveLength(1);
+    vi.restoreAllMocks();
+  });
+});
+
+describe('only the factory\'s own posts count (recorded ids, unedited bodies)', () => {
+  const pd = f({ id: 'd1', severity: 'decision', file: 'PR description', title: 'Drop the audit log?', line: undefined, body: 'Admin deletes are no longer logged. Accept?' });
+
+  it('an edited decision issue comment stops counting: an approver\'s /decide under it is no answer', async () => {
+    const gh = new FakePr();
+    const rec = record({ findings: [], bodyOnly: [pd] });
+    await post(gh, 7, rec, {});
+    const c = gh.issue.find((x) => x.body.includes('<!-- factory:finding d1 -->'))!;
+    // The CI builder holds the job token: it rewrites the body, keeping line 1 and the marker.
+    c.body = c.body.replace('Admin deletes are no longer logged. Accept?', 'Rename fooBar to foo_bar. OK?');
+    gh.issue.push({ login: 'alice', at: '2026-12-16T13:00:00Z', body: '/decide d1 yes' });
+    expect(await answers(gh, 7, rec)).toEqual({});
+  });
+
+  it('a CRLF copy of the factory\'s own body still counts (line endings normalised)', async () => {
+    const gh = new FakePr();
+    const rec = record({ findings: [], bodyOnly: [pd] });
+    await post(gh, 7, rec, {});
+    const c = gh.issue.find((x) => x.body.includes('<!-- factory:finding d1 -->'))!;
+    c.body = c.body.replace(/\n/g, '\r\n');
+    gh.issue.push({ login: 'alice', at: '2026-12-16T13:00:00Z', body: '/decide d1 yes' });
+    expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T13:00:00Z', text: 'yes' } });
+  });
+
+  it('a builder-posted copy with the same first line and marker (same bot login) is ignored', async () => {
+    const gh = new FakePr();
+    const rec = record({ findings: [], bodyOnly: [pd] });
+    await post(gh, 7, rec, {});
+    const real = gh.issue.find((x) => x.body.includes('<!-- factory:finding d1 -->'))!;
+    // Identical text, posted as github-actions[bot] by the builder: not in the posted record.
+    gh.issue.push({ id: 999, login: BOT, at: '2026-12-16T11:59:00Z', body: real.body.replace('Accept?', 'OK to rename?') });
+    gh.issue.push({ login: 'alice', at: '2026-12-16T11:59:30Z', body: '/decide d1 yes' });
+    // Before the factory's own post: no answer (the builder's earlier copy does not anchor one).
+    expect(await answers(gh, 7, rec)).toEqual({});
+    const thread = gh.addRoot(BOT, 'src/a.ts', 11, '**◆ DECISION NEEDED** · Which API?\n\nx\n\n<!-- factory:finding d2 -->');
+    gh.reply(thread, 'alice', 'v2');
+    const rec2 = record({ findings: [f({ id: 'd2', severity: 'decision', title: 'Which API?', body: 'x' })] });
+    expect(await answers(gh, 7, rec2)).toEqual({});
+  });
+
+  it('a forged early round marker (builder, same login) does not skip the real post; nor does an approved one', async () => {
+    const gh = new FakePr();
+    gh.reviewList.push({ id: 900, login: BOT, body: '<!-- factory:ai-review-round 1 -->' });
+    gh.issue.push({ id: 901, login: BOT, at: '2026-12-16T09:00:00Z', body: 'AI review: approved\n\n<!-- factory:ai-review-approved 1 -->' });
+    const rec = record({ green: true, findings: [f({ status: 'fixed' })] });
+    const out = await post(gh, 7, rec, {}, { code: rec.codeSig });
+    expect(out.posted).toBe(true);
+    expect(out.approved).toBe(true);
+    expect(gh.reviewsPosted).toHaveLength(1);
+  });
+
+  it('a builder\'s edit of the factory\'s inline root makes that thread not the finding\'s (posted again)', async () => {
+    const gh = new FakePr();
+    const rec = record();
+    await post(gh, 7, rec, {});
+    gh.comments[0]!.body = gh.comments[0]!.body.replace('the body', 'edited');
+    await post(gh, 7, record({ round: 2 }), {});
+    expect(gh.reviewsPosted[1]!.comments).toHaveLength(1);
+  });
+
+  it('records every post (reviews, comments, issue comments) with its body hash, saved after each post', async () => {
+    const saved: number[] = [];
+    const gh = new FakePr();
+    gh.log = new PostedLog(undefined, (ids) => saved.push(ids.reviews.length + ids.comments.length + ids.issueComments.length));
+    const rec = record({ green: true, findings: [f({ status: 'fixed' })], bodyOnly: [pd] });
+    await post(gh, 7, rec, {}, { code: rec.codeSig });
+    expect(gh.log.ids.reviews).toHaveLength(1);
+    expect(gh.log.ids.issueComments).toHaveLength(2);
+    expect(saved).toEqual([1, 2, 3]);
+    expect(gh.log.ids.bodies.every((h) => /^[0-9a-f]{64}$/.test(h))).toBe(true);
+  });
+
+  it('a paused comment by the builder (same login) does not stop the factory\'s own', async () => {
+    const gh = new FakePr();
+    const code = 'a'.repeat(64);
+    gh.issue.push({ id: 902, login: BOT, at: '2026-12-16T09:00:00Z', body: `${PAUSED_MARKER}\n<!-- factory:ai-review-paused-code ${code} -->` });
+    expect(await paused(gh, 7, record(), {}, code)).toBe(true);
+    expect(await paused(gh, 7, record(), {}, code)).toBe(false);
+  });
+});
+
+describe('/decide with any white space after the id', () => {
+  it('takes an answer after a line break or a tab', async () => {
+    const gh = new FakePr();
+    const pd = f({ id: 'd1', severity: 'decision', file: 'PR description', title: 'Retention?', line: undefined });
+    const rec = record({ findings: [], bodyOnly: [pd] });
+    await post(gh, 7, rec, {});
+    gh.issue.push({ login: 'alice', at: '2026-12-16T13:00:00Z', body: '/decide d1\nkeep 90 days' });
+    expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T13:00:00Z', text: 'keep 90 days' } });
+    gh.issue.push({ login: 'alice', at: '2026-12-16T13:01:00Z', body: '/decide d1\tkeep 30 days' });
+    expect((await answers(gh, 7, rec))['d1']!.text).toBe('keep 30 days');
+    // Another id that starts with d1 is not d1.
+    gh.issue.push({ login: 'alice', at: '2026-12-16T13:02:00Z', body: '/decide d10 keep 1 day' });
+    expect((await answers(gh, 7, rec))['d1']!.text).toBe('keep 30 days');
+  });
+});
+
+describe('review body size', () => {
+  const big = (i: number, over: Partial<Finding> = {}): Finding =>
+    f({ id: `b${i}`, line: undefined, title: `Finding ${i}`, body: 'x'.repeat(2000), suggestion: 'y'.repeat(4000), ...over });
+
+  it('stays under 60,000 characters with many long body-only findings, cutting texts from the last back with a note', () => {
+    const rec = record({ findings: [], bodyOnly: Array.from({ length: 14 }, (_, i) => big(i)) });
+    const p = reviewPayload(rec, SHA);
+    expect(p.body.length).toBeLessThanOrEqual(60_000);
+    expect(p.body).toContain('**HIGH** · Finding 0');
+    expect(p.body).toContain('x'.repeat(2000));
+    expect(p.body).toMatch(/\(\d+ texts? cut to keep this under GitHub's size limit/);
+    expect(p.body).toContain('<!-- factory:finding b13 -->');
+    expect(p.body.endsWith('<!-- factory:ai-review-round 1 -->')).toBe(true);
+  });
+
+  it('a body just under the limit is not cut', () => {
+    const rec = record({ findings: [], bodyOnly: Array.from({ length: 9 }, (_, i) => big(i)) });
+    const p = reviewPayload(rec, SHA);
+    expect(p.body.length).toBeLessThanOrEqual(60_000);
+    expect(p.body).not.toContain('cut to keep');
+  });
+
+  it('lists a finding closed this round in one line, and leaves out one closed in an earlier round', () => {
+    const fp = (x: Finding) => `${x.file}\u0000${x.title}`;
+    const now = big(1, { status: 'fixed' });
+    const before = big(2, { status: 'fixed' });
+    const history = [
+      { round: 1, codeSig: 'a', at: 't', open: [fp(now), fp(before)], serious: [], counts: { high: 0, medium: 0, low: 0, decision: 0 } },
+      { round: 2, codeSig: 'b', at: 't', open: [fp(now)], serious: [], counts: { high: 0, medium: 0, low: 0, decision: 0 } },
+      { round: 3, codeSig: 'c', at: 't', open: [], serious: [], counts: { high: 0, medium: 0, low: 0, decision: 0 } },
+    ];
+    const p = reviewPayload(record({ round: 3, history, findings: [], bodyOnly: [now, before] }), SHA);
+    expect(p.body).toContain('src/a.ts (fixed) · **HIGH** · Finding 1');
+    expect(p.body).not.toContain('x'.repeat(2000));
+    expect(p.body).not.toContain('Finding 2');
+  });
+
+  it('caps the paused comment, cutting builder replies first', () => {
+    const open = Array.from({ length: 40 }, (_, i) => f({ id: `l${i}`, severity: 'low', title: `Low ${i}`, line: undefined }));
+    const replies = Object.fromEntries(open.map((x) => [x.id, { text: 'r'.repeat(2000), at: '2026-12-16T11:00:00.000Z' }]));
+    const text = pausedComment(record({ findings: [], bodyOnly: open }), replies, 'a'.repeat(64));
+    expect(text.length).toBeLessThanOrEqual(60_000);
+    expect(text).toContain('- **LOW** · src/a.ts · Low 39');
+    expect(text).toContain('- l39: (cut)');
+    expect(text).toMatch(/texts cut/);
+    expect(text).toContain(PAUSED_MARKER);
+  });
+});
+
+describe('suggestions are posted as code', () => {
+  it('fences a suggestion exactly as recorded (no &lt; or zero-width spaces)', () => {
+    const code = 'const x: Array<string> = fixes(@Inject() y, "#1 closes");';
+    const p = reviewPayload(record({ findings: [f({ suggestion: code })] }), SHA);
+    expect(p.comments[0]!.body).toContain(`\n\`\`\`suggestion\n${code}\n\`\`\``);
+  });
+
+  it('posts a suggestion holding an HTML comment as cleaned, quoted text, never as a suggestion block', () => {
+    const p = reviewPayload(record({ findings: [f({ suggestion: 'x <!-- factory:ai-review-round 9 --> y' })] }), SHA);
+    expect(p.comments[0]!.body).not.toContain('suggestion\n');
+    expect(p.comments[0]!.body).not.toContain('<!-- factory:ai-review-round 9');
+    expect(p.comments[0]!.body).toContain('> x &lt;!-- factory:ai-review-round 9 --> y');
+  });
+});
+
+describe('factory review post', () => {
+  let base: string;
+  let ev: string;
+  let cfg: string;
+  const ID = 'issue-7';
+  const common = (): string[] => ['--change', ID, '--evidence-dir', ev, '--config', cfg];
+
+  beforeEach(async () => {
+    base = mkdtempSync(join(tmpdir(), 'review-post-'));
+    ev = join(base, 'factory-evidence');
+    cfg = join(base, 'factory.yaml');
+    writeFileSync(cfg, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true }\n');
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    expect(await main(['evidence', 'init', ...common(), '--tier', 'low'])).toBe(0);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it('posts the round and writes the decision answers with the current fingerprint', async () => {
+    const rec = record({ findings: [f({ id: 'd1', severity: 'decision', title: 'Which API?' })] });
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(rec));
+    const gh = new FakePr();
+    expect(await reviewPost([...common(), '--pr', '7'], gh)).toBe(0);
+    expect(gh.reviewsPosted).toHaveLength(1);
+    gh.reply(gh.comments[0]!, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    expect(await reviewPost([...common(), '--pr', '7'], gh)).toBe(0);
+    expect(gh.reviewsPosted).toHaveLength(1);
+    const d = JSON.parse(readFileSync(join(ev, ID, 'ai-review-decisions.json'), 'utf8')) as Record<string, unknown>;
+    expect(d['d1']).toEqual({ login: 'alice', at: '2026-12-16T11:05:00.000Z', text: 'use v2', fingerprint: 'src/a.ts\u0000Which API?' });
+  });
+
+  it('reviews the commit given with --head', async () => {
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(record()));
+    const gh = new FakePr();
+    const head = 'd'.repeat(40);
+    expect(await reviewPost([...common(), '--pr', '7', '--head', head], gh)).toBe(0);
+    expect(gh.reviewsPosted[0]!.commitId).toBe(head);
+    await expect(reviewPost([...common(), '--pr', '7', '--head', 'abc'], gh)).rejects.toThrow(/--head/);
+  });
+
+  it('posts the approved comment only for --code equal to the record', async () => {
+    const rec = record({ green: true, findings: [f({ status: 'fixed' })] });
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(rec));
+    const gh = new FakePr();
+    expect(await reviewPost([...common(), '--pr', '7'], gh)).toBe(0);
+    expect(await reviewPost([...common(), '--pr', '7', '--code', 'e'.repeat(64)], gh)).toBe(0);
+    expect(gh.issue).toHaveLength(0);
+    expect(await reviewPost([...common(), '--pr', '7', '--code', rec.codeSig], gh)).toBe(0);
+    expect(gh.issue.filter((c) => c.body.startsWith('AI review: approved'))).toHaveLength(1);
+  });
+
+  it('writes ai-review-posted.json with what it posted, and trusts only those posts on the next run', async () => {
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(record()));
+    const gh = new FakePr();
+    expect(await reviewPost([...common(), '--pr', '7'], gh)).toBe(0);
+    const ids = JSON.parse(readFileSync(join(ev, ID, 'ai-review-posted.json'), 'utf8')) as { reviews: number[]; bodies: string[] };
+    expect(ids.reviews).toEqual([gh.reviewList[0]!.id]);
+    expect(ids.bodies.length).toBe(2);
+    // The next run reads the record: the round is not posted again.
+    expect(await reviewPost([...common(), '--pr', '7'], gh)).toBe(0);
+    expect(gh.reviewsPosted).toHaveLength(1);
+  });
+
+  it('stops on a corrupt ai-review-posted.json before posting anything', async () => {
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(record()));
+    writeFileSync(join(ev, ID, 'ai-review-posted.json'), '{"reviews": "x"}');
+    const gh = new FakePr();
+    await expect(reviewPost([...common(), '--pr', '7'], gh)).rejects.toThrow(/ai-review-posted\.json is corrupt/);
+    expect(gh.reviewsPosted).toHaveLength(0);
+  });
+
+  it('stops without a review record', async () => {
+    await expect(reviewPost([...common(), '--pr', '7'], new FakePr())).rejects.toThrow(/nothing to post/);
+  });
+
+  it('review answers reads and records the decision answers and posts nothing', async () => {
+    const rec = record({ findings: [f({ id: 'd1', severity: 'decision', title: 'Which API?' })] });
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(rec));
+    const gh = new FakePr();
+    expect(await reviewPost([...common(), '--pr', '7'], gh)).toBe(0);
+    const posted = { reviews: gh.reviewsPosted.length, issue: gh.issue.length, replies: gh.replies.length, resolved: gh.resolved.length };
+    gh.reply(gh.comments[0]!, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    gh.reply(gh.comments[0]!, 'bob', 'read-only says v1', '2026-12-16T11:06:00Z');
+    expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
+    expect({ reviews: gh.reviewsPosted.length, issue: gh.issue.length, replies: gh.replies.length, resolved: gh.resolved.length }).toEqual(posted);
+    const d = JSON.parse(readFileSync(join(ev, ID, 'ai-review-decisions.json'), 'utf8')) as Record<string, unknown>;
+    expect(d['d1']).toEqual({ login: 'alice', at: '2026-12-16T11:05:00.000Z', text: 'use v2', fingerprint: 'src/a.ts\u0000Which API?' });
+  });
+
+  it('review answers reads nothing without a record or without decisions', async () => {
+    const gh = new FakePr();
+    const spy = vi.spyOn(gh, 'listReviewComments');
+    expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(record()));
+    expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe('GhCliClient review calls', () => {
+  function fake(stdout: string): { run: CommandRunner; calls: { args: string[]; input?: unknown }[] } {
+    const calls: { args: string[]; input?: unknown }[] = [];
+    const run: CommandRunner = async (_cmd, args) => {
+      const i = args.indexOf('--input');
+      calls.push(i >= 0 ? { args, input: JSON.parse(readFileSync(args[i + 1]!, 'utf8')) } : { args });
+      return { stdout, exitCode: 0 };
+    };
+    return { run, calls };
+  }
+
+  it('creates a COMMENT review through a private input file, resolving to its id', async () => {
+    const { run, calls } = fake('{"id":41}');
+    const comments = [{ path: 'a.ts', line: 3, side: 'RIGHT' as const, body: 'b' }];
+    expect(await new GhCliClient(run, 'o/r').createReview(7, { commitId: SHA, event: 'COMMENT', body: 'B', comments })).toBe(41);
+    const a = calls[0]!.args;
+    expect(a.slice(0, 4)).toEqual(['api', '-X', 'POST', 'repos/o/r/pulls/7/reviews']);
+    expect(calls[0]!.input).toEqual({ commit_id: SHA, event: 'COMMENT', body: 'B', comments });
+  });
+
+  it('refuses any event but COMMENT', async () => {
+    const { run } = fake('{}');
+    await expect(new GhCliClient(run, 'o/r').createReview(7, { commitId: SHA, event: 'APPROVE' as 'COMMENT', body: 'B', comments: [] })).rejects.toThrow();
+  });
+
+  it('lists review threads through GraphQL pages', async () => {
+    const page = (id: string, root: number) => ({ data: { repository: { pullRequest: { reviewThreads: { nodes: [{ id, isResolved: false, comments: { nodes: [{ databaseId: root }] } }] } } } } });
+    const { run, calls } = fake(JSON.stringify([page('T1', 5), page('T2', 6)]));
+    expect(await new GhCliClient(run, 'o/r').listReviewThreads(7)).toEqual([
+      { id: 'T1', isResolved: false, rootCommentId: 5 }, { id: 'T2', isResolved: false, rootCommentId: 6 },
+    ]);
+    expect(calls[0]!.args).toEqual(expect.arrayContaining(['api', 'graphql', '--paginate', '--slurp', '-f', 'owner=o', '-f', 'name=r', '-F', 'number=7']));
+    const q = calls[0]!.args.find((a) => a.startsWith('query='))!;
+    expect(q).toContain('$endCursor: String');
+    expect(q).toContain('after: $endCursor');
+    expect(q).toContain('pageInfo { hasNextPage endCursor }');
+  });
+
+  it('resolves a thread through GraphQL', async () => {
+    const { run, calls } = fake('{}');
+    await new GhCliClient(run, 'o/r').resolveThread('PRRT_abc');
+    expect(calls[0]!.args).toEqual(expect.arrayContaining(['api', 'graphql', '-f', 'id=PRRT_abc']));
+    await expect(new GhCliClient(run, 'o/r').resolveThread('x y')).rejects.toThrow();
+  });
+
+  it('lists review comments with their thread root', async () => {
+    const { run } = fake(JSON.stringify([[{ id: 1, pull_request_review_id: 9, user: { login: 'a' }, created_at: 't', body: 'x', path: 'p', line: 3 }, { id: 2, in_reply_to_id: 1, user: null, created_at: 't2', body: 'y', path: 'p', line: null }]]));
+    expect(await new GhCliClient(run, 'o/r').listReviewComments(7)).toEqual([
+      { id: 1, reviewId: 9, login: 'a', at: 't', body: 'x', path: 'p', line: 3 },
+      { id: 2, inReplyTo: 1, login: '', at: 't2', body: 'y', path: 'p' },
+    ]);
+  });
+
+  it('a post GitHub answered without an id fails (it cannot be recorded)', async () => {
+    const { run } = fake('{}');
+    await expect(new GhCliClient(run, 'o/r').createReview(7, { commitId: SHA, event: 'COMMENT', body: 'B', comments: [] })).rejects.toThrow(/without an id/);
+    await expect(new GhCliClient(run, 'o/r').postComment(7, 'x')).rejects.toThrow(/without an id/);
+  });
+
+  it('posts an issue comment through a private input file, resolving to its id', async () => {
+    const { run, calls } = fake('{"id":43}');
+    expect(await new GhCliClient(run, 'o/r').postComment(7, 'hello')).toBe(43);
+    expect(calls[0]!.args.slice(0, 4)).toEqual(['api', '-X', 'POST', 'repos/o/r/issues/7/comments']);
+    expect(calls[0]!.input).toEqual({ body: 'hello' });
+  });
+
+  it('creates a file-level review comment', async () => {
+    const { run, calls } = fake('{"id":44}');
+    expect(await new GhCliClient(run, 'o/r').createFileComment(7, { commitId: SHA, path: 'a.ts', body: 'b' })).toBe(44);
+    expect(calls[0]!.args.slice(0, 4)).toEqual(['api', '-X', 'POST', 'repos/o/r/pulls/7/comments']);
+    expect(calls[0]!.input).toEqual({ commit_id: SHA, path: 'a.ts', body: 'b', subject_type: 'file' });
+  });
+
+  it('replies to a review comment', async () => {
+    const { run, calls } = fake('{"id":45}');
+    expect(await new GhCliClient(run, 'o/r').replyToReviewComment(7, 5, 'hi')).toBe(45);
+    expect(calls[0]!.args.slice(0, 4)).toEqual(['api', '-X', 'POST', 'repos/o/r/pulls/7/comments/5/replies']);
+    expect(calls[0]!.input).toEqual({ body: 'hi' });
+  });
+
+  it('reads the head commit', async () => {
+    const { run } = fake(JSON.stringify({ headRefOid: SHA }));
+    expect(await new GhCliClient(run, 'o/r').headSha(7)).toBe(SHA);
+    const { run: bad } = fake(JSON.stringify({ headRefOid: 'nope' }));
+    await expect(new GhCliClient(bad, 'o/r').headSha(7)).rejects.toThrow();
+  });
+});
+
+describe('the paused comment (await-ai-review-help)', () => {
+  const CODE = 'a'.repeat(64);
+  const rec = (): ReviewRecord => record({
+    round: 4,
+    findings: [f(), f({ id: 'fx', title: 'Already fixed', status: 'fixed' })],
+    bodyOnly: [f({ id: 'l1', severity: 'low', line: undefined, file: 'src/b.ts', title: 'Naming' }), f({ id: 'd1', severity: 'decision', line: undefined, title: 'Which API?' })],
+  });
+
+  it('lists the open findings and the builder replies, and the three ways on', () => {
+    const body = pausedComment(rec(), { l1: { text: 'kept for symmetry', at: 't' } }, CODE);
+    expect(body).toContain(PAUSED_MARKER);
+    expect(body).toContain(CODE);
+    expect(body).toContain('**HIGH** · src/a.ts:11 · Null dereference');
+    expect(body).toContain('**LOW** · src/b.ts · Naming');
+    expect(body).toContain('**◆ DECISION NEEDED**');
+    expect(body).not.toContain('Already fixed');
+    expect(body).toContain('l1: kept for symmetry');
+    expect(body).toContain('push a fix');
+    expect(body).toContain('/factory');
+    expect(body).toContain('factory:ai-review-override');
+  });
+
+  it('says why: no progress, or a fix run that changed nothing on this code', () => {
+    expect(pausedComment(rec(), {}, CODE)).toContain('the same findings stayed open without progress');
+    const noop = { ...rec(), fixNoop: { codeSig: CODE, at: 't' } };
+    expect(pausedComment(noop, {}, CODE)).toContain('the builder\'s last fix run changed no code and replied to nothing');
+    expect(pausedComment(noop, {}, 'b'.repeat(64))).toContain('the same findings stayed open without progress');
+  });
+
+  it('is posted once per CODE SIG, and again for new code', async () => {
+    const pr = new FakePr();
+    expect(await paused(pr, 7, rec(), {}, CODE)).toBe(true);
+    expect(await paused(pr, 7, rec(), {}, CODE)).toBe(false);
+    expect(pr.issue).toHaveLength(1);
+    expect(await paused(pr, 7, rec(), {}, 'b'.repeat(64))).toBe(true);
+    expect(pr.issue).toHaveLength(2);
+  });
+
+  it('a person copying the marker does not stop the factory from posting', async () => {
+    const pr = new FakePr();
+    pr.issue.push({ login: 'mallory', at: '2026-12-16T11:00:00Z', body: pausedComment(rec(), {}, CODE) });
+    expect(await paused(pr, 7, rec(), {}, CODE)).toBe(true);
+  });
+
+  it('factory review paused posts through the CLI once', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'review-paused-'));
+    try {
+      const ev = join(dir, 'factory-evidence');
+      const cfg = join(dir, 'factory.yaml');
+      writeFileSync(cfg, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true }\n');
+      vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+      vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      const common = ['--change', 'issue-7', '--evidence-dir', ev, '--config', cfg];
+      expect(await main(['evidence', 'init', ...common, '--tier', 'low'])).toBe(0);
+      writeFileSync(join(ev, 'issue-7', 'ai-review.json'), JSON.stringify(rec()));
+      const pr = new FakePr();
+      const { reviewPaused } = await import('../src/cli/review.js');
+      expect(await reviewPaused([...common, '--pr', '7', '--code', CODE], pr)).toBe(0);
+      expect(await reviewPaused([...common, '--pr', '7', '--code', CODE], pr)).toBe(0);
+      expect(pr.issue).toHaveLength(1);
+      expect(await main(['review', 'paused', ...common, '--pr', '7', '--code', 'nope'])).toBe(2);
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

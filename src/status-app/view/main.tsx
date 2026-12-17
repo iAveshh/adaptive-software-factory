@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { ChangeView } from '../change.js';
+import type { ChangeView, ReviewText } from '../change.js';
 import type { Health } from '../health.js';
 import type { PollResult } from '../store.js';
 import { isMine, sortInFlight, sortWaiting } from '../waiting.js';
@@ -31,6 +31,8 @@ export interface Model {
   focus: number | null;
   /** Each running local agent's latest line, by PR: view-only text, replaced by every poll. */
   lines: ReadonlyMap<number, string>;
+  /** Each change's AI review and comment text, by PR: view-only untrusted text, kept from the poll that last sent the change. */
+  reviewText: ReadonlyMap<number, ReviewText>;
   /** The change whose stage timeline is open on the board or the chips. */
   open: number | null;
   /** Toasts to show, one at a time: the first is on screen. */
@@ -55,7 +57,7 @@ const isView = (x: unknown): x is ChangeView => isObj(x) && typeof x['pr'] === '
 
 const blank: Model = {
   screen: 'error', repo: null, views: new Map(), gone: new Set(), order: [], mine: new Map(), login: null, reviewers: [],
-  health: null, focus: null, lines: new Map(), open: null, toasts: [], toastsShown: 0, updatedAt: null, paused: false, error: null, lost: false,
+  health: null, focus: null, lines: new Map(), reviewText: new Map(), open: null, toasts: [], toastsShown: 0, updatedAt: null, paused: false, error: null, lost: false,
 };
 
 /** Toasts that may wait behind the one on screen. */
@@ -127,7 +129,10 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
   // A removed change was merged when the figures list it among the recent merges; otherwise it was closed.
   const recent = (p.health ?? m.health)?.recent ?? [];
   const merged = (pr: number): boolean => recent.some((r) => r.pr === pr);
-  const all = [...m.toasts, ...toastsFrom(shown, p.changed, p.removed, (pr) => { const v = next.get(pr); return v !== undefined && mineOf(v); }, merged)];
+  // Who answered a decision: the newest person's comment on it in this poll's text.
+  const decider = (pr: number, key: string): string | null =>
+    (p.reviewText?.[pr]?.comments ?? []).filter((c) => c.kind === 'person' && c.findingKey === key).at(-1)?.author || null;
+  const all = [...m.toasts, ...toastsFrom(shown, p.changed, p.removed, (pr) => { const v = next.get(pr); return v !== undefined && mineOf(v); }, merged, decider)];
   // At most MAX_PENDING wait behind the one on screen; a burst (say, after a reconnect) drops its oldest.
   const toasts = all.length <= MAX_PENDING + 1 ? all : m.toasts.length > 0 ? [all[0]!, ...all.slice(-MAX_PENDING)] : all.slice(-(MAX_PENDING + 1));
   const views = new Map(m.views);
@@ -153,7 +158,15 @@ export function applyPoll(m: Model, p: PollResult, full: boolean): Model {
   const anyView = [...views.values()][0];
   const repo = m.repo ?? (anyView === undefined ? null : repoOf(anyView.url));
   const lines = new Map(Object.entries(p.lines ?? {}).map(([pr, line]) => [Number(pr), line]));
-  return { ...m, screen, repo, views, gone, mine, health, order, lines, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
+  // A changed change brings its whole text (none when it has no entry); a removed one takes its text away.
+  const reviewText = new Map(full ? [] : m.reviewText);
+  for (const v of p.changed) {
+    const text = p.reviewText?.[v.pr];
+    if (text === undefined) reviewText.delete(v.pr);
+    else reviewText.set(v.pr, text);
+  }
+  for (const pr of p.removed) reviewText.delete(pr);
+  return { ...m, screen, repo, views, gone, mine, health, order, lines, reviewText, toasts, updatedAt: p.updatedAt, paused: p.paused, error: p.error, lost: false };
 }
 
 /** The screen's list without changes that left it, in the order they came (the board sorts it itself). */
@@ -207,24 +220,30 @@ function App(p: { model: Model | null; on: Actions }) {
   let body = null;
   if (m.screen === 'board') {
     // The board draws its own header, with live counts.
-    body = <Board repo={m.repo} health={m.health} list={listed(m)} open={m.open} lines={m.lines} now={now} onToggle={p.on.toggle} />;
+    body = <Board repo={m.repo} health={m.health} list={listed(m)} open={m.open} lines={m.lines} reviewText={m.reviewText} now={now} onToggle={p.on.toggle} />;
   } else if (m.screen === 'waiting' || m.screen === 'in-flight') {
     // The view objects themselves go to the chips (not copies).
     const items = chipItems(m, now);
     const working = items.filter(({ v }) => rowStatus(v).tone === 'b').length;
     const yours = items.filter(({ v, mine }) => mine && rowStatus(v).tone === 'y').length;
+    // With the AI reviewer on: the changes in review, and the decisions that wait on you.
+    const ai = items.some(({ v }) => v.aiReview === true);
+    const reviewing = items.filter(({ v }) => rowStatus(v).tone === 'p').length;
+    const decisions = items.filter(({ v, mine }) => mine && rowStatus(v).tone === 'o').length;
     head = (
       <Header title={m.screen === 'waiting' ? 'Waiting on people' : 'In flight'} meta={m.repo ?? undefined}>
         <Pill id="working" tone="b" n={working} label="working" />
         <Pill id="waiting" tone="y" n={yours} label="waiting on you" />
+        {ai ? <Pill id="review" tone="p" n={reviewing} label="in review" /> : null}
+        {ai ? <Pill id="decision" tone="o" n={decisions} label={decisions === 1 ? 'decision for you' : 'decisions for you'} /> : null}
       </Header>
     );
     body = (
-      <Chips items={items} open={m.open} lines={m.lines} medianMs={m.health?.medianStageMs ?? null} waitingOnly={m.screen === 'waiting'} now={now} onToggle={p.on.toggle} onBoard={p.on.board} />
+      <Chips items={items} open={m.open} lines={m.lines} reviewText={m.reviewText} medianMs={m.health?.medianStageMs ?? null} waitingOnly={m.screen === 'waiting'} now={now} onToggle={p.on.toggle} onBoard={p.on.board} />
     );
   } else if (m.screen === 'change' && m.focus !== null) {
     const v = m.views.get(m.focus);
-    if (v !== undefined) body = <ChangeScreen v={v} gone={m.gone.has(m.focus)} line={m.lines.get(m.focus)} medianMs={m.health?.medianStageMs ?? null} now={now} />;
+    if (v !== undefined) body = <ChangeScreen v={v} gone={m.gone.has(m.focus)} line={m.lines.get(m.focus)} text={m.reviewText.get(m.focus)} medianMs={m.health?.medianStageMs ?? null} now={now} />;
   }
   return (
     <div class="app" data-live={now === start ? undefined : ''}>

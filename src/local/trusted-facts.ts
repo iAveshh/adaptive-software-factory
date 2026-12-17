@@ -18,7 +18,16 @@ import { deriveFacts } from '../gates/facts.js';
 export type Git = (args: string[]) => Promise<string>;
 
 /** The factory record files (the workflow's RECORD_NAMES): excluded from the CODE SIG. */
-export const RECORD_NAMES: readonly string[] = ['meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json', 'deploy.json', 'pr.md'];
+export const RECORD_NAMES: readonly string[] = [
+  'meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json',
+  'deploy.json', 'pr.md', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json', 'review-findings.json', 'review-e2e.md', 'review-e2e.json', 'review-e2e-log.jsonl',
+  'review-replies-input.json', 'review-fix-empty.json',
+];
+/**
+ * Record file names given as patterns, after RECORD_NAMES in the workflow's list (extended regular expressions that
+ * grep -E and JavaScript read alike): the reviewer's e2e screenshots. Also excluded from the CODE SIG.
+ */
+export const RECORD_PATTERNS: readonly string[] = ['review-e2e-[0-9]+\\.png'];
 
 /** codeSig cannot reproduce the shell's bytes: a path name of the commit is not UTF-8. */
 class UndecodablePaths extends Error {
@@ -31,15 +40,16 @@ const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * CODE SIG of a commit (as code_sig): sha256 hex of `git ls-tree -r -z <commit>` without the records of regular
- * non-executable files named in RECORD_NAMES directly in factory-evidence/<changeId>/. Throws when the commit is not
- * readable, and when the listing holds U+FFFD: the Git callback decodes stdout as UTF-8, so a path name that is not
- * UTF-8 could not be hashed byte-for-byte as the shell does (verifiedAt treats it as not verified).
+ * non-executable files named in RECORD_NAMES (or matching RECORD_PATTERNS) directly in factory-evidence/<changeId>/.
+ * Throws when the commit is not readable, and when the listing holds U+FFFD: the Git callback decodes stdout as UTF-8,
+ * so a path name that is not UTF-8 could not be hashed byte-for-byte as the shell does (verifiedAt treats it as not
+ * verified).
  */
 export async function codeSig(git: Git, commit: string, changeId: string): Promise<string> {
   await git(['cat-file', '-e', `${commit}^{commit}`]);
   const out = await git(['ls-tree', '-r', '-z', commit]);
   if (out.includes('\uFFFD')) throw new UndecodablePaths(commit);
-  const record = new RegExp(`^100644 blob [0-9a-f]+\\tfactory-evidence/${reEscape(changeId)}/(${RECORD_NAMES.map(reEscape).join('|')})$`);
+  const record = new RegExp(`^100644 blob [0-9a-f]+\\tfactory-evidence/${reEscape(changeId)}/(${[...RECORD_NAMES.map(reEscape), ...RECORD_PATTERNS].join('|')})$`);
   const records = out.split('\0');
   if (records[records.length - 1] === '') records.pop();
   const kept = records.filter((r) => !record.test(r)).map((r) => r + '\0').join('');
@@ -227,6 +237,11 @@ export async function localStage(o: {
   await specPlanOk(o.git, o.tip, o.changeId);
   const tier = await effectiveTier({ ...o, folder });
   const code = await verifiedAt(o.git, o.tip, o.changeId);
+  // As the workflow's facts --code: an AI review record counts only for the tip's code (null: never reviewed).
+  const tipSig = await codeSig(o.git, o.tip, o.changeId).catch((e: unknown) => {
+    if (e instanceof UndecodablePaths) return null;
+    throw e;
+  });
   const facts = await deriveFacts({
     folder,
     tier,
@@ -235,12 +250,9 @@ export async function localStage(o: {
     specUpdatedAt: (await pathTime(o.git, o.tip, o.changeId, 'spec.md')) ?? undefined,
     planUpdatedAt: (await pathTime(o.git, o.tip, o.changeId, 'plan.md')) ?? undefined,
     codeVerifiedAt: code.at ?? undefined,
+    code: tipSig ?? undefined,
     review: o.pr === null ? undefined : await (async () => {
       const reviews = await o.gh.reviews(o.pr!);
-      const tipSig = await codeSig(o.git, o.tip, o.changeId).catch((e: unknown) => {
-        if (e instanceof UndecodablePaths) return null;
-        throw e;
-      });
       return { gh: o.gh, pr: o.pr!, reviews, currentCommits: await reviewCommits(o.git, reviews, tipSig, o.changeId) };
     })(),
   });

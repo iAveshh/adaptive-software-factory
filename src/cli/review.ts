@@ -1,0 +1,613 @@
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve, sep } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { parseArgs } from 'node:util';
+import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
+import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
+import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
+import { minimalEnv } from './run-tests.js';
+import { scrubSecrets } from '../evidence/scrub.js';
+import { writeEvidence } from '../evidence/folder.js';
+import { secretValuesFrom } from '../evidence/secrets.js';
+import { z } from 'zod';
+import { clean, fingerprint, hunksFromDiff, validateFindings, type Finding } from '../review/findings.js';
+import {
+  answeredIds, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
+  roundFindings, type Decisions, type PostedIds, type Replies, type ReviewRecord,
+} from '../review/records.js';
+import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
+import { ghClient } from './stage.js';
+import type { ReviewClient } from '../github/client.js';
+import { PostedLog, postPaused, postReview, readDecisionAnswers } from '../review/post.js';
+import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
+import { STAGES, type Stage } from '../gates/gates.js';
+import { spawnRunner } from './runner.js';
+import type { CommandRunner } from '../github/client.js';
+import { readFromFile } from './input.js';
+import type { EvidenceFolder } from '../evidence/folder.js';
+
+/** Cap on a builder reply or a decision answer, as for a finding body. */
+const TEXT_CAP = 2000;
+const FINDING_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+
+/** An already-checked decision answer, as `review decisions` takes it. */
+const answerInput = z.object({ login: z.string(), at: z.string(), text: z.string() });
+
+/** Reads an input file; as for `cost record`, the workflow's RUNNER_TEMP (not the system temp directory) is allowed. */
+function readInput(path: string, folder: EvidenceFolder): string {
+  const runnerTemp = process.env['RUNNER_TEMP'];
+  return readFromFile(path, resolve(folder.root, '..'), runnerTemp ? [runnerTemp] : []);
+}
+
+function parseJson(text: string, what: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new Blocked(`${what} is not valid JSON`, [`${what} is not valid JSON`]);
+  }
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** The latest review record; a record that exists but cannot be read stops the command (its history would be lost). */
+function latestRecord(folder: EvidenceFolder): ReviewRecord | null {
+  const rec = readReviewRecord(folder.root);
+  if (rec === null && existsSync(join(folder.root, REVIEW_RECORD))) throw corrupt(REVIEW_RECORD);
+  return rec;
+}
+
+function corrupt(name: string): Blocked {
+  return new Blocked(`${name} is corrupt`, [`${name} is corrupt`]);
+}
+
+function replies(folder: EvidenceFolder): Replies {
+  const r = readReplies(folder.root);
+  if (r === null) throw corrupt(REPLIES_RECORD);
+  return r;
+}
+
+function decisions(folder: EvidenceFolder): Decisions {
+  const d = readDecisions(folder.root);
+  if (d === null) throw corrupt(DECISIONS_RECORD);
+  return d;
+}
+
+function posted(folder: EvidenceFolder): PostedIds {
+  const p = readPosted(folder.root);
+  if (p === null) throw corrupt(POSTED_RECORD);
+  return p;
+}
+
+/** What the factory posted so far, written back to ai-review-posted.json after every new post. */
+function postedLog(folder: EvidenceFolder): PostedLog {
+  return new PostedLog(posted(folder), (ids) => writeEvidence(folder, POSTED_RECORD, JSON.stringify(ids, null, 2)));
+}
+
+/** The latest round's findings of one severity, by id. */
+function byId(rec: ReviewRecord, severity: Finding['severity']): Map<string, Finding> {
+  return new Map([...rec.findings, ...rec.bodyOnly].filter((f) => f.severity === severity).map((f) => [f.id, f]));
+}
+
+/**
+ * `factory review record`: validates the reviewer's findings against the change (changed files, diff hunks), and writes
+ * the next round of ai-review.json bound to the given CODE SIG, with green computed here.
+ */
+export async function reviewRecord(argv: string[]): Promise<number> {
+  const v = parse(argv, {
+    ...COMMON_OPTS, findings: { type: 'string' }, e2e: { type: 'string' }, diff: { type: 'string' },
+    'changed-files': { type: 'string' }, code: { type: 'string' }, 'e2e-log': { type: 'string' },
+  });
+  const folder = folderFor(v);
+  const codeSig = required(v, 'code');
+  if (!/^[0-9a-f]{64}$/.test(codeSig)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
+  const findingsPath = required(v, 'findings');
+  const e2ePath = required(v, 'e2e');
+  const diffPath = required(v, 'diff');
+  const changedPath = required(v, 'changed-files');
+  requireInitialised(folder);
+  const depth = config(v).aiReview.depth;
+
+  const raw = parseJson(readInput(findingsPath, folder), 'the findings file');
+  // An unreadable shape must never pass as "no findings" (that would be green).
+  if (!Array.isArray(raw) && !(isObject(raw) && Array.isArray(raw['findings']))) {
+    throw new Blocked('the findings file holds no findings list', ['the findings file holds no findings list']);
+  }
+  const e2eRaw = parseJson(readInput(e2ePath, folder), 'the e2e file');
+  const count = (k: string): number | undefined => {
+    const n = isObject(e2eRaw) ? e2eRaw[k] : undefined;
+    return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : undefined;
+  };
+  const passed = count('passed');
+  const failed = count('failed');
+  if (passed === undefined || failed === undefined) {
+    throw new Blocked('the e2e file must be { "passed": <n>, "failed": <n> }', ['the e2e file must be { "passed": <n>, "failed": <n> }']);
+  }
+  // What ran: the trusted log (the wrappers' and the trusted e2e command's lines), never the agent's own counts.
+  const logPath = v['e2e-log'];
+  let ran = false;
+  if (typeof logPath === 'string') {
+    try {
+      ran = logEntries(readInput(logPath, folder)) > 0;
+    } catch {
+      ran = false; // an unreadable log is no evidence that a check ran
+    }
+  }
+  const hunks = hunksFromDiff(readInput(diffPath, folder));
+  const changedFiles = readInput(changedPath, folder).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '');
+
+  const prev = latestRecord(folder);
+  const secrets = secretValuesFrom();
+  const previous = prev === null ? [] : [...prev.findings, ...prev.bodyOnly];
+  const aiCfg = config(v).aiReview;
+  const validated = applyNoE2eFinding(validateFindings(raw, {
+    changedFiles, hunks, secrets, previous,
+    replies: new Set(Object.keys(replies(folder))),
+  }), { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
+  const current = { changedFiles, hunks };
+  const round = roundFindings(prev, validated, current);
+  const rec = nextRecord(prev, {
+    codeSig, at: new Date().toISOString(), depth, validated, current, e2e: { passed, failed },
+    answered: answeredIds(decisions(folder), [...round.findings, ...round.bodyOnly]),
+  });
+  writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secrets);
+  const c = rec.history[rec.history.length - 1]!.counts;
+  process.stdout.write(`round ${rec.round}: ${rec.green ? 'green' : 'not green'} (open: ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision; ${validated.dropped} dropped)\n`);
+  return 0;
+}
+
+/**
+ * `factory review replies`: records the builder's replies (finding id -> text) in ai-review-replies.json. Only replies
+ * to low findings of the latest round are kept; earlier replies stay unless replaced.
+ */
+export async function reviewReplies(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' } });
+  const folder = folderFor(v);
+  const from = required(v, 'from');
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to reply to`, [`no ${REVIEW_RECORD}: nothing to reply to`]);
+  const input = parseJson(readInput(from, folder), 'the replies file');
+  if (!isObject(input)) throw new Blocked('the replies file must map finding ids to reply text', ['the replies file must map finding ids to reply text']);
+  const lows = byId(rec, 'low');
+  const secrets = secretValuesFrom();
+  const at = new Date().toISOString();
+  const out: Replies = replies(folder);
+  let kept = 0;
+  let ignored = 0;
+  for (const [id, value] of Object.entries(input)) {
+    const text = typeof value === 'string' ? value : isObject(value) && typeof value['text'] === 'string' ? value['text'] : undefined;
+    if (!FINDING_ID.test(id) || !lows.has(id) || text === undefined || text.trim() === '') {
+      ignored++;
+      continue;
+    }
+    out[id] = { text: clean(text, TEXT_CAP, secrets), at };
+    kept++;
+  }
+  writeEvidence(folder, REPLIES_RECORD, JSON.stringify(out, null, 2), secrets);
+  process.stdout.write(`replies: ${kept} recorded, ${ignored} ignored\n`);
+  return 0;
+}
+
+/**
+ * Records already-checked decision answers (finding id -> { login, at, text }) in ai-review-decisions.json: only ids of
+ * decisions in `rec` are kept, each bound to its decision's fingerprint; earlier answers stay unless replaced.
+ */
+function recordDecisions(folder: EvidenceFolder, rec: ReviewRecord, input: Record<string, unknown>): { kept: number; ignored: number } {
+  const open = byId(rec, 'decision');
+  const secrets = secretValuesFrom();
+  const out: Decisions = decisions(folder);
+  let kept = 0;
+  let ignored = 0;
+  for (const [id, value] of Object.entries(input)) {
+    const p = answerInput.safeParse(value);
+    const d = open.get(id);
+    if (!FINDING_ID.test(id) || d === undefined || !p.success || !LOGIN.test(p.data.login) || Number.isNaN(Date.parse(p.data.at))) {
+      ignored++;
+      continue;
+    }
+    out[id] = { login: p.data.login, at: new Date(p.data.at).toISOString(), text: clean(p.data.text, TEXT_CAP, secrets), fingerprint: fingerprint(d) };
+    kept++;
+  }
+  writeEvidence(folder, DECISIONS_RECORD, JSON.stringify(out, null, 2), secrets);
+  return { kept, ignored };
+}
+
+/**
+ * `factory review decisions`: records decision answers (finding id -> { login, at, text }) in ai-review-decisions.json.
+ * The input is already checked (write permission, not a bot); only ids of decisions in the latest round are kept, each
+ * bound to its decision's fingerprint, and earlier answers stay unless replaced.
+ */
+export async function reviewDecisions(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' } });
+  const folder = folderFor(v);
+  const from = required(v, 'from');
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: no decisions to answer`, [`no ${REVIEW_RECORD}: no decisions to answer`]);
+  const input = parseJson(readInput(from, folder), 'the decisions file');
+  if (!isObject(input)) throw new Blocked('the decisions file must map finding ids to answers', ['the decisions file must map finding ids to answers']);
+  const { kept, ignored } = recordDecisions(folder, rec, input);
+  process.stdout.write(`decisions: ${kept} recorded, ${ignored} ignored\n`);
+  return 0;
+}
+
+/**
+ * `factory review post`: posts the latest round on the pull request (once per round; on the commit `--head` when
+ * given, else the pull request's head), resolves the threads of findings now fixed or accepted, posts each builder
+ * reply under its thread, the approved comment once when green for `--code` (the tip's CODE SIG; it must equal the
+ * record's), then reads the decision answers (approvers only) and records them in ai-review-decisions.json. `gh` is for tests.
+ */
+export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, head: { type: 'string' }, code: { type: 'string' } });
+  const folder = folderFor(v);
+  const pr = parsePr(required(v, 'pr'));
+  const head = typeof v['head'] === 'string' ? v['head'] : undefined;
+  if (head !== undefined && !/^[0-9a-f]{40}$/.test(head)) throw new UsageError('--head must be a full commit sha (40 lowercase hex characters)');
+  const code = typeof v['code'] === 'string' ? v['code'] : undefined;
+  if (code !== undefined && !/^[0-9a-f]{64}$/.test(code)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to post`, [`no ${REVIEW_RECORD}: nothing to post`]);
+  const client = gh ?? ghClient(v);
+  const r = await postReview(client, pr, rec, replies(folder), { headSha: head, code, log: postedLog(folder), decisions: decisions(folder) });
+  let kept = 0;
+  if (Object.keys(r.answers).length > 0) kept = recordDecisions(folder, rec, r.answers).kept;
+  process.stdout.write(`round ${rec.round}: ${r.posted ? 'posted' : 'already posted'}; ${r.resolved} resolved, ${r.replied} replies, ${r.approved ? 'approved comment posted' : 'no approved comment'}, ${kept} decision answers\n`);
+  return 0;
+}
+
+/**
+ * `factory review answers --change id --pr n [--repo o/r]`: reads the decision answers on the pull request (approvers
+ * only, as `review post` does) and records them in ai-review-decisions.json; posts nothing. The run loop calls it at the
+ * start of every iteration, so the facts and the reviewer see answers given since the last post. No record, or a
+ * record without decisions: nothing is read. `gh` is for tests.
+ */
+export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' } });
+  const folder = folderFor(v);
+  const pr = parsePr(required(v, 'pr'));
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null || ![...rec.findings, ...rec.bodyOnly].some((f) => f.severity === 'decision')) {
+    process.stdout.write('no decisions to read\n');
+    return 0;
+  }
+  // A corrupt decisions or posted record stops here, before the pull request is read.
+  decisions(folder);
+  const answers = await readDecisionAnswers(gh ?? ghClient(v), pr, rec, posted(folder));
+  const kept = Object.keys(answers).length > 0 ? recordDecisions(folder, rec, answers).kept : 0;
+  process.stdout.write(`decisions: ${kept} answers read\n`);
+  return 0;
+}
+
+/**
+ * `factory review facts --change id --app-started yes|no`: prints the "Review facts" sentence of the reviewer's run
+ * prompt (see reviewFactsText) from the config and the change's last ai-review.json. Trusted data only.
+ */
+export async function reviewFacts(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, 'app-started': { type: 'string' } });
+  const folder = folderFor(v);
+  const started = required(v, 'app-started');
+  if (started !== 'yes' && started !== 'no') throw new UsageError('--app-started must be yes or no');
+  const e2e = config(v).aiReview.e2e;
+  const text = reviewFactsText({ e2e, appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root) });
+  if (text !== '') process.stdout.write(`${text}\n`);
+  return 0;
+}
+
+/**
+ * `factory review fix-noop --change id --code sig`: marks the latest record with an ai-fix run on the code `--code` (the
+ * tip's CODE SIG) that changed no code and wrote no replies. The stage is then await-ai-review-help (a person decides),
+ * never another ai-fix. A new round drops the mark. No record, or a record for other code: nothing is written.
+ */
+export async function reviewFixNoop(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, code: { type: 'string' } });
+  const folder = folderFor(v);
+  const code = required(v, 'code');
+  if (!/^[0-9a-f]{64}$/.test(code)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null || rec.codeSig !== code) {
+    process.stdout.write('no review record for this code: nothing marked\n');
+    return 0;
+  }
+  const next: ReviewRecord = { ...rec, fixNoop: { codeSig: code, at: new Date().toISOString() } };
+  writeEvidence(folder, REVIEW_RECORD, JSON.stringify(next, null, 2), secretValuesFrom());
+  process.stdout.write(`round ${rec.round}: the fix changed nothing; waiting for a person\n`);
+  return 0;
+}
+
+/**
+ * `factory review paused --change id --pr n --code sig`: at await-ai-review-help, posts one comment (once per CODE SIG)
+ * listing the open findings and the builder's replies, and the three ways on. `gh` is for tests.
+ */
+export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, code: { type: 'string' } });
+  const folder = folderFor(v);
+  const pr = parsePr(required(v, 'pr'));
+  const code = required(v, 'code');
+  if (!/^[0-9a-f]{64}$/.test(code)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
+  const done = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code, postedLog(folder));
+  process.stdout.write(done ? 'paused comment posted\n' : 'paused comment already posted for this code\n');
+  return 0;
+}
+
+const intFlag = (v: Record<string, unknown>, name: string): number => {
+  const s = required(v, name);
+  if (!/^[0-9]{1,4}$/.test(s)) throw new UsageError(`--${name} must be a whole number`);
+  return Number(s);
+};
+
+/**
+ * `factory review restart`: the self-restart of the review loop.
+ * - `--change id --stage s --outcome success|failure|cancelled --iterations-used n --max-iterations m [--out-of-time yes|no] [--ref branch]`
+ *   (the restart job, which alone has `actions: write`): when `shouldRestart` says so, starts the next run with
+ *   `gh workflow run factory.yml -f change=<id> --ref <default branch>` (`--ref`, else codeHost.defaultBranch). Prints what it decided.
+ * - `--change id --count` (the run job of a dispatched run): adds one to `restarts` in ai-review.json, when there is one.
+ * `run` is for tests.
+ */
+export async function reviewRestart(argv: string[], run: (args: string[]) => ReturnType<CommandRunner> = (a) => spawnRunner('gh', a)): Promise<number> {
+  const v = parse(argv, {
+    ...COMMON_OPTS, count: { type: 'boolean' }, stage: { type: 'string' }, outcome: { type: 'string' },
+    'iterations-used': { type: 'string' }, 'max-iterations': { type: 'string' }, 'out-of-time': { type: 'string' }, ref: { type: 'string' },
+  });
+  const folder = folderFor(v);
+  if (v['count'] === true) {
+    requireInitialised(folder);
+    const rec = latestRecord(folder);
+    if (rec === null) {
+      process.stdout.write('no review record: no restart counted\n');
+      return 0;
+    }
+    const next: ReviewRecord = { ...rec, restarts: rec.restarts + 1 };
+    writeEvidence(folder, REVIEW_RECORD, JSON.stringify(next, null, 2), secretValuesFrom());
+    process.stdout.write(`restart ${next.restarts} counted\n`);
+    return 0;
+  }
+  const stage = required(v, 'stage');
+  if (!(STAGES as readonly string[]).includes(stage)) throw new UsageError(`--stage ${JSON.stringify(stage)} is not a stage`);
+  const outcome = required(v, 'outcome');
+  if (outcome !== 'success' && outcome !== 'failure' && outcome !== 'cancelled') throw new UsageError('--outcome must be success, failure or cancelled');
+  const ot = v['out-of-time'] ?? 'no';
+  if (ot !== 'yes' && ot !== 'no') throw new UsageError('--out-of-time must be yes or no');
+  const cfg = config(v);
+  // The default branch the workflow runs from: --ref (the event's default branch), else codeHost.defaultBranch.
+  const ref = typeof v['ref'] === 'string' && v['ref'] !== '' ? v['ref'] : cfg.codeHost.defaultBranch;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(ref) || ref.includes('..')) throw new UsageError('--ref must be a branch name');
+  const restart = shouldRestart({
+    stage: stage as Stage, jobOutcome: outcome as JobOutcome, aiReviewEnabled: cfg.aiReview.enabled,
+    iterationsUsed: intFlag(v, 'iterations-used'), maxIterations: intFlag(v, 'max-iterations'), outOfTime: ot === 'yes',
+  });
+  if (!restart) {
+    process.stdout.write('no restart\n');
+    return 0;
+  }
+  const r = await run(dispatchArgs(folder.changeId, ref));
+  if (r.exitCode !== 0) throw new Blocked('could not start the next run (gh workflow run failed)', ['could not start the next run (gh workflow run failed)']);
+  process.stdout.write(`restarted: factory.yml from ${ref} for change ${folder.changeId}\n`);
+  return 0;
+}
+
+/** Refusals of the reviewer's app commands are usage errors (exit 2); a refused request never goes out. */
+function refused<T>(f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    if (e instanceof ReviewHttpRefused) throw new UsageError(e.message);
+    throw e;
+  }
+}
+
+/** The wrappers' options. No `--config`: the origin always comes from the protected ./factory.yaml. */
+/** The most a --form/--form-file request body may hold. */
+const FORM_CAP = 1024 * 1024;
+
+function parseAppArgs(argv: string[], options: Record<string, { type: 'string' | 'boolean'; multiple?: boolean }>): { values: Record<string, unknown>; positionals: string[] } {
+  try {
+    const { values, positionals } = parseArgs({ args: argv, options, allowPositionals: true, strict: true });
+    return { values, positionals };
+  } catch (e) {
+    throw new UsageError((e as Error).message);
+  }
+}
+
+/** The app origin is off limits when the trusted step found its port already in use (see startApp): nothing is sent. */
+function assertNotBlocked(): void {
+  const m = blockedMarker();
+  if (m !== '' && existsSync(m)) throw new UsageError("the app's port was already in use before the app was started; the app origin is not available for this review");
+}
+
+/** Refuses (exit 2) a request that would carry a secret value. Names nothing about the value. */
+function refuseSecret(what: string, text: string, secrets: string[]): void {
+  if (holdsSecret(text, secrets)) throw new UsageError(`the ${what} holds a secret value or a malformed %-escape; the request was not sent`);
+}
+
+/** The real path of `p` when it is inside `dir` (both resolved, symlinks followed); otherwise a usage error. */
+function realInside(p: string, dir: string, what: string): string {
+  let base: string;
+  let file: string;
+  try {
+    base = realpathSync(resolve(dir));
+    file = realpathSync(resolve(p));
+  } catch {
+    throw new UsageError(`${what} not found: ${p} (it must be a file under ${dir}/)`);
+  }
+  if (!file.startsWith(base + sep)) throw new UsageError(`${what} must be a file under ${dir}/`);
+  return file;
+}
+
+/**
+ * `factory review http <METHOD> <path> [--data-file factory-work/review/data/<file>] [--header "Name: value"]...`: the
+ * reviewer's only HTTP access. The request goes to the `aiReview.e2e.ready` origin of ./factory.yaml only (needs
+ * `use: [api]`), with a 30 s timeout and no redirect followed; prints the status, the headers and up to 64 KB of body,
+ * scrubbed. A request holding a secret value is refused before it is sent.
+ */
+export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike } = {}): Promise<number> {
+  const { values, positionals } = parseAppArgs(argv, {
+    'data-file': { type: 'string' }, header: { type: 'string', multiple: true },
+    form: { type: 'string', multiple: true }, 'form-file': { type: 'string', multiple: true },
+  });
+  if (positionals.length !== 2) throw new UsageError('usage: factory review http <METHOD> <path> [--data-file <file> | --form name=value... --form-file name=path...] [--header "Name: value"]...');
+  const method = positionals[0]!.toUpperCase();
+  if (!(HTTP_METHODS as readonly string[]).includes(method)) throw new UsageError(`METHOD must be one of ${HTTP_METHODS.join('|')}`);
+  assertNotBlocked();
+  const cfg = config({});
+  const url = refused(() => reviewUrl(positionals[1]!, reviewOrigin(cfg, 'api')));
+  const headers = refused(() => ((values['header'] as string[] | undefined) ?? []).map(parseHeader));
+  const secrets = secretValuesFrom();
+  refuseSecret('path', positionals[1]!, secrets);
+  for (const [, v] of headers) refuseSecret('header', v, secrets);
+  let body: Uint8Array | undefined;
+  if (typeof values['data-file'] === 'string') {
+    body = readFileSync(realInside(values['data-file'], 'factory-work/review/data', '--data-file'));
+    refuseSecret('data file', Buffer.from(body).toString('utf8'), secrets);
+  }
+  const forms = (values['form'] as string[] | undefined) ?? [];
+  const formFiles = (values['form-file'] as string[] | undefined) ?? [];
+  if (forms.length + formFiles.length > 0) {
+    if (body !== undefined) throw new UsageError('--form/--form-file cannot be combined with --data-file');
+    if (headers.some(([k]) => k.toLowerCase() === 'content-type')) throw new UsageError('--form/--form-file set the Content-Type; do not pass a Content-Type --header');
+    const boundary = `factory-form-${randomBytes(16).toString('hex')}`;
+    const parts: Buffer[] = [];
+    const field = (spec: string, flag: string): [string, string] => {
+      const at = spec.indexOf('=');
+      const name = at < 0 ? '' : spec.slice(0, at);
+      if (!/^[A-Za-z0-9_.-]{1,64}$/.test(name)) throw new UsageError(`${flag} must be name=value with a name of letters, digits, _ . - (1 to 64)`);
+      return [name, spec.slice(at + 1)];
+    };
+    for (const f of forms) {
+      const [name, value] = field(f, '--form');
+      refuseSecret('form value', value, secrets);
+      parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`));
+    }
+    for (const f of formFiles) {
+      const [name, path] = field(f, '--form-file');
+      const real = realInside(path, 'factory-work/review/data', '--form-file');
+      if (!statSync(real).isFile()) throw new UsageError(`--form-file ${name}: ${path} is not a regular file`);
+      if (statSync(real).size > FORM_CAP) throw new UsageError(`--form-file ${name}: ${path} is larger than ${FORM_CAP} bytes`);
+      const content = readFileSync(real);
+      refuseSecret('form file', content.toString('utf8'), secrets);
+      parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename="${basename(real).replace(/[^A-Za-z0-9_. -]/g, '_')}"\r\nContent-Type: application/octet-stream\r\n\r\n`), content, Buffer.from('\r\n'));
+    }
+    parts.push(Buffer.from(`--${boundary}--\r\n`));
+    body = Buffer.concat(parts);
+    if (body.length > FORM_CAP) throw new UsageError(`the form is larger than ${FORM_CAP} bytes (1 MiB)`);
+    headers.push(['Content-Type', `multipart/form-data; boundary=${boundary}`]);
+  }
+  const text = await httpRequest({ method: method as HttpMethod, url, headers, ...(body === undefined ? {} : { body }), secrets, ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}) });
+  const status = /^HTTP (\d{3})/.exec(text);
+  if (status !== null) appendReviewLog({ kind: 'http', method, path: positionals[1]!.slice(0, 200), status: Number(status[1]) });
+  process.stdout.write(text);
+  return 0;
+}
+
+/**
+ * `factory review screenshot <path> <n> [--playwright <dir>]`: saves a full-page screenshot of the `aiReview.e2e.ready`
+ * origin's `path` (./factory.yaml, needs `use: [browser]`) to factory-work/e2e/review-e2e-<n>.png. The browser is the
+ * trusted Playwright package at FACTORY_PLAYWRIGHT_DIR (set by the trusted step) or `<dir>`, which must be outside the repository (the repository's own Playwright is
+ * agent-writable); it runs without a shell or any credential, and every request off the origin is aborted.
+ */
+export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: SpawnLike } = {}): Promise<number> {
+  const { values, positionals } = parseAppArgs(argv, { playwright: { type: 'string' } });
+  if (positionals.length !== 2) throw new UsageError('usage: factory review screenshot <path> <n> --playwright <dir>');
+  const n = /^[0-9]{1,2}$/.test(positionals[1]!) ? Number(positionals[1]) : NaN;
+  if (!(n >= 1 && n <= 99)) throw new UsageError('the screenshot number must be 1 to 99');
+  // The trusted step sets FACTORY_PLAYWRIGHT_DIR for the reviewer run; the agent cannot change its own environment
+  // through the allowed command line, so when it is set a different --playwright is refused.
+  const fromEnv = process.env['FACTORY_PLAYWRIGHT_DIR'];
+  const flag = typeof values['playwright'] === 'string' ? values['playwright'] : undefined;
+  if (fromEnv && flag !== undefined && resolve(flag) !== resolve(fromEnv)) throw new UsageError('--playwright differs from FACTORY_PLAYWRIGHT_DIR');
+  // In CI the trusted step always sets it; a flag alone there would be a path the agent chose.
+  if (!fromEnv && flag !== undefined && process.env['CI']) throw new UsageError('in CI the Playwright install comes from FACTORY_PLAYWRIGHT_DIR, not --playwright');
+  const pw = fromEnv || flag;
+  if (!pw) throw new UsageError('--playwright <dir> (or FACTORY_PLAYWRIGHT_DIR) is required: a Playwright install outside the repository');
+  let playwrightDir: string;
+  let repo: string;
+  try {
+    playwrightDir = realpathSync(resolve(pw));
+    repo = realpathSync(process.cwd());
+  } catch {
+    throw new UsageError(`--playwright not found: ${pw}`);
+  }
+  if (playwrightDir === repo || playwrightDir.startsWith(repo + sep)) throw new UsageError('--playwright must be outside the repository');
+  assertNotBlocked();
+  const cfg = config({});
+  const origin = refused(() => reviewOrigin(cfg, 'browser'));
+  const url = refused(() => reviewUrl(positionals[0]!, origin));
+  const secrets = secretValuesFrom();
+  refuseSecret('path', positionals[0]!, secrets);
+  mkdirSync(resolve('factory-work/e2e'), { recursive: true });
+  const r = await runScreenshot({ url, origin, n, playwrightDir, cwd: process.cwd(), secrets, ...(deps.spawnImpl ? { spawnImpl: deps.spawnImpl } : {}) });
+  if (r.exitCode !== 0) throw new Blocked('the screenshot failed', ['the screenshot failed', ...r.output.split('\n').slice(-20)]);
+  appendReviewLog({ kind: 'screenshot', path: positionals[0]!.slice(0, 200), status: null });
+  process.stdout.write(`${screenshotPath(n)}\n`);
+  return 0;
+}
+
+/** The e2e settings of ./factory.yaml (no --config, as for `review http`). */
+function e2eConfig(): NonNullable<ReturnType<typeof config>['aiReview']['e2e']> {
+  const cfg = config({});
+  if (!cfg.aiReview.enabled || cfg.aiReview.e2e === undefined) throw new UsageError('aiReview.e2e is not configured in ./factory.yaml');
+  return cfg.aiReview.e2e;
+}
+
+/**
+ * `factory review e2e start|stop|command`: the trusted step's app runner. Reads ./factory.yaml only.
+ * - `start`: starts `aiReview.e2e.start` in its own process group with the run-tests minimal environment and waits for
+ *   `ready`. Writes factory-work/e2e/app.pid and app.log; when the app is not ready in `readyTimeoutSeconds` it is
+ *   stopped and the single high finding is written to factory-work/review/e2e-start-findings.json (exit 0: the CI
+ *   step merges that list into the reviewer's findings).
+ * - `stop`: kills the app's process group (pid from app.pid).
+ * - `command`: runs `aiReview.e2e.command` (minimal environment) and writes its scrubbed output and exit code to
+ *   factory-work/e2e/command.txt; a failing command is data, not an error (exit 0).
+ */
+export async function reviewE2e(argv: string[]): Promise<number> {
+  const { positionals } = parseAppArgs(argv, {});
+  const sub = positionals[0];
+  if (positionals.length !== 1 || (sub !== 'start' && sub !== 'stop' && sub !== 'command')) throw new UsageError('usage: factory review e2e start|stop|command');
+  const cwd = process.cwd();
+  if (sub === 'stop') {
+    const pidFile = resolve(APP_PID);
+    if (!existsSync(pidFile)) {
+      process.stdout.write('no app to stop\n');
+      return 0;
+    }
+    const pid = Number(readFileSync(pidFile, 'utf8').trim());
+    stopApp(pid);
+    rmSync(pidFile, { force: true });
+    process.stdout.write('app stopped\n');
+    return 0;
+  }
+  const e2e = e2eConfig();
+  const secrets = secretValuesFrom();
+  mkdirSync(resolve(E2E_DIR), { recursive: true });
+  if (sub === 'command') {
+    if (e2e.command === undefined) throw new UsageError('aiReview.e2e.command is not configured');
+    const r = await runCheck(e2e.command, cwd, minimalEnv(resolve(E2E_DIR, 'home'), process.env));
+    writeFileSync(resolve(COMMAND_OUT), scrubSecrets(`$ ${e2e.command}\n${r.output}\n[exit ${r.exitCode}]\n`, secrets));
+    appendReviewLog({ kind: 'command', exit: r.exitCode });
+    process.stdout.write(`e2e command exited ${r.exitCode}\n`);
+    return 0;
+  }
+  if (e2e.start === undefined || e2e.ready === undefined) throw new UsageError('aiReview.e2e.start and aiReview.e2e.ready must be configured');
+  refused(() => assertLocalReady(e2e.ready!));
+  rmSync(resolve(START_FINDINGS), { force: true });
+  const r = await startApp({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd, env: process.env });
+  if (r.ok) {
+    writeFileSync(resolve(APP_PID), `${r.pid}\n`);
+    process.stdout.write(`app ready (pid ${r.pid}; log ${APP_LOG})\n`);
+    return 0;
+  }
+  const marker = blockedMarker();
+  if (r.portInUse === true && marker !== '') writeFileSync(marker, 'port in use\n');
+  mkdirSync(resolve('factory-work/review'), { recursive: true });
+  writeFileSync(resolve(START_FINDINGS), JSON.stringify([r.finding], null, 2));
+  process.stdout.write(`the app did not start (finding in ${START_FINDINGS})\n`);
+  return 0;
+}

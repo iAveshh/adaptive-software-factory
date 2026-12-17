@@ -1,12 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runHarnessScript } from '../src/ci/script.js';
 import type { LabelEvent, LocalGithubClient } from '../src/github/client.js';
 import { stagePrompt } from '../src/local/prompt.js';
-import { gitRunner, runLocal, type RunDeps, type RunOptions } from '../src/local/run.js';
+import { gitRunner, nextStep, runLocal, type RunDeps, type RunOptions } from '../src/local/run.js';
+import { factoryConfigSchema } from '../src/config/schema.js';
+import { codeSig } from '../src/local/trusted-facts.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { loadConfig } from '../src/config/load.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
@@ -141,6 +143,7 @@ function fakeGh(o: { pr?: number | null; events?: LabelEvent[] } = {}): LocalGit
     reviews: async () => [],
     comment: async () => {},
     revocations: async () => [],
+    factoryComments: async () => [],
     environmentHasReviewers: async () => false,
     addLabel: async (n, l) => void calls.push(`addLabel ${n} ${l}`),
     issueText: async () => ({ title: 'Add a thing', body: 'Please add it.', author: 'alice' }),
@@ -774,6 +777,18 @@ git add -A && git commit -qm "records"`);
     expect(s.remoteFile(BR, 'code.txt')).toBeNull();
   }, 60_000);
 
+  it('refuses when an agent commit deletes a CI record, or adds the replies input outside an ai-fix run', async () => {
+    const s = scenario('agent-ci-delete', `${BUILD_BODY}
+git rm -q factory-evidence/${ID}/ai-review-decisions.json
+echo '{"l1":"x"}' > factory-evidence/${ID}/review-replies-input.json
+git add -A && git commit -qm "records"`);
+    planned(s, `echo '{}' > factory-evidence/${ID}/ai-review-decisions.json && git add -A && git commit -qm decisions`);
+    const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+    expect(r.code).toBe(1);
+    expect(r.err.trim()).toMatch(new RegExp(`^the agent changed records only CI may write: factory-evidence/${ID}/ai-review-decisions\\.json, factory-evidence/${ID}/review-replies-input\\.json; nothing was pushed`));
+    expect(s.remoteFile(BR, 'code.txt')).toBeNull();
+  }, 60_000);
+
   it('does not commit the CI-owned records test-output.txt, test-result.json and deploy.json', async () => {
     const s = scenario('ci-records', `${DRAFT_SPEC}
 echo forged > factory-evidence/${ID}/test-output.txt
@@ -811,6 +826,277 @@ echo '* -text' > "$c/info/attributes"`);
     expect(args).toContain('--strict-mcp-config');
   }, 60_000);
 
+  describe('AI review', () => {
+    const AI_YAML = (y: string): string => `${y}aiReview:\n  enabled: true\n  e2e:\n    start: ./serve.sh\n    ready: http://localhost:8787\n`;
+    const EV = `factory-evidence/${ID}`;
+    /**
+     * A medium change whose code passed a trusted verify (CI's persist commit records its CODE SIG), every record in
+     * place: the next stage is ai-review. `more(sig)` runs on the branch after that commit, before the push.
+     */
+    const verifiedBranch = async (s: Scn, more: (sig: string) => string = () => ''): Promise<void> => {
+      sh(s.work, `git switch -q -c ${BR} && mkdir -p ${EV} && echo ${META} > ${EV}/meta.json && cd ${EV} && echo '# Spec' > spec.md && echo '# Plan' > plan.md && echo ok > test-output.txt && echo '{"exitCode":0}' > test-result.json && echo '# Review' > review.md && echo '# Security' > security.md && echo '{"costUsd":0.5}' > cost.json && cd ../..
+for c in pre-design post-plan pre-done; do node .factory/factory.mjs checkpoint record --change ${ID} --id $c --source advisor --summary ok > /dev/null; done
+echo code > code.txt && git add -A && git commit -qm built`, s.env);
+      const sig = await codeSig(gitRunner(s.work, s.env), 'HEAD', ID);
+      sh(s.work, `git commit -q --allow-empty -m "factory: evidence for ${ID} (verify)" -m "Factory-Verified-Code: ${sig}"
+${more(sig)}
+git push -q origin ${BR} && git switch -q main`, s.env);
+    };
+    const REVIEWER = `mkdir -p factory-work/review factory-work/e2e
+cp factory-work/review/diff.patch "$DIR/diff-copy"
+cp factory-work/changed-files.txt "$DIR/changed-copy"
+if [ -w factory.yaml ] || [ -w .factory ]; then echo writable > "$DIR/ro"; else echo read-only > "$DIR/ro"; fi
+echo "\${FACTORY_PLAYWRIGHT_DIR:-none}" > "$DIR/pw"
+echo '{"findings":[{"id":"f1","severity":"high","file":"code.txt","title":"t","body":"b"}]}' > factory-work/review/findings.json
+echo '{"passed":1,"failed":0}' > factory-work/review/e2e.json
+echo '# e2e' > factory-work/review/e2e.md
+printf png > factory-work/e2e/review-e2e-1.png`;
+    const app = (calls: string[], ok: boolean | 'port' = true): Partial<RunDeps> => ({
+      startApp: async (o) => {
+        calls.push(`start ${o.cmd} ${o.ready} ${o.timeoutMs}`);
+        if (ok === 'port') return { ok: false, portInUse: true, finding: { id: 'e2e-port-in-use', severity: 'high', file: 'PR description', title: "The app's port was already in use", body: 'busy', status: 'open' } };
+        return ok ? { ok: true, pid: 4242 } : { ok: false, finding: { id: 'e2e-app-start', severity: 'high', file: 'PR description', title: 'the app did not start', body: 'log', status: 'open' } };
+      },
+      stopApp: (pid) => void calls.push(`stop ${pid}`),
+    });
+    const findingsOf = (s: Scn): { id: string; title: string }[] => (JSON.parse(s.remoteFile(BR, `${EV}/review-findings.json`)!) as { findings: { id: string; title: string }[] }).findings;
+
+    it('ai-review: starts and stops the app, runs the reviewer allowance, pushes its outputs in a local evidence commit; nothing is posted', async () => {
+      const s = scenario('ai-review', REVIEWER, { yaml: AI_YAML });
+      await verifiedBranch(s);
+      const calls: string[] = [];
+      const gh = fakeGh({ pr: 7, events: approved });
+      const r = await run(s, {}, gh, app(calls));
+      expect(r.code, r.err).toBe(0);
+      expect(calls).toEqual(['start ./serve.sh http://localhost:8787 120000', 'stop 4242']);
+      expect(r.out).toContain('Running ai-review for issue-1');
+      expect(findingsOf(s).map((f) => f.id)).toEqual(['f1']);
+      expect(JSON.parse(s.remoteFile(BR, `${EV}/review-e2e.json`)!)).toEqual({ passed: 1, failed: 0 });
+      expect(s.remoteFile(BR, `${EV}/review-e2e.md`)).toBe('# e2e');
+      expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBe('png');
+      // CI records and posts the round; the member's run writes no review record.
+      expect(s.remoteFile(BR, `${EV}/ai-review.json`)).toBeNull();
+      expect(s.lastCommitMessage(BR)).toMatch(/^factory: evidence for issue-1 \(ai-review\)\n\nFactory-Evidence-Changed: .*review-findings\.json/);
+      expect(s.lastCommitMessage(BR)).toMatch(/\nFactory-Local-Run: claude-code 2\.1\.319$/);
+      // The reviewer's prompt and allowance (no git, no gh), the inputs CI writes, the trusted files read-only.
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toContain('Run the factory-review skill for change issue-1. Stage: ai-review.');
+      expect(args).toContain('Review facts: The app is running at http://localhost:8787; e2e use: none. Exercise every acceptance criterion against it with node .factory/factory.mjs review http/screenshot before writing findings; a review that sends no request is not green.');
+      expect(args).toContain('Bash(node .factory/factory.mjs review http *)');
+      expect(args).toMatch(/--disallowedTools\n.*Bash\(git \*\).*Bash\(gh \*\)/);
+      expect(readFileSync(join(s.dir, 'diff-copy'), 'utf8')).toContain('+code');
+      expect(readFileSync(join(s.dir, 'changed-copy'), 'utf8').trim()).toBe('code.txt');
+      expect(readFileSync(join(s.dir, 'ro'), 'utf8').trim()).toBe('read-only');
+      expect(readFileSync(join(s.dir, 'pw'), 'utf8').trim()).toBe('none');
+      // No posting: the factory's GitHub calls are the label and the description only, and no gh CLI ran.
+      expect(gh.calls.filter((c) => !/^(addLabel|editPr) /.test(c))).toEqual([]);
+      expect(s.ghCalls()).toEqual([]);
+      expect(s.worktrees()).toEqual([]);
+      // Until CI has recorded it, a second run waits.
+      const again = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(again.code, again.err).toBe(0);
+      expect(again.out).toContain('Waiting for CI to record and post the AI review of issue-1.');
+    }, 60_000);
+
+    it('ai-review: a reviewer change outside factory-work/ is discarded and recorded as one high finding; an app that did not start is a finding', async () => {
+      const s = scenario('ai-tamper', `echo evil >> code.txt\necho evil > new.txt\n${REVIEWER}`, { yaml: AI_YAML });
+      await verifiedBranch(s);
+      const calls: string[] = [];
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls, false));
+      expect(r.code, r.err).toBe(0);
+      expect(calls).toEqual(['start ./serve.sh http://localhost:8787 120000']);
+      expect(readFileSync(join(s.dir, 'args'), 'utf8')).toContain('Review facts: The app did not start this round; do not exercise it.');
+      expect(findingsOf(s).map((f) => f.title)).toEqual(['the app did not start', 'the reviewer changed files outside factory-work/']);
+      expect(s.remoteFile(BR, 'code.txt')).toBe('code');
+      expect(s.remoteFile(BR, 'new.txt')).toBeNull();
+      expect(JSON.parse(s.remoteFile(BR, `${EV}/review-e2e.json`)!)).toEqual({ passed: 0, failed: 0 });
+      expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBeNull();
+    }, 60_000);
+
+    it('ai-review: the prompt names the previous round and its open finding ids (never their text)', async () => {
+      const s = scenario('ai-prev', REVIEWER, { yaml: AI_YAML });
+      await verifiedBranch(s, () => `echo '${JSON.stringify({
+        round: 1, codeSig: 'f'.repeat(64), at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [],
+        findings: [{ id: 'f-1', severity: 'high', file: 'code.txt', line: 1, title: 'INJECTED TITLE', body: 'b', status: 'open' }], bodyOnly: [],
+      })}' > ${EV}/ai-review.json && git add -A && git commit -qm "previous round record"`);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toContain('Previous round 1 left these findings open: f-1 (high); give each a status (fixed/open/accepted) in findings.json.');
+      expect(args).not.toContain('INJECTED TITLE');
+    }, 60_000);
+
+    it('ai-review: the prompt carries the count of the spec open questions, never their text', async () => {
+      const s = scenario('ai-oq', REVIEWER, { yaml: AI_YAML });
+      await verifiedBranch(s, () => `printf '# Spec\\n\\n## Open questions\\n- Hash the SECRETQUESTION address?\\n- Who reads it?\\n' > ${EV}/spec.md && git add -A && git commit -qm "spec questions"`);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toContain('The spec lists 2 open questions; each is a decision unless answered in ai-review-decisions.json.');
+      expect(args).not.toContain('SECRETQUESTION');
+    }, 60_000);
+
+    const withInstall = (cmd: string) => (y: string): string => AI_YAML(y).replace('testCommand: npm test', `testCommand: npm test\n  installCommand: ${JSON.stringify(cmd)}`);
+
+    it('ai-review: stack.installCommand runs in the worktree before the app starts', async () => {
+      const s = scenario('ai-install', `ls deps-installed && echo yes > "$DIR/inst"\n${REVIEWER}`, { yaml: withInstall('touch deps-installed') });
+      await verifiedBranch(s);
+      const calls: string[] = [];
+      const r = await run(s, { env: { ...s.env, GH_TOKEN: 'tok', ANTHROPIC_API_KEY: 'key' } }, fakeGh({ pr: 7, events: approved }), app(calls));
+      expect(r.code, r.err).toBe(0);
+      expect(readFileSync(join(s.dir, 'inst'), 'utf8').trim()).toBe('yes');
+      expect(calls[0]).toContain('start ./serve.sh');
+    }, 60_000);
+
+    it('ai-review: a failed install is one high finding, the app is not started, and its output is in the app log', async () => {
+      const s = scenario('ai-install-fail', `cp factory-work/e2e/app.log "$DIR/applog"\n${REVIEWER}`, { yaml: withInstall('vite') });
+      await verifiedBranch(s);
+      const calls: string[] = [];
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls));
+      expect(r.code, r.err).toBe(0);
+      expect(calls).toEqual([]);
+      expect(findingsOf(s).map((f) => f.title)).toContain('The dependency install failed');
+      expect(readFileSync(join(s.dir, 'applog'), 'utf8')).toContain('vite: not found');
+    }, 60_000);
+
+    it('ai-review: an app port already in use is one high finding, and the reviewer sees the origin blocked', async () => {
+      const s = scenario('ai-port', `if [ -e "$FACTORY_REVIEW_LOG.blocked" ]; then echo blocked > "$DIR/blk"; else echo open > "$DIR/blk"; fi\n${REVIEWER}`, { yaml: AI_YAML });
+      await verifiedBranch(s);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([], 'port'));
+      expect(r.code, r.err).toBe(0);
+      expect(readFileSync(join(s.dir, 'blk'), 'utf8').trim()).toBe('blocked');
+      expect(findingsOf(s).map((f) => f.title)).toContain("The app's port was already in use");
+    }, 60_000);
+
+    it('ai-review: refuses a harness without the reviewer allowance before anything runs', async () => {
+      const s = scenario('ai-copilot', REVIEWER, { yaml: (y) => AI_YAML(y).replace('localHarnesses: [claude-code]', 'localHarnesses: [claude-code, copilot]') });
+      await verifiedBranch(s);
+      const r = await run(s, { harness: 'copilot' }, fakeGh({ pr: 7, events: approved }), { ...app([]), run: async () => ({ stdout: 'copilot 99.0.0', exitCode: 0 }) });
+      expect(r.code).toBe(1);
+      expect(r.err.trim()).toBe('the AI review runs locally only with claude-code: copilot has no reviewer allowance (use --harness claude-code)');
+      expect(s.ran()).toBe(false);
+    }, 60_000);
+
+    it('ai-fix: runs the builder; its replies are committed as review-replies-input.json for CI', async () => {
+      const s = scenario('ai-fix', 'mkdir -p factory-work/review && echo \'{"l1":"intended"}\' > factory-work/review/replies.json', { yaml: AI_YAML });
+      const rec = (sig: string): string => JSON.stringify({
+        round: 1, codeSig: sig, at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 },
+        history: [{ round: 1, codeSig: sig, at: '2026-12-16T10:00:00.000Z', open: ['x'], serious: [], counts: { high: 0, medium: 0, low: 1, decision: 0 } }],
+        findings: [{ id: 'l1', severity: 'low', file: 'code.txt', line: 1, title: 'Nit', body: 'b', status: 'open' }], bodyOnly: [],
+      });
+      await verifiedBranch(s, (sig) => `echo '${rec(sig)}' > ${EV}/ai-review.json && git add -A && git commit -qm "factory: evidence for ${ID} (ai-review)" -m "Factory-Verified-Code: ${sig}"`);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toContain('Running ai-fix for issue-1');
+      expect(readFileSync(join(s.dir, 'args'), 'utf8')).toContain('Run the factory-build skill for change issue-1. Stage: ai-fix.');
+      expect(JSON.parse(s.remoteFile(BR, `${EV}/review-replies-input.json`)!)).toEqual({ l1: 'intended' });
+      expect(s.lastCommitMessage(BR)).toMatch(/^factory: evidence for issue-1 \(ai-fix\)\n/);
+      const again = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(again.out).toContain('Waiting for CI to record the replies of issue-1.');
+    }, 60_000);
+
+    it('ai-fix with a code fix and replies: the next run (verify) waits until CI has recorded the replies, never burying them', async () => {
+      const s = scenario('ai-fix-code', 'echo fixed >> code.txt && git commit -qam fix && mkdir -p factory-work/review && echo \'{"l1":"intended"}\' > factory-work/review/replies.json', { yaml: AI_YAML });
+      await verifiedBranch(s, (sig) => `echo '${JSON.stringify({
+        round: 1, codeSig: sig, at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [],
+        findings: [{ id: 'l1', severity: 'low', file: 'code.txt', line: 1, title: 'Nit', body: 'b', status: 'open' }], bodyOnly: [],
+      })}' > ${EV}/ai-review.json && git add -A && git commit -qm "factory: evidence for ${ID} (ai-review)" -m "Factory-Verified-Code: ${sig}"`);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(r.code, r.err).toBe(0);
+      expect(s.remoteFile(BR, 'code.txt')).toBe('code\nfixed');
+      expect(JSON.parse(s.remoteFile(BR, `${EV}/review-replies-input.json`)!)).toEqual({ l1: 'intended' });
+      // The code changed, so the next stage is verify; it waits for CI to record the replies first.
+      rmSync(join(s.dir, 'ran'));
+      const again = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(again.code, again.err).toBe(0);
+      expect(again.out).toContain('Waiting for CI to record the replies of issue-1.');
+      expect(s.ran()).toBe(false);
+      expect(s.remoteFile(BR, `${EV}/review-replies-input.json`)).not.toBeNull();
+    }, 60_000);
+
+    it('ai-review: the e2e command runs without an app (its folder is created) and its output reaches the reviewer', async () => {
+      const s = scenario('ai-cmd', `cp factory-work/e2e/command.txt "$DIR/cmd-copy"\n${REVIEWER}`, { yaml: (y) => `${y}aiReview:\n  enabled: true\n  e2e:\n    command: echo checked\n` });
+      await verifiedBranch(s);
+      const calls: string[] = [];
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls));
+      expect(r.code, r.err).toBe(0);
+      expect(calls).toEqual([]);
+      expect(readFileSync(join(s.dir, 'cmd-copy'), 'utf8')).toBe('$ echo checked\nchecked\n\n[exit 0]\n');
+    }, 60_000);
+
+    it('ai-review: FACTORY_PLAYWRIGHT_DIR outside the repository reaches the reviewer; inside it is dropped with a note', async () => {
+      const yaml = (y: string): string => AI_YAML(y).replace('    ready: http://localhost:8787\n', '    ready: http://localhost:8787\n    use: [browser]\n');
+      const out = scenario('ai-pw-out', REVIEWER, { yaml });
+      await verifiedBranch(out);
+      const pw = join(out.dir, 'tools', 'node_modules', 'playwright');
+      mkdirSync(pw, { recursive: true });
+      let r = await run(out, { env: { ...out.env, FACTORY_PLAYWRIGHT_DIR: pw } }, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      expect(readFileSync(join(out.dir, 'pw'), 'utf8').trim()).toBe(realpathSync(pw));
+      expect(r.out).not.toContain('Browser checks are skipped');
+      const inside = scenario('ai-pw-in', REVIEWER, { yaml });
+      await verifiedBranch(inside);
+      const pwIn = join(inside.work, 'pw-inside');
+      mkdirSync(pwIn);
+      r = await run(inside, { env: { ...inside.env, FACTORY_PLAYWRIGHT_DIR: pwIn } }, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      expect(readFileSync(join(inside.dir, 'pw'), 'utf8').trim()).toBe('none');
+      expect(r.out).toContain('Browser checks are skipped: set FACTORY_PLAYWRIGHT_DIR to a Playwright package installed outside the repository');
+    }, 60_000);
+
+    it('writeReviewEvidence refuses outputs behind a symlinked factory-work, review or e2e folder', async () => {
+      const { writeReviewEvidence } = await import('../src/local/run-steps.js');
+      for (const rel of ['factory-work', 'factory-work/review', 'factory-work/e2e']) {
+        const wt = mkdtempSync(join(root, 'links-'));
+        const elsewhere = mkdtempSync(join(root, 'elsewhere-'));
+        mkdirSync(join(wt, 'factory-evidence', ID), { recursive: true });
+        mkdirSync(join(wt, 'factory-work'), { recursive: true });
+        if (rel !== 'factory-work') mkdirSync(join(wt, 'factory-work', rel === 'factory-work/review' ? 'e2e' : 'review'));
+        else rmSync(join(wt, 'factory-work'), { recursive: true });
+        symlinkSync(elsewhere, join(wt, rel));
+        expect(writeReviewEvidence(wt, { root: join(wt, 'factory-evidence', ID), changeId: ID }, { tampered: false, startFinding: null, secrets: [] })).toBe(`${rel} is a symlink`);
+      }
+    });
+
+    it('writeReviewEvidence commits the trusted e2e log as review-e2e-log.jsonl, and none when there is none', async () => {
+      const { writeReviewEvidence } = await import('../src/local/run-steps.js');
+      const wt = mkdtempSync(join(root, 'log-'));
+      const evDir = join(wt, 'factory-evidence', ID);
+      mkdirSync(evDir, { recursive: true });
+      mkdirSync(join(wt, 'factory-work', 'review'), { recursive: true });
+      writeFileSync(join(wt, 'factory-work', 'review', 'findings.json'), '[]');
+      const log = join(root, `${ID}-log.jsonl`);
+      writeFileSync(log, '{"kind":"http","method":"GET","path":"/","status":200,"time":"t"}\n');
+      const folder = { root: evDir, changeId: ID };
+      expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [], e2eLog: log })).toBeNull();
+      expect(readFileSync(join(evDir, 'review-e2e-log.jsonl'), 'utf8')).toContain('"status":200');
+      expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
+      expect(existsSync(join(evDir, 'review-e2e-log.jsonl'))).toBe(false);
+    });
+
+    it('ai-fix: a run that neither fixes nor replies pushes review-fix-empty.json (code sig, time) so CI can pause; a second run waits for CI', async () => {
+      const s = scenario('ai-fix-none', 'true', { yaml: AI_YAML });
+      await verifiedBranch(s, (sig) => `echo '${JSON.stringify({
+        round: 1, codeSig: sig, at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [],
+        findings: [{ id: 'h1', severity: 'high', file: 'code.txt', line: 1, title: 'Bug', body: 'b', status: 'open' }], bodyOnly: [],
+      })}' > ${EV}/ai-review.json && git add -A && git commit -qm "factory: evidence for ${ID} (ai-review)" -m "Factory-Verified-Code: ${sig}"`);
+      const tip = s.remoteTip(BR);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toContain('the ai-fix run committed no fix and wrote no replies; CI will pause the review');
+      expect(s.remoteTip(BR)).not.toBe(tip);
+      const empty = JSON.parse(s.remoteFile(BR, `${EV}/review-fix-empty.json`)!) as { codeSig: string; at: string };
+      const reviewed = JSON.parse(s.remoteFile(BR, `${EV}/ai-review.json`)!) as { codeSig: string };
+      expect(empty.codeSig).toBe(reviewed.codeSig);
+      expect(Number.isNaN(Date.parse(empty.at))).toBe(false);
+      expect(s.lastCommitMessage(BR)).toMatch(/^factory: evidence for issue-1 \(ai-fix\)\n\nFactory-Evidence-Changed: .*review-fix-empty\.json/);
+      // Until CI has taken it, a second run waits.
+      const again = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(again.code, again.err).toBe(0);
+      expect(again.out).toContain('Waiting for CI to record the fix of issue-1.');
+    }, 60_000);
+  });
+
   it('refuses a --repo that does not match origin', async () => {
     const { resolveRepo } = await import('../src/cli/run.js');
     expect(() => resolveRepo('x/y', 'https://github.com/o/r.git')).toThrow('--repo x/y does not match origin (o/r)');
@@ -841,5 +1127,22 @@ describe('docStandard in the local run', () => {
     writeFileSync(join(old, 'factory-evidence', ID, 'meta.json'), '{"factoryVersion":"0","harness":null,"auth":null,"tier":"low","gates":[]}');
     prepareEvidence(old, ID, cfg, 'high');
     expect('docStandard' in JSON.parse(readFileSync(join(old, 'factory-evidence', ID, 'meta.json'), 'utf8'))).toBe(false);
+  });
+});
+
+describe('nextStep', () => {
+  const cfg = (ai: boolean) => factoryConfigSchema.parse({
+    client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' },
+    codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'prod' },
+    ...(ai ? { aiReview: { enabled: true } } : {}),
+  });
+  it('after verify with aiReview on, the AI review runs next, whatever the tier', () => {
+    for (const tier of ['low', 'medium', 'high'] as const) expect(nextStep('verify', cfg(true), tier)).toBe('the AI review (run again; it runs the reviewer)');
+  });
+  it('after verify with aiReview off, the high tier waits for review and others for deploy approval as before', () => {
+    expect(nextStep('verify', cfg(false), 'high')).toBe('the review (a configured reviewer approves the pull request)');
+  });
+  it('after ai-review or ai-fix, CI records and posts, then run again', () => {
+    for (const st of ['ai-review', 'ai-fix'] as const) expect(nextStep(st, cfg(true), 'medium')).toBe('CI records and posts the review; run again when it asks');
   });
 });

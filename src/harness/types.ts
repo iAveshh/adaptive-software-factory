@@ -22,6 +22,12 @@ export interface HeadlessOpts {
   secretEnvVars?: string[];
   /** A local run: `git push` is denied and no credential or secret name is set (the member's own sign-in is used). */
   local?: boolean;
+  /**
+   * The AI reviewer's run (stage ai-review): read tools, `git diff` and `git show`, writes only under
+   * `factory-work/review/`, HTTP to `host` only (when given) and the headless browser commands (when `browser`). No
+   * builder allowance, no push, no gh; the prefix lists above are ignored.
+   */
+  reviewer?: { host?: string; browser: boolean };
 }
 
 /** How the CI harness step signs in for one agent entry. */

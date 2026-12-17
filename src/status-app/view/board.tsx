@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
-import type { ChangeView } from '../change.js';
+import type { ChangeView, ReviewText } from '../change.js';
 import type { Health } from '../health.js';
 import { ageText } from '../text.js';
 import type { Row } from '../timeline.js';
 import { countUp, stopCount } from './motion.js';
-import { Empty, FlipList } from './screens.js';
-import { currentRow, Pill, ROWS, rowStatus, StageBar, StatusIcon, Timeline, timerText, type Tone } from './timeline.js';
+import { DecisionStrip, Empty, FlipList, ReviewPanel } from './screens.js';
+import { aiApproved, currentRow, laneRows, Pill, rowStatus, SevBadges, StageBar, StatusIcon, Timeline, timerText, type Tone } from './timeline.js';
 
 export { barFill, rowStatus } from './timeline.js';
 
@@ -18,7 +18,7 @@ const since = (v: ChangeView): number => {
   const ms = v.current.since === null ? NaN : Date.parse(v.current.since);
   return Number.isNaN(ms) ? Infinity : ms;
 };
-const RANK: Record<Tone, number> = { y: 0, r: 1, b: 2, g: 3, m: 4 };
+const RANK: Record<Tone, number> = { o: 0, y: 0, r: 1, b: 2, p: 2, g: 3, m: 4 };
 
 /** Waiting on people first, then failed, then working, then done; longest in that state first. */
 function boardOrder(vs: readonly ChangeView[]): ChangeView[] {
@@ -120,7 +120,9 @@ export function Kpi(p: {
   );
 }
 
-function Kpis(p: { h: Health }) {
+const rounds = (x: number) => x.toFixed(1);
+
+function Kpis(p: { h: Health; aiReview: boolean }) {
   const { h } = p;
   const e = h.enoughHistory;
   const known = (x: number | null) => (e ? x : null);
@@ -129,7 +131,7 @@ function Kpis(p: { h: Health }) {
   const clean = known(h.cleanShare);
   const mergedDelta = h.merged - h.mergedPrior;
   return (
-    <div class="kpis">
+    <div class={p.aiReview ? 'kpis six' : 'kpis'}>
       <Kpi id="merged" label="merged" value={String(h.merged)} n={h.merged} fmt={whole} enough={e} points={h.trends.merged}
         delta={{ text: mergedDelta === 0 ? 'same' : `${sign(mergedDelta)}${Math.abs(mergedDelta)}`, better: mergedDelta === 0 ? null : mergedDelta > 0 }} />
       <Kpi id="lead" label="ticket → merge" value={lead === null ? '—' : ageText(lead)} n={lead} fmt={ageText} enough={e} points={h.trends.leadMs}
@@ -140,13 +142,18 @@ function Kpis(p: { h: Health }) {
         delta={e ? delta(clean, h.prior.cleanShare, pts, false) : null} />
       <Kpi id="spend" label="spend" value={usd(h.costTotal)} n={h.costTotal} fmt={usd} enough={e} points={h.trends.spend} plain
         delta={{ text: h.costPerChange === null ? 'none reported' : `${usd(h.costPerChange)}/change`, better: null }} />
+      {p.aiReview ? (
+        <Kpi id="rounds" label="AI review · avg rounds" value={h.avgReviewRounds == null ? '—' : rounds(h.avgReviewRounds)} n={h.avgReviewRounds ?? null} fmt={rounds}
+          enough={e} points={h.trends.reviewRounds ?? []} delta={null} />
+      ) : null}
     </div>
   );
 }
 
 /** One column per stage with each open change as a chip where it sits now. */
 export function Lane(p: { list: readonly ChangeView[] }) {
-  const at = new Map<Row, ChangeView[]>(ROWS.map((r) => [r, []]));
+  const rows = laneRows(p.list);
+  const at = new Map<Row, ChangeView[]>(rows.map((r) => [r, []]));
   for (const v of p.list) {
     const row = currentRow(v);
     if (row !== null) at.get(row)?.push(v);
@@ -155,10 +162,14 @@ export function Lane(p: { list: readonly ChangeView[] }) {
     <div class="flow">
       <div class="flow-l tone-mut">
         <span>Where everything is right now</span>
-        <span data-lane-legend="">blue = agent working · amber = waiting on a person · red = failed</span>
+        <span data-lane-legend="">
+          {rows.length === 6
+            ? 'blue = agent working · purple = AI review · amber = waiting on a person · orange = decision · red = failed'
+            : 'blue = agent working · amber = waiting on a person · red = failed'}
+        </span>
       </div>
-      <div class="lane" data-lane="">
-        {ROWS.map((r) => {
+      <div class="lane" data-lane="" data-n={rows.length === 6 ? '6' : undefined}>
+        {rows.map((r) => {
           const here = at.get(r) ?? [];
           return (
             <div key={r} class="lane-col" data-col={r}>
@@ -185,13 +196,17 @@ export interface RowsProps {
   list: readonly ChangeView[];
   open: number | null;
   lines: ReadonlyMap<number, string>;
-  medianMs: Record<Row, number> | null;
+  reviewText: ReadonlyMap<number, ReviewText>;
+  medianMs: Partial<Record<Row, number>> | null;
   /** The card's clock, ticking every second. */
   now: number;
   onToggle(pr: number): void;
 }
 
-/** Every open change with its owner, stage bar, status and timer; a row opens its stage timeline. */
+/**
+ * Every open change with its owner, stage bar, status and timer (and, with the AI reviewer on, its review badges);
+ * a row opens its stage timeline and, with the reviewer on, its comments panel.
+ */
 export function Rows(p: RowsProps) {
   const now = p.now;
   return (
@@ -201,7 +216,7 @@ export function Rows(p: RowsProps) {
         const timer = timerText(v, now);
         return (
           <li key={v.pr} data-pr={String(v.pr)} data-tone={st.tone}>
-            <button type="button" class="row" aria-expanded={p.open === v.pr} onClick={() => p.onToggle(v.pr)}>
+            <button type="button" class="row" data-ai={v.aiReview === true ? '' : undefined} aria-expanded={p.open === v.pr} onClick={() => p.onToggle(v.pr)}>
               <StatusIcon tone={st.tone} />
               <span class="title" title={v.title}>
                 <span class="id num">#{v.pr}</span>
@@ -209,11 +224,17 @@ export function Rows(p: RowsProps) {
               </span>
               <span class="own">{v.owner === null ? '—' : `@${v.owner}`}</span>
               <StageBar v={v} medianMs={p.medianMs} now={now} />
-              <span class="st num" data-status="" data-tone={st.tone}>
+              {v.aiReview === true ? (
+                <span class="rv">
+                  <SevBadges v={v} />
+                </span>
+              ) : null}
+              <span class="st num" data-status="" data-tone={st.tone} data-green={aiApproved(v) ? '' : undefined}>
                 {timer === '' ? st.text : `${st.text} · ${timer}`}
               </span>
             </button>
             {p.open === v.pr ? <Timeline v={v} line={p.lines.get(v.pr)} medianMs={p.medianMs} now={now} /> : null}
+            {p.open === v.pr && v.aiReview === true ? <ReviewPanel v={v} text={p.reviewText.get(v.pr)} /> : null}
           </li>
         );
       })}
@@ -249,17 +270,19 @@ export interface BoardProps {
   list: readonly ChangeView[];
   open: number | null;
   lines: ReadonlyMap<number, string>;
+  reviewText: ReadonlyMap<number, ReviewText>;
   /** The card's clock, ticking every second. */
   now: number;
   onToggle(pr: number): void;
 }
 
-/** Header counts, five figures with trends, the stage lane, the in-flight rows, then recently merged. */
+/** Header counts, five figures with trends (six with the AI reviewer on), any decisions waiting, the stage lane, the in-flight rows, then recently merged. */
 export function Board(p: BoardProps) {
   const rows = boardOrder(p.list);
   const tones = rows.map((v) => rowStatus(v).tone);
   const count = (t: Tone) => tones.filter((x) => x === t).length;
   const h = p.health;
+  const ai = p.list.some((v) => v.aiReview === true);
   const head = (
     <header class="hd" data-board-head="">
       <b class="hd-t" title={p.repo ?? 'Factory'}>
@@ -267,6 +290,8 @@ export function Board(p: BoardProps) {
       </b>
       <Pill id="working" tone="b" n={count('b')} label="working" />
       <Pill id="waiting" tone="y" n={count('y')} label="waiting on people" />
+      {ai ? <Pill id="review" tone="p" n={count('p')} label="in review" /> : null}
+      {ai ? <Pill id="decision" tone="o" n={count('o')} label="waiting on a decision" /> : null}
       <Pill id="failed" tone="r" n={count('r')} label="failed" />
       <span class="hd-r num tone-mut">last 14 days</span>
     </header>
@@ -283,14 +308,15 @@ export function Board(p: BoardProps) {
     <>
       {head}
       <section class="screen board">
-        {h === null ? <p class="note">Loading the 14-day figures…</p> : <Kpis h={h} />}
+        {h === null ? <p class="note">Loading the 14-day figures…</p> : <Kpis h={h} aiReview={ai} />}
+        <DecisionStrip list={rows} reviewText={p.reviewText} />
         <Lane list={rows} />
         <div class="inflight">
           <h2 class="sub">
             In flight <span class="num tone-mut">{rows.length}</span>
           </h2>
           {/* The list stays mounted when empty, so the last row can still fade out. */}
-          <Rows list={rows} open={p.open} lines={p.lines} medianMs={h?.medianStageMs ?? null} now={p.now} onToggle={p.onToggle} />
+          <Rows list={rows} open={p.open} lines={p.lines} reviewText={p.reviewText} medianMs={h?.medianStageMs ?? null} now={p.now} onToggle={p.onToggle} />
           {rows.length === 0 ? <p class="note">Nothing is in flight.</p> : null}
         </div>
         {h === null ? null : <Recent recent={h.recent} />}

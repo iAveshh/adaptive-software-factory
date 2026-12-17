@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>AI review on the cards</title>
+<style>
+:root{--bg:#0b0d10;--panel:#111418;--line:#22272e;--mut:#7d8590;--txt:#e6edf3;--g:#3fb950;--b:#4493f8;--a:#e3b341;--r:#f85149;--p:#a371f7;--mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 -apple-system,"Inter","Segoe UI",system-ui,sans-serif;padding:26px}
+h1{font-size:18px;margin:0 0 4px}.sub{color:var(--mut);margin:0 0 20px;max-width:1000px}
+.grid{display:grid;grid-template-columns:430px 1fr;gap:26px;align-items:start;max-width:1320px}
+.label{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:0 0 8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;position:relative}
+.hd{display:flex;align-items:center;gap:8px;margin-bottom:10px}.hd b{font-size:14px}.hd .r{margin-left:auto;color:var(--mut);font-size:11.5px;font-family:var(--mono)}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;padding:2px 8px;border-radius:999px;background:#161b22;border:1px solid var(--line)}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid #2b3540;border-top-color:var(--p);animation:sp 1s linear infinite;flex:none;display:inline-block}
+.spin.b{border-top-color:var(--b)}@keyframes sp{to{transform:rotate(360deg)}}
+.chip{display:flex;align-items:center;gap:8px;background:#151a20;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12.5px;cursor:pointer;margin-bottom:6px}
+.chip .id{font-family:var(--mono);color:var(--mut)}.chip .t{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini{width:78px;display:grid;grid-template-columns:repeat(6,1fr);gap:2px;flex:none}.mini span{height:3px;border-radius:2px;background:#1e242b}
+.st{font-family:var(--mono);font-size:11.5px;color:var(--mut);white-space:nowrap}
+.sev{display:inline-flex;gap:3px;font-family:var(--mono);font-size:11px}
+.sev i{font-style:normal;padding:0 5px;border-radius:4px;border:1px solid}
+.sev .H{color:#ffaba5;border-color:#7a2622;background:#2a0f0e}.sev .M{color:#f0d27a;border-color:#6b5414;background:#251d07}.sev .L{color:#9cc4ff;border-color:#1f4b8a;background:#0d1d33}
+.sev .z{opacity:.35}
+.green{color:#7ee787;border:1px solid #2a5c32;background:#132a16;border-radius:6px;padding:1px 7px;font-size:11px;font-family:var(--mono)}
+.tl{margin:4px 0 10px 18px;border-left:1px solid var(--line);padding:4px 0 2px 12px;font-size:12.5px}
+.tr{display:grid;grid-template-columns:58px 1fr 70px 16px;gap:8px;align-items:center;padding:3px 0}
+.tr .n{color:var(--mut)}.bar{height:6px;border-radius:3px;background:#1a1f25;position:relative;overflow:hidden}.bar i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;transition:width .6s}
+.rounds{display:flex;gap:6px;align-items:center;margin:6px 0 6px 66px;font-family:var(--mono);font-size:11px;color:var(--mut);flex-wrap:wrap}
+.rounds b{color:var(--txt);font-weight:500}
+.find{margin:2px 0 0 66px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.f{display:grid;grid-template-columns:22px 150px 1fr 76px;gap:8px;align-items:center;padding:5px 8px;font-size:12px;border-top:1px solid var(--line);transition:opacity .5s,background .5s}
+.f:first-child{border-top:0}.f .loc{font-family:var(--mono);color:var(--mut);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.f .s{font-family:var(--mono);font-size:11px;text-align:center;border-radius:4px;border:1px solid}
+.f.fixed{opacity:.5}.f.fixed .txt{text-decoration:line-through}
+.state{font-size:11px;font-family:var(--mono);text-align:right}
+.state.open{color:var(--a)}.state.fixed{color:var(--g)}.state.answered{color:var(--b)}
+.e2e{margin:6px 0 0 66px;font-size:11.5px;color:var(--mut);font-family:var(--mono)}
+.e2e span{margin-right:12px}.ok{color:var(--g)}.no{color:var(--r)}
+.row{display:grid;grid-template-columns:14px 1fr 70px 110px 190px;gap:10px;align-items:center;padding:8px 6px;border-radius:8px;font-size:13px}
+.row:hover{background:#151a20}.row .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row .id{color:var(--mut);font-family:var(--mono);font-size:12px;margin-right:6px}
+.segs{display:grid;grid-template-columns:repeat(6,1fr);gap:3px}.segs span{height:5px;border-radius:3px;background:#1e242b}
+.lane{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:4px 0 12px}
+.lane div{background:#141920;border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:50px;font-size:11px;color:var(--mut)}
+.tok{display:inline-block;font-family:var(--mono);font-size:11px;padding:1px 6px;border-radius:5px;border:1px solid;margin-top:5px;margin-right:3px}
+.tok.p{border-color:#4b2f7a;color:#d2b8ff;background:#1e1330}.tok.b{border-color:#1f4b8a;color:#9cc4ff;background:#0d1d33}.tok.y{border-color:#6b5414;color:#f0d27a;background:#251d07}
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:12px}
+.kpi{background:#141920;border:1px solid var(--line);border-radius:10px;padding:8px 10px}.kpi .n{font-size:10.5px;color:var(--mut)}.kpi .v{font-size:17px;font-weight:600}
+.kpi.new{border-color:#4b2f7a}
+.toast{position:absolute;right:14px;top:12px;font-size:12px;background:#1e1330;border:1px solid #4b2f7a;color:#d2b8ff;padding:4px 10px;border-radius:8px;opacity:0;transform:translateY(-6px);transition:all .4s}.toast.show{opacity:1;transform:none}
+.note{font-size:12px;color:var(--mut);margin-top:10px}
+.gh{margin-top:18px}.ghc{background:#0d1117;border:1px solid #30363d;border-radius:10px;font-size:13px;overflow:hidden}
+.ghh{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#161b22;border-bottom:1px solid #30363d;font-size:12.5px}
+.av{width:20px;height:20px;border-radius:50%;background:linear-gradient(135deg,#a371f7,#4493f8)}
+.code{font-family:var(--mono);font-size:12px;padding:6px 12px;background:#0d1117;color:#c9d1d9;border-bottom:1px solid #30363d}
+.code .ln{color:#6e7681;margin-right:10px}.code .add{background:#12261e}
+.cm{padding:10px 12px}.cm .tag{font-family:var(--mono);font-size:11px;border:1px solid #6b5414;color:#f0d27a;background:#251d07;border-radius:4px;padding:0 5px;margin-right:6px}
+.sugg{margin-top:8px;border:1px solid #30363d;border-radius:6px;font-family:var(--mono);font-size:12px}
+.sugg div{padding:4px 8px}.sugg .h{background:#161b22;color:var(--mut);font-family:inherit;font-size:11px}
+</style></head><body>
+<h1>AI review on the cards: mockups</h1>
+<p class="sub">A new <b style="color:#d2b8ff">review</b> stage (purple) sits between verify and deploy. Simulated data, sped up: watch #33 go through review rounds 1 → 3 until it turns green and the reviewer posts "Approved", then wait on the human. Click a chip or row to open the timeline with the findings list.</p>
+<div class="grid">
+<div>
+ <p class="label">Dev card · chips (in chat)</p>
+ <div class="card"><div class="toast" id="toast1"></div>
+  <div class="hd"><b>In flight · trial-pastebin</b><span class="pill"><span class="spin"></span><span>1 in review</span></span><span class="pill"><span class="dot" style="background:var(--a)"></span>1 waiting on you</span></div>
+  <div id="chips"></div>
+  <div id="chipDetail"></div>
+ </div>
+ <p class="label gh">What gets posted on GitHub (one review, comments on lines)</p>
+ <div class="ghc"><div class="ghh"><span class="av"></span><b>factory</b> <span style="color:var(--mut)">reviewed · round 1 · 1 high, 2 medium, 3 low</span></div>
+  <div class="code"><span class="ln">41</span>export function verifyManageUrl(url: string, config: Env) {<br><span class="ln">42</span><span class="add">  const url_parsed = new URL(url)</span></div>
+  <div class="cm"><span class="tag">MEDIUM</span><b>Input not checked before parsing</b><br><span style="color:var(--mut)">Spec criterion 2 expects "Invalid manage URL" for empty input; an empty string reaches <code>new URL</code> and the e2e call returned 500.</span>
+   <div class="sugg"><div class="h">Suggested change</div><div style="color:#ffaba5">-  const url_parsed = new URL(url)</div><div style="color:#7ee787">+  if (!url) return [false, "Invalid manage URL"]</div><div style="color:#7ee787">+  const url_parsed = new URL(url)</div></div></div>
+ </div>
+ <p class="note">Posted by the factory from the reviewer's checked findings, never by the agent. Always a "Comment" review: only a person approves.</p>
+</div>
+<div>
+ <p class="label">TPM card · full board</p>
+ <div class="card"><div class="toast" id="toast2"></div>
+  <div class="hd"><b>trial-pastebin</b><span class="pill"><span class="spin b"></span>1 working</span><span class="pill"><span class="spin"></span>1 in review</span><span class="pill"><span class="dot" style="background:var(--a)"></span>1 waiting on people</span><span class="r">live</span></div>
+  <div class="kpis"><div class="kpi"><div class="n">Merged · 14d</div><div class="v">7</div></div><div class="kpi"><div class="n">Ticket → merge</div><div class="v">24m</div></div><div class="kpi"><div class="n">Waiting on people</div><div class="v">55%</div></div><div class="kpi"><div class="n">No failed run</div><div class="v">86%</div></div><div class="kpi"><div class="n">Spend</div><div class="v">$7.10</div></div><div class="kpi new"><div class="n">AI review · avg rounds</div><div class="v">1.8</div></div></div>
+  <div class="lane" id="lane"></div>
+  <div id="rows"></div>
+ </div>
+ <p class="note">New on the board: a sixth stage column, the review badge (round + H/M/L) on each row, and one new figure (average review rounds; the trend shows whether the reviewer and the builder converge faster over time).</p>
+</div>
+</div>
+<script>
+const ST=['spec','plan','build','verify','review','deploy'];
+const COL={done:'var(--g)',agent:'var(--b)',review:'var(--p)',wait:'var(--a)'};
+let C=[
+ {pr:33,t:'Say "Invalid manage URL" for a bad URL',o:'iAveshh',s:4,k:'review',round:1,H:1,M:2,L:3,green:false,mine:true},
+ {pr:35,t:'Show PB for sizes of one petabyte and more',o:'priya',s:2,k:'agent',round:0},
+ {pr:31,t:'Rate limit the login endpoint',o:'sam',s:4,k:'wait',round:2,H:0,M:0,L:1,green:true}
+];
+let F=[
+ {s:'H',loc:'utils.ts:44',txt:'Criterion 1 fails: "not a url" still says "Invalid URL"',st:'open'},
+ {s:'M',loc:'utils.ts:42',txt:'Empty input reaches new URL; e2e call returned 500',st:'open'},
+ {s:'M',loc:'PR description',txt:'"What changed" lists a file the diff does not touch',st:'open'},
+ {s:'L',loc:'utils.spec.ts:88',txt:'Test name does not say what it checks',st:'open'},
+ {s:'L',loc:'utils.ts:51',txt:'url_parsed could be parsed',st:'open'},
+ {s:'L',loc:'utils.ts:39',txt:'Comment repeats the code',st:'open'}
+];
+let rounds=[{r:1,H:1,M:2,L:3}];let openDetail=true;
+const sevBadges=c=>c.round?`<span class="sev"><i class="H ${c.H?'':'z'}">H${c.H}</i><i class="M ${c.M?'':'z'}">M${c.M}</i><i class="L ${c.L?'':'z'}">L${c.L}</i></span>`:'';
+function seg(c,i){if(i<c.s)return COL.done;if(i>c.s)return'';return c.k==='review'?COL.review:c.k==='agent'?COL.agent:COL.wait}
+function status(c){if(c.k==='review')return`review · round ${c.round}`;if(c.k==='agent')return`${ST[c.s]} · agent 2m10s`;if(c.green)return'AI approved · waiting on you';return'waiting'}
+function icon(c){return c.k==='review'?'<span class="spin"></span>':c.k==='agent'?'<span class="spin b"></span>':'<span class="dot" style="background:var(--a)"></span>'}
+function timeline(c){
+ const rows=ST.map((s,i)=>{let w=i<c.s?100:i===c.s?(c.k==='review'?Math.min(90,30+c.round*20):60):0;let col=i<c.s?COL.done:i===c.s?(c.k==='review'?COL.review:COL.wait):'transparent';let tm=i<c.s?['1m02s','0m51s','3m40s','2m10s','',''][i]:i===c.s?(c.k==='review'?`r${c.round}`:''):'·';let mk=i<c.s?'✓':i===c.s?'◌':'';return`<div class="tr"><span class="n">${s}</span><div class="bar"><i style="width:${w}%;background:${col}"></i></div><span class="st">${tm}</span><span style="color:${col}">${mk}</span></div>`}).join('');
+ const rh=`<div class="rounds">rounds: ${rounds.map(x=>`<b>r${x.r}</b> H${x.H} M${x.M} L${x.L}`).join(' → ')} ${c.green?'<span class="green">✓ green · AI approved</span>':''}</div>`;
+ const e2e=`<div class="e2e"><span>e2e:</span><span class="${c.H?'no':'ok'}">api 3/${c.H?'4':'4'} ${c.H?'✕':'✓'}</span><span class="ok">browser 2/2 ✓</span><span class="ok">PR description ✓</span></div>`;
+ const fl=`<div class="find">${F.map(f=>`<div class="f ${f.st}"><span class="s sev"><i class="${f.s}">${f.s}</i></span><span class="loc">${f.loc}</span><span class="txt">${f.txt}</span><span class="state ${f.st}">${f.st}</span></div>`).join('')}</div>`;
+ return`<div class="tl">${rows}${rh}${e2e}${fl}</div>`}
+function render(){
+ const ord=[...C].sort((a,b)=>(b.mine?1:0)-(a.mine?1:0)||({wait:0,review:1,agent:2}[a.k]-{wait:0,review:1,agent:2}[b.k]));
+ document.getElementById('chips').innerHTML=ord.map(c=>`<div class="chip" onclick="openDetail=!openDetail;render()">${icon(c)}<span class="id">#${c.pr}</span><span class="mini">${ST.map((_,i)=>`<span style="background:${seg(c,i)||'#1e242b'}"></span>`).join('')}</span><span class="t">${c.t}</span>${sevBadges(c)}<span class="st" style="color:${c.green?'var(--g)':c.k==='review'?'#d2b8ff':'var(--mut)'}">${status(c)}</span></div>`).join('');
+ const c33=C.find(c=>c.pr===33);document.getElementById('chipDetail').innerHTML=openDetail?timeline(c33):'';
+ document.getElementById('lane').innerHTML=ST.map((s,i)=>`<div>${s}<br>${C.filter(c=>c.s===i).map(c=>`<span class="tok ${c.k==='review'?'p':c.k==='agent'?'b':'y'}">#${c.pr}</span>`).join('')}</div>`).join('');
+ document.getElementById('rows').innerHTML=ord.map(c=>`<div class="row">${icon(c)}<div class="t"><span class="id">#${c.pr}</span>${c.t}</div><span class="st">@${c.o}</span><div class="segs">${ST.map((_,i)=>`<span style="background:${seg(c,i)||'#1e242b'}"></span>`).join('')}</div><span class="st" style="text-align:right">${sevBadges(c)} ${c.round?`r${c.round}`:''} ${c.green?'<span class="green">AI ✓</span>':''}</span></div>`).join('')}
+function toast(t){['toast1','toast2'].forEach(id=>{const e=document.getElementById(id);e.textContent=t;e.classList.add('show');setTimeout(()=>e.classList.remove('show'),2500)})}
+const c=()=>C.find(x=>x.pr===33);
+const S=[
+ [4,()=>{c().k='agent';c().s=2;toast('#33 review r1: 1 high, 2 medium, 3 low · agent fixing')}],
+ [8,()=>{F[0].st='fixed';F[1].st='fixed';F[2].st='fixed';F[3].st='fixed';F[4].st='answered';Object.assign(c(),{k:'review',s:4,round:2,H:0,M:1,L:1});F.splice(2,0,{s:'M',loc:'utils.spec.ts:90',txt:'New test does not cover an empty string',st:'open'});rounds.push({r:2,H:0,M:1,L:1});toast('#33 review r2: 0 high, 1 medium, 1 low')}],
+ [12,()=>{c().k='agent';c().s=2;toast('#33 agent fixing round 2')}],
+ [15,()=>{F.forEach(f=>{if(f.st==='open')f.st=f.s==='L'?'answered':'fixed'});Object.assign(c(),{k:'review',s:4,round:3,H:0,M:0,L:0});rounds.push({r:3,H:0,M:0,L:0});toast('#33 review r3: all green')}],
+ [18,()=>{Object.assign(c(),{k:'wait',green:true});toast('#33 AI approved · waiting on you')}],
+];
+let t=0;setInterval(()=>{t++;S.forEach(s=>{if(s[0]===t)s[1]()});if(t>26)location.reload();render()},1000);render();
+</script></body></html>

@@ -7,6 +7,8 @@ import { commitsListing, type EvidenceCommit } from '../../src/status-app/traile
 const T = (hhmm: string) => `2026-12-15T${hhmm}:00Z`;
 const NOW = Date.parse(T('12:00'));
 const ALL: Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
+/** The rows of a repository with the AI reviewer on. */
+const WITH_REVIEW: Row[] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
 
 let n = 0;
 const commit = (at: string, ...changed: string[]): EvidenceCommit => ({
@@ -280,5 +282,39 @@ describe('buildTimeline', () => {
     expect(r.timeline.map((e) => e.row)).toEqual(ALL);
     expect(r.timeline.map((e) => e.state)).toEqual(['current', 'todo', 'todo', 'todo', 'todo']);
     expect(r.current).toEqual({ kind: 'agent-ci', since: null });
+  });
+
+  it('with the AI reviewer on, six rows: review sits between verify and deploy, and is current at ai-review and ai-fix', () => {
+    for (const stage of ['ai-review', 'ai-fix'] as const) {
+      const r = buildTimeline(input({ stage, needed: new Set(WITH_REVIEW) }));
+      expect(r.timeline.map((e) => e.row)).toEqual(['spec', 'plan', 'build', 'verify', 'review', 'deploy']);
+      expect(r.timeline.map((e) => e.state), stage).toEqual(['done', 'done', 'done', 'done', 'current', 'todo']);
+    }
+  });
+
+  it('the AI reviewer at work in CI is ai-review since its run started; the builder fixing findings is agent-ci', () => {
+    const running = run('11:30', '11:31', { status: 'in_progress', conclusion: null });
+    expect(buildTimeline(input({ stage: 'ai-review', runs: [running] })).current).toEqual({ kind: 'ai-review', since: T('11:30') });
+    expect(buildTimeline(input({ stage: 'ai-fix', runs: [running] })).current).toEqual({ kind: 'agent-ci', since: T('11:30') });
+  });
+
+  it('await-decision is waiting on a decision; a paused review is waiting on a person', () => {
+    const d = buildTimeline(input({ stage: 'await-decision', status: 'waiting', waitingSince: T('11:00'), needed: new Set(WITH_REVIEW) }));
+    expect(d.current).toEqual({ kind: 'waiting-decision', since: T('11:00') });
+    expect(row(d, 'review')).toMatchObject({ state: 'current', wait: [{ from: T('11:00'), to: new Date(NOW).toISOString() }], approvedBy: null });
+    const h = buildTimeline(input({ stage: 'await-ai-review-help', status: 'waiting', waitingSince: T('11:00') }));
+    expect(h.current).toEqual({ kind: 'waiting', since: T('11:00') });
+  });
+
+  it('with the AI reviewer off there is no review row at all, and the later rows keep their places', () => {
+    const r = buildTimeline(input({ stage: 'deploy' }));
+    expect(r.timeline.map((e) => e.row)).toEqual(ALL);
+    expect(r.timeline.map((e) => e.state)).toEqual(['done', 'done', 'done', 'done', 'current']);
+    const on = buildTimeline(input({ stage: 'deploy', needed: new Set(WITH_REVIEW) }));
+    expect(on.timeline.map((e) => e.state)).toEqual(['done', 'done', 'done', 'done', 'done', 'current']);
+  });
+
+  it('a run that committed the review record goes on the review row', () => {
+    expect(rowOfRun({ from: T('10:00'), to: T('10:10') }, [commit('10:04', 'review.md'), commit('10:09', 'ai-review.json')])).toBe('review');
   });
 });

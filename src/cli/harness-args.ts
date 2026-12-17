@@ -1,0 +1,61 @@
+import type { FactoryConfig, Harness } from '../config/schema.js';
+import { PROMPT_PLACEHOLDER } from '../ci/script.js';
+import { getAdapter, REVIEWER_HARNESSES } from '../harness/index.js';
+import { parseArgs } from 'node:util';
+import { config, required, UsageError } from './context.js';
+
+/**
+ * The reviewer's harness command, from the adapter's reviewer allowance: what `harness-args` prints for CI and what a
+ * local `factory run` of stage ai-review starts. Throws for a harness not in REVIEWER_HARNESSES. The model is `model`
+ * when given, else `aiReview.model`, else the harness's agent entry's.
+ */
+export function reviewerCommand(cfg: FactoryConfig, h: string, o: {
+  prompt: string; cwd: string; browser: boolean; local?: boolean; model?: string; host?: string; secretEnvVars?: string[];
+}): { command: string; args: string[]; env: Record<string, string> } {
+  if (!(REVIEWER_HARNESSES as readonly string[]).includes(h)) throw new Error(`harness ${h} has no reviewer allowance`);
+  const adapter = getAdapter(h as Harness);
+  const model = o.model ?? cfg.aiReview.model ?? cfg.agents?.find((a) => a.harness === h)?.model;
+  return adapter.headless(o.prompt, {
+    cwd: o.cwd,
+    advisorEnabled: cfg.advisor.enabled && adapter.advisor === 'native',
+    ...(model === undefined ? {} : { model }),
+    ...(o.local === true ? { local: true } : {}),
+    // Names (never values) of the variables holding the agent credential, for a harness that redacts by name.
+    secretEnvVars: o.secretEnvVars ?? [],
+    reviewer: { ...(o.host === undefined ? {} : { host: o.host }), browser: o.browser },
+  });
+}
+
+/**
+ * `factory harness-args --stage ai-review --harness <h> [--host <host:port>] [--browser] [--prompt <text>] [--secret-env NAME]...`: prints the
+ * reviewer's harness command as JSON `{ command, args, env }`, from the adapter's reviewer allowance. Trusted workflow
+ * code; the prompt defaults to the workflow's prompt placeholder. The model is `aiReview.model`, else the harness's
+ * agent entry's.
+ */
+export async function harnessArgsCmd(argv: string[]): Promise<number> {
+  let v: Record<string, unknown>;
+  try {
+    const p = parseArgs({
+      args: argv, strict: true, allowPositionals: false,
+      options: {
+        config: { type: 'string' }, stage: { type: 'string' }, harness: { type: 'string' }, host: { type: 'string' },
+        browser: { type: 'boolean' }, prompt: { type: 'string' }, 'secret-env': { type: 'string', multiple: true },
+      },
+    });
+    v = p.values;
+  } catch (e) {
+    throw new UsageError((e as Error).message);
+  }
+  const stage = required(v, 'stage');
+  if (stage !== 'ai-review') throw new UsageError(`--stage must be ai-review, not ${JSON.stringify(stage)}`);
+  const h = required(v, 'harness');
+  if (!(REVIEWER_HARNESSES as readonly string[]).includes(h)) throw new Error(`harness ${h} has no reviewer allowance`);
+  const secretEnvVars = (v['secret-env'] as string[] | undefined) ?? [];
+  for (const n of secretEnvVars) if (!/^[A-Z][A-Z0-9_]*$/.test(n)) throw new UsageError(`invalid --secret-env ${JSON.stringify(n)}`);
+  const out = reviewerCommand(config(v), h, {
+    prompt: typeof v['prompt'] === 'string' ? v['prompt'] : PROMPT_PLACEHOLDER, cwd: '.', browser: v['browser'] === true, secretEnvVars,
+    ...(typeof v['host'] === 'string' ? { host: v['host'] } : {}),
+  });
+  process.stdout.write(JSON.stringify(out) + '\n');
+  return 0;
+}

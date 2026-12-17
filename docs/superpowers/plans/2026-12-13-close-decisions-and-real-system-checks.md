@@ -28,6 +28,7 @@
 | Redaction | secrets split by trimming (9aa59bc) and by the shared stdout and stderr buffer (8936ee8) are fixed; the second is tested offline only. Smaller gaps are listed in `docs/status.md` |
 | Claude Code k2 | rewind of a protected-file change passed on GitHub (issue 27), with an outside push standing in for the agent |
 | Live board (spec `2026-12-15-live-board-design.md`) | built, reviewed and merged (b1e267c, 2026-12-16; 1469 tests pass): in-chat chips (`factory_in_flight`), full board (`factory_overview`), stage timelines, live timers, toasts, local-run progress file and agent lines that never reach the model. On the trial repository: two changes ran locally at once (issues 23 and 24) and the server showed both live; the owner watched the board card and the chips card while issues 30 and 32 went from ticket to merge ("It worked well"). Findings T20 to T22 fixed |
+| AI pull-request reviewer (spec `2026-12-16-ai-reviewer-design.md`) | built on branch ai-review-design, offline-tested only; not yet seen on GitHub |
 | Trial install | two tickets from issue to merge on a public copy of a real app (`docs/superpowers/plans/2026-12-14-trial-install.md`) |
 | Trial fixes seen on GitHub | agent runs end on their own; deploy command gets its own config folder; the pre-deploy reviewer no longer holds over files on the default branch (D12) |
 | Test secrets | every stored key deleted from the four test repositories |
@@ -59,6 +60,7 @@ Every test that calls a model now needs its key stored again first.
 | Local runs on Copilot (OpenCode, with its push denial `oc-config-content`: no longer applies: OpenCode support removed (2026-12-16)) | a licence, and a local install of the Copilot CLI |
 | Documentation standard with Jira configured | a trial ticket with `jira.projectKey` set (without Jira: done, issues 23 and 24 on 2026-12-15) |
 | Status app: element-by-element checks of the board and chips cards (rows, timers, agent line, toasts, recently merged), light and dark, after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | the owner, with a change moving while a card is open; each host once |
+| AI reviewer on real GitHub | a trial ticket with `aiReview` on through at least two rounds; record it in `acceptance/ai-review.md` |
 | The full test suite in one go | `test/workflow-exec-pipeline.test.ts` alone takes over an hour on this machine (56 tests passed, 0 failed, before a 40-minute cut-off, on `main` too); split it or give it its own time limit |
 
 ### Pending: defects

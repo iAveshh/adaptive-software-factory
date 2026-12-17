@@ -152,6 +152,78 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 
 Then validate: `node .factory/factory.mjs validate-config` (run in the client repo; prints `ok`).
 
+## AI review (optional)
+
+The AI reviewer reads each change against its spec and plan, checks it end to end, comments on the pull request and loops with the builder until it is green. A person then reviews once. It is off by default. Turn it on in `factory.yaml`, then re-run the install: the workflow changes.
+
+It runs only on Claude Code. `validate-config` refuses `aiReview.enabled: true` when the CI agent or a local harness is Copilot (it cannot deny reads of `/proc`). OpenCode support was removed (2026-12-16).
+
+Fields:
+
+- `enabled`: `true` to turn it on.
+- `depth`: `balanced` (one reviewer pass per round, the default) or `thorough` (two passes, merged).
+- `model`: the reviewer's model; default is the agent entry's.
+- `e2e.start`: the command that starts the app. The app must stay in the foreground; a command that backgrounds the app and exits is not supported.
+- `e2e.ready`: an `http://localhost` or `http://127.0.0.1` URL the app answers on. The factory waits for it to answer, then the reviewer can reach this origin (the scheme, host and port), not only this path: `http://localhost:3000/health` lets it reach any path on `http://localhost:3000`.
+- `e2e.readyTimeoutSeconds`: how long to wait for the app (default 120). An app that does not start becomes one high finding.
+- `e2e.use`: `api` (the reviewer may send requests with `factory review http`) and/or `browser` (it may take screenshots with `factory review screenshot`). Either needs `e2e.start`.
+- `e2e.command`: an optional end-to-end test command, run before the reviewer; its output goes to the reviewer as data. A failing command does not stop the run: its output and exit code go to `factory-work/e2e/command.txt`, the reviewer reads them, and the failures show up as its findings (and in the e2e counts of the review).
+- `rules`: extra checks for paths, each `{paths: [globs], check: "what to check"}`.
+
+Frontend repository (browser checks):
+
+```yaml
+aiReview:
+  enabled: true
+  depth: thorough
+  e2e:
+    start: npm run dev
+    ready: http://localhost:5173
+    use: [browser]
+  rules:
+    - paths: ["src/components/**"]
+      check: "Every interactive element is reachable by keyboard and has an accessible name."
+```
+
+Backend repository (API checks):
+
+```yaml
+aiReview:
+  enabled: true
+  e2e:
+    start: npm run start:test
+    ready: http://localhost:3000/health
+    use: [api]
+    command: npm run test:e2e
+  rules:
+    - paths: ["src/routes/**"]
+      check: "Every route checks authentication and validates its input."
+```
+
+Data repository (no app to run):
+
+```yaml
+aiReview:
+  enabled: true
+  rules:
+    - paths: ["migrations/**"]
+      check: "Each migration can be rolled back and does not lock a large table."
+    - paths: ["pipelines/**"]
+      check: "Jobs are idempotent: running one twice gives the same result."
+```
+
+The reviewer has narrow tools. It reads the change, the spec, the plan and the diff, and writes only under `factory-work/`. It has no `git`, `gh`, push, raw `curl`, `wget`, `npx` or `playwright`. It reaches the app only through `factory review http` and `factory review screenshot`, and only the `ready` origin. In a `factory review http` command `&` and `$` cannot appear: write `&` as `%26`, or put the body in a file under `factory-work/review/data/` and use `--data-file`. `;` is refused too, so a form is sent with `--form name=value` (the CLI builds the multipart body).
+
+Browser checks need a Playwright installed outside the repository. In CI the workflow installs a pinned version into `$RUNNER_TEMP/factory-tools` and sets `FACTORY_PLAYWRIGHT_DIR`. On your machine, install it yourself and set `FACTORY_PLAYWRIGHT_DIR` (see "AI review in a local run"); without it the browser checks are skipped and the review says so.
+
+The app is the change's own code. It runs on the runner as the same user as the reviewer, which holds the agent credential. Use credentials with low limits, and do not point `ready` at a real service.
+
+How decisions are answered. When the reviewer cannot judge something it posts a `decision` finding. The change is not green until a person has answered every one. Reply in the decision's thread on the pull request. For a decision about the pull-request description, comment `/decide <id> <answer>` (the id is in the comment; a line break after the id is fine). Only people with write, maintain or admin access count; bots do not. An answer starts a run by itself (no `/factory` needed). When the change was waiting for answers (`await-decision`) or paused (`await-ai-review-help`), that run reads and records the answers and goes on; once every decision is answered it runs one more review round, which turns green when nothing else is open. At any other stage that run ends at once, and the run that is working on the change (or the next one) reads the answers at its next step.
+
+Pause and override. When the same open findings stand on unchanged code, the same high or medium finding stays open for 3 rounds, any finding (a low too) stays open for 5 rounds in a row, or a fix run changes no code and replies to nothing, the factory stops at `await-ai-review-help` and posts one comment. To go on, push a fix, answer a decision or reply as the builder, comment `/factory` to have the builder try the open findings once more (the pause rules then count only the rounds after it), or have a person with write access add the label `factory:ai-review-override`. Outside a pause, `/factory` just re-runs the stage the records give, for example the fix after a failed fix job. The override counts as green for the reviewed code only; a new push needs it again.
+
+The records `ai-review.json`, `ai-review-replies.json` and `ai-review-decisions.json` are written by CI only. See `docs/workflow.md`, "AI review".
+
 ## The documentation standard
 
 Every spec (`spec.md`) and pull-request description (`pr.md`) has a title line and the same `##` headings, in this order. A section needs real content: empty, `N/A`, `None`, `-` or `TBD` count as missing, except the optional ones below. `###` and deeper headings are free inside a section; any other `##` heading is refused.
@@ -252,6 +324,16 @@ The command adds the label `factory:local` to the issue and the pull request. CI
 
 Approvals work as before. A person with write access adds `factory:spec-approved` and `factory:plan-approved` on the pull request. After each stage the command prints what comes next. Run it again for the next stage.
 
+### AI review in a local run
+
+With `aiReview` on, the stages `ai-review` and `ai-fix` run locally too. The reviewer needs a harness with a reviewer allowance: only `claude-code` (`--harness claude-code`); another harness stops before anything runs.
+
+For `ai-review` the command does what CI's trusted step does. It writes the diff of the pushed branch against the default branch (from their merge base, without `factory-evidence/`) to `factory-work/review/diff.patch`, and the changed files to `factory-work/changed-files.txt`. It makes `.factory/` and `factory.yaml` read-only for the run. It first runs `stack.installCommand` in the worktree (the same minimal environment as the tests, no token or key, 10 minute timeout; a failure is one high finding, its output goes to the app log, and the app is not started). It probes `aiReview.e2e.ready` once: if something already answers there, the app is not started, one high finding "The app's port was already in use" is recorded and the reviewer is refused access to that origin. It starts the app (`aiReview.e2e.start`, with the same minimal environment as the tests) and stops it afterwards. It then runs the reviewer with the same allowance as in CI: read tools, writes under `factory-work/` only, no git and no `gh`. A reviewer that changes a file outside `factory-work/` has the change discarded, and one high finding replaces its findings. An app that does not start becomes a high finding. The command commits the reviewer's outputs as `review-findings.json`, `review-e2e.json`, `review-e2e-log.jsonl` (the calls the reviewer made to the app, logged outside its reach; CI uses it to tell whether any end-to-end check ran), `review-e2e.md` and the screenshots `review-e2e-<n>.png`, and pushes. CI then records the findings with the trusted CLI (it computes green itself) and posts the review on the pull request. You never post.
+
+For `ai-fix` the builder runs as for a build. Its replies to low findings (`factory-work/review/replies.json`) are committed as `review-replies-input.json`, and CI records them in its next run, whatever stage comes next. Until it has, the command waits. A fix run that commits no fix and writes no replies pushes only `review-fix-empty.json` (the code sig and the time). CI's next run treats it as an empty fix run, as it does in CI mode: it marks it (`review fix-noop`), removes the file from the branch, and the review pauses (`await-ai-review-help`, one comment) instead of asking for `ai-fix` again.
+
+Browser checks (`aiReview.e2e.use: [browser]`) need a Playwright the reviewer cannot change. Install it outside the repository and point `FACTORY_PLAYWRIGHT_DIR` at its package, for example `npm install --prefix ~/factory-tools playwright` and `npx --prefix ~/factory-tools playwright install chromium`, then `export FACTORY_PLAYWRIGHT_DIR=~/factory-tools/node_modules/playwright`. Without it, or when it points inside the repository, the reviewer runs without browser checks, and the command says so.
+
 ### Hand the change back to CI
 
 Remove the label `factory:local` from the pull request (and the issue), then comment `/factory`. Removing the label does not start a run by itself. The CI agent then runs the next stage. This needs `agents` to have an entry.
@@ -269,7 +351,7 @@ After the run the factory pushes nothing, and keeps the worktree, when:
 - the git configuration (`config.worktree` too), includes, replace refs or grafts changed;
 - the hooks or info files of your git directory changed (inspect them before your next git command);
 - a verification line was forged in a commit;
-- an agent commit added or changed a record only CI writes (`test-output.txt`, `test-result.json`, `deploy.json`);
+- an agent commit added or changed a record only CI writes (`test-output.txt`, `test-result.json`, `deploy.json`, `ai-review.json`, `ai-review-replies.json`, `ai-review-decisions.json`);
 - history was rewritten;
 - the agent run failed (non-zero exit or an error in its output);
 - the timeout passed.

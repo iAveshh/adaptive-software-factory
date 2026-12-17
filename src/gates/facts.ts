@@ -4,8 +4,10 @@ import type { FactoryConfig, Tier } from '../config/schema.js';
 import { checkDocument } from '../evidence/document.js';
 import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
-import { reviewApproved, type GithubClient, type Review } from '../github/client.js';
-import { requiredGates, type RunFacts } from './gates.js';
+import { approverCheck, reviewApproved, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
+import { answeredIds, readDecisions, readReplies, readReviewRecord, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
+import { noProgress } from '../review/findings.js';
+import { requiredGates, type AiReviewFacts, type RunFacts } from './gates.js';
 
 function nonBlank(path: string): boolean {
   try {
@@ -50,6 +52,70 @@ export interface FactsInput {
   /** With a PR: the review state, counting only reviews on commits whose CODE SIG equals the tip's. */
   /** `reviews`: the PR reviews when the caller already read them (else read here). */
   review?: { gh: GithubClient; pr: number; currentCommits: ReadonlySet<string>; reviews?: Review[] | undefined } | undefined;
+  /** Trusted: the CODE SIG of the tip (the AI review records must be bound to it). */
+  code?: string | undefined;
+}
+
+/** The label a person adds to go on without the AI reviewer's green. */
+export const AI_REVIEW_OVERRIDE = 'factory:ai-review-override';
+
+const ms = (s: string | undefined): number => (s === undefined ? NaN : Date.parse(s));
+
+/**
+ * True when the override label is on (its last event is an add) and that add was made by a person with write access
+ * after the latest record, a record for the tip's code: any later code change needs a fresh review.
+ */
+async function overrideAdded(events: LabelEvent[], rec: ReviewRecord, isPerson: (login: string) => Promise<boolean>): Promise<boolean> {
+  const ordered = events
+    .map((e, i) => ({ e, i }))
+    .filter(({ e }) => e.label === AI_REVIEW_OVERRIDE)
+    .sort((a, b) => (ms(a.e.createdAt) || 0) - (ms(b.e.createdAt) || 0) || (a.e.id ?? 0) - (b.e.id ?? 0) || a.i - b.i);
+  const last = ordered[ordered.length - 1]?.e;
+  if (last === undefined || last.action !== 'labeled' || !(ms(last.createdAt) > ms(rec.at))) return false;
+  return isPerson(last.actor);
+}
+
+/** The time of the newest `/factory` comment by a person with write access, or undefined. */
+async function latestResume(comments: { login: string; at: string }[], isPerson: (login: string) => Promise<boolean>): Promise<string | undefined> {
+  const newestFirst = comments.filter((c) => !Number.isNaN(ms(c.at))).sort((a, b) => ms(b.at) - ms(a.at));
+  for (const c of newestFirst) if (await isPerson(c.login)) return c.at;
+  return undefined;
+}
+
+/** The AI reviewer's facts from its records, bound to the tip's CODE SIG (`code`; none: nothing counts as reviewed); `rec` is the latest record. */
+function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | undefined, resumeAt?: string): AiReviewFacts {
+  // A corrupt replies or decisions record reads as empty: green comes only from the record, so this never makes it green.
+  return rec === null ? aiReviewFactsOf(null, {}, {}, code) : aiReviewFactsOf(rec, readReplies(root) ?? {}, readDecisions(root) ?? {}, code, resumeAt);
+}
+
+/**
+ * The AI reviewer's facts from the latest record and its replies and decision answers, bound to the tip's CODE SIG
+ * (`code`); labels and comments (override, resume) are left false for the caller. `resumeAt`: the newest `/factory` of
+ * a person with write access; the no-progress pause ignores the rounds before it (a resumed review starts afresh).
+ */
+export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, decisions: Decisions, code: string | undefined, resumeAt?: string): AiReviewFacts {
+  const reviewedCode = rec !== null && code !== undefined && rec.codeSig === code;
+  const out: AiReviewFacts = {
+    enabled: true, reviewedCode, green: false, repliesNewer: false, onlyDecisionsOpen: false, onlyAnsweredDecisions: false, fixNoop: false,
+    resumeRequested: false, paused: false, overridden: false,
+  };
+  if (rec === null) return out;
+  if (reviewedCode && rec.green) {
+    out.green = true;
+    out.greenAt = rec.at;
+  }
+  const answers = [...Object.values(replies), ...Object.values(decisions)].map((x) => ms(x.at));
+  out.repliesNewer = answers.some((t) => t > ms(rec.at));
+  const all = [...rec.findings, ...rec.bodyOnly];
+  const answered = answeredIds(decisions, all);
+  const restDone = all.every((f) => f.severity === 'decision' || (f.severity === 'low' ? f.status !== 'open' : f.status === 'fixed'));
+  out.onlyDecisionsOpen = restDone && all.some((f) => f.severity === 'decision' && !answered.has(f.id));
+  const asked = all.filter((f) => f.severity === 'decision');
+  out.onlyAnsweredDecisions = reviewedCode && !rec.green && restDone && asked.length > 0 && asked.every((f) => answered.has(f.id));
+  out.fixNoop = reviewedCode && !rec.green && rec.fixNoop?.codeSig === code;
+  const since = ms(resumeAt);
+  out.paused = !rec.green && noProgress(Number.isNaN(since) ? rec.history : rec.history.filter((h) => ms(h.at) > since));
+  return out;
 }
 
 /** The run facts from the evidence folder and the trusted inputs (shared by `facts` and the local run). */
@@ -75,10 +141,32 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
   if (o.specUpdatedAt !== undefined) facts.specUpdatedAt = o.specUpdatedAt;
   if (o.planUpdatedAt !== undefined) facts.planUpdatedAt = o.planUpdatedAt;
   if (o.codeVerifiedAt !== undefined) facts.deployUpdatedAt = o.codeVerifiedAt;
+  let ai: AiReviewFacts | undefined;
+  if (o.config.aiReview.enabled) {
+    const rec = readReviewRecord(o.folder.root);
+    // Labels and comments need the pull request: without one nothing is overridden or resumed.
+    const r = o.review;
+    if (r !== undefined && rec !== null) {
+      const isPerson = approverCheck((l) => r.gh.permission(l));
+      const resumeAt = await latestResume(await r.gh.factoryComments(r.pr), isPerson);
+      ai = aiReviewFacts(o.folder.root, rec, o.code, resumeAt);
+      ai.overridden = ai.reviewedCode && (await overrideAdded(await r.gh.labelEvents(r.pr), rec, isPerson));
+      // A resume asks for one more fix only when it came after the record and after the last fix that did nothing.
+      const after = Math.max(ms(rec.at), ms(rec.fixNoop?.at) || 0);
+      ai.resumeRequested = resumeAt !== undefined && ms(resumeAt) > after;
+    } else ai = aiReviewFacts(o.folder.root, rec, o.code);
+    facts.aiReview = ai;
+  }
   if (o.review !== undefined) {
     const { gh, pr, currentCommits } = o.review;
+    let reviews = o.review.reviews ?? (await gh.reviews(pr));
+    // With the AI reviewer on (not overridden), an approval counts only when submitted after the green record.
+    if (ai !== undefined && !ai.overridden) {
+      const greenAt = ms(ai.greenAt);
+      reviews = reviews.filter((r) => r.state.toUpperCase() !== 'APPROVED' || ms(r.submittedAt) > greenAt);
+    }
     // Trusted review state for the high-tier human reviewer (A4): only configured, non-bot reviewers count.
-    facts.reviewApproved = reviewApproved(o.review.reviews ?? (await gh.reviews(pr)), o.config.reviewers, currentCommits);
+    facts.reviewApproved = reviewApproved(reviews, o.config.reviewers, currentCommits);
     // Durable fail-closed revocation (m-1): every approval older than the newest workflow revocation comment is stale,
     // whatever happened to the labels. A read failure throws (fail closed).
     const rev = (await gh.revocations(pr)).map((t) => new Date(Date.parse(t)).toISOString()).sort();

@@ -4,14 +4,26 @@ import type { Row, Span, TimelineEntry } from '../timeline.js';
 import { reducedMotion } from './motion.js';
 
 // Types only from ../timeline.js: its runtime code reads GitHub and must stay out of the view bundle.
-export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'deploy'];
-const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
+export const ROWS: readonly Row[] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
+/** The rows of a repository with the AI reviewer off: no review row. */
+const ROWS_OFF: readonly Row[] = ROWS.filter((r) => r !== 'review');
+
+/** The rows a change shows: the review row only when its repository has the AI reviewer on. */
+export const rowsOf = (v: ChangeView): readonly Row[] => (v.aiReview === true ? ROWS : ROWS_OFF);
+/** The lane's columns: a review column when any listed change's repository has the AI reviewer on. */
+export const laneRows = (list: readonly ChangeView[]): readonly Row[] => (list.some((v) => v.aiReview === true) ? ROWS : ROWS_OFF);
+export const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
   'draft-spec': 'spec',
   'await-spec-approval': 'spec',
   'draft-plan': 'plan',
   'await-plan-approval': 'plan',
   build: 'build',
   verify: 'verify',
+  // A copy of ROW_OF_STAGE in ../timeline.ts: keep the two in step.
+  'ai-review': 'review',
+  'ai-fix': 'review',
+  'await-decision': 'review',
+  'await-ai-review-help': 'review',
   'await-review': 'verify',
   'await-deploy-approval': 'deploy',
   deploy: 'deploy',
@@ -19,8 +31,11 @@ const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
   done: null,
 };
 
-/** b agent working, y waiting on a person (or a local run), r failed, g done, m nothing known. */
-export type Tone = 'b' | 'y' | 'r' | 'g' | 'm';
+/**
+ * b agent working, p the AI reviewer working, y waiting on a person (or a local run), o waiting on a person's decision,
+ * r failed, g done, m nothing known.
+ */
+export type Tone = 'b' | 'p' | 'y' | 'o' | 'r' | 'g' | 'm';
 
 /** The typical stage length when there are too few samples. */
 const DEFAULT_MEDIAN_MS = 180_000;
@@ -28,6 +43,8 @@ const DEFAULT_MEDIAN_MS = 180_000;
 const WAITING_ON: Partial<Record<ChangeView['stage'], string>> = {
   'await-spec-approval': 'waiting on spec approval',
   'await-plan-approval': 'waiting on plan approval',
+  'await-decision': 'waiting on a decision',
+  'await-ai-review-help': 'AI review paused · waiting on a person',
   'await-review': 'waiting on review',
   'await-deploy-approval': 'waiting on deploy approval',
   'pending-deployment': 'waiting on deploy approval',
@@ -52,6 +69,21 @@ export function currentRow(v: ChangeView): Row | null {
   return v.timeline.find((e) => e.state === 'current')?.row ?? ROW_OF_STAGE[v.stage];
 }
 
+/** The round the AI reviewer is running: the one after the round recorded at the head. */
+export const runningRound = (v: ChangeView): number => (v.review?.round ?? 0) + 1;
+
+/**
+ * The AI review's rounds in words: the last finished round, and while the reviewer runs, the running one
+ * (`round 1 · round 2 running`); empty with neither.
+ */
+export function roundsText(v: ChangeView): string {
+  const done = v.review === undefined ? [] : [`round ${v.review.round}`];
+  return [...done, ...(v.current.kind === 'ai-review' ? [`round ${runningRound(v)} running`] : [])].join(' · ');
+}
+
+/** The AI reviewer has approved the tip and the change now waits on a person (a review or deploy approval). */
+export const aiApproved = (v: ChangeView): boolean => v.aiReview === true && v.review?.green === true && v.current.kind === 'waiting';
+
 /** The change's state in words and colour; its timer is rendered apart (see `timerText`). */
 export function rowStatus(v: ChangeView): { text: string; tone: Tone } {
   const row = currentRow(v) ?? 'deploy';
@@ -59,7 +91,13 @@ export function rowStatus(v: ChangeView): { text: string; tone: Tone } {
     case 'agent-ci':
     case 'agent-local':
       return { text: `${row} · agent`, tone: 'b' };
+    case 'ai-review':
+      // The reviewer runs the round after the one recorded at the head.
+      return { text: `review · round ${runningRound(v)}`, tone: 'p' };
+    case 'waiting-decision':
+      return { text: 'waiting on your decision', tone: 'o' };
     case 'waiting':
+      if (aiApproved(v)) return { text: 'AI approved · waiting on you', tone: 'y' };
       return { text: WAITING_ON[v.stage] ?? 'waiting on a person', tone: 'y' };
     case 'waiting-local':
       return { text: 'waiting for a local run', tone: 'y' };
@@ -86,10 +124,13 @@ export function clock(ms: number): string {
   return ageText(ms);
 }
 
+/** An agent (the builder or the AI reviewer) is at work on the change. */
+const agentAtWork = (v: ChangeView): boolean => v.current.kind === 'agent-ci' || v.current.kind === 'agent-local' || v.current.kind === 'ai-review';
+
 /** The timer after the status words: time in the current state; `running` for an agent with no known start. */
 export function timerText(v: ChangeView, now: number): string {
   const ms = elapsed(v.current.since, now);
-  if (ms === null) return v.current.kind === 'agent-ci' || v.current.kind === 'agent-local' ? 'running' : '';
+  if (ms === null) return agentAtWork(v) ? 'running' : '';
   if (v.current.kind === 'done') return '';
   return v.current.kind === 'failed' ? `${clock(ms)} ago` : clock(ms);
 }
@@ -106,7 +147,7 @@ export type SegTone = Tone | 'n' | 'todo';
 /** Each of the five rows' segment colour: done green, the current row in the change's tone, not-needed grey. */
 export function segTones(v: ChangeView): SegTone[] {
   const tone = rowStatus(v).tone;
-  return ROWS.map((row) => {
+  return rowsOf(v).map((row) => {
     const e = v.timeline.find((x) => x.row === row);
     if (e === undefined) return 'todo';
     return e.state === 'done' ? 'g' : e.state === 'current' ? tone : e.state === 'not-needed' ? 'n' : 'todo';
@@ -114,14 +155,14 @@ export function segTones(v: ChangeView): SegTone[] {
 }
 
 /** Five small segments; a running one fills to `barFill`. */
-export function StageBar(p: { v: ChangeView; medianMs: Record<Row, number> | null; now: number; mini?: boolean }) {
+export function StageBar(p: { v: ChangeView; medianMs: Partial<Record<Row, number>> | null; now: number; mini?: boolean }) {
   const tones = segTones(p.v);
   const row = currentRow(p.v);
   const ms = elapsed(p.v.current.since, p.now);
-  const running = ms !== null && p.v.current.kind.startsWith('agent');
+  const running = ms !== null && agentAtWork(p.v);
   return (
-    <span class={p.mini ? 'segs mini' : 'segs'} aria-hidden="true">
-      {ROWS.map((r, i) => {
+    <span class={p.mini ? 'segs mini' : 'segs'} data-n={rowsOf(p.v).length === 6 ? '6' : undefined} aria-hidden="true">
+      {rowsOf(p.v).map((r, i) => {
         const tone = tones[i] ?? 'todo';
         const fill = tone === 'todo' ? 0 : r === row && running && ms !== null ? barFill(ms, p.medianMs?.[r] ?? DEFAULT_MEDIAN_MS) : 1;
         return (
@@ -134,22 +175,25 @@ export function StageBar(p: { v: ChangeView; medianMs: Record<Row, number> | nul
   );
 }
 
+/** An agent (the builder or the AI reviewer) works: the tone spins. */
+const spins = (t: Tone): boolean => t === 'b' || t === 'p';
+
 /** A spinner while an agent works, else a dot in the change's colour. */
 export function StatusIcon(p: { tone: Tone }) {
-  return p.tone === 'b' ? <span class="spin" aria-hidden="true" /> : <span class="dot" data-tone={p.tone} aria-hidden="true" />;
+  return spins(p.tone) ? <span class="spin" data-tone={p.tone} aria-hidden="true" /> : <span class="dot" data-tone={p.tone} aria-hidden="true" />;
 }
 
 /** A header count: `3 working` with a spinner (a still dot when nothing works), or a toned dot. */
 export function Pill(p: { id: string; tone: Tone; n: number; label: string }) {
   return (
     <span class="pill" data-pill={p.id}>
-      {p.tone === 'b' && p.n > 0 ? <span class="spin" aria-hidden="true" /> : <span class="dot" data-tone={p.tone} aria-hidden="true" />}
+      {spins(p.tone) && p.n > 0 ? <span class="spin" data-tone={p.tone} aria-hidden="true" /> : <span class="dot" data-tone={p.tone} aria-hidden="true" />}
       {p.n} {p.label}
     </span>
   );
 }
 
-const MARK: Record<string, string> = { done: '✓', b: '◌', y: '●', r: '✕' };
+const MARK: Record<string, string> = { done: '✓', b: '◌', p: '◌', y: '●', o: '◆', r: '✕' };
 
 function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number; now: number }) {
   const { e, v, now } = p;
@@ -174,9 +218,9 @@ function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number
         </>
       );
   } else if (e.state === 'current') {
-    const running = p.tone === 'b';
+    const running = spins(p.tone);
     const fill = running ? (ms === null ? 0 : barFill(ms, p.medianMs)) : 1;
-    time = running ? (ms === null ? 'running' : clock(ms)) : p.tone === 'y' ? (ms === null ? '' : clock(ms)) : '—';
+    time = running ? (ms === null ? 'running' : clock(ms)) : p.tone === 'y' || p.tone === 'o' ? (ms === null ? '' : clock(ms)) : '—';
     mark = MARK[p.tone] ?? '';
     const extra = stripe(p.tone);
     bar = <i class={extra === undefined ? 'tl-fill' : `tl-fill ${extra}`} data-tone={p.tone} style={{ transform: `scaleX(${fill})` }} />;
@@ -204,10 +248,10 @@ function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number
  * One line per stage: a bar, the time it took (or has taken so far), who approved its gate, and a mark.
  * Under them, a running agent's latest line, as plain text (it is untrusted agent output).
  */
-export function Timeline(p: { v: ChangeView; line: string | undefined; medianMs: Record<Row, number> | null; now: number }) {
+export function Timeline(p: { v: ChangeView; line: string | undefined; medianMs: Partial<Record<Row, number>> | null; now: number }) {
   const { v } = p;
   const tone = rowStatus(v).tone;
-  const running = v.current.kind === 'agent-ci' || v.current.kind === 'agent-local';
+  const running = agentAtWork(v);
   return (
     <div class="timeline" data-timeline={String(v.pr)}>
       <ol class="tl-rows">
@@ -223,5 +267,26 @@ export function Timeline(p: { v: ChangeView; line: string | undefined; medianMs:
         </p>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The AI review's open counts as badges: `◆n` (only with a decision waiting), then `Hn Mn Ln`; a zero count is dimmed.
+ * Nothing without a review (or with the reviewer off).
+ */
+export function SevBadges(p: { v: ChangeView }) {
+  const r = p.v.aiReview === true ? p.v.review : undefined;
+  if (r === undefined) return null;
+  const c = r.counts;
+  const one = (k: string, n: number) => (
+    <i key={k} class="sv" data-sev={k} data-zero={n === 0 ? '' : undefined}>
+      {k === 'D' ? `◆${n}` : `${k}${n}`}
+    </i>
+  );
+  const parts = [...(c.decision > 0 ? [one('D', c.decision)] : []), one('H', c.high), one('M', c.medium), one('L', c.low)];
+  return (
+    <span class="sev num" data-sev-badges="" title={`AI review round ${r.round}`}>
+      {parts.flatMap((x, i) => (i === 0 ? [x] : [' ', x]))}
+    </span>
   );
 }

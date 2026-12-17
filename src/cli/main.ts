@@ -8,6 +8,8 @@ import { installCmd } from './install.js';
 import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
 import { prBodyCmd } from './pr-body.js';
+import { harnessArgsCmd } from './harness-args.js';
+import { reviewAnswers, reviewDecisions, reviewE2e, reviewFacts, reviewFixNoop, reviewHttp, reviewPaused, reviewPost, reviewRecord, reviewReplies, reviewRestart, reviewScreenshot } from './review.js';
 import { runCmd } from './run.js';
 import { runFormatCmd } from './run-format.js';
 import { runTestsCmd } from './run-tests.js';
@@ -41,6 +43,19 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'sign-in-check': signInCheckCmd,
   run: runCmd,
   'pr-body': prBodyCmd,
+  'review record': reviewRecord,
+  'review replies': reviewReplies,
+  'review decisions': reviewDecisions,
+  'review post': (argv: string[]) => reviewPost(argv),
+  'harness-args': harnessArgsCmd,
+  'review e2e': (argv: string[]) => reviewE2e(argv),
+  'review http': (argv: string[]) => reviewHttp(argv),
+  'review screenshot': (argv: string[]) => reviewScreenshot(argv),
+  'review paused': (argv: string[]) => reviewPaused(argv),
+  'review restart': (argv: string[]) => reviewRestart(argv),
+  'review answers': (argv: string[]) => reviewAnswers(argv),
+  'review fix-noop': reviewFixNoop,
+  'review facts': reviewFacts,
 };
 
 export async function main(argv: string[]): Promise<number> {

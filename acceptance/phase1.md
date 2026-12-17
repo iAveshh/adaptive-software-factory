@@ -75,6 +75,10 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | `claude --version` output string | `docs/harness-research/claude-code.md:153,164` | 0.x | |
 | `permissionDecision` `ask` | `docs/harness-research/claude-code.md:126,161` | 0.xi | |
 | direct headless `/code-review` | `docs/harness-research/claude-code.md:136` | 0.xiv | |
+| `gh api --paginate --slurp` returns the GraphQL pages as an array (AI review thread reads) | ids `cc-graphql-slurp`; `src/github/client.ts:252` | `acceptance/ai-review.md`, "One ticket through at least two rounds" (resolved threads) | |
+| Reviewer deny rules for shell operators match as intended; a newline cannot be denied | ids `cc-operator-deny`; `src/harness/claude-code.ts:130` | `acceptance/ai-review.md`, "Unverified assumptions to settle" | |
+| The pinned Playwright release (1.57.0) installs and runs on the runner | ids `cc-pw-version`; `src/ci/script.ts:392` | `acceptance/ai-review.md`, "Unverified assumptions to settle" | |
+| WebSocket connections are not covered by the page route guard | ids `cc-pw-websocket`; `src/review/http.ts:164` | `acceptance/ai-review.md`, "The app and the browser" | |
 | `Bash(git x -y *)` deny also matches the bare command `git x` (breadth of the parity denies) | ids `cc-bare-match`; `src/harness/claude-code.ts` (DENIED) | 0.xv-1..3 | |
 | status summary of every UNVERIFIED family | `docs/status.md` | all of step 0 (and phase1b step 0) | n/a |
 | legend (items marked UNVERIFIED) | `docs/harness-research/claude-code.md:4` | all of step 0 | n/a |

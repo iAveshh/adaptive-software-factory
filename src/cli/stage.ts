@@ -1,7 +1,8 @@
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
-import type { FactoryConfig } from '../config/schema.js';
+import type { FactoryConfig, Harness } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
+import { REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
 import { spawnRunner } from './runner.js';
 import { checkRegistry } from '../third-party/registry.js';
 import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
@@ -17,7 +18,34 @@ export function configProblems(cfg: FactoryConfig): string[] {
 
 /** Everything validate-config checks beyond the schema; `now` is injectable so tests never depend on the wall clock. */
 export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date()): string[] {
-  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg)];
+  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg)];
+}
+
+/** aiReview checks beyond the schema (only when the reviewer is enabled). */
+export function aiReviewProblems(cfg: FactoryConfig): string[] {
+  const r = cfg.aiReview;
+  if (!r.enabled) return [];
+  const out: string[] = [];
+  // The reviewer runs on the CI agent's harness and on each local harness: every one must be able to hold the reviewer
+  // to its allowance (REVIEWER_HARNESSES), whatever aiReview.e2e allows.
+  const harnesses = new Set<Harness>(cfg.localHarnesses);
+  if (cfg.harness !== undefined) harnesses.add(cfg.harness);
+  for (const a of cfg.agents ?? []) harnesses.add(a.harness);
+  for (const h of harnesses) {
+    if (!reviewerCanLimitHttp(h)) out.push(`aiReview.enabled: the AI reviewer needs a harness that can hold it to its allowance (${REVIEWER_HARNESSES.join(', ')}); ${h} cannot`);
+  }
+  r.rules.forEach((rule, i) => {
+    if (rule.check.trim() === '') out.push(`aiReview.rules[${i}].check: must not be empty`);
+    if (rule.paths.length === 0 || rule.paths.some((p) => p.trim() === '')) out.push(`aiReview.rules[${i}].paths: needs at least one non-empty glob`);
+  });
+  const e = r.e2e;
+  if (e === undefined) return out;
+  if (e.ready !== undefined && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(e.ready)) {
+    out.push('aiReview.e2e.ready: must be an http://localhost or http://127.0.0.1 URL');
+  }
+  if (!Number.isInteger(e.readyTimeoutSeconds) || e.readyTimeoutSeconds < 1) out.push('aiReview.e2e.readyTimeoutSeconds: must be a positive whole number');
+  if (e.use.length > 0 && (e.start === undefined || e.start.trim() === '')) out.push('aiReview.e2e.use: browser or api needs aiReview.e2e.start');
+  return out;
 }
 
 export async function validateConfig(argv: string[]): Promise<number> {
@@ -94,7 +122,35 @@ export function parseFacts(text: string): RunFacts {
       throw new UsageError(`--facts.${k} must be an ISO timestamp string`);
     }
   }
+  if (r['aiReview'] !== undefined) parseAiReview(r['aiReview']);
   return r as unknown as RunFacts;
+}
+
+const AI_BOOLS = ['enabled', 'reviewedCode', 'green', 'repliesNewer', 'onlyDecisionsOpen', 'onlyAnsweredDecisions', 'fixNoop', 'resumeRequested', 'paused', 'overridden'] as const;
+
+function parseAiReview(x: unknown): void {
+  if (typeof x !== 'object' || x === null || Array.isArray(x)) throw new UsageError('--facts.aiReview must be an object');
+  const a = x as Record<string, unknown>;
+  for (const k of AI_BOOLS) if (typeof a[k] !== 'boolean') throw new UsageError(`--facts.aiReview.${k} must be a boolean`);
+  if (a['greenAt'] !== undefined && (typeof a['greenAt'] !== 'string' || Number.isNaN(Date.parse(a['greenAt'])))) {
+    throw new UsageError('--facts.aiReview.greenAt must be an ISO timestamp string');
+  }
+}
+
+/**
+ * The config decides whether the AI reviewer runs, not the facts: off drops any aiReview fact; on without one (an
+ * older caller) means nothing was reviewed (fail closed).
+ */
+function withAiReview(facts: RunFacts, enabled: boolean): RunFacts {
+  const { aiReview, ...rest } = facts;
+  if (!enabled) return rest;
+  return {
+    ...rest,
+    aiReview: { ...(aiReview ?? {
+      reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, onlyAnsweredDecisions: false, fixNoop: false,
+      resumeRequested: false, paused: false, overridden: false,
+    }), enabled: true },
+  };
 }
 
 export function parseApprovals(text: string): Approval[] {
@@ -137,6 +193,7 @@ export async function nextStageCmd(argv: string[]): Promise<number> {
     throw new UsageError('--pr or --approvals is required');
   }
   const cfg = config(v);
-  process.stdout.write(nextStage(requiredGates(cfg, tier), approvals, ['github-actions[bot]', ...extraBots(v)], facts, tier, cfg.deploy.approval) + '\n');
+  const f = withAiReview(facts, cfg.aiReview.enabled);
+  process.stdout.write(nextStage(requiredGates(cfg, tier), approvals, ['github-actions[bot]', ...extraBots(v)], f, tier, cfg.deploy.approval) + '\n');
   return 0;
 }

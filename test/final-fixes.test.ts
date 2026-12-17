@@ -284,7 +284,9 @@ describe('A4 high-tier human reviewer', async () => {
   const { reviewApproved } = await import('../src/github/client.js');
   const facts = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false };
   it('await-review is a stage between verify and deploy; only the high tier needs it', () => {
-    expect(STAGES.indexOf('await-review')).toBe(STAGES.indexOf('verify') + 1);
+    // The AI review stages (when enabled) come between verify and await-review.
+    expect(STAGES.indexOf('await-review')).toBeGreaterThan(STAGES.indexOf('verify'));
+    expect(STAGES.indexOf('await-review')).toBeLessThan(STAGES.indexOf('deploy'));
     const ap = [{ gate: 'spec' as const, actor: 'a' }, { gate: 'plan' as const, actor: 'a' }];
     const gates = ['spec', 'plan', 'deploy'] as ('spec' | 'plan' | 'deploy')[];
     expect(nextStage(gates, ap, [], facts, 'high')).toBe('await-review');

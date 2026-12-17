@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server';
-import type { ChangeView, PullSummary } from '../../src/status-app/change.js';
+import type { ChangeView, PullSummary, ReviewText } from '../../src/status-app/change.js';
 import { createReadClient, type Fetch } from '../../src/status-app/github.js';
 import { createStore } from '../../src/status-app/store.js';
 import { createStatusServer, VIEW_URI } from '../../src/status-app/server.js';
@@ -28,7 +28,7 @@ const agentView = (p: PullSummary): ChangeView => ({ ...view(p), stage: 'build',
 type Mode = 'ok' | 'empty' | 'no-access' | 'unauthorized';
 
 /** `agent`: the PRs GitHub shows with an agent stage pending (a local run can only lay over those). */
-type Live = { pulls?: PullSummary[]; now?: () => number; setTimer?: typeof setTimeout; progress?: ProgressRecord[]; agent?: number[] };
+type Live = { pulls?: PullSummary[]; now?: () => number; setTimer?: typeof setTimeout; progress?: ProgressRecord[]; agent?: number[]; review?: Record<number, { view: Partial<ChangeView>; text: ReviewText }> };
 
 function setup(mode: Mode, live: Live = {}) {
   const seen: string[] = [];
@@ -53,7 +53,11 @@ function setup(mode: Mode, live: Live = {}) {
     setTimer: live.setTimer ?? ((() => 0) as never),
     clearTimer: (() => undefined) as never,
     deps: {
-      readChange: async (_c, _r, p) => (live.agent?.includes(p.number) ? agentView(p) : view(p)),
+      readChange: async (_c, _r, p) => {
+        const base = live.agent?.includes(p.number) ? agentView(p) : view(p);
+        const r = live.review?.[p.number];
+        return r === undefined ? { view: base, reviewText: null } : { view: { ...base, ...r.view }, reviewText: r.text };
+      },
       readClosed: async () => ({ changes: [], leftOut: 0 }),
       readConfig: async () => cfg,
       readProgress: () => live.progress ?? [],
@@ -179,6 +183,48 @@ describe('status MCP server', () => {
     const poll = await call(client, 'factory_poll', { cursor: null });
     expect(JSON.stringify(poll.content)).not.toContain(SECRET);
     expect(poll.structuredContent?.['lines']).toEqual({ 15: SECRET });
+  });
+
+  it('finding and comment text never reach model-visible output; only factory_poll carries it', async () => {
+    const FINDING = 'SECRET-FINDING-1b2';
+    const COMMENT = 'SECRET-COMMENT-3c4';
+    const ID = 'SECRET-ID-8e7';
+    const FILE = 'SECRET-FILE-2a1';
+    const url = `https://github.com/${REPO}/pull/15#discussion_r1`;
+    const review: ChangeView['review'] = {
+      round: 2, green: false, counts: { high: 1, medium: 0, low: 0, decision: 1 }, e2e: { passed: 2, failed: 0 },
+      items: [{ key: '0', severity: 'high', file: 'src/a.ts', line: 4, state: 'open', round: 1, url }, { key: '1', severity: 'decision', file: '(file)', state: 'waiting', round: 2 }],
+    };
+    const text15: ReviewText = {
+      findings: { 0: { id: ID, title: FINDING, body: 'b' }, 1: { id: 'd1', title: 'd', body: FILE } },
+      comments: [{ id: 1, author: 'kim', at: '2026-12-14T11:00:00Z', body: COMMENT, kind: 'person', url, findingKey: '0' }],
+    };
+    const view15 = { stage: 'await-decision' as const, current: { kind: 'waiting-decision' as const, since: '2026-12-14T10:30:00Z' }, review };
+    const { client } = await connect('ok', { review: { 15: { view: view15, text: text15 } } });
+    const results = {
+      factory_overview: await call(client, 'factory_overview'),
+      factory_in_flight: await call(client, 'factory_in_flight'),
+      factory_waiting: await call(client, 'factory_waiting'),
+      factory_change: await call(client, 'factory_change', { pr: 15 }),
+    };
+    for (const [name, r] of Object.entries(results)) {
+      expect(r.structuredContent, name).toBeDefined();
+      for (const secret of [FINDING, COMMENT, ID, FILE]) {
+        expect(JSON.stringify(r.content), name).not.toContain(secret);
+        expect(JSON.stringify(r.structuredContent), name).not.toContain(secret);
+      }
+    }
+    // The counts may reach the model.
+    expect((results.factory_change.structuredContent?.['change'] as ChangeView).review).toEqual(review);
+    expect(text(results.factory_change)).toContain('AI review round 2: 1 high, 0 medium, 0 low, 1 decisions waiting');
+    const poll = await call(client, 'factory_poll', { cursor: null });
+    expect(JSON.stringify(poll.content)).not.toContain(FINDING);
+    expect(JSON.stringify(poll.content)).not.toContain(COMMENT);
+    expect(JSON.stringify(poll.content)).not.toContain(ID);
+    expect(poll.structuredContent?.['reviewText']).toEqual({ 15: text15 });
+    // A poll that changes nothing sends no text again.
+    const again = await call(client, 'factory_poll', { cursor: poll.structuredContent?.['cursor'] as number });
+    expect(again.structuredContent?.['reviewText']).toEqual({});
   });
 
   it('no text from a progress record reaches model-visible output: times are re-written, stage only selects a row', async () => {

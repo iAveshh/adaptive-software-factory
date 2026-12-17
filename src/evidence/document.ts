@@ -48,6 +48,17 @@ function parse(text: string): Parsed {
   return { title, sections };
 }
 
+/**
+ * How many open questions the spec lists: the top-level list items of its "## Open questions" section (a plain
+ * paragraph counts as one); 0 when the section is missing or says None/N/A (the documentation standard's emptiness rule).
+ */
+export function openQuestionCount(text: string): number {
+  const s = parse(text).sections.find((x) => x.name === 'Open questions');
+  if (s === undefined || isFiller(s.body)) return 0;
+  const items = s.body.split('\n').filter((l) => /^ ?(?:[-*+]|\d+[.)])\s+\S/.test(l)).length;
+  return Math.max(1, items);
+}
+
 const JIRA_ANY = /(?:^|[\s(,])([A-Z][A-Z0-9_]{1,9}-[1-9][0-9]*)(?=$|[\s),])/;
 
 /** The title line of a spec and the Jira id in it (null when none), or null when there is no title line. */

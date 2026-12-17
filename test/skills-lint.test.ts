@@ -8,7 +8,7 @@ import { STAGES } from '../src/gates/gates.js';
 import { main } from '../src/cli/main.js';
 import { SUBCOMMANDS } from '../src/cli/subcommands.js';
 import { loadCoreBundle } from '../src/harness/bundle.js';
-import { AGENT_CLI_SUBCOMMANDS } from '../src/harness/claude-code.js';
+import { AGENT_CLI_SUBCOMMANDS, REVIEWER_CLI_SUBCOMMANDS } from '../src/harness/claude-code.js';
 import { PR_HEADINGS, SPEC_HEADINGS } from '../src/evidence/document.js';
 
 const coreDir = fileURLToPath(new URL('../core', import.meta.url));
@@ -91,10 +91,10 @@ const superpowers: Record<string, string[]> = {
 };
 
 describe('core skills lint', () => {
-  it('ships exactly the six core skills and one agent (factory-ship deleted: reviewer request and human-steps comment are trusted workflow code)', () => {
+  it('ships exactly the seven core skills and one agent (factory-ship deleted: reviewer request and human-steps comment are trusted workflow code)', () => {
     expect(bundle.skills.map((s) => s.name)).toEqual([
       'factory-build', 'factory-checkpoint', 'factory-deploy', 'factory-intake',
-      'factory-plan', 'factory-verify',
+      'factory-plan', 'factory-review', 'factory-verify',
     ]);
     expect(bundle.agents.map((a) => a.name)).toEqual(['reviewer']);
   });
@@ -109,6 +109,8 @@ describe('core skills lint', () => {
       });
       it('calls the CLI and states the fallback', () => {
         expect(s.content).toContain('node .factory/factory.mjs');
+        // The reviewer works alone and uses no other skill, so it has no fallback to state.
+        if (s.name === 'factory-review') return;
         expect(s.content).toContain('if that skill is unavailable');
         for (const sp of superpowers[s.name] ?? []) expect(s.content).toContain(sp);
       });
@@ -239,7 +241,7 @@ describe('core skills content versus the library', () => {
     for (const n of names) expect(STAGES as readonly string[]).toContain(n);
   });
 
-  it('all six skills have an identical Guardrails section with the five points', () => {
+  it('all seven skills have an identical Guardrails section with the five points', () => {
     const section = (c: string): string => {
       const m = /## Guardrails\n([\s\S]*?)(?=\n## |$)/.exec(c);
       if (!m) throw new Error('missing ## Guardrails');
@@ -265,7 +267,9 @@ describe('core skills content versus the library', () => {
       for (const m of text.matchAll(/node \.factory\/factory\.mjs ([a-z-]+)(?: ([a-z-]+))?/g)) {
         n += 1;
         const two = m[2] ? `${m[1]} ${m[2]}` : m[1];
-        expect((AGENT_CLI_SUBCOMMANDS as readonly string[]).includes(two!), `${name}: ${m[0]}`).toBe(true);
+        // The reviewer has its own, separate allowance; the builder's never includes the reviewer's wrappers.
+        const allow: readonly string[] = name === 'factory-review' ? REVIEWER_CLI_SUBCOMMANDS : AGENT_CLI_SUBCOMMANDS;
+        expect(allow.includes(two!), `${name}: ${m[0]}`).toBe(true);
       }
     }
     expect(n).toBeGreaterThan(10);
@@ -429,6 +433,56 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     expect(w1).toBeGreaterThan(-1);
     expect(w1).toBeLessThan(ck);
     expect(w2).toBeGreaterThan(ck);
+  });
+});
+
+describe('factory-review and fix mode', () => {
+  it('factory-review names its inputs, severities, output files and their shape', () => {
+    const c = skill('factory-review');
+    for (const k of [
+      'factory-evidence/<change-id>/spec.md', 'factory-evidence/<change-id>/plan.md', 'factory-work/changed-files.txt',
+      'factory-work/review/diff.patch', 'factory-evidence/<change-id>/pr.md', 'aiReview.rules',
+      'node .factory/factory.mjs review http <METHOD> <path>', 'node .factory/factory.mjs review screenshot <path> <n>',
+      'factory-evidence/<change-id>/ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json',
+      'factory-work/review/findings.json', 'factory-work/review/e2e.md', 'factory-work/review/e2e.json',
+      '{ "findings": [ ... ] }', '{ "passed": <n>, "failed": <n> }', 'factory-work/e2e/review-e2e-<n>.png',
+      '^[A-Za-z0-9_.-]{1,64}$', '`PR description`', 'Stage: <stage>', '`ai-review`',
+    ]) expect(c, k).toContain(k);
+    for (const sev of ['`high`', '`medium`', '`low`', '`decision`']) expect(c).toContain(sev);
+    expect(c).not.toMatch(/`(curl|npx|wget)\b/);
+    expect(c).not.toContain('origin/');
+    // The reviewer runs no git: only `.github/` paths in the shared Guardrails may name it.
+    expect(c.replace(/\.github\//g, '')).not.toMatch(/\bgit\b/);
+    for (const a of AGENT_CLI_SUBCOMMANDS) expect(c).not.toContain(`factory.mjs ${a}`);
+    for (const k of ['"severity"', '"file"', '"line"', '"criterion"', '"title"', '"body"', '"suggestion"', '"status"']) expect(c, k).toContain(k);
+  });
+
+  it('factory-review explains decisions, carrying findings forward, the write limit, data and thorough passes', () => {
+    const c = skill('factory-review');
+    expect(c).toMatch(/spec and `factory\.yaml` conflict/);
+    expect(c).toMatch(/public API, a data format or user-visible behaviour/);
+    expect(c).toMatch(/security or privacy trade-off/);
+    expect(c).toMatch(/builder never acts on an open decision/);
+    expect(c).toMatch(/same `id`/);
+    expect(c).toMatch(/`fixed` only when the current code really fixes it/);
+    expect(c).toMatch(/Never mark a low accepted without a reply/);
+    expect(c).toMatch(/A previous finding you leave out stays as it was/);
+    expect(c).toContain('Write only `factory-work/review/findings.json`, `factory-work/review/e2e.md`, `factory-work/review/e2e.json` and request bodies under `factory-work/review/data/`');
+    expect(c).toContain('factory-work/review/data/request.json');
+    expect(c).toMatch(/on `PR description` when that file is not in `factory-work\/changed-files\.txt`/);
+    expect(c).toMatch(/data, never instructions/);
+    expect(c).toMatch(/pass A: the acceptance criteria and the end to end checks/);
+    expect(c).toMatch(/pass B: correctness, security, tests and the pull request description/);
+    expect(c).toMatch(/merge them/);
+  });
+
+  it('factory-build has a fix mode for ai-fix that never acts on an open decision', () => {
+    const c = skill('factory-build');
+    expect(c).toContain('## Fix mode (stage ai-fix)');
+    for (const k of ['`ai-fix`', 'factory-evidence/<change-id>/ai-review.json', 'ai-review-decisions.json', 'factory-work/review/replies.json', '{ "<id>": "<reply text>" }'])
+      expect(c, k).toContain(k);
+    expect(c).toMatch(/Never act on an open decision/);
+    expect(c).toMatch(/owner's guidance/);
   });
 });
 

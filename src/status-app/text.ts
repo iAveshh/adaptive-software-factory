@@ -5,6 +5,8 @@ import { inFlightOrder } from './waiting.js';
 const WAITING_ON: Record<string, string> = {
   'await-spec-approval': 'waiting on spec approval',
   'await-plan-approval': 'waiting on plan approval',
+  'await-decision': 'waiting on a decision the AI review asked for',
+  'await-ai-review-help': 'waiting on a person: the AI review is paused',
   'await-review': 'waiting on the high-risk review',
   'await-deploy-approval': 'waiting on deploy approval',
   'pending-deployment': 'waiting on deploy approval',
@@ -26,6 +28,7 @@ function stateText(v: ChangeView, now: number): string {
   }
   if (v.status === 'agent') {
     if (v.current.kind === 'waiting-local') return `waiting for a local run (${v.stage})`;
+    if (v.current.kind === 'ai-review') return `AI reviewer working (${v.stage})`;
     return `agent working${v.current.kind === 'agent-local' ? ' locally' : ''} (${v.stage})`;
   }
   return v.status;
@@ -33,7 +36,17 @@ function stateText(v: ChangeView, now: number): string {
 
 function lines(v: ChangeView, now: number, mine: boolean): string {
   const cost = v.costUsd === null ? 'cost not reported' : `$${v.costUsd.toFixed(3)}`;
-  return `#${v.pr} ${v.title}${mine ? ' (yours)' : ''} — ${stateText(v, now)}\ntests ${v.tests} · review ${v.verdict} · ${cost} · ${v.url}`;
+  return `#${v.pr} ${v.title}${mine ? ' (yours)' : ''} — ${stateText(v, now)}\ntests ${v.tests} · review ${v.verdict}${aiReviewText(v)} · ${cost} · ${v.url}`;
+}
+
+/** The AI review in counts only (its finding text never goes in a tool's text). */
+function aiReviewText(v: ChangeView): string {
+  const r = v.review;
+  if (r === undefined) return '';
+  const e2e = r.e2e.passed + r.e2e.failed > 0 ? `, e2e ${r.e2e.passed} passed ${r.e2e.failed} failed` : '';
+  if (r.green) return ` · AI review green at round ${r.round}${e2e}`;
+  const c = r.counts;
+  return ` · AI review round ${r.round}: ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decisions waiting${e2e}`;
 }
 
 /** One change: its state line, then tests, review, cost and link. */

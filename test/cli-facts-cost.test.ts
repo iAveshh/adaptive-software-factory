@@ -263,6 +263,231 @@ describe('next-stage deploy approval mode', () => {
   });
 });
 
+describe('ai review facts', () => {
+  const SIG = 'a'.repeat(64);
+  const OLD = 'b'.repeat(64);
+  const SHA = 'c'.repeat(40);
+  const AT = '2026-01-03T00:00:00.000Z';
+  const enable = () => writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8') + 'aiReview:\n  enabled: true\n');
+  type F = { id: string; severity: string; file: string; title: string; body: string; status: string };
+  const finding = (id: string, severity: string, status = 'open'): F => ({ id, severity, file: 'src/a.ts', title: `t-${id}`, body: 'b', status });
+  const round = (n: number, codeSig: string, open: string[], serious: string[]) =>
+    ({ round: n, codeSig, at: AT, open, serious, counts: { high: 0, medium: 0, low: 0, decision: 0 } });
+  const record = (id: string, o: { codeSig?: string; findings?: F[]; green?: boolean; history?: ReturnType<typeof round>[]; fixNoop?: { codeSig: string; at: string } } = {}) => {
+    const codeSig = o.codeSig ?? SIG;
+    writeFileSync(ev(id, 'ai-review.json'), JSON.stringify({
+      round: (o.history ?? []).length || 1, codeSig, at: AT, depth: 'balanced', restarts: 0, findings: o.findings ?? [], bodyOnly: [],
+      e2e: { passed: 0, failed: 0 }, green: o.green ?? false, history: o.history ?? [round(1, codeSig, [], [])],
+      ...(o.fixNoop === undefined ? {} : { fixNoop: o.fixNoop }),
+    }));
+  };
+  const ai = (id: string, extra: string[] = [], env: Record<string, string> = {}) => {
+    const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), CLI, 'facts', '--change', id, ...extra], {
+      cwd: dir, encoding: 'utf8', env: { ...process.env, ...env },
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return JSON.parse(r.stdout) as Record<string, unknown> & { aiReview?: Record<string, unknown> };
+  };
+  const CODE = ['--code', SIG];
+  // A gh that answers from files: issue events, reviews; every login has write, except a login named nobody.
+  const stubGh = (events: unknown[], reviews: unknown[] = [], comments: unknown[] = []) => {
+    writeFileSync(join(dir, 'events.json'), JSON.stringify([events]));
+    writeFileSync(join(dir, 'reviews.json'), JSON.stringify([reviews]));
+    writeFileSync(join(dir, 'comments.json'), JSON.stringify([comments]));
+    writeFileSync(join(dir, 'gh'), [
+      '#!/bin/sh',
+      'case "$2" in',
+      `  */issues/*/events) cat '${join(dir, 'events.json')}' ;;`,
+      `  */pulls/*/reviews) cat '${join(dir, 'reviews.json')}' ;;`,
+      `  */issues/*/comments) cat '${join(dir, 'comments.json')}' ;;`,
+      `  */collaborators/nobody/permission) echo '{"permission":"read"}' ;;`,
+      `  */collaborators/*/permission) echo '{"permission":"write"}' ;;`,
+      `  *) echo '[[]]' ;;`,
+      'esac', '',
+    ].join('\n'), { mode: 0o755 });
+    return { PATH: `${dir}:${process.env['PATH']}` };
+  };
+  const PR = ['--pr', '9', '--repo', 'o/r', '--review-commits', SHA];
+  const label = (actor: string, at: string, event = 'labeled') => ({ event, label: { name: 'factory:ai-review-override' }, actor: { login: actor }, created_at: at });
+
+  it('off: no aiReview fact, even with a record', () => {
+    init('x'); record('x', { green: true });
+    expect(ai('x', CODE)['aiReview']).toBeUndefined();
+  });
+  it('on, no record: nothing reviewed', () => {
+    enable(); init('x');
+    expect(ai('x', CODE)['aiReview']).toEqual({
+      enabled: true, reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, onlyAnsweredDecisions: false, fixNoop: false,
+      resumeRequested: false, paused: false, overridden: false,
+    });
+  });
+  it('a record for the current code that is not green', () => {
+    enable(); init('x'); record('x', { findings: [finding('h1', 'high')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ reviewedCode: true, green: false, onlyDecisionsOpen: false });
+  });
+  it('a record for an older code (or no --code) is stale and never green', () => {
+    enable(); init('x'); record('x', { codeSig: OLD, green: true });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ reviewedCode: false, green: false });
+    record('x', { green: true });
+    expect(ai('x')['aiReview']).toMatchObject({ reviewedCode: false, green: false });
+  });
+  it('green: greenAt is the record time', () => {
+    enable(); init('x'); record('x', { green: true, findings: [finding('l1', 'low', 'accepted')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ reviewedCode: true, green: true, greenAt: AT });
+  });
+  it('only an unanswered decision open; an answer recorded after the record is newer', () => {
+    enable(); init('x');
+    const d = finding('d1', 'decision');
+    record('x', { findings: [d, finding('l1', 'low', 'fixed'), finding('h1', 'high', 'fixed')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: true, repliesNewer: false });
+    writeFileSync(ev('x', 'ai-review-decisions.json'), JSON.stringify({ d1: { login: 'alice', at: '2026-01-04T00:00:00Z', text: 'yes', fingerprint: `${d.file}\u0000${d.title}` } }));
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: false, repliesNewer: true, onlyAnsweredDecisions: true });
+  });
+  it('every decision answered before the record was computed: onlyAnsweredDecisions (a new round, not a fix)', () => {
+    enable(); init('x');
+    const d = finding('d1', 'decision');
+    record('x', { findings: [d, finding('l1', 'low', 'accepted')] });
+    writeFileSync(ev('x', 'ai-review-decisions.json'), JSON.stringify({ d1: { login: 'alice', at: '2026-01-02T00:00:00Z', text: 'yes', fingerprint: `${d.file}\u0000${d.title}` } }));
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: false, repliesNewer: false, onlyAnsweredDecisions: true });
+    // An answer to another fingerprint (the id now means something else) does not count.
+    writeFileSync(ev('x', 'ai-review-decisions.json'), JSON.stringify({ d1: { login: 'alice', at: '2026-01-02T00:00:00Z', text: 'yes', fingerprint: 'other' } }));
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: true, onlyAnsweredDecisions: false });
+    // An open high is not only decisions.
+    record('x', { findings: [d, finding('h1', 'high')] });
+    writeFileSync(ev('x', 'ai-review-decisions.json'), JSON.stringify({ d1: { login: 'alice', at: '2026-01-02T00:00:00Z', text: 'yes', fingerprint: `${d.file}\u0000${d.title}` } }));
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyAnsweredDecisions: false });
+  });
+  it('a decision answered while a round was running: next-stage is ai-review, and that round is green (no ai-fix loop)', () => {
+    enable(); init('x');
+    const d = finding('d1', 'decision');
+    record('x', { findings: [d] });
+    writeFileSync(ev('x', 'ai-review-decisions.json'), JSON.stringify({ d1: { login: 'alice', at: '2026-01-02T00:00:00Z', text: 'yes', fingerprint: `${d.file}\u0000${d.title}` } }));
+    const facts = { ...ai('x', CODE), specDrafted: true, planDrafted: true, built: true, verified: true, deployUpdatedAt: '2026-01-01T00:00:00Z' };
+    const ns = run(['next-stage', '--tier', 'low', '--facts', JSON.stringify(facts), '--approvals', JSON.stringify([{ gate: 'spec', actor: 'alice' }, { gate: 'plan', actor: 'alice' }])]);
+    expect(ns.out.trim()).toBe('ai-review');
+    // The reviewer repeats the decision: the round counts the answer and is green.
+    writeFileSync(join(dir, 'f.json'), JSON.stringify({ findings: [{ id: 'd1', severity: 'decision', file: d.file, title: d.title, body: 'b' }] }));
+    writeFileSync(join(dir, 'e.json'), '{"passed":0,"failed":0}');
+    writeFileSync(join(dir, 'd.patch'), '');
+    writeFileSync(join(dir, 'c.txt'), `${d.file}\n`);
+    const r = run(['review', 'record', '--change', 'x', '--findings', 'f.json', '--e2e', 'e.json', '--diff', 'd.patch', '--changed-files', 'c.txt', '--code', SIG]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain('green');
+    expect(r.out).not.toContain('not green');
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ green: true, onlyAnsweredDecisions: false });
+  });
+  it('fixNoop: set by review fix-noop for the reviewed code only; a stale record or a new round drops it', () => {
+    enable(); init('x'); record('x', { findings: [finding('h1', 'high')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: false });
+    expect(run(['review', 'fix-noop', '--change', 'x', '--code', OLD]).out).toContain('nothing marked');
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: false });
+    expect(run(['review', 'fix-noop', '--change', 'x', '--code', SIG]).code).toBe(0);
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: true });
+    // The tip's code moved on: the mark is for older code.
+    expect(ai('x', ['--code', OLD])['aiReview']).toMatchObject({ fixNoop: false, reviewedCode: false });
+    record('x', { findings: [finding('h1', 'high')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: false });
+  });
+  it('an open low is not only decisions; a newer builder reply counts as newer, an older one does not', () => {
+    enable(); init('x'); record('x', { findings: [finding('d1', 'decision'), finding('l1', 'low')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: false, repliesNewer: false });
+    writeFileSync(ev('x', 'ai-review-replies.json'), JSON.stringify({ l1: { text: 'ok', at: '2026-01-02T00:00:00Z' } }));
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ repliesNewer: false });
+    writeFileSync(ev('x', 'ai-review-replies.json'), JSON.stringify({ l1: { text: 'ok', at: '2026-01-04T00:00:00Z' } }));
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ repliesNewer: true });
+  });
+  it('paused on no progress; a green record never pauses', () => {
+    enable(); init('x');
+    const same = [round(1, SIG, ['f'], ['f']), round(2, SIG, ['f'], ['f'])];
+    record('x', { findings: [finding('h1', 'high')], history: same });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ paused: true });
+    record('x', { green: true, history: same });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ paused: false });
+  });
+  it('high tier: only a review approval submitted after greenAt counts', () => {
+    enable(); init('x', 'high'); record('x', { green: true });
+    const review = (at: string) => [{ user: { login: 'octocat' }, state: 'APPROVED', submitted_at: at, commit_id: SHA }];
+    expect(ai('x', [...CODE, ...PR], stubGh([], review('2026-01-02T00:00:00Z')))['reviewApproved']).toBe(false);
+    expect(ai('x', [...CODE, ...PR], stubGh([], review(AT)))['reviewApproved']).toBe(false);
+    expect(ai('x', [...CODE, ...PR], stubGh([], review('2026-01-04T00:00:00Z')))['reviewApproved']).toBe(true);
+  });
+  it('off: a review approval before any record still counts', () => {
+    init('x', 'high');
+    const review = [{ user: { login: 'octocat' }, state: 'APPROVED', submitted_at: '2026-01-02T00:00:00Z', commit_id: SHA }];
+    expect(ai('x', PR, stubGh([], review))['reviewApproved']).toBe(true);
+  });
+  it('overridden only by a human with write access, labelled after the latest record', () => {
+    enable(); init('x'); record('x', { findings: [finding('h1', 'high')] });
+    const over = (events: unknown[]) => ai('x', [...CODE, ...PR], stubGh(events))['aiReview']!['overridden'];
+    expect(over([label('alice', '2026-01-04T00:00:00Z')])).toBe(true);
+    expect(over([label('github-actions[bot]', '2026-01-04T00:00:00Z')])).toBe(false);
+    expect(over([label('other[bot]', '2026-01-04T00:00:00Z')])).toBe(false);
+    expect(over([label('nobody', '2026-01-04T00:00:00Z')])).toBe(false);
+    expect(over([label('alice', '2026-01-02T00:00:00Z')])).toBe(false);
+    expect(over([label('alice', '2026-01-04T00:00:00Z'), label('alice', '2026-01-05T00:00:00Z', 'unlabeled')])).toBe(false);
+    // Without a pull request there are no labels.
+    expect(ai('x', CODE)['aiReview']!['overridden']).toBe(false);
+  });
+  it('an override is bound to the reviewed code: a later code change needs a fresh review', () => {
+    enable(); init('x'); record('x', { codeSig: OLD, findings: [finding('h1', 'high')] });
+    expect(ai('x', [...CODE, ...PR], stubGh([label('alice', '2026-01-04T00:00:00Z')]))['aiReview']).toMatchObject({ reviewedCode: false, overridden: false });
+  });
+  it('paused: a push (record for older code) leaves the pause to a fresh review', () => {
+    enable(); init('x');
+    record('x', { codeSig: OLD, findings: [finding('h1', 'high')], history: [round(1, OLD, ['f'], ['f']), round(2, OLD, ['f'], ['f'])] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ reviewedCode: false, paused: true });
+  });
+  it('resumeRequested: a /factory comment after the record by a person with write access; bots, read-only and older ones are ignored', () => {
+    enable(); init('x');
+    record('x', { findings: [finding('h1', 'high')], history: [round(1, SIG, ['f'], ['f']), round(2, SIG, ['f'], ['f'])] });
+    const c = (login: string, at: string, body = '/factory') => ({ body, user: { login }, created_at: at });
+    const resume = (comments: unknown[]) => ai('x', [...CODE, ...PR], stubGh([], [], comments))['aiReview']!['resumeRequested'];
+    expect(resume([c('alice', '2026-01-04T00:00:00Z')])).toBe(true);
+    expect(resume([c('github-actions[bot]', '2026-01-04T00:00:00Z')])).toBe(false);
+    expect(resume([c('other[bot]', '2026-01-04T00:00:00Z')])).toBe(false);
+    expect(resume([c('nobody', '2026-01-04T00:00:00Z')])).toBe(false);
+    expect(resume([c('alice', '2026-01-02T00:00:00Z')])).toBe(false);
+    expect(resume([c('alice', '2026-01-04T00:00:00Z', 'thanks /factory')])).toBe(false);
+    expect(ai('x', CODE)['aiReview']!['resumeRequested']).toBe(false);
+  });
+  it('a resume after a fix that changed nothing must come after that fix (else the pause stands)', () => {
+    enable(); init('x');
+    record('x', { findings: [finding('h1', 'high')], fixNoop: { codeSig: SIG, at: '2026-01-05T00:00:00Z' } });
+    const c = (at: string) => ({ body: '/factory', user: { login: 'alice' }, created_at: at });
+    const facts = (comments: unknown[]) => ai('x', [...CODE, ...PR], stubGh([], [], comments))['aiReview']!;
+    expect(facts([c('2026-01-04T00:00:00Z')])).toMatchObject({ fixNoop: true, resumeRequested: false });
+    expect(facts([c('2026-01-06T00:00:00Z')])).toMatchObject({ fixNoop: true, resumeRequested: true });
+  });
+  it('the no-progress pause ignores the rounds before the latest /factory of a person', () => {
+    enable(); init('x');
+    const rounds = [round(1, SIG, ['f'], ['f']), round(2, SIG, ['f'], ['f'])];
+    record('x', { findings: [finding('h1', 'high')], history: rounds });
+    const c = (login: string, at: string) => ({ body: '/factory', user: { login }, created_at: at });
+    const paused = (comments: unknown[]) => ai('x', [...CODE, ...PR], stubGh([], [], comments))['aiReview']!['paused'];
+    expect(paused([])).toBe(true);
+    // A person's resume after both rounds: the pause starts afresh (the next stage is one more ai-fix).
+    expect(paused([c('alice', '2026-01-04T00:00:00Z')])).toBe(false);
+    // A bot's or a read-only login's /factory is no resume.
+    expect(paused([c('github-actions[bot]', '2026-01-04T00:00:00Z'), c('nobody', '2026-01-04T00:00:00Z')])).toBe(true);
+    // A resume before the rounds changes nothing.
+    expect(paused([c('alice', '2025-12-01T00:00:00Z')])).toBe(true);
+  });
+  it('next-stage: ai-review stages only when the config enables the reviewer', () => {
+    const F = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, deployUpdatedAt: '2026-01-02T00:00:00Z',
+      aiReview: { enabled: true, reviewedCode: true, green: false, repliesNewer: false, onlyDecisionsOpen: true, onlyAnsweredDecisions: false, fixNoop: false, resumeRequested: false, paused: false, overridden: false } };
+    const ns = (facts: unknown) => run(['next-stage', '--tier', 'medium', '--facts', JSON.stringify(facts), '--approvals', JSON.stringify([{ gate: 'spec', actor: 'alice' }, { gate: 'plan', actor: 'alice' }])]);
+    expect(ns(F).out.trim()).toBe('deploy');
+    enable();
+    expect(ns(F).out.trim()).toBe('await-decision');
+    // Enabled in the config but no aiReview fact (fail closed): review first.
+    const { aiReview: _, ...bare } = F;
+    expect(ns(bare).out.trim()).toBe('ai-review');
+    const bad = ns({ ...F, aiReview: { ...F.aiReview, green: 'yes' } });
+    expect(bad.code).toBe(2);
+    expect(bad.err).toContain('--facts.aiReview');
+  });
+});
+
 describe('cost record', () => {
   const rec = (id: string, from: string) => run(['cost', 'record', '--change', id, '--from', from]);
   const cost = (id: string) => JSON.parse(readFileSync(ev(id, 'cost.json'), 'utf8')) as { costUsd: number };

@@ -2,14 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { options } from 'preact';
 import type { PollResult } from '../../src/status-app/store.js';
+import type { TimelineEntry } from '../../src/status-app/timeline.js';
 import { initialFrom } from '../../src/status-app/view/bridge.js';
-import { mount } from '../../src/status-app/view/main.js';
+import { applyPoll, fromInitial, mount } from '../../src/status-app/view/main.js';
 import { barFill, rowStatus } from '../../src/status-app/view/board.js';
 import { ChangeCard } from '../../src/status-app/view/screens.js';
 import { elapsed, toastsFrom } from '../../src/status-app/view/live.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { board, change, changeScreen, fakeBridge, health, inFlight, iso, MIN, NOW, quiet, REPO, snapshot, waiting, type Initial } from './view-fixtures.js';
+import { aiChange, board, change, changeScreen, fakeBridge, health, inFlight, iso, MIN, NOW, prUrl, quiet, REPO, review, reviewText, snapshot, timeline6, waiting, type Initial } from './view-fixtures.js';
 
 let root: HTMLElement;
 let unmount: (() => void) | null = null;
@@ -114,6 +115,18 @@ describe('status view', () => {
     expect(q('[data-tok="17"]')[0]?.dataset['tone']).toBe('r');
     expect(q('[data-tok="18"]')[0]?.dataset['tone']).toBe('b');
     expect(q('[data-tok="15"]')[0]?.dataset['tone']).toBe('y');
+  });
+
+  it('with the AI reviewer on, the lane and stage bars gain a review column; off, they keep five', async () => {
+    const rows: TimelineEntry['row'][] = ['spec', 'plan', 'build', 'verify', 'review', 'deploy'];
+    const tl = rows.map((row, i): TimelineEntry => ({ row, state: i < 4 ? 'done' : i === 4 ? 'current' : 'todo', agent: [], wait: [], approvedBy: null, local: false }));
+    const reviewing = change(30, { stage: 'ai-review', status: 'agent', waitingSince: null, aiReview: true, timeline: tl, current: { kind: 'ai-review', since: iso(MIN) } });
+    await start(board(health(), { open: [...snapshot().open, reviewing] }));
+    expect(q('[data-lane] [data-col]').map((c) => c.dataset['col'])).toEqual(rows);
+    expect(q('[data-lane] [data-col="review"] [data-tok]').map((t) => t.dataset['tok'])).toEqual(['30']);
+    const bars = q('.segs').map((b) => b.querySelectorAll('.sg').length);
+    expect(bars).toContain(6);
+    expect(bars).toContain(5);
   });
 
   it('rows: waiting first, then failed, then working, longest first, each with its owner', async () => {
@@ -577,4 +590,229 @@ describe('status view', () => {
     expect(seen).toEqual(['#52 failed', '#53 failed', '#54 failed', '#55 failed']);
   });
 
+});
+
+describe('applyPoll review text', () => {
+  const text = (title: string) => ({ findings: { h1: { id: 'h1', title, body: 'b' } }, comments: [] });
+  it('keeps each change\'s text from the poll that last sent it, and drops it when the change goes or comes without any', () => {
+    let m = applyPoll(fromInitial(board()), quiet({ changed: [change(15), change(17)], reviewText: { 15: text('a'), 17: text('c') } }), true);
+    expect([...m.reviewText.keys()].sort()).toEqual([15, 17]);
+    m = applyPoll(m, quiet({ changed: [change(18)] }), false);
+    expect(m.reviewText.get(15)).toEqual(text('a'));
+    m = applyPoll(m, quiet({ changed: [change(15)], reviewText: { 15: text('b') }, removed: [17] }), false);
+    expect(m.reviewText.get(15)).toEqual(text('b'));
+    expect(m.reviewText.has(17)).toBe(false);
+    m = applyPoll(m, quiet({ changed: [change(15)] }), false);
+    expect(m.reviewText.has(15)).toBe(false);
+  });
+});
+
+describe('AI review on the cards', () => {
+  const reviewing = (pr: number) =>
+    aiChange(pr, { stage: 'ai-review', status: 'agent', waitingSince: null, current: { kind: 'ai-review', since: iso(MIN) }, review: review(pr, { counts: { high: 1, medium: 0, low: 0, decision: 0 }, round: 1 }) });
+  const person = (id: number, body: string, findingKey?: string) =>
+    ({ id, author: 'sam', at: iso(MIN), body, kind: 'person' as const, url: prUrl(33, `c${id}`), ...(findingKey === undefined ? {} : { findingKey }) });
+  const panelItems = () => q('[data-comments] [data-item]').map((e) => e.dataset['item']);
+
+  it('the chip shows ◆1 H0 M1 L1, the status and the review stage in six segments', async () => {
+    await start(inFlight([{ v: aiChange(33), mine: true }]));
+    expect(q('[data-pr="33"] [data-sev-badges]')[0]?.textContent).toBe('◆1 H0 M1 L1');
+    expect(q('[data-pr="33"] [data-sev="H"]')[0]?.hasAttribute('data-zero')).toBe(true);
+    expect(q('[data-pr="33"] [data-status]')[0]?.textContent).toMatch(/^waiting on your decision · 5m00s$/);
+    expect(q('[data-pr="33"] .sg')).toHaveLength(6);
+    expect(q('[data-pr="33"] .chip')[0]?.dataset['tone']).toBe('o');
+    expect(q('.hd [data-pill="decision"]')[0]?.textContent).toBe('1 decision for you');
+  });
+
+  it('with the reviewer off, a chip has no badges, pills or panel', async () => {
+    await start(inFlight([{ v: change(15), mine: true }]), [quiet({ changed: [change(15)], reviewText: { 15: reviewText() } })]);
+    await vi.advanceTimersByTimeAsync(5000);
+    await click('[data-pr="15"] .chip');
+    expect(q('[data-sev-badges]')).toHaveLength(0);
+    expect(q('[data-comments]')).toHaveLength(0);
+    expect(q('[data-pill="review"], [data-pill="decision"]')).toHaveLength(0);
+  });
+
+  it('in review: purple, "review · round n"; AI approved when green', async () => {
+    const green = aiChange(31, { stage: 'await-review', current: { kind: 'waiting', since: iso(2 * MIN) }, review: review(31, { green: true, counts: { high: 0, medium: 0, low: 0, decision: 0 } }) });
+    await start(inFlight([{ v: reviewing(32) }, { v: green }]));
+    expect(q('[data-pr="32"] [data-status]')[0]?.textContent).toMatch(/^review · round 2 · 1m00s$/);
+    expect(q('[data-pr="32"] .chip')[0]?.dataset['tone']).toBe('p');
+    expect(q('[data-pr="32"] .spin')[0]?.dataset['tone']).toBe('p');
+    expect(q('[data-pr="31"] [data-status]')[0]?.textContent).toMatch(/^AI approved · waiting on you/);
+    expect(q('[data-pr="31"] [data-status]')[0]?.hasAttribute('data-green')).toBe(true);
+    expect(q('.hd [data-pill="review"]')[0]?.textContent).toBe('1 in review');
+  });
+
+  it('clicking a chip opens its comments, decisions first; clicking another switches to that change', async () => {
+    const other = aiChange(31, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(MIN) }, review: review(31, { items: [{ key: 'x1', severity: 'low', file: 'a.ts', state: 'open', round: 1 }] }) });
+    await start(inFlight([{ v: aiChange(33), mine: true }, { v: other }]), [
+      quiet({ changed: [aiChange(33), other], reviewText: { 33: reviewText(), 31: { findings: { x1: { id: 'x1', title: 'Rename it', body: '' } }, comments: [] } } }),
+    ]);
+    await vi.advanceTimersByTimeAsync(5000);
+    await click('[data-pr="33"] .chip');
+    expect(q('[data-comments]').map((e) => e.dataset['comments'])).toEqual(['33']);
+    expect(panelItems()).toEqual(['d1', 'm1', 'l1', 'h1']);
+    const d1 = q('[data-item="d1"]')[0]!;
+    expect(d1.querySelector('.tag')?.textContent).toBe('◆ DECISION');
+    expect(d1.querySelector('.loc')?.textContent).toBe('worker/index.ts:42');
+    expect(d1.querySelector('.state')?.textContent).toBe('waiting on you');
+    expect(d1.querySelector('.body')?.textContent).toBe('Expiry limit: spec says 30 days, config allows 90');
+    expect(q('[data-item="h1"] .state')[0]?.textContent).toBe('fixed');
+    expect(q('[data-comments]')[0]?.textContent).toContain('e2e 3/4');
+    await click('[data-pr="31"] .chip');
+    expect(q('[data-comments]').map((e) => e.dataset['comments'])).toEqual(['31']);
+    expect(panelItems()).toEqual(['x1']);
+    expect(q('[data-item="x1"] .loc')[0]?.textContent).toBe('a.ts');
+    expect(q('[data-item="x1"] [data-action="reply"]')).toHaveLength(0); // no comment link known
+  });
+
+  it('a board row selects its comments panel too', async () => {
+    await start(board(health(), { open: [...snapshot().open, aiChange(33)] }), [quiet({ changed: [aiChange(33)], reviewText: { 33: reviewText() } })]);
+    await vi.advanceTimersByTimeAsync(5000);
+    await click('[data-rows] li[data-pr="33"] .row');
+    expect(q('[data-rows] li[data-pr="33"] [data-comments="33"]')).toHaveLength(1);
+    expect(q('[data-rows] li[data-pr="33"] [data-sev-badges]')[0]?.textContent).toBe('◆1 H0 M1 L1');
+    await click('[data-rows] li[data-pr="20"] .row');
+    expect(q('[data-comments]')).toHaveLength(0); // #20's repository has the reviewer off
+  });
+
+  it('"Reply on GitHub" opens the item\'s comment through the open-link bridge', async () => {
+    const bridge = await start(inFlight([{ v: aiChange(33), mine: true }]));
+    await click('[data-pr="33"] .chip');
+    await click('[data-item="d1"] [data-action="reply"]');
+    expect(bridge.openLink).toHaveBeenLastCalledWith(prUrl(33, 'd1'));
+    await click('[data-item="m1"] [data-action="reply"]');
+    expect(bridge.openLink).toHaveBeenLastCalledWith(prUrl(33, 'm1'));
+    expect(q('[data-fallback]')).toHaveLength(0);
+  });
+
+  it('comment and finding text render as text only; a person\'s answer to a decided decision says guidance was sent', async () => {
+    const decided = aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(MIN) },
+      review: review(33, { counts: { high: 0, medium: 1, low: 1, decision: 0 }, items: review(33).items.map((i) => (i.key === 'd1' ? { ...i, state: 'decided' as const } : i)) }) });
+    const text = reviewText([person(7, '<b>x</b>', 'd1'), person(8, '<img src=x onerror=alert(1)>')]);
+    text.findings['m1'] = { id: 'm1', title: '<i>t</i>', body: '' };
+    await start(inFlight([{ v: decided, mine: true }]), [quiet({ changed: [decided], reviewText: { 33: text } })]);
+    await vi.advanceTimersByTimeAsync(5000);
+    await click('[data-pr="33"] .chip');
+    const panel = q('[data-comments="33"]')[0]!;
+    expect(panel.querySelector('b, i:not(.sv), img')).toBeNull();
+    expect(panel.textContent).toContain('<b>x</b>');
+    expect(panel.textContent).toContain('<i>t</i>');
+    const answer = q('[data-item="d1"] [data-person]')[0];
+    expect(answer?.textContent).toContain('sam');
+    expect(answer?.textContent).toContain('→ guidance sent to the builder');
+    // A comment on no finding comes last, with its own reply button, and no guidance claim.
+    const loose = q('[data-comment="8"]')[0];
+    expect(loose?.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(loose?.textContent).not.toContain('guidance');
+    expect(panel.textContent).toContain('comments (6)');
+  });
+
+  it('the board shows the "Decision needed" strip only with a decision waiting, and the avg rounds figure', async () => {
+    await start(board(health(), { open: [...snapshot().open, aiChange(33)] }), [
+      quiet({ changed: [aiChange(33)], reviewText: { 33: reviewText() } }),
+      quiet({ changed: [aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(0) }, review: review(33, { counts: { high: 0, medium: 1, low: 1, decision: 0 } }) })] }),
+    ]);
+    const strip = () => q('[data-decisions] [data-decision]');
+    expect(strip().map((e) => e.dataset['decision'])).toEqual(['33']);
+    expect(strip()[0]?.textContent).toContain('Decision needed on #33');
+    expect(strip()[0]?.textContent).toContain('asked of @me');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(strip()[0]?.textContent).toContain('Expiry limit: spec says 30 days, config allows 90');
+    expect(q('.kpi').map((e) => e.dataset['tile'])).toEqual(['merged', 'lead', 'waiting', 'clean', 'spend', 'rounds']);
+    expect(q('[data-tile="rounds"] .kpi-n')[0]?.textContent).toBe('AI review · avg rounds');
+    expect(q('[data-tile="rounds"] [data-value]')[0]?.textContent).toBe('2.3');
+    expect(q('[data-board-head] [data-pill="decision"]')[0]?.textContent).toBe('1 waiting on a decision');
+    expect(q('[data-lane] [data-col="review"] [data-tok="33"]')[0]?.dataset['tone']).toBe('o');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(q('[data-decisions]')).toHaveLength(0);
+  });
+
+  it('the strip\'s reply opens the decision\'s comment; with the reviewer off there is no strip', async () => {
+    const bridge = await start(board(health(), { open: [aiChange(33)] }));
+    await click('[data-decisions] [data-action="reply"]');
+    expect(bridge.openLink).toHaveBeenLastCalledWith(prUrl(33, 'd1'));
+    unmount?.();
+    await start(board());
+    expect(q('[data-decisions]')).toHaveLength(0);
+    expect(q('[data-tile="rounds"]')).toHaveLength(0);
+  });
+
+  it('the change card has a review segment with the reviewer on, and the comments panel under it', async () => {
+    await start(changeScreen(aiChange(33)), [quiet({ cursor: 3, changed: [aiChange(33)], reviewText: { 33: reviewText() } })]);
+    expect(q('[data-seg]').map((e) => `${e.dataset['seg']}:${e.dataset['state']}`)).toEqual(['spec:done', 'plan:done', 'build:done', 'verify:done', 'review:decide', 'deploy:todo']);
+    expect(q('[data-badge]')[0]?.textContent).toBe('DECISION');
+    expect(q('[data-ai-review]')[0]?.textContent).toContain('round 2');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(panelItems()).toEqual(['d1', 'm1', 'l1', 'h1']);
+    unmount?.();
+    await start(changeScreen(reviewing(34)));
+    expect(q('[data-seg]').map((e) => `${e.dataset['seg']}:${e.dataset['state']}`)).toEqual(['spec:done', 'plan:done', 'build:done', 'verify:done', 'review:review', 'deploy:todo']);
+    expect(q('[data-badge]')[0]?.textContent).toBe('AGENT · REVIEW');
+  });
+
+  it('an open chip is marked data-ai only with the reviewer on (the selected-chip border is scoped to it)', async () => {
+    await start(inFlight([{ v: change(15) }, { v: aiChange(33) }]));
+    await click('[data-pr="15"] .chip');
+    expect(q('[data-pr="15"] .chip')[0]?.getAttribute('aria-expanded')).toBe('true');
+    expect(q('[data-pr="15"] .chip')[0]?.hasAttribute('data-ai')).toBe(false);
+    await click('[data-pr="33"] .chip');
+    expect(q('[data-pr="33"] .chip')[0]?.hasAttribute('data-ai')).toBe(true);
+    const css = readFileSync(join(process.cwd(), 'src/status-app/view/theme.css'), 'utf8');
+    expect(css).not.toMatch(/\.chip\[aria-expanded="true"\]/);
+    expect(css).toMatch(/\.chip\[data-ai\]\[aria-expanded="true"\]/);
+  });
+
+  it('while the reviewer runs, the panel and the card show the last round and the running one', async () => {
+    await start(changeScreen(reviewing(34)), [quiet({ cursor: 3, changed: [reviewing(34)], reviewText: { 34: reviewText() } })]);
+    expect(q('[data-ai-review]')[0]?.textContent).toContain('round 1 · round 2 running');
+    expect(q('[data-rounds]')[0]?.textContent).toBe(' · round 1 · round 2 running');
+    unmount?.();
+    await start(inFlight([{ v: reviewing(34) }]));
+    expect(q('[data-pr="34"] [data-status]')[0]?.textContent).toMatch(/^review · round 2/);
+    await click('[data-pr="34"] .chip');
+    expect(q('[data-comments="34"] [data-rounds]')[0]?.textContent).toBe(' · round 1 · round 2 running');
+    unmount?.();
+    // A first round running with no record yet, and a finished round with nothing running.
+    const first = aiChange(35, { stage: 'ai-review', status: 'agent', waitingSince: null, current: { kind: 'ai-review', since: iso(0) }, review: undefined });
+    await start(changeScreen(first));
+    expect(q('[data-ai-review]')[0]?.textContent).toBe('round 1 running ');
+    unmount?.();
+    await start(changeScreen(aiChange(33)));
+    expect(q('[data-ai-review]')[0]?.textContent).toContain('round 2');
+    expect(q('[data-ai-review]')[0]?.textContent).not.toContain('running');
+  });
+
+  it('toastsFrom: a review round, waiting on your decision, decided, AI approved', () => {
+    const was = reviewing(33);
+    const prev = new Map([[33, was]]);
+    const yes = () => true;
+    const r2 = aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(0) } });
+    expect(toastsFrom(prev, [r2], [], yes)).toEqual(['#33 review r2: 0 high, 1 medium, 1 low']);
+    expect(toastsFrom(new Map([[33, r2]]), [aiChange(33)], [], yes)).toEqual(['#33 waiting on your decision']);
+    expect(toastsFrom(new Map([[33, r2]]), [aiChange(33)], [], () => false)).toEqual([]);
+    const decided = aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(0) },
+      review: review(33, { items: review(33).items.map((i) => (i.key === 'd1' ? { ...i, state: 'decided' as const } : i)) }) });
+    expect(toastsFrom(new Map([[33, aiChange(33)]]), [decided], [], yes, () => false, (pr, id) => (pr === 33 && id === 'd1' ? 'iAveshh' : null))).toEqual(['iAveshh decided on #33']);
+    // Decided toasts for every change, yours or not (team visibility).
+    expect(toastsFrom(new Map([[33, aiChange(33)]]), [decided], [], () => false, () => false, () => 'sam')).toEqual(['sam decided on #33']);
+    const green = aiChange(33, { stage: 'await-review', current: { kind: 'waiting', since: iso(0) }, review: review(33, { round: 3, green: true, counts: { high: 0, medium: 0, low: 0, decision: 0 }, items: [] }) });
+    expect(toastsFrom(new Map([[33, decided]]), [green], [], yes)).toEqual(['#33 review r3: 0 high, 0 medium, 0 low', '#33 AI approved · waiting on you']);
+  });
+
+  it('the toasts fire on the poll transitions', async () => {
+    const decided = aiChange(33, { stage: 'ai-fix', status: 'agent', current: { kind: 'agent-ci', since: iso(0) },
+      review: review(33, { counts: { high: 0, medium: 1, low: 1, decision: 0 }, items: review(33).items.map((i) => (i.key === 'd1' ? { ...i, state: 'decided' as const } : i)) }) });
+    await start(inFlight([{ v: reviewing(33), mine: true }]), [
+      quiet({ changed: [aiChange(33)] }),
+      quiet({ changed: [decided], reviewText: { 33: reviewText([person(9, 'Keep 90 days', 'd1')]) } }),
+    ]);
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(2500);
+      seen.push(...q('.toast').map((e) => e.textContent ?? ''));
+    }
+    expect([...new Set(seen)]).toEqual(['#33 review r2: 0 high, 1 medium, 1 low', '#33 waiting on your decision', 'sam decided on #33']);
+  });
 });

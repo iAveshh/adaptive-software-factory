@@ -53,7 +53,11 @@ export async function factsCmd(argv: string[]): Promise<number> {
     'code-verified': { type: 'string' },
     'code-verified-at': { type: 'string' },
     'review-commits': { type: 'string' },
+    code: { type: 'string' },
   });
+  // --code (workflow, trusted): the CODE SIG of the tip; the AI review records count only when bound to it.
+  const code = v['code'];
+  if (code !== undefined && (typeof code !== 'string' || !/^[0-9a-f]{64}$/.test(code))) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
   const codeVerified = v['code-verified'];
   if (codeVerified !== undefined && codeVerified !== 'yes' && codeVerified !== 'no') throw new UsageError('--code-verified must be yes or no');
   const folder = folderFor(v);
@@ -87,7 +91,7 @@ export async function factsCmd(argv: string[]): Promise<number> {
     if (list.some((x) => !/^[0-9a-f]{40}$/.test(x))) throw new UsageError('--review-commits must be a comma-separated list of 40-hex commit SHAs');
     review = { gh, pr: parsePr(v['pr']), currentCommits: new Set(list) };
   }
-  const facts = await deriveFacts({ folder, tier, config: cfg, codeVerified: codeVerified === 'yes', specUpdatedAt, planUpdatedAt, codeVerifiedAt, review });
+  const facts = await deriveFacts({ folder, tier, config: cfg, codeVerified: codeVerified === 'yes', specUpdatedAt, planUpdatedAt, codeVerifiedAt, review, code });
   process.stdout.write(JSON.stringify(facts) + '\n');
   return 0;
 }

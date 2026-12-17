@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChangeView, PullSummary } from '../../src/status-app/change.js';
+import type { ChangeView, PullSummary, ReviewText } from '../../src/status-app/change.js';
 import { GithubReadError, type ReadClient } from '../../src/status-app/github.js';
 import { ConfigError } from '../../src/config/load.js';
 import { createStore, withLocal } from '../../src/status-app/store.js';
@@ -22,6 +22,10 @@ function setup() {
     progressFail: null as Error | null,
     /** PRs GitHub shows with an agent stage pending (a local run can only lay over those). */
     agent: [15, 16, 17] as number[],
+    /** Each PR's AI review text, as readChange gives it apart from the view. */
+    text: {} as Record<number, ReviewText>,
+    /** The factory login each readChange was given. */
+    factoryLogins: [] as (string | undefined)[],
   };
   const pr = (n: number, updated = '2026-12-14T11:00:00Z'): PullSummary => ({
     number: n, title: `t${n}`, html_url: '', head: { ref: `factory/issue-${n}`, sha: 'x', repo: { full_name: 'o/r' } },
@@ -48,11 +52,13 @@ function setup() {
   };
   const counts = { change: 0, closed: 0, config: 0 };
   const deps = {
-    readChange: async (_c: ReadClient, _r: string, p: PullSummary) => {
+    readChange: async (_c: ReadClient, _r: string, p: PullSummary, _cfg: unknown, o?: { factoryLogin?: string }) => {
+      st.factoryLogins.push(o?.factoryLogin);
       if (st.failChange === p.number) throw st.failWith ?? new Error('boom');
       counts.change++;
       const agent = st.agent.includes(p.number);
-      return { pr: p.number, id: `issue-${p.number}`, status: agent ? 'agent' : 'waiting', waitingSince: null, updatedAt: p.updated_at, branch: p.head.ref, timeline: [], current: { kind: agent ? 'waiting-local' : 'waiting', since: null } } as unknown as ChangeView;
+      const view = { pr: p.number, id: `issue-${p.number}`, status: agent ? 'agent' : 'waiting', waitingSince: null, updatedAt: p.updated_at, branch: p.head.ref, timeline: [], current: { kind: agent ? 'waiting-local' : 'waiting', since: null } } as unknown as ChangeView;
+      return { view, reviewText: st.text[p.number] ?? null };
     },
     readClosed: async () => { counts.closed++; return { changes: [], leftOut: 0 }; },
     readConfig: async () => { counts.config++; return cfg; },
@@ -363,6 +369,31 @@ describe('store', () => {
     expect(r.changed.map((c) => c.pr).sort()).toEqual([15, 16, 17]);
     expect(r.lines).toEqual({});
     expect(r.error).toBeNull();
+    s.stop();
+  });
+
+  it('review text goes only to reviewText, with its change; new text alone bumps the cursor; a removed change takes it away', async () => {
+    const { s, st, pr } = setup();
+    const text = (body: string): ReviewText => ({ findings: { h1: { id: 'h1', title: 't', body } }, comments: [] });
+    st.text = { 15: text('one') };
+    const a = await s.poll(null);
+    expect(st.factoryLogins.every((l) => l === 'me')).toBe(true);
+    expect(a.reviewText).toEqual({ 15: text('one') });
+    expect(JSON.stringify(a.changed)).not.toContain('one');
+    expect(JSON.stringify(s.snapshot())).not.toContain('one');
+    st.text = { 15: text('two') };
+    st.prs = [pr(15, '2026-12-14T12:00:05Z'), pr(16), pr(17)];
+    await s.refresh();
+    const b = await s.poll(a.cursor);
+    expect(b.cursor).toBeGreaterThan(a.cursor);
+    expect(b.changed.map((c) => c.pr)).toEqual([15]);
+    expect(b.reviewText).toEqual({ 15: text('two') });
+    expect((await s.poll(b.cursor)).reviewText).toEqual({});
+    st.prs = [pr(16), pr(17)];
+    await s.refresh();
+    const c = await s.poll(b.cursor);
+    expect(c.removed).toEqual([15]);
+    expect((await s.poll(null)).reviewText).toEqual({});
     s.stop();
   });
 

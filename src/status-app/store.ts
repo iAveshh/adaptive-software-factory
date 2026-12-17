@@ -1,6 +1,6 @@
 import { ConfigError } from '../config/load.js';
 import type { FactoryConfig } from '../config/schema.js';
-import { fromRepo, readChange, readConfig, type ChangeView, type PullSummary } from './change.js';
+import { fromRepo, readChangeAndText, readConfig, type ChangeView, type PullSummary, type ReviewText } from './change.js';
 import { GithubReadError, isNetworkError, isRateLimitError, type ReadClient } from './github.js';
 import { computeHealth, readClosed, type ClosedChange, type Health } from './health.js';
 import { readProgress, type ProgressRecord } from '../local/progress.js';
@@ -30,10 +30,15 @@ export interface PollResult {
    * ChangeView or the Snapshot, which model-visible tools return.
    */
   lines: Record<number, string>;
+  /**
+   * Pull request number to the text of its AI review and pull request comments, for each change in `changed` that has
+   * any (a changed change without an entry has none), for the view only: like `lines`, never on a ChangeView.
+   */
+  reviewText: Record<number, ReviewText>;
 }
 
 export interface StoreDeps {
-  readChange: typeof readChange;
+  readChange: typeof readChangeAndText;
   readClosed: typeof readClosed;
   readConfig: typeof readConfig;
   readProgress: (repo: string) => ProgressRecord[];
@@ -127,7 +132,7 @@ export function createStore(o: {
   const now = o.now ?? Date.now;
   const setTimer = o.setTimer ?? setTimeout;
   const clearTimer = o.clearTimer ?? clearTimeout;
-  const deps: StoreDeps = { readChange, readClosed, readConfig, readProgress: (r) => readProgress(r), ...o.deps };
+  const deps: StoreDeps = { readChange: readChangeAndText, readClosed, readConfig, readProgress: (r) => readProgress(r), ...o.deps };
 
   let login: string | null = null;
   let defaultBranch: string | null = null;
@@ -138,6 +143,10 @@ export function createStore(o: {
   const read = new Map<number, ChangeView>();
   /** Each open change as sent: the GitHub view with its local run laid over it, and the version it last changed at. */
   const views = new Map<number, { view: ChangeView; v: number }>();
+  /** The AI review text of each open change that has any, kept apart from the views (see PollResult.reviewText). */
+  const texts = new Map<number, ReviewText>();
+  /** Changes whose review text changed since their view was last versioned. */
+  const textChanged = new Set<number>();
   /** The latest line of each running local agent, kept apart from the views (see PollResult.lines). */
   let lines = new Map<number, string>();
   const seenUpdated = new Map<number, string>();
@@ -202,11 +211,12 @@ export function createStore(o: {
       // Only a record the overlay accepted gives a line.
       if (r?.state === 'running' && r.latestLine && view !== raw) next.set(pr, r.latestLine);
       const last = views.get(pr);
-      if (last === undefined || JSON.stringify(last.view) !== JSON.stringify(view) || lines.get(pr) !== next.get(pr)) {
+      if (last === undefined || JSON.stringify(last.view) !== JSON.stringify(view) || lines.get(pr) !== next.get(pr) || textChanged.has(pr)) {
         views.set(pr, { view, v: ++version });
       }
     }
     lines = next;
+    textChanged.clear();
   }
 
   /** Reads everything; returns a one-line note naming the changes that could not be read, or null. */
@@ -236,6 +246,7 @@ export function createStore(o: {
       if (open.has(n)) continue;
       views.delete(n);
       read.delete(n);
+      texts.delete(n);
       lines.delete(n);
       seenUpdated.delete(n);
       seenRun.delete(n);
@@ -249,8 +260,9 @@ export function createStore(o: {
       const known = views.has(p.number);
       if (known && seenUpdated.get(p.number) === p.updated_at && (seenRun.get(p.number) ?? 0) >= run) continue;
       let view: ChangeView;
+      let text: ReviewText | null;
       try {
-        view = await deps.readChange(client, repo, p, cfg);
+        ({ view, reviewText: text } = await deps.readChange(client, repo, p, cfg, { factoryLogin: login }));
       } catch (e) {
         // GitHub as a whole is out of reach: pause and back off as for any other read.
         if (isNetwork(e) || (e instanceof GithubReadError && isRateLimit(e))) throw e;
@@ -259,6 +271,11 @@ export function createStore(o: {
         continue;
       }
       read.set(p.number, view);
+      if (JSON.stringify(texts.get(p.number) ?? null) !== JSON.stringify(text)) {
+        if (text === null) texts.delete(p.number);
+        else texts.set(p.number, text);
+        textChanged.add(p.number);
+      }
       seenUpdated.set(p.number, p.updated_at);
       seenRun.set(p.number, run);
       healthStale = true;
@@ -266,13 +283,13 @@ export function createStore(o: {
     overlay();
     const at = now();
     if (closedDue || closedAt === null || at - closedAt >= CLOSED_EVERY_MS) {
-      ({ changes: closed, leftOut: closedLeftOut } = await deps.readClosed(client, repo, new Date(at - CLOSED_DAYS * 86_400_000).toISOString()));
+      ({ changes: closed, leftOut: closedLeftOut } = await deps.readClosed(client, repo, new Date(at - CLOSED_DAYS * 86_400_000).toISOString(), { aiReview: cfg.aiReview?.enabled === true }));
       closedAt = at;
       closedDue = false;
       healthStale = true;
     }
     if (healthStale) {
-      health = computeHealth(closed, [...read.values()], at, closedLeftOut);
+      health = computeHealth(closed, [...read.values()], at, closedLeftOut, { aiReview: cfg.aiReview?.enabled === true });
       healthV = ++version;
       healthStale = false;
     }
@@ -346,15 +363,22 @@ export function createStore(o: {
     overlay();
     // A cursor newer than anything here comes from before a restart: answer in full.
     const all = cursor === null || cursor > version;
+    const changed = [...views.values()].filter((x) => all || x.v > cursor).map((x) => x.view);
+    const reviewText: Record<number, ReviewText> = {};
+    for (const v of changed) {
+      const text = texts.get(v.pr);
+      if (text !== undefined) reviewText[v.pr] = text;
+    }
     return {
       cursor: version,
-      changed: [...views.values()].filter((x) => all || x.v > cursor).map((x) => x.view),
+      changed,
       removed: all ? [] : removals.filter((r) => r.v > cursor).map((r) => r.pr),
       ...(health !== null && (all || healthV > cursor) ? { health } : {}),
       updatedAt,
       paused,
       error,
       lines: Object.fromEntries(lines),
+      reviewText,
     };
   }
 

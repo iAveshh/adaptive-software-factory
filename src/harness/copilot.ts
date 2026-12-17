@@ -132,6 +132,9 @@ export const copilotAdapter: HarnessAdapter = {
 
   headless(prompt, opts) {
     // A local run: no push and no gh (it would act with the member's own login, which can add approval labels).
+    // No reviewer mode: Copilot documents no path-scoped read deny (only `read`, and `write(<path>)` as a suffix match),
+    // so a reviewer could read /proc/self/environ, which holds the agent credential.
+    if (opts.reviewer) throw new Error('copilot has no reviewer allowance: it cannot deny reads of /proc or ~/.ssh');
     const base = opts.local ? BASE_ALLOWED.filter((r) => r !== PUSH_ALLOW && !r.startsWith('shell(gh ')) : BASE_ALLOWED;
     const denied = opts.local ? [...DENIED, 'shell(git push:*)', 'shell(gh:*)'] : DENIED;
     const allowed = [...base, ...(opts.allowedShellPrefixes ?? []).map((p) => `shell(${validatePrefix(p)}:*)`)];

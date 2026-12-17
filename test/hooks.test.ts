@@ -77,9 +77,18 @@ describe('hook stop', () => {
     expect(hook('stop', 'build', {}).code).toBe(0);
   });
 
+  for (const stage of ['ai-review', 'ai-fix']) {
+    it(`${stage} stage requires nothing`, () => {
+      init('c1');
+      expect(hook('stop', stage, {}).code).toBe(0);
+    });
+  }
+
   it('unknown stage fails closed', () => {
     init('c1');
     expect(hook('stop', 'bogus', {}).code).toBe(2);
+    expect(hook('stop', 'constructor', {}).code).toBe(2);
+    expect(hook('stop', 'toString', {}).code).toBe(2);
     expect(hook('stop', undefined, {}).code).toBe(2);
   });
 
