@@ -183,6 +183,8 @@ export function buildPrText(o: {
   // The title carries the Jira id once: one the agent put in pr.md (leading, or in a trailing part) is removed first.
   const key = o.config.jira?.projectKey;
   if (jira !== null && key !== undefined) prTitle = withoutJira(prTitle, key);
+  // The factory appends the change id: one the agent already ended the title with ("(id)" or "(id, #n)") is removed first.
+  prTitle = prTitle.replace(new RegExp(`\\s*\\(${o.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:,\\s*#\\d+)?\\)\\s*$`), '');
   const suffix = ` (${o.id})`;
   const title = sliceSafe(unlink(clean(`${jira === null ? '' : `${jira} `}${prTitle}`)), TITLE_MAX - suffix.length) + suffix;
   // The measured facts come first: reviewers see them before the agent's text, and nothing in it can hide them.

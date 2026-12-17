@@ -40,6 +40,13 @@ function folder(files: Record<string, string | null>): string {
 }
 
 describe('buildPrText', () => {
+  it('removes a trailing change id the agent already put in the title, so it appears once', () => {
+    const title = (t: string) => buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': PR.replace(/^# .*$/m, `# ${t}`) }), numstat: NUMSTAT, config: mk(), secrets: [] }).title;
+    expect(title('Show TB (issue-19)')).toBe('Show TB (issue-19)');
+    expect(title('Show TB (issue-19, #19)')).toBe('Show TB (issue-19)');
+    expect(title('Show TB')).toBe('Show TB (issue-19)');
+    expect(title('Show TB (issue-190)')).toBe('Show TB (issue-190) (issue-19)');
+  });
   it('builds title and body from pr.md and measured facts', () => {
     const r = buildPrText({ id: ID, evidenceDir: folder({}), numstat: NUMSTAT, config: mk(), secrets: [] });
     expect(r.ready).toBe(true);
