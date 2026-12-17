@@ -1,3 +1,4 @@
+import { unmention } from '../cli/pr-body.js';
 import { approverCheck, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import { counts, PR_DESCRIPTION, type Finding, type Severity } from './findings.js';
 import type { Replies, ReviewRecord } from './records.js';
@@ -21,8 +22,8 @@ export const replyMarker = (id: string, at: string): string => `${REPLY_MARKER_P
 
 const all = (rec: ReviewRecord): Finding[] => [...rec.findings, ...rec.bodyOnly];
 
-/** A file path shown in posted text: paths come from the change (agent-chosen names), so `<` is escaped. */
-const shownPath = (p: string): string => p.replace(/</g, '&lt;');
+/** A file path shown in posted text: paths come from the change (agent-chosen names), so no mention and `<` escaped. */
+const shownPath = (p: string): string => unmention(p).replace(/</g, '&lt;');
 
 /** A fence longer than any run of backticks in `s` (at least three). */
 function fence(s: string): string {
@@ -43,9 +44,10 @@ function findingText(f: Finding): string {
 /**
  * The review of the record's round: always a COMMENT. One inline comment per open finding with a line, except those
  * already posted (`posted`: ids with a thread from an earlier round); the body holds the round, the open counts, the
- * e2e result and every finding without a postable line.
+ * e2e result and every finding without a postable line. `inline: false` (GitHub refused an inline line) puts those
+ * inline comments in the body too, each with its file:line and marker.
  */
-export function reviewPayload(rec: ReviewRecord, headSha: string, posted: ReadonlySet<string> = new Set()): {
+export function reviewPayload(rec: ReviewRecord, headSha: string, posted: ReadonlySet<string> = new Set(), inline = true): {
   event: 'COMMENT'; body: string; comments: { path: string; line: number; side: 'RIGHT'; body: string }[];
 } {
   const c = counts(all(rec));
@@ -54,15 +56,14 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
     `AI review · round ${rec.round} · ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision · e2e ${rec.e2e.passed}/${total}`,
     `Reviewed commit ${headSha.slice(0, 12)}.`,
   ];
-  for (const f of rec.bodyOnly) {
+  const toPost = rec.findings.filter((f) => f.line !== undefined && f.status === 'open' && !posted.has(f.id));
+  for (const f of inline ? rec.bodyOnly : [...rec.bodyOnly, ...toPost]) {
     const where = f.line === undefined ? shownPath(f.file) : `${shownPath(f.file)}:${f.line}`;
     const state = f.status === 'open' ? '' : ` (${f.status})`;
     lines.push(`---\n\n${where}${state}\n\n${findingText(f)}`);
   }
   lines.push(roundMarker(rec.round));
-  const comments = rec.findings
-    .filter((f) => f.line !== undefined && f.status === 'open' && !posted.has(f.id))
-    .map((f) => ({ path: f.file, line: f.line!, side: 'RIGHT' as const, body: findingText(f) }));
+  const comments = inline ? toPost.map((f) => ({ path: f.file, line: f.line!, side: 'RIGHT' as const, body: findingText(f) })) : [];
   return { event: 'COMMENT', body: lines.join('\n\n'), comments };
 }
 
@@ -72,10 +73,13 @@ export function approvedComment(rec: ReviewRecord): string {
   return `AI review: approved after ${rec.round} rounds (no open high or medium; ${answered} low answered)`;
 }
 
-/** The factory's own posts: by the workflow, or (local runs) by a person with write access. Never anyone else's. */
-function factoryAuthor(isPerson: (login: string) => Promise<boolean>): (login: string) => Promise<boolean> {
-  return async (login) => login === WORKFLOW_BOT || (await isPerson(login));
+/** The factory's own posts: only the workflow posts (local runs never do), so only its login counts. */
+async function isFactory(login: string): Promise<boolean> {
+  return login === WORKFLOW_BOT;
 }
+
+/** GitHub refused the review as unprocessable (HTTP 422), e.g. a line it does not accept for an inline comment. */
+const unprocessable = (e: unknown): boolean => /\b422\b|Unprocessable/i.test(e instanceof Error ? e.message : String(e));
 
 interface FindingThread {
   thread: ReviewThread;
@@ -169,7 +173,6 @@ async function answersFrom(rec: ReviewRecord, threads: Map<string, FindingThread
  */
 export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: ReviewRecord): Promise<Answers> {
   const isApprover = approverCheck((l) => gh.permission(l));
-  const isFactory = factoryAuthor(isApprover);
   const [threads, comments] = await Promise.all([findingThreads(gh, pr, rec, isFactory), gh.issueComments(pr)]);
   const posts = await decisionIssueComments(comments, rec, isFactory);
   return answersFrom(rec, threads, comments, posts, isApprover);
@@ -189,7 +192,6 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   posted: boolean; resolved: number; replied: number; approved: boolean; answers: Answers;
 }> {
   const isApprover = approverCheck((l) => gh.permission(l));
-  const isFactory = factoryAuthor(isApprover);
   const [threads, comments] = await Promise.all([findingThreads(gh, pr, rec, isFactory), gh.issueComments(pr)]);
   const posts = await decisionIssueComments(comments, rec, isFactory);
   // Ids with a visible (unresolved) thread: an open finding whose threads are all resolved is posted again.
@@ -204,7 +206,14 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   if (!seen) {
     const c = await commit();
     const p = reviewPayload(rec, c, visible);
-    await gh.createReview(pr, { commitId: c, ...p });
+    try {
+      await gh.createReview(pr, { commitId: c, ...p });
+    } catch (e) {
+      // One line GitHub will not take would fail every post of the round: once more, every inline comment in the body.
+      if (p.comments.length === 0 || !unprocessable(e)) throw e;
+      process.stderr.write(`review post: GitHub refused the inline comments (${(e as Error).message.split('\n', 1)[0]}); posting them in the review body\n`);
+      await gh.createReview(pr, { commitId: c, ...reviewPayload(rec, c, visible, false) });
+    }
     posted = true;
   }
 
@@ -235,11 +244,13 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   let replied = 0;
   const lows = new Set(all(rec).filter((f) => f.severity === 'low').map((f) => f.id));
   for (const [id, reply] of Object.entries(replies)) {
-    const t = lows.has(id) ? threads.get(id)?.[0] : undefined;
+    const ts = lows.has(id) ? threads.get(id) ?? [] : [];
+    // After a reopen the finding has a new, unresolved thread: the reply goes there.
+    const t = ts.find((x) => !x.thread.isResolved) ?? ts[0];
     if (t === undefined) continue;
     const m = replyMarker(id, reply.at);
     let done = false;
-    for (const c of t.replies) if (c.body.includes(m) && (await isFactory(c.login))) done = true;
+    for (const x of ts) for (const c of x.replies) if (c.body.includes(m) && (await isFactory(c.login))) done = true;
     if (done) continue;
     await gh.replyToReviewComment(pr, t.root.id, `${reply.text}\n\n${m}`);
     replied++;
@@ -271,8 +282,11 @@ const pausedCodeMarker = (code: string): string => `<!-- factory:ai-review-pause
  */
 export function pausedComment(rec: ReviewRecord, replies: Replies, code: string): string {
   const open = all(rec).filter((f) => f.status === 'open');
+  const why = rec.fixNoop?.codeSig === code
+    ? 'the builder\'s last fix run changed no code and replied to nothing'
+    : 'the same findings stayed open without progress';
   const lines = [
-    `AI review paused after round ${rec.round}: the same findings stayed open without progress, so the factory stopped asking the builder to fix them.`,
+    `AI review paused after round ${rec.round}: ${why}, so the factory stopped asking the builder to fix them.`,
     '',
     'Open findings:',
     ...open.map((f) => `- ${TAG[f.severity]} · ${shownPath(f.file)}${f.line === undefined ? '' : `:${f.line}`} · ${f.title}`),
@@ -291,7 +305,6 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
 
 /** Posts the paused comment once per CODE SIG (only the factory's own comments count). True when it posted. */
 export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string): Promise<boolean> {
-  const isFactory = factoryAuthor(approverCheck((l) => gh.permission(l)));
   const m = pausedCodeMarker(code);
   for (const c of await gh.issueComments(pr)) if (c.body.includes(PAUSED_MARKER) && c.body.includes(m) && (await isFactory(c.login))) return false;
   await gh.comment(pr, pausedComment(rec, replies, code));

@@ -224,6 +224,67 @@ describe('postReview', () => {
     await postReview(gh, 7, record(), {});
     expect(gh.issue).toHaveLength(0);
   });
+
+  it('counts only the workflow\'s own posts as the factory\'s, never a person with write access', async () => {
+    const gh = new FakePr();
+    gh.reviewList.push({ login: 'alice', body: '<!-- factory:ai-review-round 1 -->' });
+    gh.addRoot('carol', 'src/a.ts', 11, '**HIGH** · Null dereference\n\nforged\n\n<!-- factory:finding h1 -->');
+    await postReview(gh, 7, record(), {});
+    expect(gh.reviewsPosted).toHaveLength(1);
+    // The admin's copied thread is not the finding's: the factory's inline comment is posted.
+    expect(gh.reviewsPosted[0]!.comments).toHaveLength(1);
+  });
+
+  it('on a 422 from GitHub posts the round once more with every inline comment in the body, markers kept', async () => {
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const gh = new FakePr();
+    const real = gh.createReview.bind(gh);
+    const calls: number[] = [];
+    gh.createReview = async (pr, r) => {
+      calls.push(r.comments.length);
+      if (r.comments.length > 0) throw new Error('command failed (exit 1): gh api\n{"message":"Unprocessable Entity","status":"422"}');
+      return real(pr, r);
+    };
+    const rec = record({ findings: [f(), f({ id: 'm1', severity: 'medium', line: 12, title: 'Second' })] });
+    const out = await postReview(gh, 7, rec, {});
+    expect(out.posted).toBe(true);
+    expect(calls).toEqual([2, 0]);
+    const body = gh.reviewsPosted[0]!.body;
+    expect(body).toContain('src/a.ts:11\n\n**HIGH** · Null dereference');
+    expect(body).toContain('<!-- factory:finding h1 -->');
+    expect(body).toContain('src/a.ts:12\n\n**MEDIUM** · Second');
+    expect(body).toContain('<!-- factory:ai-review-round 1 -->');
+    expect(err.mock.calls.map((c) => String(c[0])).join('')).toContain('GitHub refused the inline comments');
+    // The round is posted: a second post does nothing.
+    await postReview(gh, 7, rec, {});
+    expect(calls).toEqual([2, 0]);
+    err.mockRestore();
+  });
+
+  it('does not retry another error', async () => {
+    const gh = new FakePr();
+    gh.createReview = async () => { throw new Error('HTTP 502: bad gateway'); };
+    await expect(postReview(gh, 7, record(), {})).rejects.toThrow(/502/);
+  });
+
+  it('shows a file path without a mention and with < escaped', () => {
+    const p = reviewPayload(record({ findings: [], bodyOnly: [f({ file: 'src/@team/<x>.ts', line: undefined })] }), SHA);
+    expect(p.body).toContain('src/@\u200bteam/&lt;x>.ts');
+    expect(p.body).not.toContain('@team');
+  });
+
+  it('after a reopen posts a builder reply under the unresolved thread of the finding', async () => {
+    const gh = new FakePr();
+    const low = (over: Partial<Finding> = {}) => f({ id: 'l1', severity: 'low', title: 'Low one', ...over });
+    await postReview(gh, 7, record({ findings: [low()] }), {});
+    await postReview(gh, 7, record({ round: 2, findings: [low({ status: 'fixed' })] }), {});
+    await postReview(gh, 7, record({ round: 3, findings: [low()] }), {});
+    expect(gh.threads).toHaveLength(2);
+    const fresh = gh.threads.find((t) => !t.isResolved)!;
+    await postReview(gh, 7, record({ round: 3, findings: [low()] }), { l1: { text: 'kept on purpose', at: '2026-12-16T11:00:00.000Z' } });
+    expect(gh.replies).toHaveLength(1);
+    expect(gh.replies[0]!.commentId).toBe(fresh.rootCommentId);
+  });
 });
 
 describe('readDecisionAnswers', () => {
@@ -518,6 +579,13 @@ describe('the paused comment (await-ai-review-help)', () => {
     expect(body).toContain('push a fix');
     expect(body).toContain('/factory');
     expect(body).toContain('factory:ai-review-override');
+  });
+
+  it('says why: no progress, or a fix run that changed nothing on this code', () => {
+    expect(pausedComment(rec(), {}, CODE)).toContain('the same findings stayed open without progress');
+    const noop = { ...rec(), fixNoop: { codeSig: CODE, at: 't' } };
+    expect(pausedComment(noop, {}, CODE)).toContain('the builder\'s last fix run changed no code and replied to nothing');
+    expect(pausedComment(noop, {}, 'b'.repeat(64))).toContain('the same findings stayed open without progress');
   });
 
   it('is posted once per CODE SIG, and again for new code', async () => {
