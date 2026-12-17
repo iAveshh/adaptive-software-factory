@@ -199,7 +199,7 @@ describe('answered decisions in the posts (H4)', () => {
     const d = dec({ status: 'fixed' });
     const open = dec({ id: 'd2', title: 'Still open?' });
     const p = reviewPayload(record({ findings: [], bodyOnly: [d, open] }), SHA, new Set(), true, answeredBy(d));
-    expect(p.body).toContain('**◆ DECISION ANSWERED by @alice** · Hash the IP?');
+    expect(p.body).toContain('**◆ DECISION ANSWERED by `alice`** · Hash the IP?');
     expect(p.body).not.toContain('(fixed)');
     expect(p.body).not.toContain('SECRET ANSWER TEXT');
     expect(p.body).toContain('**◆ DECISION NEEDED** · Still open?');

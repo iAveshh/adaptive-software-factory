@@ -119,7 +119,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
       entries.push({ full: `---\n\n${where}\n\n${findingText(f)}`, cut: `---\n\n${where}\n\n${findingText(f, true)}` });
     } else if (prev === undefined || prev.has(fingerprint(f)) || f.severity === 'decision') {
       const by = f.severity === 'decision' ? answeredBy.get(f.id) : undefined;
-      const line = by === undefined ? `---\n\n${where} (${f.status}) · ${TAG[f.severity]} · ${f.title}` : `---\n\n${where} · **◆ DECISION ANSWERED by @${by}** · ${f.title}`;
+      const line = by === undefined ? `---\n\n${where} (${f.status}) · ${TAG[f.severity]} · ${f.title}` : `---\n\n${where} · **◆ DECISION ANSWERED by `${by}`** · ${f.title}`;
       entries.push({ full: line, cut: line });
     }
   }
