@@ -30,5 +30,7 @@ export const SUBCOMMANDS = [
   'review screenshot',
   'review paused',
   'review restart',
+  'review answers',
+  'review fix-noop',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

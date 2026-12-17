@@ -316,7 +316,8 @@ describe('ai review facts', () => {
   it('on, no record: nothing reviewed', () => {
     enable(); init('x');
     expect(ai('x', CODE)['aiReview']).toEqual({
-      enabled: true, reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, resumeRequested: false, paused: false, overridden: false,
+      enabled: true, reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, onlyAnsweredDecisions: false, fixNoop: false,
+      resumeRequested: false, paused: false, overridden: false,
     });
   });
   it('a record for the current code that is not green', () => {
@@ -339,7 +340,33 @@ describe('ai review facts', () => {
     record('x', { findings: [d, finding('l1', 'low', 'fixed'), finding('h1', 'high', 'fixed')] });
     expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: true, repliesNewer: false });
     writeFileSync(ev('x', 'ai-review-decisions.json'), JSON.stringify({ d1: { login: 'alice', at: '2026-01-04T00:00:00Z', text: 'yes', fingerprint: `${d.file}\u0000${d.title}` } }));
-    expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: false, repliesNewer: true });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: false, repliesNewer: true, onlyAnsweredDecisions: true });
+  });
+  it('every decision answered before the record was computed: onlyAnsweredDecisions (a new round, not a fix)', () => {
+    enable(); init('x');
+    const d = finding('d1', 'decision');
+    record('x', { findings: [d, finding('l1', 'low', 'accepted')] });
+    writeFileSync(ev('x', 'ai-review-decisions.json'), JSON.stringify({ d1: { login: 'alice', at: '2026-01-02T00:00:00Z', text: 'yes', fingerprint: `${d.file}\u0000${d.title}` } }));
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: false, repliesNewer: false, onlyAnsweredDecisions: true });
+    // An answer to another fingerprint (the id now means something else) does not count.
+    writeFileSync(ev('x', 'ai-review-decisions.json'), JSON.stringify({ d1: { login: 'alice', at: '2026-01-02T00:00:00Z', text: 'yes', fingerprint: 'other' } }));
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyDecisionsOpen: true, onlyAnsweredDecisions: false });
+    // An open high is not only decisions.
+    record('x', { findings: [d, finding('h1', 'high')] });
+    writeFileSync(ev('x', 'ai-review-decisions.json'), JSON.stringify({ d1: { login: 'alice', at: '2026-01-02T00:00:00Z', text: 'yes', fingerprint: `${d.file}\u0000${d.title}` } }));
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ onlyAnsweredDecisions: false });
+  });
+  it('fixNoop: set by review fix-noop for the reviewed code only; a stale record or a new round drops it', () => {
+    enable(); init('x'); record('x', { findings: [finding('h1', 'high')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: false });
+    expect(run(['review', 'fix-noop', '--change', 'x', '--code', OLD]).out).toContain('nothing marked');
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: false });
+    expect(run(['review', 'fix-noop', '--change', 'x', '--code', SIG]).code).toBe(0);
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: true });
+    // The tip's code moved on: the mark is for older code.
+    expect(ai('x', ['--code', OLD])['aiReview']).toMatchObject({ fixNoop: false, reviewedCode: false });
+    record('x', { findings: [finding('h1', 'high')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: false });
   });
   it('an open low is not only decisions; a newer builder reply counts as newer, an older one does not', () => {
     enable(); init('x'); record('x', { findings: [finding('d1', 'decision'), finding('l1', 'low')] });
@@ -405,7 +432,7 @@ describe('ai review facts', () => {
   });
   it('next-stage: ai-review stages only when the config enables the reviewer', () => {
     const F = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, deployUpdatedAt: '2026-01-02T00:00:00Z',
-      aiReview: { enabled: true, reviewedCode: true, green: false, repliesNewer: false, onlyDecisionsOpen: true, resumeRequested: false, paused: false, overridden: false } };
+      aiReview: { enabled: true, reviewedCode: true, green: false, repliesNewer: false, onlyDecisionsOpen: true, onlyAnsweredDecisions: false, fixNoop: false, resumeRequested: false, paused: false, overridden: false } };
     const ns = (facts: unknown) => run(['next-stage', '--tier', 'medium', '--facts', JSON.stringify(facts), '--approvals', JSON.stringify([{ gate: 'spec', actor: 'alice' }, { gate: 'plan', actor: 'alice' }])]);
     expect(ns(F).out.trim()).toBe('deploy');
     enable();

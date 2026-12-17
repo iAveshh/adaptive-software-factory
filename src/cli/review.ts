@@ -16,7 +16,7 @@ import {
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
-import { postPaused, postReview } from '../review/post.js';
+import { postPaused, postReview, readDecisionAnswers } from '../review/post.js';
 import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
 import { STAGES, type Stage } from '../gates/gates.js';
 import { spawnRunner } from './runner.js';
@@ -232,6 +232,52 @@ export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<num
   let kept = 0;
   if (Object.keys(r.answers).length > 0) kept = recordDecisions(folder, rec, r.answers).kept;
   process.stdout.write(`round ${rec.round}: ${r.posted ? 'posted' : 'already posted'}; ${r.resolved} resolved, ${r.replied} replies, ${r.approved ? 'approved comment posted' : 'no approved comment'}, ${kept} decision answers\n`);
+  return 0;
+}
+
+/**
+ * `factory review answers --change id --pr n [--repo o/r]`: reads the decision answers on the pull request (approvers
+ * only, as `review post` does) and records them in ai-review-decisions.json; posts nothing. The run loop calls it at the
+ * start of every iteration, so the facts and the reviewer see answers given since the last post. No record, or a
+ * record without decisions: nothing is read. `gh` is for tests.
+ */
+export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' } });
+  const folder = folderFor(v);
+  const pr = parsePr(required(v, 'pr'));
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null || ![...rec.findings, ...rec.bodyOnly].some((f) => f.severity === 'decision')) {
+    process.stdout.write('no decisions to read\n');
+    return 0;
+  }
+  // A corrupt decisions record stops here, before the pull request is read.
+  decisions(folder);
+  const answers = await readDecisionAnswers(gh ?? ghClient(v), pr, rec);
+  const kept = Object.keys(answers).length > 0 ? recordDecisions(folder, rec, answers).kept : 0;
+  process.stdout.write(`decisions: ${kept} answers read\n`);
+  return 0;
+}
+
+/**
+ * `factory review fix-noop --change id --code sig`: marks the latest record with an ai-fix run on the code `--code` (the
+ * tip's CODE SIG) that changed no code and wrote no replies. The stage is then await-ai-review-help (a person decides),
+ * never another ai-fix. A new round drops the mark. No record, or a record for other code: nothing is written.
+ */
+export async function reviewFixNoop(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, code: { type: 'string' } });
+  const folder = folderFor(v);
+  const code = required(v, 'code');
+  if (!/^[0-9a-f]{64}$/.test(code)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
+  requireInitialised(folder);
+  const rec = latestRecord(folder);
+  if (rec === null || rec.codeSig !== code) {
+    process.stdout.write('no review record for this code: nothing marked\n');
+    return 0;
+  }
+  const next: ReviewRecord = { ...rec, fixNoop: { codeSig: code, at: new Date().toISOString() } };
+  writeEvidence(folder, REVIEW_RECORD, JSON.stringify(next, null, 2), secretValuesFrom());
+  process.stdout.write(`round ${rec.round}: the fix changed nothing; waiting for a person\n`);
   return 0;
 }
 

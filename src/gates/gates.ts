@@ -36,6 +36,13 @@ export interface AiReviewFacts {
   repliesNewer: boolean;
   /** Nothing is open but at least one unanswered decision. */
   onlyDecisionsOpen: boolean;
+  /**
+   * Nothing is open but decisions, every one of them answered, and yet the record is not green: the answers came after
+   * the record was computed, so the next round (not a fix) makes it green.
+   */
+  onlyAnsweredDecisions: boolean;
+  /** The latest ai-fix run on the reviewed code changed no code and wrote no replies: waiting for a person, not fixing again. */
+  fixNoop: boolean;
   /** A person with write access commented `/factory` after the latest record: review again. */
   resumeRequested: boolean;
   /** The no-progress pause fired on the record history. */
@@ -100,8 +107,10 @@ export function nextStage(
   if (!facts.verified) return 'verify';
   if (ai !== undefined && !ai.overridden && !ai.green) {
     // A pushed fix, a reply or answer, or a person's /factory resumes a paused review.
-    if (!ai.reviewedCode || ai.repliesNewer || ai.resumeRequested) return 'ai-review';
-    if (ai.paused) return 'await-ai-review-help';
+    // Every decision answered and nothing else open: only a new round can turn it green (never an ai-fix).
+    if (!ai.reviewedCode || ai.repliesNewer || ai.resumeRequested || ai.onlyAnsweredDecisions) return 'ai-review';
+    // No progress, or a fix that did nothing: a person decides (never another ai-fix, never a restart).
+    if (ai.paused || ai.fixNoop) return 'await-ai-review-help';
     return ai.onlyDecisionsOpen ? 'await-decision' : 'ai-fix';
   }
   // High tier: a configured human reviewer must approve the verified change before deploy or done.

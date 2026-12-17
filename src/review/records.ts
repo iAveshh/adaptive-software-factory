@@ -31,6 +31,8 @@ export interface ReviewRecord {
   e2e: { passed: number; failed: number };
   green: boolean;
   history: ReviewRound[];
+  /** Set by `review fix-noop`: an ai-fix run on this code changed no code and wrote no replies. A new round drops it. */
+  fixNoop?: { codeSig: string; at: string } | undefined;
 }
 
 export type Replies = Record<string, { text: string; at: string }>;
@@ -67,6 +69,7 @@ const recordSchema = z.object({
     serious: z.array(z.string()),
     counts: countsSchema,
   })),
+  fixNoop: z.object({ codeSig: z.string(), at: z.string() }).optional(),
 });
 
 function readJson(path: string): unknown {

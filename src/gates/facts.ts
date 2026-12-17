@@ -94,7 +94,8 @@ function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | un
 export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, decisions: Decisions, code: string | undefined): AiReviewFacts {
   const reviewedCode = rec !== null && code !== undefined && rec.codeSig === code;
   const out: AiReviewFacts = {
-    enabled: true, reviewedCode, green: false, repliesNewer: false, onlyDecisionsOpen: false, resumeRequested: false, paused: false, overridden: false,
+    enabled: true, reviewedCode, green: false, repliesNewer: false, onlyDecisionsOpen: false, onlyAnsweredDecisions: false, fixNoop: false,
+    resumeRequested: false, paused: false, overridden: false,
   };
   if (rec === null) return out;
   if (reviewedCode && rec.green) {
@@ -105,8 +106,11 @@ export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, deci
   out.repliesNewer = answers.some((t) => t > ms(rec.at));
   const all = [...rec.findings, ...rec.bodyOnly];
   const answered = answeredIds(decisions, all);
-  out.onlyDecisionsOpen = all.every((f) => f.severity === 'decision' || (f.severity === 'low' ? f.status !== 'open' : f.status === 'fixed'))
-    && all.some((f) => f.severity === 'decision' && !answered.has(f.id));
+  const restDone = all.every((f) => f.severity === 'decision' || (f.severity === 'low' ? f.status !== 'open' : f.status === 'fixed'));
+  out.onlyDecisionsOpen = restDone && all.some((f) => f.severity === 'decision' && !answered.has(f.id));
+  const asked = all.filter((f) => f.severity === 'decision');
+  out.onlyAnsweredDecisions = reviewedCode && !rec.green && restDone && asked.length > 0 && asked.every((f) => answered.has(f.id));
+  out.fixNoop = reviewedCode && !rec.green && rec.fixNoop?.codeSig === code;
   out.paused = !rec.green && noProgress(rec.history);
   return out;
 }

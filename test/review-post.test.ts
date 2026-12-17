@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
-import { reviewPost } from '../src/cli/review.js';
+import { reviewAnswers, reviewPost } from '../src/cli/review.js';
 import { GhCliClient, type CommandRunner, type IssueComment, type ReviewClient, type ReviewComment, type ReviewSubmission, type ReviewThread } from '../src/github/client.js';
 import type { Finding } from '../src/review/findings.js';
 import { approvedComment, pausedComment, PAUSED_MARKER, postPaused, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
@@ -393,6 +393,33 @@ describe('factory review post', () => {
 
   it('stops without a review record', async () => {
     await expect(reviewPost([...common(), '--pr', '7'], new FakePr())).rejects.toThrow(/nothing to post/);
+  });
+
+  it('review answers reads and records the decision answers and posts nothing', async () => {
+    const rec = record({ findings: [f({ id: 'd1', severity: 'decision', title: 'Which API?' })] });
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(rec));
+    const gh = new FakePr();
+    expect(await reviewPost([...common(), '--pr', '7'], gh)).toBe(0);
+    const posted = { reviews: gh.reviewsPosted.length, issue: gh.issue.length, replies: gh.replies.length, resolved: gh.resolved.length };
+    gh.reply(gh.comments[0]!, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    gh.reply(gh.comments[0]!, 'bob', 'read-only says v1', '2026-12-16T11:06:00Z');
+    expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
+    expect({ reviews: gh.reviewsPosted.length, issue: gh.issue.length, replies: gh.replies.length, resolved: gh.resolved.length }).toEqual(posted);
+    const d = JSON.parse(readFileSync(join(ev, ID, 'ai-review-decisions.json'), 'utf8')) as Record<string, unknown>;
+    expect(d['d1']).toEqual({ login: 'alice', at: '2026-12-16T11:05:00.000Z', text: 'use v2', fingerprint: 'src/a.ts\u0000Which API?' });
+  });
+
+  it('review answers reads nothing without a record or without decisions', async () => {
+    const gh = new FakePr();
+    const spy = vi.spyOn(gh, 'listReviewComments');
+    expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(record()));
+    expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
+    expect(spy).not.toHaveBeenCalled();
   });
 });
 

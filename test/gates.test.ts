@@ -195,7 +195,8 @@ describe('ai review stages', () => {
   const GREEN_AT = '2026-01-03T00:00:00Z';
   const ready: RunFacts = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, deployUpdatedAt: T };
   const off: NonNullable<RunFacts['aiReview']> = {
-    enabled: true, reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, resumeRequested: false, paused: false, overridden: false,
+    enabled: true, reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, onlyAnsweredDecisions: false, fixNoop: false,
+    resumeRequested: false, paused: false, overridden: false,
   };
   const dep = (at: string) => ({ gate: 'deploy' as const, actor: 'alice', at });
   const stage = (ai: Partial<NonNullable<RunFacts['aiReview']>>, deploy: ReturnType<typeof dep>[] = [], f: RunFacts = ready, tier: 'medium' | 'high' = 'medium') =>
@@ -222,6 +223,18 @@ describe('ai review stages', () => {
   it('a newer reply or decision answer => ai-review', () => {
     expect(stage({ reviewedCode: true, onlyDecisionsOpen: true, repliesNewer: true })).toBe('ai-review');
     expect(stage({ reviewedCode: true, repliesNewer: true })).toBe('ai-review');
+  });
+  it('every decision answered after the record, nothing else open => ai-review, never ai-fix', () => {
+    expect(stage({ reviewedCode: true, onlyAnsweredDecisions: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, onlyAnsweredDecisions: true, paused: true })).toBe('ai-review');
+  });
+  it('a fix that changed nothing => await-ai-review-help, never another ai-fix', () => {
+    expect(stage({ reviewedCode: true, fixNoop: true })).toBe('await-ai-review-help');
+    // A push, a reply or answer, or a person's /factory goes back to a review.
+    expect(stage({ reviewedCode: false, fixNoop: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, fixNoop: true, repliesNewer: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, fixNoop: true, resumeRequested: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, fixNoop: true, overridden: true })).toBe('await-deploy-approval');
   });
   it('paused => await-ai-review-help, before await-decision and ai-fix', () => {
     expect(stage({ reviewedCode: true, paused: true })).toBe('await-ai-review-help');
