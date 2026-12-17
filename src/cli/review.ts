@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
-import { applyNoE2eFinding, APP_LOG, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
+import { appendReviewLog, applyNoE2eFinding, APP_LOG, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
 import { minimalEnv } from './run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { writeEvidence } from '../evidence/folder.js';
@@ -97,7 +97,7 @@ function byId(rec: ReviewRecord, severity: Finding['severity']): Map<string, Fin
 export async function reviewRecord(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, findings: { type: 'string' }, e2e: { type: 'string' }, diff: { type: 'string' },
-    'changed-files': { type: 'string' }, code: { type: 'string' },
+    'changed-files': { type: 'string' }, code: { type: 'string' }, 'e2e-log': { type: 'string' },
   });
   const folder = folderFor(v);
   const codeSig = required(v, 'code');
@@ -124,6 +124,16 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   if (passed === undefined || failed === undefined) {
     throw new Blocked('the e2e file must be { "passed": <n>, "failed": <n> }', ['the e2e file must be { "passed": <n>, "failed": <n> }']);
   }
+  // What ran: the trusted log (the wrappers' and the trusted e2e command's lines), never the agent's own counts.
+  const logPath = v['e2e-log'];
+  let ran = false;
+  if (typeof logPath === 'string') {
+    try {
+      ran = logEntries(readInput(logPath, folder)) > 0;
+    } catch {
+      ran = false; // an unreadable log is no evidence that a check ran
+    }
+  }
   const hunks = hunksFromDiff(readInput(diffPath, folder));
   const changedFiles = readInput(changedPath, folder).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '');
 
@@ -134,7 +144,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const validated = applyNoE2eFinding(validateFindings(raw, {
     changedFiles, hunks, secrets, previous,
     replies: new Set(Object.keys(replies(folder))),
-  }), { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, e2e: { passed, failed }, previous });
+  }), { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
   const current = { changedFiles, hunks };
   const round = roundFindings(prev, validated, current);
   const rec = nextRecord(prev, {
@@ -379,6 +389,9 @@ function refused<T>(f: () => T): T {
 }
 
 /** The wrappers' options. No `--config`: the origin always comes from the protected ./factory.yaml. */
+/** The most a --form/--form-file request body may hold. */
+const FORM_CAP = 1024 * 1024;
+
 function parseAppArgs(argv: string[], options: Record<string, { type: 'string' | 'boolean'; multiple?: boolean }>): { values: Record<string, unknown>; positionals: string[] } {
   try {
     const { values, positionals } = parseArgs({ args: argv, options, allowPositionals: true, strict: true });
@@ -453,15 +466,20 @@ export async function reviewHttp(argv: string[], deps: { fetchImpl?: FetchLike }
     for (const f of formFiles) {
       const [name, path] = field(f, '--form-file');
       const real = realInside(path, 'factory-work/review/data', '--form-file');
+      if (!statSync(real).isFile()) throw new UsageError(`--form-file ${name}: ${path} is not a regular file`);
+      if (statSync(real).size > FORM_CAP) throw new UsageError(`--form-file ${name}: ${path} is larger than ${FORM_CAP} bytes`);
       const content = readFileSync(real);
       refuseSecret('form file', content.toString('utf8'), secrets);
       parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"; filename="${basename(real).replace(/[^A-Za-z0-9_. -]/g, '_')}"\r\nContent-Type: application/octet-stream\r\n\r\n`), content, Buffer.from('\r\n'));
     }
     parts.push(Buffer.from(`--${boundary}--\r\n`));
     body = Buffer.concat(parts);
+    if (body.length > FORM_CAP) throw new UsageError(`the form is larger than ${FORM_CAP} bytes (1 MiB)`);
     headers.push(['Content-Type', `multipart/form-data; boundary=${boundary}`]);
   }
   const text = await httpRequest({ method: method as HttpMethod, url, headers, ...(body === undefined ? {} : { body }), secrets, ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}) });
+  const status = /^HTTP (\d{3})/.exec(text);
+  if (status !== null) appendReviewLog({ kind: 'http', method, path: positionals[1]!.slice(0, 200), status: Number(status[1]) });
   process.stdout.write(text);
   return 0;
 }
@@ -503,6 +521,7 @@ export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: Spawn
   mkdirSync(resolve('factory-work/e2e'), { recursive: true });
   const r = await runScreenshot({ url, origin, n, playwrightDir, cwd: process.cwd(), secrets, ...(deps.spawnImpl ? { spawnImpl: deps.spawnImpl } : {}) });
   if (r.exitCode !== 0) throw new Blocked('the screenshot failed', ['the screenshot failed', ...r.output.split('\n').slice(-20)]);
+  appendReviewLog({ kind: 'screenshot', path: positionals[0]!.slice(0, 200), status: null });
   process.stdout.write(`${screenshotPath(n)}\n`);
   return 0;
 }
@@ -548,6 +567,7 @@ export async function reviewE2e(argv: string[]): Promise<number> {
     if (e2e.command === undefined) throw new UsageError('aiReview.e2e.command is not configured');
     const r = await runCheck(e2e.command, cwd, minimalEnv(resolve(E2E_DIR, 'home'), process.env));
     writeFileSync(resolve(COMMAND_OUT), scrubSecrets(`$ ${e2e.command}\n${r.output}\n[exit ${r.exitCode}]\n`, secrets));
+    appendReviewLog({ kind: 'command', exit: r.exitCode });
     process.stdout.write(`e2e command exited ${r.exitCode}\n`);
     return 0;
   }

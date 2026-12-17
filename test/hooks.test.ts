@@ -87,6 +87,8 @@ describe('hook stop', () => {
   it('unknown stage fails closed', () => {
     init('c1');
     expect(hook('stop', 'bogus', {}).code).toBe(2);
+    expect(hook('stop', 'constructor', {}).code).toBe(2);
+    expect(hook('stop', 'toString', {}).code).toBe(2);
     expect(hook('stop', undefined, {}).code).toBe(2);
   });
 

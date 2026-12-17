@@ -74,7 +74,7 @@ function readCounter(path: string): number {
 export async function hookStop(_argv: string[]): Promise<number> {
   return guarded(async (folder, input) => {
     const stage = process.env['FACTORY_STAGE'];
-    if (stage === undefined || !(NO_CHECKPOINT_STAGES.has(stage) || stage in STAGE_BEFORE)) {
+    if (stage === undefined || !(NO_CHECKPOINT_STAGES.has(stage) || Object.hasOwn(STAGE_BEFORE, stage))) {
       throw new Error(`FACTORY_STAGE must be draft-spec, draft-plan, build, verify, deploy, ai-review or ai-fix (got ${stage ?? 'unset'})`);
     }
     if (input['stop_hook_active'] === true) return [];

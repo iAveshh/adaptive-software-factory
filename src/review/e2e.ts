@@ -1,10 +1,10 @@
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
-import { clean, PR_DESCRIPTION, type Finding } from './findings.js';
+import { clean, oneLine, PR_DESCRIPTION, type Finding } from './findings.js';
 import { ReviewHttpRefused } from './http.js';
 
 export const E2E_DIR = 'factory-work/e2e';
@@ -207,27 +207,59 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
 /** The stable id of the finding the factory adds when a configured end-to-end check ran nothing. */
 export const NO_E2E_ID = 'e2e-none-ran';
 const APP_START_ID = 'e2e-app-start';
+/**
+ * The trusted log of the e2e that ran: the wrappers (`review http`, `review screenshot`) and the trusted step's e2e
+ * command run append one JSON line per call to the file this variable names. The trusted step points it outside the
+ * repository and outside factory-work/, where the reviewer's tools cannot write; unset, nothing is logged.
+ */
+export const REVIEW_LOG_ENV = 'FACTORY_REVIEW_LOG';
+
+/** Appends one line to the trusted e2e log (a no-op when FACTORY_REVIEW_LOG is unset). Never throws. */
+export function appendReviewLog(entry: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): void {
+  const p = env[REVIEW_LOG_ENV];
+  if (!p) return;
+  try {
+    appendFileSync(p, `${JSON.stringify({ ...entry, time: new Date().toISOString() })}\n`);
+  } catch {
+    /* the log is evidence, not a requirement of the request */
+  }
+}
+
+/** The number of entries (one JSON object per line) of the e2e log text. */
+export function logEntries(text: string): number {
+  let n = 0;
+  for (const line of text.split('\n')) {
+    if (line.trim() === '') continue;
+    try {
+      const v: unknown = JSON.parse(line);
+      if (v !== null && typeof v === 'object' && !Array.isArray(v)) n++;
+    } catch {
+      /* not a log line */
+    }
+  }
+  return n;
+}
 
 /**
  * The trusted record step's check that a configured end-to-end check actually ran. When `aiReview.e2e` has a `use` or a
- * `command` and the round recorded no passed and no failed check (and the app did start: that has its own finding), one
- * open high finding is added, computed here, not by the agent; the same text each round keeps its fingerprint, so the
- * no-progress pause catches it. An agent finding with the same id is discarded. When checks ran, an earlier open one is
- * carried as fixed. Returns the findings to validate-merge.
+ * `command` and the trusted log holds no entry (`ran` is false: the agent's own passed/failed counts never decide it),
+ * and the app did start (that has its own finding), one open high finding is added, computed here; the same text each
+ * round keeps its fingerprint, so the no-progress pause catches it. An agent finding with the same id is discarded.
+ * When checks ran, an earlier open one is carried as fixed.
  */
 export function applyNoE2eFinding(validated: { findings: Finding[]; bodyOnly: Finding[]; dropped: number },
-  o: { use: readonly string[]; command: string | undefined; e2e: { passed: number; failed: number }; previous: Finding[] }): typeof validated {
+  o: { use: readonly string[]; command: string | undefined; ran: boolean; previous: Finding[]; secrets: string[] }): typeof validated {
   const findings = validated.findings.filter((f) => f.id !== NO_E2E_ID);
   const bodyOnly = validated.bodyOnly.filter((f) => f.id !== NO_E2E_ID);
   const configured = o.use.length > 0 || o.command !== undefined;
   const appFailedToStart = [...findings, ...bodyOnly].some((f) => f.id === APP_START_ID && f.status === 'open');
-  const ranNothing = o.e2e.passed + o.e2e.failed === 0;
   const dropped = validated.dropped + (findings.length + bodyOnly.length === validated.findings.length + validated.bodyOnly.length ? 0 : 1);
+  const what = o.use.length > 0 ? `use: ${o.use.join(', ')}` : `command: ${clean(oneLine(o.command ?? ''), 200, o.secrets)}`;
   const base: Finding = {
     id: NO_E2E_ID, severity: 'high', file: PR_DESCRIPTION, title: 'No end-to-end check ran', status: 'open',
-    body: `End-to-end checks are configured (${o.use.length > 0 ? `use: ${o.use.join(', ')}` : `command: ${o.command}`}), but the review recorded no passed or failed check, so the change was not exercised end to end. A person can add the label factory:ai-review-override to accept it without one.`,
+    body: `End-to-end checks are configured (${what}), but the review recorded no passed or failed check, so the change was not exercised end to end. A person can add the label factory:ai-review-override to accept it without one.`,
   };
-  if (configured && ranNothing && !appFailedToStart) return { findings, bodyOnly: [...bodyOnly, base], dropped };
+  if (configured && !o.ran && !appFailedToStart) return { findings, bodyOnly: [...bodyOnly, base], dropped };
   const was = o.previous.find((f) => f.id === NO_E2E_ID && f.status === 'open');
   return { findings, bodyOnly: was === undefined ? bodyOnly : [...bodyOnly, { ...base, body: was.body, status: 'fixed' }], dropped };
 }

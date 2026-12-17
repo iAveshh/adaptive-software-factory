@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
-import { validateFindings, type Finding } from '../src/review/findings.js';
+import { noProgress, validateFindings, type Finding } from '../src/review/findings.js';
 import { nextRecord, readReviewRecord, type ReviewRecord } from '../src/review/records.js';
 import { codeSig, type Git } from '../src/local/trusted-facts.js';
 
@@ -39,9 +39,10 @@ function file(name: string, content: unknown): string {
 }
 const common = (): string[] => ['--change', ID, '--evidence-dir', ev, '--config', cfg];
 async function record(findings: unknown, code = SIG1, e2e: unknown = { passed: 2, failed: 0 },
-  o: { diff?: string; changed?: string } = {}): Promise<number> {
+  o: { diff?: string; changed?: string; log?: string } = {}): Promise<number> {
   return main(['review', 'record', ...common(), '--findings', file('findings.json', findings), '--e2e', file('e2e.json', e2e),
-    '--diff', file('diff', o.diff ?? DIFF), '--changed-files', file('changed', o.changed ?? 'src/a.ts\nsrc/b.ts\n'), '--code', code]);
+    '--diff', file('diff', o.diff ?? DIFF), '--changed-files', file('changed', o.changed ?? 'src/a.ts\nsrc/b.ts\n'), '--code', code,
+    ...(o.log === undefined ? [] : ['--e2e-log', file('log.jsonl', o.log)])]);
 }
 const rec = (): ReviewRecord => readReviewRecord(join(ev, ID))!;
 const readJson = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(ev, ID, name), 'utf8')) as Record<string, unknown>;
@@ -63,46 +64,73 @@ afterEach(() => {
 const E2E_CFG = (extra: string): string =>
   `client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true, depth: thorough, e2e: { ${extra} } }\n`;
 
+const LOG1 = '{"kind":"http","method":"GET","path":"/health","status":200,"time":"t"}\n';
 describe('configured e2e that ran nothing', () => {
+  const USE = "start: 'node s.js', ready: 'http://localhost:1/', use: [api]";
   const none = () => rec().findings.concat(rec().bodyOnly).filter((f) => f.id === 'e2e-none-ran');
-  it('0/0 with e2e.use set adds one open high finding computed by the CLI, and the round is not green', async () => {
-    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
-    expect(await record([], SIG1, { passed: 0, failed: 0 })).toBe(0);
+  it('an empty trusted log with e2e.use set adds one open high finding, even when the agent wrote passed 1; not green', async () => {
+    writeFileSync(cfg, E2E_CFG(USE));
+    expect(await record([], SIG1, { passed: 1, failed: 0 }, { log: '' })).toBe(0);
     expect(none()).toHaveLength(1);
     expect(none()[0]).toMatchObject({ severity: 'high', title: 'No end-to-end check ran', status: 'open' });
     expect(none()[0]!.body).toContain('use: api');
     expect(none()[0]!.body).toContain('factory:ai-review-override');
+    expect(rec().e2e).toEqual({ passed: 1, failed: 0 });
     expect(rec().green).toBe(false);
     expect(rec().history[0]!.serious).toHaveLength(1);
   });
-  it('an agent-written finding with that id cannot replace it; with e2e.command only, 0/0 also adds it', async () => {
+  it('no log at all counts as an empty one', async () => {
+    writeFileSync(cfg, E2E_CFG(USE));
+    expect(await record([], SIG1, { passed: 1, failed: 0 })).toBe(0);
+    expect(none()).toHaveLength(1);
+  });
+  it('one log line adds no such finding, even when the agent wrote 0/0', async () => {
+    writeFileSync(cfg, E2E_CFG(USE));
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: LOG1 })).toBe(0);
+    expect(none()).toHaveLength(0);
+    expect(rec().green).toBe(true);
+  });
+  it('a log line of the e2e command run (trusted step) counts', async () => {
     writeFileSync(cfg, E2E_CFG("command: 'npm run e2e'"));
-    expect(await record([finding({ id: 'e2e-none-ran', severity: 'low', file: 'PR description', line: undefined, title: 'x' })], SIG1, { passed: 0, failed: 0 })).toBe(0);
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '{"kind":"command","exit":1,"time":"t"}\n' })).toBe(0);
+    expect(none()).toHaveLength(0);
+  });
+  it('an agent-written finding with that id cannot replace it; with e2e.command only and no log it is added', async () => {
+    writeFileSync(cfg, E2E_CFG("command: 'npm run e2e'"));
+    expect(await record([finding({ id: 'e2e-none-ran', severity: 'low', file: 'PR description', line: undefined, title: 'x' })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
     expect(none()).toHaveLength(1);
     expect(none()[0]!.severity).toBe('high');
   });
-  it('one passed check adds no such finding, and a later ran round fixes an earlier one', async () => {
-    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
-    expect(await record([], SIG1, { passed: 0, failed: 0 })).toBe(0);
+  it('the command text in the body is cleaned (mentions, closing keywords)', async () => {
+    writeFileSync(cfg, E2E_CFG("command: 'run @bob closes #12'"));
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(none()[0]!.body).not.toContain('@bob');
+    expect(none()[0]!.body).not.toContain('closes #12');
+  });
+  it('a later round with a log line fixes an earlier one', async () => {
+    writeFileSync(cfg, E2E_CFG(USE));
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
     expect(rec().green).toBe(false);
-    expect(await record([], SIG1, { passed: 1, failed: 0 })).toBe(0);
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: LOG1 })).toBe(0);
     expect(none()[0]!.status).toBe('fixed');
     expect(rec().green).toBe(true);
   });
-  it('the same open finding on unchanged code repeats, so the no-progress pause can see it', async () => {
-    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
-    await record([], SIG1, { passed: 0, failed: 0 });
-    await record([], SIG1, { passed: 0, failed: 0 });
-    expect(rec().history[0]!.serious).toEqual(rec().history[1]!.serious);
-    expect(rec().history[1]!.serious).toHaveLength(1);
+  it('the same open finding on unchanged code makes noProgress() pause', async () => {
+    writeFileSync(cfg, E2E_CFG(USE));
+    await record([], SIG1, { passed: 0, failed: 0 }, { log: '' });
+    await record([], SIG1, { passed: 0, failed: 0 }, { log: '' });
+    const h = rec().history;
+    expect(h[0]!.serious).toEqual(h[1]!.serious);
+    expect(h[1]!.serious).toHaveLength(1);
+    expect(noProgress(h)).toBe(true);
   });
   it('the app not starting is its own finding: no second one', async () => {
-    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
-    expect(await record([finding({ id: 'e2e-app-start', file: 'PR description', line: undefined, title: 'the app did not start' })], SIG1, { passed: 0, failed: 0 })).toBe(0);
+    writeFileSync(cfg, E2E_CFG(USE));
+    expect(await record([finding({ id: 'e2e-app-start', file: 'PR description', line: undefined, title: 'the app did not start' })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
     expect(none()).toHaveLength(0);
   });
-  it('no e2e configured and 0/0 is green as before', async () => {
-    expect(await record([], SIG1, { passed: 0, failed: 0 })).toBe(0);
+  it('no e2e configured and an empty log is green as before', async () => {
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
     expect(none()).toHaveLength(0);
     expect(rec().green).toBe(true);
   });

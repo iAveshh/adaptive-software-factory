@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { factoryConfigSchema } from '../src/config/schema.js';
@@ -271,6 +271,41 @@ describe('factory review http / screenshot CLI', () => {
     expect(await http('POST', '/x', '--form', `k=${SEEDED}`)).toBe(2);
     expect(await http('POST', '/x', '--form-file', 'up=factory-work/review/data/secret.json')).toBe(2);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs one JSON line per call that got a response to FACTORY_REVIEW_LOG; nothing when unset or refused', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
+    const logFile = join(pwDir, 'review-log.jsonl');
+    const http = (...a: string[]) => reviewHttp(a, { fetchImpl: noFetch }).catch((e: Error) => (e.name === 'UsageError' ? 2 : 1));
+    expect(await http('GET', '/health')).toBe(0);
+    expect(existsSync(logFile)).toBe(false);
+    process.env['FACTORY_REVIEW_LOG'] = logFile;
+    try {
+      expect(await http('GET', '//evil.com/')).toBe(2);
+      expect(existsSync(logFile)).toBe(false);
+      expect(await http('POST', '/items?q=1', '--form', 'c=1')).toBe(0);
+    } finally {
+      delete process.env['FACTORY_REVIEW_LOG'];
+    }
+    const lines = readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ kind: 'http', method: 'POST', path: '/items?q=1', status: 200 });
+    expect(typeof lines[0]!.time).toBe('string');
+  });
+
+  it('--form-file naming a directory or a missing file is a usage error; the built body is capped at 1 MiB', async () => {
+    quiet();
+    useConfig({ start: 'x', ready: 'http://localhost:1/', use: ['api'] });
+    mkdirSync(join(dir, 'factory-work/review/data/sub'), { recursive: true });
+    writeFileSync(join(dir, 'factory-work/review/data/big.bin'), Buffer.alloc(1024 * 1024 + 1, 97));
+    const fetchImpl = vi.fn(async () => new Response('ok'));
+    const http = (...a: string[]) => reviewHttp(a, { fetchImpl: fetchImpl as never }).catch((e: Error) => (e.name === 'UsageError' ? 2 : 1));
+    expect(await http('POST', '/x', '--form-file', 'up=factory-work/review/data/sub')).toBe(2);
+    expect(await http('POST', '/x', '--form-file', 'up=factory-work/review/data/missing')).toBe(2);
+    expect(await http('POST', '/x', '--form-file', 'up=factory-work/review/data/big.bin')).toBe(2);
+    expect(await http('POST', '/x', '--form', `c=${'a'.repeat(1024 * 1024 + 1)}`)).toBe(2);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it('screenshot refuses a missing browser use, a bad number, and a Playwright inside the repository', async () => {
