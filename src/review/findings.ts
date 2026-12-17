@@ -20,6 +20,8 @@ export interface Finding {
 export const PR_DESCRIPTION = 'PR description';
 
 const CAPS = { title: 120, body: 2000, suggestion: 4000 } as const;
+/** The most findings one round takes from the reviewer. */
+export const MAX_FINDINGS = 50;
 
 const rawFinding = z.object({
   // Ids are quoted back in replies and decision answers: plain tokens only.
@@ -61,7 +63,7 @@ function trustedStatus(r: { id: string; severity: Severity; status: Finding['sta
 /**
  * The agent's findings, checked against the change. `findings` can be posted inline (line inside a hunk of a changed
  * file); `bodyOnly` go in the review body (no line, a line outside every hunk, or the PR description). `dropped`
- * counts entries that fail the schema, name a file that did not change, or repeat an id. A repeated fingerprint is
+ * counts entries that fail the schema, name a file that did not change, repeat an id, or come after the first 50. A repeated fingerprint is
  * merged into its most severe finding and not counted. `previous` is the previous round's findings and `replies` the
  * ids the builder replied to: they decide which statuses are kept (see `trustedStatus`).
  */
@@ -87,7 +89,8 @@ export function validateFindings(
   let dropped = 0;
   for (const item of list) {
     const p = rawFinding.safeParse(item);
-    if (!p.success || ids.has(p.data.id) || (p.data.file !== PR_DESCRIPTION && !changed.has(p.data.file))) {
+    // At most MAX_FINDINGS are taken; any more are dropped (and counted).
+    if (!p.success || ids.has(p.data.id) || (p.data.file !== PR_DESCRIPTION && !changed.has(p.data.file)) || ids.size >= MAX_FINDINGS) {
       dropped++;
       continue;
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  counts, fingerprint, hunksFromDiff, isGreen, noProgress, validateFindings, type Finding,
+  counts, fingerprint, hunksFromDiff, isGreen, MAX_FINDINGS, noProgress, validateFindings, type Finding,
 } from '../src/review/findings.js';
 
 const ctx = { changedFiles: ['src/a.ts', 'src/b.ts'], hunks: { 'src/a.ts': [[10, 20]] as [number, number][] } };
@@ -33,6 +33,15 @@ describe('validateFindings', () => {
     expect(out.dropped).toBe(1);
     expect(out.findings).toEqual([]);
     expect(out.bodyOnly.map((x) => x.file)).toEqual(['PR description']);
+  });
+
+  it('takes at most 50 findings; the rest are dropped and counted', () => {
+    const list = Array.from({ length: 53 }, (_, i) => raw({ id: `f${i}`, title: `t${i}` }));
+    const out = validateFindings([raw({ id: 'bad', file: 'src/other.ts' }), ...list], ctx);
+    expect(MAX_FINDINGS).toBe(50);
+    expect(out.findings.length + out.bodyOnly.length).toBe(50);
+    expect(out.findings.at(-1)!.id).toBe('f49');
+    expect(out.dropped).toBe(4);
   });
 
   it('drops entries that do not match the schema', () => {
