@@ -1,6 +1,6 @@
 # AI reviewer acceptance runbook (owner action)
 
-**NOT EXECUTED.** Built offline on branch ai-review-design. Nothing here has been seen on a real repository. Spec: `docs/superpowers/specs/2026-12-16-ai-reviewer-design.md`. Setup: `docs/onboarding.md`, "AI review".
+**PARTLY EXECUTED.** First real run on 2026-12-17: trial repository iAveshh/factory-trial-pastebin, factory from branch ai-review-design 537cbab (install PR 34, merged as d9987ae), issue 35, PR 36, every agent stage local on `claude-sonnet-5-5`, `aiReview` balanced with `e2e.use: [api]` on `wrangler dev` (http://localhost:8787). Rows not seen stay empty. Spec: `docs/superpowers/specs/2026-12-16-ai-reviewer-design.md`. Setup: `docs/onboarding.md`, "AI review".
 
 How to record: write only what you observed, with the date, the repository, the change and the pull request. If a row was not run, leave it empty. If it failed, write what happened. Do not write what you expect.
 
@@ -11,23 +11,23 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 | Check | Result |
 |---|---|
 | Two review rounds ran on the trial repository | |
-| The review was posted as one `COMMENT` review per round (not approve or request changes) | |
+| The review was posted as one `COMMENT` review per round (not approve or request changes) | 2026-12-17, PR 36: round 1 posted as one review with state COMMENTED, body "AI review · round 1 · 0 high, 0 medium, 0 low, 0 decision · e2e 0/0", reviewed commit c8600c4 |
 | Line comments appeared on the changed lines | |
 | Findings off the diff appeared in the review body | |
 | Threads of fixed findings were resolved | |
 | A reopened finding got a fresh comment | |
 | A decision was posted, and an answer in its thread was recorded | |
 | `/decide <id> <answer>` answered a decision about the description | |
-| The approved comment "AI review: approved after <n> rounds" appeared only when green for the current code | |
+| The approved comment "AI review: approved after <n> rounds" appeared only when green for the current code | 2026-12-17, PR 36: "AI review: approved after 1 rounds" (grammar fixed after, F4) once `ai-review.json` had green true for code 4c472ca…; BUT green came with e2e 0/0 because the reviewer's only API call was refused (F2, F3) |
 | The status cards showed the review stage, the decisions, the counts and the comments panel | |
-| The human gate (deploy approval, or the reviewer's approval at the high tier) came only after green | |
+| The human gate (deploy approval, or the reviewer's approval at the high tier) came only after green | 2026-12-17, PR 36: the await-deploy-approval comment came after the approved comment; `factory:deploy-approved` added 07:21:44 UTC, CI deployed to the sandbox (`deploy.json`) |
 | An approval given before the green record did not count | |
 
 ## The app and the browser
 
 | Check | Result |
 |---|---|
-| The app started and `ready` answered | |
+| The app started and `ready` answered | 2026-12-17, local run: `npm run build:frontend && npm run dev` started; the reviewer's `factory review http GET /` reached it |
 | `factory review http` reached the app and was refused for another origin | |
 | A screenshot was saved (Playwright outside the repository) | |
 | Without `FACTORY_PLAYWRIGHT_DIR`, browser checks were skipped with a note | |
@@ -49,5 +49,16 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 | Assumption | Result |
 |---|---|
 | Playwright 1.57.0 installs and runs on the runner | |
-| Claude Code's matcher honours the reviewer's deny rules for shell operators | |
-| A local run: the reviewer ran on the member's machine, CI posted, and replies reached CI as `review-replies-input.json` | |
+| Claude Code's matcher honours the reviewer's deny rules for shell operators | 2026-12-17: yes, and too broadly for forms: `Bash(*;*)` refused `factory review http POST / --data-file … --header "Content-Type: multipart/form-data; boundary=XB"` (the `;` inside quotes). Fix F2 adds `--form` |
+| A local run: the reviewer ran on the member's machine, CI posted, and replies reached CI as `review-replies-input.json` | 2026-12-17: reviewer ran locally, CI (run 49999587525) recorded and posted; replies not exercised (no findings) |
+
+## Findings from the first run (2026-12-17, issue 35)
+
+| # | What happened | Fix |
+|---|---|---|
+| F1 | The stop hook accepts only draft-spec, draft-plan, build, verify, deploy, so it failed closed on `ai-review` eight times (the reviewer's turns spent on it); `ai-fix` would fail the same way, in CI too | on branch: `ai-review` and `ai-fix` need no checkpoints at stop |
+| F2 | A multipart upload cannot pass the reviewer's `Bash(*;*)` deny rule (the Content-Type has `;`), so the reviewer could not test the upload end to end | on branch: `factory review http --form name=value` / `--form-file`, deny rules unchanged |
+| F3 | Green with e2e configured and 0/0 checks run | on branch: the trusted record step adds a high finding "No end-to-end check ran" |
+| F4 | "approved after 1 rounds" | on branch |
+| F5 | PR title "… (issue-35) (issue-35)": the agent put the id in `pr.md`'s title and the factory appended it again | on branch: one trailing id removed before appending |
+| F6 | After verify the local command said "next step is the deploy approval"; CI then asked for `ai-review` | on branch |

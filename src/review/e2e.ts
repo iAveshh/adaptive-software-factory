@@ -203,3 +203,31 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
     }, timeoutMs);
   });
 }
+
+/** The stable id of the finding the factory adds when a configured end-to-end check ran nothing. */
+export const NO_E2E_ID = 'e2e-none-ran';
+const APP_START_ID = 'e2e-app-start';
+
+/**
+ * The trusted record step's check that a configured end-to-end check actually ran. When `aiReview.e2e` has a `use` or a
+ * `command` and the round recorded no passed and no failed check (and the app did start: that has its own finding), one
+ * open high finding is added, computed here, not by the agent; the same text each round keeps its fingerprint, so the
+ * no-progress pause catches it. An agent finding with the same id is discarded. When checks ran, an earlier open one is
+ * carried as fixed. Returns the findings to validate-merge.
+ */
+export function applyNoE2eFinding(validated: { findings: Finding[]; bodyOnly: Finding[]; dropped: number },
+  o: { use: readonly string[]; command: string | undefined; e2e: { passed: number; failed: number }; previous: Finding[] }): typeof validated {
+  const findings = validated.findings.filter((f) => f.id !== NO_E2E_ID);
+  const bodyOnly = validated.bodyOnly.filter((f) => f.id !== NO_E2E_ID);
+  const configured = o.use.length > 0 || o.command !== undefined;
+  const appFailedToStart = [...findings, ...bodyOnly].some((f) => f.id === APP_START_ID && f.status === 'open');
+  const ranNothing = o.e2e.passed + o.e2e.failed === 0;
+  const dropped = validated.dropped + (findings.length + bodyOnly.length === validated.findings.length + validated.bodyOnly.length ? 0 : 1);
+  const base: Finding = {
+    id: NO_E2E_ID, severity: 'high', file: PR_DESCRIPTION, title: 'No end-to-end check ran', status: 'open',
+    body: `End-to-end checks are configured (${o.use.length > 0 ? `use: ${o.use.join(', ')}` : `command: ${o.command}`}), but the review recorded no passed or failed check, so the change was not exercised end to end. A person can add the label factory:ai-review-override to accept it without one.`,
+  };
+  if (configured && ranNothing && !appFailedToStart) return { findings, bodyOnly: [...bodyOnly, base], dropped };
+  const was = o.previous.find((f) => f.id === NO_E2E_ID && f.status === 'open');
+  return { findings, bodyOnly: was === undefined ? bodyOnly : [...bodyOnly, { ...base, body: was.body, status: 'fixed' }], dropped };
+}

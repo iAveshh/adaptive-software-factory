@@ -3,7 +3,7 @@ import { basename, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
-import { APP_LOG, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
+import { applyNoE2eFinding, APP_LOG, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
 import { minimalEnv } from './run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { writeEvidence } from '../evidence/folder.js';
@@ -129,11 +129,12 @@ export async function reviewRecord(argv: string[]): Promise<number> {
 
   const prev = latestRecord(folder);
   const secrets = secretValuesFrom();
-  const validated = validateFindings(raw, {
-    changedFiles, hunks, secrets,
-    previous: prev === null ? [] : [...prev.findings, ...prev.bodyOnly],
+  const previous = prev === null ? [] : [...prev.findings, ...prev.bodyOnly];
+  const aiCfg = config(v).aiReview;
+  const validated = applyNoE2eFinding(validateFindings(raw, {
+    changedFiles, hunks, secrets, previous,
     replies: new Set(Object.keys(replies(folder))),
-  });
+  }), { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, e2e: { passed, failed }, previous });
   const current = { changedFiles, hunks };
   const round = roundFindings(prev, validated, current);
   const rec = nextRecord(prev, {

@@ -60,6 +60,54 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
+const E2E_CFG = (extra: string): string =>
+  `client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true, depth: thorough, e2e: { ${extra} } }\n`;
+
+describe('configured e2e that ran nothing', () => {
+  const none = () => rec().findings.concat(rec().bodyOnly).filter((f) => f.id === 'e2e-none-ran');
+  it('0/0 with e2e.use set adds one open high finding computed by the CLI, and the round is not green', async () => {
+    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
+    expect(await record([], SIG1, { passed: 0, failed: 0 })).toBe(0);
+    expect(none()).toHaveLength(1);
+    expect(none()[0]).toMatchObject({ severity: 'high', title: 'No end-to-end check ran', status: 'open' });
+    expect(none()[0]!.body).toContain('use: api');
+    expect(none()[0]!.body).toContain('factory:ai-review-override');
+    expect(rec().green).toBe(false);
+    expect(rec().history[0]!.serious).toHaveLength(1);
+  });
+  it('an agent-written finding with that id cannot replace it; with e2e.command only, 0/0 also adds it', async () => {
+    writeFileSync(cfg, E2E_CFG("command: 'npm run e2e'"));
+    expect(await record([finding({ id: 'e2e-none-ran', severity: 'low', file: 'PR description', line: undefined, title: 'x' })], SIG1, { passed: 0, failed: 0 })).toBe(0);
+    expect(none()).toHaveLength(1);
+    expect(none()[0]!.severity).toBe('high');
+  });
+  it('one passed check adds no such finding, and a later ran round fixes an earlier one', async () => {
+    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
+    expect(await record([], SIG1, { passed: 0, failed: 0 })).toBe(0);
+    expect(rec().green).toBe(false);
+    expect(await record([], SIG1, { passed: 1, failed: 0 })).toBe(0);
+    expect(none()[0]!.status).toBe('fixed');
+    expect(rec().green).toBe(true);
+  });
+  it('the same open finding on unchanged code repeats, so the no-progress pause can see it', async () => {
+    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
+    await record([], SIG1, { passed: 0, failed: 0 });
+    await record([], SIG1, { passed: 0, failed: 0 });
+    expect(rec().history[0]!.serious).toEqual(rec().history[1]!.serious);
+    expect(rec().history[1]!.serious).toHaveLength(1);
+  });
+  it('the app not starting is its own finding: no second one', async () => {
+    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
+    expect(await record([finding({ id: 'e2e-app-start', file: 'PR description', line: undefined, title: 'the app did not start' })], SIG1, { passed: 0, failed: 0 })).toBe(0);
+    expect(none()).toHaveLength(0);
+  });
+  it('no e2e configured and 0/0 is green as before', async () => {
+    expect(await record([], SIG1, { passed: 0, failed: 0 })).toBe(0);
+    expect(none()).toHaveLength(0);
+    expect(rec().green).toBe(true);
+  });
+});
+
 describe('reserved review records', () => {
   it.each(['ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json', 'AI-Review.json'])('evidence write refuses %s', async (name) => {
     expect(await main(['evidence', 'write', ...common(), '--name', name, '--from', file('x.json', '{}')])).toBe(1);
