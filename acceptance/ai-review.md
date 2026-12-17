@@ -14,21 +14,21 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 | The review was posted as one `COMMENT` review per round (not approve or request changes) | 2026-12-17, PR 36: round 1 posted as one review with state COMMENTED, body "AI review · round 1 · 0 high, 0 medium, 0 low, 0 decision · e2e 0/0", reviewed commit c8600c4 |
 | Line comments appeared on the changed lines | 2026-12-17, PR 39: f-1 posted as a line comment on worker/handlers/handleRead.ts:454 |
 | Findings off the diff appeared in the review body | 2026-12-17, PR 39 round 2: "No end-to-end check ran" in the review body under "PR description" |
-| Threads of fixed findings were resolved | |
+| Threads of fixed findings were resolved | 2026-12-17, PR 39 round 3: the reviewer marked f-1 fixed after exercising the app; its thread on worker/handlers/handleRead.ts is resolved |
 | A reopened finding got a fresh comment | |
 | A decision was posted, and an answer in its thread was recorded | |
 | `/decide <id> <answer>` answered a decision about the description | |
-| The approved comment "AI review: approved after <n> rounds" appeared only when green for the current code | 2026-12-17, PR 36: "AI review: approved after 1 rounds" (grammar fixed after, F4) once `ai-review.json` had green true for code 4c472ca…; BUT green came with e2e 0/0 because the reviewer's only API call was refused (F2, F3) |
+| The approved comment "AI review: approved after <n> rounds" appeared only when green for the current code | 2026-12-17, PR 39: "AI review: approved after 3 rounds (no open high or medium; 0 low answered)" after round 3 (0 open, e2e 5/5, code 69ca734…); earlier PR 36: "AI review: approved after 1 rounds" (grammar fixed after, F4) once `ai-review.json` had green true for code 4c472ca…; BUT green came with e2e 0/0 because the reviewer's only API call was refused (F2, F3) |
 | The status cards showed the review stage, the decisions, the counts and the comments panel | |
-| The human gate (deploy approval, or the reviewer's approval at the high tier) came only after green | 2026-12-17, PR 36: the await-deploy-approval comment came after the approved comment; `factory:deploy-approved` added 07:21:44 UTC, CI deployed to the sandbox (`deploy.json`) |
+| The human gate (deploy approval, or the reviewer's approval at the high tier) came only after green | 2026-12-17, PR 39: await-deploy-approval only after the approved comment; label added 12:18:48 UTC, CI deployed to the sandbox; earlier PR 36: the await-deploy-approval comment came after the approved comment; `factory:deploy-approved` added 07:21:44 UTC, CI deployed to the sandbox (`deploy.json`) |
 | An approval given before the green record did not count | |
 
 ## The app and the browser
 
 | Check | Result |
 |---|---|
-| The app started and `ready` answered | not yet: 2026-12-17 (issues 35 and 38) the app never started in the local worktree (no dependencies installed: `vite: not found`, G1); `ready` was answered by a stale `wrangler dev` Claude had started by hand at 06:58 UTC in the trial checkout, so both reviews reached that process, not the change (G2). Correction: an earlier version of this row said it started |
-| `factory review http` reached the app and was refused for another origin | |
+| The app started and `ready` answered | 2026-12-17, PR 39 rounds 2 and 3: "Installing dependencies", then the app started in the worktree and answered (round 3 exercised it, e2e 5/5). Before that, 2026-12-17 (issues 35 and 38) the app never started in the local worktree (no dependencies installed: `vite: not found`, G1); `ready` was answered by a stale `wrangler dev` Claude had started by hand at 06:58 UTC in the trial checkout, so both reviews reached that process, not the change (G2). Correction: an earlier version of this row said it started |
+| `factory review http` reached the app and was refused for another origin | reached: 2026-12-17, PR 39 round 3 (e2e 5/5 against the app the factory started); refusal for another origin not tried on GitHub |
 | A screenshot was saved (Playwright outside the repository) | |
 | Without `FACTORY_PLAYWRIGHT_DIR`, browser checks were skipped with a note | |
 | An app that does not start became one high finding | |
@@ -65,4 +65,4 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 | G1 | A local `ai-review` does not install dependencies in its worktree, so the app could not start (`vite: not found`) | fixed (2529cc3); seen working 2026-12-17: "Installing dependencies" then the app started (PR 39 round 2) |
 | G2 | (fixed 36fa789; not yet seen on GitHub) `ready` already answered by another process (a stale manual `wrangler dev`) counted as the app being ready; issue 38's review then found the header missing on that stale app (high f-1, e2e 2/5) | in progress |
 | G3 | A local `ai-fix` that changes nothing pushes nothing, so CI keeps asking for `ai-fix` and never pauses (issue 38: the builder rightly changed no code, finding f-1 was about the environment) | fixed (72553fc); seen working 2026-12-17 (the pause row above) |
-| H1 | With the app running (round 2, PR 39) the reviewer read only the diff and spec, sent no request and dropped the open f-1; the trusted `No end-to-end check ran` finding kept it from going green | in progress: the run prompt names the app origin and the open finding ids |
+| H1 | With the app running (round 2, PR 39) the reviewer read only the diff and spec, sent no request and dropped the open f-1; the trusted `No end-to-end check ran` finding kept it from going green | fixed (bf32816, a7dfe5e): the run prompt names the app origin and the open finding ids; seen working 2026-12-17, round 3 exercised all 5 criteria and gave f-1 a status |

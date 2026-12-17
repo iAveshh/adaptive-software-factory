@@ -1,6 +1,6 @@
 # AI pull-request reviewer: design
 
-Status: approved; built and offline-tested, not yet seen on a real repository.
+Status: approved; built on branch ai-review-design. First real runs on 2026-12-17 (trial repository, PRs 36 and 39): the review loop went to green and the deploy gate; decisions, the override, restarts and browser checks not yet seen (`acceptance/ai-review.md`).
 
 Builds on the factory's existing stages (`src/gates/gates.ts`), the documentation standard (`2026-12-15-documentation-standard-design.md`) and the live board (`2026-12-15-live-board-design.md`).
 
