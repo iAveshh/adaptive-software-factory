@@ -914,6 +914,22 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       }
     });
 
+    it('writeReviewEvidence commits the trusted e2e log as review-e2e-log.jsonl, and none when there is none', async () => {
+      const { writeReviewEvidence } = await import('../src/local/run-steps.js');
+      const wt = mkdtempSync(join(root, 'log-'));
+      const evDir = join(wt, 'factory-evidence', ID);
+      mkdirSync(evDir, { recursive: true });
+      mkdirSync(join(wt, 'factory-work', 'review'), { recursive: true });
+      writeFileSync(join(wt, 'factory-work', 'review', 'findings.json'), '[]');
+      const log = join(root, `${ID}-log.jsonl`);
+      writeFileSync(log, '{"kind":"http","method":"GET","path":"/","status":200,"time":"t"}\n');
+      const folder = { root: evDir, changeId: ID };
+      expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [], e2eLog: log })).toBeNull();
+      expect(readFileSync(join(evDir, 'review-e2e-log.jsonl'), 'utf8')).toContain('"status":200');
+      expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
+      expect(existsSync(join(evDir, 'review-e2e-log.jsonl'))).toBe(false);
+    });
+
     it('ai-fix: a run that neither fixes nor replies pushes nothing', async () => {
       const s = scenario('ai-fix-none', 'true', { yaml: AI_YAML });
       await verifiedBranch(s, (sig) => `echo '${JSON.stringify({

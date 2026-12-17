@@ -20,7 +20,7 @@ export type Git = (args: string[]) => Promise<string>;
 /** The factory record files (the workflow's RECORD_NAMES): excluded from the CODE SIG. */
 export const RECORD_NAMES: readonly string[] = [
   'meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json',
-  'deploy.json', 'pr.md', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json', 'review-findings.json', 'review-e2e.md', 'review-e2e.json',
+  'deploy.json', 'pr.md', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json', 'review-findings.json', 'review-e2e.md', 'review-e2e.json', 'review-e2e-log.jsonl',
   'review-replies-input.json',
 ];
 /**

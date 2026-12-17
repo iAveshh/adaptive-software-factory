@@ -590,6 +590,10 @@ review_open() {
   if [ -n "$DISCARDED" ]; then echo "::warning::before the AI review these files not pushed to factory/$ID were discarded: $DISCARDED"; fi
   TIP_CODE="$(code_sig "$RTIP")" || return 1
   mkdir -p factory-work/review || return 1
+  # The trusted e2e log: the wrappers and the e2e command append a line per call to a file under RUNNER_TEMP, outside the
+  # repository and factory-work/ (the reviewer's write tools cannot reach it). review record reads it from this job.
+  : > "$RD/review-log.jsonl" || return 1
+  export FACTORY_REVIEW_LOG="$RD/review-log.jsonl"
   rm -f -- factory-work/review/replies.json factory-work/review/findings.json factory-work/review/e2e.json factory-work/review/e2e.md factory-work/review/e2e-start-findings.json
   review_diff || rc=$?
   if [ "$rc" -eq 2 ]; then comment "Factory stopped: factory/$ID has no common history with $DEFAULT_BRANCH, so the AI review has no diff. The reviewer was not run."; fi
@@ -612,6 +616,7 @@ ${ai.e2eStart ? `  tcli review e2e start || echo "::warning::the app could not b
 ` : ''}# After the run, before factory-work/ goes: stop the app, keep the outputs (regular files only) under RUNNER_TEMP.
 review_take() {
   local w=factory-work/review f pid
+  unset FACTORY_REVIEW_LOG
 ${ai.e2eStart ? `  # The app was started in its own session (review e2e start), its pid kept in $RD: every process of that session is
   # killed (one that left the process group too), without writing anything through factory-work/.
   if [ "$1" = ai-review ] && [ -f "$RD/app.pid" ]; then
@@ -671,7 +676,8 @@ review_record() {
     f="$RD/merged.json"
   fi
   [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no CODE SIG of the reviewed code"; return 1; }
-  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG"
+  # The e2e that ran, from the trusted log (a local run's, taken from its commit; none when absent): never the agent's counts.
+  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG" --e2e-log "$RD/review-log.jsonl"
 }
 # An ai-fix run that left the pushed code as it was ($1: the CODE SIG before the run) and recorded no replies ($2: the
 # replies record before it) is marked with review fix-noop: the next stage is await-ai-review-help, never another ai-fix.
@@ -772,7 +778,7 @@ prot_sig() {
 # factory-evidence/<this change id>/. Everything else under factory-evidence/ (other names, subfolders, other change
 # ids, symlinks, mode changes) is part of the signature, so content verified code could reach there cannot change
 # after verification without moving the signature, while evidence-only factory commits keep it.
-RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|ai-review-posted\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-replies-input\\.json|review-e2e-[0-9]+\\.png'
+RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|ai-review-posted\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-e2e-log\\.jsonl|review-replies-input\\.json|review-e2e-[0-9]+\\.png'
 code_sig() {
   local idre="\${ID//./\\\\.}"
   fgit cat-file -e "$1^{commit}" 2> /dev/null || return 1
@@ -1920,6 +1926,7 @@ local_review() {
     return 1
   fi
   local_blob review-e2e.json "$RD/e2e.json" || rm -f -- "$RD/e2e.json"
+  local_blob review-e2e-log.jsonl "$RD/review-log.jsonl" || : > "$RD/review-log.jsonl"
   review_diff || rc=$?
   if [ "$rc" -ne 0 ]; then
     comment "Factory stopped: the diff of factory/$ID against $DEFAULT_BRANCH could not be computed, so the local AI review was not recorded."

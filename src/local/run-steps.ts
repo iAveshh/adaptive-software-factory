@@ -206,7 +206,7 @@ export async function commitEvidence(
 }
 
 /** The reviewer's outputs a local ai-review run commits (agent-written records, not reserved): CI records them. */
-export const REVIEW_OUTPUTS: readonly string[] = ['review-findings.json', 'review-e2e.md', 'review-e2e.json'];
+export const REVIEW_OUTPUTS: readonly string[] = ['review-findings.json', 'review-e2e.md', 'review-e2e.json', 'review-e2e-log.jsonl'];
 const SCREENSHOT_RE = /^review-e2e-([1-9][0-9]?)\.png$/;
 /** The builder's replies a local ai-fix run commits; CI passes them to `review replies` and removes them. */
 export const REPLIES_INPUT = 'review-replies-input.json';
@@ -319,11 +319,16 @@ const findingsList = (x: unknown): unknown[] | null =>
  * finding first when the app did not start), review-e2e.json (its counts, when written), review-e2e.md and the
  * screenshots review-e2e-<n>.png into the evidence folder. CI validates and records them. Returns a problem, or null.
  */
-export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o: { tampered: boolean; startFinding: object | null; secrets: string[] }): string | null {
+export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o: { tampered: boolean; startFinding: object | null; secrets: string[]; e2eLog?: string }): string | null {
   const work = join(worktree, 'factory-work');
   // As the workflow's review_take: outputs behind a link are never read.
   for (const rel of ['factory-work', 'factory-work/review', 'factory-work/e2e']) if (isLink(join(worktree, rel))) return `${rel} is a symlink`;
   clearReviewOutputs(folder);
+  // The trusted e2e log (kept outside the worktree, where the reviewer cannot write): CI reads what ran from it.
+  if (o.e2eLog !== undefined) {
+    const log = regularFile(o.e2eLog, 64 * 1024);
+    if (log !== null) writeEvidence(folder, 'review-e2e-log.jsonl', log.toString('utf8'), o.secrets);
+  }
   let list: unknown[];
   if (o.tampered) {
     list = findingsList(JSON.parse(TAMPER_FINDINGS))!;

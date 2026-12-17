@@ -1204,9 +1204,9 @@ describe('AI review in the workflow', () => {
     // CI-only ai-review-posted.json), as docs/workflow.md lists.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '1315b7e97830866439e5e007eecd4de375a123c2a6948261a0dc8b8330ce06b5'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '33ad82db9b3e0b11edfbe55451ed2e17826952dbc1669f21621fe626c159f2fc'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'ffddece0a468eac651a9def9e86235679a3fbed124570ec00ed1769e45fac439'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '630ecb6d94b8041f1b56718d10ded3778ea95080580e203274e219b2fc8464c4'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'feab8081c465dfdf40429fb14493783e16fabdf7390254ff4748797d1a1bd474'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '040bcae01d4f94b0be4620c8441a4d18f1a6b80e2c68a86bd22938be7fd6ab54'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1251,6 +1251,16 @@ describe('AI review in the workflow', () => {
     expect(stop).toBeGreaterThan(0);
     expect(stop).toBeLessThan(run.indexOf('review restart --change "$ID" --count'));
     expect(run.slice(stop, stop + 200)).toContain('exit 0');
+  });
+
+  it('on: the trusted e2e log lives under RUNNER_TEMP (RD), is exported for the run only, and review record reads it', () => {
+    const run = runOf(on, 'run', 'harness');
+    const open = run.indexOf('export FACTORY_REVIEW_LOG="$RD/review-log.jsonl"');
+    expect(open).toBeGreaterThan(run.indexOf('review_open() {'));
+    expect(run.indexOf('unset FACTORY_REVIEW_LOG')).toBeGreaterThan(run.indexOf('review_take() {'));
+    expect(run).toContain('--e2e-log "$RD/review-log.jsonl"');
+    expect(run).toContain('local_blob review-e2e-log.jsonl "$RD/review-log.jsonl"');
+    expect(run).toContain('RD="$RUNS/review-$ITER"');
   });
 
   it('on: the review record is hashed after review record and compared before the persist (fail closed)', () => {

@@ -7,7 +7,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir as osTmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -31,7 +31,7 @@ import {
 import { reviewerCommand } from '../cli/harness-args.js';
 import { minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
-import { COMMAND_OUT, E2E_DIR, runCheck, startApp, stopApp } from '../review/e2e.js';
+import { appendReviewLog, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
 
 export interface RunOptions {
   changeId: string;
@@ -515,9 +515,14 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const hardArgs = snap.args;
     const hw: Git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(path, snap.env));
     git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(top, snap.baseEnv));
+    const reviewLog = `${path}.review-log.jsonl`;
     const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, FACTORY_CHANGE_ID: id, FACTORY_STAGE: st.stage };
     for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete harnessEnv[k];
     if (reviewing) {
+      // The trusted e2e log: a file next to the worktree (outside it, so the reviewer's tools cannot write it); the wrappers
+      // and the e2e command below append to it, and it is committed as review-e2e-log.jsonl for CI to read.
+      writeFileSync(reviewLog, '');
+      harnessEnv[REVIEW_LOG_ENV] = reviewLog;
       delete harnessEnv['FACTORY_PLAYWRIGHT_DIR'];
       if (playwright !== null) harnessEnv['FACTORY_PLAYWRIGHT_DIR'] = playwright;
     }
@@ -556,6 +561,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
           mkdirSync(join(path, E2E_DIR, 'home'), { recursive: true });
           const r = await runCheck(e2e.command, path, minimalEnv(join(path, E2E_DIR, 'home'), env));
           writeFileSync(join(path, COMMAND_OUT), scrubSecrets(`$ ${e2e.command}\n${r.output}\n[exit ${r.exitCode}]\n`, secretValuesFrom(env)));
+          appendReviewLog({ kind: 'command', exit: r.exitCode }, { [REVIEW_LOG_ENV]: reviewLog });
         }
       }
       result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });
@@ -621,7 +627,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
 
     // 11. The evidence commit. A review's outputs (CI records them), a fix's replies (CI passes them to review replies).
     if (reviewing) {
-      const problem = writeReviewEvidence(path, evidence.folder, { tampered, startFinding, secrets: secretValuesFrom(env) });
+      const problem = writeReviewEvidence(path, evidence.folder, { tampered, startFinding, secrets: secretValuesFrom(env), e2eLog: reviewLog });
+      rmSync(reviewLog, { force: true });
       if (problem !== null) throw new Stop(`${problem}; nothing was pushed; ${kept}`);
     }
     if (st.stage === 'ai-fix') {
