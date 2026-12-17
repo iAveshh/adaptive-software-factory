@@ -631,7 +631,8 @@ ${ai.e2eStart ? `  if [ "$1" = ai-review ]; then
   done
 }
 # After review_check: the reviewer's e2e notes (scrubbed by evidence write) and screenshots, kept by review_take, become
-# this round's review-e2e.md and review-e2e-<n>.png in the evidence folder (an earlier round's are removed first).
+# this round's review-e2e.md and review-e2e-<n>.png in the evidence folder (an earlier round's leave the work tree; on
+# the branch a name this round does not write again stays).
 review_evidence() {
   local f
   if [ -L "$EV" ] || [ ! -d "$EV" ]; then return 0; fi
@@ -2192,9 +2193,9 @@ fi
 /**
  * The run loop's AI review functions (aiReview on). ai_answers (start of every iteration): `review answers` records the
  * decision answers on the pull request and persists them when new. ai_post: `review post` of the latest round on the
- * remote tip, for the tip's CODE SIG. ai_wait (await-decision, await-ai-review-help): posts (which reads decision answers), posts the
- * paused comment once per CODE SIG, and when new answers were recorded persists them and computes the stage again
- * (AI_AGAIN). ai_round_open: when the loop ran out of iterations or time while the review round is open (the next stage
+ * remote tip, for the tip's CODE SIG. ai_wait (await-decision, await-ai-review-help): posts (which reads decision
+ * answers), posts the paused comment once per CODE SIG, and when new answers were recorded persists them and computes
+ * the stage again (AI_AGAIN). ai_round_open: when the loop ran out of iterations or time while the review round is open (the next stage
  * is ai-review or ai-fix, or the verify of a fix), sets the job outputs the restart job reads.
  */
 const AI_LOOP_FUNCTIONS = `AI_RAN=""
