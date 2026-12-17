@@ -273,11 +273,12 @@ describe('ai review facts', () => {
   const finding = (id: string, severity: string, status = 'open'): F => ({ id, severity, file: 'src/a.ts', title: `t-${id}`, body: 'b', status });
   const round = (n: number, codeSig: string, open: string[], serious: string[]) =>
     ({ round: n, codeSig, at: AT, open, serious, counts: { high: 0, medium: 0, low: 0, decision: 0 } });
-  const record = (id: string, o: { codeSig?: string; findings?: F[]; green?: boolean; history?: ReturnType<typeof round>[] } = {}) => {
+  const record = (id: string, o: { codeSig?: string; findings?: F[]; green?: boolean; history?: ReturnType<typeof round>[]; fixNoop?: { codeSig: string; at: string } } = {}) => {
     const codeSig = o.codeSig ?? SIG;
     writeFileSync(ev(id, 'ai-review.json'), JSON.stringify({
       round: (o.history ?? []).length || 1, codeSig, at: AT, depth: 'balanced', restarts: 0, findings: o.findings ?? [], bodyOnly: [],
       e2e: { passed: 0, failed: 0 }, green: o.green ?? false, history: o.history ?? [round(1, codeSig, [], [])],
+      ...(o.fixNoop === undefined ? {} : { fixNoop: o.fixNoop }),
     }));
   };
   const ai = (id: string, extra: string[] = [], env: Record<string, string> = {}) => {
@@ -448,6 +449,28 @@ describe('ai review facts', () => {
     expect(resume([c('alice', '2026-01-02T00:00:00Z')])).toBe(false);
     expect(resume([c('alice', '2026-01-04T00:00:00Z', 'thanks /factory')])).toBe(false);
     expect(ai('x', CODE)['aiReview']!['resumeRequested']).toBe(false);
+  });
+  it('a resume after a fix that changed nothing must come after that fix (else the pause stands)', () => {
+    enable(); init('x');
+    record('x', { findings: [finding('h1', 'high')], fixNoop: { codeSig: SIG, at: '2026-01-05T00:00:00Z' } });
+    const c = (at: string) => ({ body: '/factory', user: { login: 'alice' }, created_at: at });
+    const facts = (comments: unknown[]) => ai('x', [...CODE, ...PR], stubGh([], [], comments))['aiReview']!;
+    expect(facts([c('2026-01-04T00:00:00Z')])).toMatchObject({ fixNoop: true, resumeRequested: false });
+    expect(facts([c('2026-01-06T00:00:00Z')])).toMatchObject({ fixNoop: true, resumeRequested: true });
+  });
+  it('the no-progress pause ignores the rounds before the latest /factory of a person', () => {
+    enable(); init('x');
+    const rounds = [round(1, SIG, ['f'], ['f']), round(2, SIG, ['f'], ['f'])];
+    record('x', { findings: [finding('h1', 'high')], history: rounds });
+    const c = (login: string, at: string) => ({ body: '/factory', user: { login }, created_at: at });
+    const paused = (comments: unknown[]) => ai('x', [...CODE, ...PR], stubGh([], [], comments))['aiReview']!['paused'];
+    expect(paused([])).toBe(true);
+    // A person's resume after both rounds: the pause starts afresh (the next stage is one more ai-fix).
+    expect(paused([c('alice', '2026-01-04T00:00:00Z')])).toBe(false);
+    // A bot's or a read-only login's /factory is no resume.
+    expect(paused([c('github-actions[bot]', '2026-01-04T00:00:00Z'), c('nobody', '2026-01-04T00:00:00Z')])).toBe(true);
+    // A resume before the rounds changes nothing.
+    expect(paused([c('alice', '2025-12-01T00:00:00Z')])).toBe(true);
   });
   it('next-stage: ai-review stages only when the config enables the reviewer', () => {
     const F = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, deployUpdatedAt: '2026-01-02T00:00:00Z',

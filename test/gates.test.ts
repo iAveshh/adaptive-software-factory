@@ -230,20 +230,26 @@ describe('ai review stages', () => {
   });
   it('a fix that changed nothing => await-ai-review-help, never another ai-fix', () => {
     expect(stage({ reviewedCode: true, fixNoop: true })).toBe('await-ai-review-help');
-    // A push, a reply or answer, or a person's /factory goes back to a review.
+    // A push, or a reply or answer, goes back to a review; a person's /factory asks for one more fix.
     expect(stage({ reviewedCode: false, fixNoop: true })).toBe('ai-review');
     expect(stage({ reviewedCode: true, fixNoop: true, repliesNewer: true })).toBe('ai-review');
-    expect(stage({ reviewedCode: true, fixNoop: true, resumeRequested: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, fixNoop: true, resumeRequested: true })).toBe('ai-fix');
     expect(stage({ reviewedCode: true, fixNoop: true, overridden: true })).toBe('await-deploy-approval');
   });
   it('paused => await-ai-review-help, before await-decision and ai-fix', () => {
     expect(stage({ reviewedCode: true, paused: true })).toBe('await-ai-review-help');
     expect(stage({ reviewedCode: true, paused: true, onlyDecisionsOpen: true })).toBe('await-ai-review-help');
   });
-  it('a paused review resumes on a code push, a reply or answer, or a person\'s /factory', () => {
+  it('a paused review resumes on a code push or a reply or answer (a review), or a person\'s /factory (one more fix)', () => {
     expect(stage({ reviewedCode: false, paused: true })).toBe('ai-review');
     expect(stage({ reviewedCode: true, repliesNewer: true, paused: true })).toBe('ai-review');
-    expect(stage({ reviewedCode: true, resumeRequested: true, paused: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, resumeRequested: true, paused: true })).toBe('ai-fix');
+  });
+  it('outside a pause /factory changes nothing: the stage is the one the records give', () => {
+    expect(stage({ reviewedCode: true, resumeRequested: true })).toBe('ai-fix');
+    expect(stage({ reviewedCode: true, resumeRequested: true, onlyDecisionsOpen: true })).toBe('await-decision');
+    expect(stage({ reviewedCode: false, resumeRequested: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT, resumeRequested: true })).toBe('await-deploy-approval');
   });
   it('green => await-deploy-approval (label mode), deploy with an approval after greenAt', () => {
     expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT })).toBe('await-deploy-approval');

@@ -43,9 +43,12 @@ export interface AiReviewFacts {
   onlyAnsweredDecisions: boolean;
   /** The latest ai-fix run on the reviewed code changed no code and wrote no replies: waiting for a person, not fixing again. */
   fixNoop: boolean;
-  /** A person with write access commented `/factory` after the latest record: review again. */
+  /**
+   * A person with write access commented `/factory` after the latest record (and after the last fix that changed
+   * nothing): at a pause it asks for one more fix; elsewhere it changes nothing.
+   */
   resumeRequested: boolean;
-  /** The no-progress pause fired on the record history. */
+  /** The no-progress pause fired on the record history since the latest `/factory` resume. */
   paused: boolean;
   /** A person with write access added factory:ai-review-override after the latest record, which is for the tip's code. */
   overridden: boolean;
@@ -106,11 +109,12 @@ export function nextStage(
   if (!facts.built) return 'build';
   if (!facts.verified) return 'verify';
   if (ai !== undefined && !ai.overridden && !ai.green) {
-    // A pushed fix, a reply or answer, or a person's /factory resumes a paused review.
+    // A pushed fix, or a reply or answer, resumes a paused review.
     // Every decision answered and nothing else open: only a new round can turn it green (never an ai-fix).
-    if (!ai.reviewedCode || ai.repliesNewer || ai.resumeRequested || ai.onlyAnsweredDecisions) return 'ai-review';
-    // No progress, or a fix that did nothing: a person decides (never another ai-fix, never a restart).
-    if (ai.paused || ai.fixNoop) return 'await-ai-review-help';
+    if (!ai.reviewedCode || ai.repliesNewer || ai.onlyAnsweredDecisions) return 'ai-review';
+    // No progress, or a fix that did nothing: a person decides (never another ai-fix on its own, never a restart). A
+    // person's /factory there asks for one more builder attempt at the open findings.
+    if (ai.paused || ai.fixNoop) return ai.resumeRequested ? 'ai-fix' : 'await-ai-review-help';
     return ai.onlyDecisionsOpen ? 'await-decision' : 'ai-fix';
   }
   // High tier: a configured human reviewer must approve the verified change before deploy or done.
