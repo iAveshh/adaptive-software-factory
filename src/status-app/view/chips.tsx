@@ -9,7 +9,7 @@ export interface ChipsProps {
   open: number | null;
   lines: ReadonlyMap<number, string>;
   reviewText: ReadonlyMap<number, ReviewText>;
-  medianMs: Record<Row, number> | null;
+  medianMs: Partial<Record<Row, number>> | null;
   /** The waiting screen's chips (only changes that wait on a person). */
   waitingOnly: boolean;
   /** The card's clock, ticking every second. */
@@ -19,7 +19,7 @@ export interface ChipsProps {
 }
 
 /** One compact row: icon, `#pr`, mini stage bar, title, AI review badges (with the reviewer on), status and timer. */
-export function Chip(p: { v: ChangeView; mine: boolean; now: number; medianMs: Record<Row, number> | null; open: boolean; onToggle(pr: number): void }) {
+export function Chip(p: { v: ChangeView; mine: boolean; now: number; medianMs: Partial<Record<Row, number>> | null; open: boolean; onToggle(pr: number): void }) {
   const { v } = p;
   const st = rowStatus(v);
   const timer = timerText(v, p.now);

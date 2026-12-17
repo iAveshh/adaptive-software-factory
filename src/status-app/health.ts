@@ -32,16 +32,22 @@ export interface Health {
   waitingShare: number | null;
   /** Of the merged changes, the share that never had a failed run. */
   cleanShare: number | null;
-  /** Of the merged changes with an AI review record, the mean of their last rounds; null with fewer than 3 such changes. */
-  avgReviewRounds: number | null;
-  /** 14 daily points, oldest first; the last is today's value. A point is null where its trailing window holds fewer than 3 merged changes. */
-  trends: Record<'merged' | 'leadMs' | 'waitingShare' | 'cleanShare' | 'spend' | 'reviewRounds', (number | null)[]>;
+  /**
+   * Of the merged changes with an AI review record, the mean of their last rounds; null with fewer than 3 such changes.
+   * Absent with the AI reviewer off (the figures are then exactly as without it).
+   */
+  avgReviewRounds?: number | null;
+  /**
+   * 14 daily points, oldest first; the last is today's value. A point is null where its trailing window holds fewer than
+   * 3 merged changes. `reviewRounds` only with the AI reviewer on.
+   */
+  trends: Record<'merged' | 'leadMs' | 'waitingShare' | 'cleanShare' | 'spend', (number | null)[]> & { reviewRounds?: (number | null)[] };
   /** The figures for the window ending 14 days ago. */
   prior: { leadMs: number | null; waitingShare: number | null; cleanShare: number | null };
   /** Merged in the last 7 days, newest first, at most 8. */
   recent: { pr: number; title: string; leadMs: number }[];
-  /** Median agent duration per row; 3 minutes when fewer than 3 samples. */
-  medianStageMs: Record<Row, number>;
+  /** Median agent duration per row; 3 minutes when fewer than 3 samples. The review row only with the AI reviewer on. */
+  medianStageMs: Record<Exclude<Row, 'review'>, number> & { review?: number };
   costTotal: number;
   costPerChange: number | null;
   costMissing: number;
@@ -131,7 +137,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
     costUsd: costOf(cost),
     waits,
     agentRuns,
-    reviewRounds: parseReviewRecord(review)?.round ?? null,
+    ...(aiReview ? { reviewRounds: parseReviewRecord(review)?.round ?? null } : {}),
   };
 }
 
@@ -196,8 +202,9 @@ function figures(inWindow: ClosedChange[]): Figures {
   };
 }
 
-/** The health figures for the last 14 days, from the closed changes and the open ones. */
-export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: number): Health {
+/** The health figures for the last 14 days, from the closed changes and the open ones; `aiReview` adds the review figures. */
+export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: number, o: { aiReview?: boolean } = {}): Health {
+  const ai = o.aiReview === true;
   const inWindow = mergedIn(closed, now);
   const prior = mergedIn(closed, now - WINDOW);
   const enoughHistory = inWindow.length >= MIN_MERGED;
@@ -220,11 +227,11 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     .map((c) => ({ pr: c.pr, title: c.title, leadMs: mergedTime(c) - t(c.ticketAt) }));
 
   const medianStageMs = Object.fromEntries(
-    ROWS.map((row) => {
+    ROWS.filter((row) => ai || row !== 'review').map((row) => {
       const samples = closed.flatMap((c) => c.stageMs[row] ?? []);
       return [row, samples.length >= MIN_MERGED ? median(samples)! : DEFAULT_STAGE_MS];
     }),
-  ) as Record<Row, number>;
+  ) as Health['medianStageMs'];
 
   return {
     windowDays: 14,
@@ -233,14 +240,14 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     medianTicketToMergeMs: today.leadMs,
     waitingShare: today.waitingShare,
     cleanShare: today.cleanShare,
-    avgReviewRounds: today.reviewRounds,
+    ...(ai ? { avgReviewRounds: today.reviewRounds } : {}),
     trends: {
       merged: gap((p) => p.merged),
       leadMs: gap((p) => p.leadMs),
       waitingShare: gap((p) => p.waitingShare),
       cleanShare: gap((p) => p.cleanShare),
       spend,
-      reviewRounds: gap((p) => p.reviewRounds),
+      ...(ai ? { reviewRounds: gap((p) => p.reviewRounds) } : {}),
     },
     prior: { leadMs: before.leadMs, waitingShare: before.waitingShare, cleanShare: before.cleanShare },
     recent,

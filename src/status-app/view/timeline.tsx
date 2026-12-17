@@ -155,7 +155,7 @@ export function segTones(v: ChangeView): SegTone[] {
 }
 
 /** Five small segments; a running one fills to `barFill`. */
-export function StageBar(p: { v: ChangeView; medianMs: Record<Row, number> | null; now: number; mini?: boolean }) {
+export function StageBar(p: { v: ChangeView; medianMs: Partial<Record<Row, number>> | null; now: number; mini?: boolean }) {
   const tones = segTones(p.v);
   const row = currentRow(p.v);
   const ms = elapsed(p.v.current.since, p.now);
@@ -248,7 +248,7 @@ function Line(p: { e: TimelineEntry; v: ChangeView; tone: Tone; medianMs: number
  * One line per stage: a bar, the time it took (or has taken so far), who approved its gate, and a mark.
  * Under them, a running agent's latest line, as plain text (it is untrusted agent output).
  */
-export function Timeline(p: { v: ChangeView; line: string | undefined; medianMs: Record<Row, number> | null; now: number }) {
+export function Timeline(p: { v: ChangeView; line: string | undefined; medianMs: Partial<Record<Row, number>> | null; now: number }) {
   const { v } = p;
   const tone = rowStatus(v).tone;
   const running = agentAtWork(v);

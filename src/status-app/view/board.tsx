@@ -143,8 +143,8 @@ function Kpis(p: { h: Health; aiReview: boolean }) {
       <Kpi id="spend" label="spend" value={usd(h.costTotal)} n={h.costTotal} fmt={usd} enough={e} points={h.trends.spend} plain
         delta={{ text: h.costPerChange === null ? 'none reported' : `${usd(h.costPerChange)}/change`, better: null }} />
       {p.aiReview ? (
-        <Kpi id="rounds" label="AI review · avg rounds" value={h.avgReviewRounds === null ? '—' : rounds(h.avgReviewRounds)} n={h.avgReviewRounds} fmt={rounds}
-          enough={e} points={h.trends.reviewRounds} delta={null} />
+        <Kpi id="rounds" label="AI review · avg rounds" value={h.avgReviewRounds == null ? '—' : rounds(h.avgReviewRounds)} n={h.avgReviewRounds ?? null} fmt={rounds}
+          enough={e} points={h.trends.reviewRounds ?? []} delta={null} />
       ) : null}
     </div>
   );
@@ -197,7 +197,7 @@ export interface RowsProps {
   open: number | null;
   lines: ReadonlyMap<number, string>;
   reviewText: ReadonlyMap<number, ReviewText>;
-  medianMs: Record<Row, number> | null;
+  medianMs: Partial<Record<Row, number>> | null;
   /** The card's clock, ticking every second. */
   now: number;
   onToggle(pr: number): void;

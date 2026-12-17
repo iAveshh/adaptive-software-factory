@@ -294,7 +294,7 @@ export function createStore(o: {
       healthStale = true;
     }
     if (healthStale) {
-      health = computeHealth(closed, [...read.values()], at);
+      health = computeHealth(closed, [...read.values()], at, { aiReview: cfg.aiReview?.enabled === true });
       healthV = ++version;
       healthStale = false;
     }

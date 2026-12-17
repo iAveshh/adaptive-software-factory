@@ -153,16 +153,24 @@ describe('computeHealth: AI review rounds', () => {
       closed(5, 5 * D),
       closed(6, null, { reviewRounds: 9 }),
     ];
-    const h = computeHealth(cs, [], now);
+    const h = computeHealth(cs, [], now, { aiReview: true });
     expect(h.avgReviewRounds).toBeCloseTo(7 / 3);
     expect(h.trends.reviewRounds).toHaveLength(14);
-    expect(h.trends.reviewRounds.at(-1)).toBeCloseTo(7 / 3);
+    expect(h.trends.reviewRounds!.at(-1)).toBeCloseTo(7 / 3);
+    expect(h.medianStageMs.review).toBe(180000);
   });
 
   it('fewer than 3 merged changes with a review: null, and the trend point is a gap', () => {
-    const h = computeHealth([closed(1, D, { reviewRounds: 1 }), closed(2, 2 * D, { reviewRounds: 3 }), closed(3, 3 * D)], [], now);
+    const h = computeHealth([closed(1, D, { reviewRounds: 1 }), closed(2, 2 * D, { reviewRounds: 3 }), closed(3, 3 * D)], [], now, { aiReview: true });
     expect(h.avgReviewRounds).toBeNull();
-    expect(h.trends.reviewRounds.every((x) => x === null)).toBe(true);
+    expect(h.trends.reviewRounds!.every((x) => x === null)).toBe(true);
+  });
+
+  it('off: the figures have exactly the shape they had before the AI reviewer', () => {
+    const h = computeHealth([closed(1, D, { reviewRounds: 1 }), closed(2, 2 * D), closed(3, 3 * D)], [], now);
+    expect('avgReviewRounds' in h).toBe(false);
+    expect(Object.keys(h.trends).sort()).toEqual(['cleanShare', 'leadMs', 'merged', 'spend', 'waitingShare']);
+    expect(Object.keys(h.medianStageMs).sort()).toEqual(['build', 'deploy', 'plan', 'spec', 'verify']);
   });
 });
 
@@ -225,7 +233,7 @@ describe('readClosed (recorded trial repository)', () => {
     });
     expect((await readClosed(over, REPO, '2026-12-01T00:00:00Z', { aiReview: true }))[0].reviewRounds).toBe(3);
     expect(asked).toEqual([`/contents/factory-evidence/issue-15/ai-review.json?ref=${pr16.head.sha}`]);
-    expect((await readClosed(over, REPO, '2026-12-01T00:00:00Z'))[0].reviewRounds).toBeNull();
+    expect('reviewRounds' in (await readClosed(over, REPO, '2026-12-01T00:00:00Z'))[0]!).toBe(false);
     expect(asked).toHaveLength(1);
   });
 

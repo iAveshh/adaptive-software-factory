@@ -271,7 +271,7 @@ const Card = memo(ChangeCard);
 
 /** One change on its own, with its stage timeline under the card and, with the AI reviewer on, its comments panel. */
 export function ChangeScreen(p: {
-  v: ChangeView; gone: boolean; line: string | undefined; text: ReviewText | undefined; medianMs: Record<Row, number> | null; now: number;
+  v: ChangeView; gone: boolean; line: string | undefined; text: ReviewText | undefined; medianMs: Partial<Record<Row, number>> | null; now: number;
 }) {
   return (
     <section class="screen">
