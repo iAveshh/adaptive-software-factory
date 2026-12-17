@@ -908,6 +908,18 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(logOf(s)).not.toContain('AGENT');
       });
 
+      it('(AIL4b) a local fix that changed nothing (review-fix-empty.json) is marked fix-noop, the job pauses, and the file leaves the branch', () => {
+        const s = scenario('ail-fix-empty', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-fix,await-ai-review-help', ANTHROPIC_API_KEY: '' },
+          { wf: wfAi, setup: localCommit('ai-fix', { 'review-fix-empty.json': '{"codeSig":"x","at":"2026-12-17T10:00:00.000Z"}' }) });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        const log = logOf(s);
+        expect(log).toMatch(/cli review fix-noop --change issue-1 --code [0-9a-f]{64}/);
+        expect(log).toContain('cli review paused --change issue-1');
+        expect(log).not.toContain('AGENT');
+        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('review-fix-empty.json');
+      });
+
       it('(AIL5) a local fix with code and replies: verify comes next, and the replies are recorded first and leave the branch', () => {
         const s = scenario('ail-fix-code', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'verify', ANTHROPIC_API_KEY: '' },
           { wf: wfAi, setup: localCommit('ai-fix', { 'review-replies-input.json': '{"l1":"kept"}' }) });

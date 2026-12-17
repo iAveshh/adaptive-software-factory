@@ -208,6 +208,8 @@ export async function commitEvidence(
 /** The reviewer's outputs a local ai-review run commits (agent-written records, not reserved): CI records them. */
 export const REVIEW_OUTPUTS: readonly string[] = ['review-findings.json', 'review-e2e.md', 'review-e2e.json', 'review-e2e-log.jsonl'];
 const SCREENSHOT_RE = /^review-e2e-([1-9][0-9]?)\.png$/;
+/** What a local ai-fix run that fixed nothing and replied to nothing commits, so CI sees the empty fix: { codeSig, at }. */
+export const FIX_EMPTY = 'review-fix-empty.json';
 /** The builder's replies a local ai-fix run commits; CI passes them to `review replies` and removes them. */
 export const REPLIES_INPUT = 'review-replies-input.json';
 
@@ -364,6 +366,11 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
   }
   writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list }, null, 2), o.secrets);
   return null;
+}
+
+/** After a local ai-fix run that fixed and replied to nothing: review-fix-empty.json with the code sig and the time. */
+export function writeFixEmpty(folder: EvidenceFolder, codeSig: string, at: Date): void {
+  writeEvidence(folder, FIX_EMPTY, JSON.stringify({ codeSig, at: at.toISOString() }, null, 2));
 }
 
 /** After a local ai-fix run: the builder's factory-work/review/replies.json, when it wrote one, as review-replies-input.json. */

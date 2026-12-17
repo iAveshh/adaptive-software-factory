@@ -1204,9 +1204,9 @@ describe('AI review in the workflow', () => {
     // CI-only ai-review-posted.json), as docs/workflow.md lists.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '630ecb6d94b8041f1b56718d10ded3778ea95080580e203274e219b2fc8464c4'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'feab8081c465dfdf40429fb14493783e16fabdf7390254ff4748797d1a1bd474'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '040bcae01d4f94b0be4620c8441a4d18f1a6b80e2c68a86bd22938be7fd6ab54'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '59113a0de0473c75b78182efa9d9dc8b3421a10be55ef9fe14deca80a273f6b8'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '8121c53a7e31d2494bae020f04baac19e62ed43136854c5dff53a853c2c31c0c'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'dacb4e4f0929c3559e5d672ac16c92a02ac9e2f8f16fd9fccd8af8017df781ad'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

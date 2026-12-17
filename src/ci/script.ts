@@ -778,7 +778,7 @@ prot_sig() {
 # factory-evidence/<this change id>/. Everything else under factory-evidence/ (other names, subfolders, other change
 # ids, symlinks, mode changes) is part of the signature, so content verified code could reach there cannot change
 # after verification without moving the signature, while evidence-only factory commits keep it.
-RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|ai-review-posted\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-e2e-log\\.jsonl|review-replies-input\\.json|review-e2e-[0-9]+\\.png'
+RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|ai-review-posted\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-e2e-log\\.jsonl|review-replies-input\\.json|review-fix-empty\\.json|review-e2e-[0-9]+\\.png'
 code_sig() {
   local idre="\${ID//./\\\\.}"
   fgit cat-file -e "$1^{commit}" 2> /dev/null || return 1
@@ -1053,6 +1053,8 @@ ${ai === null ? '' : `  # The AI review records come only from the workspace, wh
   done
   # A local fix's replies input, once review replies consumed it (local_review), leaves the branch.
   if [ ! -e "$EV/review-replies-input.json" ]; then GIT_INDEX_FILE="$idx" fgit update-index --force-remove -- "$EV/review-replies-input.json" || return 1; fi
+  # So is its empty-fix marker (review-fix-empty.json): consumed by review_fix_noop in local_review.
+  if [ ! -e "$EV/review-fix-empty.json" ]; then GIT_INDEX_FILE="$idx" fgit update-index --force-remove -- "$EV/review-fix-empty.json" || return 1; fi
 `}  # Evidence files changed ON THE REMOTE since the pre-run tip (agent pushes, skipped files included) are named in
   # the trailer too, so their trusted time is this commit's real date whatever date the agent's commit carries.
   while IFS= read -r n; do
@@ -1910,7 +1912,7 @@ local_review() {
   if [ "$stage" = ai-fix ]; then
     before="$(cat -- "$EV/ai-review-replies.json" 2> /dev/null || true)"
     if local_blob review-replies-input.json "$RD/replies.json"; then review_replies; fi
-    rm -f -- "$EV/review-replies-input.json"
+    rm -f -- "$EV/review-replies-input.json" "$EV/review-fix-empty.json"
     # The stage is ai-fix only while the tip's code is the reviewed code: a local fix that recorded no replies did nothing.
     review_fix_noop "$TIP_CODE" "$before" || return 1
     local_persist ai-fix "$RTIP"

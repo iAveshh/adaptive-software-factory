@@ -25,7 +25,7 @@ import { buildPrText, PR_SOURCES } from '../cli/pr-body.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { codeSig, localStage, verifiedAt, type Git } from './trusted-facts.js';
 import {
-  CI_OWNED, clearReviewOutputs, commitEvidence, makeReadOnly, prepareEvidence, protectedSig, protectedViolations, recordRun, REPLIES_INPUT,
+  CI_OWNED, clearReviewOutputs, commitEvidence, makeReadOnly, prepareEvidence, protectedSig, protectedViolations, recordRun, REPLIES_INPUT, FIX_EMPTY, writeFixEmpty,
   restoreOutsideWork, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles,
 } from './run-steps.js';
 import { reviewerCommand } from '../cli/harness-args.js';
@@ -324,7 +324,7 @@ async function pendingLocalRun(git: Git, start: string, baseSha: string, changeI
   // As local_stage: a review or fix commit made by the workflow bot is never a member's local run.
   if ((stage === 'ai-review' || stage === 'ai-fix') && (await git(['log', '-1', '--format=%an%n%ae%n%cn%n%ce', commit])).includes(WORKFLOW_BOT)) return null;
   if (stage === 'ai-fix') {
-    if ((await git(['ls-tree', '--name-only', commit, '--', `factory-evidence/${changeId}/${REPLIES_INPUT}`])).trim() !== '') return 'ai-fix';
+    for (const n of [REPLIES_INPUT, FIX_EMPTY]) if ((await git(['ls-tree', '--name-only', commit, '--', `factory-evidence/${changeId}/${n}`])).trim() !== '') return 'ai-fix';
     return (await verifiedAt(git, commit, changeId)).verified ? null : 'ai-fix';
   }
   if (stage === 'build') {
@@ -626,7 +626,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     // Records only CI writes: an agent commit must not add, change or delete them (they would steer the stage CI
     // computes). Outside an ai-fix run the builder's replies input is one of them too (CI passes it to review replies).
-    const owned = st.stage === 'ai-fix' ? CI_OWNED : [...CI_OWNED, REPLIES_INPUT];
+    const owned = st.stage === 'ai-fix' ? CI_OWNED : [...CI_OWNED, REPLIES_INPUT, FIX_EMPTY];
     const ciRecords = (await hw(['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ACDMT', start, 'HEAD', '--', ...owned.map((n) => `factory-evidence/${id}/${n}`)])).split('\0').filter(Boolean).sort();
     if (ciRecords.length > 0) throw new Stop(`the agent changed records only CI may write: ${ciRecords.join(', ')}; nothing was pushed; ${kept}`);
     const run = adapter.parseRun(result.stdout);
@@ -647,7 +647,11 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (st.stage === 'ai-fix') {
       const replied = takeReplies(path, evidence.folder, secretValuesFrom(env));
       const fixed = (await hw(['diff', '--name-only', start, 'HEAD', '--', '.', ':(exclude)factory-evidence'])).trim() !== '';
-      if (!replied && !fixed) throw new Stop(`the ai-fix run committed no fix and wrote no factory-work/review/replies.json; nothing was pushed; ${kept}`);
+      if (!replied && !fixed) {
+        // Nothing to push but this: CI would never see the empty fix. It marks it (review fix-noop) and pauses the review.
+        writeFixEmpty(evidence.folder, await codeSig(hw, 'HEAD', id), now());
+        out('the ai-fix run committed no fix and wrote no replies; CI will pause the review');
+      }
     }
     try {
       recordRun(evidence, { harness: adapter.id, version: version.found!, model: model ?? null }, adapter.costReporting ? run.costUsd : null);

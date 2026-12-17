@@ -963,7 +963,7 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       expect(existsSync(join(evDir, 'review-e2e-log.jsonl'))).toBe(false);
     });
 
-    it('ai-fix: a run that neither fixes nor replies pushes nothing', async () => {
+    it('ai-fix: a run that neither fixes nor replies pushes review-fix-empty.json (code sig, time) so CI can pause; a second run waits for CI', async () => {
       const s = scenario('ai-fix-none', 'true', { yaml: AI_YAML });
       await verifiedBranch(s, (sig) => `echo '${JSON.stringify({
         round: 1, codeSig: sig, at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [],
@@ -971,9 +971,18 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       })}' > ${EV}/ai-review.json && git add -A && git commit -qm "factory: evidence for ${ID} (ai-review)" -m "Factory-Verified-Code: ${sig}"`);
       const tip = s.remoteTip(BR);
       const r = await run(s, {}, fakeGh({ pr: 7, events: approved }));
-      expect(r.code).toBe(1);
-      expect(r.err).toContain('the ai-fix run committed no fix and wrote no factory-work/review/replies.json; nothing was pushed');
-      expect(s.remoteTip(BR)).toBe(tip);
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toContain('the ai-fix run committed no fix and wrote no replies; CI will pause the review');
+      expect(s.remoteTip(BR)).not.toBe(tip);
+      const empty = JSON.parse(s.remoteFile(BR, `${EV}/review-fix-empty.json`)!) as { codeSig: string; at: string };
+      const reviewed = JSON.parse(s.remoteFile(BR, `${EV}/ai-review.json`)!) as { codeSig: string };
+      expect(empty.codeSig).toBe(reviewed.codeSig);
+      expect(Number.isNaN(Date.parse(empty.at))).toBe(false);
+      expect(s.lastCommitMessage(BR)).toMatch(/^factory: evidence for issue-1 \(ai-fix\)\n\nFactory-Evidence-Changed: .*review-fix-empty\.json/);
+      // Until CI has taken it, a second run waits.
+      const again = await run(s, {}, fakeGh({ pr: 7, events: approved }));
+      expect(again.code, again.err).toBe(0);
+      expect(again.out).toContain('Waiting for CI to record the fix of issue-1.');
     }, 60_000);
   });
 
