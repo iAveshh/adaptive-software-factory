@@ -833,38 +833,84 @@ git push -q origin factory/issue-1 && git switch -q main && git branch -q -D fac
     }
   }, 180_000);
 
-  // Seen live 2026-12-18 (CI agent trial, issue-56): one ls-remote timed out after the build was persisted, and the build was rewound.
-  it('a network failure while the remote branch is read is tried again; one that stays still stops and trusts nothing', () => {
-    const agent = 'echo spec > factory-evidence/issue-1/spec.md; cat "$FIXTURE"';
-    const net = (name: string, when: string): Scn => {
+  // Seen live 2026-12-18 (CI agent trial, issues 56 and 58): connects to GitHub that hung cost two good builds and a deploy.
+  describe('network failures between the workflow and GitHub', () => {
+    const agent = 'echo AGENT-RAN >> "$LOG"; echo spec > factory-evidence/issue-1/spec.md; cat "$FIXTURE"';
+    const LOST = "fatal: unable to access 'https://x/o/r/': Connection timed out after 300003 milliseconds";
+    // git: `read` and `push` are bash conditions for failing a read of, or a push to, the remote; n counts each kind, and
+    // $D/persisted exists once a push of the workflow's went through. after: the push lands, only its answer is lost.
+    const net = (name: string, o: { read?: string; push?: string; after?: boolean; message?: string }): Scn => {
       const s = scenario(name, 'fake', agent, { STAGES: 'draft-spec,await-spec-approval' });
-      // git: a read of the remote from the authenticated fresh repository fails as GitHub did, when `when` says so.
       const real = sh(s.work, 'command -v git').trim();
-      const bin = join(s.work, '..', 'bin', 'git');
-      writeFileSync(bin, `#!/bin/bash
-D="${join(s.work, '..')}"
-case " $* " in *" ls-remote "*|*" fetch "*) if [ -n "\${GIT_DIR:-}" ] && [ "$GIT_DIR" != "$D/work/.git" ] && [[ "$*" == *"$D/origin.git"* ]]; then
-  n=$(( $(cat "$D/net" 2> /dev/null || echo 0) + 1 )); echo "$n" > "$D/net"
-  if ${when}; then echo "fatal: unable to access 'https://x/o/r/': Connection timed out after 300003 milliseconds" >&2; exit 128; fi
-fi ;; esac
+      const d = join(s.work, '..');
+      writeFileSync(join(d, 'bin', 'git'), `#!/bin/bash
+D="${d}"
+fail() { echo "${(o.message ?? LOST).replaceAll('"', '\\"')}" >&2; exit 128; }
+count() { n=$(( $(cat "$D/$1" 2> /dev/null || echo 0) + 1 )); echo "$n" > "$D/$1"; }
+case " $* " in
+  *" $D/rt/"*) ;;
+  *" ls-remote "*" origin "*|*" fetch origin "*|*" ls-remote "*"$D/origin.git"*|*" fetch "*"$D/origin.git"*) count reads; if ${o.read ?? 'false'}; then fail; fi ;;
+  *" push "*"$D/origin.git"*) count pushes
+    if ${o.push ?? 'false'}; then ${o.after ? `"${real}" "$@" > /dev/null 2>&1; ` : ''}fail; fi
+    "${real}" "$@"; rc=$?; [ "$rc" -ne 0 ] || touch "$D/persisted"; exit "$rc" ;;
+esac
 exec "${real}" "$@"
 `);
-      chmodSync(bin, 0o755);
+      chmodSync(join(d, 'bin', 'git'), 0o755);
       return s;
     };
     const quick = (x: string): string => { expect(x).toContain('sleep "$((n * 5))"'); return x.replaceAll('sleep "$((n * 5))"', 'true'); };
-    // Every first try fails: each read is tried again, and the run ends as it does without a failure.
-    const once = net('net-once', '[ $((n % 2)) = 1 ]');
-    expect(once.run('run', {}, quick), once.out()).toBe(0);
-    expect(once.out()).toContain('could not reach GitHub (try 1 of 3)');
-    expect(logOf(once)).not.toContain('rewound');
-    expect(remoteShow(once, 'spec.md').trim()).toBe('spec');
-    // GitHub stays away: the run fails and nothing of it is taken as trusted.
-    const gone = net('net-gone', 'true');
-    expect(gone.run('run', {}, quick)).not.toBe(0);
-    expect(gone.out()).toContain('could not reach GitHub (try 2 of 3)');
-    expect(gone.out()).not.toContain('try 3 of 3');
-  }, 120_000);
+    const subjects = (s: Scn): string[] => sh(s.work, `git --git-dir="${s.origin}" log --format=%s factory/issue-1 --not main`).trim().split('\n');
+    const branch = (s: Scn): string => sh(s.work, `git --git-dir="${s.origin}" for-each-ref --format='%(refname:short)' refs/heads/factory/`).trim();
+
+    it('a read that fails once is tried again in every step; the run ends as without a failure', () => {
+      const s = net('net-once', { read: '[ $((n % 2)) = 1 ]' });
+      expect(s.run('run', {}, quick), s.out()).toBe(0);
+      expect(s.out()).toContain('could not reach GitHub (try 1)');
+      expect(logOf(s)).not.toContain('rewound');
+      expect(remoteShow(s, 'spec.md').trim()).toBe('spec');
+    }, 120_000);
+
+    it('GitHub unreachable from the start: no agent runs and nothing is pushed', () => {
+      const s = net('net-gone', { read: 'true' });
+      expect(s.run('run', {}, quick)).not.toBe(0);
+      expect(logOf(s)).not.toContain('AGENT-RAN');
+      expect(branch(s)).toBe('');
+    }, 120_000);
+
+    it('unreachable after the evidence was pushed: the branch is never taken as absent or as rewound', () => {
+      const s = net('net-after', { read: '[ -e "$D/persisted" ]' });
+      expect(s.run('run', {}, quick)).not.toBe(0);
+      expect(logOf(s)).toContain('AGENT-RAN');
+      expect(branch(s)).toBe('factory/issue-1');
+      expect(logOf(s)).not.toContain('was rewound to its state before this run');
+      expect(logOf(s)).toMatch(/rewind FAILED|could not be rewound|NOT rewound/i);
+    }, 120_000);
+
+    it('a push of the evidence that is cut off is made again; one that landed without its answer counts', () => {
+      const cut = net('push-cut', { push: '[ "$n" = 1 ]' });
+      expect(cut.run('run', {}, quick), cut.out()).toBe(0);
+      expect(subjects(cut)).toEqual(['factory: evidence for issue-1 (draft-spec)']);
+      const landed = net('push-landed', { push: '[ "$n" = 1 ]', after: true });
+      expect(landed.run('run', {}, quick), landed.out()).toBe(0);
+      expect(subjects(landed)).toEqual(['factory: evidence for issue-1 (draft-spec)']);
+      for (const s of [cut, landed]) {
+        expect(logOf(s)).not.toContain('rewound');
+        expect(logOf(s)).not.toContain('a concurrent push');
+      }
+    }, 120_000);
+
+    it('a refusal is no network failure: it is not tried again', () => {
+      for (const message of ["fatal: unable to access 'https://x/o/r/': The requested URL returned error: 403", 'fatal: repository not found']) {
+        const s = net('net-refused', { read: 'true', message });
+        expect(s.run('run', {}, quick)).not.toBe(0);
+        // It stops in the first step that reads the remote.
+        expect(readFileSync(join(s.work, '..', 'config.out'), 'utf8')).toContain(message);
+        expect(readFileSync(join(s.work, '..', 'config.out'), 'utf8')).not.toContain('trying again');
+        expect(readFileSync(join(s.work, '..', 'reads'), 'utf8').trim()).toBe('1');
+      }
+    }, 120_000);
+  });
 
   // ---- batch C, fix round 1
   it('(WGC6) C2: a /factory revise read before an automatic update merge runs after it, in the same job', () => {
