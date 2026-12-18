@@ -206,7 +206,17 @@ git() {
   tool_ok GH
   if [ -n "\${NET_LIMIT:-}" ]; then timeout -k 5 "$NET_LIMIT" "$FACTORY_GIT" "$@"; else "$FACTORY_GIT" "$@"; fi
 }
-# Runs a git command that only READS the remote ("$@"), and again when it failed on the network: one lost connection must
+# node runs the trusted CLI, which spawns git and gh by their pinned paths.
+node() {
+  tool_ok NODE
+  tool_ok GIT
+  tool_ok GH
+  "$FACTORY_NODE" "$@"
+}
+`;
+
+/** net_try, only in the steps that read the remote (the rendered workflow has a size limit). Needs TRUSTED_TOOLS. */
+const NET_TRY = `# Runs a git command that only READS the remote ("$@"), and again when it failed on the network: one lost connection must
 # not cost a finished build. At most three tries, and no new one after 320 seconds (a connect that hangs takes 300; an
 # ls-remote is given 60). Once every try failed, later reads of the job get one try, so an outage does not use up the
 # job's time before it can stop properly. What was read is checked as before; a read that stays failed is a failure.
@@ -220,13 +230,13 @@ net_try() {
     rc=0
     out="$(NET_LIMIT="$limit" "$@" 2> "$err")" || rc=$?
     if [ "$rc" -eq 0 ]; then
-      rm -f -- "$down"
+      rm -rf -- "$down" 2> /dev/null || true
       break
     fi
-    if [ "$rc" -ne 124 ] && { grep -qE 'returned error: 4[0-9][0-9]' "$err" \\
+    if [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] && { grep -qE 'returned error: 4[0-9][0-9]' "$err" \\
       || ! grep -qE 'unable to access|Could not resolve|timed out|Connection (reset|refused)|early EOF|RPC failed|unexpected disconnect' "$err"; }; then break; fi
     if [ "$n" -eq 3 ] || [ -e "$down" ] || [ $((SECONDS - t0)) -gt 320 ]; then
-      touch -- "$down"
+      touch -- "$down" 2> /dev/null || true
       echo "::warning::could not reach GitHub (try $n, the last)" >&2
       break
     fi
@@ -238,13 +248,6 @@ net_try() {
   rm -f -- "$err"
   [ -z "$out" ] || printf '%s\\n' "$out"
   return "$rc"
-}
-# node runs the trusted CLI, which spawns git and gh by their pinned paths.
-node() {
-  tool_ok NODE
-  tool_ok GIT
-  tool_ok GH
-  "$FACTORY_NODE" "$@"
 }
 `;
 
@@ -272,7 +275,7 @@ export FACTORY_GH="$FGH" FACTORY_GIT="$FGT" FACTORY_NODE="$FND" FACTORY_TRUSTED_
 /** Step `config`: factory.yaml always comes from the default branch, never the PR head the agent can edit. */
 export const CONFIG_SCRIPT = `set -euo pipefail
 # env: DEFAULT_BRANCH (default branch name from the event payload), GH_TOKEN, PR_NUMBER and PR_BRANCH (pull requests)
-${RESOLVE_TOOLS}${TRUSTED_TOOLS}# The checkout does not persist credentials; the gh credential helper reads GH_TOKEN from the env at use time.
+${RESOLVE_TOOLS}${TRUSTED_TOOLS}${NET_TRY}# The checkout does not persist credentials; the gh credential helper reads GH_TOKEN from the env at use time.
 gh auth setup-git
 net_try git fetch origin "$DEFAULT_BRANCH"
 if ! git show "origin/$DEFAULT_BRANCH:factory.yaml" > "$RUNNER_TEMP/factory.yaml"; then
@@ -316,7 +319,7 @@ export const RESOLVE_SCRIPT = resolveScript(false);
  */
 export function resolveScript(dispatch: boolean): string {
   return `set -euo pipefail
-${TRUSTED_TOOLS}gh auth setup-git
+${TRUSTED_TOOLS}${NET_TRY}gh auth setup-git
 PR=""
 ${TRAP}ID_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
 BRANCH_RE='^factory/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$'
@@ -975,7 +978,7 @@ export GH_REPO="$GITHUB_REPOSITORY"
 gh auth setup-git
 ID="$FACTORY_CHANGE_ID"
 PR="\${FACTORY_PR:-}"
-${TRAP}${RUNNER_FILES}${GIT_ROOTS}${TGIT}${FGIT}${TCLI}EV="factory-evidence/$ID"
+${TRAP}${RUNNER_FILES}${GIT_ROOTS}${TGIT}${NET_TRY}${FGIT}${TCLI}EV="factory-evidence/$ID"
 RUNS="$RUNNER_TEMP/factory-runs"
 mkdir -p "$RUNS"
 ITER=0
@@ -998,6 +1001,8 @@ SYNC_FAILED=""
 DISCARDED=""
 PERSIST_VCODE=""
 PERSIST_FORGED=""
+# The commit of a push whose answer was lost; "-" while a loop of attempts runs and none was, empty outside one.
+PERSIST_SENT=""
 VERIFIED_AT=""
 TIP_CODE=""
 CODE_OK=no
@@ -1259,10 +1264,19 @@ persist_evidence() {
     return 1
   fi
   fresh_repo
-  tip="$(own_sha)" || return 1
+  # A retry after a push whose fate is unknown may meet the same outage: that is one more attempt, not the end.
+  if ! tip="$(own_sha)"; then
+    [ -z "\${PERSIST_SENT#-}" ] || PERSIST_NET_FAIL=1
+    return 1
+  fi
   if [ -n "$tip" ]; then
     fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
     [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
+    # The commit an earlier attempt of this loop pushed is the tip: it landed, and only the answer was lost.
+    if [ "$tip" = "\${PERSIST_SENT#-}" ]; then
+      persist_landed "$tip"
+      return
+    fi
     # BASE_SHA's history: the trailer scans read only this change's own commits (M1).
     base_full || return 1
     base="$tip"
@@ -1387,18 +1401,24 @@ ${ai === null ? '' : `  # A local fix's replies input, once review replies consu
   commit="$(printf '%s\n' "$msg" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \
     GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tree" -p "$base")" || return 1
   if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID"; then
-    # Cut off: the push may have landed all the same (its own commit is the tip). Not landed: the caller pushes again.
+    # Cut off: the push may have landed all the same (its own commit is the tip). Not landed: the caller tries again.
+    # Unread: the next attempt finds out (PERSIST_SENT, kept only inside a caller's loop).
+    [ -z "\${PERSIST_SENT:-}" ] || PERSIST_SENT="$commit"
     now="$(own_sha)" || now="$tip"
     if [ "$now" != "$commit" ]; then
       if [ "$now" = "$tip" ]; then PERSIST_NET_FAIL=1; else PERSIST_LEASE_FAIL=1; fi
       return 1
     fi
   fi
-  PERSISTED="$commit"
-  PERSIST_CREATED="$commit"
-  tgit fetch -q --no-tags "$FR" "$commit" || return 1
-  tgit update-ref "refs/remotes/origin/factory/$ID" "$commit" || return 1
-  tgit reset -q --mixed "$commit" || return 1
+  persist_landed "$commit"
+}
+# The trusted commit $1 (in $FR) is on the remote.
+persist_landed() {
+  PERSISTED="$1"
+  PERSIST_CREATED="$1"
+  tgit fetch -q --no-tags "$FR" "$1" || return 1
+  tgit update-ref "refs/remotes/origin/factory/$ID" "$1" || return 1
+  tgit reset -q --mixed "$1" || return 1
 }
 # The work tree's code (everything outside factory-evidence/) equals commit $1 (in $FR): every tracked file re-hashed
 # with a fresh index and no untracked, non-ignored file. Ignored files (dependencies, build output) are not compared.
@@ -2150,6 +2170,7 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
   fi
 `}  pok=0
   raced=""
+  PERSIST_SENT=-
   for attempt in 1 2 3; do
     if persist_evidence "$stage" "\${PRE_REMOTE_TIP:-$BASE_SHA}"; then
       pok=1
@@ -2159,11 +2180,12 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
       raced=1
       echo "::warning::a concurrent push raced the evidence persist (attempt $attempt); retrying on top of the new tip"
     elif [ -n "\${PERSIST_NET_FAIL:-}" ]; then
-      echo "::warning::the push of the evidence did not arrive (attempt $attempt); pushing again"
+      echo "::warning::the evidence could not be pushed and the branch is unchanged (attempt $attempt of 3)"
     else
       break
     fi
   done
+  PERSIST_SENT=""
   if [ "$pok" -eq 1 ] && [ -n "$raced" ]; then
     comment "Factory: a concurrent push to factory/$ID raced the evidence persist of stage $stage; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
   fi
@@ -2368,6 +2390,7 @@ local_pushed() {
 # persist_evidence with the run loop's lease retries; never rewinds. $2: the tip the trusted tests ran on.
 local_persist() {
   local stage="$1" ref="$2" attempt pok=0 raced=""
+  PERSIST_SENT=-
   for attempt in 1 2 3; do
     if persist_evidence "$stage" "$ref"; then
       pok=1
@@ -2377,11 +2400,12 @@ local_persist() {
       raced=1
       echo "::warning::a concurrent push raced the evidence persist (attempt $attempt); retrying on top of the new tip"
     elif [ -n "\${PERSIST_NET_FAIL:-}" ]; then
-      echo "::warning::the push of the evidence did not arrive (attempt $attempt); pushing again"
+      echo "::warning::the evidence could not be pushed and the branch is unchanged (attempt $attempt of 3)"
     else
       break
     fi
   done
+  PERSIST_SENT=""
   if [ "$pok" -eq 1 ] && [ -n "$raced" ]; then
     comment "Factory: a concurrent push to factory/$ID raced the evidence persist of stage $stage; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
   fi
@@ -2791,12 +2815,15 @@ ticket_record() {
   # repository code run earlier in the job can reach. Only the first snapshot (m10) may be skipped.
   if ! ticket_take; then [ -z "$1" ] && return 0; return 1; fi
   for a in 1 2 3; do
+    PERSIST_SENT="\${PERSIST_SENT:--}"
     if own="$(own_sha)" && persist_evidence "ticket\${1:+-changed}" "$own"; then
+      PERSIST_SENT=""
       [ -z "$1" ] || gate ticket-changed --from "$RUNNER_TEMP/ticket-snapshot.json" --sig "$FACTORY_TICKET_SIG" --record "$t/old" \${PLAN_AT:+--planned}
       return 0
     fi
-    [ -n "$PERSIST_LEASE_FAIL\${PERSIST_NET_FAIL:-}" ] || return 1
+    [ -n "$PERSIST_LEASE_FAIL\${PERSIST_NET_FAIL:-}" ] || { PERSIST_SENT=""; return 1; }
   done
+  PERSIST_SENT=""
   return 1
 }
 # Item 9 (M9): before the first build, the trusted tests on the branch as it is (the base plus evidence), recorded as

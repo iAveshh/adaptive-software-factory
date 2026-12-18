@@ -850,7 +850,7 @@ count() { n=$(( $(cat "$D/$1" 2> /dev/null || echo 0) + 1 )); echo "$n" > "$D/$1
 case " $* " in
   *" $D/rt/"*) ;;
   *" ls-remote "*" origin "*|*" fetch origin "*|*" ls-remote "*"$D/origin.git"*|*" fetch "*"$D/origin.git"*) count reads; if ${o.read ?? 'false'}; then fail; fi ;;
-  *" push "*"$D/origin.git"*) count pushes
+  *" push "*"$D/origin.git"*) count pushes; cat "$D/reads" > "$D/at"
     if ${o.push ?? 'false'}; then ${o.after ? `"${real}" "$@" > /dev/null 2>&1; ` : ''}fail; fi
     "${real}" "$@"; rc=$?; [ "$rc" -ne 0 ] || touch "$D/persisted"; exit "$rc" ;;
 esac
@@ -885,6 +885,9 @@ exec "${real}" "$@"
       expect(branch(s)).toBe('factory/issue-1');
       expect(logOf(s)).not.toContain('was rewound to its state before this run');
       expect(logOf(s)).toMatch(/rewind FAILED|could not be rewound|NOT rewound/i);
+      // The first read takes its three tries; after that the outage is known and each read gets one.
+      expect(s.out().split('trying again').length - 1).toBe(2);
+      expect(s.out()).toContain('could not reach GitHub (try 1, the last)');
     }, 120_000);
 
     it('a push of the evidence that is cut off is made again; one that landed without its answer counts', () => {
@@ -894,10 +897,26 @@ exec "${real}" "$@"
       const landed = net('push-landed', { push: '[ "$n" = 1 ]', after: true });
       expect(landed.run('run', {}, quick), landed.out()).toBe(0);
       expect(subjects(landed)).toEqual(['factory: evidence for issue-1 (draft-spec)']);
-      for (const s of [cut, landed]) {
+      // Its answer and the read after it are both lost: the next attempt finds the factory's own commit, no forgery.
+      const unread = net('push-unread', { push: '[ "$n" = 1 ]', after: true, read: '[ -e "$D/at" ] && [ $((n - $(cat "$D/at"))) -le 3 ]' });
+      expect(unread.run('run', {}, quick), unread.out()).toBe(0);
+      expect(subjects(unread)).toEqual(['factory: evidence for issue-1 (draft-spec)']);
+      expect(readFileSync(join(unread.work, '..', 'pushes'), 'utf8').trim()).toBe('1');
+      for (const s of [cut, landed, unread]) {
         expect(logOf(s)).not.toContain('rewound');
+        expect(logOf(s) + s.out()).not.toMatch(/forged|which only the factory/);
         expect(logOf(s)).not.toContain('a concurrent push');
       }
+    }, 120_000);
+
+    it('a read of the branch that hangs is ended after its limit and tried again', () => {
+      const s = net('net-hang', { read: '[ -n "${GIT_DIR:-}" ] && [ ! -e "$D/hung" ] && [[ " $* " == *" ls-remote "* ]] && touch "$D/hung" && sleep 60' });
+      const short = (x: string): string => { expect(x).toContain('limit=60 ;;'); return quick(x).replaceAll('limit=60 ;;', 'limit=1 ;;'); };
+      const t = Date.now();
+      expect(s.run('run', {}, short), s.out()).toBe(0);
+      expect(Date.now() - t).toBeLessThan(55_000);
+      expect(s.out()).toContain('could not reach GitHub (try 1); trying again');
+      expect(remoteShow(s, 'spec.md').trim()).toBe('spec');
     }, 120_000);
 
     it('a refusal is no network failure: it is not tried again', () => {
