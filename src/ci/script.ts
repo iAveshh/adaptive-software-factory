@@ -53,12 +53,32 @@ WORKTREE="$(pwd -P)"
  * database is untrusted once an agent has run (loose objects are not re-hashed on read), but objects received by
  * `git fetch` are hash-verified, so anything read here is authenticated by the SHA it was fetched under.
  */
-const FGIT = `fgit() {
+const FGIT = `fgit_once() {
   GIT_DIR="$FR" GIT_COMMON_DIR="$FR" XDG_CONFIG_HOME=/nonexistent \\
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
     git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.sshCommand=false -c core.pager=cat \\
     -c core.editor=true -c core.attributesFile=/dev/null -c diff.external= \\
     -c credential.helper= -c 'credential.helper=!"$FACTORY_GH" auth git-credential' -c protocol.ext.allow=never "$@"
+}
+# A read of the remote (fetch, ls-remote) that fails on the network is tried again, three times in all: one lost
+# connection must not cost a persisted build. Everything else, a push above all, runs once. Nothing else changes: what is
+# read is checked as before, and a read that stays failed is a failure.
+fgit() {
+  local n rc out err
+  case "\${1:-}" in fetch | ls-remote) ;; *) fgit_once "$@"; return ;; esac
+  err="$(mktemp)" || return 1
+  for n in 1 2 3; do
+    rc=0
+    out="$(fgit_once "$@" 2> "$err")" || rc=$?
+    if [ "$rc" -eq 0 ] || [ "$n" -eq 3 ] \\
+      || ! grep -qE 'unable to access|Could not resolve|timed out|Connection (reset|refused)|early EOF|RPC failed|unexpected disconnect' "$err"; then break; fi
+    echo "::warning::could not reach GitHub (try $n of 3); trying again" >&2
+    sleep "$((n * 5))"
+  done
+  cat "$err" >&2
+  rm -f -- "$err"
+  [ -z "$out" ] || printf '%s\\n' "$out"
+  return "$rc"
 }
 `;
 

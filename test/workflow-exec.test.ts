@@ -833,6 +833,39 @@ git push -q origin factory/issue-1 && git switch -q main && git branch -q -D fac
     }
   }, 180_000);
 
+  // Seen live 2026-12-18 (CI agent trial, issue-56): one ls-remote timed out after the build was persisted, and the build was rewound.
+  it('a network failure while the remote branch is read is tried again; one that stays still stops and trusts nothing', () => {
+    const agent = 'echo spec > factory-evidence/issue-1/spec.md; cat "$FIXTURE"';
+    const net = (name: string, when: string): Scn => {
+      const s = scenario(name, 'fake', agent, { STAGES: 'draft-spec,await-spec-approval' });
+      // git: a read of the remote from the authenticated fresh repository fails as GitHub did, when `when` says so.
+      const real = sh(s.work, 'command -v git').trim();
+      const bin = join(s.work, '..', 'bin', 'git');
+      writeFileSync(bin, `#!/bin/bash
+D="${join(s.work, '..')}"
+case " $* " in *" ls-remote "*|*" fetch "*) if [ -n "\${GIT_DIR:-}" ] && [ "$GIT_DIR" != "$D/work/.git" ] && [[ "$*" == *"$D/origin.git"* ]]; then
+  n=$(( $(cat "$D/net" 2> /dev/null || echo 0) + 1 )); echo "$n" > "$D/net"
+  if ${when}; then echo "fatal: unable to access 'https://x/o/r/': Connection timed out after 300003 milliseconds" >&2; exit 128; fi
+fi ;; esac
+exec "${real}" "$@"
+`);
+      chmodSync(bin, 0o755);
+      return s;
+    };
+    const quick = (x: string): string => { expect(x).toContain('sleep "$((n * 5))"'); return x.replaceAll('sleep "$((n * 5))"', 'true'); };
+    // Every first try fails: each read is tried again, and the run ends as it does without a failure.
+    const once = net('net-once', '[ $((n % 2)) = 1 ]');
+    expect(once.run('run', {}, quick), once.out()).toBe(0);
+    expect(once.out()).toContain('could not reach GitHub (try 1 of 3)');
+    expect(logOf(once)).not.toContain('rewound');
+    expect(remoteShow(once, 'spec.md').trim()).toBe('spec');
+    // GitHub stays away: the run fails and nothing of it is taken as trusted.
+    const gone = net('net-gone', 'true');
+    expect(gone.run('run', {}, quick)).not.toBe(0);
+    expect(gone.out()).toContain('could not reach GitHub (try 2 of 3)');
+    expect(gone.out()).not.toContain('try 3 of 3');
+  }, 120_000);
+
   // ---- batch C, fix round 1
   it('(WGC6) C2: a /factory revise read before an automatic update merge runs after it, in the same job', () => {
     const s = scenario('wgc-c2', 'fake', `echo "prompt: $2" >> "$LOG"; echo "plan v2" > factory-evidence/issue-1/plan.md; cat "$FIXTURE"`, { STUB_PR: '42', STAGES: 'await-plan-approval', CMD_PENDING: 'revise-plan 77', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'echo lib > lib.txt' }) });
