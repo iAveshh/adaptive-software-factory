@@ -212,6 +212,7 @@ if (a[0] === 'api' && /\\/issues\\/\\d+\\/events$/.test(a[1])) out([S.events]);
 // alice (write access) is assigned to the ticket: she is the requester, so the review request path runs too.
 if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/\\d+$/.test(a[1])) out({ number: Number(a[1].split('/')[4]), title: 'add a feature', body: 'please', user: { login: 'alice' }, labels: (S.issueLabels || []).map((name) => ({ name })), assignees: [{ login: 'alice' }], updated_at: '2026-01-02T00:00:00Z', state: 'open' });
 // The pull request's author (factory gate never asks the author for a review): the workflow opened it.
+if (a[0] === 'api' && a.some((x) => x.includes('.head.repo.full_name'))) { process.stdout.write('o/r factory/issue-1\\n'); process.exit(0); }
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\/\\d+$/.test(a[1])) out({ user: { login: S.prCreatedBy === 'workflow' ? 'github-actions[bot]' : 'alice' } });
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\?head=/.test(a[1])) out([[]]);
 // Item 5 (batch C): the ticket's relations by GraphQL: no parent, no sub-issues, no blockers unless S.relations says so.
@@ -381,6 +382,7 @@ interface Pipe {
   remoteFile: (path: string) => string;
   /** Job outputs of the last run job (what the deploy job's needs.run.outputs.* resolve to); tests may forge them. */
   runOut: Record<string, string>;
+  gateChange: string;
   tip: () => string;
   /** CODE SIG of a commit on origin: sha256 of its ls-tree -r -z records outside factory-evidence/. */
   codeSig: (commit: string) => string;
@@ -527,6 +529,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
     },
     remoteFile: (path) => sh(dir, `git --git-dir="${origin}" show refs/heads/factory/issue-1:${path}`),
     runOut: {},
+    gateChange: '',
     tip: () => sh(dir, `git --git-dir="${origin}" rev-parse refs/heads/factory/issue-1`),
     codeSig: (c) => sh(dir, `git --git-dir="${origin}" ls-tree -r -z ${c} | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64`),
     human: (edit, o = {}) => {
@@ -562,6 +565,13 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         ...event, ...extra,
       };
       const steps = (wf['jobs'][kind].steps as Obj[]).filter((s) => typeof s['run'] === 'string' && s['id'] !== 'harness-setup');
+      // The gate job of the event, whose change id the run and deploy jobs queue under.
+      if (event['EVENT_NAME']) {
+        const gateOut = join(rt, 'gate-out');
+        writeFileSync(gateOut, '');
+        spawnSync('bash', ['-c', (wf['jobs']['gate'].steps as Obj[])[0]!['run']], { cwd: rt, env: { ...base, GITHUB_OUTPUT: gateOut }, encoding: 'utf8' });
+        p.gateChange = /^change=(.*)$/m.exec(readFileSync(gateOut, 'utf8'))?.[1] ?? '';
+      }
       const outputs: Record<string, Record<string, string>> = {};
       const stepSecrets: Record<string, Record<string, string>> = {};
       // Like the runner: each step gets FRESH GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT files, processed after the step.
@@ -585,6 +595,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
           const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (m) cur[k] = outputs[m[1]!]?.[m[2]!] ?? '';
           if (k === 'FACTORY_JOB_ENVIRONMENT' || k === 'FACTORY_SIGN_IN' || k === 'FACTORY_COMMANDS') cur[k] = String(v);
+          if (v === '${{ needs.gate.outputs.change }}') cur[k] = p.gateChange;
           const n = /^\$\{\{ needs\.run\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (n) cur[k] = p.runOut[n[1]!] ?? '';
         }

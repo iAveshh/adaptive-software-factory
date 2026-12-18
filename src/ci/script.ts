@@ -312,6 +312,42 @@ fi
 export const RESOLVE_SCRIPT = resolveScript(false);
 
 /**
+ * Step `gate` (its own job, before anything is checked out): the change id an event belongs to, for the queue of the run
+ * and deploy jobs. The same rules as `resolve`, which checks the id again. No change: an empty output, and no job runs.
+ * A read that fails fails the job: a run is never queued under a wrong name. Event values come only through env.
+ * env: EVENT_NAME, ISSUE_NUMBER, PR_HEAD_REF, GH_TOKEN, DISPATCH_CHANGE (dispatch).
+ */
+export function gateScript(dispatch: boolean): string {
+  return `set -euo pipefail
+BRANCH_RE='^factory/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$'
+NUM_RE='^[0-9]+$'
+REF=""
+case "$EVENT_NAME" in
+  issues) if [[ "$ISSUE_NUMBER" =~ $NUM_RE ]]; then REF="factory/issue-$ISSUE_NUMBER"; fi ;;
+  pull_request${dispatch ? ' | pull_request_review_comment' : ''}) REF="$PR_HEAD_REF" ;;
+  issue_comment)
+    if [[ "$ISSUE_NUMBER" =~ $NUM_RE ]]; then
+      for n in 1 2 3; do
+        RC=0
+        INFO="$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/pulls/$ISSUE_NUMBER" --jq '(.head.repo.full_name // "") + " " + .head.ref')" || RC=$?
+        if [ "$RC" -eq 0 ]; then break; fi
+        if [ "$n" -eq 3 ]; then echo "::error::pull request #$ISSUE_NUMBER could not be read; nothing was run. Comment /factory to try again."; exit 1; fi
+        sleep "$((n * 5))"
+      done
+      if [ "\${INFO%% *}" = "$GITHUB_REPOSITORY" ]; then REF="\${INFO#* }"; fi
+    fi
+    ;;
+${dispatch ? `  workflow_dispatch) REF="factory/\${DISPATCH_CHANGE:-}" ;;
+` : ''}esac
+if [[ "$REF" =~ $BRANCH_RE ]]; then
+  echo "change=\${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+else
+  echo "::notice::this event belongs to no factory change; nothing is run"
+fi
+`;
+}
+
+/**
  * `dispatch` (aiReview on): also a workflow_dispatch run (the restart job's), whose change id comes from its `change`
  * input (env DISPATCH_CHANGE) and whose branch must exist. The run is dispatched on the default branch, so the
  * workflow file is the default branch's; switch -C also copes with a person dispatching on factory/<id> itself. And a
@@ -361,6 +397,11 @@ if [ -n "$PR" ]; then
   ID="\${BASH_REMATCH[1]}"
 fi
 [[ "$ID" =~ $ID_RE ]] || skip "invalid change id"
+# The job queued under the id the gate job found; another one here would run beside that change's own jobs.
+if [ "$ID" != "\${GATE_CHANGE:-}" ]; then
+  echo "::error::this job was queued for another change than factory/$ID; nothing was run"
+  exit 1
+fi
 BR="factory/$ID"
 # A comment run (M4): the comment is read by its id through the API and parsed by the CLI. An unknown command (one
 # comment listing the commands), or a command of someone without write access, ends the run here; /factory, revise,
@@ -2954,14 +2995,20 @@ doc_of() {
 # After the run: the replies in the threads a fix was given (the commit that followed), or the comment that a redraft
 # left the document as it was. The handled trailer is already on the branch (cmd_claim).
 cmd_done() {
-  local changed=yes
+  local changed=yes at="$PERSISTED" c
   if [ "$HUMAN_FIX" = 1 ]; then
     [ "\${PERSIST_CODE:-}" != "$TIP_CODE" ] || changed=no
+    # The replies name the commit that changed the code, not the evidence commit on top of it.
+    if [ "$changed" = yes ]; then
+      # With the history (the persist's repository may be shallow, where its oldest commit seems to change every file).
+      c="$({ fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "$PERSISTED" && base_full; } > /dev/null 2>&1 && fgit log -1 --format=%H "$PERSISTED" --not "$BASE_SHA" -- . ':(exclude)factory-evidence' 2> /dev/null || true)"
+      if [[ "$c" =~ ^[0-9a-f]{40}$ ]]; then at="$c"; fi
+    fi
   elif [ "$(sha256sum < "$EV/\${STAGE#draft-}.md" 2> /dev/null || true)" = "$CMD_SUM" ]; then changed=no; fi
   # m1: a person's fix that changed nothing is not a repeat of the stage it replaced.
   LAST=""
   if [[ "$PERSISTED" =~ ^[0-9a-f]{40}$ ]]; then
-    tcli command done --repo "$GITHUB_REPOSITORY" --pr "$PR" --kind "\${CMD%% *}" --comment "\${CMD#* }" --commit "$PERSISTED" --changed "$changed" --threads "$CMD_IN/threads.json" || echo "::warning::the answer to the /factory command could not be posted"
+    tcli command done --repo "$GITHUB_REPOSITORY" --pr "$PR" --kind "\${CMD%% *}" --comment "\${CMD#* }" --commit "$at" --changed "$changed" --threads "$CMD_IN/threads.json" || echo "::warning::the answer to the /factory command could not be posted"
   fi
   CMD=""
   CMD_IN=""
@@ -3004,7 +3051,7 @@ branch_update() {
       if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$RTIP" "$ORIGIN_URL" "$c:refs/heads/factory/$ID"; then
         # Another push won the lease: the next iteration reads the branch again. Else the push itself was refused.
         [ "$(own_sha)" = "$RTIP" ] || return 0
-        comment "Factory stopped: the merge of $DEFAULT_BRANCH into factory/$ID could not be pushed (GitHub refuses workflow file changes pushed with the job token). The agent was not run. Merge $DEFAULT_BRANCH into factory/$ID yourself and push."
+        comment "Factory stopped: the merge of $DEFAULT_BRANCH into factory/$ID could not be pushed (a refusal or a lost connection, see the workflow logs). The agent was not run. Comment /factory to try again, or merge $DEFAULT_BRANCH into factory/$ID yourself and push."
         UPD=stop
         return 0
       fi
@@ -3016,6 +3063,8 @@ branch_update() {
       tcli update done --repo "$GITHUB_REPOSITORY" --pr "$PR" --change "$ID" --default-branch "$DEFAULT_BRANCH" --commit "$c" --reason "$why" --behind "$n" --verified "$CODE_OK" || echo "::warning::the update comment could not be posted"
       ;;
     conflicts) UPD=wait ;;
+    # posted: the CLI said why in this run, so the generic failure comment of on_exit is not added.
+    "refused posted") UPD=stop COMMENTED=1 ;;
     refused) UPD=stop ;;
   esac
   # I2: a /factory update answered without a merge (nothing to merge, conflicts, refused, failed) is recorded by a
@@ -3046,9 +3095,8 @@ for i in ${Array.from({ length: ai === null ? MAX_ITERATIONS : MAX_ITERATIONS + 
 ${ai === null ? '' : `  # A member's replies to low findings are recorded before the facts, whatever stage comes next.
   if [ -n "$LOCAL_MODE" ]; then local_replies; fi
   # A run started by an answer reads and persists the answers and goes on only when the stage before them is a
-  # decision wait or a pause (nothing else of the change can be running then). At any other stage it ends at once,
-  # before it reads or pushes anything: a loop of the change may be running (a /decide run is not serialised with it),
-  # and that loop, or the next run, reads the answers from the pull request at its next iteration.
+  # decision wait or a pause. At any other stage it ends at once, before it reads or pushes anything: the next run of
+  # the change reads the answers from the pull request.
   if [ "$i" = 1 ] && [ -n "$ANSWER_RUN" ]; then
     compute_facts
     compute_stage

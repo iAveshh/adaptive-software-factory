@@ -30,6 +30,8 @@ const adapter = getAdapter('claude-code');
 type Obj = Record<string, any>;
 const render = (c = config, a: HarnessAdapter = adapter): Obj => parse(renderWorkflow(c, a)) as Obj;
 const wf = render();
+/** The same with the AI reviewer on. */
+const wfReview = render({ ...config, aiReview: { ...config.aiReview, enabled: true } });
 const steps = (job: string): Obj[] => wf['jobs'][job].steps;
 const harnessStep = (job: string): Obj => steps(job).find((s) => s['id'] === 'harness')!;
 
@@ -66,8 +68,9 @@ describe('triggers', () => {
     expect(text).not.toMatch(/pull_request_target|workflow_run/);
     expect(allKeys(wf)).not.toContain('pull_request_target');
   });
-  it('guards the issue label, comment author and fork PRs on the run job', () => {
-    const cond: string = wf['jobs']['run']['if'];
+  it('guards the issue label, comment author and fork PRs before any job of a change', () => {
+    const cond: string = wf['jobs']['gate']['if'];
+    expect(wf['jobs']['run']).toMatchObject({ needs: 'gate', if: "needs.gate.outputs.change != ''" });
     expect(cond).toContain("github.event.label.name == 'factory'");
     expect(cond).toContain("github.event.sender.type != 'Bot'");
     for (const a of ['OWNER', 'MEMBER', 'COLLABORATOR']) expect(cond).toContain(`github.event.comment.author_association == '${a}'`);
@@ -78,7 +81,7 @@ describe('triggers', () => {
   });
   it('schedule runs only the health job', () => {
     expect(wf['jobs']['health']['if']).toBe("github.event_name == 'schedule'");
-    expect(wf['jobs']['run']['if']).not.toMatch(/schedule/);
+    expect(wf['jobs']['gate']['if']).not.toMatch(/schedule/);
     const body = wf['jobs']['health'].steps.map((s: Obj) => s['run'] ?? '').join('\n');
     expect(body).toContain('git show "origin/$DEFAULT_BRANCH:.factory/factory.mjs" > "$RUNNER_TEMP/factory-trusted.mjs"');
     expect(body).toContain('factory-trusted.mjs validate-config --config factory.yaml');
@@ -93,12 +96,29 @@ describe('permissions, concurrency, timeouts', () => {
     // deploy-gate reads the environment's protection rules; a job block replaces the workflow's, so all are listed.
     expect(wf['jobs']['deploy']['permissions']).toEqual({ ...wf['permissions'], actions: 'read' });
   });
-  it('serialises per change without cancelling', () => {
-    expect(wf['concurrency']['cancel-in-progress']).toBe(false);
-    const g: string = wf['concurrency']['group'];
-    expect(g).toContain('github.event.pull_request.head.ref');
-    expect(g).toContain("format('pr-{0}', github.event.issue.number)");
-    expect(g).toContain("format('factory/issue-{0}', github.event.issue.number)");
+  it('run and deploy jobs of one change queue under the id the gate job found; nothing is dropped or cancelled', () => {
+    const queue = { group: 'factory/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' };
+    for (const w of [wf, wfReview]) {
+      // A workflow-level group cannot use the resolved id, and events that start nothing would enter it.
+      expect(w['concurrency']).toBeUndefined();
+      expect(w['jobs']['run']['concurrency']).toEqual(queue);
+      expect(w['jobs']['deploy']['concurrency']).toEqual(queue);
+      for (const j of ['gate', 'health', 'restart']) expect(w['jobs'][j]?.['concurrency']).toBeUndefined();
+      for (const j of ['run', 'deploy']) {
+        expect((w['jobs'][j].steps as Obj[]).find((x) => x['id'] === 'resolve')!['env']['GATE_CHANGE']).toBe('${{ needs.gate.outputs.change }}');
+      }
+    }
+  });
+  it('the gate job only reads pull requests: one step, no checkout, no secret', () => {
+    for (const w of [wf, wfReview]) {
+      const g = w['jobs']['gate'] as Obj;
+      expect(g['permissions']).toEqual({ 'pull-requests': 'read' });
+      expect(g['outputs']).toEqual({ change: '${{ steps.gate.outputs.change }}' });
+      expect(g['steps']).toHaveLength(1);
+      expect(g['steps'][0]['uses']).toBeUndefined();
+      expect(JSON.stringify(g)).not.toContain('secrets.');
+      expect(JSON.stringify(g['steps'][0]['env'])).not.toContain('comment.body');
+    }
   });
   it('every job has timeout-minutes', () => {
     for (const j of Object.values(wf['jobs'] as Obj)) expect(typeof j['timeout-minutes']).toBe('number');
@@ -149,7 +169,7 @@ describe('secrets', () => {
         where.push(`${job}:${s['id'] ?? s['name']}`);
       }
     // predeploy and deploy are the trusted deploy-job steps (A5): they read PR labels/events and persist deploy.json.
-    expect(where.sort()).toEqual(['deploy:config', 'deploy:deploy', 'deploy:harness', 'deploy:predeploy', 'deploy:resolve', 'deploy:restore', 'deploy:ticket', 'run:config', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
+    expect(where.sort()).toEqual(['deploy:config', 'deploy:deploy', 'deploy:harness', 'deploy:predeploy', 'deploy:resolve', 'deploy:restore', 'deploy:ticket', 'gate:gate', 'run:config', 'run:harness', 'run:resolve', 'run:stale', 'run:ticket']);
   });
   it('renders no secret values', () => {
     expect(renderWorkflow(config, adapter)).not.toMatch(/sk-ant|ghp_/);
@@ -376,7 +396,7 @@ describe('jobs', () => {
 
   it('deploy needs run, is gated on stage output, and uses the protected environment', () => {
     const d = wf['jobs']['deploy'];
-    expect(d['needs']).toBe('run');
+    expect(d['needs']).toEqual(['gate', 'run']);
     expect(d['if']).toBe("needs.run.outputs.stage == 'deploy'");
     expect(d['environment']).toBe(config.deploy.environment);
     expect(wf['jobs']['run']['outputs']['stage']).toBe('${{ steps.harness.outputs.stage }}');
@@ -1369,9 +1389,9 @@ describe('AI review in the workflow', () => {
     // CI agent trial 2026-12-18: fgit tries a fetch or ls-remote that fails on the network three times.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '02ec6cb6cb19a875130321cc714dd6787109e5e942502ecb56e8563de5580a22'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '6065f90bb1c3f8c0b49ff47b2e44bc77cc595765f7e2c9603b3c70bb3ad1e8d4'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '03ba377f94ccb4b8b7a6fce16233d9fde3af4e498c1555153c044afde8aa1b0a'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', 'c55995384a49d906f58011c5b85a206d5f2bf066b8841a492ff0ee43da1c7111'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '4d84886abe534cf05e1041013c4380682ea82f58cc96705f0ef45990d64eaa1f'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'efa29e2bb65a0566777823a52ba5e6a86a6d019cc680861940a1fc2d7da89f0c'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1388,14 +1408,9 @@ describe('AI review in the workflow', () => {
     expect(plain).not.toContain('harness-args');
   });
 
-  it('on: a review comment that does not start the run job never enters the change\'s concurrency group', () => {
-    const g = on['concurrency']['group'] as string;
-    expect(g.startsWith("factory-${{ (github.event_name == 'pull_request_review_comment' && !(github.event_name == 'pull_request_review_comment'")).toBe(true);
-    expect(g).toContain("format('ignored-{0}', github.run_id)");
-    expect(g).toContain("github.event.comment.in_reply_to_id");
-    // The run job is serialised per change as before (workflow level: run, deploy and restart jobs together).
-    expect(on['jobs']['run']['concurrency']).toBeUndefined();
-    expect(render(config)['concurrency']['group']).not.toContain('ignored-');
+  it('on: a review comment that does not start a run ends at the gate, outside the queue of the change', () => {
+    expect(on['jobs']['gate']['if']).toContain('github.event.comment.in_reply_to_id');
+    expect(on['jobs']['run']['if']).toBe("needs.gate.outputs.change != ''");
   });
 
   it('on: an answer run is marked by a boolean expression only (never comment text) in the run job\'s harness step', () => {
@@ -1467,13 +1482,13 @@ describe('AI review in the workflow', () => {
   it('on: a workflow_dispatch trigger with a change input, accepted by the run job', () => {
     expect(Object.keys(on['on']).sort()).toEqual(['issue_comment', 'issues', 'pull_request', 'pull_request_review_comment', 'schedule', 'workflow_dispatch']);
     expect(on['on']['workflow_dispatch']['inputs']['change']).toMatchObject({ required: true, type: 'string' });
-    expect(on['jobs']['run']['if']).toContain("github.event_name == 'workflow_dispatch'");
+    expect(on['jobs']['gate']['if']).toContain("github.event_name == 'workflow_dispatch'");
     expect(text).not.toMatch(/pull_request_target|workflow_run/);
   });
 
   it('on: a decision answer starts a run (a review-thread reply or /decide), with the /factory author checks', () => {
     expect(on['on']['pull_request_review_comment']).toEqual({ types: ['created'] });
-    const cond: string = on['jobs']['run']['if'];
+    const cond: string = on['jobs']['gate']['if'];
     const review = cond.split(' || (').find((c) => c.includes("'pull_request_review_comment'"))!;
     expect(review).toContain('github.event.pull_request.head.repo.full_name == github.repository');
     expect(review).toContain("startsWith(github.event.pull_request.head.ref, 'factory/')");
@@ -1487,11 +1502,8 @@ describe('AI review in the workflow', () => {
     expect(runOf(on, 'run', 'resolve')).toContain('pull_request | pull_request_review_comment)');
   });
 
-  it('on: the concurrency key holds the dispatch input, so a restart serialises with the change', () => {
-    const g: string = on['concurrency']['group'];
-    expect(g).toContain("format('factory/{0}', github.event.inputs.change)");
-    expect(g).toContain('github.event.pull_request.head.ref');
-    expect(on['concurrency']['cancel-in-progress']).toBe(false);
+  it('on: the gate reads the dispatch input, so a restart queues with the change', () => {
+    expect(on['jobs']['gate']['steps'][0]['env']['DISPATCH_CHANGE']).toBe('${{ github.event.inputs.change }}');
   });
 
   it('on: actions: write only on the restart step, whose job does nothing else', () => {

@@ -248,8 +248,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
     it('has explicit minimal permissions, concurrency and timeouts', () => {
       expect(wf['permissions']).toEqual({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
       expect(wf['jobs']['health']['permissions']).toEqual({ contents: 'read' });
-      expect(wf['concurrency'].group).toBeTruthy();
-      expect(wf['concurrency']['cancel-in-progress']).toBe(false);
+      for (const j of ['run', 'deploy']) expect(wf['jobs'][j]['concurrency']).toEqual({ group: 'factory/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' });
       for (const [name, j] of Object.entries(wf['jobs'] as Obj)) expect(typeof j['timeout-minutes'], name).toBe('number');
     });
     it('has no ${{ expression inside any run block', () => {
@@ -277,7 +276,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
       for (const u of uses) expect(Object.values(PINNED_ACTIONS), u).toContain(u);
     });
     it('the deploy job needs run and sits in the configured environment', () => {
-      expect(wf['jobs']['deploy']['needs']).toBe('run');
+      expect(wf['jobs']['deploy']['needs']).toEqual(['gate', 'run']);
       expect(wf['jobs']['deploy']['environment']).toBe(config.deploy.environment);
       expect(wf['jobs']['deploy']['if']).toContain("needs.run.outputs.stage == 'deploy'");
     });
@@ -572,6 +571,7 @@ describe('local mode', () => {
     expect(core.agentsMd).toContain('In a local run (the prompt says "Local run") never push: the factory pushes for you.');
     expect(get('factory-build')).toContain('`git push origin HEAD`, comment a summary');
     expect(get('factory-build')).toContain(' In a local run, skip this step.');
-    expect(get('factory-verify')).toContain('In a local run, also do the pre-deploy review and record it: `node .factory/factory.mjs checkpoint record --change <id> --id pre-deploy --source <advisor|reviewer-subagent> --summary "<verdict and why>"`. Deploy then needs no agent.');
+    expect(get('factory-verify')).toContain('9. Also do the pre-deploy review and record it, so that nothing is committed between the human approval and the deploy: `node .factory/factory.mjs checkpoint record --change <id> --id pre-deploy --source <advisor|reviewer-subagent> --summary "<verdict and why>"`.');
+    expect(get('factory-verify')).toContain('Deploy then needs no agent.');
   });
 });

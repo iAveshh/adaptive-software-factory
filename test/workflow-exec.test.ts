@@ -107,7 +107,7 @@ const sh = (cwd: string, cmd: string, env: NodeJS.ProcessEnv = process.env): str
   return r.stdout.trim();
 };
 
-interface Scn { dir: string; work: string; origin: string; rt: string; log: string; env: NodeJS.ProcessEnv; run: (id: string, extra?: NodeJS.ProcessEnv, mutate?: (script: string) => string) => number; out: () => string }
+interface Scn { dir: string; work: string; origin: string; rt: string; log: string; env: NodeJS.ProcessEnv; run: (id: string, extra?: NodeJS.ProcessEnv, mutate?: (script: string) => string) => number; gate: (extra?: NodeJS.ProcessEnv) => { rc: number; change: string; out: string }; out: () => string }
 
 function scenario(name: string, cliContent: 'real' | 'fake', claude: string, extraEnv: NodeJS.ProcessEnv = {}, opts: { preBranch?: boolean; setup?: string; copilot?: boolean; yaml?: (fresh: string) => string; wf?: Obj } = {}): Scn {
   const dir = mkdtempSync(join(root, `${name}-`));
@@ -143,6 +143,7 @@ case "$*" in
   "api repos/"*"/events"*) echo '[[]]' ;;
   "api repos/"*"/comments"*) echo "\${COMMENTS_JSON:-[[]]}" ;;
   "api repos/"*"/permission") echo '{"permission":"write"}' ;;
+  *".head.repo.full_name"*) if [ -n "\${GATE_FAIL:-}" ]; then exit 1; fi; echo "\${GATE_INFO-o/r factory/issue-1}" ;;
   "api repos/"*/pulls/[0-9]*) echo '{"user":{"login":"'"\${PR_AUTHOR:-someone}"'"}}' ;;
   "pr diff"*) echo "" ;;
   *"--json comments"*) echo "\${COMMENTS_N:-Title: t}" ;;
@@ -172,8 +173,17 @@ exit 0
   writeFileSync(env['GITHUB_OUTPUT']!, '');
   // The ticket step runs between resolve and harness in the workflow; only its result matters here.
   writeFileSync(env['FACTORY_TICKET']!, 'UNTRUSTED TICKET TEXT\n');
+  // The gate job, before the others: the change id the run and deploy jobs queue under.
+  const gate = (over: NodeJS.ProcessEnv = {}): { rc: number; change: string; out: string } => {
+    const file = join(dir, 'gate-out');
+    writeFileSync(file, '');
+    const g = (opts.wf ?? (opts.copilot ? wfCopilot : wf))['jobs']['gate'].steps[0] as Obj;
+    const r = spawnSync('bash', ['-c', `sleep() { :; }\n${g['run']}`], { cwd: dir, env: { ...env, ...over, GITHUB_OUTPUT: file }, encoding: 'utf8' });
+    return { rc: r.status ?? 99, change: /^change=(.*)$/m.exec(readFileSync(file, 'utf8'))?.[1] ?? '', out: r.stdout + r.stderr };
+  };
   // Runs config -> resolve -> harness as the workflow would, honouring FACTORY_SKIP and GITHUB_ENV.
   const run = (id: string, over: NodeJS.ProcessEnv = {}, mutate: (x: string) => string = (x) => x): number => {
+    if (!('GATE_CHANGE' in env) && !('GATE_CHANGE' in over)) over = { ...over, GATE_CHANGE: gate(over).change };
     for (const step of ['config', 'resolve', 'harness']) {
       const cur = { ...env, ...over };
       for (const l of readFileSync(env['GITHUB_ENV']!, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) cur[l.slice(0, i)] = l.slice(i + 1); }
@@ -188,7 +198,7 @@ exit 0
     }
     return 0;
   };
-  return { dir, work, origin, rt, log, env, run, out: () => readFileSync(join(dir, 'harness.out'), 'utf8') };
+  return { dir, work, origin, rt, log, env, run, gate, out: () => readFileSync(join(dir, 'harness.out'), 'utf8') };
 }
 const remoteRef = (s: Scn, ref = 'refs/heads/factory/issue-1'): string => sh(s.work, `git --git-dir="${s.origin}" for-each-ref --format='%(objectname)' ${ref}`);
 const logOf = (s: Scn): string => readFileSync(s.log, 'utf8');
@@ -196,6 +206,44 @@ const OK_CLAUDE = 'cat "$FIXTURE"';
 /** Writes a spec that meets the documentation standard (changes opened now are marked docStandard: 1). */
 const SPEC_TO = (path: string): string => `printf '${GOOD_SPEC.replace(/\n/g, '\\n')}' > ${path}`;
 const WRITE_SPEC = `mkdir -p factory-evidence/issue-1; ${SPEC_TO('factory-evidence/issue-1/spec.md')}; cat "$FIXTURE"`;
+
+describe('the gate job (one queue per change)', () => {
+  const wfAi = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true } }), getAdapter('claude-code'))) as Obj;
+  const prRef = (ref: string): NodeJS.ProcessEnv => ({ EVENT_NAME: 'pull_request', ISSUE_NUMBER: '', PR_NUMBER: '42', PR_HEAD_REF: ref });
+  const comment: NodeJS.ProcessEnv = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '42' };
+  it('every event of one change gets the same id: a push, a label, a comment, the ticket, a review reply, a restart', () => {
+    const s = scenario('gate-same', 'fake', OK_CLAUDE, {}, { wf: wfAi });
+    const events: NodeJS.ProcessEnv[] = [
+      { EVENT_NAME: 'issues', ISSUE_NUMBER: '1' }, prRef('factory/issue-1'), comment, { ...prRef('factory/issue-1'), EVENT_NAME: 'pull_request_review_comment' },
+      { EVENT_NAME: 'workflow_dispatch', ISSUE_NUMBER: '', DISPATCH_CHANGE: 'issue-1' },
+    ];
+    for (const e of events) expect(s.gate(e), String(e['EVENT_NAME'])).toMatchObject({ rc: 0, change: 'issue-1' });
+  });
+  it('an event of no factory change gives no id, so no job queues', () => {
+    const s = scenario('gate-none', 'fake', OK_CLAUDE, {}, { wf: wfAi });
+    const events: NodeJS.ProcessEnv[] = [
+      prRef('feature/x'), prRef('factory/../x'), prRef('factory/a b'), prRef('factory/issue-1\nchange=issue-2'), { EVENT_NAME: 'issues', ISSUE_NUMBER: '1;x' },
+      { ...comment, GATE_INFO: 'fork/r factory/issue-1' }, { ...comment, GATE_INFO: ' factory/issue-1' }, { ...comment, GATE_INFO: 'o/r feature/x' },
+      { EVENT_NAME: 'workflow_dispatch', ISSUE_NUMBER: '', DISPATCH_CHANGE: '../x' }, { EVENT_NAME: 'schedule', ISSUE_NUMBER: '' },
+    ];
+    for (const e of events) expect(s.gate(e), JSON.stringify(e)).toMatchObject({ rc: 0, change: '' });
+  });
+  it('a pull request that cannot be read fails the gate after three tries: never a wrong queue', () => {
+    const s = scenario('gate-fail', 'fake', OK_CLAUDE);
+    const r = s.gate({ ...comment, GATE_FAIL: '1' });
+    expect(r.rc).toBe(1);
+    expect(r.change).toBe('');
+    expect(r.out).toContain('could not be read; nothing was run');
+    expect(logOf(s).split('\n').filter((l) => l.includes('.head.repo.full_name'))).toHaveLength(3);
+  });
+  it('resolve refuses a change other than the one the job queued for', () => {
+    const s = scenario('gate-other', 'fake', 'echo AGENT >> "$LOG"', {});
+    expect(s.run('run', { GATE_CHANGE: 'issue-2' })).toBe(1);
+    expect(readFileSync(join(s.dir, 'resolve.out'), 'utf8')).toContain('this job was queued for another change than factory/issue-1');
+    expect(s.run('run', { GATE_CHANGE: '' })).toBe(1);
+    expect(logOf(s)).not.toContain('AGENT');
+  });
+});
 
 describe('executed workflow scripts', () => {
   it('(S) an empty agent secret stops the harness step before the agent starts, naming the secret', () => {
@@ -639,7 +687,10 @@ describe('executed workflow scripts', () => {
     expect(msg).toMatch(/^factory: evidence for issue-1 \(ai-fix\)/);
     expect(remoteLog(s)).toContain('factory: command for issue-1\n\nFactory-Command-Handled: fix 78');
     expect(msg).toContain('Factory-Verified-Code: none');
-    expect(log).toMatch(new RegExp(`cli command done --repo o/r --pr 42 --kind fix --comment 78 --commit ${remoteRef(s)} --changed yes --threads \\S+/threads\\.json`));
+    // The commit that changed the code, not the evidence commit on top of it.
+    const fixed = sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%H factory/issue-1 -- legit.txt`).trim();
+    expect(fixed).not.toBe(remoteRef(s));
+    expect(log).toMatch(new RegExp(`cli command done --repo o/r --pr 42 --kind fix --comment 78 --commit ${fixed} --changed yes --threads \\S+/threads\\.json`));
     expect(log).not.toContain('cli review replies');
     expect(log).not.toContain('cli review fix-noop');
   });
@@ -984,6 +1035,8 @@ exec "${real}" "$@"
     expect(s.run('run')).not.toBe(0);
     expect(logOf(s)).toMatch(/<!-- factory:update-workflows [0-9a-f]{40} -->\nFactory stopped: factory\/issue-1 needs main merged in, and the merge changes workflow files[^\n]*`gh pr update-branch 42`/);
     expect(logOf(s)).not.toContain('could not be pushed');
+    // The stop said why: the generic failure comment is not added.
+    expect(logOf(s)).not.toContain('Factory run failed; see workflow logs.');
     expect(remoteRef(s)).toBe(before);
     const off = scenario('wgc-off', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: "echo '{\"x\":1}' > .claude/settings.json" }), yaml: (y) => `${y}branchUpdate:\n  auto: false\n` });
     const b2 = remoteRef(off);

@@ -1056,7 +1056,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       const changed = humanFix
         ? (await hw(['diff', '--name-only', start, 'HEAD', '--', '.', ':(exclude)factory-evidence'])).trim() !== ''
         : (await hw(['rev-parse', '-q', '--verify', `${start}:${doc}`]).catch(() => '')).trim() !== (await hw(['rev-parse', '-q', '--verify', `HEAD:${doc}`]).catch(() => '')).trim();
-      await commandDone(d.gh, { pr, kind: command.kind, id: command.id, commit: pushed, changed, threads: command.result.threads ?? [] })
+      // The replies name the commit that changed the code, not the evidence commit on top of it (as CI's cmd_done).
+      const fixCommit = humanFix && changed ? (await hw(['log', '-1', '--format=%H', `${start}..HEAD`, '--', '.', ':(exclude)factory-evidence']).catch(() => '')).trim() : '';
+      await commandDone(d.gh, { pr, kind: command.kind, id: command.id, commit: /^[0-9a-f]{40}$/.test(fixCommit) ? fixCommit : pushed, changed, threads: command.result.threads ?? [] })
         .catch((e: unknown) => err(`warning: the answer to the /factory command could not be posted: ${firstLine(e)}`));
     }
     claimDone = true;
