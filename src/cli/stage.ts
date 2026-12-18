@@ -48,21 +48,49 @@ export function aiReviewProblems(cfg: FactoryConfig): string[] {
   return out;
 }
 
+/**
+ * Item 7: an approval given early must not cover code pushed later. Warn (never refuse) when the default branch does not
+ * dismiss stale pull request approvals: classic protection's dismiss_stale_reviews, or a ruleset's
+ * dismiss_stale_reviews_on_push or require_last_push_approval (A11). Classic protection needs admin to read: unreadable
+ * is "could not be checked", never "absent".
+ */
+export function staleApprovalWarning(branch: string, r: { classic: 'yes' | 'no' | 'unreadable'; rules: 'yes' | 'no' | 'unreadable' }): string | null {
+  if (r.classic === 'yes' || r.rules === 'yes') return null;
+  const fix = 'turning on "Dismiss stale pull request approvals when new commits are pushed" (branch protection) or "Dismiss stale pull request approvals" / "Require approval of the most recent reviewable push" (a ruleset) is recommended; docs/onboarding.md, prerequisites. Caution (unconfirmed, acceptance row WGF-1): on the high tier the deploy job\'s own evidence push may dismiss the reviewer\'s approval and stop the deploy; run WGF-1 before relying on it there';
+  if (r.classic === 'unreadable' || r.rules === 'unreadable') {
+    return `could not check whether ${branch} dismisses stale pull request approvals (${r.classic === 'unreadable' ? 'branch protection needs admin access to read' : 'branch protection: off'}; rulesets: ${r.rules === 'unreadable' ? 'unreadable' : 'none that dismiss'}). If it does not, an approval given early also covers code pushed later: ${fix}`;
+  }
+  return `${branch} does not dismiss stale pull request approvals: an approval given early also covers code pushed later. ${fix[0]!.toUpperCase()}${fix.slice(1)}`;
+}
+
 export async function validateConfig(argv: string[]): Promise<number> {
-  const v = parse(argv, { reviewers: { type: 'boolean' }, 'deploy-approval': { type: 'boolean' } });
+  const v = parse(argv, { reviewers: { type: 'boolean' }, 'deploy-approval': { type: 'boolean' }, 'baseline-tests': { type: 'boolean' }, remote: { type: 'boolean' }, repo: { type: 'string' } });
   const cfg = config(v);
   const problems = validateConfigProblems(cfg);
   if (problems.length > 0) throw new Blocked('invalid config', problems);
+  // --remote [--repo o/r]: the repository settings the factory relies on, read with the caller's gh (warnings only).
+  if (v['remote'] === true) {
+    const branch = cfg.codeHost.defaultBranch;
+    let w: string | null;
+    try {
+      w = staleApprovalWarning(branch, await ghClient(v).staleReviewDismissal(branch));
+    } catch (e) {
+      w = `could not check the protection of ${branch}: ${(e as Error).message}`;
+    }
+    if (w !== null) process.stderr.write(`warning: ${w}\n`);
+  }
   // --reviewers: print the configured reviewer logins (comma-separated) for the trusted workflow.
   // --deploy-approval: print deploy.approval, so the workflow's comments name the right human step.
-  const out = v['reviewers'] === true ? cfg.reviewers.join(',') : v['deploy-approval'] === true ? cfg.deploy.approval : 'ok';
+  // --baseline-tests: print stack.baselineTests (true or false), so the workflow measures the baseline or not.
+  const out = v['reviewers'] === true ? cfg.reviewers.join(',') : v['deploy-approval'] === true ? cfg.deploy.approval
+    : v['baseline-tests'] === true ? String(cfg.stack.baselineTests) : 'ok';
   process.stdout.write(`${out}\n`);
   return 0;
 }
 
 export function ghClient(v: Record<string, unknown>): GhCliClient {
   const repo = typeof v['repo'] === 'string' ? v['repo'] : process.env['GITHUB_REPOSITORY'];
-  if (!repo) throw new UsageError('--repo or GITHUB_REPOSITORY is required with --pr');
+  if (!repo) throw new UsageError('--repo or GITHUB_REPOSITORY is required with --pr or --remote');
   try {
     return new GhCliClient(spawnRunner, repo);
   } catch (e) {
@@ -117,7 +145,7 @@ export function parseFacts(text: string): RunFacts {
   const r = o as Record<string, unknown>;
   for (const k of BOOLS) if (typeof r[k] !== 'boolean') throw new UsageError(`--facts.${k} must be a boolean`);
   if (r['reviewApproved'] !== undefined && typeof r['reviewApproved'] !== 'boolean') throw new UsageError('--facts.reviewApproved must be a boolean');
-  for (const k of ['specUpdatedAt', 'planUpdatedAt', 'deployUpdatedAt']) {
+  for (const k of ['specUpdatedAt', 'planUpdatedAt', 'deployUpdatedAt', 'ticketChangedAt']) {
     if (r[k] !== undefined && (typeof r[k] !== 'string' || Number.isNaN(Date.parse(r[k])))) {
       throw new UsageError(`--facts.${k} must be an ISO timestamp string`);
     }

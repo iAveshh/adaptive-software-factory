@@ -674,6 +674,7 @@ describe('installFactory: local harnesses', () => {
     expect(r.next.join('\n')).not.toMatch(/secret set/);
     expect(r.next.join('\n')).toMatch(/no CI agent/);
     expect(r.next).toContainEqual(expect.stringContaining('create the label for local runs: gh label create factory:local --repo <owner>/<repo>'));
+    expect(r.next).toContainEqual(expect.stringContaining('validate-config --remote --repo <owner>/<repo>'));
     expect(installFactory(base(d)).written).toEqual([]);
   });
   it('agents: [] accepts --harness for any harness in localHarnesses, and refuses others', () => {

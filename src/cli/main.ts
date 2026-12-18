@@ -16,7 +16,10 @@ import { runTestsCmd } from './run-tests.js';
 import { signInCheckCmd } from './sign-in-check.js';
 import { classify, nextStageCmd, validateConfig } from './stage.js';
 import { thirdPartyCheck } from './third-party.js';
+import { gateCmd, ticketBuild, ticketChanged, ticketGuard, ticketSnapshot } from './ticket.js';
 import { SUBCOMMANDS } from './subcommands.js';
+import { commandClassify, commandDoneCmd, commandPending } from './command.js';
+import { updateDone, updatePlan } from './update.js';
 
 type Handler = (argv: string[]) => Promise<number>;
 
@@ -56,6 +59,16 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'review answers': (argv: string[]) => reviewAnswers(argv),
   'review fix-noop': reviewFixNoop,
   'review facts': reviewFacts,
+  'ticket build': ticketBuild,
+  'ticket snapshot': ticketSnapshot,
+  'ticket changed': ticketChanged,
+  'ticket guard': ticketGuard,
+  gate: gateCmd,
+  'command classify': commandClassify,
+  'command pending': commandPending,
+  'command done': commandDoneCmd,
+  'update plan': updatePlan,
+  'update done': updateDone,
 };
 
 export async function main(argv: string[]): Promise<number> {

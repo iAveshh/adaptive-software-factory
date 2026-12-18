@@ -49,6 +49,15 @@ function parse(text: string): Parsed {
 }
 
 /**
+ * The body of a document's `## <name>` section (fences respected as in the check), or null when it has none; `empty`
+ * when it is blank or says None/N/A (the documentation standard's emptiness rule).
+ */
+export function sectionOf(text: string, name: string): { body: string; empty: boolean } | null {
+  const s = parse(text).sections.find((x) => x.name === name);
+  return s === undefined ? null : { body: s.body, empty: isFiller(s.body) };
+}
+
+/**
  * How many open questions the spec lists: the top-level list items of its "## Open questions" section (a plain
  * paragraph counts as one); 0 when the section is missing or says None/N/A (the documentation standard's emptiness rule).
  */

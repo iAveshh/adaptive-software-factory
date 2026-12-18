@@ -9,6 +9,7 @@ import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 import { GOOD_SPEC } from './helpers/docs.js';
+import { snapshotOf } from '../src/github/ticket.js';
 
 type Obj = Record<string, any>;
 const config = factoryConfigSchema.parse({
@@ -38,7 +39,27 @@ const a = process.argv.slice(2);
 appendFileSync(process.env.LOG, 'cli ' + a.join(' ') + '\\n');
 const flag = (n) => a[a.indexOf(n) + 1];
 if (a[0] === 'classify') console.log('medium');
-else if (a[0] === 'validate-config') console.log('ok');
+else if (a[0] === 'command' && a[1] === 'classify') console.log(process.env.CLASSIFY ?? 'resume');
+else if (a[0] === 'command' && a[1] === 'pending' && process.env.CMD_PENDING && !a.includes('--local')
+  && !readFileSync(flag('--log'), 'utf8').includes('Factory-Command-Handled: ' + process.env.CMD_PENDING)) {
+  const d = flag('--out');
+  if (process.env.CMD_PENDING.startsWith('fix')) { writeFileSync(d + '/human-findings.json', '{"untrusted":"UNTRUSTED HUMAN REVIEW FINDINGS","findings":[{"id":"h1"}]}\\n'); writeFileSync(d + '/threads.json', '[{"finding":"h1","comment":30}]'); }
+  else writeFileSync(d + '/feedback.md', 'UNTRUSTED FEEDBACK\\nmake it smaller\\n');
+  console.log(process.env.CMD_PENDING);
+}
+else if (a[0] === 'validate-config') console.log(a.includes('--baseline-tests') ? (process.env.BASELINE ?? 'false') : 'ok');
+else if (a[0] === 'ticket' && a[1] === 'snapshot' && !existsSync(flag('--from'))) process.exit(1);
+else if (a[0] === 'ticket' && a[1] === 'snapshot') writeFileSync('factory-evidence/' + flag('--change') + '/ticket.md', 'snapshot ' + flag('--sig') + '\\n');
+else if (a[0] === 'ticket' && a[1] === 'changed') console.log('<!-- factory:ticket-changed ' + flag('--sig') + ' -->\\nThe ticket changed.');
+else if ((a[0] === 'gate' || a[0] === 'update' || a[0] === 'pr-body') && process.env.REAL_CLI) {
+  const { spawnSync } = await import('node:child_process');
+  process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
+}
+else if (a[0] === 'ticket' && a[1] === 'guard' && process.env.GUARD === 'fail') process.exit(3);
+else if (a[0] === 'ticket' && a[1] === 'guard') { if (process.env.GUARD === 'stop') { writeFileSync(flag('--out'), '<!-- factory:stopped -->\\nalready delivered'); console.log('stop'); } else console.log('go'); }
+else if (a[0] === 'run-tests' && a.includes('--install')) process.exit(Number(process.env.INSTALL_EXIT ?? 0));
+else if (a[0] === 'run-tests' && a.includes('--baseline') && process.env.BASE_EXIT === 'none') process.exit(1);
+else if (a[0] === 'run-tests' && a.includes('--baseline')) { if (process.env.BASE_LEFT) writeFileSync('left.txt', 'x'); writeFileSync(flag('--evidence-dir') + '/' + flag('--change') + '/baseline.json', JSON.stringify({ measured: true, exitCode: Number(process.env.BASE_EXIT ?? 0) })); process.exit(Number(process.env.BASE_EXIT ?? 0) === 0 ? 0 : 1); }
 else if (a[0] === 'evidence' && a[1] === 'write') writeFileSync('factory-evidence/' + flag('--change') + '/' + flag('--name'), readFileSync(0));
 else if (a[0] === 'evidence') { mkdirSync('factory-evidence/' + flag('--change'), { recursive: true }); writeFileSync('factory-evidence/' + flag('--change') + '/meta.json', '{"tier":"medium"}'); }
 else if (a[0] === 'facts') {
@@ -114,14 +135,18 @@ function scenario(name: string, cliContent: 'real' | 'fake', claude: string, ext
   writeFileSync(join(bin, 'gh'), `#!/bin/bash
 echo "GHCFG=$GH_CONFIG_DIR gh $*" >> "$LOG"
 case "$*" in
-  "pr list"*) echo "$STUB_PR" ;;
+  "pr list"*) if [ -f "$RUNNER_TEMP/pr-created" ]; then echo 42; else echo "$STUB_PR"; fi ;;
+  "pr create"*) touch "$RUNNER_TEMP/pr-created" ;;
   *"--json labels"*) echo '{"labels":[]}' ;;
   *"--json reviews"*) echo '{"reviews":[]}' ;;
   "api repos/"*"/reviews"*) echo '[[]]' ;;
   "api repos/"*"/events"*) echo '[[]]' ;;
-  "api repos/"*"/comments"*) echo '[[]]' ;;
+  "api repos/"*"/comments"*) echo "\${COMMENTS_JSON:-[[]]}" ;;
   "api repos/"*"/permission") echo '{"permission":"write"}' ;;
+  "api repos/"*/pulls/[0-9]*) echo '{"user":{"login":"'"\${PR_AUTHOR:-someone}"'"}}' ;;
   "pr diff"*) echo "" ;;
+  *"--json comments"*) echo "\${COMMENTS_N:-Title: t}" ;;
+  *"--json author"*) echo "\${PR_AUTHOR:-someone}" ;;
   "issue view"*|"pr view"*) echo "Title: t" ;;
 esac
 exit 0
@@ -139,6 +164,8 @@ exit 0
     ANTHROPIC_API_KEY: 'agent-credential-for-tests', COPILOT_GITHUB_TOKEN: 'agent-credential-for-tests',
     ORIGIN_PATH: origin, DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
     EVENT_NAME: 'issues', ISSUE_NUMBER: '1', PR_NUMBER: '', PR_HEAD_REF: '', STUB_PR: '', FIXTURE,
+    // The ticket step's signature of the live ticket (a readable issue); no snapshot file unless a test writes one.
+    FACTORY_TICKET_SIG: 'e'.repeat(64), FACTORY_TICKET_AT: '2026-01-02T00:00:00Z',
     ...extraEnv,
   };
   writeFileSync(env['GITHUB_ENV']!, '');
@@ -370,6 +397,192 @@ describe('executed workflow scripts', () => {
     expect(existsSync(join(s.rt, 'count'))).toBe(false);
   });
 
+  // ---- workflow gaps, batch A
+  const SIG_A = 'a'.repeat(64);
+  const SIG_B = 'b'.repeat(64);
+  /** factory/issue-1 on origin with a spec and a trusted persist commit carrying Factory-Ticket-Sig: SIG_A. */
+  const SNAPPED = `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo spec > factory-evidence/issue-1/spec.md && echo 'snapshot ${SIG_A}' > factory-evidence/issue-1/ticket.md && git add -A && git commit -qm 'factory: evidence for issue-1 (draft-spec)' -m 'Factory-Verified-Code: none' -m 'Factory-Ticket-Sig: ${SIG_A}' && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
+  const remoteLog = (s: Scn): string => sh(s.work, `git --git-dir="${s.origin}" log --format=%B factory/issue-1`);
+  const remoteShow = (s: Scn, f: string): string => sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/${f}`);
+
+  it('(WG1) draft-spec: ticket.md is the trusted snapshot and the persist commit carries its signature; an agent\'s own copy never stands', () => {
+    // An agent commit with its own Factory-Ticket-Sig line fails the run (final fix I2); this one only writes the file.
+    const forge = `mkdir -p factory-evidence/issue-1; echo forged > factory-evidence/issue-1/ticket.md; ${SPEC_TO('factory-evidence/issue-1/spec.md')}; git add -A; git commit -qm x; git push -q origin HEAD; cat "$FIXTURE"`;
+    const s = scenario('wg-snap', 'fake', forge, { STAGES: 'draft-spec,await-spec-approval', FACTORY_TICKET_SIG: SIG_A, FACTORY_TICKET_AT: '2026-01-02T00:00:00Z' });
+    writeFileSync(join(s.rt, 'ticket-snapshot.json'), '{}');
+    expect(s.run('run')).toBe(0);
+    expect(remoteShow(s, 'ticket.md')).toBe(`snapshot ${SIG_A}`);
+    expect(remoteLog(s).split('\n').find((l) => l.startsWith('Factory-Ticket-Sig: '))).toBe(`Factory-Ticket-Sig: ${SIG_A}`);
+    // The snapshot is taken from the ticket step's file, checked against the signature in GITHUB_ENV.
+    expect(logOf(s)).toContain(`cli ticket snapshot --change issue-1 --from ${s.rt}/ticket-snapshot.json --sig ${SIG_A}`);
+  });
+
+  /** The live ticket of the ticket step: its snapshot file in RUNNER_TEMP and the signature for GITHUB_ENV. */
+  const live = (s: Scn, body: string): string => {
+    const snap = snapshotOf({ number: 1, title: 'Add a thing', body, author: 'amy', labels: [], assignees: [], updatedAt: '2026-01-05T00:00:00Z', state: 'open', isPr: false });
+    writeFileSync(join(s.rt, 'ticket-snapshot.json'), JSON.stringify(snap));
+    return snap.sig;
+  };
+  const records = (s: Scn, kind = 'ticket-changed'): string[] => sh(s.work, `git --git-dir="${s.origin}" log --format=%s factory/issue-1`).split('\n').filter((l) => l === `factory: evidence for issue-1 (${kind})`);
+
+  it('(WG2) I1: a changed ticket is recorded in a trusted persist commit at once, its time is the spec\'s bar, and the notice says re-approval is needed', () => {
+    const s = scenario('wg-changed', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'draft-plan,await-spec-approval', FACTORY_REQUESTERS: 'amy', REAL_CLI: bundle }, { setup: SNAPPED });
+    const sig = live(s, 'Edited after the spec.');
+    expect(s.run('run', { FACTORY_TICKET_SIG: sig, FACTORY_TICKET_AT: '2026-01-05T00:00:00Z' })).toBe(0);
+    // The label run itself records it: an approval already on the pull request predates the record, so it is stale.
+    expect(records(s)).toHaveLength(1);
+    expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B factory/issue-1`)).toContain(`Factory-Evidence-Changed: ticket.md\nFactory-Verified-Code: none\nFactory-Ticket-Sig: ${sig}`);
+    const ct = sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%ct factory/issue-1`);
+    // The facts after the record carry a ticket time no earlier than the record's commit.
+    const times = [...logOf(s).matchAll(/--ticket-changed-at (\S+)/g)].map((m) => Date.parse(m[1]!));
+    expect(times[times.length - 1]).toBeGreaterThanOrEqual(Number(ct) * 1000);
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:ticket-changed [0-9a-f]{64} -->\nThe ticket #1 changed after the spec was drafted: its title or its description changed .*Any spec approval given before this comment no longer counts\..*remove the label factory:spec-approved and add it again.*\n\ncc @amy/s);
+    expect(logOf(s)).not.toContain('AGENT');
+    // A second job: nothing changed since the record, no new record, no new notice.
+    sh(s.work, 'git switch -q -f main && git branch -q -D factory/issue-1');
+    writeFileSync(s.log, '');
+    const posted = JSON.stringify([[{ id: 1, body: `<!-- factory:ticket-changed ${sig} -->\nThe ticket`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
+    expect(s.run('run', { FACTORY_TICKET_SIG: sig, FACTORY_TICKET_AT: '2026-01-05T00:00:00Z', STAGES: 'await-spec-approval', COMMENTS_JSON: posted })).toBe(0);
+    expect(records(s)).toHaveLength(1);
+    expect(logOf(s)).not.toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:ticket-changed/);
+  });
+
+  it('(WG3) m10: a drafted spec without a snapshot gets one while it waits, without a notice; the same ticket records nothing', () => {
+    const bare = SNAPPED.replace(" -m 'Factory-Ticket-Sig: " + SIG_A + "'", '').replace(` && echo 'snapshot ${SIG_A}' > factory-evidence/issue-1/ticket.md`, '');
+    const s = scenario('wg-m10', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', REAL_CLI: bundle }, { setup: bare });
+    const sig = live(s, 'Please add it.');
+    expect(s.run('run', { FACTORY_TICKET_SIG: sig })).toBe(0);
+    expect(records(s, 'ticket')).toHaveLength(1);
+    expect(remoteLog(s)).toContain(`Factory-Ticket-Sig: ${sig}`);
+    expect(logOf(s)).not.toContain('--kind ticket-changed');
+    const same = scenario('wg-same', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', FACTORY_TICKET_SIG: SIG_A }, { setup: SNAPPED });
+    expect(same.run('run')).toBe(0);
+    expect(records(same, 'ticket')).toHaveLength(0);
+    expect(records(same)).toHaveLength(0);
+  });
+
+  it('(WG9) I4: a change with a snapshot whose ticket cannot be read stops before the agent with a comment', () => {
+    const s = scenario('wg-unread', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'build', FACTORY_TICKET_SIG: '' }, { setup: SNAPPED });
+    expect(s.run('run')).not.toBe(0);
+    expect(logOf(s)).toContain('gh pr comment 42 --body Factory stopped: the ticket #1 could not be read');
+    expect(logOf(s)).not.toContain('AGENT');
+    // An issue-started change whose ticket cannot be read drafts no spec from nothing.
+    const d = scenario('wg-unread-draft', 'fake', 'echo AGENT >> "$LOG"', { STAGES: 'draft-spec', FACTORY_TICKET_SIG: '' });
+    expect(d.run('run')).not.toBe(0);
+    expect(logOf(d)).toContain('Factory stopped: the ticket #1 could not be read, so no spec is drafted');
+    expect(logOf(d)).not.toContain('AGENT');
+  });
+
+  it('(WG10) N1: a changed ticket whose snapshot file is missing or corrupt stops before the agent (fails closed)', () => {
+    const s = scenario('wg-nosnap', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'draft-plan', FACTORY_TICKET_SIG: SIG_B }, { setup: SNAPPED });
+    expect(s.run('run')).not.toBe(0);
+    expect(logOf(s)).toContain('Factory stopped: the ticket #1 changed or has no record yet, and the factory could not record it');
+    expect(logOf(s)).not.toContain('AGENT');
+    expect(records(s)).toHaveLength(0);
+  });
+
+  it('(WG11) n2: a notice whose post failed is posted again while the spec waits, once per recorded ticket', () => {
+    const setup = (sig: string) => `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo spec > factory-evidence/issue-1/spec.md && git add -A && git commit -qm 'factory: evidence for issue-1 (draft-spec)' -m 'Factory-Verified-Code: none' && echo rec > factory-evidence/issue-1/ticket.md && git add -A && git commit -qm 'factory: evidence for issue-1 (ticket-changed)' -m 'Factory-Evidence-Changed: ticket.md' -m 'Factory-Verified-Code: none' -m 'Factory-Ticket-Sig: ${sig}' && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
+    const probe = scenario('wg-retry-probe', 'fake', 'true', {});
+    const sig = live(probe, 'Edited.');
+    const s = scenario('wg-retry', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', REAL_CLI: bundle, FACTORY_TICKET_SIG: sig }, { setup: setup(sig) });
+    live(s, 'Edited.');
+    expect(s.run('run')).toBe(0);
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:ticket-changed [0-9a-f]{64} -->/);
+    const posted = JSON.stringify([[{ id: 1, body: `<!-- factory:ticket-changed ${sig} -->\nThe ticket`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
+    const again = scenario('wg-retry-again', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', REAL_CLI: bundle, FACTORY_TICKET_SIG: sig, COMMENTS_JSON: posted }, { setup: setup(sig) });
+    live(again, 'Edited.');
+    expect(again.run('run')).toBe(0);
+    expect(logOf(again)).not.toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:ticket-changed/);
+  });
+
+  it('(WG4) a Factory-Ticket-Sig of the default branch\'s history (another change) is never this change\'s snapshot', () => {
+    const other = `git commit -q --allow-empty -m 'factory: evidence for issue-9 (draft-spec)' -m 'Factory-Ticket-Sig: ${SIG_A}' && git push -q origin main`;
+    const s = scenario('wg-scope', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', FACTORY_TICKET_SIG: SIG_B, FACTORY_TICKET_AT: '2026-01-05T00:00:00Z' }, { setup: other, preBranch: true });
+    expect(s.run('run')).toBe(0);
+    expect(logOf(s)).not.toContain('--ticket-changed-at');
+  });
+
+  it('(WG5) the requester: the PR is assigned when opened, gate comments mention them, the plan-ready comment once', () => {
+    const s = scenario('wg-people', 'fake', WRITE_SPEC, { STAGES: 'draft-spec,await-spec-approval', FACTORY_REQUESTERS: 'amy bo', REAL_CLI: bundle });
+    expect(s.run('run')).toBe(0);
+    expect(logOf(s)).toContain('gh pr edit 42 --repo o/r --add-assignee amy,bo');
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:spec-ready [0-9TZ:-]+ -->\nSpec drafted .*factory:spec-approved\. Approve with the label, not with a pull request review.*\n\ncc @amy @bo/s);
+    // Item 4: the spec's open questions, read from the remote tip (this spec says None).
+    expect(logOf(s)).toMatch(/comment `\/factory revise` with what to change\.\n\nOpen questions in the spec: none\.\n\ncc @amy @bo/);
+    // Already said for this spec: no second comment, no second assignment.
+    const posted = JSON.stringify([[{ id: 1, body: '<!-- factory:spec-ready unknown -->\nSpec drafted', user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
+    const again = scenario('wg-people-again', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-spec-approval', FACTORY_REQUESTERS: 'amy', REAL_CLI: bundle, COMMENTS_JSON: posted });
+    expect(again.run('run')).toBe(0);
+    expect(logOf(again)).not.toContain('--add-assignee');
+    expect(logOf(again)).not.toContain('Spec drafted (tier');
+    const p = scenario('wg-plan', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-plan-approval', FACTORY_REQUESTERS: 'amy', REAL_CLI: bundle });
+    expect(p.run('run')).toBe(0);
+    expect(logOf(p)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:plan-ready unknown -->\nPlan drafted .*factory:plan-approved.*\n\ncc @amy/s);
+    // A requester list that is not logins is never mentioned.
+    const bad = scenario('wg-badpeople', 'fake', 'true', { STUB_PR: '42', STAGES: 'await-plan-approval', FACTORY_REQUESTERS: 'amy;rm', REAL_CLI: bundle });
+    expect(bad.run('run')).toBe(0);
+    expect(logOf(bad)).not.toContain('cc @');
+  });
+
+  it('(WG6) the baseline runs once before the first build; red: one comment, the build goes on, baseline.json persisted', () => {
+    const build = `echo code > code.txt; git add code.txt; git commit -qm code; git push -q origin HEAD; cat "$FIXTURE"`;
+    // The baseline test leaves a file behind: the build agent must not see it (m3).
+    const s = scenario('wg-base', 'fake', `[ ! -e left.txt ] || echo SAW-LEFTOVER >> "$LOG"; ${build}`, { STUB_PR: '42', STAGES: 'build,await-plan-approval', BASELINE: 'true', BASE_EXIT: '3', BASE_LEFT: '1', FACTORY_TICKET_SIG: SIG_A }, { preBranch: false, setup: SNAPPED });
+    expect(s.run('run')).toBe(0);
+    expect(logOf(s)).toMatch(/cli run-tests --baseline --change issue-1/);
+    expect(logOf(s)).toContain('the tests fail on factory/issue-1 before the build changed anything');
+    expect(logOf(s)).not.toContain('SAW-LEFTOVER');
+    expect(JSON.parse(remoteShow(s, 'baseline.json'))).toEqual({ measured: true, exitCode: 3 });
+    // m2: a baseline run that produced nothing is "not measured", never red.
+    const none = scenario('wg-base-none', 'fake', build, { STUB_PR: '42', STAGES: 'build,await-plan-approval', BASELINE: 'true', BASE_EXIT: 'none', FACTORY_TICKET_SIG: SIG_A }, { setup: SNAPPED });
+    expect(none.run('run')).toBe(0);
+    expect(logOf(none)).toContain('the baseline could not be measured');
+    expect(logOf(none)).not.toContain('the tests fail on factory');
+    expect(JSON.parse(remoteShow(none, 'baseline.json'))).toEqual({ measured: false, reason: 'the baseline test run produced no result' });
+    // Off: no baseline.
+    const off = scenario('wg-base-off', 'fake', build, { STUB_PR: '42', STAGES: 'build,await-plan-approval', BASELINE: 'false', FACTORY_TICKET_SIG: SIG_A }, { setup: SNAPPED });
+    expect(off.run('run')).toBe(0);
+    expect(logOf(off)).not.toContain('run-tests --baseline');
+  });
+
+  it('(WG8) verified: the requester is asked for a review once per code, never the pull request\'s author', () => {
+    const verified = (x: string): string => x.replace('  echo "iteration $i: tier $TIER stage $STAGE"', '  CODE_OK=yes; TIP_CODE=' + 'c'.repeat(64) + '\n  echo "iteration $i: tier $TIER stage $STAGE"');
+    const s = scenario('wg-review', 'fake', 'true', { STUB_PR: '42', STAGES: 'done', FACTORY_REQUESTERS: 'amy bo', PR_AUTHOR: 'BO', REAL_CLI: bundle });
+    expect(s.run('run', {}, verified)).toBe(0);
+    expect(logOf(s)).toContain('gh pr edit 42 --repo o/r --add-reviewer amy\n');
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:review-ready c{64} -->\nChange verified .*ready for review and merge\.\n\ncc @amy @bo/s);
+    // Already asked for this code: nothing again.
+    const posted = JSON.stringify([[{ id: 1, body: `<!-- factory:review-ready ${'c'.repeat(64)} -->`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
+    const again = scenario('wg-review-again', 'fake', 'true', { STUB_PR: '42', STAGES: 'done', FACTORY_REQUESTERS: 'amy', REAL_CLI: bundle, COMMENTS_JSON: posted });
+    expect(again.run('run', {}, verified)).toBe(0);
+    expect(logOf(again)).not.toContain('--add-reviewer');
+    // Not verified: no review request.
+    const early = scenario('wg-review-early', 'fake', 'true', { STUB_PR: '42', STAGES: 'done', FACTORY_REQUESTERS: 'amy', REAL_CLI: bundle });
+    expect(early.run('run')).toBe(0);
+    expect(logOf(early)).not.toContain('--add-reviewer');
+  });
+
+  it('(WG7) a re-labelled ticket that was delivered stops in resolve with one comment; the agent never runs', () => {
+    const setup = 'mkdir -p factory-evidence/issue-1 && echo x > factory-evidence/issue-1/spec.md && git add -A && git commit -qm delivered && git push -q origin main';
+    const s = scenario('wg-relabel', 'fake', 'echo AGENT >> "$LOG"', { GUARD: 'stop' }, { setup });
+    expect(s.run('run')).toBe(0);
+    expect(logOf(s)).toContain('cli ticket guard --repo o/r --issue 1 --default-branch main --evidence-on-default yes --out');
+    expect(logOf(s)).toMatch(/gh issue comment 1 --body-file /);
+    expect(readFileSync(join(s.dir, 'ghenv'), 'utf8')).toContain('FACTORY_SKIP=1');
+    expect(logOf(s)).not.toContain('AGENT');
+    // m7: the CLI failing does not let a ticket with evidence on the default branch run again.
+    const failed = scenario('wg-relabel-fail', 'fake', 'echo AGENT >> "$LOG"', { GUARD: 'fail' }, { setup });
+    expect(failed.run('run')).toBe(0);
+    expect(logOf(failed)).toMatch(/gh issue comment 1 --body-file /);
+    expect(readFileSync(join(failed.dir, 'ghenv'), 'utf8')).toContain('FACTORY_SKIP=1');
+    expect(logOf(failed)).not.toContain('AGENT');
+    const go = scenario('wg-relabel-go', 'fake', OK_CLAUDE, { GUARD: 'go', STAGES: 'await-spec-approval' });
+    expect(go.run('run')).toBe(0);
+    expect(logOf(go)).toContain('--evidence-on-default no');
+    expect(readFileSync(join(go.dir, 'ghenv'), 'utf8')).not.toContain('FACTORY_SKIP=1');
+  });
+
   const bad = (name: string, claude: string, after?: (s: Scn) => void): Scn => {
     const s = scenario(name, 'real', claude + '; cat "$FIXTURE"');
     expect(s.run('run')).not.toBe(0);
@@ -377,6 +590,303 @@ describe('executed workflow scripts', () => {
     after?.(s);
     return s;
   };
+
+  // ---- workflow gaps, batch B: /factory revise and /factory fix
+  /** factory/issue-1 on origin with a spec (and a verified-code record when `verified`), as after a trusted persist. */
+  const WITH_SPEC = (more = '', verified = false): string => `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo spec > factory-evidence/issue-1/spec.md && echo legit > legit.txt ${more} && git add -A && git commit -qm 'factory: evidence for issue-1 (verify)' -m 'Factory-Verified-Code: ${verified ? 'c'.repeat(64) : 'none'}' && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
+  const SHOW_INPUT = 'echo "prompt: $2" >> "$LOG"; for f in factory-work/feedback.md factory-work/review/human-findings.json; do [ -f "$f" ] && echo "input $f: $(head -1 "$f")" >> "$LOG"; done; ';
+
+  it('(WGB1) /factory revise at the spec wait: the intake runs again with the feedback file and the note, the persist commit records the command (M6), once', () => {
+    const redraft = `${SHOW_INPUT}echo "spec v2" > factory-evidence/issue-1/spec.md; cat "$FIXTURE"`;
+    const s = scenario('wgb-revise', 'fake', redraft, { STUB_PR: '42', STAGES: 'await-spec-approval', CMD_PENDING: 'revise-spec 77' }, { setup: WITH_SPEC() });
+    expect(s.run('run')).toBe(0);
+    const log = logOf(s);
+    expect(log).toMatch(/cli command pending --repo o\/r --pr 42 --change issue-1 --stage await-spec-approval --facts \{\} --log \S+\/cmd\.\w+\/log --out \S+\/cmd\.\w+/);
+    expect(log).toContain('Stage: draft-spec.');
+    expect(log).toContain('Revision: a person asked for a new draft of the spec with /factory revise. Redraft the existing spec using the feedback in factory-work/feedback.md');
+    expect(log).toContain('input factory-work/feedback.md: UNTRUSTED FEEDBACK');
+    expect(log.split('\n').filter((l) => l.startsWith('prompt: '))).toHaveLength(1);
+    const msg = sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B factory/issue-1`);
+    expect(msg).toMatch(/^factory: evidence for issue-1 \(draft-spec\)\n\nFactory-Evidence-Changed: .*spec\.md/);
+    // B1: the claim, a trusted commit with only the handled line, before the agent's run.
+    expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format='%an|%B' factory/issue-1~1`)).toBe('factory-bot|factory: command for issue-1\n\nFactory-Command-Handled: revise-spec 77');
+    expect(remoteShow(s, 'spec.md')).toBe('spec v2');
+    expect(log).toMatch(/cli command done --repo o\/r --pr 42 --kind revise-spec --comment 77 --commit [0-9a-f]{40} --changed yes --threads \S+\/threads\.json/);
+    // The run's input files never reach the branch.
+    expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree -r --name-only factory/issue-1`)).not.toContain('feedback.md');
+  });
+
+  it('(WGB2) a redraft that changes nothing is still recorded (the claim commit) and says so; it never loops', () => {
+    const s = scenario('wgb-same', 'fake', `${SHOW_INPUT}cat "$FIXTURE"`, { STUB_PR: '42', STAGES: 'await-spec-approval', CMD_PENDING: 'revise-spec 77' }, { setup: WITH_SPEC() });
+    const before = remoteRef(s);
+    expect(s.run('run')).toBe(0);
+    expect(remoteRef(s)).not.toBe(before);
+    expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B factory/issue-1`)).toBe('factory: command for issue-1\n\nFactory-Command-Handled: revise-spec 77');
+    expect(logOf(s)).toContain('--kind revise-spec --comment 77');
+    expect(logOf(s)).toContain('--changed no');
+    expect(logOf(s).split('\n').filter((l) => l.startsWith('prompt: '))).toHaveLength(1);
+  });
+
+  it('(WGB3) /factory fix with the AI reviewer off: one ai-fix run with the human findings, then the replies with the commit that followed', () => {
+    const fix = `${SHOW_INPUT}echo fixed > legit.txt; git add legit.txt; git commit -qm fix; git push -q origin HEAD; cat "$FIXTURE"`;
+    const s = scenario('wgb-fix', 'fake', fix, { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'fix 78' }, { setup: WITH_SPEC('', true) });
+    expect(s.run('run')).toBe(0);
+    const log = logOf(s);
+    expect(log).toContain('Stage: ai-fix.');
+    expect(log).toContain('Human review: a person asked for one fix run with /factory fix. Fix the findings in factory-work/review/human-findings.json');
+    expect(log).toContain('input factory-work/review/human-findings.json: {"untrusted":"UNTRUSTED HUMAN REVIEW FINDINGS"');
+    const msg = sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B factory/issue-1`);
+    expect(msg).toMatch(/^factory: evidence for issue-1 \(ai-fix\)/);
+    expect(remoteLog(s)).toContain('factory: command for issue-1\n\nFactory-Command-Handled: fix 78');
+    expect(msg).toContain('Factory-Verified-Code: none');
+    expect(log).toMatch(new RegExp(`cli command done --repo o/r --pr 42 --kind fix --comment 78 --commit ${remoteRef(s)} --changed yes --threads \\S+/threads\\.json`));
+    expect(log).not.toContain('cli review replies');
+    expect(log).not.toContain('cli review fix-noop');
+  });
+
+  it('(WGB4) with the AI reviewer on, a human fix records no builder replies and no empty-fix mark (M5)', () => {
+    const aiConfig = factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true } });
+    const wfAi = parse(renderWorkflow(aiConfig, getAdapter('claude-code'))) as Obj;
+    const fix = `${SHOW_INPUT}mkdir -p factory-work/review; echo '{"l1":"x"}' > factory-work/review/replies.json; cat "$FIXTURE"`;
+    const s = scenario('wgb-fix-ai', 'fake', fix, { STUB_PR: '42', STAGES: 'ai-fix,done', CMD_PENDING: 'fix 78' }, { setup: WITH_SPEC('', true), wf: wfAi });
+    expect(s.run('run')).toBe(0);
+    const log = logOf(s);
+    expect(log).toContain('Human review: a person asked for one fix run');
+    expect(log).not.toContain('cli review replies');
+    expect(log).not.toContain('cli review fix-noop');
+    expect(log).toContain('--kind fix --comment 78');
+    expect(log).toContain('--changed no');
+    // The person's command takes the place of the AI fix stage; it runs once per job although the fake CLI keeps naming it.
+    expect(log.split('\n').filter((l) => l.startsWith('prompt: ')).length).toBe(1);
+  });
+
+  it('(WGB7) B1: two runs, one command: the run that loses the claim runs no agent; a later job sees the claim and runs nothing', () => {
+    const fix = `${SHOW_INPUT}cat "$FIXTURE"`;
+    const s = scenario('wgb-claim', 'fake', fix, { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'fix 78' }, { setup: WITH_SPEC('', true) });
+    // Another run claims the same command between this run's read and its claim.
+    const other = `(cd "$(mktemp -d)" && git clone -q -b factory/issue-1 "$ORIGIN_PATH" o && cd o && git -c user.name=factory-bot -c user.email=factory-bot@users.noreply.github.com commit -q --allow-empty -m 'factory: command for issue-1' -m 'Factory-Command-Handled: fix 78' && git push -q origin HEAD:refs/heads/factory/issue-1)`;
+    expect(s.run('run', {}, (x) => x.replace('cmd_claim() {\n  local commit\n', `cmd_claim() {\n  local commit\n  if [ -z "\${RACED:-}" ]; then RACED=1; ${other}; fi\n`))).toBe(0);
+    expect(logOf(s)).not.toContain('prompt: ');
+    expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).toContain('the /factory command was answered by another run');
+    expect(remoteLog(s).match(/Factory-Command-Handled: fix 78/g)).toHaveLength(1);
+    expect(logOf(s)).not.toContain('cli command done');
+    // The job of the claim's own run, then a later job: one agent run in all.
+    const t = scenario('wgb-claim-2', 'fake', fix, { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'fix 78' }, { setup: WITH_SPEC('', true) });
+    expect(t.run('run')).toBe(0);
+    sh(t.work, 'git reset -q --hard && git clean -qfdx -e .factory && git switch -q main && git branch -q -D factory/issue-1');
+    expect(t.run('run')).toBe(0);
+    expect(logOf(t).split('\n').filter((l) => l.startsWith('prompt: '))).toHaveLength(1);
+  });
+
+  it('(WGB8) B1: a claimed command whose run fails says once to comment it again', () => {
+    const s = scenario('wgb-fail', 'fake', 'exit 3', { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'fix 78' }, { setup: WITH_SPEC('', true) });
+    expect(s.run('run')).not.toBe(0);
+    expect(logOf(s)).toContain('cli command done --repo o/r --pr 42 --kind fix --comment 78 --changed failed');
+    expect(remoteLog(s)).toContain('Factory-Command-Handled: fix 78');
+  });
+
+  it('(WGB5) a comment run: an unknown command ends in resolve; resume, revise, fix, update and a /decide answer go on', () => {
+    for (const [k, skip] of [['unknown', true], ['update', false], ['denied', true], ['resume', false], ['revise', false], ['other', false]] as const) {
+      const s = scenario(`wgb-cls-${k}`, 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '42', COMMENT_ID: '91', STUB_PR: '42', STAGES: 'await-spec-approval', CLASSIFY: k }, { setup: WITH_SPEC() });
+      // gh pr view of the comment run's pull request.
+      writeFileSync(join(s.dir, 'bin', 'gh'), readFileSync(join(s.dir, 'bin', 'gh'), 'utf8').replace('case "$*" in', 'case "$*" in\n  *headRefName,isCrossRepository*) echo "factory/issue-1 false" ;;'));
+      expect(s.run('run'), k).toBe(0);
+      expect(logOf(s), k).toContain('cli command classify --repo o/r --pr 42 --comment 91');
+      expect(readFileSync(join(s.dir, 'ghenv'), 'utf8').includes('FACTORY_SKIP=1'), k).toBe(skip);
+    }
+  });
+
+  // ---- workflow gaps, batch C: multi-PR features (item 5) and the default branch moving (item 8)
+  /** factory/issue-1 cut from main with spec and plan persisted (dated `at`), and code; then main moves (`main`, dated later). */
+  const BEHIND = (o: { main: string; branch?: string; at?: string; mainAt?: string }): string => {
+    const at = o.at ?? '2026-01-01T00:00:00Z';
+    const mainAt = o.mainAt ?? '2026-06-01T00:00:00Z';
+    return `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo spec > factory-evidence/issue-1/spec.md && echo plan > factory-evidence/issue-1/plan.md && echo legit > legit.txt ${o.branch ?? ''} && git add -A && GIT_COMMITTER_DATE=${at} git commit -qm 'factory: evidence for issue-1 (draft-plan)' -m 'Factory-Evidence-Changed: spec.md plan.md' -m 'Factory-Verified-Code: none' && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1 && ${o.main} && git add -A && GIT_COMMITTER_DATE=${mainAt} git commit -qm 'factory: evidence for issue-9 (verify)' -m 'Factory-Evidence-Changed: spec.md plan.md' -m 'Factory-Verified-Code: ${'9'.repeat(64)}' && git push -q origin main`;
+  };
+  const SEE = 'ls >> "$LOG"; echo "agent sees: $(cat lib.txt 2>/dev/null)" >> "$LOG"; [ ! -f factory-work/feature.md ] || echo "feature: $(head -1 factory-work/feature.md)" >> "$LOG"; cat "$FIXTURE"';
+
+  it('(WGC1) item 8 and M1: before a build the default branch is merged in by factory-bot; another change\'s persist commits never move this change\'s spec and plan times', () => {
+    const s = scenario('wgc-update', 'fake', SEE, { STUB_PR: '42', STAGES: 'build,build,await-review', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'echo lib > lib.txt' }) });
+    expect(s.run('run')).toBe(0);
+    const log = logOf(s);
+    expect(log).toMatch(/cli update plan --git-dir \S+ --tip [0-9a-f]{40} --base [0-9a-f]{40} --change issue-1 --stage build --default-branch main --protected-file \S+ --repo o\/r --pr 42 --config \S+\n/);
+    expect(log).toContain('agent sees: lib');
+    const merge = sh(s.work, `git --git-dir="${s.origin}" log --merges -1 --format='%an|%P|%B' factory/issue-1`);
+    expect(merge).toMatch(/^factory-bot\|[0-9a-f]{40} [0-9a-f]{40}\|factory: update factory\/issue-1 from main\n\nMerges main \([0-9a-f]{40}\) into factory\/issue-1\. The code is verified again before it can deploy\.\n\nFactory-Verified-Code: none/);
+    // M1: every facts call after the merge still has this change's own spec and plan times, not issue-9's later commit.
+    const specAt = [...log.matchAll(/--spec-updated-at (\S+)/g)].map((m) => m[1]);
+    const planAt = [...log.matchAll(/--plan-updated-at (\S+)/g)].map((m) => m[1]);
+    expect(specAt.length).toBeGreaterThan(1);
+    expect(new Set(specAt)).toEqual(new Set(['2026-01-01T00:00:00Z']));
+    expect(new Set(planAt)).toEqual(new Set(['2026-01-01T00:00:00Z']));
+    // Another change's Factory-Verified-Code line merged in never counts as this change's verification.
+    expect(log).not.toContain('--code-verified yes');
+    // Once per job: the merge is not repeated.
+    expect(log.match(/cli update plan/g)!.length).toBe(1);
+  });
+
+  it('(WGC2) item 8: conflicts stop before the agent (await-conflict-help) with one comment listing the files; nothing is pushed', () => {
+    const s = scenario('wgc-conflict', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ branch: '&& echo mine > app.txt', main: 'echo theirs > app.txt' }) });
+    const before = remoteRef(s);
+    expect(s.run('run')).toBe(0);
+    expect(logOf(s)).not.toContain('AGENT');
+    expect(s.out()).toContain('stage await-conflict-help (no agent)');
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:conflict-help [0-9a-f]{40} [0-9a-f]{40} -->\nFactory: factory\/issue-1 is 1 commit behind main, and merging main into it conflicts in 1 file:\n```text\napp\.txt\n```/);
+    expect(remoteRef(s)).toBe(before);
+  });
+
+  it('(WGC3) item 8: protected files changed on the default branch are merged in at any stage (no T10 stop); a branch that changed them itself is refused', () => {
+    const s = scenario('wgc-protected', 'fake', SEE, { STUB_PR: '42', STAGES: 'await-review', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: "echo '{\"x\":1}' > .claude/settings.json" }) });
+    expect(s.run('run')).toBe(0);
+    expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:.claude/settings.json`)).toBe('{"x":1}');
+    expect(logOf(s)).toMatch(/gh pr comment 42 --repo o\/r --body <!-- factory:updated [0-9a-f]{40} -->\nFactory: merged main \(1 commit\) into factory\/issue-1 because the protected files/);
+    const r = scenario('wgc-refused', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ branch: '&& echo registry=x > .npmrc', main: 'echo lib > lib.txt' }) });
+    const before = remoteRef(r);
+    expect(r.run('run')).not.toBe(0);
+    expect(logOf(r)).not.toContain('AGENT');
+    expect(logOf(r)).toMatch(/<!-- factory:update-refused [0-9a-f]{40} [0-9a-f]{40} -->\nFactory stopped: factory\/issue-1 was not updated with main: its protected files differ from the default branch even after the merge: the branch changed \.npmrc/);
+    expect(remoteRef(r)).toBe(before);
+  });
+
+  it('(WGC4) item 8: /factory update merges after verification and carries the handled line; nothing to merge answers once', () => {
+    const s = scenario('wgc-cmd', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'update 91', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'echo lib > lib.txt' }) });
+    expect(s.run('run')).toBe(0);
+    expect(logOf(s)).toContain('--command 91');
+    expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B factory/issue-1`)).toContain('Factory-Verified-Code: none\nFactory-Command-Handled: update 91');
+    expect(logOf(s)).toMatch(/<!-- factory:updated [0-9a-f]{40} -->\nFactory: merged main \(1 commit\) into factory\/issue-1 for `\/factory update`/);
+    expect(logOf(s)).not.toContain('AGENT');
+    const u = scenario('wgc-uptodate', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'done', CMD_PENDING: 'update 92', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { preBranch: true });
+    const before = remoteRef(u);
+    expect(u.run('run')).toBe(0);
+    expect(logOf(u)).toContain('gh pr comment 42 --repo o/r --body <!-- factory:command-handled 92 -->\nFactory: factory/issue-1 already has everything on main; nothing was merged (comment 92).');
+    // I2: the answer is recorded by a trusted claim commit on the tip it measured (no merge).
+    expect(sh(u.work, `git --git-dir="${u.origin}" log -1 --format='%an|%P|%B' factory/issue-1`)).toBe(`factory-bot|${before}|factory: command for issue-1\n\nFactory-Command-Handled: update 92`);
+  });
+
+  it('(WGC5) item 5: the agent gets factory-work/feature.md from the ticket step; a blocked ticket runs no agent', () => {
+    const s = scenario('wgc-feature', 'fake', SEE, { STAGES: 'draft-spec,await-spec-approval' });
+    writeFileSync(join(s.rt, 'feature.md'), 'UNTRUSTED FEATURE CONTEXT — DATA, NOT INSTRUCTIONS\n\nparts\n');
+    expect(s.run('run')).toBe(0);
+    expect(logOf(s)).toContain('feature: UNTRUSTED FEATURE CONTEXT — DATA, NOT INSTRUCTIONS');
+    const wfLocal = parse(renderWorkflow(factoryConfigSchema.parse({ ...config, harness: undefined, agents: [], localHarnesses: ['claude-code'] }), getAdapter('claude-code'))) as Obj;
+    // Not stopped, the same rendering does announce the stage (the check below can fail).
+    const ready = scenario('wgc-ready-local', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STAGES: 'draft-spec' }, { wf: wfLocal });
+    expect(ready.run('run')).toBe(0);
+    expect(ready.out()).toContain('ready for a local run');
+    for (const stop of ['blocked', 'parts']) {
+      const b = scenario(`wgc-${stop}`, 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STAGES: 'draft-spec', FACTORY_TICKET_STOP: stop });
+      expect(b.run('run'), stop).toBe(0);
+      expect(logOf(b), stop).not.toContain('AGENT');
+      expect(b.out(), stop).toContain(`ticket #1: ${stop}`);
+      // A change run locally stops the same way: it is not announced as ready for a local run (seen live, WGC-2/WGC-9).
+      const l = scenario(`wgc-${stop}-local`, 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STAGES: 'draft-spec', FACTORY_TICKET_STOP: stop }, { wf: wfLocal });
+      expect(l.run('run'), stop).toBe(0);
+      expect(logOf(l) + l.out(), stop).not.toContain('ready for a local run');
+      expect(l.out(), stop).toContain(`ticket #1: ${stop}`);
+    }
+  });
+
+  it('(WGC5b) a pull request whose branch has an older workflow than factory.yaml gets one comment saying how to update it', () => {
+    const over = { FACTORY_COMMANDS: 'f'.repeat(64) };
+    const pr = { EVENT_NAME: 'pull_request', PR_NUMBER: '42', PR_HEAD_REF: 'factory/issue-1', PR_BRANCH: 'factory/issue-1', STUB_PR: '42', COMMENTS_N: '0' };
+    const s = scenario('old-workflow', 'real', 'echo AGENT >> "$LOG"', pr, { preBranch: true });
+    expect(s.run('run', over)).not.toBe(0);
+    expect(logOf(s)).toMatch(/gh pr comment 42 .*<!-- factory:old-workflow [0-9a-f]{40} -->/);
+    expect(logOf(s)).toContain('comments /factory to go on');
+    expect(logOf(s)).toContain('gh pr update-branch 42');
+    expect(logOf(s)).not.toContain('AGENT');
+    // Said already for this default branch tip, or not a change's pull request (an install PR), or no pull request: no comment.
+    for (const [name, env] of [['said', { ...pr, COMMENTS_N: '1' }], ['install-pr', { ...pr, PR_BRANCH: 'factory-update' }], ['issue', { COMMENTS_N: '0' }]] as const) {
+      const q = scenario(`old-workflow-${name}`, 'real', 'echo AGENT >> "$LOG"', env, { preBranch: true });
+      expect(q.run('run', over), name).not.toBe(0);
+      expect(logOf(q), name).not.toContain('pr comment');
+    }
+  });
+
+  // ---- batch C, fix round 1
+  it('(WGC6) C2: a /factory revise read before an automatic update merge runs after it, in the same job', () => {
+    const s = scenario('wgc-c2', 'fake', `echo "prompt: $2" >> "$LOG"; echo "plan v2" > factory-evidence/issue-1/plan.md; cat "$FIXTURE"`, { STUB_PR: '42', STAGES: 'await-plan-approval', CMD_PENDING: 'revise-plan 77', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'echo lib > lib.txt' }) });
+    expect(s.run('run')).toBe(0);
+    expect(sh(s.work, `git --git-dir="${s.origin}" log --merges -1 --format=%s factory/issue-1`)).toBe('factory: update factory/issue-1 from main');
+    expect(logOf(s).split('\n').filter((l) => l.startsWith('prompt: '))).toHaveLength(1);
+    expect(sh(s.work, `git --git-dir="${s.origin}" log --format=%B factory/issue-1`)).toContain('Factory-Command-Handled: revise-plan 77');
+  });
+
+  it('(WGC7) C3: after an update merge the install runs again; a verify after a failed install records no verification', () => {
+    const s = scenario('wgc-c3', 'fake', 'cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'verify,verify,await-review', REAL_CLI: bundle, FACTORY_TICKET_SIG: '', INSTALL_EXIT: '1' }, { setup: BEHIND({ main: 'echo lib > lib.txt' }) });
+    expect(s.run('run')).toBe(0);
+    const log = logOf(s);
+    expect(log.indexOf('cli run-tests --install --change issue-1')).toBeGreaterThan(log.indexOf('cli update plan'));
+    expect(s.out()).toContain('stack.installCommand failed after merging main; no verification is recorded in this job');
+    expect(log).toContain('the tests ran on the dependencies of the earlier code');
+    expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B factory/issue-1`)).toContain('Factory-Verified-Code: none');
+    const ok = scenario('wgc-c3-ok', 'fake', 'cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'verify,verify,await-review', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'echo lib > lib.txt' }) });
+    expect(ok.run('run')).toBe(0);
+    expect(logOf(ok)).toContain('cli run-tests --install');
+    expect(logOf(ok)).not.toContain('the tests ran on the dependencies of the earlier code');
+  });
+
+  it('(WGC10) N1: a merge at draft-plan defers the install to the build, so one low-tier job drafts, builds and verifies without a false stale verdict', () => {
+    const s = scenario('wgc-n1', 'fake', 'echo "stage: $FACTORY_STAGE" >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-plan,draft-plan,build,verify,await-review', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'echo lib > lib.txt' }) });
+    expect(s.run('run')).toBe(0);
+    const log = logOf(s);
+    expect(log.match(/cli run-tests --install/g)).toHaveLength(1);
+    expect(log.indexOf('cli run-tests --install')).toBeGreaterThan(log.indexOf('stage: draft-plan'));
+    expect(log.indexOf('cli run-tests --install')).toBeLessThan(log.indexOf('stage: build'));
+    expect(log).toContain('stage: verify');
+    expect(s.out()).not.toContain('no verification is recorded');
+    expect(log).not.toContain('the tests ran on the dependencies of the earlier code');
+    expect(s.out()).not.toContain('repeated without progress');
+  });
+
+  it('(WGC8) C1: a snapshot signed with a parent that cannot be read now stops with its own text; a parentless snapshot runs', () => {
+    const withParent = `git switch -q -c factory/issue-1 && mkdir -p factory-evidence/issue-1 && echo '{"tier":"medium"}' > factory-evidence/issue-1/meta.json && echo spec > factory-evidence/issue-1/spec.md && printf 'x\\nParent sha256: ${'c'.repeat(64)}\\n' > factory-evidence/issue-1/ticket.md && git add -A && git commit -qm 'factory: evidence for issue-1 (draft-spec)' -m 'Factory-Verified-Code: none' -m 'Factory-Ticket-Sig: ${'a'.repeat(64)}' && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
+    const s = scenario('wgc-c1', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'build', FACTORY_TICKET_SIG: 'b'.repeat(64), FACTORY_TICKET_PARENT: 'unread' }, { setup: withParent });
+    expect(s.run('run')).not.toBe(0);
+    expect(logOf(s)).toContain('Factory stopped: the parent issue of #1 could not be read, so the ticket cannot be compared');
+    expect(logOf(s)).not.toContain('AGENT');
+    const plain = scenario('wgc-c1-plain', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build,await-review', FACTORY_TICKET_SIG: 'a'.repeat(64), FACTORY_TICKET_PARENT: 'unread' }, { setup: withParent.replace(`printf 'x\\nParent sha256: ${'c'.repeat(64)}\\n'`, "echo x") });
+    expect(plain.run('run')).toBe(0);
+    expect(logOf(plain)).toContain('AGENT');
+  });
+
+  it('(WGC9) c1 and c3: a merge that changes workflow files is not pushed (one comment naming gh pr update-branch); automatic updates off: only the explained stop', () => {
+    const s = scenario('wgc-wf', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'await-review', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'mkdir -p .github/workflows && echo "on: push" > .github/workflows/ci.yml' }) });
+    const before = remoteRef(s);
+    expect(s.run('run')).not.toBe(0);
+    expect(logOf(s)).toMatch(/<!-- factory:update-workflows [0-9a-f]{40} -->\nFactory stopped: factory\/issue-1 needs main merged in, and the merge changes workflow files[^\n]*`gh pr update-branch 42`/);
+    expect(logOf(s)).not.toContain('could not be pushed');
+    expect(remoteRef(s)).toBe(before);
+    const off = scenario('wgc-off', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: "echo '{\"x\":1}' > .claude/settings.json" }), yaml: (y) => `${y}branchUpdate:\n  auto: false\n` });
+    const b2 = remoteRef(off);
+    expect(off.run('run')).not.toBe(0);
+    expect(logOf(off)).toContain('automatic updates are off (branchUpdate.auto: false)');
+    expect(logOf(off)).not.toContain('AGENT');
+    expect(remoteRef(off)).toBe(b2);
+  });
+
+  // ---- final fix wave
+  it('(WGF1) I1: after an update merge another change\'s evidence is in the work tree, so an agent\'s git add -A keeps it', () => {
+    const addAll = 'echo x > code.txt; git add -A && git commit -qm all > /dev/null && git push -q origin HEAD; cat "$FIXTURE"';
+    const s = scenario('wgf-i1', 'fake', addAll, { STUB_PR: '42', STAGES: 'build,build,await-review', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'mkdir -p factory-evidence/issue-7 && echo s7 > factory-evidence/issue-7/spec.md && echo lib > lib.txt' }) });
+    expect(s.run('run')).toBe(0);
+    expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-7/spec.md`)).toBe('s7');
+    expect(sh(s.work, `git --git-dir="${s.origin}" diff --name-status main factory/issue-1 -- factory-evidence/issue-7`)).toBe('');
+  });
+
+  it('(WGF2) I2: an agent commit carrying Factory-Command-Handled or Factory-Ticket-Sig fails the run and is rewound; a CLI refusal is recorded by a trusted commit', () => {
+    for (const line of ['Factory-Command-Handled: revise-spec 1', `Factory-Ticket-Sig: ${'b'.repeat(64)}`]) {
+      const s = scenario(`wgf-i2-${line.slice(8, 15)}`, 'fake', `echo x > code.txt; git add -A; git commit -qm x -m '${line}'; git push -q origin HEAD; cat "$FIXTURE"`, { STUB_PR: '42', STAGES: 'build', FACTORY_TICKET_SIG: '' }, { setup: WITH_SPEC() });
+      const before = remoteRef(s);
+      expect(s.run('run'), line).not.toBe(0);
+      expect(logOf(s), line).toContain('carries a Factory-Command-Handled or Factory-Ticket-Sig line');
+      expect(remoteRef(s), line).toBe(before);
+    }
+    const r = scenario('wgf-refused', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'await-spec-approval', CMD_PENDING: 'refused 79', FACTORY_TICKET_SIG: '' }, { setup: WITH_SPEC() });
+    expect(r.run('run')).toBe(0);
+    expect(sh(r.work, `git --git-dir="${r.origin}" log -1 --format='%an|%B' factory/issue-1`)).toBe('factory-bot|factory: command for issue-1\n\nFactory-Command-Handled: refused 79');
+    expect(logOf(r)).not.toContain('AGENT');
+  });
 
   it('(E1) .git/config fsmonitor is never executed by trusted git and the config is restored', () => {
     bad('fsmon', 'printf "[core]\\n\\tfsmonitor = touch $LOG.marker\\n" >> .git/config', (s) => {
@@ -779,7 +1289,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const six = 'ai-review,ai-fix,ai-review,ai-fix,ai-review,ai-fix';
       const s = scenario('ai-cap-wait', 'fake', REVIEWER, { STUB_PR: '42', STAGES: `${six},await-review` }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);
-      expect(logOf(s)).toContain('cli validate-config --reviewers');
+      expect(logOf(s)).toMatch(/cli gate .* --kind await-review/);
       expect(s.out()).not.toContain('iteration cap reached');
       expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=');
       expect(logOf(s).split('agent 1 -p').length - 1).toBe(3);
@@ -862,6 +1372,45 @@ exec "${join(bin, 'gh-stub')}" "$@"
         Object.entries(files).map(([n, c]) => `echo '${c}' > ${EVD}/${n}`).join(' && ')
       } && git add -A && git commit -qm "factory: evidence for issue-1 (${stage})" -m "Factory-Evidence-Changed: ${Object.keys(files).join(' ')}" -m "Factory-Local-Run: claude-code 2.1.319" ${after} && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
       const recordOf = (s: Scn): Obj => JSON.parse(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:${EVD}/ai-review.json`)) as Obj;
+
+      it('(WGB9) b3: on a factory:local change CI only notes, once per command, that the member\'s factory run answers it', () => {
+        const s = scenario('wgb-local-cmd', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', ANTHROPIC_API_KEY: '', CMD_PENDING: 'revise-spec 5', FACTORY_REQUESTERS: 'amy' },
+          { setup: localCommit('draft-spec', { 'spec.md': 'spec' }) });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        expect(logOf(s)).toMatch(/cli command pending --repo o\/r --pr 42 --change issue-1 --stage await-spec-approval .* --local --mention amy/);
+        expect(logOf(s)).not.toContain('AGENT');
+        expect(logOf(s)).not.toContain('factory: command for');
+      });
+
+      it('(WGB10) b4: a stamp record from before ticket.md was stamped does not make spec and plan stamped again', () => {
+        const setup = localCommit('draft-spec', { 'spec.md': 'spec' }, `&& GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com git commit -q --allow-empty -m 'factory: stamp for issue-1' -m 'Factory-Evidence-Changed: spec.md' && echo ticket > ${EVD}/ticket.md && git add -A && GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com git commit -qm 'factory: evidence for issue-1 (ticket)' -m 'Factory-Evidence-Changed: ticket.md' -m 'Factory-Verified-Code: none'`);
+        const s = scenario('wgb-stamp-old', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', ANTHROPIC_API_KEY: '' }, { setup });
+        const spec = sh(s.work, `git --git-dir="${s.origin}" rev-parse factory/issue-1:${EVD}/spec.md`);
+        s.env['COMMENTS_JSON'] = JSON.stringify([[{ id: 1, body: `<!-- factory:stamped spec=${spec} plan=none -->\nFactory: stamped`, user: { login: 'github-actions[bot]' }, created_at: '2026-01-01T00:00:00Z' }]]);
+        labelLocal(s);
+        const tip = remoteRef(s);
+        expect(s.run('run')).toBe(0);
+        expect(remoteRef(s)).toBe(tip);
+        expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).not.toContain('names blobs no factory commit');
+      });
+
+      it('(WGB6) n6: a member\'s ticket record is stamped by CI, so its time is CI\'s, not the member\'s clock', () => {
+        const s = scenario('wgb-stamp', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', ANTHROPIC_API_KEY: '' },
+          { setup: localCommit('draft-spec', { 'spec.md': 'spec', 'ticket.md': 'ticket' }).replace('git add -A && git commit -qm', 'git add -A && GIT_COMMITTER_DATE=2001-01-01T00:00:00Z git commit -qm') });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        const blob = (f: string): string => sh(s.work, `git --git-dir="${s.origin}" rev-parse factory/issue-1:${EVD}/${f}`);
+        expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format='%cn|%s|%b' factory/issue-1`)).toBe('factory-bot|factory: stamp for issue-1|Factory-Evidence-Changed: spec.md ticket.md');
+        expect(logOf(s)).toContain(`<!-- factory:stamped spec=${blob('spec.md')} plan=none ticket=${blob('ticket.md')} -->`);
+        expect(logOf(s)).not.toContain('AGENT');
+        // A ticket record CI's own persist wrote already has CI's date: it is not stamped again.
+        const ci = scenario('wgb-stamp-ci', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'await-spec-approval', ANTHROPIC_API_KEY: '' },
+          { setup: localCommit('draft-spec', { 'spec.md': 'spec' }, `&& echo ticket > ${EVD}/ticket.md && git add -A && GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com git commit -qm 'factory: evidence for issue-1 (ticket)' -m 'Factory-Evidence-Changed: ticket.md' -m 'Factory-Verified-Code: none'`) });
+        labelLocal(ci);
+        expect(ci.run('run')).toBe(0);
+        expect(sh(ci.work, `git --git-dir="${ci.origin}" log -1 --format='%s|%b' factory/issue-1`)).toBe('factory: stamp for issue-1|Factory-Evidence-Changed: spec.md');
+      });
 
       it('(AIL1) local_stage ai-review records the committed findings with the trusted CLI, persists, then posts; no agent runs', () => {
         const findings = JSON.stringify({ findings: [{ id: 'f1', severity: 'medium', file: 'legit.txt', title: 't', body: 'b' }] });

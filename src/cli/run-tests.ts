@@ -98,30 +98,69 @@ export function readRedactions(spec: string, nothingRan = 'no tests were run'): 
   return data.split('\0').filter((v) => v !== '');
 }
 
+/** The last characters of the baseline's output kept in baseline.json (scrubbed). */
+export const BASELINE_TAIL = 4000;
+
 /**
  * `run-tests --change <id>` (trusted, workflow only): runs stack.testCommand, then stack.buildCommand when set, with
  * a minimal environment; writes test-output.txt (scrubbed, capped) and test-result.json {command, exitCode,
- * durationMs, at}. `--redact-fd <n>`: further values to mask, see readRedactions. Exit 0 iff every command passed.
+ * durationMs, at}. A failing test command (not a timeout) runs once more when stack.testRetries is 1: the record then
+ * has both exits (`exitCodes`) and `flaky: true` when the retry passed; the build command is never retried.
+ * `--baseline`: the same run before the first build, recorded as baseline.json {measured: true, ..., outputTail}
+ * instead of the test records. `--redact-fd <n>`: further values to mask, see readRedactions. Exit 0 iff every command
+ * passed.
  */
 export async function runTestsCmd(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, 'timeout-ms': { type: 'string' }, 'redact-fd': { type: 'string' } });
-  const removed = typeof v['redact-fd'] === 'string' ? readRedactions(v['redact-fd']) : [];
+  const v = parse(argv, { ...COMMON_OPTS, 'timeout-ms': { type: 'string' }, 'redact-fd': { type: 'string' }, baseline: { type: 'boolean' }, install: { type: 'boolean' } });
+  const removed = typeof v['redact-fd'] === 'string' ? readRedactions(v['redact-fd'], v['install'] === true ? 'nothing was installed' : undefined) : [];
   const folder = folderFor(v);
   const cfg = config(v);
-  requireInitialised(folder);
   const timeoutMs = typeof v['timeout-ms'] === 'string' && /^[1-9][0-9]*$/.test(v['timeout-ms']) ? Number(v['timeout-ms']) : TIMEOUT_MS;
   const secrets = [...removed, ...secretValuesFrom(), ...cfg.deploy.secrets.map((n) => process.env[n] ?? '')];
+  // C3 (item 8): `--install` runs stack.installCommand again (after an update merge in the job), with the same minimal
+  // environment as the tests; it writes no record. Exit 0 when it passed or there is none.
+  if (v['install'] === true) {
+    const cmd = cfg.stack.installCommand;
+    if (cmd === undefined) {
+      process.stdout.write('no stack.installCommand: nothing to install\n');
+      return 0;
+    }
+    const home = mkdtempSync(join(tmpdir(), 'factory-install-'));
+    try {
+      const r = await runOne(cmd, minimalEnv(home), secrets, timeoutMs);
+      // r1: as the format step's output, no workflow command reaches the log (`::`, `##[`, control characters blanked).
+      const shown = `$ ${cmd}\n${r.output.slice(-4000)}\n[exit ${r.exitCode ?? 'none'}${r.timedOut ? ', timed out' : ''}]`;
+      process.stdout.write(`${shown.split('\n').map((l) => `install: ${l.replace(/##\[|::|[\u0000-\u0008\u000a-\u001f\u007f]/g, ' ')}`).join('\n')}\n`);
+      return r.exitCode === 0 ? 0 : 1;
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+  requireInitialised(folder);
   const commands = [cfg.stack.testCommand, ...(cfg.stack.buildCommand ? [cfg.stack.buildCommand] : [])];
   const home = mkdtempSync(join(tmpdir(), 'factory-tests-'));
   const started = Date.now();
   let output = '';
   let exitCode: number | null = 0;
   let ran = '';
+  let exitCodes: [number, number] | undefined;
   try {
-    for (const c of commands) {
+    for (const [i, c] of commands.entries()) {
       ran = c;
-      const r = await runOne(c, minimalEnv(home), secrets, timeoutMs);
-      output += `$ ${c}\n${r.cut ? '[output truncated]\n' : ''}${r.output}\n[exit ${r.exitCode ?? 'none'}${r.timedOut ? ', timed out' : ''}]\n`;
+      const once = async (): Promise<Awaited<ReturnType<typeof runOne>>> => {
+        const r = await runOne(c, minimalEnv(home), secrets, timeoutMs);
+        output += `$ ${c}\n${r.cut ? '[output truncated]\n' : ''}${r.output}\n[exit ${r.exitCode ?? 'none'}${r.timedOut ? ', timed out' : ''}]\n`;
+        return r;
+      };
+      let r = await once();
+      // The test command (never the build) once more after a failure, unless it timed out (two long runs would eat the job).
+      // m12: never for the baseline (M9: one run).
+      if (i === 0 && r.exitCode !== 0 && !r.timedOut && cfg.stack.testRetries > 0 && v['baseline'] !== true) {
+        const first = r.exitCode ?? -1;
+        output += '[the test command failed; running it once more (stack.testRetries)]\n';
+        r = await once();
+        exitCodes = [first, r.timedOut ? -1 : (r.exitCode ?? -1)];
+      }
       exitCode = r.timedOut ? null : r.exitCode;
       if (exitCode !== 0) break;
     }
@@ -130,9 +169,19 @@ export async function runTestsCmd(argv: string[]): Promise<number> {
   }
   let text = scrubSecrets(output, secrets);
   if (text.length > MAX_OUTPUT) text = '[output truncated]\n' + text.slice(-MAX_OUTPUT);
+  const rec = {
+    command: commands.join(' && '), failedCommand: exitCode === 0 ? undefined : ran, exitCode: exitCode ?? -1,
+    // flaky: the first run failed and the retry passed (a retry that fails differently is a failure, not flakiness).
+    ...(exitCodes === undefined ? {} : { exitCodes, ...(exitCodes[1] === 0 ? { flaky: true } : {}) }),
+    durationMs: Date.now() - started, at: new Date().toISOString(),
+  };
+  if (v['baseline'] === true) {
+    writeEvidence(folder, 'baseline.json', JSON.stringify({ measured: true, ...rec, outputTail: text.slice(-BASELINE_TAIL) }, null, 2), secrets);
+    process.stdout.write(`baseline tests ${exitCode === 0 ? 'passed' : 'failed'} (exit ${exitCode ?? 'none'})\n`);
+    return exitCode === 0 ? 0 : 1;
+  }
   writeEvidence(folder, 'test-output.txt', text, secrets);
-  const rec = { command: commands.join(' && '), failedCommand: exitCode === 0 ? undefined : ran, exitCode: exitCode ?? -1, durationMs: Date.now() - started, at: new Date().toISOString() };
   writeEvidence(folder, 'test-result.json', JSON.stringify(rec, null, 2), secrets);
-  process.stdout.write(`tests ${exitCode === 0 ? 'passed' : 'failed'} (exit ${exitCode ?? 'none'})\n`);
+  process.stdout.write(`tests ${exitCode === 0 ? 'passed' : 'failed'} (exit ${exitCode ?? 'none'})${rec.flaky === true ? ' (flaky: the first run failed)' : ''}\n`);
   return exitCode === 0 ? 0 : 1;
 }

@@ -54,6 +54,18 @@ export interface FactsInput {
   review?: { gh: GithubClient; pr: number; currentCommits: ReadonlySet<string>; reviews?: Review[] | undefined } | undefined;
   /** Trusted: the CODE SIG of the tip (the AI review records must be bound to it). */
   code?: string | undefined;
+  /** Trusted: the live ticket differs from the snapshot taken at the spec (Factory-Ticket-Sig); the issue's updatedAt. */
+  ticketChangedAt?: string | undefined;
+}
+
+/** A JSON object from an evidence file, or null when it is missing or not an object. */
+function jsonRecord(path: string): Record<string, unknown> | null {
+  try {
+    const o = JSON.parse(readFileSync(path, 'utf8')) as unknown;
+    return typeof o === 'object' && o !== null && !Array.isArray(o) ? (o as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The label a person adds to go on without the AI reviewer's green. */
@@ -141,6 +153,11 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
   if (o.specUpdatedAt !== undefined) facts.specUpdatedAt = o.specUpdatedAt;
   if (o.planUpdatedAt !== undefined) facts.planUpdatedAt = o.planUpdatedAt;
   if (o.codeVerifiedAt !== undefined) facts.deployUpdatedAt = o.codeVerifiedAt;
+  if (o.ticketChangedAt !== undefined) facts.ticketChangedAt = o.ticketChangedAt;
+  // Informational facts for the agent's prompt (records the trusted run-tests writes; never a gate).
+  if (jsonRecord(p('test-result.json'))?.['flaky'] === true) facts.testsFlaky = true;
+  const base = jsonRecord(p('baseline.json'));
+  if (base?.['measured'] === true && base['exitCode'] !== 0) facts.baselineRed = true;
   let ai: AiReviewFacts | undefined;
   if (o.config.aiReview.enabled) {
     const rec = readReviewRecord(o.folder.root);

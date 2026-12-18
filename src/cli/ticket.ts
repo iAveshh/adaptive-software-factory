@@ -1,0 +1,240 @@
+/**
+ * `factory ticket ...` (trusted, workflow only; a local run calls the same functions in src/github/ticket.ts):
+ * - `build --repo R --change <id> [--pr n] --out <file> [--snapshot-out <file>] [--env-out <file>] [--feature-out <file>
+ *   --default-ref <commit> --default-branch <name>]`: the agent's ticket file (item 3), and for an issue its snapshot as
+ *   JSON (with the parent of this repository, M8) and the lines FACTORY_TICKET_SIG, FACTORY_TICKET_AT and
+ *   FACTORY_REQUESTERS for GITHUB_ENV (items 1 and 2). Item 5: factory-work/feature.md (the merged parts' evidence read
+ *   from the default branch commit --default-ref), and for a blocked ticket or one with open parts the line
+ *   FACTORY_TICKET_STOP=blocked|parts with its comment posted on the issue (once). The out file holds the header and a
+ *   fallback before any read, so a failed read never leaves the agent without one; reads that fail are warnings, never a
+ *   failed step (a parent that cannot be read leaves the ticket unread: its signature needs it).
+ * - `snapshot --change <id> --from <json> --sig <sha256>`: writes ticket.md from the snapshot JSON when its signature is
+ *   its own title and body's and equals --sig (the value the ticket step put in GITHUB_ENV before any agent ran).
+ * - `changed --change <id> --from <json> --sig <sha256> [--planned]`: prints the "ticket changed" comment (the snapshot
+ *   must match --sig, as for `snapshot`).
+ * - `guard --repo R --issue n --default-branch b --evidence-on-default yes|no --out <file>`: item 10; prints stop (the
+ *   comment is in --out) or go. A read error prints go with a warning: the guard is a convenience, not a gate.
+ */
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { writeEvidence } from '../evidence/folder.js';
+import { secretValuesFrom } from '../evidence/secrets.js';
+import { GhCliClient } from '../github/client.js';
+import { blockedStop, featureContext, postOnce } from '../github/relations.js';
+import { changedComment, changeSummary, deliveredStop, parseSnapshot, readTicket, requesters, snapshotRecord, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
+import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
+import { GATE_KINDS, gateInputProblems, postGate, type GateInput, type GateKind } from '../github/gate.js';
+import { spawnRunner } from './runner.js';
+
+const warn = (m: string): void => {
+  process.stderr.write(`::warning::${m}\n`);
+};
+
+function client(repo: string): GhCliClient {
+  try {
+    return new GhCliClient(spawnRunner, repo);
+  } catch (e) {
+    throw new UsageError((e as Error).message);
+  }
+}
+
+/** ISO seconds with Z, as the workflow's regular expression and the facts expect. */
+const isoSeconds = (s: string): string => new Date(Date.parse(s)).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+export async function ticketBuild(argv: string[]): Promise<number> {
+  const v = parse(argv, {
+    ...COMMON_OPTS, repo: { type: 'string' }, pr: { type: 'string' }, out: { type: 'string' }, 'snapshot-out': { type: 'string' }, 'env-out': { type: 'string' },
+    'feature-out': { type: 'string' }, 'default-ref': { type: 'string' }, 'default-branch': { type: 'string' },
+  });
+  const id = folderFor(v).changeId;
+  const out = required(v, 'out');
+  const repo = required(v, 'repo');
+  const gh = client(repo);
+  const ref = typeof v['default-ref'] === 'string' && /^[0-9a-f]{40}$/.test(v['default-ref']) ? v['default-ref'] : null;
+  const defaultBranch = typeof v['default-branch'] === 'string' && /^[A-Za-z0-9._/-]{1,200}$/.test(v['default-branch']) ? v['default-branch'] : 'the default branch';
+  const pr = typeof v['pr'] === 'string' && v['pr'] !== '' ? parsePr(v['pr']) : null;
+  // The header and a fallback first: whatever fails below, the agent gets a ticket file under the header.
+  writeFileSync(out, ticketFile({ issue: null, comments: [], commentsLeft: 0, refs: [] }));
+  const issue = /^issue-([1-9][0-9]*)$/.exec(id);
+  let parts: TicketParts | null = null;
+  if (issue !== null) {
+    const n = Number(issue[1]);
+    try {
+      const t = await readTicket(gh, n, warn);
+      parts = t.parts;
+      const env: string[] = [`FACTORY_TICKET_SIG=${t.snapshot.sig}`, `FACTORY_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`];
+      // C1: the parent could not be read (not signed); the loop stops only when the change's snapshot was signed with one.
+      if (t.parentUnread) env.push('FACTORY_TICKET_PARENT=unread');
+      try {
+        env.push(`FACTORY_REQUESTERS=${(await requesters(gh, t.parts.issue!)).join(' ')}`);
+      } catch {
+        warn('the requester of the ticket could not be read; nobody is mentioned or assigned');
+      }
+      // Item 5: the relations, feature.md and the stop (a read that fails says so and stops nothing).
+      if (typeof v['feature-out'] === 'string') {
+        const blob = async (m: number, name: string): Promise<string | null> => {
+          if (ref === null) return null;
+          const r = await spawnRunner('git', ['cat-file', 'blob', `${ref}:factory-evidence/issue-${m}/${name}`]);
+          return r.exitCode === 0 ? r.stdout.slice(0, 1 << 20) : null;
+        };
+        const f = await featureContext(gh, { n, parent: t.parent, repo, defaultBranch, blob, parentUnread: t.parentUnread }).catch(() => null);
+        // c5: a re-label of a still-blocked ticket is answered again (the marker names the label event).
+        if (f !== null && f.stop?.kind === 'blocked') {
+          const added = await gh.labelEvents(n).then((ev) => ev.filter((e) => e.action === 'labeled' && e.label === 'factory').pop(), () => undefined);
+          const key = added?.id !== undefined ? String(added.id) : added?.createdAt?.replace(/[^0-9TZ:.-]/g, '');
+          f.stop.text = blockedStop(f.relations, key) ?? f.stop.text;
+        }
+        if (f === null) warn(`the feature context of issue #${n} could not be built`);
+        else if (!f.relations.read) warn(`the sub-issues and dependencies of issue #${n} could not be read; the facts say so`);
+        if (f !== null && f.feature !== null) writeFileSync(v['feature-out'], f.feature, { mode: 0o600 });
+        if (f !== null && f.stop !== null) {
+          env.push(`FACTORY_TICKET_STOP=${f.stop.kind}`);
+          await postOnce({ issueComments: (x) => gh.issueComments(x), comment: async (x, b) => void (await gh.postComment(x, b)) }, n, f.stop.text)
+            .catch(() => warn(`the ${f.stop!.kind} comment could not be posted on issue #${n}`));
+        }
+      }
+      if (typeof v['snapshot-out'] === 'string') writeFileSync(v['snapshot-out'], JSON.stringify(t.snapshot), { mode: 0o600 });
+      if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], env.join('\n') + '\n', { mode: 0o600 });
+    } catch {
+      warn(`issue #${n} could not be read`);
+    }
+  }
+  // A change without an issue (or whose issue cannot be read): the pull request's title and author only, never its body
+  // (the factory builds the body from agent-written pr.md).
+  if (parts === null && pr !== null) {
+    try {
+      const p = await gh.issueInfo(pr);
+      parts = { issue: null, prTitle: { title: p.title, author: p.author }, comments: [], commentsLeft: 0, refs: [] };
+    } catch {
+      warn(`pull request #${pr} could not be read`);
+    }
+  }
+  if (parts !== null) writeFileSync(out, ticketFile(parts));
+  process.stdout.write(`ticket file written${parts?.issue ? ` (issue #${parts.issue.number}, ${parts.comments.length} comments, ${parts.refs.length} referenced issues)` : ''}\n`);
+  return 0;
+}
+
+function snapshotFrom(v: Record<string, unknown>): ReturnType<typeof parseSnapshot> {
+  let text: string;
+  try {
+    text = readFileSync(required(v, 'from'), 'utf8');
+  } catch {
+    return null;
+  }
+  return parseSnapshot(text);
+}
+
+export async function ticketSnapshot(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' }, sig: { type: 'string' } });
+  const folder = folderFor(v);
+  requireInitialised(folder);
+  const sig = required(v, 'sig');
+  if (!/^[0-9a-f]{64}$/.test(sig)) throw new UsageError('--sig must be a sha256 (64 lowercase hex characters)');
+  const s = snapshotFrom(v);
+  if (s === null || s.sig !== sig) throw new Blocked('the ticket snapshot is unreadable or does not match its signature; no ticket.md written');
+  writeEvidence(folder, 'ticket.md', snapshotRecord(s), secretValuesFrom());
+  process.stdout.write(`ticket.md written (issue #${s.number})\n`);
+  return 0;
+}
+
+export async function ticketChanged(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, from: { type: 'string' }, sig: { type: 'string' }, planned: { type: 'boolean' } });
+  const folder = folderFor(v);
+  const s = snapshotFrom(v);
+  if (s === null || s.sig !== required(v, 'sig')) throw new Blocked('the ticket snapshot is unreadable or does not match its signature');
+  let record: string | null = null;
+  try {
+    record = readFileSync(join(folder.root, 'ticket.md'), 'utf8');
+  } catch {
+    /* no record: the summary says title or description */
+  }
+  process.stdout.write(`${changedComment(s, changeSummary(record?.startsWith(TICKET_HEADER) ? record : null, s), v['planned'] === true)}\n`);
+  return 0;
+}
+
+export async function ticketGuard(argv: string[]): Promise<number> {
+  const v = parse(argv, { repo: { type: 'string' }, issue: { type: 'string' }, 'default-branch': { type: 'string' }, 'evidence-on-default': { type: 'string' }, out: { type: 'string' } });
+  const repo = required(v, 'repo');
+  const n = parsePr(required(v, 'issue'));
+  const ev = required(v, 'evidence-on-default');
+  if (ev !== 'yes' && ev !== 'no') throw new UsageError('--evidence-on-default must be yes or no');
+  const out = required(v, 'out');
+  const defaultBranch = required(v, 'default-branch');
+  if (!/^[A-Za-z0-9._/-]{1,200}$/.test(defaultBranch)) throw new UsageError('invalid --default-branch');
+  let prs: Awaited<ReturnType<GhCliClient['pullsByHead']>> = [];
+  try {
+    prs = await client(repo).pullsByHead(`factory/issue-${n}`);
+  } catch {
+    warn(`the pull requests of factory/issue-${n} could not be read; the re-label check uses the default branch only`);
+  }
+  const stop = deliveredStop({ issue: n, repo, defaultBranch, evidenceOnDefault: ev === 'yes', prs });
+  if (stop === null) {
+    process.stdout.write('go\n');
+    return 0;
+  }
+  writeFileSync(out, stop);
+  process.stdout.write('stop\n');
+  return 0;
+}
+
+/**
+ * `factory gate --kind <kind> --repo R --pr n [--requesters "a b"] [--at t] [--tier t] [--code c] [--stage s]
+ * [--facts json] [--id id] [--config f] [--from json --sig s --record file [--planned]] [--doc file]`: posts the gate comment (see
+ * src/github/gate.ts) unless it is already there. Best effort: any failure is a warning and exit 0, like the shell's
+ * comments were.
+ */
+export async function gateCmd(argv: string[]): Promise<number> {
+  const v = parse(argv, {
+    kind: { type: 'string' }, repo: { type: 'string' }, pr: { type: 'string' }, requesters: { type: 'string' }, at: { type: 'string' }, tier: { type: 'string' },
+    code: { type: 'string' }, stage: { type: 'string' }, facts: { type: 'string' }, id: { type: 'string' }, from: { type: 'string' }, sig: { type: 'string' },
+    record: { type: 'string' }, planned: { type: 'boolean' }, doc: { type: 'string' },
+  });
+  const kind = required(v, 'kind') as GateKind;
+  if (!GATE_KINDS.includes(kind)) throw new UsageError(`--kind must be one of ${GATE_KINDS.join(', ')}`);
+  const pr = parsePr(required(v, 'pr'));
+  const gh = client(required(v, 'repo'));
+  const str = (k: string): string | undefined => (typeof v[k] === 'string' && v[k] !== '' ? (v[k] as string) : undefined);
+  const g: GateInput = { kind, pr, requesters: (str('requesters') ?? '').split(' ').filter(Boolean) };
+  for (const k of ['at', 'tier', 'code', 'stage', 'id'] as const) if (str(k) !== undefined) g[k] = str(k);
+  if (kind === 'await-review') {
+    const cfg = config(v);
+    g.reviewers = cfg.reviewers;
+    g.deployApproval = cfg.deploy.approval;
+  }
+  if (kind === 'deploy-approval') {
+    try {
+      const f = JSON.parse(str('facts') ?? '') as { deployUpdatedAt?: unknown } | null;
+      if (typeof f?.deployUpdatedAt === 'string') g.since = f.deployUpdatedAt;
+    } catch {
+      /* no time: the comment says so */
+    }
+  }
+  if (kind === 'ticket-changed') {
+    const s = snapshotFrom(v);
+    if (s === null || s.sig !== required(v, 'sig')) throw new Blocked('the ticket snapshot is unreadable or does not match its signature');
+    let record: string | null = null;
+    try {
+      record = readFileSync(required(v, 'record'), 'utf8');
+    } catch {
+      /* no earlier record: the summary says title or description */
+    }
+    g.text = changedComment(s, changeSummary(record?.startsWith(TICKET_HEADER) ? record : null, s), v['planned'] === true);
+  }
+  // --doc (spec-ready, plan-ready): the document, for its open questions (a missing or unreadable file: no quote).
+  if ((kind === 'spec-ready' || kind === 'plan-ready') && str('doc') !== undefined) {
+    try {
+      g.doc = readFileSync(str('doc')!, 'utf8').slice(0, 1 << 20);
+      g.secrets = secretValuesFrom();
+    } catch {
+      /* no document: no quote */
+    }
+  }
+  const bad = gateInputProblems(g);
+  if (bad.length > 0) throw new UsageError(bad.join('; '));
+  try {
+    process.stdout.write(`${kind}: ${await postGate(gh, g, warn)}\n`);
+  } catch (e) {
+    warn(`the ${kind} comment could not be posted: ${(e as Error).message.split('\n')[0]}`);
+  }
+  return 0;
+}

@@ -20,7 +20,7 @@ export type Git = (args: string[]) => Promise<string>;
 /** The factory record files (the workflow's RECORD_NAMES): excluded from the CODE SIG. */
 export const RECORD_NAMES: readonly string[] = [
   'meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json',
-  'deploy.json', 'pr.md', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json', 'review-findings.json', 'review-e2e.md', 'review-e2e.json', 'review-e2e-log.jsonl',
+  'deploy.json', 'pr.md', 'ticket.md', 'baseline.json', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json', 'review-findings.json', 'review-e2e.md', 'review-e2e.json', 'review-e2e-log.jsonl',
   'review-replies-input.json', 'review-fix-empty.json',
 ];
 /**
@@ -66,11 +66,14 @@ function trailerOf(body: string): string | null {
   return v.length > 0 ? v[v.length - 1]![1]! : 'none';
 }
 
-/** verified_trailer: the newest Factory-Verified-Code value reachable from tip (topological order), or none. */
-async function verifiedTrailer(git: Git, tip: string): Promise<string> {
+/**
+ * verified_trailer: the newest Factory-Verified-Code value on the change's own commits up to tip (tip --not base, M1:
+ * a commit merged in from the default branch never counts; topological order), or none.
+ */
+async function verifiedTrailer(git: Git, tip: string, base: string): Promise<string> {
   let body = '';
   try {
-    body = await git(['log', '--topo-order', '-1', '--format=%B', '--grep=^Factory-Verified-Code: ', tip]);
+    body = await git(['log', '--topo-order', '-1', '--format=%B', '--grep=^Factory-Verified-Code: ', tip, '--not', base]);
   } catch {
     /* none */
   }
@@ -80,11 +83,11 @@ async function verifiedTrailer(git: Git, tip: string): Promise<string> {
 
 const isoSeconds = (unix: number): string => new Date(unix * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
-/** verified_since: when CODE SIG `sig` became verified on tip (oldest commit of the unbroken run, hardened); null when not. */
-async function verifiedSince(git: Git, tip: string, sig: string): Promise<string | null> {
+/** verified_since: when CODE SIG `sig` became verified on tip (oldest commit of the unbroken run, hardened; own commits only, M1); null when not. */
+async function verifiedSince(git: Git, tip: string, sig: string, base: string): Promise<string | null> {
   let log = '';
   try {
-    log = await git(['log', '--topo-order', '-z', '--format=%ct%n%B', tip]);
+    log = await git(['log', '--topo-order', '-z', '--format=%ct%n%B', tip, '--not', base]);
   } catch {
     /* fail closed: empty */
   }
@@ -118,7 +121,7 @@ async function verifiedSince(git: Git, tip: string, sig: string): Promise<string
  * As verified_trailer + verified_since: verified iff the newest Factory-Verified-Code trailer on tip's history equals
  * codeSig(tip); `at` is when that code became verified (null when not verified or unknown).
  */
-export async function verifiedAt(git: Git, tip: string, changeId: string): Promise<{ verified: boolean; at: string | null }> {
+export async function verifiedAt(git: Git, tip: string, changeId: string, base: string): Promise<{ verified: boolean; at: string | null }> {
   let sig: string;
   try {
     sig = await codeSig(git, tip, changeId);
@@ -126,19 +129,37 @@ export async function verifiedAt(git: Git, tip: string, changeId: string): Promi
     if (e instanceof UndecodablePaths) return { verified: false, at: null };
     throw e;
   }
-  if ((await verifiedTrailer(git, tip)) !== sig) return { verified: false, at: null };
-  return { verified: true, at: await verifiedSince(git, tip, sig) };
+  if ((await verifiedTrailer(git, tip, base)) !== sig) return { verified: false, at: null };
+  return { verified: true, at: await verifiedSince(git, tip, sig, base) };
 }
 
 /**
  * As path_time: the newest committer date (ISO, seconds, Z) among the commits on tip that touched
- * factory-evidence/<id>/<file> or that name the file in a Factory-Evidence-Changed trailer; null when none.
+ * factory-evidence/<id>/<file> or that name the file in a Factory-Evidence-Changed trailer; null when none. The workflow
+ * always passes `--not BASE_SHA` (M1: only this change's own commits), and localStage passes `notBase`.
  */
-export async function pathTime(git: Git, tip: string, changeId: string, file: 'spec.md' | 'plan.md'): Promise<string | null> {
-  const touched = await git(['log', '--format=%ct', tip, '--', `factory-evidence/${changeId}/${file}`]);
-  const named = await git(['log', '-E', '--format=%ct', `--grep=^Factory-Evidence-Changed:.* ${file}( |$)`, tip]);
+export async function pathTime(git: Git, tip: string, changeId: string, file: 'spec.md' | 'plan.md' | 'ticket.md', notBase?: string): Promise<string | null> {
+  // notBase: only this change's own commits (path_time ticket.md --not "$BASE_SHA").
+  const range = notBase === undefined ? [tip] : [tip, '--not', notBase];
+  const touched = await git(['log', '--format=%ct', ...range, '--', `factory-evidence/${changeId}/${file}`]);
+  const named = await git(['log', '-E', '--format=%ct', `--grep=^Factory-Evidence-Changed:.* ${file}( |$)`, ...range]);
   const times = `${touched}\n${named}`.split('\n').filter((l) => l.trim() !== '').map(Number);
   return times.length > 0 ? isoSeconds(Math.max(...times)) : null;
+}
+
+/**
+ * As ticket_snap: the newest Factory-Ticket-Sig on tip's own commits (tip --not base, never another change's commits on
+ * the default branch), or null.
+ */
+export async function ticketSnap(git: Git, tip: string, base: string): Promise<string | null> {
+  let body = '';
+  try {
+    body = await git(['log', '--topo-order', '-1', '--format=%B', '--grep=^Factory-Ticket-Sig: ', tip, '--not', base]);
+  } catch {
+    /* none */
+  }
+  const v = body.split('\n').map((l) => /^Factory-Ticket-Sig: ([0-9a-f]{64})$/.exec(l)).filter((m): m is RegExpExecArray => m !== null);
+  return v.length > 0 ? v[v.length - 1]![1]! : null;
 }
 
 /** meta.json's tier, or low when it is missing or unreadable (as meta_tier: only ever a floor). */
@@ -236,19 +257,23 @@ export async function localStage(o: {
   await atTip(o.git, o.tip, o.changeId);
   await specPlanOk(o.git, o.tip, o.changeId);
   const tier = await effectiveTier({ ...o, folder });
-  const code = await verifiedAt(o.git, o.tip, o.changeId);
+  const code = await verifiedAt(o.git, o.tip, o.changeId, o.base);
   // As the workflow's facts --code: an AI review record counts only for the tip's code (null: never reviewed).
   const tipSig = await codeSig(o.git, o.tip, o.changeId).catch((e: unknown) => {
     if (e instanceof UndecodablePaths) return null;
     throw e;
   });
+  // As evidence_times: the time of the latest record of the ticket on this change's own commits (I1); a spec approval
+  // must be later.
+  const ticketChangedAt = (await pathTime(o.git, o.tip, o.changeId, 'ticket.md', o.base)) ?? undefined;
   const facts = await deriveFacts({
+    ticketChangedAt,
     folder,
     tier,
     config: o.config,
     codeVerified: code.verified,
-    specUpdatedAt: (await pathTime(o.git, o.tip, o.changeId, 'spec.md')) ?? undefined,
-    planUpdatedAt: (await pathTime(o.git, o.tip, o.changeId, 'plan.md')) ?? undefined,
+    specUpdatedAt: (await pathTime(o.git, o.tip, o.changeId, 'spec.md', o.base)) ?? undefined,
+    planUpdatedAt: (await pathTime(o.git, o.tip, o.changeId, 'plan.md', o.base)) ?? undefined,
     codeVerifiedAt: code.at ?? undefined,
     code: tipSig ?? undefined,
     review: o.pr === null ? undefined : await (async () => {

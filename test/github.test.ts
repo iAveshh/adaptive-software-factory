@@ -84,12 +84,43 @@ describe('GhCliClient', () => {
     expect(existsSync(f)).toBe(false);
   });
 
-  it('prForBranch uses gh pr list --head --state open; null when there is none', async () => {
-    const { run, calls } = fake(JSON.stringify([{ number: 9 }]));
+  it('prForBranch uses gh pr list --head --state open, only a pull request of this repository; null when there is none', async () => {
+    const { run, calls } = fake(JSON.stringify([{ number: 8, isCrossRepository: true }, { number: 9, isCrossRepository: false }]));
     expect(await new GhCliClient(run, 'o/r').prForBranch('factory/x')).toBe(9);
-    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'list', '--repo', 'o/r', '--head', 'factory/x', '--state', 'open', '--json', 'number'] });
+    expect(calls[0]).toEqual({ cmd: 'gh', args: ['pr', 'list', '--repo', 'o/r', '--head', 'factory/x', '--state', 'open', '--limit', '1000', '--json', 'number,isCrossRepository'] });
     const { run: none } = fake('[]');
     expect(await new GhCliClient(none, 'o/r').prForBranch('factory/x')).toBeNull();
+    const { run: fork } = fake(JSON.stringify([{ number: 8, isCrossRepository: true }]));
+    expect(await new GhCliClient(fork, 'o/r').prForBranch('factory/x')).toBeNull();
+  });
+
+  it('issueInfo reads the REST issue; an unexpected answer throws', async () => {
+    const { run, calls } = fake(JSON.stringify({
+      number: 4, title: 'T', body: null, user: { login: 'amy' }, labels: [{ name: 'factory' }, { name: 'ui' }], assignees: [{ login: 'bo' }],
+      updated_at: '2026-01-02T00:00:00Z', state: 'open',
+    }));
+    expect(await new GhCliClient(run, 'o/r').issueInfo(4)).toEqual({
+      number: 4, title: 'T', body: '', author: 'amy', labels: ['factory', 'ui'], assignees: ['bo'], updatedAt: '2026-01-02T00:00:00Z', state: 'open', isPr: false,
+    });
+    expect(calls[0]!.args).toEqual(['api', 'repos/o/r/issues/4']);
+    await expect(new GhCliClient(fake(JSON.stringify({ number: 5, title: 'T', updated_at: '2026-01-02T00:00:00Z' })).run, 'o/r').issueInfo(4)).rejects.toThrow();
+  });
+
+  it('pullsByHead pins the head owner and keeps the head repository; staleReviewDismissal reads both sources', async () => {
+    const { run, calls } = fake(JSON.stringify([[{ number: 3, state: 'closed', merged_at: '2026-01-01T00:00:00Z', head: { repo: { full_name: 'o/r' } } }, { number: 6, state: 'closed', merged_at: null, head: { repo: null } }]]));
+    expect(await new GhCliClient(run, 'o/r').pullsByHead('factory/issue-4')).toEqual([
+      { number: 3, state: 'closed', merged: true, headRepo: 'o/r' }, { number: 6, state: 'closed', merged: false, headRepo: '' },
+    ]);
+    expect(calls[0]!.args).toEqual(['api', 'repos/o/r/pulls?head=o:factory/issue-4&state=all&per_page=100', '--paginate', '--slurp']);
+    const answers: Record<string, { stdout: string; exitCode: number }> = {
+      'repos/o/r/branches/main/protection': { stdout: '{"message":"Not Found"}', exitCode: 1 },
+      'repos/o/r/rules/branches/main': { stdout: JSON.stringify([[{ type: 'pull_request', parameters: { dismiss_stale_reviews_on_push: true } }]]), exitCode: 0 },
+    };
+    const r2: CommandRunner = async (_c, args) => answers[args[1]!]!;
+    expect(await new GhCliClient(r2, 'o/r').staleReviewDismissal('main')).toEqual({ classic: 'unreadable', rules: 'yes' });
+    answers['repos/o/r/branches/main/protection'] = { stdout: JSON.stringify({ required_pull_request_reviews: { dismiss_stale_reviews: false } }), exitCode: 0 };
+    answers['repos/o/r/rules/branches/main'] = { stdout: '[[]]', exitCode: 0 };
+    expect(await new GhCliClient(r2, 'o/r').staleReviewDismissal('main')).toEqual({ classic: 'no', rules: 'no' });
   });
 
   it('changedPaths uses gh pr diff --name-only', async () => {

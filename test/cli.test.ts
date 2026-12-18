@@ -61,6 +61,34 @@ describe('usage', () => {
   });
 });
 
+describe('validate-config --remote (item 7: stale approvals)', () => {
+  it('passes with classic protection or a ruleset that dismisses; warns when off; says when it could not check', async () => {
+    const { staleApprovalWarning } = await import('../src/cli/stage.js');
+    expect(staleApprovalWarning('main', { classic: 'yes', rules: 'unreadable' })).toBeNull();
+    expect(staleApprovalWarning('main', { classic: 'unreadable', rules: 'yes' })).toBeNull();
+    expect(staleApprovalWarning('main', { classic: 'no', rules: 'no' })).toMatch(/^main does not dismiss stale pull request approvals/);
+    const u = staleApprovalWarning('main', { classic: 'unreadable', rules: 'no' })!;
+    expect(u).toMatch(/^could not check whether main dismisses stale pull request approvals \(branch protection needs admin access to read; rulesets: none that dismiss\)/);
+    // N4: recommended, with the unconfirmed high-tier caution.
+    expect(staleApprovalWarning('main', { classic: 'no', rules: 'no' })).toContain('is recommended');
+    expect(u).toContain('on the high tier the deploy job\'s own evidence push may dismiss the reviewer\'s approval and stop the deploy; run WGF-1');
+  });
+  it('prints the warning and still exits 0 (warn only); without --remote no call is made', () => {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'gh'), '#!/bin/bash\necho "gh $*" >> "$(dirname "$0")/log"\ncase "$*" in *protection*) echo \'{"message":"Not Found"}\'; exit 1 ;; *rules*) echo \'[[]]\' ;; esac\n', { mode: 0o755 });
+    const PATH = `${bin}:${process.env['PATH']}`;
+    const r = run(['validate-config', '--remote', '--repo', 'o/r'], { env: { PATH } });
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toBe('ok\n');
+    expect(r.err).toMatch(/^warning: could not check whether main dismisses stale pull request approvals/m);
+    expect(readFileSync(join(bin, 'log'), 'utf8')).toContain('gh api repos/o/r/branches/main/protection');
+    rmSync(join(bin, 'log'));
+    expect(run(['validate-config'], { env: { PATH } }).code).toBe(0);
+    expect(existsSync(join(bin, 'log'))).toBe(false);
+  });
+});
+
 describe('validate-config', () => {
   it('ok on valid', () => expect(run(['validate-config']).code).toBe(0));
   it('exit 1 naming the field path on bad config', () => {

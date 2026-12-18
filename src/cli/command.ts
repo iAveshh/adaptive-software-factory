@@ -1,0 +1,97 @@
+/**
+ * `factory command ...` (trusted, workflow only; a local run calls the same functions in src/github/command.ts):
+ * - `classify --repo R --pr n --comment <id>`: the comment that started the run, read by id through the API (never
+ *   through the workflow's expressions): prints resume, revise, fix, update, other (no /factory command: a /decide
+ *   answer), unknown (one comment, then the run ends) or denied (no write access; the run ends).
+ * - `pending --repo R --pr n --change <id> --stage <stage> --facts <json> --log <file> --out <dir>`: prints none or
+ *   `<revise-spec|revise-plan|fix|update> <comment id>` (a pending update first); a redraft gets <dir>/feedback.md, a fix <dir>/human-findings.json and
+ *   <dir>/threads.json. A refused command gets its comment here and prints none. `--log`: this change's own commit
+ *   messages (the trusted shell reads them, scoped to the change, M1).
+ * - `done --repo R --pr n --kind <kind> --comment <id> (--commit <sha> --changed yes|no | --changed failed)
+ *   [--threads <file>]`: after the run, the replies in the threads passed on (fix) or the "unchanged" comment (revise);
+ *   `failed`: the one "comment it again" comment of a claimed command whose run failed (B1).
+ * - `pending ... --local [--mention "a b"]`: a factory:local change; only the one note that the member's run answers it.
+ */
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { classifyComment, commandDone, pendingCommand } from '../github/command.js';
+import { GhCliClient } from '../github/client.js';
+import { STAGES, type Stage } from '../gates/gates.js';
+import { parse, parsePr, required, UsageError } from './context.js';
+import { parseFacts } from './stage.js';
+import { spawnRunner } from './runner.js';
+
+function client(repo: string): GhCliClient {
+  try {
+    return new GhCliClient(spawnRunner, repo);
+  } catch (e) {
+    throw new UsageError((e as Error).message);
+  }
+}
+
+const commentId = (s: string): number => {
+  if (!/^[1-9][0-9]{0,18}$/.test(s) || !Number.isSafeInteger(Number(s))) throw new UsageError('--comment must be a comment id');
+  return Number(s);
+};
+
+export async function commandClassify(argv: string[]): Promise<number> {
+  const v = parse(argv, { repo: { type: 'string' }, pr: { type: 'string' }, comment: { type: 'string' } });
+  const gh = client(required(v, 'repo'));
+  const pr = parsePr(required(v, 'pr'));
+  const c = await gh.issueComment(commentId(required(v, 'comment')));
+  process.stdout.write(`${await classifyComment(gh, { pr, ...c })}\n`);
+  return 0;
+}
+
+export async function commandPending(argv: string[]): Promise<number> {
+  const v = parse(argv, {
+    repo: { type: 'string' }, pr: { type: 'string' }, change: { type: 'string' }, stage: { type: 'string' }, facts: { type: 'string' }, log: { type: 'string' },
+    out: { type: 'string' }, config: { type: 'string' }, local: { type: 'boolean' }, mention: { type: 'string' }, blocked: { type: 'string' },
+  });
+  const blocked = v['blocked'] === 'blocked' || v['blocked'] === 'parts' ? v['blocked'] : undefined;
+  const gh = client(required(v, 'repo'));
+  const pr = parsePr(required(v, 'pr'));
+  const changeId = required(v, 'change');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(changeId)) throw new UsageError('--change must be a change id');
+  const stage = required(v, 'stage') as Stage;
+  if (!(STAGES as readonly string[]).includes(stage)) throw new UsageError('--stage must be a stage name');
+  const facts = parseFacts(required(v, 'facts'));
+  const log = readFileSync(required(v, 'log'), 'utf8');
+  const out = required(v, 'out');
+  const issue = /^issue-([1-9][0-9]*)$/.exec(changeId);
+  // --local: a factory:local change; CI only says once that the member's factory run answers the command (b3).
+  const local = v['local'] === true ? { mention: (typeof v['mention'] === 'string' ? v['mention'] : '').split(' ').filter(Boolean) } : undefined;
+  const r = await pendingCommand(gh, { pr, issue: issue === null ? null : Number(issue[1]), changeId, stage, facts, log, ...(local === undefined ? {} : { local }), ...(blocked === undefined ? {} : { blocked }) });
+  if (r.feedback !== undefined) writeFileSync(join(out, 'feedback.md'), r.feedback, { mode: 0o600 });
+  if (r.findings !== undefined) writeFileSync(join(out, 'human-findings.json'), r.findings, { mode: 0o600 });
+  if (r.threads !== undefined) writeFileSync(join(out, 'threads.json'), JSON.stringify(r.threads), { mode: 0o600 });
+  process.stdout.write(`${r.line}\n`);
+  return 0;
+}
+
+export async function commandDoneCmd(argv: string[]): Promise<number> {
+  const v = parse(argv, {
+    repo: { type: 'string' }, pr: { type: 'string' }, kind: { type: 'string' }, comment: { type: 'string' }, commit: { type: 'string' }, changed: { type: 'string' },
+    threads: { type: 'string' },
+  });
+  const gh = client(required(v, 'repo'));
+  const kind = required(v, 'kind');
+  if (kind !== 'revise-spec' && kind !== 'revise-plan' && kind !== 'fix') throw new UsageError('--kind must be revise-spec, revise-plan or fix');
+  const changed = required(v, 'changed');
+  if (changed !== 'yes' && changed !== 'no' && changed !== 'failed') throw new UsageError('--changed must be yes, no or failed');
+  // failed (B1): the claimed command's run failed; no commit is needed.
+  const commit = changed === 'failed' ? '0'.repeat(40) : required(v, 'commit');
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new UsageError('--commit must be a full commit id');
+  let threads: { finding: string; comment: number }[] = [];
+  if (typeof v['threads'] === 'string') {
+    try {
+      const t = JSON.parse(readFileSync(v['threads'], 'utf8')) as unknown;
+      if (Array.isArray(t)) threads = t.filter((x): x is { finding: string; comment: number } => typeof x?.finding === 'string' && Number.isSafeInteger(x?.comment));
+    } catch {
+      /* no threads file: nothing to reply to */
+    }
+  }
+  const n = await commandDone(gh, { pr: parsePr(required(v, 'pr')), kind, id: commentId(required(v, 'comment')), commit, changed: changed === 'yes', threads, failed: changed === 'failed' });
+  process.stdout.write(`${kind}: ${n} posted\n`);
+  return 0;
+}

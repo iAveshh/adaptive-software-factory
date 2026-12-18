@@ -208,6 +208,15 @@ describe('agents and sign-in options', () => {
     expect(errors({ ...agent({ harness: 'copilot', auth: 'copilot-org', version: '1.2.3' }), ...deploy(['COPILOT_GITHUB_TOKEN']) })).toBe('');
   });
 
+  it('stack.testRetries is 0 or 1 (default 1) and stack.baselineTests a boolean (default true)', () => {
+    const stack = (over: Obj) => parseCfg({ harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test', ...over } });
+    expect(stack({}).data?.stack.testRetries).toBe(1);
+    expect(stack({}).data?.stack.baselineTests).toBe(true);
+    expect(stack({ testRetries: 0, baselineTests: false }).data?.stack).toMatchObject({ testRetries: 0, baselineTests: false });
+    expect(stack({ testRetries: 2 }).success).toBe(false);
+    expect(stack({ baselineTests: 'yes' }).success).toBe(false);
+  });
+
   it('defaults deploy.approval to environment, accepts label and rejects none', () => {
     const approval = (a?: string) => parseCfg({ harness: 'claude-code', deploy: { ...base.deploy, ...(a ? { approval: a } : {}) } });
     expect(approval().data?.deploy.approval).toBe('environment');

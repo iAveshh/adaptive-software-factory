@@ -142,6 +142,27 @@ describe('approvals vs redraft', () => {
   });
 });
 
+describe('ticket changed after the spec (ticketChangedAt)', () => {
+  const med = ['spec', 'plan', 'deploy'] as const;
+  const f = { ...fresh, specDrafted: true, specUpdatedAt: '2026-01-01T00:00:00Z' };
+  it('a spec approval older than the ticket change is stale, also past the plan and the build', () => {
+    const a = { ...human, at: '2026-01-02T00:00:00Z' };
+    const changed = { ...f, ticketChangedAt: '2026-01-03T00:00:00Z' };
+    expect(nextStage([...med], [a], bots, changed)).toBe('await-spec-approval');
+    expect(nextStage([...med], [a, { ...planHuman, at: '2026-01-02T00:00:00Z' }], bots, { ...changed, planDrafted: true, built: true, verified: true })).toBe('await-spec-approval');
+    // Same second: stale (strictly later only).
+    expect(nextStage([...med], [{ ...human, at: '2026-01-03T00:00:00Z' }], bots, changed)).toBe('await-spec-approval');
+  });
+  it('a spec approval after the ticket change counts; without the fact nothing changes', () => {
+    expect(nextStage([...med], [{ ...human, at: '2026-01-03T00:00:01Z' }], bots, { ...f, ticketChangedAt: '2026-01-03T00:00:00Z' })).toBe('draft-plan');
+    expect(nextStage([...med], [{ ...human, at: '2026-01-02T00:00:00Z' }], bots, f)).toBe('draft-plan');
+  });
+  it('the plan approval is not affected', () => {
+    const g = { ...f, planDrafted: true, ticketChangedAt: '2026-01-03T00:00:00Z' };
+    expect(nextStage([...med], [{ ...human, at: '2026-01-04T00:00:00Z' }, { ...planHuman, at: '2026-01-02T00:00:00Z' }], bots, g)).toBe('build');
+  });
+});
+
 describe('deploy approval (label mode)', () => {
   const med = ['spec', 'plan', 'deploy'] as const;
   const T = '2026-01-02T00:00:00Z';

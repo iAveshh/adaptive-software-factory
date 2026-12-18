@@ -125,7 +125,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     setupNode(),
     {
       id: 'config', name: 'Take factory.yaml from the default branch',
-      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config) },
+      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config), PR_NUMBER: '${{ github.event.pull_request.number }}', PR_BRANCH: '${{ github.event.pull_request.head.ref }}' },
       run: CONFIG_SCRIPT,
     },
     {
@@ -134,6 +134,8 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
         ...EVENT_ENV,
         PR_NUMBER: '${{ github.event.pull_request.number }}',
         PR_HEAD_REF: '${{ github.event.pull_request.head.ref }}',
+        // The comment that started a comment run: a number, read through the API by the CLI (never its text here).
+        COMMENT_ID: '${{ github.event.comment.id }}',
         DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
         GH_TOKEN: '${{ github.token }}',
         ...(dispatch ? { DISPATCH_CHANGE: '${{ github.event.inputs.change }}' } : {}),
@@ -142,7 +144,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     },
     {
       id: 'ticket', name: 'Fetch ticket text to a file', if: SKIP_GUARD,
-      env: { ...EVENT_ENV, FACTORY_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}' },
+      env: { ...EVENT_ENV, FACTORY_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' },
       run: TICKET_SCRIPT,
     },
   ];

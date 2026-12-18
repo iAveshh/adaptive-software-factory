@@ -551,6 +551,9 @@ export function installFactory(opts: InstallOptions): InstallResult {
       : `set the repository secret ${secretName}: gh secret set ${secretName} --repo <owner>/<repo>`);
   }
 
+  // Item 7: the factory relies on GitHub dismissing approvals given before a later push; checked with the person's gh.
+  result.next.push('check that the default branch dismisses stale pull request approvals (warns only): node .factory/factory.mjs validate-config --remote --repo <owner>/<repo>');
+
   // previous manifest (managed-file hashes)
   let prev: Partial<Manifest> = {};
   const manAbs = safePath(root, '.factory/MANIFEST.json');

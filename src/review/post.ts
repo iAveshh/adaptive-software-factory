@@ -483,10 +483,15 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
 }
 
 /** Posts the paused comment once per CODE SIG (only the factory's own, unedited comments count). True when it posted. */
-export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog()): Promise<boolean> {
+/**
+ * `mention`: the requester's logins (item 2), each matched against the login pattern here again; at most 5 are mentioned
+ * after the factory's text (the only @mentions in the comment).
+ */
+export async function postPaused(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies, code: string, log: PostedLog = new PostedLog(), mention: string[] = []): Promise<boolean> {
   const m = pausedCodeMarker(code);
   if ((await gh.issueComments(pr)).some((c) => c.body.includes(PAUSED_MARKER) && c.body.includes(m) && log.isIssueComment(c))) return false;
-  const body = pausedComment(rec, replies, code);
+  const who = mention.filter((l) => /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(l)).slice(0, 5);
+  const body = `${pausedComment(rec, replies, code)}${who.length > 0 ? `\n\ncc ${who.map((l) => `@${l}`).join(' ')}` : ''}`;
   log.issueComment(await gh.postComment(pr, body), body);
   return true;
 }

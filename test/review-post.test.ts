@@ -626,6 +626,15 @@ describe('only the factory\'s own posts count (recorded ids, unedited bodies)', 
     expect(await paused(gh, 7, record(), {}, code)).toBe(true);
     expect(await paused(gh, 7, record(), {}, code)).toBe(false);
   });
+
+  it('the paused comment mentions the requester after the factory text; a login that does not match is left out', async () => {
+    const gh = new FakePr();
+    const code = 'c'.repeat(64);
+    expect(await postPaused(gh, 7, record(), {}, code, gh.log, ['amy', 'bad login', 'bo'])).toBe(true);
+    const body = gh.issue[gh.issue.length - 1]!.body;
+    expect(body.endsWith('\n\ncc @amy @bo')).toBe(true);
+    expect(body.split('@').length - 1).toBe(2);
+  });
 });
 
 describe('/decide with any white space after the id', () => {

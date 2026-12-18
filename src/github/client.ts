@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../evidence/scrub.js';
+import { isResume } from './command.js';
+import type { RelationsClient, RelIssue } from './relations.js';
 
 export type CommandRunner = (cmd: string, args: string[]) => Promise<{ stdout: string; exitCode: number }>;
 
@@ -29,7 +31,10 @@ export interface GithubClient {
   comment(pr: number, body: string): Promise<void>;
   /** created_at of every workflow revocation comment (REVOKE_MARKER, by github-actions[bot]) on the PR. */
   revocations(pr: number): Promise<string[]>;
-  /** Login and created_at of every comment on the PR whose body starts with `/factory` (as the workflow trigger). */
+  /**
+   * Login and created_at of every bare `/factory` comment on the PR (parseCommand: a resume). A subcommand such as
+   * `/factory revise` or `/factory fix` never counts as one (M4).
+   */
   factoryComments(pr: number): Promise<{ login: string; at: string }[]>;
   /** True only when the environment has a required-reviewers protection rule that names at least one reviewer. */
   environmentHasReviewers(name: string): Promise<boolean>;
@@ -42,6 +47,44 @@ export interface IssueComment {
   login: string;
   at: string;
   body: string;
+  /** REST author_association (OWNER, MEMBER, COLLABORATOR, ...), when the API gave one. */
+  association?: string;
+  /** REST user.type is Bot. */
+  bot?: boolean;
+}
+
+/** An issue as REST `GET /repos/{o}/{r}/issues/{n}` gives it, the fields the factory reads. */
+export interface IssueInfo {
+  number: number;
+  title: string;
+  body: string;
+  author: string;
+  labels: string[];
+  assignees: string[];
+  /** ISO updated_at. */
+  updatedAt: string;
+  state: string;
+  /** The number is a pull request (REST has a pull_request key). */
+  isPr: boolean;
+}
+
+/** A pull request found by its head branch (REST `GET /repos/{o}/{r}/pulls?head=...`). */
+export interface HeadPr {
+  number: number;
+  state: string;
+  merged: boolean;
+  /** head.repo.full_name; '' when the head repository is gone. */
+  headRepo: string;
+}
+
+/** The ticket, requester and repository-settings reads (trusted steps only). */
+export interface TicketClient {
+  issueInfo(n: number): Promise<IssueInfo>;
+  issueComments(n: number): Promise<IssueComment[]>;
+  labelEvents(n: number): Promise<LabelEvent[]>;
+  permission(login: string): Promise<string | null>;
+  /** Every pull request (any state) whose head is `owner:branch` of this repository. */
+  pullsByHead(branch: string): Promise<HeadPr[]>;
 }
 
 /** A pull request review comment (REST `/pulls/{n}/comments`); `inReplyTo` is the root comment of its thread. */
@@ -86,8 +129,8 @@ export interface ReviewClient {
   updateComment(commentId: number, body: string): Promise<void>;
   /** The pull request's head commit. */
   headSha(pr: number): Promise<string>;
-  /** Id, login and body of every review on the pull request. */
-  reviewBodies(pr: number): Promise<{ id: number; login: string; body: string }[]>;
+  /** Id, login and body of every review on the pull request, with its state and submitted_at when the API gave them. */
+  reviewBodies(pr: number): Promise<{ id: number; login: string; body: string; state?: string; at?: string }[]>;
   /** Resolves to the new review's id (its inline comments carry it as reviewId). */
   createReview(pr: number, review: ReviewSubmission): Promise<number>;
   /** A file-level review comment (no line) on `path` at `commitId`; resolves to its id. */
@@ -112,7 +155,7 @@ function postedId(out: string): number {
 }
 
 /** What a local run (`factory run`) needs on top: labels, the ticket text and the pull request of the branch. */
-export interface LocalGithubClient extends GithubClient {
+export interface LocalGithubClient extends GithubClient, TicketClient {
   /** Adds a label to an issue or a pull request. */
   addLabel(n: number, label: string): Promise<void>;
   issueText(n: number): Promise<{ title: string; body: string; author: string }>;
@@ -122,6 +165,11 @@ export interface LocalGithubClient extends GithubClient {
   editPr(n: number, o: { title: string; body: string }): Promise<void>;
   /** The open pull request whose head is `branch`, or null. */
   prForBranch(branch: string): Promise<number | null>;
+  /** People's commands (items 4 and 6): the review threads, comments and bodies a fix reads, and its replies. */
+  listReviewComments(pr: number): Promise<ReviewComment[]>;
+  listReviewThreads(pr: number): Promise<ReviewThread[]>;
+  reviewBodies(pr: number): Promise<{ id: number; login: string; body: string; state?: string; at?: string }[]>;
+  replyToReviewComment(pr: number, commentId: number, body: string): Promise<number>;
 }
 
 /** Marker of the workflow's durable approval revocation comment (see docs/workflow.md, layer 5). */
@@ -148,6 +196,7 @@ export interface Review {
  *   comment:      gh pr comment <n> --repo <repo> --body <body>
  *   postComment:  gh api -X POST repos/<repo>/issues/<n>/comments --input <private temp file>
  *   issueComments, revocations, factoryComments: gh api repos/<repo>/issues/<n>/comments --paginate --slurp
+ *   issueComment: gh api repos/<repo>/issues/comments/<id>
  *   headSha:      gh pr view <n> --repo <repo> --json headRefOid
  *   reviewBodies: gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp
  *   createReview: gh api -X POST repos/<repo>/pulls/<n>/reviews --input <private temp file>
@@ -161,9 +210,16 @@ export interface Review {
  *   issueText:    gh issue view <n> --repo <repo> --json title,body,author
  *   openPr:       gh pr create --repo <repo> --head <h> --base <b> --title <t> --body-file <private temp file>
  *   editPr:       gh pr edit <n> --repo <repo> --title <t> --body-file <private temp file>
- *   prForBranch:  gh pr list --repo <repo> --head <branch> --state open --json number
+ *   prForBranch:  gh pr list --repo <repo> --head <branch> --state open --json number,isCrossRepository
+ *   issueInfo:    gh api repos/<repo>/issues/<n>
+ *   pullsByHead:  gh api repos/<repo>/pulls?head=<owner>:<branch>&state=all&per_page=100 --paginate --slurp
+ *   issueParent, issueRelations: gh api graphql -f query=<q> -f owner=<o> -f name=<r> -F number=<n>   (Issue.parent,
+ *                 subIssues(first: 100), blockedBy(first: 50), parent.subIssues(first: 100))
+ *   prAuthor:     gh api repos/<repo>/pulls/<n>
+ *   addAssignees: gh pr edit <n> --repo <repo> --add-assignee <a,b>
+ *   protection:   gh api repos/<repo>/branches/<branch>/protection ; gh api repos/<repo>/rules/branches/<branch> --paginate --slurp
  */
-export class GhCliClient implements LocalGithubClient, ReviewClient {
+export class GhCliClient implements LocalGithubClient, ReviewClient, TicketClient, RelationsClient {
   constructor(
     private readonly run: CommandRunner,
     private readonly repo: string,
@@ -224,10 +280,21 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
     return reviewsFromRest(await this.restReviews(pr));
   }
 
-  async reviewBodies(pr: number): Promise<{ id: number; login: string; body: string }[]> {
+  async reviewBodies(pr: number): Promise<{ id: number; login: string; body: string; state?: string; at?: string }[]> {
     return (await this.restReviews(pr))
       .filter((r) => typeof r.id === 'number')
-      .map((r) => ({ id: r.id as number, login: r.user?.login ?? '', body: typeof r.body === 'string' ? r.body : '' }));
+      .map((r) => ({
+        id: r.id as number, login: r.user?.login ?? '', body: typeof r.body === 'string' ? r.body : '',
+        ...(typeof r.state === 'string' ? { state: r.state } : {}), ...(typeof r.submitted_at === 'string' && !Number.isNaN(Date.parse(r.submitted_at)) ? { at: r.submitted_at } : {}),
+      }));
+  }
+
+  /** One issue or pull request comment by its id (the comment that started a run); throws when it cannot be read. */
+  async issueComment(id: number): Promise<{ id: number; login: string; body: string; bot: boolean }> {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('invalid comment id');
+    const o = JSON.parse(await this.gh(['api', `repos/${this.repo}/issues/comments/${id}`])) as { id?: unknown; body?: unknown; user?: { login?: unknown; type?: unknown } | null } | null;
+    if (o?.id !== id || typeof o.body !== 'string') throw new Error(`unexpected answer for comment ${id}`);
+    return { id, login: typeof o.user?.login === 'string' ? o.user.login : '', body: o.body, bot: o.user?.type === 'Bot' };
   }
 
   async headSha(pr: number): Promise<string> {
@@ -307,6 +374,55 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
     return threads;
   }
 
+  /** One GraphQL query about issue `n` of this repository (no pagination); its `repository.issue` object. */
+  private async issueGraph(n: number, fields: string): Promise<Record<string, unknown>> {
+    const [owner, name] = this.repo.split('/') as [string, string];
+    const q = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { issue(number: $number) { ${fields} } } }`;
+    const out = JSON.parse(await this.gh(['api', 'graphql', '-f', `query=${q}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${n}`])) as { data?: { repository?: { issue?: unknown } }; errors?: unknown };
+    const issue = out?.data?.repository?.issue;
+    if (out?.errors !== undefined || issue === null || typeof issue !== 'object') throw new Error(`unexpected answer for the relations of issue ${n}`);
+    return issue as Record<string, unknown>;
+  }
+
+  /** An issue node of the relation queries; null when it is not one. `sameRepo`: its repository is this one (M8). */
+  private relIssue(x: unknown): RelIssue | null {
+    const o = x as { number?: unknown; title?: unknown; body?: unknown; state?: unknown; stateReason?: unknown; repository?: { nameWithOwner?: unknown } | null } | null;
+    if (o === null || typeof o !== 'object' || typeof o.number !== 'number' || !Number.isSafeInteger(o.number) || o.number <= 0 || typeof o.title !== 'string') return null;
+    const state = typeof o.state === 'string' ? o.state.toLowerCase() : '';
+    if (state !== 'open' && state !== 'closed') return null;
+    const repo = o.repository?.nameWithOwner;
+    return {
+      number: o.number, title: o.title, body: typeof o.body === 'string' ? o.body : '', state,
+      reason: typeof o.stateReason === 'string' ? o.stateReason.toLowerCase() : null,
+      sameRepo: typeof repo === 'string' && repo.toLowerCase() === this.repo.toLowerCase(),
+    };
+  }
+
+  private relNodes(x: unknown): RelIssue[] {
+    const nodes = (x as { nodes?: unknown } | null)?.nodes;
+    if (!Array.isArray(nodes)) throw new Error('unexpected relations answer');
+    return nodes.map((n) => this.relIssue(n)).filter((n): n is RelIssue => n !== null);
+  }
+
+  async issueParent(n: number): Promise<RelIssue | null> {
+    const issue = await this.issueGraph(n, 'parent { number title body state stateReason repository { nameWithOwner } }');
+    if (issue['parent'] === null || issue['parent'] === undefined) return null;
+    const p = this.relIssue(issue['parent']);
+    if (p === null) throw new Error(`unexpected parent of issue ${n}`);
+    return p;
+  }
+
+  async issueRelations(n: number): Promise<{ ownParts: RelIssue[]; blockers: RelIssue[]; parentParts: RelIssue[] | null }> {
+    const node = 'nodes { number title state stateReason repository { nameWithOwner } }';
+    const issue = await this.issueGraph(n, `subIssues(first: 100) { ${node} } blockedBy(first: 50) { ${node} } parent { subIssues(first: 100) { ${node} } }`);
+    const parent = issue['parent'] as { subIssues?: unknown } | null | undefined;
+    return {
+      ownParts: this.relNodes(issue['subIssues']),
+      blockers: this.relNodes(issue['blockedBy']),
+      parentParts: parent === null || parent === undefined ? null : this.relNodes(parent.subIssues),
+    };
+  }
+
   async resolveThread(threadId: string): Promise<void> {
     if (!/^[A-Za-z0-9_=-]{1,200}$/.test(threadId)) throw new Error('invalid review thread id');
     const m = 'mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { thread { isResolved } } }';
@@ -363,10 +479,94 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
     await this.ghWithBody(['pr', 'edit', String(n), '--repo', this.repo, '--title', o.title], o.body);
   }
 
+  /** A pull request from a fork can carry the same head branch name: only one of this repository counts (M8). */
   async prForBranch(branch: string): Promise<number | null> {
-    const list = JSON.parse(await this.gh(['pr', 'list', '--repo', this.repo, '--head', branch, '--state', 'open', '--json', 'number'])) as { number?: unknown }[];
-    const n = Array.isArray(list) ? list[0]?.number : undefined;
+    // --limit 1000: gh pages through the results, so open fork pull requests of the same name cannot push this one out (m8).
+    const list = JSON.parse(await this.gh(['pr', 'list', '--repo', this.repo, '--head', branch, '--state', 'open', '--limit', '1000', '--json', 'number,isCrossRepository'])) as { number?: unknown; isCrossRepository?: unknown }[];
+    const n = Array.isArray(list) ? list.find((p) => p?.isCrossRepository === false)?.number : undefined;
     return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null;
+  }
+
+  async issueInfo(n: number): Promise<IssueInfo> {
+    const o = JSON.parse(await this.gh(['api', `repos/${this.repo}/issues/${n}`])) as {
+      number?: unknown; title?: unknown; body?: unknown; user?: { login?: unknown } | null; labels?: unknown; assignees?: unknown;
+      updated_at?: unknown; state?: unknown; pull_request?: unknown;
+    } | null;
+    if (o === null || typeof o !== 'object' || o.number !== n || typeof o.title !== 'string' || typeof o.updated_at !== 'string' || Number.isNaN(Date.parse(o.updated_at))) {
+      throw new Error(`unexpected answer for issue ${n}`);
+    }
+    const names = (x: unknown, key: 'name' | 'login'): string[] =>
+      Array.isArray(x) ? x.map((e) => (e as Record<string, unknown> | null)?.[key]).filter((v): v is string => typeof v === 'string') : [];
+    return {
+      number: n, title: o.title, body: typeof o.body === 'string' ? o.body : '',
+      author: typeof o.user?.login === 'string' ? o.user.login : 'unknown',
+      labels: names(o.labels, 'name'), assignees: names(o.assignees, 'login'),
+      updatedAt: o.updated_at, state: typeof o.state === 'string' ? o.state : 'unknown', isPr: o.pull_request !== undefined && o.pull_request !== null,
+    };
+  }
+
+  async pullsByHead(branch: string): Promise<HeadPr[]> {
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch)) throw new Error('invalid branch name');
+    const owner = this.repo.split('/')[0]!;
+    const out = await this.gh(['api', `repos/${this.repo}/pulls?head=${owner}:${branch}&state=all&per_page=100`, '--paginate', '--slurp']);
+    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ number?: unknown; state?: unknown; merged_at?: unknown; head?: { repo?: { full_name?: unknown } | null } | null } | null>;
+    const prs: HeadPr[] = [];
+    for (const p of raw) {
+      if (typeof p?.number !== 'number' || typeof p.state !== 'string') continue;
+      const repo = p.head?.repo?.full_name;
+      prs.push({ number: p.number, state: p.state, merged: typeof p.merged_at === 'string' && p.merged_at !== '', headRepo: typeof repo === 'string' ? repo : '' });
+    }
+    return prs;
+  }
+
+  /** The login that opened the pull request. */
+  /** m8: the pull request is open (REST state; an answer without a state counts as open). */
+  async prOpen(pr: number): Promise<boolean> {
+    const o = JSON.parse(await this.gh(['api', `repos/${this.repo}/pulls/${pr}`])) as { state?: unknown } | null;
+    return o?.state !== 'closed';
+  }
+
+  async prAuthor(pr: number): Promise<string> {
+    const o = JSON.parse(await this.gh(['api', `repos/${this.repo}/pulls/${pr}`])) as { user?: { login?: unknown } | null } | null;
+    const l = o?.user?.login;
+    if (typeof l !== 'string') throw new Error(`no author for pull request ${pr}`);
+    return l;
+  }
+
+  async requestReviewers(pr: number, logins: string[]): Promise<void> {
+    if (logins.length === 0) return;
+    if (logins.some((l) => !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(l))) throw new Error('invalid login');
+    await this.gh(['pr', 'edit', String(pr), '--repo', this.repo, '--add-reviewer', logins.join(',')]);
+  }
+
+  async addAssignees(pr: number, logins: string[]): Promise<void> {
+    if (logins.length === 0) return;
+    if (logins.some((l) => !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(l))) throw new Error('invalid login');
+    await this.gh(['pr', 'edit', String(pr), '--repo', this.repo, '--add-assignee', logins.join(',')]);
+  }
+
+  /**
+   * Whether the branch's protection dismisses stale approvals: classic protection (dismiss_stale_reviews) or a ruleset
+   * (dismiss_stale_reviews_on_push or require_last_push_approval). Each source is 'yes', 'no' or 'unreadable' (classic
+   * protection needs admin: 404 and 403 read as unreadable, never as absent).
+   */
+  async staleReviewDismissal(branch: string): Promise<{ classic: 'yes' | 'no' | 'unreadable'; rules: 'yes' | 'no' | 'unreadable' }> {
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch)) throw new Error('invalid branch name');
+    let classic: 'yes' | 'no' | 'unreadable';
+    try {
+      const o = JSON.parse(await this.gh(['api', `repos/${this.repo}/branches/${branch}/protection`])) as { required_pull_request_reviews?: { dismiss_stale_reviews?: unknown } | null } | null;
+      classic = o?.required_pull_request_reviews?.dismiss_stale_reviews === true ? 'yes' : 'no';
+    } catch {
+      classic = 'unreadable';
+    }
+    let rules: 'yes' | 'no' | 'unreadable';
+    try {
+      const raw = (JSON.parse(await this.gh(['api', `repos/${this.repo}/rules/branches/${branch}`, '--paginate', '--slurp'])) as unknown[]).flat() as Array<{ type?: unknown; parameters?: Record<string, unknown> | null } | null>;
+      rules = raw.some((r) => r?.type === 'pull_request' && (r.parameters?.['dismiss_stale_reviews_on_push'] === true || r.parameters?.['require_last_push_approval'] === true)) ? 'yes' : 'no';
+    } catch {
+      rules = 'unreadable';
+    }
+    return { classic, rules };
   }
 
   /**
@@ -375,10 +575,13 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
    */
   async issueComments(pr: number): Promise<IssueComment[]> {
     const out = await this.gh(['api', `repos/${this.repo}/issues/${pr}/comments`, '--paginate', '--slurp']);
-    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ id?: unknown; body?: string; user?: { login?: string } | null; created_at?: string }>;
+    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ id?: unknown; body?: string; user?: { login?: string; type?: unknown } | null; created_at?: string; author_association?: unknown }>;
     return raw
       .filter((c) => typeof c.body === 'string' && typeof c.created_at === 'string' && !Number.isNaN(Date.parse(c.created_at)))
-      .map((c) => ({ ...(typeof c.id === 'number' ? { id: c.id } : {}), login: c.user?.login ?? '', at: c.created_at as string, body: c.body as string }));
+      .map((c) => ({
+        ...(typeof c.id === 'number' ? { id: c.id } : {}), login: c.user?.login ?? '', at: c.created_at as string, body: c.body as string,
+        ...(typeof c.author_association === 'string' ? { association: c.author_association } : {}), ...(c.user?.type === 'Bot' ? { bot: true } : {}),
+      }));
   }
 
   async revocations(pr: number): Promise<string[]> {
@@ -386,7 +589,7 @@ export class GhCliClient implements LocalGithubClient, ReviewClient {
   }
 
   async factoryComments(pr: number): Promise<{ login: string; at: string }[]> {
-    return (await this.issueComments(pr)).filter((c) => c.body.startsWith('/factory')).map((c) => ({ login: c.login, at: c.at }));
+    return (await this.issueComments(pr)).filter((c) => isResume(c.body)).map((c) => ({ login: c.login, at: c.at }));
   }
 
   /**

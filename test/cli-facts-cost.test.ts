@@ -133,6 +133,27 @@ describe('facts', () => {
     expect(Date.parse(f2['specUpdatedAt'] as string)).toBeGreaterThan(Date.parse(JSON.parse(approval)[0].at));
     expect(ns(f2, approval).out.trim()).toBe('await-spec-approval');
   });
+  it('--ticket-changed-at is a fact; flaky tests and a red baseline are facts from their records', () => {
+    gitInit(); init('tk');
+    const r = run(['facts', '--change', 'tk', '--ticket-changed-at', '2026-01-03T00:00:00Z']);
+    expect(r.code, r.err).toBe(0);
+    expect(JSON.parse(r.out)['ticketChangedAt']).toBe('2026-01-03T00:00:00.000Z');
+    expect(run(['facts', '--change', 'tk', '--ticket-changed-at', 'soon']).code).toBe(2);
+    expect(facts('tk')['testsFlaky']).toBeUndefined();
+    writeFileSync(ev('tk', 'test-result.json'), JSON.stringify({ command: 'npm test', exitCode: 0, exitCodes: [1, 0], flaky: true }));
+    writeFileSync(ev('tk', 'baseline.json'), JSON.stringify({ measured: true, exitCode: 1 }));
+    expect(facts('tk')).toMatchObject({ testsFlaky: true, baselineRed: true });
+    writeFileSync(ev('tk', 'baseline.json'), JSON.stringify({ measured: false, reason: 'x' }));
+    writeFileSync(ev('tk', 'test-result.json'), 'not json');
+    const f = facts('tk');
+    expect(f['baselineRed']).toBeUndefined();
+    expect(f['testsFlaky']).toBeUndefined();
+    // next-stage takes the fact: a spec approval before it is stale.
+    const ap = JSON.stringify([{ gate: 'spec', actor: 'alice', at: '2026-01-02T00:00:00Z' }]);
+    const g = { specDrafted: true, planDrafted: false, built: false, verified: false, deployed: false, ticketChangedAt: '2026-01-03T00:00:00Z' };
+    expect(run(['next-stage', '--tier', 'low', '--facts', JSON.stringify(g), '--approvals', ap]).out.trim()).toBe('await-spec-approval');
+    expect(run(['next-stage', '--tier', 'low', '--facts', JSON.stringify({ ...g, ticketChangedAt: 'x' }), '--approvals', ap]).code).toBe(2);
+  });
   it('uses mtime for an uncommitted file inside a git repo', () => {
     git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
     init('e'); wr('e', 'plan.md');

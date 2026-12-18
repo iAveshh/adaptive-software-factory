@@ -39,6 +39,8 @@ function commit(message: string, files: Record<string, string> = {}): string {
   run(['commit', '-q', '--allow-empty', '-m', message]);
   return run(['rev-parse', 'HEAD']).trim();
 }
+/** The default branch tip of these fixtures: the root commit (the scans exclude it and its history). */
+const root = (): string => run(['rev-list', '--max-parents=0', 'HEAD']).trim().split('\n').pop()!;
 const iso = (t: number): string => new Date(t * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 /** One shell function (name() { ... }) from the rendered workflow script. */
@@ -57,6 +59,9 @@ function shell(command: string, tip?: string): string {
   const body = [
     'set -euo pipefail',
     'fgit() { git "$@"; }',
+    'base_full() { :; }',
+    // M1: the trailer scans read only the change's own commits (--not the default branch tip): here the root commit.
+    `BASE_SHA="\${BASE_SHA:-$(git rev-list --max-parents=0 HEAD | tail -1)}"`,
     `ID='${ID}'`,
     'EV="factory-evidence/$ID"',
     rec![0].trim(),
@@ -81,7 +86,7 @@ describe('RECORD_NAMES', () => {
     expect(m![1]!.split('|')).toEqual([...RECORD_NAMES.map((s) => s.replace(/\./g, '\\.')), ...RECORD_PATTERNS]);
     expect([...RECORD_NAMES]).toEqual([
       'meta.json', 'spec.md', 'plan.md', 'review.md', 'security.md', 'test-output.txt', 'test-result.json', 'cost.json', 'checkpoints.json',
-      'deploy.json', 'pr.md', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json', 'review-findings.json', 'review-e2e.md', 'review-e2e.json', 'review-e2e-log.jsonl',
+      'deploy.json', 'pr.md', 'ticket.md', 'baseline.json', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json', 'ai-review-posted.json', 'review-findings.json', 'review-e2e.md', 'review-e2e.json', 'review-e2e-log.jsonl',
       'review-replies-input.json', 'review-fix-empty.json',
     ]);
     expect([...RECORD_PATTERNS]).toEqual(['review-e2e-[0-9]+\\.png']);
@@ -121,7 +126,7 @@ describe('codeSig', () => {
     const c = commit('latin1 name');
     const v = commit(`verify\n\nFactory-Verified-Code: ${shell(`code_sig ${c}`)}`);
     await expect(codeSig(git, v, ID)).rejects.toThrow(/UTF-8/);
-    expect(await verifiedAt(git, v, ID)).toEqual({ verified: false, at: null });
+    expect(await verifiedAt(git, v, ID, root())).toEqual({ verified: false, at: null });
   });
 
   it('throws for a commit that does not exist', async () => {
@@ -132,7 +137,7 @@ describe('codeSig', () => {
 
 describe('verifiedAt', () => {
   const both = async (tip: string): Promise<{ verified: boolean; at: string | null }> => {
-    const ts = await verifiedAt(git, tip, ID);
+    const ts = await verifiedAt(git, tip, ID, root());
     const sig = shell(`code_sig ${tip}`, tip);
     const trailer = shell(`verified_trailer ${tip}`, tip);
     const ok = trailer === sig;
@@ -200,9 +205,55 @@ describe('pathTime', () => {
     const tip = run(['rev-parse', 'HEAD']).trim();
     for (const f of ['spec.md', 'plan.md'] as const) {
       expect(await pathTime(git, tip, ID, f)).toBe(shell(`path_time ${f}`, tip).trim() || null);
+      expect(await pathTime(git, tip, ID, f, root())).toBe(shell(`path_time ${f} --not "$BASE_SHA"`, tip).trim() || null);
     }
     expect(await pathTime(git, tip, ID, 'spec.md')).toBe(iso(tTrailer));
     expect(await pathTime(git, tip, ID, 'plan.md')).toBe(iso(tTrailer));
+  });
+});
+
+describe('M1: commits merged in from the default branch never count for this change', () => {
+  it('another change\'s persist commits arriving through an update merge stale no approval; the merge commit drops the verification', async () => {
+    const b = commit('base', { 'src/a.ts': 'a' });
+    run(['switch', '-q', '-c', 'factory/issue-1']);
+    commit('spec', { [`${EV}/spec.md`]: 'spec\n' });
+    const tSpec = clock;
+    commit('plan', { [`${EV}/plan.md`]: 'plan\n' });
+    const tPlan = clock;
+    const built = commit('build', { 'src/b.ts': 'b' });
+    const sig = await codeSig(git, built, ID);
+    const verified = commit(`factory: evidence for ${ID} (verify)\n\nFactory-Verified-Code: ${sig}`, { [`${EV}/review.md`]: 'r' });
+    const tVerified = clock;
+    // The default branch moves on: another change's persist commits, dated after this change's approvals, naming the
+    // same file names in their trailers (the trailer names files, not changes), and a verified-code line of their own.
+    run(['switch', '-q', 'main']);
+    commit('factory: evidence for issue-9 (draft-spec)\n\nFactory-Evidence-Changed: spec.md plan.md\nFactory-Verified-Code: none', { 'factory-evidence/issue-9/spec.md': 's9' });
+    const other = commit('merge of issue-9 into main\n\nFactory-Evidence-Changed: spec.md plan.md', { 'src/c.ts': 'c' });
+    commit(`factory: evidence for issue-9 (verify)\n\nFactory-Verified-Code: ${'d'.repeat(64)}`, { 'factory-evidence/issue-9/plan.md': 'p9' });
+    const main = run(['rev-parse', 'HEAD']).trim();
+    expect(other).not.toBe('');
+    // Before the update the change is verified.
+    run(['switch', '-q', 'factory/issue-1']);
+    expect(await verifiedAt(git, verified, ID, main)).toEqual({ verified: true, at: iso(tVerified) });
+    // The factory's update merge: two parents, Factory-Verified-Code: none.
+    clock += 100;
+    run(['merge', '-q', '--no-ff', '--no-edit', '-m', `factory: update factory/issue-1 from main\n\nFactory-Verified-Code: none`, 'main']);
+    const merged = run(['rev-parse', 'HEAD']).trim();
+    for (const f of ['spec.md', 'plan.md'] as const) {
+      const shellTime = shell(`BASE_SHA=${main}; path_time ${f} --not "$BASE_SHA"`, merged).trim() || null;
+      expect(await pathTime(git, merged, ID, f, main)).toBe(shellTime);
+    }
+    // The approvals' bars stay this change's own times, though the other change's commits are newer.
+    expect(await pathTime(git, merged, ID, 'spec.md', main)).toBe(iso(tSpec));
+    expect(await pathTime(git, merged, ID, 'plan.md', main)).toBe(iso(tPlan));
+    // Unscoped (as before M1) the other change's commits would have moved both.
+    expect(await pathTime(git, merged, ID, 'spec.md')).not.toBe(iso(tSpec));
+    // The verification goes (new code arrived), and another change's verified-code line never stands for this change.
+    expect(await verifiedAt(git, merged, ID, main)).toEqual({ verified: false, at: null });
+    expect(shell(`verified_trailer ${merged}`, merged).length).toBeGreaterThan(0);
+    expect(shell(`BASE_SHA=${main}; verified_trailer ${merged}`, merged)).toBe('none');
+    expect(shell(`BASE_SHA=${main}; verified_trailer ${main}`, merged)).toBe('none');
+    expect(b).not.toBe(main);
   });
 });
 

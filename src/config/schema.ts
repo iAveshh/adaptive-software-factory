@@ -116,6 +116,16 @@ export const factoryConfigSchema = z.strictObject({
     buildCommand: z.string().min(1).optional(),
     /** Dependency install, run by the trusted `deps` workflow step with NO secrets in its env (e.g. `npm ci`). */
     installCommand: z.string().min(1).optional(),
+    /**
+     * Re-runs of a failing test command in the trusted `run-tests` (0 or 1; default 1). Never after a timeout, never the
+     * build command. `test-result.json` records both exits and `flaky: true` when the retry passed.
+     */
+    testRetries: z.union([z.literal(0), z.literal(1)]).default(1),
+    /**
+     * Before the first build of a change, one trusted `run-tests` on the branch as it is then (the base plus evidence),
+     * recorded as `baseline.json`. Red: a warning comment, and the run goes on (default true).
+     */
+    baselineTests: z.boolean().default(true),
   }),
   codeHost: z.strictObject({
     kind: z.literal('github'),
@@ -164,6 +174,12 @@ export const factoryConfigSchema = z.strictObject({
   /** GitHub logins of the human reviewers requested for high-tier changes (validate-config requires one when high is configured). */
   reviewers: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/, 'must be a GitHub login')).default([]),
   telemetry: z.strictObject({ optIn: z.boolean().default(false) }).prefault({}),
+  /**
+   * Item 8: the factory merges the default branch into a change's branch (never a rebase). auto (default): before the
+   * plan, build or verify when the branch is behind, and at any stage when the protected paths differ. false: only a
+   * person's `/factory update` merges (the facts block still shows the base); differing protected paths stop with a comment.
+   */
+  branchUpdate: z.strictObject({ auto: z.boolean().default(true) }).prefault({}),
   thirdParty: z.array(thirdPartyEntry).default([]),
   /** Optional Jira: when set, specs, pull requests and tickets carry an id of this project. */
   jira: z.strictObject({ projectKey: z.string().regex(/^[A-Z][A-Z0-9_]{1,9}$/, 'must be a Jira project key such as ABC (capitals, digits or _, 2 to 10 characters)') }).optional(),

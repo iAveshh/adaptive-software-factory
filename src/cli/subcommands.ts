@@ -34,5 +34,15 @@ export const SUBCOMMANDS = [
   'review answers',
   'review fix-noop',
   'review facts',
+  'ticket build',
+  'ticket snapshot',
+  'ticket changed',
+  'ticket guard',
+  'gate',
+  'command classify',
+  'command pending',
+  'command done',
+  'update plan',
+  'update done',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

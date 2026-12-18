@@ -7,7 +7,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir as osTmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -16,14 +16,22 @@ import { OPENCODE_REMOVED, type FactoryConfig, type Harness, type Tier } from '.
 import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { requiredGates, type Stage } from '../gates/gates.js';
 import { WORKFLOW_BOT, type CommandRunner, type LocalGithubClient } from '../github/client.js';
+import { changedComment, changeSummary, deliveredStop, parentUnreadStop, readTicket, recordHasParent, snapshotRecord, TICKET_HEADER, ticketFile, type TicketSnapshot } from '../github/ticket.js';
 import { getAdapter, localVersionOk, REVIEWER_HARNESSES } from '../harness/index.js';
 import type { HarnessAdapter } from '../harness/types.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
-import { projectCommandsText, stagePrompt } from './prompt.js';
+import { projectCommandsText, stagePrompt, type CommandNoteKind } from './prompt.js';
+import { commandDone, pendingCommand, type PendingResult } from '../github/command.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
 import { buildPrText, PR_SOURCES } from '../cli/pr-body.js';
+import { featureContext, postOnce, relationLines, type FeatureContext, type RelationsClient } from '../github/relations.js';
+import {
+  autoOffComment, baseLine, conflictComment, failedUpdateComment, fileList, measure, mergeCommit, mergeProblem, mergeTreeAvailable, refusedComment, spawnGit, updatedComment,
+  updateReason, upToDateComment, type RunGit,
+} from '../git/branch-update.js';
+import { PROTECTED_PATHS } from '../install/install.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
-import { codeSig, localStage, verifiedAt, type Git } from './trusted-facts.js';
+import { codeSig, localStage, ticketSnap, verifiedAt, type Git } from './trusted-facts.js';
 import {
   CI_OWNED, clearReviewOutputs, commitEvidence, makeReadOnly, prepareEvidence, protectedSig, protectedViolations, recordRun, REPLIES_INPUT, FIX_EMPTY, writeFixEmpty,
   restoreOutsideWork, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles,
@@ -60,7 +68,8 @@ export interface RunOptions {
 export type SpawnHarness = (cmd: string, args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; onLine?: (line: string) => void }) => Promise<{ exitCode: number; stdout: string; timedOut: boolean }>;
 
 export interface RunDeps {
-  gh: LocalGithubClient;
+  /** With the relation reads and a REST issue comment (GhCliClient) items 5 and 8 work as in CI; a client without them reads no relations. */
+  gh: LocalGithubClient & Partial<RelationsClient> & { postComment?(n: number, body: string): Promise<number> };
   /** git in a directory, with the given env (default: the member's). */
   git?: (cwd: string, env?: NodeJS.ProcessEnv) => Git;
   spawnHarness?: SpawnHarness;
@@ -215,11 +224,98 @@ export function streamHandler(
  * The pull request's title and body (buildPrText) from the evidence and the code of the committed `tip` (as CI reads
  * the remote tip; never the worktree files), read with `git` (the hardened runner once the agent has run).
  */
-async function prText(git: Git, worktree: string, baseSha: string, tip: string, id: string, config: FactoryConfig, env: NodeJS.ProcessEnv): Promise<{ title: string; body: string }> {
+async function prText(git: Git, worktree: string, baseSha: string, tip: string, id: string, config: FactoryConfig, env: NodeJS.ProcessEnv, more: { relations?: string[]; runGit?: RunGit } = {}): Promise<{ title: string; body: string }> {
   const numstat = await git(['diff', '--numstat', `${baseSha}...${tip}`, '--', '.', ':(exclude)factory-evidence']).catch(() => null);
   const files: Partial<Record<(typeof PR_SOURCES)[number], string | null>> = {};
   for (const n of PR_SOURCES) files[n] = await git(['cat-file', 'blob', `${tip}:factory-evidence/${id}/${n}`]).catch(() => null);
-  return buildPrText({ id, evidenceDir: join(worktree, 'factory-evidence', id), numstat, config, secrets: secretValuesFrom(env), files });
+  // Item 8, as CI's pr-body: the base measured on the committed tip.
+  let line: string | undefined;
+  if (more.runGit !== undefined) {
+    const t = (await git(['rev-parse', `${tip}^{commit}`]).catch(() => '')).trim();
+    line = baseLine(/^[0-9a-f]{40}$/.test(t) ? await measure(more.runGit, t, baseSha, PROTECTED_PATHS).catch(() => null) : null, config.codeHost.defaultBranch);
+  }
+  return buildPrText({
+    id, evidenceDir: join(worktree, 'factory-evidence', id), numstat, config, secrets: secretValuesFrom(env), files,
+    ...(more.relations === undefined ? {} : { relations: more.relations }), ...(line === undefined ? {} : { baseLine: line }),
+  });
+}
+
+/** A factory comment on an issue (REST, so it works on an issue as on a pull request), once per marker. */
+async function issueNotice(gh: RunDeps['gh'], n: number, text: string): Promise<void> {
+  const post = gh.postComment;
+  if (typeof post !== 'function') return;
+  await postOnce({ issueComments: (x) => gh.issueComments(x), comment: async (x, b) => void (await post.call(gh, x, b)) }, n, text);
+}
+
+/**
+ * Item 8, as CI's branch_update: the default branch merged into factory/<id> before the agent (a pending /factory update,
+ * or automatically: protected paths that differ, or a stage that drafts the plan, builds or verifies while behind), with
+ * the same functions; the member pushes the merge as a fast-forward. Resolves to the merge commit, or null when nothing
+ * was merged; conflicts and refusals stop the run (one comment each, as CI).
+ */
+async function localUpdate(o: {
+  gh: RunDeps['gh']; rg: RunGit; wt: Git; pr: number; id: string; branch: string; defaultBranch: string; baseSha: string; start: string; stage: Stage;
+  command: number | null; verified: boolean; out: (l: string) => void; err: (l: string) => void;
+  /** c3: branchUpdate.auto. */
+  auto: boolean;
+  /** I2: records an answer to the command (`update <id>`) in a trusted commit, as CI's claim. */
+  claim: (line: string) => Promise<void>;
+}): Promise<string | null> {
+  const answered = async (): Promise<void> => {
+    if (o.command !== null) await o.claim(`update ${o.command}`);
+  };
+  const say = async (text: string): Promise<void> => {
+    const marker = text.split('\n')[0]!;
+    try {
+      if (!(await o.gh.issueComments(o.pr)).some((c) => c.body.includes(marker))) await o.gh.comment(o.pr, text);
+    } catch (e) {
+      o.err(`warning: the comment could not be posted on #${o.pr}: ${firstLine(e)}`);
+    }
+  };
+  let f;
+  try {
+    f = await measure(o.rg, o.start, o.baseSha, PROTECTED_PATHS);
+  } catch (e) {
+    if (!(await mergeTreeAvailable(o.rg))) {
+      throw new Stop(`Git 2.38 or later is needed: factory run measures ${o.branch} against ${o.defaultBranch} with git merge-tree --write-tree (A10). Update Git and run again.`);
+    }
+    if (o.command !== null) await say(failedUpdateComment({ changeId: o.id, defaultBranch: o.defaultBranch, id: o.command }));
+    await answered();
+    o.err(`warning: ${o.branch} could not be measured against ${o.defaultBranch}: ${firstLine(e)}; not updated`);
+    return null;
+  }
+  const reason = updateReason(f, o.stage, o.command !== null, o.auto);
+  if (reason === null && !o.auto && f.protectedDiffer && f.behind > 0) {
+    await say(autoOffComment({ changeId: o.id, defaultBranch: o.defaultBranch, tip: o.start, base: o.baseSha, pr: o.pr }));
+    throw new Stop(`the protected files on ${o.branch} differ from ${o.defaultBranch} and automatic updates are off (branchUpdate.auto: false); nothing was run. Comment /factory update on #${o.pr} and run again.`);
+  }
+  if (reason === null) {
+    if (o.command !== null) await say(upToDateComment({ changeId: o.id, defaultBranch: o.defaultBranch, id: o.command }));
+    await answered();
+    return null;
+  }
+  const command = o.command === null ? {} : { command: { id: o.command } };
+  if (f.conflicts.length > 0) {
+    await say(conflictComment({ changeId: o.id, defaultBranch: o.defaultBranch, tip: o.start, base: o.baseSha, facts: f, ...command }));
+    await answered();
+    throw new Stop(`${o.branch} is ${f.behind} commits behind ${o.defaultBranch}, and merging it conflicts in ${fileList(f.conflicts, 10)}. Nothing was run (await-conflict-help): merge ${o.defaultBranch} into ${o.branch}, resolve the conflicts, push, and run again.`, 0, true);
+  }
+  const problem = await mergeProblem(o.rg, f, o.start, o.baseSha, PROTECTED_PATHS).catch((e: unknown) => `the merge could not be checked (${firstLine(e)})`);
+  if (problem !== null) {
+    await say(refusedComment({ changeId: o.id, defaultBranch: o.defaultBranch, tip: o.start, base: o.baseSha, why: problem, ...command }));
+    await answered();
+    throw new Stop(`${o.branch} was not updated with ${o.defaultBranch}: ${problem}; nothing was run`);
+  }
+  const c = await mergeCommit(o.rg, { tree: f.tree!, tip: o.start, base: o.baseSha, changeId: o.id, defaultBranch: o.defaultBranch, localRun: true, ...(o.command === null ? {} : { handled: o.command }) });
+  try {
+    await o.wt(['-c', 'core.hooksPath=/dev/null', 'push', '--quiet', '--no-verify', 'origin', `${c}:refs/heads/${o.branch}`]);
+  } catch (e) {
+    throw new Stop(`the merge of ${o.defaultBranch} into ${o.branch} could not be pushed (${firstLine(e)}); nothing was run. Run again.`);
+  }
+  await o.wt(['reset', '-q', '--hard', c]);
+  if (reason !== 'behind' || o.verified) await say(updatedComment({ changeId: o.id, defaultBranch: o.defaultBranch, commit: c, reason, behind: f.behind, verified: o.verified }));
+  o.out(`Merged ${o.defaultBranch} into ${o.branch} (commit ${c}).`);
+  return c;
 }
 
 /** Opens the change's pull request with `text` and labels it factory:local; resolves to its number. */
@@ -283,6 +379,60 @@ async function remoteTip(git: Git, branch: string): Promise<string | null> {
   return line ? line.split('\t')[0]! : null;
 }
 
+/**
+ * The branch moved on GitHub during the run. When all that was added since `from` is the baseline record CI makes before
+ * a build (its push of this command's own update merge starts that run), the run's commits are made again on top of it
+ * and true is returned: the branch can be pushed. Anything else: false, with the branch as it was. No rebase: each
+ * commit keeps the files the checks before the push saw, plus CI's record (a replay could drop a merge, and with it what
+ * the merge hid). `gitWith(env)` is the run's hardened git with more environment.
+ */
+async function onTopOfBaseline(gitWith: (extra: NodeJS.ProcessEnv) => Git, tmp: string, branch: string, id: string, from: string, to: string): Promise<boolean> {
+  const git = gitWith({});
+  const record = `factory-evidence/${id}/baseline.json`;
+  const lines = async (args: string[]): Promise<string[]> => (await git(args)).split('\n').filter(Boolean);
+  const dir = mkdtempSync(join(tmp, 'factory-idx-'));
+  try {
+    await git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', 'origin', `refs/heads/${branch}`]);
+    if ((await git(['rev-parse', 'FETCH_HEAD'])).trim() !== to) return false;
+    // CI's side: a straight line of baseline commits, each with that one file (a commit without files is another push).
+    const theirs = await lines(['rev-list', '--reverse', '--topo-order', `${from}..${to}`]);
+    let parent = from;
+    for (const c of theirs) {
+      const [parents, subject] = (await git(['log', '-1', '--format=%P%n%s', c])).split('\n');
+      const files = (await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '--no-renames', '-z', c])).split('\0').filter(Boolean);
+      if (parents !== parent || subject !== `factory: evidence for ${id} (baseline)` || files.length !== 1 || files[0] !== record) return false;
+      parent = c;
+    }
+    if (theirs.length === 0 || parent !== to) return false;
+    const blob = /^100644 blob ([0-9a-f]{40,64})\t/.exec(await git(['ls-tree', to, '--', record]))?.[1];
+    if (blob === undefined) return false;
+    // The run's side: a straight line too.
+    const head = (await git(['rev-parse', `refs/heads/${branch}`])).trim();
+    const ours = await lines(['rev-list', '--reverse', '--topo-order', `${from}..${head}`]);
+    parent = from;
+    let tip = to;
+    for (const c of ours) {
+      const [parents, name, email, date] = (await git(['log', '-1', '--format=%P%n%an%n%ae%n%aI', c])).split('\n');
+      if (parents !== parent) return false;
+      parent = c;
+      const g = gitWith({ GIT_INDEX_FILE: join(dir, 'index'), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_AUTHOR_DATE: date });
+      await g(['read-tree', c]);
+      await g(['update-index', '--add', '--cacheinfo', `100644,${blob},${record}`]);
+      const tree = (await g(['write-tree'])).trim();
+      tip = (await g(['commit-tree', tree, '-p', tip, '-m', (await git(['log', '-1', '--format=%B', c])).replace(/\n+$/, '')])).trim();
+    }
+    if (parent !== head || tip === to) return false;
+    await git(['update-ref', `refs/heads/${branch}`, tip, head]);
+  } catch {
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // Only for a worktree that is kept: its index and the record follow the new commit.
+  await git(['reset', '-q']).then(() => git(['checkout', '-q', 'HEAD', '--', record])).catch(() => '');
+  return true;
+}
+
 /** What comes after a pushed stage: its human gate, or another run. */
 export function nextStep(stage: Stage, config: FactoryConfig, tier: Tier): string {
   const gates = requiredGates(config, tier);
@@ -313,9 +463,10 @@ const WAITING: Record<LocalStage, string> = {
  * and then posts "ready". Null when nothing is pending. The caller waits only when this is the stage localStage
  * computes: CI accepts no local commit of another stage either.
  */
-async function pendingLocalRun(git: Git, start: string, baseSha: string, changeId: string): Promise<LocalStage | null> {
+export async function pendingLocalRun(git: Git, start: string, baseSha: string, changeId: string): Promise<LocalStage | null> {
   const PREFIX = 'factory: evidence for ';
-  const line = (await git(['log', '--topo-order', '--format=%H %s', start])).split('\n').find((l) => l.slice(41).startsWith(PREFIX));
+  // The ticket's records ("(ticket...)") are no stage: they must not hide a member's run (N2, as local_pushed).
+  const line = (await git(['log', '--topo-order', '--format=%H %s', start, '--not', baseSha])).split('\n').find((l) => l.slice(41).startsWith(PREFIX) && !l.slice(41).startsWith(`${PREFIX}${changeId} (ticket`));
   if (line === undefined) return null;
   const commit = line.slice(0, 40);
   const body = await git(['log', '-1', '--format=%B', commit]);
@@ -327,7 +478,7 @@ async function pendingLocalRun(git: Git, start: string, baseSha: string, changeI
   if ((stage === 'ai-review' || stage === 'ai-fix') && (await git(['log', '-1', '--format=%an%n%ae%n%cn%n%ce', commit])).includes(WORKFLOW_BOT)) return null;
   if (stage === 'ai-fix') {
     for (const n of [REPLIES_INPUT, FIX_EMPTY]) if ((await git(['ls-tree', '--name-only', commit, '--', `factory-evidence/${changeId}/${n}`])).trim() !== '') return 'ai-fix';
-    return (await verifiedAt(git, commit, changeId)).verified ? null : 'ai-fix';
+    return (await verifiedAt(git, commit, changeId, baseSha)).verified ? null : 'ai-fix';
   }
   if (stage === 'build') {
     // As branch_has_code: anything that cannot be compared counts as no code.
@@ -355,6 +506,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
   let git: Git | null = null;
   let snap: GitSnapshot | null = null;
   let unlock: (() => void) | null = null;
+  // B1: a /factory command this run claimed, and whether it was answered (a claimed command that fails says so once).
+  let claim: { pr: number; kind: CommandNoteKind; id: number } | null = null;
+  let claimDone = false;
   try {
     const top = (await gitIn(o.cwd)(['rev-parse', '--show-toplevel'])).trim();
     git = gitIn(top);
@@ -430,10 +584,24 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         throw new Stop(`claude ${version.found} does not list --setting-sources and --strict-mcp-config in its help; local runs need both (update Claude Code)`);
     }
 
+    // 4a. A re-labelled ticket (item 10, as the workflow's resolve): delivered, or its pull request closed, and none open.
+    const ticketNo = /^issue-([0-9]+)$/.exec(id);
+    if (ticketNo !== null) {
+      const evidenceOnDefault = (await g(['ls-tree', '-d', '--name-only', baseSha, '--', `factory-evidence/${id}`]).catch(() => '')).trim() !== '';
+      let prs: Awaited<ReturnType<typeof d.gh.pullsByHead>> = [];
+      try {
+        prs = await d.gh.pullsByHead(branch);
+      } catch {
+        err(`warning: the pull requests of ${branch} could not be read; the re-label check uses ${defaultBranch} only`);
+      }
+      const stop = deliveredStop({ issue: Number(ticketNo[1]), repo: o.repo, defaultBranch, evidenceOnDefault, prs });
+      if (stop !== null) throw new Stop(stop.replace(/^<!-- factory:stopped -->\n/, '').replace('the agent was not run', 'nothing was run'));
+    }
+
     // 4. The branch: from the remote factory/<id> when it exists, else from the default branch.
-    const startRemote = await remoteTip(g, branch);
+    let startRemote = await remoteTip(g, branch);
     if (startRemote !== null) await g(['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]);
-    const start = startRemote ?? baseSha;
+    let start = startRemote ?? baseSha;
     // A local factory branch is reset to START: refuse when that would drop commits of the member's.
     let localTip = '';
     try {
@@ -458,29 +626,154 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // 5. The stage CI would run.
     const issue = /^issue-([0-9]+)$/.exec(id);
     const issueNumber = issue ? Number(issue[1]) : null;
+    // The ticket as the workflow's ticket step reads it (items 1 and 3): the agent's file and the snapshot.
+    let ticketText = ticketFile({ issue: null, comments: [], commentsLeft: 0, refs: [] });
+    let snapshot: TicketSnapshot | null = null;
+    // Item 5, as CI's ticket step: the relations, feature.md and the stop of a blocked ticket or a feature's parent.
+    let feature: FeatureContext | null = null;
+    let parentUnread = false;
+    if (issueNumber !== null) {
+      try {
+        const t = await readTicket(d.gh, issueNumber, (m) => err(`warning: ${m}`));
+        ticketText = ticketFile(t.parts);
+        snapshot = t.snapshot;
+        parentUnread = t.parentUnread;
+        feature = await featureContext(d.gh, {
+          n: issueNumber, parent: t.parent, repo: o.repo, defaultBranch, parentUnread: t.parentUnread,
+          blob: (m, name) => g(['cat-file', 'blob', `${baseSha}:factory-evidence/issue-${m}/${name}`]),
+        }).catch(() => null);
+        if (feature !== null && !feature.relations.read && typeof d.gh.issueRelations === 'function') err('warning: the sub-issues and dependencies of the ticket could not be read; the facts say so');
+      } catch {
+        const t = await d.gh.issueText(issueNumber);
+        ticketText = ticketFile({ issue: { number: issueNumber, title: t.title, body: t.body, author: t.author, labels: [], assignees: [], updatedAt: '', state: 'open', isPr: false }, comments: [], commentsLeft: 0, refs: [] });
+        err('warning: the ticket could not be read with its labels, comments and references; it has its title and description only, and no snapshot is taken');
+      }
+    }
+    if (issueNumber !== null && feature?.stop) {
+      await issueNotice(d.gh, issueNumber, feature.stop.text).catch((e: unknown) => err(`warning: the comment could not be posted on #${issueNumber}: ${firstLine(e)}`));
+      throw new Stop(feature.stop.text.replace(/^<!-- factory:[^\n]* -->\n/, '').replace('The agent was not run.', 'Nothing was run.'));
+    }
+    const relations = issueNumber === null ? undefined : feature === null ? relationLines({ self: issueNumber, read: false, parent: null, parts: [], blockers: [], openOwnParts: 0 }) : relationLines(feature.relations);
+    // Item 8: git that measures and merges in the worktree, before the agent (the member's own configuration).
+    const rg = spawnGit(env, path);
     let pr = await d.gh.prForBranch(branch);
     // A pushed spec always has its pull request (an earlier run may have pushed it and then failed to open one).
     if (pr === null && startRemote !== null && (await wt(['ls-tree', '--name-only', start, '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
-      pr = await openPr(d.gh, branch, defaultBranch, id, await prText(wt, path, baseSha, start, id, config, env), o.repo);
+      pr = await openPr(d.gh, branch, defaultBranch, id, await prText(wt, path, baseSha, start, id, config, env, { relations, runGit: rg }), o.repo);
     }
-    let st: Awaited<ReturnType<typeof localStage>>;
-    try {
-      st = await localStage({ git: wt, gh: d.gh, tip: start, base: baseSha, changeId: id, pr, config, evidenceDir: join(path, 'factory-evidence') });
-    } catch (e) {
-      throw new Stop(`cannot compute the stage of ${id}: ${firstLine(e)}`);
+    // The ticket against its snapshot on this change (item 1), as CI's loop does before any agent.
+    const snapSig = await ticketSnap(wt, start, baseSha);
+    if (issueNumber !== null && snapSig !== null && snapshot === null) {
+      throw new Stop(`the ticket #${issueNumber} could not be read, so it cannot be checked against the ticket the spec was approved for; nothing was run`);
     }
-    const skill = SKILLS[st.stage];
-    if (skill === undefined) throw new Stop(`Nothing to run: ${id} is at ${st.stage}. ${WAITS_ON[st.stage] ?? ''}`.trim(), 0, true);
-    // CI's local_stage accepts only a local commit of the stage it computes itself (the same as st.stage).
+    // C1, as CI: a snapshot signed with a parent that cannot be read now cannot be compared.
+    if (snapshot !== null && snapSig !== null && snapSig !== snapshot.sig && parentUnread
+      && recordHasParent(await wt(['cat-file', 'blob', `${start}:factory-evidence/${id}/ticket.md`]).catch(() => null))) {
+      throw new Stop(parentUnreadStop(snapshot.number).replace('The agent was not run. Comment /factory to try again.', 'Nothing was run. Run again later.'));
+    }
+    if (snapshot !== null && snapSig !== null && snapSig !== snapshot.sig) {
+      // I1: record the changed ticket now (its commit's date is the bar a spec approval must pass), say so, and stop.
+      const rel = `factory-evidence/${id}/ticket.md`;
+      let old: string | null = null;
+      try {
+        old = readFileSync(join(path, rel), 'utf8');
+      } catch {
+        /* none */
+      }
+      writeFileSync(join(path, rel), snapshotRecord(snapshot));
+      await wt(['add', '--', rel]);
+      await wt(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '-m', `factory: evidence for ${id} (ticket-changed)`, '-m',
+        `Factory-Evidence-Changed: ticket.md\nFactory-Ticket-Sig: ${snapshot.sig}\nFactory-Local-Run: factory run`]);
+      try {
+        await wt(['push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
+      } catch (e) {
+        throw new Stop(`the ticket changed, and its record could not be pushed: ${firstLine(e)}`);
+      }
+      const planned = (await wt(['ls-tree', '--name-only', start, '--', `factory-evidence/${id}/plan.md`])).trim() !== '';
+      const text = changedComment(snapshot, changeSummary(old?.startsWith(TICKET_HEADER) ? old : null, snapshot), planned);
+      if (pr !== null) await d.gh.comment(pr, text).catch((e: unknown) => err(`warning: the notice could not be posted: ${firstLine(e)}`));
+      throw new Stop(`The ticket #${snapshot.number} changed after the spec was drafted; the factory recorded it. A person with write access approves the spec again (remove factory:spec-approved and add it again), then run again.`, 0, true);
+    }
+    let st!: Awaited<ReturnType<typeof localStage>>;
+    let stage!: Stage;
+    let command: { kind: CommandNoteKind; id: number; result: PendingResult } | null = null;
+    // Item 8: at most one automatic update per run; a /factory update merges too, and the stage is computed again after.
+    let updated = false;
+    // I2, as CI's claim: an answer without an agent run (a refusal, a /factory update without a merge) is recorded by a
+    // commit with only its Factory-Command-Handled line, pushed as a fast-forward of the tip read.
+    const claimLine = async (line: string): Promise<void> => {
+      await wt(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `factory: command for ${id}`, '-m', `Factory-Command-Handled: ${line}`]);
+      try {
+        await wt(['-c', 'core.hooksPath=/dev/null', 'push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
+      } catch (e) {
+        throw new Stop(`the answer to a /factory command could not be recorded on ${branch} (${firstLine(e)}); nothing was run. Run again.`);
+      }
+      start = (await wt(['rev-parse', 'HEAD'])).trim();
+      startRemote = start;
+    };
+    for (let pass = 0; pass < 5; pass++) {
+      try {
+        st = await localStage({ git: wt, gh: d.gh, tip: start, base: baseSha, changeId: id, pr, config, evidenceDir: join(path, 'factory-evidence') });
+      } catch (e) {
+        throw new Stop(`cannot compute the stage of ${id}: ${firstLine(e)}`);
+      }
+      // Items 4 and 6, as CI's loop (cmd_pending): a person's pending /factory revise or /factory fix runs in place of the
+      // stage, with its input file and the prompt's note; the evidence commit records it (Factory-Command-Handled).
+      stage = st.stage;
+      command = null;
+      let update: number | null = null;
+      if (pr !== null) {
+        const log = await wt(['log', '--format=%B', start, '--not', baseSha]).catch(() => null);
+        let r: PendingResult = { line: 'none' };
+        if (log !== null) {
+          try {
+            r = await pendingCommand(d.gh, { pr, issue: issueNumber, changeId: id, stage: st.stage, facts: st.facts, log });
+          } catch (e) {
+            err(`warning: the factory commands on #${pr} could not be read: ${firstLine(e)}`);
+          }
+        }
+        if (/^refused [1-9][0-9]{0,18}$/.test(r.line)) {
+          await claimLine(r.line);
+          continue;
+        }
+        const u = /^update ([1-9][0-9]{0,18})$/.exec(r.line);
+        if (u !== null) update = Number(u[1]);
+        const m = /^(revise-spec|revise-plan|fix) ([1-9][0-9]{0,18})$/.exec(r.line);
+        if (m !== null) {
+          command = { kind: m[1] as CommandNoteKind, id: Number(m[2]), result: r };
+          stage = command.kind === 'fix' ? 'ai-fix' : command.kind === 'revise-spec' ? 'draft-spec' : 'draft-plan';
+        }
+      }
+      // Item 8, as CI's branch_update (before any agent; a pull request is where its answers go).
+      if (pr !== null && pass < 2 && (update !== null || !updated)) {
+        if (update !== null) out(`Answering /factory update (comment ${update}) on #${pr}.`);
+        const merged = await localUpdate({
+          gh: d.gh, rg, wt, pr, id, branch, defaultBranch, baseSha, start, stage: st.stage, command: update, verified: st.facts.verified === true, out, err, auto: config.branchUpdate.auto, claim: claimLine,
+        });
+        if (update === null) updated = true;
+        if (merged !== null) {
+          start = merged;
+          startRemote = merged;
+          continue;
+        }
+        if (update !== null) continue;
+      }
+      break;
+    }
+    if (command !== null) out(`Answering /factory ${command.kind === 'fix' ? 'fix' : 'revise'} (comment ${command.id}) on #${pr}: stage ${stage}.`);
+    const humanFix = command?.kind === 'fix';
+    const skill = SKILLS[stage];
+    if (skill === undefined) throw new Stop(`Nothing to run: ${id} is at ${stage}. ${WAITS_ON[stage] ?? ''}`.trim(), 0, true);
+    // CI's local_stage accepts only a local commit of the stage it computes itself (the same as stage).
     // A member's replies CI has not recorded yet: they change the facts (and so the stage), and CI consumes them in its
     // next run whatever stage it computes.
     if ((await wt(['ls-tree', '--name-only', start, '--', `factory-evidence/${id}/${REPLIES_INPUT}`])).trim() !== '') {
       throw new Stop(`Waiting for CI to record the replies of ${id}.`, 0, true);
     }
     const pending = await pendingLocalRun(wt, start, baseSha, id);
-    if (pending !== null && pending === st.stage) throw new Stop(`${WAITING[pending]} ${id}.`, 0, true);
+    if (pending !== null && pending === stage) throw new Stop(`${WAITING[pending]} ${id}.`, 0, true);
     // The reviewer's allowance (read tools, writes under factory-work/ only, no git) exists only for these harnesses.
-    const reviewing = st.stage === 'ai-review';
+    const reviewing = stage === 'ai-review';
     if (reviewing && !(REVIEWER_HARNESSES as readonly string[]).includes(adapter.id)) {
       throw new Stop(`the AI review runs locally only with ${REVIEWER_HARNESSES.join(', ')}: ${adapter.id} has no reviewer allowance (use --harness ${REVIEWER_HARNESSES[0]})`);
     }
@@ -495,12 +788,33 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       }
     }
 
+    // B1, as CI's cmd_claim: the command is claimed before the agent starts, by a commit with only its
+    // Factory-Command-Handled line pushed as a fast-forward of the tip read; a push that is refused (another run
+    // claimed it, or the branch moved) runs nothing. The agent works on top of the claim.
+    if (command !== null && pr !== null) {
+      await wt(['-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '--allow-empty', '-m', `factory: command for ${id}`, '-m', `Factory-Command-Handled: ${command.kind} ${command.id}`]);
+      try {
+        await wt(['-c', 'core.hooksPath=/dev/null', 'push', '--quiet', '--no-verify', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
+      } catch (e) {
+        throw new Stop(`the /factory command (comment ${command.id}) could not be claimed: another run may have answered it, or ${branch} moved (${firstLine(e)}); nothing was run. Run again.`);
+      }
+      start = (await wt(['rev-parse', 'HEAD'])).trim();
+      startRemote = start;
+      claim = { pr, kind: command.kind, id: command.id };
+    }
+
     // 7. The trusted meta.json (as the workflow's effective_tier), and the work files.
     const evidence = prepareEvidence(path, id, config, st.tier);
-    const ticket = issueNumber === null ? null : await d.gh.issueText(issueNumber);
-    await writeWorkFiles(wt, path, baseSha, ticket);
+    await writeWorkFiles(wt, path, baseSha, ticketText);
+    // Item 5: a part of a feature gets the feature's context, as CI's work_open.
+    if (feature?.feature) writeFileSync(join(path, 'factory-work', 'feature.md'), feature.feature);
+    if (command?.result.feedback !== undefined) writeFileSync(join(path, 'factory-work', 'feedback.md'), command.result.feedback);
+    if (command?.result.findings !== undefined) {
+      mkdirSync(join(path, 'factory-work', 'review'), { recursive: true });
+      writeFileSync(join(path, 'factory-work', 'review', 'human-findings.json'), command.result.findings);
+    }
     // The reviewer's inputs as CI writes them; an earlier round's outputs (and an ai-fix's replies input) are gone.
-    if (reviewing || st.stage === 'ai-fix') clearReviewOutputs(evidence.folder);
+    if (reviewing || (stage === 'ai-fix' && !humanFix)) clearReviewOutputs(evidence.folder);
     if (reviewing) {
       try {
         await writeReviewInputs(wt, path, baseSha);
@@ -521,7 +835,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // 9. The agent.
     const model = o.model ?? (reviewing ? config.aiReview.model : undefined) ?? config.localModel ?? config.agents.find((a) => a.harness === adapter.id)?.model;
     const prefixes = stackCommandPrefixes(config);
-    const prompt = stagePrompt({ skill, changeId: id, stage: st.stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined });
+    const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, ...(command === null ? {} : { command: command.kind }) });
     // The reviewer's command comes from the same builder as CI's (harness-args), never from the builder's allowance.
     const buildCommand = (p: string): ReturnType<typeof adapter.headless> => reviewing
       ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(model === undefined ? {} : { model }) })
@@ -542,10 +856,14 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // The hooks and info files of the member's git dir: their own next git command would run what the agent left there.
     const hooksBefore = snapshotHooks(commonDir!);
     const hardArgs = snap.args;
-    const hw: Git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(path, snap.env));
+    const snapEnv = snap.env;
+    const hwWith = (extra: NodeJS.ProcessEnv): Git => ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(path, { ...snapEnv, ...extra }));
+    const hw: Git = hwWith({});
+    // The base line's git after the agent: the same hardened env and options.
+    const hrg: RunGit = ((r: RunGit): RunGit => (args) => r([...hardArgs, ...args]))(spawnGit(snap.env, path));
     git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(top, snap.baseEnv));
     const reviewLog = `${path}.review-log.jsonl`;
-    const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, FACTORY_CHANGE_ID: id, FACTORY_STAGE: st.stage };
+    const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, FACTORY_CHANGE_ID: id, FACTORY_STAGE: stage };
     for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete harnessEnv[k];
     if (reviewing) {
       // The trusted e2e log: a file next to the worktree (outside it, so the reviewer's tools cannot write it); the wrappers
@@ -566,13 +884,13 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // The work tree outside factory-work/ before the reviewer (and the app, which is the branch's code) runs.
     const withIndex = (idx: string): Git => ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(path, { ...snap!.env, GIT_INDEX_FILE: idx }));
     const treeBefore = reviewing ? await treeOutsideWork(withIndex, tmp) : null;
-    out(`Running ${st.stage} for ${id} with ${cli} ${version.found} in ${path}`);
+    out(`Running ${stage} for ${id} with ${cli} ${version.found} in ${path}`);
     keepWorktree = true;
     const minutes = o.timeoutMinutes ?? 30;
     try {
       // This repository's ended and abandoned progress files go first, so they do not pile up without a status app.
       pruneProgress(o.repo, { env });
-      progress = createProgressWriter({ repo: o.repo, change: id, stage: st.stage, env, ...(pr === null ? {} : { pr }) });
+      progress = createProgressWriter({ repo: o.repo, change: id, stage: stage, env, ...(pr === null ? {} : { pr }) });
     } catch (e) {
       err(`warning: no progress is written for the live board: ${firstLine(e)}`);
     }
@@ -659,7 +977,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     // Records only CI writes: an agent commit must not add, change or delete them (they would steer the stage CI
     // computes). Outside an ai-fix run the builder's replies input is one of them too (CI passes it to review replies).
-    const owned = st.stage === 'ai-fix' ? CI_OWNED : [...CI_OWNED, REPLIES_INPUT, FIX_EMPTY];
+    const owned = stage === 'ai-fix' && !humanFix ? CI_OWNED : [...CI_OWNED, REPLIES_INPUT, FIX_EMPTY];
     const ciRecords = (await hw(['diff', '--name-only', '-z', '--no-renames', '--diff-filter=ACDMT', start, 'HEAD', '--', ...owned.map((n) => `factory-evidence/${id}/${n}`)])).split('\0').filter(Boolean).sort();
     if (ciRecords.length > 0) throw new Stop(`the agent changed records only CI may write: ${ciRecords.join(', ')}; nothing was pushed; ${kept}`);
     const run = adapter.parseRun(result.stdout);
@@ -667,7 +985,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       const raw = adapter.runFailure?.(result.stdout) ?? null;
       const why = raw === null ? null : cleanLine(raw);
       if (why !== null) out(`The agent's result: ${why}`);
-      throw new Stop(`the ${st.stage} agent run failed (exit status ${result.exitCode}${why === null ? '' : `, ${why}`}); nothing was pushed; ${kept}`);
+      throw new Stop(`the ${stage} agent run failed (exit status ${result.exitCode}${why === null ? '' : `, ${why}`}); nothing was pushed; ${kept}`);
     }
 
     // 11. The evidence commit. A review's outputs (CI records them), a fix's replies (CI passes them to review replies).
@@ -677,7 +995,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       rmSync(`${reviewLog}.blocked`, { force: true });
       if (problem !== null) throw new Stop(`${problem}; nothing was pushed; ${kept}`);
     }
-    if (st.stage === 'ai-fix') {
+    if (stage === 'ai-fix' && !humanFix) {
       const replied = takeReplies(path, evidence.folder, secretValuesFrom(env));
       const fixed = (await hw(['diff', '--name-only', start, 'HEAD', '--', '.', ':(exclude)factory-evidence'])).trim() !== '';
       if (!replied && !fixed) {
@@ -691,12 +1009,22 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     } catch (e) {
       throw new Stop(`${firstLine(e)}; nothing was pushed; ${kept}`);
     }
-    const committed = await commitEvidence(hw, path, id, st.stage, `${adapter.id} ${version.found}`, start);
+    // A spec drafted for the ticket as read before the run: its snapshot and signature go with it (item 1).
+    const snapCommit = stage === 'draft-spec' && snapshot !== null ? { record: snapshotRecord(snapshot), sig: snapshot.sig } : null;
+    const committed = await commitEvidence(hw, path, id, stage, `${adapter.id} ${version.found}`, start, snapCommit);
     if (committed.problem !== null) throw new Stop(`${committed.problem}; nothing was pushed; ${kept}`);
     if (committed.dropped.length > 0) out(`not pushed (CI records it): ${committed.dropped.join(' ')}`);
+    if (!committed.anything && claim !== null) {
+      // A claimed command whose run changed nothing is answered as such (a redraft left the document as it was).
+      keepWorktree = false;
+      await commandDone(d.gh, { pr: claim.pr, kind: claim.kind, id: claim.id, commit: start, changed: false, threads: command?.result.threads ?? [] })
+        .catch((e: unknown) => err(`warning: the answer to the /factory command could not be posted: ${firstLine(e)}`));
+      claimDone = true;
+      throw new Stop(`The ${stage} run changed nothing; the command is answered and nothing more was pushed.`);
+    }
     if (!committed.anything) {
       keepWorktree = false;
-      throw new Stop(`The ${st.stage} run changed nothing; nothing was pushed.`);
+      throw new Stop(`The ${stage} run changed nothing; nothing was pushed.`);
     }
     for (const n of committed.uncommitted) out(`not pushed (uncommitted): ${n}`);
 
@@ -706,6 +1034,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       nowRemote = await remoteTip(hw, branch);
     } catch (e) {
       throw new Stop(`could not read ${branch} on GitHub: ${firstLine(e)}; nothing was pushed; ${kept}`);
+    }
+    if (nowRemote !== startRemote && startRemote !== null && nowRemote !== null && await onTopOfBaseline(hwWith, tmp, branch, id, startRemote, nowRemote)) {
+      out(`CI recorded a baseline on ${branch} during the run; this run goes on top of it`);
+      startRemote = nowRemote;
     }
     if (nowRemote !== startRemote) {
       throw new Stop(`the branch ${branch} changed on GitHub during the run (an agent push or another member); nothing more was pushed; check it on GitHub; ${kept}`);
@@ -717,6 +1049,17 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       if (/rejected|non-fast-forward|fetch first|stale info/.test(m)) throw new Stop(`Someone else pushed to ${branch} while this ran; nothing was overwritten. Run again.`);
       throw new Stop(`git push failed: ${firstLine(e)}; ${kept}`);
     }
+    // After a command: the replies in the threads a fix was given, or the note that a redraft changed nothing (CI's cmd_done).
+    if (command !== null && pr !== null) {
+      const pushed = (await hw(['rev-parse', 'HEAD'])).trim();
+      const doc = `factory-evidence/${id}/${stage === 'draft-plan' ? 'plan' : 'spec'}.md`;
+      const changed = humanFix
+        ? (await hw(['diff', '--name-only', start, 'HEAD', '--', '.', ':(exclude)factory-evidence'])).trim() !== ''
+        : (await hw(['rev-parse', '-q', '--verify', `${start}:${doc}`]).catch(() => '')).trim() !== (await hw(['rev-parse', '-q', '--verify', `HEAD:${doc}`]).catch(() => '')).trim();
+      await commandDone(d.gh, { pr, kind: command.kind, id: command.id, commit: pushed, changed, threads: command.result.threads ?? [] })
+        .catch((e: unknown) => err(`warning: the answer to the /factory command could not be posted: ${firstLine(e)}`));
+    }
+    claimDone = true;
     keepWorktree = o.keep;
     progress?.end('done');
     progress = null;
@@ -725,21 +1068,25 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // title and body of what was just pushed (a failure there is only reported).
     if (pr === null && (await hw(['ls-tree', '--name-only', 'HEAD', '--', `factory-evidence/${id}/spec.md`])).trim() !== '') {
       try {
-        await openPr(d.gh, branch, defaultBranch, id, await prText(hw, path, baseSha, 'HEAD', id, config, env), o.repo);
+        await openPr(d.gh, branch, defaultBranch, id, await prText(hw, path, baseSha, 'HEAD', id, config, env, { relations, runGit: hrg }), o.repo);
       } catch (e) {
-        throw new Stop(`Pushed ${st.stage} for ${id}, but ${firstLine(e)}. Run again to open it.`);
+        throw new Stop(`Pushed ${stage} for ${id}, but ${firstLine(e)}. Run again to open it.`);
       }
     } else if (pr !== null) {
-      await d.gh.editPr(pr, await prText(hw, path, baseSha, 'HEAD', id, config, env)).catch((e: unknown) => out(`warning: the description of #${pr} was not updated: ${firstLine(e)}`));
+      await d.gh.editPr(pr, await prText(hw, path, baseSha, 'HEAD', id, config, env, { relations, runGit: hrg })).catch((e: unknown) => out(`warning: the description of #${pr} was not updated: ${firstLine(e)}`));
     }
 
     // 14.
-    out(`Pushed ${st.stage} for ${id}. CI now checks it; the next step is ${nextStep(st.stage, config, st.tier)}.`);
+    out(`Pushed ${stage} for ${id}. CI now checks it; the next step is ${nextStep(stage, config, st.tier)}.`);
     if (o.keep) out(`The worktree is kept at ${path}.`);
     return 0;
   } catch (e) {
     progress?.end('failed');
     progress = null;
+    if (claim !== null && !claimDone) {
+      await commandDone(d.gh, { ...claim, commit: '0'.repeat(40), changed: false, threads: [], failed: true })
+        .catch((x: unknown) => err(`warning: the failure of the /factory command could not be posted: ${firstLine(x)}`));
+    }
     if (e instanceof Stop) {
       (e.toStdout ? out : err)(e.message);
       return e.code;

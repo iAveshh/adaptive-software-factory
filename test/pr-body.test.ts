@@ -47,6 +47,16 @@ describe('buildPrText', () => {
     expect(title('Show TB')).toBe('Show TB (issue-19)');
     expect(title('Show TB (issue-190)')).toBe('Show TB (issue-190) (issue-19)');
   });
+  it('the facts block says when the tests were flaky and when the base commit was red', () => {
+    const flaky = buildPrText({ id: ID, evidenceDir: folder({ 'test-result.json': JSON.stringify({ command: 'npm test', exitCode: 0, exitCodes: [1, 0], flaky: true }) }), numstat: NUMSTAT, config: mk(), secrets: [] });
+    expect(flaky.body).toContain('Tests: npm test → exit 0 (flaky: the first run exited 1, the retry 0)');
+    expect(flaky.body).not.toContain('base commit');
+    const red = buildPrText({ id: ID, evidenceDir: folder({ 'baseline.json': JSON.stringify({ measured: true, exitCode: 2 }) }), numstat: NUMSTAT, config: mk(), secrets: [] });
+    expect(red.body).toContain('Base: the tests failed on the branch before this change (exit 2), so not every failure is the change\'s');
+    const green = buildPrText({ id: ID, evidenceDir: folder({ 'baseline.json': JSON.stringify({ measured: true, exitCode: 0 }) }), numstat: NUMSTAT, config: mk(), secrets: [] });
+    expect(green.body).not.toContain('Base:');
+    expect(green.body).not.toContain('flaky');
+  });
   it('builds title and body from pr.md and measured facts', () => {
     const r = buildPrText({ id: ID, evidenceDir: folder({}), numstat: NUMSTAT, config: mk(), secrets: [] });
     expect(r.ready).toBe(true);

@@ -10,6 +10,11 @@ import { checkDocument, specTitle } from '../evidence/document.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { COMMON_OPTS, config, folderFor, parse, required } from './context.js';
+import { GhCliClient } from '../github/client.js';
+import { relationFacts } from '../github/relations.js';
+import { bareGit, baseLine, measure } from '../git/branch-update.js';
+import { PROTECTED_PATHS } from '../install/install.js';
+import { spawnRunner } from './runner.js';
 
 /** GitHub's limit on a pull request body, in characters. */
 export const PR_BODY_MAX = 65_536;
@@ -140,7 +145,7 @@ function closer(text: string): string {
 }
 
 /** The evidence files the pull request is built from. */
-export const PR_SOURCES = ['pr.md', 'spec.md', 'meta.json', 'test-result.json'] as const;
+export const PR_SOURCES = ['pr.md', 'spec.md', 'meta.json', 'test-result.json', 'baseline.json'] as const;
 
 /**
  * `files`, when given, are the evidence files' texts (null: absent) and `evidenceDir` is not read: a local run reads
@@ -149,6 +154,10 @@ export const PR_SOURCES = ['pr.md', 'spec.md', 'meta.json', 'test-result.json'] 
 export function buildPrText(o: {
   id: string; evidenceDir: string; numstat: string | null; config: FactoryConfig; secrets: string[];
   files?: Partial<Record<(typeof PR_SOURCES)[number], string | null>>;
+  /** Item 5: the relation lines (relationLines: factory-built from API data, titles already defanged). */
+  relations?: string[];
+  /** Item 8: the measured "Base:" line (baseLine). */
+  baseLine?: string;
 }): { title: string; body: string; ready: boolean } {
   const read = (n: (typeof PR_SOURCES)[number]): string | null => (o.files ? (o.files[n] ?? null)?.slice(0, READ_MAX) ?? null : readText(join(o.evidenceDir, n)));
   const clean = (s: string): string => unmention(scrubSecrets(s, o.secrets));
@@ -159,17 +168,24 @@ export function buildPrText(o: {
   const issue = /^issue-([1-9][0-9]*)$/.exec(o.id)?.[1] ?? null;
   const jira = jiraId(read('spec.md'), o.config.jira?.projectKey);
   const tr = json(read('test-result.json'));
-  const tests = typeof tr?.['command'] === 'string' && Number.isInteger(tr['exitCode']) ? `${oneLine(tr['command'], 300)} → exit ${String(tr['exitCode'])}` : 'not run yet';
+  const codes = Array.isArray(tr?.['exitCodes']) && tr['exitCodes'].length === 2 && tr['exitCodes'].every((c) => Number.isInteger(c)) ? (tr['exitCodes'] as number[]) : null;
+  const flaky = tr?.['flaky'] === true && codes !== null ? ` (flaky: the first run exited ${codes[0]}, the retry ${codes[1]})` : '';
+  const tests = typeof tr?.['command'] === 'string' && Number.isInteger(tr['exitCode']) ? `${oneLine(tr['command'], 300)} → exit ${String(tr['exitCode'])}${flaky}` : 'not run yet';
+  const base = json(read('baseline.json'));
+  const baseRed = base?.['measured'] === true && Number.isInteger(base['exitCode']) && base['exitCode'] !== 0;
   const sz = size(o.numstat);
   const evidence = `factory-evidence/${o.id}/`;
 
   const block = [
     `### ${BLOCK_HEADING}`,
     ...(issue === null ? [] : [`Closes #${issue}`]),
+    ...(o.relations ?? []),
     ...(jira === null ? [] : [`Jira: ${jira}`]),
     `Size: ${sz.text} (against the default branch, without factory-evidence/)`,
-    ...(sz.lines > LARGE ? [`Warning: ${sz.lines} changed lines; more than ${LARGE} is hard to review well. Consider splitting the change.`] : []),
+    ...(sz.lines > LARGE ? [`Warning: ${sz.lines} changed lines; more than ${LARGE} is hard to review well. Split the feature into sub-issues of one parent issue (one pull request each).`] : []),
+    ...(o.baseLine === undefined ? [] : [o.baseLine]),
     `Tests: ${tests}`,
+    ...(baseRed ? [`Base: the tests failed on the branch before this change (exit ${String(base['exitCode'])}), so not every failure is the change's`] : []),
     `Tier: ${tier}`,
     `Evidence: ${evidence}`,
   ].join('\n');
@@ -208,12 +224,37 @@ export function buildPrText(o: {
   return { title, body: `${head}${text}${close}\n`, ready: true };
 }
 
-/** `factory pr-body --change <id> [--evidence-dir d] --numstat-file f --title-out f --body-out f`: writes both files. */
+/**
+ * `factory pr-body --change <id> [--evidence-dir d] --numstat-file f --title-out f --body-out f [--repo R] [--git-dir <fresh
+ * repo> --tip <sha> --base <sha>]`: writes both files. --repo: the relation lines of an issue's change are read from the
+ * API (item 5); --git-dir: the "Base:" line is measured there (item 8). A read that fails says so in the line.
+ */
 export async function prBodyCmd(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, 'numstat-file': { type: 'string' }, 'title-out': { type: 'string' }, 'body-out': { type: 'string' } });
+  const v = parse(argv, {
+    ...COMMON_OPTS, 'numstat-file': { type: 'string' }, 'title-out': { type: 'string' }, 'body-out': { type: 'string' }, repo: { type: 'string' },
+    'git-dir': { type: 'string' }, tip: { type: 'string' }, base: { type: 'string' },
+  });
   const folder = folderFor(v);
   const [numstatFile, titleOut, bodyOut] = [required(v, 'numstat-file'), required(v, 'title-out'), required(v, 'body-out')];
-  const r = buildPrText({ id: folder.changeId, evidenceDir: folder.root, numstat: readText(numstatFile), config: config(v), secrets: secretValuesFrom() });
+  const cfg = config(v);
+  const issue = /^issue-([1-9][0-9]*)$/.exec(folder.changeId);
+  let relations: string[] | undefined;
+  if (typeof v['repo'] === 'string' && issue !== null) {
+    try {
+      relations = await relationFacts(new GhCliClient(spawnRunner, v['repo']), Number(issue[1]), v['repo']);
+    } catch {
+      relations = undefined;
+    }
+  }
+  let line: string | undefined;
+  const [gitDir, tip, base] = [v['git-dir'], v['tip'], v['base']];
+  if (typeof gitDir === 'string' && gitDir.startsWith('/') && typeof tip === 'string' && typeof base === 'string' && /^[0-9a-f]{40}$/.test(tip) && /^[0-9a-f]{40}$/.test(base)) {
+    line = baseLine(await measure(bareGit(gitDir), tip, base, PROTECTED_PATHS).catch(() => null), cfg.codeHost.defaultBranch);
+  }
+  const r = buildPrText({
+    id: folder.changeId, evidenceDir: folder.root, numstat: readText(numstatFile), config: cfg, secrets: secretValuesFrom(),
+    ...(relations === undefined ? {} : { relations }), ...(line === undefined ? {} : { baseLine: line }),
+  });
   writeFileSync(titleOut, r.title);
   writeFileSync(bodyOut, r.body);
   return 0;

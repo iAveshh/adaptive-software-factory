@@ -202,6 +202,80 @@ describe('A2 run-tests (trusted test run with a minimal env)', () => {
   });
 });
 
+// ---------------------------------------------------------------- item 9: retries and the baseline
+describe('run-tests retries a failing test command once and measures a baseline', () => {
+  const setStack = (lines: string) => {
+    const p = join(dir, 'factory.yaml');
+    writeFileSync(p, readFileSync(p, 'utf8').replace(/  testCommand: .*\n/, `  testCommand: node t.js\n${lines}`).replace(/  buildCommand: .*\n/, ''));
+  };
+  /** A test that fails on its first run only (a counter file), or always, or sleeps past the timeout. */
+  const FLAKY = "const fs=require('fs');const n=fs.existsSync('n')?Number(fs.readFileSync('n','utf8')):0;fs.writeFileSync('n',String(n+1));console.log('run '+n);process.exit(n===0?4:0)";
+  it('flaky: the second run passes; both exits are recorded and the result passes', () => {
+    writeFileSync(join(dir, 't.js'), FLAKY);
+    setStack('');
+    run(['evidence', 'init', '--change', 'k1', '--tier', 'low']);
+    const r = run(['run-tests', '--change', 'k1']);
+    expect(r.code, r.err).toBe(0);
+    expect(JSON.parse(readFileSync(ev('k1', 'test-result.json'), 'utf8'))).toMatchObject({ exitCode: 0, exitCodes: [4, 0], flaky: true });
+    const out = readFileSync(ev('k1', 'test-output.txt'), 'utf8');
+    expect(out).toContain('run 0');
+    expect(out).toContain('run 1');
+    expect(out).toContain('the test command failed; running it once more');
+  });
+  it('a retry that fails with another code is a failure, not flaky', () => {
+    writeFileSync(join(dir, 't.js'), "const fs=require('fs');const n=fs.existsSync('n2')?1:0;fs.writeFileSync('n2','x');process.exit(n===0?4:5)");
+    setStack('');
+    run(['evidence', 'init', '--change', 'k7', '--tier', 'low']);
+    expect(run(['run-tests', '--change', 'k7']).code).toBe(1);
+    const rec = JSON.parse(readFileSync(ev('k7', 'test-result.json'), 'utf8'));
+    expect(rec).toMatchObject({ exitCode: 5, exitCodes: [4, 5] });
+    expect(rec.flaky).toBeUndefined();
+  });
+  it('a test that fails twice the same way is not flaky; testRetries: 0 runs it once', () => {
+    writeFileSync(join(dir, 't.js'), "require('fs').appendFileSync('ran','x');process.exit(3)");
+    setStack('');
+    run(['evidence', 'init', '--change', 'k2', '--tier', 'low']);
+    expect(run(['run-tests', '--change', 'k2']).code).toBe(1);
+    const rec = JSON.parse(readFileSync(ev('k2', 'test-result.json'), 'utf8'));
+    expect(rec).toMatchObject({ exitCode: 3, exitCodes: [3, 3] });
+    expect(rec.flaky).toBeUndefined();
+    expect(readFileSync(join(dir, 'ran'), 'utf8')).toBe('xx');
+    rmSync(join(dir, 'ran'));
+    setStack('  testRetries: 0\n');
+    run(['evidence', 'init', '--change', 'k3', '--tier', 'low']);
+    expect(run(['run-tests', '--change', 'k3']).code).toBe(1);
+    expect(JSON.parse(readFileSync(ev('k3', 'test-result.json'), 'utf8')).exitCodes).toBeUndefined();
+    expect(readFileSync(join(dir, 'ran'), 'utf8')).toBe('x');
+  });
+  it('no retry after a timeout', () => {
+    writeFileSync(join(dir, 't.js'), "require('fs').appendFileSync('ran','x');setTimeout(()=>{},60000)");
+    setStack('');
+    run(['evidence', 'init', '--change', 'k4', '--tier', 'low']);
+    expect(run(['run-tests', '--change', 'k4', '--timeout-ms', '800']).code).toBe(1);
+    expect(readFileSync(join(dir, 'ran'), 'utf8')).toBe('x');
+    expect(JSON.parse(readFileSync(ev('k4', 'test-result.json'), 'utf8')).exitCodes).toBeUndefined();
+  });
+  it('--baseline writes baseline.json (never the test records) and exits 1 when red', () => {
+    writeFileSync(join(dir, 't.js'), "console.log('base ghp_abcdefghijklmnopqrstuvwxyz0123');process.exit(2)");
+    setStack('');
+    run(['evidence', 'init', '--change', 'k5', '--tier', 'low']);
+    expect(run(['run-tests', '--change', 'k5', '--baseline']).code).toBe(1);
+    expect(existsSync(ev('k5', 'test-result.json'))).toBe(false);
+    expect(existsSync(ev('k5', 'test-output.txt'))).toBe(false);
+    const b = JSON.parse(readFileSync(ev('k5', 'baseline.json'), 'utf8'));
+    expect(b).toMatchObject({ measured: true, command: 'node t.js', exitCode: 2 });
+    expect(b.outputTail).toContain('base');
+    expect(b.outputTail).not.toContain('ghp_abcdef');
+    writeFileSync(join(dir, 't.js'), 'process.exit(0)');
+    expect(run(['run-tests', '--change', 'k5', '--baseline']).code).toBe(0);
+    expect(JSON.parse(readFileSync(ev('k5', 'baseline.json'), 'utf8'))).toMatchObject({ measured: true, exitCode: 0 });
+  });
+  it('baseline.json is reserved for evidence write', () => {
+    run(['evidence', 'init', '--change', 'k6', '--tier', 'low']);
+    for (const n of ['baseline.json', 'ticket.md']) expect(run(['evidence', 'write', '--change', 'k6', '--name', n], { input: '{}' }).code, n).toBe(1);
+  });
+});
+
 describe('A2 render: stack commands become allow prefixes; metacharacters are refused; deps step has no secrets', async () => {
   const { factoryConfigSchema } = await import('../src/config/schema.js');
   const { renderWorkflow, stackCommandPrefixes } = await import('../src/ci/workflow.js');

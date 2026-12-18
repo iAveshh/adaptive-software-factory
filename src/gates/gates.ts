@@ -16,6 +16,15 @@ export interface RunFacts {
   /** ISO time the spec/plan was last (re)drafted; approvals older than this are stale. */
   specUpdatedAt?: string;
   planUpdatedAt?: string;
+  /**
+   * ISO time the ticket's title or body (as snapshotted at the spec, Factory-Ticket-Sig) was found changed: the issue's
+   * updatedAt. A spec approval must be later than it, as for a redraft of the spec.
+   */
+  ticketChangedAt?: string;
+  /** The trusted test record of the current code says the test command failed once and passed on its retry (informational). */
+  testsFlaky?: boolean;
+  /** The baseline (tests on the branch before the first build) failed: those failures are not the change's (informational). */
+  baselineRed?: boolean;
   /** ISO time the current code was first verified (or approvals last revoked); a deploy approval must be later. */
   deployUpdatedAt?: string;
   /** A configured human reviewer approved the PR (trusted, from the PR reviews). Required for the high tier. */
@@ -91,7 +100,7 @@ export function nextStage(
   const bots = new Set(botActors.map((b) => b.toLowerCase()));
   const ai = facts.aiReview?.enabled === true ? facts.aiReview : undefined;
   const approved = (gate: Gate): boolean => {
-    const updatedAt = { spec: facts.specUpdatedAt, plan: facts.planUpdatedAt, deploy: deployAfter(facts.deployUpdatedAt, ai) }[gate];
+    const updatedAt = { spec: laterOf(facts.specUpdatedAt, facts.ticketChangedAt), plan: facts.planUpdatedAt, deploy: deployAfter(facts.deployUpdatedAt, ai) }[gate];
     return approvals.some((a) => {
       if (a.gate !== gate || bots.has(a.actor.toLowerCase()) || /\[bot\]$/i.test(a.actor)) return false;
       // A deploy approval needs a verification time to post-date: without one it never counts (fail closed).
@@ -124,6 +133,14 @@ export function nextStage(
     return deployApproval === 'label' && !approved('deploy') ? 'await-deploy-approval' : 'deploy';
   }
   return 'done';
+}
+
+/** The later of two ISO times (either may be absent; an unparseable one is kept, so the approval check fails closed). */
+function laterOf(a: string | undefined, b: string | undefined): string | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  if (Number.isNaN(Date.parse(b))) return b;
+  return Date.parse(b) > Date.parse(a) ? b : a;
 }
 
 /**

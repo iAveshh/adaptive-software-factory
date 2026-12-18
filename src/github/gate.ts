@@ -1,0 +1,192 @@
+/**
+ * The factory's gate comments (`factory gate`): spec and plan ready, review ready, the high-tier human steps, the deploy
+ * approval and the changed ticket. Built here, not in the workflow's shell, so factory text and the requester's
+ * mentions cannot be mixed up (S1) and the rendered workflow stays small. Every comment is factory text plus, last, the
+ * requester's logins (matched against LOGIN_RE again, at most PEOPLE_MAX). A marker in the comment makes each one once
+ * per document, code or ticket; the CI agent posts as the same bot and could pre-post a marker: that silences a notice
+ * only, never a gate (docs/workflow.md, limits).
+ */
+import type { IssueComment } from './client.js';
+import { LOGIN_RE, PEOPLE_MAX } from './ticket.js';
+import { STAGES } from '../gates/gates.js';
+import { sectionOf } from '../evidence/document.js';
+import { defang, sliceSafe, unmention } from '../cli/pr-body.js';
+import { scrubSecrets } from '../evidence/scrub.js';
+
+export interface GateClient {
+  issueComments(pr: number): Promise<IssueComment[]>;
+  comment(pr: number, body: string): Promise<void>;
+  addAssignees(pr: number, logins: string[]): Promise<void>;
+  requestReviewers(pr: number, logins: string[]): Promise<void>;
+  prAuthor(pr: number): Promise<string>;
+}
+
+export type GateKind = 'spec-ready' | 'plan-ready' | 'review-ready' | 'await-review' | 'deploy-approval' | 'ticket-changed';
+export const GATE_KINDS: readonly GateKind[] = ['spec-ready', 'plan-ready', 'review-ready', 'await-review', 'deploy-approval', 'ticket-changed'];
+
+export interface GateInput {
+  kind: GateKind;
+  pr: number;
+  /** The requester's logins (item 2). */
+  requesters: string[];
+  /** spec-ready / plan-ready: the document's trusted time. */
+  at?: string;
+  tier?: string;
+  /** review-ready, await-review, deploy-approval: the CODE SIG of the verified tip. */
+  code?: string;
+  /** review-ready: the stage the change waits at. */
+  stage?: string;
+  /** await-review: the configured reviewers; and the deploy approval mode. */
+  reviewers?: string[];
+  deployApproval?: 'environment' | 'label';
+  /** deploy-approval: the time an approval must post-date (facts' deployUpdatedAt), when known. */
+  since?: string;
+  /** ticket-changed: the comment's text (changedComment). */
+  text?: string;
+  id?: string;
+  /** spec-ready / plan-ready: the document's text, for its "Open questions" section (item 4, S2). */
+  doc?: string;
+  /** Values to scrub from quoted document text. */
+  secrets?: string[];
+}
+
+/**
+ * Logins per review request: GitHub is taken to accept at most 15 requested reviewers on a pull request (not stated on the
+ * REST docs page; to be seen on GitHub, batch B acceptance row WGB-9), so larger lists go in requests of this size.
+ */
+export const REVIEW_REQUEST_MAX = 15;
+
+/** The open-questions quote: at most this many characters of the section. */
+export const QUESTIONS_CAP = 2000;
+
+/**
+ * Item 4 (S2): the document's "Open questions" section for the spec- and plan-ready comments, as factory-built text: the
+ * agent's words scrubbed, defanged (no links, closing keywords or HTML: every `<` broken by a zero-width space, so no hidden marker), without
+ * mentions, cut at QUESTIONS_CAP and fenced with a backtick run longer than any in it, so the quote cannot close the
+ * block. '' when the document has no such section (a plan need not); a line saying there are none when it says None.
+ */
+export function openQuestions(doc: string, kind: 'spec' | 'plan', secrets: string[] = []): string {
+  const s = sectionOf(doc, 'Open questions');
+  if (s === null) return '';
+  if (s.empty) return `Open questions in the ${kind}: none.`;
+  // Inside the fence an entity prints as typed (b6): `<` is followed by a zero-width space instead of escaped, which
+  // keeps it visible and still forges no hidden marker.
+  const text = sliceSafe(unmention(defang(scrubSecrets(s.body.trim(), secrets))).replace(/&lt;/g, '<\u200b'), QUESTIONS_CAP);
+  const cut = text.length < s.body.trim().length ? `\n(cut at ${QUESTIONS_CAP} characters; the full list is in the ${kind})` : '';
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return `The ${kind} lists open questions: answer them on the pull request and comment \`/factory revise\`, or approve if they can stay open.\n${fence}text\n${text}\n${fence}${cut}`;
+}
+
+const valid = (logins: string[]): string[] => [...new Set(logins.filter((l) => LOGIN_RE.test(l)))].slice(0, PEOPLE_MAX);
+export const withMentions = (text: string, logins: string[]): string => {
+  const who = valid(logins);
+  return who.length === 0 ? text : `${text}\n\ncc ${who.map((l) => `@${l}`).join(' ')}`;
+};
+const reviewKey = (code: string): string => `<!-- factory:review-ready ${code} -->`;
+
+/**
+ * n3: the values a gate comment prints come from the trusted shell, and are checked here anyway, so no later caller can
+ * pass text through: an ISO time, a tier, a CODE SIG, a stage name, a change id. Returns the problems.
+ */
+export function gateInputProblems(g: GateInput): string[] {
+  const out: string[] = [];
+  if (g.at !== undefined && g.at !== 'unknown' && !(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,15}Z$/.test(g.at) && !Number.isNaN(Date.parse(g.at)))) out.push('--at must be an ISO time (UTC) or unknown');
+  if (g.tier !== undefined && !['low', 'medium', 'high'].includes(g.tier)) out.push('--tier must be low, medium or high');
+  if (g.code !== undefined && g.code !== 'unknown' && !/^[0-9a-f]{64}$/.test(g.code)) out.push('--code must be a CODE SIG or unknown');
+  if (g.stage !== undefined && !(STAGES as readonly string[]).includes(g.stage)) out.push('--stage must be a stage name');
+  if (g.id !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(g.id)) out.push('--id must be a change id');
+  return out;
+}
+
+/** Posts the gate comment unless its marker is already there; 'posted' or 'skipped'. Reads that fail throw. */
+export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) => void = () => undefined): Promise<'posted' | 'skipped'> {
+  const bodies = (await gh.issueComments(g.pr)).map((c) => c.body);
+  const has = (...parts: string[]): boolean => bodies.some((b) => parts.every((p) => b.includes(p)));
+  const post = async (text: string): Promise<'posted'> => {
+    await gh.comment(g.pr, withMentions(text, g.requesters));
+    return 'posted';
+  };
+  /**
+   * Asks the requester for a review (never the pull request's author, M10). A failed read or request is tried once more
+   * at once; when it still fails the comment is posted anyway with a line saying so (p1), so a request that keeps
+   * failing never holds the review-ready comment back. Returns that line, or ''.
+   */
+  const askReview = async (): Promise<string> => {
+    if (valid(g.requesters).length === 0) return '';
+    const twice = async <T>(f: () => Promise<T>): Promise<T> => f().catch(() => f());
+    let author = '';
+    try {
+      author = (await twice(() => gh.prAuthor(g.pr))).toLowerCase();
+    } catch {
+      warn('the pull request author could not be read; nobody is asked for a review');
+      return `\nThe factory could not ask ${valid(g.requesters).join(', ')} for a review (the pull request could not be read): ask by hand.`;
+    }
+    // Never the pull request's author (M10): GitHub refuses it, and a local run opens the pull request as the member.
+    const who = valid(g.requesters).filter((l) => l.toLowerCase() !== author);
+    if (who.length === 0) return '';
+    try {
+      await twice(() => gh.requestReviewers(g.pr, who));
+      return '';
+    } catch {
+      warn('could not request a review from the requester');
+      return `\nThe factory could not request a review from ${who.join(', ')}: ask by hand.`;
+    }
+  };
+  switch (g.kind) {
+    case 'spec-ready':
+    case 'plan-ready': {
+      const doc = g.kind === 'spec-ready' ? 'spec' : 'plan';
+      const key = `<!-- factory:${g.kind} ${g.at ?? 'unknown'} -->`;
+      if (has(key)) return 'skipped';
+      // The first time for the spec, the pull request is assigned to the requester (both modes: a local run opens it).
+      if (doc === 'spec' && valid(g.requesters).length > 0) await gh.addAssignees(g.pr, valid(g.requesters)).catch(() => warn('could not assign the pull request to the requester'));
+      const q = g.doc === undefined ? '' : openQuestions(g.doc, doc, g.secrets);
+      return post(`${key}\n${doc === 'spec' ? 'Spec' : 'Plan'} drafted (tier ${g.tier ?? 'unknown'}). A person with write access approves it by adding the label factory:${doc}-approved. Approve with the label, not with a pull request review: a review does not move the factory. To have it redrafted instead, comment \`/factory revise\` with what to change.${q === '' ? '' : `\n\n${q}`}`);
+    }
+    case 'review-ready': {
+      const key = reviewKey(g.code ?? 'unknown');
+      if (has(key)) return 'skipped';
+      const failed = await askReview();
+      const next = g.stage === 'deploy' ? 'It is ready for review; the deploy job runs next.'
+        : g.stage === 'await-deploy-approval' ? 'It is ready for review; the deploy waits for its approval (see the comment that follows).'
+          : 'Nothing else waits on the factory: it is ready for review and merge.';
+      return post(`${key}\nChange verified (code ${g.code ?? 'unknown'}). ${next}${failed}`);
+    }
+    case 'await-review': {
+      // Every configured reviewer (n4), in requests of at most REVIEW_REQUEST_MAX logins each.
+      const reviewers = [...new Set((g.reviewers ?? []).filter((l) => LOGIN_RE.test(l)))];
+      for (let k = 0; k < reviewers.length; k += REVIEW_REQUEST_MAX) {
+        await gh.requestReviewers(g.pr, reviewers.slice(k, k + REVIEW_REQUEST_MAX)).catch(() => warn('could not request reviewers'));
+      }
+      const key = reviewKey(g.code ?? 'unknown');
+      const first = !has('<!-- factory:await-review -->');
+      if (!first && has(key)) return 'skipped';
+      const failed = await askReview();
+      if (!first) return post(`${key}\nChange verified again (code ${g.code ?? 'unknown'}): a configured reviewer approves it again; then comment /factory.${failed}`);
+      const step = g.deployApproval === 'label'
+        ? 'a person with write access adds the label factory:deploy-approved (the factory resumes on it; it counts only when added after the current code was verified, so a label added before that must be removed and added again)'
+        : 'approve the protected environment for the deploy';
+      return post(`<!-- factory:await-review -->\n${key}\nHigh-risk change verified. Remaining human steps: (1) a configured reviewer (${reviewers.join(',')}) approves this pull request; (2) comment /factory to resume; (3) ${step}. An approval counts only for the code it was given on: any new code push needs a new approval (evidence-only factory commits do not).${failed}`);
+    }
+    case 'deploy-approval': {
+      const code = /^[0-9a-f]{64}$/.test(g.code ?? '') ? g.code! : 'unknown';
+      const since = g.since !== undefined && /^[0-9A-Za-z:.+-]{1,40}$/.test(g.since) ? g.since : undefined;
+      const key = since === undefined ? `code ${code}, verification time unknown)` : `code ${code}, approvals after ${since})`;
+      if (has('<!-- factory:await-deploy-approval -->', key)) return 'skipped';
+      const text = since === undefined
+        // No verification time: no approval can count (fail closed), so the label is not asked for.
+        ? `Change verified (${key}, but the time of that verification could not be read from factory/${g.id ?? 'the change'}, so no deploy approval can count and nothing will be deployed. Adding factory:deploy-approved does not help yet: comment /factory to read it again, and if this persists check the workflow logs and the commit dates on that branch.`
+        : `Change verified (${key}. Remaining human step: a person with write access adds the label factory:deploy-approved (the factory resumes on it). An approval counts only when it was given after this verification: if the label is already on this pull request it is stale, so remove it and add it again.`;
+      return post(`<!-- factory:await-deploy-approval -->\n${text}`);
+    }
+    case 'ticket-changed': {
+      // Once per recorded ticket: the marker (first line) holds its signature, so a failed post is retried (n2).
+      const text = g.text ?? '';
+      const key = text.split('\n')[0]!;
+      if (!/^<!-- factory:ticket-changed [0-9a-f]{64} -->$/.test(key)) throw new Error('the ticket-changed notice has no marker');
+      if (has(key)) return 'skipped';
+      return post(text);
+    }
+  }
+}

@@ -319,6 +319,13 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
     expect(c).toContain('--exclude deploy.json');
   });
 
+  // Seen live 2026-12-18 (issue-47): a verify run edited a file, left it uncommitted and wrote "Resolved" in review.md.
+  it('factory-verify calls a finding resolved only when its fix is committed', () => {
+    const c = skill('factory-verify');
+    expect(c).toContain('A finding you fix in the code is resolved only once the fix is committed');
+    expect(c).toContain('uncommitted edits are discarded');
+  });
+
   it('factory-verify does not write cost.json; the workflow records it', () => {
     const c = skill('factory-verify');
     expect(c).not.toContain('--name cost.json');

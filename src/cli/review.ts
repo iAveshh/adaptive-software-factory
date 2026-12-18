@@ -325,15 +325,17 @@ export async function reviewFixNoop(argv: string[]): Promise<number> {
  * listing the open findings and the builder's replies, and the three ways on. `gh` is for tests.
  */
 export async function reviewPaused(argv: string[], gh?: ReviewClient): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, code: { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, code: { type: 'string' }, mention: { type: 'string' } });
   const folder = folderFor(v);
   const pr = parsePr(required(v, 'pr'));
   const code = required(v, 'code');
+  // --mention: the requester's logins (space-separated), mentioned after the factory's text.
+  const mention = typeof v['mention'] === 'string' ? v['mention'].split(' ').filter(Boolean) : [];
   if (!/^[0-9a-f]{64}$/.test(code)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
   requireInitialised(folder);
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to report`, [`no ${REVIEW_RECORD}: nothing to report`]);
-  const done = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code, postedLog(folder));
+  const done = await postPaused(gh ?? ghClient(v), pr, rec, replies(folder), code, postedLog(folder), mention);
   process.stdout.write(done ? 'paused comment posted\n' : 'paused comment already posted for this code\n');
   return 0;
 }

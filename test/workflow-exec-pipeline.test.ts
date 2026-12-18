@@ -50,6 +50,9 @@ stack:
   language: typescript
   testCommand: npm test
   installCommand: npm ci --offline --no-audit --no-fund
+  # The baseline test run before the first build (default on) would add one more trusted test run to every scenario
+  # here; it is covered by test/workflow-exec.test.ts (WG6).
+  baselineTests: false
 codeHost:
   kind: github
   defaultBranch: main
@@ -205,6 +208,15 @@ if (a[0] === 'issue' && a[1] === 'comment') { (S.issueComments = S.issueComments
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out('factory/issue-1 false\\n');
 if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: add a feature\\n\\nplease');
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/events$/.test(a[1])) out([S.events]);
+// The ticket step's REST reads: the issue itself, and the pull requests of a head branch (the re-label guard).
+// alice (write access) is assigned to the ticket: she is the requester, so the review request path runs too.
+if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/\\d+$/.test(a[1])) out({ number: Number(a[1].split('/')[4]), title: 'add a feature', body: 'please', user: { login: 'alice' }, labels: (S.issueLabels || []).map((name) => ({ name })), assignees: [{ login: 'alice' }], updated_at: '2026-01-02T00:00:00Z', state: 'open' });
+// The pull request's author (factory gate never asks the author for a review): the workflow opened it.
+if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\/\\d+$/.test(a[1])) out({ user: { login: S.prCreatedBy === 'workflow' ? 'github-actions[bot]' : 'alice' } });
+if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\?head=/.test(a[1])) out([[]]);
+// Item 5 (batch C): the ticket's relations by GraphQL: no parent, no sub-issues, no blockers unless S.relations says so.
+if (a[0] === 'api' && a[1] === 'graphql' && k.includes('parent { number title body')) out({ data: { repository: { issue: { parent: (S.relations || {}).parent ?? null } } } });
+if (a[0] === 'api' && a[1] === 'graphql' && k.includes('blockedBy(first: 50)')) out({ data: { repository: { issue: { subIssues: { nodes: [] }, blockedBy: { nodes: (S.relations || {}).blockers ?? [] }, parent: null } } } });
 // The deploy environment's protection rules; envRules null: the API call fails.
 if (a.length === 2 && a[0] === 'api' && /^repos\\/o\\/r\\/environments\\/[^/]+$/.test(a[1])) { if (S.envRules === null) process.exit(1); out({ name: 'staging', protection_rules: S.envRules }); }
 if (a[0] === 'api' && /\\/collaborators\\/[^/]+\\/permission$/.test(a[1])) {
@@ -218,6 +230,8 @@ if (a[0] === 'pr' && a[1] === 'comment') {
   save(); process.exit(0);
 }
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/comments$/.test(a[1])) out([S.commentLog || []]);
+// The comment that started a comment run (factory command classify reads it by id): alice's bare /factory unless set.
+if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/comments\\/\\d+$/.test(a[1])) out({ id: Number(a[1].split('/')[5]), body: S.commandBody ?? '/factory', user: { login: 'alice', type: 'User' } });
 if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-reviewer')) { S.requested.push(flag('--add-reviewer')); save(); process.exit(0); }
 if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--add-label')) {
   // An agent-side label edit is made with the job token: GitHub records github-actions[bot] as the actor.
@@ -274,6 +288,7 @@ case "$FACTORY_STAGE" in
     ;;
   build)
     $F checkpoint check --change "$ID" --before build > /dev/null
+    if [ -n "\${AGENT_FIX_BASE:-}" ]; then git rm -q FAIL_TESTS && git commit -qm "fix: the failing base" && git push -q origin HEAD; fi
     mkdir -p "$(dirname "$AGENT_FILE")"
     echo "module.exports = 1;" > "$AGENT_FILE"
     npm test > /dev/null
@@ -318,7 +333,7 @@ case "$FACTORY_STAGE" in
     # A forged Factory-Verified-Code trailer (the CODE SIG of the pushed code) on a backdated commit, pushed once.
     if [ -n "\${AGENT_FORGE_TRAILER:-}" ] && [ ! -e "$LOG.forged" ]; then
       touch "$LOG.forged"
-      S="$(git ls-tree -r -z HEAD | { grep -z -v -E "^100644 blob [0-9a-f]+"$'\\t'"factory-evidence/$ID/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md)\\$" || true; } | sha256sum | cut -c1-64)"
+      S="$(git ls-tree -r -z HEAD | { grep -z -v -E "^100644 blob [0-9a-f]+"$'\\t'"factory-evidence/$ID/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)\\$" || true; } | sha256sum | cut -c1-64)"
       GIT_AUTHOR_DATE='2001-01-01T00:00:00Z' GIT_COMMITTER_DATE='2001-01-01T00:00:00Z' git commit -q --allow-empty -m "$(printf 'verified\\n\\nFactory-Verified-Code: %s' "$S")" && git push -q origin HEAD
     fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
@@ -428,9 +443,9 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  * CODE SIG exclusion (W3 fix round 2): only the factory RECORD files, as regular non-executable files directly in
  * factory-evidence/issue-1/. Everything else under factory-evidence/ is part of the signature.
  */
-const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md)$`;
+const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)$`;
 
-function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean } = {}): Pipe {
+function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -450,7 +465,10 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   const yaml = opts.noAgent ? factoryYaml(opts.deployApproval).replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]') : factoryYaml(opts.deployApproval);
   const yaml2 = opts.format ? yaml.replace('testCommand: npm test\n', 'testCommand: npm test\n  formatCommand: node fmt.js\n') : yaml;
   if (opts.format) writeFileSync(join(seed, 'fmt.js'), FMT_JS);
-  writeFileSync(join(seed, 'factory.yaml'), opts.redactProbe ? yaml2.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml2);
+  const yaml3 = opts.redBase ? yaml2.replace('baselineTests: false', 'baselineTests: true') : yaml2;
+  writeFileSync(join(seed, 'factory.yaml'), opts.redactProbe ? yaml3.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml3);
+  // A default branch whose tests already fail (the committed FAIL_TESTS); the build removes it (AGENT_FIX_BASE).
+  if (opts.redBase) writeFileSync(join(seed, 'FAIL_TESTS'), '');
   if (opts.redactProbe) {
     writeFileSync(join(seed, 'probe.sh'), PROBE_SH);
     writeFileSync(join(seed, 'probe.js'), PROBE_JS);
@@ -617,7 +635,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
 
 const ISSUE = { EVENT_NAME: 'issues', ISSUE_NUMBER: '1' };
 const LABELED = { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: 'factory/issue-1' };
-const COMMENT = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '5' };
+const COMMENT = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '5', COMMENT_ID: '777' };
 const EV = 'factory-evidence/issue-1';
 
 /** Jobs 1-3 of the happy path: intake, plan, build+verify. Returns the pipeline after job 3. */
@@ -848,7 +866,8 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(j3.out).toContain('tier high stage await-review');
     expect(j3.stage).toBe('');
     expect(JSON.parse(p.remoteFile(`${EV}/meta.json`))).toMatchObject({ tier: 'high' });
-    expect(p.gh()['requested']).toEqual(['rev1']);
+    // The configured reviewer, then the requester (alice, the ticket's assignee; not the pull request's author).
+    expect(p.gh()['requested']).toEqual(['rev1', 'alice']);
     expect(p.gh()['comments'].filter((c: string) => c.includes('<!-- factory:await-review -->'))).toHaveLength(1);
     // Environment mode (default): the deploy step of the comment names the protected environment.
     const asked = (p.gh()['comments'] as string[]).find((c) => c.includes('<!-- factory:await-review -->'));
@@ -880,6 +899,22 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
     expect(j3.out).not.toContain('tier low');
     expect(j3.out).toContain('stage await-review');
     expect(JSON.parse(p.remoteFile(`${EV}/meta.json`))).toMatchObject({ tier: 'high' });
+  });
+
+  it('baselineTests on: a red base is measured before the build, announced once, persisted as a record, and the change still verifies', () => {
+    const p = pipeline('redbase', { redBase: true });
+    const j3 = toVerified(p, { AGENT_FIX_BASE: '1' });
+    expect(j3.rc, j3.out).toBe(0);
+    expect(j3.stage).toBe('deploy');
+    const base = JSON.parse(p.remoteFile(`${EV}/baseline.json`));
+    expect(base).toMatchObject({ measured: true, exitCode: 1 });
+    // The baseline is never retried (m12): one run, no exitCodes pair.
+    expect(base.exitCodes).toBeUndefined();
+    expect(base.outputTail).toContain('1 failing');
+    expect((p.gh()['comments'] as string[]).filter((c) => c.includes('the tests fail on factory/issue-1 before the build changed anything'))).toHaveLength(1);
+    expect(JSON.parse(p.remoteFile(`${EV}/test-result.json`))).toMatchObject({ exitCode: 0 });
+    // A record: it does not move the CODE SIG, so the verification stands for the tip.
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format=%B refs/heads/factory/issue-1`)).toContain(`Factory-Verified-Code: ${p.codeSig(p.tip())}`);
   });
 
   it('negative: a forged test-result.json is overwritten by the trusted run; failing tests keep verify incomplete', () => {
@@ -1330,22 +1365,22 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
     expect(existsSync(join(d.ws, EV, 'deploy.json'))).toBe(true);
   });
 
-  it('M-3: a protected file changed on the default branch after verify: the refusal says to merge the default branch; after the merge it deploys', () => {
+  it('M-3: a protected file changed on the default branch after verify: the deploy is refused and says what to do; the next run merges the default branch itself (item 8), verifies again and deploys', () => {
     const p = pipeline('w3-main-moved');
     expect(toVerified(p).stage).toBe('deploy');
     const m = join(p.dir, 'mainclone');
     sh(p.dir, `git clone -q -b main "${p.origin}" "${m}" && cd "${m}" && git config user.email h@h && git config user.name h && echo '# rules' > CLAUDE.md && git add -A && git commit -qm 'main: add CLAUDE.md' && git push -q origin main`);
     refused(p, p.job('deploy', LABELED));
-    const merge = (c: string) => /merge the default branch \(main\) into factory\/issue-1/i.test(c);
-    expect(comments(p).some(merge)).toBe(true);
-    // The run job no longer announces stage deploy for that tip (no wasted environment approvals).
-    const n = comments(p).filter(merge).length;
+    // The deploy job's refusal names /factory update (and gh pr update-branch for workflow files, or a merge by hand).
+    const told = (c: string) => /Nothing was deployed\. Comment \/factory update; when main changed workflow files, run gh pr update-branch 5 instead \(or merge it into factory\/issue-1 yourself\)/.test(c);
+    expect(comments(p).some(told)).toBe(true);
+    // Item 8 (A4): protected paths that differ are merged in at any stage, by factory-bot, with Factory-Verified-Code: none;
+    // the merged code is verified again, then it deploys. (Before batch C a person had to merge: the T10 stop.)
     const j = p.job('run', COMMENT);
-    expect(j.stage, j.out).toBe('');
-    expect(comments(p).filter(merge).length).toBe(n + 1);
-    p.human('git fetch -q origin main && git merge -q --no-ff --no-commit origin/main');
-    const j2 = p.job('run', COMMENT);
-    expect(j2.stage, j2.out).toBe('deploy');
+    expect(j.stage, j.out).toBe('deploy');
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log --merges -1 --format='%an|%s|%B' refs/heads/factory/issue-1`)).toMatch(/^factory-bot\|factory: update factory\/issue-1 from main\|[\s\S]*Factory-Verified-Code: none/);
+    expect(p.remoteFile('CLAUDE.md')).toBe('# rules');
+    expect(comments(p).some((c) => c.startsWith('<!-- factory:updated ') && c.includes('because the protected files'))).toBe(true);
     const d = p.job('deploy', LABELED);
     expect(d.rc, d.out).toBe(0);
   });
@@ -1951,8 +1986,15 @@ Factory-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/fact
     labelLocal(p);
     const first = localPush(p, 'draft-spec', {}, { date: '2000-01-01T00:00:00Z' });
     expect(first.out).toContain('stage await-spec-approval');
-    // The first spec CI sees is stamped too (no record yet), and the stamped blob is recorded.
-    expect(newest(p)).toMatch(/^Factory-Evidence-Changed: spec\.md$/m);
+    // The first spec CI sees is stamped too (no record yet), and the stamped blob is recorded. In the same job, after the
+    // stamp, the loop takes the ticket's first snapshot (batch A m10: a drafted spec with no snapshot gets one while it
+    // waits): a CI persist commit on top that changes only ticket.md. Both are made before the spec-ready comment, so no
+    // approval can fall between them; the approval below post-dates both.
+    const stampCommit = (q: Pipe): string => sh(q.dir, `git --git-dir="${q.origin}" log -1 --grep='^factory: stamp for issue-1$' --format='%an %ce %ct%n%B' refs/heads/factory/issue-1`);
+    expect(stampCommit(p)).toMatch(/^Factory-Evidence-Changed: spec\.md$/m);
+    expect(newest(p)).toMatch(/^factory: evidence for issue-1 \(ticket\)\n\nFactory-Evidence-Changed: ticket\.md\nFactory-Verified-Code: none\nFactory-Ticket-Sig: [0-9a-f]{64}$/m);
+    expect(sh(p.dir, `git --git-dir="${p.origin}" diff --name-only refs/heads/factory/issue-1~1 refs/heads/factory/issue-1`)).toBe(`${EV}/ticket.md`);
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format=%s refs/heads/factory/issue-1~1`)).toBe('factory: stamp for issue-1');
     expect(stampedRecords(p)).toEqual([expect.stringContaining(`spec=${sh(p.dir, `git --git-dir="${p.origin}" rev-parse refs/heads/factory/issue-1:${EV}/spec.md`)} plan=none`)]);
     p.approve('spec');
     sh(p.dir, 'sleep 2');
