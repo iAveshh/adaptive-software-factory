@@ -2675,9 +2675,22 @@ gate() {
   [ -n "$PR" ] || return 0
   tcli gate --repo "$GITHUB_REPOSITORY" --pr "$PR" --requesters "$REQUESTERS" --id "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" --kind "$@" || echo "::warning::the $1 comment could not be posted"
 }
+# The commit a successful deploy.json on the tip names, when its code is not the tip's code; nothing otherwise (also when
+# the record or that commit cannot be read).
+deployed_older() {
+  local c sig
+  c="$({ fgit cat-file blob "refs/remotes/tip:factory-evidence/$ID/deploy.json" 2> /dev/null || true; } | node -e 'let r;try{r=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{}if(r&&r.success===true&&/^[0-9a-f]{40}$/.test(r.commit))process.stdout.write(r.commit)' || true)"
+  [[ "$c" =~ ^[0-9a-f]{40}$ ]] || return 0
+  sig="$(code_sig "$c" || true)"
+  if [[ "$sig" =~ ^[0-9a-f]{64}$ ]] && [ "$sig" != "$TIP_CODE" ]; then printf '%s' "$c"; fi
+}
 # The review-ready gate comments need the current code verified (M10).
 review_gate() {
-  if [ "$CODE_OK" = yes ] && [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then gate "$1" --code "$TIP_CODE" --stage "$STAGE" --facts "$FACTS"; fi
+  local old=""
+  if [ "$CODE_OK" = yes ] && [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then
+    if [ "$STAGE" = done ]; then old="$(deployed_older || true)"; fi
+    gate "$1" --code "$TIP_CODE" --stage "$STAGE" --facts "$FACTS" \${old:+--deployed "$old"}
+  fi
 }
 # A comment of factory text, then the requester's mentions.
 notify() {

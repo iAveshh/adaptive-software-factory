@@ -803,6 +803,36 @@ describe('executed workflow scripts', () => {
     }
   });
 
+  it('after a deploy, the review-ready comment says when the verified code is newer than the deployed code', () => {
+    const real = (x: string): string => x.replace('  echo "iteration $i: tier $TIER stage $STAGE"', '  CODE_OK=yes; TIP_CODE="$(code_sig refs/remotes/tip)"\n  echo "iteration $i: tier $TIER stage $STAGE"');
+    const deployed = (record: string, after: string): string => `git switch -q -c factory/issue-1 && echo one > code.txt && git add code.txt && git commit -qm code
+C="$(git rev-parse HEAD)"; mkdir -p factory-evidence/issue-1
+printf '%s' '${record}' | sed "s/SHA/$C/" > factory-evidence/issue-1/deploy.json
+git add -A && git commit -qm 'factory: evidence for issue-1 (deploy)'
+${after}
+git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
+    const ok = '{"success":true,"output":"\\"commit\\": \\"x\\"","commit":"SHA"}';
+    const fix = 'echo two > code.txt && git commit -qam fix';
+    const body = (name: string, record: string, after: string): string => {
+      const s = scenario(name, 'fake', 'true', { STUB_PR: '42', STAGES: 'done', REAL_CLI: bundle }, { setup: deployed(record, after) });
+      expect(s.run('run', {}, real), name).toBe(0);
+      expect(logOf(s), name).toContain('<!-- factory:review-ready ');
+      return logOf(s);
+    };
+    expect(body('deployed-older', ok, fix)).toMatch(/The deployed code is older: commit [0-9a-f]{12} was deployed/);
+    // Evidence commits after the deploy do not change the code; a failed deploy or an unknown commit says nothing.
+    for (const [name, record, after] of [
+      ['deployed-same', ok, 'echo x > factory-evidence/issue-1/cost.json && git add -A && git commit -qm evidence'],
+      ['deployed-failed', ok.replace('true', 'false'), fix],
+      ['deployed-unknown', ok.replace('SHA', 'd'.repeat(40)), fix],
+      ['deployed-broken', 'not json', fix],
+    ] as const) {
+      const b = body(name, record, after);
+      expect(b, name).toContain('Nothing else waits on the factory');
+      expect(b, name).not.toContain('older');
+    }
+  }, 180_000);
+
   // ---- batch C, fix round 1
   it('(WGC6) C2: a /factory revise read before an automatic update merge runs after it, in the same job', () => {
     const s = scenario('wgc-c2', 'fake', `echo "prompt: $2" >> "$LOG"; echo "plan v2" > factory-evidence/issue-1/plan.md; cat "$FIXTURE"`, { STUB_PR: '42', STAGES: 'await-plan-approval', CMD_PENDING: 'revise-plan 77', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'echo lib > lib.txt' }) });

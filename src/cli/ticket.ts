@@ -187,7 +187,7 @@ export async function gateCmd(argv: string[]): Promise<number> {
   const v = parse(argv, {
     kind: { type: 'string' }, repo: { type: 'string' }, pr: { type: 'string' }, requesters: { type: 'string' }, at: { type: 'string' }, tier: { type: 'string' },
     code: { type: 'string' }, stage: { type: 'string' }, facts: { type: 'string' }, id: { type: 'string' }, from: { type: 'string' }, sig: { type: 'string' },
-    record: { type: 'string' }, planned: { type: 'boolean' }, doc: { type: 'string' },
+    record: { type: 'string' }, planned: { type: 'boolean' }, doc: { type: 'string' }, deployed: { type: 'string' },
   });
   const kind = required(v, 'kind') as GateKind;
   if (!GATE_KINDS.includes(kind)) throw new UsageError(`--kind must be one of ${GATE_KINDS.join(', ')}`);
@@ -195,7 +195,7 @@ export async function gateCmd(argv: string[]): Promise<number> {
   const gh = client(required(v, 'repo'));
   const str = (k: string): string | undefined => (typeof v[k] === 'string' && v[k] !== '' ? (v[k] as string) : undefined);
   const g: GateInput = { kind, pr, requesters: (str('requesters') ?? '').split(' ').filter(Boolean) };
-  for (const k of ['at', 'tier', 'code', 'stage', 'id'] as const) if (str(k) !== undefined) g[k] = str(k);
+  for (const k of ['at', 'tier', 'code', 'stage', 'id', 'deployed'] as const) if (str(k) !== undefined) g[k] = str(k);
   if (kind === 'await-review') {
     const cfg = config(v);
     g.reviewers = cfg.reviewers;

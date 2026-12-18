@@ -304,6 +304,20 @@ describe('gate comments (factory gate)', async () => {
     expect(await postGate(h.gh, { kind: 'await-review', pr: 4, code, reviewers: ['rev1'], deployApproval: 'environment', requesters: [] })).toBe('skipped');
     expect(h.calls).toEqual(['review rev1', 'review rev1']);
   });
+  it('review-ready at done says when the deployed code is older than the verified code', async () => {
+    const code = 'c'.repeat(64);
+    const f = fake();
+    expect(await postGate(f.gh, { kind: 'review-ready', pr: 4, code, stage: 'done', requesters: [], deployed: 'a'.repeat(40) })).toBe('posted');
+    expect(f.posted[0]).toContain(`<!-- factory:review-ready ${code} -->\nChange verified (code ${code}). It is ready for review and merge. The deployed code is older: commit aaaaaaaaaaaa was deployed, and the code changed after that (a fix, or a merge of the default branch). A change deploys once, so the code verified here is not deployed. If a fix made after the deploy must be deployed, open a follow-up ticket.`);
+    expect(f.posted[0]).not.toContain('Nothing else waits');
+    // Before the deploy it has no meaning.
+    const g = fake();
+    expect(await postGate(g.gh, { kind: 'review-ready', pr: 4, code, stage: 'deploy', requesters: [], deployed: 'a'.repeat(40) })).toBe('posted');
+    expect(g.posted[0]).not.toContain('older');
+    const { gateInputProblems } = await import('../src/github/gate.js');
+    expect(gateInputProblems({ kind: 'review-ready', pr: 4, requesters: [], deployed: 'x' })).toEqual(['--deployed must be a commit']);
+  });
+
   it('n2/p1/n3: the notice once per marker; a request that fails twice still posts review-ready, saying so; bad values refused', async () => {
     const { gateInputProblems } = await import('../src/github/gate.js');
     const f = fake();

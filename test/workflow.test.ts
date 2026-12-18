@@ -1365,11 +1365,12 @@ describe('AI review in the workflow', () => {
     // Re-review N1: the re-install after an update merge is deferred to the next build or verify of the job.
     // Live run 2026-12-18 (WGC-2/WGC-9): a blocked ticket or a feature's parent stops before the local-run announcement.
     // Same run (WGC-5): the config step comments on a change whose branch still has the workflow of an earlier install.
+    // After that run: review_gate says at done when the deployed code is older than the verified code (deployed_older).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', 'd5bc938410b1ca956e7c3b3cdd604dd07aa2eccba9bb219ca2520465ceaaf6c4'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '21933ffb8972c4cf7b39b0daa8c24b404b50bcc66c14790d9b492c4512755cfc'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'd7f91c4adb1be7db50033a8413e368346567fd20ce16e32416bbaaa9f2f86f09'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', 'b14e18b31497d3e5c97863615b86afcafd94939cd568980283a61ace40c91678'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '9aee589b8120b1631644ff5032365c4c764742ef72e0fc4839a070a574dacf3b'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '47dd0e86b71781590f300db6971885d6c68332684968146d92a4b80cc7fa50f2'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

@@ -36,6 +36,8 @@ export interface GateInput {
   code?: string;
   /** review-ready: the stage the change waits at. */
   stage?: string;
+  /** review-ready at done: the commit that was deployed, when its code is not the verified code any more. */
+  deployed?: string;
   /** await-review: the configured reviewers; and the deploy approval mode. */
   reviewers?: string[];
   deployApproval?: 'environment' | 'label';
@@ -95,6 +97,7 @@ export function gateInputProblems(g: GateInput): string[] {
   if (g.tier !== undefined && !['low', 'medium', 'high'].includes(g.tier)) out.push('--tier must be low, medium or high');
   if (g.code !== undefined && g.code !== 'unknown' && !/^[0-9a-f]{64}$/.test(g.code)) out.push('--code must be a CODE SIG or unknown');
   if (g.stage !== undefined && !(STAGES as readonly string[]).includes(g.stage)) out.push('--stage must be a stage name');
+  if (g.deployed !== undefined && !/^[0-9a-f]{40}$/.test(g.deployed)) out.push('--deployed must be a commit');
   if (g.id !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(g.id)) out.push('--id must be a change id');
   return out;
 }
@@ -150,6 +153,8 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       const failed = await askReview();
       const next = g.stage === 'deploy' ? 'It is ready for review; the deploy job runs next.'
         : g.stage === 'await-deploy-approval' ? 'It is ready for review; the deploy waits for its approval (see the comment that follows).'
+          : g.stage === 'done' && g.deployed !== undefined
+            ? `It is ready for review and merge. The deployed code is older: commit ${g.deployed.slice(0, 12)} was deployed, and the code changed after that (a fix, or a merge of the default branch). A change deploys once, so the code verified here is not deployed. If a fix made after the deploy must be deployed, open a follow-up ticket.`
           : 'Nothing else waits on the factory: it is ready for review and merge.';
       return post(`${key}\nChange verified (code ${g.code ?? 'unknown'}). ${next}${failed}`);
     }

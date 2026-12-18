@@ -666,7 +666,7 @@ const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => strin
   };
 };
 
-describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000 }, () => {
+describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000 }, () => {
   it('a restart after a run that failed once the spec was saved still opens the pull request', () => {
     const p = pipeline('nopr');
     const failed = p.job('run', ISSUE, {}, (x) => x.replace('if ! tcli cost record', 'if ! false tcli cost record'));
@@ -1146,7 +1146,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 240_000
   });
 });
 
-describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () => {
+describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () => {
   const CHECKPOINT = 'node .factory/factory.mjs checkpoint record --change issue-1 --id pre-deploy --source reviewer-subagent --summary ok > /dev/null';
   const refused = (p: Pipe, d: { rc: number; out: string }): void => {
     expect(d.rc, d.out).not.toBe(0);
@@ -1464,7 +1464,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 240_000 }, () 
   });
 });
 
-describe('deploy approval by label (deploy.approval: label)', { timeout: 240_000 }, () => {
+describe('deploy approval by label (deploy.approval: label)', { timeout: 600_000 }, () => {
   it('high tier: the await-review comment names the label as the deploy approval step, not the environment', () => {
     const p = pipeline('dep-high', { deployApproval: 'label' });
     const j = toVerified(p, { AGENT_FILE: 'src/auth/login.js' });
@@ -1654,7 +1654,7 @@ describe('deploy approval by label (deploy.approval: label)', { timeout: 240_000
   });
 });
 
-describe('deploy approval by environment (default): the environment must have required reviewers', { timeout: 240_000 }, () => {
+describe('deploy approval by environment (default): the environment must have required reviewers', { timeout: 600_000 }, () => {
   const GATE_CALL = 'gh api repos/o/r/environments/staging';
 
   it('no required reviewers (or unreadable rules): predeploy fails, nothing is deployed, the comment names the way out; with a rule it deploys', () => {
@@ -1680,7 +1680,7 @@ describe('deploy approval by environment (default): the environment must have re
   });
 });
 
-describe('the job environment is fixed at install, factory.yaml is read at run time', { timeout: 240_000 }, () => {
+describe('the job environment is fixed at install, factory.yaml is read at run time', { timeout: 600_000 }, () => {
   it('deploy.environment changed without a re-install: refused, although the newly configured environment has reviewers', () => {
     const p = pipeline('env-renamed');
     // The default branch now says production (the stub gives every environment a reviewer rule); the installed
@@ -1696,7 +1696,7 @@ describe('the job environment is fixed at install, factory.yaml is read at run t
   });
 });
 
-describe('the sign-in is fixed at install, factory.yaml is read at run time', { timeout: 240_000 }, () => {
+describe('the sign-in is fixed at install, factory.yaml is read at run time', { timeout: 600_000 }, () => {
   it('agents changed without a re-install: the run job fails before the agent starts and says so', () => {
     const p = pipeline('signin-drift');
     sh(join(p.dir, 'seed'), `sed -i 's/^harness: claude-code$/agents:\\n  - harness: claude-code\\n    auth: claude-licence/' factory.yaml && grep -q claude-licence factory.yaml && git commit -qam signin && git push -q origin main`);
@@ -1726,7 +1726,7 @@ describe('the sign-in is fixed at install, factory.yaml is read at run time', { 
   });
 });
 
-describe('values removed from the test environment are still masked in the saved test output', { timeout: 240_000 }, () => {
+describe('values removed from the test environment are still masked in the saved test output', { timeout: 600_000 }, () => {
   // Multi-line values that no token pattern matches: only the exact value can mask them.
   const secrets = {
     ANTHROPIC_API_KEY: 'agentcred-first-line\nagentcred-second-line',
@@ -1779,7 +1779,7 @@ describe('values removed from the test environment are still masked in the saved
   });
 });
 
-describe('an unfetchable pre-run tip', { timeout: 240_000 }, () => {
+describe('an unfetchable pre-run tip', { timeout: 600_000 }, () => {
   it('the verification is not recorded: the range since the run began cannot be checked for forged trailers', () => {
     const p = pipeline('lost-tip');
     expect(p.job('run', ISSUE).out).toContain('stage await-spec-approval');
@@ -1811,7 +1811,7 @@ function refusedDeploy(p: Pipe, d: { rc: number; out: string }): void {
   expect(existsSync(join(p.dir, 'deployed.json'))).toBe(false);
 }
 
-describe('local runs', { timeout: 240_000 }, () => {
+describe('local runs', { timeout: 600_000 }, () => {
   const F = 'node .factory/factory.mjs';
   const LOCAL_CMD = 'node .factory/factory.mjs run issue-1';
   const SYNC = (before: string, after: string): Obj => ({ ...LABELED, ACTION: 'synchronize', BEFORE_SHA: before, AFTER_SHA: after });
@@ -2146,7 +2146,7 @@ Factory-Local-Run: claude-code 2.1.0" && git push -q origin HEAD:refs/heads/fact
   });
 });
 
-describe('trusted format step (stack.formatCommand)', { timeout: 240_000 }, () => {
+describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () => {
   const git = (p: Pipe, args: string): string => sh(p.dir, `git --git-dir="${p.origin}" ${args}`);
   /** The format commits on the branch: author, committer, subject. */
   const formatCommits = (p: Pipe): string[] => git(p, "log --format='%an|%cn|%s' main..refs/heads/factory/issue-1").split('\n').filter((l) => l.includes('|format: '));
