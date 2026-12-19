@@ -357,7 +357,10 @@ function jiraReportJob(config: FactoryConfig, after: 'run' | 'deploy'): Record<s
   return {
     needs: after === 'run' ? ['gate', 'run'] : ['gate', 'run', 'deploy'],
     if: after === 'run' ? `always() && ${onKey}` : `always() && needs.deploy.result != 'skipped' && ${onKey}`,
-    concurrency: { group: 'factory-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false },
+    // queue: max, so no waiting report is dropped (each carries facts of its own run: a failure, a delivered stop).
+    concurrency: { group: 'factory-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' },
+    // A report never turns the workflow red (a failed checkout, or a timeout while Jira asks to wait): notices only.
+    'continue-on-error': true,
     permissions: { contents: 'read', 'pull-requests': 'read', issues: 'read' },
     'runs-on': 'ubuntu-latest',
     'timeout-minutes': 5,

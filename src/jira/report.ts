@@ -36,23 +36,42 @@ export interface ReportState {
   markers: string[];
   /** The commit a successful deploy.json on the branch names, or null. */
   deployedCommit: string | null;
-  /** The run job failed. */
+  /** The job this report follows (run or deploy) failed. */
   runFailed: boolean;
+  /** The job this report follows. */
+  job: 'run' | 'deploy';
   /** The run job ended at stage deploy (the deploy job waits for its approval). */
   deployNext: boolean;
 }
 
 export interface Notice { first: string; body: string }
 
-/** The factory's gate markers the report turns into notices, with the value each may carry. */
-const MARKER_RE = /^<!-- factory:(spec-ready|plan-ready|review-ready|await-review|await-deploy-approval|ticket-changed)(?: ([A-Za-z0-9:.+_-]{1,80}))? -->$/;
+/** The factory's gate markers the report turns into notices. The value is checked per kind (as gateInputProblems does). */
+const MARKER_RE = /^<!-- factory:(spec-ready|plan-ready|review-ready|await-review|await-deploy-approval|ticket-changed)(?: ([^ ]{1,80}))? -->$/;
+const ISO_AT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,15}Z$/;
+/** A marker's value is one the trusted gate could have written: an ISO time, a CODE SIG or a ticket signature, or none. */
+function markerValueOk(kind: string, value: string | undefined): boolean {
+  switch (kind) {
+    case 'spec-ready':
+    case 'plan-ready': return value === 'unknown' || (value !== undefined && ISO_AT.test(value) && !Number.isNaN(Date.parse(value)));
+    case 'review-ready': return value === 'unknown' || (value !== undefined && /^[0-9a-f]{64}$/.test(value));
+    case 'ticket-changed': return value !== undefined && /^[0-9a-f]{64}$/.test(value);
+    default: return value === undefined;
+  }
+}
+
+/** At most this many notices are posted by one report; the rest wait for the next (a flood of forged markers stays small). */
+export const NOTICES_PER_REPORT = 10;
 
 /** The marker lines of the factory bot's comments (the workflow's own login only). */
 export function markerLines(comments: IssueComment[]): string[] {
   const out: string[] = [];
   for (const c of comments) {
     if (c.login !== WORKFLOW_BOT) continue;
-    for (const l of c.body.split('\n')) if (MARKER_RE.test(l.trim())) out.push(l.trim());
+    for (const l of c.body.split('\n')) {
+      const m = MARKER_RE.exec(l.trim());
+      if (m !== null && markerValueOk(m[1]!, m[2])) out.push(l.trim());
+    }
   }
   return out;
 }
@@ -65,7 +84,7 @@ export function pickPr(prs: HeadPr[], repo: string): ReportState['pr'] {
   return p === undefined ? null : { number: p.number, open: p.state === 'open', merged: p.merged };
 }
 
-export async function gatherState(gh: ReportGithub, o: { key: string; repo: string; server: string; runId: string; delivered: boolean; runFailed: boolean; deployNext: boolean }): Promise<ReportState> {
+export async function gatherState(gh: ReportGithub, o: { key: string; repo: string; server: string; runId: string; delivered: boolean; runFailed: boolean; deployNext: boolean; job: 'run' | 'deploy' }): Promise<ReportState> {
   const branch = `factory/${o.key}`;
   const pr = pickPr(await gh.pullsByHead(branch), o.repo);
   const branchExists = await gh.branchExists(branch);
@@ -107,9 +126,10 @@ export function noticesFor(s: ReportState): Notice[] {
       case 'ticket-changed': add(`Factory: ticket changed after the spec was drafted${on} (${(value ?? 'unknown').slice(0, 12)}).`, 'Any spec approval given before the change no longer counts; a person approves the spec again on GitHub.'); break;
     }
   }
-  if (s.deployNext && s.pr !== null) add(`Factory: deploy approval waiting${on}.`, 'The deploy waits for its approval on GitHub.');
+  if (s.deployNext && s.pr !== null) add(`Factory: deploy job started${on} (run ${s.runId}).`, 'It may wait for its environment approval on GitHub.');
   if (s.deployedCommit !== null) add(`Factory: deployed${on} (${s.deployedCommit.slice(0, 12)}).`, 'The verified change is deployed; a person merges the pull request on GitHub.');
-  if (s.runFailed) add(`Factory: a run failed (run ${s.runId}).`, 'See the run on GitHub; a person comments /factory on the pull request to try again.');
+  if (s.runFailed && s.job === 'deploy') add(`Factory: the deploy job failed or its approval was refused (run ${s.runId}).`, 'See the run on GitHub; nothing more was deployed by it.');
+  else if (s.runFailed) add(`Factory: a run failed (run ${s.runId}).`, s.pr === null ? 'See the run on GitHub; a person starts the run again.' : 'See the run on GitHub; a person comments /factory on the pull request to try again.');
   return out;
 }
 
@@ -125,8 +145,9 @@ export async function reconcile(jira: JiraClient, key: string, notices: Notice[]
   const me = await jira.myself();
   const firsts = new Set((await jira.allComments(key)).filter((c) => c.author?.accountId === me.accountId).map((c) => adfToText(c.body).split('\n')[0]!.trim()));
   let posted = 0;
-  for (const n of notices) {
-    if (firsts.has(n.first)) continue;
+  const due = notices.filter((n) => !firsts.has(n.first));
+  if (due.length > NOTICES_PER_REPORT) warn(`${due.length} notices are due on ${key}; ${NOTICES_PER_REPORT} are posted now and the rest by the next report`);
+  for (const n of due.slice(0, NOTICES_PER_REPORT)) {
     try {
       await jira.addComment(key, n.body);
       firsts.add(n.first);

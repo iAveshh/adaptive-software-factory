@@ -1,6 +1,6 @@
 # Jira tickets start and track a factory change: design (2026-12-19)
 
-Status: approved by the owner 2026-12-19, with the rulings in "Owner rulings"; plan `docs/superpowers/plans/2026-12-19-jira-tickets.md`; nothing built
+Status: approved by the owner 2026-12-19, with the rulings in "Owner rulings"; plan `docs/superpowers/plans/2026-12-19-jira-tickets.md`; batches 1 and 2 built (factory PR 4), batch 3 (parents and blockers, status app, Free-site acceptance) not yet
 
 Source: roadmap item 10 (`docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md:112`). Decisions marked **Ruling** are the designer's, for the absent owner.
 

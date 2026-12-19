@@ -80,6 +80,17 @@ describe('jira client', () => {
     expect(e.message).toContain('***');
   });
 
+  it('allComments pages the newest comments first, 100 at a time, up to the cap', async () => {
+    const page = (from: number, n: number) => ({ status: 200, body: { total: 250, comments: Array.from({ length: n }, (_, i) => ({ id: String(from + i), author: null, body: null, created: 't' })) } });
+    const r = mk({ 'GET /issue/ABC-1/comment': [page(0, 100), page(100, 100), page(200, 50)] });
+    const all = await r.c.allComments('ABC-1');
+    expect(all).toHaveLength(250);
+    expect(r.calls.map((c) => new URL(c.url).search)).toEqual(['?startAt=0&maxResults=100&orderBy=-created', '?startAt=100&maxResults=100&orderBy=-created', '?startAt=200&maxResults=100&orderBy=-created']);
+    const capped = mk({ 'GET /issue/ABC-1/comment': [page(0, 100), page(100, 100), page(200, 50)] });
+    expect(await capped.c.allComments('ABC-1', 150)).toHaveLength(150);
+    expect(capped.calls).toHaveLength(2);
+  });
+
   it('comments, children, a comment and a remote link', async () => {
     const r = mk({
       'GET /issue/ABC-1/comment': { status: 200, body: { comments: [{ id: '10', author: { accountId: 'acc-1', displayName: 'A' }, body: { type: 'doc' }, created: 't' }] } },

@@ -47,7 +47,7 @@ export interface JiraChild { key: string; summary: string; statusCategory: strin
 export interface JiraClient {
   issue(key: string): Promise<JiraIssue>;
   comments(key: string): Promise<JiraComment[]>;
-  /** Every comment, oldest first, paged 100 at a time, at most `cap` (for de-duplicating the factory's notices). */
+  /** The newest comments, newest first, paged 100 at a time, at most `cap` (for de-duplicating the factory's notices). */
   allComments(key: string, cap?: number): Promise<JiraComment[]>;
   children(key: string): Promise<JiraChild[]>;
   addComment(key: string, text: string): Promise<void>;
@@ -189,7 +189,7 @@ export function jiraClient(o: JiraClientOptions): JiraClient {
       const k = checkKey(key);
       const out: JiraComment[] = [];
       for (let start = 0; start < cap; start += 100) {
-        const r = obj(await call('GET', `/issue/${k}/comment?startAt=${start}&maxResults=100&orderBy=created`));
+        const r = obj(await call('GET', `/issue/${k}/comment?startAt=${start}&maxResults=100&orderBy=-created`));
         const list = Array.isArray(r['comments']) ? (r['comments'] as unknown[]).map(obj) : [];
         out.push(...list.map((c) => ({ id: s(c['id']), author: user(c['author']), body: c['body'] ?? null, created: s(c['created']) })));
         const total = typeof r['total'] === 'number' ? r['total'] : 0;

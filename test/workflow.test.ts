@@ -1807,7 +1807,8 @@ describe('jira.tickets', () => {
     expect(d['if']).toBe("always() && needs.deploy.result != 'skipped' && startsWith(needs.gate.outputs.change, 'ABC-')");
     for (const j of [r, d]) {
       expect(j['permissions']).toEqual({ contents: 'read', 'pull-requests': 'read', issues: 'read' });
-      expect(j['concurrency']).toEqual({ group: 'factory-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false });
+      expect(j['concurrency']).toEqual({ group: 'factory-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' });
+      expect(j['continue-on-error']).toBe(true);
       expect(j['steps'][0]['with']['ref']).toBe('${{ github.event.repository.default_branch }}');
       expect(j['steps'].map((s: Obj) => s['id'] ?? s['uses'])).toEqual([expect.stringContaining('actions/checkout'), expect.stringContaining('actions/setup-node'), 'config', 'report']);
       const rep = j['steps'][3];

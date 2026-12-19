@@ -68,6 +68,7 @@ export async function jiraReport(argv: string[], deps: JiraCliDeps = {}): Promis
       delivered: stop === 'delivered',
       runFailed: outcome === 'failure',
       deployNext: job === 'run' && outcome === 'success' && stage === 'deploy',
+      job,
     });
     const notices = noticesFor(state);
     const link = state.pr === null ? null : { url: `${server}/${repo}/pull/${state.pr.number}`, title: linkTitle(repo, state.pr.number) };
