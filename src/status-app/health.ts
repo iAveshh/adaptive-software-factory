@@ -5,7 +5,11 @@ import type { ReadClient } from './github.js';
 import { GithubReadError, isRateLimitError } from './github.js';
 import { checksLocalCommit, pair, type Row, ROWS, rowOfRun, type Span } from './timeline.js';
 import { parseReviewRecord, REVIEW_RECORD } from '../review/records.js';
-import { factsFromCommits, parseCommits } from './trailers.js';
+import { extraRunsOf, factsFromCommits, parseCommits } from './trailers.js';
+
+/** The approvals a change can wait at, in gate order. */
+export const APPROVAL_KINDS = ['spec', 'plan', 'review', 'deploy'] as const;
+export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 
 export interface ClosedChange {
   pr: number;
@@ -17,10 +21,12 @@ export interface ClosedChange {
   mergedAt: string | null;
   ticketAt: string;
   costUsd: number | null;
-  waits: { from: string; to: string }[];
+  waits: { kind: ApprovalKind; from: string; to: string }[];
   agentRuns: { from: string; to: string }[];
   /** The AI review's last round at the head; null (or absent) when there is no review record. */
   reviewRounds?: number | null;
+  /** Agent runs beyond one per stage (extraRunsOf); null (or absent) when they cannot be counted. */
+  extraRuns?: number | null;
 }
 
 export interface Health {
@@ -37,6 +43,13 @@ export interface Health {
    * Absent with the AI reviewer off (the figures are then exactly as without it).
    */
   avgReviewRounds?: number | null;
+  /**
+   * Of the merged changes that waited at an approval, the median of the time each spent there (the sum, when it waited
+   * there more than once), in gate order. An approval without data has no entry; empty with fewer than 3 merged changes.
+   */
+  approvalWaits: { kind: ApprovalKind; medianMs: number; changes: number }[];
+  /** The extra agent runs of the merged changes whose runs could be counted, and how many those are; null with none, or fewer than 3 merged. */
+  extraRuns: { total: number; changes: number } | null;
   /**
    * 14 daily points, oldest first; the last is today's value. A point is null where its trailing window holds fewer than
    * 3 merged changes. `reviewRounds` only with the AI reviewer on.
@@ -107,11 +120,12 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
     labelEvents.filter((e) => e.label === label && e.action === 'labeled' && e.actor !== '' && !isBotLogin(e.actor) && e.createdAt).map((e) => e.createdAt!);
   const approvedReviews = rawReviews.filter((r) => r.state === 'APPROVED' && r.user?.login && !isBotLogin(r.user.login) && r.submitted_at).map((r) => r.submitted_at!);
 
+  const waitsAt = (kind: ApprovalKind, starts: string[], ends: string[]): ClosedChange['waits'] => pair(starts, ends).map((s) => ({ kind, ...s }));
   const waits = [
-    ...pair(facts.specUpdatedAt ? [facts.specUpdatedAt] : [], humanLabeled('factory:spec-approved')),
-    ...pair(facts.planUpdatedAt ? [facts.planUpdatedAt] : [], humanLabeled('factory:plan-approved')),
-    ...pair(allMarked(comments, MARKERS['await-review']!), approvedReviews),
-    ...pair(allMarked(comments, MARKERS['await-deploy-approval']!), humanLabeled('factory:deploy-approved')),
+    ...waitsAt('spec', facts.specUpdatedAt ? [facts.specUpdatedAt] : [], humanLabeled('factory:spec-approved')),
+    ...waitsAt('plan', facts.planUpdatedAt ? [facts.planUpdatedAt] : [], humanLabeled('factory:plan-approved')),
+    ...waitsAt('review', allMarked(comments, MARKERS['await-review']!), approvedReviews),
+    ...waitsAt('deploy', allMarked(comments, MARKERS['await-deploy-approval']!), humanLabeled('factory:deploy-approved')),
   ].sort((a, b) => t(a.from) - t(b.from));
 
   const personRuns = (runs.data.workflow_runs ?? []).filter((r) => r.status === 'completed' && !isBotLogin(r.triggering_actor?.login ?? r.actor?.login ?? ''));
@@ -140,6 +154,7 @@ async function readOne(c: ReadClient, repo: string, pr: PullSummary, aiReview: b
     costUsd: costOf(cost),
     waits,
     agentRuns,
+    extraRuns: extraRunsOf(evidence, id),
     ...(aiReview ? { reviewRounds: parseReviewRecord(review)?.round ?? null } : {}),
   };
 }
@@ -223,6 +238,19 @@ function meanRounds(inWindow: ClosedChange[]): number | null {
   return rounds.length >= MIN_MERGED ? rounds.reduce((s, r) => s + r, 0) / rounds.length : null;
 }
 
+function approvalWaits(inWindow: ClosedChange[]): Health['approvalWaits'] {
+  return APPROVAL_KINDS.flatMap((kind) => {
+    const perChange = inWindow.map((c) => c.waits.filter((w) => w.kind === kind)).filter((ws) => ws.length > 0).map(sum);
+    const medianMs = median(perChange);
+    return medianMs === null ? [] : [{ kind, medianMs, changes: perChange.length }];
+  });
+}
+
+function extraRuns(inWindow: ClosedChange[]): Health['extraRuns'] {
+  const counted = inWindow.map((c) => c.extraRuns).filter((x): x is number => typeof x === 'number');
+  return counted.length === 0 ? null : { total: counted.reduce((s, x) => s + x, 0), changes: counted.length };
+}
+
 /** The figures over the 14 days ending at `end`; all but the count are null when fewer than 3 changes merged. */
 function figures(inWindow: ClosedChange[]): Figures {
   const enough = inWindow.length >= MIN_MERGED;
@@ -277,6 +305,8 @@ export function computeHealth(closed: ClosedChange[], open: ChangeView[], now: n
     waitingShare: today.waitingShare,
     cleanShare: today.cleanShare,
     ...(ai ? { avgReviewRounds: today.reviewRounds } : {}),
+    approvalWaits: enoughHistory ? approvalWaits(inWindow) : [],
+    extraRuns: enoughHistory ? extraRuns(inWindow) : null,
     trends: {
       merged: gap((p) => p.merged),
       leadMs: gap((p) => p.leadMs),

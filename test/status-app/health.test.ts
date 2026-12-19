@@ -4,8 +4,9 @@ import type { ChangeView } from '../../src/status-app/change.js';
 import type { PullSummary } from '../../src/status-app/change.js';
 import type { ReadClient } from '../../src/status-app/github.js';
 import { GithubReadError } from '../../src/status-app/github.js';
-import { computeHealth, type ClosedChange } from '../../src/status-app/health.js';
+import { type ApprovalKind, computeHealth, type ClosedChange } from '../../src/status-app/health.js';
 import { readClosed } from '../../src/status-app/health.js';
+import { extraRunsOf, parseCommits } from '../../src/status-app/trailers.js';
 import { waitingFor } from '../../src/status-app/waiting.js';
 
 const H = 3600_000;
@@ -47,7 +48,7 @@ const closed = (pr: number, mergedAgo: number | null, o: Partial<ClosedChange> =
   agentRuns: [],
   ...o,
 });
-const span = (ms: number) => ({ from: '2026-12-01T00:00:00Z', to: new Date(Date.parse('2026-12-01T00:00:00Z') + ms).toISOString() });
+const span = (ms: number, kind: ApprovalKind = 'spec') => ({ kind, from: '2026-12-01T00:00:00Z', to: new Date(Date.parse('2026-12-01T00:00:00Z') + ms).toISOString() });
 
 describe('waitingFor', () => {
   it('marks mine first, then the longest wait', () => {
@@ -140,6 +141,88 @@ describe('computeHealth', () => {
   it('fewer than 3 merged: every trend is all null', () => {
     const h = computeHealth([closed(1, D), closed(2, 2 * D)], [], now);
     for (const k of ['merged', 'leadMs', 'waitingShare', 'cleanShare', 'spend'] as const) expect(h.trends[k]).toEqual(Array(14).fill(null));
+  });
+});
+
+describe('computeHealth: wait per approval', () => {
+  it('is the median over the changes that waited there, in gate order, with how many they are; a kind nobody waited at is left out', () => {
+    const h = computeHealth(
+      [
+        closed(1, D, { waits: [span(H, 'spec'), span(4 * H, 'plan')] }),
+        closed(2, D, { waits: [span(3 * H, 'spec'), span(2 * H, 'plan')] }),
+        closed(3, D, { waits: [span(10 * H, 'spec'), span(H / 2, 'deploy')] }),
+        closed(4, 20 * D, { waits: [span(99 * H, 'spec'), span(99 * H, 'review')] }),
+        closed(5, null, { waits: [span(99 * H, 'review')] }),
+      ],
+      [],
+      now,
+    );
+    expect(h.approvalWaits).toEqual([
+      { kind: 'spec', medianMs: 3 * H, changes: 3 },
+      { kind: 'plan', medianMs: 3 * H, changes: 2 },
+      { kind: 'deploy', medianMs: H / 2, changes: 1 },
+    ]);
+  });
+  it('a change that waited twice at one approval counts once, with the sum', () => {
+    const h = computeHealth([closed(1, D, { waits: [span(H, 'deploy'), span(2 * H, 'deploy')] }), closed(2, D), closed(3, D)], [], now);
+    expect(h.approvalWaits).toEqual([{ kind: 'deploy', medianMs: 3 * H, changes: 1 }]);
+  });
+  it('fewer than 3 merged: none', () => {
+    expect(computeHealth([closed(1, D, { waits: [span(H)] }), closed(2, D, { waits: [span(H)] })], [], now).approvalWaits).toEqual([]);
+  });
+});
+
+describe('computeHealth: extra agent runs', () => {
+  it('is the total over the merged changes whose runs could be counted; a counted zero is a zero', () => {
+    const h = computeHealth([closed(1, D, { extraRuns: 2 }), closed(2, D, { extraRuns: 0 }), closed(3, D, { extraRuns: null }), closed(4, 20 * D, { extraRuns: 9 })], [], now);
+    expect(h.extraRuns).toEqual({ total: 2, changes: 2 });
+    expect(computeHealth([1, 2, 3].map((n) => closed(n, D, { extraRuns: 0 })), [], now).extraRuns).toEqual({ total: 0, changes: 3 });
+  });
+  it('null with fewer than 3 merged, or when no change could be counted', () => {
+    expect(computeHealth([closed(1, D, { extraRuns: 2 }), closed(2, D, { extraRuns: 1 })], [], now).extraRuns).toBeNull();
+    expect(computeHealth([closed(1, D), closed(2, D), closed(3, D)], [], now).extraRuns).toBeNull();
+  });
+});
+
+describe('extraRunsOf', () => {
+  const ID = 'issue-9';
+  const V = 'Factory-Verified-Code: none';
+  const L = 'Factory-Local-Run: claude-code 2.1.0';
+  const ev = (stage: string, files = 'cost.json', trailer = V, id = ID) => `factory: evidence for ${id} (${stage})\n\n${files === '' ? '' : `Factory-Evidence-Changed: ${files}\n`}${trailer}`;
+  const count = (...messages: string[]) =>
+    extraRunsOf(parseCommits(messages.map((message, i) => ({ sha: String(i), commit: { message, committer: { date: new Date(now + i * 60_000).toISOString() } } }))), ID);
+  const once = [ev('draft-spec'), ev('draft-plan'), 'feat: x', ev('build'), ev('verify')];
+
+  it('one run of each stage is no extra run; a first AI review is not extra either', () => {
+    expect(count(...once)).toBe(0);
+    expect(count(...once, ev('ai-review'))).toBe(0);
+  });
+  it('each repeat of a stage counts, and every fix run (AI or asked for by a person) from the first', () => {
+    expect(count(ev('draft-spec'), ...once, ev('verify'))).toBe(2);
+    expect(count(...once, ev('ai-review'), 'fix: y', ev('ai-fix'), ev('verify'), ev('ai-review'))).toBe(3);
+    expect(count(...once, `factory: command for ${ID}\n\nFactory-Command-Handled: fix 7`, 'fix: z', ev('ai-fix'))).toBe(1);
+  });
+  it('the factory\'s own records are no agent runs: ticket, baseline, decisions, updates, the deploy step', () => {
+    const own = [ev('ticket'), ev('ticket-changed'), ev('ticket-changed'), ev('baseline'), ev('await-decision'), ev('await-decision'), `factory: stamp for ${ID}`, `factory: update factory/${ID} from main\n\n${V}`];
+    expect(count(...once, ...own)).toBe(0);
+    expect(count(...once, ev('deploy', 'checkpoints.json cost.json'), ev('deploy', 'deploy.json test-output.txt'))).toBe(0);
+    expect(count(...once, ev('deploy', 'checkpoints.json cost.json'), ev('deploy', 'test-output.txt'), ev('deploy', 'cost.json'), ev('deploy', 'deploy.json'))).toBe(1);
+  });
+  it('a local run and the commits CI makes when it checks it are one run', () => {
+    expect(count(ev('draft-spec', 'spec.md', L), ev('draft-plan', 'plan.md', L), ev('build', 'x.md', L), ev('build', 'test-output.txt'), ev('verify', 'review.md', L), ev('verify', 'test-output.txt'))).toBe(0);
+    expect(count(...once, ev('ai-fix', 'review-replies-input.json', L), ev('ai-fix', 'ai-review-replies.json'), ev('ai-fix', ''))).toBe(1);
+    // Run again locally, and later by CI itself (it then records its cost).
+    expect(count(ev('build', 'x.md', L), ev('build', 'test-output.txt'), ev('build', 'x.md', L), ev('build', 'test-output.txt'), ev('build', 'cost.json test-output.txt'))).toBe(2);
+  });
+  it('not counted (null): no evidence commit of this change, or a list GitHub may have cut at 250 commits', () => {
+    expect(count('feat: x', ev('build', 'cost.json', V, 'issue-99'))).toBeNull();
+    expect(count(...once, ...Array(245).fill('fix: y'))).toBeNull();
+    expect(count(...once, ...Array(244).fill('fix: y'))).toBe(0);
+  });
+  it('the recorded trial changes: none for issue 15; for issue 9 a second verify after an update', () => {
+    const rec = (n: number) => parseCommits(JSON.parse(readFileSync(`test/fixtures/status-app/pulls_${n}_commits.json`, 'utf8')));
+    expect(extraRunsOf(rec(16), 'issue-15')).toBe(0);
+    expect(extraRunsOf(rec(11), 'issue-9')).toBe(1);
   });
 });
 
@@ -253,6 +336,8 @@ describe('readClosed (recorded trial repository)', () => {
     expect(c).toMatchObject({ pr: 16, mergedAt: '2026-12-14T21:43:16Z', ticketAt: '2026-12-14T21:26:26Z', costUsd: 0.061828 });
     expect(c.waits.map((w) => w.to)).toEqual(['2026-12-14T21:30:07Z', '2026-12-14T21:32:43Z', '2026-12-14T21:37:03Z']);
     expect(c.waits.map((w) => w.from)).toEqual(['2026-12-14T21:27:38Z', '2026-12-14T21:31:33Z', '2026-12-14T21:36:05Z']);
+    expect(c.waits.map((w) => w.kind)).toEqual(['spec', 'plan', 'deploy']);
+    expect(c.extraRuns).toBe(0);
     // Runs a person started only: the bot-triggered ones say nothing about the agent's work.
     expect(c.agentRuns).toEqual([
       { from: '2026-12-14T21:30:10Z', to: '2026-12-14T21:31:42Z' },
