@@ -4,7 +4,7 @@ import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, agentSecretCheck,
   STEP_SHELL, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, gateScript,
-  resolveScript, runHarnessScript,
+  resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256,
 } from './script.js';
 import { stackCommandPrefixes } from './prefixes.js';
 import { commandsFingerprint, signInFingerprint } from './sign-in.js';
@@ -84,6 +84,8 @@ export interface RenderOptions {
   pins?: Record<string, string> | undefined;
   /** Ships the scripts' comment lines too. For tests, which check that leaving them out changes nothing bash reads. */
   keepComments?: boolean;
+  /** Each trusted step carries the shared prelude itself instead of loading .factory/prelude.sh. For tests that read the steps' logic. */
+  inlinePrelude?: boolean;
 }
 
 /** GitHub does not run a workflow file over 500 KB (docs.github.com/en/actions/reference/limits). */
@@ -92,6 +94,8 @@ export const WORKFLOW_MAX_BYTES = 500_000;
 // Whole lines only. A line inside a quoted string or heredoc that starts with # would go too: no script has one
 // (test/workflow.test.ts, "workflow size").
 const withoutComments = (script: string): string => script.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+/** The shared prelude is not carried in each step: the step loads .factory/prelude.sh by its sha256 (PRELUDE_LOADER). */
+const withLoader = (script: string): string => script.replace(PRELUDE_CORE, () => PRELUDE_LOADER);
 
 let activePins: Record<string, string> = {};
 const pinned = (ref: string): string => {
@@ -125,7 +129,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     setupNode(),
     {
       id: 'config', name: 'Take factory.yaml from the default branch',
-      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config), PR_NUMBER: '${{ github.event.pull_request.number }}', PR_BRANCH: '${{ github.event.pull_request.head.ref }}' },
+      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config), FACTORY_PRELUDE: PRELUDE_SHA256, PR_NUMBER: '${{ github.event.pull_request.number }}', PR_BRANCH: '${{ github.event.pull_request.head.ref }}' },
       run: CONFIG_SCRIPT,
     },
     {
@@ -337,7 +341,8 @@ export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, o
   validatePins(pins);
   activePins = pins;
   try {
-    const yaml = renderDoc(config, adapter, opts.keepComments === true ? (s) => s : withoutComments);
+    const strip = opts.keepComments === true ? (s: string): string => s : withoutComments;
+    const yaml = renderDoc(config, adapter, opts.inlinePrelude === true ? strip : (s) => strip(withLoader(s)));
     const bytes = Buffer.byteLength(yaml);
     if (!opts.keepComments && bytes > WORKFLOW_MAX_BYTES) {
       throw new Error(`the rendered workflow is ${bytes} bytes; GitHub does not run a workflow file over 500 KB`);

@@ -246,7 +246,7 @@ describe('harnessVersion schema', () => {
 });
 
 describe('renderWorkflow with the copilot adapter', () => {
-  const text = renderWorkflow(config, adapter);
+  const text = renderWorkflow(config, adapter, { inlinePrelude: true });
   const wf = parse(text) as Record<string, any>;
   it('exposes the secret only in the harness steps env, under its own name', () => {
     expect(text.match(/secrets\.COPILOT_GITHUB_TOKEN/g)).toHaveLength(2);
@@ -284,6 +284,6 @@ describe('renderWorkflow with the copilot adapter', () => {
   });
   it('the claude workflow gets the same protected paths', () => {
     const c = factoryConfigSchema.parse({ ...base, harness: 'claude-code' });
-    expect(renderWorkflow(c, getAdapter('claude-code'))).toContain('.github/skills');
+    expect(renderWorkflow(c, getAdapter('claude-code'), { inlinePrelude: true })).toContain('.github/skills');
   });
 });

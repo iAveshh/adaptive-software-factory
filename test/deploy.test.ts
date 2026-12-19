@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CommandDeployAdapter } from '../src/deploy/command.js';
+import { alive } from './helpers/process.js';
 
 const cwd = () => mkdtempSync(join(tmpdir(), 'deploy-'));
 const mk = (command: string, timeoutSeconds = 5) =>
@@ -34,7 +35,7 @@ describe('CommandDeployAdapter', () => {
     expect(r.success).toBe(false);
     const pid = Number(readFileSync(pidFile, 'utf8').trim());
     await new Promise((res) => setTimeout(res, 200));
-    expect(() => process.kill(pid, 0)).toThrow(/ESRCH|kill/);
+    expect(alive(pid)).toBe(false);
   }, 10000);
 
   it('scrubs secrets from output and command', async () => {

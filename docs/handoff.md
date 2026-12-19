@@ -10,7 +10,7 @@ This page is the overview. Where it and a detailed document disagree, trust the 
 
 - **What:** a delivery pipeline that is installed into a client's GitHub repository. A person writes a ticket. An AI agent writes the spec, the plan, the code and the checks. People approve the steps that matter. The workflow tests and deploys.
 - **Where it stands:** Phase 1 is built and works on real GitHub with Claude Code. In the last trial (2026-12-18 to 19), four tickets went from ticket to merge with the agent running in GitHub Actions. No client uses it yet.
-- **What is next:** nothing is half-built on `main`. The next feature that can move is Jira tickets; it waits for five answers from the owner (section 6).
+- **What is next:** nothing is half-built on `main`. The next feature that can move is Jira tickets; the owner approved its design on 2026-12-19 and its plan is written; three of its tasks wait for the workflow shrink in factory PR 2 (section 6).
 - **Biggest limits:** Copilot has never run against the real service (no licence). The generated workflow is close to GitHub's size limit. Phases 2 and 3 are not started.
 
 ## 2. What we are building, and why
@@ -112,12 +112,7 @@ Last test results for this code: main suite 1983 of 1983, types clean (on `main`
 
 ### Waiting for the owner
 
-1. **Jira: five questions.** The design `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` is a draft, not approved, and nothing is built. It proposes that a Jira ticket starts a change by its key and that approvals stay on GitHub.
-   1. Jira Cloud only for the first version?
-   2. May a Jira label start a run through a machine GitHub token stored in Jira, or may only a GitHub person start it for now?
-   3. Comments and a link only, or should the factory also move the ticket's status?
-   4. In a Jira client's repository, may GitHub issues still start changes?
-   5. Can the owner open a Jira Cloud site for testing, and which plans do clients use?
+1. **Jira: merge the workflow shrink (PR 2), then build.** The design is approved (2026-12-19) and its plan is `docs/superpowers/plans/2026-12-19-jira-tickets.md`. Three of its tasks need the room PR 2 frees. The owner's rulings: Jira Cloud only; only a GitHub person's dispatch starts a run for now; comments and a link, no status moves; GitHub issues still start changes; any Jira Cloud plan, tested on a Free site. The design `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` records them ("Owner rulings", "Any Jira Cloud plan"). Nothing is built yet. A Jira Cloud Free site is needed for the real-site checks.
 2. **The stored API key** (`ANTHROPIC_API_KEY`) on the trial repository: delete it or keep it. Nothing uses it now.
 3. **The trial repository:** keep it or not. It is public.
 4. **A Copilot licence,** needed for every Copilot test (`acceptance/phase1b.md`).
@@ -137,7 +132,7 @@ Last test results for this code: main suite 1983 of 1983, types clean (on `main`
 
 ### Known small issues
 
-- **Workflow size.** With everything on, the generated workflow is about 460 KB. Our limit is 460,000 bytes, checked by a test; GitHub's is 500 KB. The next feature in the workflow needs space freed first. Do not raise our limit.
+- **Workflow size.** With everything on, the generated workflow is about 199 KB (it was about 460 KB until the trusted steps' shared shell code moved to `.factory/prelude.sh`, which each step loads only when its sha256 matches). Our limit is 460,000 bytes, checked by a test; GitHub's is 500 KB. Do not raise our limit.
 - With "dismiss stale approvals" on, a merge needs one more approval after the deploy.
 - The client's own CI does not start on the factory's pushes. Close and reopen the pull request to start it (a GitHub limit).
 - **`README.md` is behind.** It still says the AI reviewer has not been seen on a real repository, that running on your own machine is not built, and that the weekly health job never started. All three are out of date. Use `docs/status.md` instead until it is corrected.
@@ -156,8 +151,8 @@ A production alert that opens a ticket; deploys after merge behind feature flags
 ### Suggested order
 
 1. Correct `README.md` (small).
-2. Get the five Jira answers, update the design, get it approved, then write its plan.
-3. Free space in the workflow before building Jira.
+2. Merge the workflow shrink (factory PR 2).
+3. Build Jira from its plan (tasks 1 to 5 and 8 can start before step 2).
 4. The "before a first client" list, when a client is in sight.
 5. Design Phase 2 as its own project.
 
@@ -289,4 +284,4 @@ When needed: `docs/onboarding.md` (installing for a client), `docs/cli.md` (ever
 
 ### A first message for the new session
 
-> Read `docs/handoff.md`, then the top of the plan it names and `docs/status.md`. Tell me in short what is done and what waits for me. Do not change, merge or push anything yet. Then take me through the five Jira questions one at a time.
+> Read `docs/handoff.md`, then the top of the plan it names and `docs/status.md`. Tell me in short what is done and what waits for me. Do not change, merge or push anything yet. Then tell me where the Jira plan stands.

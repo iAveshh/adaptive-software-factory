@@ -13,7 +13,8 @@ import { claudeCodeAdapter, CLAUDE_CODE_VERSION } from '../src/harness/claude-co
 import type { HarnessAdapter } from '../src/harness/types.js';
 import { PINNED_ACTIONS, renderWorkflow, stackCommandPrefixes, WORKFLOW_MAX_BYTES } from '../src/ci/workflow.js';
 import { commandsFingerprint, signInFingerprint } from '../src/ci/sign-in.js';
-import { MAX_ITERATIONS } from '../src/ci/script.js';
+import { CONFIG_SCRIPT, MAX_ITERATIONS, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256 } from '../src/ci/script.js';
+import { createHash } from 'node:crypto';
 import { main } from '../src/cli/main.js';
 
 const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
@@ -28,7 +29,8 @@ const config = mk();
 const adapter = getAdapter('claude-code');
 
 type Obj = Record<string, any>;
-const render = (c = config, a: HarnessAdapter = adapter): Obj => parse(renderWorkflow(c, a)) as Obj;
+/** With the shared prelude in each step (inlinePrelude), so that the tests read the steps' whole logic. */
+const render = (c = config, a: HarnessAdapter = adapter): Obj => parse(renderWorkflow(c, a, { inlinePrelude: true })) as Obj;
 const wf = render();
 /** The same with the AI reviewer on. */
 const wfReview = render({ ...config, aiReview: { ...config.aiReview, enabled: true } });
@@ -1409,11 +1411,13 @@ describe('AI review in the workflow', () => {
     // Same run (WGC-5): the config step comments on a change whose branch still has the workflow of an earlier install.
     // After that run: review_gate says at done when the deployed code is older than the verified code (deployed_older).
     // CI agent trial 2026-12-18: fgit tries a fetch or ls-remote that fails on the network three times.
+    // Workflow size (2026-12-19): the trusted steps load the shared prelude from .factory/prelude.sh by its sha256 instead of
+    // carrying it (the config step checks the copy too), and its two reviewer-only parts are switched by FX_AI at run time.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', 'd4d7715e8b330699202d28bc6f3e30cfc1eba5453a9d522196a11b1ff57fa2c2'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '6aad6b63f87a7b317c1177f3b7edd22539a61e4c1bb10e36f8c00571602b4e79'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '25e314ff416eab63a6de42c45d032d96b5eb7ebb1ce1ba8dc67f9763620fad3c'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '3615c9f241676d88f56b867c2f2359758e3e70eecb54ec4c658c069e7439a72e'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a32e7f70d162deed930eaa5260d30fca48b6a292dc4720466cbf93ff42179706'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '739308ce3a3ceb0ab6de679455a543449fe8cf87aa192617c126d7845efe2090'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1643,3 +1647,83 @@ describe('AI review in the workflow', () => {
     expect(decl(runOf(w, 'run', 'harness'))).toBe(decl(runOf(full, 'run', 'harness')));
   });
 });
+
+describe('shared prelude: loaded from .factory/prelude.sh by its sha256, not carried in each step', () => {
+  const FULL_ON = mk({
+    stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci', formatCommand: 'npm run fmt' },
+    deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] },
+    aiReview: { enabled: true, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } },
+  });
+  const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
+  const LOADS: [string, string][] = [['run', 'harness'], ['deploy', 'harness'], ['deploy', 'predeploy'], ['deploy', 'restore'], ['deploy', 'deploy']];
+
+  it('the trusted steps load it, and no step carries the prelude itself', () => {
+    for (const [name, c] of [['off', config], ['ai+format', FULL_ON]] as const) {
+      const yaml = renderWorkflow(c, adapter);
+      const w = parse(yaml) as Obj;
+      for (const [job, id] of LOADS) {
+        const run = ((w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run']) as string;
+        expect(run, `${name} ${job} ${id}`).toContain(`!= "${PRELUDE_SHA256}"`);
+        expect(run, `${name} ${job} ${id}`).toContain('eval "$FX_PRELUDE"');
+      }
+      // A function of the prelude, defined in no other script: only the file carries it.
+      expect(PRELUDE_CORE).toContain('\nremote_settled() {');
+      expect(yaml).not.toContain('remote_settled() {');
+      expect(yaml.split('eval "$FX_PRELUDE"').length - 1, name).toBe(LOADS.length);
+      // The config steps of the run and deploy jobs check the copy too, where a stop can be explained on the PR.
+      for (const job of ['run', 'deploy']) expect((w['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['FACTORY_PRELUDE']).toBe(PRELUDE_SHA256);
+    }
+  });
+
+  it('the hash is of the file as the loader reads it, and the config step copies the file from the default branch', () => {
+    expect(PRELUDE_SHA256).toBe(sha(PRELUDE_CORE.replace(/\n+$/, '')));
+    expect(CONFIG_SCRIPT).toContain('git show "origin/$DEFAULT_BRANCH:.factory/prelude.sh" > "$RUNNER_TEMP/factory-prelude.sh"');
+  });
+
+  it('the shipped workflow is the inline one with the loader in place of the prelude, for both harnesses', () => {
+    const strip = (t: string): string => t.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+    for (const [c, a] of [[FULL_ON, adapter], [factoryConfigSchema.parse({ ...FULL_ON, agents: undefined, harness: 'copilot', harnessVersion: '1.2.3' }), getAdapter('copilot')]] as const) {
+      const shipped = parse(renderWorkflow(c, a)) as Obj;
+      const inline = parse(renderWorkflow(c, a, { inlinePrelude: true })) as Obj;
+      const core = strip(PRELUDE_CORE);
+      let loads = 0;
+      for (const job of Object.keys(inline['jobs'])) {
+        (inline['jobs'][job].steps as Obj[]).forEach((st, i) => {
+          const run = st['run'] as string | undefined;
+          const want = run === undefined ? undefined : run.includes(core) ? (loads++, run.replace(core, () => strip(PRELUDE_LOADER))) : run;
+          expect(shipped['jobs'][job].steps[i]['run'], `${job} ${st['id']}`).toBe(want);
+        });
+      }
+      expect(loads).toBe(LOADS.length);
+    }
+  });
+
+  it('frees room: with everything on, the workflow is under 250,000 bytes', () => {
+    for (const a of [adapter, getAdapter('copilot')]) {
+      const c = a === adapter ? FULL_ON : factoryConfigSchema.parse({ ...FULL_ON, agents: undefined, harness: 'copilot', harnessVersion: '1.2.3' });
+      expect(Buffer.byteLength(renderWorkflow(c, a))).toBeLessThan(250_000);
+    }
+  });
+
+  // The loader with a stand-in prelude ('echo ran'), so the check itself is run without the rest of a job.
+  const loaderFor = (body: string): string => PRELUDE_LOADER.replace(PRELUDE_SHA256, sha(body.replace(/\n+$/, '')));
+  const runLoader = (file: string | null): { status: number | null; out: string } => {
+    const rt = mkdtempSync(join(tmpdir(), 'prelude-'));
+    if (file !== null) writeFileSync(join(rt, 'factory-prelude.sh'), file);
+    const r = spawnSync('bash', ['-c', `set -euo pipefail\n${loaderFor('echo ran\n')}echo after`], { encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: rt } });
+    return { status: r.status, out: r.stdout + r.stderr };
+  };
+  it('runs the file only when its sha256 matches: a changed or missing file stops the step and runs nothing of it', () => {
+    expect(runLoader('echo ran\n')).toEqual({ status: 0, out: 'ran\nafter\n' });
+    for (const bad of ['echo ran; echo evil\n', 'echo evil\n', '']) {
+      const r = runLoader(bad);
+      expect(r.status, bad).toBe(1);
+      expect(r.out, bad).not.toMatch(/\bran\b|evil|after/);
+      expect(r.out, bad).toContain('::error::.factory/prelude.sh on the default branch is missing or is not the one this workflow was rendered with');
+    }
+    const r = runLoader(null);
+    expect(r.status).toBe(1);
+    expect(r.out).not.toContain('after');
+  });
+});
+

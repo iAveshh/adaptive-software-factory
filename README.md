@@ -58,6 +58,7 @@ Every change gets a tier from the paths it touches and its labels. The agent can
 |---|---|
 | `factory.yaml` | your settings (written once, never overwritten) |
 | `.factory/factory.mjs` | the factory tool, a single file |
+| `.factory/prelude.sh` | shell code all trusted workflow steps share; each step checks its hash before running it |
 | `.github/workflows/factory.yml` | the generated workflow |
 | `.claude/`, or `.github/skills` and `.github/agents` | the stage instructions and reviewer, for Claude Code or Copilot |
 | `.github/ISSUE_TEMPLATE/factory-change.yml` | the ticket form (Jira field only when `jira` is set) |

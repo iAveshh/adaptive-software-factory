@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
+import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
 import { factoryConfigSchema, hasCiAgent, OPENCODE_REMOVED, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
@@ -637,6 +638,9 @@ export function installFactory(opts: InstallOptions): InstallResult {
 
   // 5. CLI bundle
   ops.push({ path: '.factory/factory.mjs', content: cli, mode: 0o755, managed: true, prevHash: prev.cliSha256 });
+  // 5b. The trusted steps' shared prelude: the workflow loads it from the default branch by its sha256 (PRELUDE_LOADER).
+  ops.push({ path: PRELUDE_PATH, content: Buffer.from(PRELUDE_CORE), mode: 0o644, managed: true, prevHash: prevFiles[PRELUDE_PATH] });
+  managedPaths.push(PRELUDE_PATH);
 
   // 6. CODEOWNERS
   if (opts.owner !== undefined) {
@@ -674,6 +678,12 @@ export function installFactory(opts: InstallOptions): InstallResult {
       } else if (kept !== undefined) files[op.path] = kept;
     }
     decided.push({ op, action, abs });
+  }
+  // The workflow loads .factory/prelude.sh only by the sha256 rendered into it: one of the pair kept with local edits while
+  // the other is not leaves a pair that never matches, and every trusted step would stop.
+  const keptPair = decided.filter((d) => d.action === 'skip' && (d.op.path === wfPath || d.op.path === PRELUDE_PATH)).map((d) => d.op.path);
+  if (keptPair.length === 1) {
+    result.warnings.push(`${keptPair[0]} was left as is (local edits) but ${keptPair[0] === wfPath ? PRELUDE_PATH : wfPath} was not: the workflow runs ${PRELUDE_PATH} only when it has the hash the workflow was rendered with, so every factory run would stop; re-run with --force`);
   }
   const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness: opts.harness, cliSha256: cliHash, files, thirdParty: shipped };
   const manifestOp: Op = {
