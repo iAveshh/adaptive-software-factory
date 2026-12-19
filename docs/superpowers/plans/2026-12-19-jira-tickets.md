@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` (approved by the owner 2026-12-19, with the rulings in its "Owner rulings" section).
 
-**Progress (2026-12-19):** the workflow shrink is merged (PR 2). Batch 1 (tasks 1 to 8) is built and tested offline; see "Batch 1 notes" at the end. Batches 2 and 3 are not started.
+**Progress (2026-12-19):** the workflow shrink is merged (PR 2). Batches 1 and 2 (tasks 1 to 11) are built and tested offline on factory PR 4, each reviewed by Fable 5.2 and fixed; see "Batch 1 notes" and "Batch 2 notes" at the end. Batch 3 is not started.
 
 ## Global Constraints
 
@@ -19,7 +19,7 @@
 - Only a GitHub person's dispatch starts a Jira change in this plan. The Jira automation rule (machine token in Jira, `jira.dispatcher`) is out of scope; do not add its config fields yet.
 - GitHub issues with the `factory` label still start changes when `jira.tickets` is on.
 - Change id = the Jira key (`ABC-123`), matching `^<jira.projectKey>-[1-9][0-9]{0,9}$` and the existing id rule. `validate-config` refuses the project key `ISSUE` in any case.
-- `JIRA_API_TOKEN` (repository secret) appears only in the `ticket` step and the `jira-report` job. A render test asserts this.
+- `JIRA_API_TOKEN` (repository secret) appears only in the two `ticket` steps, the two `jira-report` steps and the health job's token check. A render test asserts this exact set.
 - With `jira.tickets` off or absent: no trigger, input, job, step or secret is added; the pinned off-renders stay byte-identical; `jira.projectKey` alone keeps its current meaning.
 - Ticket text keeps today's rules: `TICKET_HEADER`, caps, description last, inert mentions and links, signature = sha256 of title and converted text (parent included).
 - Everything written to Jira is factory text, never agent text, and is a notice only: no Jira comment, status or field ever moves a gate.
@@ -239,3 +239,13 @@ This replaces tasks 9 to 11 above where they differ.
 - **The token's places:** the two ticket steps, the two report steps and the health step; the render test names exactly that set.
 - **Health:** a second step, Jira on only: `factory jira check` calls `/myself` once; 401/403 fails with "Jira token refused or expired", an empty token fails, an outage only warns.
 - **Installer and docs:** one shared list of section names for the GitHub form and the Jira template; Jira text only with `jira.tickets`; off installs byte-identical; docs name the token's places and that a forged marker comment can only cause an early fixed-text notice.
+
+## Batch 2 notes (as built, 2026-12-19)
+
+- `src/jira/report.ts` + `factory jira report`: the reconciler. Inputs: the gate's key (checked against the trusted config), the job result, the run's stage, resolve's `jira_stop=delivered`; GitHub state read through the API (PR from `factory/<key>`, workflow-bot marker comments, `deploy.json` on the branch). Marker values are checked per kind (ISO time, CODE SIG, ticket signature), so the agent cannot put its own text into a notice. At most 10 notices per report, this run's facts first.
+- Two jobs, `jira-report` (after `run`) and `jira-report-deploy` (after `deploy`, skipped when deploy is): read-only rights, default-branch checkout, `continue-on-error`, concurrency `factory-jira/<key>` with `queue: max`.
+- "Factory started work on <key> (run N)" is posted by the ticket step on a Jira start (`--started-run`).
+- Health: `factory jira check` (one `/myself`; empty or refused token fails, outage warns).
+- Installer: `src/ticket-sections.ts` is the one list of sections for the GitHub form and the Jira template `.factory/jira-ticket-template.md` (written only with `jira.tickets`); next steps name `JIRA_API_TOKEN` and the dispatch command.
+- De-duplication reads the ticket's newest 500 comments (`orderBy=-created`). A cancelled job posts nothing. A failed deploy job has its own notice.
+- `gh api` writes REST error bodies to stdout (checked live); `isNotFound` reads `"status":"404"` from them, since the runner drops stderr.
