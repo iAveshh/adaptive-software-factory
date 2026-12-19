@@ -5,7 +5,8 @@ import type { ReviewRecord } from './records.js';
 import type { IntegrityCounts } from '../evidence/test-integrity.js';
 
 /** Ids of findings the factory computes itself: the reviewer cannot act on them, so the prompt does not list them. */
-export const TRUSTED_FINDING_IDS: readonly string[] = ['e2e-none-ran', 'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files'];
+export const TRUSTED_FINDING_IDS: readonly string[] = ['e2e-none-ran', 'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files',
+  'findings-dropped', 'criteria-unverified', 'criteria-unmet'];
 
 /**
  * The "Review facts" the reviewer's run prompt carries, computed from trusted data only (the config, whether the app

@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import type { CriterionVerdict } from './criteria.js';
 import { counts, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
+import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 
 export const REVIEW_RECORD = 'ai-review.json';
 export const REPLIES_RECORD = 'ai-review-replies.json';
@@ -35,6 +37,10 @@ export interface ReviewRecord {
   history: ReviewRound[];
   /** Set by `review fix-noop`: an ai-fix run on this code changed no code and wrote no replies. A new round drops it. */
   fixNoop?: { codeSig: string; at: string } | undefined;
+  /** How many entries of the reviewer's file this round could not be read (computed by trusted code). */
+  dropped?: number;
+  /** The checked verdict per acceptance criterion of this round (computed by trusted code). */
+  criteria?: CriterionVerdict[];
 }
 
 export type Replies = Record<string, { text: string; at: string }>;
@@ -51,6 +57,11 @@ const findingSchema = z.object({
   body: z.string(),
   suggestion: z.string().optional(),
   status: z.enum(['open', 'fixed', 'accepted']),
+  evidence: z.string().optional(),
+  outside: z.literal(true).optional(),
+  raisedRound: z.number().int().positive().optional(),
+  closedRound: z.number().int().positive().optional(),
+  closedBy: z.enum(['fix', 'reply', 'left-change', 'trusted']).optional(),
 });
 const countsSchema = z.object({ high: z.number(), medium: z.number(), low: z.number(), decision: z.number() });
 const recordSchema = z.object({
@@ -72,6 +83,10 @@ const recordSchema = z.object({
     counts: countsSchema,
   })),
   fixNoop: z.object({ codeSig: z.string(), at: z.string() }).optional(),
+  dropped: z.number().int().nonnegative().optional(),
+  criteria: z.array(z.object({
+    criterion: z.number().int().positive(), verdict: z.enum(['met', 'not-met', 'unverified']), evidence: z.string(),
+  })).optional(),
 });
 
 function readJson(path: string): unknown {
@@ -200,9 +215,30 @@ export function nextRecord(prev: ReviewRecord | null, input: {
   codeSig: string; at: string; depth: Depth; validated: ReturnType<typeof validateFindings>;
   current: { changedFiles: string[]; hunks: Record<string, [number, number][]> };
   e2e: { passed: number; failed: number }; answered: ReadonlySet<string>;
+  dropped?: number | undefined; criteria?: CriterionVerdict[] | undefined;
 }): ReviewRecord {
   const round = (prev?.round ?? 0) + 1;
-  const { findings, bodyOnly } = roundFindings(prev, input.validated, input.current);
+  const rf = roundFindings(prev, input.validated, input.current);
+  const was = new Map([...(prev?.findings ?? []), ...(prev?.bodyOnly ?? [])].map((f) => [f.id, f]));
+  const validatedIds = new Set([...input.validated.findings, ...input.validated.bodyOnly].map((f) => f.id));
+  const stamp = (f: Finding): Finding => {
+    const w = was.get(f.id);
+    const { raisedRound: _r, closedRound: _c, closedBy: _b, ...rest } = f;
+    const out: Finding = { ...rest };
+    const raised = w === undefined ? round : w.raisedRound;
+    if (raised !== undefined) out.raisedRound = raised;
+    if (f.status === 'open') return out;
+    if (w !== undefined && w.status !== 'open') {
+      if (w.closedRound !== undefined) out.closedRound = w.closedRound;
+      if (w.closedBy !== undefined) out.closedBy = w.closedBy;
+      return out;
+    }
+    out.closedRound = round;
+    out.closedBy = TRUSTED_FINDING_IDS.includes(f.id) ? 'trusted' : f.status === 'accepted' ? 'reply' : !validatedIds.has(f.id) ? 'left-change' : 'fix';
+    return out;
+  };
+  const findings = rf.findings.map(stamp);
+  const bodyOnly = rf.bodyOnly.map(stamp);
   const all = [...findings, ...bodyOnly];
   const open = all.filter((f) => f.status === 'open' && f.severity !== 'decision');
   const entry: ReviewRound = {
@@ -224,5 +260,7 @@ export function nextRecord(prev: ReviewRecord | null, input: {
     e2e: { passed: input.e2e.passed, failed: input.e2e.failed },
     green: isGreen(all, input.answered),
     history: [...(prev?.history ?? []), entry],
+    ...(input.dropped !== undefined && input.dropped > 0 ? { dropped: input.dropped } : {}),
+    ...(input.criteria !== undefined ? { criteria: input.criteria } : {}),
   };
 }

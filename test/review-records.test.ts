@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
 import { noProgress, validateFindings, type Finding } from '../src/review/findings.js';
-import { nextRecord, readReviewRecord, type ReviewRecord } from '../src/review/records.js';
+import { nextRecord, parseReviewRecord, readReviewRecord, type ReviewRecord } from '../src/review/records.js';
 import { codeSig, type Git } from '../src/local/trusted-facts.js';
 
 const ID = 'issue-7';
@@ -362,5 +362,72 @@ describe('CODE SIG', () => {
       run(['rm', '-q', `${ev}/${name}`]);
       run(['commit', '-q', '-m', 'undo']);
     }
+  });
+});
+
+describe('nextRecord outcome fields (M1)', () => {
+  const ctx = { changedFiles: ['src/a.ts'], hunks: { 'src/a.ts': [[10, 13]] as [number, number][] } };
+  const opts = (codeSig: string) => ({ codeSig, at: 't', depth: 'balanced' as const, current: ctx, e2e: { passed: 0, failed: 0 }, answered: new Set<string>() });
+  const empty = { findings: [] as Finding[], bodyOnly: [] as Finding[], dropped: 0 };
+  const byId = (r: ReviewRecord, id: string): Finding => [...r.findings, ...r.bodyOnly].find((x) => x.id === id)!;
+  const low = { id: 'l1', severity: 'low', title: 'Naming' };
+
+  it('stamps raisedRound, then closedRound and closedBy, keeps them while closed, and removes them on a reopen', () => {
+    const r1 = nextRecord(null, { ...opts(SIG1), validated: validateFindings([finding(), finding(low)], ctx) });
+    expect(byId(r1, 'h1')).toMatchObject({ raisedRound: 1, status: 'open' });
+    expect('closedRound' in byId(r1, 'h1')).toBe(false);
+    const v2 = validateFindings([finding({ status: 'fixed' }), finding({ ...low, status: 'accepted' })],
+      { ...ctx, previous: [...r1.findings, ...r1.bodyOnly], replies: new Set(['l1']), codeChanged: true });
+    const r2 = nextRecord(r1, { ...opts(SIG2), validated: v2 });
+    expect(byId(r2, 'h1')).toMatchObject({ raisedRound: 1, closedRound: 2, closedBy: 'fix' });
+    expect(byId(r2, 'l1')).toMatchObject({ raisedRound: 1, closedRound: 2, closedBy: 'reply' });
+    const r3 = nextRecord(r2, { ...opts(SIG2), validated: empty });
+    expect(byId(r3, 'h1')).toMatchObject({ raisedRound: 1, closedRound: 2, closedBy: 'fix', status: 'fixed' });
+    const v4 = validateFindings([finding({ status: 'open' })], { ...ctx, previous: [...r3.findings, ...r3.bodyOnly] });
+    const h = byId(nextRecord(r3, { ...opts(SIG2), validated: v4 }), 'h1');
+    expect(h).toMatchObject({ raisedRound: 1, status: 'open' });
+    expect('closedRound' in h || 'closedBy' in h).toBe(false);
+  });
+  it('closedBy is left-change when the file left the change, and trusted for a factory-computed id', () => {
+    const r1 = nextRecord(null, { ...opts(SIG1), validated: validateFindings([finding()], ctx) });
+    const r2 = nextRecord(r1, { ...opts(SIG2), current: { changedFiles: ['src/b.ts'], hunks: {} }, validated: empty });
+    expect(byId(r2, 'h1')).toMatchObject({ status: 'fixed', raisedRound: 1, closedRound: 2, closedBy: 'left-change' });
+    const t: Finding = { id: 'findings-dropped', severity: 'high', file: 'PR description', title: 'Findings from the reviewer could not be read', body: 'b', status: 'open' };
+    const d1 = nextRecord(null, { ...opts(SIG1), validated: { ...empty, bodyOnly: [t] }, dropped: 1 });
+    const d2 = nextRecord(d1, { ...opts(SIG1), validated: { ...empty, bodyOnly: [{ ...t, status: 'fixed' }] }, dropped: 0 });
+    expect(d1.dropped).toBe(1);
+    expect('dropped' in d2).toBe(false);
+    expect(byId(d2, 'findings-dropped')).toMatchObject({ raisedRound: 1, closedRound: 2, closedBy: 'trusted' });
+  });
+  it('stores the criteria given, and none when not given', () => {
+    const criteria = [{ criterion: 1, verdict: 'met' as const, evidence: 'e' }];
+    expect(nextRecord(null, { ...opts(SIG1), validated: empty, criteria }).criteria).toEqual(criteria);
+    expect('criteria' in nextRecord(null, { ...opts(SIG1), validated: empty })).toBe(false);
+  });
+});
+
+describe('records written before this change (Review Focus 2)', () => {
+  const old: ReviewRecord = {
+    round: 1, codeSig: SIG1, at: '2026-12-17T10:00:00.000Z', depth: 'balanced', restarts: 0,
+    findings: [{ id: 'h1', severity: 'high', file: 'src/a.ts', line: 11, title: 'Null dereference', body: 'b', status: 'open' }],
+    bodyOnly: [], e2e: { passed: 0, failed: 0 }, green: false,
+    history: [{ round: 1, codeSig: SIG1, at: '2026-12-17T10:00:00.000Z', open: ['src/a.ts\u0000Null dereference'], serious: ['src/a.ts\u0000Null dereference'], counts: { high: 1, medium: 0, low: 0, decision: 0 } }],
+  };
+  const ctx = { changedFiles: ['src/a.ts'], hunks: { 'src/a.ts': [[10, 13]] as [number, number][] } };
+  it('still parse, unchanged', () => {
+    expect(parseReviewRecord(JSON.parse(JSON.stringify(old)))).toEqual(old);
+  });
+  it('a finding carried from one gets no raisedRound, but gets closedRound and closedBy when it closes', () => {
+    const r2 = nextRecord(old, { codeSig: SIG2, at: 't', depth: 'balanced', current: ctx, e2e: { passed: 0, failed: 0 }, answered: new Set(),
+      validated: { findings: [{ ...old.findings[0]!, status: 'fixed' }], bodyOnly: [], dropped: 0 } });
+    expect('raisedRound' in r2.findings[0]!).toBe(false);
+    expect(r2.findings[0]).toMatchObject({ status: 'fixed', closedRound: 2, closedBy: 'fix' });
+  });
+  it('the new optional fields survive a write and a read; a wrong value makes the record unreadable', () => {
+    const now = { ...old, dropped: 2, criteria: [{ criterion: 1, verdict: 'not-met', evidence: 'e' }],
+      findings: [{ ...old.findings[0]!, evidence: 'src/a.ts:11', outside: true, raisedRound: 1, closedRound: 2, closedBy: 'left-change' }] };
+    expect(parseReviewRecord(JSON.parse(JSON.stringify(now)))).toEqual(now);
+    expect(parseReviewRecord({ ...old, criteria: [{ criterion: 1, verdict: 'passed', evidence: 'e' }] })).toBeNull();
+    expect(parseReviewRecord({ ...old, findings: [{ ...old.findings[0]!, closedBy: 'agent' }] })).toBeNull();
   });
 });

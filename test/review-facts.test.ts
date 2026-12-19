@@ -48,6 +48,7 @@ describe('reviewFactsText', () => {
     const t = reviewFactsText({ e2e, appStarted: true, previous: rec([f({})]) });
     expect(t).not.toMatch(/["`$\\]/);
     expect(TRUSTED_FINDING_IDS).toContain('e2e-port-in-use');
+    for (const id of ['findings-dropped', 'criteria-unverified', 'criteria-unmet']) expect(TRUSTED_FINDING_IDS).toContain(id);
   });
 });
 
