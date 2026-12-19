@@ -35,6 +35,7 @@ export const SUBCOMMANDS = [
   'review answers',
   'review fix-noop',
   'review facts',
+  'review integrity',
   'ticket build',
   'ticket snapshot',
   'ticket changed',

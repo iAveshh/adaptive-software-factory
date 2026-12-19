@@ -16,7 +16,7 @@ import { bareGit, baseLine, measure } from '../git/branch-update.js';
 import { PROTECTED_PATHS } from '../install/install.js';
 import { spawnRunner } from './runner.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
-import { integrityLines, testIntegrity, type TestIntegrity } from '../evidence/test-integrity.js';
+import { INTEGRITY_LINE_MAX, integrityLines, testIntegrity, type TestIntegrity } from '../evidence/test-integrity.js';
 
 /** GitHub's limit on a pull request body, in characters. */
 export const PR_BODY_MAX = 65_536;
@@ -45,8 +45,12 @@ function readText(path: string, whole = false): string | null {
 /** A diff file's whole text, or null when it cannot be read or has READ_MAX bytes or more (a cut patch is unknown). */
 export const readPatch = (path: string): string | null => readText(path, true);
 
-/** A path from the diff in the facts block: one short line, no link, no HTML, no code span. */
-const safePath = (p: string): string => defang(oneLine(p, 120)).replace(/`/g, "'");
+/**
+ * A path from the diff in the facts block (the builder's text): one short line where every character but a letter,
+ * digit, `.`, `_`, `/`, space or `-` is `?`, so no link, bold, image, HTML, mention, issue reference, bidi control or
+ * parenthesis can render.
+ */
+const safePath = (p: string): string => oneLine(p, 120).replace(/[^A-Za-z0-9._/ -]/g, '?');
 
 function json(text: string | null): Record<string, unknown> | null {
   try {
@@ -187,7 +191,10 @@ export function buildPrText(o: {
   const sz = size(o.numstat);
   const evidence = `factory-evidence/${o.id}/`;
 
-  const block = [
+  // The integrity line is cleaned on its own and cut after the cleaning, so the line in the body is at most
+  // INTEGRITY_LINE_MAX characters; the rest of the block is cleaned as a whole, as before.
+  const integrity = o.integrity === undefined ? [] : integrityLines(o.integrity, safePath).map((l) => sliceSafe(clean(l), INTEGRITY_LINE_MAX));
+  const before = [
     `### ${BLOCK_HEADING}`,
     ...(issue === null ? [] : [`Closes #${issue}`]),
     ...(o.relations ?? []),
@@ -196,15 +203,17 @@ export function buildPrText(o: {
     ...(sz.lines > LARGE ? [`Warning: ${sz.lines} changed lines; more than ${LARGE} is hard to review well. Split the feature into sub-issues of one parent issue (one pull request each).`] : []),
     ...(o.baseLine === undefined ? [] : [o.baseLine]),
     `Tests: ${tests}`,
-    ...(o.integrity === undefined ? [] : integrityLines(o.integrity, safePath)),
+  ];
+  const after = [
     ...(baseRed ? [`Base: the tests failed on the branch before this change (exit ${String(base['exitCode'])}), so not every failure is the change's`] : []),
     `Tier: ${tier}`,
     `Evidence: ${evidence}`,
-  ].join('\n');
+  ];
+  const block = [clean(before.join('\n')), ...integrity, clean(after.join('\n'))].join('\n');
 
   if (!ready) {
     const line = `Factory change ${o.id}${issue === null ? '' : ` for #${issue}`}. Tier: ${tier}. Evidence: ${evidence}.`;
-    return { title: `Factory change ${o.id}`, body: clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n${block}\n`), ready: false };
+    return { title: `Factory change ${o.id}`, body: `${clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n`)}${block}\n`, ready: false };
   }
 
   let prTitle = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
@@ -217,7 +226,7 @@ export function buildPrText(o: {
   const suffix = jira === o.id ? '' : ` (${o.id})`;
   const title = sliceSafe(unlink(clean(`${jira === null ? '' : `${jira} `}${prTitle}`)), TITLE_MAX - suffix.length) + suffix;
   // The measured facts come first: reviewers see them before the agent's text, and nothing in it can hide them.
-  const head = `${clean(block)}\n\n---\n\n`;
+  const head = `${block}\n\n---\n\n`;
   let text = defang(clean(sections(pr)));
   // An open code block is closed with its own fence (tidy rendering; the facts are above it anyway).
   let close = closer(text);

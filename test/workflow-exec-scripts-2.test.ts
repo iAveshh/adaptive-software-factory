@@ -124,6 +124,23 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(readFileSync(join(go.dir, 'ghenv'), 'utf8')).not.toContain('FACTORY_SKIP=1');
     expect(logOf(go)).toContain('AGENT');
   });
+  it('(Q2) the pull-request diff for the test-integrity line is made with --text; when it fails the body warns unknown and keeps the size', () => {
+    const body = (x: Scn): string => {
+      const d = readdirSync(x.rt).find((n) => n.startsWith('prt.'))!;
+      return readFileSync(join(x.rt, d, 'b'), 'utf8');
+    };
+    const ok = scenario('q2-diff-ok', 'fake', WRITE_SPEC, { STAGES: 'draft-spec,await-spec-approval', REAL_CLI: bundle });
+    expect(ok.run('run')).toBe(0);
+    expect(body(ok)).toContain('Test integrity: no test file deleted or renamed, no skip marker added\n');
+    const failed = scenario('q2-diff-fail', 'fake', WRITE_SPEC, { STAGES: 'draft-spec,await-spec-approval', REAL_CLI: bundle });
+    const diff = 'fgit diff -M -U0 --text --no-color --no-ext-diff --no-textconv';
+    expect(failed.run('run', {}, (x) => { expect(x).toContain(diff); return x.replace(diff, 'false && fgit diff'); })).toBe(0);
+    const b = body(failed);
+    expect(b).toContain('Warning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.\n');
+    // The size line comes from "$PRT/n", which the failed patch leaves alone.
+    expect(b).toMatch(/Size: \+\d+ −\d+ in \d+ files \(against/);
+    expect(b).not.toContain('Size: unknown');
+  });
   it('(WGB1) /factory revise at the spec wait: the intake runs again with the feedback file and the note, the persist commit records the command (M6), once', () => {
     const redraft = `${SHOW_INPUT}echo "spec v2" > factory-evidence/issue-1/spec.md; cat "$FIXTURE"`;
     const s = scenario('wgb-revise', 'fake', redraft, { STUB_PR: '42', STAGES: 'await-spec-approval', CMD_PENDING: 'revise-spec 77' }, { setup: WITH_SPEC() });

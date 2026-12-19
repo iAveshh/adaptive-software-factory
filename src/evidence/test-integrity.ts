@@ -1,23 +1,30 @@
 /**
  * Test-integrity facts, measured by trusted code from a unified diff: test files deleted or renamed away, and skip or
- * focus markers added in test files. The pull-request body and the AI reviewer's facts show them. Not detected: test
- * cases or assertions removed from a file that stays, and edits to a test script or test config.
+ * focus markers added in test files, and test files changed as binary (git shows no lines for them, so a marker there
+ * would be hidden). The pull-request body and the AI reviewer's facts show them. Not detected: bracket access such as
+ * `it["skip"]`, test cases or assertions removed from a file that stays, and edits to a test script or test config.
  */
 
 export interface TestIntegrity {
   deleted: string[];
   renamed: { from: string; to: string }[];
   skips: { file: string; line: number; marker: string }[];
+  /** Test files (not deleted) that the diff shows as `Binary files ... differ`: their lines cannot be checked. */
+  binary: string[];
 }
 
 const TEST_DIRS = new Set(['test', 'tests', '__tests__', 'e2e']);
+/** Folders that hold tests only for a code file: `spec/README.md` or `cypress/fixtures/a.json` is not a test. */
+const CODE_TEST_DIRS = new Set(['spec', 'cypress']);
+const NOT_CODE = /\.(?:md|txt|json|ya?ml)$/i;
 
 /** True for a path in a test folder, or with a test file name of a common stack. */
 export function isTestPath(path: string): boolean {
   const parts = path.split('/');
   const name = parts.pop() ?? '';
   if (parts.some((p) => TEST_DIRS.has(p))) return true;
-  return /\.(?:test|spec)\.[A-Za-z0-9]+$/.test(name)
+  if (parts.some((p) => CODE_TEST_DIRS.has(p)) && /\.[A-Za-z0-9]+$/.test(name) && !NOT_CODE.test(name)) return true;
+  return /\.(?:test|spec|cy)\.[A-Za-z0-9]+$/.test(name)
     || /_test\.(?:go|py|rb|ex|exs)$/.test(name)
     || /^test_.*\.py$/.test(name)
     || /(?:Test|Tests|IT|Spec)\.(?:java|kt|cs|scala|groovy|swift)$/.test(name);
@@ -30,16 +37,20 @@ export function isTestPath(path: string): boolean {
 const MARKER = new RegExp(
   '(?<![\\w$])(?:'
   + [
+    '(?:it|test|describe|suite)\\.concurrent\\.(?:skip|only)(?![\\w$])',
     '(?:it|test|describe|context|suite)\\.(?:skipIf|skip|todo|fixme|fails|failing|only)(?![\\w$])',
     'x(?:it|describe|test|context)\\(',
     'f(?:it|describe)\\(',
     '@pytest\\.mark\\.(?:skipif|skip|xfail)',
+    'pytestmark = pytest\\.mark\\.(?:skipif|skip|xfail)',
+    'this\\.skip\\(\\)',
+    '@Test\\([^)]*?\\benabled\\s*=\\s*false\\b\\)?',
     'pytest\\.skip\\(',
     '@unittest\\.skip',
     'self\\.skipTest\\(',
     'raise SkipTest',
     '@(?:Ignore|Disabled)(?![A-Za-z])',
-    't\\.(?:Skipf|SkipNow|Skip)\\(',
+    '[tb]\\.(?:Skipf|SkipNow|Skip)\\(',
     '#\\[ignore(?:\\]| =)',
     '\\[Ignore(?:\\]|\\()',
     '\\[(?:Fact|Theory)\\(Skip',
@@ -74,12 +85,13 @@ function headerPath(rest: string): string | null {
  */
 export function testIntegrity(patch: string | null): TestIntegrity | null {
   if (patch === null) return null;
-  const out: TestIntegrity = { deleted: [], renamed: [], skips: [] };
-  let file: { old: string | null; new: string | null; deleted: boolean; from: string | null; to: string | null } | null = null;
+  const out: TestIntegrity = { deleted: [], renamed: [], skips: [], binary: [] };
+  let file: { old: string | null; new: string | null; deleted: boolean; from: string | null; to: string | null; binary: string | null } | null = null;
   const done = (): void => {
     if (file === null) return;
     if (file.deleted && file.old !== null && isTestPath(file.old)) out.deleted.push(file.old);
     if (file.from !== null && file.to !== null && isTestPath(file.from)) out.renamed.push({ from: file.from, to: file.to });
+    if (file.binary !== null && !file.deleted && isTestPath(file.binary)) out.binary.push(file.binary);
   };
   let oldLeft = 0;
   let newLeft = 0;
@@ -105,8 +117,13 @@ export function testIntegrity(patch: string | null): TestIntegrity | null {
     if (l.startsWith('diff --git ')) {
       done();
       const p = headerPath(l.slice('diff --git '.length));
-      file = { old: p, new: p, deleted: false, from: null, to: null };
+      file = { old: p, new: p, deleted: false, from: null, to: null, binary: null };
     } else if (file === null) continue;
+    else if (l.startsWith('Binary files ') && l.endsWith(' differ')) {
+      // The new path; from the line itself only when the header gave none.
+      const m = / and "?b\/(.*?)"? differ$/.exec(l);
+      file.binary = file.to ?? file.new ?? (m === null ? '' : m[1]!);
+    }
     else if (l.startsWith('deleted file mode ')) file.deleted = true;
     else if (l.startsWith('rename from ')) file.from = unquote(l.slice('rename from '.length));
     else if (l.startsWith('rename to ')) file.to = unquote(l.slice('rename to '.length));
@@ -129,8 +146,29 @@ export function testIntegrity(patch: string | null): TestIntegrity | null {
   return out;
 }
 
-/** The longest line integrityLines gives. */
-const LINE_MAX = 2000;
+/** The counts of the facts, for the AI reviewer's facts (a path never goes there). */
+export interface IntegrityCounts { deleted: number; renamed: number; skips: number; binary: number }
+
+/** The counts of `t`, or null (unknown) for null. */
+export function integrityCounts(t: TestIntegrity | null): IntegrityCounts | null {
+  return t === null ? null : { deleted: t.deleted.length, renamed: t.renamed.length, skips: t.skips.length, binary: t.binary.length };
+}
+
+/** The counts as `review integrity` prints them and `review facts --integrity` takes them: `d,r,s,b` or `unknown`. */
+export function countsText(c: IntegrityCounts | null): string {
+  return c === null ? 'unknown' : `${c.deleted},${c.renamed},${c.skips},${c.binary}`;
+}
+
+/** The inverse of countsText; undefined for any other text (four integers of at most 9 digits, no leading zero). */
+export function parseCounts(s: string): IntegrityCounts | null | undefined {
+  if (s === 'unknown') return null;
+  const m = /^(0|[1-9]\d{0,8}),(0|[1-9]\d{0,8}),(0|[1-9]\d{0,8}),(0|[1-9]\d{0,8})$/.exec(s);
+  return m === null ? undefined : { deleted: Number(m[1]), renamed: Number(m[2]), skips: Number(m[3]), binary: Number(m[4]) };
+}
+
+/** The longest line integrityLines gives (the pull-request body cuts the cleaned line to it again). */
+export const INTEGRITY_LINE_MAX = 2000;
+const LINE_MAX = INTEGRITY_LINE_MAX;
 const SHOWN = 10;
 
 /** At most `n` UTF-16 units of `s`, never ending on half a surrogate pair. */
@@ -149,12 +187,13 @@ function list(items: string[]): string {
  * no-hit line does not say the tests are intact: removed assertions and test config edits are not seen.
  */
 export function integrityLines(t: TestIntegrity | null, path: (p: string) => string = (p) => p): string[] {
-  if (t === null) return ['Test integrity: unknown (the diff could not be read)'];
+  if (t === null) return ['Warning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.'];
   const parts: string[] = [];
   const n = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
   if (t.deleted.length > 0) parts.push(`${n(t.deleted.length, 'test file', 'test files')} deleted (${list(t.deleted.map(path))})`);
   if (t.renamed.length > 0) parts.push(`${n(t.renamed.length, 'test file', 'test files')} renamed (${list(t.renamed.map((r) => `${path(r.from)} to ${path(r.to)}`))})`);
   if (t.skips.length > 0) parts.push(`${n(t.skips.length, 'skip or focus marker', 'skip or focus markers')} added (${list(t.skips.map((s) => `${path(s.file)}:${s.line}`))})`);
+  if (t.binary.length > 0) parts.push(`${n(t.binary.length, 'test file', 'test files')} changed as binary (${list(t.binary.map(path))})`);
   if (parts.length === 0) return ['Test integrity: no test file deleted or renamed, no skip marker added'];
   const tail = '. Check each before approving.';
   const head = `Warning: test integrity: ${parts.join('; ')}`;

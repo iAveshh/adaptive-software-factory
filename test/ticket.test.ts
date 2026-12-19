@@ -177,18 +177,17 @@ describe('who may start a run with the label (Q4)', () => {
   it('write, maintain and admin may start a run', async () => {
     for (const r of ['write', 'maintain', 'admin']) expect((await starterCheck(role(r), 'octo-cat')).ok).toBe(true);
   });
-  it('triage, read, no role and a lookup that throws twice may not; the comment names the login without @', async () => {
+  it('triage, read, no role and a lookup that throws may not; the comment names the login without @', async () => {
     for (const r of ['triage', 'read', null]) expect((await starterCheck(role(r), 'octo-cat')).ok).toBe(false);
-    let calls = 0;
-    const c = await starterCheck(async () => { calls++; throw new Error('network'); }, 'octo-cat');
+    const c = await starterCheck(async () => { throw new Error('network'); }, 'octo-cat');
     expect(c.ok).toBe(false);
-    expect(calls).toBe(2);
     expect(c.comment).toBe('<!-- factory:stopped -->\nFactory stopped: the `factory` label was added by octo-cat, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.');
   });
-  it('a lookup that throws once is tried again', async () => {
+  it('a lookup that throws is a plain no: it is asked once, never again', async () => {
     let calls = 0;
     const c = await starterCheck(async () => { if (calls++ === 0) throw new Error('network'); return 'write'; }, 'octo-cat');
-    expect(c.ok).toBe(true);
+    expect(c.ok).toBe(false);
+    expect(calls).toBe(1);
   });
   it('a login that is not a login is written as someone, never with @ or HTML', async () => {
     const c = await starterCheck(role('write'), '@evil <b>');
@@ -303,6 +302,13 @@ process.stderr.write('unexpected: ' + k + '\\n'); process.exit(9);
       expect(s.code, s.err).toBe(0);
       expect(s.out).toBe('stop\n');
       expect(readFileSync(f(`st-${login}.md`), 'utf8')).toContain(`the \`factory\` label was added by ${login}, who does not have write access`);
+    }
+    // No login (an old or odd event): an empty --login and no --login both stop.
+    for (const [n, login] of [['empty', ['--login', '']], ['absent', []]] as const) {
+      const s = run(['ticket', 'starter', '--repo', 'o/r', ...login, '--out', f(`st-${n}.md`)], PATH);
+      expect(s.code, s.err).toBe(0);
+      expect(s.out).toBe('stop\n');
+      expect(readFileSync(f(`st-${n}.md`), 'utf8')).toContain('the `factory` label was added by someone, who does not have write access');
     }
   });
 });
