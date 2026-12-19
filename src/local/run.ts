@@ -671,11 +671,13 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         // Item 5 for Jira, as CI's ticket step: parent, parts and blockers (a stop is said here only, nothing goes to Jira).
         if (t.issue !== null && typeof d.gh.pullsByHead === 'function') {
           const gh = d.gh as { pullsByHead: NonNullable<typeof d.gh.pullsByHead> };
-          feature = await featureContext(jiraRelationsClient(jira, gh, t.issue, t.parentKey, config), {
+          const rc = jiraRelationsClient(jira, gh, t.issue, t.parentKey, config);
+          feature = await featureContext(rc, {
             n: jiraNumber(id), parent: t.parent, repo: o.repo, defaultBranch, project: jiraCfg.projectKey, prOpen: (await d.gh.prForBranch(branch).catch(() => null)) !== null,
             blob: (m, name) => g(['cat-file', 'blob', `${baseSha}:factory-evidence/${jiraCfg.projectKey}-${m}/${name}`]),
           }).catch(() => null);
           if (feature?.stop) throw new Stop(feature.stop.text.replace(/\n\n/g, ' ').replace('The agent was not run.', 'Nothing was run.'));
+          if (rc.childrenUnread) err(`warning: the child tickets of ${id} could not be read; no parts check was made`);
         }
       } catch (e) {
         if (e instanceof Stop) throw e;

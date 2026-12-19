@@ -126,6 +126,15 @@ describe('factory ticket build for a Jira change', () => {
     expect(r.stderr).toContain('Factory stopped: ticket ABC-12 is blocked by ABC-11, not done yet (run 55).');
   });
 
+  it('a children read that fails keeps the blockers: still blocked, and the facts say the child tickets were not read', async () => {
+    routes = { ...ok({ links: [{ type: 'Blocks', key: 'ABC-11', category: 'new' }] }), 'GET /search/jql': { status: 500 } };
+    const r = await build(['--feature-out', join(dir, 'feature-c.md')]);
+    expect(r.env).toContain('FACTORY_JIRA_REASON=blocked\n');
+    const rel = Buffer.from(/FACTORY_JIRA_RELATIONS=(\S+)/.exec(r.env!)![1]!, 'base64').toString('utf8');
+    expect(rel).toContain('Relations: not read (the child tickets could not be read from Jira; the blockers were)');
+    expect(r.stderr).toContain('the child tickets of ABC-12 could not be read');
+  });
+
   it('parts: a ticket with open child tickets stops with the parts reason; done children do not stop it', async () => {
     routes = { ...ok(), 'GET /search/jql': { status: 200, body: { issues: [{ key: 'ABC-30', fields: { summary: 'a', status: { statusCategory: { key: 'new' } }, project: { key: 'ABC' } } }] } } };
     const r = await build(['--feature-out', join(dir, 'feature-p.md')]);

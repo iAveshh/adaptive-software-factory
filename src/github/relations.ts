@@ -92,7 +92,9 @@ export async function readRelations(gh: Partial<RelationsClient>, n: number, par
   if (typeof gh.issueRelations !== 'function' || typeof gh.pullsByHead !== 'function') return none;
   try {
     const r = await gh.issueRelations(n);
-    const pr = async (i: RelIssue): Promise<Part> => ({ ...i, pr: i.sameRepo ? factoryPr(await gh.pullsByHead!(`factory/${idOf(project, i.number)}`), repo) : null });
+    // Jira: the ticket states come from Jira, so a pull-request lookup that fails only loses the PR (never the blockers).
+    const lookup = (b: string): Promise<HeadPr[]> => (project === undefined ? gh.pullsByHead!(b) : gh.pullsByHead!(b).catch(() => []));
+    const pr = async (i: RelIssue): Promise<Part> => ({ ...i, pr: i.sameRepo ? factoryPr(await lookup(`factory/${idOf(project, i.number)}`), repo) : null });
     const parts: Part[] = [];
     if (parent !== null && parent.sameRepo && r.parentParts !== null) {
       for (const p of r.parentParts.filter((x) => x.sameRepo).slice(0, PARTS_MAX)) parts.push(p.number === n ? { ...p, pr: null } : await pr(p));

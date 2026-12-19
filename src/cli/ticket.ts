@@ -158,7 +158,8 @@ export async function ticketBuild(argv: string[]): Promise<number> {
               n: jiraNumber(id), parent: t.parent, repo, defaultBranch, project: jiraKey!, prOpen: pr !== null, ...(startedRun === undefined ? {} : { run: startedRun }),
               blob: (m, name) => evidenceBlob(ref, `${jiraKey!}-${m}`, name),
             }).catch(() => null);
-            if (f === null || rc.childrenUnread) warn(`the child tickets of ${id} could not be read; the facts say so and no parts stop is made`);
+            if (f === null) warn(`the relations of ${id} could not be read; the facts say so and nothing stops on them`);
+            else if (rc.childrenUnread) warn(`the child tickets of ${id} could not be read; the facts say so and no parts stop is made`);
             const lines = f === null ? ['Relations: not read (the child tickets and links could not be read from Jira)']
               : [...relationLines(f.relations), ...(rc.childrenUnread ? ['Relations: not read (the child tickets could not be read from Jira; the blockers were)'] : [])];
             if (lines.length > 0) env.push(`FACTORY_JIRA_RELATIONS=${encodeFacts(lines)}`);
