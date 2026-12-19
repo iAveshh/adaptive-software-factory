@@ -397,6 +397,8 @@ The deploy job deploys the PR branch to the environment named in `deploy.environ
 
 ## Updating
 
+**Updating across 2026-12-19 (one queue per change):** before you merge the new workflow, let the factory runs that are going finish, and approve or cancel deploys that wait for an environment approval. A run of the old workflow and one of the new do not wait for each other.
+
 Pull the factory repo, `npm run bundle`, and re-run the same `install` command against the client repo. Unchanged files are reported as such, managed files are refreshed, and any managed file with local edits (differing from both the last install and the new version) is `skipped` with a warning. Use `--force` to overwrite those. Changes in behaviour to expect when updating an install made before sign-in options and deploy approval (re-install: the CLI and the workflow belong together). The required-reviewers check exists only in the new workflow: an old `factory.yml` with the new CLI still deploys in `environment` mode without it. So if the install reports `.github/workflows/factory.yml` as `skipped` (local edits) while it replaces the CLI, merge the new workflow by hand or re-run with `--force` before relying on the check.
 
 - A config that lists the agent's secret (for example `ANTHROPIC_API_KEY`) in `deploy.secrets`, in the old `harness:` form too, now fails `validate-config`, which stops every run. Give the deploy command its own secret under another name.

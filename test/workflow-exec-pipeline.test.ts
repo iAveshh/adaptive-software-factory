@@ -313,6 +313,7 @@ case "$FACTORY_STAGE" in
     printf '${PIPE_PR_VERIFIED}' > "$T"
     $F evidence write --change "$ID" --name pr.md --from "$T" > /dev/null
     $F checkpoint record --change "$ID" --id pre-done --source advisor --summary "complete" > /dev/null
+    if [ -n "\${AGENT_PREDEPLOY:-}" ]; then $F checkpoint record --change "$ID" --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null; fi
     if [ -n "\${AGENT_EDIT_PLAN:-}" ]; then
       printf '# Plan\\n\\nchanged after approval\\n' > "$T"
       $F evidence write --change "$ID" --name plan.md --from "$T" > /dev/null
@@ -776,6 +777,51 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
       expect(list(stage), stage).not.toContain('package.json');
       expect(list(stage).filter((f) => f.startsWith('factory-evidence/')), stage).toEqual([]);
     }
+  });
+
+  it('pre-deploy recorded at verify: no agent and no commit before the deploy; a second queued deploy job ends quietly', () => {
+    const p = pipeline('predeploy');
+    expect(p.job('run', ISSUE).rc).toBe(0);
+    p.approve('spec');
+    expect(p.job('run', LABELED).rc).toBe(0);
+    p.approve('plan');
+    const built = p.job('run', LABELED, { AGENT_PREDEPLOY: '1' });
+    expect(built.rc, built.out).toBe(0);
+    p.approve('deploy');
+    const approved = p.tip();
+    const dep = p.job('deploy', LABELED);
+    expect(dep.rc, dep.out).toBe(0);
+    expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=deploy');
+    // The only commit after the approval is the record of the deploy itself.
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%s ${approved}..${p.tip()}`).trim()).toBe('factory: evidence for issue-1 (deploy)');
+    expect(JSON.parse(p.remoteFile(`${EV}/deploy.json`)!)).toMatchObject({ success: true, commit: approved });
+    const [tip, before] = [p.tip(), readFileSync(p.log, 'utf8').split('pr comment').length];
+    const again = p.job('deploy', LABELED);
+    expect(again.rc, again.out).toBe(0);
+    expect(again.out).toContain('was already deployed by an earlier job; nothing to do');
+    expect(p.tip()).toBe(tip);
+    expect(readFileSync(p.log, 'utf8').split('pr comment').length).toBe(before);
+  });
+
+  it('a pre-deploy record of earlier code never covers the code verified after it', () => {
+    const p = pipeline('predeploy-old');
+    expect(p.job('run', ISSUE).rc).toBe(0);
+    p.approve('spec');
+    expect(p.job('run', LABELED).rc).toBe(0);
+    p.approve('plan');
+    expect(p.job('run', LABELED, { AGENT_PREDEPLOY: '1' }).rc).toBe(0);
+    const ids = (): string[] => (JSON.parse(p.remoteFile(`${EV}/checkpoints.json`)!) as Obj[]).map((c) => c['id'] as string);
+    expect(ids()).toContain('pre-deploy');
+    p.human("echo \"module.exports = 'changed';\" > src/feature.js");
+    // The second verify records none (its reviewer said STOP): the earlier one is gone, so the deploy job asks again.
+    const second = p.job('run', LABELED);
+    expect(second.rc, second.out).toBe(0);
+    expect(ids()).toContain('pre-done');
+    expect(ids()).not.toContain('pre-deploy');
+    p.approve('deploy');
+    const dep = p.job('deploy', LABELED);
+    expect(dep.rc, dep.out).toBe(0);
+    expect(readFileSync(p.log, 'utf8')).toContain('claude stage=deploy');
   });
 
   it('what the agent does to factory-work/ cannot reach outside it, or keep it alive', () => {

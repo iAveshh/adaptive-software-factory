@@ -1,4 +1,4 @@
-import { CHECKPOINT_IDS, recordCheckpoint, type CheckpointId, type CheckpointRecord } from '../checkpoints/checkpoints.js';
+import { CHECKPOINT_IDS, dropCheckpoint, recordCheckpoint, type CheckpointId, type CheckpointRecord } from '../checkpoints/checkpoints.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { missingBefore } from './checkpoints-shared.js';
@@ -45,5 +45,16 @@ export async function checkpointCheck(argv: string[]): Promise<number> {
   const missing = missingBefore(required(v, 'before'), folder);
   if (missing.length > 0) throw new Blocked('checkpoints missing', missing);
   process.stdout.write('ok\n');
+  return 0;
+}
+
+/**
+ * Trusted, workflow only: before a verify run the earlier pre-deploy records go. Verify runs only for code that is not
+ * verified, so what they said was about other code; a later STOP (which records nothing) must not be covered by them.
+ */
+export async function checkpointDrop(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, id: { type: 'string' } });
+  if (required(v, 'id') !== 'pre-deploy') throw new UsageError('--id must be pre-deploy');
+  process.stdout.write(dropCheckpoint(folderFor(v), 'pre-deploy') ? 'dropped pre-deploy\n' : 'none\n');
   return 0;
 }

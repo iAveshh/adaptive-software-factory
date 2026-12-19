@@ -1037,6 +1037,11 @@ exec "${real}" "$@"
     expect(logOf(s)).not.toContain('could not be pushed');
     // The stop said why: the generic failure comment is not added.
     expect(logOf(s)).not.toContain('Factory run failed; see workflow logs.');
+    // Stopped again for the same reason: the explanation is there already, so this run leaves its own short comment.
+    const again = scenario('wgc-wf-2', 'fake', OK_CLAUDE, { STUB_PR: '42', STAGES: 'await-review', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'mkdir -p .github/workflows && echo "on: push" > .github/workflows/ci.yml' }) });
+    const base = sh(again.work, `git --git-dir="${again.origin}" rev-parse main`).trim();
+    expect(again.run('run', { COMMENTS_JSON: JSON.stringify([[{ id: 5, body: `<!-- factory:update-workflows ${base} -->`, user: { login: 'github-actions[bot]', type: 'Bot' }, created_at: '2026-01-01T00:00:00Z', author_association: 'NONE' }]]) })).not.toBe(0);
+    expect(logOf(again)).toContain('Factory run failed; see workflow logs.');
     expect(remoteRef(s)).toBe(before);
     const off = scenario('wgc-off', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: "echo '{\"x\":1}' > .claude/settings.json" }), yaml: (y) => `${y}branchUpdate:\n  auto: false\n` });
     const b2 = remoteRef(off);

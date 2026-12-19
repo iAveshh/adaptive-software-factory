@@ -8,6 +8,7 @@ export const SUBCOMMANDS = [
   'evidence raise-tier',
   'checkpoint record',
   'checkpoint check',
+  'checkpoint drop',
   'deploy',
   'hook stop',
   'hook pre-deploy',

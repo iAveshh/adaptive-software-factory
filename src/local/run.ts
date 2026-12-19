@@ -21,6 +21,7 @@ import { getAdapter, localVersionOk, REVIEWER_HARNESSES } from '../harness/index
 import type { HarnessAdapter } from '../harness/types.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
 import { projectCommandsText, stagePrompt, type CommandNoteKind } from './prompt.js';
+import { dropCheckpoint } from '../checkpoints/checkpoints.js';
 import { commandDone, pendingCommand, type PendingResult } from '../github/command.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
 import { buildPrText, PR_SOURCES } from '../cli/pr-body.js';
@@ -805,6 +806,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
 
     // 7. The trusted meta.json (as the workflow's effective_tier), and the work files.
     const evidence = prepareEvidence(path, id, config, st.tier);
+    // As CI before a verify run: an earlier pre-deploy record was about other code.
+    if (stage === 'verify') dropCheckpoint(evidence.folder, 'pre-deploy');
     await writeWorkFiles(wt, path, baseSha, ticketText);
     // Item 5: a part of a feature gets the feature's context, as CI's work_open.
     if (feature?.feature) writeFileSync(join(path, 'factory-work', 'feature.md'), feature.feature);

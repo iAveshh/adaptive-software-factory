@@ -1,5 +1,5 @@
 import { ConfigError } from '../config/load.js';
-import { checkpointCheck, checkpointRecord } from './checkpoint.js';
+import { checkpointCheck, checkpointRecord, checkpointDrop } from './checkpoint.js';
 import { Blocked, UsageError } from './context.js';
 import { costRecord, factsCmd } from './facts.js';
 import { deployCmd } from './deploy.js';
@@ -33,6 +33,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'evidence raise-tier': evidenceRaiseTier,
   'checkpoint record': checkpointRecord,
   'checkpoint check': checkpointCheck,
+  'checkpoint drop': checkpointDrop,
   deploy: deployCmd,
   'hook stop': hookStop,
   'hook pre-deploy': hookPreDeploy,

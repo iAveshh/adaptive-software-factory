@@ -2086,6 +2086,8 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
     echo "::error::no agent runs for a locally run change"
     return 1
   fi
+  # Verify runs for code that is not verified yet: an earlier pre-deploy record was about other code (checkpoint drop).
+  if [ "$stage" = verify ] && [ -f "$EV/checkpoints.json" ]; then tcli checkpoint drop --change "$ID" --id pre-deploy --config "$FACTORY_CONFIG" > /dev/null || return 1; fi
   guard_before || return 1
   records_save || return 1
   work_open || return 1
@@ -3001,7 +3003,7 @@ cmd_done() {
     # The replies name the commit that changed the code, not the evidence commit on top of it.
     if [ "$changed" = yes ]; then
       # With the history (the persist's repository may be shallow, where its oldest commit seems to change every file).
-      c="$({ fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "$PERSISTED" && base_full; } > /dev/null 2>&1 && fgit log -1 --format=%H "$PERSISTED" --not "$BASE_SHA" -- . ':(exclude)factory-evidence' 2> /dev/null || true)"
+      c="$(FR=""; trap - EXIT; { fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "$PERSISTED" && base_full; } > /dev/null 2>&1 && fgit log -1 --format=%H "$PERSISTED" --not "$BASE_SHA" -- . ':(exclude)factory-evidence' 2> /dev/null || true; rm -rf -- "\${FR:-/nonexistent}")"
       if [[ "$c" =~ ^[0-9a-f]{40}$ ]]; then at="$c"; fi
     fi
   elif [ "$(sha256sum < "$EV/\${STAGE#draft-}.md" 2> /dev/null || true)" = "$CMD_SUM" ]; then changed=no; fi
@@ -3349,6 +3351,12 @@ if [ -n "$TICKET_DIFF" ] || { [ -n "$ISSUE" ] && [ -n "$TICKET_SNAP" ] && ! [[ "
 fi
 compute_facts
 compute_stage
+if [ "$STAGE" = done ] && [ -n "\${PREDEPLOY:-}" ]; then
+  # Two runs of the change (a label and a comment together) both announced the deploy, and the first one deployed it.
+  echo "::notice::factory/$ID was already deployed by an earlier job; nothing to do"
+  echo "FACTORY_SKIP=1" >> "$GITHUB_ENV"
+  exit 0
+fi
 if [ "$STAGE" != deploy ]; then
   echo "::error::next-stage is $STAGE, not deploy; refusing"
   exit 1
@@ -3368,6 +3376,7 @@ if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG" --e
   comment "Factory stopped: nothing was deployed (see the workflow logs). Either the deploy environment has no required reviewers or its protection rules could not be read: add required reviewers to it, or set deploy.approval: label in factory.yaml on the default branch. Or deploy.environment changed since the workflow was installed: re-run the factory install and commit the workflow."
   exit 1
 fi
+PREDEPLOY=1
 ${DEPLOY_CHECKS}# The code these checks passed on must be the code the run job verified (needs.run.outputs.code): a push between the
 # run job and this job (e.g. while the environment approval was pending) is refused even with a forged trailer.
 if ! [[ "\${FACTORY_VERIFIED_CODE:-}" =~ ^[0-9a-f]{64}$ ]] || [ "$TIP_CODE" != "$FACTORY_VERIFIED_CODE" ]; then

@@ -23,7 +23,7 @@ Follow `superpowers:requesting-code-review` for the reviewer fallback. Use it wh
 
 ## Steps
 
-1. On a harness with native advisor support, consult `/advisor` with the specific question for this checkpoint plus the artefact (spec, plan, diff summary or failure), nothing more.
+1. On a harness with an `advisor` tool, state the specific question for this checkpoint and the artefact it is about (spec, plan, diff summary or failure), then call the tool. No such tool counts as unavailable (step 3).
 2. Record the answer: `node .factory/factory.mjs checkpoint record --change <id> --id <ckpt> --source advisor --summary "<text>"`.
 3. On any advisor error, timeout, unavailability or empty answer, first record `node .factory/factory.mjs checkpoint record --change <id> --id <ckpt> --source advisor --advisor-error "<message>"` with a non-empty message. Then run the `reviewer` subagent on the strongest model the harness plan allows (`factory.yaml` advisor.model if set), give it the same question and artefact, and record `node .factory/factory.mjs checkpoint record --change <id> --id <ckpt> --source reviewer-subagent --summary "<text>"`.
 4. An advisor error is never a silent skip: the checkpoint stays unsatisfied until the advisor or the reviewer subagent has answered and been recorded.
