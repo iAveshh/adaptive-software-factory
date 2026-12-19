@@ -124,6 +124,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(remoteRef(s)).toBe('');
     expect(existsSync(join(s.work, '.github/skills/x'))).toBe(false);
   });
+  // OpenCode support was removed (2026-12-16), but a member's local OpenCode would still read these files.
   it('(i-opencode) an agent writing opencode.json or .opencode/ in the work tree is rewound as a protected-path change', () => {
     const s = scenario('tamper-oc', 'real',
       'mkdir -p .opencode/agents; echo evil > .opencode/agents/x.md; echo \'{"permissions":[]}\' > opencode.json; git add opencode.json .opencode; git commit -qm evil; git push -q origin HEAD; echo \'{"type":"a"}\'');

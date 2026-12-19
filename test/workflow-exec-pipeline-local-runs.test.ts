@@ -139,6 +139,7 @@ describe('local runs', { timeout: 600_000 }, () => {
     expect(p.tip()).toBe(tip);
     expect(agentRan(p)).toBe(false);
   });
+  // A CI agent comments with the job token, so it can post as github-actions[bot] too.
   it('a stamp record no factory commit backs (one a CI agent could post) is ignored, so the spec is stamped', () => {
     const p = pipeline('local-stamp-forged');
     labelLocal(p);

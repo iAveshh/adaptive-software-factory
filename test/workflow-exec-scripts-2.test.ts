@@ -313,6 +313,7 @@ git push -q origin factory/issue-1 && git switch -q main && git branch -q -D fac
       expect(b, name).not.toContain('older');
     }
   }, 180_000);
+  // Seen live 2026-12-18 (CI agent trial, issues 56 and 58): connects to GitHub that hung cost two good builds and a deploy.
   describe('network failures between the workflow and GitHub', () => {
     const agent = 'echo AGENT-RAN >> "$LOG"; echo spec > factory-evidence/issue-1/spec.md; cat "$FIXTURE"';
     const LOST = "fatal: unable to access 'https://x/o/r/': Connection timed out after 300003 milliseconds";
@@ -409,6 +410,7 @@ exec "${real}" "$@"
       }
     }, 120_000);
   });
+  // ---- batch C, fix round 1
   it('(WGC6) C2: a /factory revise read before an automatic update merge runs after it, in the same job', () => {
     const s = scenario('wgc-c2', 'fake', `echo "prompt: $2" >> "$LOG"; echo "plan v2" > factory-evidence/issue-1/plan.md; cat "$FIXTURE"`, { STUB_PR: '42', STAGES: 'await-plan-approval', CMD_PENDING: 'revise-plan 77', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'echo lib > lib.txt' }) });
     expect(s.run('run')).toBe(0);
@@ -472,6 +474,7 @@ exec "${real}" "$@"
     expect(logOf(off)).not.toContain('AGENT');
     expect(remoteRef(off)).toBe(b2);
   });
+  // ---- final fix wave
   it('(WGF1) I1: after an update merge another change\'s evidence is in the work tree, so an agent\'s git add -A keeps it', () => {
     const addAll = 'echo x > code.txt; git add -A && git commit -qm all > /dev/null && git push -q origin HEAD; cat "$FIXTURE"';
     const s = scenario('wgf-i1', 'fake', addAll, { STUB_PR: '42', STAGES: 'build,build,await-review', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: BEHIND({ main: 'mkdir -p factory-evidence/issue-7 && echo s7 > factory-evidence/issue-7/spec.md && echo lib > lib.txt' }) });

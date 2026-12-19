@@ -98,7 +98,7 @@ export function useWorkflowExecBundle(): void {
     bundle = join(root, 'bundle.mjs');
     const r = spawnSync(process.execPath, ['scripts/bundle.mjs', bundle], { encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`bundle failed: ${r.stderr}`);
-  });
+  }, 120_000);
   afterAll(() => {
     spawnSync('chmod', ['-R', 'u+w', root]);
     rmSync(root, { recursive: true, force: true });

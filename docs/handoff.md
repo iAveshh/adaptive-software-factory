@@ -244,7 +244,7 @@ npm test
 
 Run as a normal user, not root: as root, 4 file-lock tests fail because root ignores the locks.
 
-**CI** (`.github/workflows/ci.yml`): typecheck, bundle and the third-party check, then the main suite in two shards on every pull request push. The pipeline tests run in four shards only when the pull request touches workflow or install code (`src/ci/`, `src/install/`, `src/harness/`, `core/`, the bundle script, the pipeline tests), has the `full-tests` label, is started by hand, or on the Monday run. Add the `full-tests` label to any other pull request that should run them. Tests start with GitHub's runner variables removed (`test/setup-env.ts`).
+**CI** (`.github/workflows/ci.yml`): typecheck, bundle and the third-party check, then the main suite in two shards on every pull request push. The pipeline tests run in four shards only when the pull request touches code the generated workflow runs (all of `src/` except `src/status-app/`, `core/`, the bundle script, the package files, the vitest config or the test support files), has the `full-tests` label, is started by hand, or on the Monday run. Add the `full-tests` label to any other pull request that should run them. Tests start with GitHub's runner variables removed (`test/setup-env.ts`).
 
 `dist/` is not in git, so run `npm run bundle` once in a fresh clone. The pipeline tests build their own copy.
 

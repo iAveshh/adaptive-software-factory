@@ -21,6 +21,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(again.out).toContain('stage await-spec-approval');
     expect(p.gh()['pr']).toBe(5);
   });
+  // Seen in acceptance k2: with no pull request yet, the reason a run stopped reached only the Actions log.
   it('a run that stops before the pull request exists says why on the ticket issue', () => {
     const p = pipeline('noprwhy');
     const stopped = p.job('run', ISSUE, { AGENT_EXIT_FAIL_AT: 'draft-spec' });
@@ -49,6 +50,8 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(c).toHaveLength(1);
     expect(c[0]).toMatch(/^<!-- factory:stopped -->\n<!-- factory:revoke-approvals -->\nFactory stopped: the agent modified protected files or git state and the automatic rewind FAILED/);
   });
+  // Seen on a real run: the build agent ran out of credit, the trusted tests passed on the untouched code, and the
+  // next run went to verify with nothing built.
   it('a build run that fails, or leaves no code on the branch, is not counted as built', () => {
     for (const [name, extra] of [['builderr', { AGENT_ERROR_AT: 'build' }], ['buildidle', { AGENT_IDLE_AT: 'build' }], ['buildpusherr', { AGENT_ONLY_PUSH_AT: 'build' }]] as const) {
       const p = pipeline(name);
