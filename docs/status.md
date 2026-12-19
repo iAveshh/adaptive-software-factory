@@ -2,6 +2,8 @@
 
 **2026-12-19:** the CI agent trial is finished; what it found and fixed, and what waits for the owner, is at the top of `docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`. That work is merged into `main`.
 
+**2026-12-19, later:** three more pull requests merged into `main`: factory PR 3 (client-install prep: the Claude Code terms in `docs/onboarding.md`, faster split tests, factory CI in `.github/workflows/ci.yml`), factory PR 4 (Jira tickets batches 1 and 2: start a change from a Jira key by dispatch and report back on the ticket; tested offline only, never on a real Jira site) and factory PR 5 (proposed quality items Q1 to Q5 in the master plan, not approved). Main suite 2081 passed and 1 skipped; CI green, pipeline shards included.
+
 **New to this project?** Start with `docs/handoff.md`: what we are building, what is done and what is pending.
 
 One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do.
