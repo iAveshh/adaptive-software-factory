@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { sliceSafe, unmention } from '../cli/pr-body.js';
 import { approverCheck, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
-import { clean, counts, fingerprint, PR_DESCRIPTION, type Finding, type Severity } from './findings.js';
+import type { CriterionVerdict } from './criteria.js';
+import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, type Finding, type Severity } from './findings.js';
+import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 import { answeredIds, emptyPosted, type Decisions, type PostedIds, type Replies, type ReviewRecord } from './records.js';
 
 /*
@@ -44,13 +46,27 @@ const fenceable = (s: string): boolean => !/<!--|-->/.test(s);
 /** Text cut from a finding to keep a body under BODY_CAP. */
 const CUT_TEXT = '(text cut to keep this review under GitHub\'s size limit; the full text is in the review record ai-review.json)';
 
+/** Caps of the evidence texts, as in the record; they are cleaned again when posted (a record file is not trusted twice). */
+const FINDING_EVIDENCE_CAP = 1000;
+const CRITERION_EVIDENCE_CAP = 600;
+/** Longest evidence in a table cell. */
+const CELL_CAP = 300;
+/** Most rows of the criteria table. */
+const MAX_ROWS = 50;
+
 /**
- * The text of one finding: tag and title, body, a suggestion block when given, and its hidden marker. A suggestion
- * that cannot be fenced safely is posted as plain quoted text, cleaned like any finding text. `cut`: the body and
+ * The text of one finding: tag and title, body, its evidence (or `No evidence given.` on an open high or medium of
+ * the reviewer without any), a suggestion block when given, and its hidden marker. A suggestion that cannot be
+ * fenced safely is posted as plain quoted text, cleaned like any finding text. `cut`: the body, evidence and
  * suggestion are left out (CUT_TEXT instead).
  */
 export function findingText(f: Finding, cut = false): string {
   let s = `${TAG[f.severity]} · ${f.title}\n\n${cut ? CUT_TEXT : f.body}`;
+  if (!cut) {
+    const evidence = f.evidence === undefined ? '' : clean(f.evidence, FINDING_EVIDENCE_CAP, []);
+    if (evidence.trim() !== '') s += `\n\nEvidence: ${evidence}`;
+    else if (f.status === 'open' && (f.severity === 'high' || f.severity === 'medium') && !TRUSTED_FINDING_IDS.includes(f.id)) s += '\n\nNo evidence given.';
+  }
   if (f.suggestion !== undefined && !cut) {
     if (fenceable(f.suggestion)) {
       const fc = fence(f.suggestion);
@@ -61,6 +77,32 @@ export function findingText(f: Finding, cut = false): string {
     }
   }
   return `${s}\n\n${findingMarker(f.id)}`;
+}
+
+const VERDICT_TEXT: Record<CriterionVerdict['verdict'], string> = { met: 'met', 'not-met': 'not met', unverified: 'unverified' };
+
+/** An evidence cell: one line, cleaned again, cut at CELL_CAP, `|` escaped so the row stays one row; `(none)` when empty. */
+function cell(evidence: string): string {
+  const one = oneLine(clean(evidence, CRITERION_EVIDENCE_CAP, []));
+  if (one === '') return '(none)';
+  const short = [...one].length > CELL_CAP ? `${[...one].slice(0, CELL_CAP).join('')}…` : one;
+  return short.replace(/\|/g, '\\|');
+}
+
+/**
+ * The acceptance criteria as a line and a table (`full`), or the line only (`cut`). At most MAX_ROWS rows: those not
+ * met first, then the met ones, shown in number order; a last line counts the rows left out.
+ */
+export function criteriaTable(criteria: CriterionVerdict[]): { full: string; cut: string } {
+  const met = criteria.filter((c) => c.verdict === 'met').length;
+  const first = `Acceptance criteria: ${met} of ${criteria.length} met`;
+  const rank = (c: CriterionVerdict): number => (c.verdict === 'met' ? 1 : 0);
+  const taken = criteria.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).slice(0, MAX_ROWS)
+    .sort((a, b) => a.i - b.i).map((x) => x.c);
+  const rows = taken.map((c) => `| ${c.criterion} | ${VERDICT_TEXT[c.verdict]} | ${cell(c.evidence)} |`);
+  const more = criteria.length - taken.length;
+  const lines = [first, '', '| # | Verdict | Evidence |', '|---|---|---|', ...rows, ...(more > 0 ? ['', `(${more} more in the review record ai-review.json)`] : [])];
+  return { full: lines.join('\n'), cut: first };
 }
 
 /** A body with CRLF line endings made LF (as GitHub may give a body back). */
@@ -114,6 +156,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
   // The previous round's open fingerprints: a finding closed since is listed in this round's body once.
   const prev = rec.history.length >= 2 ? new Set(rec.history[rec.history.length - 2]!.open) : undefined;
   const entries: { full: string; cut: string }[] = [];
+  if (rec.criteria !== undefined && rec.criteria.length > 0) entries.push(criteriaTable(rec.criteria));
   for (const f of inline ? rec.bodyOnly : [...rec.bodyOnly, ...toPost]) {
     const where = f.line === undefined ? shownPath(f.file) : `${shownPath(f.file)}:${f.line}`;
     if (f.status === 'open') {
