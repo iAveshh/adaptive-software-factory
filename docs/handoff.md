@@ -237,18 +237,14 @@ npm run typecheck
 npm test
 ```
 
-`npm test` runs everything and takes about 50 minutes on the owner's machine. To split it:
+`npm test` runs everything. The two slowest files were split on 2026-12-19 so vitest runs the parts in parallel; shared set-up is in `test/helpers/workflow-exec.ts` and `test/helpers/workflow-exec-pipeline.ts`. To split the run:
 
-- **Main suite** (10 to 16 minutes): `npx vitest run --exclude test/workflow-exec-pipeline.test.ts`
-- **Pipeline file** (the whole pipeline against local repositories; about 26 minutes in five parallel parts): `npx vitest run test/workflow-exec-pipeline.test.ts -t "<regex>" --testTimeout=600000`. Check that the parts add up to the full number of tests in the file, now 103.
+- **Main suite:** `npx vitest run --exclude 'test/workflow-exec-pipeline-*.test.ts'`
+- **Pipeline tests** (the whole pipeline against local repositories; 8 files, about 10 CPU-minutes each): `npx vitest run test/workflow-exec-pipeline-`
 
-To make five parts:
+Run as a normal user, not root: as root, 4 file-lock tests fail because root ignores the locks.
 
-1. Run the file with a name that matches nothing and write a JSON report: `npx vitest run test/workflow-exec-pipeline.test.ts -t zzz --reporter=json --outputFile=names.json`. It lists every test without running any.
-2. Split the names into five groups. Use four as `^(name|name)$`, with special characters escaped and a space between the group title and the test title.
-3. Make the fifth "everything the other four do not match", so nothing is missed.
-
-Do not count with `vitest list`: it shows 99, because it lists each group of parameterised tests once.
+**CI** (`.github/workflows/ci.yml`): typecheck, bundle and the third-party check, then the main suite in two shards on every pull request push. The pipeline tests run in four shards only when the pull request touches workflow or install code (`src/ci/`, `src/install/`, `src/harness/`, `core/`, the bundle script, the pipeline tests), has the `full-tests` label, is started by hand, or on the Monday run. Add the `full-tests` label to any other pull request that should run them. Tests start with GitHub's runner variables removed (`test/setup-env.ts`).
 
 `dist/` is not in git, so run `npm run bundle` once in a fresh clone. The pipeline tests build their own copy.
 

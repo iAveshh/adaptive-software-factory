@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { freshFixture } from './helpers/fresh-fixture.js';
 
-/** Final-review fix wave: CLI-level tests (the end-to-end proof is test/workflow-exec-pipeline.test.ts). */
+/** Final-review fix wave: CLI-level tests (the end-to-end proof is the test/workflow-exec-pipeline-*.test.ts files). */
 const CLI = resolve('src/cli.ts');
 let dir: string;
 
@@ -623,7 +623,9 @@ describe('B1 the 180-day rule is clock-injectable and committed fixtures never d
     expect(src).toContain("throw new Error('freshRegistry: no reviewedAt to replace");
   });
   it('no test copies the committed fixture into a place where validate-config or install reads it', () => {
-    for (const f of ['test/workflow-exec.test.ts']) expect(readFileSync(resolve(f), 'utf8'), f).not.toMatch(/copyFileSync\(FACTORY_YAML/);
+    const files = ['test/helpers/workflow-exec.ts', ...readdirSync('test').filter((n) => n.startsWith('workflow-exec-') && n.endsWith('.test.ts')).map((n) => `test/${n}`)];
+    expect(files.length).toBeGreaterThan(4);
+    for (const f of files) expect(readFileSync(resolve(f), 'utf8'), f).not.toMatch(/copyFileSync\(FACTORY_YAML/);
   });
 });
 
