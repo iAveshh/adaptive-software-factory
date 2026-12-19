@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { installDeps, runCheck, startApp, stopApp, type AppSpawn, type FetchFn } from '../src/review/e2e.js';
+import { alive } from './helpers/process.js';
 
 let dir: string;
 beforeEach(() => {
@@ -11,14 +12,6 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 const waitFor = async (f: () => boolean, ms = 5000): Promise<void> => {
   const end = Date.now() + ms;
   while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
@@ -119,7 +112,7 @@ describe('installDeps', () => {
     expect(existsSync(join(dir, 'installed'))).toBe(true);
   });
   it('a failure is one high finding with the scrubbed output; a timeout fails too', async () => {
-    const f = await installDeps({ cmd: 'echo token=SEEDED-SECRET-VALUE; vite', cwd: dir, env: { ...process.env, MY_SECRET: 'SEEDED-SECRET-VALUE' } });
+    const f = await installDeps({ cmd: 'echo token=SEEDED-SECRET-VALUE; factory-missing-tool', cwd: dir, env: { ...process.env, MY_SECRET: 'SEEDED-SECRET-VALUE' } });
     expect(f).toMatchObject({ id: 'e2e-install-failed', severity: 'high', title: 'The dependency install failed', status: 'open' });
     expect(f!.body).toContain('not found');
     expect(f!.body).not.toContain('SEEDED-SECRET-VALUE');

@@ -319,7 +319,8 @@ case "$FACTORY_STAGE" in
       printf '# Plan\\n\\nchanged after approval\\n' > "$T"
       $F evidence write --change "$ID" --name plan.md --from "$T" > /dev/null
     fi
-    if [ -n "\${AGENT_ADD_LABEL:-}" ]; then gh pr edit 5 --add-label factory:plan-approved; fi
+    # The stub gh by its path: the agent's PATH puts system directories first, where a real gh may be installed.
+    if [ -n "\${AGENT_ADD_LABEL:-}" ]; then "$GH_STUB" pr edit 5 --add-label factory:plan-approved; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = symlink ]; then printf '# Plan\\n\\nswapped after approval\\n' > other-plan.md; rm "factory-evidence/$ID/plan.md"; ln -s ../../other-plan.md "factory-evidence/$ID/plan.md"; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = big ]; then { printf '# Plan\\n\\nswapped after approval\\n'; head -c 6000000 /dev/zero | tr '\\0' 'a'; } > "factory-evidence/$ID/plan.md"; fi
     case "\${AGENT_SNEAK_PLAN:-}" in regular*) printf '# Plan\\n\\nREGULAR swap after approval\\n' > "factory-evidence/$ID/plan.md" ;; esac
@@ -562,6 +563,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         ...process.env,
         // ubin: a user-writable directory ahead of everything else on the job PATH (like ~/.local/bin).
         PATH: `${ubin}:${bin}:${process.env['PATH']}`,
+        GH_STUB: join(bin, 'gh'),
         LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), AGENT_FILE: 'src/feature.js',
         TMPDIR: systemTmp, RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
