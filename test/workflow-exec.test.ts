@@ -51,7 +51,8 @@ else if (a[0] === 'validate-config') console.log(a.includes('--baseline-tests') 
 else if (a[0] === 'ticket' && a[1] === 'snapshot' && !existsSync(flag('--from'))) process.exit(1);
 else if (a[0] === 'ticket' && a[1] === 'snapshot') writeFileSync('factory-evidence/' + flag('--change') + '/ticket.md', 'snapshot ' + flag('--sig') + '\\n');
 else if (a[0] === 'ticket' && a[1] === 'changed') console.log('<!-- factory:ticket-changed ' + flag('--sig') + ' -->\\nThe ticket changed.');
-else if ((a[0] === 'gate' || a[0] === 'update' || a[0] === 'pr-body' || (a[0] === 'checkpoint' && a[1] === 'drop')) && process.env.REAL_CLI) {
+else if (a[0] === 'lesson' && process.env.LESSON_FAIL) process.exit(1);
+else if ((a[0] === 'lesson' || a[0] === 'gate' || a[0] === 'update' || a[0] === 'pr-body' || (a[0] === 'checkpoint' && a[1] === 'drop')) && process.env.REAL_CLI) {
   const { spawnSync } = await import('node:child_process');
   process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
 }
@@ -844,6 +845,23 @@ describe('executed workflow scripts', () => {
       expect(logOf(l) + l.out(), stop).not.toContain('ready for a local run');
       expect(l.out(), stop).toContain(`ticket #1: ${stop}`);
     }
+  });
+
+  it('(LS1) only the drafting and build agents get the lessons, from the default-branch commit; lessons that cannot be read stop nothing', () => {
+    const s = scenario('lessons', 'fake', 'echo "lessons: $(cat factory-work/lessons.md 2>/dev/null)" >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-plan,build,verify,done', REAL_CLI: bundle }, {
+      preBranch: true, setup: 'mkdir -p factory-evidence/issue-9 && echo learned > factory-evidence/issue-9/lesson.md && git add -A && git commit -qm nine && git push -q origin main',
+    });
+    expect(s.run('run')).toBe(0);
+    const base = sh(s.work, 'git rev-parse origin/main');
+    expect(logOf(s).match(/cli lesson collect .*/g)!.map((l) => l.replace(/--git-dir \S+/, '--git-dir D'))).toEqual(Array(2).fill(`cli lesson collect --git-dir D --ref ${base} --out factory-work/lessons.md`));
+    expect(logOf(s).match(/lessons: UNTRUSTED LESSONS/g)).toHaveLength(2);
+    expect(logOf(s)).toContain('> learned');
+    expect(logOf(s)).toMatch(new RegExp(`cli lesson comment --change issue-1 --git-dir \\S+ --tip ${remoteRef(s)} --base ${base} --repo o/r --pr 42`));
+    const f = scenario('lessons-fail', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build,done', LESSON_FAIL: '1' }, { preBranch: true });
+    expect(f.run('run')).toBe(0);
+    expect(logOf(f)).toContain('AGENT');
+    expect(f.out()).toContain('::warning::the lessons could not be read');
+    expect(f.out()).toContain('::warning::the lesson comment could not be posted');
   });
 
   it('(WGC5b) a pull request whose branch has an older workflow than factory.yaml gets one comment saying how to update it', () => {

@@ -9,6 +9,7 @@ import { TAMPER_FINDINGS } from '../ci/script.js';
 import { metaSignIn } from '../cli/evidence.js';
 import type { FactoryConfig, Harness, Tier } from '../config/schema.js';
 import { createEvidenceFolder, writeEvidence, type EvidenceFolder } from '../evidence/folder.js';
+import { LESSON_FILE } from '../evidence/lessons.js';
 import { requiredGates } from '../gates/gates.js';
 import { PROTECTED_PATHS } from '../install/install.js';
 import { raiseOnly } from '../risk/tier.js';
@@ -172,7 +173,7 @@ export function recordRun(e: PreparedEvidence, localRun: { harness: Harness; ver
 
 /**
  * Commits factory-evidence/<id>/ (flat regular files of at most 5 MiB; nothing else the agent staged, and none of the
- * CI-owned records, which are left out and named in `dropped`) as the member, after removing factory-work/.
+ * CI-owned records nor a lesson of another stage than build, which are left out and named in `dropped`) as the member, after removing factory-work/.
  * `anything` is false when there is neither an evidence change nor an agent commit.
  */
 export async function commitEvidence(
@@ -198,7 +199,7 @@ export async function commitEvidence(
   await git(['reset', '-q']);
   await git(['add', '-A', '--', evRel]);
   const staged = async (): Promise<string[]> => (await git(['diff', '--cached', '--name-only', '-z', '--', evRel])).split('\0').filter(Boolean).map((p) => p.slice(evRel.length + 1)).sort();
-  const dropped = (await staged()).filter((n) => CI_OWNED.includes(n)).map((n) => `${evRel}/${n}`);
+  const dropped = (await staged()).filter((n) => CI_OWNED.includes(n) || (n === LESSON_FILE && stage !== 'build')).map((n) => `${evRel}/${n}`);
   if (dropped.length > 0) await git(['reset', '-q', '--', ...dropped]);
   // The ticket snapshot of a draft-spec run (item 1): written here, after the agent, from the ticket read before it.
   if (snapshot !== null) {

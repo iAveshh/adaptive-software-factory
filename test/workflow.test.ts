@@ -1386,12 +1386,15 @@ describe('AI review in the workflow', () => {
     // Live run 2026-12-18 (WGC-2/WGC-9): a blocked ticket or a feature's parent stops before the local-run announcement.
     // Same run (WGC-5): the config step comments on a change whose branch still has the workflow of an earlier install.
     // After that run: review_gate says at done when the deployed code is older than the verified code (deployed_older).
+    // Lessons (2026-12-19), deliberately, as they work with the reviewer off: persist_evidence keeps lesson.md from build
+    // only, run_harness collects the merged lessons for draft-spec, draft-plan and build, and the run ends with the
+    // lesson comment.
     // CI agent trial 2026-12-18: fgit tries a fetch or ls-remote that fails on the network three times.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '0d81f3bf1b23f26faf0934d9277ac568f2008861a7ebb04d67ade75d7b970f8d'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '5a3ac44dd9b0199003c5631d27437f6ba25b31eb102bba6f43df0065b05f6544'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '97fe923e47692ea5daf1d3b149d97381b7269f0689ea1eef6b5a4772e790cedd'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', 'b90ef0052a231a071ab229dc6d2f0157d3dfa006ea99bf358d9f11119c9d4238'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '3fdb00e3a96999a18edfc12e59dcbfbdb58002d40ffb5ffa1ae52e4dd6e13128'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '14a3d2c4591840d1ec6e788c40003d1bda32548e78dec5ad3de01fdb08910b38'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

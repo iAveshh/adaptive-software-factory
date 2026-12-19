@@ -7,6 +7,7 @@
  */
 import { COMMAND_NOTES, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
 import { PR_SOURCES } from '../cli/pr-body.js';
+import { LESSON_READERS } from '../evidence/lessons.js';
 
 /**
  * Every workflow-level CLI call uses this copy, extracted from the DEFAULT branch by the config step. The in-tree
@@ -1392,6 +1393,11 @@ persist_evidence() {
       echo "::notice::evidence $name not persisted (only a trusted test run's result is)"
       continue
     fi
+    # A lesson is part of the CODE SIG: one saved by a later stage would move it after the verification was taken.
+    if [ "$name" = lesson.md ] && [ "$stage" != build ]; then
+      echo "::notice::evidence $name not persisted (only a build run's is)"
+      continue
+    fi
     if [ "$(stat -c %s -- "$f")" -gt 5242880 ]; then
       echo "::warning::evidence $name skipped (larger than 5 MiB)"
       continue
@@ -2094,6 +2100,11 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
   guard_before || return 1
   records_save || return 1
   work_open || return 1
+  # The merged lessons (factory-evidence/*/lesson.md on BASE_SHA, never the change's branch), under their UNTRUSTED header.
+  case "$stage" in ${LESSON_READERS.join(' | ')})
+    { { fgit cat-file -e "$BASE_SHA^{commit}" 2> /dev/null || fetch_base; } && tcli lesson collect --git-dir "$FR" --ref "$BASE_SHA" --out factory-work/lessons.md; } || echo "::warning::the lessons could not be read"
+    ;;
+  esac
   # A person's command (items 4 and 6): its input, under its UNTRUSTED header, where the prompt's note names it.
   if [ -n "\${CMD_IN:-}" ]; then
     { [ ! -f "$CMD_IN/feedback.md" ] || cp -- "$CMD_IN/feedback.md" factory-work/; } && { [ ! -f "$CMD_IN/human-findings.json" ] || { mkdir -p factory-work/review && cp -- "$CMD_IN/human-findings.json" factory-work/review/; }; } || return 1
@@ -3338,6 +3349,8 @@ ${ai === null ? `  echo "::error::iteration cap reached"
 `}fi
 # The pull request's title and body follow what is on the branch now (idempotent; a failure is only a warning).
 [ -z "$PR" ] || { pr_text && gh pr edit "$PR" --title "$(cat "$PRT/t")" --body-file "$PRT/b" > /dev/null; } || echo "::warning::could not update the pull request description"
+# The lesson is quoted on the pull request once per content, from the tip pr_text fetched: merging approves it.
+[ -z "$PR" ] || tcli lesson comment --change "$ID" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --repo "$GITHUB_REPOSITORY" --pr "$PR" || echo "::warning::the lesson comment could not be posted"
 exit "$FAILED"
 `;
 }

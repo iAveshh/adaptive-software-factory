@@ -31,6 +31,7 @@ import {
   updateReason, upToDateComment, type RunGit,
 } from '../git/branch-update.js';
 import { PROTECTED_PATHS } from '../install/install.js';
+import { LESSON_FILE, LESSON_READERS, lessonsFile } from '../evidence/lessons.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { codeSig, localStage, ticketSnap, verifiedAt, type Git } from './trusted-facts.js';
 import {
@@ -817,6 +818,15 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     await writeWorkFiles(wt, path, baseSha, ticketText);
     // Item 5: a part of a feature gets the feature's context, as CI's work_open.
     if (feature?.feature) writeFileSync(join(path, 'factory-work', 'feature.md'), feature.feature);
+    // The merged lessons, from the default-branch commit only, as CI's run_harness.
+    if (LESSON_READERS.includes(stage)) {
+      try {
+        const lessons = await lessonsFile(rg, baseSha, secretValuesFrom(env));
+        if (lessons !== null) writeFileSync(join(path, 'factory-work', 'lessons.md'), lessons);
+      } catch (e) {
+        err(`warning: the lessons could not be read: ${firstLine(e)}`);
+      }
+    }
     if (command?.result.feedback !== undefined) writeFileSync(join(path, 'factory-work', 'feedback.md'), command.result.feedback);
     if (command?.result.findings !== undefined) {
       mkdirSync(join(path, 'factory-work', 'review'), { recursive: true });
@@ -1022,7 +1032,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const snapCommit = stage === 'draft-spec' && snapshot !== null ? { record: snapshotRecord(snapshot), sig: snapshot.sig } : null;
     const committed = await commitEvidence(hw, path, id, stage, `${adapter.id} ${version.found}`, start, snapCommit);
     if (committed.problem !== null) throw new Stop(`${committed.problem}; nothing was pushed; ${kept}`);
-    if (committed.dropped.length > 0) out(`not pushed (CI records it): ${committed.dropped.join(' ')}`);
+    const lesson = committed.dropped.filter((n) => n.endsWith(`/${LESSON_FILE}`));
+    const ciOnly = committed.dropped.filter((n) => !lesson.includes(n));
+    if (ciOnly.length > 0) out(`not pushed (CI records it): ${ciOnly.join(' ')}`);
+    if (lesson.length > 0) out(`not pushed (a lesson is kept from a build run only): ${lesson.join(' ')}`);
     if (!committed.anything && claim !== null) {
       // A claimed command whose run changed nothing is answered as such (a redraft left the document as it was).
       keepWorktree = false;
