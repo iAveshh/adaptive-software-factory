@@ -31,7 +31,9 @@ Decisions the agent took while the owner was away ("finish whatever is pending t
 
 Parked, all small (Fable's reviews): the "browser checks did not run" line describes the run that posts, so a local review with screenshots could get it wrongly, and a reviewer that creates that folder would hide it; the early-failure comment does not say to remove the label first, and comes once per event; a deploy approved through a GitHub environment is missing from the waits in the status app; an evidence push whose answer is lost while someone else pushes is still rewound; a failed read in the `config` step for a reason other than a missing file gives only the generic comment. With everything switched on the workflow is about 460 KB of GitHub's 500 KB: the next feature in the workflow needs room made first.
 
-Left for the owner: lessons yes or no; the five questions in the Jira design; whether to keep the stored API key and the trial repository.
+Parked by the owner (2026-12-19): lessons stay on the separate local branch `lessons`, not merged (item 6).
+
+Left for the owner: the five questions in the Jira design; whether to keep the stored API key and the trial repository.
 
 ## Status on 2026-12-17
 
@@ -128,7 +130,7 @@ Order proposed after a review on 2026-12-14; the owner had items 1 to 4 done in 
 | 3 | Claude Code k2: rewind after a misbehaving agent, on real GitHub | passed 2026-12-14 (issue 27), with an outside push standing in for the agent |
 | 4 | Trial install on a realistic repository (branch protection, existing CI, required checks) | done: two tickets merged 2026-12-14 (`acceptance/trial-install-results.md`, findings T1 to T16); T11 won't fix, T13 fixed, T16 docs corrected, T14 fixed offline |
 | 5 | Report across changes: lead time, waiting at each approval, retries, cost | done (2026-12-19): the median wait at each approval and the extra agent runs are in the overview text and on the board |
-| 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | built on the local branch `lessons`, off by default (`lessons: false`), reviewed by Fable, its findings fixed; not merged: the owner decides. It is a lasting way from ticket text into later agents, guarded by the person who merges |
+| 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | **parked** (owner, 2026-12-19): built, but kept on the separate local branch `lessons` (23ba68e), not merged. Off by default there (`lessons: false`); reviewed by Fable, its findings fixed. Why parked: it is a lasting way from ticket text into later agents, guarded only by the person who merges; the trial showed no repeated mistake it would have prevented; only its own tests were run; with it on, the workflow was about 850 bytes under our 460,000 byte limit. Look again when a client project shows the same mistake twice. Before merging: bring it up to date with `main`, new render hashes, the full test round |
 | 7 | A production alert opens an issue; a person adds the `factory` label | later, not designed |
 | 8 | Screenshots as proof for web interface changes | done through the AI reviewer (`aiReview.e2e.use: [browser]`): trial PR 68 has the screenshot in its evidence (2026-12-19) |
 | 9 | Documentation standard for spec, ticket and pull request: one core per document (repository-type items as guidance, no extra headings); the Jira ticket id required when Jira is configured; a GitHub ticket form installed in client repositories; templates plus a check that refuses a stage with a missing section (owner decisions 2026-12-15) | built and merged (ea6e30f); used on real changes without Jira (trial issues 23 and 24, 2026-12-15); spec title fix T20 on branch live-board; Jira path not yet used |

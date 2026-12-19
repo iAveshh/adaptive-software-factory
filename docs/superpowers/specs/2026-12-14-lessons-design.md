@@ -1,6 +1,6 @@
 # Lessons: one per change (short design)
 
-Status: draft, not approved, nothing built. Reviewed once by an Opus reviewer agent (read-only, 2026-12-14); its findings are applied below.
+Status: parked by the owner (2026-12-19). Built on the separate local branch `lessons`, not merged into `main`; the reasons are in item 6 of `docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`. Reviewed once by an Opus reviewer agent (read-only, 2026-12-14); its findings are applied below.
 
 ## Intent
 
