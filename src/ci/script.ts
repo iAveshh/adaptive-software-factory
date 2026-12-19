@@ -759,6 +759,9 @@ trusted_format() {
     idx="$(mktemp -d "$RUNNER_TEMP/idx.XXXXXX")/index"
     GIT_INDEX_FILE="$idx" fgit read-tree "$RTIP" || ok=""
     while [ -n "$ok" ] && IFS= read -r -d '' e; do
+      # Only the change's own files (FMT_SET, read before the formatter ran): an entry the formatter or a process it
+      # left running added to the keep list is never taken, so it cannot cost the change's own formatting.
+      [ -n "\${FMT_SET["\${e#* }"]+x}" ] || continue
       r=0
       format_take "\${e%% *}" "\${e#* }" "$idx" || r=$?
       if [ "$r" -eq 2 ]; then ok=""; fi
