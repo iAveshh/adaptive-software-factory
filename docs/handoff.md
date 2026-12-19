@@ -218,11 +218,10 @@ To try the CI agent again: put an entry back in `agents`, run the install again,
 
 ## 10. What exists only on the owner's computer
 
-A cloud session starts from GitHub and will **not** have these. The factory repository has only `main` on GitHub.
+A cloud session starts from GitHub and will **not** have these. On GitHub the factory repository has `main` and the parked branch `lessons` (not merged, tip 23ba68e).
 
 | What | Why it matters |
 |---|---|
-| Branch `lessons` (tip 23ba68e) | the only copy of the parked feature |
 | Branches `ci-agent-trial`, `workflow-gaps`, `deployed-older`, `ai-review-design` | history behind merged work; not needed |
 | Work logs in `.superpowers/sdd/` (ignored by git) | task-by-task history; some documents refer to them |
 | Helper scripts for the split test run, the render hashes and the trial merges | section 11 says how to do it without them |
