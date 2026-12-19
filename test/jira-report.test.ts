@@ -269,6 +269,19 @@ describe('factory jira report and jira check (CLI)', () => {
     expect((await run({}, undefined, off)).r).toBe(0);
   });
 
+  it('without jira.email, the e-mail comes from JIRA_EMAIL; with neither, jira check fails', async () => {
+    const noMail = join(dir, 'nomail.yaml');
+    writeFileSync(noMail, `${valid}\njira:\n  projectKey: ABC\n  tickets: true\n  site: acme.atlassian.net\n`);
+    const seen: string[] = [];
+    const mk = (o: { email: string }) => (seen.push(o.email), memJira().j);
+    const ok = await quiet(() => jiraCheck(['--config', noMail], { makeJira: mk, env: { JIRA_API_TOKEN: 't', JIRA_EMAIL: 'f@acme.example' } }));
+    expect(ok.r).toBe(0);
+    expect(seen).toEqual(['f@acme.example']);
+    const none = await quiet(() => jiraCheck(['--config', noMail], { makeJira: mk, env: { JIRA_API_TOKEN: 't' } }));
+    expect(none.r).toBe(1);
+    expect(none.err).toContain('JIRA_EMAIL secret');
+  });
+
   it('the server URL is a plain https origin or github.com', () => {
     expect(serverUrl({ GITHUB_SERVER_URL: 'https://ghe.acme.example' })).toBe('https://ghe.acme.example');
     expect(serverUrl({ GITHUB_SERVER_URL: 'https://x.example/path?q' })).toBe('https://github.com');

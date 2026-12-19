@@ -57,7 +57,7 @@ export async function jiraReport(argv: string[], deps: JiraCliDeps = {}): Promis
   const env = deps.env ?? process.env;
   const jira = jiraFromEnv(cfg, env, deps.makeJira ?? jiraClient);
   if (jira === null) {
-    warn(`JIRA_API_TOKEN or jira.email is not set; nothing was reported on ${key}`);
+    warn(`JIRA_API_TOKEN or the Jira e-mail (jira.email or the JIRA_EMAIL secret) is not set; nothing was reported on ${key}`);
     return 0;
   }
   try {
@@ -89,7 +89,7 @@ export async function jiraCheck(argv: string[], deps: JiraCliDeps = {}): Promise
   }
   const jira = jiraFromEnv(cfg, deps.env ?? process.env, deps.makeJira ?? jiraClient);
   if (jira === null) {
-    process.stderr.write('::error::JIRA_API_TOKEN is empty or jira.email is not set: the factory cannot read Jira tickets\n');
+    process.stderr.write('::error::JIRA_API_TOKEN is empty, or the e-mail is not set (jira.email or the JIRA_EMAIL secret): the factory cannot read Jira tickets\n');
     return 1;
   }
   try {

@@ -545,7 +545,7 @@ if [[ "$FACTORY_CHANGE_ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]] && { grep -qx FACT
     unmarked) WHY="it does not carry the label factory" ;;
     blocked) WHY="it is blocked by tickets that are not done yet (see the comment on the ticket)" ;;
     parts) WHY="it has open child tickets: start its parts, not the parent (see the comment on the ticket)" ;;
-    token) WHY="JIRA_API_TOKEN or jira.email is not set" ;;
+    token) WHY="JIRA_API_TOKEN or the Jira e-mail (jira.email or the JIRA_EMAIL secret) is not set" ;;
     *) R=unread; WHY="it could not be read" ;;
   esac
   echo "::notice::the Jira ticket $FACTORY_CHANGE_ID does not let the run start: $WHY; the agent was not run"

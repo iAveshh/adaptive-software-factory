@@ -10,7 +10,7 @@ import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
-import { factoryConfigSchema, hasCiAgent, JIRA_SECRET, OPENCODE_REMOVED, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
+import { factoryConfigSchema, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, OPENCODE_REMOVED, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
 import { getAdapter, loadCoreBundle } from '../harness/index.js';
 import { checkRegistry, loadRegistry } from '../third-party/registry.js';
 import { FACTORY_VERSION } from '../version.js';
@@ -550,7 +550,8 @@ export function installFactory(opts: InstallOptions): InstallResult {
 
   if (config.jira?.tickets === true) {
     const k = config.jira.projectKey;
-    result.next.push(`set the repository secret ${JIRA_SECRET} (an API token of the factory's own Jira account, ${config.jira.email ?? 'jira.email'}): gh secret set ${JIRA_SECRET} --repo <owner>/<repo>`);
+    result.next.push(`set the repository secret ${JIRA_SECRET} (an API token of the factory's own Jira account${config.jira.email === undefined ? '' : `, ${config.jira.email}`}): gh secret set ${JIRA_SECRET} --repo <owner>/<repo>`);
+    if (config.jira.email === undefined) result.next.push(`set the repository secret ${JIRA_EMAIL_SECRET} (that account's e-mail; jira.email is not in factory.yaml): gh secret set ${JIRA_EMAIL_SECRET} --repo <owner>/<repo>`);
     result.next.push(`Jira tickets: write descriptions as in ${JIRA_TEMPLATE_PATH}, add the label factory, then start a run: gh workflow run factory.yml -f change=${k}-123`);
   }
 

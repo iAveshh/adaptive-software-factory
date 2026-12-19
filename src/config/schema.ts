@@ -19,6 +19,8 @@ export interface AgentEntry {
 export const JIRA_SITE_RE = /^[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$/;
 /** The repository secret that holds the Jira API token (jira.tickets). */
 export const JIRA_SECRET = 'JIRA_API_TOKEN';
+/** The repository secret that holds the factory's Jira e-mail when jira.email is not set (a public repository keeps it out of factory.yaml). */
+export const JIRA_EMAIL_SECRET = 'JIRA_EMAIL';
 /** The Jira issue link type whose inward links block a ticket, when jira.blocksLinkType is not set. */
 export const JIRA_BLOCKS_DEFAULT = 'Blocks';
 
@@ -239,7 +241,6 @@ export const factoryConfigSchema = z.strictObject({
   if (c.jira?.tickets === true) {
     const j = c.jira;
     if (j.projectKey === 'ISSUE') issue(['jira', 'projectKey'], 'the project key ISSUE cannot be used with jira.tickets: its keys would collide with issue-<n> change ids');
-    if (j.email === undefined) issue(['jira', 'email'], 'jira.email is required when jira.tickets is true');
     if ((j.site === undefined) === (j.cloudId === undefined)) issue(['jira'], 'set exactly one of jira.site and jira.cloudId when jira.tickets is true');
   }
   if (c.deploy.secrets.includes(JIRA_SECRET)) issue(['deploy', 'secrets'], `deploy.secrets may not include ${JIRA_SECRET}: the deploy command never sees the Jira token`);
