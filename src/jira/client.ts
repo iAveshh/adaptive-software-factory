@@ -60,7 +60,7 @@ export const JIRA_TRIES = 3;
 export const RETRY_AFTER_MAX_MS = 60_000;
 const TIMEOUT_MS = 20_000;
 const COMMENTS_MAX = 50;
-const CHILDREN_MAX = 50;
+const CHILDREN_MAX = 100;
 
 export interface JiraClientOptions {
   site?: string | undefined;
@@ -198,7 +198,8 @@ export function jiraClient(o: JiraClientOptions): JiraClient {
       return out.slice(0, cap);
     },
     async children(key) {
-      const jql = encodeURIComponent(`parent = ${checkKey(key)} ORDER BY key ASC`);
+      // The project too: a child ticket in another project is never a part (as GitHub reads this repository only).
+      const jql = encodeURIComponent(`project = "${o.projectKey}" AND parent = ${checkKey(key)} ORDER BY key ASC`);
       const r = obj(await call('GET', `/search/jql?jql=${jql}&fields=summary,status,project&maxResults=${CHILDREN_MAX}`));
       const list = Array.isArray(r['issues']) ? (r['issues'] as unknown[]).map(obj) : [];
       return list

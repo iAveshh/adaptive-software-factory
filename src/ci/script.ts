@@ -533,16 +533,18 @@ if [ -n "\${FACTORY_JIRA_START:-}" ]; then args+=(--started-run "$GITHUB_RUN_ID"
 if [ -f "$T/env" ]; then
   while IFS= read -r l; do
     if [[ "$l" =~ ^FACTORY_TICKET_SIG=[0-9a-f]{64}$ ]] || [[ "$l" =~ ^FACTORY_TICKET_AT=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \\
-      || [[ "$l" =~ ^FACTORY_REQUESTERS=([A-Za-z0-9][A-Za-z0-9-]{0,38}( |$)){0,5}$ ]] || [[ "$l" =~ ^FACTORY_TICKET_STOP=(blocked|parts${jira ? '|ticket' : ''})$ ]] || [ "$l" = FACTORY_TICKET_PARENT=unread ]; then echo "$l" >> "$GITHUB_ENV"; fi
+      || [[ "$l" =~ ^FACTORY_REQUESTERS=([A-Za-z0-9][A-Za-z0-9-]{0,38}( |$)){0,5}$ ]] || [[ "$l" =~ ^FACTORY_TICKET_STOP=(blocked|parts${jira ? '|ticket' : ''})$ ]] || [ "$l" = FACTORY_TICKET_PARENT=unread ]${jira ? ' || { [[ "$l" =~ ^FACTORY_JIRA_RELATIONS=[A-Za-z0-9+/=]+$ ]] && [ "${#l}" -le 8100 ]; }' : ''}; then echo "$l" >> "$GITHUB_ENV"; fi
   done < "$T/env"
 fi
 ${jira ? `# A Jira stop (FACTORY_TICKET_STOP=ticket with a reason), or a Jira change whose ticket was not read and signed (the CLI
 # failed, or wrote no signature: fail closed), runs no agent. With a pull request, one comment per reason says why.
 if [[ "$FACTORY_CHANGE_ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]] && { grep -qx FACTORY_TICKET_STOP=ticket "$T/env" 2> /dev/null || ! grep -Eq '^FACTORY_TICKET_SIG=[0-9a-f]{64}$' "$T/env" 2> /dev/null; }; then
-  R="$(grep -Eo '^FACTORY_JIRA_REASON=(unmarked|token|unread|sections)$' "$T/env" 2> /dev/null | head -n 1 | cut -d= -f2)" || R=""
+  R="$(grep -Eo '^FACTORY_JIRA_REASON=(unmarked|token|unread|sections|blocked|parts)$' "$T/env" 2> /dev/null | head -n 1 | cut -d= -f2)" || R=""
   case "$R" in
     sections) WHY="its description lacks a required heading (see the comment on the ticket)" ;;
     unmarked) WHY="it does not carry the label factory" ;;
+    blocked) WHY="it is blocked by tickets that are not done yet (see the comment on the ticket)" ;;
+    parts) WHY="it has open child tickets: start its parts, not the parent (see the comment on the ticket)" ;;
     token) WHY="JIRA_API_TOKEN or jira.email is not set" ;;
     *) R=unread; WHY="it could not be read" ;;
   esac

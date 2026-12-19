@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { GhCliClient } from '../github/client.js';
-import { blockedStop, featureContext, postOnce } from '../github/relations.js';
+import { blockedStop, featureContext, postOnce, relationLines } from '../github/relations.js';
 import { changedComment, changeSummary, deliveredStop, LOGIN_RE, recordStartedBy, parseSnapshot, PEOPLE_MAX, readTicket, requesters, snapshotRecord, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
 import { approverCheck } from '../github/client.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
@@ -28,7 +28,8 @@ import { GATE_KINDS, gateInputProblems, postGate, type GateInput, type GateKind 
 import { spawnRunner } from './runner.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
 import { JiraError, jiraClient } from '../jira/client.js';
-import { jiraFromEnv, postJiraOnce, readJiraTicket } from '../jira/ticket.js';
+import { jiraFromEnv, jiraNumber, postJiraOnce, readJiraTicket } from '../jira/ticket.js';
+import { encodeFacts, jiraRelationsClient } from '../jira/relations.js';
 import { serverUrl } from './jira.js';
 
 /** ticket.md of the change as checked out (a record trusted steps persist), or null. */
@@ -87,11 +88,7 @@ export async function ticketBuild(argv: string[]): Promise<number> {
       }
       // Item 5: the relations, feature.md and the stop (a read that fails says so and stops nothing).
       if (typeof v['feature-out'] === 'string') {
-        const blob = async (m: number, name: string): Promise<string | null> => {
-          if (ref === null) return null;
-          const r = await spawnRunner('git', ['cat-file', 'blob', `${ref}:factory-evidence/issue-${m}/${name}`]);
-          return r.exitCode === 0 ? r.stdout.slice(0, 1 << 20) : null;
-        };
+        const blob = (m: number, name: string): Promise<string | null> => evidenceBlob(ref, `issue-${m}`, name);
         const f = await featureContext(gh, { n, parent: t.parent, repo, defaultBranch, blob, parentUnread: t.parentUnread }).catch(() => null);
         // c5: a re-label of a still-blocked ticket is answered again (the marker names the label event).
         if (f !== null && f.stop?.kind === 'blocked') {
@@ -151,11 +148,31 @@ export async function ticketBuild(argv: string[]): Promise<number> {
           if (starter !== null) t.snapshot.startedBy = starter;
           const people = [...(starter === null ? [] : [starter]), ...t.requesters.filter((r) => r.toLowerCase() !== starter?.toLowerCase())].slice(0, PEOPLE_MAX);
           const env: string[] = [`FACTORY_TICKET_SIG=${t.snapshot.sig}`, `FACTORY_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`, `FACTORY_REQUESTERS=${people.join(' ')}`];
+          const startedRun = typeof v['started-run'] === 'string' && /^[0-9]{1,20}$/.test(v['started-run']) ? v['started-run'] : undefined;
+          let relStop = false;
+          if (t.stop === null && typeof v['feature-out'] === 'string' && t.issue !== null) {
+            // Item 5 for Jira: parent, parts and blockers; feature.md; the facts lines for the pull-request body (no Jira
+            // token where it is built); and a stop (open child tickets first, then open blockers) said once on the ticket.
+            const f = await featureContext(jiraRelationsClient(jira, gh, t.issue, t.parentKey, cfgJira), {
+              n: jiraNumber(id), parent: t.parent, repo, defaultBranch, project: jiraKey!, ...(startedRun === undefined ? {} : { run: startedRun }),
+              blob: (m, name) => evidenceBlob(ref, `${jiraKey!}-${m}`, name),
+            }).catch(() => null);
+            if (f === null) warn(`the relations of ${id} could not be read; the facts say so and nothing stops on it`);
+            const lines = f === null ? ['Relations: not read (the child tickets and links could not be read from Jira)'] : relationLines(f.relations);
+            if (lines.length > 0) env.push(`FACTORY_JIRA_RELATIONS=${encodeFacts(lines)}`);
+            if (f?.feature != null) writeFileSync(v['feature-out'], f.feature, { mode: 0o600 });
+            if (f?.stop != null) {
+              relStop = true;
+              env.push('FACTORY_TICKET_STOP=ticket', `FACTORY_JIRA_REASON=${f.stop.kind}`);
+              await postJiraOnce(jira, id, f.stop.text).catch(() => warn(`the ${f.stop!.kind} comment could not be posted on ${id}`));
+              process.stderr.write(`::notice::${f.stop.text.split('\n')[0]}\n`);
+            }
+          }
           if (t.stop !== null) {
             env.push('FACTORY_TICKET_STOP=ticket', 'FACTORY_JIRA_REASON=sections');
             await postJiraOnce(jira, id, t.stop.text).catch(() => warn(`the stop comment could not be posted on ${id}`));
             process.stderr.write(`::notice::${t.stop.text}\n`);
-          } else if (typeof v['started-run'] === 'string' && /^[0-9]{1,20}$/.test(v['started-run'])) {
+          } else if (startedRun !== undefined && !relStop) {
             // A Jira start (resolve set FACTORY_JIRA_START): said once per run on the ticket, by this step that holds the token.
             const runUrl = `${serverUrl(process.env)}/${repo}/actions/runs/${v['started-run']}`;
             await postJiraOnce(jira, id, `Factory started work on ${id} (run ${v['started-run']}).\n\nThe spec, plan and pull request follow on GitHub; notices come here.\nRun: ${runUrl}`)
@@ -184,6 +201,13 @@ export async function ticketBuild(argv: string[]): Promise<number> {
   const named = isJiraChange(id, jiraKey) ? id : `issue #${parts?.issue?.number ?? ''}`;
   process.stdout.write(`ticket file written${parts?.issue ? ` (${named}, ${parts.comments.length} comments, ${parts.refs.length} referenced issues)` : ''}\n`);
   return 0;
+}
+
+/** A merged change's evidence file from the default branch commit `ref` (factory-evidence/<id>/<name>), or null. */
+async function evidenceBlob(ref: string | null, id: string, name: string): Promise<string | null> {
+  if (ref === null) return null;
+  const r = await spawnRunner('git', ['cat-file', 'blob', `${ref}:factory-evidence/${id}/${name}`]);
+  return r.exitCode === 0 ? r.stdout.slice(0, 1 << 20) : null;
 }
 
 function snapshotFrom(v: Record<string, unknown>): ReturnType<typeof parseSnapshot> {

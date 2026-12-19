@@ -11,7 +11,8 @@ import { approverCheck, type IssueComment, type IssueInfo } from '../github/clie
 import { COMMENTS_MAX, FACTORY_LABEL, LOGIN_RE, PEOPLE_MAX, snapshotOf, type TicketParts, type TicketSnapshot } from '../github/ticket.js';
 import { adfToText } from './adf.js';
 import { TICKET_SECTIONS } from '../ticket-sections.js';
-import type { JiraClient, JiraClientOptions, JiraIssue, JiraUser } from './client.js';
+import { JiraError, type JiraClient, type JiraClientOptions, type JiraIssue, type JiraUser } from './client.js';
+import type { RelIssue } from '../github/relations.js';
 
 /** The two sections a Jira ticket must have before the agent runs (the GitHub form's required fields). */
 export const JIRA_REQUIRED_SECTIONS: readonly string[] = TICKET_SECTIONS.filter((s) => s.required).map((s) => s.name);
@@ -20,6 +21,12 @@ export const JIRA_REQUIRED_SECTIONS: readonly string[] = TICKET_SECTIONS.filter(
 export interface JiraStop { kind: 'unmarked' | 'sections'; text: string }
 
 export interface JiraTicket {
+  /** The ticket as Jira gave it (for the relations: its links); null for an unmarked ticket. */
+  issue: JiraIssue | null;
+  /** The parent: signed when in this project and readable; sameRepo false when in another project or hidden. */
+  parent: RelIssue | null;
+  /** The parent's key when it was read and signed (its child tickets are the parts). */
+  parentKey: string | null;
   parts: TicketParts;
   snapshot: TicketSnapshot;
   /** Logins (from jira.people) of the assignee and the reporter, permission-checked. */
@@ -89,7 +96,30 @@ export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: 
   const i = await jira.issue(key);
   // Not marked for the factory: nothing more is read, and nothing is written to the ticket (any dispatcher could name it).
   if (!i.labels.includes(FACTORY_LABEL)) {
-    return { parts: { issue: null, comments: [], commentsLeft: 0, refs: [] }, snapshot: { ...snapshotOf(asIssueInfo(cfg, i, '')), key }, requesters: [], stop: unmarkedStop(key) };
+    return { issue: null, parent: null, parentKey: null, parts: { issue: null, comments: [], commentsLeft: 0, refs: [] }, snapshot: { ...snapshotOf(asIssueInfo(cfg, i, '')), key }, requesters: [], stop: unmarkedStop(key) };
+  }
+  // The parent (item 5): in this project it is read and joins the signature. In another project, or hidden from the
+  // factory's account (404), it is not read, not signed, and gives no parts; that is stable, so no false "ticket changed".
+  // Any other failure leaves the whole ticket unread (it throws): the run stops, fail closed.
+  let parent: RelIssue | null = null;
+  let parentKey: string | null = null;
+  if (i.parent !== null) {
+    const pk = i.parent.key;
+    const other: RelIssue = { number: jiraNumber(pk) || 1, title: '', body: '', state: 'open', reason: null, sameRepo: false };
+    if (pk.slice(0, pk.lastIndexOf('-')) !== i.projectKey) {
+      warn(`the parent of ${key} is in another Jira project; it is not read`);
+      parent = other;
+    } else {
+      try {
+        const p = await jira.issue(pk);
+        parent = { number: jiraNumber(p.key), title: p.summary, body: adfToText(p.description), state: p.statusCategory === 'done' ? 'closed' : 'open', reason: null, sameRepo: true };
+        parentKey = p.key;
+      } catch (e) {
+        if (!(e instanceof JiraError && e.kind === 'not-found')) throw e;
+        warn(`the parent of ${key} is hidden from the factory's Jira account; it is not read`);
+        parent = other;
+      }
+    }
   }
   const text = adfToText(i.description);
   const issue = asIssueInfo(cfg, i, text);
@@ -124,8 +154,8 @@ export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: 
   }
   const missing = missingSections(text);
   const stop = missing.length > 0 ? sectionsStop(key, missing) : null;
-  const snapshot: TicketSnapshot = { ...snapshotOf(issue), key };
-  return { parts: { issue, comments, commentsLeft: Math.max(0, left), refs: [] }, snapshot, requesters, stop };
+  const snapshot: TicketSnapshot = { ...snapshotOf(issue, parent), key };
+  return { issue: i, parent, parentKey, parts: { issue, comments, commentsLeft: Math.max(0, left), refs: [] }, snapshot, requesters, stop };
 }
 
 /**

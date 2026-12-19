@@ -91,6 +91,14 @@ describe('jira client', () => {
     expect(capped.calls).toHaveLength(2);
   });
 
+  it('children: this project only, in key order, at most 100', async () => {
+    const r = mk({ 'GET /search/jql': { status: 200, body: { issues: [{ key: 'ABC-2', fields: { summary: 's', status: { statusCategory: { key: 'done' } }, project: { key: 'ABC' } } }, { key: 'XYZ-1', fields: { summary: 'x' } }] } } });
+    expect(await r.c.children('ABC-1')).toEqual([{ key: 'ABC-2', summary: 's', statusCategory: 'done' }]);
+    const q = new URL(r.calls[0]!.url).searchParams;
+    expect(q.get('jql')).toBe('project = "ABC" AND parent = ABC-1 ORDER BY key ASC');
+    expect(q.get('maxResults')).toBe('100');
+  });
+
   it('comments, children, a comment and a remote link', async () => {
     const r = mk({
       'GET /issue/ABC-1/comment': { status: 200, body: { comments: [{ id: '10', author: { accountId: 'acc-1', displayName: 'A' }, body: { type: 'doc' }, created: 't' }] } },

@@ -30,6 +30,7 @@ writeFileSync(join(bin, 'gh'), `#!/bin/bash
 case "$*" in
   *"/collaborators/outsider/permission"*) echo '{"permission":"read"}' ;;
   *"/permission"*) echo '{"permission":"write"}' ;;
+  *"/pulls?head="*) echo '[[]]' ;;
   *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
 `);
@@ -110,6 +111,28 @@ describe('factory ticket build for a Jira change', () => {
     calls = [];
     await build(['--started-run', '778']);
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
+  it('blocked: the stop lines, one Jira comment naming the blockers, no start notice', async () => {
+    const links = [{ type: 'Blocks', key: 'ABC-11', category: 'indeterminate' }];
+    routes = { ...ok({ links }), 'GET /search/jql': { status: 200, body: { issues: [] } } };
+    const r = await build(['--feature-out', join(dir, 'feature-b.md'), '--started-run', '55']);
+    expect(r.env).toContain('FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=blocked\n');
+    expect(r.env).toMatch(/FACTORY_JIRA_RELATIONS=[A-Za-z0-9+/=]+\n/);
+    const rel = /FACTORY_JIRA_RELATIONS=(\S+)/.exec(r.env!)![1]!;
+    expect(Buffer.from(rel, 'base64').toString('utf8')).toBe('Depends on: ABC-11 (open)');
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(r.stderr).toContain('Factory stopped: ticket ABC-12 is blocked by ABC-11, not done yet (run 55).');
+  });
+
+  it('parts: a ticket with open child tickets stops with the parts reason; done children do not stop it', async () => {
+    routes = { ...ok(), 'GET /search/jql': { status: 200, body: { issues: [{ key: 'ABC-30', fields: { summary: 'a', status: { statusCategory: { key: 'new' } }, project: { key: 'ABC' } } }] } } };
+    const r = await build(['--feature-out', join(dir, 'feature-p.md')]);
+    expect(r.env).toContain('FACTORY_JIRA_REASON=parts\n');
+    routes = { ...ok(), 'GET /search/jql': { status: 200, body: { issues: [{ key: 'ABC-30', fields: { summary: 'a', status: { statusCategory: { key: 'done' } }, project: { key: 'ABC' } } }] } } };
+    const d = await build(['--feature-out', join(dir, 'feature-d.md')]);
+    expect(d.env).not.toContain('FACTORY_TICKET_STOP');
   });
 
   it('missing sections: the stop line and one Jira comment', async () => {
