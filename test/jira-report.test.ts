@@ -163,6 +163,15 @@ describe('jira report: reconcile', () => {
     expect(await reconcile(m.j, 'ABC-12', many, null, () => undefined)).toBe(3);
   });
 
+  it('this run\'s facts are posted first when more notices are due than one report posts', async () => {
+    const markers = Array.from({ length: 12 }, (_, i) => `<!-- factory:review-ready ${String(i).padStart(2, '0').repeat(32)} -->`);
+    const n = noticesFor({ ...base, markers, runFailed: true });
+    const m = memJira();
+    await reconcile(m.j, 'ABC-12', n, null, () => undefined);
+    expect(m.posted[0]!.startsWith('Factory: a run failed (run 99).')).toBe(true);
+    expect(m.posted).toHaveLength(NOTICES_PER_REPORT);
+  });
+
   it('a failed post is a warning, never a throw', async () => {
     const m = memJira({ failPost: true });
     const w: string[] = [];
@@ -206,7 +215,7 @@ describe('factory jira report and jira check (CLI)', () => {
     expect(m.links).toEqual([{ url: 'https://github.com/o/r/pull/5', title: 'Pull request #5 (o/r)' }]);
   });
 
-  it('the run job ending at deploy says deploy approval waits; the deploy job does not', async () => {
+  it('the run job ending at deploy says the deploy job started; the deploy job does not', async () => {
     const m = memJira();
     await quiet(() => jiraReport(args(['--stage', 'deploy']), { makeJira: () => m.j, makeGithub: () => ghOk, env: { JIRA_API_TOKEN: 't' } }));
     expect(m.posted.some((p) => p.startsWith('Factory: deploy job started'))).toBe(true);

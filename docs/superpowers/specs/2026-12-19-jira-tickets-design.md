@@ -76,7 +76,7 @@ Some clients keep tickets in Jira and do not want GitHub issues. A Jira ticket s
 
 By `jira-report` only, after each run job. Factory-built text, never agent text. (Amended in batch 2: two report jobs, after `run` and after `deploy`; "started" is posted by the ticket step on a start, as it already holds the token; the stops before the pull request are said where the design says, missing sections by the ticket step.)
 
-- One comment each: started (run link), stopped before the pull request (blocked, parts, delivered, missing sections), spec ready, plan ready, review ready, deploy approval waiting, deployed, ticket changed, run failed.
+- One comment each: started (run link), stopped before the pull request (blocked, parts, delivered, missing sections), spec ready, plan ready, review ready, deploy approval waiting, deployed, ticket changed, run failed. (Batch 2: also "deploy job started" after a run that ends at deploy, and "the deploy job failed or its approval was refused"; a cancelled job posts nothing.)
 - One remote link to the pull request.
 - Once only: a comment by the service account with the same first line is not posted again.
 - These are notices. A forged or missing one moves no gate (as `docs/workflow.md:294`).

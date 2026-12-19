@@ -44,7 +44,8 @@ export interface ReportState {
   deployNext: boolean;
 }
 
-export interface Notice { first: string; body: string }
+/** perRun: a fact of this run only (delivered, deploy started, a failure); the next report cannot post it, so it goes first. */
+export interface Notice { first: string; body: string; perRun?: boolean }
 
 /** The factory's gate markers the report turns into notices. The value is checked per kind (as gateInputProblems does). */
 const MARKER_RE = /^<!-- factory:(spec-ready|plan-ready|review-ready|await-review|await-deploy-approval|ticket-changed)(?: ([^ ]{1,80}))? -->$/;
@@ -111,10 +112,12 @@ export function noticesFor(s: ReportState): Notice[] {
   const runUrl = `${base}/actions/runs/${s.runId}`;
   const on = s.pr === null ? '' : ` on pull request #${s.pr.number}`;
   const out: Notice[] = [];
-  const add = (first: string, ...lines: string[]): void => {
-    if (!out.some((n) => n.first === first)) out.push({ first, body: [first, '', ...lines, ...(prUrl === null ? [] : [`Pull request: ${prUrl}`]), `Run: ${runUrl}`].join('\n') });
+  const add = (first: string, ...lines: string[]): void => addN(false, first, ...lines);
+  const addRun = (first: string, ...lines: string[]): void => addN(true, first, ...lines);
+  const addN = (perRun: boolean, first: string, ...lines: string[]): void => {
+    if (!out.some((n) => n.first === first)) out.push({ first, ...(perRun ? { perRun } : {}), body: [first, '', ...lines, ...(prUrl === null ? [] : [`Pull request: ${prUrl}`]), `Run: ${runUrl}`].join('\n') });
   };
-  if (s.delivered) add(`Factory: ticket ${s.key} was already delivered; the dispatch did not run it again.`, 'For more work, create a new ticket.');
+  if (s.delivered) addRun(`Factory: ticket ${s.key} was already delivered; the dispatch did not run it again.`, 'For more work, create a new ticket.');
   for (const m of s.markers) {
     const [, kind, value] = MARKER_RE.exec(m)!;
     switch (kind) {
@@ -126,10 +129,10 @@ export function noticesFor(s: ReportState): Notice[] {
       case 'ticket-changed': add(`Factory: ticket changed after the spec was drafted${on} (${(value ?? 'unknown').slice(0, 12)}).`, 'Any spec approval given before the change no longer counts; a person approves the spec again on GitHub.'); break;
     }
   }
-  if (s.deployNext && s.pr !== null) add(`Factory: deploy job started${on} (run ${s.runId}).`, 'It may wait for its environment approval on GitHub.');
+  if (s.deployNext && s.pr !== null) addRun(`Factory: deploy job started${on} (run ${s.runId}).`, 'It may wait for its environment approval on GitHub.');
   if (s.deployedCommit !== null) add(`Factory: deployed${on} (${s.deployedCommit.slice(0, 12)}).`, 'The verified change is deployed; a person merges the pull request on GitHub.');
-  if (s.runFailed && s.job === 'deploy') add(`Factory: the deploy job failed or its approval was refused (run ${s.runId}).`, 'See the run on GitHub; nothing more was deployed by it.');
-  else if (s.runFailed) add(`Factory: a run failed (run ${s.runId}).`, s.pr === null ? 'See the run on GitHub; a person starts the run again.' : 'See the run on GitHub; a person comments /factory on the pull request to try again.');
+  if (s.runFailed && s.job === 'deploy') addRun(`Factory: the deploy job failed or its approval was refused (run ${s.runId}).`, 'See the run on GitHub; nothing more was deployed by it.');
+  else if (s.runFailed) addRun(`Factory: a run failed (run ${s.runId}).`, s.pr === null ? 'See the run on GitHub; a person starts the run again.' : 'See the run on GitHub; a person comments /factory on the pull request to try again.');
   return out;
 }
 
@@ -145,7 +148,8 @@ export async function reconcile(jira: JiraClient, key: string, notices: Notice[]
   const me = await jira.myself();
   const firsts = new Set((await jira.allComments(key)).filter((c) => c.author?.accountId === me.accountId).map((c) => adfToText(c.body).split('\n')[0]!.trim()));
   let posted = 0;
-  const due = notices.filter((n) => !firsts.has(n.first));
+  // This run's facts first: a later report does not carry them, while state-based notices come back by themselves.
+  const due = notices.filter((n) => !firsts.has(n.first)).sort((a, b) => Number(b.perRun === true) - Number(a.perRun === true));
   if (due.length > NOTICES_PER_REPORT) warn(`${due.length} notices are due on ${key}; ${NOTICES_PER_REPORT} are posted now and the rest by the next report`);
   for (const n of due.slice(0, NOTICES_PER_REPORT)) {
     try {
