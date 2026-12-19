@@ -1796,6 +1796,8 @@ describe('jira.tickets', () => {
   it('without jira.email, the JIRA_EMAIL secret reaches exactly the same five steps; with it, nowhere', () => {
     const w = render(mk({ jira: { projectKey: 'ABC', tickets: true, site: 'acme.atlassian.net' } }));
     const places = allStrings(w).filter((x) => x.s.includes('secrets.JIRA_EMAIL')).map((x) => {
+      const p = x.path.join('.');
+      expect(p.endsWith('.env.JIRA_EMAIL'), p).toBe(true);
       const [, job, , idx] = x.path as string[];
       const st = w['jobs'][job!].steps[Number(idx)];
       return `${job}.${st['id'] ?? st['name']}`;

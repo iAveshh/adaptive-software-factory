@@ -131,7 +131,7 @@ export async function ticketBuild(argv: string[]): Promise<number> {
     };
     try {
       const jira = jiraFromEnv(cfgJira, process.env, jiraClient);
-      if (jira === null) unread('JIRA_API_TOKEN or the Jira e-mail (jira.email or the JIRA_EMAIL secret) is not set', 'token');
+      if (jira === null) unread('JIRA_API_TOKEN or the Jira e-mail (jira.email or the JIRA_EMAIL secret) is not set or is not an e-mail address', 'token');
       else {
         const t = await readJiraTicket(jira, cfgJira, id, (l) => gh.permission(l), warn);
         if (t.stop?.kind === 'unmarked') {

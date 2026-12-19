@@ -55,7 +55,7 @@ Some clients keep tickets in Jira and do not want GitHub issues. A Jira ticket s
 ## Credential
 
 - A Jira API token of a Jira account used only by the factory: browse and comment. A service account where the client's plan has one, otherwise an ordinary user account kept for the factory (see "Any Jira Cloud plan"). On plans with project permissions, limit it to the project.
-- It is the repository secret `JIRA_API_TOKEN`. `jira.email` and `jira.site` or `jira.cloudId` are plain config. The host must be `*.atlassian.net` or `api.atlassian.com`, so the token goes nowhere else.
+- It is the repository secret `JIRA_API_TOKEN`. `jira.email` and `jira.site` or `jira.cloudId` are plain config. (Amended in batch 3: `jira.email` may be left out; the e-mail then comes from the repository secret `JIRA_EMAIL`, given to the same five steps as the token.) The host must be `*.atlassian.net` or `api.atlassian.com`, so the token goes nowhere else.
 - Only these places get it: the `ticket` step (it runs before any repository code, `src/ci/script.ts:483`), the `jira-report` jobs and the health check. (Amended in batch 2: exactly five steps, the `ticket` step of `run` and `deploy`, the `report` step of the two `jira-report` jobs, and the health job's token check.) Never the `harness`, `deps`, test or deploy steps, because agent-written code there can read a step's environment (`docs/workflow.md:271`).
 - `jira-report` follows the restart job's pattern (`docs/workflow.md:101`): default-branch checkout, config, one CLI call.
 - A render test asserts the secret appears nowhere else.
