@@ -7,7 +7,7 @@ import { parse } from 'yaml';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
-import { PRELUDE_CORE, PRELUDE_PATH } from '../src/ci/script.js';
+import { PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_PATH } from '../src/ci/script.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 import { GOOD_SPEC } from './helpers/docs.js';
 import { snapshotOf } from '../src/github/ticket.js';
@@ -184,7 +184,9 @@ exit 0
     return { rc: r.status ?? 99, change: /^change=(.*)$/m.exec(readFileSync(file, 'utf8'))?.[1] ?? '', out: r.stdout + r.stderr };
   };
   // Runs config -> resolve -> harness as the workflow would, honouring FACTORY_SKIP and GITHUB_ENV.
-  const run = (id: string, over: NodeJS.ProcessEnv = {}, mutate: (x: string) => string = (x) => x): number => {
+  // A test that changes the harness script (fault injection) changes the shared prelude too: the step then carries the
+  // prelude itself, as with inlinePrelude, since a changed .factory/prelude.sh would no longer load.
+  const run = (id: string, over: NodeJS.ProcessEnv = {}, mutate?: (x: string) => string): number => {
     if (!('GATE_CHANGE' in env) && !('GATE_CHANGE' in over)) over = { ...over, GATE_CHANGE: gate(over).change };
     for (const step of ['config', 'resolve', 'harness']) {
       const cur = { ...env, ...over };
@@ -194,7 +196,7 @@ exit 0
       // The literal values of a step's env that its script depends on.
       if (step === 'config' && !('FACTORY_COMMANDS' in over)) cur['FACTORY_COMMANDS'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['FACTORY_COMMANDS']);
       if (step === 'harness' && !('FACTORY_SIGN_IN' in over)) cur['FACTORY_SIGN_IN'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_SIGN_IN']);
-      const r = spawnSync('bash', ['-c', step === 'harness' ? mutate(stepRunIn(rendered, id, step)) : stepRunIn(rendered, id, step)], { cwd: work, env: cur, encoding: 'utf8' });
+      const r = spawnSync('bash', ['-c', step === 'harness' ? (mutate === undefined ? stepRunIn(rendered, id, step) : mutate(stepRunIn(rendered, id, step).replace(PRELUDE_LOADER, () => PRELUDE_CORE))) : stepRunIn(rendered, id, step)], { cwd: work, env: cur, encoding: 'utf8' });
       writeFileSync(join(dir, `${step}.out`), r.stdout + r.stderr);
       if (r.status !== 0) { if (process.env['WFDEBUG']) console.log(step, r.stdout, r.stderr); return r.status ?? 99; }
     }
