@@ -180,6 +180,8 @@ export const factoryConfigSchema = z.strictObject({
    * person's `/factory update` merges (the facts block still shows the base); differing protected paths stop with a comment.
    */
   branchUpdate: z.strictObject({ auto: z.boolean().default(true) }).prefault({}),
+  /** A change may leave a lesson.md about the project, and later changes read the merged ones (docs/workflow.md, "Lessons"). Off by default. */
+  lessons: z.boolean().default(false),
   thirdParty: z.array(thirdPartyEntry).default([]),
   /** Optional Jira: when set, specs, pull requests and tickets carry an id of this project. */
   jira: z.strictObject({ projectKey: z.string().regex(/^[A-Z][A-Z0-9_]{1,9}$/, 'must be a Jira project key such as ABC (capitals, digits or _, 2 to 10 characters)') }).optional(),

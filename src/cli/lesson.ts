@@ -6,7 +6,7 @@
  *   about the lessons the change adds or edits, once per content.
  */
 import { writeFileSync } from 'node:fs';
-import { lessonComment, lessonsFile, postLesson } from '../evidence/lessons.js';
+import { lessonsFile, postLesson } from '../evidence/lessons.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { bareGit, type RunGit } from '../git/branch-update.js';
 import { GhCliClient } from '../github/client.js';
@@ -15,7 +15,7 @@ import { spawnRunner } from './runner.js';
 
 const commit = (v: Record<string, unknown>, name: string): string => {
   const c = required(v, name);
-  if (!/^[0-9a-f]{40}$/.test(c)) throw new UsageError(`--${name} must be a commit id`);
+  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(c)) throw new UsageError(`--${name} must be a commit id`);
   return c;
 };
 const repository = (v: Record<string, unknown>): RunGit => {
@@ -36,8 +36,7 @@ export async function lessonCollect(argv: string[]): Promise<number> {
 export async function lessonCommentCmd(argv: string[]): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS, 'git-dir': { type: 'string' }, tip: { type: 'string' }, base: { type: 'string' }, repo: { type: 'string' }, pr: { type: 'string' } });
   const pr = parsePr(required(v, 'pr'));
-  const text = await lessonComment(repository(v), { id: folderFor(v).changeId, tip: commit(v, 'tip'), base: commit(v, 'base'), secrets: secretValuesFrom() });
-  const posted = text !== null && (await postLesson(new GhCliClient(spawnRunner, required(v, 'repo')), pr, text));
-  process.stdout.write(`lesson comment: ${text === null ? 'none' : posted ? 'posted' : 'skipped'}\n`);
+  const o = { id: folderFor(v).changeId, tip: commit(v, 'tip'), base: commit(v, 'base'), secrets: secretValuesFrom() };
+  process.stdout.write(`lesson comment: ${await postLesson(new GhCliClient(spawnRunner, required(v, 'repo')), repository(v), pr, o)}\n`);
   return 0;
 }

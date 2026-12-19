@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LESSON_CAP, LESSONS_CAP, LESSONS_HEADER, lessonComment, lessonsFile, lessonText, postLesson } from '../src/evidence/lessons.js';
+import { freshFixture } from './helpers/fresh-fixture.js';
 import { bareGit } from '../src/git/branch-update.js';
 
 let root: string;
@@ -17,9 +18,9 @@ function sh(cwd: string, cmd: string): string {
   return r.stdout.trim();
 }
 /** A repository whose main holds what `setup` wrote, and a branch `b` from it with what `branch` wrote. */
-function repo(setup: string, branch = 'true'): { git: ReturnType<typeof bareGit>; gitDir: string; base: string; tip: string } {
+function repo(setup: string, branch = 'true', format = 'sha1'): { git: ReturnType<typeof bareGit>; gitDir: string; base: string; tip: string } {
   const dir = mkdtempSync(join(root, 'r-'));
-  sh(dir, `git init -q -b main && L() { mkdir -p "factory-evidence/$1" && printf '%s' "$2" > "factory-evidence/$1/lesson.md"; } && ${setup} && git add -A && git commit -q --allow-empty -m base`);
+  sh(dir, `git init -q -b main --object-format=${format} && L() { mkdir -p "factory-evidence/$1" && printf '%s' "$2" > "factory-evidence/$1/lesson.md"; } && ${setup} && git add -A && git commit -q --allow-empty -m base`);
   const base = sh(dir, 'git rev-parse HEAD');
   sh(dir, `git switch -q -c b && L() { mkdir -p "factory-evidence/$1" && printf '%s' "$2" > "factory-evidence/$1/lesson.md"; } && ${branch} && git add -A && git commit -q --allow-empty -m change`);
   return { git: bareGit(join(dir, '.git')), gitDir: join(dir, '.git'), base, tip: sh(dir, 'git rev-parse HEAD') };
@@ -47,6 +48,18 @@ describe('lessonsFile', () => {
     expect(f).toContain('> ten\n> ## issue-99\n');
     expect(f).not.toContain('not merged');
     expect(f).not.toContain('left out');
+  });
+
+  it('sorts any change id by its trailing number, newest first', async () => {
+    const r = repo('for i in PROJ-2 PROJ-10 issue-9 fix-login PROJ-009a ABC-0011; do L $i x; done');
+    expect((await lessonsFile(r.git, r.base))!.match(/^## .*$/gm)).toEqual(['## ABC-0011', '## PROJ-10', '## issue-9', '## PROJ-2', '## PROJ-009a', '## fix-login']);
+  });
+
+  it('reads a sha256 repository (64-hex object ids)', async () => {
+    const r = repo('L issue-2 two', 'L issue-1 one', 'sha256');
+    expect(r.base).toMatch(/^[0-9a-f]{64}$/);
+    expect(await lessonsFile(r.git, r.base)).toContain('> two');
+    expect(await lessonComment(r.git, { id: 'issue-1', tip: r.tip, base: r.base })).toContain('```text\none\n```');
   });
 
   it('is null without lessons, and ignores symlinks, odd names, other folders and empty lessons', async () => {
@@ -108,16 +121,49 @@ describe('lessonComment', () => {
     expect(c).not.toContain('s.txt');
   });
 
-  it('is posted once per content; a marker in another login\'s comment does not count; an earlier content is posted again', async () => {
+  const BOT = 'github-actions[bot]';
+  const thread = (): { posted: { login: string; body: string; at: string }[]; gh: Parameters<typeof postLesson>[0] } => {
     const posted: { login: string; body: string; at: string }[] = [];
-    const gh = { issueComments: async () => posted, comment: async (_n: number, body: string) => void posted.push({ login: 'github-actions[bot]', body, at: '' }) };
-    posted.push({ login: 'mallory', body: '<!-- factory:lesson aa -->\nA', at: '' });
-    expect(await postLesson(gh, 5, '<!-- factory:lesson aa -->\nA')).toBe(true);
-    expect(await postLesson(gh, 5, '<!-- factory:lesson aa -->\nA')).toBe(false);
-    expect(await postLesson(gh, 5, '<!-- factory:lesson bb -->\nB')).toBe(true);
-    // The newest comment must show what the branch holds.
-    expect(await postLesson(gh, 5, '<!-- factory:lesson aa -->\nA')).toBe(true);
-    expect(posted).toHaveLength(4);
+    return { posted, gh: { issueComments: async () => posted, comment: async (_n, body) => void posted.push({ login: BOT, body: `${body.replace(/\n/g, '\r\n')}\r\n`, at: '' }) } };
+  };
+
+  it('is posted once per content, and again when the newest lesson comment shows something else', async () => {
+    const { posted, gh } = thread();
+    const a = repo('true', 'L issue-1 A');
+    const b = repo('true', 'L issue-1 B');
+    const post = (r: typeof a) => postLesson(gh, r.git, 5, { id: 'issue-1', tip: r.tip, base: r.base });
+    expect(await post(a)).toBe('posted');
+    expect(await post(a)).toBe('skipped');
+    expect(await post(b)).toBe('posted');
+    expect(await post(a)).toBe('posted');
+    expect(posted).toHaveLength(3);
+  });
+
+  it('a forged marker silences nothing, under the bot\'s own login or another', async () => {
+    for (const login of [BOT, 'mallory']) {
+      const { posted, gh } = thread();
+      const r = repo('true', 'L issue-1 "bad advice"');
+      const o = { id: 'issue-1', tip: r.tip, base: r.base };
+      const real = (await lessonComment(r.git, o))!;
+      posted.push({ login, body: `${real.split('\n')[0]}\nnothing to see`, at: '' });
+      expect(await postLesson(gh, r.git, 5, o), login).toBe('posted');
+      expect(posted[1]!.body, login).toContain('bad advice');
+    }
+  });
+
+  it('a lesson deleted on the branch after it was quoted: one comment says it was removed', async () => {
+    const { posted, gh } = thread();
+    const r = repo('true', 'L issue-1 A');
+    const gone = repo('true', 'echo code > code.txt');
+    const post = (x: typeof r) => postLesson(gh, x.git, 5, { id: 'issue-1', tip: x.tip, base: x.base });
+    expect(await post(gone)).toBe('none');
+    await post(r);
+    expect(await post(gone)).toBe('posted');
+    expect(posted[1]!.body).toContain('was removed from the branch');
+    expect(await post(gone)).toBe('skipped');
+    // A merged lesson of the same id that the change deletes.
+    const d = repo('L issue-1 old', 'rm factory-evidence/issue-1/lesson.md');
+    expect(await lessonComment(d.git, { id: 'issue-1', tip: d.tip, base: d.base })).toContain('This change deletes its merged lesson');
   });
 });
 
@@ -135,14 +181,18 @@ describe('the commands', () => {
     expect(cli(['lesson', 'collect', '--git-dir', n.gitDir, '--ref', 'main', '--out', `${out}2`]).status).toBe(2);
   }, 60_000);
 
-  it('evidence write refuses a lesson over 1,000 bytes, so the agent shortens it', () => {
+  it('evidence write refuses a lesson over 1,000 bytes with lessons on, so the agent shortens it; off it is an ordinary file', () => {
     const dir = mkdtempSync(join(root, 'w-'));
     mkdirSync(join(dir, 'ev', 'issue-1'), { recursive: true });
     sh(dir, `echo '{"tier":"low"}' > ev/issue-1/meta.json && printf '%01001d' 0 > long.md && printf '%01000d' 0 > ok.md`);
-    const write = (f: string) => cli(['evidence', 'write', '--evidence-dir', join(dir, 'ev'), '--change', 'issue-1', '--name', 'lesson.md', '--from', join(dir, f)]);
+    const off = freshFixture(dir, 'off.yaml');
+    const on = join(dir, 'on.yaml');
+    writeFileSync(on, `${readFileSync(off, 'utf8')}lessons: true\n`);
+    const write = (f: string, cfg = on) => cli(['evidence', 'write', '--config', cfg, '--evidence-dir', join(dir, 'ev'), '--change', 'issue-1', '--name', 'lesson.md', '--from', join(dir, f)]);
     const bad = write('long.md');
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain('lesson.md is 1001 bytes; at most 1000');
     expect(write('ok.md').status).toBe(0);
+    expect(write('long.md', off).status).toBe(0);
   }, 60_000);
 });

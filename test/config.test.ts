@@ -295,6 +295,14 @@ describe('jira config', () => {
   });
 });
 
+describe('lessons config', () => {
+  it('is off by default and takes a boolean only', () => {
+    expect(loadConfig(writeVariant(() => undefined)).lessons).toBe(false);
+    expect(loadConfig(writeVariant((o) => { o.lessons = true; })).lessons).toBe(true);
+    expect(() => loadConfig(writeVariant((o) => { o.lessons = 'yes'; }))).toThrow(/lessons/);
+  });
+});
+
 describe('aiReview config', () => {
   const withAi = (ai: Obj, mutate?: (o: Obj) => void) =>
     loadConfig(writeVariant((o) => { o.aiReview = ai; mutate?.(o); }));

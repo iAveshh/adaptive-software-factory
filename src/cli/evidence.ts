@@ -74,7 +74,7 @@ export async function evidenceWrite(argv: string[]): Promise<number> {
     if (problems.length > 0) throw new Blocked(`${name} does not meet the documentation standard`, problems.map((p) => `${name}: ${p}`));
   }
   const size = Buffer.byteLength(content);
-  if (name === LESSON_FILE && size > LESSON_CAP) throw new Blocked(`${name} is ${size} bytes; at most ${LESSON_CAP}: shorten it`, [`${name} is ${size} bytes; at most ${LESSON_CAP}: shorten it`]);
+  if (name === LESSON_FILE && size > LESSON_CAP && config(v).lessons) throw new Blocked(`${name} is ${size} bytes; at most ${LESSON_CAP}: shorten it`, [`${name} is ${size} bytes; at most ${LESSON_CAP}: shorten it`]);
   const path = writeEvidence(folder, name, content, secretValuesFrom());
   process.stdout.write(path + '\n');
   return 0;
