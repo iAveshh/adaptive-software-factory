@@ -148,6 +148,10 @@ The status app has not been tried in Claude Desktop chat or VS Code. The full li
 
 A production alert that opens a ticket; deploys after merge behind feature flags; Phases 2 and 3.
 
+### Proposed, not yet approved
+
+A benchmark against comparable systems (2026-12-19) found the factory strong on control and weak on proof of quality. Three of its recommendations and two smaller points found in the code are in the plan under "Next: proof of quality" (Q1 to Q5): a fixed set of test tickets with hidden checks, test-integrity facts, the client's CI inside the loop, a permission check on the label that starts a run, and the missing Copilot run limits. None is designed or approved. The full write-up is linked there.
+
 ### Suggested order
 
 1. Correct `README.md` (small).
