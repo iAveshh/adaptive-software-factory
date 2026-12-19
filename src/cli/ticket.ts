@@ -21,7 +21,7 @@ import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { GhCliClient } from '../github/client.js';
 import { blockedStop, featureContext, postOnce } from '../github/relations.js';
-import { changedComment, changeSummary, deliveredStop, LOGIN_RE, parseSnapshot, PEOPLE_MAX, readTicket, requesters, snapshotRecord, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
+import { changedComment, changeSummary, deliveredStop, LOGIN_RE, recordStartedBy, parseSnapshot, PEOPLE_MAX, readTicket, requesters, snapshotRecord, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
 import { approverCheck } from '../github/client.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
 import { GATE_KINDS, gateInputProblems, postGate, type GateInput, type GateKind } from '../github/gate.js';
@@ -29,6 +29,15 @@ import { spawnRunner } from './runner.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
 import { JiraError, jiraClient } from '../jira/client.js';
 import { jiraFromEnv, postJiraOnce, readJiraTicket } from '../jira/ticket.js';
+
+/** ticket.md of the change as checked out (a record trusted steps persist), or null. */
+function readRecord(root: string): string | null {
+  try {
+    return readFileSync(join(root, 'ticket.md'), 'utf8').slice(0, 1 << 20);
+  } catch {
+    return null;
+  }
+}
 
 const warn = (m: string): void => {
   process.stderr.write(`::warning::${m}\n`);
@@ -113,32 +122,42 @@ export async function ticketBuild(argv: string[]): Promise<number> {
   })();
   const jiraKey = cfgJira?.jira?.tickets === true ? cfgJira.jira.projectKey : undefined;
   if (cfgJira !== null && isJiraChange(id, jiraKey)) {
-    const jira = jiraFromEnv(cfgJira, process.env, jiraClient);
     // A Jira ticket that cannot be read starts nothing: no agent runs on a change whose ticket is unknown.
     const unread = (why: string): void => {
       warn(`ticket ${id} could not be read: ${why}; the agent is not run`);
       if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], 'FACTORY_TICKET_STOP=ticket\n', { mode: 0o600 });
     };
-    if (jira === null) unread('JIRA_API_TOKEN or jira.email is not set');
-    else {
-      try {
+    try {
+      const jira = jiraFromEnv(cfgJira, process.env, jiraClient);
+      if (jira === null) unread('JIRA_API_TOKEN or jira.email is not set');
+      else {
         const t = await readJiraTicket(jira, cfgJira, id, (l) => gh.permission(l), warn);
-        parts = t.parts;
-        // A person's dispatch: GitHub required write access to dispatch; the actor is checked again like any requester.
-        const actor = typeof v['actor'] === 'string' && LOGIN_RE.test(v['actor']) && (await approverCheck((l) => gh.permission(l))(v['actor']).catch(() => false)) ? [v['actor']] : [];
-        const people = [...actor, ...t.requesters.filter((r) => !actor.some((a) => a.toLowerCase() === r.toLowerCase()))].slice(0, PEOPLE_MAX);
-        const env: string[] = [`FACTORY_TICKET_SIG=${t.snapshot.sig}`, `FACTORY_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`, `FACTORY_REQUESTERS=${people.join(' ')}`];
-        if (t.stop !== null) {
-          env.push('FACTORY_TICKET_STOP=ticket');
-          await postJiraOnce(jira, id, t.stop.text).catch(() => warn(`the stop comment could not be posted on ${id}`));
+        if (t.stop?.kind === 'unmarked') {
+          // Not marked: a log line only, nothing written to the ticket.
           process.stderr.write(`::notice::${t.stop.text}\n`);
+          if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], 'FACTORY_TICKET_STOP=ticket\n', { mode: 0o600 });
+        } else {
+          parts = t.parts;
+          // The starter: a person's dispatch (GitHub required write access; checked again like any requester), kept in
+          // ticket.md as "Started by" so later runs mention them too.
+          const isPerson = approverCheck((l) => gh.permission(l));
+          const named = typeof v['actor'] === 'string' && LOGIN_RE.test(v['actor']) ? v['actor'] : recordStartedBy(readRecord(folderFor(v).root));
+          const starter = named !== null && (await isPerson(named).catch(() => false)) ? named : null;
+          if (starter !== null) t.snapshot.startedBy = starter;
+          const people = [...(starter === null ? [] : [starter]), ...t.requesters.filter((r) => r.toLowerCase() !== starter?.toLowerCase())].slice(0, PEOPLE_MAX);
+          const env: string[] = [`FACTORY_TICKET_SIG=${t.snapshot.sig}`, `FACTORY_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`, `FACTORY_REQUESTERS=${people.join(' ')}`];
+          if (t.stop !== null) {
+            env.push('FACTORY_TICKET_STOP=ticket');
+            await postJiraOnce(jira, id, t.stop.text).catch(() => warn(`the stop comment could not be posted on ${id}`));
+            process.stderr.write(`::notice::${t.stop.text}\n`);
+          }
+          if (typeof v['snapshot-out'] === 'string') writeFileSync(v['snapshot-out'], JSON.stringify(t.snapshot), { mode: 0o600 });
+          if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], env.join('\n') + '\n', { mode: 0o600 });
         }
-        if (typeof v['snapshot-out'] === 'string') writeFileSync(v['snapshot-out'], JSON.stringify(t.snapshot), { mode: 0o600 });
-        if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], env.join('\n') + '\n', { mode: 0o600 });
-      } catch (e) {
-        parts = null;
-        unread(e instanceof JiraError ? e.message : 'unexpected error');
       }
+    } catch (e) {
+      parts = null;
+      unread(e instanceof JiraError ? e.message : 'unexpected error');
     }
   }
   // A change without an issue (or whose issue cannot be read): the pull request's title and author only, never its body
@@ -176,7 +195,7 @@ export async function ticketSnapshot(argv: string[]): Promise<number> {
   const s = snapshotFrom(v);
   if (s === null || s.sig !== sig) throw new Blocked('the ticket snapshot is unreadable or does not match its signature; no ticket.md written');
   writeEvidence(folder, 'ticket.md', snapshotRecord(s), secretValuesFrom());
-  process.stdout.write(`ticket.md written (issue #${s.number})\n`);
+  process.stdout.write(`ticket.md written (${s.key === undefined ? `issue #${s.number}` : s.key})\n`);
   return 0;
 }
 

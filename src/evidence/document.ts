@@ -81,11 +81,11 @@ export function specTitle(text: string): { title: string; jiraId: string | null 
 /** Problems with a spec or pr.md (empty when it is well-formed). */
 /**
  * The checker's Jira options for a change: the project key, and for a Jira change (its id is a Jira key of the project)
- * that exact id, which the spec title must then carry.
+ * that exact id, which the spec title must then carry (only with jira.tickets on: `tickets`).
  */
-export function docOpts(jiraKey: string | undefined, changeId: string): { jiraKey?: string; jiraId?: string } {
+export function docOpts(jiraKey: string | undefined, changeId: string, tickets = false): { jiraKey?: string; jiraId?: string } {
   if (jiraKey === undefined) return {};
-  return isJiraChange(changeId, jiraKey) ? { jiraKey, jiraId: changeId } : { jiraKey };
+  return tickets && isJiraChange(changeId, jiraKey) ? { jiraKey, jiraId: changeId } : { jiraKey };
 }
 
 export function checkDocument(kind: DocKind, text: string, opts: { jiraKey?: string; jiraId?: string } = {}): string[] {

@@ -165,7 +165,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
       id: 'ticket', name: 'Fetch ticket text to a file', if: SKIP_GUARD,
       // jira.tickets: the Jira token reaches this step (before any repository code) and the jira-report job only.
       env: { ...EVENT_ENV, FACTORY_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', ...(jiraKey === undefined ? {} : { [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}` }) },
-      run: jiraKey === undefined ? TICKET_SCRIPT : ticketScript(true),
+      run: jiraKey === undefined ? TICKET_SCRIPT : ticketScript(jiraKey),
     },
   ];
   if (withStale) {

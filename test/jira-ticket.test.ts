@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
-import { changedComment, changeSummary, parseSnapshot, snapshotRecord, ticketFile, TICKET_HEADER, DESCRIPTION_LINE, ticketSig } from '../src/github/ticket.js';
+import { changedComment, changeSummary, parseSnapshot, recordHasParent, recordStartedBy, snapshotRecord, ticketFile, TICKET_HEADER, DESCRIPTION_LINE, ticketSig } from '../src/github/ticket.js';
 import { jiraClient } from '../src/jira/client.js';
 import { jiraFromEnv, missingSections, postJiraOnce, readJiraTicket } from '../src/jira/ticket.js';
 import { fakeJira, jiraIssueBody } from './helpers/fake-jira.js';
@@ -56,8 +56,12 @@ describe('Jira ticket', () => {
   });
 
   it('stops without the factory label, or without Problem and Desired outcome', async () => {
-    const a = await readJiraTicket(setup({ labels: ['other'] }).client, cfg(), 'ABC-12', writers([]));
+    const un = setup({ labels: ['other'], comments: [comment('1', 'acc-w', 'x', '2026-12-19T09:00:00.000+0000')] });
+    const a = await readJiraTicket(un.client, cfg({ 'acc-w': 'writer' }), 'ABC-12', writers(['writer']));
     expect(a.stop?.kind).toBe('unmarked');
+    // Nothing more is read for an unmarked ticket, and no ticket text is kept.
+    expect(un.calls.map((c) => c.url)).toEqual([expect.stringContaining('/issue/ABC-12?fields=')]);
+    expect(a.parts.issue).toBeNull();
     const b = await readJiraTicket(setup({ description: doc(['Problem', 'x']) }).client, cfg(), 'ABC-12', writers([]));
     expect(b.stop).toEqual({ kind: 'sections', text: expect.stringContaining('"Desired outcome" heading') });
     expect(b.stop!.text).not.toContain('x');
@@ -88,6 +92,29 @@ describe('Jira ticket', () => {
     const edited = { ...t.snapshot, body: `${t.snapshot.body}\nmore`, sig: ticketSig(t.snapshot.title, `${t.snapshot.body}\nmore`) };
     expect(changeSummary(rec, edited)).toBe('its description changed');
     expect(changedComment(edited, 'its description changed', false)).toContain('The ticket ABC-12 changed');
+  });
+
+  it('the starter is kept in the record and read back; the parent line stays where recordHasParent reads it', async () => {
+    const t = await readJiraTicket(setup().client, cfg(), 'ABC-12', writers([]));
+    const withStarter = { ...t.snapshot, startedBy: 'amy' };
+    expect(parseSnapshot(JSON.stringify(withStarter))).toEqual(withStarter);
+    expect(parseSnapshot(JSON.stringify({ ...t.snapshot, startedBy: '-bad-' }))).toBeNull();
+    const rec = snapshotRecord(withStarter);
+    expect(recordStartedBy(rec)).toBe('amy');
+    expect(recordStartedBy(snapshotRecord(t.snapshot))).toBeNull();
+    // A "Started by" line in the ticket's own text (below Title:) is never read.
+    expect(recordStartedBy(snapshotRecord({ ...t.snapshot, body: 'Started by: mallory' }))).toBeNull();
+    const parent = { number: 3, title: 'p', body: 'q' };
+    const both = { ...withStarter, parent, sig: ticketSig(t.snapshot.title, t.snapshot.body, parent) };
+    expect(recordHasParent(snapshotRecord(both))).toBe(true);
+  });
+
+  it('counts only comments the cap cut as left out', async () => {
+    const many = Array.from({ length: 25 }, (_, i) => comment(String(i), 'acc-w', `c${i}`, `2026-12-19T09:${String(i).padStart(2, '0')}:00.000+0000`));
+    const t = await readJiraTicket(setup({ comments: [...many, comment('x', 'acc-u', 'unmapped', '2026-12-19T10:00:00.000+0000')] }).client, cfg({ 'acc-w': 'writer' }), 'ABC-12', writers(['writer']));
+    expect(t.parts.comments).toHaveLength(20);
+    expect(t.parts.commentsLeft).toBe(5);
+    expect(t.parts.comments[19]!.body).toBe('c24');
   });
 
   it('an old snapshot without a key still parses; a key that does not match the number is refused', () => {

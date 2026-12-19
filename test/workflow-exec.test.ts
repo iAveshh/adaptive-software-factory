@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -146,6 +146,7 @@ case "$*" in
   "api repos/"*"/comments"*) echo "\${COMMENTS_JSON:-[[]]}" ;;
   "api repos/"*"/permission") echo '{"permission":"write"}' ;;
   *".head.repo.full_name"*) if [ -n "\${GATE_FAIL:-}" ]; then exit 1; fi; echo "\${GATE_INFO-o/r factory/issue-1}" ;;
+  "api repos/"*"/pulls?state=all"*) echo "\${JIRA_PRS:-0}" ;;
   "api repos/"*/pulls/[0-9]*) echo '{"user":{"login":"'"\${PR_AUTHOR:-someone}"'"}}' ;;
   "pr diff"*) echo "" ;;
   *"--json comments"*) echo "\${COMMENTS_N:-Title: t}" ;;
@@ -1801,5 +1802,85 @@ describe('jira.tickets: a person dispatches a Jira key', () => {
       expect(env, change).not.toContain('FACTORY_JIRA_START');
       expect(logOf(s)).not.toContain('AGENT');
     }
+  });
+});
+
+describe('jira.tickets: the ticket step', () => {
+  const base = parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj;
+  const wfJira = parse(renderWorkflow(factoryConfigSchema.parse({ ...base, jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } }), getAdapter('claude-code'))) as Obj;
+  const ticketRun = (wfJira['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'ticket')!['run'] as string;
+
+  /** Runs the ticket step with a stand-in node whose `ticket build` writes $FAKE_ENV to --env-out (or fails with FAKE_FAIL). */
+  function ticketStep(change: string, over: NodeJS.ProcessEnv = {}): { env: string; log: string; args: string } {
+    const dir = mkdtempSync(join(root, 'jira-ticket-'));
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    const node = join(bin, 'node');
+    writeFileSync(node, `#!/bin/bash
+printf '%s\\n' "$@" > "$DIR/args"
+[ -z "\${FAKE_FAIL:-}" ] || exit 3
+a=("$@"); for i in "\${!a[@]}"; do [ "\${a[$i]}" = --env-out ] && printf '%b' "\${FAKE_ENV:-}" > "\${a[$((i + 1))]}"; done
+exit 0
+`);
+    const gh = join(bin, 'gh');
+    writeFileSync(gh, '#!/bin/bash\necho "gh $*" >> "$DIR/log"\n');
+    chmodSync(node, 0o755);
+    chmodSync(gh, 0o755);
+    const git = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    const sums = execFileSync('bash', ['-c', `sha256sum -- "${gh}" "${git}" "${node}" | cut -d' ' -f1 | tr '\\n' ' '`], { encoding: 'utf8' });
+    writeFileSync(join(dir, 'log'), '');
+    writeFileSync(join(dir, 'ghenv'), '');
+    const r = spawnSync('bash', ['-c', ticketRun], {
+      cwd: dir, encoding: 'utf8',
+      env: {
+        PATH: `${bin}:/usr/bin:/bin`, DIR: dir, RUNNER_TEMP: dir, GITHUB_ENV: join(dir, 'ghenv'), GITHUB_REPOSITORY: 'o/r', FACTORY_CHANGE_ID: change, FACTORY_TICKET: join(dir, 'ticket.md'),
+        FACTORY_GH: gh, FACTORY_GIT: git, FACTORY_NODE: node, FACTORY_TRUSTED_PATH: `${bin}:/usr/bin:/bin`, FACTORY_TOOL_SUMS: sums, DEFAULT_BRANCH: 'main', EVENT_NAME: 'issues', ...over,
+      },
+    });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+    return { env: readFileSync(join(dir, 'ghenv'), 'utf8'), log: readFileSync(join(dir, 'log'), 'utf8'), args: existsSync(join(dir, 'args')) ? readFileSync(join(dir, 'args'), 'utf8') : '' };
+  }
+  const SIG = `FACTORY_TICKET_SIG=${'a'.repeat(64)}`;
+
+  it('reads with the trusted config, passes a dispatch actor, and lets a signed ticket run', () => {
+    const t = ticketStep('ABC-12', { FAKE_ENV: `${SIG}\\nFACTORY_REQUESTERS=amy\\n`, EVENT_NAME: 'workflow_dispatch', GITHUB_ACTOR: 'amy' });
+    expect(t.args).toContain('--config');
+    expect(t.args).toMatch(/--config\n.*\/factory\.yaml\n/);
+    expect(t.args).toContain('--actor\namy\n');
+    expect(t.env).toContain(SIG);
+    expect(t.env).not.toContain('FACTORY_SKIP=1');
+  });
+
+  it('a Jira stop ends the run', () => {
+    const t = ticketStep('ABC-12', { FAKE_ENV: `${SIG}\\nFACTORY_TICKET_STOP=ticket\\n` });
+    expect(t.env).toContain('FACTORY_TICKET_STOP=ticket');
+    expect(t.env).toContain('FACTORY_SKIP=1');
+  });
+
+  it('fails closed: no signature (the CLI failed or wrote nothing) ends a Jira change, with a PR comment when there is one', () => {
+    expect(ticketStep('ABC-12', { FAKE_FAIL: '1' }).env).toContain('FACTORY_SKIP=1');
+    const t = ticketStep('ABC-12', { FAKE_ENV: 'FACTORY_REQUESTERS=amy\\n', FACTORY_PR: '42' });
+    expect(t.env).toContain('FACTORY_SKIP=1');
+    expect(t.log).toContain('gh pr comment 42');
+    // An issue change in the same repository is not touched by the Jira rule.
+    expect(ticketStep('issue-3', { FAKE_FAIL: '1' }).env).not.toContain('FACTORY_SKIP=1');
+  });
+});
+
+describe('jira.tickets: a delivered ticket is not run again', () => {
+  const JIRA_YAML = (fresh: string): string => `${fresh}\njira:\n  projectKey: ABC\n  tickets: true\n  email: f@acme.example\n  site: acme.atlassian.net\n`;
+  const base = parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj;
+  const wfJira = parse(renderWorkflow(factoryConfigSchema.parse({ ...base, jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } }), getAdapter('claude-code'))) as Obj;
+  const dispatch = (change: string, over: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: change, ISSUE_NUMBER: '', STAGES: 'await-spec-approval', ...over });
+
+  it('evidence on the default branch, or an earlier pull request, stops the dispatch', () => {
+    const e = scenario('jira-delivered', 'fake', 'echo AGENT >> "$LOG"', dispatch('ABC-12'), { wf: wfJira, yaml: JIRA_YAML, setup: 'mkdir -p factory-evidence/ABC-12 && echo x > factory-evidence/ABC-12/spec.md && git add -A && git commit -qm d && git push -q origin main' });
+    expect(e.run('run')).toBe(0);
+    expect(readFileSync(e.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_SKIP=1');
+    expect(readFileSync(join(e.dir, 'resolve.out'), 'utf8')).toContain('already delivered');
+    const p = scenario('jira-had-pr', 'fake', 'echo AGENT >> "$LOG"', dispatch('ABC-12', { JIRA_PRS: '1' }), { wf: wfJira, yaml: JIRA_YAML });
+    expect(p.run('run')).toBe(0);
+    expect(readFileSync(p.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_SKIP=1');
+    expect(readFileSync(join(p.dir, 'resolve.out'), 'utf8')).toContain('already had a pull request');
   });
 });

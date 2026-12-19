@@ -81,6 +81,20 @@ export interface TicketSnapshot {
   parent?: SnapshotParent;
   /** A Jira ticket's key (`number` is then its number part). Not part of the signature. */
   key?: string;
+  /** Jira: the login whose dispatch started the change (permission-checked), kept in ticket.md for later runs. Not signed. */
+  startedBy?: string;
+}
+
+/** The "Started by" line of a ticket.md record (the head above "Title:"), or null. */
+export function recordStartedBy(record: string | null): string | null {
+  if (record === null) return null;
+  const lines = record.split('\n');
+  const t = lines.findIndex((l) => l.startsWith('Title: '));
+  for (const l of lines.slice(0, t < 0 ? 0 : t)) {
+    const m = /^Started by: ([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))$/.exec(l);
+    if (m) return m[1]!;
+  }
+  return null;
 }
 
 /** A Jira key as the snapshot carries it (the project key rule of the config, a number without a leading zero). */
@@ -103,7 +117,8 @@ export function parseSnapshot(text: string): TicketSnapshot | null {
     return null;
   }
   if (typeof o !== 'object' || o === null) return null;
-  const { number, title, body, author, updatedAt, sig, parent, key } = o;
+  const { number, title, body, author, updatedAt, sig, parent, key, startedBy } = o;
+  if (startedBy !== undefined && (typeof startedBy !== 'string' || !LOGIN_RE.test(startedBy))) return null;
   if (key !== undefined && (typeof key !== 'string' || !SNAPSHOT_KEY_RE.test(key) || Number(key.slice(key.lastIndexOf('-') + 1)) !== number)) return null;
   if (typeof number !== 'number' || !Number.isSafeInteger(number) || number <= 0) return null;
   if (typeof title !== 'string' || typeof body !== 'string' || typeof author !== 'string' || typeof updatedAt !== 'string' || typeof sig !== 'string') return null;
@@ -114,7 +129,7 @@ export function parseSnapshot(text: string): TicketSnapshot | null {
     p = { number: q['number'], title: q['title'], body: q['body'] };
   }
   if (Number.isNaN(Date.parse(updatedAt)) || sig !== ticketSig(title, body, p)) return null;
-  return { number, title, body, author, updatedAt, sig, ...(p === null ? {} : { parent: p }), ...(key === undefined ? {} : { key: key as string }) };
+  return { number, title, body, author, updatedAt, sig, ...(p === null ? {} : { parent: p }), ...(key === undefined ? {} : { key: key as string }), ...(startedBy === undefined ? {} : { startedBy: startedBy as string }) };
 }
 
 /**
@@ -129,6 +144,8 @@ export function snapshotRecord(s: TicketSnapshot): string {
     `Signature (sha256 of title and body): ${s.sig}`,
     `Title sha256: ${sha(lf(s.title))}`,
     `Body sha256: ${sha(lf(s.body))}`,
+    // Before the parent line: recordHasParent reads the line two above "Title:".
+    ...(s.startedBy === undefined ? [] : [`Started by: ${s.startedBy}`]),
     ...(s.parent === undefined ? [] : [`Parent sha256: ${sha(`${lf(s.parent.title)}\n${lf(s.parent.body)}`)}`]),
     '',
     `Title: ${s.title}`,

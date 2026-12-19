@@ -168,7 +168,7 @@ export function buildPrText(o: {
   const tier = typeof meta?.['tier'] === 'string' && /^(low|medium|high)$/.test(meta['tier']) ? meta['tier'] : 'unknown';
   const issue = issueNumberOf(o.id)?.toString() ?? null;
   // A Jira change's id is its Jira key: the facts line comes from the id, never from agent-written text.
-  const jira = isJiraChange(o.id, o.config.jira?.projectKey) ? o.id : jiraId(read('spec.md'), o.config.jira?.projectKey);
+  const jira = o.config.jira?.tickets === true && isJiraChange(o.id, o.config.jira.projectKey) ? o.id : jiraId(read('spec.md'), o.config.jira?.projectKey);
   const tr = json(read('test-result.json'));
   const codes = Array.isArray(tr?.['exitCodes']) && tr['exitCodes'].length === 2 && tr['exitCodes'].every((c) => Number.isInteger(c)) ? (tr['exitCodes'] as number[]) : null;
   const flaky = tr?.['flaky'] === true && codes !== null ? ` (flaky: the first run exited ${codes[0]}, the retry ${codes[1]})` : '';

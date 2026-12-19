@@ -69,7 +69,7 @@ export async function evidenceWrite(argv: string[]): Promise<number> {
   // The documentation standard (changes opened under it only): refuse a malformed spec or pull-request description.
   if ((name === 'spec.md' || name === 'pr.md') && folderDocStandard(folder) === 1) {
     const jiraKey = name === 'spec.md' ? config(v).jira?.projectKey : undefined;
-    const problems = checkDocument(name === 'spec.md' ? 'spec' : 'pr', content, docOpts(jiraKey, folder.changeId));
+    const problems = checkDocument(name === 'spec.md' ? 'spec' : 'pr', content, docOpts(jiraKey, folder.changeId, config(v).jira?.tickets === true));
     if (problems.length > 0) throw new Blocked(`${name} does not meet the documentation standard`, problems.map((p) => `${name}: ${p}`));
   }
   const path = writeEvidence(folder, name, content, secretValuesFrom());
@@ -84,7 +84,7 @@ export async function evidenceVerify(argv: string[]): Promise<number> {
   const tier = tierFromMeta(folder);
   const ex = v['exclude'];
   if (ex !== undefined && ex !== 'deploy.json') throw new UsageError('--exclude only accepts deploy.json');
-  const r = verifyEvidence(folder, tier, requiredGates(cfg, tier), { ...(ex ? { exclude: ['deploy.json'] } : {}), jiraKey: cfg.jira?.projectKey });
+  const r = verifyEvidence(folder, tier, requiredGates(cfg, tier), { ...(ex ? { exclude: ['deploy.json'] } : {}), jiraKey: cfg.jira?.projectKey, jiraTickets: cfg.jira?.tickets === true });
   if (!r.complete) throw new Blocked('evidence incomplete', r.missing);
   process.stdout.write('complete\n');
   return 0;

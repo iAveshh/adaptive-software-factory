@@ -179,7 +179,7 @@ export function jiraClient(o: JiraClientOptions): JiraClient {
       };
     },
     async comments(key) {
-      const r = obj(await call('GET', `/issue/${checkKey(key)}/comment?maxResults=${COMMENTS_MAX}&orderBy=created`));
+      const r = obj(await call('GET', `/issue/${checkKey(key)}/comment?maxResults=${COMMENTS_MAX}&orderBy=-created`));
       const list = Array.isArray(r['comments']) ? (r['comments'] as unknown[]).map(obj) : [];
       return list.map((c) => ({ id: s(c['id']), author: user(c['author']), body: c['body'] ?? null, created: s(c['created']) }));
     },

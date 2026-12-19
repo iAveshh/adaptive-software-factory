@@ -325,6 +325,11 @@ describe('jira config', () => {
     expect(jira({ ...tickets, people: { abc: '-bad-' } })).toThrow(ConfigError);
     expect(jira({ ...tickets, blocksLinkType: '' })).toThrow(ConfigError);
     expect(() => loadConfig(writeVariant((o) => { o.jira = tickets; sub(o, 'deploy').secrets = ['JIRA_API_TOKEN']; }))).toThrow(/never sees the Jira token/);
+    // Nor an agent's endpoint key: the harness step would get the Jira token.
+    expect(() => loadConfig(writeVariant((o) => {
+      o.jira = tickets; delete o.harness;
+      o.agents = [{ harness: 'copilot', auth: 'openai-compatible', version: '1.2.3', model: 'm', baseUrl: 'https://llm.example/v1', secret: 'JIRA_API_TOKEN' }];
+    }))).toThrow(/Jira token of the trusted ticket step/);
   });
 });
 

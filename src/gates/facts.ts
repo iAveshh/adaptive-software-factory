@@ -21,12 +21,12 @@ function nonBlank(path: string): boolean {
  * A non-blank spec.md; for a change opened under the documentation standard (meta.json docStandard: 1) it must also
  * be well-formed (with the Jira id in its title when the trusted config sets jira.projectKey).
  */
-function specDrafted(folder: EvidenceFolder, jiraKey: string | undefined): boolean {
+function specDrafted(folder: EvidenceFolder, jiraKey: string | undefined, tickets = false): boolean {
   const path = join(folder.root, 'spec.md');
   if (!nonBlank(path)) return false;
   if (folderDocStandard(folder) === 0) return true;
   try {
-    return checkDocument('spec', readFileSync(path, 'utf8'), docOpts(jiraKey, folder.changeId)).length === 0;
+    return checkDocument('spec', readFileSync(path, 'utf8'), docOpts(jiraKey, folder.changeId, tickets)).length === 0;
   } catch {
     return false;
   }
@@ -141,13 +141,13 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
   }
   const jiraKey = o.config.jira?.projectKey;
   const facts: RunFacts = {
-    specDrafted: specDrafted(o.folder, jiraKey),
+    specDrafted: specDrafted(o.folder, jiraKey, o.config.jira?.tickets === true),
     planDrafted: nonBlank(p('plan.md')),
     built: nonBlank(p('test-output.txt')),
     // codeVerified (workflow, trusted): the newest Factory-Verified-Code trailer on the remote branch equals the
     // CODE SIG of its tip, i.e. this exact code passed a trusted verify-stage test run. Evidence files alone never
     // suffice: without the flag, verified is false (fail closed).
-    verified: verifyEvidence(o.folder, o.tier, requiredGates(o.config, o.tier), { exclude: ['deploy.json'], jiraKey }).complete && o.codeVerified,
+    verified: verifyEvidence(o.folder, o.tier, requiredGates(o.config, o.tier), { exclude: ['deploy.json'], jiraKey, jiraTickets: o.config.jira?.tickets === true }).complete && o.codeVerified,
     deployed,
   };
   if (o.specUpdatedAt !== undefined) facts.specUpdatedAt = o.specUpdatedAt;

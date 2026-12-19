@@ -88,12 +88,13 @@ describe('checkDocument: markdown details', () => {
 describe('a Jira change (its id is a Jira key)', () => {
   const titled = (t: string) => GOOD_SPEC.replace('# Add a thing', t);
   it('the spec title carries exactly the change id', () => {
-    expect(docOpts('ABC', 'ABC-12')).toEqual({ jiraKey: 'ABC', jiraId: 'ABC-12' });
+    expect(docOpts('ABC', 'ABC-12', true)).toEqual({ jiraKey: 'ABC', jiraId: 'ABC-12' });
+    expect(docOpts('ABC', 'ABC-12')).toEqual({ jiraKey: 'ABC' });
     expect(docOpts('ABC', 'issue-3')).toEqual({ jiraKey: 'ABC' });
     expect(docOpts(undefined, 'ABC-12')).toEqual({});
-    expect(checkDocument('spec', titled('# Add a thing (ABC-12)'), docOpts('ABC', 'ABC-12'))).toEqual([]);
-    expect(checkDocument('spec', titled('# Add a thing (ABC-7)'), docOpts('ABC', 'ABC-12'))).toContain('spec title must carry the Jira id of this change, ABC-12, and no other');
-    expect(checkDocument('spec', titled('# Add a thing (ABC-12, ABC-7)'), docOpts('ABC', 'ABC-12'))).not.toEqual([]);
-    expect(checkDocument('spec', titled('# Add a thing'), docOpts('ABC', 'ABC-12'))).toContain('spec title needs a Jira id like ABC-123');
+    expect(checkDocument('spec', titled('# Add a thing (ABC-12)'), docOpts('ABC', 'ABC-12', true))).toEqual([]);
+    expect(checkDocument('spec', titled('# Add a thing (ABC-7)'), docOpts('ABC', 'ABC-12', true))).toContain('spec title must carry the Jira id of this change, ABC-12, and no other');
+    expect(checkDocument('spec', titled('# Add a thing (ABC-12, ABC-7)'), docOpts('ABC', 'ABC-12', true))).not.toEqual([]);
+    expect(checkDocument('spec', titled('# Add a thing'), docOpts('ABC', 'ABC-12', true))).toContain('spec title needs a Jira id like ABC-123');
   });
 });

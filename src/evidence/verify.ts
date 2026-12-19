@@ -44,7 +44,7 @@ export function verifyEvidence(
   folder: EvidenceFolder,
   tier: Tier,
   gates: Gate[],
-  opts?: { exclude?: string[]; jiraKey?: string | undefined },
+  opts?: { exclude?: string[]; jiraKey?: string | undefined; jiraTickets?: boolean },
 ): { complete: boolean; missing: string[] } {
   const exclude = new Set(opts?.exclude ?? []);
   for (const n of exclude) {
@@ -123,7 +123,7 @@ export function verifyEvidence(
         missing.add(name);
         continue;
       }
-      for (const p of checkDocument(kind, text, kind === 'spec' ? docOpts(jiraKey, folder.changeId) : jiraKey === undefined ? {} : { jiraKey })) missing.add(`${name} (${p})`);
+      for (const p of checkDocument(kind, text, kind === 'spec' ? docOpts(jiraKey, folder.changeId, opts?.jiraTickets === true) : jiraKey === undefined ? {} : { jiraKey })) missing.add(`${name} (${p})`);
     }
   }
 

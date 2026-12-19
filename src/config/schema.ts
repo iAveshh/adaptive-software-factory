@@ -281,6 +281,7 @@ export const factoryConfigSchema = z.strictObject({
   if (a.secret !== undefined && OTHER_SIGN_IN_SECRETS.includes(a.secret)) {
     at('secret', `${a.secret} is the secret of another sign-in; store the endpoint key under its own name such as LLM_API_KEY`);
   }
+  if (a.secret === JIRA_SECRET) at('secret', `${JIRA_SECRET} is the Jira token of the trusted ticket step; the agent never sees it`);
   keepOutOfDeploy(a);
 }).transform((c) => {
   // The refinement above guarantees that exactly one form is present, and a harness in agents or localHarnesses.

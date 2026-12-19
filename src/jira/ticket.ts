@@ -86,6 +86,10 @@ export function asIssueInfo(cfg: FactoryConfig, i: JiraIssue, text: string): Iss
  */
 export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: string, permission: (login: string) => Promise<string | null>, warn: (m: string) => void = () => undefined): Promise<JiraTicket> {
   const i = await jira.issue(key);
+  // Not marked for the factory: nothing more is read, and nothing is written to the ticket (any dispatcher could name it).
+  if (!i.labels.includes(FACTORY_LABEL)) {
+    return { parts: { issue: null, comments: [], commentsLeft: 0, refs: [] }, snapshot: { ...snapshotOf(asIssueInfo(cfg, i, '')), key }, requesters: [], stop: unmarkedStop(key) };
+  }
   const text = adfToText(i.description);
   const issue = asIssueInfo(cfg, i, text);
   let comments: IssueComment[] = [];
@@ -95,15 +99,17 @@ export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: 
       const isPerson = approverCheck(permission);
       const all = await jira.comments(key);
       const kept: IssueComment[] = [];
+      let eligible = 0;
       for (const c of [...all].sort((a, b) => Date.parse(b.created) - Date.parse(a.created))) {
         const login = loginOf(cfg, c.author);
         if (login === null || !(await isPerson(login))) continue;
         const body = adfToText(c.body);
         if (body.includes('<!-- factory:') || /^\s*Factory (stopped|started|:)/.test(body)) continue;
-        kept.push({ login, body, at: new Date(Date.parse(c.created) || 0).toISOString(), association: 'COLLABORATOR', bot: false });
-        if (kept.length >= COMMENTS_MAX) break;
+        eligible++;
+        if (kept.length < COMMENTS_MAX) kept.push({ login, body, at: new Date(Date.parse(c.created) || 0).toISOString(), association: 'COLLABORATOR', bot: false });
       }
-      left = all.length - kept.length;
+      // As the GitHub path: only what the cap cut counts as left out.
+      left = eligible - kept.length;
       comments = kept.reverse();
     } catch {
       warn(`the comments of ${key} could not be read; the ticket file has none`);
@@ -116,7 +122,7 @@ export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: 
     warn(`the requesters of ${key} could not be checked; nobody is mentioned or assigned`);
   }
   const missing = missingSections(text);
-  const stop = !i.labels.includes(FACTORY_LABEL) ? unmarkedStop(key) : missing.length > 0 ? sectionsStop(key, missing) : null;
+  const stop = missing.length > 0 ? sectionsStop(key, missing) : null;
   const snapshot: TicketSnapshot = { ...snapshotOf(issue), key };
   return { parts: { issue, comments, commentsLeft: Math.max(0, left), refs: [] }, snapshot, requesters, stop };
 }
