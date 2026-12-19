@@ -25,6 +25,7 @@ import { changedComment, changeSummary, deliveredStop, parseSnapshot, readTicket
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
 import { GATE_KINDS, gateInputProblems, postGate, type GateInput, type GateKind } from '../github/gate.js';
 import { spawnRunner } from './runner.js';
+import { issueNumberOf } from '../change-id.js';
 
 const warn = (m: string): void => {
   process.stderr.write(`::warning::${m}\n`);
@@ -55,10 +56,10 @@ export async function ticketBuild(argv: string[]): Promise<number> {
   const pr = typeof v['pr'] === 'string' && v['pr'] !== '' ? parsePr(v['pr']) : null;
   // The header and a fallback first: whatever fails below, the agent gets a ticket file under the header.
   writeFileSync(out, ticketFile({ issue: null, comments: [], commentsLeft: 0, refs: [] }));
-  const issue = /^issue-([1-9][0-9]*)$/.exec(id);
+  const issueNo = issueNumberOf(id);
   let parts: TicketParts | null = null;
-  if (issue !== null) {
-    const n = Number(issue[1]);
+  if (issueNo !== null) {
+    const n = issueNo;
     try {
       const t = await readTicket(gh, n, warn);
       parts = t.parts;

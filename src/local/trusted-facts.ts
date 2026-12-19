@@ -13,6 +13,7 @@ import { nextStage, requiredGates, type RunFacts, type Stage } from '../gates/ga
 import { approvalsFromEvents, authorisedApprovals, WORKFLOW_BOT, type GithubClient, type Review } from '../github/client.js';
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { deriveFacts } from '../gates/facts.js';
+import { issueNumberOf } from '../change-id.js';
 
 /** Runs git with these arguments in the repository; resolves to stdout, rejects on a non-zero exit. */
 export type Git = (args: string[]) => Promise<string>;
@@ -187,8 +188,8 @@ async function effectiveTier(o: { git: Git; gh: GithubClient; tip: string; base:
     const added = (await o.gh.labelEvents(o.pr)).filter((e) => e.action === 'labeled').map((e) => e.label);
     labels = [...new Set([...(await o.gh.labels(o.pr)), ...added])];
   }
-  const issue = /^issue-([0-9]+)$/.exec(o.changeId);
-  if (issue) labels = [...new Set([...labels, ...(await o.gh.issueLabels(Number(issue[1])))])];
+  const issueNo = issueNumberOf(o.changeId);
+  if (issueNo !== null) labels = [...new Set([...labels, ...(await o.gh.issueLabels(issueNo))])];
   let tier = classifyRisk(o.config, { changedPaths, labels });
   if (o.pr === null) {
     // The workflow's classify has no paths here; the diff paths may only raise that (a low rule must not lower it).

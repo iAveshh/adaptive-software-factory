@@ -15,6 +15,7 @@ import { relationFacts } from '../github/relations.js';
 import { bareGit, baseLine, measure } from '../git/branch-update.js';
 import { PROTECTED_PATHS } from '../install/install.js';
 import { spawnRunner } from './runner.js';
+import { isJiraChange, issueNumberOf } from '../change-id.js';
 
 /** GitHub's limit on a pull request body, in characters. */
 export const PR_BODY_MAX = 65_536;
@@ -165,8 +166,9 @@ export function buildPrText(o: {
   const ready = pr !== null && checkDocument('pr', pr).length === 0;
   const meta = json(read('meta.json'));
   const tier = typeof meta?.['tier'] === 'string' && /^(low|medium|high)$/.test(meta['tier']) ? meta['tier'] : 'unknown';
-  const issue = /^issue-([1-9][0-9]*)$/.exec(o.id)?.[1] ?? null;
-  const jira = jiraId(read('spec.md'), o.config.jira?.projectKey);
+  const issue = issueNumberOf(o.id)?.toString() ?? null;
+  // A Jira change's id is its Jira key: the facts line comes from the id, never from agent-written text.
+  const jira = isJiraChange(o.id, o.config.jira?.projectKey) ? o.id : jiraId(read('spec.md'), o.config.jira?.projectKey);
   const tr = json(read('test-result.json'));
   const codes = Array.isArray(tr?.['exitCodes']) && tr['exitCodes'].length === 2 && tr['exitCodes'].every((c) => Number.isInteger(c)) ? (tr['exitCodes'] as number[]) : null;
   const flaky = tr?.['flaky'] === true && codes !== null ? ` (flaky: the first run exited ${codes[0]}, the retry ${codes[1]})` : '';
@@ -201,7 +203,8 @@ export function buildPrText(o: {
   if (jira !== null && key !== undefined) prTitle = withoutJira(prTitle, key);
   // The factory appends the change id: one the agent already ended the title with ("(id)" or "(id, #n)") is removed first.
   prTitle = prTitle.replace(new RegExp(`\\s*\\(${o.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:,\\s*#\\d+)?\\)\\s*$`), '');
-  const suffix = ` (${o.id})`;
+  // A Jira change's id is the Jira key already leading the title: it is not repeated at the end.
+  const suffix = jira === o.id ? '' : ` (${o.id})`;
   const title = sliceSafe(unlink(clean(`${jira === null ? '' : `${jira} `}${prTitle}`)), TITLE_MAX - suffix.length) + suffix;
   // The measured facts come first: reviewers see them before the agent's text, and nothing in it can hide them.
   const head = `${clean(block)}\n\n---\n\n`;
@@ -237,11 +240,11 @@ export async function prBodyCmd(argv: string[]): Promise<number> {
   const folder = folderFor(v);
   const [numstatFile, titleOut, bodyOut] = [required(v, 'numstat-file'), required(v, 'title-out'), required(v, 'body-out')];
   const cfg = config(v);
-  const issue = /^issue-([1-9][0-9]*)$/.exec(folder.changeId);
+  const issueNo = issueNumberOf(folder.changeId);
   let relations: string[] | undefined;
-  if (typeof v['repo'] === 'string' && issue !== null) {
+  if (typeof v['repo'] === 'string' && issueNo !== null) {
     try {
-      relations = await relationFacts(new GhCliClient(spawnRunner, v['repo']), Number(issue[1]), v['repo']);
+      relations = await relationFacts(new GhCliClient(spawnRunner, v['repo']), issueNo, v['repo']);
     } catch {
       relations = undefined;
     }

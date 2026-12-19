@@ -44,6 +44,7 @@ import type { Finding } from '../review/findings.js';
 import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
 import { readReviewRecord } from '../review/records.js';
 import { appendReviewLog, installDeps, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
+import { issueNumberOf } from '../change-id.js';
 
 export interface RunOptions {
   changeId: string;
@@ -586,7 +587,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
 
     // 4a. A re-labelled ticket (item 10, as the workflow's resolve): delivered, or its pull request closed, and none open.
-    const ticketNo = /^issue-([0-9]+)$/.exec(id);
+    const ticketNo = issueNumberOf(id);
     if (ticketNo !== null) {
       const evidenceOnDefault = (await g(['ls-tree', '-d', '--name-only', baseSha, '--', `factory-evidence/${id}`]).catch(() => '')).trim() !== '';
       let prs: Awaited<ReturnType<typeof d.gh.pullsByHead>> = [];
@@ -595,7 +596,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       } catch {
         err(`warning: the pull requests of ${branch} could not be read; the re-label check uses ${defaultBranch} only`);
       }
-      const stop = deliveredStop({ issue: Number(ticketNo[1]), repo: o.repo, defaultBranch, evidenceOnDefault, prs });
+      const stop = deliveredStop({ issue: ticketNo, repo: o.repo, defaultBranch, evidenceOnDefault, prs });
       if (stop !== null) throw new Stop(stop.replace(/^<!-- factory:stopped -->\n/, '').replace('the agent was not run', 'nothing was run'));
     }
 
@@ -625,8 +626,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const wt = gitIn(path);
 
     // 5. The stage CI would run.
-    const issue = /^issue-([0-9]+)$/.exec(id);
-    const issueNumber = issue ? Number(issue[1]) : null;
+    const issueNumber = issueNumberOf(id);
     // The ticket as the workflow's ticket step reads it (items 1 and 3): the agent's file and the snapshot.
     let ticketText = ticketFile({ issue: null, comments: [], commentsLeft: 0, refs: [] });
     let snapshot: TicketSnapshot | null = null;
