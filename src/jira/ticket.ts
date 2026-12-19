@@ -1,0 +1,144 @@
+/**
+ * A Jira Cloud ticket as the trusted steps read it (docs/superpowers/specs/2026-12-19-jira-tickets-design.md): the same
+ * agent ticket file, snapshot and signature as a GitHub issue, so the changed-ticket rules, the record commit and the
+ * stale approval work unchanged. The description is ADF, turned into plain text by adfToText.
+ *
+ * Trust: ticket text, comments and Jira display names are untrusted data. Logins come only from the trusted `jira.people`
+ * map (account id to GitHub login) and are permission-checked on GitHub. Factory comments built here carry no ticket text.
+ */
+import type { FactoryConfig } from '../config/schema.js';
+import { approverCheck, type IssueComment, type IssueInfo } from '../github/client.js';
+import { COMMENTS_MAX, FACTORY_LABEL, LOGIN_RE, PEOPLE_MAX, snapshotOf, type TicketParts, type TicketSnapshot } from '../github/ticket.js';
+import { adfToText } from './adf.js';
+import type { JiraClient, JiraClientOptions, JiraIssue, JiraUser } from './client.js';
+
+/** The two sections a Jira ticket must have before the agent runs (the GitHub form's required fields). */
+export const JIRA_REQUIRED_SECTIONS = ['Problem', 'Desired outcome'] as const;
+
+/** A stop before the agent: `text` is the factory comment for the Jira ticket (no ticket text in it). */
+export interface JiraStop { kind: 'unmarked' | 'sections'; text: string }
+
+export interface JiraTicket {
+  parts: TicketParts;
+  snapshot: TicketSnapshot;
+  /** Logins (from jira.people) of the assignee and the reporter, permission-checked. */
+  requesters: string[];
+  stop: JiraStop | null;
+}
+
+/** The ticket's number part (ABC-12 gives 12): the snapshot's `number`, with the key beside it. */
+export const jiraNumber = (key: string): number => Number(key.slice(key.lastIndexOf('-') + 1));
+
+/** The section headings the description has (`## Problem` and so on, as adfToText writes Jira headings). */
+export function missingSections(text: string): string[] {
+  const have = new Set([...text.matchAll(/^#{2,3} +(.+?) *$/gm)].map((m) => m[1]!.trim().toLowerCase()));
+  return JIRA_REQUIRED_SECTIONS.filter((s) => !have.has(s.toLowerCase()));
+}
+
+export function sectionsStop(key: string, missing: string[]): JiraStop {
+  return {
+    kind: 'sections',
+    text: `Factory stopped: ticket ${key} has no ${missing.map((m) => `"${m}"`).join(' and ')} heading in its description. Add the heading${missing.length > 1 ? 's' : ''} (the template the factory installer printed has them) and start the change again. The agent was not run.`,
+  };
+}
+
+export function unmarkedStop(key: string): JiraStop {
+  return { kind: 'unmarked', text: `Factory stopped: ticket ${key} does not have the label ${FACTORY_LABEL}, so the factory does not start it. Add the label and start the change again.` };
+}
+
+/** The GitHub login a Jira account maps to in the trusted config, or null. */
+export function loginOf(cfg: FactoryConfig, u: JiraUser | null): string | null {
+  if (u === null) return null;
+  const l = cfg.jira?.people?.[u.accountId];
+  return l !== undefined && LOGIN_RE.test(l) ? l : null;
+}
+
+async function checkedLogins(cfg: FactoryConfig, users: (JiraUser | null)[], permission: (login: string) => Promise<string | null>): Promise<string[]> {
+  const isPerson = approverCheck(permission);
+  const out: string[] = [];
+  for (const u of users) {
+    const l = loginOf(cfg, u);
+    if (l === null || out.some((o) => o.toLowerCase() === l.toLowerCase())) continue;
+    if (await isPerson(l)) out.push(l);
+    if (out.length >= PEOPLE_MAX) break;
+  }
+  return out;
+}
+
+/** The ticket in the shape the GitHub path uses (author: the mapped login, else a fixed phrase, never a display name). */
+export function asIssueInfo(cfg: FactoryConfig, i: JiraIssue, text: string): IssueInfo {
+  return {
+    number: jiraNumber(i.key),
+    title: i.summary,
+    body: text,
+    author: loginOf(cfg, i.reporter) ?? 'a Jira user',
+    labels: i.labels,
+    assignees: [],
+    updatedAt: new Date(Date.parse(i.updated) || 0).toISOString(),
+    state: i.statusCategory === 'done' ? 'closed' : 'open',
+    isPr: false,
+  };
+}
+
+/**
+ * The full Jira ticket: the agent's file parts, the snapshot (with `key`), the requesters and a stop. Comments reach the
+ * agent only from accounts in `jira.people` whose login has write access on GitHub; without a map, none.
+ */
+export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: string, permission: (login: string) => Promise<string | null>, warn: (m: string) => void = () => undefined): Promise<JiraTicket> {
+  const i = await jira.issue(key);
+  const text = adfToText(i.description);
+  const issue = asIssueInfo(cfg, i, text);
+  let comments: IssueComment[] = [];
+  let left = 0;
+  if (Object.keys(cfg.jira?.people ?? {}).length > 0) {
+    try {
+      const isPerson = approverCheck(permission);
+      const all = await jira.comments(key);
+      const kept: IssueComment[] = [];
+      for (const c of [...all].sort((a, b) => Date.parse(b.created) - Date.parse(a.created))) {
+        const login = loginOf(cfg, c.author);
+        if (login === null || !(await isPerson(login))) continue;
+        const body = adfToText(c.body);
+        if (body.includes('<!-- factory:') || /^\s*Factory (stopped|started|:)/.test(body)) continue;
+        kept.push({ login, body, at: new Date(Date.parse(c.created) || 0).toISOString(), association: 'COLLABORATOR', bot: false });
+        if (kept.length >= COMMENTS_MAX) break;
+      }
+      left = all.length - kept.length;
+      comments = kept.reverse();
+    } catch {
+      warn(`the comments of ${key} could not be read; the ticket file has none`);
+    }
+  }
+  let requesters: string[] = [];
+  try {
+    requesters = await checkedLogins(cfg, [i.assignee, i.reporter], permission);
+  } catch {
+    warn(`the requesters of ${key} could not be checked; nobody is mentioned or assigned`);
+  }
+  const missing = missingSections(text);
+  const stop = !i.labels.includes(FACTORY_LABEL) ? unmarkedStop(key) : missing.length > 0 ? sectionsStop(key, missing) : null;
+  const snapshot: TicketSnapshot = { ...snapshotOf(issue), key };
+  return { parts: { issue, comments, commentsLeft: Math.max(0, left), refs: [] }, snapshot, requesters, stop };
+}
+
+/**
+ * Posts a factory comment on a Jira ticket once: not again when a comment by the same Jira account (the factory's own,
+ * from /myself) already starts with the same first line. Returns true when it posted.
+ */
+export async function postJiraOnce(jira: JiraClient, key: string, text: string): Promise<boolean> {
+  const first = text.split('\n')[0]!.trim();
+  const me = await jira.myself();
+  const existing = await jira.comments(key);
+  if (existing.some((c) => c.author?.accountId === me.accountId && adfToText(c.body).split('\n')[0]!.trim() === first)) return false;
+  await jira.addComment(key, text);
+  return true;
+}
+
+/** The Jira client of a trusted step from the trusted config and the token in the environment; null when not set up. */
+export function jiraFromEnv(cfg: FactoryConfig, env: NodeJS.ProcessEnv, make: (o: JiraClientOptions) => JiraClient): JiraClient | null {
+  const j = cfg.jira;
+  const token = env['JIRA_API_TOKEN'] ?? '';
+  const email = j?.email ?? env['JIRA_EMAIL'] ?? '';
+  if (j === undefined || j.tickets !== true || token === '' || email === '') return null;
+  return make({ site: j.site, cloudId: j.cloudId, email, token, projectKey: j.projectKey });
+}

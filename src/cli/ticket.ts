@@ -25,7 +25,9 @@ import { changedComment, changeSummary, deliveredStop, parseSnapshot, readTicket
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
 import { GATE_KINDS, gateInputProblems, postGate, type GateInput, type GateKind } from '../github/gate.js';
 import { spawnRunner } from './runner.js';
-import { issueNumberOf } from '../change-id.js';
+import { isJiraChange, issueNumberOf } from '../change-id.js';
+import { JiraError, jiraClient } from '../jira/client.js';
+import { jiraFromEnv, postJiraOnce, readJiraTicket } from '../jira/ticket.js';
 
 const warn = (m: string): void => {
   process.stderr.write(`::warning::${m}\n`);
@@ -100,6 +102,35 @@ export async function ticketBuild(argv: string[]): Promise<number> {
       warn(`issue #${n} could not be read`);
     }
   }
+  // A Jira change (jira.tickets): the ticket read from Jira with the token of this step only, before any repository code.
+  const cfgJira = (() => {
+    try {
+      return config(v);
+    } catch {
+      return null;
+    }
+  })();
+  const jiraKey = cfgJira?.jira?.tickets === true ? cfgJira.jira.projectKey : undefined;
+  if (cfgJira !== null && isJiraChange(id, jiraKey)) {
+    const jira = jiraFromEnv(cfgJira, process.env, jiraClient);
+    if (jira === null) warn(`ticket ${id} cannot be read: JIRA_API_TOKEN or jira.email is not set`);
+    else {
+      try {
+        const t = await readJiraTicket(jira, cfgJira, id, (l) => gh.permission(l), warn);
+        parts = t.parts;
+        const env: string[] = [`FACTORY_TICKET_SIG=${t.snapshot.sig}`, `FACTORY_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`, `FACTORY_REQUESTERS=${t.requesters.join(' ')}`];
+        if (t.stop !== null) {
+          env.push('FACTORY_TICKET_STOP=ticket');
+          await postJiraOnce(jira, id, t.stop.text).catch(() => warn(`the stop comment could not be posted on ${id}`));
+          process.stderr.write(`::notice::${t.stop.text}\n`);
+        }
+        if (typeof v['snapshot-out'] === 'string') writeFileSync(v['snapshot-out'], JSON.stringify(t.snapshot), { mode: 0o600 });
+        if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], env.join('\n') + '\n', { mode: 0o600 });
+      } catch (e) {
+        warn(`ticket ${id} could not be read: ${e instanceof JiraError ? e.message : 'unexpected error'}`);
+      }
+    }
+  }
   // A change without an issue (or whose issue cannot be read): the pull request's title and author only, never its body
   // (the factory builds the body from agent-written pr.md).
   if (parts === null && pr !== null) {
@@ -111,7 +142,8 @@ export async function ticketBuild(argv: string[]): Promise<number> {
     }
   }
   if (parts !== null) writeFileSync(out, ticketFile(parts));
-  process.stdout.write(`ticket file written${parts?.issue ? ` (issue #${parts.issue.number}, ${parts.comments.length} comments, ${parts.refs.length} referenced issues)` : ''}\n`);
+  const named = isJiraChange(id, jiraKey) ? id : `issue #${parts?.issue?.number ?? ''}`;
+  process.stdout.write(`ticket file written${parts?.issue ? ` (${named}, ${parts.comments.length} comments, ${parts.refs.length} referenced issues)` : ''}\n`);
   return 0;
 }
 
