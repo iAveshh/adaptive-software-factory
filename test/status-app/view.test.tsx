@@ -85,6 +85,23 @@ describe('status view', () => {
     expect(d('spend')?.className).not.toMatch(/tone-(ok|bad)/);
   });
 
+  it('the board shows the median wait at each approval that has data, and the extra agent runs with what they are', async () => {
+    await start(board());
+    expect(q('[data-approvals] [data-kind]').map((e) => [e.dataset['kind'], e.textContent])).toEqual([
+      ['spec', 'spec 2h · 9 changes'], ['plan', 'plan 45m · 8 changes'], ['deploy', 'deploy 12m · 1 change'],
+    ]);
+    expect(q('[data-extra-runs]')[0]?.textContent).toBe('Extra agent runs: at least 7 over 10 changes (a stage run again, or a fix run; a run that left no commit is not seen).');
+  });
+
+  it('no approval data: no waits list; uncounted runs say so; without enough history neither shows', async () => {
+    await start(board(health({ approvalWaits: [], extraRuns: null })));
+    expect(q('[data-approvals]')).toHaveLength(0);
+    expect(q('[data-extra-runs]')[0]?.textContent).toBe('Extra agent runs: not measured (the evidence commits could not be counted).');
+    unmount?.();
+    await start(board(health({ enoughHistory: false, approvalWaits: [], extraRuns: null })));
+    expect(q('[data-approvals], [data-extra-runs]')).toHaveLength(0);
+  });
+
   it('a trend gap breaks the line', async () => {
     await start(board());
     const lines = q('[data-tile="merged"] svg path[data-line]');

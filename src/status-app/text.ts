@@ -1,4 +1,5 @@
 import type { ChangeView } from './change.js';
+import type { Health } from './health.js';
 import type { Snapshot } from './store.js';
 import { inFlightOrder } from './waiting.js';
 
@@ -66,9 +67,18 @@ export function inFlightText(list: { v: ChangeView; mine: boolean }[], now: numb
   return list.map((x) => lines(x.v, now, x.mine).split('\n')[0]).join('\n');
 }
 
+/** `1 change`, `3 changes`. */
+export const changesText = (n: number): string => `${n} change${n === 1 ? '' : 's'}`;
+
+/** The extra agent runs with what they are (extraRunsOf); they are a lower bound, so a zero is "none seen". */
+export function extraRunsText(x: Health['extraRuns']): string {
+  if (x === null) return 'not measured (the evidence commits could not be counted)';
+  return `${x.total === 0 ? 'none seen' : `at least ${x.total}`} over ${changesText(x.changes)} (a stage run again, or a fix run; a run that left no commit is not seen)`;
+}
+
 const pct = (x: number): string => `${Math.round(x * 100)}%`;
 
-/** The whole picture: counts, the last 14 days' five figures, then one line per open change. */
+/** The whole picture: counts, the last 14 days' figures, then one line per open change. */
 export function overviewText(s: Snapshot, now: number = Date.now()): string {
   const h = s.health;
   const out: string[] = [];
@@ -91,7 +101,9 @@ export function overviewText(s: Snapshot, now: number = Date.now()): string {
       `- merged: ${h.merged} (${h.mergedPrior} before)`,
       `- ticket to merge: ${ageText(h.medianTicketToMergeMs)}`,
       `- time waiting on people: ${h.waitingShare === null ? 'not measured' : `${pct(h.waitingShare)} of tracked time (vs agent work)`}`,
+      ...(h.approvalWaits.length === 0 ? [] : [`- median wait at each approval: ${h.approvalWaits.map((w) => `${w.kind} ${ageText(w.medianMs)} (${changesText(w.changes)})`).join(', ')}`]),
       `- merged without a failed run: ${h.cleanShare === null ? 'not measured' : pct(h.cleanShare)}`,
+      `- extra agent runs: ${extraRunsText(h.extraRuns)}`,
       `- spend: $${cost}${h.costPerChange === null ? '' : ` ($${h.costPerChange.toFixed(3)} per change)`}`,
     );
   }

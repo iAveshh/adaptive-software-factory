@@ -587,6 +587,22 @@ code {
   border-radius: var(--r-md);
 }
 
+.waits {
+  display: grid;
+  gap: var(--s1);
+}
+
+.w {
+  padding: 2px var(--s2);
+  color: var(--muted);
+  font-size: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.w b { color: var(--fg); }
+
 /* ---- Stage timeline -------------------------------------------------------- */
 
 .timeline {

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import type { ChangeView, ReviewText } from '../change.js';
 import type { Health } from '../health.js';
-import { ageText } from '../text.js';
+import { ageText, changesText, extraRunsText } from '../text.js';
 import type { Row } from '../timeline.js';
 import { countUp, stopCount } from './motion.js';
 import { DecisionStrip, Empty, FlipList, ReviewPanel } from './screens.js';
@@ -150,6 +150,31 @@ function Kpis(p: { h: Health; aiReview: boolean }) {
   );
 }
 
+/** The median wait at each approval that has data, and the extra agent runs; nothing without enough history (the figures say so). */
+function Waits(p: { h: Health }) {
+  const { h } = p;
+  if (!h.enoughHistory) return null;
+  return (
+    <div class="waits">
+      {h.approvalWaits.length === 0 ? null : (
+        <div data-approvals="">
+          <h2 class="sub">Median wait at each approval</h2>
+          <div class="merged">
+            {h.approvalWaits.map((w) => (
+              <span key={w.kind} class="w num" data-kind={w.kind}>
+                {w.kind} <b>{ageText(w.medianMs)}</b> · {changesText(w.changes)}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      <p class="note" data-extra-runs="">
+        Extra agent runs: {extraRunsText(h.extraRuns)}.
+      </p>
+    </div>
+  );
+}
+
 /** One column per stage with each open change as a chip where it sits now. */
 export function Lane(p: { list: readonly ChangeView[] }) {
   const rows = laneRows(p.list);
@@ -276,7 +301,7 @@ export interface BoardProps {
   onToggle(pr: number): void;
 }
 
-/** Header counts, five figures with trends (six with the AI reviewer on), any decisions waiting, the stage lane, the in-flight rows, then recently merged. */
+/** Header counts, five figures with trends (six with the AI reviewer on), the wait at each approval and extra runs, any decisions waiting, the stage lane, the in-flight rows, then recently merged. */
 export function Board(p: BoardProps) {
   const rows = boardOrder(p.list);
   const tones = rows.map((v) => rowStatus(v).tone);
@@ -309,6 +334,7 @@ export function Board(p: BoardProps) {
       {head}
       <section class="screen board">
         {h === null ? <p class="note">Loading the 14-day figures…</p> : <Kpis h={h} aiReview={ai} />}
+        {h === null ? null : <Waits h={h} />}
         <DecisionStrip list={rows} reviewText={p.reviewText} />
         <Lane list={rows} />
         <div class="inflight">
