@@ -4,6 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
 import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
+import { testIntegrity } from '../evidence/test-integrity.js';
+import { readPatch } from './pr-body.js';
 import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
 import { minimalEnv } from './run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
@@ -288,16 +290,21 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
 }
 
 /**
- * `factory review facts --change id --app-started yes|no`: prints the "Review facts" sentence of the reviewer's run
- * prompt (see reviewFactsText) from the config and the change's last ai-review.json. Trusted data only.
+ * `factory review facts --change id --app-started yes|no [--patch-file f]`: prints the "Review facts" sentence of the
+ * reviewer's run prompt (see reviewFactsText) from the config and the change's last ai-review.json, and the test-integrity
+ * counts of the trusted diff `--patch-file` (counts only). Trusted data only.
  */
 export async function reviewFacts(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, 'app-started': { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, 'app-started': { type: 'string' }, 'patch-file': { type: 'string' } });
   const folder = folderFor(v);
   const started = required(v, 'app-started');
   if (started !== 'yes' && started !== 'no') throw new UsageError('--app-started must be yes or no');
   const e2e = config(v).aiReview.e2e;
-  const text = reviewFactsText({ e2e, appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root) });
+  const patch = v['patch-file'];
+  const text = reviewFactsText({
+    e2e, appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root),
+    ...(typeof patch === 'string' ? { integrity: testIntegrity(readPatch(patch)) } : {}),
+  });
   if (text !== '') process.stdout.write(`${text}\n`);
   return 0;
 }

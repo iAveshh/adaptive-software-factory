@@ -16,6 +16,7 @@ import { bareGit, baseLine, measure } from '../git/branch-update.js';
 import { PROTECTED_PATHS } from '../install/install.js';
 import { spawnRunner } from './runner.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
+import { integrityLines, testIntegrity, type TestIntegrity } from '../evidence/test-integrity.js';
 
 /** GitHub's limit on a pull request body, in characters. */
 export const PR_BODY_MAX = 65_536;
@@ -23,23 +24,29 @@ const TITLE_MAX = 256;
 /** Changed lines above which the body carries a warning (owner-accepted; Google gives no hard limit). */
 const LARGE = 400;
 /** No evidence file read here is larger (spec.md and pr.md are refused above 5 MiB on the branch anyway). */
-const READ_MAX = 5 << 20;
+export const READ_MAX = 5 << 20;
 
 /** The file's text (at most READ_MAX bytes), or null when it cannot be read. Never throws. */
-function readText(path: string): string | null {
+function readText(path: string, whole = false): string | null {
   let fd: number | null = null;
   try {
     fd = openSync(path, 'r');
     const buf = Buffer.alloc(READ_MAX);
     let n = 0;
     for (let r = 1; r > 0 && n < READ_MAX; n += r) r = readSync(fd, buf, n, READ_MAX - n, null);
-    return buf.subarray(0, n).toString('utf8');
+    return whole && n >= READ_MAX ? null : buf.subarray(0, n).toString('utf8');
   } catch {
     return null;
   } finally {
     if (fd !== null) closeSync(fd);
   }
 }
+
+/** A diff file's whole text, or null when it cannot be read or has READ_MAX bytes or more (a cut patch is unknown). */
+export const readPatch = (path: string): string | null => readText(path, true);
+
+/** A path from the diff in the facts block: one short line, no link, no HTML, no code span. */
+const safePath = (p: string): string => defang(oneLine(p, 120)).replace(/`/g, "'");
 
 function json(text: string | null): Record<string, unknown> | null {
   try {
@@ -159,6 +166,8 @@ export function buildPrText(o: {
   relations?: string[];
   /** Item 8: the measured "Base:" line (baseLine). */
   baseLine?: string;
+  /** The test-integrity facts of the diff (null: unknown). Absent (an older workflow): no line. */
+  integrity?: TestIntegrity | null;
 }): { title: string; body: string; ready: boolean } {
   const read = (n: (typeof PR_SOURCES)[number]): string | null => (o.files ? (o.files[n] ?? null)?.slice(0, READ_MAX) ?? null : readText(join(o.evidenceDir, n)));
   const clean = (s: string): string => unmention(scrubSecrets(s, o.secrets));
@@ -187,6 +196,7 @@ export function buildPrText(o: {
     ...(sz.lines > LARGE ? [`Warning: ${sz.lines} changed lines; more than ${LARGE} is hard to review well. Split the feature into sub-issues of one parent issue (one pull request each).`] : []),
     ...(o.baseLine === undefined ? [] : [o.baseLine]),
     `Tests: ${tests}`,
+    ...(o.integrity === undefined ? [] : integrityLines(o.integrity, safePath)),
     ...(baseRed ? [`Base: the tests failed on the branch before this change (exit ${String(base['exitCode'])}), so not every failure is the change's`] : []),
     `Tier: ${tier}`,
     `Evidence: ${evidence}`,
@@ -229,13 +239,15 @@ export function buildPrText(o: {
 
 /**
  * `factory pr-body --change <id> [--evidence-dir d] --numstat-file f --title-out f --body-out f [--repo R] [--git-dir <fresh
- * repo> --tip <sha> --base <sha>]`: writes both files. --repo: the relation lines of an issue's change are read from the
- * API (item 5); --git-dir: the "Base:" line is measured there (item 8). A read that fails says so in the line.
+ * repo> --tip <sha> --base <sha>] [--patch-file f]`: writes both files. --repo: the relation lines of an issue's change
+ * are read from the API (item 5); --git-dir: the "Base:" line is measured there (item 8); --patch-file: the
+ * test-integrity line is measured from that diff (absent: no line, as an older workflow calls it). A read that fails
+ * says so in the line.
  */
 export async function prBodyCmd(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, 'numstat-file': { type: 'string' }, 'title-out': { type: 'string' }, 'body-out': { type: 'string' }, repo: { type: 'string' },
-    'git-dir': { type: 'string' }, tip: { type: 'string' }, base: { type: 'string' },
+    'git-dir': { type: 'string' }, tip: { type: 'string' }, base: { type: 'string' }, 'patch-file': { type: 'string' },
   });
   const folder = folderFor(v);
   const [numstatFile, titleOut, bodyOut] = [required(v, 'numstat-file'), required(v, 'title-out'), required(v, 'body-out')];
@@ -257,6 +269,7 @@ export async function prBodyCmd(argv: string[]): Promise<number> {
   const r = buildPrText({
     id: folder.changeId, evidenceDir: folder.root, numstat: readText(numstatFile), config: cfg, secrets: secretValuesFrom(),
     ...(relations === undefined ? {} : { relations }), ...(line === undefined ? {} : { baseLine: line }),
+    ...(typeof v['patch-file'] === 'string' ? { integrity: testIntegrity(readPatch(v['patch-file'])) } : {}),
   });
   writeFileSync(titleOut, r.title);
   writeFileSync(bodyOut, r.body);

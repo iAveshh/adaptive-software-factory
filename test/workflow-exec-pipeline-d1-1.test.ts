@@ -182,6 +182,8 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(p.gh()['prBody']).toContain('## Why\nUsers asked for it.');
     expect(p.gh()['prBody']).toContain('Closes #1');
     expect(p.gh()['prBody']).toContain('Size: +0 −0 in 0 files');
+    // Measured by trusted code from the diff, right after the Tests line.
+    expect(p.gh()['prBody']).toContain('Tests: not run yet\nTest integrity: no test file deleted or renamed, no skip marker added\n');
 
     p.approve('spec');
     const j2 = p.job('run', LABELED);

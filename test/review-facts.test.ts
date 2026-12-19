@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
+import { READ_MAX } from '../src/cli/pr-body.js';
 import { reviewFactsText, TRUSTED_FINDING_IDS } from '../src/review/prompt-facts.js';
 import type { Finding } from '../src/review/findings.js';
 import type { ReviewRecord } from '../src/review/records.js';
@@ -73,6 +74,23 @@ describe('open questions in the facts', () => {
   });
 });
 
+describe('reviewFactsText test integrity', () => {
+  const SENTENCE = (d: number, r: number, k: number) =>
+    `Trusted check: this change deletes ${d} test files, renames ${r} and adds ${k} skip or focus markers; find them in changed-files.txt and diff.patch and judge each: a test removed or skipped without a reason given in pr.md is a finding.`;
+  it('with hits, gives the counts only, never a path', () => {
+    const bad = 'test/"$(rm -rf /)`x`\\y.test.ts';
+    const t = reviewFactsText({ e2e: undefined, appStarted: true, previous: null, integrity: { deleted: [bad, 'a.test.ts'], renamed: [{ from: bad, to: 'x' }], skips: [{ file: bad, line: 1, marker: 'it.skip' }, { file: 'b.test.ts', line: 2, marker: 'fit(' }, { file: 'c.test.ts', line: 3, marker: 'it.only' }] } });
+    expect(t).toBe(`Review facts: ${SENTENCE(2, 1, 3)}`);
+    expect(t).not.toMatch(/["$`\\]/);
+    expect(t).not.toContain('rm -rf');
+  });
+  it('with no hit, an unknown result or no field, adds no sentence', () => {
+    for (const integrity of [{ deleted: [], renamed: [], skips: [] }, null, undefined]) {
+      expect(reviewFactsText({ e2e: undefined, appStarted: true, previous: null, integrity })).toBe('');
+    }
+  });
+});
+
 describe('factory review facts', () => {
   let base: string;
   let out = '';
@@ -105,5 +123,22 @@ describe('factory review facts', () => {
     expect(await facts(['--app-started', 'yes'])).toBe(0);
     expect(out).toContain('The spec lists 2 open questions; each is a decision unless answered in ai-review-decisions.json.');
     expect(out).not.toContain('SECRET QUESTION TEXT');
+  });
+  it('--patch-file: the trusted diff gives the integrity counts; a patch of READ_MAX bytes or more, or none, gives none', async () => {
+    const p = join(base, 'diff.patch');
+    const del = 'diff --git a/test/a.test.ts b/test/a.test.ts\ndeleted file mode 100644\nindex 1111111..0000000\n--- a/test/a.test.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n';
+    writeFileSync(p, del);
+    expect(await facts(['--app-started', 'yes', '--patch-file', p])).toBe(0);
+    expect(out).toContain('Trusted check: this change deletes 1 test files, renames 0 and adds 0 skip or focus markers;');
+    out = '';
+    expect(await facts(['--app-started', 'yes'])).toBe(0);
+    expect(out).not.toContain('Trusted check');
+    out = '';
+    expect(await facts(['--app-started', 'yes', '--patch-file', join(base, 'absent')])).toBe(0);
+    expect(out).not.toContain('Trusted check');
+    out = '';
+    writeFileSync(p, `${del}${'-'.repeat(READ_MAX)}\n`);
+    expect(await facts(['--app-started', 'yes', '--patch-file', p])).toBe(0);
+    expect(out).not.toContain('Trusted check');
   });
 });

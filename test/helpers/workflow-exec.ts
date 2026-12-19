@@ -204,7 +204,11 @@ exit 0
       // The literal values of a step's env that its script depends on.
       if (step === 'config' && !('FACTORY_COMMANDS' in over)) cur['FACTORY_COMMANDS'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['FACTORY_COMMANDS']);
       if (step === 'harness' && !('FACTORY_SIGN_IN' in over)) cur['FACTORY_SIGN_IN'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_SIGN_IN']);
-      const r = spawnSync('bash', ['-c', step === 'harness' ? (mutate === undefined ? stepRunIn(rendered, id, step) : mutate(stepRunIn(rendered, id, step).replace(PRELUDE_LOADER, () => PRELUDE_CORE))) : stepRunIn(rendered, id, step)], { cwd: work, env: cur, encoding: 'utf8' });
+      // From a file, as the runner does: a harness step with the prelude inlined is over the kernel's 128 KiB limit on
+      // one argument, so `bash -c <script>` would fail to start.
+      const file = join(dir, `${step}.sh`);
+      writeFileSync(file, step === 'harness' ? (mutate === undefined ? stepRunIn(rendered, id, step) : mutate(stepRunIn(rendered, id, step).replace(PRELUDE_LOADER, () => PRELUDE_CORE))) : stepRunIn(rendered, id, step));
+      const r = spawnSync('bash', [file], { cwd: work, env: cur, encoding: 'utf8' });
       writeFileSync(join(dir, `${step}.out`), r.stdout + r.stderr);
       if (r.status !== 0) { if (process.env['WFDEBUG']) console.log(step, r.stdout, r.stderr); return r.status ?? 99; }
     }

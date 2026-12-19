@@ -1415,11 +1415,13 @@ describe('AI review in the workflow', () => {
     // carrying it (the config step checks the copy too), and its two reviewer-only parts are switched by FX_AI at run time.
     // Q4 (2026-12-19): resolve checks that the person who added the factory label has write access (ticket starter,
     // SENDER_LOGIN) before the re-labelled ticket guard.
+    // Q2 (2026-12-19): pr_text writes the diff to "$PRT/p" in its own statement and passes --patch-file (the
+    // test-integrity line); review_prompt passes the factory's own "$RD/diff.patch".
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '804c8893618c3df01522752fc86eb51aa747cb6f919c2ead454bff23f86888de'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '880131dbc55aa53a0eecc20019501b433bed54e987ac61db88359b7c681b0a6e'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'e892b31f687775443e47348464430569949d03337ff59828948d06dc0e4c4ef2'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '6e78ad1d71a849587bd3425dee36b23b4490a86b6e5302e1e6bcd068c7c419be'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'eb280abf0d4eb1297769c5a609f3bc6b98b25e7ac92bb1991d3b7148e1e0c5ce'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'f105281d1bc1f4318ac3b9e25a097bbd7db962775fb325dc29ef1768dbcda721'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

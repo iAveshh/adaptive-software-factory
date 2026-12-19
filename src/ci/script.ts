@@ -1003,10 +1003,11 @@ review_open() {
 }
 # After the app start (and the e2e command): the reviewer's prompt gets the factory-computed Review facts (whether the app
 # is up, the previous round's open finding ids), built by the trusted CLI from the config and the last record; none of
-# the agent's own text goes into it. The same text a local run gives (review facts).
+# the agent's own text goes into it. The same text a local run gives (review facts). The test-integrity counts come
+# from the factory's own diff in $RD, never the reviewer's copy in factory-work/review/.
 review_prompt() {
   local facts argv
-  facts="$(tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG")" || return 1
+  facts="$(tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" --patch-file "$RD/diff.patch")" || return 1
   [ -n "$facts" ] || return 0
   argv="$(mktemp "$RUNNER_TEMP/argv.XXXXXX")" || return 1
   printf '%s' "$REVIEW_HARNESS" | FACTORY_PROMPT="$FACTORY_PROMPT $facts" node -e '${REVIEW_ARGV}' > "$argv" || { rm -f -- "$argv"; echo "::error::harness-args gave no usable reviewer command"; return 1; }
@@ -3040,14 +3041,17 @@ baseline() {
 }
 # The pull request title and body (PRT/t, PRT/b), built by the trusted CLI from pr.md, spec.md, meta.json,
 # test-result.json and baseline.json on the authenticated remote tip, the measured size (no size when it cannot be
-# measured), the ticket's relations (item 5, read from the API) and the base (item 8, measured in the fresh repository).
+# measured), the test-integrity facts of the diff, the ticket's relations (item 5, read from the API) and the base
+# (item 8, measured in the fresh repository).
 pr_text() {
   local n
   fetch_tip || return 1
   PRT="$(mktemp -d "$RUNNER_TEMP/prt.XXXXXX")" && mkdir "$PRT/$ID" || return 1
   for n in ${PR_SOURCES.join(' ')}; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
   fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA" && fgit diff --numstat "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > "$PRT/n" 2> /dev/null || rm -f "$PRT/n"
-  tcli pr-body --change "$ID" --evidence-dir "$PRT" --numstat-file "$PRT/n" --title-out "$PRT/t" --body-out "$PRT/b" --config "$FACTORY_CONFIG" \\
+  # The patch for the test-integrity line, in its own statement: a failure removes only "$PRT/p" (the line says unknown).
+  fgit diff -M -U0 --no-color --no-ext-diff --no-textconv "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > "$PRT/p" 2> /dev/null || rm -f "$PRT/p"
+  tcli pr-body --change "$ID" --evidence-dir "$PRT" --numstat-file "$PRT/n" --patch-file "$PRT/p" --title-out "$PRT/t" --body-out "$PRT/b" --config "$FACTORY_CONFIG" \\
     --repo "$GITHUB_REPOSITORY" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA"
 }
 # Opens the pull request after intake (trusted; the agent never needs gh pr create).

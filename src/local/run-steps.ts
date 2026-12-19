@@ -250,17 +250,19 @@ export function clearReviewOutputs(folder: EvidenceFolder): void {
 /**
  * Before a local reviewer run, as the workflow's review_open: factory-work/review/diff.patch (the diff of HEAD against
  * the default branch from their merge base, factory-evidence/ excluded) and factory-work/changed-files.txt (the same
- * range), and no earlier outputs.
+ * range), and no earlier outputs. Returns the diff text (the test-integrity counts are read from it, not from the file).
  */
-export async function writeReviewInputs(git: Git, worktree: string, baseSha: string): Promise<void> {
+export async function writeReviewInputs(git: Git, worktree: string, baseSha: string): Promise<string> {
   const mb = (await git(['merge-base', baseSha, 'HEAD'])).trim();
   if (!/^[0-9a-f]{40}$/.test(mb)) throw new Error('the branch has no common history with the default branch');
   const review = join(worktree, 'factory-work', 'review');
   mkdirSync(review, { recursive: true });
   for (const n of ['replies.json', 'findings.json', 'e2e.json', 'e2e.md', 'e2e-start-findings.json']) rmSync(join(review, n), { force: true });
   // Paths as they are (no octal quoting of non-ASCII names), so a finding's file matches the changed path.
-  writeFileSync(join(review, 'diff.patch'), await git(['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)factory-evidence']));
+  const patch = await git(['-c', 'core.quotePath=false', 'diff', '--no-color', '--no-ext-diff', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)factory-evidence']);
+  writeFileSync(join(review, 'diff.patch'), patch);
   writeFileSync(join(worktree, 'factory-work', 'changed-files.txt'), await git(['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', mb, 'HEAD', '--', '.', ':(exclude)factory-evidence']));
+  return patch;
 }
 
 /**
