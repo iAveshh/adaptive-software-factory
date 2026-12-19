@@ -672,7 +672,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         if (t.issue !== null && typeof d.gh.pullsByHead === 'function') {
           const gh = d.gh as { pullsByHead: NonNullable<typeof d.gh.pullsByHead> };
           feature = await featureContext(jiraRelationsClient(jira, gh, t.issue, t.parentKey, config), {
-            n: jiraNumber(id), parent: t.parent, repo: o.repo, defaultBranch, project: jiraCfg.projectKey,
+            n: jiraNumber(id), parent: t.parent, repo: o.repo, defaultBranch, project: jiraCfg.projectKey, prOpen: (await d.gh.prForBranch(branch).catch(() => null)) !== null,
             blob: (m, name) => g(['cat-file', 'blob', `${baseSha}:factory-evidence/${jiraCfg.projectKey}-${m}/${name}`]),
           }).catch(() => null);
           if (feature?.stop) throw new Stop(feature.stop.text.replace(/\n\n/g, ' ').replace('The agent was not run.', 'Nothing was run.'));

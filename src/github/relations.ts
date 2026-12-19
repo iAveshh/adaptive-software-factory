@@ -185,7 +185,7 @@ export function partsStop(r: Relations): string | null {
  * The Jira comment that stops a blocked Jira ticket before the agent, or null. Its first line is its identity (the factory
  * account posts it once): the blockers, and the run id on a start, so each new dispatch is answered once.
  */
-export function jiraBlockedStop(r: Relations, run?: string): string | null {
+export function jiraBlockedStop(r: Relations, run?: string, prOpen = false): string | null {
   const open = openBlockers(r);
   if (open.length === 0 || r.project === undefined) return null;
   const ours = open.filter((b) => b.sameRepo).map((b) => b.number).sort((a, b) => a - b).map((n) => `${r.project}-${n}`);
@@ -194,7 +194,8 @@ export function jiraBlockedStop(r: Relations, run?: string): string | null {
   const list = named.length === 1 ? named[0]! : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]!}`;
   const at = run !== undefined && /^[0-9]{1,20}$/.test(run) ? ` (run ${run})` : '';
   const self = `${r.project}-${r.self}`;
-  return `Factory stopped: ticket ${self} is blocked by ${list}, not done yet${at}.\n\nThe agent was not run. When ${open.length === 1 ? 'it is' : 'they are'} done, start the change again: gh workflow run factory.yml -f change=${self}`;
+  const again = prOpen ? 'comment /factory on its pull request' : `start the change again: gh workflow run factory.yml -f change=${self}`;
+  return `Factory stopped: ticket ${self} is blocked by ${list}, not done yet${at}.\n\nThe agent was not run. When ${open.length === 1 ? 'it is' : 'they are'} done, ${again}`;
 }
 
 /** The Jira comment that refuses a Jira ticket with open child tickets (a feature, not a part), or null. */
@@ -294,6 +295,8 @@ export async function featureContext(gh: Partial<RelationsClient>, o: {
   project?: string;
   /** A Jira start: this run's id, named in the blocked stop so each dispatch is answered once. */
   run?: string;
+  /** A Jira change with an open pull request: the way back is /factory on it, and open child tickets do not stop it. */
+  prOpen?: boolean;
 }): Promise<FeatureContext> {
   if (o.parentUnread === true) return { relations: { self: o.n, read: false, parent: null, parts: [], blockers: [], openOwnParts: 0, ...(o.project === undefined ? {} : { project: o.project }) }, feature: null, stop: null };
   const relations = await readRelations(gh, o.n, o.parent, o.repo, o.project);
@@ -303,8 +306,9 @@ export async function featureContext(gh: Partial<RelationsClient>, o: {
     const read = (name: 'spec.md' | 'pr.md'): Promise<string | null> => o.blob(p.number, name).catch(() => null);
     evidence.set(p.number, { spec: await read('spec.md'), pr: await read('pr.md') });
   }
-  const parts = o.project === undefined ? partsStop(relations) : jiraPartsStop(relations);
-  const blocked = o.project === undefined ? blockedStop(relations, o.labelKey) : jiraBlockedStop(relations, o.run);
+  // Jira: the parts stop guards the start only. A sub-task added to a story while it is built must not freeze its gates.
+  const parts = o.project === undefined ? partsStop(relations) : o.prOpen === true ? null : jiraPartsStop(relations);
+  const blocked = o.project === undefined ? blockedStop(relations, o.labelKey) : jiraBlockedStop(relations, o.run, o.prOpen === true);
   return {
     relations,
     feature: featureFile(relations, evidence, o.defaultBranch),

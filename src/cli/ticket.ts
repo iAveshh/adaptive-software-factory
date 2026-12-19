@@ -153,12 +153,14 @@ export async function ticketBuild(argv: string[]): Promise<number> {
           if (t.stop === null && typeof v['feature-out'] === 'string' && t.issue !== null) {
             // Item 5 for Jira: parent, parts and blockers; feature.md; the facts lines for the pull-request body (no Jira
             // token where it is built); and a stop (open child tickets first, then open blockers) said once on the ticket.
-            const f = await featureContext(jiraRelationsClient(jira, gh, t.issue, t.parentKey, cfgJira), {
-              n: jiraNumber(id), parent: t.parent, repo, defaultBranch, project: jiraKey!, ...(startedRun === undefined ? {} : { run: startedRun }),
+            const rc = jiraRelationsClient(jira, gh, t.issue, t.parentKey, cfgJira);
+            const f = await featureContext(rc, {
+              n: jiraNumber(id), parent: t.parent, repo, defaultBranch, project: jiraKey!, prOpen: pr !== null, ...(startedRun === undefined ? {} : { run: startedRun }),
               blob: (m, name) => evidenceBlob(ref, `${jiraKey!}-${m}`, name),
             }).catch(() => null);
-            if (f === null) warn(`the relations of ${id} could not be read; the facts say so and nothing stops on it`);
-            const lines = f === null ? ['Relations: not read (the child tickets and links could not be read from Jira)'] : relationLines(f.relations);
+            if (f === null || rc.childrenUnread) warn(`the child tickets of ${id} could not be read; the facts say so and no parts stop is made`);
+            const lines = f === null ? ['Relations: not read (the child tickets and links could not be read from Jira)']
+              : [...relationLines(f.relations), ...(rc.childrenUnread ? ['Relations: not read (the child tickets could not be read from Jira; the blockers were)'] : [])];
             if (lines.length > 0) env.push(`FACTORY_JIRA_RELATIONS=${encodeFacts(lines)}`);
             if (f?.feature != null) writeFileSync(v['feature-out'], f.feature, { mode: 0o600 });
             if (f?.stop != null) {

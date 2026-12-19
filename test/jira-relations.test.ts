@@ -52,7 +52,7 @@ describe('Jira relations adapter', () => {
     expect(gh.calls.every((b) => /^factory\/(ABC|XYZ)-\d+$/.test(b))).toBe(true);
     expect(relationLines(r)).toEqual([
       'Part of ABC-10: Big feature (part 2 of 4)',
-      'Depends on: ABC-11 (merged in #57), ABC-14 (open), a ticket in another Jira project (open)',
+      'Depends on: ABC-14 (open), a ticket in another Jira project (open), ABC-11 (merged in #57)',
       'Siblings: ABC-11 merged (#57) · ABC-12 this change · ABC-13 open, not started · ABC-15 open, PR #61',
     ]);
     expect(jiraBlockedStop(r, '123')).toBe('Factory stopped: ticket ABC-12 is blocked by ABC-14 and 1 ticket in another Jira project, not done yet (run 123).\n\nThe agent was not run. When they are done, start the change again: gh workflow run factory.yml -f change=ABC-12');
@@ -66,14 +66,27 @@ describe('Jira relations adapter', () => {
     expect(jiraBlockedStop(r)).toBeNull();
   });
 
-  it('caps blockers; a children read that fails gives "not read" and no stop', async () => {
-    const many = Array.from({ length: BLOCKERS_MAX + 5 }, (_, k) => ({ type: 'Blocks', key: `ABC-${100 + k}`, statusCategory: 'new' }));
+  it('caps blockers with open ones first; a children read that fails keeps the blockers (a blocked ticket still stops)', async () => {
+    const many = [...Array.from({ length: BLOCKERS_MAX + 5 }, (_, k) => ({ type: 'Blocks', key: `ABC-${100 + k}`, statusCategory: 'done' })), { type: 'Blocks', key: 'ABC-999', statusCategory: 'new' }];
     const r = await readRelations(jiraRelationsClient(jiraStub(), ghStub(), issue({ parent: null, inward: many }), null, cfg()), 12, null, 'o/r', 'ABC');
     expect(r.blockers).toHaveLength(BLOCKERS_MAX);
-    const f = await readRelations(jiraRelationsClient(jiraStub({ fail: true }), ghStub(), issue(), 'ABC-10', cfg()), 12, null, 'o/r', 'ABC');
-    expect(f.read).toBe(false);
-    expect(relationLines(f)).toEqual(['Relations: not read (the child tickets and links could not be read from Jira)']);
-    expect(jiraBlockedStop(f)).toBeNull();
+    expect(r.blockers[0]!.number).toBe(999);
+    expect(jiraBlockedStop(r)).toContain('blocked by ABC-999,');
+    const rc = jiraRelationsClient(jiraStub({ fail: true }), ghStub(), issue({ inward: [{ type: 'Blocks', key: 'ABC-14', statusCategory: 'new' }] }), 'ABC-10', cfg());
+    const f = await readRelations(rc, 12, null, 'o/r', 'ABC');
+    expect(rc.childrenUnread).toBe(true);
+    expect(f.parts).toEqual([]);
+    expect(jiraBlockedStop(f)).toContain('blocked by ABC-14');
+    expect(jiraPartsStop(f)).toBeNull();
+  });
+
+  it('with an open pull request: no parts stop (a sub-task added mid-build), and the blocked stop says /factory', async () => {
+    const i = issue({ parent: null, inward: [{ type: 'Blocks', key: 'ABC-14', statusCategory: 'new' }] });
+    const f = await featureContext(jiraRelationsClient(jiraStub({ children: { 'ABC-12': [child('ABC-40', 'x')] } }), ghStub(), i, null, cfg()), { n: 12, parent: null, repo: 'o/r', defaultBranch: 'main', blob: async () => null, project: 'ABC', prOpen: true });
+    expect(f.stop?.kind).toBe('blocked');
+    expect(f.stop?.text).toContain('When it is done, comment /factory on its pull request');
+    const g = await featureContext(jiraRelationsClient(jiraStub({ children: { 'ABC-12': [child('ABC-40', 'x')] } }), ghStub(), issue({ parent: null }), null, cfg()), { n: 12, parent: null, repo: 'o/r', defaultBranch: 'main', blob: async () => null, project: 'ABC', prOpen: true });
+    expect(g.stop).toBeNull();
   });
 
   it('a ticket with open child tickets is a feature: the parts stop', async () => {

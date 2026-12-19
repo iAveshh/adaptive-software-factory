@@ -27,25 +27,38 @@ function relChild(c: JiraChild, project: string): RelIssue {
  * The relation reads of Jira ticket `issue` (already read), whose parent `parentKey` was read and signed (null: no parent,
  * or one in another project or hidden, so no parts). `gh` gives the pull requests.
  */
-export function jiraRelationsClient(jira: JiraClient, gh: { pullsByHead(branch: string): Promise<HeadPr[]> }, issue: JiraIssue, parentKey: string | null, cfg: FactoryConfig): Pick<RelationsClient, 'issueRelations' | 'pullsByHead'> {
+export function jiraRelationsClient(jira: JiraClient, gh: { pullsByHead(branch: string): Promise<HeadPr[]> }, issue: JiraIssue, parentKey: string | null, cfg: FactoryConfig): Pick<RelationsClient, 'issueRelations' | 'pullsByHead'> & { childrenUnread: boolean } {
   const project = issue.projectKey;
   const linkType = (cfg.jira?.blocksLinkType ?? JIRA_BLOCKS_DEFAULT).trim().toLowerCase();
-  return {
-    pullsByHead: (b) => gh.pullsByHead(b),
+  const client = {
+    childrenUnread: false,
+    pullsByHead: (b: string) => gh.pullsByHead(b),
     async issueRelations() {
-      const ownParts = (await jira.children(issue.key)).map((c) => relChild(c, project));
-      const parentParts = parentKey === null ? null : (await jira.children(parentKey)).map((c) => relChild(c, project));
+      // The blockers are in the ticket already read: a children read that fails (an outage) must not drop them, or a
+      // blocked ticket would run. It leaves the parts unknown instead (childrenUnread: no parts stop, the facts say so).
+      let ownParts: RelIssue[] = [];
+      let parentParts: RelIssue[] | null = null;
+      try {
+        ownParts = (await jira.children(issue.key)).map((c) => relChild(c, project));
+        parentParts = parentKey === null ? null : (await jira.children(parentKey)).map((c) => relChild(c, project));
+      } catch {
+        client.childrenUnread = true;
+        ownParts = [];
+        parentParts = null;
+      }
       const seen = new Set<string>();
-      const blockers: RelIssue[] = [];
+      const all: RelIssue[] = [];
       for (const l of issue.inward) {
         if (l.type.trim().toLowerCase() !== linkType || l.key === issue.key || seen.has(l.key) || !/^[A-Z][A-Z0-9_]{0,9}-[1-9][0-9]{0,9}$/.test(l.key)) continue;
         seen.add(l.key);
-        blockers.push({ number: jiraNumber(l.key), title: '', body: '', state: l.statusCategory === 'done' ? 'closed' : 'open', reason: null, sameRepo: projectOf(l.key) === project });
-        if (blockers.length >= BLOCKERS_MAX) break;
+        all.push({ number: jiraNumber(l.key), title: '', body: '', state: l.statusCategory === 'done' ? 'closed' : 'open', reason: null, sameRepo: projectOf(l.key) === project });
       }
+      // Open blockers first, so the cap never hides one behind done ones.
+      const blockers = [...all.filter((b) => b.state === 'open'), ...all.filter((b) => b.state !== 'open')].slice(0, BLOCKERS_MAX);
       return { ownParts, blockers, parentParts };
     },
   };
+  return client;
 }
 
 const FACT_RE = /^(Part of |Depends on: |Siblings: |Relations: not read )/;
@@ -59,6 +72,6 @@ export function encodeFacts(lines: string[]): string {
 export function decodeFacts(value: string | undefined): string[] | undefined {
   if (value === undefined || value === '' || !/^[A-Za-z0-9+/=]{1,8000}$/.test(value)) return undefined;
   return Buffer.from(value, 'base64').toString('utf8').split('\n')
-    .filter((l) => FACT_RE.test(l) && !/[\u0000-\u001f\u007f]/.test(l) && l.length <= 2000)
+    .filter((l) => FACT_RE.test(l) && !/[\u0000-\u001f\u007f]/.test(l) && l.length <= 6000)
     .slice(0, 4);
 }

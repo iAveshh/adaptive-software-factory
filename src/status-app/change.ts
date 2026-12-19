@@ -326,6 +326,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
   });
   const issueAuthor = issueInfo?.user?.login ?? null;
   const read = ai === null ? null : reviewOf(ai, facts.aiReview!, comments, o.factoryLogin);
+  const ticket = jiraTicketOf(cfg, id);
   const view: ChangeView = {
     pr: n,
     id,
@@ -349,7 +350,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     lastRunAt: run?.run_started_at && !Number.isNaN(Date.parse(run.run_started_at)) ? run.run_started_at : null,
     ...(cfg.aiReview.enabled ? { aiReview: true } : {}),
     ...(read?.review ? { review: read.review } : {}),
-    ...(jiraTicketOf(cfg, id) === undefined ? {} : { ticket: jiraTicketOf(cfg, id)! }),
+    ...(ticket === undefined ? {} : { ticket }),
   };
   return { view, reviewText: read?.text ?? null };
 }

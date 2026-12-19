@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` (approved by the owner 2026-12-19, with the rulings in its "Owner rulings" section).
 
-**Progress (2026-12-19):** the workflow shrink is merged (PR 2). Batches 1 and 2 (tasks 1 to 11) are built and tested offline on factory PR 4, each reviewed by Fable 5.2 and fixed; see "Batch 1 notes" and "Batch 2 notes" at the end. Batch 3 is not started.
+**Progress (2026-12-19):** the workflow shrink is merged (PR 2). Batches 1 and 2 (tasks 1 to 11) are merged (factory PR 4). Batch 3 tasks 12 and 13 are built and tested offline, reviewed by Fable 5.2; task 14 (the real Free-site run) is in progress. See the notes per batch at the end.
 
 ## Global Constraints
 
@@ -249,3 +249,12 @@ This replaces tasks 9 to 11 above where they differ.
 - Installer: `src/ticket-sections.ts` is the one list of sections for the GitHub form and the Jira template `.factory/jira-ticket-template.md` (written only with `jira.tickets`); next steps name `JIRA_API_TOKEN` and the dispatch command.
 - De-duplication reads the ticket's newest 500 comments (`orderBy=-created`). A cancelled job posts nothing. A failed deploy job has its own notice.
 - `gh api` writes REST error bodies to stdout (checked live); `isNotFound` reads `"status":"404"` from them, since the runner drops stderr.
+
+## Batch 3 notes (as built, 2026-12-19)
+
+- Planned and reviewed by Fable 5.2. `src/github/relations.ts` takes an optional `project`: without it every GitHub line is byte-identical; with it numbers read as keys and the words are Jira's. `src/jira/relations.ts` adapts Jira (children, inward links of `jira.blocksLinkType`) to the same RelationsClient.
+- The loop's own blocked/parts handling needs `$ISSUE` and lives in the pinned off-renders, so a Jira stop is `FACTORY_TICKET_STOP=ticket` with `FACTORY_JIRA_REASON=blocked|parts` in the ticket step (`FACTORY_SKIP`): the whole run ends until the ticket is unblocked, gate labels included.
+- Parts stop only at a start (no pull request). Open blockers first under the cap of 50; children one page of 100, this project only. A children read that fails keeps the blockers.
+- Parent: same project read and signed (record line "Parent ticket ABC-10"); another project or 404 not read and stable; any other failure leaves the ticket unread.
+- The facts lines go to the pull-request body as base64 `FACTORY_JIRA_RELATIONS`; `decodeFacts` keeps only `Part of`, `Depends on`, `Siblings` and `Relations: not read` lines without control characters.
+- Status app: the key, and an "Open ABC-12" button to `https://<site>/browse/<KEY>` (link guard allows only that form); cloudId-only configs show the key as text.

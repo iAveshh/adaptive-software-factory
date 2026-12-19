@@ -59,7 +59,7 @@ export function repoOf(url: string): string | null {
 
 /** A Jira ticket page (jira.tickets): https://<site>.atlassian.net/browse/<KEY>, nothing else of the site. */
 export const JIRA_BROWSE_RE = /^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net\/browse\/[A-Z][A-Z0-9_]{0,9}-[1-9][0-9]{0,9}$/;
-const isGitHub = (url: string) => url.startsWith('https://github.com/') || JIRA_BROWSE_RE.test(url);
+const isAllowedLink = (url: string) => url.startsWith('https://github.com/') || JIRA_BROWSE_RE.test(url);
 /** Each path segment encoded, `/` kept between them. */
 const pathOf = (p: string) => p.split('/').map(encodeURIComponent).join('/');
 
@@ -173,7 +173,7 @@ function useGo(): { go: (url: string) => () => void; refused: string | null } {
   const open = useContext(OpenLink);
   const [refused, setRefused] = useState<string | null>(null);
   const go = (url: string) => () => {
-    if (!isGitHub(url)) return setRefused(url);
+    if (!isAllowedLink(url)) return setRefused(url);
     open(url).then(
       (ok) => setRefused(ok ? null : url),
       () => setRefused(url),
