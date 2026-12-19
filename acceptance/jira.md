@@ -32,7 +32,7 @@ How to record: write only what you observed, with the date and the plan it ran o
 |---|---|---|---|
 | Health job: `factory jira check` passes with the token | set-up | | |
 | Sign-in on the cloudId form with a scoped token | a second token, config change | | |
-| A ticket without the `factory` label: log line only, nothing on the ticket | | | |
+| A ticket without the `factory` label: log line only, nothing on the ticket | | | Not reached yet. 2026-12-19, run 50548644267 (KAN-1): the ticket step stopped before reading Jira with "JIRA_API_TOKEN or the Jira e-mail ... is not set or is not an e-mail address", although both secrets exist (settings page lists them). So the `JIRA_EMAIL` value fails the e-mail shape check (spaces, no @ or no dot). Nothing was posted; the agent was not run. The message now names the part that is wrong (factory PR 7) |
 | Missing headings: one Jira comment; a second dispatch adds none | | | |
 | Real-editor ADF (table, panel, media, mention, link) reads as text | a local run reading ticket.md | | |
 | A blocked ticket (Blocks link, blocker not done) stops with one comment; runs once the blocker is done | two tickets | | |
@@ -40,7 +40,7 @@ How to record: write only what you observed, with the date and the plan it ran o
 | `parent =` search works on a team-managed project | | | |
 | `parent =` search on a company-managed project | a company-managed project | | |
 | A ticket moved to another project: the "moved" stop | | | |
-| A dispatched key of another project is refused by resolve | | | |
+| A dispatched key of another project is refused by resolve | | Free (trial runs are agent-free) | Pass, 2026-12-19, run 50548948077: `SAM1-1` is not treated as a Jira change; resolve found no branch `factory/SAM1-1` (notice), set FACTORY_SKIP, no Jira call, nothing posted |
 | A parent in another project is not read | two projects | | |
 | Rate limit (record only if a 429 is seen) | | | |
 

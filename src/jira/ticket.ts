@@ -171,7 +171,6 @@ export async function postJiraOnce(jira: JiraClient, key: string, text: string):
   return true;
 }
 
-/** The Jira client of a trusted step from the trusted config and the token in the environment; null when not set up. */
 /**
  * Why jiraFromEnv gave null, as a sentence that never holds a secret's value: which part is empty or malformed.
  * The e-mail case names the usual mistakes (spaces, quotes, angle brackets, a missing @ or dot), never the value.
@@ -200,6 +199,7 @@ export function jiraEnvProblem(cfg: FactoryConfig, env: NodeJS.ProcessEnv): stri
 
 const JIRA_EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{1,63}$/;
 
+/** The Jira client of a trusted step from the trusted config and the token in the environment; null when not set up. */
 export function jiraFromEnv(cfg: FactoryConfig, env: NodeJS.ProcessEnv, make: (o: JiraClientOptions) => JiraClient): JiraClient | null {
   const j = cfg.jira;
   const token = env['JIRA_API_TOKEN'] ?? '';
