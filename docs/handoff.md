@@ -1,0 +1,293 @@
+# Handoff: adaptive software factory
+
+Written 2026-12-19 for a new session that knows nothing about this work. It describes the code on `main` as of commit d8b77d7.
+
+This page is the overview. Where it and a detailed document disagree, trust the code first, then `docs/status.md` and the master plan (`docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, called "the plan" below).
+
+**Contents:** [Short version](#1-the-short-version) · [What we are building](#2-what-we-are-building-and-why) · [How it works](#3-how-a-change-moves-through-the-factory) · [What is completed](#4-what-is-completed) · [What is proven](#5-what-is-proven-and-how) · [What is pending](#6-what-is-pending) · [Decisions](#7-decisions-already-made) · [Rules for working here](#8-rules-for-working-here) · [Repositories and branches](#9-repositories-and-branches) · [Only on the owner's computer](#10-what-exists-only-on-the-owners-computer) · [Working on the code](#11-working-on-the-code) · [Where to read more](#12-where-to-read-more)
+
+## 1. The short version
+
+- **What:** a delivery pipeline that is installed into a client's GitHub repository. A person writes a ticket. An AI agent writes the spec, the plan, the code and the checks. People approve the steps that matter. The workflow tests and deploys.
+- **Where it stands:** Phase 1 is built and works on real GitHub with Claude Code. In the last trial (2026-12-18 to 19), four tickets went from ticket to merge with the agent running in GitHub Actions. No client uses it yet.
+- **What is next:** nothing is half-built on `main`. The next feature that can move is Jira tickets; it waits for five answers from the owner (section 6).
+- **Biggest limits:** Copilot has never run against the real service (no licence). The generated workflow is close to GitHub's size limit. Phases 2 and 3 are not started.
+
+## 2. What we are building, and why
+
+The owner is an independent consultant who builds and deploys software in clients' workspaces. They want one reusable factory, not a new setup for every client.
+
+"Adaptive" means two things:
+
+1. **Per client:** one file, `factory.yaml`, fits the factory to the client's commands, agent, sign-in, reviewers, risky paths and deploy target. No forks.
+2. **Over time:** the factory should improve from one client to the next, with every improvement tested before it ships. This is Phase 2 and is not built.
+
+The main constraint: **nothing passes through the consultant's systems.** The factory runs in the client's repository and CI, with the client's credentials. A hosted central service was considered and rejected.
+
+| Phase | Content | State |
+|---|---|---|
+| 1 | The pipeline on GitHub with Claude Code, one deploy adapter, evidence, installer | built, proven on trial repositories |
+| 1b | Other agents: Copilot and Cursor | Copilot built but tested only against stand-ins; Cursor deferred. OpenCode was added later, then removed |
+| 2 | The "lab": a fixed set of test tasks, an evaluation runner, an improvement agent, a release gate | not started |
+| 3 | More code hosts and deploy adapters, opt-in metrics, reporting across clients | not started |
+
+Much was added to Phase 1 beyond the first design: local runs, the status app, the documentation standard, the AI reviewer, the trusted format step and the ten "workflow gaps" (section 4).
+
+## 3. How a change moves through the factory
+
+One ticket is one branch (`factory/<change-id>`, for example `factory/issue-12`), one pull request and one evidence folder (`factory-evidence/<change-id>/`).
+
+| Step | Who | What happens |
+|---|---|---|
+| 1. Ticket | person | opens an issue and adds the label `factory` |
+| 2. Spec | agent | writes `spec.md`; the workflow opens the pull request |
+| 3. Approve spec | person | adds `factory:spec-approved` to the **pull request** |
+| 4. Plan | agent | writes `plan.md` |
+| 5. Approve plan | person | adds `factory:plan-approved` |
+| 6. Build | agent | writes code and tests; the workflow runs the tests itself |
+| 7. Verify | agent | checks its work; the workflow tests again and records which code was verified |
+| 8. AI review (optional) | reviewer agent | comments on the pull request; the builder fixes; repeats until nothing serious is open and people have answered every decision |
+| 9. Review (high risk only) | named person | approves the pull request on GitHub |
+| 10. Approve deploy | person | approves the GitHub environment, or adds `factory:deploy-approved` |
+| 11. Deploy | workflow | deploys the verified code to staging or a sandbox, **before** merge |
+| 12. Merge | person | merges; `Closes #n` closes the ticket |
+
+**Risk tiers** (from paths and labels; the agent can raise a tier, never lower it):
+
+| Tier | Approvals needed |
+|---|---|
+| low | spec; it does not deploy |
+| medium (default) | spec, plan, deploy |
+| high | spec, plan, a named reviewer, deploy |
+
+**Commands** in a pull-request comment: `/factory` (run the stage again), `/factory revise` (redraft the spec or plan), `/factory fix` (fix after verification), `/factory update` (merge the default branch in), `/decide <id> <answer>` (answer an AI reviewer's decision).
+
+**Two ways to run the agent:**
+
+- **CI agent:** in GitHub Actions, with a secret stored in the repository.
+- **Local run:** `node .factory/factory.mjs run <id>` (or `run --issue 12`) on a member's computer with their own login. CI still runs the tests, records and deploys, without an AI credential. `agents: []` means there is no CI agent at all.
+
+**The trust model, which every change must respect:** the agent is untrusted. It writes files on its own branch and nothing else. Trusted shell code (`src/ci/script.ts`) and the factory CLI, both taken from the **default branch**, do everything on GitHub: comments, records, tests, gates, deploy. If the agent touches a protected file, the branch is rewound and the run fails. Ticket text is passed as data, never as instructions. Full text: `docs/workflow.md`.
+
+## 4. What is completed
+
+Everything here is merged into `main`.
+
+| Piece | What it gives | Design or guide |
+|---|---|---|
+| Core pipeline | stages, gates, risk tiers, evidence, checkpoints, deploy, installer | `docs/workflow.md`, spec 2026-12-09 |
+| Sign-in choices and deploy approval | API key, licence, OpenRouter or a compatible endpoint; approval by environment or label | `docs/onboarding.md`, spec 2026-12-10 |
+| Local runs | the agent on a member's own login, no AI secret in GitHub | `docs/onboarding.md`, "Local runs" |
+| Status app and live board | read-only cards, seen in the Claude Code tab of the desktop app: what is in flight, what waits for whom, waits at each approval, extra agent runs | `docs/status-app.md` |
+| Documentation standard | fixed headings for tickets, specs and pull requests; the factory adds measured facts; optional required Jira id | `docs/onboarding.md`, spec 2026-12-15 |
+| AI reviewer | a read-only reviewer that can also run the app and take screenshots; off by default; Claude Code only | spec 2026-12-16 |
+| Trusted format step | `stack.formatCommand` runs the client's formatter without giving the agent new rights | spec 2026-12-16 |
+| Workflow gaps 1 to 10 | features split over several pull requests, the `/factory` commands, changed tickets, automatic updates from the default branch, flaky-test and baseline records | spec 2026-12-17 |
+| CI agent trial fixes | one queue per change; `pre-deploy` recorded before the approval; retries after a lost connection; newer Playwright; clearer failure comments | top of the plan |
+
+### What the last trial showed
+
+Four tickets on the trial repository, agent in GitHub Actions on Sonnet 5.5, all deployed to the sandbox and merged. Recorded cost 6.35 USD in total, plus about 0.35 USD estimated for failed runs. The main problems it found, all fixed:
+
+- Two runs on one pull request undid each other's commits. Now each change has one queue.
+- With "dismiss stale approvals" on, the deploy job's own commit cancelled the reviewer's approval. The check is now recorded at verify.
+- Browser checks failed on GitHub's new Ubuntu version.
+- A lost connection could cost a whole build.
+
+Details: `acceptance/ci-agent-trial.md`.
+
+## 5. What is proven, and how
+
+Keep these three levels apart. Never describe the second as the first.
+
+| Level | What |
+|---|---|
+| **Seen on real GitHub** | Claude Code with an API key, ticket to sandbox deploy and merge, in all the main paths; local runs; the AI review loop with decisions, a screenshot and the override label; the format step; multi-part features; high-risk approval; one queue per change; the GitHub environment approval (once, on `factory-acceptance-env`); the weekly health job (started by GitHub once) |
+| **Tested offline only** (against stand-ins for GitHub and the agent) | retries after a lost connection; the second deploy job that ends quietly; the early-failure comment; the "browser checks did not run" line; the corrected fix reply; the note that the AI review was overridden; `pre-deploy` at verify **with "dismiss stale approvals" on**; the Jira id requirement; a few smaller fixes listed under "Open defects" in `docs/status.md` |
+| **Never run for real** | Copilot with any sign-in; Claude Code with a licence in CI past the spec stage; Claude Code through OpenRouter past the early stages; any client's repository |
+
+Last test results for this code: main suite 1983 of 1983, types clean (on `main`, 2026-12-19). Pipeline file 103 of 103, run just before the merge on the same source.
+
+## 6. What is pending
+
+### Waiting for the owner
+
+1. **Jira: five questions.** The design `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` is a draft, not approved, and nothing is built. It proposes that a Jira ticket starts a change by its key and that approvals stay on GitHub.
+   1. Jira Cloud only for the first version?
+   2. May a Jira label start a run through a machine GitHub token stored in Jira, or may only a GitHub person start it for now?
+   3. Comments and a link only, or should the factory also move the ticket's status?
+   4. In a Jira client's repository, may GitHub issues still start changes?
+   5. Can the owner open a Jira Cloud site for testing, and which plans do clients use?
+2. **The stored API key** (`ANTHROPIC_API_KEY`) on the trial repository: delete it or keep it. Nothing uses it now.
+3. **The trial repository:** keep it or not. It is public.
+4. **A Copilot licence,** needed for every Copilot test (`acceptance/phase1b.md`).
+
+### Before a first client
+
+- Review the Claude Code licence and terms, for use in a client's CI and for a member's licence used on client work.
+- A second code owner: one person cannot merge their own factory update or approve a change they ran themselves.
+- Pin the GitHub Actions to commit SHAs (`docs/onboarding.md`).
+- Follow the prerequisites in `docs/onboarding.md`, among them: only ephemeral runners, and the setting "Allow GitHub Actions to create and approve pull requests".
+- Confirm the `@modelcontextprotocol/ext-apps` licence before giving a client the status app (`docs/third-party.md`).
+
+### Parked on purpose
+
+- **Lessons** (the agent writes one lesson per change, later agents read it). Built on the separate branch `lessons`, not merged. The owner parked it on 2026-12-19: ticket text could influence later agents, and the trial showed no need. Look again when a client project shows the same mistake twice. Reasons and steps before merging: item 6 of the plan.
+- **Cursor** support, a fallback to a second agent, and a required second approver.
+
+### Known small issues
+
+- **Workflow size.** With everything on, the generated workflow is about 460 KB. Our limit is 460,000 bytes, checked by a test; GitHub's is 500 KB. The next feature in the workflow needs space freed first. Do not raise our limit.
+- With "dismiss stale approvals" on, a merge needs one more approval after the deploy.
+- The client's own CI does not start on the factory's pushes. Close and reopen the pull request to start it (a GitHub limit).
+- **`README.md` is behind.** It still says the AI reviewer has not been seen on a real repository, that running on your own machine is not built, and that the weekly health job never started. All three are out of date. Use `docs/status.md` instead until it is corrected.
+- The rest are listed under "Parked, all small" at the top of the plan.
+
+### Not yet seen on real GitHub
+
+A reopened AI finding, a decision answered in a review thread, a review that restarts itself, an approval given before the AI review is green, the AI reviewer refused for another origin, `/factory` at a review pause, the AI review cards in the status app, and the rare cases listed at the end of `acceptance/ci-agent-trial.md`.
+
+The status app has not been tried in Claude Desktop chat or VS Code. The full list is in the plan, "Pending: not yet tested on a real system", and in `docs/status.md`, "Still untested, and why".
+
+### Later, not designed
+
+A production alert that opens a ticket; deploys after merge behind feature flags; Phases 2 and 3.
+
+### Suggested order
+
+1. Correct `README.md` (small).
+2. Get the five Jira answers, update the design, get it approved, then write its plan.
+3. Free space in the workflow before building Jira.
+4. The "before a first client" list, when a client is in sight.
+5. Design Phase 2 as its own project.
+
+## 7. Decisions already made
+
+Do not reopen these without a new reason. Each is recorded with its cost in `docs/decisions.md` or in the named document.
+
+| Decision | Why |
+|---|---|
+| Install per client; no hosted service | client code stays with the client |
+| OpenCode removed (2026-12-16) | its workflow had reached 495 KB of GitHub's 500 KB |
+| People approve with labels and reviews on the pull request; bots never count | approvals must be human and checkable |
+| Config and CLI always come from the default branch | the change under review cannot change its own judge |
+| The factory deploys the branch before merge, to staging or a sandbox only | Phase 1 has no production release flow |
+| The factory never rebases; it merges the default branch in | it never rewrites people's commits |
+| No stacked pull requests; a feature is a parent issue with sub-issues | one ticket is one pull request |
+| One queue per change (2026-12-19) | two runs undid each other |
+| Evidence scrubber may hide too much (T11, won't fix) | narrowing it let real credentials through |
+| Lessons parked (2026-12-19) | security risk, no proven need |
+
+## 8. Rules for working here
+
+From the owner. They still apply.
+
+**Ask first**
+- Merging into or pushing the factory's `main`, every time.
+- Any fix that gives the agent more rights.
+- Adding an approval label or review in the owner's name.
+
+**Allowed without asking**
+- Pushes, merges, labels, issues and pull requests on the **trial** repository. Restore its protection afterwards if you change it.
+
+**Secrets and money**
+- The owner stores secrets with `gh secret set`. No key goes into a chat, a file or a command line.
+- Prefer a small model (Haiku) for test runs. Sonnet 5.5 is allowed on the licence and for API trials. Total API spend for trials stays under 40 USD. Say the expected cost before a run.
+
+**Honesty of results**
+- Record a result only if you saw it. An empty cell stays empty. "Not testable" needs a reason and is never a pass.
+
+**Way of working**
+- Design, then plan, then build, with a review of each. The owner asks for Fable 5.2 as reviewer or adviser on important work.
+- Update the plan and `docs/status.md` whenever work lands.
+- Write to the owner in short, simple English.
+
+## 9. Repositories and branches
+
+| Repository | Visibility | What it is for |
+|---|---|---|
+| `iAveshh/adaptive-software-factory` | private | the factory; default branch `main` |
+| `iAveshh/factory-trial-pastebin` | public | the trial: a copy of a real app with branch protection and its own CI; default branch `goshujin` |
+| `iAveshh/factory-acceptance-env` | public | tests of the GitHub environment approval |
+| `iAveshh/factory-acceptance` | private | early acceptance runs |
+| `iAveshh/factory-acceptance-opencode` | private | history only |
+
+**State of the trial repository (2026-12-19):** CI agent off (`agents: []`), local runs on with Sonnet 5.5, AI review on, deploy approval by label, deploy is a sandbox build that publishes nothing. No factory pull request is open. The open pull requests are Dependabot's and one CI baseline. Six old trial issues are still open: 9, 15 and 19 were delivered (pull requests 11, 16 and 20 merged) and were never closed, so they can be closed; 35, 38 and 42 were not, because their pull requests (36, 39, 43) were closed without merging.
+
+To try the CI agent again: put an entry back in `agents`, run the install again, and merge the result into the default branch through a reviewed pull request.
+
+## 10. What exists only on the owner's computer
+
+A cloud session starts from GitHub and will **not** have these. The factory repository has only `main` on GitHub.
+
+| What | Why it matters |
+|---|---|
+| Branch `lessons` (tip 23ba68e) | the only copy of the parked feature |
+| Branches `ci-agent-trial`, `workflow-gaps`, `deployed-older`, `ai-review-design` | history behind merged work; not needed |
+| Work logs in `.superpowers/sdd/` (ignored by git) | task-by-task history; some documents refer to them |
+| Helper scripts for the split test run, the render hashes and the trial merges | section 11 says how to do it without them |
+| The status app's entry in Claude Desktop | points at the trial repository |
+| Node and `gh` in `~/.local` | the PATH line at the top of the plan is for that computer only; so is the "superpowers" skill line if the new workspace lacks the plugin |
+| The owner's logins for GitHub and Claude | a cloud session needs its own access, and may not reach the trial repository |
+
+Local runs (`factory run`) and the status app need a person's own computer.
+
+## 11. Working on the code
+
+TypeScript (ESM), Node 22 or later, zod, vitest, esbuild. Read `src/ci/script.ts` for the reasons behind the shell code: its comments are left out of the generated workflow.
+
+```bash
+npm ci
+npm run bundle
+npm run typecheck
+npm test
+```
+
+`npm test` runs everything and takes about 50 minutes on the owner's machine. To split it:
+
+- **Main suite** (10 to 16 minutes): `npx vitest run --exclude test/workflow-exec-pipeline.test.ts`
+- **Pipeline file** (the whole pipeline against local repositories; about 26 minutes in five parallel parts): `npx vitest run test/workflow-exec-pipeline.test.ts -t "<regex>" --testTimeout=600000`. Check that the parts add up to the full number of tests in the file, now 103.
+
+To make five parts:
+
+1. Run the file with a name that matches nothing and write a JSON report: `npx vitest run test/workflow-exec-pipeline.test.ts -t zzz --reporter=json --outputFile=names.json`. It lists every test without running any.
+2. Split the names into five groups. Use four as `^(name|name)$`, with special characters escaped and a space between the group title and the test title.
+3. Make the fifth "everything the other four do not match", so nothing is missed.
+
+Do not count with `vitest list`: it shows 99, because it lists each group of parameterised tests once.
+
+`dist/` is not in git, so run `npm run bundle` once in a fresh clone. The pipeline tests build their own copy.
+
+**Things that surprise people**
+- `test/workflow.test.ts` holds sha256 hashes of the rendered workflow. A change to `src/ci/script.ts`, `src/ci/workflow.ts` or an agent adapter changes them. Check that the difference is only what you meant, then update them.
+- Changing the agent's allow or deny rules also changes pinned command lines in `test/__snapshots__/`.
+- A client repository holds its own copy of the factory. After a change, install again there to see it.
+- Wide test runs at the same time on one machine can make time-based tests fail.
+
+| Folder | What |
+|---|---|
+| `src/ci/` | the generated workflow: structure (`workflow.ts`) and trusted shell (`script.ts`) |
+| `src/cli/` | the factory's commands |
+| `src/gates/`, `src/risk/` | which stage comes next; the risk tier |
+| `src/harness/` | one adapter per agent: Claude Code and Copilot |
+| `src/local/` | local runs |
+| `src/review/` | the AI reviewer |
+| `src/status-app/` | the status cards |
+| `core/skills/` | the instructions the agent follows at each stage |
+| `acceptance/` | checks on real GitHub and their results |
+
+## 12. Where to read more
+
+Read in this order:
+
+1. This page.
+2. The plan, from its top through the table under "Next: ideas adopted" (the numbered items are there): `docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`
+3. `docs/status.md`: what is built, tested and unverified.
+4. `docs/workflow.md`: the workflow and trust model. Read it before touching `src/ci/`.
+5. `docs/decisions.md`: decisions and their costs.
+
+When needed: `docs/onboarding.md` (installing for a client), `docs/cli.md` (every command), `docs/superpowers/specs/` (designs), `acceptance/` (real results).
+
+### A first message for the new session
+
+> Read `docs/handoff.md`, then the top of the plan it names and `docs/status.md`. Tell me in short what is done and what waits for me. Do not change, merge or push anything yet. Then take me through the five Jira questions one at a time.

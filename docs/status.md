@@ -2,6 +2,8 @@
 
 **2026-12-19:** the CI agent trial is finished; what it found and fixed, and what waits for the owner, is at the top of `docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`. That work is merged into `main`.
 
+**New to this project?** Start with `docs/handoff.md`: what we are building, what is done and what is pending.
+
 One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do.
 
 **OpenCode support was removed on 2026-12-16** (owner decision, `docs/decisions.md`). The harnesses are Claude Code and Copilot; Cursor stays deferred. A `factory.yaml` that names OpenCode fails with "OpenCode support was removed (2026-12-16); use claude-code or copilot". `.opencode/`, `opencode.json` and `opencode.jsonc` stay protected. The OpenCode runbook (`acceptance/phase1c.md`) and its results are kept as history; its rows are marked "removed with OpenCode support".
