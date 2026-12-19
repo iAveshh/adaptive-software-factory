@@ -24,9 +24,9 @@
 - Rendered workflow with everything on stays at or under 460,000 bytes (`test/workflow.test.ts:1626`). Do not raise the limit.
 - Commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. `export PATH=$HOME/.local/node/bin:$PATH`. Never run the full suite inside a task; run the task's own test files.
 
-## Before Task 1: free space in the workflow (owner choice needed)
+## Before Task 1: free space in the workflow
 
-The workflow is at about 459,929 bytes with everything on. The new trigger, input, `ticket` step lines and the `jira-report` job do not fit. Proposed (not yet chosen by the owner): ship the shared bash prelude (`prelude()` in `src/ci/script.ts`, about 45 KB, inlined in five steps) as a file from the default branch like `factory.mjs`, sha-checked in each step. That frees about 150 KB. This is its own small design and plan; Jira tasks 6, 7 and 9 wait for it. Tasks 1 to 5 and 8 do not touch the workflow and can start now.
+The workflow was at about 459,929 bytes with everything on, so the new trigger, input, `ticket` step lines and the `jira-report` job did not fit. Factory PR 2 (separate work) moves the shared bash prelude to `.factory/prelude.sh`, loaded by sha256, and brings the workflow to about 199,000 bytes. Jira tasks 6, 7 and 9 wait for PR 2 to merge and are built on top of it. Tasks 1 to 5 and 8 do not touch the workflow and can start now.
 
 ## Review Focus
 

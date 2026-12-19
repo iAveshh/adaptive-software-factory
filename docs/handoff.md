@@ -10,7 +10,7 @@ This page is the overview. Where it and a detailed document disagree, trust the 
 
 - **What:** a delivery pipeline that is installed into a client's GitHub repository. A person writes a ticket. An AI agent writes the spec, the plan, the code and the checks. People approve the steps that matter. The workflow tests and deploys.
 - **Where it stands:** Phase 1 is built and works on real GitHub with Claude Code. In the last trial (2026-12-18 to 19), four tickets went from ticket to merge with the agent running in GitHub Actions. No client uses it yet.
-- **What is next:** nothing is half-built on `main`. The next feature that can move is Jira tickets; the owner approved its design on 2026-12-19 and its plan is written; building waits for space in the workflow (section 6).
+- **What is next:** nothing is half-built on `main`. The next feature that can move is Jira tickets; the owner approved its design on 2026-12-19 and its plan is written; three of its tasks wait for the workflow shrink in factory PR 2 (section 6).
 - **Biggest limits:** Copilot has never run against the real service (no licence). The generated workflow is close to GitHub's size limit. Phases 2 and 3 are not started.
 
 ## 2. What we are building, and why
@@ -112,7 +112,7 @@ Last test results for this code: main suite 1983 of 1983, types clean (on `main`
 
 ### Waiting for the owner
 
-1. **Jira: choose how to free workflow space.** The design is approved (2026-12-19) and its plan is `docs/superpowers/plans/2026-12-19-jira-tickets.md`. Three of its tasks need room in the workflow first; the proposal is to ship the shared bash prelude as a file. The owner's rulings: Jira Cloud only; only a GitHub person's dispatch starts a run for now; comments and a link, no status moves; GitHub issues still start changes; any Jira Cloud plan, tested on a Free site. The design `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` records them ("Owner rulings", "Any Jira Cloud plan"). Nothing is built yet. A Jira Cloud Free site is needed for the real-site checks.
+1. **Jira: merge the workflow shrink (PR 2), then build.** The design is approved (2026-12-19) and its plan is `docs/superpowers/plans/2026-12-19-jira-tickets.md`. Three of its tasks need the room PR 2 frees. The owner's rulings: Jira Cloud only; only a GitHub person's dispatch starts a run for now; comments and a link, no status moves; GitHub issues still start changes; any Jira Cloud plan, tested on a Free site. The design `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` records them ("Owner rulings", "Any Jira Cloud plan"). Nothing is built yet. A Jira Cloud Free site is needed for the real-site checks.
 2. **The stored API key** (`ANTHROPIC_API_KEY`) on the trial repository: delete it or keep it. Nothing uses it now.
 3. **The trial repository:** keep it or not. It is public.
 4. **A Copilot licence,** needed for every Copilot test (`acceptance/phase1b.md`).
@@ -151,7 +151,7 @@ A production alert that opens a ticket; deploys after merge behind feature flags
 ### Suggested order
 
 1. Correct `README.md` (small).
-2. Free space in the workflow (owner picks the approach).
+2. Merge the workflow shrink (factory PR 2).
 3. Build Jira from its plan (tasks 1 to 5 and 8 can start before step 2).
 4. The "before a first client" list, when a client is in sight.
 5. Design Phase 2 as its own project.
