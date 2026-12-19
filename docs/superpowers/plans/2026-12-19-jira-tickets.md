@@ -225,3 +225,17 @@ Update item 10 in `docs/superpowers/plans/2026-12-13-close-decisions-and-real-sy
 - A Jira change's pull-request title is `<KEY> <title>`, without a repeated `(<KEY>)` at the end.
 - New `jira` fields have no defaults, so a config with only `projectKey` parses and renders exactly as before.
 - Not yet: the `ticket build` command is not run end to end against Jira in a test (its HTTP goes to `*.atlassian.net` only); its parts are unit-tested with the fake client. A Jira change whose ticket becomes unreadable after the pull request exists stops with a log notice only, not yet a pull-request comment (batch 2, with `jira-report`).
+
+## Batch 2 plan, as corrected by Fable 5.2 (2026-12-19)
+
+This replaces tasks 9 to 11 above where they differ.
+
+- **Two report jobs, not one.** `jira-report` runs after `run` and again after `deploy` (the deploy job waits behind an environment approval, so one job after it would post "deploy approval waiting" too late).
+- **A reconciler.** Each call works out every notice that should exist from GitHub state it reads itself, and posts the missing ones. It never trusts agent-written files, PR titles or bodies, or free-text job outputs. Inputs: the gate's change id (checked against the trusted key), `needs.run.result`, `needs.run.outputs.stage` (deploy hint only), the resolve step's `jira_stop=delivered`, and the factory bot's marker comments and `deploy.json` read through the API.
+- **Proof rule.** Nothing is written to a ticket unless a PR or branch `factory/<KEY>` exists, or resolve said `delivered`.
+- **"Started"** is posted by the ticket step on a Jira start (it already holds the token), not by the report.
+- **De-duplication** by first line, over all the factory account's comments (paged, up to 500); repeatable notices carry a discriminator in the first line (PR number, signature prefix, run id).
+- **Remote link** title is fixed text (`Pull request #N (<owner>/<repo>)`), never the PR title (agent text).
+- **The token's places:** the two ticket steps, the two report steps and the health step; the render test names exactly that set.
+- **Health:** a second step, Jira on only: `factory jira check` calls `/myself` once; 401/403 fails with "Jira token refused or expired", an empty token fails, an outage only warns.
+- **Installer and docs:** one shared list of section names for the GitHub form and the Jira template; Jira text only with `jira.tickets`; off installs byte-identical; docs name the token's places and that a forged marker comment can only cause an early fixed-text notice.
