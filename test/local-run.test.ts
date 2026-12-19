@@ -14,6 +14,8 @@ import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { loadConfig } from '../src/config/load.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 import { alive } from './helpers/process.js';
+import { jiraClient } from '../src/jira/client.js';
+import { fakeJira, jiraIssueBody } from './helpers/fake-jira.js';
 
 const ID = 'issue-1';
 const BR = `factory/${ID}`;
@@ -1485,4 +1487,58 @@ describe('nextStep', () => {
   it('after ai-review or ai-fix, CI records and posts, then run again', () => {
     for (const st of ['ai-review', 'ai-fix'] as const) expect(nextStep(st, cfg(true), 'medium')).toBe('CI records and posts the review; run again when it asks');
   });
+});
+
+describe('factory run by a Jira key', () => {
+  const KEY = 'ABC-12';
+  const JIRA_YAML = (y: string): string => `${y}jira:\n  projectKey: ABC\n  tickets: true\n  email: f@acme.example\n  site: acme.atlassian.net\n`;
+  const DRAFT_JIRA = `node .factory/factory.mjs evidence write --change ${KEY} --name spec.md <<'SPEC' > /dev/null
+${GOOD_SPEC.replace('# Add a thing', `# Add a thing (${KEY})`)}SPEC
+node .factory/factory.mjs checkpoint record --change ${KEY} --id pre-design --source advisor --summary ok > /dev/null
+cp factory-work/ticket.md "$DIR/ticket-copy"
+env > "$DIR/agent-env"`;
+  const desc = { type: 'doc', content: [['Problem', 'Sizes are wrong.'], ['Desired outcome', 'Show TB.']].flatMap(([h, t]) => [{ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: h }] }, { type: 'paragraph', content: [{ type: 'text', text: t }] }]) };
+  const jiraDeps = (labels = ['factory'], calls: string[] = []): Partial<RunDeps> => ({
+    jira: (o) => {
+      calls.push(`client ${o.email} ${o.site}`);
+      const f = fakeJira({
+        'GET /issue/ABC-12': { status: 200, body: jiraIssueBody({ key: KEY, summary: 'Show TB', description: desc, labels }) },
+        'GET /issue/ABC-12/comment': { status: 200, body: { comments: [] } },
+      });
+      return jiraClient({ ...o, fetch: async (u, i) => (calls.push(`${i.method} ${u}`), f.fetch(u, i)), sleep: async () => undefined });
+    },
+  });
+
+  it('without JIRA_EMAIL and JIRA_API_TOKEN it stops before any agent', async () => {
+    const s = scenario('jira-noenv', DRAFT_JIRA, { yaml: JIRA_YAML });
+    const r = await run(s, { changeId: KEY }, fakeGh(), jiraDeps());
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('set JIRA_EMAIL and JIRA_API_TOKEN');
+    expect(s.ran()).toBe(false);
+  }, 60_000);
+
+  it('reads the ticket with the member\'s token before the agent, which never sees it; writes nothing to Jira', async () => {
+    const s = scenario('jira-run', DRAFT_JIRA, { yaml: JIRA_YAML });
+    const calls: string[] = [];
+    const r = await run(s, { changeId: KEY, env: { ...s.env, JIRA_EMAIL: 'me@acme.example', JIRA_API_TOKEN: 'member-jira-token' } }, fakeGh(), jiraDeps(['factory'], calls));
+    expect(r.code, r.err).toBe(0);
+    expect(s.ran()).toBe(true);
+    expect(calls[0]).toBe('client me@acme.example acme.atlassian.net');
+    expect(calls.every((c) => !c.startsWith('POST'))).toBe(true);
+    const ticket = readFileSync(join(s.dir, 'ticket-copy'), 'utf8');
+    expect(ticket).toContain('Title: Show TB');
+    expect(ticket).toContain('## Desired outcome');
+    const agentEnv = readFileSync(join(s.dir, 'agent-env'), 'utf8');
+    expect(agentEnv).not.toContain('member-jira-token');
+    expect(agentEnv).not.toMatch(/^JIRA_EMAIL=/m);
+    expect(s.remoteFile(`factory/${KEY}`, `factory-evidence/${KEY}/ticket.md`)).toContain('Snapshot of Jira ticket ABC-12');
+  }, 60_000);
+
+  it('a ticket without the factory label stops before any agent', async () => {
+    const s = scenario('jira-unmarked', DRAFT_JIRA, { yaml: JIRA_YAML });
+    const r = await run(s, { changeId: KEY, env: { ...s.env, JIRA_EMAIL: 'me@acme.example', JIRA_API_TOKEN: 't' } }, fakeGh(), jiraDeps(['other']));
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('does not have the label factory');
+    expect(s.ran()).toBe(false);
+  }, 60_000);
 });

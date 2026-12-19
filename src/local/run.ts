@@ -16,7 +16,7 @@ import { OPENCODE_REMOVED, type FactoryConfig, type Harness, type Tier } from '.
 import { stackCommandPrefixes } from '../ci/prefixes.js';
 import { requiredGates, type Stage } from '../gates/gates.js';
 import { WORKFLOW_BOT, type CommandRunner, type LocalGithubClient } from '../github/client.js';
-import { changedComment, changeSummary, deliveredStop, parentUnreadStop, readTicket, recordHasParent, snapshotRecord, TICKET_HEADER, ticketFile, type TicketSnapshot } from '../github/ticket.js';
+import { changedComment, changeSummary, deliveredStop, parentUnreadStop, readTicket, recordHasParent, snapshotRecord, TICKET_HEADER, ticketFile, ticketName, type TicketSnapshot } from '../github/ticket.js';
 import { getAdapter, localVersionOk, REVIEWER_HARNESSES } from '../harness/index.js';
 import type { HarnessAdapter } from '../harness/types.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
@@ -44,7 +44,9 @@ import type { Finding } from '../review/findings.js';
 import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
 import { readReviewRecord } from '../review/records.js';
 import { appendReviewLog, installDeps, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
-import { issueNumberOf } from '../change-id.js';
+import { isJiraChange, issueNumberOf } from '../change-id.js';
+import { jiraClient, JiraError, type JiraClient, type JiraClientOptions } from '../jira/client.js';
+import { readJiraTicket } from '../jira/ticket.js';
 
 export interface RunOptions {
   changeId: string;
@@ -86,6 +88,8 @@ export interface RunDeps {
   installDeps?: typeof installDeps;
   /** Stops it afterwards (default: stopApp). */
   stopApp?: (pid: number) => void;
+  /** The Jira client of a Jira change (default: src/jira/client.ts jiraClient). */
+  jira?: (o: JiraClientOptions) => JiraClient;
 }
 
 const SKILLS: Partial<Record<Stage, string>> = {
@@ -650,6 +654,24 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         err('warning: the ticket could not be read with its labels, comments and references; it has its title and description only, and no snapshot is taken');
       }
     }
+    // A Jira change (jira.tickets): the ticket read with the member's own JIRA_EMAIL and JIRA_API_TOKEN, before any agent.
+    // A local run writes nothing to Jira (CI's report job does, after the push).
+    const jiraCfg = config.jira?.tickets === true ? config.jira : undefined;
+    if (jiraCfg !== undefined && isJiraChange(id, jiraCfg.projectKey)) {
+      const email = env['JIRA_EMAIL'] ?? '';
+      const token = env['JIRA_API_TOKEN'] ?? '';
+      if (email === '' || token === '') throw new Stop(`${id} is a Jira ticket: set JIRA_EMAIL and JIRA_API_TOKEN (your own Jira account and API token) to read it; nothing was run`);
+      try {
+        const jira = (d.jira ?? jiraClient)({ site: jiraCfg.site, cloudId: jiraCfg.cloudId, email, token, projectKey: jiraCfg.projectKey });
+        const t = await readJiraTicket(jira, config, id, (l) => d.gh.permission(l), (m) => err(`warning: ${m}`));
+        if (t.stop !== null) throw new Stop(t.stop.text.replace('The agent was not run.', 'Nothing was run.'));
+        ticketText = ticketFile(t.parts);
+        snapshot = t.snapshot;
+      } catch (e) {
+        if (e instanceof Stop) throw e;
+        throw new Stop(`the Jira ticket ${id} could not be read (${e instanceof JiraError ? e.message : firstLine(e)}); nothing was run`);
+      }
+    }
     if (issueNumber !== null && feature?.stop) {
       await issueNotice(d.gh, issueNumber, feature.stop.text).catch((e: unknown) => err(`warning: the comment could not be posted on #${issueNumber}: ${firstLine(e)}`));
       throw new Stop(feature.stop.text.replace(/^<!-- factory:[^\n]* -->\n/, '').replace('The agent was not run.', 'Nothing was run.'));
@@ -693,7 +715,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       const planned = (await wt(['ls-tree', '--name-only', start, '--', `factory-evidence/${id}/plan.md`])).trim() !== '';
       const text = changedComment(snapshot, changeSummary(old?.startsWith(TICKET_HEADER) ? old : null, snapshot), planned);
       if (pr !== null) await d.gh.comment(pr, text).catch((e: unknown) => err(`warning: the notice could not be posted: ${firstLine(e)}`));
-      throw new Stop(`The ticket #${snapshot.number} changed after the spec was drafted; the factory recorded it. A person with write access approves the spec again (remove factory:spec-approved and add it again), then run again.`, 0, true);
+      throw new Stop(`The ticket ${ticketName(snapshot)} changed after the spec was drafted; the factory recorded it. A person with write access approves the spec again (remove factory:spec-approved and add it again), then run again.`, 0, true);
     }
     let st!: Awaited<ReturnType<typeof localStage>>;
     let stage!: Stage;
@@ -873,7 +895,8 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     git = ((r: Git): Git => (args) => r([...hardArgs, ...args]))(gitIn(top, snap.baseEnv));
     const reviewLog = `${path}.review-log.jsonl`;
     const harnessEnv: NodeJS.ProcessEnv = { ...env, ...h.env, FACTORY_CHANGE_ID: id, FACTORY_STAGE: stage };
-    for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete harnessEnv[k];
+    // The member's Jira credentials never reach the agent either.
+    for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'JIRA_API_TOKEN', 'JIRA_EMAIL']) delete harnessEnv[k];
     if (reviewing) {
       // The trusted e2e log: a file next to the worktree (outside it, so the reviewer's tools cannot write it); the wrappers
       // and the e2e command below append to it, and it is committed as review-e2e-log.jsonl for CI to read.

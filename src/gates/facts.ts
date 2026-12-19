@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FactoryConfig, Tier } from '../config/schema.js';
-import { checkDocument } from '../evidence/document.js';
+import { checkDocument, docOpts } from '../evidence/document.js';
 import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { approverCheck, reviewApproved, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
@@ -26,7 +26,7 @@ function specDrafted(folder: EvidenceFolder, jiraKey: string | undefined): boole
   if (!nonBlank(path)) return false;
   if (folderDocStandard(folder) === 0) return true;
   try {
-    return checkDocument('spec', readFileSync(path, 'utf8'), jiraKey === undefined ? {} : { jiraKey }).length === 0;
+    return checkDocument('spec', readFileSync(path, 'utf8'), docOpts(jiraKey, folder.changeId)).length === 0;
   } catch {
     return false;
   }

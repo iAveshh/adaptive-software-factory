@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { hasCiAgent, type AuthKind, type FactoryConfig, type Harness } from '../config/schema.js';
 import { readFromFile, readStdin } from './input.js';
-import { checkDocument } from '../evidence/document.js';
+import { checkDocument, docOpts } from '../evidence/document.js';
 import { createEvidenceFolder, docStandardOf, folderDocStandard, writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { verifyEvidence } from '../evidence/verify.js';
@@ -69,7 +69,7 @@ export async function evidenceWrite(argv: string[]): Promise<number> {
   // The documentation standard (changes opened under it only): refuse a malformed spec or pull-request description.
   if ((name === 'spec.md' || name === 'pr.md') && folderDocStandard(folder) === 1) {
     const jiraKey = name === 'spec.md' ? config(v).jira?.projectKey : undefined;
-    const problems = checkDocument(name === 'spec.md' ? 'spec' : 'pr', content, jiraKey === undefined ? {} : { jiraKey });
+    const problems = checkDocument(name === 'spec.md' ? 'spec' : 'pr', content, docOpts(jiraKey, folder.changeId));
     if (problems.length > 0) throw new Blocked(`${name} does not meet the documentation standard`, problems.map((p) => `${name}: ${p}`));
   }
   const path = writeEvidence(folder, name, content, secretValuesFrom());
