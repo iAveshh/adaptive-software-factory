@@ -11,7 +11,7 @@ import { isJiraChange } from '../change-id.js';
 import { GhCliClient } from '../github/client.js';
 import { JIRA_REFUSED, JiraError, jiraClient, type JiraClient, type JiraClientOptions } from '../jira/client.js';
 import { gatherState, linkTitle, noticesFor, reconcile, type ReportGithub } from '../jira/report.js';
-import { jiraFromEnv } from '../jira/ticket.js';
+import { jiraEnvProblem, jiraFromEnv } from '../jira/ticket.js';
 import { config, parse, required, UsageError } from './context.js';
 import { spawnRunner } from './runner.js';
 
@@ -57,7 +57,7 @@ export async function jiraReport(argv: string[], deps: JiraCliDeps = {}): Promis
   const env = deps.env ?? process.env;
   const jira = jiraFromEnv(cfg, env, deps.makeJira ?? jiraClient);
   if (jira === null) {
-    warn(`JIRA_API_TOKEN or the Jira e-mail (jira.email or the JIRA_EMAIL secret) is not set or is not an e-mail address; nothing was reported on ${key}`);
+    warn(`${jiraEnvProblem(cfg, env)}; nothing was reported on ${key}`);
     return 0;
   }
   try {
@@ -89,7 +89,7 @@ export async function jiraCheck(argv: string[], deps: JiraCliDeps = {}): Promise
   }
   const jira = jiraFromEnv(cfg, deps.env ?? process.env, deps.makeJira ?? jiraClient);
   if (jira === null) {
-    process.stderr.write('::error::JIRA_API_TOKEN is empty, or the e-mail (jira.email or the JIRA_EMAIL secret) is not set or is not an e-mail address: the factory cannot read Jira tickets\n');
+    process.stderr.write(`::error::${jiraEnvProblem(cfg, deps.env ?? process.env)}: the factory cannot read Jira tickets\n`);
     return 1;
   }
   try {

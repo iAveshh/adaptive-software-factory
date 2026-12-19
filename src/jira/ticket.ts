@@ -172,12 +172,40 @@ export async function postJiraOnce(jira: JiraClient, key: string, text: string):
 }
 
 /** The Jira client of a trusted step from the trusted config and the token in the environment; null when not set up. */
+/**
+ * Why jiraFromEnv gave null, as a sentence that never holds a secret's value: which part is empty or malformed.
+ * The e-mail case names the usual mistakes (spaces, quotes, angle brackets, a missing @ or dot), never the value.
+ */
+export function jiraEnvProblem(cfg: FactoryConfig, env: NodeJS.ProcessEnv): string {
+  const j = cfg.jira;
+  if (j === undefined || j.tickets !== true) return 'jira.tickets is not on';
+  const parts: string[] = [];
+  if ((env['JIRA_API_TOKEN'] ?? '') === '') parts.push('the JIRA_API_TOKEN secret is empty or missing');
+  if (j.email === undefined) {
+    const e = (env['JIRA_EMAIL'] ?? '').trim();
+    if (e === '') parts.push('jira.email is not in factory.yaml and the JIRA_EMAIL secret is empty or missing');
+    else if (!JIRA_EMAIL_RE.test(e)) {
+      const why: string[] = [];
+      if (/\s/.test(e)) why.push('it has spaces');
+      if (/["'<>]/.test(e)) why.push('it has quotes or angle brackets');
+      const at = e.split('@').length - 1;
+      if (at !== 1) why.push(at === 0 ? 'it has no @' : 'it has more than one @');
+      else if (!/\.[^\s@]+$/.test(e.slice(e.indexOf('@')))) why.push('it has no dot after the @');
+      if (e.length > 320) why.push('it is too long');
+      parts.push(`the JIRA_EMAIL secret is not a plain e-mail address${why.length > 0 ? ` (${why.join(', ')})` : ''}; set it to the address alone, such as name@example.com`);
+    }
+  }
+  return parts.length > 0 ? parts.join('; ') : 'the Jira sign-in settings are incomplete';
+}
+
+const JIRA_EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{1,63}$/;
+
 export function jiraFromEnv(cfg: FactoryConfig, env: NodeJS.ProcessEnv, make: (o: JiraClientOptions) => JiraClient): JiraClient | null {
   const j = cfg.jira;
   const token = env['JIRA_API_TOKEN'] ?? '';
   // The JIRA_EMAIL secret (no jira.email): trimmed, and only an e-mail-shaped value counts (a secret cannot be read back).
   const fromEnv = (env['JIRA_EMAIL'] ?? '').trim();
-  const email = j?.email ?? (/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{1,63}$/.test(fromEnv) ? fromEnv : '');
+  const email = j?.email ?? (JIRA_EMAIL_RE.test(fromEnv) ? fromEnv : '');
   if (j === undefined || j.tickets !== true || token === '' || email === '') return null;
   return make({ site: j.site, cloudId: j.cloudId, email, token, projectKey: j.projectKey });
 }

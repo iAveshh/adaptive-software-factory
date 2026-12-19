@@ -6,6 +6,8 @@ import { isNotFound, WORKFLOW_BOT, type HeadPr, type IssueComment } from '../src
 import { JiraError, type JiraClient, type JiraComment } from '../src/jira/client.js';
 import { gatherState, linkTitle, markerLines, noticesFor, NOTICES_PER_REPORT, pickPr, reconcile, type ReportGithub, type ReportState } from '../src/jira/report.js';
 import { jiraCheck, jiraReport, serverUrl } from '../src/cli/jira.js';
+import { jiraEnvProblem } from '../src/jira/ticket.js';
+import type { FactoryConfig } from '../src/config/schema.js';
 
 const adf = (text: string) => ({ type: 'doc', content: text.split('\n').map((l) => ({ type: 'paragraph', content: l === '' ? [] : [{ type: 'text', text: l }] })) });
 
@@ -262,7 +264,7 @@ describe('factory jira report and jira check (CLI)', () => {
     expect(refused.err).toContain('Jira token refused or expired');
     const empty = await run({ JIRA_API_TOKEN: '' });
     expect(empty.r).toBe(1);
-    expect(empty.err).toContain('JIRA_API_TOKEN is empty');
+    expect(empty.err).toContain('JIRA_API_TOKEN secret is empty');
     const down = await run({ JIRA_API_TOKEN: 't' }, async () => { throw new JiraError('unreachable', 'down'); });
     expect(down.r).toBe(0);
     expect(down.err).toContain('::warning::');
@@ -283,6 +285,22 @@ describe('factory jira report and jira check (CLI)', () => {
     const none = await quiet(() => jiraCheck(['--config', noMail], { makeJira: mk, env: { JIRA_API_TOKEN: 't' } }));
     expect(none.r).toBe(1);
     expect(none.err).toContain('JIRA_EMAIL secret');
+  });
+
+  it('jiraEnvProblem names the part that is wrong, never the value', () => {
+    const cfg = { jira: { projectKey: 'ABC', tickets: true, site: 'acme.atlassian.net' } } as unknown as FactoryConfig;
+    const withMail = { jira: { projectKey: 'ABC', tickets: true, site: 'acme.atlassian.net', email: 'f@acme.example' } } as unknown as FactoryConfig;
+    expect(jiraEnvProblem(cfg, { JIRA_EMAIL: 'f@acme.example' })).toBe('the JIRA_API_TOKEN secret is empty or missing');
+    expect(jiraEnvProblem(cfg, { JIRA_API_TOKEN: 't' })).toContain('JIRA_EMAIL secret is empty or missing');
+    const named = jiraEnvProblem(cfg, { JIRA_API_TOKEN: 't', JIRA_EMAIL: 'Secretname <x@acme.example>' });
+    expect(named).toContain('it has spaces, it has quotes or angle brackets');
+    expect(named).not.toContain('Secretname');
+    expect(named).not.toContain('acme');
+    expect(jiraEnvProblem(cfg, { JIRA_API_TOKEN: 't', JIRA_EMAIL: 'nobody' })).toContain('it has no @');
+    expect(jiraEnvProblem(cfg, { JIRA_API_TOKEN: 't', JIRA_EMAIL: 'a@b@c.d' })).toContain('more than one @');
+    expect(jiraEnvProblem(cfg, { JIRA_API_TOKEN: 't', JIRA_EMAIL: 'a@localhost' })).toContain('no dot after the @');
+    expect(jiraEnvProblem(withMail, {})).toBe('the JIRA_API_TOKEN secret is empty or missing');
+    expect(jiraEnvProblem({} as FactoryConfig, {})).toBe('jira.tickets is not on');
   });
 
   it('the server URL is a plain https origin or github.com', () => {

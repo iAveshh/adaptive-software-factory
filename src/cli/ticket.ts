@@ -28,7 +28,7 @@ import { GATE_KINDS, gateInputProblems, postGate, type GateInput, type GateKind 
 import { spawnRunner } from './runner.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
 import { JiraError, jiraClient } from '../jira/client.js';
-import { jiraFromEnv, jiraNumber, postJiraOnce, readJiraTicket } from '../jira/ticket.js';
+import { jiraEnvProblem, jiraFromEnv, jiraNumber, postJiraOnce, readJiraTicket } from '../jira/ticket.js';
 import { encodeFacts, jiraRelationsClient } from '../jira/relations.js';
 import { serverUrl } from './jira.js';
 
@@ -131,7 +131,7 @@ export async function ticketBuild(argv: string[]): Promise<number> {
     };
     try {
       const jira = jiraFromEnv(cfgJira, process.env, jiraClient);
-      if (jira === null) unread('JIRA_API_TOKEN or the Jira e-mail (jira.email or the JIRA_EMAIL secret) is not set or is not an e-mail address', 'token');
+      if (jira === null) unread(jiraEnvProblem(cfgJira, process.env), 'token');
       else {
         const t = await readJiraTicket(jira, cfgJira, id, (l) => gh.permission(l), warn);
         if (t.stop?.kind === 'unmarked') {
