@@ -100,7 +100,7 @@ describe('validateFindings', () => {
 describe('validateFindings statuses', () => {
   const prev = [f({ id: 'h1', severity: 'high' }), f({ id: 'l1', severity: 'low' }), f({ id: 'm1' })];
   const v = (over: Record<string, unknown>, replies: string[] = []): Finding =>
-    validateFindings([raw(over)], { ...ctx, previous: prev, replies: new Set(replies) }).findings[0]!;
+    validateFindings([raw(over)], { ...ctx, previous: prev, replies: new Set(replies), codeChanged: true }).findings[0]!;
   it('forces a new id to open, even when it claims fixed', () => {
     expect(v({ id: 'new1', status: 'fixed' }).status).toBe('open');
   });
@@ -326,5 +326,46 @@ describe('applyDroppedFinding', () => {
     expect(applyDroppedFinding(none, { dropped: 0, previous: [was] }).bodyOnly).toEqual([{ ...was, status: 'fixed' }]);
     expect(applyDroppedFinding(none, { dropped: 0, previous: [] }).bodyOnly).toEqual([]);
     expect(applyDroppedFinding(none, { dropped: 0, previous: [{ ...was, status: 'fixed' }] }).bodyOnly).toEqual([]);
+  });
+});
+
+describe('carried findings are held to their record (G4, G2)', () => {
+  const prev: Finding[] = [
+    f({ id: 'h1', severity: 'high', title: 'Auth bypass' }),
+    f({ id: 'l1', severity: 'low', title: 'Naming' }),
+    f({ id: 'p1', severity: 'high', file: 'PR description', line: undefined, title: 'Description misstates the change' }),
+    f({ id: 'o1', severity: 'high', file: 'PR description', line: undefined, title: 'Caller breaks', outside: true }),
+    f({ id: 'x1', severity: 'high', title: 'Closed before', status: 'fixed' }),
+  ];
+  const v = (over: Record<string, unknown>, o: { codeChanged?: boolean; replies?: string[] } = {}): Finding => {
+    const out = validateFindings([raw(over)], { ...ctx, previous: prev, replies: new Set(o.replies ?? []), ...(o.codeChanged === undefined ? {} : { codeChanged: o.codeChanged }) });
+    return [...out.findings, ...out.bodyOnly][0]!;
+  };
+  it('keeps the file and title of the record and never lowers the severity (probe P2)', () => {
+    const x = v({ id: 'h1', severity: 'low', file: 'src/b.ts', title: 'Reworded', status: 'accepted' }, { replies: ['h1'] });
+    expect(x).toMatchObject({ id: 'h1', severity: 'high', file: 'src/a.ts', title: 'Auth bypass', status: 'open' });
+    expect('line' in x).toBe(false);
+    expect(v({ id: 'l1', severity: 'high', title: 'Naming' }).severity).toBe('high');
+    expect(v({ id: 'h1', severity: 'high', title: 'Auth bypass', body: 'new text' })).toMatchObject({ body: 'new text', line: 12 });
+  });
+  it('fixed on an open high or medium about a file counts only when the code changed (probe P3)', () => {
+    expect(v({ id: 'h1', status: 'fixed' }).status).toBe('open');
+    expect(v({ id: 'h1', status: 'fixed' }, { codeChanged: false }).status).toBe('open');
+    expect(v({ id: 'h1', status: 'fixed' }, { codeChanged: true }).status).toBe('fixed');
+    expect(v({ id: 'h1', severity: 'low', status: 'fixed' }, { codeChanged: false }).status).toBe('open');
+    expect(v({ id: 'o1', status: 'fixed' }, { codeChanged: false }).status).toBe('open');
+    expect(v({ id: 'o1', status: 'fixed' }, { codeChanged: true })).toMatchObject({ status: 'fixed', file: 'PR description', outside: true });
+  });
+  it('the rule leaves a low, a description finding and an already fixed one alone (Review Focus 5)', () => {
+    expect(v({ id: 'l1', severity: 'low', status: 'fixed' }, { codeChanged: false }).status).toBe('fixed');
+    expect(v({ id: 'l1', severity: 'low', status: 'accepted' }, { codeChanged: false, replies: ['l1'] }).status).toBe('accepted');
+    expect(v({ id: 'p1', status: 'fixed' }, { codeChanged: false }).status).toBe('fixed');
+    expect(v({ id: 'x1', status: 'fixed' }, { codeChanged: false }).status).toBe('fixed');
+    expect(v({ id: 'x1', status: 'open' }, { codeChanged: false }).status).toBe('open');
+  });
+  it('marks a finding on a file outside the change with outside: true', () => {
+    expect(validateFindings([raw({ file: 'src/unchanged.ts' })], ctx).bodyOnly[0]).toMatchObject({ file: 'PR description', outside: true });
+    expect('outside' in validateFindings([raw()], ctx).findings[0]!).toBe(false);
+    expect('outside' in validateFindings([raw({ file: 'PR description' })], ctx).bodyOnly[0]!).toBe(false);
   });
 });

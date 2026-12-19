@@ -147,6 +147,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const validated = applyNoE2eFinding(validateFindings(raw, {
     changedFiles, hunks, secrets, previous,
     replies: new Set(Object.keys(replies(folder))),
+    codeChanged: prev === null || prev.codeSig !== codeSig,
   }), { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
   const current = { changedFiles, hunks };
   const round = roundFindings(prev, validated, current);

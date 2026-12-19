@@ -120,13 +120,19 @@ export function fingerprint(f: Finding): string {
 export const RANK: Record<Severity, number> = { high: 0, decision: 1, medium: 2, low: 3 };
 
 /**
- * The status the factory gives a finding; the agent's own status is a claim, never taken as is. A finding not in the
- * previous round is open. A carried one may be marked fixed; accepted stays only on a low the builder replied to.
+ * The status the factory gives a finding; the agent's own status is a claim, never taken as is. `severity` is the held
+ * one. A finding not in the previous round is open. A carried one may be marked fixed, except that an open high or
+ * medium about a file stays open unless the code changed since the previous round. Accepted stays only on a low the
+ * builder replied to. "About a file": not on the PR description, or moved there from a file outside the change.
  */
-function trustedStatus(r: { id: string; severity: Severity; status: Finding['status'] }, previousIds: ReadonlySet<string>,
-  replies: ReadonlySet<string>): Finding['status'] {
-  if (!previousIds.has(r.id)) return 'open';
-  if (r.status === 'fixed') return 'fixed';
+function trustedStatus(r: { id: string; severity: Severity; status: Finding['status'] }, was: Finding | undefined,
+  replies: ReadonlySet<string>, codeChanged: boolean): Finding['status'] {
+  if (was === undefined) return 'open';
+  if (r.status === 'fixed') {
+    const aboutFile = was.file !== PR_DESCRIPTION || was.outside === true;
+    const serious = r.severity === 'high' || r.severity === 'medium';
+    return was.status === 'open' && serious && aboutFile && !codeChanged ? 'open' : 'fixed';
+  }
   if (r.status === 'accepted' && r.severity === 'low' && replies.has(r.id)) return 'accepted';
   return 'open';
 }
@@ -144,13 +150,18 @@ function trustedStatus(r: { id: string; severity: Severity; status: Finding['sta
  * are dropped. `dropped` counts exactly these three causes. Two findings with the same file, title and line are merged
  * into the more severe one, not counted. No field is ever copied from the entry as a whole: outcome fields such as
  * `raisedRound` are set only by trusted code. `previous` is the previous round's findings and `replies` the ids the
- * builder replied to: they decide which statuses are kept (see `trustedStatus`).
+ * builder replied to: they decide which statuses are kept (see `trustedStatus`). `codeChanged` is true when this
+ * round's CODE SIG differs from the previous record's (or there is none); not given, it counts as false.
+ *
+ * An entry whose id is in `previous` is held to that record: its file and title are the previous ones, its severity
+ * the more severe of the two (never lowered), its `outside` the previous one's, and its line is kept only when it names
+ * the same file. A new finding moved to the PR description from a file outside the change gets `outside: true`.
  */
 export function validateFindings(
   raw: unknown,
   ctx: {
     changedFiles: string[]; hunks: Record<string, [number, number][]>; secrets?: string[];
-    previous?: Finding[]; replies?: ReadonlySet<string>;
+    previous?: Finding[]; replies?: ReadonlySet<string>; codeChanged?: boolean;
   },
 ): { findings: Finding[]; bodyOnly: Finding[]; dropped: number } {
   const list: unknown[] = Array.isArray(raw)
@@ -160,7 +171,8 @@ export function validateFindings(
       : [];
   const changed = new Set(ctx.changedFiles);
   const secrets = ctx.secrets ?? [];
-  const previousIds = new Set((ctx.previous ?? []).map((f) => f.id));
+  const previousById = new Map((ctx.previous ?? []).map((f) => [f.id, f]));
+  const codeChanged = ctx.codeChanged === true;
   const replies = ctx.replies ?? new Set<string>();
   let dropped = 0;
   // Read each entry; put aside the ids trusted code computes; drop a repeated id.
@@ -196,14 +208,20 @@ export function validateFindings(
     // description, the named path first in its body, so a reported problem is never silenced.
     const outside = r.file !== PR_DESCRIPTION && !changed.has(r.file);
     const named = outside ? `${sliceSafe(oneLine(r.file), NAMED_PATH_CAP)}${r.line === undefined ? '' : `:${r.line}`}` : '';
+    // A carried id keeps the file, title and `outside` of its record; its severity can be raised, never lowered.
+    const was = previousById.get(r.id);
+    const severity = was !== undefined && RANK[was.severity] < RANK[r.severity] ? was.severity : r.severity;
+    const file = was !== undefined ? was.file : outside ? PR_DESCRIPTION : r.file;
+    const line = was !== undefined ? (r.file === was.file ? r.line : undefined) : outside ? undefined : r.line;
     const f: Finding = {
       id: r.id,
-      severity: r.severity,
-      file: outside ? PR_DESCRIPTION : r.file,
-      title,
+      severity,
+      file,
+      title: was !== undefined ? was.title : title,
       body: clean(outside ? `On ${named} (not a file this change touches):\n\n${r.body}` : r.body, CAPS.body, secrets),
-      status: trustedStatus(r, previousIds, replies),
+      status: trustedStatus({ id: r.id, severity, status: r.status }, was, replies, codeChanged),
     };
+    if (was !== undefined ? was.outside === true : outside) f.outside = true;
     if (r.criterion !== undefined) f.criterion = r.criterion;
     if (r.suggestion !== undefined) f.suggestion = cleanSuggestion(r.suggestion, secrets);
     if (r.evidence !== undefined) {
@@ -211,9 +229,9 @@ export function validateFindings(
       if (evidence.trim() !== '') f.evidence = evidence;
     }
     // Merged only when the file, the title and the line are all the same; the more severe one is kept.
-    const key = `${r.file}\u0000${title}\u0000${r.line ?? ''}`;
+    const key = `${was !== undefined ? was.file : r.file}\u0000${f.title}\u0000${(was !== undefined ? line : r.line) ?? ''}`;
     const had = byKey.get(key);
-    if (had === undefined || RANK[f.severity] < RANK[had.f.severity]) byKey.set(key, { f, line: outside ? undefined : r.line });
+    if (had === undefined || RANK[f.severity] < RANK[had.f.severity]) byKey.set(key, { f, line });
   }
   const findings: Finding[] = [];
   const bodyOnly: Finding[] = [];

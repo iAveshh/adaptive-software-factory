@@ -11,6 +11,7 @@ import { codeSig, type Git } from '../src/local/trusted-facts.js';
 const ID = 'issue-7';
 const SIG1 = 'a'.repeat(64);
 const SIG2 = 'b'.repeat(64);
+const SIG3 = 'c'.repeat(64);
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
   '--- a/src/a.ts',
@@ -176,6 +177,16 @@ describe('factory review record', () => {
     expect(r.green).toBe(true);
   });
 
+  it('fixed on a high counts only for changed code: the same CODE SIG keeps it open (probe P3)', async () => {
+    expect(await record([finding()])).toBe(0);
+    expect(await record([finding({ status: 'fixed' })])).toBe(0);
+    expect(rec().findings[0]!.status).toBe('open');
+    expect(rec().green).toBe(false);
+    expect(await record([finding({ status: 'fixed' })], SIG2)).toBe(0);
+    expect(rec().findings[0]!.status).toBe('fixed');
+    expect(rec().green).toBe(true);
+  });
+
   it('a previous finding left out of the next round is carried forward unchanged (silence is never green)', async () => {
     expect(await record([finding()])).toBe(0);
     expect(await record([], SIG2)).toBe(0);
@@ -184,8 +195,8 @@ describe('factory review record', () => {
     expect(r.findings.map((x) => [x.id, x.status])).toEqual([['h1', 'open']]);
     expect(r.green).toBe(false);
     expect(r.history[1]!.serious).toEqual(['src/a.ts\u0000Null dereference']);
-    expect(await record([finding({ status: 'fixed' }), finding({ id: 'b1', severity: 'low', line: 99, title: 'Body' })], SIG2)).toBe(0);
-    expect(await record([finding({ id: 'b1', severity: 'low', line: 99, title: 'Body', status: 'fixed' })], SIG2)).toBe(0);
+    expect(await record([finding({ status: 'fixed' }), finding({ id: 'b1', severity: 'low', line: 99, title: 'Body' })], SIG3)).toBe(0);
+    expect(await record([finding({ id: 'b1', severity: 'low', line: 99, title: 'Body', status: 'fixed' })], SIG3)).toBe(0);
     r = rec();
     expect(r.findings.map((x) => [x.id, x.status])).toEqual([['h1', 'fixed']]);
     expect(r.bodyOnly.map((x) => [x.id, x.status])).toEqual([['b1', 'fixed']]);
@@ -282,9 +293,10 @@ describe('factory review decisions', () => {
     expect(readJson('ai-review-decisions.json')).toEqual({ d1: { login: 'owner', at: '2026-12-16T10:00:00.000Z', text: 'Keep it', fingerprint: 'src/a.ts\u0000API shape' } });
     expect(await record([d], SIG2)).toBe(0);
     expect(rec().green).toBe(true);
-    // The same id reused for a different decision is unanswered.
+    // A carried id keeps the title of its record, so a new title cannot turn it into a different decision.
     expect(await record([finding({ id: 'd1', severity: 'decision', title: 'Data format' })], SIG2)).toBe(0);
-    expect(rec().green).toBe(false);
+    expect(rec().findings[0]!.title).toBe('API shape');
+    expect(rec().green).toBe(true);
   });
 });
 
