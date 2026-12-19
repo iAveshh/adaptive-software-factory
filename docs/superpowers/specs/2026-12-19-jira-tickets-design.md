@@ -1,6 +1,6 @@
 # Jira tickets start and track a factory change: design (2026-12-19)
 
-Status: draft, not approved, nothing built
+Status: the owner answered the five questions on 2026-12-19 (see "Owner rulings"); design not yet approved, nothing built
 
 Source: roadmap item 10 (`docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md:112`). Decisions marked **Ruling** are the designer's, for the absent owner.
 
@@ -19,8 +19,8 @@ Some clients keep tickets in Jira and do not want GitHub issues. A Jira ticket s
 ## Non-goals
 
 - Approvals in Jira. A Jira comment or status never counts.
-- Jira Data Center or Server (question 1).
-- Moving Jira statuses (question 3).
+- Jira Data Center or Server (ruling 1).
+- Moving Jira statuses (ruling 3).
 - Reporting a merge to Jira (no trigger exists for it).
 - Two-way sync of text.
 
@@ -32,7 +32,7 @@ Some clients keep tickets in Jira and do not want GitHub issues. A Jira ticket s
 | For | One text, in Jira. Reuses the dispatch path (`src/ci/workflow.ts:377-381`). A person can start it with no Jira set-up. | Almost no new code. Authority unchanged. | No GitHub token in Jira. |
 | Against | The rule stores a GitHub token in Jira. | Two copies drift. It is still a GitHub issue, which the owner ruled out. | Slow, cron is unreliable, same identity problem. |
 
-**Recommendation: A**, built in two steps. First a person dispatches (Actions button, `gh workflow run`, `factory run ABC-123`). Then the optional Jira rule calls the same endpoint.
+**Recommendation: A**, built in two steps. First a person dispatches (Actions button, `gh workflow run`, `factory run ABC-123`). Then the optional Jira rule calls the same endpoint. The owner chose this order (ruling 2): the first version has the person's dispatch only.
 
 ## Change id
 
@@ -47,14 +47,14 @@ Some clients keep tickets in Jira and do not want GitHub issues. A Jira ticket s
 
 - Starting is not a gate today either: a label starts a run (`docs/workflow.md:9`). The gates are the approval labels by people with write access (`docs/workflow.md:204`). That stays.
 - A person's dispatch: GitHub requires write access. The actor is the requester, checked like today (`src/github/ticket.ts:315`).
-- The Jira rule's dispatch: the actor is the machine user named in `jira.dispatcher`. Requesters are then the Jira assignee and reporter, mapped by `jira.people` (`accountId: login`) in `factory.yaml`. Each login is permission-checked. Unmapped means nobody is mentioned.
+- The Jira rule's dispatch (later step, opt-in, not in the first version: ruling 2): the actor is the machine user named in `jira.dispatcher`. Requesters are then the Jira assignee and reporter, mapped by `jira.people` (`accountId: login`) in `factory.yaml`. Each login is permission-checked. Unmapped means nobody is mentioned.
 - The map uses account ids because Jira often hides e-mail addresses (confirmed).
 - The payload carries only the key. The trusted step re-reads the ticket and requires: the configured project, and the start mark (label `factory`, **Ruling**). A forged dispatch can only start a ticket that is really marked.
 - The rule's GitHub token: fine-grained, this repository only, `Actions: write` (confirmed for workflow dispatch). `repository_dispatch` would need `Contents: write` (confirmed), so it is not used.
 
 ## Credential
 
-- A Jira API token of a Jira service account limited to the project: browse and comment.
+- A Jira API token of a Jira account used only by the factory: browse and comment. A service account where the client's plan has one, otherwise an ordinary user account kept for the factory (see "Any Jira Cloud plan"). On plans with project permissions, limit it to the project.
 - It is the repository secret `JIRA_API_TOKEN`. `jira.email` and `jira.site` or `jira.cloudId` are plain config. The host must be `*.atlassian.net` or `api.atlassian.com`, so the token goes nowhere else.
 - Only two places get it: the `ticket` step (it runs before any repository code, `src/ci/script.ts:483`) and a new `jira-report` job. Never the `harness`, `deps`, test or deploy steps, because agent-written code there can read a step's environment (`docs/workflow.md:271`).
 - `jira-report` follows the restart job's pattern (`docs/workflow.md:101`): default-branch checkout, config, one CLI call.
@@ -101,7 +101,7 @@ By `jira-report` only, after each run job. Factory-built text, never agent text.
 
 - Without `jira.tickets: true` no trigger, input, job, step or secret is added. The pinned off-renders (`docs/workflow.md:91`) stay byte-identical.
 - `jira.projectKey` alone keeps its current meaning (`docs/superpowers/specs/2026-12-15-documentation-standard-design.md:104-112`).
-- With `jira.tickets` on, the `factory` label on an issue still works (question 4).
+- With `jira.tickets` on, the `factory` label on an issue still works (ruling 4).
 
 ## Local runs
 
@@ -143,11 +143,28 @@ About 14 tasks in three batches.
 1. Config and `validate-config`; id generalisation; `adfToText`; Jira client and fake server; ticket source behind one interface; dispatch input in gate and resolve; ticket step secret; local run.
 2. `jira-report` job and comments; health check; installer text and template; documentation.
 3. Parent, parts and blockers; `feature.md` by key; status app; acceptance rows.
+4. Later, opt-in (ruling 2): the Jira automation rule calling `workflow_dispatch`, after its real-site check. Not part of the 14 tasks.
 
-## Questions for the owner
+## Any Jira Cloud plan
 
-1. Jira Cloud only for the first version?
-2. May anyone who can label a Jira ticket start a run through a rule and a machine GitHub token kept in Jira? Or only a GitHub person's dispatch for now?
-3. Comments and a link only, or should the factory also move the ticket's status?
-4. In a Jira client's repository, may GitHub issues still start changes?
-5. Can you open a Jira Cloud site for the real-site checks, and on which plan are your clients?
+Clients can be on any Jira Cloud plan (Free, Standard, Premium, Enterprise). The owner tests on Free (ruling 5). So the first version uses only what every plan has, and each plan difference is a setting, never a code path:
+
+- Only standard fields and endpoints: summary, description, labels, parent, issue links, assignee, reporter, comments, remote links. No custom fields, no Premium-only features (advanced planning, sandboxes).
+- No Jira automation is needed. The person's dispatch works on every plan. The later Jira rule is an extra, and it must not be required: Free and Standard cap the monthly rule runs, so when they run out, people still dispatch by hand.
+- The factory's account: a service account if the client has one, otherwise an ordinary user account. The factory sees only an e-mail and a token, so both work the same.
+- Token: a classic API token on `<site>.atlassian.net`, or a scoped token on `api.atlassian.com/ex/jira/<cloudId>`. Both forms are in the config already.
+- Project permissions: Free has no project roles or permission schemes (believed; check on the test site), so there the account can read every project. The factory still refuses any key outside `jira.projectKey` and reads nothing else. Where the plan has permissions, the installer text says to limit the account to the project.
+- Parent and children: company-managed and team-managed projects both use the `parent` field. Link type names differ by site, which is why `jira.blocksLinkType` is a setting.
+- Rate limits differ by plan; the client already waits as a 429 tells it.
+
+The real-site rows in `acceptance/jira.md` record the plan they ran on. Rows only a paid plan can show stay open until a client site is available.
+
+## Owner rulings (2026-12-19)
+
+The owner accepted the designer's recommendation for questions 1 to 4 and answered 5.
+
+1. **Jira Cloud only** for the first version. Data Center and Server are later, if a client asks. The host rule (`*.atlassian.net` or `api.atlassian.com`) stays.
+2. **Only a GitHub person's dispatch starts a run** in the first version. The Jira automation rule with a machine GitHub token kept in Jira is a later, opt-in step, after the real-site check that Jira hides the header value.
+3. **Comments and a pull-request link only.** The factory does not move Jira statuses: status names differ per client and it would need more Jira rights.
+4. **GitHub issues still start changes** in a Jira client's repository. No extra code; a client who wants Jira only does not use the label.
+5. **Any plan.** Clients can be on any Jira Cloud plan, so the solution must adapt to the plan (section "Any Jira Cloud plan"). For our own tests we use a Jira Cloud Free site.

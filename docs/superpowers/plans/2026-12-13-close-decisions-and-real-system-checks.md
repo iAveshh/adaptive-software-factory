@@ -33,7 +33,9 @@ Parked, all small (Fable's reviews): the "browser checks did not run" line descr
 
 Parked by the owner (2026-12-19): lessons stay on the separate branch `lessons`, pushed to GitHub but not merged (item 6).
 
-Left for the owner: the five questions in the Jira design; whether to keep the stored API key and the trial repository.
+Left for the owner: whether to keep the stored API key and the trial repository.
+
+Jira questions answered by the owner (2026-12-19): Jira Cloud only; only a GitHub person's dispatch starts a run for now (the Jira automation rule is a later opt-in); comments and a pull-request link, no status moves; GitHub issues still start changes; clients can be on any Jira Cloud plan, so the design adapts to the plan, and we test on a Free site. Recorded in the design, sections "Any Jira Cloud plan" and "Owner rulings".
 
 ## Status on 2026-12-17
 
@@ -134,7 +136,7 @@ Order proposed after a review on 2026-12-14; the owner had items 1 to 4 done in 
 | 7 | A production alert opens an issue; a person adds the `factory` label | later, not designed |
 | 8 | Screenshots as proof for web interface changes | done through the AI reviewer (`aiReview.e2e.use: [browser]`): trial PR 68 has the screenshot in its evidence (2026-12-19) |
 | 9 | Documentation standard for spec, ticket and pull request: one core per document (repository-type items as guidance, no extra headings); the Jira ticket id required when Jira is configured; a GitHub ticket form installed in client repositories; templates plus a check that refuses a stage with a missing section (owner decisions 2026-12-15) | built and merged (ea6e30f); used on real changes without Jira (trial issues 23 and 24, 2026-12-15); spec title fix T20 on branch live-board; Jira path not yet used |
-| 10 | Jira integration: tickets that live in Jira (not GitHub issues) start and track a factory change, with the same ticket fields as the GitHub form | design drafted by Fable (`docs/superpowers/specs/2026-12-19-jira-tickets-design.md`), not approved; five questions for the owner; needs a Jira Cloud site to test |
+| 10 | Jira integration: tickets that live in Jira (not GitHub issues) start and track a factory change, with the same ticket fields as the GitHub form | design drafted by Fable (`docs/superpowers/specs/2026-12-19-jira-tickets-design.md`); the owner answered its five questions on 2026-12-19 (Cloud only, person's dispatch first, comments only, GitHub issues still work, any plan, test on Free). Next: design approval, then its plan; free space in the workflow before building; open a Jira Cloud Free site for the real-site checks |
 | 11 | Trunk-based practices: warn when a `factory/<id>` branch is more than a day or two behind the default branch | closed (agent decision, 2026-12-19): the pull request already shows `Base:` with the commits behind, and the factory merges the default branch before it plans, builds or verifies |
 | 12 | Trunk-based practices: enforce the pull-request size flag from the documentation standard (item 9) | warning shown in every factory pull request (ea6e30f); not a hard block |
 | 13 | Trunk-based option: post-merge deploys behind feature flags, for clients who want full trunk-based delivery (Phase 1 deploys the pull-request branch before merge) | later, not designed |
