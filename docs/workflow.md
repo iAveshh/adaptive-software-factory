@@ -1,6 +1,6 @@
 # GitHub Actions workflow
 
-`renderWorkflow(config, adapter)` (`src/ci/workflow.ts`) renders `.github/workflows/factory.yml` from `factory.yaml` and the harness adapter. The YAML is built from a JS object (the `yaml` package), the shell bodies live in `src/ci/script.ts`. Comment lines in those bodies are left out of the rendered file, so read `script.ts` for the reasons: GitHub does not run a workflow file over 500 KB, and the renderer refuses to produce one.
+`renderWorkflow(config, adapter)` (`src/ci/workflow.ts`) renders `.github/workflows/factory.yml` from `factory.yaml` and the harness adapter. The YAML is built from a JS object (the `yaml` package), the shell bodies live in `src/ci/script.ts`. Comment lines in those bodies are left out of the rendered file, so read `script.ts` for the reasons: GitHub does not run a workflow file over 500 KB, and the renderer refuses to produce one. For the same reason the shell code that every trusted step shares (`PRELUDE_CORE`) is not in the workflow: the installer writes it to `.factory/prelude.sh`, the config step copies it from the default branch to `RUNNER_TEMP`, and each step reads it once into memory and runs it only when its sha256 is the one rendered into the workflow (`PRELUDE_LOADER`); a missing or changed copy stops the step.
 
 ## Triggers
 

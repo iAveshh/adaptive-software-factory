@@ -7,6 +7,7 @@
  */
 import { COMMAND_NOTES, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
 import { PR_SOURCES } from '../cli/pr-body.js';
+import { createHash } from 'node:crypto';
 
 /**
  * Every workflow-level CLI call uses this copy, extracted from the DEFAULT branch by the config step. The in-tree
@@ -286,6 +287,8 @@ if ! git show "origin/$DEFAULT_BRANCH:.factory/factory.mjs" > "$RUNNER_TEMP/fact
   echo "::error::.factory/factory.mjs is missing on the default branch; install the factory first"
   exit 1
 fi
+# The trusted steps' shared prelude. Each step checks its sha256 before running it; when it is missing they stop and say so.
+git show "origin/$DEFAULT_BRANCH:.factory/prelude.sh" > "$RUNNER_TEMP/factory-prelude.sh" 2> /dev/null || rm -f -- "$RUNNER_TEMP/factory-prelude.sh"
 ${CLI} validate-config --config "$RUNNER_TEMP/factory.yaml"
 # Before anything installs or runs: the workflow must have been rendered with these stack commands.
 if ! ${CLI} sign-in-check --config "$RUNNER_TEMP/factory.yaml" --commands="\${FACTORY_COMMANDS:-}"; then
@@ -1020,17 +1023,13 @@ review_replies() {
 }
 
 /**
- * `agent`: the script runs an agent (the run job's loop, the deploy job's harness step), so it gets run_harness and the
- * functions only it uses; the deploy job's other steps run none and leave them out (the workflow size limit).
+ * The part of every trusted step's prelude that is the same in all of them (no render parameter). The workflow does not
+ * carry it in each step: the installer writes it to .factory/prelude.sh, the config step copies it from the DEFAULT
+ * branch to RUNNER_TEMP, and each step loads it only when its sha256 is the one rendered into the workflow (see
+ * PRELUDE_LOADER in workflow.ts). It needs TRUSTED_TOOLS first; FX_AI ('1' or '') and TRUSTED_RECORDS come from the
+ * step's own head.
  */
-function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false): string {
-  // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
-  const commands = shellQuote(projectCommandsText(projectCommands));
-  const rv = ai !== null && loop ? ai : null;
-  return `set -euo pipefail
-PROJECT_COMMANDS=${commands}
-${head}FORMAT_NOTE=${shellQuote(format ? FORMAT_NOTE : '')}
-${TRUSTED_TOOLS}# env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
+export const PRELUDE_CORE = `# env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
 # Trusted gh calls use a fresh config dir (auth comes from GH_TOKEN), renewed after every agent run.
 export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
 # Never let gh resolve the repository through the agent-writable workspace git config.
@@ -1109,7 +1108,7 @@ prot_sig() {
 # ids, symlinks, mode changes) is part of the signature, so content verified code could reach there cannot change
 # after verification without moving the signature, while evidence-only factory commits keep it.
 RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|ai-review-posted\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-e2e-log\\.jsonl|review-replies-input\\.json|review-fix-empty\\.json|review-e2e-[0-9]+\\.png'
-${trustedRecords(ai !== null)}code_sig() {
+code_sig() {
   local idre="\${ID//./\\\\.}"
   fgit cat-file -e "$1^{commit}" 2> /dev/null || return 1
   fgit ls-tree -r -z "$1" | { grep -z -v -E "^100644 blob [0-9a-f]+"$'\\t'"factory-evidence/$idre/($RECORD_NAMES)\\$" || true; } | sha256sum | cut -c1-64
@@ -1296,9 +1295,9 @@ compute_facts() {
   # Without a verification time no deploy approval counts (facts sets no deployUpdatedAt; fail closed).
   if [ -n "\${VERIFIED_AT:-}" ]; then args+=(--code-verified-at "$VERIFIED_AT"); fi
   if [ -n "\${TICKET_CHANGED_AT:-}" ]; then args+=(--ticket-changed-at "$TICKET_CHANGED_AT"); fi
-${ai === null ? '' : `  # The tip's CODE SIG: an AI review record counts only for the code it reviewed.
-  if [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then args+=(--code "$TIP_CODE"); fi
-`}  FACTS="$(tcli facts "\${args[@]}")"
+  # The tip's CODE SIG: an AI review record counts only for the code it reviewed (AI review on: FX_AI).
+  if [ -n "$FX_AI" ] && [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then args+=(--code "$TIP_CODE"); fi
+  FACTS="$(tcli facts "\${args[@]}")"
 }
 # EVIDENCE PERSISTENCE (the only way trusted evidence reaches the remote). In a fresh authenticated repo: start
 # from the remote factory/<id> tip (or BASE_SHA when the branch does not exist), add every flat regular file of the
@@ -1426,11 +1425,13 @@ persist_evidence() {
   for n in "\${TRUSTED_RECORDS[@]}"; do
     if [ ! -f "$EV/$n" ] || [ -L "$EV/$n" ]; then GIT_INDEX_FILE="$idx" fgit update-index --force-remove -- "$EV/$n" || return 1; fi
   done
-${ai === null ? '' : `  # A local fix's replies input, once review replies consumed it (local_review), leaves the branch.
-  if [ ! -e "$EV/review-replies-input.json" ]; then GIT_INDEX_FILE="$idx" fgit update-index --force-remove -- "$EV/review-replies-input.json" || return 1; fi
-  # So is its empty-fix marker (review-fix-empty.json): consumed by review_fix_noop in local_review.
-  if [ ! -e "$EV/review-fix-empty.json" ]; then GIT_INDEX_FILE="$idx" fgit update-index --force-remove -- "$EV/review-fix-empty.json" || return 1; fi
-`}  # Evidence files changed ON THE REMOTE since the pre-run tip (agent pushes, skipped files included) are named in
+  if [ -n "$FX_AI" ]; then
+    # A local fix's replies input, once review replies consumed it (local_review), leaves the branch.
+    if [ ! -e "$EV/review-replies-input.json" ]; then GIT_INDEX_FILE="$idx" fgit update-index --force-remove -- "$EV/review-replies-input.json" || return 1; fi
+    # So is its empty-fix marker (review-fix-empty.json): consumed by review_fix_noop in local_review.
+    if [ ! -e "$EV/review-fix-empty.json" ]; then GIT_INDEX_FILE="$idx" fgit update-index --force-remove -- "$EV/review-fix-empty.json" || return 1; fi
+  fi
+  # Evidence files changed ON THE REMOTE since the pre-run tip (agent pushes, skipped files included) are named in
   # the trailer too, so their trusted time is this commit's real date whatever date the agent's commit carries.
   while IFS= read -r n; do
     n="\${n#"$EV/"}"
@@ -1629,7 +1630,7 @@ trusted_tests() {
   TESTS_RAN=1
   return "$rc"
 }
-${format ? TRUSTED_FORMAT : ''}# Fetch the remote factory/<id> tip into a fresh repo. Sets RTIP.
+# Fetch the remote factory/<id> tip into a fresh repo. Sets RTIP.
 fetch_tip() {
   RTIP=""
   fresh_repo
@@ -2072,7 +2073,47 @@ remote_settled() {
   [ "$now" = "$PRE_REMOTE_TIP" ] && return 0
   [ -n "$PERSIST_CREATED" ] && [ "$now" = "$PERSIST_CREATED" ]
 }
-${agent ? `# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
+# Trusted next-stage for the current facts. Sets STAGE.
+compute_stage() {
+  if [ -n "$PR" ]; then
+    STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG")"
+  else
+    STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --approvals '[]' --config "$FACTORY_CONFIG")"
+  fi
+}
+`;
+
+/** Where the config step puts .factory/prelude.sh, and the file the installer writes. */
+export const PRELUDE_PATH = '.factory/prelude.sh';
+/** sha256 of PRELUDE_CORE as the loader reads it (command substitution drops the trailing newlines). */
+export const PRELUDE_SHA256 = createHash('sha256').update(PRELUDE_CORE.replace(/\n+$/, '')).digest('hex');
+/**
+ * Stands in for PRELUDE_CORE in the rendered workflow (the workflow file has a size limit). The copy is read ONCE into
+ * shell memory, its sha256 checked against the one rendered here, and only that text is run: a copy changed or swapped
+ * by anyone (the agent can write RUNNER_TEMP) is never run, and a missing or older one stops the step.
+ */
+export const PRELUDE_LOADER = `FX_PRELUDE="$(cat -- "$RUNNER_TEMP/factory-prelude.sh" 2> /dev/null)" || FX_PRELUDE=""
+if [ "$(printf '%s' "$FX_PRELUDE" | sha256sum | cut -d' ' -f1)" != "${PRELUDE_SHA256}" ]; then
+  echo "::error::${PRELUDE_PATH} on the default branch is missing or is not the one this workflow was rendered with; run the factory install again and commit all its files"
+  exit 1
+fi
+eval "$FX_PRELUDE"
+unset FX_PRELUDE
+`;
+
+/**
+ * `agent`: the script runs an agent (the run job's loop, the deploy job's harness step), so it gets run_harness and the
+ * functions only it uses; the deploy job's other steps run none and leave them out (the workflow size limit).
+ */
+function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false): string {
+  // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
+  const commands = shellQuote(projectCommandsText(projectCommands));
+  const rv = ai !== null && loop ? ai : null;
+  return `set -euo pipefail
+PROJECT_COMMANDS=${commands}
+${head}FORMAT_NOTE=${shellQuote(format ? FORMAT_NOTE : '')}
+FX_AI=${ai === null ? '""' : '1'}
+${trustedRecords(ai !== null)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? TRUSTED_FORMAT : ''}${agent ? `# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
 # exists only while the agent runs, so tests and deploy never see it.
 work_close() {
   # Unlock real directories only (find does not follow links), each before it is read.
@@ -2291,15 +2332,7 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
     return 1
   fi
 }
-` : ''}# Trusted next-stage for the current facts. Sets STAGE.
-compute_stage() {
-  if [ -n "$PR" ]; then
-    STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG")"
-  else
-    STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --approvals '[]' --config "$FACTORY_CONFIG")"
-  fi
-}
-`;
+` : ''}`;
 }
 
 /**

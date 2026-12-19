@@ -6,6 +6,8 @@ import { parse } from 'yaml';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { claudeCodeAdapter } from '../src/harness/claude-code.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
+import { PRELUDE_CORE, PRELUDE_SHA256 } from '../src/ci/script.js';
+import { createHash } from 'node:crypto';
 import { ConfigError, loadConfig } from '../src/config/load.js';
 import { getAdapter } from '../src/harness/index.js';
 import { installFactory } from '../src/install/install.js';
@@ -39,7 +41,7 @@ describe('installFactory: fresh repo', () => {
     const r = installFactory({ ...base(d), owner: '@acme/security' });
     const files = [
       'factory.yaml', '.claude/settings.json', 'CLAUDE.md', 'AGENTS.md', '.github/workflows/factory.yml',
-      '.factory/factory.mjs', '.factory/MANIFEST.json', '.github/CODEOWNERS',
+      '.factory/factory.mjs', '.factory/prelude.sh', '.factory/MANIFEST.json', '.github/CODEOWNERS',
       '.claude/agents/reviewer.md', '.github/ISSUE_TEMPLATE/factory-change.yml', ...readdirSync(join(CORE, 'skills')).map((s) => `.claude/skills/${s}/SKILL.md`),
     ];
     expect([...r.written].sort()).toEqual([...files].sort());
@@ -58,6 +60,11 @@ describe('installFactory: fresh repo', () => {
     expect(readFileSync(join(d, '.factory/factory.mjs')).equals(readFileSync(cli))).toBe(true);
     expect(statSync(join(d, '.factory/factory.mjs')).mode & 0o111).not.toBe(0);
     expect(read(d, '.github/workflows/factory.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code')));
+    // The trusted steps' shared prelude: the file the workflow loads, with the sha256 rendered into it.
+    expect(read(d, '.factory/prelude.sh')).toBe(PRELUDE_CORE);
+    expect(read(d, '.github/workflows/factory.yml')).toContain(PRELUDE_SHA256);
+    expect(createHash('sha256').update(read(d, '.factory/prelude.sh').replace(/\n+$/, '')).digest('hex')).toBe(PRELUDE_SHA256);
+    expect(JSON.parse(read(d, '.factory/MANIFEST.json')).files['.factory/prelude.sh']).toBe(createHash('sha256').update(PRELUDE_CORE).digest('hex'));
     expect(parse(read(d, '.github/workflows/factory.yml')).name).toBe('factory');
     expect(read(d, 'AGENTS.md')).toContain('<!-- BEGIN adaptive-factory -->');
     expect(read(d, '.github/CODEOWNERS')).toContain('/.factory/ @acme/security');
@@ -601,8 +608,8 @@ describe('installFactory: an earlier OpenCode install (support removed 2026-12-1
     expect(w).toMatch(/opencode\.json, \.opencode\/: .*OpenCode support was removed \(2026-12-16\).*no longer installs, updates or uses them.*delete them in a reviewed commit/);
     expect(r.written.concat(r.unchanged).some((f) => /opencode/.test(f))).toBe(false);
     expect(Object.keys(JSON.parse(read(d, '.factory/MANIFEST.json')).files).some((f) => /opencode/.test(f))).toBe(false);
-    const wf = read(d, '.github/workflows/factory.yml');
-    expect(wf).toContain(' .opencode opencode.json opencode.jsonc ');
+    // The protected-path list is in the trusted steps' shared prelude.
+    expect(read(d, '.factory/prelude.sh')).toContain(' .opencode opencode.json opencode.jsonc ');
     expect(installFactory(base(repo('oc-none'))).warnings.join('\n')).not.toMatch(/opencode/i);
   });
 });

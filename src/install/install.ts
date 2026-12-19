@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
+import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
 import { factoryConfigSchema, hasCiAgent, OPENCODE_REMOVED, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
@@ -637,6 +638,9 @@ export function installFactory(opts: InstallOptions): InstallResult {
 
   // 5. CLI bundle
   ops.push({ path: '.factory/factory.mjs', content: cli, mode: 0o755, managed: true, prevHash: prev.cliSha256 });
+  // 5b. The trusted steps' shared prelude: the workflow loads it from the default branch by its sha256 (PRELUDE_LOADER).
+  ops.push({ path: PRELUDE_PATH, content: Buffer.from(PRELUDE_CORE), mode: 0o644, managed: true, prevHash: prevFiles[PRELUDE_PATH] });
+  managedPaths.push(PRELUDE_PATH);
 
   // 6. CODEOWNERS
   if (opts.owner !== undefined) {

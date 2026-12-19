@@ -7,6 +7,7 @@ import { parse } from 'yaml';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
+import { PRELUDE_CORE, PRELUDE_PATH } from '../src/ci/script.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
 import { GOOD_SPEC } from './helpers/docs.js';
 import { snapshotOf } from '../src/github/ticket.js';
@@ -124,6 +125,7 @@ function scenario(name: string, cliContent: 'real' | 'fake', claude: string, ext
   mkdirSync(join(work, '.claude'));
   if (cliContent === 'real') copyFileSync(bundle, join(work, '.factory/factory.mjs'));
   else writeFileSync(join(work, '.factory/factory.mjs'), FAKE_CLI);
+  writeFileSync(join(work, PRELUDE_PATH), PRELUDE_CORE);
   // The config step runs validate-config (180-day registry rule): always a fixture with reviewedAt = today (B1).
   const fresh = readFileSync(freshFixture(dir, 'fresh-factory.yaml'), 'utf8');
   if (opts.copilot) writeFileSync(join(work, 'factory.yaml'), fresh.replace('harness: claude-code', 'harness: copilot\nharnessVersion: 1.2.3'));

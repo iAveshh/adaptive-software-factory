@@ -137,7 +137,7 @@ Last test results for this code: main suite 1983 of 1983, types clean (on `main`
 
 ### Known small issues
 
-- **Workflow size.** With everything on, the generated workflow is about 460 KB. Our limit is 460,000 bytes, checked by a test; GitHub's is 500 KB. The next feature in the workflow needs space freed first. Do not raise our limit.
+- **Workflow size.** With everything on, the generated workflow is about 199 KB (it was about 460 KB until the trusted steps' shared shell code moved to `.factory/prelude.sh`, which each step loads only when its sha256 matches). Our limit is 460,000 bytes, checked by a test; GitHub's is 500 KB. Do not raise our limit.
 - With "dismiss stale approvals" on, a merge needs one more approval after the deploy.
 - The client's own CI does not start on the factory's pushes. Close and reopen the pull request to start it (a GitHub limit).
 - **`README.md` is behind.** It still says the AI reviewer has not been seen on a real repository, that running on your own machine is not built, and that the weekly health job never started. All three are out of date. Use `docs/status.md` instead until it is corrected.

@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { checkAcceptance } from '../src/acceptance/check.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
+import { PRELUDE_CORE, PRELUDE_PATH } from '../src/ci/script.js';
 import { loadConfig } from '../src/config/load.js';
 import { getAdapter } from '../src/harness/index.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
@@ -464,6 +465,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   mkdirSync(join(seed, '.factory'));
   mkdirSync(join(seed, '.claude'));
   copyFileSync(bundle, join(seed, '.factory/factory.mjs'));
+  writeFileSync(join(seed, PRELUDE_PATH), PRELUDE_CORE);
   writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
   const yaml = opts.noAgent ? factoryYaml(opts.deployApproval).replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]') : factoryYaml(opts.deployApproval);
   const yaml2 = opts.format ? yaml.replace('testCommand: npm test\n', 'testCommand: npm test\n  formatCommand: node fmt.js\n') : yaml;
