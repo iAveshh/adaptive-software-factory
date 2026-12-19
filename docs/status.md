@@ -97,7 +97,7 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 2. Run `acceptance/phase1b.md` for Copilot the same way and fill `acceptance/phase1b-results.md`.
 2b. No longer applies: OpenCode support was removed (2026-12-16), so `acceptance/phase1c.md` is not run.
 3. Pin the action SHAs: produce `actions.pins.json` and install with `--pins` (`docs/onboarding.md`, "Pin the actions to commit SHAs"). Tags are accepted only as a placeholder.
-4. Claude Code license and terms review for running it in a client's CI before the first client install.
+4. Done 2026-12-19: Claude Code license and terms reviewed (`docs/third-party.md`); the rules for an install are in `docs/onboarding.md`, "Claude Code terms". Re-read them before each new install.
 5. Copilot: choose and test one CLI version, set it as `agents[0].version` (or the older `harnessVersion`) in `factory.yaml`, re-run the install to re-render the workflow.
 5b. A repository installed with OpenCode: switch `factory.yaml` to `claude-code` or `copilot`, re-run the install, and delete `opencode.json` and `.opencode/` in a reviewed commit (`docs/onboarding.md`, "Moving off OpenCode").
 6. Decide Cursor: stay deferred, or complete the checklist in `docs/harness-research/cursor.md` and commission an adapter.

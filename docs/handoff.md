@@ -124,7 +124,7 @@ Last test results for this code: main suite 1983 of 1983, types clean (on `main`
 
 ### Before a first client
 
-- Review the Claude Code licence and terms, for use in a client's CI and for a member's licence used on client work.
+- Claude Code licence and terms: reviewed 2026-12-19. Follow "Claude Code terms" in `docs/onboarding.md` (the repository owner's own credential pays; no reselling). Re-read Anthropic's page before each install.
 - A second code owner: one person cannot merge their own factory update or approve a change they ran themselves.
 - Pin the GitHub Actions to commit SHAs (`docs/onboarding.md`).
 - Follow the prerequisites in `docs/onboarding.md`, among them: only ephemeral runners, and the setting "Allow GitHub Actions to create and approve pull requests".
