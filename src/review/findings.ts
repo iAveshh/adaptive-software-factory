@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import { defang, sliceSafe, unmention } from '../cli/pr-body.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 
@@ -13,28 +12,84 @@ export interface Finding {
   title: string;
   body: string;
   suggestion?: string;
+  /** What the reviewer saw (file:line, a request and its status, a test name), cleaned and capped. */
+  evidence?: string;
+  /** Set by trusted code: the reviewer named a file outside the change, so the finding moved to the PR description. */
+  outside?: true;
+  /** Set by trusted code: the round in which the finding was first raised. */
+  raisedRound?: number;
+  /** Set by trusted code: the round in which the finding was closed. */
+  closedRound?: number;
+  /** Set by trusted code: how the finding was closed. */
+  closedBy?: ClosedBy;
   status: 'open' | 'fixed' | 'accepted';
 }
+
+/** How a finding was closed: a code fix, a builder reply, its file left the change, or trusted code closed it. */
+export type ClosedBy = 'fix' | 'reply' | 'left-change' | 'trusted';
 
 /** The `file` of a finding about the pull request's description rather than a changed file. */
 export const PR_DESCRIPTION = 'PR description';
 
-const CAPS = { title: 120, body: 2000, suggestion: 4000 } as const;
+const CAPS = { title: 120, body: 2000, suggestion: 4000, evidence: 1000 } as const;
 /** The most findings one round takes from the reviewer. */
 export const MAX_FINDINGS = 50;
 
-const rawFinding = z.object({
-  // Ids are quoted back in replies and decision answers: plain tokens only.
-  id: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/),
-  severity: z.enum(['high', 'medium', 'low', 'decision']),
-  file: z.string().min(1),
-  line: z.number().int().positive().optional(),
-  criterion: z.number().int().positive().optional(),
-  title: z.string().min(1),
-  body: z.string(),
-  suggestion: z.string().optional(),
-  status: z.enum(['open', 'fixed', 'accepted']).default('open'),
-});
+/** The id of the finding trusted code adds when entries from the reviewer could not be read. */
+export const DROPPED_ID = 'findings-dropped';
+/** Ids only trusted code writes: an entry from the reviewer with one of them is put aside, not counted as dropped. */
+export const RESERVED_IDS: readonly string[] = ['findings-dropped', 'criteria-unverified', 'criteria-unmet'];
+
+// Ids are quoted back in replies and decision answers: plain tokens only.
+const ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const SEVERITIES: readonly Severity[] = ['high', 'medium', 'low', 'decision'];
+const STATUSES: readonly Finding['status'][] = ['open', 'fixed', 'accepted'];
+
+/** One entry as read from the reviewer's file, before it is checked against the change. */
+interface RawFinding {
+  id: string; severity: Severity; file: string; line?: number; criterion?: number; title: string; body: string;
+  suggestion?: string; evidence?: string; status: Finding['status'];
+}
+
+/** A whole number above 0, or a string of digits for one; anything else is absent. */
+function positiveInt(v: unknown): number | undefined {
+  const n = typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : v;
+  return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
+
+/** A string that is not blank; anything else (null, a number, white space) is absent. */
+function text(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() !== '' ? v : undefined;
+}
+
+/**
+ * Reads one entry leniently. Only an entry that is not an object, an invalid id, an invalid severity or a title that is
+ * not a string drops it (null). Other fields that are null or invalid are read as absent or as their default.
+ */
+function readEntry(item: unknown): RawFinding | null {
+  if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
+  const o = item as Record<string, unknown>;
+  if (typeof o.id !== 'string' || !ID_RE.test(o.id)) return null;
+  if (typeof o.severity !== 'string' || !(SEVERITIES as readonly string[]).includes(o.severity)) return null;
+  if (typeof o.title !== 'string') return null;
+  const r: RawFinding = {
+    id: o.id,
+    severity: o.severity as Severity,
+    file: typeof o.file === 'string' && o.file !== '' ? o.file : PR_DESCRIPTION,
+    title: o.title,
+    body: typeof o.body === 'string' ? o.body : '',
+    status: typeof o.status === 'string' && (STATUSES as readonly string[]).includes(o.status) ? o.status as Finding['status'] : 'open',
+  };
+  const line = positiveInt(o.line);
+  if (line !== undefined) r.line = line;
+  const criterion = positiveInt(o.criterion);
+  if (criterion !== undefined) r.criterion = criterion;
+  const suggestion = text(o.suggestion);
+  if (suggestion !== undefined) r.suggestion = suggestion;
+  const evidence = text(o.evidence);
+  if (evidence !== undefined) r.evidence = evidence;
+  return r;
+}
 
 /** Untrusted agent text made safe to post: secrets scrubbed, no links, closing keywords, mentions or HTML, capped. */
 export function clean(s: string, cap: number, secrets: string[]): string {
@@ -61,8 +116,8 @@ export function fingerprint(f: Finding): string {
   return `${f.file}\u0000${f.title}`;
 }
 
-/** Rank for merging a repeated fingerprint: the most severe finding wins. */
-const RANK: Record<Severity, number> = { high: 0, decision: 1, medium: 2, low: 3 };
+/** Rank of a severity, the most severe first: it decides merges and which findings the cap keeps. */
+export const RANK: Record<Severity, number> = { high: 0, decision: 1, medium: 2, low: 3 };
 
 /**
  * The status the factory gives a finding; the agent's own status is a claim, never taken as is. A finding not in the
@@ -80,10 +135,16 @@ function trustedStatus(r: { id: string; severity: Severity; status: Finding['sta
  * The agent's findings, checked against the change. `findings` can be posted inline (line inside a hunk of a changed
  * file); `bodyOnly` go in the review body (no line, a line outside every hunk, or the PR description). A finding on a
  * file that is not a changed path is kept (never silenced): it moves to the PR description, its body starting with the
- * path it named (and line). The title is made one line. `dropped` counts entries that fail the schema, have an empty
- * title, repeat an id, or come after the first 50. A repeated fingerprint is merged into its most severe finding and
- * not counted. `previous` is the previous round's findings and `replies` the
- * ids the builder replied to: they decide which statuses are kept (see `trustedStatus`).
+ * path it named (and line). The title is made one line.
+ *
+ * Each entry is read leniently (see `readEntry`); only an entry that is not an object, has an invalid id or severity,
+ * or has a title that is empty after cleaning is dropped. An entry with an id trusted code computes (`RESERVED_IDS`)
+ * is put aside and not counted. A repeated id is dropped, the first one kept. When more than 50 remain, the most
+ * severe are kept (high, decision, medium, low; the earlier first within a severity), in the order written; the rest
+ * are dropped. `dropped` counts exactly these three causes. Two findings with the same file, title and line are merged
+ * into the more severe one, not counted. No field is ever copied from the entry as a whole: outcome fields such as
+ * `raisedRound` are set only by trusted code. `previous` is the previous round's findings and `replies` the ids the
+ * builder replied to: they decide which statuses are kept (see `trustedStatus`).
  */
 export function validateFindings(
   raw: unknown,
@@ -101,20 +162,36 @@ export function validateFindings(
   const secrets = ctx.secrets ?? [];
   const previousIds = new Set((ctx.previous ?? []).map((f) => f.id));
   const replies = ctx.replies ?? new Set<string>();
-  const ids = new Set<string>();
-  // Insertion order is kept when a more severe finding replaces a less severe one.
-  const byFp = new Map<string, { f: Finding; line: number | undefined }>();
   let dropped = 0;
+  // Read each entry; put aside the ids trusted code computes; drop a repeated id.
+  const ids = new Set<string>();
+  let read: { r: RawFinding; title: string }[] = [];
   for (const item of list) {
-    const p = rawFinding.safeParse(item);
-    // At most MAX_FINDINGS are taken; any more are dropped (and counted).
-    const title = p.success ? clean(oneLine(p.data.title), CAPS.title, secrets).trim() : '';
-    if (!p.success || title === '' || ids.has(p.data.id) || ids.size >= MAX_FINDINGS) {
+    const r = readEntry(item);
+    const title = r === null ? '' : clean(oneLine(r.title), CAPS.title, secrets).trim();
+    if (r === null || title === '') {
       dropped++;
       continue;
     }
-    ids.add(p.data.id);
-    const r = p.data;
+    if (RESERVED_IDS.includes(r.id)) continue;
+    if (ids.has(r.id)) {
+      dropped++;
+      continue;
+    }
+    ids.add(r.id);
+    read.push({ r, title });
+  }
+  // The cap: the most severe are kept, the earlier first within a severity, and they stay in the order written.
+  if (read.length > MAX_FINDINGS) {
+    const keep = new Set(read.map((e, i) => ({ e, i }))
+      .sort((a, b) => RANK[a.e.r.severity] - RANK[b.e.r.severity] || a.i - b.i)
+      .slice(0, MAX_FINDINGS).map((x) => x.e));
+    dropped += read.length - keep.size;
+    read = read.filter((e) => keep.has(e));
+  }
+  // Insertion order is kept when a more severe finding replaces a less severe one.
+  const byKey = new Map<string, { f: Finding; line: number | undefined }>();
+  for (const { r, title } of read) {
     // A file outside the change (an unchanged caller, a path the change does not name as such): kept on the PR
     // description, the named path first in its body, so a reported problem is never silenced.
     const outside = r.file !== PR_DESCRIPTION && !changed.has(r.file);
@@ -129,13 +206,18 @@ export function validateFindings(
     };
     if (r.criterion !== undefined) f.criterion = r.criterion;
     if (r.suggestion !== undefined) f.suggestion = cleanSuggestion(r.suggestion, secrets);
-    const fp = fingerprint(f);
-    const had = byFp.get(fp);
-    if (had === undefined || RANK[f.severity] < RANK[had.f.severity]) byFp.set(fp, { f, line: outside ? undefined : r.line });
+    if (r.evidence !== undefined) {
+      const evidence = clean(r.evidence, CAPS.evidence, secrets);
+      if (evidence.trim() !== '') f.evidence = evidence;
+    }
+    // Merged only when the file, the title and the line are all the same; the more severe one is kept.
+    const key = `${r.file}\u0000${title}\u0000${r.line ?? ''}`;
+    const had = byKey.get(key);
+    if (had === undefined || RANK[f.severity] < RANK[had.f.severity]) byKey.set(key, { f, line: outside ? undefined : r.line });
   }
   const findings: Finding[] = [];
   const bodyOnly: Finding[] = [];
-  for (const { f, line } of byFp.values()) {
+  for (const { f, line } of byKey.values()) {
     const hunks = Object.hasOwn(ctx.hunks, f.file) ? ctx.hunks[f.file] : undefined;
     if (line !== undefined && Array.isArray(hunks) && hunks.some(([a, b]) => line >= a && line <= b)) {
       f.line = line;
@@ -143,6 +225,34 @@ export function validateFindings(
     } else bodyOnly.push(f);
   }
   return { findings, bodyOnly, dropped };
+}
+
+/**
+ * Sets the factory-computed finding `id` in a round. Any entry with `id` is removed first. `open` given: it is added to
+ * `bodyOnly`. `open` null: an earlier open one in `previous` is added as fixed (without a line); otherwise nothing is.
+ * `v` is not changed.
+ */
+export function withTrustedFinding<T extends { findings: Finding[]; bodyOnly: Finding[] }>(v: T, previous: Finding[],
+  open: Finding | null, id: string): T {
+  const findings = v.findings.filter((f) => f.id !== id);
+  const bodyOnly = v.bodyOnly.filter((f) => f.id !== id);
+  if (open !== null) return { ...v, findings, bodyOnly: [...bodyOnly, open] };
+  const was = previous.find((f) => f.id === id && f.status === 'open');
+  if (was === undefined) return { ...v, findings, bodyOnly };
+  const { line: _line, ...rest } = was;
+  return { ...v, findings, bodyOnly: [...bodyOnly, { ...rest, status: 'fixed' }] };
+}
+
+/** Adds the open high `findings-dropped` while entries from the reviewer could not be read, and closes it after. */
+export function applyDroppedFinding<T extends { findings: Finding[]; bodyOnly: Finding[] }>(v: T,
+  o: { dropped: number; previous: Finding[] }): T {
+  const n = o.dropped === 1 ? '1 finding' : `${o.dropped} findings`;
+  const open: Finding = {
+    id: DROPPED_ID, severity: 'high', file: PR_DESCRIPTION, title: 'Findings from the reviewer could not be read',
+    body: `${n} from the reviewer could not be read (an invalid id or severity, an empty title, a repeated id, or more than 50 findings) and ${o.dropped === 1 ? 'was' : 'were'} left out, so this round is not green. The next review round clears this when every finding can be read. A person can add the label factory:ai-review-override to accept the review as it is.`,
+    status: 'open',
+  };
+  return withTrustedFinding(v, o.previous, o.dropped > 0 ? open : null, DROPPED_ID);
 }
 
 /** Every high and medium fixed, every decision answered (whatever its status), every low fixed or accepted. */

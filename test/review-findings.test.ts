@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  counts, fingerprint, hunksFromDiff, isGreen, MAX_FINDINGS, noProgress, validateFindings, type Finding,
+  applyDroppedFinding, counts, fingerprint, hunksFromDiff, isGreen, MAX_FINDINGS, noProgress, validateFindings, type Finding,
 } from '../src/review/findings.js';
 
 const ctx = { changedFiles: ['src/a.ts', 'src/b.ts'], hunks: { 'src/a.ts': [[10, 20]] as [number, number][] } };
@@ -92,9 +92,6 @@ describe('validateFindings', () => {
   });
 
   it('merges findings with the same fingerprint, keeping the most severe', () => {
-    const out = validateFindings([raw(), raw({ id: 'f2', line: 15, body: 'again' })], ctx);
-    expect(out.findings).toHaveLength(1);
-    expect(out.findings[0]!.id).toBe('f1');
     const sev = validateFindings([raw({ severity: 'low' }), raw({ id: 'f2', severity: 'decision' }), raw({ id: 'f3', severity: 'medium' })], ctx);
     expect(sev.findings.map((x) => [x.id, x.severity])).toEqual([['f2', 'decision']]);
   });
@@ -256,5 +253,78 @@ describe('hunksFromDiff', () => {
   it('does not read a changed line that looks like a header as one', () => {
     const diff = ['--- a/x.ts', '+++ b/x.ts', '@@ -1,1 +1,3 @@', ' a', '+++ b/evil.ts', '+@@ -1 +900,5 @@', '\\ No newline at end of file'].join('\n');
     expect(hunksFromDiff(diff)).toEqual({ 'x.ts': [[1, 3]] });
+  });
+});
+
+describe('validateFindings lenient parsing (G1)', () => {
+  const all = (x: ReturnType<typeof validateFindings>): Finding[] => [...x.findings, ...x.bodyOnly];
+  it('keeps a finding whose optional fields are null, a numeric string or invalid', () => {
+    for (const extra of [{ line: null }, { criterion: null }, { suggestion: null }, { evidence: null }, { line: '12' }, { criterion: 0 },
+      { line: -3 }, { line: 1.5 }, { body: undefined }, { body: 7 }, { suggestion: 9 }, { status: 'done' }]) {
+      const out = validateFindings([raw({ severity: 'high', ...extra })], ctx);
+      expect(out.dropped, JSON.stringify(extra)).toBe(0);
+      expect(all(out).map((x) => [x.id, x.severity, x.status]), JSON.stringify(extra)).toEqual([['f1', 'high', 'open']]);
+    }
+    expect(validateFindings([raw({ line: '12' })], ctx).findings[0]!.line).toBe(12);
+    expect(validateFindings([raw({ criterion: '2' })], ctx).findings[0]!.criterion).toBe(2);
+    expect('criterion' in validateFindings([raw({ criterion: 0 })], ctx).findings[0]!).toBe(false);
+    expect(validateFindings([raw({ body: undefined })], ctx).findings[0]!.body).toBe('');
+    expect('suggestion' in validateFindings([raw({ suggestion: null })], ctx).findings[0]!).toBe(false);
+    expect(validateFindings([raw({ file: 5 })], ctx).bodyOnly[0]!.file).toBe('PR description');
+  });
+  it('drops only an invalid id, an invalid severity, an empty title, or an entry that is not an object', () => {
+    const out = validateFindings([raw({ id: 'bad id' }), raw({ id: 'a', severity: 'critical' }), raw({ id: 'b', title: '  ' }),
+      raw({ id: 'c', title: 5 }), 'nope', null, raw({ id: 'ok' })], ctx);
+    expect(out.dropped).toBe(6);
+    expect(all(out).map((x) => x.id)).toEqual(['ok']);
+  });
+  it('takes the 50 most severe (high, decision, medium, low), the earlier first within a severity, in the written order (G9)', () => {
+    const lows = Array.from({ length: 50 }, (_, i) => raw({ id: `l${i}`, severity: 'low', title: `low ${i}` }));
+    const highs = Array.from({ length: 10 }, (_, i) => raw({ id: `h${i}`, severity: 'high', title: `high ${i}` }));
+    const out = validateFindings([...lows, ...highs], ctx);
+    expect(all(out).map((x) => x.id).sort()).toEqual([...lows.slice(0, 40), ...highs].map((x) => x.id as string).sort());
+    expect(out.findings.map((x) => x.id)).toEqual([...lows.slice(0, 40), ...highs].map((x) => x.id));
+    expect(out.dropped).toBe(10);
+  });
+  it('keeps the same file and title at two lines; merges the same line, the more severe winning (G8)', () => {
+    const two = validateFindings([raw(), raw({ id: 'f2', line: 15, body: 'again' })], ctx);
+    expect(two.findings.map((x) => [x.id, x.line])).toEqual([['f1', 12], ['f2', 15]]);
+    expect(two.dropped).toBe(0);
+    expect(fingerprint(two.findings[0]!)).toBe(fingerprint(two.findings[1]!));
+    const same = validateFindings([raw({ severity: 'low' }), raw({ id: 'f2', severity: 'high' })], ctx);
+    expect(same.findings.map((x) => [x.id, x.severity])).toEqual([['f2', 'high']]);
+    expect(same.dropped).toBe(0);
+  });
+  it('keeps evidence, cleaned and capped at 1000; blank or not a string is absent (D4)', () => {
+    const out = validateFindings([raw({ evidence: `src/a.ts:12 i <= n @alice ${'x'.repeat(2000)}` })], ctx);
+    expect(out.findings[0]!.evidence).toHaveLength(1000);
+    expect(out.findings[0]!.evidence).not.toMatch(/@alice/);
+    expect('evidence' in validateFindings([raw({ evidence: 5 })], ctx).findings[0]!).toBe(false);
+    expect('evidence' in validateFindings([raw({ evidence: '  ' })], ctx).findings[0]!).toBe(false);
+  });
+  it('puts aside an entry with an id the factory computes, without counting it; copies no outcome field (Review Focus 1)', () => {
+    const out = validateFindings([raw({ id: 'findings-dropped' }), raw({ id: 'criteria-unverified' }), raw({ id: 'criteria-unmet' }),
+      raw({ raisedRound: 1, closedRound: 2, closedBy: 'fix', outside: true })], ctx);
+    expect(out.dropped).toBe(0);
+    expect(out.findings).toEqual([{ id: 'f1', severity: 'medium', file: 'src/a.ts', line: 12, title: 'Off by one', body: 'The loop skips the last item.', status: 'open' }]);
+    expect(out.bodyOnly).toEqual([]);
+  });
+});
+
+describe('applyDroppedFinding', () => {
+  const none = { findings: [] as Finding[], bodyOnly: [] as Finding[], dropped: 0 };
+  const BODY = (n: string, was: string): string => `${n} from the reviewer could not be read (an invalid id or severity, an empty title, a repeated id, or more than 50 findings) and ${was} left out, so this round is not green. The next review round clears this when every finding can be read. A person can add the label factory:ai-review-override to accept the review as it is.`;
+  const was: Finding = { id: 'findings-dropped', severity: 'high', file: 'PR description', title: 'Findings from the reviewer could not be read', body: 'old', status: 'open' };
+  it('adds one open high on the PR description while entries were dropped', () => {
+    const out = applyDroppedFinding(none, { dropped: 3, previous: [] });
+    expect(out.bodyOnly).toEqual([{ ...was, body: BODY('3 findings', 'were') }]);
+    expect(applyDroppedFinding(none, { dropped: 1, previous: [] }).bodyOnly[0]!.body).toBe(BODY('1 finding', 'was'));
+    expect(isGreen(out.bodyOnly, new Set())).toBe(false);
+    expect(none.bodyOnly).toEqual([]);
+  });
+  it('closes an earlier open one when nothing was dropped, and otherwise adds nothing', () => {
+    expect(applyDroppedFinding(none, { dropped: 0, previous: [was] }).bodyOnly).toEqual([{ ...was, status: 'fixed' }]);
+    expect(applyDroppedFinding(none, { dropped: 0, previous: [] }).bodyOnly).toEqual([]);
+    expect(applyDroppedFinding(none, { dropped: 0, previous: [{ ...was, status: 'fixed' }] }).bodyOnly).toEqual([]);
   });
 });
