@@ -23,7 +23,7 @@ export class JiraError extends Error {
 }
 
 /** What the factory says when Jira refuses the token. */
-export const JIRA_REFUSED = 'Jira token refused or expired (HTTP 401 or 403): renew JIRA_API_TOKEN';
+export const JIRA_REFUSED = 'Jira token refused or expired (HTTP 401 or 403): renew JIRA_API_TOKEN, and check the e-mail (jira.email or the JIRA_EMAIL secret)';
 
 export interface JiraUser { accountId: string; displayName: string }
 export interface JiraIssue {

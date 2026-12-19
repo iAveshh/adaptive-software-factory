@@ -277,6 +277,9 @@ describe('factory jira report and jira check (CLI)', () => {
     const ok = await quiet(() => jiraCheck(['--config', noMail], { makeJira: mk, env: { JIRA_API_TOKEN: 't', JIRA_EMAIL: 'f@acme.example' } }));
     expect(ok.r).toBe(0);
     expect(seen).toEqual(['f@acme.example']);
+    await quiet(() => jiraCheck(['--config', noMail], { makeJira: mk, env: { JIRA_API_TOKEN: 't', JIRA_EMAIL: ' f@acme.example\n' } }));
+    expect(seen).toEqual(['f@acme.example', 'f@acme.example']);
+    expect((await quiet(() => jiraCheck(['--config', noMail], { makeJira: mk, env: { JIRA_API_TOKEN: 't', JIRA_EMAIL: 'not an e-mail' } }))).r).toBe(1);
     const none = await quiet(() => jiraCheck(['--config', noMail], { makeJira: mk, env: { JIRA_API_TOKEN: 't' } }));
     expect(none.r).toBe(1);
     expect(none.err).toContain('JIRA_EMAIL secret');

@@ -244,6 +244,7 @@ export const factoryConfigSchema = z.strictObject({
     if ((j.site === undefined) === (j.cloudId === undefined)) issue(['jira'], 'set exactly one of jira.site and jira.cloudId when jira.tickets is true');
   }
   if (c.deploy.secrets.includes(JIRA_SECRET)) issue(['deploy', 'secrets'], `deploy.secrets may not include ${JIRA_SECRET}: the deploy command never sees the Jira token`);
+  if (c.deploy.secrets.includes(JIRA_EMAIL_SECRET)) issue(['deploy', 'secrets'], `deploy.secrets may not include ${JIRA_EMAIL_SECRET}: it reaches only the trusted Jira steps`);
   if (c.agents === undefined) {
     if (c.harness === undefined) issue(['harness'], 'set either harness or agents');
     if (c.harness === 'copilot' && c.harnessVersion === undefined) {
@@ -283,6 +284,7 @@ export const factoryConfigSchema = z.strictObject({
     at('secret', `${a.secret} is the secret of another sign-in; store the endpoint key under its own name such as LLM_API_KEY`);
   }
   if (a.secret === JIRA_SECRET) at('secret', `${JIRA_SECRET} is the Jira token of the trusted ticket step; the agent never sees it`);
+  if (a.secret === JIRA_EMAIL_SECRET) at('secret', `${JIRA_EMAIL_SECRET} reaches only the trusted Jira steps; the agent never sees it`);
   keepOutOfDeploy(a);
 }).transform((c) => {
   // The refinement above guarantees that exactly one form is present, and a harness in agents or localHarnesses.

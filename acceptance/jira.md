@@ -14,7 +14,7 @@ How to record: write only what you observed, with the date and the plan it ran o
 
 1. A project for the trial, for example key `FT` (team-managed). An existing project works too.
 2. **Owner:** an API token for the factory's Jira account (id.atlassian.com, Security, API tokens; at most 365 days), stored without pasting it anywhere: `gh secret set JIRA_API_TOKEN -R iAveshh/factory-trial-pastebin`.
-3. `factory.yaml` on the trial repository's default branch: `jira: { projectKey: FT, tickets: true, email: <factory account e-mail>, site: <name>.atlassian.net, people: { <owner accountId>: iAveshh } }`. The repository is public, so the e-mail is public.
+3. `factory.yaml` on the trial repository's default branch: `jira: { projectKey: FT, tickets: true, site: <name>.atlassian.net, people: { <owner accountId>: iAveshh } }`, with no `email` (the repository is public). **Owner:** `gh secret set JIRA_EMAIL -R iAveshh/factory-trial-pastebin` with the account's e-mail.
 4. `factory install` from this build, a pull request, and the owner merges it (one person cannot approve their own factory update there).
 5. Each test ticket uses `.factory/jira-ticket-template.md` and the label `factory`.
 

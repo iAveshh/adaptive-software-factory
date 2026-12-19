@@ -304,7 +304,7 @@ describe('jira config', () => {
     expect(jira(scoped)().jira).toEqual(scoped);
   });
 
-  it('refuses Jira tickets without an e-mail, or with neither or both of site and cloud id', () => {
+  it('allows Jira tickets without an e-mail (the JIRA_EMAIL secret); refuses neither or both of site and cloud id', () => {
     // jira.email may be left out: the JIRA_EMAIL repository secret holds it (a public repository).
     expect(jira({ ...tickets, email: undefined })).not.toThrow();
     const { site: _s, ...noSite } = tickets;
@@ -331,6 +331,11 @@ describe('jira config', () => {
       o.jira = tickets; delete o.harness;
       o.agents = [{ harness: 'copilot', auth: 'openai-compatible', version: '1.2.3', model: 'm', baseUrl: 'https://llm.example/v1', secret: 'JIRA_API_TOKEN' }];
     }))).toThrow(/Jira token of the trusted ticket step/);
+    expect(() => loadConfig(writeVariant((o) => { o.jira = tickets; sub(o, 'deploy').secrets = ['JIRA_EMAIL']; }))).toThrow(/only the trusted Jira steps/);
+    expect(() => loadConfig(writeVariant((o) => {
+      o.jira = tickets; delete o.harness;
+      o.agents = [{ harness: 'copilot', auth: 'openai-compatible', version: '1.2.3', model: 'm', baseUrl: 'https://llm.example/v1', secret: 'JIRA_EMAIL' }];
+    }))).toThrow(/only the trusted Jira steps/);
   });
 });
 

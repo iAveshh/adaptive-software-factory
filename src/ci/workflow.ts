@@ -74,12 +74,12 @@ function jiraTicketsKey(config: FactoryConfig): string | undefined {
   return config.jira?.tickets === true ? config.jira.projectKey : undefined;
 }
 
-/** The workflow has a workflow_dispatch trigger: the AI reviewer's restart job, or jira.tickets. */
 /** The Jira secrets of a trusted Jira step: the token, and the e-mail too when jira.email is not in factory.yaml. */
 const jiraEnv = (config: FactoryConfig): Record<string, string> => ({
   [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}`,
   ...(config.jira?.email === undefined ? { [JIRA_EMAIL_SECRET]: `\${{ secrets.${JIRA_EMAIL_SECRET} }}` } : {}),
 });
+/** The workflow has a workflow_dispatch trigger: the AI reviewer's restart job, or jira.tickets. */
 const hasDispatch = (config: FactoryConfig): boolean => config.aiReview.enabled || jiraTicketsKey(config) !== undefined;
 
 function aiRender(config: FactoryConfig): AiReviewRender | null {

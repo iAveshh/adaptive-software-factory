@@ -175,7 +175,9 @@ export async function postJiraOnce(jira: JiraClient, key: string, text: string):
 export function jiraFromEnv(cfg: FactoryConfig, env: NodeJS.ProcessEnv, make: (o: JiraClientOptions) => JiraClient): JiraClient | null {
   const j = cfg.jira;
   const token = env['JIRA_API_TOKEN'] ?? '';
-  const email = j?.email ?? env['JIRA_EMAIL'] ?? '';
+  // The JIRA_EMAIL secret (no jira.email): trimmed, and only an e-mail-shaped value counts (a secret cannot be read back).
+  const fromEnv = (env['JIRA_EMAIL'] ?? '').trim();
+  const email = j?.email ?? (/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{1,63}$/.test(fromEnv) ? fromEnv : '');
   if (j === undefined || j.tickets !== true || token === '' || email === '') return null;
   return make({ site: j.site, cloudId: j.cloudId, email, token, projectKey: j.projectKey });
 }

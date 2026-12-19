@@ -513,7 +513,7 @@ if [ "$LOCAL" = 0 ] && [ -n "$PR" ] && labelled_local pr "$PR"; then LOCAL=1; fi
 export const TICKET_SCRIPT = ticketScript();
 
 /**
- * jira: also a Jira change (jira.tickets). The CLI reads Jira with JIRA_API_TOKEN (this step's env only); the actor of a
+ * jira: also a Jira change (jira.tickets). The CLI reads Jira with JIRA_API_TOKEN, and JIRA_EMAIL without jira.email (this step's env only); the actor of a
  * person's dispatch is a requester. FACTORY_TICKET_STOP=ticket (not marked, sections missing, or not readable; the CLI
  * commented on the Jira ticket when it could) ends the run here: no agent runs.
  */
@@ -597,7 +597,7 @@ ${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUT
 
 /**
  * Step `report` of the two jira-report jobs (jira.tickets on): the trusted CLI reconciles the Jira ticket's notices from
- * GitHub state and enumerated job facts only. env: GH_TOKEN, JIRA_API_TOKEN, CHANGE (the gate's), JOB (run|deploy),
+ * GitHub state and enumerated job facts only. env: GH_TOKEN, JIRA_API_TOKEN (and JIRA_EMAIL without jira.email), CHANGE (the gate's), JOB (run|deploy),
  * JOB_OUTCOME, RUN_STAGE, JIRA_STOP. It never fails the workflow: a problem is a warning, and the next report tries again.
  */
 export const JIRA_REPORT_SCRIPT = `set -euo pipefail
@@ -606,7 +606,7 @@ export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
 ${CLI} jira report --change "$CHANGE" --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --job "$JOB" --outcome "$JOB_OUTCOME" --stage "$RUN_STAGE" --jira-stop "$JIRA_STOP" --config "$RUNNER_TEMP/factory.yaml" || echo "::warning::the Jira report could not be made"
 `;
 
-/** Step of the health job (jira.tickets on): the Jira token still works (env: JIRA_API_TOKEN). */
+/** Step of the health job (jira.tickets on): the Jira token still works (env: JIRA_API_TOKEN, and JIRA_EMAIL without jira.email). */
 export const JIRA_CHECK_SCRIPT = `set -euo pipefail
 ${CLI} jira check --config factory.yaml
 `;
