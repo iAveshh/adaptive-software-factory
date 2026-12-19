@@ -5,9 +5,9 @@
  * reaches a script through the step's `env:` and is used only as a quoted shell variable, so ticket titles,
  * branch names and comment text can never become shell code.
  */
-import { COMMAND_NOTES, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
+import { COMMAND_NOTES, FORMAT_NOTE, LESSON_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
 import { PR_SOURCES } from '../cli/pr-body.js';
-import { LESSON_READERS } from '../evidence/lessons.js';
+import { LESSON_CAP, LESSON_READERS } from '../evidence/lessons.js';
 
 /**
  * Every workflow-level CLI call uses this copy, extracted from the DEFAULT branch by the config step. The in-tree
@@ -615,11 +615,11 @@ const REPORT_ACTIONS = String.raw`const t=require("fs").readFileSync(process.arg
  * The stage prompt as the shell renders it (inside double quotes): the same text as stagePrompt (src/local/prompt.ts),
  * with shell expansions for the values. test/local-run.test.ts renders both for the same inputs.
  */
-const SHELL_PROMPT = promptText({
+const shellPrompt = (lessons: boolean): string => promptText({
   skill: '$skill', changeId: '$ID', stage: '$stage', pr: '${PR:-none}', tier: '$TIER', facts: '$FACTS', projectCommands: '$PROJECT_COMMANDS', format: '$FORMAT_NOTE',
-  note: '${CMD_NOTE:-}',
+  note: '${CMD_NOTE:-}', ...(lessons ? { lessons: '$LESSON_NOTE' } : {}),
 });
-if (/["`\\]/.test(SHELL_PROMPT)) throw new Error('the stage prompt may not hold a double quote, backtick or backslash');
+if (/["`\\]/.test(shellPrompt(true) + LESSON_NOTE)) throw new Error('the stage prompt may not hold a double quote, backtick or backslash');
 
 /**
  * TRUSTED FORMAT (stack.formatCommand; rendered only when it is set). trusted_format runs in the build and verify
@@ -1003,9 +1003,10 @@ review_replies() {
 
 /**
  * `agent`: the script runs an agent (the run job's loop, the deploy job's harness step), so it gets run_harness and the
- * functions only it uses; the deploy job's other steps run none and leave them out (the workflow size limit).
+ * functions only it uses; the deploy job's other steps run none and leave them out (the workflow size limit). `lessons`:
+ * factory.yaml's switch, passed by the steps that persist evidence; only the run job's loop collects them.
  */
-function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false): string {
+function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false, lessons = false): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   const rv = ai !== null && loop ? ai : null;
@@ -1393,12 +1394,16 @@ persist_evidence() {
       echo "::notice::evidence $name not persisted (only a trusted test run's result is)"
       continue
     fi
-    # A lesson is part of the CODE SIG: one saved by a later stage would move it after the verification was taken.
+${lessons ? `    # A lesson is part of the CODE SIG: one saved by a later stage would move it after the verification was taken.
     if [ "$name" = lesson.md ] && [ "$stage" != build ]; then
       echo "::notice::evidence $name not persisted (only a build run's is)"
       continue
     fi
-    if [ "$(stat -c %s -- "$f")" -gt 5242880 ]; then
+    if [ "$name" = lesson.md ] && [ "$(stat -c %s -- "$f")" -gt ${LESSON_CAP} ]; then
+      echo "::warning::evidence $name not persisted (larger than ${LESSON_CAP} bytes)"
+      continue
+    fi
+` : ''}    if [ "$(stat -c %s -- "$f")" -gt 5242880 ]; then
       echo "::warning::evidence $name skipped (larger than 5 MiB)"
       continue
     fi
@@ -2100,17 +2105,19 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
   guard_before || return 1
   records_save || return 1
   work_open || return 1
-  # The merged lessons (factory-evidence/*/lesson.md on BASE_SHA, never the change's branch), under their UNTRUSTED header.
+${lessons && loop ? `  # The merged lessons (factory-evidence/*/lesson.md on BASE_SHA, never the change's branch), under their UNTRUSTED header.
+  LESSON_NOTE=""
   case "$stage" in ${LESSON_READERS.join(' | ')})
     { { fgit cat-file -e "$BASE_SHA^{commit}" 2> /dev/null || fetch_base; } && tcli lesson collect --git-dir "$FR" --ref "$BASE_SHA" --out factory-work/lessons.md; } || echo "::warning::the lessons could not be read"
+    [ ! -f factory-work/lessons.md ] || LESSON_NOTE=${shellQuote(LESSON_NOTE)}
     ;;
   esac
-  # A person's command (items 4 and 6): its input, under its UNTRUSTED header, where the prompt's note names it.
+` : ''}  # A person's command (items 4 and 6): its input, under its UNTRUSTED header, where the prompt's note names it.
   if [ -n "\${CMD_IN:-}" ]; then
     { [ ! -f "$CMD_IN/feedback.md" ] || cp -- "$CMD_IN/feedback.md" factory-work/; } && { [ ! -f "$CMD_IN/human-findings.json" ] || { mkdir -p factory-work/review && cp -- "$CMD_IN/human-findings.json" factory-work/review/; }; } || return 1
   fi
   export FACTORY_STAGE="$stage"
-  FACTORY_PROMPT="${SHELL_PROMPT}"
+  FACTORY_PROMPT="${shellPrompt(lessons && loop)}"
 ${rv === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then
     RD="$RUNS/review-$ITER"
     rm -rf -- "$RD"
@@ -2809,10 +2816,10 @@ if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
 fi
 `;
 
-export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null): string {
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, lessons = false): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
-  return `${prelude(command, head, projectCommands, format, ai, true, true)}
+  return `${prelude(command, head, projectCommands, format, ai, true, true, lessons)}
 # LOCAL_MODE: the loop of a locally run change (factory:local) or of a factory with no CI agent; no agent runs.
 ${loopModeHead(mode, credential)}${mode === 'agent' ? '' : localFunctions(format, ai)}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
@@ -3349,9 +3356,9 @@ ${ai === null ? `  echo "::error::iteration cap reached"
 `}fi
 # The pull request's title and body follow what is on the branch now (idempotent; a failure is only a warning).
 [ -z "$PR" ] || { pr_text && gh pr edit "$PR" --title "$(cat "$PRT/t")" --body-file "$PRT/b" > /dev/null; } || echo "::warning::could not update the pull request description"
-# The lesson is quoted on the pull request once per content, from the tip pr_text fetched: merging approves it.
+${lessons ? `# The lesson is quoted on the pull request once per content, from the tip pr_text fetched: merging approves it.
 [ -z "$PR" ] || tcli lesson comment --change "$ID" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --repo "$GITHUB_REPOSITORY" --pr "$PR" || echo "::warning::the lesson comment could not be posted"
-exit "$FAILED"
+` : ''}exit "$FAILED"
 `;
 }
 
@@ -3440,8 +3447,8 @@ fi
 }
 
 /** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
-export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], _mode: LoopMode = 'agent', _format = false, ai: AiReviewRender | null = null): string {
-  return `${prelude(command, head, projectCommands, false, ai, false, true)}
+export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], _mode: LoopMode = 'agent', _format = false, ai: AiReviewRender | null = null, lessons = false): string {
+  return `${prelude(command, head, projectCommands, false, ai, false, true, lessons)}
 ${SIGN_IN_CHECK}[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
 effective_tier
 evidence_times
@@ -3460,9 +3467,9 @@ fi
  * Step \`deploy\` of the deploy job (trusted): re-checks, then runs the trusted \`deploy\` with FACTORY_DEPLOY_ALLOWED=1
  * and without GH_TOKEN (the deploy command sees only the deploy.secrets environment secrets), then persists deploy.json.
  */
-export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null): string {
+export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null, lessons = false): string {
   const unset = secretNames.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)).join(' ');
-  return `${prelude('false', '', [], false, ai)}
+  return `${prelude('false', '', [], false, ai, false, false, lessons)}
 ${DEPLOY_CHECKS}tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CONFIG"
 if ! deploy_tree_ok; then
   [ -n "$COMMENTED" ] || comment "Factory stopped: the code to deploy differs from the verified commit (a change after verification, or a dirty work tree); nothing was deployed."

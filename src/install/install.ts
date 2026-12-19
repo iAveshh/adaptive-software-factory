@@ -356,6 +356,9 @@ advisor:
   enabled: true
 telemetry:
   optIn: false
+# Optional lessons (docs/onboarding.md, "Lessons"): uncomment, so a change may leave a lesson about this project and later
+# changes read the merged ones. Run the install again after changing it.
+# lessons: true
 # Optional Jira: uncomment to require a Jira ticket id on every ticket, spec and pull request.
 # jira:
 #   projectKey: ABC

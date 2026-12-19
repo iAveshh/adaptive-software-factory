@@ -701,6 +701,7 @@ describe('installFactory: ticket form', () => {
     expect(read(d, '.github/CODEOWNERS')).not.toContain('ISSUE_TEMPLATE');
     expect(JSON.parse(read(d, '.factory/MANIFEST.json')).files[FORM]).toBeDefined();
     expect(read(d, 'factory.yaml')).toContain('# jira:\n#   projectKey: ABC');
+    expect(read(d, 'factory.yaml')).toContain('\n# lessons: true\n');
 
     writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml') + 'jira:\n  projectKey: ABC\n');
     installFactory({ ...base(d), owner: '@acme/security' });

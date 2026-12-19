@@ -847,17 +847,21 @@ describe('executed workflow scripts', () => {
     }
   });
 
+  const wfLessons = parse(renderWorkflow(factoryConfigSchema.parse({ ...config, harness: undefined, lessons: true }), getAdapter('claude-code'))) as Obj;
   it('(LS1) only the drafting and build agents get the lessons, from the default-branch commit; lessons that cannot be read stop nothing', () => {
-    const s = scenario('lessons', 'fake', 'echo "lessons: $(cat factory-work/lessons.md 2>/dev/null)" >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-plan,build,verify,done', REAL_CLI: bundle }, {
-      preBranch: true, setup: 'mkdir -p factory-evidence/issue-9 && echo learned > factory-evidence/issue-9/lesson.md && git add -A && git commit -qm nine && git push -q origin main',
+    const s = scenario('lessons', 'fake', 'echo "lessons: $(cat factory-work/lessons.md 2>/dev/null)" >> "$LOG"; case "$*" in *"Lessons of earlier changes: factory-work/lessons.md"*) echo TOLD >> "$LOG" ;; esac; [ "$FACTORY_STAGE" != build ] || printf "%01001d" 0 > factory-evidence/issue-1/lesson.md; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'draft-plan,build,verify,done', REAL_CLI: bundle }, {
+      wf: wfLessons, preBranch: true, setup: 'mkdir -p factory-evidence/issue-9 && echo learned > factory-evidence/issue-9/lesson.md && git add -A && git commit -qm nine && git push -q origin main',
     });
     expect(s.run('run')).toBe(0);
     const base = sh(s.work, 'git rev-parse origin/main');
     expect(logOf(s).match(/cli lesson collect .*/g)!.map((l) => l.replace(/--git-dir \S+/, '--git-dir D'))).toEqual(Array(2).fill(`cli lesson collect --git-dir D --ref ${base} --out factory-work/lessons.md`));
     expect(logOf(s).match(/lessons: UNTRUSTED LESSONS/g)).toHaveLength(2);
     expect(logOf(s)).toContain('> learned');
+    expect(logOf(s).match(/^TOLD$/gm)).toHaveLength(2);
+    expect(s.out()).toContain('::warning::evidence lesson.md not persisted (larger than 1000 bytes)');
+    expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree -r --name-only factory/issue-1`)).not.toContain('issue-1/lesson.md');
     expect(logOf(s)).toMatch(new RegExp(`cli lesson comment --change issue-1 --git-dir \\S+ --tip ${remoteRef(s)} --base ${base} --repo o/r --pr 42`));
-    const f = scenario('lessons-fail', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build,done', LESSON_FAIL: '1' }, { preBranch: true });
+    const f = scenario('lessons-fail', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'build,done', LESSON_FAIL: '1' }, { wf: wfLessons, preBranch: true });
     expect(f.run('run')).toBe(0);
     expect(logOf(f)).toContain('AGENT');
     expect(f.out()).toContain('::warning::the lessons could not be read');

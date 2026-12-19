@@ -31,7 +31,7 @@ import {
   updateReason, upToDateComment, type RunGit,
 } from '../git/branch-update.js';
 import { PROTECTED_PATHS } from '../install/install.js';
-import { LESSON_FILE, LESSON_READERS, lessonsFile } from '../evidence/lessons.js';
+import { LESSON_CAP, LESSON_FILE, LESSON_READERS, lessonsFile } from '../evidence/lessons.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { codeSig, localStage, ticketSnap, verifiedAt, type Git } from './trusted-facts.js';
 import {
@@ -819,9 +819,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // Item 5: a part of a feature gets the feature's context, as CI's work_open.
     if (feature?.feature) writeFileSync(join(path, 'factory-work', 'feature.md'), feature.feature);
     // The merged lessons, from the default-branch commit only, as CI's run_harness.
-    if (LESSON_READERS.includes(stage)) {
+    let lessons: string | null = null;
+    if (config.lessons && LESSON_READERS.includes(stage)) {
       try {
-        const lessons = await lessonsFile(rg, baseSha, secretValuesFrom(env));
+        lessons = await lessonsFile(rg, baseSha, secretValuesFrom(env));
         if (lessons !== null) writeFileSync(join(path, 'factory-work', 'lessons.md'), lessons);
       } catch (e) {
         err(`warning: the lessons could not be read: ${firstLine(e)}`);
@@ -854,7 +855,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // 9. The agent.
     const model = o.model ?? (reviewing ? config.aiReview.model : undefined) ?? config.localModel ?? config.agents.find((a) => a.harness === adapter.id)?.model;
     const prefixes = stackCommandPrefixes(config);
-    const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, ...(command === null ? {} : { command: command.kind }) });
+    const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, lessons: lessons !== null, ...(command === null ? {} : { command: command.kind }) });
     // The reviewer's command comes from the same builder as CI's (harness-args), never from the builder's allowance.
     const buildCommand = (p: string): ReturnType<typeof adapter.headless> => reviewing
       ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(model === undefined ? {} : { model }) })
@@ -1030,12 +1031,15 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     // A spec drafted for the ticket as read before the run: its snapshot and signature go with it (item 1).
     const snapCommit = stage === 'draft-spec' && snapshot !== null ? { record: snapshotRecord(snapshot), sig: snapshot.sig } : null;
-    const committed = await commitEvidence(hw, path, id, stage, `${adapter.id} ${version.found}`, start, snapCommit);
+    const committed = await commitEvidence(hw, path, id, stage, `${adapter.id} ${version.found}`, start, snapCommit, config.lessons);
     if (committed.problem !== null) throw new Stop(`${committed.problem}; nothing was pushed; ${kept}`);
     const lesson = committed.dropped.filter((n) => n.endsWith(`/${LESSON_FILE}`));
     const ciOnly = committed.dropped.filter((n) => !lesson.includes(n));
     if (ciOnly.length > 0) out(`not pushed (CI records it): ${ciOnly.join(' ')}`);
-    if (lesson.length > 0) out(`not pushed (a lesson is kept from a build run only): ${lesson.join(' ')}`);
+    if (lesson.length > 0) {
+      if (stage === 'build') err(`warning: not pushed (a lesson is at most ${LESSON_CAP} bytes): ${lesson.join(' ')}`);
+      else out(`not pushed (a lesson is kept from a build run only): ${lesson.join(' ')}`);
+    }
     if (!committed.anything && claim !== null) {
       // A claimed command whose run changed nothing is answered as such (a redraft left the document as it was).
       keepWorktree = false;
