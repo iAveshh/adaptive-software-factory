@@ -29,6 +29,7 @@ import { spawnRunner } from './runner.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
 import { JiraError, jiraClient } from '../jira/client.js';
 import { jiraFromEnv, postJiraOnce, readJiraTicket } from '../jira/ticket.js';
+import { serverUrl } from './jira.js';
 
 /** ticket.md of the change as checked out (a record trusted steps persist), or null. */
 function readRecord(root: string): string | null {
@@ -58,6 +59,7 @@ export async function ticketBuild(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, repo: { type: 'string' }, pr: { type: 'string' }, out: { type: 'string' }, 'snapshot-out': { type: 'string' }, 'env-out': { type: 'string' },
     'feature-out': { type: 'string' }, 'default-ref': { type: 'string' }, 'default-branch': { type: 'string' }, actor: { type: 'string' },
+    'started-run': { type: 'string' },
   });
   const id = folderFor(v).changeId;
   const out = required(v, 'out');
@@ -153,6 +155,11 @@ export async function ticketBuild(argv: string[]): Promise<number> {
             env.push('FACTORY_TICKET_STOP=ticket', 'FACTORY_JIRA_REASON=sections');
             await postJiraOnce(jira, id, t.stop.text).catch(() => warn(`the stop comment could not be posted on ${id}`));
             process.stderr.write(`::notice::${t.stop.text}\n`);
+          } else if (typeof v['started-run'] === 'string' && /^[0-9]{1,20}$/.test(v['started-run'])) {
+            // A Jira start (resolve set FACTORY_JIRA_START): said once per run on the ticket, by this step that holds the token.
+            const runUrl = `${serverUrl(process.env)}/${repo}/actions/runs/${v['started-run']}`;
+            await postJiraOnce(jira, id, `Factory started work on ${id} (run ${v['started-run']}).\n\nThe spec, plan and pull request follow on GitHub; notices come here.\nRun: ${runUrl}`)
+              .catch(() => warn(`the start notice could not be posted on ${id}`));
           }
           if (typeof v['snapshot-out'] === 'string') writeFileSync(v['snapshot-out'], JSON.stringify(t.snapshot), { mode: 0o600 });
           if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], env.join('\n') + '\n', { mode: 0o600 });

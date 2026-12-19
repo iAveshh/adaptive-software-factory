@@ -2,7 +2,7 @@ import { stringify } from 'yaml';
 import { hasCiAgent, JIRA_SECRET, type FactoryConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
-  CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
+  CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
   STEP_SHELL, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, gateScript,
   resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256,
 } from './script.js';
@@ -345,6 +345,43 @@ function restartJob(config: FactoryConfig): Record<string, unknown> {
   };
 }
 
+/**
+ * A jira-report job (jira.tickets on), rendered twice: after `run` and after `deploy` (the deploy job waits behind its
+ * environment approval, so a single report after it would tell the ticket too late). Read-only GitHub rights; the Jira
+ * token and the trusted CLI only. It reconciles: whatever ran before, it posts the notices GitHub state calls for and
+ * the ticket lacks. No PR code is checked out and no agent text is read.
+ */
+function jiraReportJob(config: FactoryConfig, after: 'run' | 'deploy'): Record<string, unknown> {
+  const key = jiraTicketsKey(config)!;
+  const onKey = `startsWith(needs.gate.outputs.change, '${key}-')`;
+  return {
+    needs: after === 'run' ? ['gate', 'run'] : ['gate', 'run', 'deploy'],
+    if: after === 'run' ? `always() && ${onKey}` : `always() && needs.deploy.result != 'skipped' && ${onKey}`,
+    concurrency: { group: 'factory-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false },
+    permissions: { contents: 'read', 'pull-requests': 'read', issues: 'read' },
+    'runs-on': 'ubuntu-latest',
+    'timeout-minutes': 5,
+    steps: [
+      checkout('${{ github.event.repository.default_branch }}'), setupNode(),
+      {
+        id: 'config', name: 'Take factory.yaml from the default branch',
+        env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config) },
+        run: CONFIG_SCRIPT,
+      },
+      {
+        id: 'report', name: 'Tell the Jira ticket (trusted)',
+        env: {
+          GH_TOKEN: '${{ github.token }}', [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}`,
+          CHANGE: '${{ needs.gate.outputs.change }}', JOB: after,
+          JOB_OUTCOME: after === 'run' ? '${{ needs.run.result }}' : '${{ needs.deploy.result }}',
+          RUN_STAGE: '${{ needs.run.outputs.stage }}', JIRA_STOP: after === 'run' ? '${{ needs.run.outputs.jira_stop }}' : '',
+        },
+        run: JIRA_REPORT_SCRIPT,
+      },
+    ],
+  };
+}
+
 /** Render .github/workflows/factory.yml. Throws if the adapter cannot run headless. */
 export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, opts: RenderOptions = {}): string {
   const pins = opts.pins ?? {};
@@ -438,6 +475,8 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
             ai_stage: '${{ steps.harness.outputs.ai_stage }}', iterations: '${{ steps.harness.outputs.iterations }}',
             out_of_time: '${{ steps.harness.outputs.out_of_time }}', change: '${{ steps.harness.outputs.change }}',
           }),
+          // jira.tickets: resolve refused a dispatch of a delivered ticket (the run-side jira-report says so on the ticket).
+          ...(jiraTicketsKey(config) === undefined ? {} : { jira_stop: '${{ steps.resolve.outputs.jira_stop }}' }),
         },
         steps: [...prepSteps(config, adapter, true), ...depsStep(config), run, artifactStep()],
       },
@@ -479,6 +518,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
         ],
       },
       ...(ai === null ? {} : { restart: restartJob(config) }),
+      ...(jiraTicketsKey(config) === undefined ? {} : { 'jira-report': jiraReportJob(config, 'run'), 'jira-report-deploy': jiraReportJob(config, 'deploy') }),
       health: {
         if: "github.event_name == 'schedule'",
         permissions: { contents: 'read' },
@@ -487,6 +527,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
         steps: [
           checkout(), setupNode(),
           { name: 'Validate factory config', env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' }, run: HEALTH_SCRIPT },
+          ...(jiraTicketsKey(config) === undefined ? [] : [{ name: 'Check the Jira token', env: { [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}` }, run: JIRA_CHECK_SCRIPT }]),
         ],
       },
     },

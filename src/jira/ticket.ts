@@ -10,10 +10,11 @@ import type { FactoryConfig } from '../config/schema.js';
 import { approverCheck, type IssueComment, type IssueInfo } from '../github/client.js';
 import { COMMENTS_MAX, FACTORY_LABEL, LOGIN_RE, PEOPLE_MAX, snapshotOf, type TicketParts, type TicketSnapshot } from '../github/ticket.js';
 import { adfToText } from './adf.js';
+import { TICKET_SECTIONS } from '../ticket-sections.js';
 import type { JiraClient, JiraClientOptions, JiraIssue, JiraUser } from './client.js';
 
 /** The two sections a Jira ticket must have before the agent runs (the GitHub form's required fields). */
-export const JIRA_REQUIRED_SECTIONS = ['Problem', 'Desired outcome'] as const;
+export const JIRA_REQUIRED_SECTIONS: readonly string[] = TICKET_SECTIONS.filter((s) => s.required).map((s) => s.name);
 
 /** A stop before the agent: `text` is the factory comment for the Jira ticket (no ticket text in it). */
 export interface JiraStop { kind: 'unmarked' | 'sections'; text: string }
@@ -104,7 +105,7 @@ export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: 
         const login = loginOf(cfg, c.author);
         if (login === null || !(await isPerson(login))) continue;
         const body = adfToText(c.body);
-        if (body.includes('<!-- factory:') || /^\s*Factory (stopped|started|:)/.test(body)) continue;
+        if (body.includes('<!-- factory:') || /^\s*Factory(:| stopped| started)/.test(body)) continue;
         eligible++;
         if (kept.length < COMMENTS_MAX) kept.push({ login, body, at: new Date(Date.parse(c.created) || 0).toISOString(), association: 'COLLABORATOR', bot: false });
       }
@@ -134,7 +135,7 @@ export async function readJiraTicket(jira: JiraClient, cfg: FactoryConfig, key: 
 export async function postJiraOnce(jira: JiraClient, key: string, text: string): Promise<boolean> {
   const first = text.split('\n')[0]!.trim();
   const me = await jira.myself();
-  const existing = await jira.comments(key);
+  const existing = await jira.allComments(key);
   if (existing.some((c) => c.author?.accountId === me.accountId && adfToText(c.body).split('\n')[0]!.trim() === first)) return false;
   await jira.addComment(key, text);
   return true;

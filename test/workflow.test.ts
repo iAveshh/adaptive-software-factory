@@ -1773,26 +1773,55 @@ describe('jira.tickets', () => {
     expect(runOf(wfReview, 'run', 'harness')).not.toContain('FACTORY_JIRA_START');
   });
 
-  it('JIRA_API_TOKEN reaches only the ticket steps, and never an off render', () => {
+  // The token's places (design, "Secrets"): the two ticket steps, the two report steps and the health step, nothing else.
+  const tokenPlaces = (w: Obj): string[] =>
+    allStrings(w).filter((x) => x.s.includes('secrets.JIRA_API_TOKEN')).map((x) => {
+      const p = x.path.join('.');
+      expect(p.endsWith('.env.JIRA_API_TOKEN'), p).toBe(true);
+      const [, job, , idx] = x.path as string[];
+      const st = w['jobs'][job!].steps[Number(idx)];
+      return `${job}.${st['id'] ?? st['name']}`;
+    }).sort();
+  const TOKEN_PLACES = ['deploy.ticket', 'health.Check the Jira token', 'jira-report-deploy.report', 'jira-report.report', 'run.ticket'];
+
+  it('JIRA_API_TOKEN reaches exactly the ticket, report and health steps, and never an off render', () => {
     for (const w of [jiraOnly, jiraAi]) {
-      const hits = allStrings(w).filter((x) => x.s.includes('secrets.JIRA_API_TOKEN')).map((x) => x.path.join('.'));
-      expect(hits.length).toBeGreaterThan(0);
-      for (const p of hits) {
-        const [, job, , idx] = p.split('.');
-        expect(w['jobs'][job!].steps[Number(idx)].id, p).toBe('ticket');
-        expect(p.endsWith('.env.JIRA_API_TOKEN'), p).toBe(true);
-      }
+      expect(tokenPlaces(w)).toEqual(TOKEN_PLACES);
       expect(allKeys(w['jobs']['run'].steps.find((s: Obj) => s['id'] === 'harness')['env'])).not.toContain('JIRA_API_TOKEN');
     }
     expect(renderWorkflow(config, adapter)).not.toContain('JIRA');
     expect(renderWorkflow(config, adapter)).not.toContain('jira');
   });
 
-  it('with a copilot agent too, the token is only in the ticket steps', () => {
+  it('with a copilot agent too, the token is only in those steps', () => {
     const w = render(mk({ ...JIRA, harness: 'copilot', harnessVersion: '1.2.3' }), getAdapter('copilot'));
-    const hits = allStrings(w).filter((x) => x.s.includes('secrets.JIRA_API_TOKEN')).map((x) => x.path.join('.'));
-    expect(hits.length).toBe(2);
-    for (const p of hits) expect(p).toMatch(/^jobs\.(run|deploy)\.steps\.\d+\.env\.JIRA_API_TOKEN$/);
+    expect(tokenPlaces(w)).toEqual(TOKEN_PLACES);
+  });
+
+  it('renders two read-only jira-report jobs, after run and after deploy, with the trusted CLI only', () => {
+    const r = jiraOnly['jobs']['jira-report'];
+    const d = jiraOnly['jobs']['jira-report-deploy'];
+    expect(r['needs']).toEqual(['gate', 'run']);
+    expect(d['needs']).toEqual(['gate', 'run', 'deploy']);
+    expect(r['if']).toBe("always() && startsWith(needs.gate.outputs.change, 'ABC-')");
+    expect(d['if']).toBe("always() && needs.deploy.result != 'skipped' && startsWith(needs.gate.outputs.change, 'ABC-')");
+    for (const j of [r, d]) {
+      expect(j['permissions']).toEqual({ contents: 'read', 'pull-requests': 'read', issues: 'read' });
+      expect(j['concurrency']).toEqual({ group: 'factory-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false });
+      expect(j['steps'][0]['with']['ref']).toBe('${{ github.event.repository.default_branch }}');
+      expect(j['steps'].map((s: Obj) => s['id'] ?? s['uses'])).toEqual([expect.stringContaining('actions/checkout'), expect.stringContaining('actions/setup-node'), 'config', 'report']);
+      const rep = j['steps'][3];
+      expect(rep['run']).toContain('jira report --change "$CHANGE"');
+      expect(rep['run']).not.toMatch(/github\.event|pull_request\.(title|body)/);
+    }
+    expect(r['steps'][3]['env']['JOB_OUTCOME']).toBe('${{ needs.run.result }}');
+    expect(r['steps'][3]['env']['JIRA_STOP']).toBe('${{ needs.run.outputs.jira_stop }}');
+    expect(d['steps'][3]['env']['JOB_OUTCOME']).toBe('${{ needs.deploy.result }}');
+    expect(d['steps'][3]['env']['JIRA_STOP']).toBe('');
+    expect(jiraOnly['jobs']['run']['outputs']['jira_stop']).toBe('${{ steps.resolve.outputs.jira_stop }}');
+    expect(runOf(jiraOnly, 'run', 'ticket')).toContain('if [ -n "${FACTORY_JIRA_START:-}" ]; then args+=(--started-run "$GITHUB_RUN_ID"); fi');
+    const health = jiraOnly['jobs']['health']['steps'];
+    expect(health[health.length - 1]['run']).toContain('jira check --config factory.yaml');
   });
 
   it('the ticket step uses the trusted config and fails closed for a Jira change; resolve guards delivered tickets', () => {

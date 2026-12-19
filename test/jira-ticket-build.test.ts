@@ -94,6 +94,24 @@ describe('factory ticket build for a Jira change', () => {
     expect(JSON.parse(o.snapshot!).startedBy).toBeUndefined();
   });
 
+  it('a Jira start (--started-run) says so on the ticket once per run; a stopped ticket gets no start notice', async () => {
+    routes = ok();
+    await build(['--started-run', '777']);
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts).toHaveLength(1);
+    routes = { ...ok(), 'GET /issue/ABC-12/comment': { status: 200, body: { comments: [{ id: '1', author: { accountId: 'factory-acc' }, body: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Factory started work on ABC-12 (run 777).' }] }] }, created: '2026-12-19T10:00:00.000+0000' }], total: 1 } } };
+    calls = [];
+    await build(['--started-run', '777']);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+    calls = [];
+    await build(['--started-run', 'x1']);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+    routes = ok({ labels: ['other'] });
+    calls = [];
+    await build(['--started-run', '778']);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  });
+
   it('missing sections: the stop line and one Jira comment', async () => {
     routes = ok({ description: desc('Problem') });
     const r = await build();

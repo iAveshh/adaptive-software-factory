@@ -10,10 +10,11 @@ import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
-import { factoryConfigSchema, hasCiAgent, OPENCODE_REMOVED, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
+import { factoryConfigSchema, hasCiAgent, JIRA_SECRET, OPENCODE_REMOVED, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
 import { getAdapter, loadCoreBundle } from '../harness/index.js';
 import { checkRegistry, loadRegistry } from '../third-party/registry.js';
 import { FACTORY_VERSION } from '../version.js';
+import { jiraTemplate, TICKET_SECTIONS } from '../ticket-sections.js';
 
 /** Registry entries the install ships into a client repo (looked up by name in third-party.json). */
 /**
@@ -395,6 +396,7 @@ function usesPrettier(root: string): boolean {
 // ---------- ticket form ----------
 
 const FORM_PATH = '.github/ISSUE_TEMPLATE/factory-change.yml';
+const JIRA_TEMPLATE_PATH = '.factory/jira-ticket-template.md';
 
 /** The GitHub ticket form. No `labels:` key (a person adds `factory` to start the run); the Jira field only with `jira` configured. */
 function ticketForm(jiraKey: string | undefined): string {
@@ -409,13 +411,7 @@ function ticketForm(jiraKey: string | undefined): string {
       validations: { required: true },
     });
   }
-  body.push(
-    field('Problem', 'What is wrong or missing today, and for whom?', true),
-    field('Desired outcome', 'What should be true when this is done?', true),
-    field('Acceptance criteria', 'Testable statements, one per line (optional).', false),
-    field('Links and context', 'Related issues, designs, documents (optional).', false),
-    field('Out of scope', 'What this change must not do (optional).', false),
-  );
+  body.push(...TICKET_SECTIONS.map((x) => field(x.name, x.description, x.required)));
   return '# Managed by `factory install`. Add the label `factory` after creating the ticket to start the run.\n' + stringifyYaml({
     name: 'Factory change',
     description: 'A change for the software factory to build',
@@ -552,6 +548,12 @@ export function installFactory(opts: InstallOptions): InstallResult {
       : `set the repository secret ${secretName}: gh secret set ${secretName} --repo <owner>/<repo>`);
   }
 
+  if (config.jira?.tickets === true) {
+    const k = config.jira.projectKey;
+    result.next.push(`set the repository secret ${JIRA_SECRET} (an API token of the factory's own Jira account, ${config.jira.email ?? 'jira.email'}): gh secret set ${JIRA_SECRET} --repo <owner>/<repo>`);
+    result.next.push(`Jira tickets: write descriptions as in ${JIRA_TEMPLATE_PATH}, add the label factory, then start a run: gh workflow run factory.yml -f change=${k}-123`);
+  }
+
   // Item 7: the factory relies on GitHub dismissing approvals given before a later push; checked with the person's gh.
   result.next.push('check that the default branch dismisses stale pull request approvals (warns only): node .factory/factory.mjs validate-config --remote --repo <owner>/<repo>');
 
@@ -629,6 +631,12 @@ export function installFactory(opts: InstallOptions): InstallResult {
   safePath(root, FORM_PATH);
   ops.push({ path: FORM_PATH, content: Buffer.from(ticketForm(config.jira?.projectKey)), managed: true, prevHash: prevFiles[FORM_PATH] });
   managedPaths.push(FORM_PATH);
+  // jira.tickets: the Jira description template, with the same sections as the form (nothing written with it off).
+  if (config.jira?.tickets === true) {
+    safePath(root, JIRA_TEMPLATE_PATH);
+    ops.push({ path: JIRA_TEMPLATE_PATH, content: Buffer.from(jiraTemplate(config.jira.projectKey)), managed: true, prevHash: prevFiles[JIRA_TEMPLATE_PATH] });
+    managedPaths.push(JIRA_TEMPLATE_PATH);
+  }
 
   // 4. workflow
   const wfPath = '.github/workflows/factory.yml';

@@ -1811,7 +1811,7 @@ describe('jira.tickets: the ticket step', () => {
   const ticketRun = (wfJira['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'ticket')!['run'] as string;
 
   /** Runs the ticket step with a stand-in node whose `ticket build` writes $FAKE_ENV to --env-out (or fails with FAKE_FAIL). */
-  function ticketStep(change: string, over: NodeJS.ProcessEnv = {}): { env: string; log: string; args: string } {
+  function ticketStep(change: string, over: NodeJS.ProcessEnv = {}, script = ticketRun): { env: string; log: string; args: string } {
     const dir = mkdtempSync(join(root, 'jira-ticket-'));
     const bin = join(dir, 'bin');
     mkdirSync(bin);
@@ -1830,7 +1830,7 @@ exit 0
     const sums = execFileSync('bash', ['-c', `sha256sum -- "${gh}" "${git}" "${node}" | cut -d' ' -f1 | tr '\\n' ' '`], { encoding: 'utf8' });
     writeFileSync(join(dir, 'log'), '');
     writeFileSync(join(dir, 'ghenv'), '');
-    const r = spawnSync('bash', ['-c', ticketRun], {
+    const r = spawnSync('bash', ['-c', script], {
       cwd: dir, encoding: 'utf8',
       env: {
         PATH: `${bin}:/usr/bin:/bin`, DIR: dir, RUNNER_TEMP: dir, GITHUB_ENV: join(dir, 'ghenv'), GITHUB_REPOSITORY: 'o/r', FACTORY_CHANGE_ID: change, FACTORY_TICKET: join(dir, 'ticket.md'),
@@ -1867,6 +1867,21 @@ exit 0
     const sec = ticketStep('ABC-12', { FAKE_ENV: `${SIG}\\nFACTORY_TICKET_STOP=ticket\\nFACTORY_JIRA_REASON=sections\\n`, FACTORY_PR: '42' });
     expect(sec.env).toContain('FACTORY_SKIP=1');
     expect(sec.log).not.toContain('gh pr comment');
+  });
+
+  it('a Jira start passes --started-run with this run id; a resumed or issue run does not', () => {
+    expect(ticketStep('ABC-12', { FAKE_ENV: `${SIG}\\n`, FACTORY_JIRA_START: '1', GITHUB_RUN_ID: '4242' }).args).toContain('--started-run\n4242\n');
+    expect(ticketStep('ABC-12', { FAKE_ENV: `${SIG}\\n`, GITHUB_RUN_ID: '4242' }).args).not.toContain('--started-run');
+  });
+
+  it('the jira-report step runs the trusted CLI with the job facts and never fails the job', () => {
+    for (const job of ['jira-report', 'jira-report-deploy']) {
+      const st = (wfJira['jobs'][job].steps as Obj[]).find((x) => x['id'] === 'report')!;
+      const facts = { CHANGE: 'ABC-12', JOB: st['env']['JOB'], JOB_OUTCOME: 'failure', RUN_STAGE: 'deploy', JIRA_STOP: job === 'jira-report' ? 'delivered' : '', GITHUB_RUN_ID: '4242' };
+      const t = ticketStep('ABC-12', facts, st['run'] as string);
+      expect(t.args).toContain(`jira\nreport\n--change\nABC-12\n--repo\no/r\n--run-id\n4242\n--job\n${facts.JOB}\n--outcome\nfailure\n--stage\ndeploy\n--jira-stop\n${facts.JIRA_STOP}\n--config\n`);
+      expect(ticketStep('ABC-12', { ...facts, FAKE_FAIL: '1' }, st['run'] as string).args).toContain('jira\nreport');
+    }
   });
 
   it('fails closed: no signature (the CLI failed or wrote nothing) ends a Jira change, with a PR comment when there is one', () => {

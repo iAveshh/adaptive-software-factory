@@ -47,6 +47,8 @@ export interface JiraChild { key: string; summary: string; statusCategory: strin
 export interface JiraClient {
   issue(key: string): Promise<JiraIssue>;
   comments(key: string): Promise<JiraComment[]>;
+  /** Every comment, oldest first, paged 100 at a time, at most `cap` (for de-duplicating the factory's notices). */
+  allComments(key: string, cap?: number): Promise<JiraComment[]>;
   children(key: string): Promise<JiraChild[]>;
   addComment(key: string, text: string): Promise<void>;
   addRemoteLink(key: string, url: string, title: string): Promise<void>;
@@ -182,6 +184,18 @@ export function jiraClient(o: JiraClientOptions): JiraClient {
       const r = obj(await call('GET', `/issue/${checkKey(key)}/comment?maxResults=${COMMENTS_MAX}&orderBy=-created`));
       const list = Array.isArray(r['comments']) ? (r['comments'] as unknown[]).map(obj) : [];
       return list.map((c) => ({ id: s(c['id']), author: user(c['author']), body: c['body'] ?? null, created: s(c['created']) }));
+    },
+    async allComments(key, cap = 500) {
+      const k = checkKey(key);
+      const out: JiraComment[] = [];
+      for (let start = 0; start < cap; start += 100) {
+        const r = obj(await call('GET', `/issue/${k}/comment?startAt=${start}&maxResults=100&orderBy=created`));
+        const list = Array.isArray(r['comments']) ? (r['comments'] as unknown[]).map(obj) : [];
+        out.push(...list.map((c) => ({ id: s(c['id']), author: user(c['author']), body: c['body'] ?? null, created: s(c['created']) })));
+        const total = typeof r['total'] === 'number' ? r['total'] : 0;
+        if (list.length === 0 || start + list.length >= total) break;
+      }
+      return out.slice(0, cap);
     },
     async children(key) {
       const jql = encodeURIComponent(`parent = ${checkKey(key)} ORDER BY key ASC`);

@@ -143,6 +143,16 @@ export interface ReviewClient {
 }
 
 /** The id of the object a REST POST answered with; throws on any other answer. */
+/** gh api printed a REST error body whose status is 404. */
+export function isNotFound(stdout: string): boolean {
+  try {
+    const body = JSON.parse(stdout) as { status?: unknown };
+    return body !== null && typeof body === 'object' && String(body.status) === '404';
+  } catch {
+    return false;
+  }
+}
+
 function postedId(out: string): number {
   let id: unknown;
   try {
@@ -503,6 +513,25 @@ export class GhCliClient implements LocalGithubClient, ReviewClient, TicketClien
       labels: names(o.labels, 'name'), assignees: names(o.assignees, 'login'),
       updatedAt: o.updated_at, state: typeof o.state === 'string' ? o.state : 'unknown', isPr: o.pull_request !== undefined && o.pull_request !== null,
     };
+  }
+
+  /** The branch exists on this repository (REST 404: it does not). Other failures throw.
+   * gh api writes the error body to stdout (stderr is dropped by the runner), so 404 is read from its JSON status. */
+  async branchExists(branch: string): Promise<boolean> {
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch)) throw new Error('invalid branch name');
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/branches/${encodeURIComponent(branch)}`, '--jq', '.name']);
+    if (exitCode === 0) return stdout.trim() === branch;
+    if (isNotFound(stdout)) return false;
+    throw new Error(`the branch ${branch} could not be read`);
+  }
+
+  /** A file's text on a branch (at most 1 MiB), or null when it or the branch is not there. Other failures throw. */
+  async fileOnBranch(branch: string, path: string): Promise<string | null> {
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch) || !/^[A-Za-z0-9._/-]{1,300}$/.test(path) || path.split('/').includes('..')) throw new Error('invalid branch or path');
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/contents/${path}?ref=${encodeURIComponent(branch)}`, '-H', 'Accept: application/vnd.github.raw+json']);
+    if (exitCode === 0) return stdout.slice(0, 1 << 20);
+    if (isNotFound(stdout)) return null;
+    throw new Error(`${path} on ${branch} could not be read`);
   }
 
   async pullsByHead(branch: string): Promise<HeadPr[]> {
