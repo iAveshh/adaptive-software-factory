@@ -462,7 +462,7 @@ describe('factory-review and fix mode', () => {
       'node .factory/factory.mjs review http <METHOD> <path>', 'node .factory/factory.mjs review screenshot <path> <n>',
       'factory-evidence/<change-id>/ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json',
       'factory-work/review/findings.json', 'factory-work/review/e2e.md', 'factory-work/review/e2e.json',
-      '{ "findings": [ ... ] }', '{ "passed": <n>, "failed": <n> }', 'factory-work/e2e/review-e2e-<n>.png',
+      '{ "findings": [ ... ], "criteria": [ ... ] }', '{ "passed": <n>, "failed": <n> }', 'factory-work/e2e/review-e2e-<n>.png',
       '^[A-Za-z0-9_.-]{1,64}$', '`PR description`', 'Stage: <stage>', '`ai-review`',
     ]) expect(c, k).toContain(k);
     for (const sev of ['`high`', '`medium`', '`low`', '`decision`']) expect(c).toContain(sev);
@@ -471,7 +471,7 @@ describe('factory-review and fix mode', () => {
     // The reviewer runs no git: only `.github/` paths in the shared Guardrails may name it.
     expect(c.replace(/\.github\//g, '')).not.toMatch(/\bgit\b/);
     for (const a of AGENT_CLI_SUBCOMMANDS) expect(c).not.toContain(`factory.mjs ${a}`);
-    for (const k of ['"severity"', '"file"', '"line"', '"criterion"', '"title"', '"body"', '"suggestion"', '"status"']) expect(c, k).toContain(k);
+    for (const k of ['"severity"', '"file"', '"line"', '"criterion"', '"title"', '"body"', '"evidence"', '"suggestion"', '"status"']) expect(c, k).toContain(k);
   });
 
   it('factory-review explains decisions, carrying findings forward, the write limit, data and thorough passes', () => {
@@ -491,6 +491,32 @@ describe('factory-review and fix mode', () => {
     expect(c).toMatch(/pass A: the acceptance criteria and the end to end checks/);
     expect(c).toMatch(/pass B: correctness, security, tests and the pull request description/);
     expect(c).toMatch(/merge them/);
+  });
+
+  it('factory-review: check before reporting, read around the diff, compare then judge each criterion, list only open previous findings', () => {
+    const c = skill('factory-review');
+    for (const k of [
+      '## Reading the change', '## Acceptance criteria', '## Before you report',
+      'read each file in `factory-work/changed-files.txt` in full, not only its changed lines',
+      'search the repository for its callers and read them',
+      'factory-evidence/<change-id>/test-output.txt', 'factory-evidence/<change-id>/test-result.json',
+      'state what the criterion requires', 'give the verdict: `met`, `not-met` or `unverified`',
+      'Do not start from the verdict',
+      '{ "criterion": 1, "verdict": "met", "evidence": "..." }',
+      'confirm it on the current code',
+      'a problem that was there before this change, unless the change exposes it or breaks it',
+      'style that a formatter or a linter covers',
+      'a guess about code you did not read',
+      'When you are not sure, check it or leave it out. An empty findings list is a valid review',
+      'list each previous finding that is still open, and each one you close this round',
+      'Report a problem in an unchanged file only when the change causes or exposes the problem',
+      '- Never post a comment: where guardrail 4 below says to note an attempt in a PR comment, raise a `high` finding instead.',
+    ]) expect(c, k).toContain(k);
+    expect(c).not.toContain('carry each previous finding forward');
+    expect(c).not.toContain('for a problem in an unchanged file, use `PR description` and name the file in the body');
+    expect(c).not.toContain('Report real problems only, each once.');
+    expect(c.indexOf('state what the criterion requires')).toBeLessThan(c.indexOf('give the verdict: `met`'));
+    expect(c.indexOf('## Before you report')).toBeLessThan(c.indexOf('## Severities'));
   });
 
   it('factory-build has a fix mode for ai-fix that never acts on an open decision', () => {
