@@ -1,7 +1,7 @@
 // Shared set-up for the workflow-exec-pipeline*.test.ts files, split from workflow-exec-pipeline.test.ts so vitest can run the parts in parallel.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
@@ -750,6 +750,11 @@ const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => strin
 
   /** The probes of the trusted test runs since the last call: no inherited fd 3 or pipe, and the env dumps. */
   const probes = (p: Pipe): { test: Record<string, string>; cli: string[] }[] => {
+    // Pipes this test process already holds. A CI runner passes some down (on GitHub, fds such as 142 and 145), and
+    // they reach the probe through every process in between; they cannot come from the factory CLI, so they are ignored.
+    const inheritedPipes = new Set(readdirSync('/proc/self/fd').map((fd) => {
+      try { return readlinkSync(`/proc/self/fd/${fd}`); } catch { return ''; }
+    }).filter((target) => target.startsWith('pipe:')));
     const files = sh(p.dir, 'ls PROBE_*').split('\n');
     const fds = files.filter((f) => f.startsWith('PROBE_FDS_'));
     const envs = files.filter((f) => f.startsWith('PROBE_ENV_'));
@@ -758,7 +763,8 @@ const raceAtVerify = (p: Pipe, mode: 'once' | 'always'): ((run: string) => strin
     for (const f of fds) {
       const listing = readFileSync(join(p.dir, f), 'utf8');
       expect(listing).toMatch(/ 2 -> /);
-      expect(listing).not.toMatch(/ 3 -> |pipe:/);
+      const fromFactory = listing.split('\n').filter((line) => !inheritedPipes.has(line.split(' -> ')[1] ?? '')).join('\n');
+      expect(fromFactory).not.toMatch(/ 3 -> |pipe:/);
     }
     const out = envs.map((f) => JSON.parse(readFileSync(join(p.dir, f), 'utf8')) as { test: Record<string, string>; cli: string[] });
     for (const f of files) rmSync(join(p.dir, f));
