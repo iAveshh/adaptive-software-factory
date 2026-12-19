@@ -1775,7 +1775,7 @@ describe('jira.tickets', () => {
 
   it('JIRA_API_TOKEN reaches only the ticket steps, and never an off render', () => {
     for (const w of [jiraOnly, jiraAi]) {
-      const hits = allStrings(w).filter((x) => x.s.includes('JIRA_API_TOKEN')).map((x) => x.path.join('.'));
+      const hits = allStrings(w).filter((x) => x.s.includes('secrets.JIRA_API_TOKEN')).map((x) => x.path.join('.'));
       expect(hits.length).toBeGreaterThan(0);
       for (const p of hits) {
         const [, job, , idx] = p.split('.');
@@ -1785,11 +1785,12 @@ describe('jira.tickets', () => {
       expect(allKeys(w['jobs']['run'].steps.find((s: Obj) => s['id'] === 'harness')['env'])).not.toContain('JIRA_API_TOKEN');
     }
     expect(renderWorkflow(config, adapter)).not.toContain('JIRA');
+    expect(renderWorkflow(config, adapter)).not.toContain('jira');
   });
 
   it('with a copilot agent too, the token is only in the ticket steps', () => {
     const w = render(mk({ ...JIRA, harness: 'copilot', harnessVersion: '1.2.3' }), getAdapter('copilot'));
-    const hits = allStrings(w).filter((x) => x.s.includes('JIRA_API_TOKEN')).map((x) => x.path.join('.'));
+    const hits = allStrings(w).filter((x) => x.s.includes('secrets.JIRA_API_TOKEN')).map((x) => x.path.join('.'));
     expect(hits.length).toBe(2);
     for (const p of hits) expect(p).toMatch(/^jobs\.(run|deploy)\.steps\.\d+\.env\.JIRA_API_TOKEN$/);
   });
@@ -1797,7 +1798,7 @@ describe('jira.tickets', () => {
   it('the ticket step uses the trusted config and fails closed for a Jira change; resolve guards delivered tickets', () => {
     const t = runOf(jiraOnly, 'run', 'ticket');
     expect(t).toContain('args+=(--config "$RUNNER_TEMP/factory.yaml")');
-    expect(t).toContain(`if [[ "$FACTORY_CHANGE_ID" =~ ^ABC-[1-9][0-9]{0,9}$ ]] && ! grep -Eq '^FACTORY_TICKET_SIG=[0-9a-f]{64}$'`);
+    expect(t).toContain(`if [[ "$FACTORY_CHANGE_ID" =~ ^ABC-[1-9][0-9]{0,9}$ ]] && { grep -qx FACTORY_TICKET_STOP=ticket "$T/env" 2> /dev/null || ! grep -Eq '^FACTORY_TICKET_SIG=[0-9a-f]{64}$'`);
     const r = runOf(jiraOnly, 'run', 'resolve');
     expect(r).toContain('already delivered');
     expect(r).toContain('pulls?state=all&head=${GITHUB_REPOSITORY%%/*}:$BR');

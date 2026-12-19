@@ -1823,7 +1823,7 @@ a=("$@"); for i in "\${!a[@]}"; do [ "\${a[$i]}" = --env-out ] && printf '%b' "\
 exit 0
 `);
     const gh = join(bin, 'gh');
-    writeFileSync(gh, '#!/bin/bash\necho "gh $*" >> "$DIR/log"\n');
+    writeFileSync(gh, '#!/bin/bash\necho "gh $*" >> "$DIR/log"\ncase "$*" in *"/comments?per_page=100"*) printf "%s" "${LAST_BODY:-}" ;; esac\n');
     chmodSync(node, 0o755);
     chmodSync(gh, 0o755);
     const git = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
@@ -1857,6 +1857,18 @@ exit 0
     expect(t.env).toContain('FACTORY_SKIP=1');
   });
 
+  it('says why, once per reason, on the pull request; a sections stop is said on the ticket only', () => {
+    const un = ticketStep('ABC-12', { FAKE_ENV: 'FACTORY_TICKET_STOP=ticket\\nFACTORY_JIRA_REASON=unmarked\\n', FACTORY_PR: '42' });
+    expect(un.env).toContain('FACTORY_SKIP=1');
+    expect(un.log).toContain('gh pr comment 42');
+    const again = ticketStep('ABC-12', { FAKE_ENV: 'FACTORY_TICKET_STOP=ticket\\nFACTORY_JIRA_REASON=unmarked\\n', FACTORY_PR: '42', LAST_BODY: '<!-- factory:jira-stop unmarked -->\nFactory stopped' });
+    expect(again.env).toContain('FACTORY_SKIP=1');
+    expect(again.log).not.toContain('gh pr comment');
+    const sec = ticketStep('ABC-12', { FAKE_ENV: `${SIG}\\nFACTORY_TICKET_STOP=ticket\\nFACTORY_JIRA_REASON=sections\\n`, FACTORY_PR: '42' });
+    expect(sec.env).toContain('FACTORY_SKIP=1');
+    expect(sec.log).not.toContain('gh pr comment');
+  });
+
   it('fails closed: no signature (the CLI failed or wrote nothing) ends a Jira change, with a PR comment when there is one', () => {
     expect(ticketStep('ABC-12', { FAKE_FAIL: '1' }).env).toContain('FACTORY_SKIP=1');
     const t = ticketStep('ABC-12', { FAKE_ENV: 'FACTORY_REQUESTERS=amy\\n', FACTORY_PR: '42' });
@@ -1872,6 +1884,23 @@ describe('jira.tickets: a delivered ticket is not run again', () => {
   const base = parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj;
   const wfJira = parse(renderWorkflow(factoryConfigSchema.parse({ ...base, jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } }), getAdapter('claude-code'))) as Obj;
   const dispatch = (change: string, over: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: change, ISSUE_NUMBER: '', STAGES: 'await-spec-approval', ...over });
+
+  it('a branch kept after its pull request was merged or closed is not run again; one with no pull request resumes', () => {
+    const keep = 'git switch -q -c factory/ABC-12 && echo s > s.txt && git add s.txt && git commit -qm s && git push -q origin factory/ABC-12 && git switch -q main && git branch -q -D factory/ABC-12';
+    const closed = scenario('jira-kept-closed', 'fake', 'echo AGENT >> "$LOG"', dispatch('ABC-12', { JIRA_PRS: '1' }), { wf: wfJira, yaml: JIRA_YAML, setup: keep });
+    expect(closed.run('run')).toBe(0);
+    const ce = readFileSync(closed.env['GITHUB_ENV']!, 'utf8');
+    expect(ce).toContain('FACTORY_SKIP=1');
+    expect(ce).not.toContain('FACTORY_JIRA_START');
+    expect(readFileSync(closed.env['GITHUB_OUTPUT']!, 'utf8')).toContain('jira_stop=delivered');
+    const wfJiraAi = parse(renderWorkflow(factoryConfigSchema.parse({ ...base, aiReview: { enabled: true }, jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } }), getAdapter('claude-code'))) as Obj;
+    const resume = scenario('jira-resume', 'fake', 'echo AGENT >> "$LOG"', dispatch('ABC-12'), { wf: wfJiraAi, yaml: (f) => `${JIRA_YAML(f)}aiReview:\n  enabled: true\n`, setup: keep });
+    resume.run('run');
+    const re = readFileSync(resume.env['GITHUB_ENV']!, 'utf8');
+    expect(re).toContain('FACTORY_JIRA_START=1');
+    expect(re).not.toContain('FACTORY_SKIP=1');
+    expect(readFileSync(join(resume.dir, 'harness.out'), 'utf8')).not.toContain('has no open pull request; the dispatched run stops');
+  });
 
   it('evidence on the default branch, or an earlier pull request, stops the dispatch', () => {
     const e = scenario('jira-delivered', 'fake', 'echo AGENT >> "$LOG"', dispatch('ABC-12'), { wf: wfJira, yaml: JIRA_YAML, setup: 'mkdir -p factory-evidence/ABC-12 && echo x > factory-evidence/ABC-12/spec.md && git add -A && git commit -qm d && git push -q origin main' });

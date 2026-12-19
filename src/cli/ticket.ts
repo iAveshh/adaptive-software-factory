@@ -123,19 +123,22 @@ export async function ticketBuild(argv: string[]): Promise<number> {
   const jiraKey = cfgJira?.jira?.tickets === true ? cfgJira.jira.projectKey : undefined;
   if (cfgJira !== null && isJiraChange(id, jiraKey)) {
     // A Jira ticket that cannot be read starts nothing: no agent runs on a change whose ticket is unknown.
-    const unread = (why: string): void => {
+    const stopLines = (reason: 'unmarked' | 'token' | 'unread'): void => {
+      if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], `FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=${reason}\n`, { mode: 0o600 });
+    };
+    const unread = (why: string, reason: 'token' | 'unread' = 'unread'): void => {
       warn(`ticket ${id} could not be read: ${why}; the agent is not run`);
-      if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], 'FACTORY_TICKET_STOP=ticket\n', { mode: 0o600 });
+      stopLines(reason);
     };
     try {
       const jira = jiraFromEnv(cfgJira, process.env, jiraClient);
-      if (jira === null) unread('JIRA_API_TOKEN or jira.email is not set');
+      if (jira === null) unread('JIRA_API_TOKEN or jira.email is not set', 'token');
       else {
         const t = await readJiraTicket(jira, cfgJira, id, (l) => gh.permission(l), warn);
         if (t.stop?.kind === 'unmarked') {
           // Not marked: a log line only, nothing written to the ticket.
           process.stderr.write(`::notice::${t.stop.text}\n`);
-          if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], 'FACTORY_TICKET_STOP=ticket\n', { mode: 0o600 });
+          stopLines('unmarked');
         } else {
           parts = t.parts;
           // The starter: a person's dispatch (GitHub required write access; checked again like any requester), kept in
@@ -147,7 +150,7 @@ export async function ticketBuild(argv: string[]): Promise<number> {
           const people = [...(starter === null ? [] : [starter]), ...t.requesters.filter((r) => r.toLowerCase() !== starter?.toLowerCase())].slice(0, PEOPLE_MAX);
           const env: string[] = [`FACTORY_TICKET_SIG=${t.snapshot.sig}`, `FACTORY_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`, `FACTORY_REQUESTERS=${people.join(' ')}`];
           if (t.stop !== null) {
-            env.push('FACTORY_TICKET_STOP=ticket');
+            env.push('FACTORY_TICKET_STOP=ticket', 'FACTORY_JIRA_REASON=sections');
             await postJiraOnce(jira, id, t.stop.text).catch(() => warn(`the stop comment could not be posted on ${id}`));
             process.stderr.write(`::notice::${t.stop.text}\n`);
           }

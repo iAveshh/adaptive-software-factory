@@ -456,18 +456,25 @@ ${jiraKey === undefined ? `  [ "$EVENT_NAME" = "issues" ] || skip "branch $BR do
   # reads the ticket and stops the run unless it carries the factory label).
   if [ "$EVENT_NAME" != "issues" ]; then
     { [ "$EVENT_NAME" = workflow_dispatch ] && [[ "$ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]]; } || skip "branch $BR does not exist on origin"
-    # A delivered Jira ticket (its evidence on the default branch, or any pull request from factory/<key>) is not run again.
-    if [ -n "$(git ls-tree -d --name-only "origin/$DEFAULT_BRANCH" -- "factory-evidence/$ID")" ]; then skip "Jira ticket $ID was already delivered (factory-evidence/$ID/ is on $DEFAULT_BRANCH); for more work, start a new ticket"; fi
-    JPRS="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=\${GITHUB_REPOSITORY%%/*}:$BR" --jq length)" || { echo "::error::the pull requests of $BR could not be read; nothing was run"; exit 1; }
-    [ "$JPRS" = 0 ] || skip "Jira ticket $ID already had a pull request from $BR; for more work, start a new ticket"
   fi
 `}  git switch -c "$BR" "origin/$DEFAULT_BRANCH"
 fi
 if [ -z "$PR" ]; then
   PR="$(${prOfHead('"$BR"')})"
 fi
-${jiraKey === undefined ? '' : `# A person's dispatch of a Jira change with no open pull request yet starts or resumes it (not a restart of a review).
-if [ "$EVENT_NAME" = workflow_dispatch ] && [ -z "$PR" ] && [[ "$ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]]; then echo "FACTORY_JIRA_START=1" >> "$GITHUB_ENV"; fi
+${jiraKey === undefined ? '' : `# A person's dispatch of a Jira change with no open pull request starts or resumes it (not a restart of a review),
+# unless the ticket was delivered: its evidence is on the default branch, or a pull request from factory/<key> was merged
+# or closed (the branch may still exist). Then nothing runs again.
+if [ "$EVENT_NAME" = workflow_dispatch ] && [ -z "$PR" ] && [[ "$ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]]; then
+  jira_delivered() {
+    echo "jira_stop=delivered" >> "$GITHUB_OUTPUT"
+    skip "$1"
+  }
+  if [ -n "$(git ls-tree -d --name-only "origin/$DEFAULT_BRANCH" -- "factory-evidence/$ID")" ]; then jira_delivered "Jira ticket $ID was already delivered (factory-evidence/$ID/ is on $DEFAULT_BRANCH); for more work, start a new ticket"; fi
+  JPRS="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=\${GITHUB_REPOSITORY%%/*}:$BR" --jq length)" || { echo "::error::the pull requests of $BR could not be read; nothing was run"; exit 1; }
+  [ "$JPRS" = 0 ] || jira_delivered "Jira ticket $ID already had a pull request from $BR that was merged or closed; for more work, start a new ticket"
+  echo "FACTORY_JIRA_START=1" >> "$GITHUB_ENV"
+fi
 `}# A change a member runs locally (factory run) carries the label factory:local on its issue or pull request: no agent
 # step runs for it (FACTORY_LOCAL=1). Labels that cannot be read stop the run (fail closed).
 LABEL_JS='let j;try{j=JSON.parse(require("fs").readFileSync(0,"utf8"))}catch{process.exit(2)}const l=j&&j.labels;if(!Array.isArray(l))process.exit(2);process.exit(l.some((x)=>x&&x.name==="factory:local")?0:1)'
@@ -526,18 +533,27 @@ if [ -f "$T/env" ]; then
   while IFS= read -r l; do
     if [[ "$l" =~ ^FACTORY_TICKET_SIG=[0-9a-f]{64}$ ]] || [[ "$l" =~ ^FACTORY_TICKET_AT=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \\
       || [[ "$l" =~ ^FACTORY_REQUESTERS=([A-Za-z0-9][A-Za-z0-9-]{0,38}( |$)){0,5}$ ]] || [[ "$l" =~ ^FACTORY_TICKET_STOP=(blocked|parts${jira ? '|ticket' : ''})$ ]] || [ "$l" = FACTORY_TICKET_PARENT=unread ]; then echo "$l" >> "$GITHUB_ENV"; fi
-${jira ? `    if [ "$l" = FACTORY_TICKET_STOP=ticket ]; then
-      echo "::notice::the Jira ticket of $FACTORY_CHANGE_ID does not let the run start (see the comment on the ticket); the agent was not run"
-      echo "FACTORY_SKIP=1" >> "$GITHUB_ENV"
-    fi
-` : ''}  done < "$T/env"
+  done < "$T/env"
 fi
-${jira ? `# Fail closed: a Jira change whose ticket was not read and signed (the CLI failed, or wrote no signature) runs no agent.
-if [[ "$FACTORY_CHANGE_ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]] && ! grep -Eq '^FACTORY_TICKET_SIG=[0-9a-f]{64}$' "$T/env" 2> /dev/null; then
-  echo "::notice::the Jira ticket $FACTORY_CHANGE_ID could not be read; the agent was not run"
+${jira ? `# A Jira stop (FACTORY_TICKET_STOP=ticket with a reason), or a Jira change whose ticket was not read and signed (the CLI
+# failed, or wrote no signature: fail closed), runs no agent. With a pull request, one comment per reason says why.
+if [[ "$FACTORY_CHANGE_ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]] && { grep -qx FACTORY_TICKET_STOP=ticket "$T/env" 2> /dev/null || ! grep -Eq '^FACTORY_TICKET_SIG=[0-9a-f]{64}$' "$T/env" 2> /dev/null; }; then
+  R="$(grep -Eo '^FACTORY_JIRA_REASON=(unmarked|token|unread|sections)$' "$T/env" 2> /dev/null | head -n 1 | cut -d= -f2)" || R=""
+  case "$R" in
+    sections) WHY="its description lacks a required heading (see the comment on the ticket)" ;;
+    unmarked) WHY="it does not carry the label factory" ;;
+    token) WHY="JIRA_API_TOKEN or jira.email is not set" ;;
+    *) R=unread; WHY="it could not be read" ;;
+  esac
+  echo "::notice::the Jira ticket $FACTORY_CHANGE_ID does not let the run start: $WHY; the agent was not run"
   echo "FACTORY_SKIP=1" >> "$GITHUB_ENV"
-  if [ -n "\${FACTORY_PR:-}" ]; then
-    gh pr comment "$FACTORY_PR" --repo "$GITHUB_REPOSITORY" --body "Factory stopped: the Jira ticket $FACTORY_CHANGE_ID could not be read, so nothing is checked against it. The agent was not run. Comment /factory to try again." > /dev/null || echo "::warning::could not post the comment"
+  if [ -n "\${FACTORY_PR:-}" ] && [ "$R" != sections ]; then
+    LAST="$(gh api "repos/$GITHUB_REPOSITORY/issues/$FACTORY_PR/comments?per_page=100" --jq '[.[] | select(.user.login == "github-actions[bot]")] | last | .body // ""' 2> /dev/null)" || LAST=""
+    case "$LAST" in
+      *"<!-- factory:jira-stop $R -->"*) ;;
+      *) printf '%s\\n' "<!-- factory:jira-stop $R -->" "Factory stopped: the Jira ticket $FACTORY_CHANGE_ID does not let the run go on: $WHY. Nothing is checked against it, and the agent was not run. Comment /factory to try again." > "$T/c"
+         gh pr comment "$FACTORY_PR" --repo "$GITHUB_REPOSITORY" --body-file "$T/c" > /dev/null || echo "::warning::could not post the comment" ;;
+    esac
   fi
 fi
 ` : ''}`;

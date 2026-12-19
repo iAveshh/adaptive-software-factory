@@ -97,24 +97,24 @@ describe('factory ticket build for a Jira change', () => {
   it('missing sections: the stop line and one Jira comment', async () => {
     routes = ok({ description: desc('Problem') });
     const r = await build();
-    expect(r.env).toContain('FACTORY_TICKET_STOP=ticket\n');
+    expect(r.env).toContain('FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=sections\n');
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 
   it('not marked: the stop line, nothing written to Jira, no ticket text, no signature', async () => {
     routes = ok({ labels: ['other'] });
     const r = await build();
-    expect(r.env).toBe('FACTORY_TICKET_STOP=ticket\n');
+    expect(r.env).toBe('FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=unmarked\n');
     expect(calls.map((c) => c.method)).toEqual(['GET']);
     expect(r.ticket).not.toContain('Show sizes in TB');
   });
 
   it('no token, or Jira refusing it: the stop line only', async () => {
     routes = ok();
-    expect((await build([], {})).env).toBe('FACTORY_TICKET_STOP=ticket\n');
+    expect((await build([], {})).env).toBe('FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=token\n');
     routes = { 'GET /issue/ABC-12': { status: 401 } };
     const r = await build();
-    expect(r.env).toBe('FACTORY_TICKET_STOP=ticket\n');
+    expect(r.env).toBe('FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=unread\n');
     expect(r.stderr).toContain('Jira token refused or expired');
     expect(r.stderr).not.toContain('tok\n');
   });
