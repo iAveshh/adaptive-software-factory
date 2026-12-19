@@ -42,9 +42,21 @@ const facts = (id: string) => {
 
 describe('documentation standard', () => {
   const meta = (id: string) => JSON.parse(readFileSync(ev(id, 'meta.json'), 'utf8')) as Record<string, unknown>;
-  it('evidence init marks new changes docStandard 1', () => {
+  it('evidence init marks new changes docStandard 2', () => {
     init('m');
-    expect(meta('m')['docStandard']).toBe(1);
+    expect(meta('m')['docStandard']).toBe(2);
+  });
+  it('evidence write takes a pr.md without AC lines; evidence verify names the missing ones (standard 2 only)', () => {
+    init('ac');
+    const spec = GOOD_SPEC.replace('## Acceptance criteria\nThe thing works.\n', '## Acceptance criteria\n- The thing works.\n- It is logged.\n');
+    wr('ac', 'spec.md', spec);
+    wr('ac', 'pr.md', GOOD_PR);
+    const v = run(['evidence', 'verify', '--change', 'ac']);
+    expect(v.code).toBe(1);
+    expect(v.err).toContain('pr.md (How verified: no line for AC1)');
+    expect(v.err).toContain('pr.md (How verified: no line for AC2)');
+    writeFileSync(ev('ac', 'meta.json'), JSON.stringify({ ...meta('ac'), docStandard: 1 }));
+    expect(run(['evidence', 'verify', '--change', 'ac']).err).not.toContain('no line for AC');
   });
   it('evidence write refuses a malformed spec.md and names the problems', () => {
     init('w');
@@ -87,7 +99,11 @@ describe('documentation standard', () => {
   it('raise-tier keeps docStandard', () => {
     init('r');
     expect(run(['evidence', 'raise-tier', '--change', 'r', '--tier', 'high']).code).toBe(0);
-    expect(meta('r')).toMatchObject({ tier: 'high', docStandard: 1 });
+    expect(meta('r')).toMatchObject({ tier: 'high', docStandard: 2 });
+    init('r1');
+    writeFileSync(ev('r1', 'meta.json'), JSON.stringify({ ...meta('r1'), docStandard: 1 }));
+    expect(run(['evidence', 'raise-tier', '--change', 'r1', '--tier', 'high']).code).toBe(0);
+    expect(meta('r1')).toMatchObject({ tier: 'high', docStandard: 1 });
     init('r0');
     writeFileSync(ev('r0', 'meta.json'), JSON.stringify({ ...meta('r0'), docStandard: undefined }));
     expect(run(['evidence', 'raise-tier', '--change', 'r0', '--tier', 'high']).code).toBe(0);

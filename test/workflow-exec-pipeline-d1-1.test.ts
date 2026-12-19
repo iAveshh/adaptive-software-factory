@@ -167,6 +167,15 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j.out).toContain('factory-work/ is tracked by git');
     expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=verify');
   });
+  it('a verified pr.md without a line for AC2 keeps the change at verify (docStandard 2)', () => {
+    const p = pipeline('noac2');
+    const j3 = toVerified(p, { AGENT_DROP_AC2: '1' });
+    expect(j3.out).toContain('stage verify');
+    expect(j3.out).toContain('Factory stopped: stage verify did not advance after a run.');
+    expect(j3.stage, j3.out).not.toBe('deploy');
+    expect(p.remoteFile(`${EV}/pr.md`)).toContain('- AC1: ');
+    expect(p.remoteFile(`${EV}/pr.md`)).not.toContain('- AC2: ');
+  });
   it('medium tier: intake -> spec approval -> plan -> plan approval -> build/verify -> deploy job -> acceptance PASS', () => {
     const p = pipeline('happy');
     const j1 = p.job('run', ISSUE);

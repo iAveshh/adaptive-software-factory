@@ -207,6 +207,10 @@ describe('documentation standard in verification', () => {
   };
 
   it('docStandardOf reads only the exact marker', () => {
+    expect(docStandardOf({ docStandard: 2 })).toBe(2);
+    expect(docStandardOf({ docStandard: 3 })).toBe(0);
+    expect(docStandardOf({ docStandard: 0 })).toBe(0);
+    expect(docStandardOf({ docStandard: '2' })).toBe(0);
     expect(docStandardOf({ docStandard: 1 })).toBe(1);
     expect(docStandardOf({ docStandard: '1' })).toBe(0);
     expect(docStandardOf({})).toBe(0);
@@ -229,6 +233,31 @@ describe('documentation standard in verification', () => {
     expect(verifyEvidence(f, 'low', [])).toEqual({ complete: true, missing: [] });
     writeEvidence(f, 'spec.md', '# Spec');
     expect(verifyEvidence(f, 'low', []).missing).toContain('spec.md (missing section: Problem)');
+  });
+
+  it('standard 2 asks pr.md for a line per acceptance criterion; standard 1 does not', () => {
+    const spec = GOOD_SPEC.replace('## Acceptance criteria\nThe thing works.\n', '## Acceptance criteria\n- The thing works.\n- [ ] It is logged.\n');
+    const pr = (lines: string) => GOOD_PR.replace('## How verified\nThe tests pass.\n', `## How verified\n${lines}\n`);
+    const two = fill('two', false);
+    writeEvidence(two, 'meta.json', JSON.stringify({ factoryVersion: '1', harness: null, tier: 'low', gates: [], docStandard: 2 }));
+    writeEvidence(two, 'spec.md', spec);
+    writeEvidence(two, 'pr.md', pr('- AC1: test/a.test.ts "works" - passed'));
+    expect(verifyEvidence(two, 'low', [])).toEqual({ complete: false, missing: ['pr.md (How verified: no line for AC2)'] });
+    writeEvidence(two, 'pr.md', pr('- AC1: test/a.test.ts "works" - passed\n- AC2: manual check - not verified'));
+    expect(verifyEvidence(two, 'low', [])).toEqual({ complete: true, missing: [] });
+    // Standard 2 keeps the standard-1 checks.
+    writeEvidence(two, 'pr.md', '# PR\n\n## Why\nbecause\n');
+    expect(verifyEvidence(two, 'low', []).missing).toContain('pr.md (missing section: What changed)');
+    expect(verifyEvidence(two, 'low', []).missing.some((m) => m.includes('AC'))).toBe(false);
+    // Prose criteria ask for nothing (Review Focus 5).
+    writeEvidence(two, 'spec.md', GOOD_SPEC);
+    writeEvidence(two, 'pr.md', GOOD_PR);
+    expect(verifyEvidence(two, 'low', [])).toEqual({ complete: true, missing: [] });
+    // A change opened under standard 1 is never asked for AC lines (Review Focus 4).
+    const one = fill('one', true);
+    writeEvidence(one, 'spec.md', spec);
+    writeEvidence(one, 'pr.md', pr('The tests pass.'));
+    expect(verifyEvidence(one, 'low', [])).toEqual({ complete: true, missing: [] });
   });
 
   it('with a Jira key, a marked spec title needs the id', () => {

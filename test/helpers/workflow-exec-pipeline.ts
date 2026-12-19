@@ -14,9 +14,9 @@ import { GOOD_PR, GOOD_SPEC } from './docs.js';
 import { today } from './fresh-fixture.js';
 /** printf-ready text (newlines as \\n) of a spec and pr.md that meet the documentation standard. */
 const pf = (t: string): string => t.replace(/\n/g, '\\n');
-const PIPE_SPEC = pf(GOOD_SPEC.replace('# Add a thing', '# Spec: add the feature'));
+const PIPE_SPEC = pf(GOOD_SPEC.replace('# Add a thing', '# Spec: add the feature').replace('The thing works.', '- The thing works.\n- It is logged.'));
 const PIPE_PR = pf(GOOD_PR);
-const PIPE_PR_VERIFIED = pf(GOOD_PR.replace('The tests pass.', 'The tests pass; every criterion was reviewed.'));
+const PIPE_PR_VERIFIED = pf(GOOD_PR.replace('The tests pass.', 'The tests pass; every criterion was reviewed.\n- AC1: test/feature.test.js - passed\n- AC2: manual check - passed'));
 
 /**
  * D1: ONE multi-job executed pipeline. Every job starts from a FRESH clone of a local bare origin, runs the rendered
@@ -315,6 +315,7 @@ case "$FACTORY_STAGE" in
     $F evidence write --change "$ID" --name security.md --from "$T" > /dev/null
     # The factory-verify skill rewrites pr.md with the full picture (a record file: the code signature stays).
     printf '${PIPE_PR_VERIFIED}' > "$T"
+    if [ -n "\${AGENT_DROP_AC2:-}" ]; then sed -i '/^- AC2:/d' "$T"; fi
     $F evidence write --change "$ID" --name pr.md --from "$T" > /dev/null
     $F checkpoint record --change "$ID" --id pre-done --source advisor --summary "complete" > /dev/null
     if [ -n "\${AGENT_PREDEPLOY:-}" ]; then $F checkpoint record --change "$ID" --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null; fi
@@ -808,7 +809,7 @@ function refusedDeploy(p: Pipe, d: { rc: number; out: string }): void {
       'draft-spec': `printf '${PIPE_SPEC}local run ${p.n}\\n' > "${draft}" && ${F} evidence write --change issue-1 --name spec.md --from "${draft}" > /dev/null && printf '${PIPE_PR}' > "${draft}" && ${F} evidence write --change issue-1 --name pr.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-design --source advisor --summary "scope ok" > /dev/null`,
       'draft-plan': `printf '# Plan\\n\\n1. test first\\n' > "${draft}" && ${F} evidence write --change issue-1 --name plan.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id post-plan --source advisor --summary "plan ok" > /dev/null`,
       build: 'true',
-      verify: `printf 'reviewed locally\\n' > "${draft}" && ${F} evidence write --change issue-1 --name review.md --from "${draft}" > /dev/null && printf 'scan performed\\n' > "${draft}" && ${F} evidence write --change issue-1 --name security.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-done --source advisor --summary "complete" > /dev/null${o.preDeploy === false ? '' : ` && ${F} checkpoint record --change issue-1 --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null`}`,
+      verify: `printf '${PIPE_PR_VERIFIED}' > "${draft}" && ${F} evidence write --change issue-1 --name pr.md --from "${draft}" > /dev/null && printf 'reviewed locally\\n' > "${draft}" && ${F} evidence write --change issue-1 --name review.md --from "${draft}" > /dev/null && printf 'scan performed\\n' > "${draft}" && ${F} evidence write --change issue-1 --name security.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-done --source advisor --summary "complete" > /dev/null${o.preDeploy === false ? '' : ` && ${F} checkpoint record --change issue-1 --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null`}`,
     };
     // Factory run's trusted meta.json (with the run recorded) and its cost.json.
     const meta = `${EV}/meta.json`;

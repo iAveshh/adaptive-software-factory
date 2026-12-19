@@ -54,7 +54,7 @@ export function prepareEvidence(worktree: string, changeId: string, config: Fact
   const folder: EvidenceFolder = { root, changeId };
   const metaPath = join(root, 'meta.json');
   if (!existsSync(metaPath)) {
-    createEvidenceFolder(base, changeId, { factoryVersion: FACTORY_VERSION, ...metaSignIn(config), tier, gates: requiredGates(config, tier), docStandard: 1 });
+    createEvidenceFolder(base, changeId, { factoryVersion: FACTORY_VERSION, ...metaSignIn(config), tier, gates: requiredGates(config, tier), docStandard: 2 });
   } else {
     let old: Record<string, unknown> = {};
     try {

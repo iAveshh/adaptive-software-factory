@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { checkDocument, docOpts, specTitle, SPEC_HEADINGS, PR_HEADINGS } from '../src/evidence/document.js';
-import { GOOD_SPEC } from './helpers/docs.js';
+import { checkDocument, criteriaCount, docOpts, missingCriteria, specTitle, SPEC_HEADINGS, PR_HEADINGS } from '../src/evidence/document.js';
+import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 
 const build = (title: string, headings: readonly string[], bodies: Record<string, string> = {}): string =>
   `${title}\n\n` + headings.map((h) => `## ${h}\n\n${bodies[h] ?? 'Something real.'}\n`).join('\n');
@@ -96,5 +96,44 @@ describe('a Jira change (its id is a Jira key)', () => {
     expect(checkDocument('spec', titled('# Add a thing (ABC-7)'), docOpts('ABC', 'ABC-12', true))).toContain('spec title must carry the Jira id of this change, ABC-12, and no other');
     expect(checkDocument('spec', titled('# Add a thing (ABC-12, ABC-7)'), docOpts('ABC', 'ABC-12', true))).not.toEqual([]);
     expect(checkDocument('spec', titled('# Add a thing'), docOpts('ABC', 'ABC-12', true))).toContain('spec title needs a Jira id like ABC-123');
+  });
+});
+
+describe('acceptance criteria and their lines in pr.md (docStandard 2)', () => {
+  const spec = (criteria: string): string => GOOD_SPEC.replace('## Acceptance criteria\nThe thing works.\n', `## Acceptance criteria\n${criteria}\n`);
+  const pr = (verified: string, extra = ''): string => GOOD_PR.replace('## How verified\nThe tests pass.\n', `## How verified\n${verified}\n`).replace('## Why\n', `## Why\n${extra}`);
+  const three = spec('- The thing works.\n- It is fast.\n  - nested detail, not counted\n- [ ] It is logged.');
+
+  it('criteriaCount counts the top-level list items only', () => {
+    expect(criteriaCount(three)).toBe(3);
+    expect(criteriaCount(spec('1. one\n2. two'))).toBe(2);
+  });
+  it('criteriaCount is 0 for prose criteria and a missing section', () => {
+    expect(criteriaCount(GOOD_SPEC)).toBe(0);
+    expect(criteriaCount(spec('It works, and it is fast.\nAlso logged.'))).toBe(0);
+    expect(criteriaCount('# Spec\n\n## Problem\nx\n')).toBe(0);
+  });
+  it('criteriaCount respects code fences', () => {
+    expect(criteriaCount(spec('- one\n\n```\n- not a criterion\n- nor this\n```\n- two'))).toBe(2);
+  });
+  it('missingCriteria: all present, none missing', () => {
+    expect(missingCriteria(three, pr('- AC1: test/a.test.ts "works" - passed\n- AC2: manual check - passed\n* AC3 - not verified'))).toEqual([]);
+    expect(missingCriteria(three, pr('AC1: a\n  - AC2: b\n+ AC3 c'))).toEqual([]);
+  });
+  it('missingCriteria names the missing numbers', () => {
+    expect(missingCriteria(three, pr('- AC1: a - passed\n- AC3: c - passed'))).toEqual([2]);
+    expect(missingCriteria(three, pr('The tests pass.'))).toEqual([1, 2, 3]);
+  });
+  it('AC10 does not satisfy AC1', () => {
+    const many = spec(Array.from({ length: 10 }, (_, i) => `- criterion ${i + 1}`).join('\n'));
+    const lines = Array.from({ length: 10 }, (_, i) => `- AC${i + 1}: t - passed`).filter((l) => !l.startsWith('- AC1:')).join('\n');
+    expect(missingCriteria(many, pr(lines))).toEqual([1]);
+  });
+  it('lines outside "How verified" do not count, nor lines in a code fence', () => {
+    expect(missingCriteria(three, pr('- AC1: a - passed\n- AC3: c - passed', '- AC2: claimed under Why\n'))).toEqual([2]);
+    expect(missingCriteria(three, pr('- AC1: a - passed\n```\n- AC2: in a fence\n```\n- AC3: c - passed'))).toEqual([2]);
+  });
+  it('prose criteria ask for nothing', () => {
+    expect(missingCriteria(GOOD_SPEC, GOOD_PR)).toEqual([]);
   });
 });

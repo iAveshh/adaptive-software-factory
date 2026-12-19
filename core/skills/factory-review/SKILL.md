@@ -46,6 +46,7 @@ When the app did not start, the factory has already recorded a high finding: do 
 Look for:
 
 - acceptance criteria the change does not meet, or meets only partly;
+- an "AC<n>" line in the pull request description that names a test which does not exist, does not exercise the criterion, or did not pass (high);
 - correctness bugs, unhandled errors and edge cases;
 - security problems: injection, missing input validation, secrets in code or logs, unsafe defaults, missing authorisation;
 - missing or weak tests for the changed behaviour;
