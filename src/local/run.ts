@@ -25,7 +25,7 @@ import { dropCheckpoint } from '../checkpoints/checkpoints.js';
 import { commandDone, pendingCommand, type PendingResult } from '../github/command.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
 import { buildPrText, PR_SOURCES, READ_MAX } from '../cli/pr-body.js';
-import { testIntegrity } from '../evidence/test-integrity.js';
+import { integrityCounts, testIntegrity } from '../evidence/test-integrity.js';
 import { featureContext, postOnce, relationLines, type FeatureContext, type RelationsClient } from '../github/relations.js';
 import {
   autoOffComment, baseLine, conflictComment, failedUpdateComment, fileList, measure, mergeCommit, mergeProblem, mergeTreeAvailable, refusedComment, spawnGit, updatedComment,
@@ -234,8 +234,9 @@ export function streamHandler(
 async function prText(git: Git, worktree: string, baseSha: string, tip: string, id: string, config: FactoryConfig, env: NodeJS.ProcessEnv, more: { relations?: string[]; runGit?: RunGit } = {}): Promise<{ title: string; body: string }> {
   const numstat = await git(['diff', '--numstat', `${baseSha}...${tip}`, '--', '.', ':(exclude)factory-evidence']).catch(() => null);
   // The test-integrity line, as CI's pr-body. The member's git config applies here: no external diff, no textconv, and
-  // the usual a/ b/ prefixes. A patch as large as CI's read limit is unknown, as in CI.
-  const patch = await git(['diff', '-M', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', `${baseSha}...${tip}`, '--', '.', ':(exclude)factory-evidence']).catch(() => null);
+  // the usual a/ b/ prefixes. --text, as in CI, so a binary-looking test file shows its lines. A patch as large as CI's
+  // read limit is unknown, as in CI.
+  const patch = await git(['diff', '-M', '-U0', '--text', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', `${baseSha}...${tip}`, '--', '.', ':(exclude)factory-evidence']).catch(() => null);
   const files: Partial<Record<(typeof PR_SOURCES)[number], string | null>> = {};
   for (const n of PR_SOURCES) files[n] = await git(['cat-file', 'blob', `${tip}:factory-evidence/${id}/${n}`]).catch(() => null);
   // Item 8, as CI's pr-body: the base measured on the committed tip.
@@ -965,7 +966,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         // the app is up, and the ids of the previous round's open findings.
         const facts = reviewFactsText({
           e2e, appStarted: startFinding === null, previous: readReviewRecord(evidence.folder.root), spec: readSpecText(evidence.folder.root),
-          integrity: testIntegrity(reviewPatch !== null && Buffer.byteLength(reviewPatch) < READ_MAX ? reviewPatch : null),
+          integrity: integrityCounts(testIntegrity(reviewPatch !== null && Buffer.byteLength(reviewPatch) < READ_MAX ? reviewPatch : null)),
         });
         if (facts !== '') h = buildCommand(`${prompt} ${facts}`);
       }

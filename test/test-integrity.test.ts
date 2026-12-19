@@ -19,6 +19,12 @@ describe('isTestPath', () => {
       expect(isTestPath(p), p).toBe(false);
     }
   });
+  it('knows spec and cypress folders for code files, and .cy.<ext> names', () => {
+    for (const p of ['spec/models/user_spec.rb', 'app/spec/a.ts', 'cypress/e2e/login.js', 'cypress/support/commands.ts', 'src/login.cy.ts', 'login.cy.js']) expect(isTestPath(p), p).toBe(true);
+    for (const p of ['spec/README.md', 'spec/notes.txt', 'cypress/fixtures/user.json', 'spec/ci.yml', 'cypress/config.yaml', 'docs/superpowers/specs/x.ts', 'src/cy.ts']) {
+      expect(isTestPath(p), p).toBe(false);
+    }
+  });
 });
 
 describe('testIntegrity', () => {
@@ -26,7 +32,7 @@ describe('testIntegrity', () => {
     expect(testIntegrity(null)).toBeNull();
   });
   it('an empty patch has no hit', () => {
-    expect(testIntegrity('')).toEqual({ deleted: [], renamed: [], skips: [] });
+    expect(testIntegrity('')).toEqual({ deleted: [], renamed: [], skips: [], binary: [] });
   });
   it('lists deleted test files, also empty or binary ones, and not deleted source files', () => {
     const p = [
@@ -35,14 +41,27 @@ describe('testIntegrity', () => {
       'diff --git a/test/img.png b/test/img.png', 'deleted file mode 100644', 'index 1111111..0000000', 'Binary files a/test/img.png and /dev/null differ',
       'diff --git a/src/a.ts b/src/a.ts', 'deleted file mode 100644', 'index 1111111..0000000', '--- a/src/a.ts', '+++ /dev/null', '@@ -1 +0,0 @@', '-x', '',
     ].join('\n');
-    expect(testIntegrity(p)).toEqual({ deleted: ['test/a.test.ts', 'test/empty.test.ts', 'test/img.png'], renamed: [], skips: [] });
+    expect(testIntegrity(p)).toEqual({ deleted: ['test/a.test.ts', 'test/empty.test.ts', 'test/img.png'], renamed: [], skips: [], binary: [] });
   });
   it('lists renames whose old path is a test path', () => {
     const p = [
       'diff --git a/test/a.test.ts b/old/a.ts', 'similarity index 100%', 'rename from test/a.test.ts', 'rename to old/a.ts',
       'diff --git a/src/b.ts b/test/b.test.ts', 'similarity index 100%', 'rename from src/b.ts', 'rename to test/b.test.ts', '',
     ].join('\n');
-    expect(testIntegrity(p)).toEqual({ deleted: [], renamed: [{ from: 'test/a.test.ts', to: 'old/a.ts' }], skips: [] });
+    expect(testIntegrity(p)).toEqual({ deleted: [], renamed: [{ from: 'test/a.test.ts', to: 'old/a.ts' }], skips: [], binary: [] });
+  });
+  it('lists test files changed as binary (a NUL byte, or -diff in .gitattributes, hides their lines)', () => {
+    const p = [
+      'diff --git a/test/a.test.ts b/test/a.test.ts', 'index 1111111..2222222 100644', 'Binary files a/test/a.test.ts and b/test/a.test.ts differ',
+      'diff --git a/test/new.test.ts b/test/new.test.ts', 'new file mode 100644', 'index 0000000..2222222', 'Binary files /dev/null and b/test/new.test.ts differ',
+      'diff --git a/src/logo.png b/src/logo.png', 'index 1111111..2222222 100644', 'Binary files a/src/logo.png and b/src/logo.png differ',
+      'diff --git a/src/b.ts b/test/b.test.ts', 'similarity index 90%', 'rename from src/b.ts', 'rename to test/b.test.ts', 'Binary files a/src/b.ts and b/test/b.test.ts differ', '',
+    ].join('\n');
+    expect(testIntegrity(p)).toEqual({ deleted: [], renamed: [], skips: [], binary: ['test/a.test.ts', 'test/new.test.ts', 'test/b.test.ts'] });
+  });
+  it('a diff made with --text shows a file with a NUL byte as text, so its added skip marker is found', () => {
+    const p = added('test/a.test.ts', ['// a NUL \u0000 in a comment', 'it.skip("hidden", f);']);
+    expect(testIntegrity(p)).toEqual({ deleted: [], renamed: [], skips: [{ file: 'test/a.test.ts', line: 2, marker: 'it.skip' }], binary: [] });
   });
   it('strips the quotes git puts around unusual paths and keeps the escapes', () => {
     const p = [
@@ -88,6 +107,9 @@ describe('testIntegrity', () => {
       ['tests/a.rs', '#[ignore]', '#[ignore]'], ['tests/a.rs', '#[ignore = "slow"]', '#[ignore ='], ['FooTests.cs', '[Ignore]', '[Ignore]'], ['FooTests.cs', '[Ignore("x")]', '[Ignore('],
       ['FooTests.cs', '[Fact(Skip = "x")]', '[Fact(Skip'], ['FooTests.cs', '[Theory(Skip = "x")]', '[Theory(Skip'], ['FooTests.cs', 'Assert.Ignore("x")', 'Assert.Ignore('],
       ['a.test.ts', 'it.only(', 'it.only'], ['a.test.ts', 'test.only(', 'test.only'], ['a.test.ts', 'describe.only(', 'describe.only'], ['a.test.ts', 'fit(', 'fit('], ['a.test.ts', 'fdescribe(', 'fdescribe('],
+      ['a.test.ts', 'it.concurrent.skip(', 'it.concurrent.skip'], ['a.test.ts', 'test.concurrent.only(', 'test.concurrent.only'], ['a.test.ts', 'describe.concurrent.skip(', 'describe.concurrent.skip'],
+      ['test_a.py', 'pytestmark = pytest.mark.skip', 'pytestmark = pytest.mark.skip'], ['test/a.js', '    this.skip();', 'this.skip()'], ['FooTest.java', '@Test(enabled = false)', '@Test(enabled = false)'],
+      ['a_test.go', 'b.Skip("slow")', 'b.Skip('],
     ];
     for (const [file, line, marker] of hits) expect(skips(file, line), `${file}: ${line}`).toEqual([marker]);
   });
@@ -95,23 +117,27 @@ describe('testIntegrity', () => {
     for (const [file, line] of [
       ['a.test.ts', 'process.exit(1)'], ['a.test.ts', 'benefit(x)'], ['a.test.ts', 'submit.only'], ['a_test.go', 'test.Skip(x)'], ['FooTest.java', '@IgnoreProperties'],
       ['FooTests.cs', '[IgnoreDataMember]'], ['a.test.ts', 'itxskip('], ['a.test.ts', 'it.skipped'], ['a.test.ts', '$it.only('], ['a.test.ts', 'profit(1)'], ['FooTest.java', '@DisabledIf'],
-      ['tests/a.rs', '#[ignored]'], ['a_test.go', 'at.Skip(x)'],
+      ['tests/a.rs', '#[ignored]'], ['a_test.go', 'at.Skip(x)'], ['a_test.go', 'ab.Skip(x)'], ['test/a.js', 'notthis.skip()'], ['FooTest.java', '@Test(enabled = true)'],
     ]) expect(skips(file!, line!), `${file}: ${line}`).toEqual([]);
   });
 });
 
 describe('integrityLines', () => {
-  const none: TestIntegrity = { deleted: [], renamed: [], skips: [] };
-  it('says unknown for null, and a careful line for no hit', () => {
-    expect(integrityLines(null)).toEqual(['Test integrity: unknown (the diff could not be read)']);
+  const none: TestIntegrity = { deleted: [], renamed: [], skips: [], binary: [] };
+  it('warns for unknown (null), and gives a careful line for no hit', () => {
+    expect(integrityLines(null)).toEqual(['Warning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.']);
     expect(integrityLines(none)).toEqual(['Test integrity: no test file deleted or renamed, no skip marker added']);
   });
   it('gives one warning line with the parts that apply', () => {
-    expect(integrityLines({ deleted: ['a/b.test.ts'], renamed: [], skips: [{ file: 'c.test.ts', line: 10, marker: 'it.skip' }, { file: 'd_test.go', line: 4, marker: 't.Skip(' }] })).toEqual([
+    expect(integrityLines({ ...none, deleted: ['a/b.test.ts'], skips: [{ file: 'c.test.ts', line: 10, marker: 'it.skip' }, { file: 'd_test.go', line: 4, marker: 't.Skip(' }] })).toEqual([
       'Warning: test integrity: 1 test file deleted (a/b.test.ts); 2 skip or focus markers added (c.test.ts:10, d_test.go:4). Check each before approving.',
     ]);
-    expect(integrityLines({ deleted: [], renamed: [{ from: 'a.test.ts', to: 'b.ts' }, { from: 'c.test.ts', to: 'd.ts' }], skips: [] })).toEqual([
+    expect(integrityLines({ ...none, renamed: [{ from: 'a.test.ts', to: 'b.ts' }, { from: 'c.test.ts', to: 'd.ts' }] })).toEqual([
       'Warning: test integrity: 2 test files renamed (a.test.ts to b.ts, c.test.ts to d.ts). Check each before approving.',
+    ]);
+    expect(integrityLines({ ...none, binary: ['test/a.test.ts'] })).toEqual(['Warning: test integrity: 1 test file changed as binary (test/a.test.ts). Check each before approving.']);
+    expect(integrityLines({ ...none, skips: [{ file: 'c.test.ts', line: 1, marker: 'it.skip' }], binary: ['a.test.ts', 'b.test.ts'] })).toEqual([
+      'Warning: test integrity: 1 skip or focus marker added (c.test.ts:1); 2 test files changed as binary (a.test.ts, b.test.ts). Check each before approving.',
     ]);
   });
   it('shows at most 10 entries per list, then and N more', () => {
@@ -127,6 +153,7 @@ describe('integrityLines', () => {
       deleted: Array.from({ length: 30 }, (_, i) => long(String(i % 10))),
       renamed: Array.from({ length: 30 }, () => ({ from: long('a'), to: long('b') })),
       skips: Array.from({ length: 30 }, (_, i) => ({ file: long('c'), line: i, marker: 'it.skip' })),
+      binary: [],
     };
     const [l] = integrityLines(t);
     expect(l!.length).toBeLessThanOrEqual(2000);

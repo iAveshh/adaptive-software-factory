@@ -72,6 +72,9 @@ export function openQuestionCount(text: string): number {
 /** A top-level list item (as `openQuestionCount` counts them); `- [ ] x` is one too. */
 const LIST_ITEM = /^ ?(?:[-*+]|\d+[.)])\s+\S/;
 
+/** A thematic break (`* * *`, `- - -`, `***`): not a list item. */
+const THEMATIC_BREAK = /^ {0,3}([-*_] *){3,}$/;
+
 /** The lines of a section body that are not inside a code fence (fence lines themselves left out). */
 function unfenced(body: string): string[] {
   const out: string[] = [];
@@ -92,12 +95,12 @@ function unfenced(body: string): string[] {
  */
 export function criteriaCount(spec: string): number {
   const s = parse(spec).sections.find((x) => x.name === 'Acceptance criteria');
-  return s === undefined ? 0 : unfenced(s.body).filter((l) => LIST_ITEM.test(l)).length;
+  return s === undefined ? 0 : unfenced(s.body).filter((l) => LIST_ITEM.test(l) && !THEMATIC_BREAK.test(l)).length;
 }
 
 /**
  * The criterion numbers (1 to `criteriaCount(spec)`) for which the "## How verified" section of pr.md has no line
- * `AC<n>` (optionally as a list item), outside code fences. `AC10` does not count as `AC1`.
+ * `AC<n>` or `**AC<n>**` (optionally as a list item), outside code fences. `AC10` does not count as `AC1`.
  */
 export function missingCriteria(spec: string, pr: string): number[] {
   const n = criteriaCount(spec);
@@ -105,7 +108,7 @@ export function missingCriteria(spec: string, pr: string): number[] {
   const lines = s === undefined ? [] : unfenced(s.body);
   const missing: number[] = [];
   for (let i = 1; i <= n; i++) {
-    const re = new RegExp(`^\\s*(?:[-*+]\\s+)?AC${i}\\b`);
+    const re = new RegExp(`^\\s*(?:[-*+]\\s+)?(?:\\*\\*AC${i}\\*\\*|AC${i}\\b)`);
     if (!lines.some((l) => re.test(l))) missing.push(i);
   }
   return missing;

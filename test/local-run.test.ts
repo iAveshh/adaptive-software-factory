@@ -733,6 +733,19 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     expect(again.calls.filter((c) => c.startsWith('openPr'))).toEqual([]);
   }, 60_000);
 
+  it('factory run: the test-integrity line is measured with --text, so a test file git calls binary still shows its skip marker', async () => {
+    // A NUL byte makes git print "Binary files ... differ" without --text (.gitattributes is a protected file).
+    const hidden = `${DRAFT_SPEC}
+printf '%s' "$PR_MD" | node .factory/factory.mjs evidence write --change ${ID} --name pr.md > /dev/null
+mkdir -p test && printf '// \\000 nul\\nit.skip("x", f);\\n' > test/a.test.ts && git add -A && git commit -qm feat`;
+    const s = scenario('pr-integrity', hidden);
+    s.env['PR_MD'] = GOOD_PR;
+    const gh = fakeGh();
+    const r = await run(s, {}, gh);
+    expect(r.code, r.err).toBe(0);
+    expect(gh.bodies[0]).toContain('\nWarning: test integrity: 1 skip or focus marker added (test/a.test.ts:2). Check each before approving.\n');
+  }, 60_000);
+
   it('factory run opens the PR with the built title and body, and updates an open one', async () => {
     const withPr = `${DRAFT_SPEC}
 printf '%s' "$PR_MD" | node .factory/factory.mjs evidence write --change ${ID} --name pr.md > /dev/null
@@ -747,6 +760,7 @@ echo 'x' > feature.txt && git add feature.txt && git commit -qm feat`;
     expect(body).toContain('## Why\nUsers asked for it, @\u200balice.');
     expect(body).toContain('Closes #1');
     expect(body).toContain('Size: +1 −0 in 1 files');
+    expect(body).toContain('\nTest integrity: no test file deleted or renamed, no skip marker added\n');
     expect(body).toContain('Tier: medium');
     expect(body).toContain('Evidence: factory-evidence/issue-1/');
     // A run with the pull request already open updates its title and body after the push.
@@ -1175,10 +1189,10 @@ echo '* -text' > "$c/info/attributes"`);
      * A medium change whose code passed a trusted verify (CI's persist commit records its CODE SIG), every record in
      * place: the next stage is ai-review. `more(sig)` runs on the branch after that commit, before the push.
      */
-    const verifiedBranch = async (s: Scn, more: (sig: string) => string = () => ''): Promise<void> => {
+    const verifiedBranch = async (s: Scn, more: (sig: string) => string = () => '', code = ''): Promise<void> => {
       sh(s.work, `git switch -q -c ${BR} && mkdir -p ${EV} && echo ${META} > ${EV}/meta.json && cd ${EV} && echo '# Spec' > spec.md && echo '# Plan' > plan.md && echo ok > test-output.txt && echo '{"exitCode":0}' > test-result.json && echo '# Review' > review.md && echo '# Security' > security.md && echo '{"costUsd":0.5}' > cost.json && cd ../..
 for c in pre-design post-plan pre-done; do node .factory/factory.mjs checkpoint record --change ${ID} --id $c --source advisor --summary ok > /dev/null; done
-echo code > code.txt && git add -A && git commit -qm built`, s.env);
+echo code > code.txt ${code}&& git add -A && git commit -qm built`, s.env);
       const sig = await codeSig(gitRunner(s.work, s.env), 'HEAD', ID);
       sh(s.work, `git commit -q --allow-empty -m "factory: evidence for ${ID} (verify)" -m "Factory-Verified-Code: ${sig}"
 ${more(sig)}
@@ -1276,6 +1290,16 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       const args = readFileSync(join(s.dir, 'args'), 'utf8');
       expect(args).toContain('The spec lists 2 open questions; each is a decision unless answered in ai-review-decisions.json.');
       expect(args).not.toContain('SECRETQUESTION');
+    }, 60_000);
+
+    it('ai-review: the prompt carries the test-integrity counts of the review diff, never a path', async () => {
+      const s = scenario('ai-integrity', REVIEWER, { yaml: AI_YAML });
+      await verifiedBranch(s, () => '', '&& mkdir -p test && printf \'it.skip("SECRETNAME", f);\\n\' > test/a.test.ts ');
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toContain('Trusted check: this change deletes 0 test files, renames 0, adds 1 skip or focus markers and changes 0 test files as binary;');
+      expect(args).not.toContain('test/a.test.ts');
     }, 60_000);
 
     const withInstall = (cmd: string) => (y: string): string => AI_YAML(y).replace('testCommand: npm test', `testCommand: npm test\n  installCommand: ${JSON.stringify(cmd)}`);

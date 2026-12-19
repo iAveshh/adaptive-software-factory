@@ -116,6 +116,14 @@ describe('acceptance criteria and their lines in pr.md (docStandard 2)', () => {
   it('criteriaCount respects code fences', () => {
     expect(criteriaCount(spec('- one\n\n```\n- not a criterion\n- nor this\n```\n- two'))).toBe(2);
   });
+  it('criteriaCount does not count a thematic break as a criterion', () => {
+    expect(criteriaCount(spec('- one\n\n* * *\n\n- two\n- - -\n***\n---\n  _ _ _\n- three'))).toBe(3);
+    expect(criteriaCount(spec('* * *\n- - -'))).toBe(0);
+  });
+  it('missingCriteria accepts a bold AC label: - **AC1**: ...', () => {
+    expect(missingCriteria(three, pr('- **AC1**: test/a.test.ts - passed\n**AC2**: manual - passed\n- AC3: c - passed'))).toEqual([]);
+    expect(missingCriteria(three, pr('- **AC10**: x\n- **AC2**: y\n- AC3: z'))).toEqual([1]);
+  });
   it('missingCriteria: all present, none missing', () => {
     expect(missingCriteria(three, pr('- AC1: test/a.test.ts "works" - passed\n- AC2: manual check - passed\n* AC3 - not verified'))).toEqual([]);
     expect(missingCriteria(three, pr('AC1: a\n  - AC2: b\n+ AC3 c'))).toEqual([]);

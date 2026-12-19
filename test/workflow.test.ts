@@ -1417,11 +1417,13 @@ describe('AI review in the workflow', () => {
     // SENDER_LOGIN) before the re-labelled ticket guard.
     // Q2 (2026-12-19): pr_text writes the diff to "$PRT/p" in its own statement and passes --patch-file (the
     // test-integrity line); review_prompt passes the factory's own "$RD/diff.patch".
+    // Review fixes (2026-12-19): the pull-request diff is made with --text; review_open counts the trusted review diff
+    // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '6e78ad1d71a849587bd3425dee36b23b4490a86b6e5302e1e6bcd068c7c419be'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'eb280abf0d4eb1297769c5a609f3bc6b98b25e7ac92bb1991d3b7148e1e0c5ce'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'f105281d1bc1f4318ac3b9e25a097bbd7db962775fb325dc29ef1768dbcda721'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', 'e7c201167f03d148f6fcebc47fdffb40c9b3a1ca4b04b7376a46e218719325d2'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '85f65c08e2baa0727343dbf7892ded7ced4c398e7e2c96b17da3b494274c3195'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'e8d09271663bf70297c2b72f9fc5fa0fbea3e119a475ec428415d4a2bcb2d5e0'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1472,9 +1474,25 @@ describe('AI review in the workflow', () => {
     const fn = run.slice(from, run.indexOf('\n}\n', from));
     expect(fn).not.toContain('harness.json');
     expect(fn).not.toContain('start-findings.json');
+    // No read under the run directory at all: the app (PR code, same uid) may have written there by now.
+    expect(fn).not.toContain('$RD/');
+    expect(fn).toContain('--integrity "$REVIEW_INTEGRITY"');
     expect(fn).toContain('printf \'%s\' "$REVIEW_HARNESS"');
     expect(run.indexOf('review_prompt || viol=1')).toBeGreaterThan(run.indexOf('review_e2e; fi'));
     expect(run.indexOf('review_prompt || viol=1')).toBeLessThan(run.indexOf('"\${REVIEW_CMD[@]}" > "$result" &'));
+  });
+
+  it('on, with an app: the test-integrity counts are made in review_open from the trusted diff, before review_e2e, and passed to review facts', () => {
+    const run = runOf(render(ai({}, { enabled: true, e2e: { start: 'npm start', ready: 'http://localhost:1/', use: ['api'], command: 'npm run e2e' } })), 'run', 'harness');
+    const open = run.indexOf('review_open() {');
+    const openFn = run.slice(open, run.indexOf('\n}\n', open));
+    const count = openFn.indexOf('REVIEW_INTEGRITY="$(tcli review integrity --patch-file "$RD/diff.patch")" || REVIEW_INTEGRITY=unknown');
+    expect(count).toBeGreaterThan(openFn.indexOf('review_diff || rc=$?'));
+    expect(openFn).toContain('[[ "$REVIEW_INTEGRITY" =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || REVIEW_INTEGRITY=unknown');
+    // Called before the app starts, and review facts gets the held value.
+    expect(run.indexOf('review_open || return 1')).toBeLessThan(run.indexOf('review_e2e; fi'));
+    expect(run).toContain('tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" --integrity "$REVIEW_INTEGRITY"');
+    expect(run).not.toContain('review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" --patch-file');
   });
 
   it('on: the trusted e2e log lives under RUNNER_TEMP (RD), is exported for the run only, and review record reads it', () => {

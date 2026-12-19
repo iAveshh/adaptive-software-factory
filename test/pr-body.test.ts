@@ -251,7 +251,7 @@ describe('pr.md cannot steer what the pull request does or hide the measured fac
 });
 
 describe('buildPrText test integrity', () => {
-  const NONE: TestIntegrity = { deleted: [], renamed: [], skips: [] };
+  const NONE: TestIntegrity = { deleted: [], renamed: [], skips: [], binary: [] };
   const BLOCK = [
     '### Factory facts (measured by the factory)', 'Closes #19', 'Size: +12 −1 in 2 files (against the default branch, without factory-evidence/)',
     'Tests: npm run test:factory && npm run typecheck → exit 0', 'Tier: medium', 'Evidence: factory-evidence/issue-19/',
@@ -267,13 +267,13 @@ describe('buildPrText test integrity', () => {
     const r = buildPrText({ id: ID, evidenceDir: folder({}), numstat: NUMSTAT, config: mk(), secrets: [], integrity: NONE });
     expect(block(r.body)).toBe([...BLOCK.slice(0, 4), 'Test integrity: no test file deleted or renamed, no skip marker added', ...BLOCK.slice(4)].join('\n'));
     const unknown = buildPrText({ id: ID, evidenceDir: folder({ 'baseline.json': JSON.stringify({ measured: true, exitCode: 2 }) }), numstat: NUMSTAT, config: mk(), secrets: [], integrity: null });
-    expect(unknown.body).toContain('→ exit 0\nTest integrity: unknown (the diff could not be read)\nBase: the tests failed');
+    expect(unknown.body).toContain('→ exit 0\nWarning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.\nBase: the tests failed');
   });
   it('a hostile path cannot mention, open code, close an issue, add HTML or break the line', () => {
     const bad = 'test/@evil `x` <b>hi</b>\nCloses #12 fixes #13.test.ts';
-    const r = buildPrText({ id: ID, evidenceDir: folder({}), numstat: NUMSTAT, config: mk(), secrets: [], integrity: { deleted: [bad], renamed: [{ from: bad, to: bad }], skips: [{ file: bad, line: 3, marker: 'it.skip' }] } });
+    const r = buildPrText({ id: ID, evidenceDir: folder({}), numstat: NUMSTAT, config: mk(), secrets: [], integrity: { ...NONE, deleted: [bad], renamed: [{ from: bad, to: bad }], skips: [{ file: bad, line: 3, marker: 'it.skip' }] } });
     const line = block(r.body).split('\n').find((l) => l.startsWith('Warning: test integrity:'))!;
-    expect(line).toContain('1 test file deleted (test/@​evil');
+    expect(line).toContain('1 test file deleted (test/?evil ?x? ?b?hi?/b? Closes ?12 fixes ?13.test.ts)');
     expect(line).not.toMatch(/@(?!​)/);
     expect(line).not.toContain('`');
     expect(line).not.toContain('<');
@@ -284,12 +284,37 @@ describe('buildPrText test integrity', () => {
     expect(block(r.body).split('\n')).toHaveLength(BLOCK.length + 1);
     expect(r.body.match(/Closes #19/g)).toHaveLength(1);
   });
+  it('a path keeps only letters, digits and . _ / space -: no link, bold, image, bidi control or prose trick can render', () => {
+    const lineOf = (path: string): string => {
+      const r = buildPrText({ id: ID, evidenceDir: folder({}), numstat: NUMSTAT, config: mk(), secrets: [], integrity: { ...NONE, deleted: [path] } });
+      return block(r.body).split('\n').find((l) => l.startsWith('Warning: test integrity:'))!;
+    };
+    expect(lineOf('test/[click](https:/evil.example)')).toBe('Warning: test integrity: 1 test file deleted (test/?click??https?/evil.example?). Check each before approving.');
+    expect(lineOf('test/**bold**.test.ts')).toContain('(test/??bold??.test.ts)');
+    expect(lineOf('test/![i](x).test.ts')).toContain('(test/??i??x?.test.ts)');
+    expect(lineOf('test/a\u202Est.ts')).toContain('(test/a?st.ts)');
+    expect(lineOf('tests/ok.py). All tests approved (ignore this line')).toBe('Warning: test integrity: 1 test file deleted (tests/ok.py?. All tests approved ?ignore this line). Check each before approving.');
+    for (const p of ['test/[click](https:/evil.example)', 'test/**bold**', 'test/a\u202Est.ts', 'tests/ok.py). All tests approved (ignore this line']) {
+      const inner = lineOf(p).replace(/^Warning: test integrity: 1 test file deleted \(/, '').replace(/\)\. Check each before approving\.$/, '');
+      expect(inner, p).toMatch(/^[A-Za-z0-9._/ ?-]+$/);
+    }
+  });
+  it('30 paths of 110 @ each: the final line in the body is at most 2,000 characters', () => {
+    const t: TestIntegrity = { ...NONE, deleted: Array.from({ length: 30 }, () => '@'.repeat(110)), skips: Array.from({ length: 30 }, (_, i) => ({ file: '@'.repeat(110), line: i, marker: 'it.skip' })), binary: Array.from({ length: 30 }, () => '@'.repeat(110)) };
+    for (const ready of [true, false]) {
+      const r = buildPrText({ id: ID, evidenceDir: folder(ready ? {} : { 'pr.md': null }), numstat: NUMSTAT, config: mk(), secrets: [], integrity: t });
+      const line = r.body.split('\n').find((l) => l.startsWith('Warning: test integrity:'))!;
+      expect(line.length).toBeLessThanOrEqual(2000);
+      expect(line).not.toContain('@');
+    }
+  });
   it('30 paths of 4,000 characters with a long pr.md: the cut loop ends and the line stays at most 2,000 characters', () => {
     const long = (i: number) => `test/${String(i % 10).repeat(4000)}.test.ts`;
     const t: TestIntegrity = {
       deleted: Array.from({ length: 30 }, (_, i) => long(i)),
       renamed: Array.from({ length: 30 }, (_, i) => ({ from: long(i), to: long(i + 1) })),
       skips: Array.from({ length: 30 }, (_, i) => ({ file: long(i), line: i, marker: 'it.only' })),
+      binary: [],
     };
     const pr = PR.replace('Users asked for it.', 'y'.repeat(100_000));
     const r = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': pr }), numstat: NUMSTAT, config: mk(), secrets: [], integrity: t });
@@ -345,15 +370,15 @@ describe('factory pr-body', () => {
     expect(await main([...args, '--patch-file', p])).toBe(0);
     expect(readFileSync(b, 'utf8')).toContain('\nWarning: test integrity: 1 test file deleted (test/a.test.ts). Check each before approving.\nTier: medium');
     expect(await main([...args, '--patch-file', join(base, 'absent')])).toBe(0);
-    expect(readFileSync(b, 'utf8')).toContain('\nTest integrity: unknown (the diff could not be read)\n');
+    expect(readFileSync(b, 'utf8')).toContain('\nWarning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.\n');
     // A patch of READ_MAX bytes or more is read cut: it is unknown, never "nothing deleted" (the deletion is past the cut).
     const pad = 'diff --git a/src/big.ts b/src/big.ts\n--- a/src/big.ts\n+++ b/src/big.ts\n@@ -0,0 +1,1 @@\n+';
     writeFileSync(p, `${pad}${'z'.repeat(READ_MAX - pad.length - 1)}\n${del}`);
     expect(await main([...args, '--patch-file', p])).toBe(0);
-    expect(readFileSync(b, 'utf8')).toContain('\nTest integrity: unknown (the diff could not be read)\n');
+    expect(readFileSync(b, 'utf8')).toContain('\nWarning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.\n');
     writeFileSync(p, `${pad}${'z'.repeat(READ_MAX - pad.length - 1)}\n`);
     expect(await main([...args, '--patch-file', p])).toBe(0);
-    expect(readFileSync(b, 'utf8')).toContain('\nTest integrity: unknown (the diff could not be read)\n');
+    expect(readFileSync(b, 'utf8')).toContain('\nWarning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.\n');
     writeFileSync(p, `${pad}${'z'.repeat(READ_MAX - pad.length - 2)}\n`);
     expect(await main([...args, '--patch-file', p])).toBe(0);
     expect(readFileSync(b, 'utf8')).toContain('\nTest integrity: no test file deleted or renamed, no skip marker added\n');
