@@ -550,7 +550,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
 
   if (config.jira?.tickets === true) {
     const k = config.jira.projectKey;
-    result.next.push(`set the repository secret ${JIRA_SECRET} (an API token of the factory's own Jira account${config.jira.email === undefined ? '' : `, ${config.jira.email}`}): gh secret set ${JIRA_SECRET} --repo <owner>/<repo>`);
+    result.next.push(`set the repository secret ${JIRA_SECRET} (an API token of the factory's own Jira account, one for the whole team, not a developer's own${config.jira.email === undefined ? '' : `, ${config.jira.email}`}): gh secret set ${JIRA_SECRET} --repo <owner>/<repo>`);
     if (config.jira.email === undefined) result.next.push(`set the repository secret ${JIRA_EMAIL_SECRET} (that account's e-mail; jira.email is not in factory.yaml): gh secret set ${JIRA_EMAIL_SECRET} --repo <owner>/<repo>`);
     result.next.push(`Jira tickets: write descriptions as in ${JIRA_TEMPLATE_PATH}, add the label factory, then start a run: gh workflow run factory.yml -f change=${k}-123`);
   }
