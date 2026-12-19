@@ -242,6 +242,15 @@ Every spec (`spec.md`) and pull-request description (`pr.md`) has a title line a
 - **Repository type.** The skills tell the agent what the sections should cover (front-end: screenshots, accessibility, browser support; back-end/API: contract changes, backward-compatible migrations, feature flags, monitoring; data pipeline: schema changes, backfill, data checks, downstream consumers). This is guidance, not checked; reviewers check it.
 - **Older changes.** `evidence init` marks new changes `docStandard: 1` in `meta.json`. A change started before the update keeps the old format and is not checked. The marker is a record, not a security gate: in CI the agent could delete it, like the other evidence files (see docs/workflow.md, "Evidence records versus security gates").
 
+## Lessons
+
+A change may leave a short lesson about your project in `factory-evidence/<id>/lesson.md`, for example "the API tests need port 8080 free". The build agent writes one only when a later change would otherwise get something wrong; most changes leave none. Later changes read it when they draft the spec and the plan and when they build.
+
+- **You approve a lesson by merging the pull request.** The factory quotes it in a pull-request comment first. Read it: it is advice to every later change. Edit or delete the file on the branch when it is wrong or not worth keeping; the change is then verified again.
+- The same comment names a `lesson.md` the change adds, edits or deletes under another change id. That is unusual: look at the diff.
+- You can write one yourself: add `factory-evidence/<change id>/lesson.md` to the default branch, at most 1,000 bytes. Delete one that is out of date the same way. The newest tickets' lessons are read first, 16,000 bytes in all, so fewer and better ones reach the agent.
+- A lesson cannot change approvals, tiers, protected files or the factory's rules. Put standing rules in `AGENTS.md`.
+
 ## Pin the actions to commit SHAs
 
 The generated workflow references three actions by tag, which can move. Pin them with commit SHAs by giving the installer a pins file. Look the SHAs up yourself (the installer cannot fabricate them) and create `actions.pins.json` in the factory repo (or anywhere outside the client repo):

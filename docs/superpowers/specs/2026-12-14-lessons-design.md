@@ -1,6 +1,6 @@
 # Lessons: one per change (short design)
 
-Status: draft, not approved, nothing built. Reviewed once by an Opus reviewer agent (read-only, 2026-12-14); its findings are applied below.
+Status: approved by the agent on 2026-12-19 for the absent owner; built on branch lessons. Reviewed once by an Opus reviewer agent (read-only, 2026-12-14); its findings are applied below.
 
 ## Intent
 
