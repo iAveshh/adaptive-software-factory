@@ -40,7 +40,7 @@ How to record: write only what you observed, with the date and the plan it ran o
 | `parent =` search works on a team-managed project | | | |
 | `parent =` search on a company-managed project | a company-managed project | | |
 | A ticket moved to another project: the "moved" stop | | | |
-| A dispatched key of another project is refused by resolve | | Free (trial runs are agent-free) | Pass, 2026-12-19, run 50548948077: `SAM1-1` is not treated as a Jira change; resolve found no branch `factory/SAM1-1` (notice), set FACTORY_SKIP, no Jira call, nothing posted |
+| A dispatched key of another project is refused by resolve | | new-site trial (license API: PAID) | Pass, 2026-12-19, run 50548948077: `SAM1-1` is not treated as a Jira change; resolve found no branch `factory/SAM1-1` (notice), set FACTORY_SKIP, no Jira call, nothing posted |
 | A parent in another project is not read | two projects | | |
 | Rate limit (record only if a 429 is seen) | | | |
 
