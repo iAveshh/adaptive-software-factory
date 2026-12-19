@@ -10,7 +10,7 @@ This page is the overview. Where it and a detailed document disagree, trust the 
 
 - **What:** a delivery pipeline that is installed into a client's GitHub repository. A person writes a ticket. An AI agent writes the spec, the plan, the code and the checks. People approve the steps that matter. The workflow tests and deploys.
 - **Where it stands:** Phase 1 is built and works on real GitHub with Claude Code. In the last trial (2026-12-18 to 19), four tickets went from ticket to merge with the agent running in GitHub Actions. No client uses it yet.
-- **What is next:** nothing is half-built on `main`. The next feature that can move is Jira tickets; the owner approved its design on 2026-12-19 and its plan is written; batches 1 and 2 of 3 are built (factory PR 4) and wait for review (section 6).
+- **What is next:** Jira tickets are partly built on `main`: the owner approved the design on 2026-12-19 and batches 1 and 2 of 3 are merged into `main` (factory PR 4, 2026-12-19); batch 3 is next (section 6).
 - **Biggest limits:** Copilot has never run against the real service (no licence). The generated workflow is close to GitHub's size limit. Phases 2 and 3 are not started.
 
 ## 2. What we are building, and why
@@ -106,13 +106,13 @@ Keep these three levels apart. Never describe the second as the first.
 | **Tested offline only** (against stand-ins for GitHub and the agent) | retries after a lost connection; the second deploy job that ends quietly; the early-failure comment; the "browser checks did not run" line; the corrected fix reply; the note that the AI review was overridden; `pre-deploy` at verify **with "dismiss stale approvals" on**; the Jira id requirement; a few smaller fixes listed under "Open defects" in `docs/status.md` |
 | **Never run for real** | Copilot with any sign-in; Claude Code with a licence in CI past the spec stage; Claude Code through OpenRouter past the early stages; any client's repository |
 
-Last test results for this code: main suite 1983 of 1983, types clean (on `main`, 2026-12-19). Pipeline file 103 of 103, run just before the merge on the same source.
+Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged): main suite 2081 passed and 1 skipped, types clean, run as a non-root user on the Jira branch with PR 3 merged in (the commit PR 4 merged); factory CI green on that commit, main suite and all four pipeline shards. PR 5 changed docs only.
 
 ## 6. What is pending
 
 ### Waiting for the owner
 
-1. **Jira: review batches 1 and 2.** The design is approved (2026-12-19), its plan is `docs/superpowers/plans/2026-12-19-jira-tickets.md`, and the workflow shrink (PR 2) is merged. Batches 1 and 2 (tasks 1 to 11) are built on branch `claude/project-thread-4nkcui` (factory PR 4), reviewed by Fable 5.2, and wait for the owner's review; batch 3 follows. The owner's rulings: Jira Cloud only; only a GitHub person's dispatch starts a run for now; comments and a link, no status moves; GitHub issues still start changes; any Jira Cloud plan, tested on a Free site. The design `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` records them ("Owner rulings", "Any Jira Cloud plan"). A Jira Cloud Free site is needed for the real-site checks.
+1. **Jira batch 3: merge trial PR 71, then the real-site run.** Batches 1 and 2 are merged (factory PR 4). Batch 3 (parents and blockers, status app, the `JIRA_EMAIL` secret, runbook `acceptance/jira.md`) is factory PR 7, reviewed by Fable 5.2, CI green, waiting for the owner. The owner's site `aveshmishra123.atlassian.net` has test tickets KAN-4 to KAN-8 and the trial repository has the secrets `JIRA_API_TOKEN` and `JIRA_EMAIL`. Trial PR 71 (Jira on for KAN plus the batch 3 install) cannot merge: the goshujin rule needs an approving review, the owner is the only writer, and the rule applies to admins. The owner lifts "Do not allow bypassing" for the merge, or adds a second code owner. Then the no-agent rows of `acceptance/jira.md` run at no cost; the agent rows need the owner's OK (about 3 to 4 USD). Rulings: Jira Cloud only; only a GitHub person's dispatch starts a run for now; comments and a link, no status moves; GitHub issues still start changes; any Jira Cloud plan, tested on a Free site (design, "Owner rulings").
 2. **The stored API key** (`ANTHROPIC_API_KEY`) on the trial repository: delete it or keep it. Nothing uses it now.
 3. **The trial repository:** keep it or not. It is public.
 4. **A Copilot licence,** needed for every Copilot test (`acceptance/phase1b.md`).
@@ -148,11 +148,15 @@ The status app has not been tried in Claude Desktop chat or VS Code. The full li
 
 A production alert that opens a ticket; deploys after merge behind feature flags; Phases 2 and 3.
 
+### Proposed, not yet approved
+
+A benchmark against comparable systems (2026-12-19) found the factory strong on control and weak on proof of quality. Three of its recommendations and two smaller points found in the code are in the plan under "Next: proof of quality" (Q1 to Q5): a fixed set of test tickets with hidden checks, test-integrity facts, the client's CI inside the loop, a permission check on the label that starts a run, and the missing Copilot run limits. None is designed or approved. The full write-up is linked there.
+
 ### Suggested order
 
 1. Correct `README.md` (small).
-2. Review and merge Jira batches 1 and 2 (PR 4).
-3. Build Jira batch 3.
+2. Build Jira batch 3 (batches 1 and 2 merged, PR 4).
+3. Decide which proposed quality items (Q1 to Q5) to design.
 4. The "before a first client" list, when a client is in sight.
 5. Design Phase 2 as its own project.
 

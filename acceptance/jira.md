@@ -18,6 +18,14 @@ How to record: write only what you observed, with the date and the plan it ran o
 4. `factory install` from this build, a pull request, and the owner merges it (one person cannot approve their own factory update there).
 5. Each test ticket uses `.factory/jira-ticket-template.md` and the label `factory`.
 
+## Set-up as done (2026-12-19)
+
+- Project: the existing team-managed project `KAN` (it held only Jira's three sample tickets, KAN-1 to KAN-3, with no `factory` label).
+- Secrets `JIRA_API_TOKEN` and `JIRA_EMAIL` set by the owner on the trial repository (not readable from here; the health row confirms them).
+- Test tickets, all labelled `factory`, made through the owner's browser session: KAN-4 (no required headings), KAN-5 (blocker, To Do), KAN-6 (is blocked by KAN-5), KAN-7 (Epic) with child KAN-8. KAN-1 serves as the unmarked ticket; a `SAM1-1` dispatch serves as another project's key.
+- Seen: creating a Blocks link through `POST /rest/api/3/issueLink` with `inwardIssue: A, outwardIssue: B` made A **block** B (A's own links then list B as `outwardIssue`). The factory reads blockers from the ticket's own `inwardIssue` entries, which is what Jira's UI shows as "is blocked by". The link was remade the other way round; `GET` on KAN-6 then shows `is blocked by KAN-5`.
+- Trial PR 71 (Jira block plus the install from factory PR 7, reviewed by Fable 5.2) waits for the owner's merge.
+
 ## Rows with no agent (no API cost)
 
 | Check | Needs | Plan it ran on | Result |
