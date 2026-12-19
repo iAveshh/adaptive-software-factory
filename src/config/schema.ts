@@ -15,6 +15,13 @@ export interface AgentEntry {
   secret?: string;
 }
 
+/** A Jira Cloud site host: the Jira token is sent to this host (or to api.atlassian.com) and nowhere else. */
+export const JIRA_SITE_RE = /^[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net$/;
+/** The repository secret that holds the Jira API token (jira.tickets). */
+export const JIRA_SECRET = 'JIRA_API_TOKEN';
+/** The Jira issue link type whose inward links block a ticket, when jira.blocksLinkType is not set. */
+export const JIRA_BLOCKS_DEFAULT = 'Blocks';
+
 /** What a config that still names OpenCode is told (docs/decisions.md, 2026-12-16). */
 export const OPENCODE_REMOVED = 'OpenCode support was removed (2026-12-16); use claude-code or copilot';
 /** The removal message for an `opencode` value; otherwise zod's own message (or `fallback`). */
@@ -181,8 +188,22 @@ export const factoryConfigSchema = z.strictObject({
    */
   branchUpdate: z.strictObject({ auto: z.boolean().default(true) }).prefault({}),
   thirdParty: z.array(thirdPartyEntry).default([]),
-  /** Optional Jira: when set, specs, pull requests and tickets carry an id of this project. */
-  jira: z.strictObject({ projectKey: z.string().regex(/^[A-Z][A-Z0-9_]{1,9}$/, 'must be a Jira project key such as ABC (capitals, digits or _, 2 to 10 characters)') }).optional(),
+  /**
+   * Optional Jira: when set, specs, pull requests and tickets carry an id of this project. With `tickets: true` a Jira
+   * Cloud ticket of this project starts a change by its key (docs/superpowers/specs/2026-12-19-jira-tickets-design.md).
+   * The new fields have no defaults, so a config with only `projectKey` parses exactly as before.
+   */
+  jira: z
+    .strictObject({
+      projectKey: z.string().regex(/^[A-Z][A-Z0-9_]{1,9}$/, 'must be a Jira project key such as ABC (capitals, digits or _, 2 to 10 characters)'),
+      tickets: z.boolean().optional(),
+      site: z.string().regex(JIRA_SITE_RE, 'must be a Jira Cloud host such as acme.atlassian.net (no https://, no path)').optional(),
+      cloudId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'must be a Jira Cloud id (a UUID)').optional(),
+      email: z.string().regex(/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{1,63}$/, 'must be the e-mail address of the Jira account the factory uses').optional(),
+      people: z.record(z.string().regex(/^[A-Za-z0-9:_-]{1,128}$/, 'must be a Jira account id'), z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/, 'must be a GitHub login')).optional(),
+      blocksLinkType: z.string().regex(/^[^\u0000-\u001f\u007f]{1,60}$/, 'must be the name of a Jira issue link type, 1 to 60 characters').optional(),
+    })
+    .optional(),
   /**
    * The AI pull-request reviewer. Off by default. Values that validate-config checks (ready host, empty check, timeout)
    * are accepted here and reported by validateConfigProblems so the message names the field.
@@ -215,6 +236,13 @@ export const factoryConfigSchema = z.strictObject({
   c.localHarnesses.forEach((h, i) => {
     if (c.localHarnesses.indexOf(h) !== i) issue(['localHarnesses', i], `${h} is listed twice`);
   });
+  if (c.jira?.tickets === true) {
+    const j = c.jira;
+    if (j.projectKey === 'ISSUE') issue(['jira', 'projectKey'], 'the project key ISSUE cannot be used with jira.tickets: its keys would collide with issue-<n> change ids');
+    if (j.email === undefined) issue(['jira', 'email'], 'jira.email is required when jira.tickets is true');
+    if ((j.site === undefined) === (j.cloudId === undefined)) issue(['jira'], 'set exactly one of jira.site and jira.cloudId when jira.tickets is true');
+  }
+  if (c.deploy.secrets.includes(JIRA_SECRET)) issue(['deploy', 'secrets'], `deploy.secrets may not include ${JIRA_SECRET}: the deploy command never sees the Jira token`);
   if (c.agents === undefined) {
     if (c.harness === undefined) issue(['harness'], 'set either harness or agents');
     if (c.harness === 'copilot' && c.harnessVersion === undefined) {
@@ -253,6 +281,7 @@ export const factoryConfigSchema = z.strictObject({
   if (a.secret !== undefined && OTHER_SIGN_IN_SECRETS.includes(a.secret)) {
     at('secret', `${a.secret} is the secret of another sign-in; store the endpoint key under its own name such as LLM_API_KEY`);
   }
+  if (a.secret === JIRA_SECRET) at('secret', `${JIRA_SECRET} is the Jira token of the trusted ticket step; the agent never sees it`);
   keepOutOfDeploy(a);
 }).transform((c) => {
   // The refinement above guarantees that exactly one form is present, and a harness in agents or localHarnesses.

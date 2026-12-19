@@ -20,6 +20,7 @@ import { STAGES, type Stage } from '../gates/gates.js';
 import { parse, parsePr, required, UsageError } from './context.js';
 import { parseFacts } from './stage.js';
 import { spawnRunner } from './runner.js';
+import { issueNumberOf } from '../change-id.js';
 
 function client(repo: string): GhCliClient {
   try {
@@ -58,10 +59,10 @@ export async function commandPending(argv: string[]): Promise<number> {
   const facts = parseFacts(required(v, 'facts'));
   const log = readFileSync(required(v, 'log'), 'utf8');
   const out = required(v, 'out');
-  const issue = /^issue-([1-9][0-9]*)$/.exec(changeId);
+  const issueNo = issueNumberOf(changeId);
   // --local: a factory:local change; CI only says once that the member's factory run answers the command (b3).
   const local = v['local'] === true ? { mention: (typeof v['mention'] === 'string' ? v['mention'] : '').split(' ').filter(Boolean) } : undefined;
-  const r = await pendingCommand(gh, { pr, issue: issue === null ? null : Number(issue[1]), changeId, stage, facts, log, ...(local === undefined ? {} : { local }), ...(blocked === undefined ? {} : { blocked }) });
+  const r = await pendingCommand(gh, { pr, issue: issueNo, changeId, stage, facts, log, ...(local === undefined ? {} : { local }), ...(blocked === undefined ? {} : { blocked }) });
   if (r.feedback !== undefined) writeFileSync(join(out, 'feedback.md'), r.feedback, { mode: 0o600 });
   if (r.findings !== undefined) writeFileSync(join(out, 'human-findings.json'), r.findings, { mode: 0o600 });
   if (r.threads !== undefined) writeFileSync(join(out, 'threads.json'), JSON.stringify(r.threads), { mode: 0o600 });

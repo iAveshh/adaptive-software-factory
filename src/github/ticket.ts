@@ -79,7 +79,29 @@ export interface TicketSnapshot {
   sig: string;
   /** The parent issue in this repository, when the ticket has one (M8). */
   parent?: SnapshotParent;
+  /** A Jira ticket's key (`number` is then its number part). Not part of the signature. */
+  key?: string;
+  /** Jira: the login whose dispatch started the change (permission-checked), kept in ticket.md for later runs. Not signed. */
+  startedBy?: string;
 }
+
+/** The "Started by" line of a ticket.md record (the head above "Title:"), or null. */
+export function recordStartedBy(record: string | null): string | null {
+  if (record === null) return null;
+  const lines = record.split('\n');
+  const t = lines.findIndex((l) => l.startsWith('Title: '));
+  for (const l of lines.slice(0, t < 0 ? 0 : t)) {
+    const m = /^Started by: ([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))$/.exec(l);
+    if (m) return m[1]!;
+  }
+  return null;
+}
+
+/** A Jira key as the snapshot carries it (the project key rule of the config, a number without a leading zero). */
+const SNAPSHOT_KEY_RE = /^[A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,9}$/;
+
+/** How the factory's own text names the ticket: `#12` for an issue, the key for a Jira ticket. */
+export const ticketName = (s: Pick<TicketSnapshot, 'number' | 'key'>): string => (s.key === undefined ? `#${s.number}` : s.key);
 
 export function snapshotOf(i: IssueInfo, parent: RelIssue | null = null): TicketSnapshot {
   const p = parent !== null && parent.sameRepo ? { number: parent.number, title: parent.title, body: parent.body } : null;
@@ -95,7 +117,9 @@ export function parseSnapshot(text: string): TicketSnapshot | null {
     return null;
   }
   if (typeof o !== 'object' || o === null) return null;
-  const { number, title, body, author, updatedAt, sig, parent } = o;
+  const { number, title, body, author, updatedAt, sig, parent, key, startedBy } = o;
+  if (startedBy !== undefined && (typeof startedBy !== 'string' || !LOGIN_RE.test(startedBy))) return null;
+  if (key !== undefined && (typeof key !== 'string' || !SNAPSHOT_KEY_RE.test(key) || Number(key.slice(key.lastIndexOf('-') + 1)) !== number)) return null;
   if (typeof number !== 'number' || !Number.isSafeInteger(number) || number <= 0) return null;
   if (typeof title !== 'string' || typeof body !== 'string' || typeof author !== 'string' || typeof updatedAt !== 'string' || typeof sig !== 'string') return null;
   let p: SnapshotParent | null = null;
@@ -105,7 +129,7 @@ export function parseSnapshot(text: string): TicketSnapshot | null {
     p = { number: q['number'], title: q['title'], body: q['body'] };
   }
   if (Number.isNaN(Date.parse(updatedAt)) || sig !== ticketSig(title, body, p)) return null;
-  return { number, title, body, author, updatedAt, sig, ...(p === null ? {} : { parent: p }) };
+  return { number, title, body, author, updatedAt, sig, ...(p === null ? {} : { parent: p }), ...(key === undefined ? {} : { key: key as string }), ...(startedBy === undefined ? {} : { startedBy: startedBy as string }) };
 }
 
 /**
@@ -116,10 +140,12 @@ export function snapshotRecord(s: TicketSnapshot): string {
   return [
     TICKET_HEADER,
     '',
-    `Snapshot of issue #${s.number} taken by the factory (issue updated ${s.updatedAt}).`,
+    s.key === undefined ? `Snapshot of issue #${s.number} taken by the factory (issue updated ${s.updatedAt}).` : `Snapshot of Jira ticket ${s.key} taken by the factory (ticket updated ${s.updatedAt}).`,
     `Signature (sha256 of title and body): ${s.sig}`,
     `Title sha256: ${sha(lf(s.title))}`,
     `Body sha256: ${sha(lf(s.body))}`,
+    // Before the parent line: recordHasParent reads the line two above "Title:".
+    ...(s.startedBy === undefined ? [] : [`Started by: ${s.startedBy}`]),
     ...(s.parent === undefined ? [] : [`Parent sha256: ${sha(`${lf(s.parent.title)}\n${lf(s.parent.body)}`)}`]),
     '',
     `Title: ${s.title}`,
@@ -168,7 +194,7 @@ export const recordHasParent = (record: string | null): boolean => {
 export function changedComment(live: TicketSnapshot, summary: string, planned: boolean): string {
   return [
     `<!-- factory:ticket-changed ${live.sig} -->`,
-    `The ticket #${live.number} changed after the spec was drafted: ${summary} (issue updated ${live.updatedAt}). The factory recorded the new ticket in ticket.md.`,
+    `The ticket ${ticketName(live)} changed after the spec was drafted: ${summary} (${live.key === undefined ? 'issue' : 'ticket'} updated ${live.updatedAt}). The factory recorded the new ticket in ticket.md.`,
     'Any spec approval given before this comment no longer counts. A person with write access reads the change and approves the spec again: remove the label factory:spec-approved and add it again (or edit the spec first).',
     ...(planned ? ['Re-approving means the spec, the plan and the code built so far still fit the edited ticket; the factory does not redo them.'] : []),
   ].join('\n');

@@ -1,3 +1,4 @@
+import { isJiraChange } from '../change-id.js';
 /** The documentation standard: a pure check that a spec or pull-request description has the required sections. */
 
 export type DocKind = 'spec' | 'pr';
@@ -78,7 +79,16 @@ export function specTitle(text: string): { title: string; jiraId: string | null 
 }
 
 /** Problems with a spec or pr.md (empty when it is well-formed). */
-export function checkDocument(kind: DocKind, text: string, opts: { jiraKey?: string } = {}): string[] {
+/**
+ * The checker's Jira options for a change: the project key, and for a Jira change (its id is a Jira key of the project)
+ * that exact id, which the spec title must then carry (only with jira.tickets on: `tickets`).
+ */
+export function docOpts(jiraKey: string | undefined, changeId: string, tickets = false): { jiraKey?: string; jiraId?: string } {
+  if (jiraKey === undefined) return {};
+  return tickets && isJiraChange(changeId, jiraKey) ? { jiraKey, jiraId: changeId } : { jiraKey };
+}
+
+export function checkDocument(kind: DocKind, text: string, opts: { jiraKey?: string; jiraId?: string } = {}): string[] {
   const required = kind === 'spec' ? SPEC_HEADINGS : PR_HEADINGS;
   const { title, sections } = parse(text);
   const problems: string[] = [];
@@ -86,6 +96,10 @@ export function checkDocument(kind: DocKind, text: string, opts: { jiraKey?: str
   else if (kind === 'spec' && opts.jiraKey !== undefined) {
     const id = new RegExp(`(?:^|[\\s(,])${opts.jiraKey}-[1-9][0-9]*(?=$|[\\s),])`);
     if (!id.test(title)) problems.push(`spec title needs a Jira id like ${opts.jiraKey}-123`);
+    else if (opts.jiraId !== undefined) {
+      const ids = [...title.matchAll(new RegExp(`(?:^|[\\s(,])(${opts.jiraKey}-[1-9][0-9]*)(?=$|[\\s),])`, 'g'))].map((m) => m[1]);
+      if (ids.some((x) => x !== opts.jiraId)) problems.push(`spec title must carry the Jira id of this change, ${opts.jiraId}, and no other`);
+    }
   }
   const seen = new Set<string>();
   for (const s of sections) {
