@@ -1389,9 +1389,9 @@ describe('AI review in the workflow', () => {
     // CI agent trial 2026-12-18: fgit tries a fetch or ls-remote that fails on the network three times.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', 'b0984950eafb2b7341f000dcba0a5b87c409496288bd5b4c01223c087d92e9e4'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '740da09aa80b393ab54b25d7872f3c12f998145e7d977333ee8e2e9e02157084'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '6734658efa85093792b0936e79fd199791fe06e62990ee5f864954f6c0a9f89e'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '0d81f3bf1b23f26faf0934d9277ac568f2008861a7ebb04d67ade75d7b970f8d'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '5a3ac44dd9b0199003c5631d27437f6ba25b31eb102bba6f43df0065b05f6544'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '97fe923e47692ea5daf1d3b149d97381b7269f0689ea1eef6b5a4772e790cedd'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

@@ -1947,7 +1947,7 @@ revoke_approvals() {
   for l in factory:spec-approved factory:plan-approved factory:deploy-approved; do
     gh pr edit "$PR" --remove-label "$l" > /dev/null 2>&1 && continue
     # With deploy.approval: environment the repository need not have factory:deploy-approved, and removing an unknown
-    # label is an error (UNVERIFIED(cc-unknown-label)). Nothing is left to remove when the pull request's labels can be
+    # label is an error (seen: acceptance/phase1-results.md 0.xxi). Nothing is left to remove when the pull request's labels can be
     # read and do not include it; a label it carries, or an unreadable list, is a failed removal.
     if [ "$l" = factory:deploy-approved ] && labels="$(gh pr view "$PR" --json labels --jq '.labels[].name')" && ! grep -qxF "$l" <<< "$labels"; then
       continue
@@ -2087,7 +2087,10 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
     return 1
   fi
   # Verify runs for code that is not verified yet: an earlier pre-deploy record was about other code (checkpoint drop).
-  if [ "$stage" = verify ] && [ -f "$EV/checkpoints.json" ]; then tcli checkpoint drop --change "$ID" --id pre-deploy --config "$FACTORY_CONFIG" > /dev/null || return 1; fi
+  if [ "$stage" = verify ] && [ -e "$EV/checkpoints.json" ] && ! tcli checkpoint drop --change "$ID" --id pre-deploy --config "$FACTORY_CONFIG" > /dev/null; then
+    comment "Factory stopped: $EV/checkpoints.json on factory/$ID cannot be read as a list of checkpoints (it was changed by hand or by the agent). The agent was not run. Restore the file from an earlier commit of the branch, or delete it, and comment /factory."
+    return 1
+  fi
   guard_before || return 1
   records_save || return 1
   work_open || return 1

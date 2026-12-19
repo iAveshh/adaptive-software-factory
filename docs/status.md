@@ -65,18 +65,14 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Family | Ids | Runbook step |
 |---|---|---|
 | Claude Code npm package name and pinned version | `cc-npm-pkg` | phase1 0.ii |
-| `--disallowedTools` separator; `Read(//proc/**)` blocking `/proc/self/environ` | `cc-disallowed-sep`, `cc-proc-deny` | phase1 0.iii, 0.iv |
-| `Bash(git show *--output*)` deny | `cc-output-deny` | phase1 0.iv |
 | `gh api --paginate --slurp` returns GraphQL pages as an array | `cc-graphql-slurp` | phase1 mapping table, `acceptance/ai-review.md` |
 | The reviewer's shell-operator deny rules match as intended | `cc-operator-deny` | phase1 mapping table, `acceptance/ai-review.md` |
 | The pinned Playwright (1.57.0) installs and runs on the runner | `cc-pw-version` | phase1 mapping table, `acceptance/ai-review.md` |
 | WebSockets are not covered by the browser route guard | `cc-pw-websocket` | phase1 mapping table, `acceptance/ai-review.md` |
-| Whether `Bash(git x -y *)` also matches the bare `git x` | `cc-bare-match` | phase1 0.xv |
-| Hook `timeout` units, `stop_hook_active` | `cc-hook-timeout` | phase1 0.viii |
 | `total_cost_usd` on a successful run | `cc-cost-field` | phase1 0.i |
 | Claude Code on an OpenRouter key | `cc-openrouter` | phase1 0.xvii |
 | Environment protection rules: response shape, readable with the job token (`deploy-gate`) | `cc-env-rules` | phase1 0.xix |
-| Also in Phase 1: JSON result shape, `ask` decision, headless slash commands, `/advisor`, `BASE_SHA` fetch by SHA, action SHA pins, `claude --version` format | (research file) | phase1 0.i-c, 0.v to 0.vii, 0.x to 0.xiv |
+| Also in Phase 1: the `advisor` tool in the `dontAsk` mode the factory uses; the install warning for unpinned actions | (research file) | phase1 0.v, 0.vii |
 | REST review `commit_id` and fetching a review commit by SHA (high-tier approval binding) | (`docs/workflow.md`, "Verified code") | phase1 0.xvi |
 | Which plans offer required reviewers on a private repository (observed once: HTTP 422 on a non-Enterprise account). UNVERIFIED(cc-env-plans): none on GitHub Free, Pro or Team | `cc-env-plans` | phase1 0.xx |
 | Copilot legend: everything the research marks unverified | `cp-legend` | phase1b 0.1 to 0.24 |
@@ -88,7 +84,6 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Copilot on another provider's key (bring your own key) | `cp-byok` | phase1b 0.23 |
 | Copilot billed to the organisation through the job token | `cp-org-token` | phase1b 0.24 |
 | the agent step's `env:` expression sees `FACTORY_LOCAL` set by an earlier step through `GITHUB_ENV` (no source tag; if not, local changes fail closed) | none | phase1 L7 |
-| `gh pr edit --remove-label` errors on an unknown label | `cc-unknown-label` | phase1 0.xxi |
 | Cursor CLI, hooks, everything | (none, no adapter) | not applicable, DEFERRED (owner decision) |
 
 ## Owner actions to complete acceptance

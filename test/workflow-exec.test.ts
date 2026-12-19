@@ -51,7 +51,7 @@ else if (a[0] === 'validate-config') console.log(a.includes('--baseline-tests') 
 else if (a[0] === 'ticket' && a[1] === 'snapshot' && !existsSync(flag('--from'))) process.exit(1);
 else if (a[0] === 'ticket' && a[1] === 'snapshot') writeFileSync('factory-evidence/' + flag('--change') + '/ticket.md', 'snapshot ' + flag('--sig') + '\\n');
 else if (a[0] === 'ticket' && a[1] === 'changed') console.log('<!-- factory:ticket-changed ' + flag('--sig') + ' -->\\nThe ticket changed.');
-else if ((a[0] === 'gate' || a[0] === 'update' || a[0] === 'pr-body') && process.env.REAL_CLI) {
+else if ((a[0] === 'gate' || a[0] === 'update' || a[0] === 'pr-body' || (a[0] === 'checkpoint' && a[1] === 'drop')) && process.env.REAL_CLI) {
   const { spawnSync } = await import('node:child_process');
   process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
 }
@@ -693,6 +693,15 @@ describe('executed workflow scripts', () => {
     expect(log).toMatch(new RegExp(`cli command done --repo o/r --pr 42 --kind fix --comment 78 --commit ${fixed} --changed yes --threads \\S+/threads\\.json`));
     expect(log).not.toContain('cli review replies');
     expect(log).not.toContain('cli review fix-noop');
+  });
+
+  it('a checkpoints.json that cannot be read stops a verify run before the agent, and the comment names the file', () => {
+    const broken = `${WITH_SPEC('', true)} && git switch -q factory/issue-1 && echo '{broken' > factory-evidence/issue-1/checkpoints.json && git add -A && git commit -qm broken && git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1`;
+    const s = scenario('cp-broken', 'fake', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { STUB_PR: '42', STAGES: 'verify', REAL_CLI: bundle, FACTORY_TICKET_SIG: '' }, { setup: broken });
+    expect(s.run('run')).not.toBe(0);
+    expect(logOf(s)).toContain('Factory stopped: factory-evidence/issue-1/checkpoints.json on factory/issue-1 cannot be read');
+    expect(logOf(s)).not.toContain('AGENT');
+    expect(logOf(s)).not.toContain('Factory run failed; see workflow logs.');
   });
 
   it('(WGB4) with the AI reviewer on, a human fix records no builder replies and no empty-fix mark (M5)', () => {

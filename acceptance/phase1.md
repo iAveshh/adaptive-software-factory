@@ -66,11 +66,11 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | UNVERIFIED item | Source | Step | Result |
 |---|---|---|---|
 | npm package name/version | ids `cc-npm-pkg`; `src/harness/claude-code.ts:8`, `docs/harness-research/claude-code.md:192`, `docs/workflow.md:23` | 0.ii | |
-| `--disallowedTools` separator | ids `cc-disallowed-sep`; `src/harness/claude-code.ts:40`, `docs/harness-research/claude-code.md:165` | 0.iii-1..3 | |
-| `Read(//proc/**)` deny; `git show --output` deny | ids `cc-proc-deny`, `cc-output-deny`; `src/harness/claude-code.ts:53`, `docs/harness-research/claude-code.md:166`, `docs/workflow.md:71` | 0.iv-a1..b2 | |
+| `--disallowedTools` separator | ids cc-disallowed-sep; `src/harness/claude-code.ts:40`, `docs/harness-research/claude-code.md:165` | 0.iii-1..3 | resolved 2026-12-19 |
+| `Read(//proc/**)` deny; `git show --output` deny | ids cc-proc-deny, cc-output-deny; `src/harness/claude-code.ts:53`, `docs/harness-research/claude-code.md:166`, `docs/workflow.md:71` | 0.iv-a1..b2 | resolved 2026-12-19 |
 | `total_cost_usd` on success | ids `cc-cost-field`; `src/evidence/cost.ts:1` | 0.i, 0.i-b | |
 | full JSON object shape | `docs/harness-research/claude-code.md:36,163` | 0.i-c | |
-| hook `timeout` units; `stop_hook_active` | ids `cc-hook-timeout`; `src/harness/claude-code.ts:100`, `docs/harness-research/claude-code.md:167,189,191` | 0.viii | |
+| hook `timeout` units; `stop_hook_active` | ids cc-hook-timeout; `src/harness/claude-code.ts:100`, `docs/harness-research/claude-code.md:167,189,191` | 0.viii | resolved 2026-12-19 |
 | `Bash(git push origin HEAD)` exact match | `docs/harness-research/claude-code.md:168` | 0.ix | |
 | `claude --version` output string | `docs/harness-research/claude-code.md:153,164` | 0.x | |
 | `permissionDecision` `ask` | `docs/harness-research/claude-code.md:126,161` | 0.xi | |
@@ -79,7 +79,7 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | Reviewer deny rules for shell operators match as intended; a newline cannot be denied | ids `cc-operator-deny`; `src/harness/claude-code.ts:130` | `acceptance/ai-review.md`, "Unverified assumptions to settle" | |
 | The pinned Playwright release (1.57.0) installs and runs on the runner | ids `cc-pw-version`; `src/ci/script.ts:392` | `acceptance/ai-review.md`, "Unverified assumptions to settle" | |
 | WebSocket connections are not covered by the page route guard | ids `cc-pw-websocket`; `src/review/http.ts:164` | `acceptance/ai-review.md`, "The app and the browser" | |
-| `Bash(git x -y *)` deny also matches the bare command `git x` (breadth of the parity denies) | ids `cc-bare-match`; `src/harness/claude-code.ts` (DENIED) | 0.xv-1..3 | |
+| `Bash(git x -y *)` deny also matches the bare command `git x` (breadth of the parity denies) | ids cc-bare-match; `src/harness/claude-code.ts` (DENIED) | 0.xv-1..3 | resolved 2026-12-19 |
 | status summary of every UNVERIFIED family | `docs/status.md` | all of step 0 (and phase1b step 0) | n/a |
 | legend (items marked UNVERIFIED) | `docs/harness-research/claude-code.md:4` | all of step 0 | n/a |
 | `extraKnownMarketplaces` shape | `docs/harness-research/claude-code.md:90,160` | 0.xii | |
@@ -90,7 +90,7 @@ Fill the Result column here, or in the results file; the owner must leave no row
 | which plans offer required reviewers on a private repository | ids `cc-env-plans`; `src/config/schema.ts` (`deploy.approval`), `docs/onboarding.md` ("Deploy approval"), `docs/workflow.md`, `docs/status.md` | 0.xx | |
 | REST review `commit_id` field (`gh api repos/<repo>/pulls/<n>/reviews --paginate --slurp`) and fetching a review commit by SHA | `src/github/client.ts` (`reviews`), `docs/workflow.md` ("Verified code", point 4) | 0.xvi | |
 | OpenRouter sign-in variables for Claude Code | ids `cc-openrouter`; `src/harness/claude-code.ts` (ciAuth) | 0.xvii | |
-| `gh pr edit --remove-label` errors on a label the repository does not have | ids `cc-unknown-label`; `src/ci/script.ts` (`revoke_approvals`) | 0.xxi | |
+| `gh pr edit --remove-label` errors on a label the repository does not have | ids cc-unknown-label; `src/ci/script.ts` (`revoke_approvals`) | 0.xxi | resolved 2026-12-19 |
 | the agent step's `env:` expression sees `FACTORY_LOCAL` set by an earlier step through `GITHUB_ENV` (no source tag; docs only) | `docs/status.md`, `docs/workflow.md` ("Local runs"), `src/ci/workflow.ts` | L7 | |
 
 Tag convention: every `UNVERIFIED` in `src/**/*.ts` is written `UNVERIFIED(<id>[, <id>])`; each id must appear in a row of this table (claude ids `cc-*`) or of the Phase 1b table (copilot ids `cp-*`). `test/acceptance-runbook.test.ts` enforces it, so a new unverified assumption cannot be added to the code without a runbook row.

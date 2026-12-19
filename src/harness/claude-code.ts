@@ -52,8 +52,8 @@ const BASE_ALLOWED = [
  * Deny rules, VERIFIED syntax (https://code.claude.com/docs/en/permissions.md and cli-reference.md, retrieved
  * 2026-12-09): gitignore-style paths; an `Edit(...)` deny applies to all built-in file-editing tools (Write,
  * NotebookEdit); deny is evaluated before allow; `./path` is relative to the cwd, `~/` the home dir, `//abs` absolute.
- * UNVERIFIED(cc-disallowed-sep, cc-proc-deny): the separator for --disallowedTools (the docs show space-separated quoted rules; we emit ONE
- * comma-joined element, consistent with --allowedTools), and whether `Read(//proc/**)` blocks /proc/self/environ.
+ * Checked on 2.1.319 (2026-12-19, acceptance/phase1-results.md 0.iii, 0.iv): one comma-joined --disallowedTools element
+ * denies every rule in it, and `Read(//proc/**)` denies reads under /proc.
  * Bash writes (redirections, tee, sed) are only partly covered by Edit rules, so the workflow's protected-path guard
  * remains the backstop.
  */
@@ -65,11 +65,11 @@ const DENIED = [
   'Edit(~/.config/gh/**)', 'Edit(~/.config/npm/**)', 'Edit(~/.bashrc)', 'Edit(~/.profile)', 'Edit(~/.bash_profile)', 'Edit(~/.zshrc)',
   'Read(~/.ssh/**)', 'Read(~/.config/gh/**)', 'Read(//proc/**)',
   // `git show/diff/log --output=<path>` writes arbitrary files past the Edit rules. A mid-pattern `*` in a Bash rule
-  // is documented; that this blocks the flag is UNVERIFIED(cc-output-deny). The workflow guard is the backstop.
+  // is documented; it blocked `git show --output` on 2.1.319 (0.iv). The workflow guard is the backstop.
   'Bash(git show *--output*)', 'Bash(git diff *--output*)', 'Bash(git log *--output*)',
   // Parity with the Copilot deny list: history rewriting, branch deletion/renaming and branch creation. Deny is
   // evaluated before allow, so these do not conflict with the `Bash(git branch *)`, `git commit *`, `git checkout *`
-  // and `git switch *` allow entries. Whether `Bash(git x -y *)` also matches the bare command is UNVERIFIED(cc-bare-match).
+  // and `git switch *` allow entries. `Bash(git x -y *)` also matches the bare command (0.xv, --amend on 2.1.319).
   'Bash(git branch -D *)', 'Bash(git branch -d *)', 'Bash(git branch -m *)', 'Bash(git branch --delete *)',
   'Bash(git commit --amend *)', 'Bash(git checkout -- *)', 'Bash(git push --delete *)',
   'Bash(git switch -c *)', 'Bash(git checkout -b *)', 'Bash(git switch --create *)',
@@ -241,7 +241,7 @@ export const claudeCodeAdapter: HarnessAdapter = {
   installFiles(core, config) {
     const settings: Record<string, unknown> = {
       hooks: {
-        // Hook `timeout` units are undocumented in the research file (UNVERIFIED(cc-hook-timeout)), so it is omitted.
+        // No hook `timeout` (its unit is seconds: 0.viii on 2.1.319): the default is long enough for both.
         Stop: [{ hooks: [{ type: 'command', command: `${FACTORY_CLI} hook stop` }] }],
         PreToolUse: [
           {
