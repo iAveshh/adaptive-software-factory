@@ -229,7 +229,7 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
   });
 
   describe('(c) renderWorkflow security', () => {
-    const text = renderWorkflow(config, adapter);
+    const text = renderWorkflow(config, adapter, { inlinePrelude: true });
     const wf = parse(text) as Obj;
     const stepsOf = (job: string): Obj[] => wf['jobs'][job].steps;
     const runs = (): { where: string; run: string }[] =>

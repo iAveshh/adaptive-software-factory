@@ -313,7 +313,7 @@ describe('A2 render: stack commands become allow prefixes; metacharacters are re
     expect((none['jobs']['run'].steps as Record<string, any>[]).some((s) => s['id'] === 'deps')).toBe(false);
   });
   it('A5: deploy.secrets reach ONLY the trusted deploy step; the artifact step uploads the staged evidence (no secrets)', () => {
-    const wf = parseYaml(renderWorkflow(cfg({ testCommand: 'npm test' }), getAdapter('claude-code'))) as Record<string, any>;
+    const wf = parseYaml(renderWorkflow(cfg({ testCommand: 'npm test' }), getAdapter('claude-code'), { inlinePrelude: true })) as Record<string, any>;
     const text = JSON.stringify(wf);
     expect(text.match(/secrets\.DEPLOY_TOKEN/g)).toHaveLength(1);
     const deploy = (wf['jobs']['deploy'].steps as Record<string, any>[]).find((s) => s['id'] === 'deploy')!;

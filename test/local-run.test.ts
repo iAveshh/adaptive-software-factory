@@ -13,6 +13,7 @@ import { codeSig } from '../src/local/trusted-facts.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { loadConfig } from '../src/config/load.js';
 import { freshFixture } from './helpers/fresh-fixture.js';
+import { alive } from './helpers/process.js';
 
 const ID = 'issue-1';
 const BR = `factory/${ID}`;
@@ -809,7 +810,7 @@ sleep 30`);
     expect(s.remoteTip(BR)).toBeNull();
     const child = Number(readFileSync(join(s.dir, 'child'), 'utf8'));
     await new Promise((res) => setTimeout(res, 300));
-    expect(() => process.kill(child, 0)).toThrow();
+    expect(alive(child)).toBe(false);
   }, 60_000);
 
   it('does not run a local build twice before CI has tested it', async () => {
@@ -1288,14 +1289,14 @@ printf png > factory-work/e2e/review-e2e-1.png`;
     }, 60_000);
 
     it('ai-review: a failed install is one high finding, the app is not started, and its output is in the app log', async () => {
-      const s = scenario('ai-install-fail', `cp factory-work/e2e/app.log "$DIR/applog"\n${REVIEWER}`, { yaml: withInstall('vite') });
+      const s = scenario('ai-install-fail', `cp factory-work/e2e/app.log "$DIR/applog"\n${REVIEWER}`, { yaml: withInstall('factory-missing-tool') });
       await verifiedBranch(s);
       const calls: string[] = [];
       const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls));
       expect(r.code, r.err).toBe(0);
       expect(calls).toEqual([]);
       expect(findingsOf(s).map((f) => f.title)).toContain('The dependency install failed');
-      expect(readFileSync(join(s.dir, 'applog'), 'utf8')).toContain('vite: not found');
+      expect(readFileSync(join(s.dir, 'applog'), 'utf8')).toContain('factory-missing-tool: not found');
     }, 60_000);
 
     it('ai-review: an app port already in use is one high finding, and the reviewer sees the origin blocked', async () => {

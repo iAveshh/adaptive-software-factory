@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { checkAcceptance } from '../src/acceptance/check.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
+import { PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_PATH } from '../src/ci/script.js';
 import { loadConfig } from '../src/config/load.js';
 import { getAdapter } from '../src/harness/index.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
@@ -318,7 +319,8 @@ case "$FACTORY_STAGE" in
       printf '# Plan\\n\\nchanged after approval\\n' > "$T"
       $F evidence write --change "$ID" --name plan.md --from "$T" > /dev/null
     fi
-    if [ -n "\${AGENT_ADD_LABEL:-}" ]; then gh pr edit 5 --add-label factory:plan-approved; fi
+    # The stub gh by its path: the agent's PATH puts system directories first, where a real gh may be installed.
+    if [ -n "\${AGENT_ADD_LABEL:-}" ]; then "$GH_STUB" pr edit 5 --add-label factory:plan-approved; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = symlink ]; then printf '# Plan\\n\\nswapped after approval\\n' > other-plan.md; rm "factory-evidence/$ID/plan.md"; ln -s ../../other-plan.md "factory-evidence/$ID/plan.md"; fi
     if [ "\${AGENT_SNEAK_PLAN:-}" = big ]; then { printf '# Plan\\n\\nswapped after approval\\n'; head -c 6000000 /dev/zero | tr '\\0' 'a'; } > "factory-evidence/$ID/plan.md"; fi
     case "\${AGENT_SNEAK_PLAN:-}" in regular*) printf '# Plan\\n\\nREGULAR swap after approval\\n' > "factory-evidence/$ID/plan.md" ;; esac
@@ -464,6 +466,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   mkdirSync(join(seed, '.factory'));
   mkdirSync(join(seed, '.claude'));
   copyFileSync(bundle, join(seed, '.factory/factory.mjs'));
+  writeFileSync(join(seed, PRELUDE_PATH), PRELUDE_CORE);
   writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
   const yaml = opts.noAgent ? factoryYaml(opts.deployApproval).replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]') : factoryYaml(opts.deployApproval);
   const yaml2 = opts.format ? yaml.replace('testCommand: npm test\n', 'testCommand: npm test\n  formatCommand: node fmt.js\n') : yaml;
@@ -544,7 +547,9 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
       const c = commit === undefined ? p.tip() : commit;
       p.setGh((s) => { s.reviews.push({ author: { login }, state, submittedAt: new Date().toISOString(), ...(c === null ? {} : { commit_id: c }) }); });
     },
-    job: (kind, event, extra = {}, mutate = (x: string) => x) => {
+    // A test that changes the harness script (fault injection) changes the shared prelude too: the step then carries the
+    // prelude itself, as with inlinePrelude, since a changed .factory/prelude.sh would no longer load.
+    job: (kind, event, extra = {}, mutate) => {
       p.n += 1;
       const ws = join(dir, `job${p.n}`);
       const rt = join(dir, `rt${p.n}`);
@@ -558,6 +563,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         ...process.env,
         // ubin: a user-writable directory ahead of everything else on the job PATH (like ~/.local/bin).
         PATH: `${ubin}:${bin}:${process.env['PATH']}`,
+        GH_STUB: join(bin, 'gh'),
         LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), AGENT_FILE: 'src/feature.js',
         TMPDIR: systemTmp, RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
@@ -629,7 +635,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         cur['GITHUB_PATH'] = stepPath;
         // The runner execs the step's shell directly (default `bash -e {0}`) on a script file.
         const file = join(rt, `step-${step['id']}.sh`);
-        writeFileSync(file, step['id'] === 'harness' ? mutate(step['run']) : step['run']);
+        writeFileSync(file, step['id'] === 'harness' && mutate !== undefined ? mutate((step['run'] as string).replace(PRELUDE_LOADER, () => PRELUDE_CORE)) : step['run']);
         const argv = String(step['shell'] ?? 'bash -e {0}').split(' ').map((x) => (x === '{0}' ? file : x));
         const r = spawnSync(argv[0]!, argv.slice(1), { cwd: ws, env: cur, encoding: 'utf8' });
         if (existsSync(stepEnv)) for (const l of readFileSync(stepEnv, 'utf8').split('\n')) { const i = l.indexOf('='); if (i > 0) envAcc[l.slice(0, i)] = l.slice(i + 1); }
@@ -1233,7 +1239,7 @@ describe('W3 deploy only the verified, reviewed code', { timeout: 600_000 }, () 
     // Since M-3 predeploy refuses first; the same check stays in deploy_tree_ok (restore and deploy steps) for a push
     // landing after predeploy.
     expect(d.out).toContain('protected paths on the remote tip differ from the default branch');
-    const steps = (parse(renderWorkflow(loadConfig(join(p.dir, 'seed', 'factory.yaml')), getAdapter('claude-code'))) as Obj)['jobs']['deploy'].steps as Obj[];
+    const steps = (parse(renderWorkflow(loadConfig(join(p.dir, 'seed', 'factory.yaml')), getAdapter('claude-code'), { inlinePrelude: true })) as Obj)['jobs']['deploy'].steps as Obj[];
     for (const id of ['restore', 'deploy']) expect(steps.find((x) => x['id'] === id)!['run']).toContain('if ! protected_as_default "$RTIP"; then');
   });
 
