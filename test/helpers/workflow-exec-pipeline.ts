@@ -660,7 +660,8 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   return p;
 }
 
-const ISSUE = { EVENT_NAME: 'issues', ISSUE_NUMBER: '1' };
+// alice, who added the label, has write access (S.perms).
+const ISSUE = { EVENT_NAME: 'issues', ISSUE_NUMBER: '1', SENDER_LOGIN: 'alice' };
 const LABELED = { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: 'factory/issue-1' };
 const COMMENT = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '5', COMMENT_ID: '777' };
 const EV = 'factory-evidence/issue-1';

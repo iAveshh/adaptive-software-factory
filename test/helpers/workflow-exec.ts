@@ -56,6 +56,8 @@ else if ((a[0] === 'gate' || a[0] === 'update' || a[0] === 'pr-body' || (a[0] ==
   const { spawnSync } = await import('node:child_process');
   process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
 }
+else if (a[0] === 'ticket' && a[1] === 'starter' && process.env.STARTER === 'fail') process.exit(3);
+else if (a[0] === 'ticket' && a[1] === 'starter') { if (process.env.STARTER === 'stop') { writeFileSync(flag('--out'), '<!-- factory:stopped -->\\nno write access'); console.log('stop'); } else console.log('go'); }
 else if (a[0] === 'ticket' && a[1] === 'guard' && process.env.GUARD === 'fail') process.exit(3);
 else if (a[0] === 'ticket' && a[1] === 'guard') { if (process.env.GUARD === 'stop') { writeFileSync(flag('--out'), '<!-- factory:stopped -->\\nalready delivered'); console.log('stop'); } else console.log('go'); }
 else if (a[0] === 'run-tests' && a.includes('--install')) process.exit(Number(process.env.INSTALL_EXIT ?? 0));
@@ -147,7 +149,7 @@ case "$*" in
   "api repos/"*"/reviews"*) echo '[[]]' ;;
   "api repos/"*"/events"*) echo '[[]]' ;;
   "api repos/"*"/comments"*) echo "\${COMMENTS_JSON:-[[]]}" ;;
-  "api repos/"*"/permission") echo '{"permission":"write"}' ;;
+  "api repos/"*"/permission") if [ "\${PERM:-}" = fail ]; then exit 1; fi; echo '{"permission":"'"\${PERM:-write}"'"}' ;;
   *".head.repo.full_name"*) if [ -n "\${GATE_FAIL:-}" ]; then exit 1; fi; echo "\${GATE_INFO-o/r factory/issue-1}" ;;
   "api repos/"*"/pulls?state=all"*) echo "\${JIRA_PRS:-0}" ;;
   "api repos/"*/pulls/[0-9]*) echo '{"user":{"login":"'"\${PR_AUTHOR:-someone}"'"}}' ;;
@@ -171,6 +173,8 @@ exit 0
     ANTHROPIC_API_KEY: 'agent-credential-for-tests', COPILOT_GITHUB_TOKEN: 'agent-credential-for-tests',
     ORIGIN_PATH: origin, DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
     EVENT_NAME: 'issues', ISSUE_NUMBER: '1', PR_NUMBER: '', PR_HEAD_REF: '', STUB_PR: '', FIXTURE,
+    // The person who added the label (the stub gh gives everyone write access unless PERM says otherwise).
+    SENDER_LOGIN: 'amy',
     // The ticket step's signature of the live ticket (a readable issue); no snapshot file unless a test writes one.
     FACTORY_TICKET_SIG: 'e'.repeat(64), FACTORY_TICKET_AT: '2026-01-02T00:00:00Z',
     ...extraEnv,

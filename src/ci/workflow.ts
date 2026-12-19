@@ -153,6 +153,8 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
         GH_TOKEN: '${{ github.token }}',
         ...(dispatch ? { DISPATCH_CHANGE: '${{ github.event.inputs.change }}' } : {}),
         GATE_CHANGE: '${{ needs.gate.outputs.change }}',
+        // Q4: the person who added the label; the CLI checks their role (never used in the shell's text).
+        SENDER_LOGIN: '${{ github.event.sender.login }}',
       },
       run: resolveScript(dispatch, jiraKey),
     },

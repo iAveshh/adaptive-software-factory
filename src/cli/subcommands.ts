@@ -39,6 +39,7 @@ export const SUBCOMMANDS = [
   'ticket snapshot',
   'ticket changed',
   'ticket guard',
+  'ticket starter',
   'gate',
   'command classify',
   'command pending',

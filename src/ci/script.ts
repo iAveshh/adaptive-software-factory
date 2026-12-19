@@ -423,9 +423,19 @@ fi
 # A re-labelled ticket (item 10): delivered (its evidence is on the default branch, or a pull request of this repository
 # from factory/<id> was merged) or its pull request was closed, with no open one: one comment, and no agent runs.
 if [ "$EVENT_NAME" = issues ]; then
+  G="$(mktemp -d "$RUNNER_TEMP/guard.XXXXXX")"
+  # Q4: only a person with write access starts a run with the label. Anything but go (a failed lookup, the CLI
+  # failing) stops here, before any branch or agent; the login is never put in this shell's text.
+  ST="$(${CLI} ticket starter --repo "$GITHUB_REPOSITORY" --login "\${SENDER_LOGIN:-}" --out "$G/s")" || ST=failed
+  if [ "$ST" != go ]; then
+    if [ "$ST" != stop ] || [ ! -s "$G/s" ]; then
+      printf '%s\n' '<!-- factory:stopped -->' 'Factory stopped: the \`factory\` label was added by someone, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.' > "$G/s"
+    fi
+    gh issue comment "$ISSUE_NUMBER" --body-file "$G/s" > /dev/null || echo "::warning::could not post the comment"
+    skip "the factory label on #$ISSUE_NUMBER was not added by a person with write access"
+  fi
   EVD=no
   if [ -n "$(git ls-tree -d --name-only "origin/$DEFAULT_BRANCH" -- "factory-evidence/$ID")" ]; then EVD=yes; fi
-  G="$(mktemp -d "$RUNNER_TEMP/guard.XXXXXX")"
   GR="$(${CLI} ticket guard --repo "$GITHUB_REPOSITORY" --issue "$ISSUE_NUMBER" --default-branch "$DEFAULT_BRANCH" --evidence-on-default "$EVD" --out "$G/c")" || GR=failed
   # The CLI failing does not let a ticket with evidence on the default branch run again (m7).
   if [ "$GR" = failed ] && [ "$EVD" = yes ]; then

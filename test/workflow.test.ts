@@ -1413,11 +1413,13 @@ describe('AI review in the workflow', () => {
     // CI agent trial 2026-12-18: fgit tries a fetch or ls-remote that fails on the network three times.
     // Workflow size (2026-12-19): the trusted steps load the shared prelude from .factory/prelude.sh by its sha256 instead of
     // carrying it (the config step checks the copy too), and its two reviewer-only parts are switched by FX_AI at run time.
+    // Q4 (2026-12-19): resolve checks that the person who added the factory label has write access (ticket starter,
+    // SENDER_LOGIN) before the re-labelled ticket guard.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '3615c9f241676d88f56b867c2f2359758e3e70eecb54ec4c658c069e7439a72e'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a32e7f70d162deed930eaa5260d30fca48b6a292dc4720466cbf93ff42179706'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '739308ce3a3ceb0ab6de679455a543449fe8cf87aa192617c126d7845efe2090'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '804c8893618c3df01522752fc86eb51aa747cb6f919c2ead454bff23f86888de'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '880131dbc55aa53a0eecc20019501b433bed54e987ac61db88359b7c681b0a6e'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'e892b31f687775443e47348464430569949d03337ff59828948d06dc0e4c4ef2'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

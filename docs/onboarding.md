@@ -18,6 +18,7 @@ Consultant-side procedure. `factory install` runs from the factory repo against 
    gh label create factory:deploy-approved --repo <owner>/<repo>   # only needed with deploy.approval: label
    gh label create factory:local --repo <owner>/<repo>   # only needed with localHarnesses
    ```
+   Who may add `factory`: a member with the triage role can file the ticket, but a person with write, maintain or admin access adds the `factory` label. A label added by anyone else stops the run with one comment and no agent runs (see "Who may start a run" in `docs/workflow.md`). A custom organisation role based on write is refused too.
 8. **Factory repo ready.** `npm ci && npm run bundle` (writes `dist/factory.mjs`), and `npm run check:third-party` passes. Registry entries older than 180 days fail the check and make `factory install` refuse: re-review the entries, then bump `reviewedAt` in `third-party.json` (see `docs/third-party.md`). With Claude Code, read "Claude Code terms" below first.
 
 ## Sign-in options

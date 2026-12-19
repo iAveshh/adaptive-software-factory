@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { IssueComment, IssueInfo, LabelEvent, TicketClient } from '../src/github/client.js';
 import {
-  changedComment, changeSummary, deliveredStop, parseSnapshot, personComments, readTicket, referencedNumbers, requesters, snapshotOf, snapshotRecord,
+  changedComment, changeSummary, deliveredStop, parseSnapshot, personComments, readTicket, referencedNumbers, requesters, snapshotOf, snapshotRecord, starterCheck,
   DESCRIPTION_LINE, TICKET_CAP, TICKET_HEADER, ticketFile, ticketSig,
 } from '../src/github/ticket.js';
 
@@ -172,6 +172,34 @@ describe('a re-labelled ticket (item 10)', () => {
   });
 });
 
+describe('who may start a run with the label (Q4)', () => {
+  const role = (r: string | null) => async () => r;
+  it('write, maintain and admin may start a run', async () => {
+    for (const r of ['write', 'maintain', 'admin']) expect((await starterCheck(role(r), 'octo-cat')).ok).toBe(true);
+  });
+  it('triage, read, no role and a lookup that throws twice may not; the comment names the login without @', async () => {
+    for (const r of ['triage', 'read', null]) expect((await starterCheck(role(r), 'octo-cat')).ok).toBe(false);
+    let calls = 0;
+    const c = await starterCheck(async () => { calls++; throw new Error('network'); }, 'octo-cat');
+    expect(c.ok).toBe(false);
+    expect(calls).toBe(2);
+    expect(c.comment).toBe('<!-- factory:stopped -->\nFactory stopped: the `factory` label was added by octo-cat, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.');
+  });
+  it('a lookup that throws once is tried again', async () => {
+    let calls = 0;
+    const c = await starterCheck(async () => { if (calls++ === 0) throw new Error('network'); return 'write'; }, 'octo-cat');
+    expect(c.ok).toBe(true);
+  });
+  it('a login that is not a login is written as someone, never with @ or HTML', async () => {
+    const c = await starterCheck(role('write'), '@evil <b>');
+    expect(c.ok).toBe(false);
+    expect(c.comment.startsWith('<!-- factory:stopped -->\n')).toBe(true);
+    expect(c.comment).toContain('added by someone, who');
+    expect(c.comment).not.toContain('@');
+    expect(c.comment).not.toContain('<b>');
+  });
+});
+
 describe('factory ticket (CLI, stub gh)', () => {
   const CLI = resolve('src/cli.ts');
   const dir = mkdtempSync(join(tmpdir(), 'ticket-cli-'));
@@ -262,6 +290,20 @@ process.stderr.write('unexpected: ' + k + '\\n'); process.exit(9);
     expect(e.code).toBe(0);
     expect(e.out).toBe('go\n');
     expect(e.err).toContain('::warning::');
+  });
+  it('starter: go for write access; stop with the comment for triage or a failed lookup', () => {
+    const f = (n: string) => join(dir, n);
+    const PATH = stub({ 'api repos/o/r/collaborators/amy/permission': '{"permission":"write"}', 'api repos/o/r/collaborators/tri/permission': '{"permission":"triage"}' });
+    const g = run(['ticket', 'starter', '--repo', 'o/r', '--login', 'amy', '--out', f('st1.md')], PATH);
+    expect(g.code, g.err).toBe(0);
+    expect(g.out).toBe('go\n');
+    expect(existsSync(f('st1.md'))).toBe(false);
+    for (const login of ['tri', 'ghost']) {
+      const s = run(['ticket', 'starter', '--repo', 'o/r', '--login', login, '--out', f(`st-${login}.md`)], PATH);
+      expect(s.code, s.err).toBe(0);
+      expect(s.out).toBe('stop\n');
+      expect(readFileSync(f(`st-${login}.md`), 'utf8')).toContain(`the \`factory\` label was added by ${login}, who does not have write access`);
+    }
   });
 });
 
