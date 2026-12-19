@@ -1770,3 +1770,36 @@ exec "${join(bin, 'gh-stub')}" "$@"
   });
 });
 
+
+describe('jira.tickets: a person dispatches a Jira key', () => {
+  const JIRA_YAML = (fresh: string): string => `${fresh}\njira:\n  projectKey: ABC\n  tickets: true\n  email: f@acme.example\n  site: acme.atlassian.net\n`;
+  const base = parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj;
+  const wfJira = parse(renderWorkflow(factoryConfigSchema.parse({ ...base, jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } }), getAdapter('claude-code'))) as Obj;
+  const dispatch = (change: string): NodeJS.ProcessEnv => ({ EVENT_NAME: 'workflow_dispatch', GITHUB_EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: change, ISSUE_NUMBER: '', STAGES: 'await-spec-approval' });
+
+  it('the gate queues a dispatched key under its own id', () => {
+    const s = scenario('jira-gate', 'fake', OK_CLAUDE, {}, { wf: wfJira, yaml: JIRA_YAML });
+    expect(s.gate(dispatch('ABC-12'))).toMatchObject({ rc: 0, change: 'ABC-12' });
+  });
+
+  it('a key of the configured project creates factory/<key> from the default branch and marks a Jira start', () => {
+    const s = scenario('jira-start', 'fake', 'echo AGENT >> "$LOG"', dispatch('ABC-12'), { wf: wfJira, yaml: JIRA_YAML });
+    s.run('run');
+    const env = readFileSync(s.env['GITHUB_ENV']!, 'utf8');
+    expect(env).toContain('FACTORY_CHANGE_ID=ABC-12');
+    expect(env).toContain('FACTORY_JIRA_START=1');
+    expect(env).not.toContain('FACTORY_SKIP=1');
+    expect(sh(s.work, 'git symbolic-ref --short HEAD')).toBe('factory/ABC-12');
+  });
+
+  it('another project, a bad key or a dispatch of an unknown id creates nothing', () => {
+    for (const change of ['XYZ-12', 'ABC-0', 'hotfix-1']) {
+      const s = scenario(`jira-refuse-${change}`, 'fake', 'echo AGENT >> "$LOG"', dispatch(change), { wf: wfJira, yaml: JIRA_YAML });
+      expect(s.run('run')).toBe(0);
+      const env = readFileSync(s.env['GITHUB_ENV']!, 'utf8');
+      expect(env, change).toContain('FACTORY_SKIP=1');
+      expect(env, change).not.toContain('FACTORY_JIRA_START');
+      expect(logOf(s)).not.toContain('AGENT');
+    }
+  });
+});

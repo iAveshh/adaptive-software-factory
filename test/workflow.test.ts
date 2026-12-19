@@ -1727,3 +1727,73 @@ describe('shared prelude: loaded from .factory/prelude.sh by its sha256, not car
   });
 });
 
+
+describe('jira.tickets', () => {
+  const JIRA = { jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } };
+  const jiraOnly = render(mk(JIRA));
+  const jiraAi = render(mk({ ...JIRA, aiReview: { enabled: true } }));
+  const runOf = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
+
+  it('adds one workflow_dispatch with the change input, with or without the AI reviewer', () => {
+    for (const w of [jiraOnly, jiraAi]) {
+      expect(Object.keys(w['on']).filter((k) => k === 'workflow_dispatch')).toHaveLength(1);
+      expect(w['on']['workflow_dispatch'].inputs.change.required).toBe(true);
+      expect(w['on']['workflow_dispatch'].inputs.change.description).toContain('ABC-123');
+      expect(w['jobs']['gate'].if).toContain("github.event_name == 'workflow_dispatch'");
+      expect(w['jobs']['gate'].steps[0].env.DISPATCH_CHANGE).toBe('${{ github.event.inputs.change }}');
+    }
+    expect(jiraOnly['on']['pull_request_review_comment']).toBeUndefined();
+    expect(jiraOnly['jobs']['gate'].if).not.toContain('pull_request_review_comment');
+  });
+
+  it('projectKey alone adds nothing: the render is the plain one', () => {
+    expect(renderWorkflow(mk({ jira: { projectKey: 'ABC' } }), adapter)).toBe(renderWorkflow(config, adapter));
+    expect(renderWorkflow(mk({ jira: { ...JIRA.jira, tickets: false } }), adapter)).toBe(renderWorkflow(config, adapter));
+  });
+
+  it('only a dispatched key of the configured project may create the branch', () => {
+    const r = runOf(jiraOnly, 'run', 'resolve');
+    expect(r).toContain('[[ "$ID" =~ ^ABC-[1-9][0-9]{0,9}$ ]]');
+    expect(r).toContain('FACTORY_JIRA_START=1');
+    expect(runOf(wf, 'run', 'resolve')).not.toContain('FACTORY_JIRA_START');
+  });
+
+  it('the ticket step passes the actor of a dispatch and ends the run on a Jira stop', () => {
+    const t = runOf(jiraOnly, 'run', 'ticket');
+    expect(t).toContain('args+=(--actor "$GITHUB_ACTOR")');
+    expect(t).toContain('^FACTORY_TICKET_STOP=(blocked|parts|ticket)$');
+    expect(t).toContain('echo "FACTORY_SKIP=1" >> "$GITHUB_ENV"');
+    expect(runOf(wf, 'run', 'ticket')).not.toContain('--actor');
+  });
+
+  it('with the AI reviewer, a Jira start is not stopped for having no pull request, nor counted as a restart', () => {
+    const h = runOf(jiraAi, 'run', 'harness');
+    expect(h).toContain('[ -z "$PR" ] && [ -z "${FACTORY_JIRA_START:-}" ]; then');
+    expect(h).toContain('= workflow_dispatch ] && [ -z "${FACTORY_JIRA_START:-}" ]; then');
+    expect(runOf(wfReview, 'run', 'harness')).not.toContain('FACTORY_JIRA_START');
+  });
+
+  it('JIRA_API_TOKEN reaches only the ticket steps, and never an off render', () => {
+    for (const w of [jiraOnly, jiraAi]) {
+      const hits = allStrings(w).filter((x) => x.s.includes('JIRA_API_TOKEN')).map((x) => x.path.join('.'));
+      expect(hits.length).toBeGreaterThan(0);
+      for (const p of hits) {
+        const [, job, , idx] = p.split('.');
+        expect(w['jobs'][job!].steps[Number(idx)].id, p).toBe('ticket');
+        expect(p.endsWith('.env.JIRA_API_TOKEN'), p).toBe(true);
+      }
+      expect(allKeys(w['jobs']['run'].steps.find((s: Obj) => s['id'] === 'harness')['env'])).not.toContain('JIRA_API_TOKEN');
+    }
+    expect(renderWorkflow(config, adapter)).not.toContain('JIRA');
+  });
+
+  it('stays under 460,000 bytes with everything on', () => {
+    const full = mk({
+      ...JIRA,
+      stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci', formatCommand: 'npm run fmt' },
+      deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] },
+      aiReview: { enabled: true, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } },
+    });
+    expect(Buffer.byteLength(renderWorkflow(full, adapter))).toBeLessThanOrEqual(460_000);
+  });
+});

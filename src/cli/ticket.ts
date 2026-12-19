@@ -21,7 +21,8 @@ import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { GhCliClient } from '../github/client.js';
 import { blockedStop, featureContext, postOnce } from '../github/relations.js';
-import { changedComment, changeSummary, deliveredStop, parseSnapshot, readTicket, requesters, snapshotRecord, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
+import { changedComment, changeSummary, deliveredStop, LOGIN_RE, parseSnapshot, PEOPLE_MAX, readTicket, requesters, snapshotRecord, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
+import { approverCheck } from '../github/client.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
 import { GATE_KINDS, gateInputProblems, postGate, type GateInput, type GateKind } from '../github/gate.js';
 import { spawnRunner } from './runner.js';
@@ -47,7 +48,7 @@ const isoSeconds = (s: string): string => new Date(Date.parse(s)).toISOString().
 export async function ticketBuild(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, repo: { type: 'string' }, pr: { type: 'string' }, out: { type: 'string' }, 'snapshot-out': { type: 'string' }, 'env-out': { type: 'string' },
-    'feature-out': { type: 'string' }, 'default-ref': { type: 'string' }, 'default-branch': { type: 'string' },
+    'feature-out': { type: 'string' }, 'default-ref': { type: 'string' }, 'default-branch': { type: 'string' }, actor: { type: 'string' },
   });
   const id = folderFor(v).changeId;
   const out = required(v, 'out');
@@ -113,12 +114,20 @@ export async function ticketBuild(argv: string[]): Promise<number> {
   const jiraKey = cfgJira?.jira?.tickets === true ? cfgJira.jira.projectKey : undefined;
   if (cfgJira !== null && isJiraChange(id, jiraKey)) {
     const jira = jiraFromEnv(cfgJira, process.env, jiraClient);
-    if (jira === null) warn(`ticket ${id} cannot be read: JIRA_API_TOKEN or jira.email is not set`);
+    // A Jira ticket that cannot be read starts nothing: no agent runs on a change whose ticket is unknown.
+    const unread = (why: string): void => {
+      warn(`ticket ${id} could not be read: ${why}; the agent is not run`);
+      if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], 'FACTORY_TICKET_STOP=ticket\n', { mode: 0o600 });
+    };
+    if (jira === null) unread('JIRA_API_TOKEN or jira.email is not set');
     else {
       try {
         const t = await readJiraTicket(jira, cfgJira, id, (l) => gh.permission(l), warn);
         parts = t.parts;
-        const env: string[] = [`FACTORY_TICKET_SIG=${t.snapshot.sig}`, `FACTORY_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`, `FACTORY_REQUESTERS=${t.requesters.join(' ')}`];
+        // A person's dispatch: GitHub required write access to dispatch; the actor is checked again like any requester.
+        const actor = typeof v['actor'] === 'string' && LOGIN_RE.test(v['actor']) && (await approverCheck((l) => gh.permission(l))(v['actor']).catch(() => false)) ? [v['actor']] : [];
+        const people = [...actor, ...t.requesters.filter((r) => !actor.some((a) => a.toLowerCase() === r.toLowerCase()))].slice(0, PEOPLE_MAX);
+        const env: string[] = [`FACTORY_TICKET_SIG=${t.snapshot.sig}`, `FACTORY_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`, `FACTORY_REQUESTERS=${people.join(' ')}`];
         if (t.stop !== null) {
           env.push('FACTORY_TICKET_STOP=ticket');
           await postJiraOnce(jira, id, t.stop.text).catch(() => warn(`the stop comment could not be posted on ${id}`));
@@ -127,7 +136,8 @@ export async function ticketBuild(argv: string[]): Promise<number> {
         if (typeof v['snapshot-out'] === 'string') writeFileSync(v['snapshot-out'], JSON.stringify(t.snapshot), { mode: 0o600 });
         if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], env.join('\n') + '\n', { mode: 0o600 });
       } catch (e) {
-        warn(`ticket ${id} could not be read: ${e instanceof JiraError ? e.message : 'unexpected error'}`);
+        parts = null;
+        unread(e instanceof JiraError ? e.message : 'unexpected error');
       }
     }
   }
