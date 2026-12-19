@@ -45,5 +45,7 @@ export const SUBCOMMANDS = [
   'command done',
   'update plan',
   'update done',
+  'lesson collect',
+  'lesson comment',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

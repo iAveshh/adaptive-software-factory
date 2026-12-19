@@ -62,6 +62,18 @@ export const REVIEW_REQUEST_MAX = 15;
 export const QUESTIONS_CAP = 2000;
 
 /**
+ * Agent text to quote inside a fence: no mentions, links, closing keywords or hidden markers. An entity prints as typed
+ * there (b6): `<` is followed by a zero-width space instead of escaped, which keeps it visible.
+ */
+export const inert = (s: string): string => unmention(defang(s)).replace(/&lt;/g, '<\u200b');
+
+/** `text` in a code block whose fence is longer than any backtick run in it, so the text cannot close the block. */
+export function fenced(text: string): string {
+  const fence = '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+  return `${fence}text\n${text}\n${fence}`;
+}
+
+/**
  * Item 4 (S2): the document's "Open questions" section for the spec- and plan-ready comments, as factory-built text: the
  * agent's words scrubbed, defanged (no links, closing keywords or HTML: every `<` broken by a zero-width space, so no hidden marker), without
  * mentions, cut at QUESTIONS_CAP and fenced with a backtick run longer than any in it, so the quote cannot close the
@@ -71,13 +83,9 @@ export function openQuestions(doc: string, kind: 'spec' | 'plan', secrets: strin
   const s = sectionOf(doc, 'Open questions');
   if (s === null) return '';
   if (s.empty) return `Open questions in the ${kind}: none.`;
-  // Inside the fence an entity prints as typed (b6): `<` is followed by a zero-width space instead of escaped, which
-  // keeps it visible and still forges no hidden marker.
-  const text = sliceSafe(unmention(defang(scrubSecrets(s.body.trim(), secrets))).replace(/&lt;/g, '<\u200b'), QUESTIONS_CAP);
+  const text = sliceSafe(inert(scrubSecrets(s.body.trim(), secrets)), QUESTIONS_CAP);
   const cut = text.length < s.body.trim().length ? `\n(cut at ${QUESTIONS_CAP} characters; the full list is in the ${kind})` : '';
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
-  const fence = '`'.repeat(Math.max(3, longest + 1));
-  return `The ${kind} lists open questions: answer them on the pull request and comment \`/factory revise\`, or approve if they can stay open.\n${fence}text\n${text}\n${fence}${cut}`;
+  return `The ${kind} lists open questions: answer them on the pull request and comment \`/factory revise\`, or approve if they can stay open.\n${fenced(text)}${cut}`;
 }
 
 const valid = (logins: string[]): string[] => [...new Set(logins.filter((l) => LOGIN_RE.test(l)))].slice(0, PEOPLE_MAX);

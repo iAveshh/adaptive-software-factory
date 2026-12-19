@@ -10,6 +10,7 @@ import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from '
 import { prBodyCmd } from './pr-body.js';
 import { harnessArgsCmd } from './harness-args.js';
 import { reviewAnswers, reviewDecisions, reviewE2e, reviewFacts, reviewFixNoop, reviewHttp, reviewPaused, reviewPost, reviewRecord, reviewReplies, reviewRestart, reviewScreenshot } from './review.js';
+import { lessonCollect, lessonCommentCmd } from './lesson.js';
 import { runCmd } from './run.js';
 import { runFormatCmd } from './run-format.js';
 import { runTestsCmd } from './run-tests.js';
@@ -70,6 +71,8 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'command done': commandDoneCmd,
   'update plan': updatePlan,
   'update done': updateDone,
+  'lesson collect': lessonCollect,
+  'lesson comment': lessonCommentCmd,
 };
 
 export async function main(argv: string[]): Promise<number> {
