@@ -1,0 +1,185 @@
+# AI reviewer hardening: design (2026-12-20)
+
+Status: decisions D1 to D7 were made in the project thread (2026-12-19) after the Fable 5.2 audit of the AI reviewer; this document makes them exact. The planner checked each against the code; where the code forced a change it is marked **Planner** and listed again in "Planner's notes" of the plan. Not yet approved by the owner. Plan: `docs/superpowers/plans/2026-12-20-ai-reviewer-hardening.md`.
+
+Sources: the audit (items G1, G2, G3, G4, G8, G9, P1, P3, P5, P6, P9, P10, C1, M1) and the industry research (practices 3, 4, 10 and 12: evidence, compare-then-judge for criteria, outcome data, silence allowed). Base design: `docs/superpowers/specs/2026-12-16-ai-reviewer-design.md`.
+
+## Intent
+
+The trusted shell around the reviewer is strong. The weak part is how much the gate believes the reviewer's file. Today a finding with `"line": null` is thrown away and the round is green; the reviewer alone can lower a high to a low or call it fixed on unchanged code; an empty list is green with no proof of work.
+
+This batch makes trusted code check more and believe less, and gives the reviewer clearer instructions. The agent gets no new right: the reviewer still writes only `findings.json`, `e2e.md`, `e2e.json` and `data/**`. The generated workflow, the harness adapters and `aiReview.enabled` do not change.
+
+## Words
+
+- **Trusted code**: the factory CLI (`review record`, `review post`, `review facts`), run from the default branch.
+- **CODE SIG**: the hash of every file of the tip, except the factory's record files directly in `factory-evidence/<change-id>/` (`spec.md`, `plan.md`, `pr.md`, `test-output.txt`, `ai-review*.json` and the others in `RECORD_NAMES`, `src/ci/script.ts`). So source files and test files move it; a rewrite of `pr.md` does not.
+- **Factory-computed finding**: a finding trusted code adds itself. The reviewer cannot write or close it.
+- **Fingerprint**: `file` + `title` (unchanged). The no-progress pause, decision answers and comment threads use it.
+
+## D1. Dropped findings fail closed (G1, G9, G8)
+
+**Reading one entry.** Only three things drop an entry: an `id` that does not match `^[A-Za-z0-9_.-]{1,64}$`, a `severity` that is not `high`, `medium`, `low` or `decision`, or a `title` that is not a string or is empty after cleaning. An entry that is not an object is dropped too. Everything else is read leniently:
+
+| Field | Given | Read as |
+|---|---|---|
+| any optional field | `null` | absent |
+| `line`, `criterion` | a whole number above 0, or a string of digits such as `"12"` | that number |
+| `line`, `criterion` | anything else (`0`, `-3`, `1.5`, `"x"`) | absent; the finding is kept |
+| `body` | missing or not a string | `''` |
+| `suggestion`, `evidence` | not a string, or blank | absent |
+| `status` | not `open`, `fixed` or `accepted` | `open` |
+| `file` | missing, empty or not a string | `PR description` |
+
+**The cap.** At most 50 findings are taken (`MAX_FINDINGS`, unchanged). When there are more, the most severe are taken first, in the order high, decision, medium, low; inside one severity the earlier entry wins. The findings that are kept stay in the order the reviewer wrote them.
+
+**Repeated id.** The first entry with an id is kept; later ones are dropped.
+
+**Counting.** `dropped` = entries that failed the three rules + repeated ids + entries over the cap. **Planner:** an entry whose id is one the factory computes (`findings-dropped`, `criteria-unverified`, `criteria-unmet`, and as today `e2e-none-ran`) is put aside and **not** counted. Otherwise a reviewer that copies such a finding forward from the previous record would keep `findings-dropped` open for ever.
+
+**The factory-computed finding.** When `dropped` is above 0, trusted code adds:
+
+- `id`: `findings-dropped`; `severity`: `high`; `file`: `PR description`
+- `title`: `Findings from the reviewer could not be read` (**Planner:** fixed text, the number is in the body. The decision asked for the number in the title; a title that changes each round changes the fingerprint, and then the pause and the comment threads no longer see it as the same finding.)
+- `body` for one: `1 finding from the reviewer could not be read (an invalid id or severity, an empty title, a repeated id, or more than 50 findings) and was left out, so this round is not green. The next review round clears this when every finding can be read. A person can add the label factory:ai-review-override to accept the review as it is.` For more: `<N> findings from the reviewer could not be read (...) and were left out, ...`
+
+The record stores `dropped` (a number, only when above 0). The finding is posted like any other.
+
+**Merging in one round.** Two entries merge only when `file`, `title` **and** `line` are the same; the more severe one is kept and the other is not counted as dropped. Two findings with the same title at lines 3 and 30 are both kept. `fingerprint()` stays `file` + `title`.
+
+## D2. Carried findings are held to their record (G4, G2)
+
+For an entry whose `id` is in the previous round:
+
+- `file` and `title` are taken from the previous record. A `line` is kept only when the reviewer named that same file.
+- `severity` is the more severe of the previous and the new one (order: high, decision, medium, low). It can be raised, never lowered.
+- `body`, `suggestion` and `evidence` are the new ones.
+- `fixed` counts only by this rule: when the previous status was `open`, the held severity is `high` or `medium`, and the finding is about a file, the round's CODE SIG must differ from the previous record's `codeSig`. If it does not, the status stays `open`.
+
+"About a file" means `file` is not `PR description`, **or** the finding carries `outside: true`. **Planner:** a finding on a file outside the change is stored on `PR description` today, so the decided exemption would also have exempted it. Its fix changes a file, which moves the CODE SIG, so the rule should apply. Trusted code now stores `outside: true` on such a finding. A real description finding (fixed by rewriting `pr.md`, which the CODE SIG does not cover) stays exempt. Findings in records written before this change have no flag and stay exempt.
+
+| Reviewer writes | Previous record | Result |
+|---|---|---|
+| a new id, any status | not there | `open` |
+| `fixed` | `open`, high or medium, about a file, same CODE SIG | `open` |
+| `fixed` | `open`, high or medium, about a file, other CODE SIG | `fixed` |
+| `fixed` | a low, a decision, a description finding, or already `fixed` | `fixed` |
+| `accepted` | held severity `low`, and the builder replied | `accepted` |
+| `accepted` | anything else | `open` |
+| `open` | `fixed` or `accepted` | `open` (reopened) |
+| leaves it out | any | carried as it was; `fixed` when its file left the change |
+
+Known effect: on unchanged code the reviewer can no longer take back a high or medium it now thinks was wrong. A person's override label is the way out until `/dismiss` exists.
+
+## D3. A verdict for every acceptance criterion, checked by trusted code (G3, P8)
+
+**What the reviewer writes**, in the same `findings.json`:
+
+```json
+{ "findings": [ ... ],
+  "criteria": [ { "criterion": 1, "verdict": "met", "evidence": "..." } ] }
+```
+
+`verdict` is `met`, `not-met` or `unverified`. `evidence` is one line of text: what the spec requires, what the code or the app does, and where (file:line, the request and its status, or the test name). It is cleaned like other agent text, made one line and cut at 600 characters. An entry with an invalid `criterion` or `verdict` is left out. At most 1000 entries are read.
+
+**What trusted code checks.** n = `criteriaCount(spec.md)` of the evidence folder (the same count `evidence verify` uses for the `AC<n>` lines). For each number 1 to n:
+
+| Entries for the number | Stored verdict | Counts as |
+|---|---|---|
+| none | `unverified`, no evidence | unverified |
+| one or more, all with the same verdict, at least one with evidence | that verdict, the first evidence | that verdict |
+| the verdict has no evidence | `unverified` | unverified |
+| two entries that disagree | `unverified` | unverified |
+| `unverified` | `unverified` | unverified |
+
+Entries for a number above n are ignored. A bare-array `findings.json` has no criteria, so every number is unverified.
+
+**Factory-computed findings** (both `high`, on `PR description`):
+
+- `criteria-unverified`, title `Acceptance criteria without a verdict`, when any number is unverified. Body: `The spec lists <n> acceptance criteria. The reviewer gave no usable verdict for criteria 2, 3: each needs one entry in the criteria list of findings.json with the verdict met or not-met and its evidence. The next review round clears this when every criterion has a verdict. A person can add the label factory:ai-review-override to accept the review without them.` (`criterion 2` for one number; `1 acceptance criterion` when n is 1.)
+- `criteria-unmet`, title `Acceptance criteria not met, with no finding`, when a number is `not-met` and the round holds no finding that is `open`, `high` and has that `criterion` number (findings carried from the previous round count). Body: `The reviewer marked criteria 2, 3 as not met but raised no open high finding for them. What the reviewer saw:` then one line per number, `- Criterion 2: <evidence>`, then `The change is not green until the reviewer marks them met.`
+
+**When the check does not run:**
+
+- `spec.md` cannot be read: the check is held; an earlier criteria finding stays as it was.
+- n is 0 (no list under "Acceptance criteria"): nothing is asked; an earlier open criteria finding is closed. An empty findings list is then still green. This is a known limit.
+- **Planner:** this round's input holds an open `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` or `reviewer-changed-files`: the check is held. In those rounds the CI step that merges the app-start finding (`MERGE_FINDINGS`) writes only `{findings}` and so loses the `criteria` list, and the tamper replacement has none. The round is not green anyway. Passing `criteria` through that step would change `src/ci/script.ts` and the workflow hashes, so it is left for later.
+
+The record stores `criteria`: the n resolved entries, only when the check ran with n above 0. The Review facts in the prompt say: `The spec lists 3 acceptance criteria; findings.json needs a criteria list with one entry for each number 1 to 3, with a verdict (met, not-met or unverified) and its evidence, or the round is not green.` The posted review shows `Acceptance criteria: 2 of 3 met` and a table (number, verdict, evidence).
+
+Local runs: `factory run` copies the reviewer's `criteria` list into `review-findings.json` unchanged; CI checks it with the same code.
+
+## Lifecycle of the three new factory-computed findings
+
+| This round | The id in the previous record | Result |
+|---|---|---|
+| the condition holds | anything | `open`, with this round's body |
+| the condition does not hold | `open` | `fixed`, `closedBy: trusted` |
+| the condition does not hold | `fixed`, or not there | nothing new |
+| the check is held | anything | carried as it was |
+
+The reviewer cannot write, change or close them. Their ids join `TRUSTED_FINDING_IDS`, so the prompt never lists them as findings to give a status.
+
+## D4. Evidence on a finding (P3)
+
+A finding may carry `evidence` (text, cleaned, at most 1000 characters). It is stored and posted under the body as `Evidence: <text>`. Nothing is gated on it in this batch. An open high or medium that has none, and is not factory-computed, is posted with the line `No evidence given.`
+
+## D5. Outcome fields (M1)
+
+Each finding in the record may carry three more fields. Trusted code sets them; they are never read from the reviewer.
+
+| Field | Set when |
+|---|---|
+| `raisedRound` | the round a finding first appears. A finding carried from a record without it stays without it. |
+| `closedRound` | the round its status leaves `open` |
+| `closedBy` | `fix` (the reviewer's `fixed` was accepted), `reply` (an accepted low), `left-change` (its file left the change), `trusted` (a factory-computed finding, any id in `TRUSTED_FINDING_IDS`) |
+
+A finding that is open again loses `closedRound` and `closedBy`. `fix` means "the reviewer said fixed and the rule in D2 let it count", not "a person agreed".
+
+## D6. The skill (`core/skills/factory-review/SKILL.md`)
+
+- **Before you report** (P1): confirm each problem on the current code, in the file and its callers; give the evidence; do not report what was there before the change (unless the change exposes or breaks it), style a formatter or linter covers, "could be cleaner", or guesses about code not read; when unsure, check or leave it out; an empty findings list is a valid review.
+- **Reading the change** (P6, C1): each changed file in full, the callers of changed exported names, the tests that cover the change, and the trusted test results `factory-evidence/<change-id>/test-output.txt` and `test-result.json` when they exist (the factory writes them after every build and verify run, so they are on the branch at ai-review time).
+- **Acceptance criteria** (D3): for each criterion, say what it requires, say what the code or app does, compare, then give the verdict. Do not start from the verdict.
+- **Previous findings** (P10): list only those still open, plus any closed this round.
+- **Unchanged files** (P5): a finding there only when the change causes or exposes the problem.
+- **Guardrail 4** (P9): **Planner:** the Guardrails block must be word for word the same in all seven skills (`test/skills-lint.test.ts`), so it cannot be reworded for this skill alone. The skill keeps its sentence that overrides it and gains a clear line under "Never".
+
+`factory-build` and `factory-verify` do not describe the findings shape in a way that becomes wrong; they do not change.
+
+## D7. Documents
+
+`docs/cli.md` (`review record`, `review facts`, `review post`), `docs/workflow.md` (AI review: "Findings and green", "Posting", the local-run paragraph), `docs/status.md`, and an "Amendments 2026-12-20" section at the end of the 2026-12-16 design.
+
+## A way out when only the reviewer's output is at fault (Planner's proposal, needs a yes)
+
+A not-green round goes to `ai-fix`. The builder cannot fix `findings-dropped` or `criteria-unverified`: they are the reviewer's own omissions. With only those open, the factory would pay for a builder run that changes nothing, pause, and then `/factory` would ask the builder again. Nothing would run the reviewer again on the same code. (`e2e-none-ran` already behaves this way.)
+
+Proposal, in trusted code only: when every finding that blocks green (decisions aside) is `findings-dropped` or `criteria-unverified`, the stage is `await-ai-review-help` at once, the pause comment says why, and a person's `/factory` runs the **reviewer** again (stage `ai-review`). It touches the stage rule in `src/gates/gates.ts`, so it is its own task in the plan and can be left out. If it is left out, the documents must say that only a push or the override label gets such a change moving.
+
+An honest `unverified` (the reviewer could not check a criterion) ends the same way in both cases: a person looks and uses the override label.
+
+## Backward compatibility
+
+- Every new record field is optional. A record written before this change parses as before and is not rewritten until the next round.
+- A finding from an old record gets no `raisedRound` and no `outside`.
+- `review record` takes the same flags. A bare-array `findings.json` is still read.
+- No change to `src/ci/`, `src/harness/` or the generated workflow: the sha256 hashes in `test/workflow.test.ts` and the pinned reviewer command lines in `test/__snapshots__/` must not move.
+- A change in flight: its next review round is checked by the new rules. With a spec that lists criteria, a reviewer that writes no `criteria` list is not green. The skill and the CLI are installed together, so the reviewer is told.
+- The status app reads the record through the same schema; unknown or missing optional fields do not break it.
+
+## Not in this batch, and why
+
+Each of these changes cost, the gate, or what an agent may do, so the owner decides first.
+
+| Item | Audit | Why not now |
+|---|---|---|
+| A second, sceptical verification run per finding | P2 | one more paid run per round |
+| A different model for the reviewer by default | A3 | changes cost; an owner setting |
+| A cap on rounds or spend | G7 | changes the owner's "no cap" decision |
+| `/dismiss <id>` by a person | G6 | a new command and a new way to close a blocking finding |
+| The builder disputing a high or medium | G5 | gives the builder a new way to close a finding |
+| Lows that never block | P4 | changes design goal 5 (lows must be answered) |
+| A seeded-bug set to measure the reviewer | M2 | needs a budget and its own design |
+| Evidence required for green; checking that a quoted line exists | P3 | measure first (D5 gives the data) |
+| Passing `criteria` through CI's app-start merge; one automatic reviewer retry | D3 note | both change `src/ci/script.ts` |
