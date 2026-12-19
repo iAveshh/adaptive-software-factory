@@ -570,7 +570,12 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
       if (event['EVENT_NAME']) {
         const gateOut = join(rt, 'gate-out');
         writeFileSync(gateOut, '');
-        spawnSync('bash', ['-c', (wf['jobs']['gate'].steps as Obj[])[0]!['run']], { cwd: rt, env: { ...base, GITHUB_OUTPUT: gateOut }, encoding: 'utf8' });
+        const step = (wf['jobs']['gate'].steps as Obj[])[0]!;
+        const gateFile = join(rt, 'step-gate.sh');
+        writeFileSync(gateFile, step['run']);
+        // The step's own shell, as the runner starts it (BASH_ENV and ENV removed).
+        const argv = String(step['shell']).split(' ').map((x) => (x === '{0}' ? gateFile : x));
+        spawnSync(argv[0]!, argv.slice(1), { cwd: rt, env: { ...base, GITHUB_OUTPUT: gateOut }, encoding: 'utf8' });
         p.gateChange = /^change=(.*)$/m.exec(readFileSync(gateOut, 'utf8'))?.[1] ?? '';
       }
       const outputs: Record<string, Record<string, string>> = {};
