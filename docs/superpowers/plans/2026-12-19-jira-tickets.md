@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` (approved by the owner 2026-12-19, with the rulings in its "Owner rulings" section).
 
-**Progress (2026-12-19):** the workflow shrink is merged (PR 2). Batches 1 and 2 (tasks 1 to 11) are built and tested offline on factory PR 4, each reviewed by Fable 5.2 and fixed; see "Batch 1 notes" and "Batch 2 notes" at the end. Batch 3 is not started.
+**Progress (2026-12-19):** the workflow shrink is merged (PR 2). Batches 1 and 2 (tasks 1 to 11) are built, tested offline and merged into `main` (factory PR 4, 2026-12-19), each reviewed by Fable 5.2 and fixed; see "Batch 1 notes" and "Batch 2 notes" at the end. Batch 3 is not started.
 
 ## Global Constraints
 
