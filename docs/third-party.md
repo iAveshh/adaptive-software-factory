@@ -42,9 +42,21 @@ What ends up in each bundle was checked with an esbuild metafile (bytes in outpu
 
 Conclusion: depending on and redistributing all of them is permitted. MIT requires the copyright and permission notice to travel with any copy. Apache-2.0 (the MCP packages, `@opentelemetry/api`) requires, when redistributing, a copy of the license, notice of modified files, and that any `NOTICE` file the package ships is passed on (none of these packages ships one at these versions, so the requirement applies only if a later version adds one).
 
-## TODO (owner): Claude Code license
+## Claude Code 2.1.319 license and terms review (2026-12-19)
 
-`@anthropic-ai/claude-code` 2.1.319 (the version the workflow installs) is intentionally omitted from `third-party.json` pending an owner license review: no license text is available locally (the installed binary carries no license file or identifiable license wording). The owner must review the Claude Code license and terms before onboarding a client, then add the entry with the real license identifier.
+Status: INSTALLED AT RUN TIME, NOT SHIPPED. The workflow runs `npm install -g @anthropic-ai/claude-code@2.1.319` on the runner. The factory never bundles, copies or changes Claude Code, so it does not redistribute it. A test checks that this entry's version equals `CLAUDE_CODE_VERSION` in `src/harness/claude-code.ts`.
+
+Claude Code is not open source. Its [`LICENSE.md`](https://github.com/anthropics/claude-code/blob/main/LICENSE.md) reads "© Anthropic PBC. All rights reserved. Use is subject to Anthropic's Commercial Terms of Service", and the npm `license` field of 2.1.319 is `SEE LICENSE IN README.md`. There is no SPDX identifier, so the entry records `LicenseRef-Anthropic-Commercial-Terms`.
+
+What Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says, and what it means for an install (read 2026-12-19):
+
+- Terms: Commercial Terms for Claude API, Team and Enterprise users; Consumer Terms for Free, Pro, Max and Ultra users. Use is also subject to the Anthropic Usage Policy.
+- Running Claude Code in a product or service for others needs the Commercial Terms (or a separate agreement) and two conditions: the binary is run as published, with no sign-in method removed or blocked; and the installer may not pay for, resell or intermediate Claude usage for its users. Each user signs in with their own API key, Claude plan or Bedrock / Google Cloud / Microsoft Foundry credential, billed to them.
+- A customer may put its own API key in its own CI or secrets manager for its own authorised users, as long as usage is billed to the key owner and not resold.
+- Subscription (OAuth) sign-in is for ordinary use by the plan's purchaser; Pro, Max and Ultra limits assume one person's usage. Products for others should use API keys. Nobody may collect or pass on another person's Claude.ai login or token.
+- Names: "runs Claude Code" in plain text is allowed. The Claude Code or Anthropic name or logo may not be part of a product name or logo, or suggest Anthropic endorses it.
+
+Conclusion: running the unchanged npm package in an install is permitted under Anthropic's terms when the repository owner's own credential pays (`docs/onboarding.md`, "Claude Code terms"). Re-read the page at each re-review: these terms change.
 
 ## Considered, not installed
 
