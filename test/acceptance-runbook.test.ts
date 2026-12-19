@@ -148,7 +148,7 @@ describe('acceptance runbook coverage', () => {
   it('phase1.md step 0 has the git-x-y bare-command rows 0.xv-1..3', () => {
     const t = readFileSync('acceptance/phase1.md', 'utf8');
     for (const r of ['0.xv-1', '0.xv-2', '0.xv-3']) expect(t).toContain(`| ${r} |`);
-    expect(tables[0]).toContain('`cc-bare-match`');
+    expect(tables[0]).toMatch(/cc-bare-match.*resolved 2026-12-19/);
   });
 
   /** The result cells of a results file's scenario rows, by step letter. */

@@ -53,12 +53,16 @@ WORKTREE="$(pwd -P)"
  * database is untrusted once an agent has run (loose objects are not re-hashed on read), but objects received by
  * `git fetch` are hash-verified, so anything read here is authenticated by the SHA it was fetched under.
  */
-const FGIT = `fgit() {
+const FGIT = `fgit_once() {
   GIT_DIR="$FR" GIT_COMMON_DIR="$FR" XDG_CONFIG_HOME=/nonexistent \\
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1 \\
     git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.sshCommand=false -c core.pager=cat \\
     -c core.editor=true -c core.attributesFile=/dev/null -c diff.external= \\
     -c credential.helper= -c 'credential.helper=!"$FACTORY_GH" auth git-credential' -c protocol.ext.allow=never "$@"
+}
+# A read of the remote goes through net_try; everything else, a push above all, runs once.
+fgit() {
+  case "\${1:-}" in fetch | ls-remote) net_try fgit_once "$@" ;; *) fgit_once "$@" ;; esac
 }
 `;
 
@@ -200,7 +204,7 @@ gh() {
 git() {
   tool_ok GIT
   tool_ok GH
-  "$FACTORY_GIT" "$@"
+  if [ -n "\${NET_LIMIT:-}" ]; then timeout -k 5 "$NET_LIMIT" "$FACTORY_GIT" "$@"; else "$FACTORY_GIT" "$@"; fi
 }
 # node runs the trusted CLI, which spawns git and gh by their pinned paths.
 node() {
@@ -208,6 +212,42 @@ node() {
   tool_ok GIT
   tool_ok GH
   "$FACTORY_NODE" "$@"
+}
+`;
+
+/** net_try, only in the steps that read the remote (the rendered workflow has a size limit). Needs TRUSTED_TOOLS. */
+const NET_TRY = `# Runs a git command that only READS the remote ("$@"), and again when it failed on the network: one lost connection must
+# not cost a finished build. At most three tries, and no new one after 320 seconds (a connect that hangs takes 300; an
+# ls-remote is given 60). Once every try failed, later reads of the job get one try, so an outage does not use up the
+# job's time before it can stop properly. What was read is checked as before; a read that stays failed is a failure.
+net_try() {
+  local n rc out err limit="" t0=$SECONDS down="$RUNNER_TEMP/net-down"
+  tool_ok GIT
+  tool_ok GH
+  case " $* " in *" ls-remote "*) limit=60 ;; esac
+  err="$(mktemp "$RUNNER_TEMP/net.XXXXXX")" || return 1
+  for n in 1 2 3; do
+    rc=0
+    out="$(NET_LIMIT="$limit" "$@" 2> "$err")" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      rm -rf -- "$down" 2> /dev/null || true
+      break
+    fi
+    if [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] && { grep -qE 'returned error: 4[0-9][0-9]' "$err" \\
+      || ! grep -qE 'unable to access|Could not resolve|timed out|Connection (reset|refused)|early EOF|RPC failed|unexpected disconnect' "$err"; }; then break; fi
+    if [ "$n" -eq 3 ] || [ -e "$down" ] || [ $((SECONDS - t0)) -gt 320 ]; then
+      touch -- "$down" 2> /dev/null || true
+      echo "::warning::could not reach GitHub (try $n, the last)" >&2
+      break
+    fi
+    cat -- "$err" >&2
+    echo "::warning::could not reach GitHub (try $n); trying again" >&2
+    sleep "$((n * 5))"
+  done
+  cat -- "$err" >&2
+  rm -f -- "$err"
+  [ -z "$out" ] || printf '%s\\n' "$out"
+  return "$rc"
 }
 `;
 
@@ -235,9 +275,9 @@ export FACTORY_GH="$FGH" FACTORY_GIT="$FGT" FACTORY_NODE="$FND" FACTORY_TRUSTED_
 /** Step `config`: factory.yaml always comes from the default branch, never the PR head the agent can edit. */
 export const CONFIG_SCRIPT = `set -euo pipefail
 # env: DEFAULT_BRANCH (default branch name from the event payload), GH_TOKEN, PR_NUMBER and PR_BRANCH (pull requests)
-${RESOLVE_TOOLS}${TRUSTED_TOOLS}# The checkout does not persist credentials; the gh credential helper reads GH_TOKEN from the env at use time.
+${RESOLVE_TOOLS}${TRUSTED_TOOLS}${NET_TRY}# The checkout does not persist credentials; the gh credential helper reads GH_TOKEN from the env at use time.
 gh auth setup-git
-git fetch origin "$DEFAULT_BRANCH"
+net_try git fetch origin "$DEFAULT_BRANCH"
 if ! git show "origin/$DEFAULT_BRANCH:factory.yaml" > "$RUNNER_TEMP/factory.yaml"; then
   echo "::error::factory.yaml is missing on the default branch"
   exit 1
@@ -252,6 +292,7 @@ if ! ${CLI} sign-in-check --config "$RUNNER_TEMP/factory.yaml" --commands="\${FA
   # A pull_request run uses the workflow of GitHub's merge of the pull request, which can be older than a re-install on
   # the default branch. The run stops here, before any other step could say so: one comment per default branch tip.
   if [[ "\${PR_NUMBER:-}" =~ ^[0-9]+$ ]] && [[ "\${PR_BRANCH:-}" == factory/* ]]; then
+    echo "told=1" >> "$GITHUB_OUTPUT"
     TIP="$(git rev-parse "origin/$DEFAULT_BRANCH")"
     MARK="<!-- factory:old-workflow $TIP -->"
     N="$(gh pr view "$PR_NUMBER" --json comments --jq "[.comments[].body | select(contains(\\"$MARK\\"))] | length" || echo 0)"
@@ -272,6 +313,42 @@ fi
 export const RESOLVE_SCRIPT = resolveScript(false);
 
 /**
+ * Step `gate` (its own job, before anything is checked out): the change id an event belongs to, for the queue of the run
+ * and deploy jobs. The same rules as `resolve`, which checks the id again. No change: an empty output, and no job runs.
+ * A read that fails fails the job: a run is never queued under a wrong name. Event values come only through env.
+ * env: EVENT_NAME, ISSUE_NUMBER, PR_HEAD_REF, GH_TOKEN, DISPATCH_CHANGE (dispatch).
+ */
+export function gateScript(dispatch: boolean): string {
+  return `set -euo pipefail
+BRANCH_RE='^factory/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$'
+NUM_RE='^[0-9]+$'
+REF=""
+case "$EVENT_NAME" in
+  issues) if [[ "$ISSUE_NUMBER" =~ $NUM_RE ]]; then REF="factory/issue-$ISSUE_NUMBER"; fi ;;
+  pull_request${dispatch ? ' | pull_request_review_comment' : ''}) REF="$PR_HEAD_REF" ;;
+  issue_comment)
+    if [[ "$ISSUE_NUMBER" =~ $NUM_RE ]]; then
+      for n in 1 2 3; do
+        RC=0
+        INFO="$(timeout 60 gh api "repos/$GITHUB_REPOSITORY/pulls/$ISSUE_NUMBER" --jq '(.head.repo.full_name // "") + " " + .head.ref')" || RC=$?
+        if [ "$RC" -eq 0 ]; then break; fi
+        if [ "$n" -eq 3 ]; then echo "::error::pull request #$ISSUE_NUMBER could not be read; nothing was run. Comment /factory to try again."; exit 1; fi
+        sleep "$((n * 5))"
+      done
+      if [ "\${INFO%% *}" = "$GITHUB_REPOSITORY" ]; then REF="\${INFO#* }"; fi
+    fi
+    ;;
+${dispatch ? `  workflow_dispatch) REF="factory/\${DISPATCH_CHANGE:-}" ;;
+` : ''}esac
+if [[ "$REF" =~ $BRANCH_RE ]]; then
+  echo "change=\${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+else
+  echo "::notice::this event belongs to no factory change; nothing is run"
+fi
+`;
+}
+
+/**
  * `dispatch` (aiReview on): also a workflow_dispatch run (the restart job's), whose change id comes from its `change`
  * input (env DISPATCH_CHANGE) and whose branch must exist. The run is dispatched on the default branch, so the
  * workflow file is the default branch's; switch -C also copes with a person dispatching on factory/<id> itself. And a
@@ -279,7 +356,7 @@ export const RESOLVE_SCRIPT = resolveScript(false);
  */
 export function resolveScript(dispatch: boolean): string {
   return `set -euo pipefail
-${TRUSTED_TOOLS}gh auth setup-git
+${TRUSTED_TOOLS}${NET_TRY}gh auth setup-git
 PR=""
 ${TRAP}ID_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
 BRANCH_RE='^factory/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$'
@@ -321,6 +398,11 @@ if [ -n "$PR" ]; then
   ID="\${BASH_REMATCH[1]}"
 fi
 [[ "$ID" =~ $ID_RE ]] || skip "invalid change id"
+# The job queued under the id the gate job found; another one here would run beside that change's own jobs.
+if [ "$ID" != "\${GATE_CHANGE:-}" ]; then
+  echo "::error::this job was queued for another change than factory/$ID; nothing was run"
+  exit 1
+fi
 BR="factory/$ID"
 # A comment run (M4): the comment is read by its id through the API and parsed by the CLI. An unknown command (one
 # comment listing the commands), or a command of someone without write access, ends the run here; /factory, revise,
@@ -348,8 +430,15 @@ if [ "$EVENT_NAME" = issues ]; then
 fi
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-if git ls-remote --exit-code --heads origin "$BR" > /dev/null 2>&1; then
-  git fetch origin "+refs/heads/$BR:refs/remotes/origin/$BR"
+# 2: there is no such branch. Any other failure is none of that: the branch could not be read.
+RC=0
+net_try git ls-remote --exit-code --heads origin "$BR" > /dev/null || RC=$?
+if [ "$RC" -ne 0 ] && [ "$RC" -ne 2 ]; then
+  echo "::error::could not read $BR on origin; nothing was run"
+  exit 1
+fi
+if [ "$RC" -eq 0 ]; then
+  net_try git fetch origin "+refs/heads/$BR:refs/remotes/origin/$BR"
   git switch ${dispatch ? '-C' : '-c'} "$BR" "origin/$BR"
 else
   # Only an issue event may create the branch, and always from the default branch.
@@ -442,18 +531,36 @@ export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
 ${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUTCOME" --iterations-used "$ITERATIONS" --max-iterations ${MAX_ITERATIONS} --out-of-time "$OUT_OF_TIME" --ref "$DEFAULT_BRANCH" --config "$RUNNER_TEMP/factory.yaml"
 `;
 
-/** The Playwright the reviewer's screenshots use (aiReview.e2e.use: browser), installed outside the repository. UNVERIFIED(cc-pw-version): pick the release the client tested. */
-export const PLAYWRIGHT_VERSION = '1.57.0';
+/** The Playwright the reviewer's screenshots use (aiReview.e2e.use: browser), installed outside the repository. It must know the runner's system: 1.57.0 refused ubuntu 26.04 (seen live, 2026-12-19). 1.65.2 runs there. */
+export const PLAYWRIGHT_VERSION = '1.65.2';
 
 /**
  * Step `review-tools` (aiReview.e2e.use: browser): before the PR branch is checked out, from RUNNER_TEMP with npm config
  * neutralised (as harness-setup), installs the pinned Playwright and Chromium into $RUNNER_TEMP/factory-tools, which
  * `review screenshot` loads through FACTORY_PLAYWRIGHT_DIR (never the repository's own, agent-writable Playwright).
+ * A failed install never stops the change: nothing is left of it, the reviewer is told when it asks for a screenshot, and
+ * the other checks go on.
  */
 export const REVIEW_TOOLS_SCRIPT = `set -euo pipefail
 cd "$RUNNER_TEMP"
-npm install --prefix "$RUNNER_TEMP/factory-tools" --no-audit --no-fund playwright@${PLAYWRIGHT_VERSION}
-"$RUNNER_TEMP/factory-tools/node_modules/.bin/playwright" install --with-deps chromium
+if ! npm install --prefix "$RUNNER_TEMP/factory-tools" --no-audit --no-fund playwright@${PLAYWRIGHT_VERSION} \\
+  || ! "$RUNNER_TEMP/factory-tools/node_modules/.bin/playwright" install --with-deps chromium; then
+  rm -rf -- "\${RUNNER_TEMP:?}/factory-tools"
+  echo "::warning::the reviewer's browser (Playwright ${PLAYWRIGHT_VERSION}) could not be installed; the AI review takes no screenshots in this run"
+fi
+`;
+
+/**
+ * Step `early`: a step before resolve failed, so no trap could comment. The reason goes where a person looks: the pull
+ * request, or the ticket (`gh issue comment` does both). A dispatched run has neither number: its pull request is found
+ * by the branch. env: PR_NUMBER, ISSUE_NUMBER, GATE_CHANGE, GH_REPO, GH_TOKEN.
+ */
+export const EARLY_FAILURE_SCRIPT = `N="\${PR_NUMBER:-$ISSUE_NUMBER}"
+[ -n "$N" ] || N="$(gh pr list --head "factory/$GATE_CHANGE" --json number,isCrossRepository --jq 'map(select(.isCrossRepository|not))[0].number')"
+if [[ "$N" =~ ^[0-9]+$ ]]; then
+  gh issue comment "$N" --body "<!-- factory:stopped -->
+Factory stopped before it reached this change: a step that prepares the job failed ($GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID). This job started no agent and no deploy. Comment /factory to try again (no pull request yet: add the label factory to the ticket again)."
+fi
 `;
 
 /** env: DEFAULT_BRANCH. The checkout is the default branch; the trusted copy is still taken from its ref. */
@@ -896,7 +1003,7 @@ review_fix_noop() {
   [ "$(cat -- "$EV/ai-review-replies.json" 2> /dev/null || true)" = "$2" ] || return 0
   [[ "$1" =~ ^[0-9a-f]{64}$ ]] || return 0
   fresh_repo
-  tip="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
+  tip="$(own_sha)" || return 1
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 1
   fgit fetch -q --no-tags "$ORIGIN_URL" "$tip" || return 1
   now="$(code_sig "$tip")" || return 1
@@ -931,7 +1038,7 @@ export GH_REPO="$GITHUB_REPOSITORY"
 gh auth setup-git
 ID="$FACTORY_CHANGE_ID"
 PR="\${FACTORY_PR:-}"
-${TRAP}${RUNNER_FILES}${GIT_ROOTS}${TGIT}${FGIT}${TCLI}EV="factory-evidence/$ID"
+${TRAP}${RUNNER_FILES}${GIT_ROOTS}${TGIT}${NET_TRY}${FGIT}${TCLI}EV="factory-evidence/$ID"
 RUNS="$RUNNER_TEMP/factory-runs"
 mkdir -p "$RUNS"
 ITER=0
@@ -954,6 +1061,8 @@ SYNC_FAILED=""
 DISCARDED=""
 PERSIST_VCODE=""
 PERSIST_FORGED=""
+# The commit of a push whose answer was lost; "-" while a loop of attempts runs and none was, empty outside one.
+PERSIST_SENT=""
 VERIFIED_AT=""
 TIP_CODE=""
 CODE_OK=no
@@ -1127,6 +1236,7 @@ ticket_snap() {
 # (the snapshot's signature) and TICKET_CHANGED_AT (the issue's updatedAt when the live ticket the ticket step read,
 # FACTORY_TICKET_SIG, differs from the snapshot).
 evidence_times() {
+  local own
   SPEC_AT=""
   PLAN_AT=""
   TIP_CODE=""
@@ -1136,7 +1246,8 @@ evidence_times() {
   TICKET_DIFF=""
   TICKET_CHANGED_AT=""
   fresh_repo
-  if [ -n "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" ]; then
+  own="$(own_sha)" || return 1
+  if [ -n "$own" ]; then
     fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
     base_full || return 1
     TICKET_SNAP="$(ticket_snap)"
@@ -1198,7 +1309,7 @@ ${ai === null ? '' : `  # The tip's CODE SIG: an AI review record counts only fo
 # next push of the PR branch fast-forwards. Each persisted file is also staged for the evidence artifact.
 FLAT_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'
 persist_evidence() {
-  local stage="$1" ref="$2" tip base idx tree commit f name blob old changed="" art msg n bsig vcode
+  local stage="$1" ref="$2" tip base idx tree commit f name blob old changed="" art msg n bsig vcode now
   # A symlinked evidence folder (or factory-evidence) is refused: its files would come from elsewhere.
   if [ -L factory-evidence ] || [ -L "$EV" ]; then
     echo "::error::the evidence folder is a symlink"
@@ -1206,16 +1317,26 @@ persist_evidence() {
   fi
   PERSIST_CREATED=""
   PERSIST_LEASE_FAIL=""
+  PERSIST_NET_FAIL=""
   # A missing evidence folder fails: the run must not end with remote changes that no trusted commit covers.
   if [ ! -d "$EV" ]; then
     echo "::error::the evidence folder is missing"
     return 1
   fi
   fresh_repo
-  tip="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
+  # A retry after a push whose fate is unknown may meet the same outage: that is one more attempt, not the end.
+  if ! tip="$(own_sha)"; then
+    [ -z "\${PERSIST_SENT#-}" ] || PERSIST_NET_FAIL=1
+    return 1
+  fi
   if [ -n "$tip" ]; then
     fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
     [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
+    # The commit an earlier attempt of this loop pushed is the tip: it landed, and only the answer was lost.
+    if [ "$tip" = "\${PERSIST_SENT#-}" ]; then
+      persist_landed "$tip"
+      return
+    fi
     # BASE_SHA's history: the trailer scans read only this change's own commits (M1).
     base_full || return 1
     base="$tip"
@@ -1340,14 +1461,24 @@ ${ai === null ? '' : `  # A local fix's replies input, once review replies consu
   commit="$(printf '%s\n' "$msg" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \
     GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tree" -p "$base")" || return 1
   if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID"; then
-    if [ "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" != "$tip" ]; then PERSIST_LEASE_FAIL=1; fi
-    return 1
+    # Cut off: the push may have landed all the same (its own commit is the tip). Not landed: the caller tries again.
+    # Unread: the next attempt finds out (PERSIST_SENT, kept only inside a caller's loop).
+    [ -z "\${PERSIST_SENT:-}" ] || PERSIST_SENT="$commit"
+    now="$(own_sha)" || now="$tip"
+    if [ "$now" != "$commit" ]; then
+      if [ "$now" = "$tip" ]; then PERSIST_NET_FAIL=1; else PERSIST_LEASE_FAIL=1; fi
+      return 1
+    fi
   fi
-  PERSISTED="$commit"
-  PERSIST_CREATED="$commit"
-  tgit fetch -q --no-tags "$FR" "$commit" || return 1
-  tgit update-ref "refs/remotes/origin/factory/$ID" "$commit" || return 1
-  tgit reset -q --mixed "$commit" || return 1
+  persist_landed "$commit"
+}
+# The trusted commit $1 (in $FR) is on the remote.
+persist_landed() {
+  PERSISTED="$1"
+  PERSIST_CREATED="$1"
+  tgit fetch -q --no-tags "$FR" "$1" || return 1
+  tgit update-ref "refs/remotes/origin/factory/$ID" "$1" || return 1
+  tgit reset -q --mixed "$1" || return 1
 }
 # The work tree's code (everything outside factory-evidence/) equals commit $1 (in $FR): every tracked file re-hashed
 # with a fresh index and no untracked, non-ignored file. Ignored files (dependencies, build output) are not compared.
@@ -1502,7 +1633,7 @@ ${format ? TRUSTED_FORMAT : ''}# Fetch the remote factory/<id> tip into a fresh 
 fetch_tip() {
   RTIP=""
   fresh_repo
-  RTIP="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
+  RTIP="$(own_sha)" || return 1
   [ -n "$RTIP" ] || return 1
   fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
   [ "$(fgit rev-parse refs/remotes/tip)" = "$RTIP" ]
@@ -1677,6 +1808,12 @@ remote_refs() {
 ref_sha() {
   printf '%s\\n' "$1" | awk -F'\\t' -v r="$2" '$2==r{print $1}'
 }
+# The tip of factory/$ID on the remote, nothing when there is no such branch; 1 when the remote could not be read.
+own_sha() {
+  local refs
+  refs="$(remote_refs)" || return 1
+  ref_sha "$refs" "refs/heads/factory/$ID"
+}
 guard_before() {
   scrub_git || true
   rm_locks
@@ -1790,7 +1927,7 @@ rewind() {
   tgit reset --hard "$PRE_HEAD" || true
   tgit clean -fd -- "\${PROTECTED[@]}" || true
   fresh_repo
-  now="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || fail=1
+  now="$(own_sha)" || fail=1
   if [ -z "$PRE_REMOTE_TIP" ]; then
     if [ -n "$now" ]; then
       fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || true
@@ -1807,7 +1944,7 @@ rewind() {
     REWIND_DROPPED="$(dropped_since "$PRE_REMOTE_TIP")"
     fgit push -q --force-with-lease="refs/heads/factory/$ID:$now" "$ORIGIN_URL" "$PRE_REMOTE_TIP:refs/heads/factory/$ID" || fail=1
   fi
-  now="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || fail=1
+  now="$(own_sha)" || fail=1
   [ "$now" = "$PRE_REMOTE_TIP" ] || fail=1
   if [ -n "$REWIND_DROPPED" ]; then echo "::warning::rewind dropped commits (restore by hand if they were human work): $REWIND_DROPPED"; fi
   # A failed rewind (e.g. a lease rejected by a concurrent push) never forces; approvals are revoked instead (fail closed).
@@ -1829,7 +1966,7 @@ revoke_approvals() {
   for l in factory:spec-approved factory:plan-approved factory:deploy-approved; do
     gh pr edit "$PR" --remove-label "$l" > /dev/null 2>&1 && continue
     # With deploy.approval: environment the repository need not have factory:deploy-approved, and removing an unknown
-    # label is an error (UNVERIFIED(cc-unknown-label)). Nothing is left to remove when the pull request's labels can be
+    # label is an error (seen: acceptance/phase1-results.md 0.xxi). Nothing is left to remove when the pull request's labels can be
     # read and do not include it; a label it carries, or an unreadable list, is a failed removal.
     if [ "$l" = factory:deploy-approved ] && labels="$(gh pr view "$PR" --json labels --jq '.labels[].name')" && ! grep -qxF "$l" <<< "$labels"; then
       continue
@@ -1931,7 +2068,7 @@ concurrent_push_stop() {
 remote_settled() {
   local now
   fresh_repo
-  now="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
+  now="$(own_sha)" || return 1
   [ "$now" = "$PRE_REMOTE_TIP" ] && return 0
   [ -n "$PERSIST_CREATED" ] && [ "$now" = "$PERSIST_CREATED" ]
 }
@@ -1961,11 +2098,16 @@ work_open() {
   fi
 }
 ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
-  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built
+  local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced
   result="$RUNS/run-$ITER-$stage.json"
   LAST_RESULT="$result"
   if [ -n "\${LOCAL_MODE:-}" ]; then
     echo "::error::no agent runs for a locally run change"
+    return 1
+  fi
+  # Verify runs for code that is not verified yet: an earlier pre-deploy record was about other code (checkpoint drop).
+  if [ "$stage" = verify ] && [ -e "$EV/checkpoints.json" ] && ! tcli checkpoint drop --change "$ID" --id pre-deploy --config "$FACTORY_CONFIG" > /dev/null; then
+    comment "Factory stopped: $EV/checkpoints.json on factory/$ID cannot be read as a list of checkpoints (it was changed by hand or by the agent). The agent was not run. Restore the file from an earlier commit of the branch, or delete it, and comment /factory."
     return 1
   fi
   guard_before || return 1
@@ -2092,15 +2234,24 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
     return 1
   fi
 `}  pok=0
+  raced=""
+  PERSIST_SENT=-
   for attempt in 1 2 3; do
     if persist_evidence "$stage" "\${PRE_REMOTE_TIP:-$BASE_SHA}"; then
       pok=1
       break
     fi
-    [ -n "$PERSIST_LEASE_FAIL" ] || break
-    echo "::warning::a concurrent push raced the evidence persist (attempt $attempt); retrying on top of the new tip"
+    if [ -n "$PERSIST_LEASE_FAIL" ]; then
+      raced=1
+      echo "::warning::a concurrent push raced the evidence persist (attempt $attempt); retrying on top of the new tip"
+    elif [ -n "\${PERSIST_NET_FAIL:-}" ]; then
+      echo "::warning::the evidence could not be pushed and the branch is unchanged (attempt $attempt of 3)"
+    else
+      break
+    fi
   done
-  if [ "$pok" -eq 1 ] && [ "$attempt" -gt 1 ]; then
+  PERSIST_SENT=""
+  if [ "$pok" -eq 1 ] && [ -n "$raced" ]; then
     comment "Factory: a concurrent push to factory/$ID raced the evidence persist of stage $stage; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
   fi
   if [ "$pok" -eq 0 ]; then
@@ -2303,16 +2454,24 @@ local_pushed() {
 }
 # persist_evidence with the run loop's lease retries; never rewinds. $2: the tip the trusted tests ran on.
 local_persist() {
-  local stage="$1" ref="$2" attempt pok=0
+  local stage="$1" ref="$2" attempt pok=0 raced=""
+  PERSIST_SENT=-
   for attempt in 1 2 3; do
     if persist_evidence "$stage" "$ref"; then
       pok=1
       break
     fi
-    [ -n "$PERSIST_LEASE_FAIL" ] || break
-    echo "::warning::a concurrent push raced the evidence persist (attempt $attempt); retrying on top of the new tip"
+    if [ -n "$PERSIST_LEASE_FAIL" ]; then
+      raced=1
+      echo "::warning::a concurrent push raced the evidence persist (attempt $attempt); retrying on top of the new tip"
+    elif [ -n "\${PERSIST_NET_FAIL:-}" ]; then
+      echo "::warning::the evidence could not be pushed and the branch is unchanged (attempt $attempt of 3)"
+    else
+      break
+    fi
   done
-  if [ "$pok" -eq 1 ] && [ "$attempt" -gt 1 ]; then
+  PERSIST_SENT=""
+  if [ "$pok" -eq 1 ] && [ -n "$raced" ]; then
     comment "Factory: a concurrent push to factory/$ID raced the evidence persist of stage $stage; the evidence was persisted on top of it (nothing was forced), so any spec or plan change in that range makes the matching approval stale."
   fi
   if [ "$pok" -eq 0 ]; then
@@ -2451,7 +2610,7 @@ local_records() {
   read -r rs rp rt <<< "$rec"
   for attempt in 1 2 3; do
     fresh_repo
-    tip="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" || return 1
+    tip="$(own_sha)" || return 1
     [ -n "$tip" ] || return 0
     fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
     [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
@@ -2492,7 +2651,7 @@ local_records() {
 Factory: stamped$names with the date of this run; an approval given before it is stale."; fi
       return 0
     fi
-    [ "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" != "$tip" ] || return 1
+    [ "$(own_sha || printf '%s' "$tip")" != "$tip" ] || return 1
     echo "::warning::a concurrent push raced the stamp (attempt $attempt); retrying on top of the new tip"
   done
   return 1
@@ -2565,7 +2724,7 @@ AI_REVIEWED=""
 AI_TIME_BUDGET=1800
 remote_tip() {
   fresh_repo
-  ref_sha "$(remote_refs)" "refs/heads/factory/$ID"
+  own_sha
 }
 # The decision answers and builder replies as recorded now (a review round done since they changed is progress).
 ai_answers_sig() {
@@ -2714,19 +2873,22 @@ ticket_take() {
 # ticket is recorded in a trusted persist commit (stage "ticket", naming ticket.md), whose date is the ticket's time for
 # the facts: a spec approval counts only when it is later. A change is then announced, saying re-approval is needed.
 ticket_record() {
-  local t a
+  local t a own
   t="$(mktemp -d "$RUNNER_TEMP/tk.XXXXXX")"
   cp -- "$EV/ticket.md" "$t/old" 2> /dev/null || true
   # A changed ticket whose snapshot cannot be written fails closed (N1): the snapshot file is in RUNNER_TEMP, which
   # repository code run earlier in the job can reach. Only the first snapshot (m10) may be skipped.
   if ! ticket_take; then [ -z "$1" ] && return 0; return 1; fi
   for a in 1 2 3; do
-    if persist_evidence "ticket\${1:+-changed}" "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")"; then
+    PERSIST_SENT="\${PERSIST_SENT:--}"
+    if own="$(own_sha)" && persist_evidence "ticket\${1:+-changed}" "$own"; then
+      PERSIST_SENT=""
       [ -z "$1" ] || gate ticket-changed --from "$RUNNER_TEMP/ticket-snapshot.json" --sig "$FACTORY_TICKET_SIG" --record "$t/old" \${PLAN_AT:+--planned}
       return 0
     fi
-    [ -n "$PERSIST_LEASE_FAIL" ] || return 1
+    [ -n "$PERSIST_LEASE_FAIL\${PERSIST_NET_FAIL:-}" ] || { PERSIST_SENT=""; return 1; }
   done
+  PERSIST_SENT=""
   return 1
 }
 # Item 9 (M9): before the first build, the trusted tests on the branch as it is (the base plus evidence), recorded as
@@ -2769,7 +2931,9 @@ pr_text() {
 }
 # Opens the pull request after intake (trusted; the agent never needs gh pr create).
 open_pr() {
-  [ -n "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" ] || return 0
+  local own
+  own="$(own_sha)" || return 1
+  [ -n "$own" ] || return 0
   local t="Factory change $ID" b=(--body "Factory change $ID\${ISSUE:+ for #$ISSUE}. Tier: $TIER. Evidence: factory-evidence/$ID/.")
   if pr_text; then t="$(cat "$PRT/t")" && b=(--body-file "$PRT/b"); fi
   gh pr create --head "factory/$ID" --base "$DEFAULT_BRANCH" --title "$t" "\${b[@]}" > /dev/null || return 1
@@ -2831,7 +2995,7 @@ cmd_pending() {
 cmd_claim() {
   local commit
   fresh_repo
-  [ "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" = "$CMD_TIP" ] || return 1
+  [ "$(own_sha)" = "$CMD_TIP" ] || return 1
   fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
   [ "$(fgit rev-parse refs/remotes/tip)" = "$CMD_TIP" ] || return 1
   commit="$(printf 'factory: command for %s\\n\\nFactory-Command-Handled: %s\\n' "$ID" "$CMD" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \\
@@ -2855,14 +3019,20 @@ doc_of() {
 # After the run: the replies in the threads a fix was given (the commit that followed), or the comment that a redraft
 # left the document as it was. The handled trailer is already on the branch (cmd_claim).
 cmd_done() {
-  local changed=yes
+  local changed=yes at="$PERSISTED" c
   if [ "$HUMAN_FIX" = 1 ]; then
     [ "\${PERSIST_CODE:-}" != "$TIP_CODE" ] || changed=no
+    # The replies name the commit that changed the code, not the evidence commit on top of it.
+    if [ "$changed" = yes ]; then
+      # With the history (the persist's repository may be shallow, where its oldest commit seems to change every file).
+      c="$(FR=""; trap - EXIT; { fresh_repo && fgit fetch -q --no-tags "$ORIGIN_URL" "$PERSISTED" && base_full; } > /dev/null 2>&1 && fgit log -1 --format=%H "$PERSISTED" --not "$BASE_SHA" -- . ':(exclude)factory-evidence' 2> /dev/null || true; rm -rf -- "\${FR:-/nonexistent}")"
+      if [[ "$c" =~ ^[0-9a-f]{40}$ ]]; then at="$c"; fi
+    fi
   elif [ "$(sha256sum < "$EV/\${STAGE#draft-}.md" 2> /dev/null || true)" = "$CMD_SUM" ]; then changed=no; fi
   # m1: a person's fix that changed nothing is not a repeat of the stage it replaced.
   LAST=""
   if [[ "$PERSISTED" =~ ^[0-9a-f]{40}$ ]]; then
-    tcli command done --repo "$GITHUB_REPOSITORY" --pr "$PR" --kind "\${CMD%% *}" --comment "\${CMD#* }" --commit "$PERSISTED" --changed "$changed" --threads "$CMD_IN/threads.json" || echo "::warning::the answer to the /factory command could not be posted"
+    tcli command done --repo "$GITHUB_REPOSITORY" --pr "$PR" --kind "\${CMD%% *}" --comment "\${CMD#* }" --commit "$at" --changed "$changed" --threads "$CMD_IN/threads.json" || echo "::warning::the answer to the /factory command could not be posted"
   fi
   CMD=""
   CMD_IN=""
@@ -2889,10 +3059,11 @@ upd_evidence() {
     | GIT_INDEX_FILE="$idx" GIT_WORK_TREE="$WORKTREE" fgit checkout-index -f -q -z --stdin
 }
 branch_update() {
-  local d r c why n cmd=""
+  local d r c why n cmd="" own
   UPD=none
   [ "\${CMD%% *}" != update ] || cmd="\${CMD#* }"
-  [ -n "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" ] || return 0
+  own="$(own_sha)" || return 1
+  [ -n "$own" ] || return 0
   fetch_tip && base_full && d="$(mktemp -d "$RUNNER_TEMP/upd.XXXXXX")" || return 1
   printf '%s\\0' "\${PROTECTED[@]}" > "$d/p"
   r="$(tcli update plan --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA" --change "$ID" --stage "$STAGE" --default-branch "$DEFAULT_BRANCH" --protected-file "$d/p" --repo "$GITHUB_REPOSITORY" --pr "$PR" --config "$FACTORY_CONFIG" \${cmd:+--command "$cmd"})" || return 1
@@ -2903,8 +3074,8 @@ branch_update() {
       UPD=merged
       if ! fgit push -q --force-with-lease="refs/heads/factory/$ID:$RTIP" "$ORIGIN_URL" "$c:refs/heads/factory/$ID"; then
         # Another push won the lease: the next iteration reads the branch again. Else the push itself was refused.
-        [ "$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")" = "$RTIP" ] || return 0
-        comment "Factory stopped: the merge of $DEFAULT_BRANCH into factory/$ID could not be pushed (GitHub refuses workflow file changes pushed with the job token). The agent was not run. Merge $DEFAULT_BRANCH into factory/$ID yourself and push."
+        [ "$(own_sha)" = "$RTIP" ] || return 0
+        comment "Factory stopped: the merge of $DEFAULT_BRANCH into factory/$ID could not be pushed (a refusal or a lost connection, see the workflow logs). The agent was not run. Comment /factory to try again, or merge $DEFAULT_BRANCH into factory/$ID yourself and push."
         UPD=stop
         return 0
       fi
@@ -2916,6 +3087,8 @@ branch_update() {
       tcli update done --repo "$GITHUB_REPOSITORY" --pr "$PR" --change "$ID" --default-branch "$DEFAULT_BRANCH" --commit "$c" --reason "$why" --behind "$n" --verified "$CODE_OK" || echo "::warning::the update comment could not be posted"
       ;;
     conflicts) UPD=wait ;;
+    # posted: the CLI said why in this run, so the generic failure comment of on_exit is not added.
+    "refused posted") UPD=stop COMMENTED=1 ;;
     refused) UPD=stop ;;
   esac
   # I2: a /factory update answered without a merge (nothing to merge, conflicts, refused, failed) is recorded by a
@@ -2946,9 +3119,8 @@ for i in ${Array.from({ length: ai === null ? MAX_ITERATIONS : MAX_ITERATIONS + 
 ${ai === null ? '' : `  # A member's replies to low findings are recorded before the facts, whatever stage comes next.
   if [ -n "$LOCAL_MODE" ]; then local_replies; fi
   # A run started by an answer reads and persists the answers and goes on only when the stage before them is a
-  # decision wait or a pause (nothing else of the change can be running then). At any other stage it ends at once,
-  # before it reads or pushes anything: a loop of the change may be running (a /decide run is not serialised with it),
-  # and that loop, or the next run, reads the answers from the pull request at its next iteration.
+  # decision wait or a pause. At any other stage it ends at once, before it reads or pushes anything: the next run of
+  # the change reads the answers from the pull request.
   if [ "$i" = 1 ] && [ -n "$ANSWER_RUN" ]; then
     compute_facts
     compute_stage
@@ -3201,6 +3373,12 @@ if [ -n "$TICKET_DIFF" ] || { [ -n "$ISSUE" ] && [ -n "$TICKET_SNAP" ] && ! [[ "
 fi
 compute_facts
 compute_stage
+if [ "$STAGE" = done ] && [ -n "\${PREDEPLOY:-}" ]; then
+  # Two runs of the change (a label and a comment together) both announced the deploy, and the first one deployed it.
+  echo "::notice::factory/$ID was already deployed by an earlier job; nothing to do"
+  echo "FACTORY_SKIP=1" >> "$GITHUB_ENV"
+  exit 0
+fi
 if [ "$STAGE" != deploy ]; then
   echo "::error::next-stage is $STAGE, not deploy; refusing"
   exit 1
@@ -3220,6 +3398,7 @@ if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG" --e
   comment "Factory stopped: nothing was deployed (see the workflow logs). Either the deploy environment has no required reviewers or its protection rules could not be read: add required reviewers to it, or set deploy.approval: label in factory.yaml on the default branch. Or deploy.environment changed since the workflow was installed: re-run the factory install and commit the workflow."
   exit 1
 fi
+PREDEPLOY=1
 ${DEPLOY_CHECKS}# The code these checks passed on must be the code the run job verified (needs.run.outputs.code): a push between the
 # run job and this job (e.g. while the environment approval was pending) is refused even with a forged trailer.
 if ! [[ "\${FACTORY_VERIFIED_CODE:-}" =~ ^[0-9a-f]{64}$ ]] || [ "$TIP_CODE" != "$FACTORY_VERIFIED_CODE" ]; then
@@ -3234,7 +3413,7 @@ fi
 # The VERIFIED tip: the remote factory/<id> commit these checks passed on. The deploy step accepts only this commit
 # plus evidence-only commits on top of it, and the work tree must equal the remote tip exactly.
 fresh_repo
-VTIP="$(ref_sha "$(remote_refs)" "refs/heads/factory/$ID")"
+VTIP="$(own_sha || true)"
 [[ "$VTIP" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; exit 1; }
 echo "tip=$VTIP" >> "$GITHUB_OUTPUT"
 if tcli checkpoint check --change "$ID" --before deploy > /dev/null; then

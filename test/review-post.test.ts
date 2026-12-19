@@ -764,6 +764,26 @@ describe('factory review post', () => {
     await expect(reviewPost([...common(), '--pr', '7', '--head', 'abc'], gh)).rejects.toThrow(/--head/);
   });
 
+  it('a browser that could not be installed is said in the review and in the approved comment; one that is there is not', async () => {
+    const rec = record({ green: true, findings: [f({ status: 'fixed' })] });
+    const p = join(ev, ID, 'ai-review.json');
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, JSON.stringify(rec));
+    const post = async (dir: string): Promise<string[]> => {
+      rmSync(join(ev, ID, 'ai-review-posted.json'), { force: true });
+      const gh = new FakePr();
+      process.env['FACTORY_PLAYWRIGHT_DIR'] = dir;
+      try {
+        expect(await reviewPost([...common(), '--pr', '7', '--code', rec.codeSig], gh)).toBe(0);
+      } finally {
+        delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+      }
+      return [gh.reviewsPosted[0]!.body, gh.issue.map((c) => c.body).find((b) => b.includes('AI review: approved'))!];
+    };
+    for (const b of await post(join(base, 'missing'))) expect(b).toContain('did not run: the browser could not be installed');
+    for (const b of await post(base)) expect(b).not.toContain('did not run');
+  });
+
   it('posts the approved comment only for --code equal to the record', async () => {
     const rec = record({ green: true, findings: [f({ status: 'fixed' })] });
     const p = join(ev, ID, 'ai-review.json');

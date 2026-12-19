@@ -681,7 +681,10 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     expect(msg).toMatch(/^factory: evidence for issue-1 \(ai-fix\)\n/);
     expect(sh(s.dir, `git --git-dir="${s.origin}" log --format=%B "refs/heads/${BR}"`)).toContain('factory: command for issue-1\n\nFactory-Command-Handled: fix 601');
     expect(gh.calls).toContain('reply 7 70');
-    expect(gh.bodies.find((b) => b.includes('<!-- factory:command-answered 601 -->'))).toContain(`the commit that followed it is ${s.remoteTip(BR)}`);
+    // The commit that changed the code, not the evidence commit on top of it.
+    const fixed = sh(s.dir, `git --git-dir="${s.origin}" log -1 --format=%H "refs/heads/${BR}" -- . ':(exclude)factory-evidence'`).trim();
+    expect(fixed).not.toBe(s.remoteTip(BR));
+    expect(gh.bodies.find((b) => b.includes('<!-- factory:command-answered 601 -->'))).toContain(`the commit that followed it is ${fixed}`);
     expect(s.remoteFile(BR, `factory-evidence/${ID}/review-fix-empty.json`)).toBeNull();
   }, 60_000);
 

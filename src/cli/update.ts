@@ -5,7 +5,7 @@
  *   branch tip in the workflow's fresh repository and, when an update is due (a person's /factory update; or protected
  *   paths that differ; or a stage that drafts the plan, builds or verifies while the branch is behind), merges. Prints one
  *   line: `none`, `uptodate`, `merged <commit> <reason> <behind>` (the merge commit is in the fresh repository, not
- *   pushed: the shell pushes it with a lease), `conflicts`, `refused` or `failed`. The conflict, refusal and command
+ *   pushed: the shell pushes it with a lease), `conflicts`, `refused` (`refused posted` when the reason was posted by this call) or `failed`. The conflict, refusal and command
  *   answers are posted here (each once: marker); the shell only pushes.
  * - `done --repo R --pr n --change <id> --default-branch <b> --commit <sha> --reason <r> --behind <n> --verified yes|no`:
  *   after the push, the "merged" comment (for a command, a protected-paths update or a change that was verified).
@@ -47,15 +47,17 @@ function client(repo: string): GhCliClient {
   }
 }
 
-/** Posts `text` on the pull request unless a comment there already carries its first line (its marker). */
-async function once(gh: GhCliClient, pr: number | null, text: string): Promise<void> {
-  if (pr === null) return;
+/** Posts `text` on the pull request unless a comment there already carries its first line (its marker). True when posted. */
+async function once(gh: GhCliClient, pr: number | null, text: string): Promise<boolean> {
+  if (pr === null) return false;
   try {
     const marker = text.split('\n')[0]!;
-    if ((await gh.issueComments(pr)).some((c) => c.body.includes(marker))) return;
+    if ((await gh.issueComments(pr)).some((c) => c.body.includes(marker))) return false;
     await gh.comment(pr, text);
+    return true;
   } catch (e) {
     warn(`the update comment could not be posted: ${(e as Error).message.split('\n')[0]}`);
+    return false;
   }
 }
 
@@ -95,8 +97,7 @@ export async function updatePlan(argv: string[]): Promise<number> {
   }
   const reason = updateReason(f, stage, cmd !== null, auto);
   if (reason === null && !auto && f.protectedDiffer && f.behind > 0) {
-    await once(gh, pr, autoOffComment({ changeId: id, defaultBranch, tip, base, pr }));
-    return say('refused');
+    return say((await once(gh, pr, autoOffComment({ changeId: id, defaultBranch, tip, base, pr }))) ? 'refused posted' : 'refused');
   }
   if (reason === null) {
     if (cmd !== null) {
@@ -117,8 +118,7 @@ export async function updatePlan(argv: string[]): Promise<number> {
     problem = `the merge could not be checked (${(e as Error).message})`;
   }
   if (problem !== null) {
-    await once(gh, pr, refusedComment({ changeId: id, defaultBranch, tip, base, why: problem, ...command }));
-    return say('refused');
+    return say((await once(gh, pr, refusedComment({ changeId: id, defaultBranch, tip, base, why: problem, ...command }))) ? 'refused posted' : 'refused');
   }
   // c1: a merge that changes workflow files cannot be pushed with the job token: no push is tried.
   let workflows: boolean;
@@ -128,8 +128,7 @@ export async function updatePlan(argv: string[]): Promise<number> {
     workflows = true;
   }
   if (workflows) {
-    await once(gh, pr, workflowsComment({ changeId: id, defaultBranch, base, pr, ...command }));
-    return say('refused');
+    return say((await once(gh, pr, workflowsComment({ changeId: id, defaultBranch, base, pr, ...command }))) ? 'refused posted' : 'refused');
   }
   try {
     const c = await mergeCommit(git, { tree: f.tree!, tip, base, changeId: id, defaultBranch, ...(cmd === null ? {} : { handled: cmd }) });

@@ -29,7 +29,7 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 |---|---|
 | The app started and `ready` answered | 2026-12-17, PR 39 rounds 2 and 3: "Installing dependencies", then the app started in the worktree and answered (round 3 exercised it, e2e 5/5). Before that, 2026-12-17 (issues 35 and 38) the app never started in the local worktree (no dependencies installed: `vite: not found`, G1); `ready` was answered by a stale `wrangler dev` Claude had started by hand at 06:58 UTC in the trial checkout, so both reviews reached that process, not the change (G2). Correction: an earlier version of this row said it started |
 | `factory review http` reached the app and was refused for another origin | reached: 2026-12-17, PR 39 round 3 (e2e 5/5 against the app the factory started); refusal for another origin not tried on GitHub |
-| A screenshot was saved (Playwright outside the repository) | |
+| A screenshot was saved (Playwright outside the repository) | 2026-12-19, PR 68 (CI agent, Playwright 1.65.2 on ubuntu 26.04): `review-e2e-1.png` (1280 x 1086) in the evidence shows the new footer text; the first try with 1.57.0 failed every run before the change was reached (fixed in 7559e30) |
 | Without `FACTORY_PLAYWRIGHT_DIR`, browser checks were skipped with a note | |
 | An app that does not start became one high finding | |
 | A change outside `factory-work/` by the reviewer was discarded and recorded as a high finding | |
@@ -40,7 +40,7 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 |---|---|
 | The same open findings on unchanged code paused at `await-ai-review-help`, with one comment | 2026-12-17, PR 39: after a local ai-fix that changed nothing (G3 marker), CI posted one comment "AI review paused after round 2: the builder's last fix run changed no code and replied to nothing" listing both open highs and the ways on |
 | `/factory` ran the reviewer again | |
-| The label `factory:ai-review-override` counted as green for that code only | |
+| The label `factory:ai-review-override` counted as green for that code only | 2026-12-19, PR 68: during a pause with one open medium the label moved the change to the deploy approval; code pushed after it got its own review (round 3). The ready comment did not say that the review was overridden, and the pause comment promised a record that the factory does not keep (both fixed) |
 | A job that ran out of iterations or time restarted itself with `workflow_dispatch` | |
 | No restart happened at a human wait or after a failure | |
 
@@ -48,7 +48,7 @@ Prerequisites: a trial repository with `aiReview.enabled: true` and `e2e` set (s
 
 | Assumption | Result |
 |---|---|
-| Playwright 1.57.0 installs and runs on the runner | |
+| Playwright 1.65.2 installs and runs on the runner | 2026-12-19: yes (PR 68, PR 63) |
 | Claude Code's matcher honours the reviewer's deny rules for shell operators | 2026-12-17: yes, and too broadly for forms: `Bash(*;*)` refused `factory review http POST / --data-file … --header "Content-Type: multipart/form-data; boundary=XB"` (the `;` inside quotes). Fix F2 adds `--form` |
 | A local run: the reviewer ran on the member's machine, CI posted, and replies reached CI as `review-replies-input.json` | 2026-12-17: reviewer ran locally, CI (run 49999587525) recorded and posted; replies not exercised (no findings) |
 

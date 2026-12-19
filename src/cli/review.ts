@@ -240,6 +240,10 @@ export async function reviewDecisions(argv: string[]): Promise<number> {
  * reply under its thread, the approved comment once when green for `--code` (the tip's CODE SIG; it must equal the
  * record's), then reads the decision answers (approvers only) and records them in ai-review-decisions.json. `gh` is for tests.
  */
+/** The browser the trusted step should have installed is not there (its install failed, see review-tools). */
+const browserMissing = (): boolean => !!process.env['FACTORY_PLAYWRIGHT_DIR'] && !existsSync(process.env['FACTORY_PLAYWRIGHT_DIR']);
+const BROWSER_MISSING_NOTE = 'The browser checks configured for this repository (aiReview.e2e.use: browser) did not run: the browser could not be installed in this run (see the workflow logs). Nothing here was checked in a browser.';
+
 export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' }, head: { type: 'string' }, code: { type: 'string' } });
   const folder = folderFor(v);
@@ -252,7 +256,7 @@ export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<num
   const rec = latestRecord(folder);
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to post`, [`no ${REVIEW_RECORD}: nothing to post`]);
   const client = gh ?? ghClient(v);
-  const r = await postReview(client, pr, rec, replies(folder), { headSha: head, code, log: postedLog(folder), decisions: decisions(folder) });
+  const r = await postReview(client, pr, rec, replies(folder), { headSha: head, code, log: postedLog(folder), decisions: decisions(folder), ...(browserMissing() ? { note: BROWSER_MISSING_NOTE } : {}) });
   let kept = 0;
   if (Object.keys(r.answers).length > 0) kept = recordDecisions(folder, rec, r.answers).kept;
   process.stdout.write(`round ${rec.round}: ${r.posted ? 'posted' : 'already posted'}; ${r.resolved} resolved, ${r.replied} replies, ${r.approved ? 'approved comment posted' : 'no approved comment'}, ${kept} decision answers\n`);
@@ -535,7 +539,7 @@ export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: Spawn
     playwrightDir = realpathSync(resolve(pw));
     repo = realpathSync(process.cwd());
   } catch {
-    throw new UsageError(`--playwright not found: ${pw}`);
+    throw new UsageError(fromEnv ? 'the browser is not installed in this run (its install failed, see the workflow logs): review without screenshots, and say in e2e.md that the browser checks did not run' : `--playwright not found: ${pw}`);
   }
   if (playwrightDir === repo || playwrightDir.startsWith(repo + sep)) throw new UsageError('--playwright must be outside the repository');
   assertNotBlocked();

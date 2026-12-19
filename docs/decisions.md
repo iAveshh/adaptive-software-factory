@@ -110,3 +110,11 @@ Build rulings:
 - The install neither updates nor deletes those files over an earlier OpenCode install: it warns, and a person deletes them in a reviewed commit. They may hold a client's own changes. Cost: a stale file until someone deletes it.
 - Kept although OpenCode added them, because Claude Code and Copilot also pass through them: the `factory-work/` folder, the credential redaction by `FACTORY_CREDENTIAL_ENV`, and the agent action report's `tool_use`/`part` reading (Copilot's output schema is unverified, `cp-jsonl-schema`). Removed: the output check's retry exemption, which only OpenCode's adapter used. The Claude Code and Copilot workflows render byte for byte as before.
 - History stays: `docs/harness-research/opencode.md`, `acceptance/phase1c.md` (rows marked "removed with OpenCode support") and `acceptance/phase1c-results.md`.
+
+## 2026-12-19: one queue per change, and `pre-deploy` before the approval
+
+Decided by the agent while the owner was away (owner: "finish whatever is pending take your decisions"); found in the CI agent trial.
+
+- Every event of a change queues under its change id. A small `gate` job finds the id, and the `run` and `deploy` jobs share the group `factory/<id>` with `queue: max`. Before, a comment run was keyed on the pull request number and could run beside a push run of the same change: each took the other's commits for tampering and rewound them (trial PR 57). Alternatives: keying everything on the pull request number (the run started by the ticket label has none yet), or waiting inside the job (two runs can both see a free slot). Cost if wrong: a few seconds and one small job more per event; a GitHub Enterprise Server without `queue: max` refuses the workflow.
+- CI records `pre-deploy` in the verify stage, as local runs do. Before, the deploy job's agent recorded it, so evidence was pushed between a reviewer's approval and the deploy; with "dismiss stale approvals" on, GitHub then dropped the approval and the deploy refused (trial PR 60). The deploy job's agent stays as the fallback when the record is missing. Cost if wrong: one more checkpoint for a change that is never deployed.
+- Known limit: the deploy writes `deploy.json` to the branch, so with "dismiss stale approvals" on, the merge needs one more approval after the deploy.

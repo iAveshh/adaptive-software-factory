@@ -1,5 +1,7 @@
 # Status: Phase 1, Phase 1b, sign-in options and deploy approval
 
+**2026-12-19:** the CI agent trial is finished; what it found and fixed, and what waits for the owner, is at the top of `docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`. That work is merged into `main`.
+
 One page: what exists, what the offline suite proves, what nobody has verified yet, and what the owner must do.
 
 **OpenCode support was removed on 2026-12-16** (owner decision, `docs/decisions.md`). The harnesses are Claude Code and Copilot; Cursor stays deferred. A `factory.yaml` that names OpenCode fails with "OpenCode support was removed (2026-12-16); use claude-code or copilot". `.opencode/`, `opencode.json` and `opencode.jsonc` stay protected. The OpenCode runbook (`acceptance/phase1c.md`) and its results are kept as history; its rows are marked "removed with OpenCode support".
@@ -22,7 +24,7 @@ Seen on real GitHub (private test repositories unless said otherwise):
 | Copilot, every sign-in (`copilot-licence`, `copilot-org`, its `openrouter-key` and `openai-compatible`) | no Copilot licence |
 | Claude Code: the human re-add in step h | not run |
 | AI reviewer on GitHub: a decision answered in a thread, a reopened finding, the override label, a self-restart, browser checks, an approval before green, the status cards | seen 2026-12-17 on the trial repository (`acceptance/ai-review.md`): rounds posted as comment reviews, a line comment and body findings, the empty-fix pause, a fixed finding's thread resolved, two decisions answered with `/decide` and checked by the next round, "approved after 3 rounds", then the deploy approval and the sandbox deploy (PRs 36, 39, 43); the rest is not yet run |
-| The weekly `health` job | GitHub started no scheduled run on any of three test repositories, including over Monday 2026-12-14 05:17 UTC, nor in 90 minutes on a temporary five-minute schedule on one of them, nor in 3 hours for a separate workflow that only prints the date; cause unknown, not specific to the factory workflow |
+| The weekly `health` job | GitHub started it once, on `factory-acceptance-env` on Monday 2026-12-14 at 22:39 UTC (run 49411046066), 17 hours after its cron time; it passed. No schedule run on the other test repositories: GitHub may be late or skip one |
 
 Open defects: D7 (a mistyped OpenCode rule is ignored silently) no longer applies: OpenCode support was removed (2026-12-16), with its `opencode-selftest`. Fixed offline and merged, not yet seen on GitHub: a stop before a pull request exists now reaches the ticket issue; the status app counts an approval only on the newest code and leaves out an unreadable closed pull request; a stamp record counts only when a factory commit holds its files; `config.worktree` includes are compared; `factory run` checks Claude Code lists the flags it needs. T14 is fixed offline (trusted format step), not yet seen on GitHub: with `stack.formatCommand` set, a trusted step formats the files the change touches after build and verify and commits them as `factory-bot`; the agent gets no new permission. Still open: T8 (documented GitHub limit). The reviewer at `pre-deploy` once held a deploy over files already on `main` (D12): fixed, the workflow now lists the files the change touches in `factory-work/changed-files.txt` for the reviewer; seen working on GitHub in the trial install (2026-12-14). Redaction has smaller gaps left: a command killed while it is writing a secret records the part already written; `describeRun` in `src/cli/facts.ts` and the GitHub client's error text are trimmed after a partial scrub.
 
@@ -65,18 +67,13 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Family | Ids | Runbook step |
 |---|---|---|
 | Claude Code npm package name and pinned version | `cc-npm-pkg` | phase1 0.ii |
-| `--disallowedTools` separator; `Read(//proc/**)` blocking `/proc/self/environ` | `cc-disallowed-sep`, `cc-proc-deny` | phase1 0.iii, 0.iv |
-| `Bash(git show *--output*)` deny | `cc-output-deny` | phase1 0.iv |
 | `gh api --paginate --slurp` returns GraphQL pages as an array | `cc-graphql-slurp` | phase1 mapping table, `acceptance/ai-review.md` |
 | The reviewer's shell-operator deny rules match as intended | `cc-operator-deny` | phase1 mapping table, `acceptance/ai-review.md` |
-| The pinned Playwright (1.57.0) installs and runs on the runner | `cc-pw-version` | phase1 mapping table, `acceptance/ai-review.md` |
 | WebSockets are not covered by the browser route guard | `cc-pw-websocket` | phase1 mapping table, `acceptance/ai-review.md` |
-| Whether `Bash(git x -y *)` also matches the bare `git x` | `cc-bare-match` | phase1 0.xv |
-| Hook `timeout` units, `stop_hook_active` | `cc-hook-timeout` | phase1 0.viii |
 | `total_cost_usd` on a successful run | `cc-cost-field` | phase1 0.i |
 | Claude Code on an OpenRouter key | `cc-openrouter` | phase1 0.xvii |
 | Environment protection rules: response shape, readable with the job token (`deploy-gate`) | `cc-env-rules` | phase1 0.xix |
-| Also in Phase 1: JSON result shape, `ask` decision, headless slash commands, `/advisor`, `BASE_SHA` fetch by SHA, action SHA pins, `claude --version` format | (research file) | phase1 0.i-c, 0.v to 0.vii, 0.x to 0.xiv |
+| Also in Phase 1: the `advisor` tool in the `dontAsk` mode the factory uses; the install warning for unpinned actions | (research file) | phase1 0.v, 0.vii |
 | REST review `commit_id` and fetching a review commit by SHA (high-tier approval binding) | (`docs/workflow.md`, "Verified code") | phase1 0.xvi |
 | Which plans offer required reviewers on a private repository (observed once: HTTP 422 on a non-Enterprise account). UNVERIFIED(cc-env-plans): none on GitHub Free, Pro or Team | `cc-env-plans` | phase1 0.xx |
 | Copilot legend: everything the research marks unverified | `cp-legend` | phase1b 0.1 to 0.24 |
@@ -88,7 +85,6 @@ Each id appears in the source as `UNVERIFIED(<id>)` and has a step in the runboo
 | Copilot on another provider's key (bring your own key) | `cp-byok` | phase1b 0.23 |
 | Copilot billed to the organisation through the job token | `cp-org-token` | phase1b 0.24 |
 | the agent step's `env:` expression sees `FACTORY_LOCAL` set by an earlier step through `GITHUB_ENV` (no source tag; if not, local changes fail closed) | none | phase1 L7 |
-| `gh pr edit --remove-label` errors on an unknown label | `cc-unknown-label` | phase1 0.xxi |
 | Cursor CLI, hooks, everything | (none, no adapter) | not applicable, DEFERRED (owner decision) |
 
 ## Owner actions to complete acceptance

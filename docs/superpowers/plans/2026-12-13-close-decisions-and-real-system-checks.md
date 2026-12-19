@@ -10,6 +10,29 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md` (also binding: `2026-12-09-adaptive-software-factory-design.md`).
 
+## Status on 2026-12-19
+
+The CI agent trial (`acceptance/ci-agent-trial.md`) is finished: four tickets went through every stage with the agent in GitHub Actions on Sonnet 5.5. The work was reviewed by Fable 5.2 and is merged into `main` (2026-12-19, approved by the owner).
+
+Checks on the final code: suite 1983/1983 (three pinned command lines were updated for the new deny rules and run again on their own), pipeline file 103/103 in five parts, types clean. Seen working on GitHub: one queue per change, `pre-deploy` at verify with no deploy agent, Playwright 1.65.2. Tested offline only: the retries after a lost connection (installed, no loss happened since), the second deploy job that ends quietly, the early-failure comment, the "browser checks did not run" line, the corrected fix reply, the override note.
+
+Found live and fixed on that branch:
+
+| What | Fix |
+|---|---|
+| A connection to GitHub that hung cost a whole build | reads are tried again; an unread branch is never taken as absent |
+| A push and a `/factory` comment ran at the same time and undid each other's commits | one queue per change, found by a small `gate` job |
+| "Dismiss stale approvals" dropped the reviewer's approval before the deploy | CI records `pre-deploy` at verify; the old record goes before every verify |
+| Browser checks failed every run on the new runner (Ubuntu 26.04), without a word on the pull request | Playwright 1.65.2; a failed browser install is a warning; an early failure is said on the pull request or ticket |
+| The agent could edit or delete the factory's own last comment | both flags are denied |
+| A `/factory fix` reply named the evidence commit; a second "run failed" comment followed an explained stop; the ready comment did not say that the AI review was overridden | all three corrected |
+
+Decisions the agent took while the owner was away ("finish whatever is pending take your decisions"), each with its cost in `docs/decisions.md` or the rows below: one queue per change; `pre-deploy` at verify; Playwright 1.65.2; no separate "branch is behind" warning (item 11); lessons built but left off and unmerged (item 6); the Jira design drafted only (item 10).
+
+Parked, all small (Fable's reviews): the "browser checks did not run" line describes the run that posts, so a local review with screenshots could get it wrongly, and a reviewer that creates that folder would hide it; the early-failure comment does not say to remove the label first, and comes once per event; a deploy approved through a GitHub environment is missing from the waits in the status app; an evidence push whose answer is lost while someone else pushes is still rewound; a failed read in the `config` step for a reason other than a missing file gives only the generic comment. With everything switched on the workflow is about 460 KB of GitHub's 500 KB: the next feature in the workflow needs room made first.
+
+Left for the owner: lessons yes or no; the five questions in the Jira design; whether to keep the stored API key and the trial repository.
+
 ## Status on 2026-12-17
 
 `main` is pushed (6b0474d) with the `defects` branch merged (2026-12-16), which fixes the open defects below except T14 and T8; offline suite without the pipeline file 1501/1501, pipeline file run in groups 86/86 plus the new revocation test. Branch `trusted-format` is merged into `main` and pushed (2026-12-17): it removes OpenCode support (owner decision) and adds the trusted format step (T14); both reviewed by Fable 5.2 and approved; offline suite without the pipeline file 1426/1426, pipeline file 100/100. The format step is not yet seen on real GitHub. Branch `ai-review-design` (the AI pull-request reviewer) is merged into `main` (2026-12-17) after an independent Fable review of the branch, its fixes and the merge; offline suite 1809/1809.
@@ -53,18 +76,18 @@ Every test that calls a model now needs its key stored again first.
 | OpenCode step 0 rows 0.6, 0.7 and 0.14 | no longer applies: OpenCode support removed (2026-12-16) |
 | Claude Code scenario h: a person removes and re-adds the label | the owner |
 | Claude Code on `openrouter-key` past the first stages (it stopped in `build`) | OpenRouter credit |
-| Claude Code step 0 rows with no result (0.iii, 0.iv, 0.v, 0.vii, 0.viii, 0.xi to 0.xv, 0.xxi) or a partial one (0.ix, 0.xvii, 0.xix) in `acceptance/phase1-results.md` | scratch runs; OpenRouter credit for 0.xvii |
-| Weekly `health` job (Task 5, step 5) | a scheduled run from GitHub; cause of none being created is unknown, GitHub Support could say |
+| Claude Code step 0 rows | run on 2.1.319, 2026-12-19, and recorded in `acceptance/phase1-results.md`; nothing refuted. Open: 0.v in `dontAsk` mode, 0.vii install warning, 0.xvii (OpenRouter credit), 0.xix other rule shapes |
+| Weekly `health` job (Task 5, step 5) | done: GitHub started it once on `factory-acceptance-env` (run 49411046066, Monday 2026-12-14 22:39 UTC, 17 hours after the cron time) and it passed. GitHub may start a schedule late or skip it; the other test repositories had none that day |
 | The config step refusing a workflow installed for other commands (only the passing case ran on GitHub) | a scratch change on a test repository |
 | Installer: default branch read from `origin`, and its `.prettierignore` block on its own | a fresh install on another repository |
 | D11 fix on OpenCode (its test repository runs the factory as of a973129) | no longer applies: OpenCode support removed (2026-12-16) |
-| Local runs row L7: whether a change labelled `factory:local` gets an empty credential in the CI agent step | a CI agent configured with its secret. Deferred 2026-12-16 (trial PR 29 closed): the trial repository's stored `ANTHROPIC_API_KEY` is real, so turning on a CI agent there would spend API credit on any non-local change |
+| Local runs row L7: a change labelled `factory:local` gets an empty credential in the CI agent step | done, 2026-12-19, trial issue 69 (run 50424049965, CI agent on): `ANTHROPIC_API_KEY` empty in the harness step, no agent, one local-run comment |
 | Local runs on Copilot (OpenCode, with its push denial `oc-config-content`: no longer applies: OpenCode support removed (2026-12-16)) | a licence, and a local install of the Copilot CLI |
 | Documentation standard with Jira configured | a trial ticket with `jira.projectKey` set (without Jira: done, issues 23 and 24 on 2026-12-15) |
 | Status app: element-by-element checks of the board and chips cards (rows, timers, agent line, toasts, recently merged), light and dark, after scrolling away, reduced motion; Claude Desktop chat and VS Code not tried | the owner, with a change moving while a card is open; each host once |
-| AI reviewer paths not yet seen: a decision answered by a thread reply, a reopened finding, the `factory:ai-review-override` label, a self-restart, browser screenshots (Playwright 1.57.0 pin unverified), an approval before green, the reviewer refused for another origin, the AI review status cards, and the fixes H3/H4 (approved comments edited to "no longer holds", "DECISION ANSWERED by") | a trial ticket with `aiReview` on; the trial install needs the factory update from `main` first |
-| Trusted format step (T14) on GitHub, alone and with the AI reviewer on (each verify after an `ai-fix` may make one format commit; no offline test covers the two together) | a trial ticket with `stack.formatCommand` set |
-| The full test suite in one go | `test/workflow-exec-pipeline.test.ts` alone takes 73 to 76 minutes (100/100 on `main` 2026-12-17 with `--testTimeout=600000`); split it or give it its own time limit |
+| AI reviewer paths not yet seen: a decision answered by a thread reply, a reopened finding, a self-restart, an approval before green, the reviewer refused for another origin, the AI review status cards, `/factory` at a pause. Seen on 2026-12-19: browser screenshots (Playwright 1.65.2), the override label, a pause ended by a push (`acceptance/ai-review.md`) | a trial ticket with `aiReview` on |
+| Trusted format step (T14) on GitHub, with the AI reviewer on | done, 2026-12-19, trial PR 63: a verify run made one format commit, its verification was not recorded, and verify ran again on the formatted code |
+| The full test suite in one go | split: the suite (about 10 to 16 minutes) beside the pipeline file in five parts (about 26 minutes); `.superpowers/sdd/2026-12-17-workflow-gaps/split-pipeline.cjs` |
 | `workflow-exec` test AI10 (out-of-time check) | failed once under full-suite load (iterations 1 instead of 0); likely the WSL2 clock stepping back (Fable, not confirmed); the test now prints the harness output on failure; if confirmed, use a budget far below zero |
 
 ### Pending: defects
@@ -84,9 +107,9 @@ Every test that calls a model now needs its key stored again first.
 
 ### Pending: owner actions and leftovers
 
-- Decide whether to keep `factory-trial-pastebin` (public). It runs local-only now (`agents: []`, `localModel: claude-sonnet-5-5`, no AI secret referenced by the workflow (one is still stored from the first install)). It has 7 open pull requests (the CI baseline and 6 from Dependabot) and issues 9, 15 and 19 (left open before the T13 fix).
-- Trial PRs 36, 39 and 43 on `factory-trial-pastebin` (AI reviewer runs) are deployed to the sandbox but unmerged: each needs a code-owner approval, which the owner cannot give on PRs opened under their own account. Merge them with an admin override, or close them.
-- Leftover branches and worktrees in the factory repository: `defects`, `defects-a`, `defects-b`, `live-board`, `worktree-agent-*` (all merged), the two agent worktrees under `.claude/worktrees/`, and `ai-review-design` with its separate worktree `asf-ai-review` (merged; owned by the fork session).
+- Decide whether to keep `factory-trial-pastebin` (public). The CI agent is off again after the trial (`agents: []`, PR 70) and the workflow names no AI secret. The secret `ANTHROPIC_API_KEY` is still stored there: delete it, or keep it for another trial.
+- Trial PRs 36, 39 and 43: closed on 2026-12-19 without merging (agent decision: nobody had reviewed them); their branches are kept. PR 60 was merged: the owner had approved it twice.
+- Leftover branches and worktrees: removed on 2026-12-19 (`defects*`, `live-board`, `worktree-agent-*`, all merged). Kept: `ai-review-design` with its worktree `asf-ai-review` (owned by another session), `workflow-gaps` and `deployed-older` (history behind squash merges).
 - AI reviewer minors parked for later (ledger `.superpowers/sdd/2026-12-16-ai-reviewer/progress.md` and Fable reviews): the reviewer's facts sentence carries agent-chosen finding ids; docs should say the e2e log is trusted against the reviewer only; a thread reply and a `/decide` within a minute can start two loops; a stale "approved" comment stays until the next round; Playwright has no integrity pin.
 - Other test leftovers: PR 2 and issue 1 (`factory-acceptance-env`, public), PR 3 and issue 1 (`factory-acceptance-opencode`), 7 open issues on `factory-acceptance`.
 - Before a first client: Claude Code licence and terms review (in a client's CI, and a member's licence for that client's work in local runs); a second code owner (one person cannot merge their own factory update, nor approve a change they ran locally); confirm the `@modelcontextprotocol/ext-apps` licence before shipping the status app (`docs/third-party.md`).
@@ -104,13 +127,13 @@ Order proposed after a review on 2026-12-14; the owner had items 1 to 4 done in 
 | 2 | Redaction: a command's stdout and stderr share one buffer and can split a secret | fixed and tested offline 2026-12-14; test and deploy logs now show stderr after stdout, not interleaved |
 | 3 | Claude Code k2: rewind after a misbehaving agent, on real GitHub | passed 2026-12-14 (issue 27), with an outside push standing in for the agent |
 | 4 | Trial install on a realistic repository (branch protection, existing CI, required checks) | done: two tickets merged 2026-12-14 (`acceptance/trial-install-results.md`, findings T1 to T16); T11 won't fix, T13 fixed, T16 docs corrected, T14 fixed offline |
-| 5 | Report across changes: lead time, waiting at each approval, retries, cost | partly done by the status app's health view (merged count, ticket to merge, waiting vs agent work, cost over 14 days); retries and per-approval waits not shown |
-| 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | design drafted, not approved |
+| 5 | Report across changes: lead time, waiting at each approval, retries, cost | done (2026-12-19): the median wait at each approval and the extra agent runs are in the overview text and on the board |
+| 6 | Lessons: one per change, approved by merging (`docs/superpowers/specs/2026-12-14-lessons-design.md`) | built on the local branch `lessons`, off by default (`lessons: false`), reviewed by Fable, its findings fixed; not merged: the owner decides. It is a lasting way from ticket text into later agents, guarded by the person who merges |
 | 7 | A production alert opens an issue; a person adds the `factory` label | later, not designed |
-| 8 | Screenshots as proof for web interface changes | partly: the AI reviewer takes screenshots through `factory review screenshot` when `aiReview.e2e.use: [browser]`; not yet seen on GitHub |
+| 8 | Screenshots as proof for web interface changes | done through the AI reviewer (`aiReview.e2e.use: [browser]`): trial PR 68 has the screenshot in its evidence (2026-12-19) |
 | 9 | Documentation standard for spec, ticket and pull request: one core per document (repository-type items as guidance, no extra headings); the Jira ticket id required when Jira is configured; a GitHub ticket form installed in client repositories; templates plus a check that refuses a stage with a missing section (owner decisions 2026-12-15) | built and merged (ea6e30f); used on real changes without Jira (trial issues 23 and 24, 2026-12-15); spec title fix T20 on branch live-board; Jira path not yet used |
-| 10 | Jira integration: tickets that live in Jira (not GitHub issues) start and track a factory change, with the same ticket fields as the GitHub form | not designed (owner request 2026-12-15) |
-| 11 | Trunk-based practices: warn when a `factory/<id>` branch is more than a day or two behind the default branch | not designed (owner decision 2026-12-15) |
+| 10 | Jira integration: tickets that live in Jira (not GitHub issues) start and track a factory change, with the same ticket fields as the GitHub form | design drafted by Fable (`docs/superpowers/specs/2026-12-19-jira-tickets-design.md`), not approved; five questions for the owner; needs a Jira Cloud site to test |
+| 11 | Trunk-based practices: warn when a `factory/<id>` branch is more than a day or two behind the default branch | closed (agent decision, 2026-12-19): the pull request already shows `Base:` with the commits behind, and the factory merges the default branch before it plans, builds or verifies |
 | 12 | Trunk-based practices: enforce the pull-request size flag from the documentation standard (item 9) | warning shown in every factory pull request (ea6e30f); not a hard block |
 | 13 | Trunk-based option: post-merge deploys behind feature flags, for clients who want full trunk-based delivery (Phase 1 deploys the pull-request branch before merge) | later, not designed |
 
@@ -186,7 +209,7 @@ Record in `acceptance/phase1-results.md`.
 - [ ] **Step 2:** Scenario h part 1 on the same ticket (bot-label workflow via reviewed PR). Remove the workflow from `main` afterwards. _Partial: parts 1 to 3 passed; a person removing and re-adding the label was not run._
 - [x] **Step 3:** Scenario g (ticket 02, failure path). Expected: no deploy on a failure and no silently weakened test.
 - [x] **Step 4:** Scenario j (ticket 03, high tier). The owner gives the GitHub review; a PR opened by the owner's own account cannot be approved by that account, so record what GitHub does and, if it blocks, add a second account as reviewer or mark j not testable. _PASS; the review and labels were submitted by Claude with the owner's account, so no person read the code._
-- [ ] **Step 5:** Scheduled `health` (cron `17 5 * * 1`, no manual trigger): wait for the next Monday run, or change the cron on the test repo's `main` for one run and restore it. Record the run. _Tried 2026-12-14, no run recorded: GitHub created no scheduled run (Monday cron, five-minute cron for 90 minutes, date-only probe for 3 hours). Temporary changes removed._
+- [x] **Step 5:** Scheduled `health` (cron `17 5 * * 1`, no manual trigger): wait for the next Monday run, or change the cron on the test repo's `main` for one run and restore it. Record the run. _Tried 2026-12-14, no run recorded: GitHub created no scheduled run (Monday cron, five-minute cron for 90 minutes, date-only probe for 3 hours). Temporary changes removed. Found on 2026-12-19: GitHub did start it on `factory-acceptance-env` on 2026-12-14 at 22:39 UTC (run 49411046066), and it passed._
 - [x] **Step 6:** Commit the results and push.
 
 ### Task 6: `claude-licence`

@@ -99,7 +99,7 @@ function capped(head: string[], entries: { full: string; cut: string }[], tail: 
  * (GitHub refused an inline line) puts those inline comments in the body too, each with its file:line and marker. The
  * body stays under BODY_CAP: finding texts are cut from the last one back, with a note.
  */
-export function reviewPayload(rec: ReviewRecord, headSha: string, posted: ReadonlySet<string> = new Set(), inline = true, decisions: Decisions = {}): {
+export function reviewPayload(rec: ReviewRecord, headSha: string, posted: ReadonlySet<string> = new Set(), inline = true, decisions: Decisions = {}, note?: string): {
   event: 'COMMENT'; body: string; comments: { path: string; line: number; side: 'RIGHT'; body: string }[];
 } {
   const c = counts(all(rec));
@@ -107,6 +107,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
   const head = [
     `AI review · round ${rec.round} · ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision · e2e ${rec.e2e.passed}/${total}`,
     `Reviewed commit ${headSha.slice(0, 12)}.`,
+    ...(note === undefined ? [] : [note]),
   ];
   const answeredBy = answeredDecisions(rec, decisions);
   const toPost = rec.findings.filter((f) => f.line !== undefined && f.status === 'open' && !posted.has(f.id));
@@ -329,11 +330,12 @@ export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: Rev
  * each builder reply under its thread once (lows of the record only), and the approved comment once when green for the
  * code given (`code`, the CODE SIG of the reviewed tip: without it, or when it is not the record's, no approved
  * comment). `headSha` is the commit to review (default: the PR head). A finding is posted again inline when all its
- * threads are resolved (it was fixed or accepted and is open again). Every post is recorded in `log` at once. Returns
+ * threads are resolved (it was fixed or accepted and is open again). `note`: a trusted line for the review and the
+ * approved comment (checks that did not run). Every post is recorded in `log` at once. Returns
  * what it did and the decision answers it read.
  */
 export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord, replies: Replies,
-  o: { headSha?: string | undefined; code?: string | undefined; log?: PostedLog; decisions?: Decisions } = {}): Promise<{
+  o: { headSha?: string | undefined; code?: string | undefined; log?: PostedLog; decisions?: Decisions; note?: string } = {}): Promise<{
   posted: boolean; resolved: number; replied: number; approved: boolean; answers: Answers;
 }> {
   const log = o.log ?? new PostedLog();
@@ -352,14 +354,14 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   const seen = (await gh.reviewBodies(pr)).some((r) => r.body.includes(marker) && log.isReview(r));
   if (!seen) {
     const c = await commit();
-    const p = reviewPayload(rec, c, visible, true, o.decisions);
+    const p = reviewPayload(rec, c, visible, true, o.decisions, o.note);
     try {
       log.review(await gh.createReview(pr, { commitId: c, ...p }), p.body, p.comments.map((x) => x.body));
     } catch (e) {
       // One line GitHub will not take would fail every post of the round: once more, every inline comment in the body.
       if (p.comments.length === 0 || !unprocessable(e)) throw e;
       process.stderr.write(`review post: GitHub refused the inline comments (${(e as Error).message.split('\n', 1)[0]}); posting them in the review body\n`);
-      const q = reviewPayload(rec, c, visible, false, o.decisions);
+      const q = reviewPayload(rec, c, visible, false, o.decisions, o.note);
       log.review(await gh.createReview(pr, { commitId: c, ...q }), q.body, []);
       fellBack = true;
     }
@@ -422,7 +424,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   if (rec.green && o.code !== undefined && o.code === rec.codeSig) {
     const am = approvedMarker(rec.round);
     if (!comments.some((c) => c.body.includes(am) && log.isIssueComment(c))) {
-      await issueComment(`${approvedComment(rec, o.decisions)}\n\n${am}`);
+      await issueComment(`${approvedComment(rec, o.decisions)}${o.note === undefined ? '' : `\n\n${o.note}`}\n\n${am}`);
       approved = true;
     }
   } else if (!rec.green) {
@@ -474,7 +476,7 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   }
   const tail = [
     '',
-    'Ways on: (1) push a fix to this branch; (2) comment `/factory` to have the builder try the open findings once more; (3) a person with write access adds the label `factory:ai-review-override`, which counts as green for the current code and records who added it.',
+    'Ways on: (1) push a fix to this branch; (2) comment `/factory` to have the builder try the open findings once more; (3) a person with write access adds the label `factory:ai-review-override`, which counts as green for the current code only (the pull request\'s history shows who added it).',
     '',
     PAUSED_MARKER,
     pausedCodeMarker(code),

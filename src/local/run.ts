@@ -21,6 +21,7 @@ import { getAdapter, localVersionOk, REVIEWER_HARNESSES } from '../harness/index
 import type { HarnessAdapter } from '../harness/types.js';
 import { cleanLine, createProgressWriter, pruneProgress } from './progress.js';
 import { projectCommandsText, stagePrompt, type CommandNoteKind } from './prompt.js';
+import { dropCheckpoint } from '../checkpoints/checkpoints.js';
 import { commandDone, pendingCommand, type PendingResult } from '../github/command.js';
 import { changedConfig, changedHooks, disposeSnapshot, replaceRefs, snapshotGitConfig, snapshotHooks, type GitSnapshot } from './hardened-git.js';
 import { buildPrText, PR_SOURCES } from '../cli/pr-body.js';
@@ -805,6 +806,14 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
 
     // 7. The trusted meta.json (as the workflow's effective_tier), and the work files.
     const evidence = prepareEvidence(path, id, config, st.tier);
+    // As CI before a verify run: an earlier pre-deploy record was about other code.
+    if (stage === 'verify') {
+      try {
+        dropCheckpoint(evidence.folder, 'pre-deploy');
+      } catch (e) {
+        throw new Stop(`factory-evidence/${id}/checkpoints.json cannot be read (${firstLine(e)}); restore it from an earlier commit of ${branch}, or delete it, and run again`);
+      }
+    }
     await writeWorkFiles(wt, path, baseSha, ticketText);
     // Item 5: a part of a feature gets the feature's context, as CI's work_open.
     if (feature?.feature) writeFileSync(join(path, 'factory-work', 'feature.md'), feature.feature);
@@ -1056,7 +1065,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       const changed = humanFix
         ? (await hw(['diff', '--name-only', start, 'HEAD', '--', '.', ':(exclude)factory-evidence'])).trim() !== ''
         : (await hw(['rev-parse', '-q', '--verify', `${start}:${doc}`]).catch(() => '')).trim() !== (await hw(['rev-parse', '-q', '--verify', `HEAD:${doc}`]).catch(() => '')).trim();
-      await commandDone(d.gh, { pr, kind: command.kind, id: command.id, commit: pushed, changed, threads: command.result.threads ?? [] })
+      // The replies name the commit that changed the code, not the evidence commit on top of it (as CI's cmd_done).
+      const fixCommit = humanFix && changed ? (await hw(['log', '-1', '--format=%H', `${start}..HEAD`, '--', '.', ':(exclude)factory-evidence']).catch(() => '')).trim() : '';
+      await commandDone(d.gh, { pr, kind: command.kind, id: command.id, commit: /^[0-9a-f]{40}$/.test(fixCommit) ? fixCommit : pushed, changed, threads: command.result.threads ?? [] })
         .catch((e: unknown) => err(`warning: the answer to the /factory command could not be posted: ${firstLine(e)}`));
     }
     claimDone = true;

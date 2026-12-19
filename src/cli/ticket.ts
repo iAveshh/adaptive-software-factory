@@ -201,10 +201,11 @@ export async function gateCmd(argv: string[]): Promise<number> {
     g.reviewers = cfg.reviewers;
     g.deployApproval = cfg.deploy.approval;
   }
-  if (kind === 'deploy-approval') {
+  if (kind === 'deploy-approval' || kind === 'review-ready') {
     try {
-      const f = JSON.parse(str('facts') ?? '') as { deployUpdatedAt?: unknown } | null;
+      const f = JSON.parse(str('facts') ?? '') as { deployUpdatedAt?: unknown; aiReview?: { overridden?: unknown; green?: unknown } | null } | null;
       if (typeof f?.deployUpdatedAt === 'string') g.since = f.deployUpdatedAt;
+      if (f?.aiReview?.overridden === true && f.aiReview.green !== true) g.overridden = true;
     } catch {
       /* no time: the comment says so */
     }

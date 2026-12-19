@@ -47,6 +47,8 @@ export const health = (over: Partial<Health> = {}): Health => ({
   prior: { leadMs: 34 * 3600_000, waitingShare: 0.67, cleanShare: 0.95 },
   recent: [{ pr: 12, title: 'Merged change 12', leadMs: 26 * 3600_000 }, { pr: 11, title: 'Merged change 11', leadMs: 5 * 3600_000 }],
   medianStageMs: { spec: 180_000, plan: 180_000, build: 180_000, verify: 180_000, review: 180_000, deploy: 180_000 },
+  approvalWaits: [{ kind: 'spec', medianMs: 2 * 3600_000, changes: 9 }, { kind: 'plan', medianMs: 45 * MIN, changes: 8 }, { kind: 'deploy', medianMs: 12 * MIN, changes: 1 }],
+  extraRuns: { total: 7, changes: 10 },
   ...over,
 });
 

@@ -74,6 +74,39 @@ export function verifiedCodeOf(cs: EvidenceCommit[]): string | null {
   return decider >= 0 ? newestFirst[decider].verifiedCode : null;
 }
 
+/** GitHub lists at most this many commits of a pull request: a list this long may be cut. */
+const COMMITS_CAP = 250;
+const AGENT_STAGES: ReadonlySet<string> = new Set(['draft-spec', 'draft-plan', 'build', 'verify', 'ai-review', 'ai-fix', 'deploy']);
+
+/**
+ * How many agent runs change `id` needed beyond one per stage, from its evidence commits (`factory: evidence for <id>
+ * (<stage>)`, one per agent run): every repeat of a stage, and every fix run (`ai-fix`: the AI review's and a person's
+ * `/factory fix`). Not agent runs: the factory's other records (ticket, baseline, decisions, stamps, updates), the
+ * deploy step's own commit (it names neither the cost nor the checkpoints, as the deploy agent's does) and the commits
+ * CI makes when it checks a local run. A run that left no commit is not seen, so this is a lower bound. Null when it
+ * cannot be told: no such commit, or a list GitHub may have cut.
+ */
+export function extraRunsOf(cs: EvidenceCommit[], id: string): number | null {
+  if (cs.length >= COMMITS_CAP) return null;
+  const prefix = `${EVIDENCE_SUBJECT} ${id} (`;
+  const runs = new Map<string, number>();
+  /** The stage of the local run CI is checking: its next commits of that stage belong to the same run. */
+  let checking: string | null = null;
+  for (const c of cs) {
+    if (!c.subject.startsWith(prefix) || !c.subject.endsWith(')')) continue;
+    const stage = c.subject.slice(prefix.length, -1);
+    if (!AGENT_STAGES.has(stage)) continue;
+    // Only an agent run in CI adds to the cost.
+    const cost = c.changed.includes('cost.json');
+    if (stage === 'deploy' && !c.localRun && !cost && !c.changed.includes('checkpoints.json')) continue;
+    if (!c.localRun && stage === checking && !cost) continue;
+    checking = c.localRun ? stage : null;
+    runs.set(stage, (runs.get(stage) ?? 0) + 1);
+  }
+  if (runs.size === 0) return null;
+  return [...runs].reduce((s, [stage, n]) => s + (stage === 'ai-fix' ? n : n - 1), 0);
+}
+
 /** The gate facts the commits show; `deployJson` is `deploy.json` at the head (anything but `success: true` is not deployed). */
 export function factsFromCommits(cs: EvidenceCommit[], deployJson: unknown): RunFacts {
   const spec = newestChanging(cs, 'spec.md');

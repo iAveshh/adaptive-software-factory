@@ -2,8 +2,8 @@ import { stringify } from 'yaml';
 import { hasCiAgent, type FactoryConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
-  CONFIG_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, agentSecretCheck,
-  STEP_SHELL, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript,
+  CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, agentSecretCheck,
+  STEP_SHELL, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, gateScript,
   resolveScript, runHarnessScript,
 } from './script.js';
 import { stackCommandPrefixes } from './prefixes.js';
@@ -139,8 +139,14 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
         DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
         GH_TOKEN: '${{ github.token }}',
         ...(dispatch ? { DISPATCH_CHANGE: '${{ github.event.inputs.change }}' } : {}),
+        GATE_CHANGE: '${{ needs.gate.outputs.change }}',
       },
       run: resolveScript(dispatch),
+    },
+    {
+      id: 'early', name: 'Say that the run stopped early', if: "failure() && steps.resolve.outcome == 'skipped' && steps.config.outputs.told != '1'",
+      env: { PR_NUMBER: '${{ github.event.pull_request.number }}', ISSUE_NUMBER: '${{ github.event.issue.number }}', GATE_CHANGE: '${{ needs.gate.outputs.change }}', GH_REPO: '${{ github.repository }}', GH_TOKEN: '${{ github.token }}' },
+      run: EARLY_FAILURE_SCRIPT,
     },
     {
       id: 'ticket', name: 'Fetch ticket text to a file', if: SKIP_GUARD,
@@ -345,6 +351,12 @@ export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, o
 // A function, so that no object is shared in the document (the YAML writer would emit an anchor and alias).
 const workflowPermissions = (): Record<string, string> => ({ contents: 'write', 'pull-requests': 'write', issues: 'write' });
 
+/**
+ * One run or deploy job of a change at a time, whatever event started it, in the order they came (queue: max; the default
+ * keeps one waiting job and drops the others). A function: see workflowPermissions.
+ */
+const changeQueue = (): Record<string, unknown> => ({ group: 'factory/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' });
+
 function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script: string) => string): string {
   // No CI agent (agents: [], a local-only team): no agent step, no credential and no deploy agent step. The deploy
   // step's own checkpoint check refuses a deploy whose pre-deploy checkpoint was not recorded.
@@ -374,24 +386,28 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
       }),
     },
     permissions: workflowPermissions(),
-    concurrency: {
-      // Keyed on the change id. issue_comment payloads do not carry the PR head ref, so there the group is the PR
-      // number (pr-<n>) and may not serialise against runs keyed on the head ref; see docs/workflow.md. A dispatched
-      // restart is keyed on its change input, the same group as the change's pull request runs.
-      // With the reviewer on, a review comment that does not start the run job (not a reply by a person on a factory
-      // pull request) gets a group of its own: it never enters the change's group, where it would replace a pending
-      // run (a restart) with one that does nothing.
-      group:
-        "factory-${{ " + (ai === null ? '' : `(github.event_name == 'pull_request_review_comment' && !${REVIEW_COMMENT_IF} && format('ignored-{0}', github.run_id)) || `) +
-        "github.event_name == 'schedule' && 'health' || github.event.pull_request.head.ref || " +
-        (ai === null ? '' : "(github.event.inputs.change && format('factory/{0}', github.event.inputs.change)) || ") +
-        "(github.event.issue.pull_request && format('pr-{0}', github.event.issue.number)) || " +
-        "format('factory/issue-{0}', github.event.issue.number) }}",
-      'cancel-in-progress': false,
-    },
     jobs: {
-      run: {
+      // First the change id, then the queue: a job-level group may use it, the workflow's may not. An event that starts
+      // nothing never enters a change's queue, where it could replace or delay a run.
+      gate: {
         if: ai === null ? RUN_IF : `${RUN_IF} || ${ANSWER_IF} || ${DISPATCH_IF}`,
+        permissions: { 'pull-requests': 'read' },
+        'runs-on': 'ubuntu-latest',
+        'timeout-minutes': 5,
+        outputs: { change: '${{ steps.gate.outputs.change }}' },
+        steps: [{
+          id: 'gate', name: 'Find the change this event belongs to',
+          env: {
+            ...EVENT_ENV, PR_HEAD_REF: '${{ github.event.pull_request.head.ref }}', GH_TOKEN: '${{ github.token }}',
+            ...(ai === null ? {} : { DISPATCH_CHANGE: '${{ github.event.inputs.change }}' }),
+          },
+          run: gateScript(ai !== null),
+        }],
+      },
+      run: {
+        needs: 'gate',
+        if: "needs.gate.outputs.change != ''",
+        concurrency: changeQueue(),
         ...agentJobPermissions(),
         'runs-on': 'ubuntu-latest',
         // With the reviewer a job runs review-loop stages for up to AI_TIME_BUDGET (30 minutes), plus one run and its tests.
@@ -408,8 +424,9 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
         steps: [...prepSteps(config, adapter, true), ...depsStep(config), run, artifactStep()],
       },
       deploy: {
-        needs: 'run',
+        needs: ['gate', 'run'],
         if: "needs.run.outputs.stage == 'deploy'",
+        concurrency: changeQueue(),
         // With deploy.approval: environment (default) this environment's required reviewers are the approval gate
         // (deploy-gate refuses one without them). With label the gate is factory:deploy-approved in the stage machine,
         // and the environment may have no reviewers.

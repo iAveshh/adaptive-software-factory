@@ -304,6 +304,16 @@ describe('gate comments (factory gate)', async () => {
     expect(await postGate(h.gh, { kind: 'await-review', pr: 4, code, reviewers: ['rev1'], deployApproval: 'environment', requesters: [] })).toBe('skipped');
     expect(h.calls).toEqual(['review rev1', 'review rev1']);
   });
+  it('review-ready says when a person overrode the AI review, and only then', async () => {
+    const code = 'c'.repeat(64);
+    const over = fake();
+    expect(await postGate(over.gh, { kind: 'review-ready', pr: 4, code, stage: 'await-deploy-approval', requesters: [], overridden: true })).toBe('posted');
+    expect(over.posted[0]).toContain('The AI review did not approve this code: a person overrode it with the label factory:ai-review-override');
+    const plain = fake();
+    expect(await postGate(plain.gh, { kind: 'review-ready', pr: 4, code, stage: 'await-deploy-approval', requesters: [] })).toBe('posted');
+    expect(plain.posted[0]).not.toContain('override');
+  });
+
   it('review-ready at done says when the deployed code is older than the verified code', async () => {
     const code = 'c'.repeat(64);
     const f = fake();

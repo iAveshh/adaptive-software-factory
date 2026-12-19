@@ -51,6 +51,15 @@ export function recordCheckpoint(folder: EvidenceFolder, rec: CheckpointRecord):
   writeEvidence(folder, FILE, JSON.stringify(records, null, 2));
 }
 
+/** Removes every record of `id` (trusted: before a verify run, see `checkpoint drop`). True when there was one. */
+export function dropCheckpoint(folder: EvidenceFolder, id: CheckpointId): boolean {
+  const records = load(folder);
+  const kept = records.filter((r) => r?.id !== id);
+  if (kept.length === records.length) return false;
+  writeEvidence(folder, FILE, JSON.stringify(kept, null, 2));
+  return true;
+}
+
 /** An advisor record with advisorError is a failure, never a satisfaction. */
 function satisfies(r: CheckpointRecord): boolean {
   return r.source === 'reviewer-subagent' || (r.source === 'advisor' && r.advisorError === undefined);

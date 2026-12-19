@@ -212,6 +212,7 @@ if (a[0] === 'api' && /\\/issues\\/\\d+\\/events$/.test(a[1])) out([S.events]);
 // alice (write access) is assigned to the ticket: she is the requester, so the review request path runs too.
 if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/\\d+$/.test(a[1])) out({ number: Number(a[1].split('/')[4]), title: 'add a feature', body: 'please', user: { login: 'alice' }, labels: (S.issueLabels || []).map((name) => ({ name })), assignees: [{ login: 'alice' }], updated_at: '2026-01-02T00:00:00Z', state: 'open' });
 // The pull request's author (factory gate never asks the author for a review): the workflow opened it.
+if (a[0] === 'api' && a.some((x) => x.includes('.head.repo.full_name'))) { process.stdout.write('o/r factory/issue-1\\n'); process.exit(0); }
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\/\\d+$/.test(a[1])) out({ user: { login: S.prCreatedBy === 'workflow' ? 'github-actions[bot]' : 'alice' } });
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\?head=/.test(a[1])) out([[]]);
 // Item 5 (batch C): the ticket's relations by GraphQL: no parent, no sub-issues, no blockers unless S.relations says so.
@@ -312,6 +313,7 @@ case "$FACTORY_STAGE" in
     printf '${PIPE_PR_VERIFIED}' > "$T"
     $F evidence write --change "$ID" --name pr.md --from "$T" > /dev/null
     $F checkpoint record --change "$ID" --id pre-done --source advisor --summary "complete" > /dev/null
+    if [ -n "\${AGENT_PREDEPLOY:-}" ]; then $F checkpoint record --change "$ID" --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null; fi
     if [ -n "\${AGENT_EDIT_PLAN:-}" ]; then
       printf '# Plan\\n\\nchanged after approval\\n' > "$T"
       $F evidence write --change "$ID" --name plan.md --from "$T" > /dev/null
@@ -381,6 +383,7 @@ interface Pipe {
   remoteFile: (path: string) => string;
   /** Job outputs of the last run job (what the deploy job's needs.run.outputs.* resolve to); tests may forge them. */
   runOut: Record<string, string>;
+  gateChange: string;
   tip: () => string;
   /** CODE SIG of a commit on origin: sha256 of its ls-tree -r -z records outside factory-evidence/. */
   codeSig: (commit: string) => string;
@@ -527,6 +530,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
     },
     remoteFile: (path) => sh(dir, `git --git-dir="${origin}" show refs/heads/factory/issue-1:${path}`),
     runOut: {},
+    gateChange: '',
     tip: () => sh(dir, `git --git-dir="${origin}" rev-parse refs/heads/factory/issue-1`),
     codeSig: (c) => sh(dir, `git --git-dir="${origin}" ls-tree -r -z ${c} | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64`),
     human: (edit, o = {}) => {
@@ -561,7 +565,20 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         EVENT_NAME: '', ISSUE_NUMBER: '', PR_NUMBER: '', PR_HEAD_REF: '',
         ...event, ...extra,
       };
-      const steps = (wf['jobs'][kind].steps as Obj[]).filter((s) => typeof s['run'] === 'string' && s['id'] !== 'harness-setup');
+      // `early` runs only after a failed step (failure()); test/workflow.test.ts covers it.
+      const steps = (wf['jobs'][kind].steps as Obj[]).filter((s) => typeof s['run'] === 'string' && s['id'] !== 'harness-setup' && !String(s['if'] ?? '').startsWith('failure()'));
+      // The gate job of the event, whose change id the run and deploy jobs queue under.
+      if (event['EVENT_NAME']) {
+        const gateOut = join(rt, 'gate-out');
+        writeFileSync(gateOut, '');
+        const step = (wf['jobs']['gate'].steps as Obj[])[0]!;
+        const gateFile = join(rt, 'step-gate.sh');
+        writeFileSync(gateFile, step['run']);
+        // The step's own shell, as the runner starts it (BASH_ENV and ENV removed).
+        const argv = String(step['shell']).split(' ').map((x) => (x === '{0}' ? gateFile : x));
+        spawnSync(argv[0]!, argv.slice(1), { cwd: rt, env: { ...base, GITHUB_OUTPUT: gateOut }, encoding: 'utf8' });
+        p.gateChange = /^change=(.*)$/m.exec(readFileSync(gateOut, 'utf8'))?.[1] ?? '';
+      }
       const outputs: Record<string, Record<string, string>> = {};
       const stepSecrets: Record<string, Record<string, string>> = {};
       // Like the runner: each step gets FRESH GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT files, processed after the step.
@@ -585,6 +602,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
           const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (m) cur[k] = outputs[m[1]!]?.[m[2]!] ?? '';
           if (k === 'FACTORY_JOB_ENVIRONMENT' || k === 'FACTORY_SIGN_IN' || k === 'FACTORY_COMMANDS') cur[k] = String(v);
+          if (v === '${{ needs.gate.outputs.change }}') cur[k] = p.gateChange;
           const n = /^\$\{\{ needs\.run\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (n) cur[k] = p.runOut[n[1]!] ?? '';
         }
@@ -765,6 +783,51 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
       expect(list(stage), stage).not.toContain('package.json');
       expect(list(stage).filter((f) => f.startsWith('factory-evidence/')), stage).toEqual([]);
     }
+  });
+
+  it('pre-deploy recorded at verify: no agent and no commit before the deploy; a second queued deploy job ends quietly', () => {
+    const p = pipeline('predeploy');
+    expect(p.job('run', ISSUE).rc).toBe(0);
+    p.approve('spec');
+    expect(p.job('run', LABELED).rc).toBe(0);
+    p.approve('plan');
+    const built = p.job('run', LABELED, { AGENT_PREDEPLOY: '1' });
+    expect(built.rc, built.out).toBe(0);
+    p.approve('deploy');
+    const approved = p.tip();
+    const dep = p.job('deploy', LABELED);
+    expect(dep.rc, dep.out).toBe(0);
+    expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=deploy');
+    // The only commit after the approval is the record of the deploy itself.
+    expect(sh(p.dir, `git --git-dir="${p.origin}" log --format=%s ${approved}..${p.tip()}`).trim()).toBe('factory: evidence for issue-1 (deploy)');
+    expect(JSON.parse(p.remoteFile(`${EV}/deploy.json`)!)).toMatchObject({ success: true, commit: approved });
+    const [tip, before] = [p.tip(), readFileSync(p.log, 'utf8').split('pr comment').length];
+    const again = p.job('deploy', LABELED);
+    expect(again.rc, again.out).toBe(0);
+    expect(again.out).toContain('was already deployed by an earlier job; nothing to do');
+    expect(p.tip()).toBe(tip);
+    expect(readFileSync(p.log, 'utf8').split('pr comment').length).toBe(before);
+  });
+
+  it('a pre-deploy record of earlier code never covers the code verified after it', () => {
+    const p = pipeline('predeploy-old');
+    expect(p.job('run', ISSUE).rc).toBe(0);
+    p.approve('spec');
+    expect(p.job('run', LABELED).rc).toBe(0);
+    p.approve('plan');
+    expect(p.job('run', LABELED, { AGENT_PREDEPLOY: '1' }).rc).toBe(0);
+    const ids = (): string[] => (JSON.parse(p.remoteFile(`${EV}/checkpoints.json`)!) as Obj[]).map((c) => c['id'] as string);
+    expect(ids()).toContain('pre-deploy');
+    p.human("echo \"module.exports = 'changed';\" > src/feature.js");
+    // The second verify records none (its reviewer said STOP): the earlier one is gone, so the deploy job asks again.
+    const second = p.job('run', LABELED);
+    expect(second.rc, second.out).toBe(0);
+    expect(ids()).toContain('pre-done');
+    expect(ids()).not.toContain('pre-deploy');
+    p.approve('deploy');
+    const dep = p.job('deploy', LABELED);
+    expect(dep.rc, dep.out).toBe(0);
+    expect(readFileSync(p.log, 'utf8')).toContain('claude stage=deploy');
   });
 
   it('what the agent does to factory-work/ cannot reach outside it, or keep it alive', () => {

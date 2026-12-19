@@ -26,8 +26,8 @@ Follow `superpowers:verification-before-completion` and `superpowers:requesting-
 ## Out of scope
 
 "What changed" describes what was built, not what was planned. "How verified" names the tests run and their result, the manual checks, and what was not verified (when the run prompt says the factory formats the change's files: the factory formats the change's files; do not list formatting as unverified); cover what applies to the repository type (factory-build, "Repository type"). The pull request shows this text as plain text and the factory adds the measured facts (size, tests, tier, evidence) above it; never write issue references or HTML. Without a well-formed `pr.md`, `evidence verify` fails.
-8. Run `node .factory/factory.mjs evidence verify --change <id> --exclude deploy.json`. It must exit 0; if not, fix what it names and run it again. Once it passes, end the run. The workflow requests the human reviewer for a high-tier change and moves on to deploy when the gates allow it.
-9. In a local run, also do the pre-deploy review and record it: `node .factory/factory.mjs checkpoint record --change <id> --id pre-deploy --source <advisor|reviewer-subagent> --summary "<verdict and why>"`. Deploy then needs no agent.
+8. Run `node .factory/factory.mjs evidence verify --change <id> --exclude deploy.json`. It must exit 0; if not, fix what it names and run it again. Once it passes, do step 9 and end the run. The workflow requests the human reviewer for a high-tier change and moves on to deploy when the gates allow it.
+9. Also do the pre-deploy review and record it, so that nothing is committed between the human approval and the deploy: `node .factory/factory.mjs checkpoint record --change <id> --id pre-deploy --source <advisor|reviewer-subagent> --summary "<verdict and why>"`. Ask what `factory-checkpoint` lists for `pre-deploy`. If the answer is STOP, do not record it: comment the concern on the PR (in a local run, put it in `review.md`) and end the run. Deploy then needs no agent.
 
 ## Never
 

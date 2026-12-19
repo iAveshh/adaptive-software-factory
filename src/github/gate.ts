@@ -38,6 +38,8 @@ export interface GateInput {
   stage?: string;
   /** review-ready at done: the commit that was deployed, when its code is not the verified code any more. */
   deployed?: string;
+  /** review-ready: a person overrode the AI review for this code (facts). */
+  overridden?: boolean;
   /** await-review: the configured reviewers; and the deploy approval mode. */
   reviewers?: string[];
   deployApproval?: 'environment' | 'label';
@@ -156,7 +158,8 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
           : g.stage === 'done' && g.deployed !== undefined
             ? `It is ready for review and merge. The deployed code is older: commit ${g.deployed.slice(0, 12)} was deployed, and the code changed after that (a fix, or a merge of the default branch). A change deploys once, so the code verified here is not deployed. If a fix made after the deploy must be deployed, open a follow-up ticket.`
           : 'Nothing else waits on the factory: it is ready for review and merge.';
-      return post(`${key}\nChange verified (code ${g.code ?? 'unknown'}). ${next}${failed}`);
+      const over = g.overridden === true ? ' The AI review did not approve this code: a person overrode it with the label factory:ai-review-override (the history of this pull request shows who), so its open findings still stand. They are in its last comment.' : '';
+      return post(`${key}\nChange verified (code ${g.code ?? 'unknown'}). ${next}${over}${failed}`);
     }
     case 'await-review': {
       // Every configured reviewer (n4), in requests of at most REVIEW_REQUEST_MAX logins each.

@@ -67,24 +67,24 @@ Defects 7 to 11 are fixed in the commits after `fdb6a8d`. The second run (below)
 |---|---|---|---|---|
 | 0.i | `total_cost_usd` > 0 on a successful run | confirmed | `cost.json` total 0.421515 USD on issue 3, written by `cost record` from real runs | tag `cc-cost-field` kept: the raw result object was not saved |
 | 0.ii | `@anthropic-ai/claude-code@2.1.319` exists | confirmed | `npm view @anthropic-ai/claude-code@2.1.319 version` printed `2.1.319` | no change needed |
-| 0.iii | `--disallowedTools` comma-joined form | | | |
-| 0.iv | `Read(//proc/**)` and `Bash(git show *--output*)` denies | | | |
-| 0.v | `/advisor` in `claude -p`, or fallback | | | |
+| 0.iii | `--disallowedTools` comma-joined form | confirmed | 2026-12-19, 2.1.319, Haiku: with no deny both files changed; with `--disallowedTools "Edit(./x.txt),Edit(./y.txt)"` both stayed and both Writes were denied. The space-separated and repeated-flag forms gave the same | none needed |
+| 0.iv | `Read(//proc/**)` and `Bash(git show *--output*)` denies | confirmed, with a substitute control | 2026-12-19, 2.1.319: the control for `/proc/self/environ` fails as written, because this version refuses that file by itself. On `/proc/version` the read works without the rule and is denied with `Read(//proc/**)`. `git show HEAD --output=out.txt` writes the file without a deny and is denied with `Bash(git show *--output*)`. The same rule for `git diff` and `git log` was not run | none needed |
+| 0.v | `/advisor` in `claude -p`, or fallback | partly | 2026-12-19, 2.1.319: with `advisorModel` set, a `claude -p` run calls the `advisor` tool and gets its answer. `/advisor` itself only shows or sets the model. Without `advisorModel` the advisor is off (docs), so a default install uses the reviewer subagent. `dontAsk` mode not tried | the skills name the `advisor` tool (f696dfe) |
 | 0.vi | fetch of `BASE_SHA` by SHA | confirmed | the guard and evidence steps, which fetch `BASE_SHA` by SHA, ran in the successful build, verify and deploy | no change needed |
-| 0.vii | action SHA pins | | | |
-| 0.viii | hook `timeout` units; `stop_hook_active` | | | |
-| 0.ix | `Bash(git push origin HEAD)` exact match | partly confirmed | the build agent's 3 commits reached the branch (plain push allowed). The `--force` variant was not tried | no change |
+| 0.vii | action SHA pins | partly | 2026-12-19: every `uses:` line of `factory-acceptance` holds the commit that `v7` names now (checkout 3d3c42e, setup-node 8fccf15, upload-artifact cf430e0). `factory-trial-pastebin` uses the tags. The install-time warning was not checked | none needed |
+| 0.viii | hook `timeout` units; `stop_hook_active` | confirmed | 2026-12-19, 2.1.319: `timeout` is in seconds (a hook was cut at 4.9 s with 5 and at 1.8 s with 2). `stop_hook_active` is `false` first and `true` after an exit 2 | none needed |
+| 0.ix | `Bash(git push origin HEAD)` exact match | confirmed | the build agent's 3 commits reached the branch (plain push allowed). 2026-12-19: against a local bare remote, with only `Bash(git push origin HEAD)` allowed, `git push --force origin HEAD` was refused and the remote did not move | no change |
 | 0.x | `claude --version` output string | confirmed | the harness install step, which checks the version string, passed before every agent run | no change needed |
-| 0.xi | `permissionDecision` `ask` | | | |
-| 0.xii | `extraKnownMarketplaces` shape | | | |
-| 0.xiii | headless `/security-review`, `/simplify`, `/ship`, `/steward` | | | |
-| 0.xiv | direct headless `/code-review` | | | |
-| 0.xv | `Bash(git x -y *)` deny also matches the bare command | | | |
+| 0.xi | `permissionDecision` `ask` | confirmed: `ask` denies | 2026-12-19, 2.1.319: a PreToolUse hook that answers `ask` blocks the call under `-p`, in `default` and `dontAsk` modes | none needed |
+| 0.xii | `extraKnownMarketplaces` shape | confirmed, needs a trusted folder | 2026-12-19, 2.1.319: `{"extraKnownMarketplaces":{"<name>":{"source":{...}}}}`, tried with a `directory` source: listed after a session start in a trusted folder, ignored without a message in an untrusted one | none (the factory does not use it) |
+| 0.xiii | headless `/security-review`, `/simplify`, `/ship`, `/steward` | partly | 2026-12-19, 2.1.319: `/security-review` and `/simplify` run headless (3 and 5 turns). `/ship` and `/steward` are not in the headless command list | none (the skills use only `/security-review`, `/code-review` and `/simplify`) |
+| 0.xiv | direct headless `/code-review` | confirmed | 2026-12-19, 2.1.319: `claude -p "/code-review"` on a branch diff found both planted bugs | none needed |
+| 0.xv | `Bash(git x -y *)` deny also matches the bare command | confirmed, the bare command is denied too | 2026-12-19, 2.1.319: `Bash(git commit --amend *)` blocks `git commit --amend -m x` and the bare `git commit --amend`; both work without the rule | no second entry needed |
 | 0.xvii | Claude Code on an OpenRouter key | confirmed (sign-in variables work) | `draft-spec`, `draft-plan` and part of `build` ran on `openrouter-key`; HTTP 402 came from OpenRouter. Activity page and `total_cost_usd` reporting not checked | tag `cc-openrouter` kept until those two are recorded |
 | 0.xviii | `claude setup-token` token in CI | confirmed | 2026-12-13, issue 24 (run 49091749372), `auth: claude-licence`, `claude-haiku-5-5`: the harness step held only `CLAUDE_CODE_OAUTH_TOKEN`, the spec run succeeded (6 turns) and stopped at spec approval. Cost reported 0.01715. Only the spec stage was run; the advisor was disabled, so row 0.v is not answered. Secret deleted and `anthropic-key` restored afterwards | tag `cc-oauth-ci` removed |
 | 0.xix | environment `protection_rules` readable by the job token | partly confirmed | the deploy job logged `ok: environment "staging" has required reviewers` using the job token (run 49092958225). The wait-timer-only and missing-environment cases were not run | tag `cc-env-rules` kept |
 | 0.xx | which plans offer required reviewers on a private repository | observed on one plan only | HTTP 422 on this account's plan; branch protection HTTP 403. Free, Pro and Team were not probed one by one | tag `cc-env-plans` kept |
-| 0.xxi | removing a label the repository does not have is an error | | | |
+| 0.xxi | removing a label the repository does not have is an error | confirmed | 2026-12-19: `gh pr edit --remove-label` with a label the repository does not have: "not found", exit 1 | the fallback in `revoke_approvals` is needed |
 | 0.xxii | the v7 actions run as the workflow expects | confirmed on the second run | checkout, setup-node and upload-artifact at the v7 SHAs ran in every stage of issue 12 (spec, plan, build and verify, deploy), all green; no Node 20 message in the spec run log (the later logs were searched for warnings and errors only, none found). Self-hosted runners were not tested | tag removed 2026-12-13 with the owner's agreement |
 
 Also observed, with no `UNVERIFIED` id of its own: the `label` deploy approval flow worked end to end (step e).

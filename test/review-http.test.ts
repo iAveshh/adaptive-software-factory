@@ -344,6 +344,15 @@ describe('factory review http / screenshot CLI', () => {
     }
   });
 
+  it('a browser that was not installed tells the reviewer to go on without screenshots', async () => {
+    process.env['FACTORY_PLAYWRIGHT_DIR'] = join(pwDir, 'gone');
+    try {
+      await expect(reviewScreenshot(['/', '1'], {})).rejects.toThrow(/the browser is not installed in this run .*review without screenshots/);
+    } finally {
+      delete process.env['FACTORY_PLAYWRIGHT_DIR'];
+    }
+  });
+
   it('in CI, a --playwright flag without FACTORY_PLAYWRIGHT_DIR is refused', async () => {
     quiet();
     useConfig({ start: 'x', ready: 'http://localhost:8787/', use: ['browser'] });
