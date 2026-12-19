@@ -61,6 +61,12 @@ export interface AiReviewFacts {
   paused: boolean;
   /** A person with write access added factory:ai-review-override after the latest record, which is for the tip's code. */
   overridden: boolean;
+  /**
+   * The latest record is for the tip's code, not green, and its only blocking findings are the reviewer's own omissions
+   * (findings-dropped, criteria-unverified): a person decides, and a person's /factory runs the reviewer again.
+   * Optional: absent counts as false (the old rule).
+   */
+  reviewerOwed?: boolean;
 }
 
 export const STAGES = [
@@ -121,6 +127,9 @@ export function nextStage(
     // A pushed fix, or a reply or answer, resumes a paused review.
     // Every decision answered and nothing else open: only a new round can turn it green (never an ai-fix).
     if (!ai.reviewedCode || ai.repliesNewer || ai.onlyAnsweredDecisions) return 'ai-review';
+    // Only the reviewer's own omissions open: the builder cannot fix them, so never an ai-fix. A person decides, and a
+    // person's /factory runs the reviewer again on the same code.
+    if (ai.reviewerOwed === true) return ai.resumeRequested ? 'ai-review' : 'await-ai-review-help';
     // No progress, or a fix that did nothing: a person decides (never another ai-fix on its own, never a restart). A
     // person's /factory there asks for one more builder attempt at the open findings.
     if (ai.paused || ai.fixNoop) return ai.resumeRequested ? 'ai-fix' : 'await-ai-review-help';

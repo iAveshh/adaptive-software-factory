@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { CriterionVerdict } from './criteria.js';
-import { counts, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
+import { CRITERIA_UNVERIFIED_ID, type CriterionVerdict } from './criteria.js';
+import { counts, DROPPED_ID, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 
 export const REVIEW_RECORD = 'ai-review.json';
@@ -174,6 +174,18 @@ export function answeredIds(decisions: Decisions, current: Finding[]): Set<strin
     if (f.severity === 'decision' && Object.hasOwn(decisions, f.id) && decisions[f.id]!.fingerprint === fingerprint(f)) out.add(f.id);
   }
   return out;
+}
+
+/** The factory's findings that only the reviewer can clear (its own omissions): the builder cannot fix them. */
+export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID];
+
+/**
+ * At least one finding blocks green and every blocking one, decisions aside, is in REVIEWER_OWED_IDS: only another
+ * review round can clear it, not a builder run. Blocking as in isGreen: a low that is open, a high or medium not fixed.
+ */
+export function reviewerOwed(rec: ReviewRecord): boolean {
+  const blocking = [...rec.findings, ...rec.bodyOnly].filter((f) => f.severity !== 'decision' && (f.severity === 'low' ? f.status === 'open' : f.status !== 'fixed'));
+  return blocking.length > 0 && blocking.every((f) => REVIEWER_OWED_IDS.includes(f.id));
 }
 
 /**

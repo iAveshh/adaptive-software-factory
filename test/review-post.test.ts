@@ -970,6 +970,24 @@ describe('the paused comment (await-ai-review-help)', () => {
     expect(pausedComment(noop, {}, 'b'.repeat(64))).toContain('the same findings stayed open without progress');
   });
 
+  it('a pause for the reviewer\'s own omissions says so and offers to run the reviewer again', () => {
+    const owed = f({ id: 'criteria-unverified', file: 'PR description', line: undefined, title: 'Acceptance criteria without a verdict' });
+    const body = pausedComment(record({ findings: [], bodyOnly: [owed] }), {}, CODE);
+    expect(body).toContain("AI review paused after round 1: the reviewer's own output was incomplete, which the builder cannot fix.");
+    expect(body).toContain('(2) comment `/factory` to run the reviewer again;');
+    expect(body).not.toContain('have the builder try');
+    expect(body).toContain('factory:ai-review-override');
+    expect(pausedComment(rec(), {}, CODE)).toContain('have the builder try the open findings once more');
+    // A mixed round (a real high next to it) keeps the builder wording.
+    const mixed = pausedComment(record({ findings: [f()], bodyOnly: [owed] }), {}, CODE);
+    expect(mixed).toContain('have the builder try the open findings once more');
+    expect(mixed).not.toContain('run the reviewer again');
+    // A no-op fix on this code (a record from before this rule) keeps its reason; /factory still runs the reviewer.
+    const noop = pausedComment({ ...record({ findings: [], bodyOnly: [owed] }), fixNoop: { codeSig: CODE, at: 't' } }, {}, CODE);
+    expect(noop).toContain('the builder\'s last fix run changed no code and replied to nothing');
+    expect(noop).toContain('(2) comment `/factory` to run the reviewer again;');
+  });
+
   it('is posted once per CODE SIG, and again for new code', async () => {
     const pr = new FakePr();
     expect(await paused(pr, 7, rec(), {}, CODE)).toBe(true);

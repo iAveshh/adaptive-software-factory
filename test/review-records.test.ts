@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
 import { noProgress, validateFindings, type Finding } from '../src/review/findings.js';
-import { nextRecord, parseReviewRecord, readReviewRecord, type ReviewRecord } from '../src/review/records.js';
+import { nextRecord, parseReviewRecord, readReviewRecord, reviewerOwed, type ReviewRecord } from '../src/review/records.js';
 import { codeSig, type Git } from '../src/local/trusted-facts.js';
 
 const ID = 'issue-7';
@@ -514,5 +514,28 @@ describe('factory review record: acceptance criteria (G3)', () => {
     expect(await record([finding({ id: 'e2e-app-start', file: 'PR description', line: undefined, title: 'the app did not start' })], SIG3)).toBe(0);
     expect(all().map((x) => x.id)).toEqual(['e2e-app-start']);
     expect('criteria' in rec()).toBe(false);
+  });
+});
+
+describe('reviewerOwed', () => {
+  const t = (id: string, over: Partial<Finding> = {}): Finding => ({ id, severity: 'high', file: 'PR description', title: id, body: 'b', status: 'open', ...over });
+  const of = (bodyOnly: Finding[], findings: Finding[] = []): ReviewRecord => ({
+    round: 1, codeSig: SIG1, at: 't', depth: 'balanced', restarts: 0, findings, bodyOnly, e2e: { passed: 0, failed: 0 }, green: false, history: [],
+  });
+  it('is true only when every blocking finding, decisions aside, is findings-dropped or criteria-unverified', () => {
+    expect(reviewerOwed(of([t('criteria-unverified'), t('findings-dropped')]))).toBe(true);
+    expect(reviewerOwed(of([t('findings-dropped')]))).toBe(true);
+    expect(reviewerOwed(of([t('criteria-unverified'), t('d1', { severity: 'decision' }), t('old', { status: 'fixed' })]))).toBe(true);
+    expect(reviewerOwed(of([t('criteria-unverified')], [t('l2', { severity: 'low', status: 'accepted', file: 'src/a.ts' })]))).toBe(true);
+    expect(reviewerOwed(of([t('criteria-unverified'), t('h1')]))).toBe(false);
+    expect(reviewerOwed(of([t('findings-dropped')], [t('h2', { file: 'src/a.ts' })]))).toBe(false);
+    expect(reviewerOwed(of([t('criteria-unverified'), t('m1', { severity: 'medium', status: 'accepted' })]))).toBe(false);
+    expect(reviewerOwed(of([t('criteria-unverified'), t('l1', { severity: 'low' })]))).toBe(false);
+    expect(reviewerOwed(of([t('criteria-unmet')]))).toBe(false);
+    expect(reviewerOwed(of([t('e2e-none-ran')]))).toBe(false);
+    expect(reviewerOwed(of([t('reviewer-changed-files')]))).toBe(false);
+    expect(reviewerOwed(of([t('criteria-unverified', { status: 'fixed' })]))).toBe(false);
+    expect(reviewerOwed(of([t('d1', { severity: 'decision' })]))).toBe(false);
+    expect(reviewerOwed(of([]))).toBe(false);
   });
 });

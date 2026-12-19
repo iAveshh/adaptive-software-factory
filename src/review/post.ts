@@ -4,7 +4,7 @@ import { approverCheck, WORKFLOW_BOT, type IssueComment, type ReviewClient, type
 import type { CriterionVerdict } from './criteria.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, type Finding, type Severity } from './findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
-import { answeredIds, emptyPosted, type Decisions, type PostedIds, type Replies, type ReviewRecord } from './records.js';
+import { answeredIds, emptyPosted, reviewerOwed, type Decisions, type PostedIds, type Replies, type ReviewRecord } from './records.js';
 
 /*
  * Finding text in a ReviewRecord is already cleaned (scrubbed, defanged with every `<` escaped, capped) by
@@ -504,10 +504,14 @@ const pausedCodeMarker = (code: string): string => `<!-- factory:ai-review-pause
  */
 export function pausedComment(rec: ReviewRecord, replies: Replies, code: string): string {
   const open = all(rec).filter((f) => f.status === 'open');
-  const why = rec.fixNoop?.codeSig === code
-    ? 'the builder\'s last fix run changed no code and replied to nothing'
-    : 'the same findings stayed open without progress';
-  const head = [`AI review paused after round ${rec.round}: ${why}, so the factory stopped asking the builder to fix them.`, '', 'Open findings:'];
+  const noop = rec.fixNoop?.codeSig === code;
+  // Only the reviewer's own omissions open: the stage never asks the builder, and /factory runs the reviewer again.
+  const owed = reviewerOwed(rec);
+  const why = noop ? 'the builder\'s last fix run changed no code and replied to nothing' : 'the same findings stayed open without progress';
+  const first = owed && !noop
+    ? `AI review paused after round ${rec.round}: the reviewer's own output was incomplete, which the builder cannot fix.`
+    : `AI review paused after round ${rec.round}: ${why}, so the factory stopped asking the builder to fix them.`;
+  const head = [first, '', 'Open findings:'];
   const entries: { full: string; cut: string }[] = open.map((f) => {
     const line = `- ${TAG[f.severity]} · ${shownPath(f.file)}${f.line === undefined ? '' : `:${f.line}`} · ${f.title}`;
     return { full: line, cut: line };
@@ -519,7 +523,7 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   }
   const tail = [
     '',
-    'Ways on: (1) push a fix to this branch; (2) comment `/factory` to have the builder try the open findings once more; (3) a person with write access adds the label `factory:ai-review-override`, which counts as green for the current code only (the pull request\'s history shows who added it).',
+    `Ways on: (1) push a fix to this branch; (2) comment \`/factory\` to ${owed ? 'run the reviewer again' : 'have the builder try the open findings once more'}; (3) a person with write access adds the label \`factory:ai-review-override\`, which counts as green for the current code only (the pull request's history shows who added it).`,
     '',
     PAUSED_MARKER,
     pausedCodeMarker(code),

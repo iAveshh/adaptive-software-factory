@@ -5,7 +5,7 @@ import { checkDocument, docOpts } from '../evidence/document.js';
 import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { approverCheck, reviewApproved, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
-import { answeredIds, readDecisions, readReplies, readReviewRecord, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
+import { answeredIds, readDecisions, readReplies, readReviewRecord, reviewerOwed, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { noProgress } from '../review/findings.js';
 import { requiredGates, type AiReviewFacts, type RunFacts } from './gates.js';
 
@@ -125,6 +125,7 @@ export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, deci
   const asked = all.filter((f) => f.severity === 'decision');
   out.onlyAnsweredDecisions = reviewedCode && !rec.green && restDone && asked.length > 0 && asked.every((f) => answered.has(f.id));
   out.fixNoop = reviewedCode && !rec.green && rec.fixNoop?.codeSig === code;
+  out.reviewerOwed = reviewedCode && !rec.green && reviewerOwed(rec);
   const since = ms(resumeAt);
   out.paused = !rec.green && noProgress(Number.isNaN(since) ? rec.history : rec.history.filter((h) => ms(h.at) > since));
   return out;
