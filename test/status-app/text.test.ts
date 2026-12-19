@@ -29,6 +29,8 @@ describe('text answers', () => {
   });
   it('state texts', () => {
     expect(changeText(view({ stage: 'await-spec-approval' }), NOW)).toContain('waiting on spec approval for');
+    expect(changeText(view({ ticket: { key: 'ABC-12', url: 'https://acme.atlassian.net/browse/ABC-12' } }), NOW)).toMatch(/pull\/16 · Jira ABC-12 https:\/\/acme\.atlassian\.net\/browse\/ABC-12$/);
+    expect(changeText(view({ ticket: { key: 'ABC-12', url: null } }), NOW)).toMatch(/pull\/16 · Jira ABC-12$/);
     expect(changeText(view({ stage: 'await-plan-approval' }), NOW)).toContain('waiting on plan approval for');
     expect(changeText(view({ stage: 'await-review' }), NOW)).toContain('waiting on the high-risk review for');
     expect(changeText(view({ stage: 'pending-deployment' }), NOW)).toContain('waiting on deploy approval for');

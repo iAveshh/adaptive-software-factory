@@ -1,3 +1,4 @@
+import { isJiraChange } from '../change-id.js';
 import { ConfigError, parseConfig } from '../config/load.js';
 import type { FactoryConfig, Tier } from '../config/schema.js';
 import { AI_REVIEW_OVERRIDE, aiReviewFactsOf } from '../gates/facts.js';
@@ -50,6 +51,18 @@ export interface ChangeView {
   aiReview?: boolean;
   /** The AI review of the tip, with the reviewer on and a record at the head. Model-visible: no agent or comment text. */
   review?: ReviewView;
+  /**
+   * A Jira change (jira.tickets): its key, and its page on the Jira site (https://<site>/browse/<KEY>). url is null with
+   * a cloudId-only config: the site name is not known without a token. Absent for other changes.
+   */
+  ticket?: { key: string; url: string | null };
+}
+
+/** The Jira ticket of a change id, when jira.tickets is on and the id is a key of its project. */
+export function jiraTicketOf(cfg: FactoryConfig, id: string): ChangeView['ticket'] {
+  const j = cfg.jira;
+  if (j?.tickets !== true || !isJiraChange(id, j.projectKey)) return undefined;
+  return { key: id, url: j.site === undefined ? null : `https://${j.site}/browse/${id}` };
 }
 
 export type ReviewItemState = 'open' | 'fixed' | 'accepted' | 'waiting' | 'decided';
@@ -336,6 +349,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
     lastRunAt: run?.run_started_at && !Number.isNaN(Date.parse(run.run_started_at)) ? run.run_started_at : null,
     ...(cfg.aiReview.enabled ? { aiReview: true } : {}),
     ...(read?.review ? { review: read.review } : {}),
+    ...(jiraTicketOf(cfg, id) === undefined ? {} : { ticket: jiraTicketOf(cfg, id)! }),
   };
   return { view, reviewText: read?.text ?? null };
 }

@@ -113,10 +113,10 @@ export function createStatusServer(o: { store: Store; viewHtml: string }): McpSe
     'factory_change',
     {
       title: 'Factory change',
-      description: 'One factory change by pull request number (pr) or change id (id, e.g. issue-15): stage, what it waits on, tests, review, cost and link.',
+      description: 'One factory change by pull request number (pr) or change id (id, e.g. issue-15 or a Jira key such as ABC-12): stage, what it waits on, tests, review, cost and link.',
       inputSchema: z.object({
         pr: z.number().int().positive().optional().describe('Pull request number'),
-        id: z.string().min(1).optional().describe('Change id, e.g. issue-15'),
+        id: z.string().min(1).optional().describe('Change id, e.g. issue-15 or a Jira key such as ABC-12'),
       }),
       _meta: ui(['model', 'app']),
     },

@@ -57,7 +57,9 @@ export function repoOf(url: string): string | null {
   return m?.[1] ?? null;
 }
 
-const isGitHub = (url: string) => url.startsWith('https://github.com/');
+/** A Jira ticket page (jira.tickets): https://<site>.atlassian.net/browse/<KEY>, nothing else of the site. */
+export const JIRA_BROWSE_RE = /^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.atlassian\.net\/browse\/[A-Z][A-Z0-9_]{0,9}-[1-9][0-9]{0,9}$/;
+const isGitHub = (url: string) => url.startsWith('https://github.com/') || JIRA_BROWSE_RE.test(url);
 /** Each path segment encoded, `/` kept between them. */
 const pathOf = (p: string) => p.split('/').map(encodeURIComponent).join('/');
 
@@ -164,7 +166,7 @@ function Seg(p: { name: string; state: SegState }) {
 const TESTS_TONE = { passed: 'ok', failed: 'bad', unknown: 'mut' } as const;
 
 /**
- * Opens links through the host's open-link bridge. Only GitHub links leave the card; anything else (or a host that
+ * Opens links through the host's open-link bridge. Only GitHub links and Jira ticket pages leave the card; anything else (or a host that
  * refuses or throws) becomes `refused`, shown as copyable text.
  */
 function useGo(): { go: (url: string) => () => void; refused: string | null } {
@@ -256,6 +258,13 @@ export function ChangeCard(p: { v: ChangeView; mine?: boolean; gone?: boolean })
           <button type="button" class="btn" data-action="evidence" onClick={go(`https://github.com/${repo}/tree/${pathOf(v.branch)}/factory-evidence/${pathOf(v.id)}`)}>
             Evidence
           </button>
+        ) : null}
+        {v.ticket?.url != null ? (
+          <button type="button" class="btn" data-action="ticket" onClick={go(v.ticket.url)}>
+            Open {v.ticket.key}
+          </button>
+        ) : v.ticket ? (
+          <span class="num" data-ticket="">{v.ticket.key}</span>
         ) : null}
         <span class="branch num" title={v.branch}>
           {v.branch}
