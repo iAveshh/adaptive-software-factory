@@ -287,11 +287,17 @@ if ! git show "origin/$DEFAULT_BRANCH:.factory/factory.mjs" > "$RUNNER_TEMP/fact
   echo "::error::.factory/factory.mjs is missing on the default branch; install the factory first"
   exit 1
 fi
-# The trusted steps' shared prelude. Each step checks its sha256 before running it; when it is missing they stop and say so.
+# The trusted steps' shared prelude. Each step checks its sha256 again before running it (PRELUDE_LOADER). Checked here
+# too (FACTORY_PRELUDE: the sha256 this workflow was rendered with), where a stop can still say why on the pull request.
 git show "origin/$DEFAULT_BRANCH:.factory/prelude.sh" > "$RUNNER_TEMP/factory-prelude.sh" 2> /dev/null || rm -f -- "$RUNNER_TEMP/factory-prelude.sh"
+PRELUDE_OK=1
+if [ -n "\${FACTORY_PRELUDE:-}" ] && [ "$(printf '%s' "$(cat -- "$RUNNER_TEMP/factory-prelude.sh" 2> /dev/null || true)" | sha256sum | cut -d' ' -f1)" != "$FACTORY_PRELUDE" ]; then
+  echo "::error::.factory/prelude.sh on the default branch is missing or is not the one this workflow was rendered with; run the factory install again and commit all its files"
+  PRELUDE_OK=""
+fi
 ${CLI} validate-config --config "$RUNNER_TEMP/factory.yaml"
 # Before anything installs or runs: the workflow must have been rendered with these stack commands.
-if ! ${CLI} sign-in-check --config "$RUNNER_TEMP/factory.yaml" --commands="\${FACTORY_COMMANDS:-}"; then
+if [ -z "$PRELUDE_OK" ] || ! ${CLI} sign-in-check --config "$RUNNER_TEMP/factory.yaml" --commands="\${FACTORY_COMMANDS:-}"; then
   # A pull_request run uses the workflow of GitHub's merge of the pull request, which can be older than a re-install on
   # the default branch. The run stops here, before any other step could say so: one comment per default branch tip.
   if [[ "\${PR_NUMBER:-}" =~ ^[0-9]+$ ]] && [[ "\${PR_BRANCH:-}" == factory/* ]]; then
@@ -301,7 +307,7 @@ if ! ${CLI} sign-in-check --config "$RUNNER_TEMP/factory.yaml" --commands="\${FA
     N="$(gh pr view "$PR_NUMBER" --json comments --jq "[.comments[].body | select(contains(\\"$MARK\\"))] | length" || echo 0)"
     if [ "\${N:-0}" = 0 ]; then
       gh pr comment "$PR_NUMBER" --body "$MARK
-Factory stopped: the factory was installed again on $DEFAULT_BRANCH with other commands, and this run still had the workflow from before that. Nothing was run. A person with write access comments /factory to go on (such a run takes the workflow of $DEFAULT_BRANCH). If this stop comes back, merge $DEFAULT_BRANCH into this branch once: \\\`gh pr update-branch $PR_NUMBER\\\`; on a branch that is up to date, run the factory install again." > /dev/null || echo "::warning::could not post the comment"
+Factory stopped: the factory was installed again on $DEFAULT_BRANCH with other commands or another factory version, and this run still had the workflow from before that. Nothing was run. A person with write access comments /factory to go on (such a run takes the workflow of $DEFAULT_BRANCH). If this stop comes back, merge $DEFAULT_BRANCH into this branch once: \\\`gh pr update-branch $PR_NUMBER\\\`; on a branch that is up to date, run the factory install again." > /dev/null || echo "::warning::could not post the comment"
     fi
   fi
   exit 1
@@ -1026,7 +1032,7 @@ review_replies() {
  * The part of every trusted step's prelude that is the same in all of them (no render parameter). The workflow does not
  * carry it in each step: the installer writes it to .factory/prelude.sh, the config step copies it from the DEFAULT
  * branch to RUNNER_TEMP, and each step loads it only when its sha256 is the one rendered into the workflow (see
- * PRELUDE_LOADER in workflow.ts). It needs TRUSTED_TOOLS first; FX_AI ('1' or '') and TRUSTED_RECORDS come from the
+ * PRELUDE_LOADER below). It needs TRUSTED_TOOLS first; FX_AI ('1' or '') and TRUSTED_RECORDS come from the
  * step's own head.
  */
 export const PRELUDE_CORE = `# env: DEFAULT_BRANCH too. gh is the git credential helper for the AGENT's own git calls; nothing is written to .git/config.
@@ -2094,7 +2100,7 @@ export const PRELUDE_SHA256 = createHash('sha256').update(PRELUDE_CORE.replace(/
  */
 export const PRELUDE_LOADER = `FX_PRELUDE="$(cat -- "$RUNNER_TEMP/factory-prelude.sh" 2> /dev/null)" || FX_PRELUDE=""
 if [ "$(printf '%s' "$FX_PRELUDE" | sha256sum | cut -d' ' -f1)" != "${PRELUDE_SHA256}" ]; then
-  echo "::error::${PRELUDE_PATH} on the default branch is missing or is not the one this workflow was rendered with; run the factory install again and commit all its files"
+  echo "::error::${PRELUDE_PATH} on the default branch is missing or is not the one this workflow was rendered with; run the factory install again and commit all its files (on a pull request: gh pr update-branch)"
   exit 1
 fi
 eval "$FX_PRELUDE"

@@ -679,6 +679,12 @@ export function installFactory(opts: InstallOptions): InstallResult {
     }
     decided.push({ op, action, abs });
   }
+  // The workflow loads .factory/prelude.sh only by the sha256 rendered into it: one of the pair kept with local edits while
+  // the other is not leaves a pair that never matches, and every trusted step would stop.
+  const keptPair = decided.filter((d) => d.action === 'skip' && (d.op.path === wfPath || d.op.path === PRELUDE_PATH)).map((d) => d.op.path);
+  if (keptPair.length === 1) {
+    result.warnings.push(`${keptPair[0]} was left as is (local edits) but ${keptPair[0] === wfPath ? PRELUDE_PATH : wfPath} was not: the workflow runs ${PRELUDE_PATH} only when it has the hash the workflow was rendered with, so every factory run would stop; re-run with --force`);
+  }
   const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness: opts.harness, cliSha256: cliHash, files, thirdParty: shipped };
   const manifestOp: Op = {
     path: '.factory/MANIFEST.json', managed: false,

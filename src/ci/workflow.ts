@@ -4,7 +4,7 @@ import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, agentSecretCheck,
   STEP_SHELL, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, gateScript,
-  resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER,
+  resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256,
 } from './script.js';
 import { stackCommandPrefixes } from './prefixes.js';
 import { commandsFingerprint, signInFingerprint } from './sign-in.js';
@@ -129,7 +129,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     setupNode(),
     {
       id: 'config', name: 'Take factory.yaml from the default branch',
-      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config), PR_NUMBER: '${{ github.event.pull_request.number }}', PR_BRANCH: '${{ github.event.pull_request.head.ref }}' },
+      env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config), FACTORY_PRELUDE: PRELUDE_SHA256, PR_NUMBER: '${{ github.event.pull_request.number }}', PR_BRANCH: '${{ github.event.pull_request.head.ref }}' },
       run: CONFIG_SCRIPT,
     },
     {

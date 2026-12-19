@@ -1412,12 +1412,12 @@ describe('AI review in the workflow', () => {
     // After that run: review_gate says at done when the deployed code is older than the verified code (deployed_older).
     // CI agent trial 2026-12-18: fgit tries a fetch or ls-remote that fails on the network three times.
     // Workflow size (2026-12-19): the trusted steps load the shared prelude from .factory/prelude.sh by its sha256 instead of
-    // carrying it, and its two reviewer-only parts are switched by FX_AI at run time.
+    // carrying it (the config step checks the copy too), and its two reviewer-only parts are switched by FX_AI at run time.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '19d79abce63d3b5842425d21eac9fc9dbfd4afd44adf35c3ad7c7dc4fdfadc3e'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '26d46338d1e3159e5c9450bba948075ef7b506e2c0642dd22c552137afeb88e5'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '86f3fb0383ba7c5a37eb7ecf01114c8262a9d490c5aa2b5e8ab47e2a6bcc1126'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '3615c9f241676d88f56b867c2f2359758e3e70eecb54ec4c658c069e7439a72e'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a32e7f70d162deed930eaa5260d30fca48b6a292dc4720466cbf93ff42179706'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '739308ce3a3ceb0ab6de679455a543449fe8cf87aa192617c126d7845efe2090'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1669,13 +1669,33 @@ describe('shared prelude: loaded from .factory/prelude.sh by its sha256, not car
       // A function of the prelude, defined in no other script: only the file carries it.
       expect(PRELUDE_CORE).toContain('\nremote_settled() {');
       expect(yaml).not.toContain('remote_settled() {');
-      expect(yaml.split(PRELUDE_SHA256).length - 1, name).toBe(LOADS.length);
+      expect(yaml.split('eval "$FX_PRELUDE"').length - 1, name).toBe(LOADS.length);
+      // The config steps of the run and deploy jobs check the copy too, where a stop can be explained on the PR.
+      for (const job of ['run', 'deploy']) expect((w['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['FACTORY_PRELUDE']).toBe(PRELUDE_SHA256);
     }
   });
 
   it('the hash is of the file as the loader reads it, and the config step copies the file from the default branch', () => {
     expect(PRELUDE_SHA256).toBe(sha(PRELUDE_CORE.replace(/\n+$/, '')));
     expect(CONFIG_SCRIPT).toContain('git show "origin/$DEFAULT_BRANCH:.factory/prelude.sh" > "$RUNNER_TEMP/factory-prelude.sh"');
+  });
+
+  it('the shipped workflow is the inline one with the loader in place of the prelude, for both harnesses', () => {
+    const strip = (t: string): string => t.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+    for (const [c, a] of [[FULL_ON, adapter], [factoryConfigSchema.parse({ ...FULL_ON, agents: undefined, harness: 'copilot', harnessVersion: '1.2.3' }), getAdapter('copilot')]] as const) {
+      const shipped = parse(renderWorkflow(c, a)) as Obj;
+      const inline = parse(renderWorkflow(c, a, { inlinePrelude: true })) as Obj;
+      const core = strip(PRELUDE_CORE);
+      let loads = 0;
+      for (const job of Object.keys(inline['jobs'])) {
+        (inline['jobs'][job].steps as Obj[]).forEach((st, i) => {
+          const run = st['run'] as string | undefined;
+          const want = run === undefined ? undefined : run.includes(core) ? (loads++, run.replace(core, () => strip(PRELUDE_LOADER))) : run;
+          expect(shipped['jobs'][job].steps[i]['run'], `${job} ${st['id']}`).toBe(want);
+        });
+      }
+      expect(loads).toBe(LOADS.length);
+    }
   });
 
   it('frees room: with everything on, the workflow is under 250,000 bytes', () => {

@@ -727,3 +727,19 @@ describe('installFactory: ticket form', () => {
     expect(r.warnings.join('\n')).toContain(`${FORM}: local edits detected`);
   });
 });
+
+describe('installFactory: the workflow and .factory/prelude.sh are a pair', () => {
+  it('warns when one of them keeps local edits and the other does not', () => {
+    const d = repo('pair');
+    installFactory(base(d));
+    writeFileSync(join(d, '.factory/prelude.sh'), read(d, '.factory/prelude.sh') + 'echo local\n');
+    const r = installFactory(base(d));
+    expect(r.skipped).toEqual(['.factory/prelude.sh']);
+    expect(r.warnings.join('\n')).toContain('.factory/prelude.sh was left as is (local edits) but .github/workflows/factory.yml was not');
+    // --force writes both again, and nothing is left to warn about.
+    const f = installFactory({ ...base(d), force: true });
+    expect(read(d, '.factory/prelude.sh')).toBe(PRELUDE_CORE);
+    expect(f.warnings.join('\n')).not.toContain('was left as is (local edits) but');
+  });
+});
+
