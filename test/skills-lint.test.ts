@@ -320,6 +320,16 @@ describe('verify, checkpoint, ship, deploy skills, reviewer agent and AGENTS.md'
   });
 
   // Seen live 2026-12-18 (issue-47): a verify run edited a file, left it uncommitted and wrote "Resolved" in review.md.
+  it('the AC lines and the scope check are in the skills; the scope item follows the AC item in "Look for"', () => {
+    expect(skill('factory-intake')).toContain('Write the acceptance criteria as a list, one testable statement per item. They are numbered in order, from 1');
+    expect(skill('factory-verify')).toContain('"evidence verify" refuses a pr.md with a line missing. The line is your claim: the reviewer and the approver check it.');
+    const r = skill('factory-review');
+    const ac = r.indexOf('- an "AC<n>" line in the pull request description that names a test which does not exist');
+    const scope = r.indexOf('- work outside what the ticket and the spec ask for: unrelated refactoring, changed behaviour the spec does not name, a test deleted, skipped or weakened. Out-of-scope work is medium; a test removed or skipped with no reason given in the pull request description is high;');
+    expect(ac).toBeGreaterThan(-1);
+    expect(scope).toBeGreaterThan(ac);
+  });
+
   it('factory-verify calls a finding resolved only when its fix is committed', () => {
     const c = skill('factory-verify');
     expect(c).toContain('A finding you fix in the code is resolved only once the fix is committed');

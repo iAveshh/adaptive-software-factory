@@ -148,9 +148,9 @@ The status app has not been tried in Claude Desktop chat or VS Code. The full li
 
 A production alert that opens a ticket; deploys after merge behind feature flags; Phases 2 and 3.
 
-### Proposed, not yet approved
+### Proof of quality
 
-A benchmark against comparable systems (2026-12-19) found the factory strong on control and weak on proof of quality. Three of its recommendations and two smaller points found in the code are in the plan under "Next: proof of quality" (Q1 to Q5): a fixed set of test tickets with hidden checks, test-integrity facts, the client's CI inside the loop, a permission check on the label that starts a run, and the missing Copilot run limits. None is designed or approved. The full write-up is linked there.
+A benchmark against comparable systems (2026-12-19) found the factory strong on control and weak on proof of quality. Its items are in the plan under "Next: proof of quality" (Q1 to Q5); the full write-up is linked there. On 2026-12-19 the owner asked for the must-haves to be planned and built: `docs/superpowers/plans/2026-12-20-quality-must-haves.md`. Batch A is on branch `claude/project-thread-lqex47`, not merged, built and tested offline only, not yet seen on real GitHub: a write-access check on the label that starts a run (Q4), test-integrity facts and a line per acceptance criterion checked by `evidence verify` (Q2), and a scope check in the AI reviewer. Batch B (test tickets with hidden checks (Q1), network limits, the client's CI inside the loop (Q3)) needs a design first. Q5 is unchanged.
 
 ### Suggested order
 
