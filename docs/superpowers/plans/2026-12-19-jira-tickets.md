@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` (approved by the owner 2026-12-19, with the rulings in its "Owner rulings" section).
 
+**Progress (2026-12-19):** the workflow shrink is merged (PR 2). Batch 1 (tasks 1 to 8) is built and tested offline; see "Batch 1 notes" at the end. Batches 2 and 3 are not started.
+
 ## Global Constraints
 
 - Jira Cloud only. Hosts: `<site>.atlassian.net` (classic token, Basic sign-in) or `api.atlassian.com/ex/jira/<cloudId>` (scoped token). Any other host is refused before a request is made.
@@ -26,7 +28,7 @@
 
 ## Before Task 1: free space in the workflow
 
-The workflow was at about 459,929 bytes with everything on, so the new trigger, input, `ticket` step lines and the `jira-report` job did not fit. Factory PR 2 (separate work) moves the shared bash prelude to `.factory/prelude.sh`, loaded by sha256, and brings the workflow to about 199,000 bytes. Jira tasks 6, 7 and 9 wait for PR 2 to merge and are built on top of it. Tasks 1 to 5 and 8 do not touch the workflow and can start now.
+The workflow was at about 459,929 bytes with everything on, so the new trigger, input, `ticket` step lines and the `jira-report` job did not fit. Factory PR 2 moved the shared bash prelude to `.factory/prelude.sh`, loaded by sha256, and brought the workflow to about 199,000 bytes. It was merged on 2026-12-19.
 
 ## Review Focus
 
@@ -213,3 +215,13 @@ The workflow was at about 459,929 bytes with everything on, so the new trigger, 
 ## After the plan
 
 Update item 10 in `docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, `docs/status.md` and `docs/handoff.md` at the end of each batch. Fable 5.2 reviews each batch before it is merged; the owner merges.
+
+## Batch 1 notes (as built, 2026-12-19)
+
+- The dispatch input is the existing `change` input; with `jira.tickets` the workflow gets `workflow_dispatch` even without the AI reviewer. Only a dispatched key of the configured project may create `factory/<key>`; resolve then sets `FACTORY_JIRA_START=1`, so the AI reviewer's "no open pull request" stop and restart count leave it alone.
+- A Jira stop (no `factory` label, `Problem` or `Desired outcome` missing, ticket unreadable, token missing) is `FACTORY_TICKET_STOP=ticket`; the ticket step then sets `FACTORY_SKIP=1`, so no later step runs. The CLI posts the stop comment on the Jira ticket once (same first line, same account), from the ticket step.
+- A dispatch's actor is the first requester (permission-checked), then the mapped assignee and reporter.
+- The spec title of a Jira change must carry exactly its own key (`docOpts` in `src/evidence/document.ts`).
+- A Jira change's pull-request title is `<KEY> <title>`, without a repeated `(<KEY>)` at the end.
+- New `jira` fields have no defaults, so a config with only `projectKey` parses and renders exactly as before.
+- Not yet: the `ticket build` command is not run end to end against Jira in a test (its HTTP goes to `*.atlassian.net` only); its parts are unit-tested with the fake client. A Jira change whose ticket becomes unreadable after the pull request exists stops with a log notice only, not yet a pull-request comment (batch 2, with `jira-report`).
