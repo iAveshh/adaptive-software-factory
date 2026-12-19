@@ -18,7 +18,7 @@ Consultant-side procedure. `factory install` runs from the factory repo against 
    gh label create factory:deploy-approved --repo <owner>/<repo>   # only needed with deploy.approval: label
    gh label create factory:local --repo <owner>/<repo>   # only needed with localHarnesses
    ```
-8. **Factory repo ready.** `npm ci && npm run bundle` (writes `dist/factory.mjs`), and `npm run check:third-party` passes. Registry entries older than 180 days fail the check and make `factory install` refuse: re-review the entries, then bump `reviewedAt` in `third-party.json` (see `docs/third-party.md`). Before onboarding a client, also close the open TODO in `docs/third-party.md`: review the Claude Code license and add its registry entry.
+8. **Factory repo ready.** `npm ci && npm run bundle` (writes `dist/factory.mjs`), and `npm run check:third-party` passes. Registry entries older than 180 days fail the check and make `factory install` refuse: re-review the entries, then bump `reviewedAt` in `third-party.json` (see `docs/third-party.md`). With Claude Code, read "Claude Code terms" below first.
 
 ## Sign-in options
 
@@ -57,6 +57,20 @@ Against a real provider these have run: `anthropic-key` and `claude-licence` (sp
 **OpenCode is not supported.** Its support was removed on 2026-12-16 (`docs/decisions.md`). A `factory.yaml` that names `opencode` (as `harness`, in `agents` or in `localHarnesses`) fails with "OpenCode support was removed (2026-12-16); use claude-code or copilot".
 
 Not built: running a stage on your own machine, and a fallback to a second `agents` entry.
+
+## Claude Code terms
+
+Claude Code is Anthropic's software, used under Anthropic's terms, not an open-source licence (review: `docs/third-party.md`). The factory installs it unchanged from npm on each run. These rules hold whether the repository belongs to a client, to a project run under another name, or to you:
+
+- **The repository owner pays.** The `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` secret must be the repository owner's own credential, billed to them under their own agreement with Anthropic (or Bedrock, Google Cloud or Microsoft Foundry). Never store your key in someone else's repository, and never pay for their Claude usage and charge them for it: Anthropic does not allow reselling or passing on usage. On your own project your own key is fine.
+- **Prefer `anthropic-key` for anyone else's repository.** A subscription token (`claude-licence`) is meant for the plan buyer's ordinary use, and Pro, Max and Ultra limits assume one person. Use it only on your own repository, or with the owner's own Team or Enterprise plan. Never collect another person's Claude login or token.
+- **Local runs.** A member who runs a stage on their own machine signs in with their own Claude plan or key, for their own work on the repository. That is ordinary use of their own plan; on paid work, a Team or Enterprise plan (Commercial Terms) fits better than a personal plan.
+- **OpenRouter.** Anthropic's terms name only its own API, Bedrock, Google Cloud and Microsoft Foundry. Ask Anthropic before using `openrouter-key` with Claude Code for someone else.
+- **Do not change Claude Code.** Install it as published; do not patch it or remove a sign-in method.
+- **Names.** You may say the factory "runs Claude Code". Do not put Claude or Anthropic in a product name or logo, or suggest Anthropic endorses the factory.
+- **Rules that follow the owner.** The Anthropic Usage Policy applies to every run. For health data, Anthropic's BAA covers only some setups (Enterprise with the HIPAA configuration, or Zero Data Retention); check before installing.
+
+Source: [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) (read 2026-12-19). If anything is unclear for a given install, ask Anthropic sales before the install.
 
 ## Deploy approval
 
@@ -151,6 +165,7 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 - `tiers.rules`: paths and labels that raise the risk tier (`low`, `medium`, `high`; default `medium`).
 - `agents`: see "Sign-in options"; for `copilot` also `version` (see "Using Copilot").
 - `jira.projectKey` (optional, e.g. `ABC`): requires a Jira ticket id on tickets, specs and pull requests (see "The documentation standard"). Re-run the install after setting it, so the ticket form gets the Jira field.
+- `jira.tickets: true` (optional, with `jira.email` and one of `jira.site` (`acme.atlassian.net`) or `jira.cloudId`): Jira tickets start changes. Works on any Jira Cloud plan, Free included. Use a Jira account kept for the factory (a service account where the plan has one), with browse and comment rights on the project; set its API token as the repository secret `JIRA_API_TOKEN`. Optional `jira.people` maps Jira account ids to GitHub logins (requesters, and whose comments are read). Re-run the install: it writes `.factory/jira-ticket-template.md` (the description headings) and prints the next steps. Write tickets with those headings, add the label `factory`, then start the run: `gh workflow run factory.yml -f change=ABC-123`. The factory comments on the ticket at each step and links the pull request; it never changes the ticket's status. See docs/workflow.md, "Jira tickets".
 - Leave `thirdParty` as installed; it records the bill of materials shipped.
 
 Then validate: `node .factory/factory.mjs validate-config` (run in the client repo; prints `ok`).
@@ -258,6 +273,8 @@ gh api repos/actions/upload-artifact/commits/v7 --jq .sha
   "actions/upload-artifact@v7": "<40-hex sha from the third command>"
 }
 ```
+
+On 2026-12-19 the `v7` tags pointed to `actions/checkout` `3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1), `actions/setup-node` `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` (v7.2.0) and `actions/upload-artifact` `cf430e030ddbb5b0abf93d22962f4752f3646cd9` (v7.0.2). Run the commands again rather than copying these: a tag can move.
 
 The three actions run on Node 24, so a self-hosted runner must be version 2.327.1 or later. A pins file written for the earlier `@v4` refs is refused (`unknown action pin key`): update its keys and SHAs together.
 

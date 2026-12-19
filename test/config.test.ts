@@ -293,6 +293,44 @@ describe('jira config', () => {
     }
     expect(() => loadConfig(writeVariant((o) => { o.jira = { projectKey: 'ABC', extra: 1 }; }))).toThrow(ConfigError);
   });
+
+  const jira = (j: Obj) => () => loadConfig(writeVariant((o) => { o.jira = j; }));
+  const tickets = { projectKey: 'ABC', tickets: true, email: 'factory@acme.example', site: 'acme.atlassian.net' };
+
+  it('accepts Jira tickets on a site or a cloud id, with people and a link type', () => {
+    expect(jira(tickets)().jira).toEqual(tickets);
+    const scoped = { ...tickets, site: undefined, cloudId: '0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0', people: { '5b10ac8d82e05b22cc7d4ef5': 'octo-cat', 'qm:abc-1': 'dev' }, blocksLinkType: 'is blocked by' };
+    delete (scoped as Obj).site;
+    expect(jira(scoped)().jira).toEqual(scoped);
+  });
+
+  it('refuses Jira tickets without an e-mail, or with neither or both of site and cloud id', () => {
+    expect(jira({ ...tickets, email: undefined })).toThrow(/jira.email is required/);
+    const { site: _s, ...noSite } = tickets;
+    expect(jira(noSite)).toThrow(/exactly one of jira.site and jira.cloudId/);
+    expect(jira({ ...tickets, cloudId: '0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0' })).toThrow(/exactly one/);
+  });
+
+  it('refuses the key ISSUE with tickets on, and accepts it without', () => {
+    expect(jira({ ...tickets, projectKey: 'ISSUE' })).toThrow(/collide with issue-<n>/);
+    expect(jira({ projectKey: 'ISSUE' })().jira).toEqual({ projectKey: 'ISSUE' });
+  });
+
+  it('refuses a host that is not Jira Cloud, a bad account id or login, and the Jira token in deploy secrets', () => {
+    for (const site of ['https://acme.atlassian.net', 'acme.atlassian.net/', 'acme.atlassian.net.evil.example', 'evil.example', 'jira.acme.com']) {
+      expect(jira({ ...tickets, site })).toThrow(ConfigError);
+    }
+    expect(jira({ ...tickets, cloudId: 'not-a-uuid', site: undefined })).toThrow(ConfigError);
+    expect(jira({ ...tickets, people: { 'bad id': 'octo' } })).toThrow(ConfigError);
+    expect(jira({ ...tickets, people: { abc: '-bad-' } })).toThrow(ConfigError);
+    expect(jira({ ...tickets, blocksLinkType: '' })).toThrow(ConfigError);
+    expect(() => loadConfig(writeVariant((o) => { o.jira = tickets; sub(o, 'deploy').secrets = ['JIRA_API_TOKEN']; }))).toThrow(/never sees the Jira token/);
+    // Nor an agent's endpoint key: the harness step would get the Jira token.
+    expect(() => loadConfig(writeVariant((o) => {
+      o.jira = tickets; delete o.harness;
+      o.agents = [{ harness: 'copilot', auth: 'openai-compatible', version: '1.2.3', model: 'm', baseUrl: 'https://llm.example/v1', secret: 'JIRA_API_TOKEN' }];
+    }))).toThrow(/Jira token of the trusted ticket step/);
+  });
 });
 
 describe('aiReview config', () => {

@@ -10,7 +10,7 @@ This page is the overview. Where it and a detailed document disagree, trust the 
 
 - **What:** a delivery pipeline that is installed into a client's GitHub repository. A person writes a ticket. An AI agent writes the spec, the plan, the code and the checks. People approve the steps that matter. The workflow tests and deploys.
 - **Where it stands:** Phase 1 is built and works on real GitHub with Claude Code. In the last trial (2026-12-18 to 19), four tickets went from ticket to merge with the agent running in GitHub Actions. No client uses it yet.
-- **What is next:** nothing is half-built on `main`. The next feature that can move is Jira tickets; the owner approved its design on 2026-12-19 and its plan is written; three of its tasks wait for the workflow shrink in factory PR 2 (section 6).
+- **What is next:** nothing is half-built on `main`. The next feature that can move is Jira tickets; the owner approved its design on 2026-12-19 and its plan is written; batches 1 and 2 of 3 are built (factory PR 4) and wait for review (section 6).
 - **Biggest limits:** Copilot has never run against the real service (no licence). The generated workflow is close to GitHub's size limit. Phases 2 and 3 are not started.
 
 ## 2. What we are building, and why
@@ -112,14 +112,14 @@ Last test results for this code: main suite 1983 of 1983, types clean (on `main`
 
 ### Waiting for the owner
 
-1. **Jira: merge the workflow shrink (PR 2), then build.** The design is approved (2026-12-19) and its plan is `docs/superpowers/plans/2026-12-19-jira-tickets.md`. Three of its tasks need the room PR 2 frees. The owner's rulings: Jira Cloud only; only a GitHub person's dispatch starts a run for now; comments and a link, no status moves; GitHub issues still start changes; any Jira Cloud plan, tested on a Free site. The design `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` records them ("Owner rulings", "Any Jira Cloud plan"). Nothing is built yet. A Jira Cloud Free site is needed for the real-site checks.
+1. **Jira: review batches 1 and 2.** The design is approved (2026-12-19), its plan is `docs/superpowers/plans/2026-12-19-jira-tickets.md`, and the workflow shrink (PR 2) is merged. Batches 1 and 2 (tasks 1 to 11) are built on branch `claude/project-thread-4nkcui` (factory PR 4), reviewed by Fable 5.2, and wait for the owner's review; batch 3 follows. The owner's rulings: Jira Cloud only; only a GitHub person's dispatch starts a run for now; comments and a link, no status moves; GitHub issues still start changes; any Jira Cloud plan, tested on a Free site. The design `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` records them ("Owner rulings", "Any Jira Cloud plan"). A Jira Cloud Free site is needed for the real-site checks.
 2. **The stored API key** (`ANTHROPIC_API_KEY`) on the trial repository: delete it or keep it. Nothing uses it now.
 3. **The trial repository:** keep it or not. It is public.
 4. **A Copilot licence,** needed for every Copilot test (`acceptance/phase1b.md`).
 
 ### Before a first client
 
-- Review the Claude Code licence and terms, for use in a client's CI and for a member's licence used on client work.
+- Claude Code licence and terms: reviewed 2026-12-19. Follow "Claude Code terms" in `docs/onboarding.md` (the repository owner's own credential pays; no reselling). Re-read Anthropic's page before each install.
 - A second code owner: one person cannot merge their own factory update or approve a change they ran themselves.
 - Pin the GitHub Actions to commit SHAs (`docs/onboarding.md`).
 - Follow the prerequisites in `docs/onboarding.md`, among them: only ephemeral runners, and the setting "Allow GitHub Actions to create and approve pull requests".
@@ -155,8 +155,8 @@ A benchmark against comparable systems (2026-12-19) found the factory strong on 
 ### Suggested order
 
 1. Correct `README.md` (small).
-2. Merge the workflow shrink (factory PR 2).
-3. Build Jira from its plan (tasks 1 to 5 and 8 can start before step 2).
+2. Review and merge Jira batches 1 and 2 (PR 4).
+3. Build Jira batch 3.
 4. The "before a first client" list, when a client is in sight.
 5. Design Phase 2 as its own project.
 
@@ -241,18 +241,14 @@ npm run typecheck
 npm test
 ```
 
-`npm test` runs everything and takes about 50 minutes on the owner's machine. To split it:
+`npm test` runs everything. The two slowest files were split on 2026-12-19 so vitest runs the parts in parallel; shared set-up is in `test/helpers/workflow-exec.ts` and `test/helpers/workflow-exec-pipeline.ts`. To split the run:
 
-- **Main suite** (10 to 16 minutes): `npx vitest run --exclude test/workflow-exec-pipeline.test.ts`
-- **Pipeline file** (the whole pipeline against local repositories; about 26 minutes in five parallel parts): `npx vitest run test/workflow-exec-pipeline.test.ts -t "<regex>" --testTimeout=600000`. Check that the parts add up to the full number of tests in the file, now 103.
+- **Main suite:** `npx vitest run --exclude 'test/workflow-exec-pipeline-*.test.ts'`
+- **Pipeline tests** (the whole pipeline against local repositories; 8 files, about 10 CPU-minutes each): `npx vitest run test/workflow-exec-pipeline-`
 
-To make five parts:
+Run as a normal user, not root: as root, 4 file-lock tests fail because root ignores the locks.
 
-1. Run the file with a name that matches nothing and write a JSON report: `npx vitest run test/workflow-exec-pipeline.test.ts -t zzz --reporter=json --outputFile=names.json`. It lists every test without running any.
-2. Split the names into five groups. Use four as `^(name|name)$`, with special characters escaped and a space between the group title and the test title.
-3. Make the fifth "everything the other four do not match", so nothing is missed.
-
-Do not count with `vitest list`: it shows 99, because it lists each group of parameterised tests once.
+**CI** (`.github/workflows/ci.yml`): typecheck, bundle and the third-party check, then the main suite in two shards on every pull request push. The pipeline tests run in four shards only when the pull request touches code the generated workflow runs (all of `src/` except `src/status-app/`, `core/`, the bundle script, the package files, the vitest config or the test support files), has the `full-tests` label, is started by hand, or on the Monday run. Add the `full-tests` label to any other pull request that should run them. Tests start with GitHub's runner variables removed (`test/setup-env.ts`).
 
 `dist/` is not in git, so run `npm run bundle` once in a fresh clone. The pipeline tests build their own copy.
 

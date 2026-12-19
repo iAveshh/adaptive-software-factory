@@ -1,8 +1,8 @@
 import { stringify } from 'yaml';
-import { hasCiAgent, type FactoryConfig } from '../config/schema.js';
+import { hasCiAgent, JIRA_SECRET, type FactoryConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
-  CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, agentSecretCheck,
+  CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
   STEP_SHELL, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, gateScript,
   resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256,
 } from './script.js';
@@ -69,11 +69,19 @@ const ANSWER_IF = [
 const ANSWER_RUN = "${{ github.event_name == 'pull_request_review_comment' || (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/decide ')) }}";
 
 /** The AI reviewer's part of the render, or null when it is off (the workflow is then exactly as without it). */
+/** The Jira project key when jira.tickets is on (a person's dispatch may start a Jira change), else undefined. */
+function jiraTicketsKey(config: FactoryConfig): string | undefined {
+  return config.jira?.tickets === true ? config.jira.projectKey : undefined;
+}
+
+/** The workflow has a workflow_dispatch trigger: the AI reviewer's restart job, or jira.tickets. */
+const hasDispatch = (config: FactoryConfig): boolean => config.aiReview.enabled || jiraTicketsKey(config) !== undefined;
+
 function aiRender(config: FactoryConfig): AiReviewRender | null {
   const r = config.aiReview;
   if (!r.enabled) return null;
   const harness = config.agents[0]?.harness ?? config.localHarnesses[0] ?? 'claude-code';
-  return { harness, e2eStart: r.e2e?.start !== undefined, e2eCommand: r.e2e?.command !== undefined };
+  return { harness, e2eStart: r.e2e?.start !== undefined, e2eCommand: r.e2e?.command !== undefined, ...(jiraTicketsKey(config) === undefined ? {} : { jiraStart: true }) };
 }
 const aiBrowser = (config: FactoryConfig): boolean => config.aiReview.enabled && config.aiReview.e2e?.use.includes('browser') === true;
 /** Where the review-tools step installs Playwright and its browser (outside the repository). */
@@ -123,7 +131,8 @@ const EVENT_ENV = {
 
 /** Steps shared by the run and deploy jobs, up to (not including) the harness step. */
 function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: boolean): Step[] {
-  const dispatch = config.aiReview.enabled;
+  const dispatch = hasDispatch(config);
+  const jiraKey = jiraTicketsKey(config);
   const steps: Step[] = [
     checkout(),
     setupNode(),
@@ -145,7 +154,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
         ...(dispatch ? { DISPATCH_CHANGE: '${{ github.event.inputs.change }}' } : {}),
         GATE_CHANGE: '${{ needs.gate.outputs.change }}',
       },
-      run: resolveScript(dispatch),
+      run: resolveScript(dispatch, jiraKey),
     },
     {
       id: 'early', name: 'Say that the run stopped early', if: "failure() && steps.resolve.outcome == 'skipped' && steps.config.outputs.told != '1'",
@@ -154,8 +163,9 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     },
     {
       id: 'ticket', name: 'Fetch ticket text to a file', if: SKIP_GUARD,
-      env: { ...EVENT_ENV, FACTORY_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' },
-      run: TICKET_SCRIPT,
+      // jira.tickets: the Jira token reaches this step (before any repository code) and the jira-report job only.
+      env: { ...EVENT_ENV, FACTORY_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', ...(jiraKey === undefined ? {} : { [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}` }) },
+      run: jiraKey === undefined ? TICKET_SCRIPT : ticketScript(jiraKey),
     },
   ];
   if (withStale) {
@@ -335,6 +345,46 @@ function restartJob(config: FactoryConfig): Record<string, unknown> {
   };
 }
 
+/**
+ * A jira-report job (jira.tickets on), rendered twice: after `run` and after `deploy` (the deploy job waits behind its
+ * environment approval, so a single report after it would tell the ticket too late). Read-only GitHub rights; the Jira
+ * token and the trusted CLI only. It reconciles: whatever ran before, it posts the notices GitHub state calls for and
+ * the ticket lacks. No PR code is checked out and no agent text is read.
+ */
+function jiraReportJob(config: FactoryConfig, after: 'run' | 'deploy'): Record<string, unknown> {
+  const key = jiraTicketsKey(config)!;
+  const onKey = `startsWith(needs.gate.outputs.change, '${key}-')`;
+  return {
+    needs: after === 'run' ? ['gate', 'run'] : ['gate', 'run', 'deploy'],
+    if: after === 'run' ? `always() && ${onKey}` : `always() && needs.deploy.result != 'skipped' && ${onKey}`,
+    // queue: max, so no waiting report is dropped (each carries facts of its own run: a failure, a delivered stop).
+    concurrency: { group: 'factory-jira/${{ needs.gate.outputs.change }}', 'cancel-in-progress': false, queue: 'max' },
+    // A report never turns the workflow red (a failed checkout, or a timeout while Jira asks to wait): notices only.
+    'continue-on-error': true,
+    permissions: { contents: 'read', 'pull-requests': 'read', issues: 'read' },
+    'runs-on': 'ubuntu-latest',
+    'timeout-minutes': 5,
+    steps: [
+      checkout('${{ github.event.repository.default_branch }}'), setupNode(),
+      {
+        id: 'config', name: 'Take factory.yaml from the default branch',
+        env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config) },
+        run: CONFIG_SCRIPT,
+      },
+      {
+        id: 'report', name: 'Tell the Jira ticket (trusted)',
+        env: {
+          GH_TOKEN: '${{ github.token }}', [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}`,
+          CHANGE: '${{ needs.gate.outputs.change }}', JOB: after,
+          JOB_OUTCOME: after === 'run' ? '${{ needs.run.result }}' : '${{ needs.deploy.result }}',
+          RUN_STAGE: '${{ needs.run.outputs.stage }}', JIRA_STOP: after === 'run' ? '${{ needs.run.outputs.jira_stop }}' : '',
+        },
+        run: JIRA_REPORT_SCRIPT,
+      },
+    ],
+  };
+}
+
 /** Render .github/workflows/factory.yml. Throws if the adapter cannot run headless. */
 export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, opts: RenderOptions = {}): string {
   const pins = opts.pins ?? {};
@@ -387,7 +437,10 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
       ...(ai === null ? {} : {
         // A decision answer in a review thread.
         pull_request_review_comment: { types: ['created'] },
-        workflow_dispatch: { inputs: { change: { description: 'Factory change id (the restart job sets it)', required: true, type: 'string' } } },
+      }),
+      // The restart job's next run (AI reviewer), or a person starting a Jira change by its key (jira.tickets).
+      ...(!hasDispatch(config) ? {} : {
+        workflow_dispatch: { inputs: { change: { description: jiraTicketsKey(config) === undefined ? 'Factory change id (the restart job sets it)' : `Factory change id: a Jira key such as ${jiraTicketsKey(config)}-123 to start a change${ai === null ? '' : ' (the restart job sets it too)'}`, required: true, type: 'string' } } },
       }),
     },
     permissions: workflowPermissions(),
@@ -395,7 +448,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
       // First the change id, then the queue: a job-level group may use it, the workflow's may not. An event that starts
       // nothing never enters a change's queue, where it could replace or delay a run.
       gate: {
-        if: ai === null ? RUN_IF : `${RUN_IF} || ${ANSWER_IF} || ${DISPATCH_IF}`,
+        if: ai !== null ? `${RUN_IF} || ${ANSWER_IF} || ${DISPATCH_IF}` : hasDispatch(config) ? `${RUN_IF} || ${DISPATCH_IF}` : RUN_IF,
         permissions: { 'pull-requests': 'read' },
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 5,
@@ -404,9 +457,9 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
           id: 'gate', name: 'Find the change this event belongs to',
           env: {
             ...EVENT_ENV, PR_HEAD_REF: '${{ github.event.pull_request.head.ref }}', GH_TOKEN: '${{ github.token }}',
-            ...(ai === null ? {} : { DISPATCH_CHANGE: '${{ github.event.inputs.change }}' }),
+            ...(!hasDispatch(config) ? {} : { DISPATCH_CHANGE: '${{ github.event.inputs.change }}' }),
           },
-          run: gateScript(ai !== null),
+          run: gateScript(hasDispatch(config)),
         }],
       },
       run: {
@@ -425,6 +478,8 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
             ai_stage: '${{ steps.harness.outputs.ai_stage }}', iterations: '${{ steps.harness.outputs.iterations }}',
             out_of_time: '${{ steps.harness.outputs.out_of_time }}', change: '${{ steps.harness.outputs.change }}',
           }),
+          // jira.tickets: resolve refused a dispatch of a delivered ticket (the run-side jira-report says so on the ticket).
+          ...(jiraTicketsKey(config) === undefined ? {} : { jira_stop: '${{ steps.resolve.outputs.jira_stop }}' }),
         },
         steps: [...prepSteps(config, adapter, true), ...depsStep(config), run, artifactStep()],
       },
@@ -466,6 +521,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
         ],
       },
       ...(ai === null ? {} : { restart: restartJob(config) }),
+      ...(jiraTicketsKey(config) === undefined ? {} : { 'jira-report': jiraReportJob(config, 'run'), 'jira-report-deploy': jiraReportJob(config, 'deploy') }),
       health: {
         if: "github.event_name == 'schedule'",
         permissions: { contents: 'read' },
@@ -474,6 +530,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
         steps: [
           checkout(), setupNode(),
           { name: 'Validate factory config', env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' }, run: HEALTH_SCRIPT },
+          ...(jiraTicketsKey(config) === undefined ? [] : [{ name: 'Check the Jira token', env: { [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}` }, run: JIRA_CHECK_SCRIPT }]),
         ],
       },
     },

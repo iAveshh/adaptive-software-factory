@@ -1,6 +1,6 @@
 # Jira tickets start and track a factory change: design (2026-12-19)
 
-Status: approved by the owner 2026-12-19, with the rulings in "Owner rulings"; plan `docs/superpowers/plans/2026-12-19-jira-tickets.md`; nothing built
+Status: approved by the owner 2026-12-19, with the rulings in "Owner rulings"; plan `docs/superpowers/plans/2026-12-19-jira-tickets.md`; batches 1 and 2 built (factory PR 4), batch 3 (parents and blockers, status app, Free-site acceptance) not yet
 
 Source: roadmap item 10 (`docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md:112`). Decisions marked **Ruling** are the designer's, for the absent owner.
 
@@ -56,7 +56,7 @@ Some clients keep tickets in Jira and do not want GitHub issues. A Jira ticket s
 
 - A Jira API token of a Jira account used only by the factory: browse and comment. A service account where the client's plan has one, otherwise an ordinary user account kept for the factory (see "Any Jira Cloud plan"). On plans with project permissions, limit it to the project.
 - It is the repository secret `JIRA_API_TOKEN`. `jira.email` and `jira.site` or `jira.cloudId` are plain config. The host must be `*.atlassian.net` or `api.atlassian.com`, so the token goes nowhere else.
-- Only two places get it: the `ticket` step (it runs before any repository code, `src/ci/script.ts:483`) and a new `jira-report` job. Never the `harness`, `deps`, test or deploy steps, because agent-written code there can read a step's environment (`docs/workflow.md:271`).
+- Only these places get it: the `ticket` step (it runs before any repository code, `src/ci/script.ts:483`), the `jira-report` jobs and the health check. (Amended in batch 2: exactly five steps, the `ticket` step of `run` and `deploy`, the `report` step of the two `jira-report` jobs, and the health job's token check.) Never the `harness`, `deps`, test or deploy steps, because agent-written code there can read a step's environment (`docs/workflow.md:271`).
 - `jira-report` follows the restart job's pattern (`docs/workflow.md:101`): default-branch checkout, config, one CLI call.
 - A render test asserts the secret appears nowhere else.
 - Tokens expire within 365 days (confirmed). The weekly `health` job calls Jira once and fails with "token refused or expired".
@@ -74,9 +74,9 @@ Some clients keep tickets in Jira and do not want GitHub issues. A Jira ticket s
 
 ## Written back to Jira
 
-By `jira-report` only, after each run job. Factory-built text, never agent text.
+By `jira-report` only, after each run job. Factory-built text, never agent text. (Amended in batch 2: two report jobs, after `run` and after `deploy`; "started" is posted by the ticket step on a start, as it already holds the token; the stops before the pull request are said where the design says, missing sections by the ticket step.)
 
-- One comment each: started (run link), stopped before the pull request (blocked, parts, delivered, missing sections), spec ready, plan ready, review ready, deploy approval waiting, deployed, ticket changed, run failed.
+- One comment each: started (run link), stopped before the pull request (blocked, parts, delivered, missing sections), spec ready, plan ready, review ready, deploy approval waiting, deployed, ticket changed, run failed. (Batch 2: also "deploy job started" after a run that ends at deploy, and "the deploy job failed or its approval was refused"; a cancelled job posts nothing.)
 - One remote link to the pull request.
 - Once only: a comment by the service account with the same first line is not posted again.
 - These are notices. A forged or missing one moves no gate (as `docs/workflow.md:294`).

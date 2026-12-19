@@ -13,7 +13,7 @@ describe('version', () => {
 
 describe('SUBCOMMANDS', () => {
   it('lists all commands', () => {
-    expect([...SUBCOMMANDS]).toEqual(['validate-config', 'classify', 'next-stage', 'evidence init', 'evidence write', 'evidence verify', 'evidence raise-tier', 'checkpoint record', 'checkpoint check', 'checkpoint drop', 'deploy', 'hook stop', 'hook pre-deploy', 'facts', 'cost record', 'third-party check', 'install', 'run-tests', 'run-format', 'deploy-gate', 'sign-in-check', 'run', 'pr-body', 'review record', 'review replies', 'review decisions', 'review post', 'harness-args', 'review e2e', 'review http', 'review screenshot', 'review paused', 'review restart', 'review answers', 'review fix-noop', 'review facts', 'ticket build', 'ticket snapshot', 'ticket changed', 'ticket guard', 'gate', 'command classify', 'command pending', 'command done', 'update plan', 'update done']);
+    expect([...SUBCOMMANDS]).toEqual(['validate-config', 'classify', 'next-stage', 'evidence init', 'evidence write', 'evidence verify', 'evidence raise-tier', 'checkpoint record', 'checkpoint check', 'checkpoint drop', 'deploy', 'hook stop', 'hook pre-deploy', 'facts', 'cost record', 'third-party check', 'install', 'run-tests', 'run-format', 'deploy-gate', 'sign-in-check', 'run', 'pr-body', 'review record', 'review replies', 'review decisions', 'review post', 'harness-args', 'review e2e', 'review http', 'review screenshot', 'review paused', 'review restart', 'review answers', 'review fix-noop', 'review facts', 'ticket build', 'ticket snapshot', 'ticket changed', 'ticket guard', 'gate', 'command classify', 'command pending', 'command done', 'update plan', 'update done', 'jira report', 'jira check']);
   });
 });
 

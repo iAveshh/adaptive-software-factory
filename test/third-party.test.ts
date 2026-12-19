@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ThirdPartyEntry } from '../src/config/schema.js';
 import { freshFixture, freshRegistry } from './helpers/fresh-fixture.js';
 import { checkRegistry, loadRegistry } from '../src/third-party/registry.js';
+import { CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
 const e = (o: Partial<ThirdPartyEntry> = {}): ThirdPartyEntry => ({
@@ -68,9 +69,14 @@ describe('committed third-party.json', () => {
     const newest = Math.max(...entries.map((x) => Date.parse(x.reviewedAt)));
     expect(checkRegistry(entries, new Date(newest + 100 * 86400000)).problems).toEqual([]);
   });
-  // The day the status-app packages were reviewed (the newest reviewedAt in the registry).
-  it('passes with an injected now of 2026-12-14', () => {
-    expect(checkRegistry(entries, new Date('2026-12-14T00:00:00Z'))).toEqual({ ok: true, problems: [] });
+  // The day the Claude Code terms were reviewed (the newest reviewedAt in the registry).
+  it('passes with an injected now of 2026-12-19', () => {
+    expect(checkRegistry(entries, new Date('2026-12-19T00:00:00Z'))).toEqual({ ok: true, problems: [] });
+  });
+  it('the Claude Code entry is the version the workflow installs, under Anthropic\'s terms', () => {
+    const cc = entries.filter((x) => x.name === '@anthropic-ai/claude-code');
+    expect(cc.map((x) => x.version)).toEqual([CLAUDE_CODE_VERSION]);
+    expect(cc[0]?.license).toBe('LicenseRef-Anthropic-Commercial-Terms');
   });
   it('npm versions equal package-lock.json', () => {
     const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages as Record<string, { version: string }>;

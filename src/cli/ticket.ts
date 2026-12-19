@@ -21,10 +21,24 @@ import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { GhCliClient } from '../github/client.js';
 import { blockedStop, featureContext, postOnce } from '../github/relations.js';
-import { changedComment, changeSummary, deliveredStop, parseSnapshot, readTicket, requesters, snapshotRecord, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
+import { changedComment, changeSummary, deliveredStop, LOGIN_RE, recordStartedBy, parseSnapshot, PEOPLE_MAX, readTicket, requesters, snapshotRecord, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
+import { approverCheck } from '../github/client.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
 import { GATE_KINDS, gateInputProblems, postGate, type GateInput, type GateKind } from '../github/gate.js';
 import { spawnRunner } from './runner.js';
+import { isJiraChange, issueNumberOf } from '../change-id.js';
+import { JiraError, jiraClient } from '../jira/client.js';
+import { jiraFromEnv, postJiraOnce, readJiraTicket } from '../jira/ticket.js';
+import { serverUrl } from './jira.js';
+
+/** ticket.md of the change as checked out (a record trusted steps persist), or null. */
+function readRecord(root: string): string | null {
+  try {
+    return readFileSync(join(root, 'ticket.md'), 'utf8').slice(0, 1 << 20);
+  } catch {
+    return null;
+  }
+}
 
 const warn = (m: string): void => {
   process.stderr.write(`::warning::${m}\n`);
@@ -44,7 +58,8 @@ const isoSeconds = (s: string): string => new Date(Date.parse(s)).toISOString().
 export async function ticketBuild(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, repo: { type: 'string' }, pr: { type: 'string' }, out: { type: 'string' }, 'snapshot-out': { type: 'string' }, 'env-out': { type: 'string' },
-    'feature-out': { type: 'string' }, 'default-ref': { type: 'string' }, 'default-branch': { type: 'string' },
+    'feature-out': { type: 'string' }, 'default-ref': { type: 'string' }, 'default-branch': { type: 'string' }, actor: { type: 'string' },
+    'started-run': { type: 'string' },
   });
   const id = folderFor(v).changeId;
   const out = required(v, 'out');
@@ -55,10 +70,10 @@ export async function ticketBuild(argv: string[]): Promise<number> {
   const pr = typeof v['pr'] === 'string' && v['pr'] !== '' ? parsePr(v['pr']) : null;
   // The header and a fallback first: whatever fails below, the agent gets a ticket file under the header.
   writeFileSync(out, ticketFile({ issue: null, comments: [], commentsLeft: 0, refs: [] }));
-  const issue = /^issue-([1-9][0-9]*)$/.exec(id);
+  const issueNo = issueNumberOf(id);
   let parts: TicketParts | null = null;
-  if (issue !== null) {
-    const n = Number(issue[1]);
+  if (issueNo !== null) {
+    const n = issueNo;
     try {
       const t = await readTicket(gh, n, warn);
       parts = t.parts;
@@ -99,6 +114,62 @@ export async function ticketBuild(argv: string[]): Promise<number> {
       warn(`issue #${n} could not be read`);
     }
   }
+  // A Jira change (jira.tickets): the ticket read from Jira with the token of this step only, before any repository code.
+  const cfgJira = (() => {
+    try {
+      return config(v);
+    } catch {
+      return null;
+    }
+  })();
+  const jiraKey = cfgJira?.jira?.tickets === true ? cfgJira.jira.projectKey : undefined;
+  if (cfgJira !== null && isJiraChange(id, jiraKey)) {
+    // A Jira ticket that cannot be read starts nothing: no agent runs on a change whose ticket is unknown.
+    const stopLines = (reason: 'unmarked' | 'token' | 'unread'): void => {
+      if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], `FACTORY_TICKET_STOP=ticket\nFACTORY_JIRA_REASON=${reason}\n`, { mode: 0o600 });
+    };
+    const unread = (why: string, reason: 'token' | 'unread' = 'unread'): void => {
+      warn(`ticket ${id} could not be read: ${why}; the agent is not run`);
+      stopLines(reason);
+    };
+    try {
+      const jira = jiraFromEnv(cfgJira, process.env, jiraClient);
+      if (jira === null) unread('JIRA_API_TOKEN or jira.email is not set', 'token');
+      else {
+        const t = await readJiraTicket(jira, cfgJira, id, (l) => gh.permission(l), warn);
+        if (t.stop?.kind === 'unmarked') {
+          // Not marked: a log line only, nothing written to the ticket.
+          process.stderr.write(`::notice::${t.stop.text}\n`);
+          stopLines('unmarked');
+        } else {
+          parts = t.parts;
+          // The starter: a person's dispatch (GitHub required write access; checked again like any requester), kept in
+          // ticket.md as "Started by" so later runs mention them too.
+          const isPerson = approverCheck((l) => gh.permission(l));
+          const named = typeof v['actor'] === 'string' && LOGIN_RE.test(v['actor']) ? v['actor'] : recordStartedBy(readRecord(folderFor(v).root));
+          const starter = named !== null && (await isPerson(named).catch(() => false)) ? named : null;
+          if (starter !== null) t.snapshot.startedBy = starter;
+          const people = [...(starter === null ? [] : [starter]), ...t.requesters.filter((r) => r.toLowerCase() !== starter?.toLowerCase())].slice(0, PEOPLE_MAX);
+          const env: string[] = [`FACTORY_TICKET_SIG=${t.snapshot.sig}`, `FACTORY_TICKET_AT=${isoSeconds(t.snapshot.updatedAt)}`, `FACTORY_REQUESTERS=${people.join(' ')}`];
+          if (t.stop !== null) {
+            env.push('FACTORY_TICKET_STOP=ticket', 'FACTORY_JIRA_REASON=sections');
+            await postJiraOnce(jira, id, t.stop.text).catch(() => warn(`the stop comment could not be posted on ${id}`));
+            process.stderr.write(`::notice::${t.stop.text}\n`);
+          } else if (typeof v['started-run'] === 'string' && /^[0-9]{1,20}$/.test(v['started-run'])) {
+            // A Jira start (resolve set FACTORY_JIRA_START): said once per run on the ticket, by this step that holds the token.
+            const runUrl = `${serverUrl(process.env)}/${repo}/actions/runs/${v['started-run']}`;
+            await postJiraOnce(jira, id, `Factory started work on ${id} (run ${v['started-run']}).\n\nThe spec, plan and pull request follow on GitHub; notices come here.\nRun: ${runUrl}`)
+              .catch(() => warn(`the start notice could not be posted on ${id}`));
+          }
+          if (typeof v['snapshot-out'] === 'string') writeFileSync(v['snapshot-out'], JSON.stringify(t.snapshot), { mode: 0o600 });
+          if (typeof v['env-out'] === 'string') writeFileSync(v['env-out'], env.join('\n') + '\n', { mode: 0o600 });
+        }
+      }
+    } catch (e) {
+      parts = null;
+      unread(e instanceof JiraError ? e.message : 'unexpected error');
+    }
+  }
   // A change without an issue (or whose issue cannot be read): the pull request's title and author only, never its body
   // (the factory builds the body from agent-written pr.md).
   if (parts === null && pr !== null) {
@@ -110,7 +181,8 @@ export async function ticketBuild(argv: string[]): Promise<number> {
     }
   }
   if (parts !== null) writeFileSync(out, ticketFile(parts));
-  process.stdout.write(`ticket file written${parts?.issue ? ` (issue #${parts.issue.number}, ${parts.comments.length} comments, ${parts.refs.length} referenced issues)` : ''}\n`);
+  const named = isJiraChange(id, jiraKey) ? id : `issue #${parts?.issue?.number ?? ''}`;
+  process.stdout.write(`ticket file written${parts?.issue ? ` (${named}, ${parts.comments.length} comments, ${parts.refs.length} referenced issues)` : ''}\n`);
   return 0;
 }
 
@@ -133,7 +205,7 @@ export async function ticketSnapshot(argv: string[]): Promise<number> {
   const s = snapshotFrom(v);
   if (s === null || s.sig !== sig) throw new Blocked('the ticket snapshot is unreadable or does not match its signature; no ticket.md written');
   writeEvidence(folder, 'ticket.md', snapshotRecord(s), secretValuesFrom());
-  process.stdout.write(`ticket.md written (issue #${s.number})\n`);
+  process.stdout.write(`ticket.md written (${s.key === undefined ? `issue #${s.number}` : s.key})\n`);
   return 0;
 }
 

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Gate, Tier } from '../config/schema.js';
 import { docStandardOf, type EvidenceFolder } from './folder.js';
-import { checkDocument } from './document.js';
+import { checkDocument, docOpts } from './document.js';
 import { missingCheckpoints, requiredCheckpointsBefore } from '../checkpoints/checkpoints.js';
 import type { DeployRecord } from '../deploy/adapter.js';
 
@@ -44,7 +44,7 @@ export function verifyEvidence(
   folder: EvidenceFolder,
   tier: Tier,
   gates: Gate[],
-  opts?: { exclude?: string[]; jiraKey?: string | undefined },
+  opts?: { exclude?: string[]; jiraKey?: string | undefined; jiraTickets?: boolean },
 ): { complete: boolean; missing: string[] } {
   const exclude = new Set(opts?.exclude ?? []);
   for (const n of exclude) {
@@ -123,7 +123,7 @@ export function verifyEvidence(
         missing.add(name);
         continue;
       }
-      for (const p of checkDocument(kind, text, jiraKey === undefined ? {} : { jiraKey })) missing.add(`${name} (${p})`);
+      for (const p of checkDocument(kind, text, kind === 'spec' ? docOpts(jiraKey, folder.changeId, opts?.jiraTickets === true) : jiraKey === undefined ? {} : { jiraKey })) missing.add(`${name} (${p})`);
     }
   }
 

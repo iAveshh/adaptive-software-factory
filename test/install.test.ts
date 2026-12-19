@@ -717,6 +717,22 @@ describe('installFactory: ticket form', () => {
     expect(withJira.labels).toBeUndefined();
   });
 
+  it('with jira.tickets, writes the Jira description template (same sections as the form) and names the token; off, nothing', () => {
+    const d = repo('jira-tickets');
+    const off = installFactory({ ...base(d), owner: '@acme/security' });
+    expect(existsSync(join(d, '.factory/jira-ticket-template.md'))).toBe(false);
+    expect(off.next.join('\n')).not.toMatch(/jira/i);
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml') + 'jira:\n  projectKey: ABC\n  tickets: true\n  email: f@acme.example\n  site: acme.atlassian.net\n');
+    const on = installFactory({ ...base(d), owner: '@acme/security' });
+    const t = read(d, '.factory/jira-ticket-template.md');
+    const form = parse(read(d, FORM));
+    const formLabels = form.body.map((b: { attributes?: { label?: string } }) => b.attributes?.label).filter((l: string) => l !== 'Jira ticket');
+    expect([...t.matchAll(/^## (.+)$/gm)].map((m) => m[1])).toEqual(formLabels);
+    expect(t).toContain('gh workflow run factory.yml -f change=ABC-123');
+    expect(JSON.parse(read(d, '.factory/MANIFEST.json')).files['.factory/jira-ticket-template.md']).toBeDefined();
+    expect(on.next.join('\n')).toContain('gh secret set JIRA_API_TOKEN --repo <owner>/<repo>');
+  });
+
   it('keeps a client form of the same name and warns', () => {
     const d = repo('form-own');
     mkdirSync(join(d, '.github/ISSUE_TEMPLATE'), { recursive: true });

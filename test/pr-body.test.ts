@@ -91,6 +91,16 @@ describe('buildPrText', () => {
     expect(none.title).toBe('Show sizes of 1 TB and more in TB (issue-19)');
   });
 
+  it('a Jira change takes its Jira id from the change id, not from the spec', () => {
+    const cfg = mk({ jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } });
+    const r = buildPrText({ id: 'ABC-42', evidenceDir: folder({ 'spec.md': jiraSpec('ABC-7') }), numstat: NUMSTAT, config: cfg, secrets: [] });
+    expect(r.body).toContain('Jira: ABC-42');
+    expect(r.body).not.toContain('Jira: ABC-7');
+    expect(r.body).not.toContain('Closes #');
+    expect(r.title).toMatch(/^ABC-42 \S/);
+    expect(r.title).not.toContain('(ABC-42)');
+  });
+
   it('does not double the Jira id when pr.md also carries it', () => {
     const cfg = mk({ jira: { projectKey: 'ABC' } });
     const spec = jiraSpec('ABC-42');
