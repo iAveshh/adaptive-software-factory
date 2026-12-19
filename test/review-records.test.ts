@@ -431,3 +431,88 @@ describe('records written before this change (Review Focus 2)', () => {
     expect(parseReviewRecord({ ...old, findings: [{ ...old.findings[0]!, closedBy: 'agent' }] })).toBeNull();
   });
 });
+
+describe('factory review record: dropped findings fail closed (G1)', () => {
+  const all = (): Finding[] => [...rec().findings, ...rec().bodyOnly];
+  it('a high with "line": null is kept and the round is not green (probe P1)', async () => {
+    expect(await record({ findings: [finding({ line: null })] })).toBe(0);
+    expect(all().map((x) => [x.id, x.status])).toEqual([['h1', 'open']]);
+    expect(rec().green).toBe(false);
+    expect('dropped' in rec()).toBe(false);
+  });
+  it('a dropped entry adds findings-dropped and stores the count; a clean next round clears it', async () => {
+    expect(await record([finding({ severity: 'critical' })])).toBe(0);
+    expect(rec().dropped).toBe(1);
+    expect(rec().green).toBe(false);
+    expect(all().map((x) => [x.id, x.severity, x.status, x.title])).toEqual([['findings-dropped', 'high', 'open', 'Findings from the reviewer could not be read']]);
+    expect(await record([])).toBe(0);
+    expect(all().map((x) => [x.id, x.status, x.closedBy])).toEqual([['findings-dropped', 'fixed', 'trusted']]);
+    expect('dropped' in rec()).toBe(false);
+    expect(rec().green).toBe(true);
+  });
+  it('a reviewer that lists factory-computed findings causes no findings-dropped (Review Focus 1)', async () => {
+    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    const copied = [finding({ id: 'e2e-none-ran', status: 'fixed' }), finding({ id: 'findings-dropped', status: 'fixed' }), finding({ id: 'criteria-unverified' })];
+    expect(await record(copied, SIG1, { passed: 0, failed: 0 }, { log: LOG1 })).toBe(0);
+    expect(all().map((x) => [x.id, x.status])).toEqual([['e2e-none-ran', 'fixed']]);
+    expect('dropped' in rec()).toBe(false);
+    expect(rec().green).toBe(true);
+  });
+  it('a reviewer that copies the still-open e2e-none-ran forward causes no findings-dropped (Review Focus 1)', async () => {
+    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(await record([finding({ id: 'e2e-none-ran' })], SIG2, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(all().map((x) => [x.id, x.status])).toEqual([['e2e-none-ran', 'open']]);
+    expect('dropped' in rec()).toBe(false);
+    const out = vi.mocked(process.stdout.write).mock.calls.map((c) => String(c[0])).join('');
+    expect(out).toContain('round 2: not green (open: 1 high, 0 medium, 0 low, 0 decision; 0 dropped)');
+  });
+});
+
+describe('factory review record: acceptance criteria (G3)', () => {
+  const SPEC3 = '# Spec\n\n## Acceptance criteria\n\n- One\n- Two\n- Three\n';
+  const spec = (text = SPEC3): void => writeFileSync(join(ev, ID, 'spec.md'), text);
+  const c = (criterion: number, verdict = 'met', evidence = 'src/a.ts:11 does it; test x passes') => ({ criterion, verdict, evidence });
+  const all = (): Finding[] => [...rec().findings, ...rec().bodyOnly];
+  it('an empty findings list with no criteria is not green when the spec lists criteria; nor is a bare array', async () => {
+    spec();
+    expect(await record({ findings: [] })).toBe(0);
+    expect(rec().green).toBe(false);
+    expect(all().map((x) => [x.id, x.status])).toEqual([['criteria-unverified', 'open']]);
+    expect(rec().criteria).toEqual([1, 2, 3].map((n) => ({ criterion: n, verdict: 'unverified', evidence: '' })));
+    expect(await record([])).toBe(0);
+    expect(rec().green).toBe(false);
+  });
+  it('a verdict with evidence for every criterion is green and clears the finding', async () => {
+    spec();
+    expect(await record({ findings: [] })).toBe(0);
+    expect(await record({ findings: [], criteria: [c(1), c(2), c(3)] })).toBe(0);
+    expect(rec().green).toBe(true);
+    expect(rec().criteria).toEqual([c(1), c(2), c(3)]);
+    expect(all().map((x) => [x.id, x.status, x.closedBy])).toEqual([['criteria-unverified', 'fixed', 'trusted']]);
+  });
+  it('not-met without an open high for the criterion adds criteria-unmet; with one, carried too, it does not', async () => {
+    spec();
+    const criteria = [c(1), c(2, 'not-met', 'POST /items gives 500'), c(3)];
+    expect(await record({ findings: [], criteria })).toBe(0);
+    expect(all().map((x) => [x.id, x.status])).toEqual([['criteria-unmet', 'open']]);
+    expect(await record({ findings: [finding({ criterion: 2 })], criteria }, SIG2)).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unmet', 'fixed'], ['h1', 'open']]);
+    expect(await record({ findings: [], criteria }, SIG3)).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unmet', 'fixed'], ['h1', 'open']]);
+    expect(rec().green).toBe(false);
+  });
+  it('is skipped without a spec and with prose criteria; held in a round whose app did not start (Review Focus 4)', async () => {
+    expect(await record({ findings: [] })).toBe(0);
+    expect(rec().green).toBe(true);
+    expect('criteria' in rec()).toBe(false);
+    spec('# Spec\n\n## Acceptance criteria\n\nIt works.\n');
+    expect(await record({ findings: [] }, SIG2)).toBe(0);
+    expect(rec().green).toBe(true);
+    spec();
+    expect(await record([finding({ id: 'e2e-app-start', file: 'PR description', line: undefined, title: 'the app did not start' })], SIG3)).toBe(0);
+    expect(all().map((x) => x.id)).toEqual(['e2e-app-start']);
+    expect('criteria' in rec()).toBe(false);
+  });
+});

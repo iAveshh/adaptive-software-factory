@@ -170,3 +170,20 @@ describe('factory review facts', () => {
     expect(await facts(['--app-started', 'yes', '--patch-file', join(base, 'x')])).toBe(2);
   });
 });
+
+describe('acceptance criteria in the facts', () => {
+  const AC = (body: string): string => `# Spec\n\n## Acceptance criteria\n${body}\n\n## Open questions\nNone\n`;
+  const facts = (spec?: string): string => reviewFactsText({ e2e: undefined, appStarted: true, previous: null, spec });
+  it('says how many criteria the spec lists and that each needs a verdict', () => {
+    expect(facts(AC('- a\n- b\n- c'))).toBe('Review facts: The spec lists 3 acceptance criteria; findings.json needs a criteria list with one entry for each number 1 to 3, with a verdict (met, not-met or unverified) and its evidence, or the round is not green.');
+    expect(facts(AC('1. a'))).toBe('Review facts: The spec lists 1 acceptance criterion; findings.json needs a criteria list with one entry for number 1, with a verdict (met, not-met or unverified) and its evidence, or the round is not green.');
+  });
+  it('says nothing for prose criteria, a missing section or no spec; comes before the open questions; no quote, dollar, backtick or backslash', () => {
+    expect(facts(AC('It works.'))).toBe('');
+    expect(facts('# Spec\n\n## Problem\nx\n')).toBe('');
+    expect(facts()).toBe('');
+    const both = facts('# Spec\n\n## Acceptance criteria\n- a\n\n## Open questions\n- q?\n');
+    expect(both.indexOf('acceptance criterion')).toBeLessThan(both.indexOf('open question'));
+    expect(both).not.toMatch(/["`$\\]/);
+  });
+});

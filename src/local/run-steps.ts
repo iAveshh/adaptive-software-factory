@@ -348,6 +348,8 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
     if (log !== null) writeEvidence(folder, 'review-e2e-log.jsonl', log.toString('utf8'), o.secrets);
   }
   let list: unknown[];
+  // The reviewer's criteria list, copied as it is (the trusted record step validates it); never after tampering.
+  let criteria: unknown[] | undefined;
   if (o.tampered) {
     list = findingsList(JSON.parse(TAMPER_FINDINGS))!;
     writeEvidence(folder, 'review-e2e.json', '{"passed":0,"failed":0}\n');
@@ -363,6 +365,8 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
     const l = findingsList(parsed);
     if (l === null) return 'factory-work/review/findings.json holds no findings list';
     list = l;
+    const c = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>).criteria : undefined;
+    if (Array.isArray(c)) criteria = c;
     const e2e = regularFile(join(work, 'review', 'e2e.json'), 64 * 1024);
     if (e2e !== null) writeEvidence(folder, 'review-e2e.json', e2e.toString('utf8'), o.secrets);
     const md = regularFile(join(work, 'review', 'e2e.md'));
@@ -380,7 +384,7 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
     const id = (o.startFinding as FindingLike).id;
     list = [o.startFinding, ...list.filter((f) => !(f !== null && typeof f === 'object' && (f as FindingLike).id === id))];
   }
-  writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list }, null, 2), o.secrets);
+  writeEvidence(folder, 'review-findings.json', JSON.stringify(criteria === undefined ? { findings: list } : { findings: list, criteria }, null, 2), o.secrets);
   return null;
 }
 

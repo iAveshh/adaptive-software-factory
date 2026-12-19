@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { openQuestionCount } from '../evidence/document.js';
+import { criteriaCount, openQuestionCount } from '../evidence/document.js';
 import type { ReviewRecord } from './records.js';
 import type { IntegrityCounts } from '../evidence/test-integrity.js';
 
@@ -43,6 +43,10 @@ export function reviewFactsText(o: {
     parts.push('Trusted check: the test-integrity check could not be made for this change; check the test files yourself for removed or skipped tests.');
   } else if (t !== undefined && t.deleted + t.renamed + t.skips + t.binary > 0) {
     parts.push(`Trusted check: this change deletes ${t.deleted} test files, renames ${t.renamed}, adds ${t.skips} skip or focus markers and changes ${t.binary} test files as binary; find them in changed-files.txt and diff.patch and judge each: a test removed or skipped without a reason given in pr.md is a finding.`);
+  }
+  const ac = o.spec === undefined ? 0 : criteriaCount(o.spec);
+  if (ac > 0) {
+    parts.push(`The spec lists ${ac} acceptance ${ac === 1 ? 'criterion' : 'criteria'}; findings.json needs a criteria list with one entry for ${ac === 1 ? 'number 1' : `each number 1 to ${ac}`}, with a verdict (met, not-met or unverified) and its evidence, or the round is not green.`);
   }
   if (n > 0) parts.push(`The spec lists ${n} open question${n === 1 ? '' : 's'}; each is a decision unless answered in ai-review-decisions.json.`);
   return parts.length === 0 ? '' : `Review facts: ${parts.join(' ')}`;

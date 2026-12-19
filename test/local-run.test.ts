@@ -1440,6 +1440,29 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       expect(existsSync(join(evDir, 'review-e2e-log.jsonl'))).toBe(false);
     });
 
+    it('writeReviewEvidence passes the reviewer\'s criteria list through to review-findings.json, and only a list', async () => {
+      const { writeReviewEvidence } = await import('../src/local/run-steps.js');
+      const wt = mkdtempSync(join(root, 'crit-'));
+      const evDir = join(wt, 'factory-evidence', ID);
+      mkdirSync(evDir, { recursive: true });
+      mkdirSync(join(wt, 'factory-work', 'review'), { recursive: true });
+      const folder = { root: evDir, changeId: ID };
+      const written = (): unknown => JSON.parse(readFileSync(join(evDir, 'review-findings.json'), 'utf8'));
+      const put = (text: string): void => writeFileSync(join(wt, 'factory-work', 'review', 'findings.json'), text);
+      const criteria = [{ criterion: 1, verdict: 'met', evidence: 'e' }];
+      put(JSON.stringify({ findings: [], criteria }));
+      expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
+      expect(written()).toEqual({ findings: [], criteria });
+      expect(writeReviewEvidence(wt, folder, { tampered: true, startFinding: null, secrets: [] })).toBeNull();
+      expect(written()).not.toHaveProperty('criteria');
+      put('[]');
+      expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
+      expect(written()).toEqual({ findings: [] });
+      put('{"findings":[],"criteria":"x"}');
+      expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
+      expect(written()).toEqual({ findings: [] });
+    });
+
     it('ai-fix: a run that neither fixes nor replies pushes review-fix-empty.json (code sig, time) so CI can pause; a second run waits for CI', async () => {
       const s = scenario('ai-fix-none', 'true', { yaml: AI_YAML });
       await verifiedBranch(s, (sig) => `echo '${JSON.stringify({

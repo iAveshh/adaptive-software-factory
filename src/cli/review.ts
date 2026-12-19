@@ -12,7 +12,9 @@ import { scrubSecrets } from '../evidence/scrub.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { z } from 'zod';
-import { clean, fingerprint, hunksFromDiff, validateFindings, type Finding } from '../review/findings.js';
+import { applyDroppedFinding, clean, fingerprint, hunksFromDiff, validateFindings, type Finding } from '../review/findings.js';
+import { applyCriteriaFindings, parseCriteria } from '../review/criteria.js';
+import { criteriaCount } from '../evidence/document.js';
 import {
   answeredIds, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
   roundFindings, type Decisions, type PostedIds, type Replies, type ReviewRecord,
@@ -144,20 +146,30 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const secrets = secretValuesFrom();
   const previous = prev === null ? [] : [...prev.findings, ...prev.bodyOnly];
   const aiCfg = config(v).aiReview;
-  const validated = applyNoE2eFinding(validateFindings(raw, {
+  const v0 = validateFindings(raw, {
     changedFiles, hunks, secrets, previous,
     replies: new Set(Object.keys(replies(folder))),
     codeChanged: prev === null || prev.codeSig !== codeSig,
-  }), { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
+  });
+  // Only validateFindings' own drops count: an entry the reviewer copied forward with a factory-computed id is not one.
+  const dropped = v0.dropped;
+  const v1 = applyNoE2eFinding(v0, { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
   const current = { changedFiles, hunks };
+  const spec = readSpecText(folder.root);
+  const r1 = roundFindings(prev, v1, current);
+  const checked = applyCriteriaFindings(v1, {
+    n: spec === undefined ? undefined : criteriaCount(spec), entries: parseCriteria(raw, secrets), previous, round: [...r1.findings, ...r1.bodyOnly],
+  });
+  const validated = applyDroppedFinding(checked.validated, { dropped, previous });
   const round = roundFindings(prev, validated, current);
   const rec = nextRecord(prev, {
     codeSig, at: new Date().toISOString(), depth, validated, current, e2e: { passed, failed },
     answered: answeredIds(decisions(folder), [...round.findings, ...round.bodyOnly]),
+    dropped, criteria: checked.criteria,
   });
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secrets);
   const c = rec.history[rec.history.length - 1]!.counts;
-  process.stdout.write(`round ${rec.round}: ${rec.green ? 'green' : 'not green'} (open: ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision; ${validated.dropped} dropped)\n`);
+  process.stdout.write(`round ${rec.round}: ${rec.green ? 'green' : 'not green'} (open: ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision; ${dropped} dropped)\n`);
   return 0;
 }
 
