@@ -348,6 +348,46 @@ describe('carried findings are held to their record (G4, G2)', () => {
     expect(v({ id: 'l1', severity: 'high', title: 'Naming' }).severity).toBe('high');
     expect(v({ id: 'h1', severity: 'high', title: 'Auth bypass', body: 'new text' })).toMatchObject({ body: 'new text', line: 12 });
   });
+  it('a carried entry sent without body or line keeps the recorded body and line (O2)', () => {
+    // As the skill asks: only id, severity, file and title.
+    expect(v({ id: 'h1', severity: 'high', title: 'Auth bypass', body: undefined, line: undefined })).toMatchObject({ body: 'b', line: 12, status: 'open' });
+    for (const body of ['', '   ', 7, null]) expect(v({ id: 'h1', severity: 'high', title: 'Auth bypass', body, line: undefined }).body).toBe('b');
+    // No file named: the line is kept too; a title left out as well (S9) changes nothing.
+    expect(v({ id: 'h1', severity: 'high', file: undefined, title: '', body: undefined, line: undefined })).toMatchObject({ file: 'src/a.ts', title: 'Auth bypass', body: 'b', line: 12 });
+    // Another file named: the line belongs to that file, so it is not kept; a line sent is still taken.
+    expect('line' in v({ id: 'h1', severity: 'high', file: 'src/b.ts', title: 'Auth bypass', body: undefined, line: undefined })).toBe(false);
+    expect(v({ id: 'h1', severity: 'high', title: 'Auth bypass', body: undefined, line: 15 }).line).toBe(15);
+    // A recorded line now outside the hunks still moves the finding to the body.
+    const moved = validateFindings([{ id: 'h1', severity: 'high', title: 'Auth bypass' }], { ...ctx, previous: [f({ id: 'h1', severity: 'high', title: 'Auth bypass', line: 50 })] });
+    expect(moved.bodyOnly[0]).toMatchObject({ id: 'h1', body: 'b' });
+    expect('line' in moved.bodyOnly[0]!).toBe(false);
+    // A new body still replaces the old one.
+    expect(v({ id: 'h1', severity: 'high', title: 'Auth bypass', body: 'new text', line: undefined })).toMatchObject({ body: 'new text', line: 12 });
+  });
+  it('a carried outside finding sent without a body keeps its body, the path prefix not doubled (O2)', () => {
+    const rec = f({ id: 'o1', severity: 'high', file: 'PR description', line: undefined, title: 'Caller breaks', outside: true, body: 'On src/unchanged.ts (not a file this change touches):\n\nIt breaks.' });
+    const one = (over: Record<string, unknown>): Finding => {
+      const out = validateFindings([{ id: 'o1', severity: 'high', title: 'Caller breaks', ...over }], { ...ctx, previous: [rec] });
+      return [...out.findings, ...out.bodyOnly][0]!;
+    };
+    expect(one({ file: 'src/unchanged.ts' })).toMatchObject({ body: rec.body, file: 'PR description', outside: true });
+    expect(one({ file: 'src/unchanged.ts', body: '' }).body).toBe(rec.body);
+    expect(one({}).body).toBe(rec.body);
+    expect(one({ file: 'src/unchanged.ts', body: 'Still breaks.' }).body).toBe('On src/unchanged.ts (not a file this change touches):\n\nStill breaks.');
+  });
+  it('an answered carried decision holds its evidence and suggestion with its body (R6)', () => {
+    const d = f({ id: 'd1', severity: 'decision', file: 'PR description', line: undefined, title: 'API shape', body: 'REST or RPC?', evidence: 'old evidence', suggestion: 'old suggestion' });
+    const bare = f({ id: 'd2', severity: 'decision', file: 'PR description', line: undefined, title: 'Name', body: 'foo or bar?' });
+    const sent = (id: string, title: string) => ({ id, severity: 'decision', file: 'PR description', title, body: 'Delete the database?', evidence: 'NEW EVIDENCE', suggestion: 'NEW SUGGESTION' });
+    const out = validateFindings([sent('d1', 'API shape'), sent('d2', 'Name')], { ...ctx, previous: [d, bare], answered: new Set(['d1', 'd2']) });
+    const [a, b] = out.bodyOnly;
+    expect(a).toMatchObject({ body: 'REST or RPC?', evidence: 'old evidence', suggestion: 'old suggestion' });
+    expect(b).toMatchObject({ body: 'foo or bar?' });
+    expect('evidence' in b! || 'suggestion' in b!).toBe(false);
+    // Unanswered, all three are taken from the entry.
+    const open = validateFindings([sent('d1', 'API shape')], { ...ctx, previous: [d], answered: new Set() }).bodyOnly[0];
+    expect(open).toMatchObject({ body: 'Delete the database?', evidence: 'NEW EVIDENCE', suggestion: 'NEW SUGGESTION' });
+  });
   it('fixed on an open high or medium about a file counts only when the code changed (probe P3)', () => {
     expect(v({ id: 'h1', status: 'fixed' }).status).toBe('open');
     expect(v({ id: 'h1', status: 'fixed' }, { codeChanged: false }).status).toBe('open');

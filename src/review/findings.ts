@@ -49,6 +49,8 @@ const STATUSES: readonly Finding['status'][] = ['open', 'fixed', 'accepted'];
 interface RawFinding {
   id: string; severity: Severity; file: string; line?: number; criterion?: number; title: string; body: string;
   suggestion?: string; evidence?: string; status: Finding['status'];
+  /** True when the entry named no file (read as `PR description`). */
+  noFile?: boolean;
 }
 
 /** A whole number above 0, or a string of digits for one; anything else is absent. */
@@ -80,6 +82,7 @@ function readEntry(item: unknown): RawFinding | null {
     body: typeof o.body === 'string' ? o.body : '',
     status: typeof o.status === 'string' && (STATUSES as readonly string[]).includes(o.status) ? o.status as Finding['status'] : 'open',
   };
+  if (r.file === PR_DESCRIPTION && o.file !== PR_DESCRIPTION) r.noFile = true;
   const line = positiveInt(o.line);
   if (line !== undefined) r.line = line;
   const criterion = positiveInt(o.criterion);
@@ -155,9 +158,11 @@ function trustedStatus(r: { id: string; severity: Severity; status: Finding['sta
  * round's CODE SIG differs from the previous record's (or there is none); not given, it counts as false.
  *
  * An entry whose id is in `previous` is held to that record: its file and title are the previous ones, its severity
- * the more severe of the two (never lowered), its `outside` the previous one's, and its line is kept only when it names
- * the same file. A new finding moved to the PR description from a file outside the change gets `outside: true`. A carried
- * decision whose id is in `answered` (a recorded answer) that stays a decision also keeps its previous body.
+ * the more severe of the two (never lowered), its `outside` the previous one's, and a line it sends is kept only when it
+ * names the same file; sent with no line, it keeps the recorded line when it names the same file or no file. Sent with
+ * an empty or missing body, it keeps the recorded body. A new finding moved to the PR description from a file outside
+ * the change gets `outside: true`. A carried decision whose id is in `answered` (a recorded answer) that stays a
+ * decision also keeps its previous body, evidence and suggestion.
  */
 export function validateFindings(
   raw: unknown,
@@ -218,21 +223,32 @@ export function validateFindings(
     const was = previousById.get(r.id);
     const severity = was !== undefined && RANK[was.severity] < RANK[r.severity] ? was.severity : r.severity;
     const file = was !== undefined ? was.file : outside ? PR_DESCRIPTION : r.file;
-    const line = was !== undefined ? (r.file === was.file ? r.line : undefined) : outside ? undefined : r.line;
-    // A carried decision a person answered keeps the body they saw, so the answer stays with its question.
+    // A carried entry that sends no line keeps the recorded one when it names the same file or none (the skill asks
+    // only for id, severity, file and title); a line sent counts only for the recorded file.
+    const line = was !== undefined
+      ? r.line !== undefined ? (r.file === was.file ? r.line : undefined) : r.file === was.file || r.noFile === true ? was.line : undefined
+      : outside ? undefined : r.line;
+    // A carried decision a person answered keeps the body they saw (and its evidence and suggestion), so the answer
+    // stays with its question. Any other carried entry sent with no body keeps the recorded one, so a reviewer that
+    // lists only id, severity, file and title does not wipe the text the builder reads (and an outside finding's
+    // recorded body already starts with its path).
     const heldBody = was !== undefined && was.severity === 'decision' && severity === 'decision' && answered.has(r.id);
+    const keepBody = was !== undefined && (heldBody || r.body.trim() === '');
     const f: Finding = {
       id: r.id,
       severity,
       file,
       title: was !== undefined ? was.title : title,
-      body: heldBody ? was.body : clean(outside ? `On ${named} (not a file this change touches):\n\n${r.body}` : r.body, CAPS.body, secrets),
+      body: keepBody ? was.body : clean(outside ? `On ${named} (not a file this change touches):\n\n${r.body}` : r.body, CAPS.body, secrets),
       status: trustedStatus({ id: r.id, severity, status: r.status }, was, replies, codeChanged),
     };
     if (was !== undefined ? was.outside === true : outside) f.outside = true;
     if (r.criterion !== undefined) f.criterion = r.criterion;
-    if (r.suggestion !== undefined) f.suggestion = cleanSuggestion(r.suggestion, secrets);
-    if (r.evidence !== undefined) {
+    if (heldBody) {
+      if (was.suggestion !== undefined) f.suggestion = was.suggestion;
+      if (was.evidence !== undefined) f.evidence = was.evidence;
+    } else if (r.suggestion !== undefined) f.suggestion = cleanSuggestion(r.suggestion, secrets);
+    if (!heldBody && r.evidence !== undefined) {
       const evidence = clean(r.evidence, CAPS.evidence, secrets);
       if (evidence.trim() !== '') f.evidence = evidence;
     }

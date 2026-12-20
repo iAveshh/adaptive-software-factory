@@ -18,6 +18,8 @@ export const HOLD_CRITERIA_IDS: readonly string[] = ['e2e-app-start', 'e2e-port-
 const VERDICTS: readonly string[] = ['met', 'not-met', 'unverified'];
 const MAX_ENTRIES = 1000;
 const EVIDENCE_CAP = 600;
+/** Longest quoted reason per criterion in the `criteria-unverified` body. */
+const REASON_CAP = 200;
 const BODY_CAP = 2000;
 
 /** A whole number above 0, or a string of digits for one; anything else is absent. */
@@ -88,20 +90,22 @@ export function applyCriteriaFindings<T extends { findings: Finding[]; bodyOnly:
     const couldNot = unverified.filter((c) => criteria[c - 1]!.evidence !== '');
     const noVerdict = unverified.filter((c) => criteria[c - 1]!.evidence === '');
     const parts = [`The spec lists ${count}.`];
+    // The instruction comes before the reasons, so the body cap can never cut it.
     if (couldNot.length > 0) {
-      // The reason is agent text: cleaned again (as the posted table does), one line, capped.
-      const lines = couldNot.map((c) => `- Criterion ${c}: ${oneLine(clean(criteria[c - 1]!.evidence, EVIDENCE_CAP, []))}`).join('\n');
-      parts.push(`The reviewer could not check ${which(couldNot)}:\n\n${lines}\n\n`);
+      parts.push('A criterion the reviewer could not check keeps the change from green until a person decides: a person checks it and adds the label factory:ai-review-override to accept the review, or makes it checkable and comments /factory to run the reviewer again.');
     }
     if (noVerdict.length > 0) {
       parts.push(`The reviewer gave no usable verdict for ${which(noVerdict)}: each needs one entry in the criteria list of findings.json with the verdict met or not-met and its evidence. The next review round clears this when every criterion has a verdict.`);
     }
-    parts.push(couldNot.length > 0
-      ? 'A criterion the reviewer could not check keeps the change from green until a person decides: a person checks it and adds the label factory:ai-review-override to accept the review, or makes it checkable and comments /factory to run the reviewer again.'
-      : 'A person can add the label factory:ai-review-override to accept the review without them.');
+    if (couldNot.length > 0) {
+      // The reason is agent text: cleaned again (as the posted table does), one line, cut at REASON_CAP (the posted
+      // table keeps the full text).
+      const lines = couldNot.map((c) => `- Criterion ${c}: ${oneLine(clean(criteria[c - 1]!.evidence, REASON_CAP, []))}`).join('\n');
+      parts.push(`The reviewer could not check ${which(couldNot)}:\n\n${lines}`);
+    } else parts.push('A person can add the label factory:ai-review-override to accept the review without them.');
     openUnverified = {
       id: CRITERIA_UNVERIFIED_ID, severity: 'high', file: PR_DESCRIPTION, title: 'Acceptance criteria without a verdict', status: 'open',
-      body: sliceSafe(parts.join(' ').replace(/\n\n /g, '\n\n'), BODY_CAP),
+      body: sliceSafe(parts.join(' '), BODY_CAP),
     };
   }
   let openUnmet: Finding | null = null;

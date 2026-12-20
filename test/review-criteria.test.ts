@@ -68,14 +68,23 @@ describe('applyCriteriaFindings', () => {
     const one = applyCriteriaFindings(none, { n: 3, entries: [e(1), e(2, 'unverified', 'needs the payment\nsandbox @bob'), e(3)], previous: [], round: [] });
     const body = one.validated.bodyOnly[0]!.body;
     expect(one.validated.bodyOnly[0]!.title).toBe('Acceptance criteria without a verdict');
-    expect(body).toBe('The spec lists 3 acceptance criteria. The reviewer could not check criterion 2:\n\n- Criterion 2: needs the payment sandbox @\u200bbob\n\n'
-      + 'A criterion the reviewer could not check keeps the change from green until a person decides: a person checks it and adds the label factory:ai-review-override to accept the review, or makes it checkable and comments /factory to run the reviewer again.');
+    expect(body).toBe('The spec lists 3 acceptance criteria. A criterion the reviewer could not check keeps the change from green until a person decides: a person checks it and adds the label factory:ai-review-override to accept the review, or makes it checkable and comments /factory to run the reviewer again. '
+      + 'The reviewer could not check criterion 2:\n\n- Criterion 2: needs the payment sandbox @\u200bbob');
     expect(body).not.toContain('no usable verdict');
     const mixed = applyCriteriaFindings(none, { n: 4, entries: [e(1, 'unverified', 'needs a sandbox'), e(2, 'unverified', ''), e(3, 'met'), e(3, 'not-met'), e(4, 'unverified', 'no device')], previous: [], round: [] });
     const m = mixed.validated.bodyOnly[0]!.body;
-    expect(m).toContain('The reviewer could not check criteria 1, 4:\n\n- Criterion 1: needs a sandbox\n- Criterion 4: no device\n\n');
+    expect(m).toMatch(/The reviewer could not check criteria 1, 4:\n\n- Criterion 1: needs a sandbox\n- Criterion 4: no device$/);
     expect(m).toContain('The reviewer gave no usable verdict for criteria 2, 3: each needs one entry');
     expect(m).toContain('keeps the change from green until a person decides');
+  });
+  it('long reasons never cut the instruction: it comes before the reasons, each cut at 200 (R1)', () => {
+    const entries = [1, 2, 3, 4, 5, 6].map((n) => e(n, 'unverified', `${n}${'r'.repeat(599)}`));
+    const body = applyCriteriaFindings(none, { n: 6, entries, previous: [], round: [] }).validated.bodyOnly[0]!.body;
+    expect(body.length).toBeLessThanOrEqual(2000);
+    expect(body).toContain('a person checks it and adds the label factory:ai-review-override to accept the review, or makes it checkable and comments /factory to run the reviewer again.');
+    expect(body.indexOf('factory:ai-review-override')).toBeLessThan(body.indexOf('- Criterion 1:'));
+    for (const n of [1, 2, 3, 4, 5, 6]) expect(body).toContain(`- Criterion ${n}: ${n}${'r'.repeat(199)}\n`.trimEnd());
+    expect(body).not.toContain('r'.repeat(200));
   });
   it('every criterion met with evidence adds nothing', () => {
     expect(applyCriteriaFindings(none, { n: 2, entries: [e(1), e(2)], previous: [], round: [] })).toEqual({ validated: none, criteria: [e(1), e(2)] });

@@ -107,7 +107,7 @@ Use exactly one of `high`, `medium`, `low` or `decision`:
 
 ## Previous findings
 
-Hard rule: leaving out a previous finding keeps it open. When the prompt's Review facts list previous open findings, every one of them must appear in `findings.json` with a status (`fixed`, `open` or `accepted`).
+Hard rule: leaving out a previous finding keeps it open. When the prompt's Review facts list previous open findings, every one of them must appear in `findings.json` with a status (`fixed`, `open` or `accepted`), except the ones the factory computes itself and when the limit of 50 findings forces it (Output, below).
 
 When there is a previous round, list each previous finding that is still open, and each one you close this round, with the same `id`, `severity`, `file` and `title`, and set its `status`:
 
@@ -123,7 +123,7 @@ A decision someone answered in `ai-review-decisions.json` is the owner's guidanc
 
 Write only `factory-work/review/findings.json`, `factory-work/review/e2e.md`, `factory-work/review/e2e.json` and request bodies under `factory-work/review/data/` (the screenshot command writes under `factory-work/e2e/`). Write no other file.
 
-`factory-work/review/findings.json` holds `{ "findings": [ ... ], "criteria": [ ... ] }`. Write `"findings": []` when there are none. At most 50 findings; keep the most severe; a previous finding you leave out is carried anyway. The `criteria` list is needed whenever the spec lists acceptance criteria. A bare array of findings is still read, but it has no criteria, so it cannot be green when the spec lists any. Leave an optional field out when you have no value for it. Each finding:
+`factory-work/review/findings.json` holds `{ "findings": [ ... ], "criteria": [ ... ] }`. Write `"findings": []` when there are none. At most 50 findings. When there would be more, leave out previous findings that are still open first (the factory carries them open); never leave out a new finding or one you close. The `criteria` list is needed whenever the spec lists acceptance criteria. A bare array of findings is still read, but it has no criteria, so it cannot be green when the spec lists any. Leave an optional field out when you have no value for it. Each finding:
 
 ```json
 { "id": "f-1", "severity": "high", "file": "worker/index.ts", "line": 42,

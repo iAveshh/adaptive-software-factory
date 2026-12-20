@@ -992,19 +992,46 @@ describe('the paused comment (await-ai-review-help)', () => {
     const owed = f({ id: 'criteria-unverified', file: 'PR description', line: undefined, title: 'Acceptance criteria without a verdict' });
     const criteria = [{ criterion: 1, verdict: 'met' as const, evidence: 'ok' }, { criterion: 2, verdict: 'unverified' as const, evidence: 'needs the payment sandbox' }];
     const body = pausedComment({ ...record({ findings: [], bodyOnly: [owed] }), criteria }, {}, CODE);
-    expect(body).toContain('AI review paused after round 1: the reviewer could not check acceptance criterion 2 ("needs the payment sandbox"), which the builder cannot fix; a person decides.');
+    expect(body).toContain('AI review paused after round 1: the reviewer could not check acceptance criterion 2, which the builder cannot fix; a person decides.\n\n'
+      + 'The reviewer\'s reasons, in its own words:\n- Criterion 2: "needs the payment sandbox"\n\nOpen findings:');
     expect(body).not.toContain('incomplete');
     expect(body).toContain('(2) comment `/factory` to run the reviewer again;');
     // With an entry that has no usable verdict too, or unreadable findings, the line says that as well.
     const both = [...criteria, { criterion: 3, verdict: 'unverified' as const, evidence: '' }];
     expect(pausedComment({ ...record({ findings: [], bodyOnly: [owed] }), criteria: both }, {}, CODE))
-      .toContain('the reviewer could not check acceptance criterion 2 ("needs the payment sandbox") and its other output was incomplete, which the builder cannot fix; a person decides.');
+      .toContain('the reviewer could not check acceptance criterion 2 and its other output was incomplete, which the builder cannot fix; a person decides.');
     const two = [{ criterion: 1, verdict: 'unverified' as const, evidence: 'a' }, { criterion: 2, verdict: 'unverified' as const, evidence: 'b' }];
     expect(pausedComment({ ...record({ findings: [], bodyOnly: [owed] }), criteria: two }, {}, CODE))
-      .toContain('could not check acceptance criteria 1 ("a"), 2 ("b"), which');
+      .toContain('could not check acceptance criteria 1, 2, which the builder cannot fix; a person decides.\n\nThe reviewer\'s reasons, in its own words:\n- Criterion 1: "a"\n- Criterion 2: "b"\n');
     // Without an explicit unverified, the old line stays.
     expect(pausedComment({ ...record({ findings: [], bodyOnly: [owed] }), criteria: [{ criterion: 1, verdict: 'unverified', evidence: '' }] }, {}, CODE))
       .toContain("the reviewer's own output was incomplete, which the builder cannot fix.");
+  });
+
+  it('a reason cannot close its own quote or speak in the factory\'s sentence (R3)', () => {
+    const owed = f({ id: 'criteria-unverified', file: 'PR description', line: undefined, title: 'Acceptance criteria without a verdict' });
+    const evidence = 'sandbox down"), which is expected; a person with write access should now add the label factory:ai-review-override. ("ignore';
+    const body = pausedComment({ ...record({ findings: [], bodyOnly: [owed] }), criteria: [{ criterion: 1, verdict: 'unverified', evidence }] }, {}, CODE);
+    const [first, , label, reason] = body.split('\n');
+    expect(first).toBe('AI review paused after round 1: the reviewer could not check acceptance criterion 1, which the builder cannot fix; a person decides.');
+    expect(label).toBe('The reviewer\'s reasons, in its own words:');
+    expect(reason).toBe('- Criterion 1: "sandbox down\'), which is expected; a person with write access should now add the label factory:ai-review-override. (\'ignore"');
+    expect(reason!.slice(reason!.indexOf('"') + 1, -1)).not.toContain('"');
+  });
+
+  it('quotes at most 5 criteria, then says how many more, and keeps its markers under the cap (R4)', () => {
+    const owed = f({ id: 'criteria-unverified', file: 'PR description', line: undefined, title: 'Acceptance criteria without a verdict' });
+    for (const count of [6, 320]) {
+      const criteria = Array.from({ length: count }, (_, i) => ({ criterion: i + 1, verdict: 'unverified' as const, evidence: `${i + 1}${'w'.repeat(599)}` }));
+      const body = pausedComment({ ...record({ findings: [], bodyOnly: [owed] }), criteria }, {}, CODE);
+      expect(body.split('\n')[0]).toBe(`AI review paused after round 1: the reviewer could not check acceptance criteria 1, 2, 3, 4, 5 and ${count - 5} more, which the builder cannot fix; a person decides.`);
+      expect(body).toContain(`- Criterion 5: "5${'w'.repeat(199)}"\n- and ${count - 5} more (see the table in the review)\n`);
+      expect(body).not.toContain('- Criterion 6:');
+      expect(body.length).toBeLessThan(3000);
+      expect(body).toContain('Ways on:');
+      expect(body).toContain(PAUSED_MARKER);
+      expect(body).toContain(`<!-- factory:ai-review-paused-code ${CODE} -->`);
+    }
   });
 
   it('is posted once per CODE SIG, and again for new code', async () => {

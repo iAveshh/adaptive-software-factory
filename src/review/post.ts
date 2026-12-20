@@ -494,8 +494,10 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
 
 /** Hidden marker of the comment posted when the review pauses for lack of progress (await-ai-review-help). */
 export const PAUSED_MARKER = '<!-- factory:ai-review-paused -->';
-/** Longest quoted reason per criterion in the paused comment's first line. */
+/** Longest quoted reason per criterion in the paused comment. */
 const PAUSED_REASON_CAP = 200;
+/** Most criteria the paused comment names and quotes; the rest are counted. */
+const PAUSED_QUOTED = 5;
 /** Binds a paused comment to the CODE SIG it was posted for: one comment per code. */
 const pausedCodeMarker = (code: string): string => `<!-- factory:ai-review-paused-code ${code} -->`;
 
@@ -513,13 +515,23 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   // Criteria the reviewer said it could not check (an explicit unverified with evidence): quoted, and a person decides.
   const couldNot = open.some((f) => f.id === 'criteria-unverified') ? (rec.criteria ?? []).filter((c) => c.verdict === 'unverified' && c.evidence !== '') : [];
   const incomplete = open.some((f) => f.id === 'findings-dropped') || (rec.criteria ?? []).some((c) => c.verdict === 'unverified' && c.evidence === '');
-  const quoted = couldNot.map((c) => `${c.criterion} ("${oneLine(clean(c.evidence, PAUSED_REASON_CAP, []))}")`).join(', ');
+  // The factory's sentence names at most PAUSED_QUOTED criteria; the reasons follow on their own lines, each in double
+  // quotes with any double quote inside turned single, so a reason can neither close its quote nor read as the factory.
+  const shown = couldNot.slice(0, PAUSED_QUOTED);
+  const more = couldNot.length - shown.length;
+  const nums = `${shown.map((c) => c.criterion).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  const reasons = couldNot.length === 0 || !owed || noop ? [] : [
+    '',
+    'The reviewer\'s reasons, in its own words:',
+    ...shown.map((c) => `- Criterion ${c.criterion}: "${oneLine(clean(c.evidence, PAUSED_REASON_CAP, [])).replace(/"/g, '\'')}"`),
+    ...(more > 0 ? [`- and ${more} more (see the table in the review)`] : []),
+  ];
   const first = owed && !noop
     ? couldNot.length > 0
-      ? `AI review paused after round ${rec.round}: the reviewer could not check acceptance ${couldNot.length === 1 ? 'criterion' : 'criteria'} ${quoted}${incomplete ? ' and its other output was incomplete' : ''}, which the builder cannot fix; a person decides.`
+      ? `AI review paused after round ${rec.round}: the reviewer could not check acceptance ${couldNot.length === 1 ? 'criterion' : 'criteria'} ${nums}${incomplete ? ' and its other output was incomplete' : ''}, which the builder cannot fix; a person decides.`
       : `AI review paused after round ${rec.round}: the reviewer's own output was incomplete, which the builder cannot fix.`
     : `AI review paused after round ${rec.round}: ${why}, so the factory stopped asking the builder to fix them.`;
-  const head = [first, '', 'Open findings:'];
+  const head = [first, ...reasons, '', 'Open findings:'];
   const entries: { full: string; cut: string }[] = open.map((f) => {
     const line = `- ${TAG[f.severity]} · ${shownPath(f.file)}${f.line === undefined ? '' : `:${f.line}`} · ${f.title}`;
     return { full: line, cut: line };

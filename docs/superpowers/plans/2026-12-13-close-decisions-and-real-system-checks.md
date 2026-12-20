@@ -36,7 +36,7 @@
 | e | The builder may dispute a high or medium | gives the agent a new way to close a blocking finding: more rights |
 | f | Low findings stop blocking the gate | changes a design goal |
 
-**Next, no decision needed:** the fix diff between rounds; a person's `/dismiss <id> <reason>`; a per-stage cost split; one automatic retry after a failed reviewer run; lock files out of the review diff; recording who overrode a review.
+**Next, no decision needed:** the fix diff between rounds; a person's `/dismiss <id> <reason>`; a per-stage cost split; one automatic retry after a failed reviewer run; lock files out of the review diff; recording who overrode a review; `reviewer-changed-files` among the ids the reviewer owes, so `/factory` at that pause runs the reviewer rather than the builder (O1 of the second review; today that finding needs a push or the override label).
 
 ## Status on 2026-12-19
 
