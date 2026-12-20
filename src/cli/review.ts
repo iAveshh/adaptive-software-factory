@@ -23,6 +23,7 @@ import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requ
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
 import { PostedLog, postPaused, postReview, readDecisionAnswers } from '../review/post.js';
+import { dismissReply, readDismissals } from '../review/dismiss.js';
 import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
 import { STAGES, type Stage } from '../gates/gates.js';
 import { spawnRunner } from './runner.js';
@@ -281,9 +282,10 @@ export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<num
 
 /**
  * `factory review answers --change id --pr n [--repo o/r]`: reads the decision answers on the pull request (approvers
- * only, as `review post` does) and records them in ai-review-decisions.json; posts nothing. The run loop calls it at the
- * start of every iteration, so the facts and the reviewer see answers given since the last post. No record, or a
- * record without decisions: nothing is read. `gh` is for tests.
+ * only, as `review post` does) and records them in ai-review-decisions.json, then reads the `/dismiss` comments of
+ * people with write access (src/review/dismiss.ts), writes the changed ai-review.json and posts one answer per handled
+ * comment. The run loop calls it at the start of every iteration, so the facts and the reviewer see answers and
+ * dismissals given since the last post. No record: nothing is read. `gh` is for tests.
  */
 export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' } });
@@ -291,15 +293,39 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
   const pr = parsePr(required(v, 'pr'));
   requireInitialised(folder);
   const rec = latestRecord(folder);
-  if (rec === null || ![...rec.findings, ...rec.bodyOnly].some((f) => f.severity === 'decision')) {
+  if (rec === null) {
     process.stdout.write('no decisions to read\n');
     return 0;
   }
-  // A corrupt decisions or posted record stops here, before the pull request is read.
-  decisions(folder);
-  const answers = await readDecisionAnswers(gh ?? ghClient(v), pr, rec, posted(folder));
-  const kept = Object.keys(answers).length > 0 ? recordDecisions(folder, rec, answers).kept : 0;
-  process.stdout.write(`decisions: ${kept} answers read\n`);
+  let client: ReviewClient | undefined = gh;
+  const api = (): ReviewClient => (client ??= ghClient(v));
+  if (![...rec.findings, ...rec.bodyOnly].some((f) => f.severity === 'decision')) {
+    process.stdout.write('no decisions to read\n');
+  } else {
+    // A corrupt decisions or posted record stops here, before the pull request is read.
+    decisions(folder);
+    const answers = await readDecisionAnswers(api(), pr, rec, posted(folder));
+    const kept = Object.keys(answers).length > 0 ? recordDecisions(folder, rec, answers).kept : 0;
+    process.stdout.write(`decisions: ${kept} answers read\n`);
+  }
+  // A corrupt posted record stops here, before the pull request is read.
+  posted(folder);
+  const secrets = secretValuesFrom();
+  const read = await readDismissals(api(), pr, rec, secrets);
+  if (read.outcomes.length === 0) return 0;
+  writeEvidence(folder, REVIEW_RECORD, JSON.stringify(read.rec, null, 2), secrets);
+  const log = postedLog(folder);
+  for (const o of read.outcomes) {
+    const body = dismissReply(o, read.rec);
+    if (body === null) continue;
+    try {
+      log.issueComment(await api().postComment(pr, body), body);
+    } catch (e) {
+      process.stderr.write(`dismiss answer for comment ${o.comment} not posted: ${(e as Error).message}\n`);
+    }
+  }
+  const n = (r: string): number => read.outcomes.filter((o) => (r === 'refused' ? o.result !== 'dismissed' && o.result !== 'ignored' : o.result === r)).length;
+  process.stdout.write(`dismissals: ${n('dismissed')} applied, ${n('refused')} refused, ${n('ignored')} ignored\n`);
   return 0;
 }
 

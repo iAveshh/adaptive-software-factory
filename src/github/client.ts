@@ -51,6 +51,10 @@ export interface IssueComment {
   association?: string;
   /** REST user.type is Bot. */
   bot?: boolean;
+  /** REST updated_at, when the API gave one. */
+  updatedAt?: string;
+  /** REST html_url, when the API gave one. */
+  url?: string;
 }
 
 /** An issue as REST `GET /repos/{o}/{r}/issues/{n}` gives it, the fields the factory reads. */
@@ -604,12 +608,13 @@ export class GhCliClient implements LocalGithubClient, ReviewClient, TicketClien
    */
   async issueComments(pr: number): Promise<IssueComment[]> {
     const out = await this.gh(['api', `repos/${this.repo}/issues/${pr}/comments`, '--paginate', '--slurp']);
-    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ id?: unknown; body?: string; user?: { login?: string; type?: unknown } | null; created_at?: string; author_association?: unknown }>;
+    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ id?: unknown; body?: string; user?: { login?: string; type?: unknown } | null; created_at?: string; author_association?: unknown; updated_at?: unknown; html_url?: unknown }>;
     return raw
       .filter((c) => typeof c.body === 'string' && typeof c.created_at === 'string' && !Number.isNaN(Date.parse(c.created_at)))
       .map((c) => ({
         ...(typeof c.id === 'number' ? { id: c.id } : {}), login: c.user?.login ?? '', at: c.created_at as string, body: c.body as string,
         ...(typeof c.author_association === 'string' ? { association: c.author_association } : {}), ...(c.user?.type === 'Bot' ? { bot: true } : {}),
+        ...(typeof c.updated_at === 'string' ? { updatedAt: c.updated_at } : {}), ...(typeof c.html_url === 'string' ? { url: c.html_url } : {}),
       }));
   }
 
