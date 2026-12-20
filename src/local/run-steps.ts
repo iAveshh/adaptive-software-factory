@@ -337,7 +337,7 @@ const findingsList = (x: unknown): unknown[] | null =>
  * finding first when the app did not start), review-e2e.json (its counts, when written), review-e2e.md and the
  * screenshots review-e2e-<n>.png into the evidence folder. CI validates and records them. Returns a problem, or null.
  */
-export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o: { tampered: boolean; startFinding: object | null; secrets: string[]; e2eLog?: string }): string | null {
+export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o: { tampered: boolean; startFinding: object | null; secrets: string[]; e2eLog?: string; verdicts?: unknown[] }): string | null {
   const work = join(worktree, 'factory-work');
   // As the workflow's review_take: outputs behind a link are never read.
   for (const rel of ['factory-work', 'factory-work/review', 'factory-work/e2e']) if (isLink(join(worktree, rel))) return `${rel} is a symlink`;
@@ -384,8 +384,72 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
     const id = (o.startFinding as FindingLike).id;
     list = [o.startFinding, ...list.filter((f) => !(f !== null && typeof f === 'object' && (f as FindingLike).id === id))];
   }
-  writeEvidence(folder, 'review-findings.json', JSON.stringify(criteria === undefined ? { findings: list } : { findings: list, criteria }, null, 2), o.secrets);
+  // The second look's verdicts travel next to the findings (never the reviewer's own `verdicts` key; never after tampering).
+  const verdicts = o.tampered ? undefined : o.verdicts;
+  writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list, ...(criteria === undefined ? {} : { criteria }), ...(verdicts === undefined ? {} : { verdicts }) }, null, 2), o.secrets);
   return null;
+}
+
+/** The reviewer's outputs a local second look must not change, kept in memory: path relative to the worktree to content. */
+export type ReviewSnapshot = Map<string, Buffer>;
+const SNAP_FILES = ['factory-work/review/findings.json', 'factory-work/review/e2e.json', 'factory-work/review/e2e.md'];
+const SNAP_DIRS = ['factory-work', 'factory-work/review', 'factory-work/e2e'];
+const SNAP_SHOT_RE = /^review-e2e-([1-9][0-9]?)\.png$/;
+
+function shotNames(dir: string): string[] {
+  try {
+    return readdirSync(dir).filter((n) => SNAP_SHOT_RE.test(n));
+  } catch {
+    return [];
+  }
+}
+
+/** The files `writeReviewEvidence` reads (regular files only). Empty when factory-work, its review or e2e folder is a link. */
+export function snapshotReviewOutputs(worktree: string): ReviewSnapshot {
+  const snap: ReviewSnapshot = new Map();
+  if (SNAP_DIRS.some((d) => isLink(join(worktree, d)))) return snap;
+  for (const rel of SNAP_FILES) {
+    const b = regularFile(join(worktree, rel));
+    if (b !== null) snap.set(rel, b);
+  }
+  for (const n of shotNames(join(worktree, 'factory-work', 'e2e'))) {
+    const rel = `factory-work/e2e/${n}`;
+    const b = regularFile(join(worktree, rel));
+    if (b !== null) snap.set(rel, b);
+  }
+  return snap;
+}
+
+/** Puts each of those paths back as the snapshot has it, or removes it when the snapshot has none. */
+export function restoreReviewOutputs(worktree: string, snap: ReviewSnapshot): void {
+  if (SNAP_DIRS.some((d) => isLink(join(worktree, d)))) return;
+  const paths = new Set([...SNAP_FILES, ...snap.keys(), ...shotNames(join(worktree, 'factory-work', 'e2e')).map((n) => `factory-work/e2e/${n}`)]);
+  for (const rel of paths) {
+    const full = join(worktree, rel);
+    rmSync(full, { recursive: true, force: true });
+    const b = snap.get(rel);
+    if (b !== undefined) {
+      mkdirSync(join(full, '..'), { recursive: true });
+      writeFileSync(full, b);
+    }
+  }
+}
+
+/**
+ * The second look's `factory-work/review/data/second-look.json`: the `verdicts` list of a regular file (at most 1 MiB,
+ * no link on its path) that parses to `{ "verdicts": [...] }`. Else null (a bare list too).
+ */
+export function readSecondLook(worktree: string): unknown[] | null {
+  for (const d of ['factory-work', 'factory-work/review', 'factory-work/review/data']) if (isLink(join(worktree, d))) return null;
+  const raw = regularFile(join(worktree, 'factory-work', 'review', 'data', 'second-look.json'), 1024 * 1024);
+  if (raw === null) return null;
+  try {
+    const x: unknown = JSON.parse(raw.toString('utf8'));
+    const list = x !== null && typeof x === 'object' && !Array.isArray(x) ? (x as { verdicts?: unknown }).verdicts : undefined;
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
 }
 
 /** After a local ai-fix run that fixed and replied to nothing: review-fix-empty.json with the code sig and the time. */

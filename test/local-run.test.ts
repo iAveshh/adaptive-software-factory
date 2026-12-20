@@ -7,7 +7,7 @@ import { runHarnessScript } from '../src/ci/script.js';
 import type { IssueComment, LabelEvent, LocalGithubClient, ReviewComment, ReviewThread } from '../src/github/client.js';
 import type { RelIssue } from '../src/github/relations.js';
 import { stagePrompt } from '../src/local/prompt.js';
-import { gitRunner, nextStep, runLocal, WAITS_ON, type RunDeps, type RunOptions } from '../src/local/run.js';
+import { gitRunner, nextStep, runLocal, WAITS_ON, type RunDeps, type RunOptions, type SpawnHarness } from '../src/local/run.js';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import { codeSig } from '../src/local/trusted-facts.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
@@ -1253,6 +1253,167 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       expect(again.code, again.err).toBe(0);
       expect(again.out).toContain('Waiting for CI to record and post the AI review of issue-1.');
     }, 60_000);
+
+    const SL_YAML = (y: string): string => `${AI_YAML(y)}  secondLook:\n    enabled: true\n`;
+    const LEVEL_YAML = (y: string): string => `${AI_YAML(y)}  level: max\n  levels:\n    max:\n      model: claude-opus-5-5\n`;
+    // The second look's run: the stub's case runs first and ends with exit, so it prints its own result line.
+    const SECOND_LOCAL = `case "$*" in *factory-second-look*)
+cp factory-work/review/second-look-input.json "$DIR/sl-input"
+mkdir -p factory-work/review/data
+echo '{"verdicts":[{"id":"f1","verdict":"rejected","reason":"not there"}]}' > factory-work/review/data/second-look.json
+echo '{"findings":[]}' > factory-work/review/findings.json
+printf other > factory-work/e2e/review-e2e-1.png
+printf new > factory-work/e2e/review-e2e-2.png
+if [ -n "\${SL_ERR:-}" ]; then echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"no","num_turns":1,"total_cost_usd":0.125}'
+else echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","num_turns":1,"total_cost_usd":0.125}'; fi
+exit \${SL_EXIT:-0} ;; esac
+`;
+    const cost = (s: Scn): unknown => JSON.parse(s.remoteFile(BR, `${EV}/cost.json`)!);
+    const committed = (s: Scn): { findings: { id: string }[]; verdicts?: unknown } => JSON.parse(s.remoteFile(BR, `${EV}/review-findings.json`)!);
+
+    it('ai-review, second look on: runs it after the reviewer with the app stopped, keeps the reviewer\'s outputs, commits the verdicts in review-findings.json', async () => {
+      const s = scenario('ai-second-look', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
+      await verifiedBranch(s);
+      const calls: string[] = [];
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls));
+      expect(r.code, r.err).toBe(0);
+      expect(calls).toEqual(['start ./serve.sh http://localhost:8787 120000', 'stop 4242']);
+      expect(committed(s).findings.map((f) => f.id)).toEqual(['f1']);
+      expect(committed(s).verdicts).toEqual([{ id: 'f1', verdict: 'rejected', reason: 'not there' }]);
+      expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBe('png');
+      expect(s.remoteFile(BR, `${EV}/review-e2e-2.png`)).toBeNull();
+      expect(s.remoteFile(BR, `${EV}/review-second-look.json`)).toBeNull();
+      expect((JSON.parse(readFileSync(join(s.dir, 'sl-input'), 'utf8')) as { findings: { id: string }[] }).findings.map((f) => f.id)).toEqual(['f1']);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toContain('Run the factory-second-look skill for change issue-1. Stage: ai-review.');
+      expect(args).toContain('Second look: check the findings in factory-work/review/second-look-input.json against the code and write factory-work/review/data/second-look.json.');
+      // The branch had 0.5; the reviewer's run reported 0.25 and the second look 0.125: one total.
+      expect(cost(s)).toEqual({ costUsd: 0.875 });
+    }, 60_000);
+    it('ai-review, second look on: a second look that fails leaves the reviewer\'s outputs and commits no verdicts', async () => {
+      const s = scenario('ai-second-look-fail', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
+      await verifiedBranch(s);
+      const r = await run(s, { env: { ...s.env, SL_EXIT: '3' } }, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toContain('The second look did not finish; every finding stands.');
+      expect(committed(s).findings.map((f) => f.id)).toEqual(['f1']);
+      expect('verdicts' in committed(s)).toBe(false);
+      expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBe('png');
+      expect(s.remoteFile(BR, `${EV}/review-e2e-2.png`)).toBeNull();
+      // A failed second look still cost what it reported.
+      expect(cost(s)).toEqual({ costUsd: 0.875 });
+    }, 60_000);
+    it('ai-review, second look on: a second look whose result is an error counts as failed, though it exits 0', async () => {
+      const s = scenario('ai-second-look-error', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
+      await verifiedBranch(s);
+      const r = await run(s, { env: { ...s.env, SL_ERR: '1' } }, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toContain('The second look did not finish; every finding stands.');
+      expect(committed(s).findings.map((f) => f.id)).toEqual(['f1']);
+      expect('verdicts' in committed(s)).toBe(false);
+    }, 60_000);
+    it('ai-review, second look on: a second look that runs out of time is no stop; it gets 10 minutes, and the app is stopped once', async () => {
+      const s = scenario('ai-second-look-timeout', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
+      await verifiedBranch(s);
+      const limits: number[] = [];
+      const calls: string[] = [];
+      // The real stub runs for both calls; the second look's result is then reported as timed out.
+      const spawnHarness: SpawnHarness = async (cmd, args, o) => {
+        const second = args.some((a) => a.includes('factory-second-look'));
+        if (second) limits.push(o.timeoutMs);
+        const p = spawnSync(cmd, args, { cwd: o.cwd, env: o.env, encoding: 'utf8' });
+        return { exitCode: p.status ?? 1, stdout: p.stdout, timedOut: second };
+      };
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), { ...app(calls), spawnHarness });
+      expect(r.code, r.err).toBe(0);
+      expect(limits).toEqual([600_000]);
+      expect(calls.filter((c) => c.startsWith('stop '))).toEqual(['stop 4242']);
+      expect(r.out).toContain('The second look did not finish; every finding stands.');
+      expect(committed(s).findings.map((f) => f.id)).toEqual(['f1']);
+      expect('verdicts' in committed(s)).toBe(false);
+    }, 60_000);
+    it('ai-review, second look on: a change outside factory-work/ by the second look is the one tamper finding, with no verdicts', async () => {
+      const s = scenario('ai-second-look-tamper', SECOND_LOCAL.replace('exit ', 'echo evil >> code.txt\nexit ') + REVIEWER, { yaml: SL_YAML });
+      await verifiedBranch(s);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      expect(committed(s).findings.map((f) => f.id)).toEqual(['reviewer-changed-files']);
+      expect('verdicts' in committed(s)).toBe(false);
+    }, 60_000);
+    it('ai-review, second look off: one run, and a verdicts key the reviewer wrote is not committed', async () => {
+      const s = scenario('ai-second-look-off', REVIEWER.replace('"findings":[', '"verdicts":[{"id":"f1","verdict":"rejected","reason":"forged"}],"findings":['), { yaml: AI_YAML });
+      await verifiedBranch(s);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      expect('verdicts' in committed(s)).toBe(false);
+      expect(readFileSync(join(s.dir, 'args'), 'utf8')).not.toContain('factory-second-look');
+      expect(cost(s)).toEqual({ costUsd: 0.75 });
+    }, 60_000);
+    it('ai-review: the reviewer runs with the model of the configured level, and the prompt names level max', async () => {
+      const s = scenario('ai-level', REVIEWER, { yaml: LEVEL_YAML });
+      await verifiedBranch(s);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toMatch(/--model\nclaude-opus-5-5/);
+      expect(args).toContain('Review level: max. Run the two passes of the Thorough section and merge them.');
+    }, 60_000);
+    it('ai-review: the level\'s model comes before aiReview.model, and the old depth: thorough still names level max', async () => {
+      const s = scenario('ai-level-order', REVIEWER, { yaml: (y) => `${AI_YAML(y)}  model: claude-sonnet-5-5\n  depth: thorough\n  levels:\n    max:\n      model: claude-opus-5-5\n` });
+      await verifiedBranch(s);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toMatch(/--model\nclaude-opus-5-5/);
+      expect(args).toContain('Review level: max.');
+    }, 60_000);
+
+    it('readSecondLook gives the verdicts list of a regular file only; restoreReviewOutputs puts the reviewer\'s outputs back', async () => {
+      const { readSecondLook, snapshotReviewOutputs, restoreReviewOutputs } = await import('../src/local/run-steps.js');
+      const wt = mkdtempSync(join(root, 'sl-unit-'));
+      const data = join(wt, 'factory-work', 'review', 'data');
+      expect(readSecondLook(wt)).toBeNull();
+      mkdirSync(data, { recursive: true });
+      const f = join(data, 'second-look.json');
+      writeFileSync(f, '[{"id":"a","verdict":"confirmed"}]');
+      expect(readSecondLook(wt)).toBeNull();
+      writeFileSync(f, 'nope');
+      expect(readSecondLook(wt)).toBeNull();
+      writeFileSync(f, JSON.stringify({ verdicts: [{ id: 'a', verdict: 'confirmed' }], pad: 'x'.repeat(1024 * 1024) }));
+      expect(readSecondLook(wt)).toBeNull();
+      writeFileSync(f, JSON.stringify({ verdicts: [{ id: 'a', verdict: 'confirmed' }] }));
+      expect(readSecondLook(wt)).toEqual([{ id: 'a', verdict: 'confirmed' }]);
+      rmSync(f);
+      symlinkSync(join(wt, 'elsewhere.json'), f);
+      writeFileSync(join(wt, 'elsewhere.json'), '{"verdicts":[]}');
+      expect(readSecondLook(wt)).toBeNull();
+      const wt2 = mkdtempSync(join(root, 'sl-unit-'));
+      const real = mkdtempSync(join(root, 'sl-real-'));
+      mkdirSync(join(wt2, 'factory-work', 'review'), { recursive: true });
+      writeFileSync(join(real, 'second-look.json'), '{"verdicts":[]}');
+      symlinkSync(real, join(wt2, 'factory-work', 'review', 'data'));
+      expect(readSecondLook(wt2)).toBeNull();
+
+      const w = mkdtempSync(join(root, 'sl-snap-'));
+      mkdirSync(join(w, 'factory-work', 'review'), { recursive: true });
+      mkdirSync(join(w, 'factory-work', 'e2e'), { recursive: true });
+      const put = (rel: string, c: string): void => writeFileSync(join(w, rel), c);
+      put('factory-work/review/findings.json', '{"findings":[]}');
+      put('factory-work/review/e2e.json', '{"passed":1,"failed":0}');
+      put('factory-work/e2e/review-e2e-1.png', 'one');
+      const snap = snapshotReviewOutputs(w);
+      put('factory-work/review/findings.json', 'changed');
+      rmSync(join(w, 'factory-work/review/e2e.json'));
+      put('factory-work/review/e2e.md', 'new md');
+      put('factory-work/e2e/review-e2e-1.png', 'other');
+      put('factory-work/e2e/review-e2e-2.png', 'new');
+      restoreReviewOutputs(w, snap);
+      expect(readFileSync(join(w, 'factory-work/review/findings.json'), 'utf8')).toBe('{"findings":[]}');
+      expect(readFileSync(join(w, 'factory-work/review/e2e.json'), 'utf8')).toBe('{"passed":1,"failed":0}');
+      expect(existsSync(join(w, 'factory-work/review/e2e.md'))).toBe(false);
+      expect(readFileSync(join(w, 'factory-work/e2e/review-e2e-1.png'), 'utf8')).toBe('one');
+      expect(existsSync(join(w, 'factory-work/e2e/review-e2e-2.png'))).toBe(false);
+    });
 
     it('ai-review: a reviewer change outside factory-work/ is discarded and recorded as one high finding; an app that did not start is a finding', async () => {
       const s = scenario('ai-tamper', `echo evil >> code.txt\necho evil > new.txt\n${REVIEWER}`, { yaml: AI_YAML });

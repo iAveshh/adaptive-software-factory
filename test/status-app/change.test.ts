@@ -505,6 +505,16 @@ describe('readChange with the AI reviewer on', () => {
     expect(reviewText?.comments.find((x) => x.id === 203)?.findingKey).toBe('1');
   });
 
+  it('shows the record\'s review level, and a finding the second look did not confirm as not-confirmed', async () => {
+    const rec = structuredClone(record({ level: 'max' }));
+    Object.assign([...rec.findings, ...rec.bodyOnly][1]!, { status: 'fixed', closedBy: 'not-confirmed', closedRound: 2, secondLook: { verdict: 'rejected', reason: 'r' } });
+    const { view } = await read({ [ev('ai-review.json')]: json(rec) });
+    expect(view.review?.level).toBe('max');
+    expect(view.review?.items.find((i) => i.key === '1')?.state).toBe('not-confirmed');
+    const plain = await read();
+    expect('level' in plain.view.review!).toBe(false);
+  });
+
   it('gives the review as counts, severities, file:line, states and links, with no finding or comment text', async () => {
     const { view } = await read();
     expect(view.stage).toBe('ai-fix');

@@ -123,3 +123,9 @@ it('review record ignores the file with the setting off', async () => {
   expect('secondLook' in rec()).toBe(false);
   expect(rec().findings.every((f) => f.status === 'open' && f.secondLook === undefined)).toBe(true);
 });
+it('review record reads a local round\'s verdicts from the findings file itself', async () => {
+  const f = file('findings.json', { findings: TWO, verdicts: [{ id: 'h1', verdict: 'rejected', reason: 'not there' }] });
+  expect(await main(['review', 'record', ...common(), '--findings', f, '--diff', file('diff', DIFF), '--changed-files', file('changed', 'src/a.ts\n'), '--e2e', file('e2e.json', { passed: 0, failed: 0 }), '--code', SIG1, '--second-look', f])).toBe(0);
+  expect([...rec().findings, ...rec().bodyOnly].find((x) => x.id === 'h1')).toMatchObject({ status: 'fixed', closedBy: 'not-confirmed' });
+  expect(rec().secondLook).toEqual({ state: 'done', checked: 2, confirmed: 0, rejected: 1 });
+});
