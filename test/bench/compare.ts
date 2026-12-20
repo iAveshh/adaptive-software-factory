@@ -1,0 +1,31 @@
+// `bench compare`: the design's rule. A move is 0 of k to k of k, or the reverse. Test support, never bundled.
+import type { SummaryJson } from './record.js';
+
+export interface Comparison {
+  moved: { id: string; dir: 'up' | 'down' }[];
+  /** Tickets whose pass count changed without being a move: "changed, within noise". */
+  noise: string[];
+  verdict: 'better' | 'worse' | 'no difference shown' | 'not comparable';
+}
+
+/**
+ * Not comparable: a different set version, either pass incomplete, or different tickets. Better needs at least two
+ * tickets up and none down; worse the reverse; anything else is "no difference shown".
+ */
+export function compare(a: SummaryJson, b: SummaryJson): Comparison {
+  const ids = (s: SummaryJson): string => s.tickets.map((t) => t.id).join(',');
+  if (a.setVersion !== b.setVersion || a.incomplete || b.incomplete || ids(a) !== ids(b)) return { moved: [], noise: [], verdict: 'not comparable' };
+  const moved: Comparison['moved'] = [];
+  const noise: string[] = [];
+  for (const x of a.tickets) {
+    const y = b.tickets.find((t) => t.id === x.id)!;
+    if (x.passes === y.passes && x.trials === y.trials) continue;
+    if (x.passes === 0 && y.trials > 0 && y.passes === y.trials) moved.push({ id: x.id, dir: 'up' });
+    else if (y.passes === 0 && x.trials > 0 && x.passes === x.trials) moved.push({ id: x.id, dir: 'down' });
+    else noise.push(x.id);
+  }
+  const up = moved.filter((m) => m.dir === 'up').length;
+  const down = moved.length - up;
+  const verdict = up >= 2 && down === 0 ? 'better' : down >= 2 && up === 0 ? 'worse' : 'no difference shown';
+  return { moved, noise, verdict };
+}
