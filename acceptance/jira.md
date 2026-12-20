@@ -21,10 +21,10 @@ How to record: write only what you observed, with the date and the plan it ran o
 ## Set-up as done (2026-12-19)
 
 - Project: the existing team-managed project `KAN` (it held only Jira's three sample tickets, KAN-1 to KAN-3, with no `factory` label).
-- Secrets `JIRA_API_TOKEN` and `JIRA_EMAIL` set by the owner on the trial repository (not readable from here; the health row confirms them).
+- Secrets `JIRA_API_TOKEN` and `JIRA_EMAIL` set by the owner on the trial repository (not readable from here; the KAN-1 run on 2026-12-20 shows the sign-in works).
 - Test tickets, all labelled `factory`, made through the owner's browser session: KAN-4 (no required headings), KAN-5 (blocker, To Do), KAN-6 (is blocked by KAN-5), KAN-7 (Epic) with child KAN-8. KAN-1 serves as the unmarked ticket; a `SAM1-1` dispatch serves as another project's key.
 - Seen: creating a Blocks link through `POST /rest/api/3/issueLink` with `inwardIssue: A, outwardIssue: B` made A **block** B (A's own links then list B as `outwardIssue`). The factory reads blockers from the ticket's own `inwardIssue` entries, which is what Jira's UI shows as "is blocked by". The link was remade the other way round; `GET` on KAN-6 then shows `is blocked by KAN-5`.
-- Trial PR 71 (Jira block plus the install from factory PR 7, reviewed by Fable 5.2) waits for the owner's merge.
+- Trial PR 71 (Jira block plus the install from factory PR 7, reviewed by Fable 5.2) was merged on 2026-12-19.
 
 ## Rows with no agent (no API cost)
 
@@ -32,12 +32,12 @@ How to record: write only what you observed, with the date and the plan it ran o
 |---|---|---|---|
 | Health job: `factory jira check` passes with the token | set-up | | |
 | Sign-in on the cloudId form with a scoped token | a second token, config change | | |
-| A ticket without the `factory` label: log line only, nothing on the ticket | | new-site trial (PAID) | Pass, 2026-12-20, run 50596437738 (KAN-1): notice "ticket KAN-1 does not have the label factory", no comment on the ticket, agent not run. Before it, two runs stopped at sign-in: the `JIRA_EMAIL` value was not an e-mail address (run 50548644267), then an e-mail of another Atlassian account (run 50594877712), which Jira answered with **404, not 401**: it treats an unmatched sign-in as anonymous. The 404 message now says so (factory PR 7) |
+| A ticket without the `factory` label: log line only, nothing on the ticket | | new-site trial (PAID) | Pass, 2026-12-20, run 50596437738 (KAN-1): notice "ticket KAN-1 does not have the label factory", no comment on the ticket, agent not run. Before it, two runs stopped at sign-in: the `JIRA_EMAIL` value was not an e-mail address (run 50548644267), then an e-mail of another Atlassian account (run 50594877712), which Jira answered with **404, not 401** (likely Jira treating the sign-in as anonymous). The 404 message now says so (factory PR 7) |
 | Missing headings: one Jira comment; a second dispatch adds none | | new-site trial (PAID) | Pass, 2026-12-20, runs 50596533449 and 50596621410 (KAN-4): one comment "has no Problem and Desired outcome heading"; the second run added none |
 | Real-editor ADF (table, panel, media, mention, link) reads as text | a local run reading ticket.md | | |
 | A blocked ticket (Blocks link, blocker not done) stops with one comment; runs once the blocker is done | two tickets | new-site trial (PAID) | Pass, 2026-12-20: run 50596791186 (KAN-6, blocked by KAN-5 in To Do) stopped with one comment naming KAN-5 and the restart command. KAN-5 moved to Done; run 50597128654 started KAN-6: start notice on the ticket, branch `factory/KAN-6`, stage draft-spec ready for a local run (no CI agent on the trial) |
 | A parent with open child tickets: the parts stop at its start | parent + child | new-site trial (PAID) | Pass, 2026-12-20, run 50596925338 (Epic KAN-7, child KAN-8 open): one comment "has 1 open child ticket ... start the parts one at a time" |
-| `parent =` search works on a team-managed project | | new-site trial (PAID) | Pass, 2026-12-20: the KAN-7 run found its child KAN-8 through `project = "KAN" AND parent = KAN-7` |
+| `parent =` search works on a team-managed project | | new-site trial (PAID) | Pass, 2026-12-20: the KAN-7 run's comment counted 1 open child (KAN-8); the client's query is `project = "KAN" AND parent = KAN-7` |
 | `parent =` search on a company-managed project | a company-managed project | | |
 | A ticket moved to another project: the "moved" stop | | | |
 | A dispatched key of another project is refused by resolve | | new-site trial (license API: PAID) | Pass, 2026-12-19, run 50548948077: `SAM1-1` is not treated as a Jira change; resolve found no branch `factory/SAM1-1` (notice), set FACTORY_SKIP, no Jira call, nothing posted |

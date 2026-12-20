@@ -101,8 +101,8 @@ const user = (v: unknown): JiraUser | null => {
 };
 const category = (status: unknown): string => s(obj(obj(status)['statusCategory'])['key']);
 
-/** Jira Cloud answers 404, not 401, when it treats a sign-in as anonymous (seen 2026-12-19: an e-mail of another account). */
-export const JIRA_404_HINT = ' (the ticket does not exist, the factory account cannot see it, or Jira did not accept the sign-in: the e-mail must be the one of the account that made the token)';
+/** Jira Cloud answers 404, not 401, when it treats a sign-in as anonymous (seen 2026-12-20, trial run 50594877712: an e-mail of another account). */
+export const JIRA_404_HINT = ' (it does not exist, the factory account cannot see it, or Jira did not accept the sign-in: the e-mail must be the one of the account that made the token)';
 
 export function jiraClient(o: JiraClientOptions): JiraClient {
   const base = jiraBase(o);
