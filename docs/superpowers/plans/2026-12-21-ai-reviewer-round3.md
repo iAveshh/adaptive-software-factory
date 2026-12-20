@@ -1533,6 +1533,24 @@ No agent run, no cost. Allowed without asking (handoff, section 8: comments on t
 
 ---
 
+**Result (seen 2026-12-20 23:55 UTC, closed trial pull request 71, test comments deleted afterwards):**
+
+| # | Seen |
+|---|---|
+| 1 | equal |
+| 2 | equal after a reaction |
+| 3 | equal after resolve and after unresolve |
+| 4 | `updated_at` later than `created_at` after the edit |
+| 5 | not run (the pull request is closed, no push possible) |
+| 6 | **differs**: created 23:55:05, `updated_at` 23:56:09, which is exactly the review's `submitted_at` (23:56:09). The comment was never edited |
+| 7 | equal after a reaction on an issue comment |
+
+Also seen: every review comment carries `pull_request_review_id`, and a single reply sent through the replies endpoint gets a review of its own whose `submitted_at` equals the comment's `created_at`.
+
+**Decision (the coordinator, replaces Step 3 for row 6):** stay on REST, with one more rule for review comments: a review comment counts as **unedited when `updated_at` equals `created_at`, or equals the `submitted_at` of the review it belongs to**. Anything else is edited. Reasons: GraphQL `lastEditedAt` cannot be seen from the build session (only REST is reachable there), and the rule is not to record what was not seen; the client already reads reviews with `submitted_at` and the review id of each comment; an edit made while the review was still pending was never visible to anyone, so the text at submit time is the first published text. Issue comments keep the plain rule (`updated_at` equals `created_at`). If the review cannot be read or has no `submitted_at`, the comment counts as edited (fail closed). Task 2 builds this; the same helper is used by `/dismiss` for review-thread comments if it reads any.
+
+---
+
 ### Task 18: Documents, the sweep and the full run
 
 **Files:**
