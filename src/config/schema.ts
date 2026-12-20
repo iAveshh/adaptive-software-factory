@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { environmentsSchema } from '../env/schema.js';
 
 export type Harness = 'claude-code' | 'copilot' | 'cursor';
 export type Tier = 'low' | 'medium' | 'high';
@@ -188,6 +189,8 @@ export const factoryConfigSchema = z.strictObject({
    */
   branchUpdate: z.strictObject({ auto: z.boolean().default(true) }).prefault({}),
   thirdParty: z.array(thirdPartyEntry).default([]),
+  /** Local stand-ins for outside services (design: cloud environments, step E1). Absent stays absent. */
+  environments: environmentsSchema.optional(),
   /**
    * Optional Jira: when set, specs, pull requests and tickets carry an id of this project. With `tickets: true` a Jira
    * Cloud ticket of this project starts a change by its key (docs/superpowers/specs/2026-12-19-jira-tickets-design.md).

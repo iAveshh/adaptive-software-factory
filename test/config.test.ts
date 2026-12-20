@@ -384,4 +384,9 @@ describe('aiReview config', () => {
     expect(['claude-code', 'copilot', 'opencode'].map((h) => reviewerCanLimitHttp(h as never))).toEqual([true, false, false]);
     expect(reviewerCanLimitHttp('cursor')).toBe(false);
   });
+
+  it('a config without environments parses to an object without that key', () => {
+    const parsed = factoryConfigSchema.parse(parse(readFileSync(FIXTURE, 'utf8')));
+    expect('environments' in parsed).toBe(false);
+  });
 });
