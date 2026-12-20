@@ -7,7 +7,8 @@ import { runHarnessScript } from '../src/ci/script.js';
 import type { IssueComment, LabelEvent, LocalGithubClient, ReviewComment, ReviewThread } from '../src/github/client.js';
 import type { RelIssue } from '../src/github/relations.js';
 import { stagePrompt } from '../src/local/prompt.js';
-import { gitRunner, nextStep, runLocal, type RunDeps, type RunOptions } from '../src/local/run.js';
+import { gitRunner, nextStep, runLocal, SKILLS, WAITS_ON, type RunDeps, type RunOptions } from '../src/local/run.js';
+import { STAGES } from '../src/gates/gates.js';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import { codeSig } from '../src/local/trusted-facts.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
@@ -1553,4 +1554,18 @@ env > "$DIR/agent-env"`;
     expect(r.err).toContain('does not have the label factory');
     expect(s.ran()).toBe(false);
   }, 60_000);
+});
+
+describe('the texts of the stages a local run cannot run', () => {
+  it('ci and await-ci say what CI does and what a person does', () => {
+    const text = "It waits for your own CI's required checks. CI reads them: push an empty commit or comment /factory on the pull request when they have finished.";
+    expect(WAITS_ON['ci']).toBe(text);
+    expect(WAITS_ON['await-ci']).toBe(text);
+  });
+  it('every stage has a skill or a waiting text, except the CI fix round, which never reaches a local run', () => {
+    for (const st of STAGES) {
+      if (st === 'ci-fix') continue;
+      expect(SKILLS[st] !== undefined || WAITS_ON[st] !== undefined, st).toBe(true);
+    }
+  });
 });

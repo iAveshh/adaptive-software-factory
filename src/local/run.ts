@@ -95,7 +95,7 @@ export interface RunDeps {
   jira?: (o: JiraClientOptions) => JiraClient;
 }
 
-const SKILLS: Partial<Record<Stage, string>> = {
+export const SKILLS: Partial<Record<Stage, string>> = {
   'draft-spec': 'factory-intake', 'draft-plan': 'factory-plan', build: 'factory-build', verify: 'factory-verify', 'ai-review': 'factory-review', 'ai-fix': 'factory-build',
 };
 /** What a local AI review may never change (read-only for the reviewer run, as the workflow's guard_before). */
@@ -117,13 +117,17 @@ function localEnvNames(config: FactoryConfig, dir: string): string[] {
 
 const REVIEW_READ_ONLY = ['.factory', 'factory.yaml'];
 
-const WAITS_ON: Record<string, string> = {
+const CI_WAIT = "It waits for your own CI's required checks. CI reads them: push an empty commit or comment /factory on the pull request when they have finished.";
+export const WAITS_ON: Record<string, string> = {
   'await-spec-approval': 'It waits for a person with write access to add the label factory:spec-approved.',
   'await-plan-approval': 'It waits for a person with write access to add the label factory:plan-approved.',
   'await-review': 'It waits for a configured reviewer to approve the pull request; then comment /factory.',
   'await-deploy-approval': 'It waits for the deploy approval (a person with write access adds the label factory:deploy-approved).',
   'await-decision': 'It waits for answers to the AI reviewer\'s decision questions on the pull request; then comment /factory.',
   'await-ai-review-help': 'The AI review is paused (no progress): a person with write access comments /factory to resume it or adds the label factory:ai-review-override.',
+  // The client's CI (ci.enabled). The CI fix round never reaches a local run: a failure waits here, and /factory fix runs the round.
+  ci: CI_WAIT,
+  'await-ci': CI_WAIT,
   deploy: 'It waits for CI to deploy it after the deploy approval.',
   done: 'It is done.',
 };

@@ -21,6 +21,8 @@ export type ViewStage = Stage | 'pending-deployment';
 export const MARKERS: Partial<Record<Stage, string>> = {
   'await-review': '<!-- factory:await-review',
   'await-deploy-approval': '<!-- factory:await-deploy-approval',
+  // The client's CI: the comment the wait for its required checks starts at.
+  'await-ci': '<!-- factory:await-ci',
 };
 
 export type Row = 'spec' | 'plan' | 'build' | 'verify' | 'review' | 'deploy';

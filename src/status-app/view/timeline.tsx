@@ -50,6 +50,8 @@ const WAITING_ON: Partial<Record<ChangeView['stage'], string>> = {
   'await-ai-review-help': 'AI review paused · waiting on a person',
   'await-review': 'waiting on review',
   'await-deploy-approval': 'waiting on deploy approval',
+  ci: 'waiting on your CI',
+  'await-ci': 'waiting on your CI',
   'pending-deployment': 'waiting on deploy approval',
 };
 
