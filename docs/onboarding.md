@@ -282,6 +282,22 @@ What it costs, plainly:
 
 Local runs: a member's machine has no GitHub service containers. Start the same containers by hand with the `docker run` lines the pack README gives (image, port, environment) and export the variables before `factory run`; the agent's prompt names the variables either way, but they are set only if the member set them.
 
+### Needs and profiles
+
+Two audiences. The project says what it needs (`a postgres`); the factory owner decides how a test machine provides it, in a profile. Changing the profile changes what the needs become, and the project does not change. The agent can change neither: `factory.yaml` and `factory-packs/` are protected paths. Two profiles ship, local level only: `local-only` (`postgres`, `redis` through Valkey, `azure-blob`, `s3`, `pubsub`) and `aws-standard` (`postgres`, `redis`, `s3`, `sqs`, the AWS ones through LocalStack). Every password and key in them is a fixed test value, not a secret.
+
+```yaml
+environments:
+  profile: local-only
+  profileSha256: <the sha256 that factory profile add prints>
+  needs:
+    db: { type: postgres }
+```
+
+Steps: run `node .factory/factory.mjs profile add local-only --target .` (or `factory profile add` from the factory repository), paste the two lines it prints (`profile: local-only` and `profileSha256: ...`) under `environments:`, write the needs, re-run the install, and commit `factory-packs/profiles/local-only.yaml`, `factory.yaml` and the workflow together in a reviewed pull request. The variables are the same as for a resource of that name (`FACTORY_DB_URL` for the `db` need). The install checks the profile file against `profileSha256`; an edited profile needs a new hash. The images of a shipped profile, unchanged, are reviewed in the factory's `third-party.json`; an edited or self-written profile needs the client's own `thirdParty` entries.
+
+Rules: a need has only `type` (`size` and `runtime` belong to levels that are not built and are refused); `needs` without a profile is refused; a name in both `needs` and `resources` is refused, not merged; a type the profile does not have is refused with the types it has. Because the profile decides what every project's needs become, add a CODEOWNERS rule naming the factory owner for `/factory-packs/` and `/factory.yaml` (the install does it with `--owner`) and require code-owner review. Later the profile will also own identities, clean-up and the sandbox level; none of that is built.
+
 Checks of this section: `docs/workflow.md`, "Local resources"; rows E1-1 to E1-5 of `acceptance/cloud-local.md`.
 
 ## AI review (optional)

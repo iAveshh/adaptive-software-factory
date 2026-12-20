@@ -44,3 +44,17 @@ describe('local services (environments): guide, workflow page, runbook, skills',
     for (const f of ['factory-plan', 'factory-build']) expect(readFileSync(`core/skills/${f}/SKILL.md`, 'utf8'), f).toContain('local-service variables');
   });
 });
+
+describe('needs and profiles (E1b): guide, workflow page, runbook', () => {
+  const guide = section(readFileSync('docs/onboarding.md', 'utf8'), '### Needs and profiles');
+  it('the guide has the example, the commands, CODEOWNERS and the refusal', () => {
+    for (const word of ['needs:', 'profile: local-only', 'profileSha256', 'factory profile add', 'CODEOWNERS', 'aws-standard']) expect(guide, word).toContain(word);
+    expect(guide).toContain('a name in both `needs` and `resources` is refused');
+  });
+  it('the workflow page says needs are resolved at install', () => {
+    expect(section(readFileSync('docs/workflow.md', 'utf8'), '## Local resources')).toContain('needs');
+  });
+  it('the runbook has the row E1b-1, not yet run', () => {
+    expect(readFileSync('acceptance/cloud-local.md', 'utf8')).toMatch(/\| E1b-1 \|[^\n]*needs: \{ db: \{ type: postgres \} \}[^\n]*local-only[^\n]*\| \|/);
+  });
+});
