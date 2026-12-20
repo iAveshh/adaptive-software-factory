@@ -66,6 +66,19 @@ describe('closeRepliedLows (A1, A2, A4)', () => {
     const only = rec({ findings: [low({ id: 'e2e-none-ran' })] });
     expect(closeRepliedLows(only, { 'e2e-none-ran': R['l1']! }).rec).toBe(only);
   });
+  it('closes only for a reply written after the record (a reply at or before the record time, or one whose time does not parse, is old)', () => {
+    for (const at of ['2026-12-20T09:00:00.000Z', '2026-12-20T08:00:00.000Z', 'soon', '']) {
+      const r = rec();
+      const out = closeRepliedLows(r, { l1: { text: 'old text', at } }, '2026-12-20T12:00:00.000Z');
+      expect(out.closed).toEqual([]);
+      expect(out.rec).toBe(r);
+    }
+  });
+  it('stamps closedAt with the given time on each low it closes', () => {
+    const out = closeRepliedLows(rec(), R, '2026-12-20T12:00:00.000Z');
+    expect(out.rec.findings[0]).toMatchObject({ status: 'accepted', closedBy: 'reply', closedRound: 1, closedAt: '2026-12-20T12:00:00.000Z' });
+    expect(closeRepliedLows(rec(), R).rec.findings[0]).not.toHaveProperty('closedAt');
+  });
   it('is not green while something else blocks, and never green with a decision', () => {
     expect(closeRepliedLows(rec({ findings: [low(), low({ id: 'm1', severity: 'medium', title: 'Bug' })] }), R).rec.green).toBe(false);
     expect(closeRepliedLows(rec({ findings: [low(), low({ id: 'd1', severity: 'decision', title: 'Which?' })] }), R).rec.green).toBe(false);
@@ -83,6 +96,15 @@ describe('the reviewer cannot keep a replied low open (A3)', () => {
       const out = validateFindings([entry], { ...ctx, previous: prev.findings, codeChanged: true });
       expect([out.findings, out.bodyOnly, out.dropped], JSON.stringify(entry)).toEqual([[], [], 0]);
     }
+  });
+  it('lists the put-aside ids, once each, and leaves the key out when none was put aside', () => {
+    const entry = { id: 'l1', severity: 'low', file: 'src/a.ts', line: 12, title: 'Rename tmp', body: 'again', status: 'open' };
+    const dismissed = low({ id: 'h1', status: 'fixed', closedRound: 1, closedBy: 'dismissed' });
+    const out = validateFindings([entry, { ...entry, id: 'h1' }, { ...entry, id: 'n1', title: 'New' }], { ...ctx, previous: [...prev.findings, dismissed], codeChanged: true });
+    expect(out.putAside).toEqual(['l1', 'h1']);
+    expect(out.findings.map((x) => x.id)).toEqual(['n1']);
+    expect(out.dropped).toBe(0);
+    expect(validateFindings([{ ...entry, id: 'n1' }], { ...ctx, previous: prev.findings })).not.toHaveProperty('putAside');
   });
   it('carries it closed through later rounds', () => {
     const next = round(prev, [{ id: 'l1', severity: 'high', file: 'src/a.ts', line: 12, title: 'Rename tmp', body: 'again', status: 'open' }]);

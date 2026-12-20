@@ -217,7 +217,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const changedFiles = readChangedFiles(changedPath, folder);
 
   const latest = latestRecord(folder);
-  const prev = latest === null ? null : closeRepliedLows(latest, replies(folder)).rec;
+  const prev = latest === null ? null : closeRepliedLows(latest, replies(folder), new Date().toISOString()).rec;
   const secrets = secretValuesFrom();
   const previous = prev === null ? [] : [...prev.findings, ...prev.bodyOnly];
   const aiCfg = config(v).aiReview;
@@ -248,6 +248,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   }
   // Only validateFindings' own drops count: an entry the reviewer copied forward with a factory-computed id is not one.
   const dropped = v0.dropped;
+  if (v00.putAside !== undefined) process.stderr.write(`put aside (closed by a person or a reply, cannot be reopened): ${v00.putAside.join(', ')}\n`);
   const v1 = applyNoE2eFinding(v0, { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
   const current = { changedFiles, hunks };
   const spec = readSpecText(folder.root);
@@ -283,7 +284,8 @@ export async function reviewReplies(argv: string[]): Promise<number> {
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to reply to`, [`no ${REVIEW_RECORD}: nothing to reply to`]);
   const input = parseJson(readInput(from, folder), 'the replies file');
   if (!isObject(input)) throw new Blocked('the replies file must map finding ids to reply text', ['the replies file must map finding ids to reply text']);
-  const lows = byId(rec, 'low');
+  // Only a low that is open in the latest record takes a reply: an older reply must not close it when it is reopened.
+  const lows = new Map([...byId(rec, 'low')].filter(([, f]) => f.status === 'open'));
   const secrets = secretValuesFrom();
   const at = new Date().toISOString();
   const out: Replies = replies(folder);
@@ -392,7 +394,7 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
     process.stdout.write('no decisions to read\n');
     return 0;
   }
-  const closedLows = closeRepliedLows(stored, replies(folder));
+  const closedLows = closeRepliedLows(stored, replies(folder), new Date().toISOString());
   const rec = closedLows.rec;
   if (closedLows.closed.length > 0) {
     writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secretValuesFrom());

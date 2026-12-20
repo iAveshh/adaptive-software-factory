@@ -6,7 +6,7 @@ import { main } from '../src/cli/main.js';
 import { reviewAnswers, reviewPost } from '../src/cli/review.js';
 import { GhCliClient, type CommandRunner, type IssueComment, type ReviewClient, type ReviewComment, type ReviewSubmission, type ReviewThread } from '../src/github/client.js';
 import type { Finding } from '../src/review/findings.js';
-import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, lowRepliesComment, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
+import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, LOW_REPLIES_MAX, lowRepliesComment, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
 import type { Decisions, ReviewRecord } from '../src/review/records.js';
 
 const SHA = 'c'.repeat(40);
@@ -1505,5 +1505,30 @@ describe('a reply that closed a low is shown (A5)', () => {
     expect(line.slice(10, -1)).not.toContain('"');
     expect(line).not.toContain('<!--');
     expect(line.length).toBeLessThanOrEqual(520);
+  });
+  it('lists at most LOW_REPLIES_MAX replies in one comment, the rest at the next post', async () => {
+    const gh = new FakePr();
+    const ids = Array.from({ length: LOW_REPLIES_MAX + 1 }, (_, n) => `n${String(n).padStart(2, '0')}`);
+    const bodyOnly = ids.map((id) => { const { line: _l, ...x } = closed({ id, file: 'src/b.ts', title: `Nit ${id}` }); return x; });
+    const replies = Object.fromEntries(ids.map((id) => [id, { text: `reason ${id}`, at: AT }]));
+    const rec = record({ findings: [], bodyOnly, green: true });
+    await post(gh, 7, rec, replies);
+    const first = gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD));
+    expect(first).toHaveLength(1);
+    expect(first[0]!.body.split('\n').filter((l) => l.startsWith('- `'))).toHaveLength(LOW_REPLIES_MAX);
+    expect(first[0]!.body).not.toContain('`n20`');
+    await post(gh, 7, rec, replies);
+    const all = gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD));
+    expect(all).toHaveLength(2);
+    expect(all[1]!.body.split('\n').filter((l) => l.startsWith('- `'))).toEqual(['- `n20` · src/b.ts · Nit n20']);
+    await post(gh, 7, rec, replies);
+    expect(gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toHaveLength(2);
+  });
+  it('a low with an id like an object property gets no reply from a plain replies map', async () => {
+    const gh = new FakePr();
+    const { line: _l, ...x } = closed({ id: 'constructor', file: 'src/b.ts' });
+    await expect(post(gh, 7, record({ findings: [], bodyOnly: [x], green: true }), {})).resolves.toBeDefined();
+    expect(gh.issue.some((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toBe(false);
+    expect(gh.replies).toEqual([]);
   });
 });

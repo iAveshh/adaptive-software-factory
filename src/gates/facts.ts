@@ -122,8 +122,8 @@ export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, deci
     for (const f of [...rec.findings, ...rec.bodyOnly]) {
       const at = f.dismissed?.at;
       if (at !== undefined && !Number.isNaN(ms(at)) && ms(at) > ms(out.greenAt)) out.greenAt = at;
-      // A low closed by a builder reply turns the record green at the reply's time, too.
-      const r = f.closedBy === 'reply' && Object.hasOwn(replies, f.id) ? replies[f.id]?.at : undefined;
+      // A low closed by a builder reply turns the record green when it was closed (`closedAt`, else the reply's time), too.
+      const r = f.closedBy === 'reply' ? (f.closedAt !== undefined && !Number.isNaN(ms(f.closedAt)) ? f.closedAt : Object.hasOwn(replies, f.id) ? replies[f.id]?.at : undefined) : undefined;
       if (r !== undefined && !Number.isNaN(ms(r)) && ms(r) > ms(out.greenAt)) out.greenAt = r;
     }
   }

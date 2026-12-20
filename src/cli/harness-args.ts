@@ -33,8 +33,9 @@ export function reviewerCommand(cfg: FactoryConfig, h: string, o: {
 /**
  * `factory harness-args --stage ai-review|second-look --harness <h> [--host <host:port>] [--browser] [--prompt <text>] [--secret-env NAME]...`: prints the
  * reviewer's harness command as JSON `{ command, args, env }`, from the adapter's reviewer allowance. Trusted workflow
- * code; the prompt defaults to the workflow's prompt placeholder. The model is `aiReview.model`, else the harness's
- * agent entry's.
+ * code; the prompt defaults to the workflow's prompt placeholder. The model is the level's model
+ * (`aiReview.levels.<level>.model`), else `aiReview.model`, else the agent entry's. `--stage` may be `ai-review` or
+ * `second-look`.
  */
 export async function harnessArgsCmd(argv: string[]): Promise<number> {
   let v: Record<string, unknown>;

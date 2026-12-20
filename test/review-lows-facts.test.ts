@@ -30,6 +30,16 @@ describe('greenAt after a reply closed a low (A6)', () => {
   });
 });
 
+describe('greenAt uses the time the low was closed (closedAt)', () => {
+  it('counts the close time, not the earlier reply time', () => {
+    const closed = rec({ findings: [low({ closedAt: '2026-12-20T06:00:00.000Z' })] });
+    expect(aiReviewFactsOf(closed, R('2026-12-20T05:30:00.000Z'), {}, SIG).greenAt).toBe('2026-12-20T06:00:00.000Z');
+  });
+  it('falls back to the reply time when closedAt is missing or does not parse', () => {
+    expect(aiReviewFactsOf(rec({ findings: [low({ closedAt: 'later' })] }), R('2026-12-20T05:30:00.000Z'), {}, SIG).greenAt).toBe('2026-12-20T05:30:00.000Z');
+  });
+});
+
 describe('the pause after a reply closed a low (A6)', () => {
   const notGreen = (findings: Finding[]): ReviewRecord => rec({ green: false, findings, history: [...[1, 2, 3, 4].map((n) => hist(n, [FP])), hist(5, [FP, BUG], [BUG])] });
   it('does not hold the other findings at the five-round backstop', () => {

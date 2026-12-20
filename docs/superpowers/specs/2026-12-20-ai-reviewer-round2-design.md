@@ -27,9 +27,11 @@ Today the builder may fix a low or reply with a reason; the next reviewer round 
 
 ## A1. What counts as a reply
 
-An entry for the finding's id in the replies record whose text is not blank. Nothing else: not a comment on the pull request, not a line in `findings.json`. `review replies` already refuses a blank text and an id that is not a `low` of the latest record, so the builder cannot reply to a high, a medium or a decision. It does not yet refuse a factory-computed id; this change adds that (A4).
+An entry for the finding's id in the replies record whose text is not blank. Nothing else: not a comment on the pull request, not a line in `findings.json`. `review replies` already refuses a blank text and an id that is not a `low` of the latest record, and it now keeps a reply only for a low that is `open` there (a low that is fixed or closed is counted as ignored, as a non-low is). So the builder cannot reply to a high, a medium or a decision. It does not yet refuse a factory-computed id; this change adds that (A4).
 
 An id keeps its file and title for ever (D2 of the hardening), so a reply always belongs to the finding the builder read.
+
+**The reply must be newer than the record.** The builder answers the latest record, so a reply closes a low only when its `at` parses and is later than the record's `at`. Both times are set by trusted code (`review replies` and `review record`). An older reply is a leftover: for example, a low that was fixed, then reopened by the reviewer, must not be closed by the reply written before. A reply that is not newer, or whose time does not parse, closes nothing.
 
 ## A2. When and where the low is closed
 
@@ -39,7 +41,7 @@ An id keeps its file and title for ever (D2 of the hardening), so a reply always
 status: 'accepted', closedRound: <the record's round>, closedBy: 'reply'
 ```
 
-and computes `green` again as `isGreen(all findings, no decision counted as answered)`, the rule the dismiss design uses: a record with a decision never turns green this way. Then it reads decision answers and `/dismiss` comments as before. One function, `closeRepliedLows(rec, replies)`, does it; `review record` applies the same function to the previous record before it validates the new findings, so the rule holds even if `review answers` did not run in between.
+and computes `green` again as `isGreen(all findings, no decision counted as answered)`, the rule the dismiss design uses: a record with a decision never turns green this way. Then it reads decision answers and `/dismiss` comments as before. One function, `closeRepliedLows(rec, replies, now)`, does it; it also stamps `closedAt: <now>` (the time of the close, set by trusted code) on each low it closes; `review record` applies the same function to the previous record before it validates the new findings, so the rule holds even if `review answers` did not run in between.
 
 Why here: when the builder only replied and changed no code, the change goes on with **no new reviewer round**. A round on unchanged code costs a run and can only raise new nits. When the builder also changed code, the record is for older code, so a reviewer round follows as today.
 
@@ -50,6 +52,7 @@ No workflow change is needed: after the dismiss change, `ai_answers` in the trus
 ## A3. The reviewer cannot keep it open
 
 - `validateFindings` puts aside an entry whose id is closed by a reply in the previous record (`closedBy === 'reply'`), as it does for a dismissed id: not in the result, not counted as dropped. So the reviewer can neither reopen it nor raise its severity.
+- The id is listed in `putAside` of the result, and `review record` prints one line on stderr per round: `put aside (closed by a person or a reply, cannot be reopened): <ids>`. It is not counted as dropped.
 - `roundFindings` carries it closed.
 - The reviewer's `accepted` status has no use any more (a replied low is closed before the reviewer sees it). The code path stays for old records.
 
@@ -82,7 +85,7 @@ No workflow change is needed: after the dismiss change, `ai_answers` in the trus
 ## A6. The pause and the green time
 
 - **No-progress pause.** The dismiss change leaves the fingerprints of dismissed findings out of the history the pause looks at. The same now holds for a low closed by a reply. So a low that stayed open for rounds and was then answered does not hold the other findings at a pause. A low that is neither fixed nor answered for five rounds still pauses the review (the backstop).
-- **`greenAt`** (the time a deploy or high-tier approval must be later than) is the latest of the record's `at`, the dismissal times (dismiss design) and the `at` of the reply of every finding closed by a reply. An approval given while the low was still open does not count.
+- **`greenAt`** (the time a deploy or high-tier approval must be later than) is the latest of the record's `at`, the dismissal times (dismiss design) and, for every finding closed by a reply, its `closedAt` (the time the low was closed; for an older record without it, the `at` of the reply). An approval given while the low was still open does not count, and neither does one given after the reply but before `review answers` closed the low.
 - **`repliesNewer`** is unchanged: a reply newer than the record, with something else still open on unchanged code, leads to a reviewer round as today. The validator asked whether the reply of a low it already closed could be left out of `repliesNewer`, to save that round. Checked against the code: not safely. An `ai-fix` run that only replied is not a fix-noop (`review_fix_noop` returns early when the replies record changed), so with `repliesNewer` false the next stage would be `ai-fix` again, and the run loop stops a stage that repeats (`stage ai-fix repeated without progress`, a failed job). So it stays as it is; see "Not in this step".
 
 ## A7. The skills

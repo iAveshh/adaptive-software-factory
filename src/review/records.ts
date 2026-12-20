@@ -74,6 +74,7 @@ const findingSchema = z.object({
   raisedRound: z.number().int().positive().optional(),
   closedRound: z.number().int().positive().optional(),
   closedBy: z.enum(['fix', 'reply', 'left-change', 'trusted', 'dismissed', 'not-confirmed']).optional(),
+  closedAt: z.string().optional(),
   secondLook: z.object({ verdict: z.enum(['confirmed', 'rejected']), reason: z.string().optional() }).optional(),
   dismissed: z.object({
     login: z.string(), at: z.string(), reason: z.string(), comment: z.number().int().positive(), url: z.string().optional(),
@@ -203,15 +204,20 @@ export function answeredIds(decisions: Decisions, current: Finding[]): Set<strin
 /**
  * A low that is open and has a builder reply (a text that is not blank) is closed by the reply: `accepted`, closed in
  * this record's round by `reply`; green is computed again with no decision answered. Only a recorded low counts, and
- * never a factory-computed finding. `rec` is not mutated; with nothing to close the given object comes back.
+ * never a factory-computed finding. A reply counts only when it was written after the record (`reply.at` parses and is
+ * later than `rec.at`): the builder answers the latest record, so an older reply is a leftover from an earlier round.
+ * `now` (ISO time, from trusted code) is stamped as `closedAt` on each low closed. `rec` is not mutated; with nothing
+ * to close the given object comes back.
  */
-export function closeRepliedLows(rec: ReviewRecord, replies: Replies): { rec: ReviewRecord; closed: string[] } {
+export function closeRepliedLows(rec: ReviewRecord, replies: Replies, now?: string): { rec: ReviewRecord; closed: string[] } {
   const closed: string[] = [];
   const close = (f: Finding): Finding => {
     if (f.severity !== 'low' || f.status !== 'open' || TRUSTED_FINDING_IDS.includes(f.id)) return f;
     if (!Object.hasOwn(replies, f.id) || replies[f.id]!.text.trim() === '') return f;
+    const written = Date.parse(replies[f.id]!.at);
+    if (Number.isNaN(written) || !(written > Date.parse(rec.at))) return f;
     closed.push(f.id);
-    return { ...f, status: 'accepted', closedRound: rec.round, closedBy: 'reply' };
+    return { ...f, status: 'accepted', closedRound: rec.round, closedBy: 'reply', ...(now === undefined ? {} : { closedAt: now }) };
   };
   const findings = rec.findings.map(close);
   const bodyOnly = rec.bodyOnly.map(close);

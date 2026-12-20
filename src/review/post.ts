@@ -591,7 +591,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   const listed: { f: Finding; reply: { text: string; at: string } }[] = [];
   for (const f of all(rec)) {
     if (listed.length >= LOW_REPLIES_MAX) break;
-    const reply = replies[f.id];
+    const reply = Object.hasOwn(replies, f.id) ? replies[f.id] : undefined;
     if (f.severity !== 'low' || f.closedBy !== 'reply' || reply === undefined || (threads.get(f.id) ?? []).length > 0) continue;
     const m = replyMarker(f.id, reply.at);
     if (comments.some((c) => c.body.includes(m) && log.isIssueComment(c))) continue;

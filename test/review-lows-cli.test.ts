@@ -114,4 +114,41 @@ describe('a builder reply closes its low (CLI)', () => {
     expect([...r.findings, ...r.bodyOnly].find((f) => f.id === 'l1')).toMatchObject({ severity: 'low', status: 'accepted', closedBy: 'reply', closedRound: 1 });
     expect(r.green).toBe(true);
   });
+  it('review replies keeps a reply only for a low that is open in the latest record', async () => {
+    write(rec({ round: 2, findings: [low({ status: 'fixed', closedRound: 2, closedBy: 'fix' }), low({ id: 'l2', title: 'Other nit' })] }));
+    expect(await main(['review', 'replies', ...common(), '--from', file('replies.json', { l1: 'stale', l2: 'kept on purpose' })])).toBe(0);
+    expect(Object.keys(JSON.parse(readFileSync(path('ai-review-replies.json'), 'utf8')) as Replies)).toEqual(['l2']);
+    expect(printed()).toContain('replies: 1 recorded, 1 ignored\n');
+  });
+  it('a reply to a low that was fixed does not close it when the reviewer reopens it later', async () => {
+    write(rec({ round: 2, findings: [low({ status: 'fixed', closedRound: 2, closedBy: 'fix' })] }));
+    expect(await main(['review', 'replies', ...common(), '--from', file('replies.json', { l1: 'old text' })])).toBe(0);
+    write(rec({ round: 3, at: '2026-12-20T11:00:00.000Z', findings: [low()] }));
+    expect(await reviewAnswers([...common(), '--pr', '7'], client(new Gh([])))).toBe(0);
+    expect(read().findings[0]).toMatchObject({ id: 'l1', status: 'open' });
+    expect(read().green).toBe(false);
+  });
+  it('a reply left over from before the latest record does not close its low', async () => {
+    write(rec({ round: 3, at: '2026-12-20T11:00:00.000Z' }));
+    writeReplies(R);
+    expect(await reviewAnswers([...common(), '--pr', '7'], client(new Gh([])))).toBe(0);
+    expect(read().findings[0]).toMatchObject({ status: 'open' });
+  });
+  it('review answers records when the low was closed (closedAt), later than the reply', async () => {
+    write(rec());
+    writeReplies(R);
+    const before = Date.now();
+    expect(await reviewAnswers([...common(), '--pr', '7'], client(new Gh([])))).toBe(0);
+    const at = read().findings[0]!.closedAt!;
+    expect(Date.parse(at)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(at)).toBeGreaterThan(Date.parse(R['l1']!.at));
+  });
+  it('review record says which entries it put aside, once, on stderr', async () => {
+    write(rec({ findings: [low({ status: 'accepted', closedRound: 1, closedBy: 'reply' })], green: true }));
+    writeReplies(R);
+    expect(await main(['review', 'record', ...common(), '--findings', file('findings.json', [{ id: 'l1', severity: 'high', file: 'src/a.ts', line: 11, title: 'Rename tmp', body: 'again', status: 'open' }]),
+      '--e2e', file('e2e.json', { passed: 0, failed: 0 }), '--diff', file('diff', DIFF), '--changed-files', file('changed', 'src/a.ts\n'), '--code', 'b'.repeat(64)])).toBe(0);
+    const err = (process.stderr.write as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((x) => String(x[0])).join('');
+    expect(err.split('put aside (closed by a person or a reply, cannot be reopened): l1\n').length - 1).toBe(1);
+  });
 });
