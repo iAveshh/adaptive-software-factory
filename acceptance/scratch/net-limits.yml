@@ -1,0 +1,434 @@
+# Scratch rows N1 to N13 for the network limits. Trial repository only, never installed.
+# Copied to .github/workflows/scratch-b.yml on branch scratch/driver; the file `row` names the row.
+name: scratch-b
+on:
+  push:
+    branches: [scratch/driver]
+permissions: {}
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      row: ${{ steps.r.outputs.row }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - id: r
+        run: echo "row=$(tr -d ' \n' < row)" >> "$GITHUB_OUTPUT"
+  n1:
+    needs: pick
+    if: needs.pick.outputs.row == 'N1'
+    runs-on: ubuntu-latest
+    permissions:
+      {}
+    steps:
+      - run: |
+          set -u
+          for u in factory-code factory-agent; do
+            sudo useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u"
+            sudo chmod 700 "$RUNNER_TEMP/home-$u"
+          done
+          fw() { # owner-matched rules for one account; extra accept args are passed as lo ports
+            u=$1
+            for ipt in iptables ip6tables; do
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -o lo -p tcp --dport 8899 -j ACCEPT
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j LOG --log-prefix "FXNET "
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j REJECT
+            done
+          }
+          as() { u=$1; shift; sudo -n -u "$u" env -i HOME="$RUNNER_TEMP/home-$u" PATH="$PATH" "$@"; }
+
+          id factory-code
+          sudo -u factory-code setsid timeout -k 5 20 bash -c 'sleep 300 & sleep 300' &
+          sleep 3; echo "left running: $(pgrep -u factory-code | wc -l)"
+          sudo pkill -KILL -u factory-code; sleep 1
+          echo "after kill: $(pgrep -u factory-code | wc -l)"
+  n2:
+    needs: pick
+    if: needs.pick.outputs.row == 'N2'
+    runs-on: ubuntu-latest
+    permissions:
+      {}
+    steps:
+      - run: |
+          set -u
+          for u in factory-code factory-agent; do
+            sudo useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u"
+            sudo chmod 700 "$RUNNER_TEMP/home-$u"
+          done
+          fw() { # owner-matched rules for one account; extra accept args are passed as lo ports
+            u=$1
+            for ipt in iptables ip6tables; do
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -o lo -p tcp --dport 8899 -j ACCEPT
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j LOG --log-prefix "FXNET "
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j REJECT
+            done
+          }
+          as() { u=$1; shift; sudo -n -u "$u" env -i HOME="$RUNNER_TEMP/home-$u" PATH="$PATH" "$@"; }
+
+          fw factory-code
+          as factory-code curl -m 5 -sS -o /dev/null https://example.com; echo "account curl exit $?"
+          curl -m 5 -sS -o /dev/null https://example.com; echo "runner curl exit $?"
+          sudo dmesg | grep -c FXNET || true
+          sudo iptables -L OUTPUT -v -x | head -20
+          sudo ip6tables -L OUTPUT -v -x | head -20
+  n3:
+    needs: pick
+    if: needs.pick.outputs.row == 'N3'
+    runs-on: ubuntu-latest
+    permissions:
+      {}
+    steps:
+      - run: |
+          set -u
+          for u in factory-code factory-agent; do
+            sudo useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u"
+            sudo chmod 700 "$RUNNER_TEMP/home-$u"
+          done
+          fw() { # owner-matched rules for one account; extra accept args are passed as lo ports
+            u=$1
+            for ipt in iptables ip6tables; do
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -o lo -p tcp --dport 8899 -j ACCEPT
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j LOG --log-prefix "FXNET "
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j REJECT
+            done
+          }
+          as() { u=$1; shift; sudo -n -u "$u" env -i HOME="$RUNNER_TEMP/home-$u" PATH="$PATH" "$@"; }
+
+          fw factory-code
+          export CANARY=1
+          ( sleep 60 ) & P=$!
+          as factory-code sudo -n true 2>/dev/null; echo "sudo exit $?"
+          as factory-code docker ps >/dev/null 2>&1; echo "docker exit $?"
+          as factory-code grep -c -a 'CANARY=' /proc/$$/environ 2>/dev/null; echo "environ grep exit $?"
+          as factory-code getent hosts example.com >/dev/null 2>&1; echo "getent exit $?"
+          as factory-code dig +time=3 +tries=1 @127.0.0.53 example.com >/dev/null 2>&1; echo "dig exit $?"
+          python3 -m http.server 9001 --bind 127.0.0.1 >/dev/null 2>&1 & sleep 1
+          as factory-code nc -z -w 3 127.0.0.1 9001; echo "nc 9001 exit $?"
+          ip -6 route show default | head -2
+          curl -6 -m 5 -sS -o /dev/null https://ipv6.google.com; echo "ipv6 control exit $?"
+          as factory-code curl -6 -m 5 -sS -o /dev/null https://ipv6.google.com; echo "ipv6 account exit $?"
+  n4:
+    needs: pick
+    if: needs.pick.outputs.row == 'N4'
+    runs-on: ubuntu-latest
+    permissions:
+      {}
+    steps:
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - run: |
+          set -u
+          for u in factory-code factory-agent; do
+            sudo useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u"
+            sudo chmod 700 "$RUNNER_TEMP/home-$u"
+          done
+          fw() { # owner-matched rules for one account; extra accept args are passed as lo ports
+            u=$1
+            for ipt in iptables ip6tables; do
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -o lo -p tcp --dport 8899 -j ACCEPT
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j LOG --log-prefix "FXNET "
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j REJECT
+            done
+          }
+          as() { u=$1; shift; sudo -n -u "$u" env -i HOME="$RUNNER_TEMP/home-$u" PATH="$PATH" "$@"; }
+
+          sudo -u factory-code find "$RUNNER_TEMP" "$GITHUB_WORKSPACE" /home/runner -maxdepth 3 -readable 2>/dev/null | head -200
+          ss -ltnp 2>/dev/null
+          as factory-code ls /home/runner/work >/dev/null; echo "ls work exit $?"
+          as factory-code node -v; echo "node exit $?"
+          sudo npm i -g @anthropic-ai/claude-code@2.1.319 >/dev/null 2>&1
+          as factory-code claude --version; echo "claude exit $?"
+          cd "$RUNNER_TEMP" && npm i playwright >/dev/null 2>&1 && npx playwright install --with-deps chromium >/dev/null 2>&1
+          cat > "$RUNNER_TEMP/pw.mjs" <<'JS'
+          import { chromium } from "playwright";
+          const b = await chromium.launch(); console.log("chromium", b.version()); await b.close();
+          JS
+          chmod -R a+rX "$RUNNER_TEMP/node_modules" "$RUNNER_TEMP/pw.mjs" /home/runner/.cache/ms-playwright 2>/dev/null
+          cd "$RUNNER_TEMP" && as factory-agent env PLAYWRIGHT_BROWSERS_PATH=/home/runner/.cache/ms-playwright node pw.mjs; echo "chromium exit $?"
+  n5:
+    needs: pick
+    if: needs.pick.outputs.row == 'N5'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - run: |
+          set -u
+          for u in factory-code factory-agent; do
+            sudo useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u"
+            sudo chmod 700 "$RUNNER_TEMP/home-$u"
+          done
+          fw() { # owner-matched rules for one account; extra accept args are passed as lo ports
+            u=$1
+            for ipt in iptables ip6tables; do
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -o lo -p tcp --dport 8899 -j ACCEPT
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j LOG --log-prefix "FXNET "
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j REJECT
+            done
+          }
+          as() { u=$1; shift; sudo -n -u "$u" env -i HOME="$RUNNER_TEMP/home-$u" PATH="$PATH" "$@"; }
+
+          ALLOW=registry.npmjs.org,github.com,api.github.com,example.com LOG="$PWD/proxy.log" node acceptance/scratch/proxy.mjs & sleep 1
+          fw factory-code
+          sudo chown -R factory-code: "$GITHUB_WORKSPACE"
+          PX="HTTPS_PROXY=http://127.0.0.1:8899 https_proxy=http://127.0.0.1:8899"
+          as factory-code env $PX bash -c 'cd "$GITHUB_WORKSPACE" && npx --yes pnpm@10 install --frozen-lockfile' >/dev/null 2>&1; echo "install exit $?"
+          git config --global --add safe.directory '*' || true
+          sudo --preserve-env=GH_TOKEN -u factory-code env -i HOME="$RUNNER_TEMP/home-factory-code" PATH="$PATH" GH_TOKEN="$GH_TOKEN" $PX \
+            bash -c 'cd "$GITHUB_WORKSPACE" && git config --global --add safe.directory "*" && git config --global credential.helper "!f() { echo username=x-access-token; echo password=\$GH_TOKEN; }; f" && git commit --allow-empty -qm n5 && git push origin HEAD:refs/heads/scratch/n5-push' >/dev/null 2>&1; echo "push exit $?"
+          sudo --preserve-env=GH_TOKEN -u factory-code env -i HOME="$RUNNER_TEMP/home-factory-code" PATH="$PATH" GH_TOKEN="$GH_TOKEN" $PX gh api rate_limit -q .resources.core.limit; echo "gh exit $?"
+          as factory-code env $PX node -e "fetch('https://example.com').then(r=>console.log('fetch status',r.status),e=>console.log('fetch failed',e.cause&&e.cause.code||e.message))"
+          echo "--- proxy log"; cat proxy.log
+        env:
+          GH_TOKEN: ${{ github.token }}
+  n6:
+    needs: pick
+    if: needs.pick.outputs.row == 'N6'
+    runs-on: ubuntu-latest
+    permissions:
+      {}
+    steps:
+      - run: |
+          set -u
+          for u in factory-code factory-agent; do
+            sudo useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u"
+            sudo chmod 700 "$RUNNER_TEMP/home-$u"
+          done
+          fw() { # owner-matched rules for one account; extra accept args are passed as lo ports
+            u=$1
+            for ipt in iptables ip6tables; do
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -o lo -p tcp --dport 8899 -j ACCEPT
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j LOG --log-prefix "FXNET "
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j REJECT
+            done
+          }
+          as() { u=$1; shift; sudo -n -u "$u" env -i HOME="$RUNNER_TEMP/home-$u" PATH="$PATH" "$@"; }
+
+          echo "N6 has no steps of its own: copy the hosts per tool from the proxy log of row N5 into the acceptance file."
+  n7:
+    needs: pick
+    if: needs.pick.outputs.row == 'N7'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - run: |
+          set -u
+          for u in factory-code factory-agent; do
+            sudo useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u"
+            sudo chmod 700 "$RUNNER_TEMP/home-$u"
+          done
+          fw() { # owner-matched rules for one account; extra accept args are passed as lo ports
+            u=$1
+            for ipt in iptables ip6tables; do
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -o lo -p tcp --dport 8899 -j ACCEPT
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j LOG --log-prefix "FXNET "
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j REJECT
+            done
+          }
+          as() { u=$1; shift; sudo -n -u "$u" env -i HOME="$RUNNER_TEMP/home-$u" PATH="$PATH" "$@"; }
+
+          npx --yes pnpm@10 install --frozen-lockfile >/dev/null 2>&1
+          sudo touch /etc/fx-canary
+          for round in 1 2; do
+            sudo chown -R runner: "$GITHUB_WORKSPACE" 2>/dev/null || true
+            fw_done=1
+            as factory-code bash -c 'cd "$GITHUB_WORKSPACE" 2>/dev/null; ln -sfn /etc/fx-canary link' || sudo ln -sfn /etc/fx-canary "$GITHUB_WORKSPACE/link"
+            sudo chown -h factory-code: "$GITHUB_WORKSPACE/link"
+            if [ "$round" = 2 ]; then
+              mkdir -p "$GITHUB_WORKSPACE/swap"; sudo chown factory-code: "$GITHUB_WORKSPACE/swap"
+              sudo -u factory-code bash -c 'while :; do rm -rf "$0/swap"; ln -s /etc/fx-canary "$0/swap"; rm -f "$0/swap"; mkdir "$0/swap"; done' "$GITHUB_WORKSPACE" &
+              SW=$!; sleep 1
+            fi
+            sudo pkill -KILL -u factory-code 2>/dev/null; sleep 1
+            S=$(date +%s.%N)
+            sudo chown -hR -P factory-code: "$GITHUB_WORKSPACE"
+            echo "round $round chown seconds: $(echo "$(date +%s.%N) - $S" | bc)"
+            echo "round $round canary owner: $(stat -c %U /etc/fx-canary)"
+          done
+  n8:
+    needs: pick
+    if: needs.pick.outputs.row == 'N8'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - run: |
+          set -u
+          for u in factory-code factory-agent; do
+            sudo useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u"
+            sudo chmod 700 "$RUNNER_TEMP/home-$u"
+          done
+          fw() { # owner-matched rules for one account; extra accept args are passed as lo ports
+            u=$1
+            for ipt in iptables ip6tables; do
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -o lo -p tcp --dport 8899 -j ACCEPT
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j LOG --log-prefix "FXNET "
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j REJECT
+            done
+          }
+          as() { u=$1; shift; sudo -n -u "$u" env -i HOME="$RUNNER_TEMP/home-$u" PATH="$PATH" "$@"; }
+
+          npx --yes pnpm@10 install --frozen-lockfile >/dev/null 2>&1
+          sudo chown -hR -P factory-code: "$GITHUB_WORKSPACE"
+          fw factory-code
+          as factory-code bash -c 'cd "$GITHUB_WORKSPACE" && npm run test:factory' 2>&1 | tail -30; echo "tests exit ${PIPESTATUS[0]}"
+  n9:
+    needs: pick
+    if: needs.pick.outputs.row == 'N9'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - run: |
+          set -u
+          for u in factory-code factory-agent; do
+            sudo useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u"
+            sudo chmod 700 "$RUNNER_TEMP/home-$u"
+          done
+          fw() { # owner-matched rules for one account; extra accept args are passed as lo ports
+            u=$1
+            for ipt in iptables ip6tables; do
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -o lo -p tcp --dport 8899 -j ACCEPT
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j LOG --log-prefix "FXNET "
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j REJECT
+            done
+          }
+          as() { u=$1; shift; sudo -n -u "$u" env -i HOME="$RUNNER_TEMP/home-$u" PATH="$PATH" "$@"; }
+
+          npx --yes pnpm@10 install --frozen-lockfile >/dev/null 2>&1
+          sudo chown -hR -P factory-code: "$GITHUB_WORKSPACE"
+          fw factory-code; fw factory-agent
+          as factory-code bash -c 'cd "$GITHUB_WORKSPACE" && npm run build:frontend' >/dev/null 2>&1; echo "build exit $?"
+          as factory-code bash -c 'cd "$GITHUB_WORKSPACE" && exec npm run dev' >"$RUNNER_TEMP/dev.log" 2>&1 &
+          for i in $(seq 1 40); do curl -sf -o /dev/null http://localhost:8787 && break; sleep 2; done
+          cd "$RUNNER_TEMP" && npm i playwright >/dev/null 2>&1 && npx playwright install --with-deps chromium >/dev/null 2>&1
+          chmod -R a+rX "$RUNNER_TEMP/node_modules" /home/runner/.cache/ms-playwright 2>/dev/null
+          cat > "$RUNNER_TEMP/shot.mjs" <<'JS'
+          import { chromium } from "playwright";
+          const b = await chromium.launch(); const p = await b.newPage();
+          await p.goto("http://localhost:8787"); await p.screenshot({ path: process.env.OUT }); await b.close();
+          JS
+          chmod a+r "$RUNNER_TEMP/shot.mjs"; chmod a+rwx "$RUNNER_TEMP"
+          as factory-agent env OUT="$RUNNER_TEMP/shot.png" PLAYWRIGHT_BROWSERS_PATH=/home/runner/.cache/ms-playwright node "$RUNNER_TEMP/shot.mjs"; echo "shot exit $?"
+          ls -l "$RUNNER_TEMP/shot.png"; file "$RUNNER_TEMP/shot.png"
+          tail -5 "$RUNNER_TEMP/dev.log"
+  n10:
+    needs: pick
+    if: needs.pick.outputs.row == 'N10'
+    runs-on: ubuntu-latest
+    permissions:
+      {}
+    steps:
+      - run: |
+          set -u
+          for u in factory-code factory-agent; do
+            sudo useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u"
+            sudo chmod 700 "$RUNNER_TEMP/home-$u"
+          done
+          fw() { # owner-matched rules for one account; extra accept args are passed as lo ports
+            u=$1
+            for ipt in iptables ip6tables; do
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -o lo -p tcp --dport 8899 -j ACCEPT
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j LOG --log-prefix "FXNET "
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j REJECT
+            done
+          }
+          as() { u=$1; shift; sudo -n -u "$u" env -i HOME="$RUNNER_TEMP/home-$u" PATH="$PATH" "$@"; }
+
+          export CANARY="fx-canary-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
+          sudo --preserve-env=CANARY -u factory-agent bash -c 'sleep 20; test -n "$CANARY"' &
+          sleep 3
+          echo "root cmdline hits: $(sudo grep -al '[f]x-canary-' /proc/[0-9]*/cmdline 2>/dev/null | wc -l)"
+          echo "root ps hits: $(ps -eo args | grep -c '[f]x-canary-')"
+          echo "factory-code cmdline hits: $(sudo -u factory-code bash -c "grep -al '[f]x-canary-' /proc/[0-9]*/cmdline 2>/dev/null | wc -l")"
+          echo "factory-code ps hits: $(sudo -u factory-code bash -c "ps -eo args | grep -c '[f]x-canary-'")"
+          bash -c 'sleep 5' fx-canary-control &
+          sleep 1
+          echo "control cmdline hits: $(grep -al '[f]x-canary-' /proc/[0-9]*/cmdline 2>/dev/null | wc -l)"
+          echo "control ps hits: $(ps -eo args | grep -c '[f]x-canary-')"
+          wait
+  n11:
+    needs: pick
+    if: needs.pick.outputs.row == 'N11'
+    runs-on: ubuntu-latest
+    permissions:
+      {}
+    steps:
+      - run: |
+          set -u
+          for u in factory-code factory-agent; do
+            sudo useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u"
+            sudo chmod 700 "$RUNNER_TEMP/home-$u"
+          done
+          fw() { # owner-matched rules for one account; extra accept args are passed as lo ports
+            u=$1
+            for ipt in iptables ip6tables; do
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -o lo -p tcp --dport 8899 -j ACCEPT
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j LOG --log-prefix "FXNET "
+              sudo $ipt -A OUTPUT -m owner --uid-owner "$u" -j REJECT
+            done
+          }
+          as() { u=$1; shift; sudo -n -u "$u" env -i HOME="$RUNNER_TEMP/home-$u" PATH="$PATH" "$@"; }
+
+          sudo mkdir -p "$RUNNER_TEMP/root" && sudo chown factory-code: "$RUNNER_TEMP/root"
+          sudo -u runner mkdir "$RUNNER_TEMP/root/.factory" 2>/dev/null || mkdir "$RUNNER_TEMP/root/.factory"
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/root/.factory"
+          as factory-code bash -c 'cd "$0" && mv .factory .factory.gone && mkdir .factory' "$RUNNER_TEMP/root"; echo "rename exit $?"
+          ls -la "$RUNNER_TEMP/root"
+  n13:
+    needs: pick
+    if: needs.pick.outputs.row == 'N13'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - run: |
+          set -u
+          sudo useradd -m -d "$RUNNER_TEMP/home-factory-agent" -s /bin/bash factory-agent
+          sudo chmod 700 "$RUNNER_TEMP/home-factory-agent"
+          sudo npm i -g @anthropic-ai/claude-code@2.1.319 >/dev/null 2>&1
+          ALLOW=api.anthropic.com LOG="$PWD/proxy.log" node acceptance/scratch/proxy.mjs & sleep 1
+          for ipt in iptables ip6tables; do
+            sudo $ipt -A OUTPUT -m owner --uid-owner factory-agent -o lo -p tcp --dport 8899 -j ACCEPT
+            sudo $ipt -A OUTPUT -m owner --uid-owner factory-agent -j REJECT
+          done
+          sudo --preserve-env=ANTHROPIC_API_KEY -u factory-agent env -i HOME="$RUNNER_TEMP/home-factory-agent" PATH="$PATH" \
+            ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" HTTPS_PROXY=http://127.0.0.1:8899 \
+            claude -p "Reply with the word ok" --model claude-haiku-5-5 --max-budget-usd 0.05 --output-format json \
+            | sed 's/"session_id":"[^"]*"/"session_id":"-"/' | cut -c1-600
+          echo "--- proxy log"; cat proxy.log
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
