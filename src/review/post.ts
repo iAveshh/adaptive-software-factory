@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { sliceSafe, unmention } from '../cli/pr-body.js';
 import { approverCheck, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
-import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, type Finding, type Severity } from './findings.js';
+import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 import { answeredIds, emptyPosted, reviewerOwed, type Decisions, type PostedIds, type Replies, type ReviewRecord } from './records.js';
 
@@ -55,12 +55,25 @@ const CELL_CAP = 300;
 const MAX_ROWS = 50;
 
 /**
+ * The factory's own line under a posted decision that says how to answer it, by where it is posted: a thread (inline or
+ * file-level comment: any reply there by a person with write access is the answer, see `answersFrom`) or an issue
+ * comment (answered by `/decide <id> <answer>`). Trusted text; the id is a plain token (ID_RE).
+ */
+export function howToAnswer(id: string, form: 'thread' | 'issue'): string {
+  return form === 'thread'
+    ? `To answer, reply in this thread with only your answer: the latest reply here by a person with write access is recorded as the answer of \`${id}\`, a question back included.`
+    : `Answer with a comment starting \`/decide ${id} \` followed by your answer.`;
+}
+
+/**
  * The text of one finding: tag and title, body, its evidence (or `No evidence given.` on an open high or medium of
  * the reviewer without any), a suggestion block when given, and its hidden marker. A suggestion that cannot be
  * fenced safely is posted as plain quoted text, cleaned like any finding text. `cut`: the body, evidence and
- * suggestion are left out (CUT_TEXT instead).
+ * suggestion are left out (CUT_TEXT instead). `thread`: the text opens a thread (inline or file-level comment), so a
+ * decision gets the trusted "how to answer" line before its marker; the first line (tag and title), which thread
+ * matching reads, is unchanged, and a comment posted without the line still matches (its recorded body hash).
  */
-export function findingText(f: Finding, cut = false): string {
+export function findingText(f: Finding, cut = false, thread = false): string {
   let s = `${TAG[f.severity]} · ${f.title}\n\n${cut ? CUT_TEXT : f.body}`;
   if (!cut) {
     const evidence = f.evidence === undefined ? '' : clean(f.evidence, FINDING_EVIDENCE_CAP, []);
@@ -68,14 +81,17 @@ export function findingText(f: Finding, cut = false): string {
     else if (f.status === 'open' && (f.severity === 'high' || f.severity === 'medium') && !TRUSTED_FINDING_IDS.includes(f.id)) s += '\n\nNo evidence given.';
   }
   if (f.suggestion !== undefined && !cut) {
-    if (fenceable(f.suggestion)) {
-      const fc = fence(f.suggestion);
-      s += `\n\n${fc}suggestion\n${f.suggestion}\n${fc}`;
+    // Made visible again (a record file is not trusted twice): the block shows exactly what a click commits.
+    const code = visibleCode(f.suggestion);
+    if (fenceable(code)) {
+      const fc = fence(code);
+      s += `\n\n${fc}suggestion\n${code}\n${fc}`;
     } else {
-      const quoted = clean(f.suggestion, Number.MAX_SAFE_INTEGER, []).split('\n').map((l) => `> ${l}`).join('\n');
+      const quoted = clean(code, Number.MAX_SAFE_INTEGER, []).split('\n').map((l) => `> ${l}`).join('\n');
       s += `\n\nSuggested change (not a suggestion block: it holds an HTML comment):\n\n${quoted}`;
     }
   }
+  if (thread && f.severity === 'decision') s += `\n\n${howToAnswer(f.id, 'thread')}`;
   return `${s}\n\n${findingMarker(f.id)}`;
 }
 
@@ -168,7 +184,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
     }
   }
   const body = capped(head, entries, [roundMarker(rec.round)], '\n\n');
-  const comments = inline ? toPost.map((f) => ({ path: f.file, line: f.line!, side: 'RIGHT' as const, body: findingText(f) })) : [];
+  const comments = inline ? toPost.map((f) => ({ path: f.file, line: f.line!, side: 'RIGHT' as const, body: findingText(f, false, true) })) : [];
   return { event: 'COMMENT', body, comments };
 }
 
@@ -295,7 +311,7 @@ const lineless = (rec: ReviewRecord): Finding[] => rec.bodyOnly.filter((f) => f.
 
 /** The issue comment of a decision that cannot be anchored to a file: its text, where it is, the answer form, its marker. */
 export function decisionIssueText(f: Finding): string {
-  return `${TAG[f.severity]} · ${f.title}\n\n${f.body}\n\nOn: ${shownPath(f.file)}\n\nAnswer with a comment starting \`/decide ${f.id} \` followed by your answer.\n\n${findingMarker(f.id)}`;
+  return `${TAG[f.severity]} · ${f.title}\n\n${f.body}\n\nOn: ${shownPath(f.file)}\n\n${howToAnswer(f.id, 'issue')}\n\n${findingMarker(f.id)}`;
 }
 
 /**
@@ -423,7 +439,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   for (const f of lineless(rec)) {
     if (visible.has(f.id) || posts.has(f.id)) continue;
     if (f.file !== PR_DESCRIPTION) {
-      const body = findingText(f);
+      const body = findingText(f, false, true);
       let id: number | undefined;
       try {
         id = await gh.createFileComment(pr, { commitId: await commit(), path: f.file, body });

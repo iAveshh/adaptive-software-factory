@@ -94,9 +94,24 @@ function readEntry(item: unknown): RawFinding | null {
   return r;
 }
 
-/** Untrusted agent text made safe to post: secrets scrubbed, no links, closing keywords, mentions or HTML, capped. */
+/**
+ * Bidi controls (U+202A-U+202E, U+2066-U+2069, U+200E, U+200F, U+061C) and zero-width or invisible characters
+ * (U+200B-U+200D, U+2060, U+FEFF): they can make posted text, or a suggestion a person commits with one click, read
+ * differently from what it is. Removing U+200D also splits emoji ZWJ sequences (a family emoji shows as its members),
+ * which is accepted in review text.
+ */
+const INVISIBLE_RE = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\u200b-\u200d\u2060\ufeff]/g;
+
+/** `s` without bidi controls and zero-width or invisible characters (INVISIBLE_RE). */
+export const stripInvisible = (s: string): string => s.replace(INVISIBLE_RE, '');
+
+/**
+ * Untrusted agent text made safe to post: invisible and direction characters removed, secrets scrubbed, no links,
+ * closing keywords, mentions or HTML, capped. The removal comes first, so the zero-width spaces the defang inserts stay;
+ * cleaning text that was already cleaned (record time, then post time) removes them and defangs again to the same text.
+ */
 export function clean(s: string, cap: number, secrets: string[]): string {
-  return sliceSafe(unmention(defang(scrubSecrets(s, secrets))), cap);
+  return sliceSafe(unmention(defang(scrubSecrets(stripInvisible(s), secrets))), cap);
 }
 
 /** One line: control characters and line breaks become spaces, runs of white space one space, trimmed. */
@@ -104,12 +119,23 @@ export function oneLine(s: string): string {
   return s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+/** Longest run of spaces or tabs kept inside a suggestion line: a longer run could push code out of view. */
+const SUGGESTION_RUN_CAP = 200;
+
 /**
- * A suggestion is posted inside a fence, where nothing links, mentions or renders as HTML: only secrets are scrubbed
- * and the text capped, so "Commit suggestion" commits exactly the suggested code.
+ * Suggested code as it may be shown and committed: no invisible or direction characters (stripInvisible), and every run
+ * of more than SUGGESTION_RUN_CAP spaces or tabs cut to its first SUGGESTION_RUN_CAP characters.
+ */
+export function visibleCode(s: string): string {
+  return stripInvisible(s).replace(new RegExp(`[ \\t]{${SUGGESTION_RUN_CAP + 1},}`, 'g'), (m) => m.slice(0, SUGGESTION_RUN_CAP));
+}
+
+/**
+ * A suggestion is posted inside a fence, where nothing links, mentions or renders as HTML: it is made visible
+ * (visibleCode), secrets are scrubbed and the text capped, so "Commit suggestion" commits exactly the code shown.
  */
 export function cleanSuggestion(s: string, secrets: string[]): string {
-  return sliceSafe(scrubSecrets(s, secrets), CAPS.suggestion);
+  return sliceSafe(scrubSecrets(visibleCode(s), secrets), CAPS.suggestion);
 }
 
 /** Longest shown part of a path a finding named outside the change. */
@@ -161,16 +187,16 @@ function trustedStatus(r: { id: string; severity: Severity; status: Finding['sta
  * the more severe of the two (never lowered), its `outside` the previous one's, and a line it sends is kept only when it
  * names the same file; sent with no line, it keeps the recorded line when it names the same file or no file. Sent with
  * an empty or missing body, it keeps the recorded body. A new finding moved to the PR description from a file outside
- * the change gets `outside: true`. A carried decision whose id is in `answered` (a recorded answer) that stays a
- * decision also keeps its previous body, evidence and suggestion.
+ * the change gets `outside: true`. A carried decision that stays a decision also keeps its previous body, evidence and
+ * suggestion, answered or not: the question under a thread already posted never changes, so an answer always belongs to
+ * the text the person saw. A reviewer that wants to ask something else raises a new id. A carried finding of another
+ * severity that becomes a decision, and a decision raised to high, take the new text.
  */
 export function validateFindings(
   raw: unknown,
   ctx: {
     changedFiles: string[]; hunks: Record<string, [number, number][]>; secrets?: string[];
     previous?: Finding[]; replies?: ReadonlySet<string>; codeChanged?: boolean;
-    /** Ids of previous decisions with a recorded answer (see `answeredIds`): their body is held. */
-    answered?: ReadonlySet<string>;
   },
 ): { findings: Finding[]; bodyOnly: Finding[]; dropped: number } {
   const list: unknown[] = Array.isArray(raw)
@@ -183,7 +209,6 @@ export function validateFindings(
   const previousById = new Map((ctx.previous ?? []).map((f) => [f.id, f]));
   const codeChanged = ctx.codeChanged === true;
   const replies = ctx.replies ?? new Set<string>();
-  const answered = ctx.answered ?? new Set<string>();
   let dropped = 0;
   // Read each entry; put aside the ids trusted code computes; drop a repeated id.
   const ids = new Set<string>();
@@ -228,11 +253,12 @@ export function validateFindings(
     const line = was !== undefined
       ? r.line !== undefined ? (r.file === was.file ? r.line : undefined) : r.file === was.file || r.noFile === true ? was.line : undefined
       : outside ? undefined : r.line;
-    // A carried decision a person answered keeps the body they saw (and its evidence and suggestion), so the answer
-    // stays with its question. Any other carried entry sent with no body keeps the recorded one, so a reviewer that
-    // lists only id, severity, file and title does not wipe the text the builder reads (and an outside finding's
-    // recorded body already starts with its path).
-    const heldBody = was !== undefined && was.severity === 'decision' && severity === 'decision' && answered.has(r.id);
+    // A carried decision keeps the body that was posted (and its evidence and suggestion), answered or not: its thread
+    // is not posted again, so a new text would never be seen and an answer would be recorded against a question the
+    // person did not read (audit 2 PO1). Any other carried entry sent with no body keeps the recorded one, so a
+    // reviewer that lists only id, severity, file and title does not wipe the text the builder reads (and an outside
+    // finding's recorded body already starts with its path).
+    const heldBody = was !== undefined && was.severity === 'decision' && severity === 'decision';
     const keepBody = was !== undefined && (heldBody || r.body.trim() === '');
     const f: Finding = {
       id: r.id,
@@ -247,7 +273,11 @@ export function validateFindings(
     if (heldBody) {
       if (was.suggestion !== undefined) f.suggestion = was.suggestion;
       if (was.evidence !== undefined) f.evidence = was.evidence;
-    } else if (r.suggestion !== undefined) f.suggestion = cleanSuggestion(r.suggestion, secrets);
+    } else if (r.suggestion !== undefined) {
+      // A suggestion of only invisible characters is no suggestion (an empty block would delete the line).
+      const suggestion = cleanSuggestion(r.suggestion, secrets);
+      if (suggestion.trim() !== '') f.suggestion = suggestion;
+    }
     if (!heldBody && r.evidence !== undefined) {
       const evidence = clean(r.evidence, CAPS.evidence, secrets);
       if (evidence.trim() !== '') f.evidence = evidence;

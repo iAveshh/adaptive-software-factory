@@ -496,6 +496,47 @@ describe('readDecisionAnswers', () => {
   });
 });
 
+describe('a decision thread says how to answer (audit 2 PO2a)', () => {
+  const decision = f({ id: 'd1', severity: 'decision', title: 'Which API?', body: 'v1 or v2?' });
+  const HINT = 'To answer, reply in this thread with only your answer: the latest reply here by a person with write access is recorded as the answer of `d1`, a question back included.';
+
+  it('an inline and a file-level decision comment carry the trusted line; its first line and marker stay as before', async () => {
+    const gh = new FakePr();
+    await post(gh, 7, record({ findings: [decision, f()] }), {});
+    const [dc, hc] = gh.reviewsPosted[0]!.comments;
+    expect(dc!.body).toContain(HINT);
+    expect(dc!.body.split('\n', 1)[0]).toBe('**◆ DECISION NEEDED** · Which API?');
+    expect(dc!.body.endsWith('<!-- factory:finding d1 -->')).toBe(true);
+    // Only decision threads: a high says nothing about answering, nor does the review body.
+    expect(hc!.body).not.toContain('To answer');
+    const gh2 = new FakePr();
+    await post(gh2, 7, record({ findings: [], bodyOnly: [{ ...decision, line: undefined }] }), {});
+    expect(gh2.fileComments[0]!.body).toContain(HINT);
+    expect(gh2.reviewsPosted[0]!.body).not.toContain('To answer');
+    // The issue-comment form keeps its own /decide line.
+    const gh3 = new FakePr();
+    await post(gh3, 7, record({ findings: [], bodyOnly: [{ ...decision, file: 'PR description', line: undefined }] }), {});
+    const issue = gh3.issue.find((c) => c.body.includes('<!-- factory:finding d1 -->'))!;
+    expect(issue.body).toContain('Answer with a comment starting `/decide d1 ` followed by your answer.');
+    expect(issue.body).not.toContain('reply in this thread');
+  });
+
+  it('a decision comment posted before this line existed is still its thread: not posted again, its reply still the answer', async () => {
+    const gh = new FakePr();
+    const old = '**◆ DECISION NEEDED** · Which API?\n\nv1 or v2?\n\n<!-- factory:finding d1 -->';
+    const rid = 50;
+    gh.reviewList.push({ id: rid, login: BOT, body: 'AI review · round 1\n\n<!-- factory:ai-review-round 1 -->' });
+    gh.log.review(rid, gh.reviewList[0]!.body, [old]);
+    const root = gh.addRoot(BOT, 'src/a.ts', 11, old, rid);
+    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    const r = await post(gh, 7, record({ round: 2, findings: [decision] }), {});
+    expect(r.posted).toBe(true);
+    expect(gh.reviewsPosted.at(-1)!.comments).toHaveLength(0);
+    expect(gh.issue.filter((c) => c.body.includes('<!-- factory:finding d1 -->'))).toHaveLength(0);
+    expect(r.answers).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
+  });
+});
+
 describe('decisions without a line', () => {
   it('posts a decision on a changed file as a file-level comment, once, answered by a thread reply', async () => {
     const gh = new FakePr();
@@ -707,6 +748,15 @@ describe('suggestions are posted as code', () => {
     const code = 'const x: Array<string> = fixes(@Inject() y, "#1 closes");';
     const p = reviewPayload(record({ findings: [f({ suggestion: code })] }), SHA);
     expect(p.comments[0]!.body).toContain(`\n\`\`\`suggestion\n${code}\n\`\`\``);
+  });
+
+  it('a suggestion from a record that still holds direction or zero-width characters is posted without them (audit 2 PO6)', () => {
+    const text = reviewPayload(record({ findings: [f({ suggestion: `a\u202e\u200bb();${' '.repeat(300)}c();` })] }), SHA).comments[0]!.body;
+    expect(text).toContain(`\`\`\`suggestion\nab();${' '.repeat(200)}c();\n\`\`\``);
+    expect(/[\u202e\u200b]/.test(text)).toBe(false);
+    // Evidence is cleaned again when posted: still defanged, and its direction characters removed.
+    const ev = reviewPayload(record({ findings: [f({ evidence: 'see @\u200bbob \u2066x' })] }), SHA).comments[0]!.body;
+    expect(ev).toContain('Evidence: see @\u200bbob x');
   });
 
   it('posts a suggestion holding an HTML comment as cleaned, quoted text, never as a suggestion block', () => {

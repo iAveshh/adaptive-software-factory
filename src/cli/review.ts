@@ -151,7 +151,6 @@ export async function reviewRecord(argv: string[]): Promise<number> {
     changedFiles, hunks, secrets, previous,
     replies: new Set(Object.keys(replies(folder))),
     codeChanged: prev === null || prev.codeSig !== codeSig,
-    answered: answeredIds(recordedAnswers, previous),
   });
   // Only validateFindings' own drops count: an entry the reviewer copied forward with a factory-computed id is not one.
   const dropped = v0.dropped;

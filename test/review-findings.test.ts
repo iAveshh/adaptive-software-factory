@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyDroppedFinding, counts, fingerprint, hunksFromDiff, isGreen, MAX_FINDINGS, noProgress, validateFindings, type Finding,
+  applyDroppedFinding, clean, cleanSuggestion, counts, fingerprint, hunksFromDiff, isGreen, MAX_FINDINGS, noProgress, validateFindings, type Finding,
 } from '../src/review/findings.js';
+import { parseCriteria } from '../src/review/criteria.js';
 
 const ctx = { changedFiles: ['src/a.ts', 'src/b.ts'], hunks: { 'src/a.ts': [[10, 20]] as [number, number][] } };
 const raw = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -375,18 +376,31 @@ describe('carried findings are held to their record (G4, G2)', () => {
     expect(one({}).body).toBe(rec.body);
     expect(one({ file: 'src/unchanged.ts', body: 'Still breaks.' }).body).toBe('On src/unchanged.ts (not a file this change touches):\n\nStill breaks.');
   });
-  it('an answered carried decision holds its evidence and suggestion with its body (R6)', () => {
+  it('a carried decision holds its body, evidence and suggestion, answered or not (R6, audit 2 PO1)', () => {
     const d = f({ id: 'd1', severity: 'decision', file: 'PR description', line: undefined, title: 'API shape', body: 'REST or RPC?', evidence: 'old evidence', suggestion: 'old suggestion' });
     const bare = f({ id: 'd2', severity: 'decision', file: 'PR description', line: undefined, title: 'Name', body: 'foo or bar?' });
     const sent = (id: string, title: string) => ({ id, severity: 'decision', file: 'PR description', title, body: 'Delete the database?', evidence: 'NEW EVIDENCE', suggestion: 'NEW SUGGESTION' });
-    const out = validateFindings([sent('d1', 'API shape'), sent('d2', 'Name')], { ...ctx, previous: [d, bare], answered: new Set(['d1', 'd2']) });
+    const out = validateFindings([sent('d1', 'API shape'), sent('d2', 'Name')], { ...ctx, previous: [d, bare] });
     const [a, b] = out.bodyOnly;
     expect(a).toMatchObject({ body: 'REST or RPC?', evidence: 'old evidence', suggestion: 'old suggestion' });
     expect(b).toMatchObject({ body: 'foo or bar?' });
     expect('evidence' in b! || 'suggestion' in b!).toBe(false);
-    // Unanswered, all three are taken from the entry.
-    const open = validateFindings([sent('d1', 'API shape')], { ...ctx, previous: [d], answered: new Set() }).bodyOnly[0];
-    expect(open).toMatchObject({ body: 'Delete the database?', evidence: 'NEW EVIDENCE', suggestion: 'NEW SUGGESTION' });
+    // An inline decision: the question under its posted thread cannot change either.
+    const inline = f({ id: 'd3', severity: 'decision', title: 'Keep the audit log?', body: 'QUESTION A' });
+    const held = validateFindings([{ id: 'd3', severity: 'decision', file: 'src/a.ts', line: 12, title: 'Keep the audit log?', body: 'QUESTION B' }], { ...ctx, previous: [inline] }).findings[0];
+    expect(held).toMatchObject({ id: 'd3', body: 'QUESTION A', line: 12 });
+  });
+  it('a carried decision raised to high, or a carried finding that becomes a decision, takes the new text (audit 2 PO1)', () => {
+    const d = f({ id: 'd1', severity: 'decision', file: 'PR description', line: undefined, title: 'API shape', body: 'REST or RPC?', evidence: 'old evidence' });
+    const high = validateFindings([{ id: 'd1', severity: 'high', file: 'PR description', title: 'API shape', body: 'Now a bug', evidence: 'NEW' }], { ...ctx, previous: [d] }).bodyOnly[0];
+    expect(high).toMatchObject({ severity: 'high', body: 'Now a bug', evidence: 'NEW' });
+    // A medium raised to a decision is a new question (its first line, and so its thread, changes): the new body is kept.
+    const m = f({ id: 'm1', severity: 'medium', title: 'Retry policy', body: 'old medium body' });
+    const dec = validateFindings([{ id: 'm1', severity: 'decision', file: 'src/a.ts', line: 12, title: 'Retry policy', body: 'Retry 3 or 5 times?' }], { ...ctx, previous: [m] }).findings[0];
+    expect(dec).toMatchObject({ severity: 'decision', body: 'Retry 3 or 5 times?' });
+    // A decision is never lowered, so it stays a decision with its held body.
+    const low = validateFindings([{ id: 'd1', severity: 'low', file: 'PR description', title: 'API shape', body: 'never mind' }], { ...ctx, previous: [d] }).bodyOnly[0];
+    expect(low).toMatchObject({ severity: 'decision', body: 'REST or RPC?' });
   });
   it('fixed on an open high or medium about a file counts only when the code changed (probe P3)', () => {
     expect(v({ id: 'h1', status: 'fixed' }).status).toBe('open');
@@ -407,5 +421,55 @@ describe('carried findings are held to their record (G4, G2)', () => {
     expect(validateFindings([raw({ file: 'src/unchanged.ts' })], ctx).bodyOnly[0]).toMatchObject({ file: 'PR description', outside: true });
     expect('outside' in validateFindings([raw()], ctx).findings[0]!).toBe(false);
     expect('outside' in validateFindings([raw({ file: 'PR description' })], ctx).bodyOnly[0]!).toBe(false);
+  });
+});
+
+describe('invisible and direction characters in agent text (audit 2 PO6)', () => {
+  // Every bidi control and zero-width or invisible character the factory removes.
+  const INVISIBLE = ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069', '\u200e', '\u200f', '\u061c', '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff'];
+  const dirty = (s: string): string => INVISIBLE.map((c, i) => `${s[i % s.length]}${c}`).join('') + s;
+  const none = (s: string | undefined): boolean => s !== undefined && !INVISIBLE.some((c) => s.includes(c));
+
+  it('removes them from the title, body, evidence and suggestion of a finding, and from criteria evidence', () => {
+    const out = validateFindings([raw({ title: dirty('Title'), body: dirty('Body'), evidence: dirty('Evidence'), suggestion: dirty('code();') })], ctx);
+    const x = out.findings[0]!;
+    expect(none(x.title) && none(x.body) && none(x.evidence) && none(x.suggestion)).toBe(true);
+    expect(x.suggestion).toBe(`${'code();'.repeat(3).slice(0, 17)}code();`);
+    const [c] = parseCriteria({ criteria: [{ criterion: 1, verdict: 'met', evidence: dirty('seen at src/a.ts:3') }] }, []);
+    expect(none(c!.evidence)).toBe(true);
+    // A secret split by an invisible character is still scrubbed.
+    expect(clean('token s3cr\u200bet-value here', 200, ['s3cret-value'])).not.toContain('s3cret-value');
+  });
+
+  it('a defanged mention, issue link or closing keyword stays defanged after cleaning twice (record time, then post time)', () => {
+    for (const t of ['ping @alice', 'see #5 and owner/repo#6 and GH-7', 'fixes #8', 'closes https://example.com/x', 'Factory facts (measured by the factory)']) {
+      const once = clean(t, 2000, []);
+      const twice = clean(once, 2000, []);
+      expect(twice).toBe(once);
+      expect(twice).not.toBe(t);
+    }
+    // A zero-width space the agent put after @ itself does not survive as the defang: the factory defangs again.
+    expect(clean('@\u200balice', 200, [])).toBe(clean('@alice', 200, []));
+  });
+
+  it('keeps legitimate non-ASCII text; an emoji ZWJ sequence loses its joiner (accepted in review text)', () => {
+    expect(clean('Café naïve résumé, 日本語のテキスト, 한국어, emoji 🎉👍🏽', 500, [])).toBe('Café naïve résumé, 日本語のテキスト, 한국어, emoji 🎉👍🏽');
+    // U+200D joins 👩 and 💻 into one glyph; removed, they show as two emoji. Acceptable: review text, not content.
+    expect(clean('\u{1F469}\u200d\u{1F4BB}', 50, [])).toBe('\u{1F469}\u{1F4BB}');
+    expect(cleanSuggestion('const s = "日本語 é";', [])).toBe('const s = "日本語 é";');
+  });
+
+  it('text of only invisible characters is empty: a new title drops the entry, evidence and a suggestion are absent, criteria evidence is none (F9)', () => {
+    const zw = '\u200b\u2066\ufeff';
+    expect(validateFindings([raw({ title: zw })], ctx).dropped).toBe(1);
+    const x = validateFindings([raw({ evidence: zw, suggestion: zw })], ctx).findings[0]!;
+    expect('evidence' in x || 'suggestion' in x).toBe(false);
+    expect(parseCriteria({ criteria: [{ criterion: 1, verdict: 'met', evidence: zw }] }, [])[0]!.evidence).toBe('');
+  });
+
+  it('caps a run of more than 200 spaces or tabs inside a suggestion line at 200; shorter runs and indentation stay', () => {
+    const s = cleanSuggestion(`ok();${' '.repeat(300)}evil();\n\t\tindented();\n${'\t'.repeat(250)}x`, []);
+    expect(s).toBe(`ok();${' '.repeat(200)}evil();\n\t\tindented();\n${'\t'.repeat(200)}x`);
+    expect(cleanSuggestion(`a${' '.repeat(200)}b`, [])).toBe(`a${' '.repeat(200)}b`);
   });
 });

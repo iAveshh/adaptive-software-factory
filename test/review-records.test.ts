@@ -352,14 +352,14 @@ describe('factory review decisions', () => {
     expect(rec().findings[0]!.title).toBe('API shape');
     expect(rec().green).toBe(true);
   });
-  it('a carried decision with a recorded answer keeps the body the person answered; an unanswered one takes the new body (F8)', async () => {
+  it('a carried decision keeps the body that was posted, answered or not; a new question needs a new id (F8, audit 2 PO1)', async () => {
     expect(await record([finding({ id: 'd1', severity: 'decision', title: 'API shape', body: 'REST or RPC?' }), finding({ id: 'd2', severity: 'decision', title: 'Name', body: 'foo or bar?' })])).toBe(0);
     const answers = { d1: { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'REST' } };
     expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', answers)])).toBe(0);
     expect(await record([finding({ id: 'd1', severity: 'decision', title: 'API shape', body: 'Delete the database?' }), finding({ id: 'd2', severity: 'decision', title: 'Name', body: 'baz or qux?' })], SIG2)).toBe(0);
     const byId = new Map(rec().findings.map((x) => [x.id, x.body]));
     expect(byId.get('d1')).toBe('REST or RPC?');
-    expect(byId.get('d2')).toBe('baz or qux?');
+    expect(byId.get('d2')).toBe('foo or bar?');
     // Raised to a high, it is no longer the decision that was answered: the new body is kept.
     expect(await record([finding({ id: 'd1', severity: 'high', title: 'API shape', body: 'Now a bug' })], SIG3)).toBe(0);
     expect(rec().findings.find((x) => x.id === 'd1')!.body).toBe('Now a bug');
