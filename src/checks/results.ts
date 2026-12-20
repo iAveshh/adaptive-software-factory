@@ -13,7 +13,7 @@ const NAME_MAX = 120;
 export interface Annotation { path: string; line: number; level: string; message: string }
 
 /** One line of inert text: scrubbed, cut, no control character or line break, no marker, no mention, no link. */
-function inert(s: string, secrets: readonly string[], max: number): string {
+export function inert(s: string, secrets: readonly string[], max: number): string {
   const cleaned = scrubSecrets(String(s), [...secrets]).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ');
   return unmention(defang(sliceSafe(cleaned, max)));
 }

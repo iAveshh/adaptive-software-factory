@@ -12,6 +12,8 @@ import { STAGES } from '../gates/gates.js';
 import { sectionOf } from '../evidence/document.js';
 import { defang, sliceSafe, unmention } from '../cli/pr-body.js';
 import { scrubSecrets } from '../evidence/scrub.js';
+import { inert } from '../checks/results.js';
+import { CI_FIX_ROUNDS, type CiCheck, type CiState } from '../checks/state.js';
 
 export interface GateClient {
   issueComments(pr: number): Promise<IssueComment[]>;
@@ -21,8 +23,8 @@ export interface GateClient {
   prAuthor(pr: number): Promise<string>;
 }
 
-export type GateKind = 'spec-ready' | 'plan-ready' | 'review-ready' | 'await-review' | 'deploy-approval' | 'ticket-changed';
-export const GATE_KINDS: readonly GateKind[] = ['spec-ready', 'plan-ready', 'review-ready', 'await-review', 'deploy-approval', 'ticket-changed'];
+export type GateKind = 'spec-ready' | 'plan-ready' | 'review-ready' | 'await-review' | 'deploy-approval' | 'ticket-changed' | 'ci';
+export const GATE_KINDS: readonly GateKind[] = ['spec-ready', 'plan-ready', 'review-ready', 'await-review', 'deploy-approval', 'ticket-changed', 'ci'];
 
 export interface GateInput {
   kind: GateKind;
@@ -52,6 +54,8 @@ export interface GateInput {
   doc?: string;
   /** Values to scrub from quoted document text. */
   secrets?: string[];
+  /** ci: what the trusted shell read again just now (`readCi`), the fix rounds used, the config's wait, and local mode. */
+  ci?: { state: CiState; checks: CiCheck[]; rounds: number; waitMinutes: number; local: boolean };
 }
 
 /**
@@ -187,6 +191,38 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
         ? `Change verified (${key}, but the time of that verification could not be read from factory/${g.id ?? 'the change'}, so no deploy approval can count and nothing will be deployed. Adding factory:deploy-approved does not help yet: comment /factory to read it again, and if this persists check the workflow logs and the commit dates on that branch.`
         : `Change verified (${key}. Remaining human step: a person with write access adds the label factory:deploy-approved (the factory resumes on it). An approval counts only when it was given after this verification: if the label is already on this pull request it is stale, so remove it and add it again.`;
       return post(`<!-- factory:await-deploy-approval -->\n${text}`);
+    }
+    case 'ci': {
+      const ci = g.ci;
+      // Green on the re-read (the checks finished while the run was ending): nothing to say, nothing to wait for.
+      if (ci === undefined || ci.state === 'green') return 'skipped';
+      const code = /^[0-9a-f]{64}$/.test(g.code ?? '') ? g.code! : 'unknown';
+      const names = (list: readonly CiCheck[]): string => list.map((c) => inert(c.name, g.secrets ?? [], 120)).join(', ');
+      let kind: string;
+      let text: string;
+      if (ci.state === 'unknown') {
+        kind = 'unreadable';
+        text = '`ci.enabled` is on, but the required checks could not be read. Set `ci.requiredChecks` in `factory.yaml` to the names your branch requires (the job token may not be allowed to read the branch rules). Then comment `/factory`.';
+      } else if (ci.state === 'failed') {
+        const list = ci.checks.filter((c) => c.result === 'fail').map((c) => `${inert(c.name, g.secrets ?? [], 120)}: ${inert(c.conclusion, g.secrets ?? [], 40)}`).join('; ');
+        const round = ci.rounds + 1;
+        if (!ci.local && ci.rounds < CI_FIX_ROUNDS) {
+          kind = `fix-${round}`;
+          text = `Your CI failed on the verified code: ${list}. The builder gets fix round ${round} of ${CI_FIX_ROUNDS} with the check names, results and annotations (no logs).`;
+        } else {
+          kind = 'failed';
+          text = `Your CI failed on the verified code: ${list}. The factory does not try again by itself. A person decides: comment \`/factory fix <what to do>\`, or push a fix.`;
+        }
+      } else if (ci.state === 'pending') {
+        kind = 'running';
+        text = `The required checks ${names(ci.checks.filter((c) => c.result !== 'pass'))} are still running after ${ci.waitMinutes} minutes. Comment \`/factory\` when they have finished.`;
+      } else {
+        kind = 'not-started';
+        text = `Verified. Waiting for your own CI: the required checks ${names(ci.checks.filter((c) => c.result === 'missing'))} have not started on this code. The factory's pushes do not start GitHub Actions workflows: push an empty commit to this branch, or close and reopen the pull request (onboarding, prerequisite 5); the run that push starts reads the checks. If your CI is another system, comment \`/factory\` when it has finished.`;
+      }
+      const key = `<!-- factory:await-ci ${code} ${kind} -->`;
+      if (has(key)) return 'skipped';
+      return post(`${key}\n${text}`);
     }
     case 'ticket-changed': {
       // Once per recorded ticket: the marker (first line) holds its signature, so a failed post is retried (n2).
