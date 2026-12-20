@@ -53,7 +53,7 @@ For an entry whose `id` is in the previous round:
 
 - `file` and `title` are taken from the previous record. A `line` the reviewer sends is kept only when it named that same file; with no line sent, the recorded line is kept when it named the same file or no file. (O2 of the second review)
 - `severity` is the more severe of the previous and the new one (order: high, decision, medium, low). It can be raised, never lowered.
-- `body`, `suggestion` and `evidence` are the new ones, except: an empty or missing `body` keeps the recorded one (the skill asks only for id, severity, file and title; an outside finding's recorded body already starts with its path), and a decision with a recorded answer that stays a decision keeps its recorded `body`, `evidence` and `suggestion`. (O2, R6)
+- `body`, `suggestion` and `evidence` are the new ones, except: an empty or missing `body` keeps the recorded one (the skill asks only for id, severity, file and title; an outside finding's recorded body already starts with its path), and a decision that stays a decision keeps its recorded `body`, `evidence` and `suggestion`, answered or not, so the question under a posted thread never changes; to ask something else the reviewer raises a new id. (O2, R6; since the second audit, PO1, also before an answer)
 - `fixed` counts only by this rule: when the previous status was `open`, the held severity is `high` or `medium`, and the finding is about a file, the round's CODE SIG must differ from the previous record's `codeSig`. If it does not, the status stays `open`.
 
 "About a file" means `file` is not `PR description`, **or** the finding carries `outside: true`. **Planner:** a finding on a file outside the change is stored on `PR description` today, so the decided exemption would also have exempted it. Its fix changes a file, which moves the CODE SIG, so the rule should apply. Trusted code now stores `outside: true` on such a finding. A real description finding (fixed by rewriting `pr.md`, which the CODE SIG does not cover) stays exempt. Findings in records written before this change have no flag and stay exempt.
@@ -177,7 +177,7 @@ Found in the review of this batch and left as they are on purpose:
 - A fix the reviewer notices one round late stays open until the next commit: `fixed` on a high or medium about a file counts only when the CODE SIG differs from the previous record's, so a second round on the same code cannot close it. (F6)
 - A carried medium or low can be re-sent as a `decision`: `decision` ranks above `medium`, so it is a raise, and a person's answer then closes it whatever the code. It needs a person. (F7)
 - An unclosed code fence in a finding's `evidence` (or `body`) swallows the rest of the posted review body into a code block. Matching of factory markers is not affected. (F10)
-- Zero-width text counts as text: criteria evidence or a finding title of only `\u200b` is not empty. No gate effect beyond what `.` as evidence already gives. (F9)
+- ~~Zero-width text counts as text~~ (F9): closed by the second audit's PO6. Bidi controls and zero-width or invisible characters are removed from agent text before it is checked, so criteria evidence or a finding title of only `\u200b` is now empty. Removing U+200D splits emoji ZWJ sequences in review text (accepted).
 - An id that was merged away in one round (two new findings at the same file, title and line keep only one id) and that the reviewer lists again in a later round is a new open finding, even when marked `fixed`: the record never held it, so there is nothing to close. It needs a reviewer that remembers an id the record never showed it, so it is unlikely. (R5)
 - After a round in which the reviewer changed files (`reviewer-changed-files`), the stage is `ai-fix`, and at the pause `/factory` runs the builder again, not the reviewer. Only the reviewer's `fixed` closes that finding, and a review round starts only after a push, so it needs a push or the override label. Proposed next step: add `reviewer-changed-files` to the ids the reviewer owes (`REVIEWER_OWED_IDS` in `src/review/records.ts`), so the stage waits and `/factory` runs the reviewer. (O1)
 
@@ -196,3 +196,23 @@ Each of these changes cost, the gate, or what an agent may do, so the owner deci
 | A seeded-bug set to measure the reviewer | M2 | needs a budget and its own design |
 | Evidence required for green; checking that a quoted line exists | P3 | measure first (D5 gives the data) |
 | Passing `criteria` through CI's app-start merge; one automatic reviewer retry | D3 note | both change `src/ci/script.ts` |
+
+## Second audit (2026-12-20)
+
+A second audit of this branch ([2026-12-20-ai-reviewer-audit-part2.md](2026-12-20-ai-reviewer-audit-part2.md)) covered posting, the HTTP and screenshot wrappers, the status app's AI review cards and local runs. Fixed in this batch, none of it giving an agent a new right and none of it touching `src/ci/` or `src/harness/`:
+
+- **PO1.** A carried decision keeps its recorded `body`, `evidence` and `suggestion` whether or not it is answered (`validateFindings` no longer takes `answered`), so a person's answer is always recorded against the question they saw. Consequence: the reviewer cannot improve an unanswered decision's text under the same id; it raises a new id for a new question (said in the skill's "Previous findings"). A carried finding of another severity that becomes a decision, and a decision raised to high, take the new text, as before.
+- **PO2 (a).** An inline or file-level decision comment carries a trusted line saying how to answer: the latest reply in its thread by a person with write access is recorded as the answer, a question back included, so reply only with the answer. What counts as an answer is unchanged. The line sits before the marker, so the first line (thread matching) is the same, and a decision comment posted before the change is still matched and not posted again. The line does not offer `/decide`: an issue comment `/decide <id>` counts only for a decision posted as an issue comment.
+- **PO6.** Bidi controls (U+202A to U+202E, U+2066 to U+2069, U+200E, U+200F, U+061C) and zero-width or invisible characters (U+200B to U+200D, U+2060, U+FEFF) are removed from titles, bodies, evidence, criteria evidence, builder replies, decision answers and suggestions, before secrets are scrubbed and before the defang inserts its own zero-width spaces (cleaning twice gives the same text, still defanged). A run of more than 200 spaces or tabs in a suggestion is cut to 200, and a suggestion is made visible again when it is posted, so the block shows exactly what "Commit suggestion" commits. A suggestion of only such characters is left out.
+
+Open for the next batch, in the audit's rank order:
+
+1. SC1: trusted lifecycle for `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files` (reserve the ids; trusted code opens and closes them). Needs `src/ci/script.ts`.
+2. PO2 (b): count a thread reply as an answer only when it starts with `/decide`. **PROPOSAL - needs the owner** (changes the documented way to answer).
+3. PO3 + PO4: per-comment fallback when GitHub refuses an inline line; show the reply of a low without a thread.
+4. PO5: name the commit in the approved comment.
+5. PO7: compare the body of the factory's review; reopen a thread the record says is open.
+6. ST1 to ST4: the status app reads `ai-review-posted.json`, a strict file-name pattern, the permission check for the override label, criteria and dropped counts and the override share.
+7. LO1: in local mode, restore an AI review record the factory did not write.
+8. HT1: the e2e log counts only real requests and a passing command.
+9. SC2: check and cap screenshots.

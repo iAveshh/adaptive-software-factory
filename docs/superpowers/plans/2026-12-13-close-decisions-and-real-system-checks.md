@@ -25,6 +25,8 @@
 
 **State:** built, reviewed by Fable 5.2, tested offline only; pull request open, not merged; never run with a real reviewer. Test results: main suite 2233 passed and 1 skipped, types clean, run as a non-root user on commit a3069c4 (this branch with PR 8 merged in up to 238596a); factory CI green on that commit, main suite and all four pipeline shards (2026-12-20). No real reviewer run.
 
+**Second audit (2026-12-20).** A second Fable 5.2 audit ([2026-12-20-ai-reviewer-audit-part2.md](../specs/2026-12-20-ai-reviewer-audit-part2.md)) covered posting, the HTTP and screenshot wrappers, the status app and local runs. Fixed on this branch: a decision's question can no longer change under its posted thread (PO1), a decision thread says how to answer (PO2 (a)), and bidi and zero-width characters are removed from posted agent text and suggestions (PO6). The ranked open list is in the design's section "Second audit (2026-12-20)".
+
 **Waiting for the owner.** Proposals; none is approved.
 
 | | Proposal | Cost or change |
@@ -35,6 +37,7 @@
 | d | A pause after N review rounds or X USD whatever the finding titles say | changes the decision "no cap on rounds" |
 | e | The builder may dispute a high or medium | gives the agent a new way to close a blocking finding: more rights |
 | f | Low findings stop blocking the gate | changes a design goal |
+| g | A reply in a decision's thread counts as the answer only when it starts with `/decide` (PO2 (b) of the second audit) | changes the documented way to answer a decision |
 
 **Next, no decision needed:** the fix diff between rounds; a person's `/dismiss <id> <reason>`; a per-stage cost split; one automatic retry after a failed reviewer run; lock files out of the review diff; recording who overrode a review; `reviewer-changed-files` among the ids the reviewer owes, so `/factory` at that pause runs the reviewer rather than the builder (O1 of the second review; today that finding needs a push or the override label).
 

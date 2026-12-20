@@ -151,7 +151,7 @@ A production alert that opens a ticket; deploys after merge behind feature flags
 
 ### AI reviewer hardening
 
-An audit and an industry study of the AI reviewer (2026-12-19) led to batch 1 of hardening, built on branch `claude/project-thread-hadtn7` with a pull request open, not merged, tested offline only, reviewed by Fable 5.2. The owner's decisions list (six proposals, none approved) and the next steps that need no decision are in the master plan, "AI reviewer hardening (2026-12-20)". The owner decided on 2026-12-19 that the AI reviewer is on by default; the add-ons branch (factory PR 8) makes that change (on for Claude Code, off with Copilot), not this one. Pull request 9 is stacked on PR 8. Last results: main suite 2233 passed and 1 skipped as a non-root user, factory CI green with all four pipeline shards (commit a3069c4, 2026-12-20). No real reviewer has run with the new rules.
+An audit and an industry study of the AI reviewer (2026-12-19) led to batch 1 of hardening, built on branch `claude/project-thread-hadtn7` with a pull request open, not merged, tested offline only, reviewed by Fable 5.2. The owner's decisions list (seven proposals, none approved) and the next steps that need no decision are in the master plan, "AI reviewer hardening (2026-12-20)". The owner decided on 2026-12-19 that the AI reviewer is on by default; the add-ons branch (factory PR 8) makes that change (on for Claude Code, off with Copilot), not this one. Pull request 9 is stacked on PR 8. Last results: main suite 2233 passed and 1 skipped as a non-root user, factory CI green with all four pipeline shards (commit a3069c4, 2026-12-20). No real reviewer has run with the new rules. A second Fable 5.2 audit (`docs/superpowers/specs/2026-12-20-ai-reviewer-audit-part2.md`) covered posting, the app wrappers, the status app and local runs; fixed on this branch: a decision's text is held once posted (PO1), a decision thread says how to answer (PO2 (a)), bidi and zero-width characters are removed from posted agent text and suggestions (PO6). Its ranked open list is in the design, section "Second audit (2026-12-20)"; its PO2 (b) is the owner's proposal (g) in the master plan.
 
 ### Proof of quality
 
@@ -287,7 +287,7 @@ Read in this order:
 4. `docs/workflow.md`: the workflow and trust model. Read it before touching `src/ci/`.
 5. `docs/decisions.md`: decisions and their costs.
 
-AI reviewer hardening: design `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`, plan `docs/superpowers/plans/2026-12-20-ai-reviewer-hardening.md`, audit `docs/superpowers/specs/2026-12-20-ai-reviewer-audit.md`, industry study `docs/superpowers/specs/2026-12-20-ai-reviewer-industry-research.md`.
+AI reviewer hardening: design `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`, plan `docs/superpowers/plans/2026-12-20-ai-reviewer-hardening.md`, audit `docs/superpowers/specs/2026-12-20-ai-reviewer-audit.md`, second audit `docs/superpowers/specs/2026-12-20-ai-reviewer-audit-part2.md`, industry study `docs/superpowers/specs/2026-12-20-ai-reviewer-industry-research.md`.
 
 When needed: `docs/onboarding.md` (installing for a client), `docs/cli.md` (every command), `docs/superpowers/specs/` (designs), `acceptance/` (real results).
 
