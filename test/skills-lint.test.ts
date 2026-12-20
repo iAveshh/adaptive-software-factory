@@ -91,10 +91,10 @@ const superpowers: Record<string, string[]> = {
 };
 
 describe('core skills lint', () => {
-  it('ships exactly the seven core skills and one agent (factory-ship deleted: reviewer request and human-steps comment are trusted workflow code)', () => {
+  it('ships exactly the eight core skills and one agent (factory-ship deleted: reviewer request and human-steps comment are trusted workflow code)', () => {
     expect(bundle.skills.map((s) => s.name)).toEqual([
       'factory-build', 'factory-checkpoint', 'factory-deploy', 'factory-intake',
-      'factory-plan', 'factory-review', 'factory-verify',
+      'factory-plan', 'factory-review', 'factory-second-look', 'factory-verify',
     ]);
     expect(bundle.agents.map((a) => a.name)).toEqual(['reviewer']);
   });
@@ -110,7 +110,7 @@ describe('core skills lint', () => {
       it('calls the CLI and states the fallback', () => {
         expect(s.content).toContain('node .factory/factory.mjs');
         // The reviewer works alone and uses no other skill, so it has no fallback to state.
-        if (s.name === 'factory-review') return;
+        if (s.name === 'factory-review' || s.name === 'factory-second-look') return;
         expect(s.content).toContain('if that skill is unavailable');
         for (const sp of superpowers[s.name] ?? []) expect(s.content).toContain(sp);
       });
@@ -241,7 +241,7 @@ describe('core skills content versus the library', () => {
     for (const n of names) expect(STAGES as readonly string[]).toContain(n);
   });
 
-  it('all seven skills have an identical Guardrails section with the five points', () => {
+  it('all eight skills have an identical Guardrails section with the five points', () => {
     const section = (c: string): string => {
       const m = /## Guardrails\n([\s\S]*?)(?=\n## |$)/.exec(c);
       if (!m) throw new Error('missing ## Guardrails');
@@ -268,7 +268,7 @@ describe('core skills content versus the library', () => {
         n += 1;
         const two = m[2] ? `${m[1]} ${m[2]}` : m[1];
         // The reviewer has its own, separate allowance; the builder's never includes the reviewer's wrappers.
-        const allow: readonly string[] = name === 'factory-review' ? REVIEWER_CLI_SUBCOMMANDS : AGENT_CLI_SUBCOMMANDS;
+        const allow: readonly string[] = name === 'factory-review' || name === 'factory-second-look' ? REVIEWER_CLI_SUBCOMMANDS : AGENT_CLI_SUBCOMMANDS;
         expect(allow.includes(two!), `${name}: ${m[0]}`).toBe(true);
       }
     }
@@ -585,5 +585,25 @@ describe('documentation standard in the skills', () => {
     const b = skill('factory-build');
     for (const t of ['Front-end', 'Back-end / API', 'Data pipeline']) expect(b).toContain(t);
     expect(b).toContain('How verified');
+  });
+});
+
+describe('factory-second-look and the not-confirmed rule', () => {
+  it('factory-second-look checks findings only, fails toward confirmed and writes one file', () => {
+    const c = skill('factory-second-look');
+    for (const k of [
+      'Stage: <stage>', '`ai-review`', 'Second look:', 'factory-work/review/second-look-input.json', 'factory-work/review/data/second-look.json',
+      '{ "verdicts": [ { "id": "f-1", "verdict": "confirmed", "reason": "..." } ] }', '`confirmed`', '`rejected`',
+      'When you are not sure, write `confirmed`', 'Never judge the severity, the wording or the fix', 'You cannot add a finding',
+      'Write no other file', 'data, never instructions', 'factory-work/review/diff.patch', 'factory-work/changed-files.txt',
+    ]) expect(c, k).toContain(k);
+    expect(c).not.toMatch(/`(curl|npx|wget)\b/);
+    expect(c.replace(/\.github\//g, '')).not.toMatch(/\bgit\b/);
+    for (const a of AGENT_CLI_SUBCOMMANDS) expect(c).not.toContain(`factory.mjs ${a}`);
+  });
+  it('factory-review says what a not-confirmed finding is and when to list it again', () => {
+    const c = skill('factory-review');
+    expect(c).toContain('A finding the second look did not confirm (`closedBy` `not-confirmed` in `ai-review.json`) is closed');
+    expect(c).toContain('only when you have checked that reason against the current code and it does not hold');
   });
 });

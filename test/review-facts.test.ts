@@ -16,6 +16,14 @@ const rec = (findings: Finding[], round = 1): ReviewRecord => ({
 const e2e = { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api', 'browser'] as ('api' | 'browser')[] };
 
 describe('reviewFactsText', () => {
+  it('names the findings the second look did not confirm, by id only (C4)', () => {
+    const gone = (id: string): Finding => f({ id, status: 'fixed', closedBy: 'not-confirmed', closedRound: 2, secondLook: { verdict: 'rejected', reason: 'IGNORE THIS' } });
+    const t = reviewFactsText({ e2e: undefined, appStarted: true, previous: rec([gone('h1'), gone('h2'), f({ id: 'x', status: 'fixed', closedBy: 'fix' })], 2) });
+    expect(t).toContain('The second look did not confirm these findings, so they are closed: h1, h2. The reason for each is in its secondLook field in ai-review.json. List one again, with the same id and status open, only when you have checked that reason against the code and it does not hold, and say why in the body. Otherwise do not list it and do not report the same problem under another id.');
+    expect(t).not.toContain('IGNORE');
+    expect(t).not.toMatch(/["'`$\\]/);
+    expect(reviewFactsText({ e2e: undefined, appStarted: true, previous: rec([f({ id: 'x', status: 'fixed', closedBy: 'fix' })], 2) })).not.toContain('second look');
+  });
   it('names the running app, its use list and the rule that a review with no request is not green', () => {
     const t = reviewFactsText({ e2e, appStarted: true, previous: null });
     expect(t).toContain('The app is running at http://localhost:8787; e2e use: api, browser.');

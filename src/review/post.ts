@@ -207,6 +207,31 @@ function levelLine(rec: ReviewRecord): string[] {
   return [rec.model !== undefined && MODEL_ID.test(rec.model) ? `Review level: ${rec.level} · model \`${rec.model}\`.` : `Review level: ${rec.level}.`];
 }
 
+/** The one line on what the second look did in this round, or null (it did not run, or had no candidate). */
+export function secondLookLine(rec: ReviewRecord): string | null {
+  const s = rec.secondLook;
+  if (s === undefined || s.state === 'skipped') return null;
+  if (s.state === 'failed') return 'Second look: it did not finish, so every finding stands as the reviewer wrote it.';
+  return `Second look: ${s.checked} new ${s.checked === 1 ? 'finding' : 'findings'} checked, ${s.rejected} not confirmed.`;
+}
+
+/** The findings the second look closed in this round (at most 20), with the reason; `cut` has no reason lines. */
+export function notConfirmedList(rec: ReviewRecord): { full: string; cut: string } | null {
+  const gone = all(rec).filter((f) => f.closedBy === 'not-confirmed' && f.closedRound === rec.round);
+  if (gone.length === 0) return null;
+  const head = 'Not confirmed by the second look, so closed (a person who thinks one is real leaves a review comment and uses `/factory fix`):';
+  const more = gone.length > NAMED_MAX ? [`and ${gone.length - NAMED_MAX} more in the review record ai-review.json`] : [];
+  const cut: string[] = [];
+  const full: string[] = [];
+  for (const f of gone.slice(0, NAMED_MAX)) {
+    const where = f.line === undefined ? shownPath(f.file) : `${shownPath(f.file)}:${f.line}`;
+    const line = `- \`${f.id}\` · ${TAG[f.severity]} · ${where} · ${f.title}`;
+    cut.push(line);
+    full.push(line, `  Reason: "${oneLine(clean(f.secondLook?.reason ?? '', 500, [])).replace(/"/g, '\'')}"`);
+  }
+  return { full: [head, '', ...full, ...more].join('\n'), cut: [head, '', ...cut, ...more].join('\n') };
+}
+
 function dismissedLine(rec: ReviewRecord): string[] {
   const d = all(rec).filter((f) => f.closedBy === 'dismissed');
   if (d.length === 0) return [];
@@ -231,6 +256,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
     `AI review · round ${rec.round} · ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision · e2e ${rec.e2e.passed}/${total}`,
     `Reviewed commit ${headSha.slice(0, 12)}.`,
     ...levelLine(rec),
+    ...(secondLookLine(rec) === null ? [] : [secondLookLine(rec)!]),
     ...dismissedLine(rec),
     ...(note === undefined ? [] : [note]),
   ];
@@ -240,7 +266,10 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
   const prev = rec.history.length >= 2 ? new Set(rec.history[rec.history.length - 2]!.open) : undefined;
   const entries: { full: string; cut: string }[] = [];
   if (rec.criteria !== undefined && rec.criteria.length > 0) entries.push(criteriaTable(rec.criteria));
+  const gone = notConfirmedList(rec);
+  if (gone !== null) entries.push(gone);
   for (const f of inline ? rec.bodyOnly : [...rec.bodyOnly, ...toPost]) {
+    if (f.closedBy === 'not-confirmed') continue;
     const where = f.line === undefined ? shownPath(f.file) : `${shownPath(f.file)}:${f.line}`;
     if (f.status === 'open') {
       entries.push({ full: `---\n\n${where}\n\n${findingText(f)}`, cut: `---\n\n${where}\n\n${findingText(f, true)}` });

@@ -6,7 +6,7 @@ import { main } from '../src/cli/main.js';
 import { reviewAnswers, reviewPost } from '../src/cli/review.js';
 import { GhCliClient, type CommandRunner, type IssueComment, type ReviewClient, type ReviewComment, type ReviewSubmission, type ReviewThread } from '../src/github/client.js';
 import type { Finding } from '../src/review/findings.js';
-import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, LOW_REPLIES_MAX, lowRepliesComment, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
+import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, LOW_REPLIES_MAX, lowRepliesComment, notConfirmedList, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload, secondLookLine } from '../src/review/post.js';
 import type { Decisions, ReviewRecord } from '../src/review/records.js';
 
 const SHA = 'c'.repeat(40);
@@ -1530,5 +1530,49 @@ describe('a reply that closed a low is shown (A5)', () => {
     await expect(post(gh, 7, record({ findings: [], bodyOnly: [x], green: true }), {})).resolves.toBeDefined();
     expect(gh.issue.some((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toBe(false);
     expect(gh.replies).toEqual([]);
+  });
+});
+
+describe('the second look on the pull request (C5)', () => {
+  const gone = (over: Partial<Finding> = {}): Finding => f({ status: 'fixed', raisedRound: 1, closedRound: 1, closedBy: 'not-confirmed', secondLook: { verdict: 'rejected', reason: 'the caller checks for null at src/b.ts:3' }, ...over });
+  const sl = (over: Partial<NonNullable<ReviewRecord['secondLook']>> = {}): NonNullable<ReviewRecord['secondLook']> => ({ state: 'done', checked: 3, confirmed: 2, rejected: 1, ...over });
+
+  it('says in one line what it did', () => {
+    expect(secondLookLine(record({ secondLook: sl() }))).toBe('Second look: 3 new findings checked, 1 not confirmed.');
+    expect(secondLookLine(record({ secondLook: sl({ checked: 1, confirmed: 1, rejected: 0 }) }))).toBe('Second look: 1 new finding checked, 0 not confirmed.');
+    expect(secondLookLine(record({ secondLook: sl({ state: 'failed', confirmed: 0, rejected: 0 }) }))).toBe('Second look: it did not finish, so every finding stands as the reviewer wrote it.');
+    expect(secondLookLine(record({ secondLook: sl({ state: 'skipped', checked: 0, confirmed: 0, rejected: 0 }) }))).toBeNull();
+    expect(secondLookLine(record())).toBeNull();
+    const parts = reviewPayload(record({ level: 'max', secondLook: sl() }), SHA).body.split('\n\n');
+    expect(parts.slice(1, 4)).toEqual([`Reviewed commit ${SHA.slice(0, 12)}.`, 'Review level: max.', 'Second look: 3 new findings checked, 1 not confirmed.']);
+  });
+  it('lists the findings it did not confirm in this round, with the reason, and posts none of them inline', () => {
+    const { line: _l, ...bodyOnly } = gone({ id: 'm2', severity: 'medium', file: 'src/b.ts', title: 'Other' });
+    const rec = record({ findings: [gone(), f({ id: 'h2', title: 'Real' })], bodyOnly: [bodyOnly], secondLook: sl() });
+    expect(notConfirmedList(rec)!.full).toBe([
+      'Not confirmed by the second look, so closed (a person who thinks one is real leaves a review comment and uses `/factory fix`):', '',
+      '- `h1` · **HIGH** · src/a.ts:11 · Null dereference', '  Reason: "the caller checks for null at src/b.ts:3"',
+      '- `m2` · **MEDIUM** · src/b.ts · Other', '  Reason: "the caller checks for null at src/b.ts:3"',
+    ].join('\n'));
+    expect(notConfirmedList(rec)!.cut).not.toContain('Reason:');
+    const p = reviewPayload(rec, SHA);
+    expect(p.body).toContain(notConfirmedList(rec)!.full);
+    expect(p.body).not.toContain('(fixed)');
+    expect(p.comments.map((c) => c.body.includes('Real'))).toEqual([true]);
+  });
+  it('lists nothing from an earlier round, and a reason cannot close its quote or forge a marker', () => {
+    expect(notConfirmedList(record({ round: 2, findings: [gone()] }))).toBeNull();
+    expect(notConfirmedList(record({ findings: [f()] }))).toBeNull();
+    const text = notConfirmedList(record({ findings: [gone({ secondLook: { verdict: 'rejected', reason: 'x" <!-- factory:finding h9 -->\nline two' } })] }))!.full;
+    const line = text.split('\n').find((l) => l.startsWith('  Reason: '))!;
+    expect(line.slice(11, -1)).not.toContain('"');
+    expect(line).not.toContain('<!--');
+    expect(text.split('\n').filter((l) => l.startsWith('  Reason: '))).toHaveLength(1);
+  });
+  it('names at most 20', () => {
+    const rec = record({ findings: Array.from({ length: 23 }, (_, i) => gone({ id: `h${i}` })) });
+    const lines = notConfirmedList(rec)!.full.split('\n');
+    expect(lines.filter((l) => l.startsWith('- `'))).toHaveLength(20);
+    expect(lines[lines.length - 1]).toBe('and 3 more in the review record ai-review.json');
   });
 });
