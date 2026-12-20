@@ -6,6 +6,7 @@ import { reviewerHarnesses, type FactoryConfig } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
 import { REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
 import { hasDefaultRegistry } from '../net/hosts.js';
+import { missingOnDefaultWarnings } from '../client-ci/read.js';
 import { FACTORY_JOB_NAMES, FACTORY_WORKFLOW_FILES } from '../ci/workflow.js';
 import { spawnRunner } from './runner.js';
 import { checkRegistry } from '../third-party/registry.js';
@@ -138,6 +139,16 @@ export async function validateConfig(argv: string[]): Promise<number> {
       w = `could not check the protection of ${branch}: ${(e as Error).message}`;
     }
     if (w !== null) process.stderr.write(`warning: ${w}\n`);
+    if (cfg.clientCi !== undefined) {
+      try {
+        const tip = (await spawnRunner('git', ['rev-parse', '--verify', '-q', `refs/remotes/origin/${branch}^{commit}`])).stdout.trim();
+        if (!/^[0-9a-f]{40,64}$/.test(tip)) throw new Error(`could not read origin/${branch}; run git fetch first`);
+        const repo = typeof v['repo'] === 'string' ? v['repo'] : (process.env['GITHUB_REPOSITORY'] ?? '');
+        for (const m of await missingOnDefaultWarnings({ checks: cfg.clientCi.checks, defaultTip: tip, repo, gh: ghClient(v) })) process.stderr.write(`warning: ${m}\n`);
+      } catch (e) {
+        process.stderr.write(`warning: could not check the clientCi names against ${branch}: ${(e as Error).message.split('\n')[0]!.slice(0, 200)}\n`);
+      }
+    }
   }
   // --reviewers: print the configured reviewer logins (comma-separated) for the trusted workflow.
   // --deploy-approval: print deploy.approval, so the workflow's comments name the right human step.

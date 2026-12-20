@@ -52,5 +52,6 @@ export const SUBCOMMANDS = [
   'net proxy',
   'net selfcheck',
   'net report',
+  'client-ci read',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

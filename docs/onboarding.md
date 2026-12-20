@@ -266,6 +266,22 @@ network:
 - The proxy decides on the host in the request line (`CONNECT` target or absolute URL), never the `Host` header. Domain fronting (a listed host that is only a front for another site on the same address) and Host-header folding by an upstream are a known limit of a host-name list, as the design says.
 - Known and unbuilt: the proxy waits at most 15 seconds for each read of the request head, not for the head as a whole (a client that sends one byte at a time can hold a connection open), and there is no cap on the number of connections.
 
+## The client's CI (`clientCi`, Claude Code only, not yet in the workflow)
+
+Design: `docs/superpowers/specs/2026-12-20-client-ci-in-the-loop-design.md`. The config is read and checked now, and `factory client-ci read` exists; the workflow does not use either yet, so setting `clientCi` changes nothing at run time today.
+
+```yaml
+clientCi:
+  checks:                          # 1 to 20 jobs of your own workflows that must pass
+    - { workflow: pr.yml, job: test }
+  reenter: false                   # true adds the workflow_run trigger (later)
+```
+
+- A check is a workflow file under `.github/workflows/` and a job name (exact, 100 characters at most, no control character).
+- `validate-config` refuses `factory.yml` and every job name of the factory's own workflow (`gate`, `run`, `deploy`, `restart`, `jira-report`, `jira-report-deploy`, `health`, `client-ci`), and refuses `clientCi` when the CI agent or a local harness is not `claude-code`.
+- It warns when a named workflow file uses a secret other than `GITHUB_TOKEN`. Once a person approves the client's CI, agent-written code runs there with those secrets. The warning is a text search: it cannot see organisation secrets, `secrets: inherit`, reusable workflows, `id-token: write` or self-hosted runners. With `--remote` it also warns about a name with no result on the default branch's tip (run `git fetch` first).
+- Adding or changing `clientCi` changes the commands fingerprint, so re-run the install.
+
 ## The documentation standard
 
 Every spec (`spec.md`) and pull-request description (`pr.md`) has a title line and the same `##` headings, in this order. A section needs real content: empty, `N/A`, `None`, `-` or `TBD` count as missing, except the optional ones below. `###` and deeper headings are free inside a section; any other `##` heading is refused.
