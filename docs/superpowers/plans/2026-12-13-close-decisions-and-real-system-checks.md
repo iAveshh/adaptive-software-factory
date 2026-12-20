@@ -139,11 +139,11 @@ The owner asked how the factory handles client apps that depend on outside servi
 
 | Step | What | State |
 |---|---|---|
-| C1 | Read the client's checks on the verified commit (`ci` stage), send names, conclusions and annotations back to the builder; generalises Q3 | waits for the owner; depends on decision 16 (how the client's CI is started) | built 2026-12-20, tested offline only (rows C1-1 to C1-7 of the runbook are not yet run) |
-| E0 | Recipes in the onboarding guide and one Testcontainers try on the trial repository (was S1) | waits for the owner |
-| E1 | Environment manifest with local stand-ins only (service containers, LocalStack, Azurite, Google Cloud emulators); outputs as test variables (was S2) | waits for the owner; needs its own plan |
+| C1 | Read the client's checks on the verified commit (`ci` stage), send names, conclusions and annotations back to the builder; generalises Q3 | waits for the owner; depends on decision 16 (how the client's CI is started) | built on factory PR 11 (2026-12-20, plan `2026-12-20-cloud-integrations-local.md`: Fable plan, Sonnet build, Opus reviews), not merged; offline tests pass; real-GitHub rows in `acceptance/cloud-local.md` not run yet |
+| E0 | Recipes in the onboarding guide and one Testcontainers try on the trial repository (was S1) | built on factory PR 11 (2026-12-20, plan `2026-12-20-cloud-integrations-local.md`: Fable plan, Sonnet build, Opus reviews), not merged; offline tests pass; real-GitHub rows in `acceptance/cloud-local.md` not run yet |
+| E1 | Environment manifest with local stand-ins only (service containers, LocalStack, Azurite, Google Cloud emulators); outputs as test variables (was S2) | built on factory PR 11 (2026-12-20, plan `2026-12-20-cloud-integrations-local.md`: Fable plan, Sonnet build, Opus reviews), not merged; offline tests pass; real-GitHub rows in `acceptance/cloud-local.md` not run yet |
 | E2 | AWS bootstrap, identity adapters, ledger, `sandbox` stage and clean-up jobs, pack runner and conformance suite; packs `opentofu-stack`, `neon-branch`, `script` (was S3) | waits for the owner; its own project; hard dependency on the network-limits design (PR 8, B2) |
-| E1b | `needs` and profiles, local level only | after E1 |
+| E1b | `needs` and profiles, local level only | built on factory PR 11 (2026-12-20, plan `2026-12-20-cloud-integrations-local.md`: Fable plan, Sonnet build, Opus reviews), not merged; offline tests pass; real-GitHub rows in `acceptance/cloud-local.md` not run yet |
 | D1 | Deploy packs (first: App Service, Lambda, Cloud Run, `command`), restricted previews in the sandbox account, `delegate` deploy mode | after E2, plus E3's adapters for other clouds |
 | E3 | Azure and Google Cloud bootstraps, more adapters and packs (Lakebase, Databricks bundle, Snowflake, BigQuery, Kubernetes namespace, VM) | after E2 |
 | E4 | Read-only snapshots for the agent, IaC plans as evidence, policy baseline (was S4) | after E2 |
