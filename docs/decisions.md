@@ -137,3 +137,11 @@ Decided by the owner ("ai reviewer will be on"). Replaces "off by default" of th
 - Cost if wrong: an existing Claude Code install without the key gets the reviewer on its next install: more agent runs (cost) per change, a `workflow_dispatch` trigger and the restart job. Set `aiReview.enabled: false` to keep it off.
 - Changes in flight when updating a Claude Code install without the key: the commands fingerprint changes with no edit to `factory.yaml`, so a run of the old workflow with the new CLI stops at the commands check (fails closed). With the new workflow, a change that is verified but not yet deployed gets `ai-review` next, and a high-tier review approval or a `factory:deploy-approved` label given before then counts only after the green AI review record, so people may need to approve again. Before updating: let runs finish, approve or cancel waiting deploys, then re-install; set `aiReview.enabled: false` first to keep the reviewer off.
 - Not yet seen on real GitHub with the new default.
+
+## 2026-12-20: a person's `/dismiss` of an AI reviewer finding
+
+An Opus agent decided these points on 2026-12-20, because the owner asked for that where they left no comment. The full list of nine decisions is at the top of `docs/superpowers/specs/2026-12-20-ai-reviewer-dismiss-design.md`.
+
+- A dismissal survives code changes. Cost if wrong: a later real problem at the same place needs the reviewer to raise a new finding.
+- With a CI agent a `/dismiss` run only reads and records dismissals and never starts an agent stage; in local mode it goes through the loop. Cost if wrong: a dismissal that turns the review green does not move the change on by itself; a person comments `/factory`, and until then nothing new says what the change waits for.
+- A dismissal cannot be taken back (no `/undismiss`). Cost if wrong: `/factory fix` is the way to have the problem looked at again.

@@ -69,7 +69,7 @@ For an entry whose `id` is in the previous round:
 | `open` | `fixed` or `accepted` | `open` (reopened) |
 | leaves it out | any | carried as it was; `fixed` when its file left the change |
 
-Known effect: on unchanged code the reviewer can no longer take back a high or medium it now thinks was wrong. A person's override label is the way out until `/dismiss` exists.
+Known effect: on unchanged code the reviewer can no longer take back a high or medium it now thinks was wrong. A person's override label is the way out, and since 2026-12-20 a person's `/dismiss <id> <reason>` closes one finding (design: `2026-12-20-ai-reviewer-dismiss-design.md`).
 
 ## D3. A verdict for every acceptance criterion, checked by trusted code (G3, P8)
 
@@ -132,7 +132,7 @@ Each finding in the record may carry three more fields. Trusted code sets them; 
 |---|---|
 | `raisedRound` | the round a finding first appears. A finding carried from a record without it stays without it. |
 | `closedRound` | the round its status leaves `open` |
-| `closedBy` | `fix` (the reviewer's `fixed` was accepted), `reply` (an accepted low), `left-change` (its file left the change), `trusted` (a factory-computed finding, any id in `TRUSTED_FINDING_IDS`) |
+| `closedBy` | `fix` (the reviewer's `fixed` was accepted), `reply` (an accepted low), `left-change` (its file left the change), `trusted` (a factory-computed finding, any id in `TRUSTED_FINDING_IDS`), `dismissed` (a person's `/dismiss`, added 2026-12-20; the finding also carries `dismissed: {login, at, reason, comment, url?}`) |
 
 A finding that is open again loses `closedRound` and `closedBy`. `fix` means "the reviewer said fixed and the rule in D2 let it count", not "a person agreed".
 
@@ -191,7 +191,7 @@ Each of these changes cost, the gate, or what an agent may do, so the owner deci
 | A second, sceptical verification run per finding | P2 | one more paid run per round |
 | A different model for the reviewer by default | A3 | changes cost; an owner setting |
 | A cap on rounds or spend | G7 | changes the owner's "no cap" decision |
-| `/dismiss <id>` by a person | G6 | a new command and a new way to close a blocking finding |
+| `/dismiss <id>` by a person | G6 | built 2026-12-20, see `2026-12-20-ai-reviewer-dismiss-design.md` (it was: a new command and a new way to close a blocking finding) |
 | The builder disputing a high or medium | G5 | gives the builder a new way to close a finding |
 | Lows that never block | P4 | changes design goal 5 (lows must be answered) |
 | A seeded-bug set to measure the reviewer | M2 | needs a budget and its own design |

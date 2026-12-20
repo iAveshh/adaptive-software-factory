@@ -321,4 +321,5 @@ The hardening batch changed these points. Exact rules: `2026-12-20-ai-reviewer-h
 - D4. A finding may carry `evidence`; an open high or medium of the reviewer without it is posted with "No evidence given."
 - D5. Each finding in the record has `raisedRound`, `closedRound` and `closedBy`, set by trusted code.
 - D6. The skill `factory-review` gains rules to check before reporting, to read the code around the diff, and to compare each criterion before giving a verdict.
+- A person's `/dismiss <id> <reason>` closes one finding of the reviewer: trusted code reads the comment, checks the author's write access and records the dismissal on the finding. Design `2026-12-20-ai-reviewer-dismiss-design.md`, plan `../plans/2026-12-20-ai-reviewer-dismiss.md`.
 - The way out (plan Task 8). A round whose only blocking findings are `findings-dropped` or `criteria-unverified` goes to `await-ai-review-help`, not to `ai-fix`, and a person's `/factory` there runs the reviewer again on the same code.

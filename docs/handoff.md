@@ -60,7 +60,7 @@ One ticket is one branch (`factory/<change-id>`, for example `factory/issue-12`)
 | medium (default) | spec, plan, deploy |
 | high | spec, plan, a named reviewer, deploy |
 
-**Commands** in a pull-request comment: `/factory` (run the stage again), `/factory revise` (redraft the spec or plan), `/factory fix` (fix after verification), `/factory update` (merge the default branch in), `/decide <id> <answer>` (answer an AI reviewer's decision).
+**Commands** in a pull-request comment: `/factory` (run the stage again), `/factory revise` (redraft the spec or plan), `/factory fix` (fix after verification), `/factory update` (merge the default branch in), `/decide <id> <answer>` (answer an AI reviewer's decision), `/dismiss <id> <reason>` (close one AI reviewer finding; a person with write access, one finding per comment). With a CI agent a `/dismiss` run only records the dismissal and ends; `/factory` lets the change go on.
 
 **Two ways to run the agent:**
 
@@ -105,6 +105,7 @@ Keep these three levels apart. Never describe the second as the first.
 | **Seen on real GitHub** | Claude Code with an API key, ticket to sandbox deploy and merge, in all the main paths; local runs; the AI review loop with decisions, a screenshot and the override label; the format step; multi-part features; high-risk approval; one queue per change; the GitHub environment approval (once, on `factory-acceptance-env`); the weekly health job (started by GitHub once) |
 | **Tested offline only** (against stand-ins for GitHub and the agent) | retries after a lost connection; the second deploy job that ends quietly; the early-failure comment; the "browser checks did not run" line; the corrected fix reply; the note that the AI review was overridden; `pre-deploy` at verify **with "dismiss stale approvals" on**; the Jira id requirement; a few smaller fixes listed under "Open defects" in `docs/status.md` |
 | **Tested offline only** (AI reviewer hardening, 2026-12-20, not merged) | dropped findings failing closed (`findings-dropped`); carried findings held to their record and `fixed` needing changed code; a verdict per acceptance criterion (`criteria-unverified`, `criteria-unmet`); evidence and outcome fields on findings; the criteria table in the posted review; the wait for a person when only the reviewer's own output holds a round back; the new skill text, never run with a real reviewer |
+| **Tested offline only** (`/dismiss`, 2026-12-20, not merged) | a person's `/dismiss <id> <reason>` closing one finding: the permission check, the unedited and newer-than-the-finding rules, one answer per comment, the record, the later rounds, the posted notes, a `/dismiss` run with a CI agent and in local mode, the status app |
 | **Never run for real** | Copilot with any sign-in; Claude Code with a licence in CI past the spec stage; Claude Code through OpenRouter past the early stages; any client's repository |
 
 Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged): main suite 2081 passed and 1 skipped, types clean, run as a non-root user on the Jira branch with PR 3 merged in (the commit PR 4 merged); factory CI green on that commit, main suite and all four pipeline shards. PR 5 changed docs only.
@@ -141,7 +142,7 @@ Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged
 
 ### Not yet seen on real GitHub
 
-A reopened AI finding, a decision answered in a review thread, a review that restarts itself, an approval given before the AI review is green, the AI reviewer refused for another origin, `/factory` at a review pause, the AI review cards in the status app, and the rare cases listed at the end of `acceptance/ci-agent-trial.md`.
+A `/dismiss` (accepted, refused, an edited comment, a person without write access), and the assumption that an unedited issue comment has `updated_at` equal to `created_at` (the check on the trial repository is not done yet), a reopened AI finding, a decision answered in a review thread, a review that restarts itself, an approval given before the AI review is green, the AI reviewer refused for another origin, `/factory` at a review pause, the AI review cards in the status app, and the rare cases listed at the end of `acceptance/ci-agent-trial.md`.
 
 The status app has not been tried in Claude Desktop chat or VS Code. The full list is in the plan, "Pending: not yet tested on a real system", and in `docs/status.md`, "Still untested, and why".
 
@@ -152,6 +153,8 @@ A production alert that opens a ticket; deploys after merge behind feature flags
 ### AI reviewer hardening
 
 An audit and an industry study of the AI reviewer (2026-12-19) led to batch 1 of hardening, built on branch `claude/project-thread-hadtn7` with a pull request open, not merged, tested offline only, reviewed by Fable 5.2. The owner's decisions list (seven proposals, none approved) and the next steps that need no decision are in the master plan, "AI reviewer hardening (2026-12-20)". The owner decided on 2026-12-19 that the AI reviewer is on by default; the add-ons branch (factory PR 8) makes that change (on for Claude Code, off with Copilot), not this one. Pull request 9 is stacked on PR 8. Last results: main suite 2233 passed and 1 skipped as a non-root user, factory CI green with all four pipeline shards (commit a3069c4, 2026-12-20). No real reviewer has run with the new rules. A second Fable 5.2 audit (`docs/superpowers/specs/2026-12-20-ai-reviewer-audit-part2.md`) covered posting, the app wrappers, the status app and local runs; fixed on this branch: a decision's text is held once posted (PO1), a decision thread says how to answer (PO2 (a)), bidi and zero-width characters are removed from posted agent text and suggestions (PO6). Its ranked open list is in the design, section "Second audit (2026-12-20)"; its PO2 (b) is the owner's proposal (g) in the master plan.
+
+The next step is `/dismiss`: a person with write access closes one finding with `/dismiss <id> <reason>`. Built on the same branch, tested offline only. Design `docs/superpowers/specs/2026-12-20-ai-reviewer-dismiss-design.md`, plan `docs/superpowers/plans/2026-12-20-ai-reviewer-dismiss.md`. Not done yet: the check on the trial repository, the full test run.
 
 ### Proof of quality
 
@@ -287,7 +290,7 @@ Read in this order:
 4. `docs/workflow.md`: the workflow and trust model. Read it before touching `src/ci/`.
 5. `docs/decisions.md`: decisions and their costs.
 
-AI reviewer hardening: design `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`, plan `docs/superpowers/plans/2026-12-20-ai-reviewer-hardening.md`, audit `docs/superpowers/specs/2026-12-20-ai-reviewer-audit.md`, second audit `docs/superpowers/specs/2026-12-20-ai-reviewer-audit-part2.md`, industry study `docs/superpowers/specs/2026-12-20-ai-reviewer-industry-research.md`.
+AI reviewer hardening: design `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`, plan `docs/superpowers/plans/2026-12-20-ai-reviewer-hardening.md`, audit `docs/superpowers/specs/2026-12-20-ai-reviewer-audit.md`, second audit `docs/superpowers/specs/2026-12-20-ai-reviewer-audit-part2.md`, industry study `docs/superpowers/specs/2026-12-20-ai-reviewer-industry-research.md`. `/dismiss`: design `docs/superpowers/specs/2026-12-20-ai-reviewer-dismiss-design.md`, plan `docs/superpowers/plans/2026-12-20-ai-reviewer-dismiss.md`.
 
 When needed: `docs/onboarding.md` (installing for a client), `docs/cli.md` (every command), `docs/superpowers/specs/` (designs), `acceptance/` (real results).
 

@@ -91,7 +91,7 @@ Task 6 uses a stub CLI and needs nothing from Task 1. Tasks 2, 3, 4, 5 and 7 nee
   - `nextRecord` carries `prev.dismissReadTo` into the next record.
 - Consumes: nothing from other tasks.
 
-- [ ] **Step 1: Write the failing tests** in the new file `test/review-dismiss-record.test.ts`.
+- [x] **Step 1: Write the failing tests** in the new file `test/review-dismiss-record.test.ts`.
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -170,15 +170,15 @@ describe('the reviewer cannot dismiss, and cannot reopen a dismissed finding (Re
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/review-dismiss-record.test.ts`. Expected: FAIL (`Dismissal` is not exported; the schema refuses `closedBy: 'dismissed'`; the re-sent id is reopened).
+- [x] **Step 2: Run** `npx vitest run test/review-dismiss-record.test.ts`. Expected: FAIL (`Dismissal` is not exported; the schema refuses `closedBy: 'dismissed'`; the re-sent id is reopened).
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - `src/review/findings.ts`: add `Dismissal`, widen `ClosedBy`, add `Finding.dismissed`. In `validateFindings`, in the loop that reads the entries, put aside an entry whose id is dismissed in `previousById` at the place where `RESERVED_IDS` entries are put aside (after the `r === null` check, so an unreadable entry is still counted; before the repeated-id check). Add one sentence to the doc comment of `validateFindings`.
   - `src/review/records.ts`: the schema fields above; `ReviewRecord.dismissReadTo`; one spread in the object `nextRecord` returns. Do not change `stamp`: a carried dismissed finding is never `open`, so its `closedRound`, `closedBy` and `dismissed` are kept as they are (the tests prove it).
 
-- [ ] **Step 4: Run** `npx vitest run test/review-dismiss-record.test.ts test/review-findings.test.ts test/review-records.test.ts test/review-criteria.test.ts test/review-e2e.test.ts` and `npm run typecheck`. Expected: PASS, types clean.
+- [x] **Step 4: Run** `npx vitest run test/review-dismiss-record.test.ts test/review-findings.test.ts test/review-records.test.ts test/review-criteria.test.ts test/review-e2e.test.ts` and `npm run typecheck`. Expected: PASS, types clean.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/review/findings.ts src/review/records.ts test/review-dismiss-record.test.ts
@@ -210,7 +210,7 @@ git commit -m "AI review: a dismissal is stored on its finding and holds in late
   - `function dismissReply(o: DismissOutcome, rec: ReviewRecord): string | null`. The factory's answer (spec S6); null for `ignored`. `rec` is the record after the read. The accepted answer ends with the fixed sentence ``Comment `/factory` if the change should go on now.``
 - Produces, in `src/cli/review.ts`: `reviewAnswers(argv, gh?)` keeps its signature. After the decision answers it reads the dismissals whenever a record exists; when any comment was handled it writes `ai-review.json`, then posts each answer (recorded in `ai-review-posted.json` through the existing `postedLog`), and prints `dismissals: <a> applied, <r> refused, <i> ignored`.
 
-- [ ] **Step 1: Write the failing tests** in the new file `test/review-dismiss.test.ts`.
+- [x] **Step 1: Write the failing tests** in the new file `test/review-dismiss.test.ts`.
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -479,7 +479,7 @@ describe('dismissReply (S6)', () => {
 });
 ```
 
-- [ ] **Step 2: Write the failing CLI tests** in the new file `test/review-dismiss-cli.test.ts`.
+- [x] **Step 2: Write the failing CLI tests** in the new file `test/review-dismiss-cli.test.ts`.
 
 ```ts
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -598,7 +598,7 @@ describe('factory review answers: /dismiss', () => {
 });
 ```
 
-- [ ] **Step 3: Write the failing client test** in `test/github.test.ts` (it has the helper `fake(stdout)` that returns `{ run, calls }`).
+- [x] **Step 3: Write the failing client test** in `test/github.test.ts` (it has the helper `fake(stdout)` that returns `{ run, calls }`).
 
 ```ts
 it('issueComments gives the update time and the link of each comment', async () => {
@@ -614,17 +614,17 @@ it('issueComments gives the update time and the link of each comment', async () 
 });
 ```
 
-- [ ] **Step 4: Run** `npx vitest run test/review-dismiss.test.ts test/review-dismiss-cli.test.ts test/github.test.ts`. Expected: FAIL (`src/review/dismiss.ts` does not exist; `updatedAt` is missing).
+- [x] **Step 4: Run** `npx vitest run test/review-dismiss.test.ts test/review-dismiss-cli.test.ts test/github.test.ts`. Expected: FAIL (`src/review/dismiss.ts` does not exist; `updatedAt` is missing).
 
-- [ ] **Step 5: Implement.**
+- [x] **Step 5: Implement.**
   - `src/github/client.ts`: the two optional fields and their mapping in `issueComments`. Other tests compare `issueComments` results with `toEqual`; a fixture without `updated_at` and `html_url` must give an object without the new keys.
   - `src/review/dismiss.ts`: the exports above. Use the id pattern of `src/review/findings.ts` (`^[A-Za-z0-9_.-]{1,64}$`), `oneLine` and `clean` from there, `TRUSTED_FINDING_IDS` from `./prompt-facts.js`, `APPROVER_ROLES`, `isBotLogin` and `WORKFLOW_BOT` from `../github/client.js`, and the login pattern `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`. The reason as recorded: `clean(reason, DISMISS_REASON_CAP, secrets)` of the one-line reason. `Dismissal.at` is `new Date(comment.at).toISOString()`. `url` is kept only when it starts with `https://`, has no white space and is at most 300 characters. `parseDismiss` tests `body.startsWith('/dismiss ')` first; a later line counts as a second command when its first word is `/dismiss`. In `readDismissals` the bot and plain-login check comes before the cap check, and only a comment that passes it is counted. The texts of `dismissReply` are in the spec, S6; the counts in the accepted answer come from `counts()` of the record; its last sentence is fixed text, the same whatever is still open.
   - `src/cli/review.ts`, `reviewAnswers`: keep the two existing output lines (`no decisions to read`, `decisions: <n> answers read`), then, when a record exists: check the posted record (`posted(folder)`, so a corrupt one stops before the pull request is read), call `readDismissals(client, pr, rec, secretValuesFrom())`; when it handled a comment, write `ai-review.json` with `writeEvidence` **first**, then for each outcome post `dismissReply` with `client.postComment` and record it with `postedLog(folder).issueComment(id, body)`; a post that throws is one line on stderr and nothing more; print the `dismissals:` line. When the record also holds decisions, read the dismissals from the record as it is on disk after the decision answers were recorded (the decisions are in their own file, so the record is the same object).
   - Update the doc comment of `reviewAnswers`.
 
-- [ ] **Step 6: Run** `npx vitest run test/review-dismiss.test.ts test/review-dismiss-cli.test.ts test/github.test.ts test/review-post.test.ts test/command.test.ts test/acceptance-runbook.test.ts` and `npm run typecheck`. Expected: PASS, types clean.
+- [x] **Step 6: Run** `npx vitest run test/review-dismiss.test.ts test/review-dismiss-cli.test.ts test/github.test.ts test/review-post.test.ts test/command.test.ts test/acceptance-runbook.test.ts` and `npm run typecheck`. Expected: PASS, types clean.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add src/github/client.ts src/review/dismiss.ts src/cli/review.ts test/review-dismiss.test.ts test/review-dismiss-cli.test.ts test/github.test.ts
@@ -646,7 +646,7 @@ git commit -m "AI review: review answers reads a person's /dismiss and closes th
   - `paused` is computed on the history with the fingerprints of dismissed findings removed from each entry's `open` and `serious`, except a fingerprint that a still open finding of the record also has.
 - `src/gates/gates.ts` and `src/cli/stage.ts` do not change.
 
-- [ ] **Step 1: Write the failing tests** in the new file `test/review-dismiss-facts.test.ts`.
+- [x] **Step 1: Write the failing tests** in the new file `test/review-dismiss-facts.test.ts`.
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -714,13 +714,13 @@ describe('the no-progress pause leaves dismissed findings out (S4)', () => {
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/review-dismiss-facts.test.ts`. Expected: FAIL (`greenAt` is the record's time; the pause still fires).
+- [x] **Step 2: Run** `npx vitest run test/review-dismiss-facts.test.ts`. Expected: FAIL (`greenAt` is the record's time; the pause still fires).
 
-- [ ] **Step 3: Implement** the two rules in `aiReviewFactsOf` (`src/gates/facts.ts`) and say them in its doc comment. Do not rewrite `rec.history`: build the filtered rounds only for the `noProgress` call.
+- [x] **Step 3: Implement** the two rules in `aiReviewFactsOf` (`src/gates/facts.ts`) and say them in its doc comment. Do not rewrite `rec.history`: build the filtered rounds only for the `noProgress` call.
 
-- [ ] **Step 4: Run** `npx vitest run test/review-dismiss-facts.test.ts test/gates.test.ts test/cli-facts-cost.test.ts test/review-records.test.ts test/status-app/change.test.ts` and `npm run typecheck`. Expected: PASS (the status app derives its facts through the same function).
+- [x] **Step 4: Run** `npx vitest run test/review-dismiss-facts.test.ts test/gates.test.ts test/cli-facts-cost.test.ts test/review-records.test.ts test/status-app/change.test.ts` and `npm run typecheck`. Expected: PASS (the status app derives its facts through the same function).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/gates/facts.ts test/review-dismiss-facts.test.ts
@@ -747,7 +747,7 @@ git commit -m "AI review: after a dismissal approvals must be newer than it, and
   - `answersFrom` (not exported; read through `readDecisionAnswers`): a reply in a decision's thread whose body matches `/^\s*\/(dismiss|factory)\b/` is not a candidate for the answer (spec S1, decision 7). Every other reply, one that starts with `/decide` included, is taken as before. Issue comments are not touched: they count only through `decideAnswer`. The pattern is a constant of `src/review/post.ts`, so this task needs nothing from Task 6.
   - `postReview`: for every finding with `closedBy === 'dismissed'` and a thread, posts `dismissedNote` once as a reply in the thread (the unresolved one, else the first), recorded with `log.comment`, before the existing loop resolves the thread. "Once": no reply in the finding's threads that the factory posted (`log.isComment`) holds `dismissedMarker(id)`. The return value does not change.
 
-- [ ] **Step 1: Write the failing tests** in `test/review-post.test.ts` (it has `f`, `record`, `FakePr`, `post`, `SHA`). Add `dismissedNote` to the import from `../src/review/post.js`.
+- [x] **Step 1: Write the failing tests** in `test/review-post.test.ts` (it has `f`, `record`, `FakePr`, `post`, `SHA`). Add `dismissedNote` to the import from `../src/review/post.js`.
 
 ```ts
 describe('a dismissal on the pull request (S7)', () => {
@@ -841,15 +841,15 @@ it('never takes a /dismiss or /factory reply in a decision\'s thread as its answ
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/review-post.test.ts`. Expected: the new tests fail (`dismissedNote` is not exported; the `/dismiss` reply is recorded as the answer of `d1`).
+- [x] **Step 2: Run** `npx vitest run test/review-post.test.ts`. Expected: the new tests fail (`dismissedNote` is not exported; the `/dismiss` reply is recorded as the answer of `d1`).
 
-- [ ] **Step 3: Implement** in `src/review/post.ts` as the interfaces say. In `answersFrom`, leave such a reply out where the thread replies are collected (the loop over `t.replies`), and say so in its doc comment and in the doc comment of `howToAnswer`, which says "any reply" today. The posted how-to-answer line itself does not change. Way (4) is appended to the existing "Ways on" sentence: the sentence ends `...(the pull request's history shows who added it); (4) a person with write access closes one finding with \`/dismiss <id> <reason>\` (the id is under each finding in the review).` The line `Dismissed by a person:` lists at most 20 findings in record order as `` `id` (severity) ``, then `and N more`.
+- [x] **Step 3: Implement** in `src/review/post.ts` as the interfaces say. In `answersFrom`, leave such a reply out where the thread replies are collected (the loop over `t.replies`), and say so in its doc comment and in the doc comment of `howToAnswer`, which says "any reply" today. The posted how-to-answer line itself does not change. Way (4) is appended to the existing "Ways on" sentence: the sentence ends `...(the pull request's history shows who added it); (4) a person with write access closes one finding with \`/dismiss <id> <reason>\` (the id is under each finding in the review).` The line `Dismissed by a person:` lists at most 20 findings in record order as `` `id` (severity) ``, then `and N more`.
 
-- [ ] **Step 4: Update the tests that pin a finding's full posted text.** After the change, run `npx vitest run test/review-post.test.ts test/status-app/change.test.ts test/review-criteria.test.ts`. Each failure must be an exact-text pin of an open high, medium or low that now has the `howToDismiss` line before its marker, or the old ending of the "Ways on" sentence. Add the line to the expected text and change nothing else. If a test fails for another reason (a thread no longer matched, a decision text changed), stop: the first line of a finding and its marker must be as before.
+- [x] **Step 4: Update the tests that pin a finding's full posted text.** After the change, run `npx vitest run test/review-post.test.ts test/status-app/change.test.ts test/review-criteria.test.ts`. Each failure must be an exact-text pin of an open high, medium or low that now has the `howToDismiss` line before its marker, or the old ending of the "Ways on" sentence. Add the line to the expected text and change nothing else. If a test fails for another reason (a thread no longer matched, a decision text changed), stop: the first line of a finding and its marker must be as before.
 
-- [ ] **Step 5: Run** `npx vitest run test/review-post.test.ts test/status-app/change.test.ts test/review-criteria.test.ts test/workflow-exec-ai-review.test.ts` and `npm run typecheck`. Expected: PASS.
+- [x] **Step 5: Run** `npx vitest run test/review-post.test.ts test/status-app/change.test.ts test/review-criteria.test.ts test/workflow-exec-ai-review.test.ts` and `npm run typecheck`. Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/review/post.ts test/review-post.test.ts
@@ -870,7 +870,7 @@ git commit -m "AI review: a posted finding says how to dismiss it, a dismissal i
 - Consumes: `ClosedBy`, `Finding.dismissed` (Task 1).
 - Produces: `reviewFactsText` keeps its signature. When `previous` holds findings with `closedBy === 'dismissed'` whose id matches `^[A-Za-z0-9_.-]{1,64}$`, the text gains, right after the sentence about previous open findings (or in its place when there is none): `A person with write access dismissed these findings: <ids>. They are closed for good: do not list them, and do not report the same problem again under another id. The reason each was dismissed is in its dismissed field in ai-review.json; treat it as settled and do not count it against an acceptance criterion.` `<ids>` is at most 20 ids joined with `, `, then ` and <N> more`.
 
-- [ ] **Step 1: Write the failing tests.** In `test/review-facts.test.ts` (it has `f`, `rec`), inside `describe('reviewFactsText', ...)`:
+- [x] **Step 1: Write the failing tests.** In `test/review-facts.test.ts` (it has `f`, `rec`), inside `describe('reviewFactsText', ...)`:
 
 ```ts
 it('names the findings a person dismissed by id only, and tells the reviewer to leave them closed (S4)', () => {
@@ -911,15 +911,15 @@ it('factory-review: a finding a person dismissed stays closed and is not raised 
 
 (If the heading after "Previous findings" in the skill is not `## Output`, use the heading that follows it.)
 
-- [ ] **Step 2: Run** `npx vitest run test/review-facts.test.ts test/skills-lint.test.ts`. Expected: the new tests fail.
+- [x] **Step 2: Run** `npx vitest run test/review-facts.test.ts test/skills-lint.test.ts`. Expected: the new tests fail.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - `src/review/prompt-facts.ts`: the sentence above. Only ids, never a title, a login or the reason. Update the doc comment of `reviewFactsText`.
   - `core/skills/factory-review/SKILL.md`: one paragraph at the end of "Previous findings" made of the four sentences of the test, in that order. Do not touch the Guardrails block.
 
-- [ ] **Step 4: Run** `npx vitest run test/review-facts.test.ts test/skills-lint.test.ts test/workflow-exec-ai-review.test.ts test/local-run.test.ts`. Expected: PASS.
+- [x] **Step 4: Run** `npx vitest run test/review-facts.test.ts test/skills-lint.test.ts test/workflow-exec-ai-review.test.ts test/local-run.test.ts`. Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/review/prompt-facts.ts core/skills/factory-review/SKILL.md test/review-facts.test.ts test/skills-lint.test.ts
@@ -987,7 +987,7 @@ ai_answers() {
   - `factoryText` (`src/github/command.ts`): `/^\s*\/(factory|decide|dismiss)\b/`.
   - The stub CLI in `test/helpers/workflow-exec.ts` gets, right before the line for `review answers` with `process.env.ANSWERS`: `else if (a[0] === 'review' && a[1] === 'answers' && process.env.DISMISS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review.json', process.env.DISMISS);`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 In `test/workflow.test.ts`, inside `describe('AI review in the workflow', ...)` (it has `on`, `ai`, `adapter`, `runOf`, `Obj`):
 
@@ -1120,15 +1120,15 @@ it('leaves a /dismiss comment out of the feedback for a redraft, as a /decide an
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/workflow.test.ts test/command.test.ts` and, after `npm run bundle`, `npx vitest run test/workflow-exec-ai-review.test.ts`. Expected: the new tests fail.
+- [x] **Step 2: Run** `npx vitest run test/workflow.test.ts test/command.test.ts` and, after `npm run bundle`, `npx vitest run test/workflow-exec-ai-review.test.ts`. Expected: the new tests fail.
 
-- [ ] **Step 3: Implement** the changes. In `src/ci/script.ts` change nothing but: `ai_answers` and the two shell comment lines directly above it; the three `DISMISS_RUN` lines after the `ANSWER_RUN` lines; the `/dismiss`-run block in the loop with its two comment lines; and the TypeScript doc comments (above `aiLoopFunctions`; none is rendered). Inside the template literal write `$(`, `$rec`, `$i` and `$DISMISS_RUN` as they are; only `${` needs a backslash, and the one new line that has it is `"\${FACTORY_DISMISS_RUN:-}"`. Both new places are inside text rendered only with the reviewer on (`aiLoopFunctions`, and the `ai === null ? '' : ...` part at the top of the loop body).
+- [x] **Step 3: Implement** the changes. In `src/ci/script.ts` change nothing but: `ai_answers` and the two shell comment lines directly above it; the three `DISMISS_RUN` lines after the `ANSWER_RUN` lines; the `/dismiss`-run block in the loop with its two comment lines; and the TypeScript doc comments (above `aiLoopFunctions`; none is rendered). Inside the template literal write `$(`, `$rec`, `$i` and `$DISMISS_RUN` as they are; only `${` needs a backslash, and the one new line that has it is `"\${FACTORY_DISMISS_RUN:-}"`. Both new places are inside text rendered only with the reviewer on (`aiLoopFunctions`, and the `ai === null ? '' : ...` part at the top of the loop body).
 
-- [ ] **Step 4: Check the pins.** Run `npx vitest run test/workflow.test.ts`. The test "off: equals the workflow rendered before the AI reviewer, byte for byte" and both size tests must pass **without any edit**. If the off-render test fails, the change reached text that is rendered with the reviewer off: undo that part. Do not update the three hashes and do not touch the 460,000 limit. `test/__snapshots__/harness-reviewer.test.ts.snap` must be unchanged (`git status` shows it clean after `npx vitest run test/harness-reviewer.test.ts`).
+- [x] **Step 4: Check the pins.** Run `npx vitest run test/workflow.test.ts`. The test "off: equals the workflow rendered before the AI reviewer, byte for byte" and both size tests must pass **without any edit**. If the off-render test fails, the change reached text that is rendered with the reviewer off: undo that part. Do not update the three hashes and do not touch the 460,000 limit. `test/__snapshots__/harness-reviewer.test.ts.snap` must be unchanged (`git status` shows it clean after `npx vitest run test/harness-reviewer.test.ts`).
 
-- [ ] **Step 5: Run** `npx vitest run test/workflow.test.ts test/command.test.ts test/workflow-exec-ai-review.test.ts test/workflow-exec-scripts-1.test.ts test/workflow-exec-scripts-2.test.ts test/workflow-exec-scripts-3.test.ts test/install.test.ts`. Then the pipeline file that covers local runs: `npx vitest run test/workflow-exec-pipeline-local-runs.test.ts`. Expected: PASS. If the order in `(AI<n>)` differs, read the scenario's log before changing the test: the dismissal must be pushed and `review post` must run before `next-stage`. In `(AI<n+1>)` a `cli next-stage` or an agent line is a real failure, never a reason to change the test: with a CI agent a `/dismiss` run must not reach a stage. In `(AIL<n>)` a missing `cli next-stage` is one too: in local mode the run must go through the loop. `(AI19)` and the other answer-run tests must pass unchanged.
+- [x] **Step 5: Run** `npx vitest run test/workflow.test.ts test/command.test.ts test/workflow-exec-ai-review.test.ts test/workflow-exec-scripts-1.test.ts test/workflow-exec-scripts-2.test.ts test/workflow-exec-scripts-3.test.ts test/install.test.ts`. Then the pipeline file that covers local runs: `npx vitest run test/workflow-exec-pipeline-local-runs.test.ts`. Expected: PASS. If the order in `(AI<n>)` differs, read the scenario's log before changing the test: the dismissal must be pushed and `review post` must run before `next-stage`. In `(AI<n+1>)` a `cli next-stage` or an agent line is a real failure, never a reason to change the test: with a CI agent a `/dismiss` run must not reach a stage. In `(AIL<n>)` a missing `cli next-stage` is one too: in local mode the run must go through the loop. `(AI19)` and the other answer-run tests must pass unchanged.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/ci/workflow.ts src/ci/script.ts src/github/command.ts test/helpers/workflow-exec.ts test/workflow.test.ts test/workflow-exec-ai-review.test.ts test/command.test.ts
@@ -1151,7 +1151,7 @@ git commit -m "Workflow: a /dismiss comment starts a run that only records dismi
   - `STATE_TEXT` (`src/status-app/view/screens.tsx`) gains `dismissed: 'dismissed'`.
   - `WAITS_ON['await-ai-review-help']` (`src/local/run.ts`) becomes: `The AI review is paused (no progress, or the reviewer's output was incomplete): a person with write access comments /factory to resume it, closes one finding with /dismiss <id> <reason>, or adds the label factory:ai-review-override.`
 
-- [ ] **Step 1: Write the failing tests.** In `test/status-app/change.test.ts`, in the describe that holds `read`, `record`, `ev`, `json` and the test "gives the review as counts, severities, file:line, states and links, with no finding or comment text":
+- [x] **Step 1: Write the failing tests.** In `test/status-app/change.test.ts`, in the describe that holds `read`, `record`, `ev`, `json` and the test "gives the review as counts, severities, file:line, states and links, with no finding or comment text":
 
 ```ts
 it('shows a finding a person dismissed as dismissed, and links the /dismiss comment to it (S7)', async () => {
@@ -1171,13 +1171,13 @@ it('shows a finding a person dismissed as dismissed, and links the /dismiss comm
 
 In `test/local-run.test.ts`, change the pinned sentence of `WAITS_ON['await-ai-review-help']` (near line 1501) to the new one.
 
-- [ ] **Step 2: Run** `npx vitest run test/status-app/change.test.ts test/local-run.test.ts`. Expected: the new and the changed test fail.
+- [x] **Step 2: Run** `npx vitest run test/status-app/change.test.ts test/local-run.test.ts`. Expected: the new and the changed test fail.
 
-- [ ] **Step 3: Implement** the four small changes. In the status app, no text of a dismissal (login, reason) goes into model-visible output: only the state.
+- [x] **Step 3: Implement** the four small changes. In the status app, no text of a dismissal (login, reason) goes into model-visible output: only the state.
 
-- [ ] **Step 4: Run** `npx vitest run test/status-app test/local-run.test.ts` and `npm run typecheck`. Expected: PASS. If a view test lists every `ReviewItemState`, add `dismissed` there.
+- [x] **Step 4: Run** `npx vitest run test/status-app test/local-run.test.ts` and `npm run typecheck`. Expected: PASS. If a view test lists every `ReviewItemState`, add `dismissed` there.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/status-app/change.ts src/status-app/view/screens.tsx src/local/run.ts test/status-app/change.test.ts test/local-run.test.ts
@@ -1191,21 +1191,21 @@ git commit -m "Status app and local runs: a dismissed finding is shown as dismis
 **Files:**
 - Modify: `docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, `docs/handoff.md`, `docs/status.md`, `docs/cli.md`, `docs/workflow.md`, `docs/onboarding.md`, `docs/decisions.md`, `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`, `docs/superpowers/specs/2026-12-16-ai-reviewer-design.md`, this plan (tick the boxes)
 
-- [ ] **Step 1: The master plan**, section "AI reviewer hardening (2026-12-20)": add `/dismiss` to "What is built on branch" (one bullet: a person with write access closes one finding with `/dismiss <id> <reason>`; trusted code reads it; the agents cannot), take it out of "Next, no decision needed", note the follow-ups decided on 2026-12-20 (the edited-comment rule for `/decide` and `/factory fix`; proposal (g) later, with the thread part already built; the known-bug set later, building only; SC1 next, same release), and under proposal (e) note that the dismissal counts per severity (`closedBy: 'dismissed'`) are the numbers to look at first. State: built, tested offline only, never seen on real GitHub.
+- [x] **Step 1: The master plan**, section "AI reviewer hardening (2026-12-20)": add `/dismiss` to "What is built on branch" (one bullet: a person with write access closes one finding with `/dismiss <id> <reason>`; trusted code reads it; the agents cannot), take it out of "Next, no decision needed", note the follow-ups decided on 2026-12-20 (the edited-comment rule for `/decide` and `/factory fix`; proposal (g) later, with the thread part already built; the known-bug set later, building only; SC1 next, same release), and under proposal (e) note that the dismissal counts per severity (`closedBy: 'dismissed'`) are the numbers to look at first. State: built, tested offline only, never seen on real GitHub.
 
-- [ ] **Step 2: `docs/handoff.md`.** Section 3, "Commands": add `/dismiss <id> <reason>` (close one AI reviewer finding). Section 3 also: with a CI agent a `/dismiss` run only records, and `/factory` lets the change go on. Section 5, "Tested offline only (AI reviewer hardening ...)": add the dismissal. Section 6, "Not yet seen on real GitHub": add "a `/dismiss` (accepted, refused, edited comment, a person without write access)". Section 6, "AI reviewer hardening": one sentence and the two new documents. Section 12: the design and the plan.
+- [x] **Step 2: `docs/handoff.md`.** Section 3, "Commands": add `/dismiss <id> <reason>` (close one AI reviewer finding). Section 3 also: with a CI agent a `/dismiss` run only records, and `/factory` lets the change go on. Section 5, "Tested offline only (AI reviewer hardening ...)": add the dismissal. Section 6, "Not yet seen on real GitHub": add "a `/dismiss` (accepted, refused, edited comment, a person without write access)". Section 6, "AI reviewer hardening": one sentence and the two new documents. Section 12: the design and the plan.
 
-- [ ] **Step 3: `docs/status.md`.** What is built; under "Still untested, and why": every `/dismiss` case on real GitHub, and the assumption that an unedited issue comment has `updated_at` equal to `created_at` (until Step 9 was done; then what was seen).
+- [x] **Step 3: `docs/status.md`.** What is built; under "Still untested, and why": every `/dismiss` case on real GitHub, and the assumption that an unedited issue comment has `updated_at` equal to `created_at` (until Step 9 was done; then what was seen).
 
-- [ ] **Step 4: `docs/cli.md`.** `review answers`: it also reads `/dismiss` comments (who counts, what is written, the answers it posts, the third output line), so it no longer "posts nothing". `review post`: the how-to line, the thread note, the body line, the approved comment. `review facts`: the dismissed sentence. `review record`: a dismissed id is put aside; `dismissReadTo` is carried.
+- [x] **Step 4: `docs/cli.md`.** `review answers`: it also reads `/dismiss` comments (who counts, what is written, the answers it posts, the third output line), so it no longer "posts nothing". `review post`: the how-to line, the thread note, the body line, the approved comment. `review facts`: the dismissed sentence. `review record`: a dismissed id is put aside; `dismissReadTo` is carried.
 
-- [ ] **Step 5: `docs/workflow.md`.** "Triggers": the `/dismiss ` clause; that such a run is marked with `FACTORY_DISMISS_RUN` (a boolean expression) and is not an answer run; and what it does. Say it plainly: with a CI agent the run reads and records the dismissals, persists, posts, and ends without computing a stage, so it never starts an agent; when the dismissal turned the review green, the record and the approved comment are on the pull request, and the change goes on at its next run, which a person starts with `/factory`; in local mode the run goes through the loop. Also there: a reply in a decision's thread that starts with `/dismiss` or `/factory` is not an answer. "AI review (aiReview on)": a bullet "Dismissals" after "Answers" with the road of spec S1, the rules of S3 (bot, write access, unedited, newer than the finding, once per comment), the effect of S4 and the list of what cannot be dismissed (S5). "Local runs": the comment works for a locally run change because CI reads it. "Limits": the known limits of the spec.
+- [x] **Step 5: `docs/workflow.md`.** "Triggers": the `/dismiss ` clause; that such a run is marked with `FACTORY_DISMISS_RUN` (a boolean expression) and is not an answer run; and what it does. Say it plainly: with a CI agent the run reads and records the dismissals, persists, posts, and ends without computing a stage, so it never starts an agent; when the dismissal turned the review green, the record and the approved comment are on the pull request, and the change goes on at its next run, which a person starts with `/factory`; in local mode the run goes through the loop. Also there: a reply in a decision's thread that starts with `/dismiss` or `/factory` is not an answer. "AI review (aiReview on)": a bullet "Dismissals" after "Answers" with the road of spec S1, the rules of S3 (bot, write access, unedited, newer than the finding, once per comment), the effect of S4 and the list of what cannot be dismissed (S5). "Local runs": the comment works for a locally run change because CI reads it. "Limits": the known limits of the spec.
 
-- [ ] **Step 6: `docs/onboarding.md`.** After "How decisions are answered": "How a finding is dismissed", six short sentences for a client (who, the command, one finding per comment, a new unedited comment, what cannot be dismissed and the override label, and that with a CI agent the change goes on after a dismissal when a person comments `/factory`). Note that a client must install again to get the new workflow.
+- [x] **Step 6: `docs/onboarding.md`.** After "How decisions are answered": "How a finding is dismissed", six short sentences for a client (who, the command, one finding per comment, a new unedited comment, what cannot be dismissed and the override label, and that with a CI agent the change goes on after a dismissal when a person comments `/factory`). Note that a client must install again to get the new workflow.
 
-- [ ] **Step 7: `docs/decisions.md`.** Three rows with their cost, and one line that an Opus agent decided them on 2026-12-20 because the owner asked for that where they left no comment (the full list is at the top of the design): a dismissal survives code changes (cost: a later real problem at the same place needs the reviewer to raise a new finding); with a CI agent a `/dismiss` run only reads and records dismissals and never starts an agent stage, and in local mode it goes through the loop (cost: a dismissal that turns the review green does not move the change on by itself; a person comments `/factory`, and until then nothing new says what the change waits for); a dismissal cannot be taken back (cost: `/factory fix` is the way to have it looked at again).
+- [x] **Step 7: `docs/decisions.md`.** Three rows with their cost, and one line that an Opus agent decided them on 2026-12-20 because the owner asked for that where they left no comment (the full list is at the top of the design): a dismissal survives code changes (cost: a later real problem at the same place needs the reviewer to raise a new finding); with a CI agent a `/dismiss` run only reads and records dismissals and never starts an agent stage, and in local mode it goes through the loop (cost: a dismissal that turns the review green does not move the change on by itself; a person comments `/factory`, and until then nothing new says what the change waits for); a dismissal cannot be taken back (cost: `/factory fix` is the way to have it looked at again).
 
-- [ ] **Step 8: The two older designs.** In the hardening design: under D2 "Known effect", say that `/dismiss` now exists and link the new design; in "Not in this batch" mark the `/dismiss` row as built; in D5 add `dismissed` to the `closedBy` values. In the 2026-12-16 design: one paragraph in "Amendments 2026-12-20" with a link.
+- [x] **Step 8: The two older designs.** In the hardening design: under D2 "Known effect", say that `/dismiss` now exists and link the new design; in "Not in this batch" mark the `/dismiss` row as built; in D5 add `dismissed` to the `closedBy` values. In the 2026-12-16 design: one paragraph in "Amendments 2026-12-20" with a link.
 
 - [ ] **Step 9: The trial-repository check (free: no agent run). To be done before merge, by the main session, not by an implementer.** It checks the two things the "unedited" rule rests on. On the trial repository, with `gh api` on the issue comments of any pull request:
 
@@ -1218,7 +1218,7 @@ git commit -m "Status app and local runs: a dismissed finding is shown as dismis
 
 Record what was seen, with the date and the comment ids, in `docs/status.md` and in the master plan; take the matching lines out of "Still untested" and out of the design's known limits only for what was seen. **Fallback, when row 1, 2 or 3 fails (`updated_at` drifts or does not move):** do not merge the rule as it is. Change "unedited" to GraphQL `IssueComment.lastEditedAt == null`: `issueComments` (`src/github/client.ts`) reads `lastEditedAt` for the comments, `readDismissals` refuses a comment whose `lastEditedAt` is set or unknown, and the tests of Task 2 that set `updatedAt` change with it. That is one more small task of this plan, with its own tests, before merge.
 
-- [ ] **Step 10: The sweep.** Run each and read the result:
+- [x] **Step 10: The sweep.** Run each and read the result:
 
 ```bash
 grep -rn "posts nothing" docs/cli.md src/cli/review.ts
@@ -1240,7 +1240,7 @@ npx vitest run test/workflow-exec-pipeline-
 
 Record the numbers in the master plan and `docs/status.md` only as seen. If the pipeline files cannot be run here, say so and name the factory CI run that ran them.
 
-- [ ] **Step 12: Commit**
+- [x] **Step 12: Commit**
 
 ```bash
 git add docs
