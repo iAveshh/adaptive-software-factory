@@ -9,8 +9,8 @@ import { answeredIds, emptyPosted, reviewerOwed, type Decisions, type PostedIds,
 /*
  * Finding text in a ReviewRecord is already cleaned (scrubbed, defanged with every `<` escaped, capped) by
  * validateFindings, and builder replies by `review replies`: none of it can forge the hidden markers below. A
- * suggestion is only scrubbed (it is literal text inside its fence); one that holds an HTML comment is never fenced but
- * posted as cleaned, quoted text (findingText). Markers only count on the factory's own posts: their ids are recorded
+ * suggestion is only made visible and scrubbed (it is literal text inside its fence); one that holds an HTML comment,
+ * or that cleaning changed, is never fenced but posted as cleaned, quoted text (findingText). Markers only count on the factory's own posts: their ids are recorded
  * (PostedIds), because the CI builder holds the job token and can post or edit as the same bot login.
  */
 
@@ -65,10 +65,14 @@ export function howToAnswer(id: string, form: 'thread' | 'issue'): string {
     : `Answer with a comment starting \`/decide ${id} \` followed by your answer.`;
 }
 
+/** The factory's line over a suggestion that cleaning changed (findingText): shown as quoted, cleaned text. */
+const SUGGESTION_CHANGED = 'Suggested change, shown as text and not as a committable suggestion: it held hidden or unusual characters, a very long run of white space, a secret or more than the length limit, which the factory removed or cut.';
+
 /**
  * The text of one finding: tag and title, body, its evidence (or `No evidence given.` on an open high or medium of
  * the reviewer without any), a suggestion block when given, and its hidden marker. A suggestion that cannot be
- * fenced safely is posted as plain quoted text, cleaned like any finding text. `cut`: the body, evidence and
+ * fenced safely (an HTML comment), or that cleaning changed (SUGGESTION_CHANGED), is posted as plain quoted text,
+ * cleaned like any finding text. `cut`: the body, evidence and
  * suggestion are left out (CUT_TEXT instead). `thread`: the text opens a thread (inline or file-level comment), so a
  * decision gets the trusted "how to answer" line before its marker; the first line (tag and title), which thread
  * matching reads, is unchanged, and a comment posted without the line still matches (its recorded body hash).
@@ -81,14 +85,17 @@ export function findingText(f: Finding, cut = false, thread = false): string {
     else if (f.status === 'open' && (f.severity === 'high' || f.severity === 'medium') && !TRUSTED_FINDING_IDS.includes(f.id)) s += '\n\nNo evidence given.';
   }
   if (f.suggestion !== undefined && !cut) {
-    // Made visible again (a record file is not trusted twice): the block shows exactly what a click commits.
+    // Made visible again (a record file is not trusted twice). A block is offered only for code nobody changed: not
+    // when cleaning changed it, now or at record time (suggestionAsText), so a click never commits text that differs
+    // from what the reviewer wrote while the diff shows the two as the same.
     const code = visibleCode(f.suggestion);
-    if (fenceable(code)) {
+    const changed = code !== f.suggestion || f.suggestionAsText === true;
+    if (!changed && fenceable(code)) {
       const fc = fence(code);
       s += `\n\n${fc}suggestion\n${code}\n${fc}`;
     } else {
       const quoted = clean(code, Number.MAX_SAFE_INTEGER, []).split('\n').map((l) => `> ${l}`).join('\n');
-      s += `\n\nSuggested change (not a suggestion block: it holds an HTML comment):\n\n${quoted}`;
+      s += `\n\n${changed ? SUGGESTION_CHANGED : 'Suggested change (not a suggestion block: it holds an HTML comment):'}\n\n${quoted}`;
     }
   }
   if (thread && f.severity === 'decision') s += `\n\n${howToAnswer(f.id, 'thread')}`;
@@ -282,12 +289,17 @@ interface FindingThread {
  * The threads of the record's findings, by id. A thread belongs to a finding when its root comment is one the factory
  * posted, unedited (PostedLog), carries the finding's marker, and is on the finding's file with its title: an id the
  * reviewer reused for a different finding (another fingerprint) has no thread, and a copy or an edit by anyone else
- * (the CI builder included) is not the factory's.
+ * (the CI builder included) is not the factory's. A decision's thread must also open with the decision tag, and a
+ * thread opened with the decision tag belongs to a decision only: a medium or low re-sent as a decision gets a thread of
+ * its own that shows the question and how to answer it, so a reply written under the old finding is never its answer,
+ * and the replies under a decision raised to high are never read as anything. Those old threads are `stale` (postReview
+ * resolves them). High, medium and low keep their thread across those three severities.
  */
-async function findingThreads(gh: ReviewClient, pr: number, rec: ReviewRecord, log: PostedLog): Promise<Map<string, FindingThread[]>> {
+async function findingThreads(gh: ReviewClient, pr: number, rec: ReviewRecord, log: PostedLog): Promise<{ threads: Map<string, FindingThread[]>; stale: FindingThread[] }> {
   const [comments, threads] = await Promise.all([gh.listReviewComments(pr), gh.listReviewThreads(pr)]);
   const byId = new Map(comments.map((c) => [c.id, c]));
   const out = new Map<string, FindingThread[]>();
+  const stale: FindingThread[] = [];
   for (const thread of threads) {
     const root = byId.get(thread.rootCommentId);
     if (root === undefined || !log.isComment(root)) continue;
@@ -295,13 +307,18 @@ async function findingThreads(gh: ReviewClient, pr: number, rec: ReviewRecord, l
     const f = all(rec).find((x) => body.includes(findingMarker(x.id)));
     if (f === undefined || root.path !== f.file) continue;
     const firstLine = body.split('\n', 1)[0]!;
-    if (!Object.values(TAG).some((t) => firstLine === `${t} · ${f.title}`)) continue;
+    const tag = (Object.keys(TAG) as Severity[]).find((t) => firstLine === `${TAG[t]} · ${f.title}`);
+    if (tag === undefined) continue;
     const replies = comments.filter((c) => c.inReplyTo === root.id);
+    if ((tag === 'decision') !== (f.severity === 'decision')) {
+      stale.push({ thread, root, replies });
+      continue;
+    }
     const list = out.get(f.id) ?? [];
     list.push({ thread, root, replies });
     out.set(f.id, list);
   }
-  return out;
+  return { threads: out, stale };
 }
 
 type Answers = Record<string, { login: string; at: string; text: string }>;
@@ -378,7 +395,7 @@ async function answersFrom(rec: ReviewRecord, threads: Map<string, FindingThread
 export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: ReviewRecord, posted: PostedIds = emptyPosted()): Promise<Answers> {
   const isApprover = approverCheck((l) => gh.permission(l));
   const log = new PostedLog(posted);
-  const [threads, comments] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr)]);
+  const [{ threads }, comments] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr)]);
   return answersFrom(rec, threads, comments, decisionIssueComments(comments, rec, log), isApprover);
 }
 
@@ -388,7 +405,8 @@ export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: Rev
  * file comment is refused), as an issue comment; then resolves the threads of findings now fixed or accepted, posts
  * each builder reply under its thread once (lows of the record only), and the approved comment once when green for the
  * code given (`code`, the CODE SIG of the reviewed tip: without it, or when it is not the record's, no approved
- * comment). `headSha` is the commit to review (default: the PR head). A finding is posted again inline when all its
+ * comment). Threads of a finding under its old kind (a decision it became, or a decision raised to high) are resolved.
+ * `headSha` is the commit to review (default: the PR head). A finding is posted again inline when all its
  * threads are resolved (it was fixed or accepted and is open again). `note`: a trusted line for the review and the
  * approved comment (checks that did not run). Every post is recorded in `log` at once. Returns
  * what it did and the decision answers it read.
@@ -399,7 +417,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
 }> {
   const log = o.log ?? new PostedLog();
   const isApprover = approverCheck((l) => gh.permission(l));
-  const [threads, comments] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr)]);
+  const [{ threads, stale }, comments] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr)]);
   const posts = decisionIssueComments(comments, rec, log);
   // Ids with a visible (unresolved) thread: an open finding whose threads are all resolved is posted again.
   const visible = new Set([...threads].filter(([, ts]) => ts.some((t) => !t.thread.isResolved)).map(([id]) => id));
@@ -456,6 +474,12 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   }
 
   let resolved = 0;
+  // A thread of the finding under its old kind (decision or not) is no longer where it is discussed: resolved.
+  for (const t of stale) {
+    if (t.thread.isResolved) continue;
+    await gh.resolveThread(t.thread.id);
+    resolved++;
+  }
   for (const f of all(rec)) {
     if (f.status !== 'fixed' && f.status !== 'accepted') continue;
     for (const t of threads.get(f.id) ?? []) {

@@ -12,6 +12,11 @@ export interface Finding {
   title: string;
   body: string;
   suggestion?: string;
+  /**
+   * Set by trusted code: cleaning changed the suggestion (hidden or unusual characters removed, a long white space run,
+   * a secret or the length cut), so it is posted as quoted text, never as a block a person could commit with one click.
+   */
+  suggestionAsText?: true;
   /** What the reviewer saw (file:line, a request and its status, a test name), cleaned and capped. */
   evidence?: string;
   /** Set by trusted code: the reviewer named a file outside the change, so the finding moved to the PR description. */
@@ -95,12 +100,16 @@ function readEntry(item: unknown): RawFinding | null {
 }
 
 /**
- * Bidi controls (U+202A-U+202E, U+2066-U+2069, U+200E, U+200F, U+061C) and zero-width or invisible characters
- * (U+200B-U+200D, U+2060, U+FEFF): they can make posted text, or a suggestion a person commits with one click, read
- * differently from what it is. Removing U+200D also splits emoji ZWJ sequences (a family emoji shows as its members),
- * which is accepted in review text.
+ * Bidi controls (U+202A-U+202E, U+2066-U+2069, U+200E, U+200F, U+061C), zero-width or invisible characters (U+200B-U+200D,
+ * U+2060-U+2064, U+FEFF, U+00AD soft hyphen, U+180E), deprecated format characters (U+206A-U+206F), Hangul fillers
+ * (U+3164, U+115F, U+1160, U+FFA0: valid in identifiers yet shown as nothing) and tag characters (U+E0000-U+E007F:
+ * unseen by people, read by a model): they can make posted text, or a suggestion a person commits with one click, read
+ * differently from what it is, or carry a hidden message to the builder. Removing U+200D splits emoji ZWJ sequences (a
+ * family emoji shows as its members) and removing tag characters turns a subdivision flag into a black flag, which is
+ * accepted in review text; a suggestion changed this way is posted as text (`suggestionAsText`). Variation selectors
+ * (U+FE00-U+FE0F) stay: emoji presentation needs them.
  */
-const INVISIBLE_RE = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\u200b-\u200d\u2060\ufeff]/g;
+const INVISIBLE_RE = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\u200b-\u200d\u2060-\u2064\ufeff\u00ad\u180e\u206a-\u206f\u3164\u115f\u1160\uffa0\u{E0000}-\u{E007F}]/gu;
 
 /** `s` without bidi controls and zero-width or invisible characters (INVISIBLE_RE). */
 export const stripInvisible = (s: string): string => s.replace(INVISIBLE_RE, '');
@@ -108,7 +117,9 @@ export const stripInvisible = (s: string): string => s.replace(INVISIBLE_RE, '')
 /**
  * Untrusted agent text made safe to post: invisible and direction characters removed, secrets scrubbed, no links,
  * closing keywords, mentions or HTML, capped. The removal comes first, so the zero-width spaces the defang inserts stay;
- * cleaning text that was already cleaned (record time, then post time) removes them and defangs again to the same text.
+ * cleaning text that was already cleaned (record time, then post time) removes them and defangs again, so nothing that
+ * was defanged becomes live. Below the cap that gives the same text; a text the cap cut can come out a little different
+ * the second time (a cut defang no longer needed, a scrub that matches the cut end), never live.
  */
 export function clean(s: string, cap: number, secrets: string[]): string {
   return sliceSafe(unmention(defang(scrubSecrets(stripInvisible(s), secrets))), cap);
@@ -119,20 +130,24 @@ export function oneLine(s: string): string {
   return s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-/** Longest run of spaces or tabs kept inside a suggestion line: a longer run could push code out of view. */
+/** Longest run of horizontal white space kept inside a suggestion line: a longer run could push code out of view. */
 const SUGGESTION_RUN_CAP = 200;
+/** A run of more than SUGGESTION_RUN_CAP white space characters other than line ends (no-break and wide spaces too). */
+const LONG_RUN_RE = new RegExp(`[^\\S\\r\\n]{${SUGGESTION_RUN_CAP + 1},}`, 'g');
 
 /**
- * Suggested code as it may be shown and committed: no invisible or direction characters (stripInvisible), and every run
- * of more than SUGGESTION_RUN_CAP spaces or tabs cut to its first SUGGESTION_RUN_CAP characters.
+ * Suggested code as it may be shown: no invisible or direction characters (stripInvisible), and every run of more than
+ * SUGGESTION_RUN_CAP white space characters other than line ends cut to its first SUGGESTION_RUN_CAP. When this changes
+ * the text, the suggestion is not the code the reviewer wrote, so it is posted as text, never as a suggestion block.
  */
 export function visibleCode(s: string): string {
-  return stripInvisible(s).replace(new RegExp(`[ \\t]{${SUGGESTION_RUN_CAP + 1},}`, 'g'), (m) => m.slice(0, SUGGESTION_RUN_CAP));
+  return stripInvisible(s).replace(LONG_RUN_RE, (m) => m.slice(0, SUGGESTION_RUN_CAP));
 }
 
 /**
- * A suggestion is posted inside a fence, where nothing links, mentions or renders as HTML: it is made visible
- * (visibleCode), secrets are scrubbed and the text capped, so "Commit suggestion" commits exactly the code shown.
+ * A suggestion as recorded: made visible (visibleCode), secrets scrubbed and the text capped. The caller compares it
+ * with the text sent: a suggestion this changed is marked `suggestionAsText` and posted as quoted text, so "Commit
+ * suggestion" is offered only for code exactly as the reviewer wrote it.
  */
 export function cleanSuggestion(s: string, secrets: string[]): string {
   return sliceSafe(scrubSecrets(visibleCode(s), secrets), CAPS.suggestion);
@@ -189,8 +204,10 @@ function trustedStatus(r: { id: string; severity: Severity; status: Finding['sta
  * an empty or missing body, it keeps the recorded body. A new finding moved to the PR description from a file outside
  * the change gets `outside: true`. A carried decision that stays a decision also keeps its previous body, evidence and
  * suggestion, answered or not: the question under a thread already posted never changes, so an answer always belongs to
- * the text the person saw. A reviewer that wants to ask something else raises a new id. A carried finding of another
- * severity that becomes a decision, and a decision raised to high, take the new text.
+ * the text the person saw. A reviewer that wants to ask something else raises a new id; the earlier one still needs
+ * its answer (a decision is never withdrawn). A decision recorded with a blank body is not held. A carried finding of
+ * another severity that becomes a decision, and a decision raised to high, take the new text (and a thread of their
+ * own: see findingThreads).
  */
 export function validateFindings(
   raw: unknown,
@@ -258,7 +275,8 @@ export function validateFindings(
     // person did not read (audit 2 PO1). Any other carried entry sent with no body keeps the recorded one, so a
     // reviewer that lists only id, severity, file and title does not wipe the text the builder reads (and an outside
     // finding's recorded body already starts with its path).
-    const heldBody = was !== undefined && was.severity === 'decision' && severity === 'decision';
+    // A decision recorded with a blank body showed the person no question beyond its title: it takes the new text.
+    const heldBody = was !== undefined && was.severity === 'decision' && severity === 'decision' && was.body.trim() !== '';
     const keepBody = was !== undefined && (heldBody || r.body.trim() === '');
     const f: Finding = {
       id: r.id,
@@ -272,11 +290,17 @@ export function validateFindings(
     if (r.criterion !== undefined) f.criterion = r.criterion;
     if (heldBody) {
       if (was.suggestion !== undefined) f.suggestion = was.suggestion;
+      if (was.suggestionAsText === true) f.suggestionAsText = true;
       if (was.evidence !== undefined) f.evidence = was.evidence;
     } else if (r.suggestion !== undefined) {
       // A suggestion of only invisible characters is no suggestion (an empty block would delete the line).
       const suggestion = cleanSuggestion(r.suggestion, secrets);
-      if (suggestion.trim() !== '') f.suggestion = suggestion;
+      if (suggestion.trim() !== '') {
+        f.suggestion = suggestion;
+        // The record keeps only the cleaned text (the builder reads it, so no hidden characters); the mark says it is
+        // not the reviewer's code as written.
+        if (suggestion !== r.suggestion) f.suggestionAsText = true;
+      }
     }
     if (!heldBody && r.evidence !== undefined) {
       const evidence = clean(r.evidence, CAPS.evidence, secrets);

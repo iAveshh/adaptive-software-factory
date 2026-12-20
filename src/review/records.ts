@@ -56,6 +56,7 @@ const findingSchema = z.object({
   title: z.string(),
   body: z.string(),
   suggestion: z.string().optional(),
+  suggestionAsText: z.literal(true).optional(),
   status: z.enum(['open', 'fixed', 'accepted']),
   evidence: z.string().optional(),
   outside: z.literal(true).optional(),

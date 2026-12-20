@@ -484,7 +484,7 @@ describe('factory-review and fix mode', () => {
     expect(c).toMatch(/`fixed` only when the current code really fixes it/);
     expect(c).toMatch(/Never mark a low accepted without a reply/);
     expect(c).toMatch(/A previous finding you leave out stays as it was/);
-    expect(c).toMatch(/to ask a different question raise a new decision with a new `id`/);
+    expect(c).toMatch(/to ask a different question raise a new decision with a new `id`; the earlier decision still needs its answer, since a decision is never withdrawn/);
     expect(c).toContain('Write only `factory-work/review/findings.json`, `factory-work/review/e2e.md`, `factory-work/review/e2e.json` and request bodies under `factory-work/review/data/`');
     expect(c).toContain('factory-work/review/data/request.json');
     expect(c).toMatch(/on `PR description` when that file is not in `factory-work\/changed-files\.txt`/);

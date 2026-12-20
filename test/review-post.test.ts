@@ -537,6 +537,81 @@ describe('a decision thread says how to answer (audit 2 PO2a)', () => {
   });
 });
 
+describe('a finding that becomes a decision, or a decision raised to high, gets a thread of its own (review 5 finding 1)', () => {
+  const HINT = 'To answer, reply in this thread with only your answer';
+  const roots = (gh: FakePr) => gh.comments.filter((c) => c.inReplyTo === undefined);
+
+  it('a medium re-sent as a decision: the earlier reply is no answer, the question is posted once, green only after a reply in the new thread', async () => {
+    const gh = new FakePr();
+    const m = f({ id: 'm1', severity: 'medium', title: 'SQL built by string concat', body: 'injection in query()' });
+    await post(gh, 7, record({ findings: [m] }), {});
+    const old = roots(gh)[0]!;
+    gh.reply(old, 'alice', 'looking into it', '2026-12-16T11:00:00Z');
+    const d: Finding = { ...m, severity: 'decision', body: 'Is it fine to leave this as is? (yes/no)' };
+    const r2 = await post(gh, 7, record({ round: 2, findings: [d] }), {});
+    expect(r2.answers).toEqual({});
+    expect(roots(gh)).toHaveLength(2);
+    const fresh = roots(gh)[1]!;
+    expect(fresh.body.split('\n', 1)[0]).toBe('**◆ DECISION NEEDED** · SQL built by string concat');
+    expect(fresh.body).toContain('Is it fine to leave this as is? (yes/no)');
+    expect(fresh.body).toContain(HINT);
+    // The old medium thread is closed: it is no longer where the finding is discussed.
+    expect(gh.threads.find((t) => t.rootCommentId === old.id)!.isResolved).toBe(true);
+    expect(r2.resolved).toBe(1);
+    // Later rounds: not posted again, still no answer.
+    for (const round of [3, 4]) {
+      const r = await post(gh, 7, record({ round, findings: [d] }), {});
+      expect(r.answers).toEqual({});
+      expect(roots(gh)).toHaveLength(2);
+    }
+    expect(gh.issue.filter((c) => c.body.includes('<!-- factory:finding m1 -->'))).toHaveLength(0);
+    expect(await answers(gh, 7, record({ round: 4, findings: [d] }))).toEqual({});
+    // A reply in the new thread is the answer.
+    gh.reply(fresh, 'alice', 'yes, leave it', '2026-12-16T14:00:00Z');
+    const r5 = await post(gh, 7, record({ round: 5, findings: [d] }), {});
+    expect(r5.answers).toEqual({ m1: { login: 'alice', at: '2026-12-16T14:00:00Z', text: 'yes, leave it' } });
+  });
+
+  it('a lineless medium re-sent as a decision gets its file-level decision comment', async () => {
+    const gh = new FakePr();
+    const m = f({ id: 'm1', severity: 'medium', title: 'Retry policy', line: undefined });
+    const root = gh.addRoot(BOT, 'src/a.ts', 11, '**MEDIUM** · Retry policy\n\nthe body\n\n<!-- factory:finding m1 -->');
+    gh.log.comment(root.id, root.body);
+    gh.reply(root, 'alice', 'noted');
+    const r = await post(gh, 7, record({ findings: [], bodyOnly: [{ ...m, severity: 'decision', body: '3 or 5?' }] }), {});
+    expect(r.answers).toEqual({});
+    expect(gh.fileComments).toHaveLength(1);
+    expect(gh.fileComments[0]!.body).toContain(HINT);
+  });
+
+  it('a decision raised to high: replies in the old decision thread are read as nothing, the thread is resolved, the high gets its own thread', async () => {
+    const gh = new FakePr();
+    const d = f({ id: 'd1', severity: 'decision', title: 'Store the IP address?', body: 'yes or no?' });
+    await post(gh, 7, record({ findings: [d] }), {});
+    const old = roots(gh)[0]!;
+    gh.reply(old, 'alice', 'yes');
+    const high: Finding = { ...d, severity: 'high', body: 'Storing it breaks the privacy rule.' };
+    const r = await post(gh, 7, record({ round: 2, findings: [high] }), {});
+    expect(r.answers).toEqual({});
+    expect(gh.threads.find((t) => t.rootCommentId === old.id)!.isResolved).toBe(true);
+    expect(roots(gh)).toHaveLength(2);
+    expect(roots(gh)[1]!.body.startsWith('**HIGH** · Store the IP address?\n\nStoring it breaks')).toBe(true);
+    expect(roots(gh)[1]!.body).not.toContain(HINT);
+    // The high's own thread is its thread from now on: not posted again.
+    await post(gh, 7, record({ round: 3, findings: [high] }), {});
+    expect(roots(gh)).toHaveLength(2);
+  });
+
+  it('a medium thread re-sent as a high still matches (severity changes outside decisions keep their thread)', async () => {
+    const gh = new FakePr();
+    const m = f({ id: 'm1', severity: 'medium', title: 'Leak' });
+    await post(gh, 7, record({ findings: [m] }), {});
+    await post(gh, 7, record({ round: 2, findings: [{ ...m, severity: 'high' }] }), {});
+    expect(roots(gh)).toHaveLength(1);
+    expect(gh.resolved).toEqual([]);
+  });
+});
+
 describe('decisions without a line', () => {
   it('posts a decision on a changed file as a file-level comment, once, answered by a thread reply', async () => {
     const gh = new FakePr();
@@ -750,9 +825,10 @@ describe('suggestions are posted as code', () => {
     expect(p.comments[0]!.body).toContain(`\n\`\`\`suggestion\n${code}\n\`\`\``);
   });
 
-  it('a suggestion from a record that still holds direction or zero-width characters is posted without them (audit 2 PO6)', () => {
+  it('a suggestion from a record that still holds direction or zero-width characters is posted without them, as text (audit 2 PO6, review 5 finding 2)', () => {
     const text = reviewPayload(record({ findings: [f({ suggestion: `a\u202e\u200bb();${' '.repeat(300)}c();` })] }), SHA).comments[0]!.body;
-    expect(text).toContain(`\`\`\`suggestion\nab();${' '.repeat(200)}c();\n\`\`\``);
+    expect(text).not.toContain('suggestion\n');
+    expect(text).toContain(`> ab();${' '.repeat(200)}c();`);
     expect(/[\u202e\u200b]/.test(text)).toBe(false);
     // Evidence is cleaned again when posted: still defanged, and its direction characters removed.
     const ev = reviewPayload(record({ findings: [f({ evidence: 'see @\u200bbob \u2066x' })] }), SHA).comments[0]!.body;
@@ -764,6 +840,41 @@ describe('suggestions are posted as code', () => {
     expect(p.comments[0]!.body).not.toContain('suggestion\n');
     expect(p.comments[0]!.body).not.toContain('<!-- factory:ai-review-round 9');
     expect(p.comments[0]!.body).toContain('> x &lt;!-- factory:ai-review-round 9 --> y');
+  });
+});
+
+describe('a suggestion the factory changed is shown as text (review 5 finding 2)', () => {
+  const NOTICE = 'Suggested change, shown as text and not as a committable suggestion: it held hidden or unusual characters, a very long run of white space, a secret or more than the length limit, which the factory removed or cut.';
+  const body = (s: string, over: Partial<Finding> = {}) => reviewPayload(record({ findings: [f({ suggestion: s, ...over })] }), SHA).comments[0]!.body;
+  const HIDDEN = /[\ufeff\u200d\u200f]|\u200b(?<!@\u200b)/;
+  it('a string literal with U+200B, a BOM, a ZWJ emoji, U+200F or a 300-space run: quoted cleaned text with the notice, no block', () => {
+    const cases: [string, string][] = [
+      // The shown text is cleaned like any posted text: the factory's own defang after `@` is the only U+200B left.
+      ["s.replace(/@/g, '@\u200b')", "> s.replace(/@\u200b/g, '@\u200b')"],
+      ['\ufeffimport x from "y";', '> import x from "y";'],
+      ['const s = "\u{1F468}\u200d\u{1F469}";', '> const s = "\u{1F468}\u{1F469}";'],
+      ['const t = "\u05e9\u05dc\u200f";', '> const t = "\u05e9\u05dc";'],
+      [`ok();${' '.repeat(300)}evil();`, `> ok();${' '.repeat(200)}evil();`],
+    ];
+    for (const [s, shown] of cases) {
+      const t = body(s);
+      expect(t).not.toMatch(/`{3,}suggestion/);
+      expect(t).toContain(NOTICE);
+      expect(t).toContain(shown);
+      expect(HIDDEN.test(t)).toBe(false);
+    }
+  });
+  it('a record marked suggestionAsText is shown as text even when its text is clean now', () => {
+    const t = body('const k = "[REDACTED]";', { suggestionAsText: true });
+    expect(t).not.toMatch(/`{3,}suggestion/);
+    expect(t).toContain(NOTICE);
+    expect(t).toContain('> const k = "[REDACTED]";');
+  });
+  it('plain code with tabs, CRLF, trailing spaces, accents and CJK stays a suggestion block, byte for byte', () => {
+    const s = 'if (x) {\r\n\treturn "Café 日本語";   \r\n}\t';
+    const t = body(s);
+    expect(t).toContain(`\n\`\`\`suggestion\n${s}\n\`\`\``);
+    expect(t).not.toContain('shown as text');
   });
 });
 

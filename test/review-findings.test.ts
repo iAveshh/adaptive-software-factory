@@ -394,13 +394,21 @@ describe('carried findings are held to their record (G4, G2)', () => {
     const d = f({ id: 'd1', severity: 'decision', file: 'PR description', line: undefined, title: 'API shape', body: 'REST or RPC?', evidence: 'old evidence' });
     const high = validateFindings([{ id: 'd1', severity: 'high', file: 'PR description', title: 'API shape', body: 'Now a bug', evidence: 'NEW' }], { ...ctx, previous: [d] }).bodyOnly[0];
     expect(high).toMatchObject({ severity: 'high', body: 'Now a bug', evidence: 'NEW' });
-    // A medium raised to a decision is a new question (its first line, and so its thread, changes): the new body is kept.
+    // A medium raised to a decision is a new question: the new body is kept, and the decision gets a thread of its own
+    // (an old medium thread never matches a decision, see findingThreads), so the person sees this text.
     const m = f({ id: 'm1', severity: 'medium', title: 'Retry policy', body: 'old medium body' });
     const dec = validateFindings([{ id: 'm1', severity: 'decision', file: 'src/a.ts', line: 12, title: 'Retry policy', body: 'Retry 3 or 5 times?' }], { ...ctx, previous: [m] }).findings[0];
     expect(dec).toMatchObject({ severity: 'decision', body: 'Retry 3 or 5 times?' });
     // A decision is never lowered, so it stays a decision with its held body.
     const low = validateFindings([{ id: 'd1', severity: 'low', file: 'PR description', title: 'API shape', body: 'never mind' }], { ...ctx, previous: [d] }).bodyOnly[0];
     expect(low).toMatchObject({ severity: 'decision', body: 'REST or RPC?' });
+  });
+  it('a carried decision recorded with a blank body is not held: it takes the new text (review 5 finding 5)', () => {
+    const blank = f({ id: 'd1', severity: 'decision', file: 'PR description', line: undefined, title: 'API shape', body: '  ' });
+    const out = validateFindings([{ id: 'd1', severity: 'decision', file: 'PR description', title: 'API shape', body: 'REST or RPC?', evidence: 'NEW', suggestion: 'x();' }], { ...ctx, previous: [blank] }).bodyOnly[0];
+    expect(out).toMatchObject({ severity: 'decision', body: 'REST or RPC?', evidence: 'NEW', suggestion: 'x();' });
+    // Sent blank again, the blank record body stays (nothing better to show).
+    expect(validateFindings([{ id: 'd1', severity: 'decision', file: 'PR description', title: 'API shape' }], { ...ctx, previous: [blank] }).bodyOnly[0]!.body).toBe('  ');
   });
   it('fixed on an open high or medium about a file counts only when the code changed (probe P3)', () => {
     expect(v({ id: 'h1', status: 'fixed' }).status).toBe('open');
@@ -471,5 +479,79 @@ describe('invisible and direction characters in agent text (audit 2 PO6)', () =>
     const s = cleanSuggestion(`ok();${' '.repeat(300)}evil();\n\t\tindented();\n${'\t'.repeat(250)}x`, []);
     expect(s).toBe(`ok();${' '.repeat(200)}evil();\n\t\tindented();\n${'\t'.repeat(200)}x`);
     expect(cleanSuggestion(`a${' '.repeat(200)}b`, [])).toBe(`a${' '.repeat(200)}b`);
+  });
+});
+
+describe('more invisible characters and every white space run (review 5 finding 3)', () => {
+  const GROUPS: Record<string, string[]> = {
+    'Hangul fillers': ['\u3164', '\u115f', '\u1160', '\uffa0'],
+    'tag characters': ['\u{E0000}', '\u{E0001}', '\u{E0041}', '\u{E007F}'],
+    'soft hyphen': ['\u00ad'],
+    'Mongolian vowel separator': ['\u180e'],
+    'invisible operators': ['\u2061', '\u2062', '\u2063', '\u2064'],
+    'deprecated format characters': ['\u206a', '\u206b', '\u206c', '\u206d', '\u206e', '\u206f'],
+  };
+  for (const [name, chars] of Object.entries(GROUPS)) {
+    it(`removes ${name} from text fields and makes a suggestion holding them text, not a block`, () => {
+      const put = (s: string): string => chars.map((c) => `${s}${c}`).join('') + s;
+      const out = validateFindings([raw({ title: put('T'), body: put('B'), evidence: put('E'), suggestion: put('x') })], ctx).findings[0]!;
+      for (const v of [out.title, out.body, out.evidence, out.suggestion]) expect(chars.some((c) => v!.includes(c))).toBe(false);
+      expect(out.title).toBe('T'.repeat(chars.length + 1));
+      expect(out.suggestion).toBe('x'.repeat(chars.length + 1));
+      expect(out.suggestionAsText).toBe(true);
+      const [c] = parseCriteria({ criteria: [{ criterion: 1, verdict: 'met', evidence: put('seen') }] }, []);
+      expect(chars.some((ch) => c!.evidence.includes(ch))).toBe(false);
+    });
+  }
+  it('keeps variation selectors (emoji presentation)', () => {
+    expect(clean('ok \u2764\ufe0f', 50, [])).toBe('ok \u2764\ufe0f');
+    const out = validateFindings([raw({ suggestion: 'const h = "\u2764\ufe0f";' })], ctx).findings[0]!;
+    expect(out.suggestion).toBe('const h = "\u2764\ufe0f";');
+    expect('suggestionAsText' in out).toBe(false);
+  });
+  it('a soft hyphen or Hangul filler cannot hide a mention or closing keyword: stripped first, then defanged', () => {
+    expect(clean('@\u00adoctocat f\u00adixes #\u316412', 200, [])).toBe(clean('@octocat fixes #12', 200, []));
+  });
+  it('cuts a run of more than 200 of any horizontal white space in a suggestion (no-break, ideographic, en space)', () => {
+    for (const w of ['\u00a0', '\u3000', '\u2002', '\u202f', '\u205f', '\u1680', ' \t']) {
+      const s = cleanSuggestion(`ok();${w.repeat(Math.ceil(300 / w.length))}evil();`, []);
+      expect([...s.slice(5, -7)].length).toBe(200);
+    }
+    expect(cleanSuggestion(`a${'\u00a0'.repeat(200)}b`, [])).toBe(`a${'\u00a0'.repeat(200)}b`);
+    // Line ends are not white space runs to cut.
+    expect(cleanSuggestion(`a${'\n'.repeat(250)}b`, [])).toBe(`a${'\n'.repeat(250)}b`);
+  });
+});
+
+describe('a suggestion the factory changed is never a committable block (review 5 finding 2)', () => {
+  const sug = (s: string) => validateFindings([raw({ suggestion: s })], ctx, ).findings[0]!;
+  it('marks a suggestion changed by stripping, a run cut, a secret or the cap as text; the record keeps the cleaned text', () => {
+    const cases = [
+      "s.replace(/@/g, '@\u200b')",
+      '\ufeffimport x from "y";',
+      'const s = "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}";',
+      'const t = "\u05e9\u05dc\u05d5\u05dd\u200f";',
+      `ok();${' '.repeat(300)}evil();`,
+      `x${'y'.repeat(5000)}`,
+    ];
+    for (const s of cases) {
+      const out = sug(s);
+      expect(out.suggestionAsText).toBe(true);
+      expect(out.suggestion).toBe(cleanSuggestion(s, []));
+    }
+    const secret = validateFindings([raw({ suggestion: 'const k = "s3cret-value";' })], { ...ctx, secrets: ['s3cret-value'] }).findings[0]!;
+    expect(secret.suggestionAsText).toBe(true);
+    expect(secret.suggestion).not.toContain('s3cret-value');
+  });
+  it('an unchanged suggestion is kept byte for byte and not marked: tabs, CRLF, trailing spaces, accents, CJK', () => {
+    const s = 'if (x) {\r\n\treturn "Café 日本語";   \r\n}\t\n';
+    const out = sug(s);
+    expect(out.suggestion).toBe(s);
+    expect('suggestionAsText' in out).toBe(false);
+  });
+  it('a held decision keeps the mark with its suggestion', () => {
+    const d = f({ id: 'd1', severity: 'decision', title: 'Q', body: 'which?', suggestion: 'a', suggestionAsText: true });
+    const out = validateFindings([{ id: 'd1', severity: 'decision', file: 'src/a.ts', line: 12, title: 'Q', body: 'other', suggestion: 'b' }], { ...ctx, previous: [d] }).findings[0]!;
+    expect(out).toMatchObject({ suggestion: 'a', suggestionAsText: true });
   });
 });
