@@ -23,7 +23,7 @@
 - The skill's precision rules (check before reporting, read around the diff, compare each criterion).
 - A way out when only the reviewer's own output is at fault: the round waits for a person, whose `/factory` runs the reviewer again.
 
-**State:** built, reviewed by Fable 5.2, tested offline only; pull request open, not merged; never run with a real reviewer. Test results: main suite 2233 passed and 1 skipped, types clean, run as a non-root user on commit a3069c4 (this branch with PR 8 merged in up to 238596a); factory CI green on that commit, main suite and all four pipeline shards (2026-12-20). No real reviewer run.
+**State:** built, reviewed by Fable 5.2, tested offline only; pull request open, not merged; never run with a real reviewer. Test results: main suite 2233 passed and 1 skipped, types clean, run as a non-root user on commit a3069c4 (this branch with PR 8 merged in up to 238596a); factory CI green on that commit, main suite and all four pipeline shards (2026-12-20). No real reviewer run. After the second audit and its fixes (2026-12-20, commit 7bbcb17): main suite 2268 passed and 1 skipped, types clean, as a non-root user; the pipeline shards for that commit run in factory CI on pull request 9.
 
 **Second audit (2026-12-20).** A second Fable 5.2 audit ([2026-12-20-ai-reviewer-audit-part2.md](../specs/2026-12-20-ai-reviewer-audit-part2.md)) covered posting, the HTTP and screenshot wrappers, the status app and local runs. Fixed on this branch: a decision's question can no longer change under its posted thread (PO1), a decision thread says how to answer (PO2 (a)), and bidi and zero-width characters are removed from posted agent text and suggestions (PO6). The ranked open list is in the design's section "Second audit (2026-12-20)".
 
