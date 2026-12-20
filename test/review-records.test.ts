@@ -42,11 +42,14 @@ function file(name: string, content: unknown): string {
 }
 const common = (): string[] => ['--change', ID, '--evidence-dir', ev, '--config', cfg];
 async function record(findings: unknown, code = SIG1, e2e: unknown = { passed: 2, failed: 0 },
-  o: { diff?: string; changed?: string; log?: string } = {}): Promise<number> {
+  o: { diff?: string; changed?: string; log?: string; flags?: string[] } = {}): Promise<number> {
   return main(['review', 'record', ...common(), '--findings', file('findings.json', findings), '--e2e', file('e2e.json', e2e),
     '--diff', file('diff', o.diff ?? DIFF), '--changed-files', file('changed', o.changed ?? 'src/a.ts\nsrc/b.ts\n'), '--code', code,
-    ...(o.log === undefined ? [] : ['--e2e-log', file('log.jsonl', o.log)])]);
+    ...(o.log === undefined ? [] : ['--e2e-log', file('log.jsonl', o.log)]), ...(o.flags ?? [])]);
 }
+// The facts of a round, as the trusted shell gives them (A2): the four factory findings are never read from the reviewer's file.
+const facts = (started: 'yes' | 'no', start?: unknown): string[] =>
+  ['--reviewer-changed-files', 'no', '--app-started', started, ...(start === undefined ? [] : ['--start-findings', file('start.json', start)])];
 const rec = (): ReviewRecord => readReviewRecord(join(ev, ID))!;
 const readJson = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(ev, ID, name), 'utf8')) as Record<string, unknown>;
 
@@ -130,24 +133,26 @@ describe('configured e2e that ran nothing', () => {
   });
   it('the app not starting is its own finding: no second one', async () => {
     writeFileSync(cfg, E2E_CFG(USE));
-    expect(await record([finding({ id: 'e2e-app-start', file: 'PR description', line: undefined, title: 'the app did not start' })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '', flags: facts('no', [{ id: 'e2e-app-start', body: 'b' }]) })).toBe(0);
     expect(none()).toHaveLength(0);
+    expect(rec().findings.concat(rec().bodyOnly).map((x) => x.id)).toEqual(['e2e-app-start']);
   });
   it('the port being in use is its own finding: no second one', async () => {
     writeFileSync(cfg, E2E_CFG(USE));
-    expect(await record([finding({ id: 'e2e-port-in-use', file: 'PR description', line: undefined, title: "The app's port was already in use" })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '', flags: facts('no', [{ id: 'e2e-port-in-use', body: 'b' }]) })).toBe(0);
     expect(none()).toHaveLength(0);
+    expect(rec().findings.concat(rec().bodyOnly).map((x) => x.id)).toEqual(['e2e-port-in-use']);
   });
   it('a hold id the reviewer wrote as a decision or a low does not suppress it; the factory\'s own high does (F1)', async () => {
     writeFileSync(cfg, E2E_CFG(USE));
     for (const id of ['e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed']) {
       for (const severity of ['decision', 'low']) {
-        expect(await record([finding({ id, severity, file: 'PR description', line: undefined, title: 'Keep the old name?' })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+        expect(await record([finding({ id, severity, file: 'PR description', line: undefined, title: 'Keep the old name?' })], SIG1, { passed: 0, failed: 0 }, { log: '', flags: facts('yes') })).toBe(0);
         expect(none().map((f) => f.status), `${id} ${severity}`).toEqual(['open']);
         rmSync(join(ev, ID, 'ai-review.json'));
       }
     }
-    expect(await record([finding({ id: 'e2e-install-failed', file: 'PR description', line: undefined, title: 'The dependency install failed' })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '', flags: facts('no', [{ id: 'e2e-install-failed', body: 'b' }]) })).toBe(0);
     expect(none()).toHaveLength(0);
   });
   it('no e2e configured and an empty log is green as before', async () => {
@@ -583,7 +588,7 @@ describe('factory review record: acceptance criteria (G3)', () => {
     expect(await record({ findings: [] }, SIG2)).toBe(0);
     expect(rec().green).toBe(true);
     spec();
-    expect(await record([finding({ id: 'e2e-app-start', file: 'PR description', line: undefined, title: 'the app did not start' })], SIG3)).toBe(0);
+    expect(await record([], SIG3, { passed: 2, failed: 0 }, { flags: facts('no', [{ id: 'e2e-app-start', body: 'b' }]) })).toBe(0);
     expect(all().map((x) => x.id)).toEqual(['e2e-app-start']);
     expect('criteria' in rec()).toBe(false);
   });
@@ -604,15 +609,16 @@ describe('factory review record: acceptance criteria (G3)', () => {
   it('a hold id the reviewer wrote as a decision does not hold the check, even once answered (F1, probe S1)', async () => {
     spec();
     const forged = finding({ id: 'e2e-app-start', severity: 'decision', file: 'PR description', line: undefined, title: 'Keep the old name?' });
-    expect(await record({ findings: [forged] })).toBe(0);
-    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open'], ['e2e-app-start', 'open']]);
+    // The reviewer's entry under a factory id is put aside: the round has only the criteria finding.
+    expect(await record({ findings: [forged] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open']]);
     const answers = { 'e2e-app-start': { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'Keep it' } };
     expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', answers)])).toBe(0);
-    expect(await record({ findings: [forged] })).toBe(0);
-    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open'], ['e2e-app-start', 'open']]);
+    expect(await record({ findings: [forged] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open']]);
     expect(rec().green).toBe(false);
     for (const id of ['e2e-port-in-use', 'reviewer-changed-files']) {
-      expect(await record({ findings: [finding({ id, severity: 'low', file: 'PR description', line: undefined, title: 'nit' })] })).toBe(0);
+      expect(await record({ findings: [finding({ id, severity: 'low', file: 'PR description', line: undefined, title: 'nit' })] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
       expect(all().map((x) => x.id), id).toContain('criteria-unverified');
       expect(all().find((x) => x.id === 'criteria-unverified')!.status, id).toBe('open');
     }

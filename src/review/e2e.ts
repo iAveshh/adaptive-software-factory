@@ -252,9 +252,9 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
 
 /** The stable id of the finding the factory adds when a configured end-to-end check ran nothing. */
 export const NO_E2E_ID = 'e2e-none-ran';
-const APP_START_ID = 'e2e-app-start';
+export const APP_START_ID = 'e2e-app-start';
 export const PORT_IN_USE_ID = 'e2e-port-in-use';
-const INSTALL_FAILED_ID = 'e2e-install-failed';
+export const INSTALL_FAILED_ID = 'e2e-install-failed';
 /**
  * The trusted log of the e2e that ran: the wrappers (`review http`, `review screenshot`) and the trusted step's e2e
  * command run append one JSON line per call to the file this variable names. The trusted step points it outside the

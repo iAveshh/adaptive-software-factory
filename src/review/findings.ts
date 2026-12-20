@@ -55,7 +55,8 @@ export const MAX_FINDINGS = 50;
 /** The id of the finding trusted code adds when entries from the reviewer could not be read. */
 export const DROPPED_ID = 'findings-dropped';
 /** Ids only trusted code writes: an entry from the reviewer with one of them is put aside, not counted as dropped. */
-export const RESERVED_IDS: readonly string[] = ['findings-dropped', 'criteria-unverified', 'criteria-unmet'];
+export const RESERVED_IDS: readonly string[] = ['findings-dropped', 'criteria-unverified', 'criteria-unmet',
+  'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files'];
 
 // Ids are quoted back in replies and decision answers: plain tokens only.
 const ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -217,7 +218,7 @@ function trustedStatus(r: { id: string; severity: Severity; status: Finding['sta
  *
  * Each entry is read leniently (see `readEntry`); only an entry that is not an object, has an invalid id or severity,
  * or has a title that is empty after cleaning (or not a string) while its id is not in `previous` is dropped. An entry with an id trusted code computes (`RESERVED_IDS`)
- * is put aside and not counted, as is an entry for an id a person dismissed, or a builder reply closed, in `previous` (its id is listed in `putAside`, which is left out when empty). A repeated id is dropped, the first one kept. When more than 50 remain, the most
+ * is put aside and not counted (its id is listed in `reserved`, left out when empty), as is an entry for an id a person dismissed, or a builder reply closed, in `previous` (its id is listed in `putAside`, which is left out when empty). A repeated id is dropped, the first one kept. When more than 50 remain, the most
  * severe are kept (high, decision, medium, low; the earlier first within a severity), in the order written; the rest
  * are dropped. `dropped` counts exactly these three causes. Two new findings (ids not in `previous`) with the same
  * file, title and line are merged into the more severe one (the first on equal severity), not counted; a carried id is
@@ -243,7 +244,7 @@ export function validateFindings(
     changedFiles: string[]; hunks: Record<string, [number, number][]>; secrets?: string[];
     previous?: Finding[]; replies?: ReadonlySet<string>; codeChanged?: boolean;
   },
-): { findings: Finding[]; bodyOnly: Finding[]; dropped: number; putAside?: string[] } {
+): { findings: Finding[]; bodyOnly: Finding[]; dropped: number; putAside?: string[]; reserved?: string[] } {
   const list: unknown[] = Array.isArray(raw)
     ? raw
     : raw !== null && typeof raw === 'object' && Array.isArray((raw as { findings?: unknown }).findings)
@@ -256,18 +257,23 @@ export function validateFindings(
   const replies = ctx.replies ?? new Set<string>();
   let dropped = 0;
   const putAside: string[] = [];
+  const reserved: string[] = [];
   // Read each entry; put aside the ids trusted code computes; drop a repeated id.
   const ids = new Set<string>();
   let read: { r: RawFinding; title: string }[] = [];
   for (const item of list) {
     const r = readEntry(item);
+    // An id only trusted code writes is put aside whatever the rest of the entry holds: never counted as dropped.
+    if (r !== null && RESERVED_IDS.includes(r.id)) {
+      if (!reserved.includes(r.id)) reserved.push(r.id);
+      continue;
+    }
     const title = r === null ? '' : clean(oneLine(r.title), CAPS.title, secrets).trim();
     // A carried id keeps the title of its record, so an empty or invalid title is no reason to drop it.
     if (r === null || (title === '' && !previousById.has(r.id))) {
       dropped++;
       continue;
     }
-    if (RESERVED_IDS.includes(r.id)) continue;
     if (previousById.get(r.id)?.closedBy === 'dismissed' || previousById.get(r.id)?.closedBy === 'reply') {
       if (!putAside.includes(r.id)) putAside.push(r.id);
       continue;
@@ -357,7 +363,7 @@ export function validateFindings(
       findings.push(f);
     } else bodyOnly.push(f);
   }
-  return { findings, bodyOnly, dropped, ...(putAside.length > 0 ? { putAside } : {}) };
+  return { findings, bodyOnly, dropped, ...(putAside.length > 0 ? { putAside } : {}), ...(reserved.length > 0 ? { reserved } : {}) };
 }
 
 /**

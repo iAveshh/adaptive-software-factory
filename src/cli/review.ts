@@ -16,6 +16,7 @@ import { secretValuesFrom } from '../evidence/secrets.js';
 import { z } from 'zod';
 import { applyDroppedFinding, clean, fingerprint, hunksFromDiff, validateFindings, type Finding } from '../review/findings.js';
 import { applySecondLook, type SecondLookSummary, candidatesFromRaw, parseSecondLook, secondLookCandidates, secondLookInput } from '../review/second-look.js';
+import { applyFactoryFindings, FACTORY_STATE_IDS, localFacts, startFindingFrom, type FactoryFacts } from '../review/factory-findings.js';
 import { applyCriteriaFindings, parseCriteria } from '../review/criteria.js';
 import { criteriaCount } from '../evidence/document.js';
 import {
@@ -179,7 +180,19 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, findings: { type: 'string' }, e2e: { type: 'string' }, diff: { type: 'string' },
     'changed-files': { type: 'string' }, code: { type: 'string' }, 'e2e-log': { type: 'string' }, 'second-look': { type: 'string' },
+    'reviewer-changed-files': { type: 'string' }, 'app-started': { type: 'string' }, 'start-findings': { type: 'string' }, 'local-facts': { type: 'boolean' },
   });
+  const yesNo = (name: string): boolean | undefined => {
+    const x = v[name];
+    if (x === undefined) return undefined;
+    if (x !== 'yes' && x !== 'no') throw new UsageError(`--${name} must be yes or no`);
+    return x === 'yes';
+  };
+  const changedFlag = yesNo('reviewer-changed-files');
+  const startedFlag = yesNo('app-started');
+  if ((changedFlag === undefined) !== (startedFlag === undefined)) throw new UsageError('--reviewer-changed-files and --app-started come together');
+  const localFlag = v['local-facts'] === true;
+  if (localFlag && changedFlag !== undefined) throw new UsageError('--local-facts cannot be used with --reviewer-changed-files or --app-started');
   const folder = folderFor(v);
   const codeSig = required(v, 'code');
   if (!/^[0-9a-f]{64}$/.test(codeSig)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
@@ -192,7 +205,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const level = reviewLevel(cfgAll.aiReview);
   const depth = depthOf(level);
 
-  const raw = readFindingsFile(findingsPath, folder);
+  const rawFile = readFindingsFile(findingsPath, folder);
   const e2eRaw = parseJson(readInput(e2ePath, folder), 'the e2e file');
   const count = (k: string): number | undefined => {
     const n = isObject(e2eRaw) ? e2eRaw[k] : undefined;
@@ -215,10 +228,38 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   }
   const hunks = hunksFromDiff(readInput(diffPath, folder));
   const changedFiles = readChangedFiles(changedPath, folder);
+  const secrets = secretValuesFrom();
+
+  // The facts of the round (A2): from the flags (CI) or from the findings file's factory object (a local run). Without
+  // either, nothing is opened or closed.
+  let facts: FactoryFacts | null = null;
+  if (changedFlag !== undefined && startedFlag !== undefined) {
+    let startFinding: Finding | null = null;
+    if (!startedFlag) {
+      let startRaw: unknown;
+      const startPath = v['start-findings'];
+      if (typeof startPath === 'string') {
+        try {
+          startRaw = JSON.parse(readInput(startPath, folder)) as unknown;
+        } catch {
+          startRaw = undefined;
+        }
+      }
+      startFinding = startFindingFrom(startRaw, secrets);
+    }
+    facts = { reviewerChangedFiles: changedFlag, startFinding };
+  } else if (localFlag) {
+    facts = localFacts(rawFile, secrets);
+    if (facts === null) {
+      const msg = `review-findings.json carries no factory facts (it was written by an older factory): pull the default branch so .factory/ is current, then run the stage locally again: node .factory/factory.mjs run ${typeof v['change'] === 'string' ? v['change'] : '<id>'}`;
+      throw new Blocked(msg, [msg]);
+    }
+  }
+  // A round the reviewer changed files in: its findings, its criteria and the second look are not read.
+  const raw: unknown = facts?.reviewerChangedFiles === true ? [] : rawFile;
 
   const latest = latestRecord(folder);
   const prev = latest === null ? null : closeRepliedLows(latest, replies(folder), new Date().toISOString()).rec;
-  const secrets = secretValuesFrom();
   const previous = prev === null ? [] : [...prev.findings, ...prev.bodyOnly];
   const aiCfg = config(v).aiReview;
   const recordedAnswers = decisions(folder);
@@ -232,7 +273,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   let secondLook: SecondLookSummary | undefined;
   let v0 = v00;
   if (aiCfg.secondLook?.enabled === true) {
-    const given = v['second-look'];
+    const given = facts?.reviewerChangedFiles === true ? undefined : v['second-look'];
     let verdicts: ReturnType<typeof parseSecondLook> = null;
     if (typeof given === 'string') {
       try {
@@ -249,7 +290,14 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   // Only validateFindings' own drops count: an entry the reviewer copied forward with a factory-computed id is not one.
   const dropped = v0.dropped;
   if (v00.putAside !== undefined) process.stderr.write(`put aside (closed by a person or a reply, cannot be reopened): ${v00.putAside.join(', ')}\n`);
-  const v1 = applyNoE2eFinding(v0, { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
+  const stood = (v00.reserved ?? []).filter((id) => FACTORY_STATE_IDS.includes(id));
+  if (facts === null && stood.length > 0) {
+    const msg = `the findings file holds an id only the factory writes (${stood.join(', ')}) and review record got no facts: this workflow is older than the factory; install the factory again`;
+    throw new Blocked(msg, [msg]);
+  }
+  if (stood.length > 0) process.stderr.write(`put aside (ids only the factory writes): ${stood.join(', ')}\n`);
+  const v0f = facts === null ? v0 : applyFactoryFindings(v0, { previous, facts });
+  const v1 = applyNoE2eFinding(v0f, { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
   const current = { changedFiles, hunks };
   const spec = readSpecText(folder.root);
   const r1 = roundFindings(prev, v1, current);
