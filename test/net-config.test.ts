@@ -18,6 +18,10 @@ describe('isHostName', () => {
   it('accepts exact lower-case host names with a dot', () => {
     for (const h of ['registry.npmjs.org', 'a.b', 'api-1.example.com', 'xn--bcher-kva.example']) expect(isHostName(h), h).toBe(true);
   });
+  it('refuses a name whose every label is a number in decimal, octal or hex form, and keeps real names', () => {
+    for (const h of ['0x7f.0x1', '0177.1', '1.2.3', '0x7f.0.0.1', '127.1', '0x7f000001.0x1', '1.2.3.4']) expect(isHostName(h), h).toBe(false);
+    for (const h of ['a1.example.com', '1a.example', '0x.example.com', '1.example.com', '0xg.1a.com']) expect(isHostName(h), h).toBe(true);
+  });
   it('refuses wildcards, paths, ports, IP addresses, upper case, no dot, bad labels, too long', () => {
     const bad = ['*.npmjs.org', 'npmjs.org/x', 'npmjs.org:443', '10.0.0.1', '::1', '[::1]', 'LOCALHOST', 'localhost', 'Registry.npmjs.org', 'a..b', '-a.b', 'a-.b', 'a.b\n', 'a b.c', '', '.a.b', 'a.b.', 'a.1', `${'a'.repeat(64)}.com`, `${'a.'.repeat(130)}com`];
     for (const h of bad) expect(isHostName(h), JSON.stringify(h)).toBe(false);

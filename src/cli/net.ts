@@ -1,8 +1,8 @@
-import { closeSync, existsSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { Blocked, UsageError, parse, required } from './context.js';
 import { isHostName } from '../net/hosts.js';
 import { startProxy } from '../net/proxy.js';
-import { NETWORK_KINDS, networkRecordSchema, runRefused, selfcheck, type NetworkRecord } from '../net/report.js';
+import { NETWORK_KINDS, NETWORK_MODES, STAGE_RE, networkRecordSchema, runRefused, selfcheckReport, type NetworkRecord } from '../net/report.js';
 
 /** `factory net proxy --port n --list file --log file`: runs until killed. */
 export async function netProxy(argv: string[]): Promise<number> {
@@ -34,28 +34,30 @@ export async function netSelfcheck(argv: string[]): Promise<number> {
   }
   if (u.protocol !== 'http:' || !LOOPBACK.has(u.hostname) || !/^\d{1,5}$/.test(u.port)) throw new UsageError('--proxy must be http://127.0.0.1:<port>');
   if (!isHostName(host)) throw new UsageError('--refused-host must be an exact host name');
-  const code = await selfcheck({ proxy, refusedHost: host });
+  const { code, lines } = await selfcheckReport({ proxy, refusedHost: host });
+  process.stderr.write(lines.map((l) => `${l}\n`).join(''));
   process.stderr.write(code === 0 ? '' : 'network self-check failed: a direct call was not refused, or the proxy did not refuse the test host\n');
   return code;
 }
 
-const STAGE_RE = /^[a-z][a-z0-9-]{0,39}$/;
 const MAX_LOG = 8 << 20;
 
-function readLines(file: string): string[] {
+/** The lines of a log, at most 8 MB of it. `cut`: the file is larger than what was read, or its last line is partial. */
+function readLines(file: string): { lines: string[]; cut: boolean } {
   try {
     const fd = openSync(file, 'r');
     try {
       const buf = Buffer.alloc(MAX_LOG);
       const n = readSync(fd, buf, 0, MAX_LOG, 0);
+      const cut = fstatSync(fd).size > n || (n > 0 && buf[n - 1] !== 0x0a);
       const lines = buf.subarray(0, n).toString('utf8').split('\n');
       if (lines[lines.length - 1] === '') lines.pop();
-      return lines;
+      return { lines, cut };
     } finally {
       closeSync(fd);
     }
   } catch {
-    return [];
+    return { lines: [], cut: false };
   }
 }
 
@@ -73,16 +75,18 @@ export async function netReport(argv: string[]): Promise<number> {
   if (!/^\d{1,9}$/.test(from)) throw new UsageError('--from-line must be a whole number');
   if (!STAGE_RE.test(stage)) throw new UsageError('--stage must be a stage name');
   if (!(NETWORK_KINDS as readonly string[]).includes(kind)) throw new UsageError(`--kind must be one of ${NETWORK_KINDS.join(', ')}`);
-  if (!['off', 'report', 'enforce'].includes(mode)) throw new UsageError('--mode must be off, report or enforce');
+  if (!(NETWORK_MODES as readonly string[]).includes(mode)) throw new UsageError('--mode must be off, report or enforce');
   let record: NetworkRecord = { runs: [] };
   if (existsSync(recordFile)) {
     const parsed = networkRecordSchema.safeParse(safeJson(readFileSync(recordFile, 'utf8')));
     if (!parsed.success) throw new Blocked('network record unreadable', [`${recordFile} is not a network record`]);
     record = parsed.data;
   }
-  const lines = readLines(plog);
-  const kernel = readLines(klog).join('\n');
-  record.runs.push({ stage, kind, mode, refused: runRefused(lines.slice(Number(from)).join('\n'), kernel) });
+  const { lines, cut: plogCut } = readLines(plog);
+  const k = readLines(klog);
+  // A log too long to read whole (or cut in a line) is unknown, never "nothing refused".
+  if (plogCut || k.cut) record.runs.push({ stage, kind, mode, truncated: true, refused: [{ host: '?', count: 0 }] });
+  else record.runs.push({ stage, kind, mode, refused: runRefused(lines.slice(Number(from)).join('\n'), k.lines.join('\n')) });
   writeFileSync(recordFile, `${JSON.stringify(record)}\n`);
   process.stdout.write(`${lines.length}\n`);
   return 0;

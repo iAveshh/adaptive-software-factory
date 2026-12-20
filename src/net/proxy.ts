@@ -32,8 +32,9 @@ function groups6(ip: string): number[] | null {
 }
 
 function forbiddenV4(o: [number, number, number, number]): boolean {
-  const [a, b] = o;
+  const [a, b, c] = o;
   return (
+    (a === 192 && b === 0 && c === 0) || (a === 198 && (b === 18 || b === 19)) ||
     a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
     (a === 100 && b >= 64 && b <= 127) || a >= 224
   );
@@ -55,6 +56,12 @@ export function forbiddenAddress(ip: string): boolean {
   }
   if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return embedded(g[6]!, g[7]!);
   const first = g[0]!;
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 1) return true; // 64:ff9b:1::/48 (local-use NAT64)
+  if (first === 0x2002) return true; // 6to4
+  if (first === 0x2001 && g[1] === 0xdb8) return true; // documentation
+  if (first === 0x100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true; // discard-only 100::/64
+  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0) return true; // ::ffff:0:0:0/96 (SIIT)
+  if ((first & 0xffc0) === 0xfec0) return true; // fec0::/10 (site-local)
   return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xff00) === 0xff00;
 }
 
@@ -139,7 +146,7 @@ export async function startProxy(o: ProxyOptions): Promise<{ port: number; close
     const wouldRefuse = !listed || !portOk;
     if (wouldRefuse && list.mode === 'enforce') {
       log(list.phase, 'refused', target.host, String(target.port));
-      client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      deny(client);
       return;
     }
     let ip: string;
@@ -149,7 +156,7 @@ export async function startProxy(o: ProxyOptions): Promise<{ port: number; close
       ip = answers[0]!;
     } catch {
       log(list.phase, 'refused', target.host, String(target.port));
-      client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      deny(client);
       return;
     }
     log(list.phase, wouldRefuse ? 'would-refuse' : 'allowed', target.host, String(target.port));
@@ -174,6 +181,12 @@ export async function startProxy(o: ProxyOptions): Promise<{ port: number; close
     });
   };
 
+  /** A 403 and close. The client was paused: it is resumed (and its data dropped) so that the close can finish. */
+  const deny = (client: net.Socket): void => {
+    client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    client.resume();
+  };
+
   const refuseClosed = (client: net.Socket, phase: string): void => {
     log(phase, 'refused', '?', '?');
     client.destroy();
@@ -192,12 +205,12 @@ export async function startProxy(o: ProxyOptions): Promise<{ port: number; close
       client.off('data', onData);
       client.pause();
       client.setTimeout(0);
+      // The client stays paused until pipe() attaches (after the upstream connects): a body that arrives sooner waits.
       if (end === -1 || end + 4 > MAX_HEAD_BYTES) {
         refuseClosed(client, readList(o.listFile).phase);
         return;
       }
       handle(client, buf.subarray(0, end), buf.subarray(end + 4)).catch(() => client.destroy());
-      client.resume();
     };
     client.on('data', onData);
   });

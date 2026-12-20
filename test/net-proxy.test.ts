@@ -13,6 +13,17 @@ describe('forbiddenAddress', () => {
       '::1', '::', 'fe80::1', 'febf::1', 'fc00::1', 'fd12:3456::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:10.0.0.1', '::ffff:7f00:1', '::ffff:a9fe:a9fe', '0:0:0:0:0:ffff:192.168.0.1', 'not an ip', ''];
     for (const ip of bad) expect(forbiddenAddress(ip), ip).toBe(true);
   });
+  it('is true for the special-purpose ranges, IPv4 and IPv6', () => {
+    const bad = ['192.0.0.1', '192.0.0.170', '198.18.0.1', '198.19.255.254', '64:ff9b:1::1', '64:ff9b:1:ffff::1', '2002::1', '2002:808:808::1', 'fec0::1', 'feff::1', '::ffff:0:0:0', '::ffff:0:808:808', '100::1', '100::ffff', '2001:db8::1', '2001:db8:ffff::1'];
+    for (const ip of bad) expect(forbiddenAddress(ip), ip).toBe(true);
+  });
+  it('checks the IPv4 address inside NAT64 and the ::a.b.c.d form', () => {
+    for (const ip of ['64:ff9b::7f00:1', '64:ff9b::10.0.0.1', '64:ff9b::a9fe:a9fe', '::127.0.0.1', '::10.0.0.1', '::192.168.1.1']) expect(forbiddenAddress(ip), ip).toBe(true);
+    expect(forbiddenAddress('64:ff9b::808:808')).toBe(false);
+  });
+  it('keeps the neighbours of the special ranges open', () => {
+    for (const ip of ['192.0.1.1', '198.17.0.1', '198.20.0.1', '100:0:0:1::1', '2001:db9::1', '2003::1', '2606:4700:4700::1111']) expect(forbiddenAddress(ip), ip).toBe(false);
+  });
   it('is false for public addresses', () => {
     for (const ip of ['1.1.1.1', '8.8.8.8', '172.15.0.1', '172.32.0.1', '203.0.113.5', '2606:4700:4700::1111', '::ffff:8.8.8.8']) expect(forbiddenAddress(ip), ip).toBe(false);
   });
@@ -130,6 +141,38 @@ describe('startProxy', () => {
     expect(r.log()[0]).toMatch(/ deps allowed registry\.npmjs\.org 443$/);
   });
 
+  it('forwards a plain-HTTP request body that arrives after the head, even while the name is still being resolved', async () => {
+    const upstream = await fakeUpstream();
+    const dir = mkdtempSync(join(tmpdir(), 'net-proxy-body-'));
+    const listFile = join(dir, 'list.json');
+    writeFileSync(listFile, JSON.stringify({ phase: 'deps', mode: 'enforce', hosts: ['registry.npmjs.org'] }));
+    const p = await startProxy({
+      port: 0,
+      listFile,
+      logFile: join(dir, 'proxy.log'),
+      resolve: async () => {
+        await new Promise((res) => setTimeout(res, 150));
+        return ['203.0.113.5'];
+      },
+      dial: () => net.connect(upstream, '127.0.0.1'),
+    });
+    closers.push(() => p.close());
+    const out = await new Promise<string>((resolve) => {
+      const s = net.connect(p.port, '127.0.0.1');
+      let o = '';
+      s.on('data', (d) => (o += d.toString()));
+      s.on('error', () => undefined);
+      s.write('POST http://registry.npmjs.org/up HTTP/1.1\r\nContent-Length: 8\r\n\r\n');
+      setTimeout(() => s.write('BODYDATA'), 30);
+      setTimeout(() => {
+        s.destroy();
+        resolve(o);
+      }, 800);
+    });
+    expect(out).toContain('UP:POST /up HTTP/1.1');
+    expect(out).toContain('BODYDATA');
+  });
+
   it('refuses CONNECT to any other port with 403, and does not dial', async () => {
     const r = await rig();
     const out = await r.send('CONNECT registry.npmjs.org:8443 HTTP/1.1\r\n\r\n');
@@ -144,6 +187,7 @@ describe('startProxy', () => {
     const out = await r.send('CONNECT example.com:443 HTTP/1.1\r\n\r\n');
     expect(out).toMatch(/^HTTP\/1\.1 403 /);
     expect(r.dialed).toEqual([]);
+    expect(r.resolved).toEqual([]);
     expect(r.log()[0]).toMatch(/ deps refused example\.com 443$/);
   });
 
@@ -262,10 +306,10 @@ describe('startProxy', () => {
     expect(r.log().every((l) => LINE.test(l))).toBe(true);
   });
 
-  it('listens on 127.0.0.1 only', async () => {
+  const EXT = Object.values(os.networkInterfaces()).flat().find((i) => i !== undefined && i.family === 'IPv4' && !i.internal);
+  it.skipIf(EXT === undefined)('listens on 127.0.0.1 only (skipped: this machine has no non-loopback IPv4 address to try)', async () => {
     const r = await rig();
-    const ext = Object.values(os.networkInterfaces()).flat().find((i) => i !== undefined && i.family === 'IPv4' && !i.internal);
-    if (ext === undefined) return;
+    const ext = EXT!;
     const err = await new Promise<string>((res) => {
       const c = net.connect(r.port, ext.address);
       c.on('connect', () => {

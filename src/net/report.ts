@@ -5,18 +5,25 @@ import { isHostName } from './hosts.js';
 export const NETWORK_KINDS = ['deps', 'tests', 'build', 'format', 'baseline', 'review', 'deploy'] as const;
 export type NetworkKind = (typeof NETWORK_KINDS)[number];
 
-/** `network.json`, a CI-owned record: per run, the hosts the limit refused (or would have, in report mode). */
+export const STAGE_RE = /^[a-z][a-z0-9-]{0,39}$/;
+export const NETWORK_MODES = ['off', 'report', 'enforce'] as const;
+
+/**
+ * `network.json`, a CI-owned record: per run, the hosts the limit refused (or would have, in report mode).
+ * `truncated`: the proxy log was too long to read whole (or ended in a partial line), so the run is unknown.
+ */
 export interface NetworkRecord {
-  runs: { stage: string; kind: string; mode: string; refused: { host: string; count: number }[] }[];
+  runs: { stage: string; kind: string; mode: string; truncated?: true; refused: { host: string; count: number }[] }[];
 }
 
 export const networkRecordSchema = z.strictObject({
   runs: z.array(
     z.strictObject({
-      stage: z.string().max(40),
-      kind: z.string().max(20),
-      mode: z.string().max(20),
-      refused: z.array(z.strictObject({ host: z.string().max(253), count: z.number().int().min(1) })).max(51),
+      stage: z.string().regex(STAGE_RE),
+      kind: z.enum(NETWORK_KINDS),
+      mode: z.enum(NETWORK_MODES),
+      truncated: z.literal(true).optional(),
+      refused: z.array(z.strictObject({ host: z.string().max(253), count: z.number().int().min(0) })).max(51),
     }),
   ),
 });
@@ -69,11 +76,14 @@ export function runRefused(proxyText: string, kernelText: string): { host: strin
  */
 export function networkFactLine(r: NetworkRecord | null, mode: string): string | null {
   if (r === null || mode === 'off') return null;
+  if (r.runs.some((run) => run.truncated === true)) return 'Network: unknown (the log was too long)';
   const byKind = new Map<string, Map<string, number>>();
   let total = 0;
   for (const run of r.runs) {
-    const hosts = byKind.get(run.kind) ?? new Map<string, number>();
-    byKind.set(run.kind, hosts);
+    // A kind that is not one of ours is shown as ?, never as its text (the record is a file a person could have edited).
+    const kind = (NETWORK_KINDS as readonly string[]).includes(run.kind) ? run.kind : '?';
+    const hosts = byKind.get(kind) ?? new Map<string, number>();
+    byKind.set(kind, hosts);
     for (const e of run.refused) {
       const host = isHostName(e.host) ? e.host : '?';
       hosts.set(host, (hosts.get(host) ?? 0) + e.count);
@@ -98,30 +108,48 @@ export function networkFactLine(r: NetworkRecord | null, mode: string): string |
   return `Network: ${count}${mode === 'report' ? ' (reported, not enforced)' : ''}\nDeploy network: reported, not enforced`;
 }
 
-/** What `selfcheck` does: a direct call to a public address and a proxy request for a host that must be refused. */
+/** What `selfcheck` does: direct calls (IPv4 and IPv6) that must be refused and a proxy request for a host that must be refused. */
 export interface SelfcheckOptions {
   proxy: string;
   refusedHost: string;
   direct?: { host: string; port: number };
+  /** The IPv6 control call; `null` skips it (tests). */
+  direct6?: { host: string; port: number } | null;
   timeoutMs?: number;
 }
 
-/** A public address the direct call goes to; only the connect is tried, nothing is sent. */
+/** Public addresses the direct calls go to; only the connect is tried, nothing is sent. */
 const DIRECT_DEFAULT = { host: '1.1.1.1', port: 443 };
+const DIRECT6_DEFAULT = { host: '2606:4700:4700::1111', port: 443 };
 
-/** True only when the connection failed with an error (a refusal). A timeout is not a refusal: it proves nothing. */
-function directFails(t: { host: string; port: number }, timeoutMs: number): Promise<boolean> {
+export type DirectOutcome = 'refused' | 'no-route' | 'connected' | 'timeout' | 'error';
+
+/**
+ * What a connect error means. Only a refusal-type error proves a block: ECONNREFUSED, EACCES and EPERM (a rule said no),
+ * ENETUNREACH and EHOSTUNREACH (no route). Anything else (a reset, a name error, an address error) could be a machine
+ * that is merely offline, so it is `error`, not a block.
+ */
+export function outcomeOfError(code: string | undefined): DirectOutcome {
+  if (code === 'ECONNREFUSED' || code === 'EACCES' || code === 'EPERM') return 'refused';
+  if (code === 'ENETUNREACH' || code === 'EHOSTUNREACH') return 'no-route';
+  return 'error';
+}
+
+/** Tries one connect. A timeout is its own outcome and is not a block: it proves nothing. */
+export function directOutcome(t: { host: string; port: number }, timeoutMs: number): Promise<DirectOutcome> {
   return new Promise((resolve) => {
     const s = net.connect(t.port, t.host);
-    const done = (blocked: boolean): void => {
+    const done = (o: DirectOutcome): void => {
       s.destroy();
-      resolve(blocked);
+      resolve(o);
     };
-    s.setTimeout(timeoutMs, () => done(false));
-    s.once('connect', () => done(false));
-    s.once('error', () => done(true));
+    s.setTimeout(timeoutMs, () => done('timeout'));
+    s.once('connect', () => done('connected'));
+    s.once('error', (e) => done(outcomeOfError((e as NodeJS.ErrnoException).code)));
   });
 }
+
+const isBlock = (o: DirectOutcome): boolean => o === 'refused' || o === 'no-route';
 
 /** True only when the proxy answered `403` to a CONNECT for the host. Anything else, no answer included, is false. */
 function proxyRefuses(proxy: URL, host: string, timeoutMs: number): Promise<boolean> {
@@ -143,9 +171,29 @@ function proxyRefuses(proxy: URL, host: string, timeoutMs: number): Promise<bool
   });
 }
 
-/** Exit code: 0 only when both hold. Run as the limited account. */
-export async function selfcheck(o: SelfcheckOptions): Promise<number> {
+/** The exit code and the lines for stderr. Exit 0 only when every call was blocked. A timeout is not a block: exit 1. */
+export async function selfcheckReport(o: SelfcheckOptions): Promise<{ code: number; lines: string[] }> {
   const timeoutMs = o.timeoutMs ?? 5000;
-  const [blocked, refused] = await Promise.all([directFails(o.direct ?? DIRECT_DEFAULT, timeoutMs), proxyRefuses(new URL(o.proxy), o.refusedHost, timeoutMs)]);
-  return blocked && refused ? 0 : 1;
+  const d6 = o.direct6 === undefined ? DIRECT6_DEFAULT : o.direct6;
+  const [v4, v6, refused] = await Promise.all([
+    directOutcome(o.direct ?? DIRECT_DEFAULT, timeoutMs),
+    d6 === null ? Promise.resolve<DirectOutcome>('refused') : directOutcome(d6, timeoutMs),
+    proxyRefuses(new URL(o.proxy), o.refusedHost, timeoutMs),
+  ]);
+  const lines: string[] = [];
+  const say = (name: string, out: DirectOutcome): void => {
+    if (out === 'no-route') lines.push(`${name}: no route (counted as blocked)`);
+    else if (out === 'timeout') lines.push(`${name}: the call timed out (a timeout is not a block; the check fails)`);
+    else if (out === 'error') lines.push(`${name}: the call failed with an error that is not a refusal (the check fails)`);
+    else if (out === 'connected') lines.push(`${name}: the direct call connected (the check fails)`);
+  };
+  say('ipv4', v4);
+  if (d6 !== null) say('ipv6', v6);
+  if (!refused) lines.push('proxy: it did not answer 403 for the refused host (the check fails)');
+  return { code: isBlock(v4) && isBlock(v6) && refused ? 0 : 1, lines };
+}
+
+/** Exit code: 0 only when every call was blocked and the proxy refused the host. Run as the limited account. */
+export async function selfcheck(o: SelfcheckOptions): Promise<number> {
+  return (await selfcheckReport(o)).code;
 }

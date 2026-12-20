@@ -9,7 +9,9 @@ export const HOST_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)
 export function isHostName(s: string): boolean {
   if (!HOST_RE.test(s)) return false;
   // An IPv4 address has an all-digit last label; a real top-level name does not.
-  return !/^[0-9]+$/.test(s.slice(s.lastIndexOf('.') + 1));
+  if (/^[0-9]+$/.test(s.slice(s.lastIndexOf('.') + 1))) return false;
+  // A name whose every label is a number (decimal, octal or hex: `0x7f.0x1`, `0177.1`, `1.2.3`) is an address in disguise.
+  return !s.split('.').every((l) => /^(?:[0-9]+|0x[0-9a-f]*)$/.test(l));
 }
 
 /** Languages whose package registry the factory knows (the free text of stack.language, compared in lower case). */

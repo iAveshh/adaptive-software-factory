@@ -251,13 +251,14 @@ export function buildPrText(o: {
 }
 
 /**
- * The network lines from the record file. None when the limit is off or the file is absent (an older workflow); the
- * unknown line when the file is there and unreadable, so a broken record never reads as "nothing refused".
+ * The network lines from the record file (only called when --network-file is given; without it an older workflow gets no
+ * line). None when the limit is off; the unknown line when the file is absent or unreadable, so a missing or broken
+ * record never reads as "nothing refused".
  */
 function networkLines(file: string, mode: string): string[] {
   if (mode === 'off') return [];
   const text = readText(file, true);
-  if (text === null) return existsSync(file) ? ['Network: unknown (the record could not be read)'] : [];
+  if (text === null) return [existsSync(file) ? 'Network: unknown (the record could not be read)' : 'Network: unknown (no record)'];
   const parsed = networkRecordSchema.safeParse(json(text));
   const line = parsed.success ? networkFactLine(parsed.data, mode) : 'Network: unknown (the record could not be read)';
   return line === null ? [] : line.split('\n');
