@@ -9,12 +9,14 @@ export interface Comparison {
 }
 
 /**
- * Not comparable: a different set version, either pass incomplete, or different tickets. Better needs at least two
+ * Not comparable: a different set version, either pass incomplete, different tickets, or a different number of
+ * trials for any ticket (a move is 0 of k to k of k, so k must be the same). Better needs at least two
  * tickets up and none down; worse the reverse; anything else is "no difference shown".
  */
 export function compare(a: SummaryJson, b: SummaryJson): Comparison {
   const ids = (s: SummaryJson): string => s.tickets.map((t) => t.id).join(',');
-  if (a.setVersion !== b.setVersion || a.incomplete || b.incomplete || ids(a) !== ids(b)) return { moved: [], noise: [], verdict: 'not comparable' };
+  const sameK = a.tickets.every((x) => b.tickets.find((y) => y.id === x.id)?.trials === x.trials);
+  if (a.setVersion !== b.setVersion || a.incomplete || b.incomplete || ids(a) !== ids(b) || !sameK) return { moved: [], noise: [], verdict: 'not comparable' };
   const moved: Comparison['moved'] = [];
   const noise: string[] = [];
   for (const x of a.tickets) {

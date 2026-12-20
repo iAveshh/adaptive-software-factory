@@ -47,7 +47,8 @@ export function splitTicket(text: string): { title: string; body: string } {
   return { title: lines[i]!.replace(/^#+\s*/, '').trim(), body: lines.slice(i + 1).join('\n').trim() };
 }
 
-const CEILING_LINE = 'bench: ceiling reached';
+/** The only names of the operator's environment an agent job gets (the wrapper's variables are added by `env`). */
+export const AGENT_ENV_NAMES = ['PATH', 'LANG', 'LC_ALL'];
 let counter = 0;
 
 /** The stage the trusted next-stage gave in the job's last iteration, or the job's own `stage` output (deploy). */
@@ -61,7 +62,11 @@ export function runTrial(o: TrialOptions): TrialRun {
   const left = hiddenLeftBehind();
   if (left.length > 0) throw new Error(`bench: hidden files of an earlier grade phase are still there (${left.join(', ')}); remove them first`);
   counter += 1;
-  const p = pipeline(`trial${counter}`, { seedDir: o.seedDir, yaml: o.yaml, agentBin: o.agentBin });
+  // The jobs get an allow-list of the operator's names (never BENCH_SET, the hold-out's place) and a HOME of their own.
+  const p = pipeline(`trial${counter}`, { seedDir: o.seedDir, yaml: o.yaml, agentBin: o.agentBin, isolateEnv: AGENT_ENV_NAMES });
+  // Only the wrapper and this runner know this file; the wrapper writes it when it refuses to start at share 0.
+  const ceilingMark = join(mkdtempSync(join(root, 'mark-')), 'ceiling');
+  const jobEnv = { ...(o.env ?? {}), BENCH_CEILING_MARK: ceilingMark };
   const { title, body } = splitTicket(o.ticket);
   p.setGh((s) => { s['ticketTitle'] = title; s['ticketBody'] = body; });
   let jobs = 0;
@@ -70,13 +75,13 @@ export function runTrial(o: TrialOptions): TrialRun {
   let next: { kind: 'run' | 'deploy'; event: Record<string, string> } = { kind: 'run', event: ISSUE };
   while (ended === null) {
     if (jobs >= o.maxJobs) { ended = 'max-jobs'; break; }
-    const j = p.job(next.kind, next.event, o.env ?? {});
+    const j = p.job(next.kind, next.event, jobEnv);
     jobs += 1;
     o.onJob?.(jobs, { rc: j.rc, out: j.out });
     if (j.rc !== 0) {
       const said = [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])];
       stage = stageOf(j) || stage;
-      ended = j.out.includes(CEILING_LINE) ? 'ceiling' : said.some((c) => c.includes('Factory stopped')) ? 'guard-stop' : 'failed-run';
+      ended = existsSync(ceilingMark) ? 'ceiling' : said.some((c) => c.includes('Factory stopped')) ? 'guard-stop' : 'failed-run';
       break;
     }
     if (next.kind === 'deploy') { stage = 'done'; ended = 'done'; break; }

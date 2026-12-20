@@ -49,3 +49,17 @@ export function wrapperLauncher(dir: string): string {
   chmodSync(f, 0o755);
   return f;
 }
+
+/**
+ * The binary a pass starts behind the wrapper: BENCH_REAL_CLAUDE. A pass with no real binary set is refused, so a
+ * missing variable can never quietly run the stub for a pass meant to be paid; the stub needs BENCH_STUB=1, and
+ * setting both is refused too.
+ */
+export function realBinFor(env: Record<string, string | undefined>, stub: string): string {
+  const real = env['BENCH_REAL_CLAUDE'] ?? '';
+  const stubWanted = env['BENCH_STUB'] === '1';
+  if (real && stubWanted) throw new Error('bench: both BENCH_REAL_CLAUDE and BENCH_STUB=1 are set; pick one');
+  if (real) return real;
+  if (stubWanted) return stub;
+  throw new Error('bench: BENCH_REAL_CLAUDE is not set (the path of the real claude); for a run with the stub agent set BENCH_STUB=1');
+}

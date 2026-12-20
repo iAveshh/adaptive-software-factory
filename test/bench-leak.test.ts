@@ -1,6 +1,6 @@
 // The set must never reach a client install: the installer's files and the bundled CLI hold nothing of the bench.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -48,10 +48,16 @@ describe('the bench does not reach a client install', () => {
       for (const bad of FORBIDDEN_TEXT) expect(text.includes(bad), `${rel} holds "${bad}"`).toBe(false);
     }
   });
-  it('the built dist/factory.mjs, where it exists, holds none of those strings either', () => {
+  it('the built dist/factory.mjs holds none of those strings either (it is built here when it is missing)', () => {
     const built = resolve('dist/factory.mjs');
-    let text = '';
-    try { text = readFileSync(built, 'utf8'); } catch { return; }
+    if (!existsSync(built)) {
+      const r = spawnSync(process.execPath, ['scripts/bundle.mjs'], { encoding: 'utf8' });
+      if (r.status !== 0) throw new Error(`bundle failed: ${r.stderr}`);
+    }
+    // A missing file is a failure, never a pass: nothing was checked then.
+    expect(existsSync(built), 'dist/factory.mjs is missing and could not be built').toBe(true);
+    const text = readFileSync(built, 'utf8');
+    expect(text.length).toBeGreaterThan(1000);
     for (const bad of FORBIDDEN_TEXT) expect(text.includes(bad), `dist/factory.mjs holds "${bad}"`).toBe(false);
   });
 });

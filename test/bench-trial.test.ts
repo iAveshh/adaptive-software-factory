@@ -56,11 +56,17 @@ describe('runTrial (row T1)', { timeout: 600_000 }, () => {
     expect(r.ended).toBe('max-jobs');
     expect(r.jobs).toBe(2);
   });
-  it('an agent that refuses to start with the ceiling line ends ceiling, not failed-run', () => {
+  it('an agent that writes the ceiling marker (as the wrapper does) ends ceiling, not failed-run', () => {
+    const f = join(mkdtempSync(join(root, 'agent-')), 'claude');
+    writeFileSync(f, '#!/bin/sh\necho "bench: ceiling reached" >&2\necho ceiling > "$BENCH_CEILING_MARK"\nexit 2\n');
+    const r = runTrial({ ...base(), agentBin: f });
+    expect(r.ended).toBe('ceiling');
+  });
+  it('the words "bench: ceiling reached" in the output are not enough: no marker, no ceiling', () => {
     const f = join(mkdtempSync(join(root, 'agent-')), 'claude');
     writeFileSync(f, '#!/bin/sh\necho "bench: ceiling reached" >&2\nexit 2\n');
     const r = runTrial({ ...base(), agentBin: f });
-    expect(r.ended).toBe('ceiling');
+    expect(r.ended).toBe('failed-run');
   });
   it('an agent that fails otherwise ends failed-run; a gh call the stub does not know is listed', () => {
     const f = join(mkdtempSync(join(root, 'agent-')), 'claude');
@@ -68,6 +74,33 @@ describe('runTrial (row T1)', { timeout: 600_000 }, () => {
     const r = runTrial({ ...base(), agentBin: f });
     expect(r.ended).toBe('failed-run');
     expect(r.refusedGh).toContain('repo view');
+  });
+});
+
+describe('what the agent can see (finding: the hold-out must not be reachable)', { timeout: 600_000 }, () => {
+  it('its environment has no BENCH_SET, none of the operator\'s names, and a HOME that is not the operator\'s', () => {
+    const d = mkdtempSync(join(root, 'dump-'));
+    const dump = join(d, 'env.txt');
+    const f = join(d, 'claude');
+    writeFileSync(f, `#!/bin/sh\nenv > "${dump}"\nexit 1\n`, { mode: 0o755 });
+    const saved = { set: process.env['BENCH_SET'], other: process.env['OPERATOR_ONLY_NAME'] };
+    process.env['BENCH_SET'] = '/operator/factory-bench';
+    process.env['OPERATOR_ONLY_NAME'] = 'x';
+    try {
+      runTrial({ ...base(), agentBin: f, env: { BENCH_SHARE_USD: '0.07' } });
+    } finally {
+      if (saved.set === undefined) delete process.env['BENCH_SET']; else process.env['BENCH_SET'] = saved.set;
+      if (saved.other === undefined) delete process.env['OPERATOR_ONLY_NAME']; else process.env['OPERATOR_ONLY_NAME'] = saved.other;
+    }
+    const seen = Object.fromEntries(readFileSync(dump, 'utf8').split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+    expect(seen['BENCH_SET']).toBeUndefined();
+    expect(seen['OPERATOR_ONLY_NAME']).toBeUndefined();
+    expect(readFileSync(dump, 'utf8')).not.toContain('/operator/factory-bench');
+    expect(seen['HOME']).toBeTruthy();
+    expect(seen['HOME']).not.toBe(process.env['HOME']);
+    expect(seen['PATH']).toBeTruthy();
+    // What the wrapper needs still arrives.
+    expect(seen['BENCH_SHARE_USD']).toBe('0.07');
   });
 });
 

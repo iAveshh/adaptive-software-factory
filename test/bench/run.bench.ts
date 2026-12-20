@@ -10,7 +10,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CLAUDE, root, usePipelineBundle } from '../helpers/workflow-exec-pipeline.js';
-import { wrapperLauncher } from './budget.js';
+import { realBinFor, wrapperLauncher } from './budget.js';
+import { safeName } from './grade.js';
 import { runPass } from './pass.js';
 import { runTrial } from './trial.js';
 
@@ -36,7 +37,7 @@ function frontMatter(text: string): Record<string, string> {
 describe('bench pass', () => {
   it('runs the chosen tickets', () => {
     const set = resolve(need('BENCH_SET'));
-    const ids = need('BENCH_TICKETS').split(',').map((s) => s.trim()).filter(Boolean);
+    const ids = need('BENCH_TICKETS').split(',').map((s) => s.trim()).filter(Boolean).map((id) => safeName('ticket id', id));
     const trials = Number(need('BENCH_TRIALS'));
     const out = resolve(need('BENCH_OUT'));
     need('BENCH_MODEL');
@@ -45,11 +46,15 @@ describe('bench pass', () => {
     expect(Number.isInteger(trials) && trials > 0).toBe(true);
     mkdirSync(out, { recursive: true });
     // The real binary sits behind the budget wrapper; the wrapper lowers --max-budget-usd to each trial's share.
-    const realClaude = process.env['BENCH_REAL_CLAUDE'] ?? '';
+    // A pass without BENCH_REAL_CLAUDE is refused unless BENCH_STUB=1 (a stub pass costs nothing and is no result).
     const stub = join(root, 'bench-agent-claude');
     writeFileSync(stub, CLAUDE, { mode: 0o755 });
+    const realBin = realBinFor(process.env, stub);
     const agent = wrapperLauncher(root);
-    const realBin = realClaude || stub;
+    // The model credential the real binary needs, by name only; nothing else of this environment reaches the agent.
+    const credential = Object.fromEntries(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+    // A planning number for the share of each run, not a limit: the ceiling is checked between trials, so a trial
+    // that makes more runs can overshoot it. The low-limit key of the bench account is the only hard stop.
     const RUNS_PER_TRIAL = 6;
     const pass = runPass({
       ids,
@@ -60,9 +65,9 @@ describe('bench pass', () => {
         const ticketFile = join(set, 'tickets', `${id}.md`);
         expect(existsSync(ticketFile), ticketFile).toBe(true);
         const ticket = readFileSync(ticketFile, 'utf8');
-        const seedDir = join(set, 'seeds', frontMatter(ticket)['app'] ?? '');
+        const seedDir = join(set, 'seeds', safeName('ticket app', frontMatter(ticket)['app'] ?? ''));
         const yaml = readFileSync(join(seedDir, 'factory.yaml'), 'utf8');
-        const r = runTrial({ seedDir, yaml, ticket, agentBin: agent, maxJobs: 12, approve: 'all', env: { BENCH_REAL_CLAUDE: realBin, BENCH_SHARE_USD: shareUsd.toFixed(2) } });
+        const r = runTrial({ seedDir, yaml, ticket, agentBin: agent, maxJobs: 12, approve: 'all', env: { ...credential, BENCH_REAL_CLAUDE: realBin, BENCH_SHARE_USD: shareUsd.toFixed(2) } });
         writeFileSync(join(out, `${id}-${t}.json`), JSON.stringify({ id, trial: t, stage: r.stage, jobs: r.jobs, ended: r.ended }, null, 2));
         return { ended: r.ended, resultFiles: r.resultFiles };
       },

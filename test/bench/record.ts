@@ -103,6 +103,8 @@ export interface SummaryJson {
   passEvery: number;
   passAtLeastOnce: number;
   medians: { costUsd: number | null; turns: number | null; reviewRounds: number | null; wallMs: number | null };
+  /** How many trials each median is over (trials whose value is unknown are left out of it). */
+  medianN: { costUsd: number; turns: number; reviewRounds: number; wallMs: number };
   byPublicSolution: Record<'yes' | 'pr-only' | 'no', { tickets: number; passes: number; trials: number }>;
   reviewer: 'on' | 'off' | 'mixed';
   trialSha256: Record<string, string>;
@@ -117,15 +119,15 @@ const median = (xs: number[]): number | null => {
 const key = (id: string, trial: number): string => `${id}-${trial}`;
 
 /**
- * The summary of a pass. `expected` lists every trial the pass meant to run; without it, the trials seen are taken as
- * expected, but an uneven count per ticket is still incomplete. Incomplete when an expected trial is missing, ended at
- * the ceiling, or was not graded: then no number is a result.
+ * The summary of a pass. `expected` is required: it lists every trial the pass meant to run, so a ticket that never
+ * ran shows as missing (taking the trials seen as the expected ones would hide it). Incomplete when an expected trial
+ * is missing, ended at the ceiling, or was not graded: then no number is a result.
  */
-export function summaryJson(trials: TrialJson[], set: { version: string; expected?: { id: string; trial: number }[] }): SummaryJson {
+export function summaryJson(trials: TrialJson[], set: { version: string; expected: { id: string; trial: number }[] }): SummaryJson {
+  if (!Array.isArray(set.expected)) throw new Error('bench: summaryJson needs the list of expected trials (expected)');
   const seen = new Map(trials.map((t) => [key(t.ticket, t.trial), t]));
   const ids = [...new Set(trials.map((t) => t.ticket))].sort();
-  const k = Math.max(0, ...trials.map((t) => t.trial));
-  const expected = set.expected ?? ids.flatMap((id) => Array.from({ length: k }, (_, i) => ({ id, trial: i + 1 })));
+  const expected = set.expected;
   const missing: string[] = [];
   for (const e of expected) {
     const t = seen.get(key(e.id, e.trial));
@@ -146,6 +148,8 @@ export function summaryJson(trials: TrialJson[], set: { version: string; expecte
   }
   const costs = trials.map((t) => t.cost.total).filter((c): c is number => c !== null);
   const rounds = trials.map((t) => t.reviewRounds).filter((c): c is number => c !== null);
+  const turns = trials.map((t) => t.turns);
+  const walls = trials.map((t) => t.wallMs);
   const reviewers = new Set(trials.map((t) => t.reviewer));
   const sha: Record<string, string> = {};
   for (const t of trials) sha[key(t.ticket, t.trial)] = trialSha256(t);
@@ -157,7 +161,8 @@ export function summaryJson(trials: TrialJson[], set: { version: string; expecte
     tickets,
     passEvery: tickets.filter((t) => t.trials > 0 && t.passes === t.trials).length,
     passAtLeastOnce: tickets.filter((t) => t.passes > 0).length,
-    medians: { costUsd: median(costs), turns: median(trials.map((t) => t.turns)), reviewRounds: median(rounds), wallMs: median(trials.map((t) => t.wallMs)) },
+    medians: { costUsd: median(costs), turns: median(turns), reviewRounds: median(rounds), wallMs: median(walls) },
+    medianN: { costUsd: costs.length, turns: turns.length, reviewRounds: rounds.length, wallMs: walls.length },
     byPublicSolution: by,
     reviewer: reviewers.size === 1 ? [...reviewers][0]! : 'mixed',
     trialSha256: sha,
@@ -171,7 +176,9 @@ export function printSummary(s: SummaryJson): string {
   lines.push('', `passed every time: ${s.passEvery} of ${s.tickets.length} tickets; at least once: ${s.passAtLeastOnce} of ${s.tickets.length}`);
   const p = s.byPublicSolution;
   lines.push(`by public solution: yes ${p.yes.passes} of ${p.yes.trials}, pr-only ${p['pr-only'].passes} of ${p['pr-only'].trials}, no ${p.no.passes} of ${p.no.trials}`);
-  lines.push(`medians: cost ${s.medians.costUsd ?? 'unknown'} USD, turns ${s.medians.turns ?? 'unknown'}, review rounds ${s.medians.reviewRounds ?? 'unknown'}, wall ${s.medians.wallMs ?? 'unknown'} ms`);
+  const m = s.medians;
+  const n = s.medianN;
+  lines.push(`medians: cost ${m.costUsd ?? 'unknown'} USD (n=${n.costUsd}), turns ${m.turns ?? 'unknown'} (n=${n.turns}), review rounds ${m.reviewRounds ?? 'unknown'} (n=${n.reviewRounds}), wall ${m.wallMs ?? 'unknown'} ms (n=${n.wallMs})`);
   for (const m of s.missing) lines.push(`missing: ${m}`);
   return `${lines.join('\n')}\n`;
 }
@@ -184,7 +191,7 @@ export function writeTrialFolder(dir: string, t: TrialJson, artifacts: Record<st
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'trial.json'), trialFileText(t));
   for (const [name, text] of Object.entries(artifacts)) {
-    if (!/^[\w.-]+$/.test(name) || name === 'trial.json') throw new Error(`bench: bad artifact name ${name}`);
+    if (!/^[\w.-]+$/.test(name) || name === '.' || name === '..' || name === 'trial.json') throw new Error(`bench: bad artifact name ${name}`);
     writeFileSync(join(dir, name), scrubSecrets(text, secretValues));
   }
   return trialSha256(t);

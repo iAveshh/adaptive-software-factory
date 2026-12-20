@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { grade, listFiles, parseTicketMeta } from './grade.js';
+import { grade, listFiles, parseTicketMeta, safeName } from './grade.js';
 
 const sha = (p: string): string => createHash('sha256').update(readFileSync(p)).digest('hex');
 
@@ -19,7 +19,7 @@ export interface SelfcheckRow { id: string; seedFails: boolean; referencePasses:
 export function selfcheck(setDir: string): SelfcheckRow[] {
   const rows: SelfcheckRow[] = [];
   for (const f of readdirSync(join(setDir, 'tickets')).filter((n) => n.endsWith('.md')).sort()) {
-    const id = f.slice(0, -3);
+    const id = safeName('ticket id', f.slice(0, -3));
     const meta = parseTicketMeta(id, readFileSync(join(setDir, 'tickets', f), 'utf8'));
     const seedDir = join(setDir, 'seeds', meta.app);
     const hiddenDir = join(setDir, 'hidden', id);

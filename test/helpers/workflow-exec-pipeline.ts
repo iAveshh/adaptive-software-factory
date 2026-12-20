@@ -458,7 +458,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  */
 const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)$`;
 
-function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; seedDir?: string; yaml?: string; agentBin?: string } = {}): Pipe {
+function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; seedDir?: string; yaml?: string; agentBin?: string; isolateEnv?: string[] } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -574,8 +574,11 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
       mkdirSync(systemTmp);
       // actions/checkout: a fresh clone, fetch-depth 0, no persisted credentials.
       sh(dir, `git clone -q "${origin}" "${ws}"`);
+      // isolateEnv (the bench): only these names of the operator's environment, and a HOME of this job's own.
+      const home = join(dir, `home${p.n}`);
+      if (opts.isolateEnv) mkdirSync(home);
       const base: NodeJS.ProcessEnv = {
-        ...process.env,
+        ...(opts.isolateEnv ? { ...Object.fromEntries(opts.isolateEnv.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]])), HOME: home } : process.env),
         // ubin: a user-writable directory ahead of everything else on the job PATH (like ~/.local/bin).
         PATH: `${ubin}:${bin}:${process.env['PATH']}`,
         GH_STUB: join(bin, 'gh'),

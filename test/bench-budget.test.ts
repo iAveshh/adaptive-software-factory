@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { share, spentSoFar, wrapperLauncher, WRAPPER } from './bench/budget.js';
+import { realBinFor, share, spentSoFar, wrapperLauncher, WRAPPER } from './bench/budget.js';
 import { runPass } from './bench/pass.js';
 import { runTrial } from './bench/trial.js';
 import { CLAUDE, factoryYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
@@ -101,6 +101,33 @@ describe('the claude wrapper', () => {
     }
     // None of them started the real binary.
     expect(() => readFileSync(log)).toThrow();
+  });
+  it('refuses a command line with the flag twice, in either form', () => {
+    const d = tmp();
+    const { bin, log } = recorder(d);
+    const ok = { BENCH_SHARE_USD: '0.07', BENCH_REAL_CLAUDE: bin };
+    for (const args of [[...ARGS, '--max-budget-usd', '10'], ['-p', 'x', '--max-budget-usd=10', '--max-budget-usd', '0.5']]) {
+      const r = wrap(args, ok);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/^bench: .*more than once.*\n$/);
+    }
+    expect(() => readFileSync(log)).toThrow();
+  });
+  it('a share of 0 writes the marker file named by BENCH_CEILING_MARK; no other refusal does; the real binary never sees the name', () => {
+    const d = tmp();
+    const { bin, log } = recorder(d);
+    const mark = join(d, 'ceiling.mark');
+    const r = wrap(ARGS, { BENCH_SHARE_USD: '0', BENCH_REAL_CLAUDE: bin, BENCH_CEILING_MARK: mark });
+    expect(r).toEqual({ status: 2, stderr: 'bench: ceiling reached\n' });
+    expect(readFileSync(mark, 'utf8')).toBe('ceiling\n');
+    const other = join(d, 'other.mark');
+    expect(wrap(['-p', 'x'], { BENCH_SHARE_USD: '0.07', BENCH_REAL_CLAUDE: bin, BENCH_CEILING_MARK: other }).status).toBe(2);
+    expect(() => readFileSync(other)).toThrow();
+    // A started run does not get the name in its environment (the agent must not be able to forge the marker).
+    const envBin = join(d, 'env-claude');
+    writeFileSync(envBin, `#!/bin/sh\nprintf '%s' "\${BENCH_CEILING_MARK-unset}" > "${log}.env"\n`, { mode: 0o755 });
+    expect(wrap(ARGS, { BENCH_SHARE_USD: '0.07', BENCH_REAL_CLAUDE: envBin, BENCH_CEILING_MARK: mark }).status).toBe(0);
+    expect(readFileSync(`${log}.env`, 'utf8')).toBe('unset');
   });
   it('a share of 0 refuses with exactly "bench: ceiling reached"', () => {
     const d = tmp();
@@ -204,5 +231,18 @@ describe('row T3: the wrapper in front of the stub agent, in a full trial', { ti
     const r = runTrial({ ...base(), agentBin: b.agent, env: b.env });
     expect(r.ended).toBe('failed-run');
     expect(() => readFileSync(b.argsLog)).toThrow();
+  });
+});
+
+describe('realBinFor: which binary a paid pass starts', () => {
+  it('refuses when BENCH_REAL_CLAUDE is unset, unless BENCH_STUB=1 says the stub is meant', () => {
+    expect(() => realBinFor({}, '/stub')).toThrow(/BENCH_REAL_CLAUDE/);
+    expect(() => realBinFor({ BENCH_REAL_CLAUDE: '' }, '/stub')).toThrow(/BENCH_REAL_CLAUDE/);
+    expect(() => realBinFor({ BENCH_STUB: 'yes' }, '/stub')).toThrow(/BENCH_REAL_CLAUDE/);
+    expect(realBinFor({ BENCH_STUB: '1' }, '/stub')).toBe('/stub');
+  });
+  it('takes the real binary when it is set; setting both is refused', () => {
+    expect(realBinFor({ BENCH_REAL_CLAUDE: '/real/claude' }, '/stub')).toBe('/real/claude');
+    expect(() => realBinFor({ BENCH_REAL_CLAUDE: '/real/claude', BENCH_STUB: '1' }, '/stub')).toThrow(/both/);
   });
 });

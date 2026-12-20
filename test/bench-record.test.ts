@@ -15,7 +15,10 @@ const t = (ticket: string, trial: number, pass: boolean | null, extra: Partial<T
 });
 /** k trials of a ticket with `passes` of them passing. */
 const many = (ticket: string, passes: number, k = 3, extra: Partial<TrialJson> = {}): TrialJson[] => Array.from({ length: k }, (_, i) => t(ticket, i + 1, i < passes, extra));
-const pass = (counts: Record<string, number>, version = 'v1', k = 3): ReturnType<typeof summaryJson> => summaryJson(Object.entries(counts).flatMap(([id, n]) => many(id, n, k)), { version });
+/** The expected list of a pass that ran every trial: k per ticket seen. */
+const exp = (trials: TrialJson[]): { id: string; trial: number }[] => [...new Set(trials.map((x) => x.ticket))].flatMap((id) => Array.from({ length: Math.max(...trials.map((x) => x.trial)) }, (_, i) => ({ id, trial: i + 1 })));
+const sum = (trials: TrialJson[], set: { version: string; expected?: { id: string; trial: number }[] }): ReturnType<typeof summaryJson> => summaryJson(trials, { expected: exp(trials), ...set });
+const pass = (counts: Record<string, number>, version = 'v1', k = 3): ReturnType<typeof summaryJson> => sum(Object.entries(counts).flatMap(([id, n]) => many(id, n, k)), { version });
 
 describe('trialJson', () => {
   it('has the fields of the design, with turns summed and cost per run read from the result files', () => {
@@ -50,7 +53,7 @@ describe('trialJson', () => {
 describe('summaryJson', () => {
   it('counts passes per ticket, pass^k, pass@k, medians and the counts by public solution', () => {
     const trials = [...many('1', 3), ...many('2', 1), ...many('3', 0, 3, { publicSolution: 'yes', cost: { total: 0.3, perRun: [0.3] }, turns: 30 })];
-    const s = summaryJson(trials, { version: 'v1' });
+    const s = sum(trials, { version: 'v1' });
     expect(s.incomplete).toBe(false);
     expect(s.tickets.map((x) => `${x.id}:${x.passes}/${x.trials}`)).toEqual(['1:3/3', '2:1/3', '3:0/3']);
     expect(s.passEvery).toBe(1);
@@ -64,23 +67,40 @@ describe('summaryJson', () => {
   });
   it('a missing trial, a trial at the ceiling and an ungraded trial each make it incomplete, with INCOMPLETE on the first line', () => {
     const expected = [1, 2, 3].map((n) => ({ id: '1', trial: n }));
-    const missing = summaryJson(many('1', 3).slice(0, 2), { version: 'v1', expected });
+    const missing = sum(many('1', 3).slice(0, 2), { version: 'v1', expected });
     expect(missing.incomplete).toBe(true);
     expect(missing.missing).toEqual(['1 trial 3: not run']);
     expect(printSummary(missing).split('\n')[0]).toMatch(/^INCOMPLETE/);
-    const ceiling = summaryJson([...many('1', 2), t('1', 3, null, { ended: 'ceiling' })], { version: 'v1' });
+    const ceiling = sum([...many('1', 2), t('1', 3, null, { ended: 'ceiling' })], { version: 'v1' });
     expect(ceiling.incomplete).toBe(true);
     expect(ceiling.missing[0]).toContain('ceiling');
-    const ungraded = summaryJson([...many('1', 2), t('1', 3, null)], { version: 'v1' });
+    const ungraded = sum([...many('1', 2), t('1', 3, null)], { version: 'v1' });
     expect(ungraded.incomplete).toBe(true);
     expect(ungraded.missing[0]).toContain('not graded');
-    // Uneven trial counts with no expected list are caught too, and an empty pass is incomplete.
-    expect(summaryJson([...many('1', 3), ...many('2', 1, 2)], { version: 'v1' }).incomplete).toBe(true);
-    expect(summaryJson([], { version: 'v1' }).incomplete).toBe(true);
-    expect(printSummary(summaryJson(many('1', 3), { version: 'v1' })).split('\n')[0]).not.toMatch(/INCOMPLETE/);
+    // Uneven trial counts against the expected list are caught too, and an empty pass is incomplete.
+    expect(sum([...many('1', 3), ...many('2', 1, 2)], { version: 'v1' }).incomplete).toBe(true);
+    expect(sum([], { version: 'v1' }).incomplete).toBe(true);
+    expect(printSummary(sum(many('1', 3), { version: 'v1' })).split('\n')[0]).not.toMatch(/INCOMPLETE/);
+  });
+  it('the expected list is required: without it a ticket that never ran would not show', () => {
+    expect(() => summaryJson(many('1', 3), { version: 'v1' } as never)).toThrow(/expected/);
+    // A whole ticket missing from the trials is listed, because the expected list names it.
+    const s = summaryJson(many('1', 3), { version: 'v1', expected: [...exp(many('1', 3)), ...[1, 2, 3].map((n) => ({ id: '2', trial: n }))] });
+    expect(s.incomplete).toBe(true);
+    expect(s.missing).toEqual(['2 trial 1: not run', '2 trial 2: not run', '2 trial 3: not run']);
+  });
+  it('every median is printed with the number of trials it is over', () => {
+    const trials = [...many('1', 3), t('2', 1, true, { cost: { total: null, perRun: [null] }, reviewRounds: null }), ...many('2', 0, 2).map((x) => ({ ...x, trial: x.trial + 1 }))];
+    const s = sum(trials, { version: 'v1' });
+    expect(s.medianN).toEqual({ costUsd: 5, turns: 6, reviewRounds: 5, wallMs: 6 });
+    const text = printSummary(s);
+    expect(text).toContain('cost 0.1 USD (n=5)');
+    expect(text).toContain('turns 10 (n=6)');
+    expect(text).toContain('review rounds 0 (n=5)');
+    expect(text).toContain('wall 1000 ms (n=6)');
   });
   it('the printed table is counts: no percent sign, anywhere', () => {
-    const text = printSummary(summaryJson([...many('1', 3), ...many('2', 1), ...many('3', 0)], { version: 'v1' }));
+    const text = printSummary(sum([...many('1', 3), ...many('2', 1), ...many('3', 0)], { version: 'v1' }));
     expect(text).not.toContain('%');
     expect(text).toContain('ticket 2: 1 of 3');
     expect(text).toContain('passed every time: 1 of 3 tickets; at least once: 2 of 3');
@@ -105,10 +125,14 @@ describe('compare', () => {
   });
   it('not comparable: another set version, an incomplete pass, other tickets', () => {
     expect(compare(pass({ a: 0, b: 0 }, 'v1'), pass({ a: 3, b: 3 }, 'v2')).verdict).toBe('not comparable');
-    const incomplete = summaryJson(many('a', 3).slice(0, 2), { version: 'v1', expected: [1, 2, 3].map((n) => ({ id: 'a', trial: n })) });
+    const incomplete = sum(many('a', 3).slice(0, 2), { version: 'v1', expected: [1, 2, 3].map((n) => ({ id: 'a', trial: n })) });
     expect(compare(incomplete, pass({ a: 3 })).verdict).toBe('not comparable');
     expect(compare(pass({ a: 3 }), incomplete).verdict).toBe('not comparable');
     expect(compare(pass({ a: 0, b: 0 }), pass({ a: 3, c: 3 })).verdict).toBe('not comparable');
+  });
+  it('not comparable when the passes ran a different number of trials per ticket', () => {
+    expect(compare(pass({ a: 0, b: 0 }, 'v1', 3), pass({ a: 2, b: 2 }, 'v1', 2)).verdict).toBe('not comparable');
+    expect(compare(pass({ a: 0, b: 0 }, 'v1', 3), pass({ a: 3, b: 3 }, 'v1', 3)).verdict).toBe('better');
   });
 });
 
@@ -118,7 +142,7 @@ describe('writeTrialFolder', () => {
     const trial = t('1', 1, true);
     const secret = 'sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd';
     const sha = writeTrialFolder(join(d, '1-1'), trial, { 'transcript.jsonl': `said ${secret} and token=hunter2hunter2\nAuthorization: Bearer abcdefghijklmnop1234`, 'result.json': `{"k":"${secret}"}`, 'diff.patch': 'ok' }, [secret]);
-    expect(sha).toBe(summaryJson([trial], { version: 'v1' }).trialSha256['1-1']);
+    expect(sha).toBe(sum([trial], { version: 'v1' }).trialSha256['1-1']);
     expect(readFileSync(join(d, '1-1', 'trial.json'), 'utf8')).toBe(trialFileText(trial));
     for (const f of ['transcript.jsonl', 'result.json']) expect(readFileSync(join(d, '1-1', f), 'utf8')).not.toContain(secret);
     expect(readFileSync(join(d, '1-1', 'transcript.jsonl'), 'utf8')).not.toContain('abcdefghijklmnop1234');
@@ -127,6 +151,8 @@ describe('writeTrialFolder', () => {
   it('refuses an artifact name that could leave the folder or replace trial.json', () => {
     const d = tmp();
     expect(() => writeTrialFolder(d, t('1', 1, true), { '../x': 'a' })).toThrow(/bad artifact name/);
+    expect(() => writeTrialFolder(d, t('1', 1, true), { '..': 'a' })).toThrow(/bad artifact name/);
+    expect(() => writeTrialFolder(d, t('1', 1, true), { '.': 'a' })).toThrow(/bad artifact name/);
     expect(() => writeTrialFolder(d, t('1', 1, true), { 'trial.json': 'a' })).toThrow(/bad artifact name/);
   });
 });

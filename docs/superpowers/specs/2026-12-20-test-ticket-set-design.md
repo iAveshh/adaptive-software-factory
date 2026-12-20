@@ -219,6 +219,16 @@ A calibration on real GitHub is not in version 1. If it is wanted later it runs 
 - Ticket text is data for the agent, as always. The tickets in the set are written by the owner's side, but the rule does not change.
 - Transcripts can hold whatever the agent printed. They go through the evidence scrubber before they are stored.
 
+### Grading runs agent-written code: where that is safe
+
+Grading installs the tip's dependencies and runs its checks, so it runs code the model wrote. What the runner does by itself (test/bench/grade.ts, run-step.mjs): `npm ci --ignore-scripts` (`pnpm install --frozen-lockfile --ignore-scripts` and `yarn install --frozen-lockfile --ignore-scripts` where the seed has those lock files); an allow-listed environment for every step (`PATH`, `LANG`, `LC_ALL`, a `HOME` and `TMPDIR` inside the grade folder, `CI=1`; the install step also gets proxy and registry names, the checks do not); any symlink in the tip fails the grade; every step runs in its own process group that is killed whole when the step ends; the seed's own package.json scripts, runner keys and runner config/setup files are laid over the tip's before the seed's tests run, and the tip must run at least as many tests as the seed does (read from the runner's summary line; where the summary is not recognised this check is skipped and the grade output says so, so prefer a runner whose summary is parsed: node:test, jest, vitest, mocha).
+
+None of that stops a hostile tip that has network access or a place to write outside the folder. Therefore: **offline grading of the tip of a real-model trial is only safe in the CI split** (two accounts, `bench-agent` and `bench-grade`, and no network for the checks). On a person's machine or in this container, grade stub-agent tips only. The agent's own jobs get an allow-list environment too (no `BENCH_SET`, a fresh `HOME` for every job); only the wrapper's variables and the model credential reach them.
+
+### What the pass ceiling is, and is not
+
+The ceiling is checked **between trials**: a trial that makes more runs than planned can go past it. `RUNS_PER_TRIAL = 6` in `run.bench.ts` is a planning number for the share of each run, not a limit. The wrapper caps each run at its share (and refuses a command line with `--max-budget-usd` twice), but the only hard stop is the low-limit key of the bench account (O4). A pass with no `BENCH_REAL_CLAUDE` is refused unless `BENCH_STUB=1` says the stub agent is meant. "Ended at the ceiling" is decided from a marker file the wrapper writes (its path is in a variable the wrapper strips before it starts the real binary), never from text in the job output.
+
 ## Testing
 
 Offline, no model: the runner with the existing stub agent on two sample-app tickets (pass and fail paths, the ceiling stop, the lowered budget flag on the command line, an incomplete pass, the hidden-file refusal, an "ask or stop" ticket that ends at its wait); `bench selfcheck` on every ticket; `bench compare` on two hand-made result folders; the leak test.
