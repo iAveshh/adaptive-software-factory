@@ -169,3 +169,12 @@ export function configImages(env: EnvironmentsConfig | undefined): string[] {
   const found = Object.values(env.resources).map((r) => r.local['image']).filter((i): i is string => typeof i === 'string');
   return [...new Set(found)].sort();
 }
+
+/** The third-party entry an image needs: `image:<repository>` pinned by its digest (`name[:tag]@sha256:<hex>`). */
+export function imageEntryKey(ref: string): { name: string; version: string } {
+  const at = ref.indexOf('@');
+  const repo = ref.slice(0, at);
+  const lastSlash = repo.lastIndexOf('/');
+  const colon = repo.indexOf(':', lastSlash + 1);
+  return { name: `image:${colon === -1 ? repo : repo.slice(0, colon)}`, version: ref.slice(at + 1) };
+}

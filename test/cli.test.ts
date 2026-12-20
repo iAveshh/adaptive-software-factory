@@ -99,6 +99,27 @@ describe('validate-config', () => {
   });
 });
 
+describe('validate-config: environments', () => {
+  const D = `sha256:${'a'.repeat(64)}`;
+  const withEnv = (thirdParty: string): void => {
+    const y = readFileSync(join(dir, 'factory.yaml'), 'utf8') + `environments:\n  resources:\n    db:\n      local: { pack: 'container@1', image: 'postgres:16.4@${D}', port: 5432 }\n` + thirdParty;
+    writeFileSync(join(dir, 'factory.yaml'), y);
+  };
+  it('names an image with no thirdParty entry', () => {
+    withEnv('');
+    const r = run(['validate-config']);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`environments: image postgres:16.4@${D} has no thirdParty entry`);
+  });
+  it('--pack-hash prints the folder hash and needs no config', () => {
+    mkdirSync(join(dir, 'p'));
+    writeFileSync(join(dir, 'p/pack.yaml'), 'x: 1\n');
+    const r = run(['validate-config', '--pack-hash', 'p', '--config', 'missing.yaml']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.trim()).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
 describe('classify', () => {
   it('by path, by default and --floor', () => {
     expect(run(['classify', '--paths', 'src/payments/x.ts']).out).toBe('high\n');

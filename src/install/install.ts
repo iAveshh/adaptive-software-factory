@@ -10,6 +10,7 @@ import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
+import { imageEntryKey, resolveEnvironments, type ResolvedEnv } from '../env/resolve.js';
 import { factoryConfigSchema, hasCiAgent, JIRA_SECRET, OPENCODE_REMOVED, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
 import { getAdapter, loadCoreBundle } from '../harness/index.js';
 import { checkRegistry, loadRegistry } from '../third-party/registry.js';
@@ -638,10 +639,52 @@ export function installFactory(opts: InstallOptions): InstallResult {
     managedPaths.push(JIRA_TEMPLATE_PATH);
   }
 
+  // 3c. local resources (environments): resolved here, so the workflow is rendered with them and nothing reads a pack
+  // when a job runs. Every problem stops the install before a file is written. The catalog packs are copied (only
+  // when `environments` is set) so a team can read what exists.
+  let resolvedEnv: ResolvedEnv | undefined;
+  const extraShipped: ThirdPartyEntry[] = [];
+  if (config.environments !== undefined) {
+    const packsDir = join(coreDir, 'packs');
+    if (existsSync(packsDir)) {
+      for (const id of readdirSync(packsDir).sort()) {
+        const dir = join(packsDir, id);
+        if (!statSync(dir).isDirectory()) continue;
+        for (const f of readdirSync(dir).sort()) {
+          const rel = `.factory/packs/${id}/${f}`;
+          safePath(root, rel);
+          ops.push({ path: rel, content: readFileSync(join(dir, f)), managed: true, prevHash: prevFiles[rel] });
+          managedPaths.push(rel);
+        }
+      }
+    }
+    if (Object.keys(config.environments.resources).length > 0) {
+      try {
+        resolvedEnv = resolveEnvironments(config.environments, { catalogDir: packsDir, clientDir: join(root, 'factory-packs') });
+      } catch (e) {
+        throw new Error(`environments:\n${(e as Error).message.split('\n').map((l) => `  - ${l}`).join('\n')}`);
+      }
+      for (const image of resolvedEnv.images) {
+        const key = imageEntryKey(image);
+        const own = config.thirdParty.find((e) => e.name === key.name && e.version === key.version);
+        const entry = own ?? registry.find((e) => e.name === key.name && e.version === key.version);
+        if (entry === undefined) {
+          throw new Error(`image ${image}: add a reviewed thirdParty entry {name: ${key.name}, version: ${key.version}, license, reviewedAt, source} to factory.yaml (docs/third-party.md)`);
+        }
+        const fresh = checkRegistry([entry], now);
+        if (!fresh.ok) throw new Error(`image ${image}:\n${fresh.problems.map((p) => `  - ${p}`).join('\n')}`);
+        if (own === undefined && !shipped.some((e) => e.name === entry.name && e.version === entry.version) && !extraShipped.includes(entry)) extraShipped.push(entry);
+      }
+      result.next.push('local resources changed: commit .github/workflows/factory.yml with factory.yaml (the run stops while they differ)');
+      const clientPack = Object.values(config.environments.resources).some((r) => existsSync(join(root, 'factory-packs', String(r.local.pack).split('@')[0]!, 'pack.yaml')));
+      if (clientPack && opts.owner === undefined) result.warnings.push('a client pack is in use: add a CODEOWNERS rule for /factory-packs/ (re-run the install with --owner) so a change to it needs review');
+    }
+  }
+
   // 4. workflow
   const wfPath = '.github/workflows/factory.yml';
   safePath(root, wfPath);
-  ops.push({ path: wfPath, content: Buffer.from(renderWorkflow(config, adapter, { pins: opts.pins })), managed: true, prevHash: prevFiles[wfPath] });
+  ops.push({ path: wfPath, content: Buffer.from(renderWorkflow(config, adapter, { pins: opts.pins, ...(resolvedEnv === undefined ? {} : { env: resolvedEnv }) })), managed: true, prevHash: prevFiles[wfPath] });
   managedPaths.push(wfPath);
 
   // 5. CLI bundle
@@ -693,7 +736,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (keptPair.length === 1) {
     result.warnings.push(`${keptPair[0]} was left as is (local edits) but ${keptPair[0] === wfPath ? PRELUDE_PATH : wfPath} was not: the workflow runs ${PRELUDE_PATH} only when it has the hash the workflow was rendered with, so every factory run would stop; re-run with --force`);
   }
-  const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness: opts.harness, cliSha256: cliHash, files, thirdParty: shipped };
+  const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness: opts.harness, cliSha256: cliHash, files, thirdParty: [...shipped, ...extraShipped] };
   const manifestOp: Op = {
     path: '.factory/MANIFEST.json', managed: false,
     content: Buffer.from(JSON.stringify(sortKeys(manifest), null, 2) + '\n'),

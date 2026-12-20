@@ -5,6 +5,8 @@ import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github
 import { REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
 import { spawnRunner } from './runner.js';
 import { checkRegistry } from '../third-party/registry.js';
+import { folderHash } from '../env/packs.js';
+import { configImages, imageEntryKey } from '../env/resolve.js';
 import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
 
 /** Problems beyond the schema: a configured high tier needs at least one human reviewer (A4). */
@@ -18,7 +20,15 @@ export function configProblems(cfg: FactoryConfig): string[] {
 
 /** Everything validate-config checks beyond the schema; `now` is injectable so tests never depend on the wall clock. */
 export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date()): string[] {
-  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg)];
+  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg), ...environmentsProblems(cfg)];
+}
+
+/** An image written in `environments` needs a thirdParty entry of its name and digest (its age is checked with the registry). */
+export function environmentsProblems(cfg: FactoryConfig): string[] {
+  return configImages(cfg.environments).filter((image) => {
+    const key = imageEntryKey(image);
+    return !cfg.thirdParty.some((e) => e.name === key.name && e.version === key.version);
+  }).map((image) => `environments: image ${image} has no thirdParty entry`);
 }
 
 /** aiReview checks beyond the schema (only when the reviewer is enabled). */
@@ -64,7 +74,12 @@ export function staleApprovalWarning(branch: string, r: { classic: 'yes' | 'no' 
 }
 
 export async function validateConfig(argv: string[]): Promise<number> {
-  const v = parse(argv, { reviewers: { type: 'boolean' }, 'deploy-approval': { type: 'boolean' }, 'baseline-tests': { type: 'boolean' }, remote: { type: 'boolean' }, repo: { type: 'string' } });
+  const v = parse(argv, { reviewers: { type: 'boolean' }, 'deploy-approval': { type: 'boolean' }, 'baseline-tests': { type: 'boolean' }, remote: { type: 'boolean' }, repo: { type: 'string' }, 'pack-hash': { type: 'string' } });
+  // --pack-hash <dir>: the folder hash a person writes into environments.packs.<id>; needs no config.
+  if (typeof v['pack-hash'] === 'string') {
+    process.stdout.write(`${folderHash(v['pack-hash'])}\n`);
+    return 0;
+  }
   const cfg = config(v);
   const problems = validateConfigProblems(cfg);
   if (problems.length > 0) throw new Blocked('invalid config', problems);
