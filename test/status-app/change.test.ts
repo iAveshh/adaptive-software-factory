@@ -580,3 +580,12 @@ describe('readConfig', () => {
     await expect(readConfig(c, REPO, 'goshujin')).rejects.toThrow(ConfigError);
   });
 });
+
+describe('the factory commit of a CI fix round', () => {
+  it('names no evidence file and no verified code, so it is no agent run and no verification', () => {
+    const msg = 'factory: ci fix for issue-1\n\nFactory-Ci-Fix: ' + 'a'.repeat(64);
+    const [c] = parseCommits([{ sha: 'b'.repeat(40), commit: { message: msg, committer: { date: '2026-12-20T10:00:00Z' } } }]);
+    expect(c).toMatchObject({ changed: [], verifiedCode: null, verifiedTrailer: false, localRun: false });
+    expect(verifiedCodeOf([c!])).toBeNull();
+  });
+});
