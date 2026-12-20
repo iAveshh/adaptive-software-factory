@@ -1,0 +1,16 @@
+client: "bench"
+agents:
+  - harness: claude-code
+    auth: anthropic-key
+stack:
+  language: typescript
+  testCommand: npm test
+codeHost:
+  kind: github
+  defaultBranch: "main"
+deploy:
+  adapter: command
+  command: echo deployed
+  timeoutSeconds: 60
+aiReview:
+  enabled: true

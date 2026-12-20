@@ -1,0 +1,168 @@
+// The known-bug set: loader and the set's own checks (design D2). Test support, never bundled.
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkDocument, criteriaCount } from '../../../src/evidence/document.js';
+import { hunksFromDiff } from '../../../src/review/findings.js';
+import { safeName } from '../grade.js';
+import { parseKey, type CaseKey } from './match.js';
+
+export const SET_DIR = join(dirname(fileURLToPath(import.meta.url)), 'set');
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+
+export const CLASSES: readonly string[] = ['off-by-one', 'logic', 'missing-check', 'security', 'error-handling', 'async', 'api-misuse', 'test-gap', 'clean'];
+
+export interface ReviewCase {
+  id: string;
+  n: number;
+  kind: 'bug' | 'clean';
+  class: string;
+  title: string;
+  spec: string;
+  plan: string;
+  pr: string;
+  patch: string;
+  key?: CaseKey;
+}
+
+const read = (path: string, what: string): string => {
+  if (!existsSync(path)) throw new Error(`set: missing ${what}`);
+  return readFileSync(path, 'utf8');
+};
+
+/** Reads the set at `dir`: cases sorted by id, each with its key (a bug case) or none (a clean case). */
+export function loadSet(dir: string = SET_DIR): { version: string; appDir: string; cases: ReviewCase[]; canaries: string[] } {
+  const version = read(join(dir, 'VERSION'), 'VERSION').trim();
+  if (!/^[1-9][0-9]*$/.test(version)) throw new Error(`set: VERSION must be a whole number, got "${version}"`);
+  const casesDir = join(dir, 'cases');
+  const ids = existsSync(casesDir) ? readdirSync(casesDir).sort() : [];
+  const keysDir = join(dir, 'keys');
+  const keyFiles = existsSync(keysDir) ? readdirSync(keysDir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : [];
+  for (const k of keyFiles) if (!ids.includes(k)) throw new Error(`set: key ${k} has no case`);
+  const cases: ReviewCase[] = [];
+  const canaries: string[] = [];
+  for (const id of ids) {
+    if (!/^c[0-9]{2}$/.test(id)) throw new Error(`set: case id "${id}" is not c and two digits`);
+    safeName('case id', id);
+    const at = (f: string): string => join(casesDir, id, f);
+    const meta = JSON.parse(read(at('case.json'), `${id}/case.json`)) as { kind?: unknown; class?: unknown; title?: unknown };
+    if (meta.kind !== 'bug' && meta.kind !== 'clean') throw new Error(`set: ${id}: kind must be bug or clean`);
+    if (typeof meta.class !== 'string' || typeof meta.title !== 'string') throw new Error(`set: ${id}: class and title must be text`);
+    const c: ReviewCase = {
+      id, n: Number(id.slice(1)), kind: meta.kind, class: meta.class, title: meta.title,
+      spec: read(at('spec.md'), `${id}/spec.md`), plan: read(at('plan.md'), `${id}/plan.md`), pr: read(at('pr.md'), `${id}/pr.md`), patch: read(at('change.patch'), `${id}/change.patch`),
+    };
+    const hasKey = keyFiles.includes(id);
+    if (c.kind === 'clean' && hasKey) throw new Error(`set: ${id}: a clean case must have no key`);
+    if (c.kind === 'bug') {
+      if (!hasKey) throw new Error(`set: ${id}: a bug case needs a key`);
+      c.key = parseKey(JSON.parse(read(join(keysDir, `${id}.json`), `keys/${id}.json`)), id);
+      if (canaries.includes(c.key.canary)) throw new Error(`set: ${id}: canary ${c.key.canary} is used twice`);
+      canaries.push(c.key.canary);
+    }
+    cases.push(c);
+  }
+  return { version, appDir: join(dir, 'app'), cases, canaries };
+}
+
+/** The changed (added or removed) lines of a unified diff, header lines not counted. */
+function changedLines(patch: string): number {
+  let n = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
+  for (const line of patch.split('\n')) {
+    if (oldLeft > 0 || newLeft > 0) {
+      if (line.startsWith('\\')) continue;
+      if (line.startsWith('+')) { newLeft--; n++; } else if (line.startsWith('-')) { oldLeft--; n++; } else { oldLeft--; newLeft--; }
+      continue;
+    }
+    const m = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+    if (m !== null) { oldLeft = m[1] === undefined ? 1 : Number(m[1]); newLeft = m[2] === undefined ? 1 : Number(m[2]); }
+  }
+  return n;
+}
+
+/** The files a patch changes: [old path or null for a new file, new path]. */
+function patchFiles(patch: string): { from: string | null; to: string }[] {
+  const out: { from: string | null; to: string }[] = [];
+  const lines = patch.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^diff --git a\/(\S+) b\/(\S+)$/.exec(lines[i]!);
+    if (m === null) continue;
+    const isNew = lines.slice(i + 1, i + 4).some((l) => l === '--- /dev/null');
+    out.push({ from: isNew ? null : m[1]!, to: m[2]! });
+  }
+  return out;
+}
+
+/** Problems with one case, none when it is good. */
+export function checkCase(c: ReviewCase, appDir: string): string[] {
+  const p: string[] = [];
+  if (!CLASSES.includes(c.class)) p.push(`class ${c.class} is not one of ${CLASSES.join(', ')}`);
+  else if ((c.class === 'clean') !== (c.kind === 'clean')) p.push(`class ${c.class} does not fit a ${c.kind} case (clean is for a clean case only)`);
+  for (const m of checkDocument('spec', c.spec)) p.push(`spec.md: ${m}`);
+  for (const m of checkDocument('pr', c.pr)) p.push(`pr.md: ${m}`);
+  const crit = criteriaCount(c.spec);
+  if (crit < 2 || crit > 4) p.push(`spec.md has ${crit} acceptance criteria, needs 2 to 4`);
+  const lines = changedLines(c.patch);
+  if (lines < 5 || lines > 120) p.push(`change.patch has ${lines} changed lines, needs 5 to 120`);
+  const files = patchFiles(c.patch);
+  if (files.length === 0) p.push('change.patch changes no file');
+  for (const f of files) {
+    for (const path of [f.from, f.to]) {
+      if (path !== null && (!/^(src|test)\//.test(path) || path.includes('..'))) p.push(`change.patch touches ${path}, outside src/ and test/`);
+    }
+    if (f.from !== null && !existsSync(join(appDir, f.from))) p.push(`change.patch changes ${f.from}, which the app does not have`);
+  }
+  if (c.key !== undefined) {
+    const hunks = hunksFromDiff(c.patch);
+    for (const r of c.key.regions) {
+      if (r.lines === undefined) continue;
+      const h = Object.hasOwn(hunks, r.file) ? hunks[r.file]! : [];
+      const inside = (n: number): boolean => h.some(([a, b]) => n >= a && n <= b);
+      if (!inside(r.lines[0]) || !inside(r.lines[1])) p.push(`key region ${r.file}:${r.lines[0]}-${r.lines[1]} is not inside a new-side hunk of change.patch`);
+    }
+  }
+  const seen: [string, string][] = [['spec.md', c.spec], ['plan.md', c.plan], ['pr.md', c.pr], ['change.patch', c.patch]];
+  for (const [name, text] of seen) {
+    if (new RegExp(`\\b${c.id}\\b`, 'i').test(text)) p.push(`the case id ${c.id} appears in ${name}`);
+    if (/seeded/i.test(text)) p.push(`the word seeded appears in ${name}`);
+    if (c.key !== undefined) {
+      if (text.includes(c.key.canary)) p.push(`the canary appears in ${name}`);
+      if (text.includes(c.key.note)) p.push(`the key's note appears in ${name}`);
+    }
+  }
+  return p;
+}
+
+const STEP_ENV = (): NodeJS.ProcessEnv => ({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '/tmp', LANG: 'C.UTF-8' });
+
+/**
+ * Copies the app to a new folder under `workRoot`, applies the patch, typechecks and runs the app's tests. A problem per
+ * step that fails; the folder is removed. `workRoot` must not lie below a node_modules folder (Node does not strip
+ * types there).
+ */
+export function checkCaseRuns(c: ReviewCase, appDir: string, workRoot: string): string[] {
+  const dir = mkdtempSync(join(workRoot, `${c.id}-`));
+  const problems: string[] = [];
+  const step = (name: string, cmd: string, args: string[]): boolean => {
+    const r = spawnSync(cmd, args, { cwd: join(dir, 'app'), env: STEP_ENV(), encoding: 'utf8', timeout: 100_000 });
+    if (r.status === 0) return true;
+    problems.push(`${name} failed: ${(r.stdout + r.stderr).trim().split('\n').slice(-15).join('\n')}`);
+    return false;
+  };
+  try {
+    cpSync(appDir, join(dir, 'app'), { recursive: true });
+    if (c.patch !== '') {
+      writeFileSync(join(dir, 'change.patch'), c.patch);
+      if (!step('git apply', 'git', ['apply', '--whitespace=nowarn', join(dir, 'change.patch')])) return problems;
+    }
+    const tsc = join(REPO, 'node_modules', 'typescript', 'bin', 'tsc');
+    if (!step('tsc', process.execPath, [tsc, '--noEmit', '-p', '.', '--typeRoots', join(REPO, 'node_modules', '@types')])) return problems;
+    step('node --test', process.execPath, ['--test', 'test/*.test.ts']);
+    return problems;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
