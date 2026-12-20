@@ -80,7 +80,7 @@ Everything here is merged into `main`.
 | Local runs | the agent on a member's own login, no AI secret in GitHub | `docs/onboarding.md`, "Local runs" |
 | Status app and live board | read-only cards, seen in the Claude Code tab of the desktop app: what is in flight, what waits for whom, waits at each approval, extra agent runs | `docs/status-app.md` |
 | Documentation standard | fixed headings for tickets, specs and pull requests; the factory adds measured facts; optional required Jira id | `docs/onboarding.md`, spec 2026-12-15 |
-| AI reviewer | a read-only reviewer that can also run the app and take screenshots; off by default; Claude Code only | spec 2026-12-16 |
+| AI reviewer | a read-only reviewer that can also run the app and take screenshots; Claude Code only. Off by default today; the owner decided on 2026-12-19 that it will be on by default, and the add-ons branch (factory PR 8) owns that change. Hardening (2026-12-20, on branch `claude/project-thread-hadtn7`, not merged): unreadable findings and unchecked acceptance criteria keep a round from green | specs 2026-12-16 and 2026-12-20 |
 | Trusted format step | `stack.formatCommand` runs the client's formatter without giving the agent new rights | spec 2026-12-16 |
 | Workflow gaps 1 to 10 | features split over several pull requests, the `/factory` commands, changed tickets, automatic updates from the default branch, flaky-test and baseline records | spec 2026-12-17 |
 | CI agent trial fixes | one queue per change; `pre-deploy` recorded before the approval; retries after a lost connection; newer Playwright; clearer failure comments | top of the plan |
@@ -104,6 +104,7 @@ Keep these three levels apart. Never describe the second as the first.
 |---|---|
 | **Seen on real GitHub** | Claude Code with an API key, ticket to sandbox deploy and merge, in all the main paths; local runs; the AI review loop with decisions, a screenshot and the override label; the format step; multi-part features; high-risk approval; one queue per change; the GitHub environment approval (once, on `factory-acceptance-env`); the weekly health job (started by GitHub once) |
 | **Tested offline only** (against stand-ins for GitHub and the agent) | retries after a lost connection; the second deploy job that ends quietly; the early-failure comment; the "browser checks did not run" line; the corrected fix reply; the note that the AI review was overridden; `pre-deploy` at verify **with "dismiss stale approvals" on**; the Jira id requirement; a few smaller fixes listed under "Open defects" in `docs/status.md` |
+| **Tested offline only** (AI reviewer hardening, 2026-12-20, not merged) | dropped findings failing closed (`findings-dropped`); carried findings held to their record and `fixed` needing changed code; a verdict per acceptance criterion (`criteria-unverified`, `criteria-unmet`); evidence and outcome fields on findings; the criteria table in the posted review; the wait for a person when only the reviewer's own output holds a round back; the new skill text, never run with a real reviewer |
 | **Never run for real** | Copilot with any sign-in; Claude Code with a licence in CI past the spec stage; Claude Code through OpenRouter past the early stages; any client's repository |
 
 Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged): main suite 2081 passed and 1 skipped, types clean, run as a non-root user on the Jira branch with PR 3 merged in (the commit PR 4 merged); factory CI green on that commit, main suite and all four pipeline shards. PR 5 changed docs only.
@@ -147,6 +148,10 @@ The status app has not been tried in Claude Desktop chat or VS Code. The full li
 ### Later, not designed
 
 A production alert that opens a ticket; deploys after merge behind feature flags; Phases 2 and 3.
+
+### AI reviewer hardening
+
+An audit and an industry study of the AI reviewer (2026-12-19) led to batch 1 of hardening, built on branch `claude/project-thread-hadtn7` with a pull request open, not merged, tested offline only, reviewed by Fable 5.2. The owner's decisions list (six proposals, none approved) and the next steps that need no decision are in the master plan, "AI reviewer hardening (2026-12-20)". The owner decided on 2026-12-19 that the AI reviewer will be on by default; the add-ons branch (factory PR 8) owns that change, not this one.
 
 ### Proof of quality
 
@@ -279,6 +284,8 @@ Read in this order:
 3. `docs/status.md`: what is built, tested and unverified.
 4. `docs/workflow.md`: the workflow and trust model. Read it before touching `src/ci/`.
 5. `docs/decisions.md`: decisions and their costs.
+
+AI reviewer hardening: design `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`, plan `docs/superpowers/plans/2026-12-20-ai-reviewer-hardening.md`, audit `docs/superpowers/specs/2026-12-20-ai-reviewer-audit.md`, industry study `docs/superpowers/specs/2026-12-20-ai-reviewer-industry-research.md`.
 
 When needed: `docs/onboarding.md` (installing for a client), `docs/cli.md` (every command), `docs/superpowers/specs/` (designs), `acceptance/` (real results).
 

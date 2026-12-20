@@ -310,3 +310,15 @@ Each reviewer run's cost is added to `cost.json` like any agent run. The board's
 - The headless browser tool, chosen per harness (for example the Playwright CLI), within the allowance above.
 - The GraphQL thread-resolution details, and how existing comments are matched to findings.
 - File layout under `src/review/` (suggested) and the CLI subcommand names.
+
+## Amendments 2026-12-20
+
+The hardening batch changed these points. Exact rules: `2026-12-20-ai-reviewer-hardening-design.md`; the reasons: the audit (`2026-12-20-ai-reviewer-audit.md`) and the industry study (`2026-12-20-ai-reviewer-industry-research.md`).
+
+- D1. A finding the factory cannot read is no longer thrown away in silence. `review record` reads findings leniently (a `null` or odd `line` is read as absent), takes at most 50 by severity, and counts what it still drops; any dropped entry opens the high finding `findings-dropped`, so the round is not green.
+- D2. A carried finding is held to its record: file, title and severity cannot be changed by the reviewer (severity can be raised). On a high or medium about a file, `fixed` counts only when the CODE SIG changed.
+- D3. The reviewer writes a verdict for every numbered acceptance criterion (`criteria` in `findings.json`) and trusted code checks that each has one: `criteria-unverified` and `criteria-unmet` are factory-computed high findings.
+- D4. A finding may carry `evidence`; an open high or medium of the reviewer without it is posted with "No evidence given."
+- D5. Each finding in the record has `raisedRound`, `closedRound` and `closedBy`, set by trusted code.
+- D6. The skill `factory-review` gains rules to check before reporting, to read the code around the diff, and to compare each criterion before giving a verdict.
+- The way out (plan Task 8). A round whose only blocking findings are `findings-dropped` or `criteria-unverified` goes to `await-ai-review-help`, not to `ai-fix`, and a person's `/factory` there runs the reviewer again on the same code.

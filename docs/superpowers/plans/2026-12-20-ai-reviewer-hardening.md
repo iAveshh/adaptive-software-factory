@@ -8,7 +8,7 @@
 
 **Tech Stack:** TypeScript (ESM), Node 22, zod, vitest. Run tests as a normal user, not root.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md` (read it first: every id, title, body text, cap and state table is there). Background: the audit `/tmp/review/fable-audit.md` and its probe `/tmp/review/probe/probe.ts`.
+**Spec:** `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md` (read it first: every id, title, body text, cap and state table is there). Background: the audit `docs/superpowers/specs/2026-12-20-ai-reviewer-audit.md` (its probe was a throwaway script) and the industry study `docs/superpowers/specs/2026-12-20-ai-reviewer-industry-research.md`.
 
 ## Global Constraints
 
@@ -84,7 +84,7 @@ Task 7 touches no code and can run at any step. Every task leaves `npx vitest ru
   - `validateFindings` keeps its signature and return type. `dropped` now counts only: entries that fail the three rules, repeated ids, entries over the cap.
 - Consumes: nothing from other tasks.
 
-- [ ] **Step 1: Write the failing tests** in `test/review-findings.test.ts` (it already has the helpers `raw`, `f`, `ctx`). Add `applyDroppedFinding` to the import.
+- [x] **Step 1: Write the failing tests** in `test/review-findings.test.ts` (it already has the helpers `raw`, `f`, `ctx`). Add `applyDroppedFinding` to the import.
 
 ```ts
 describe('validateFindings lenient parsing (G1)', () => {
@@ -163,9 +163,9 @@ describe('applyDroppedFinding', () => {
 
 Replace the existing test `merges findings with the same fingerprint, keeping the most severe`: delete its first three lines (the line 12 and line 15 case, now covered above) and keep its `sev` half unchanged.
 
-- [ ] **Step 2: Run** `npx vitest run test/review-findings.test.ts`. Expected: the new tests fail (`applyDroppedFinding` is not exported; `line: null` is dropped).
+- [x] **Step 2: Run** `npx vitest run test/review-findings.test.ts`. Expected: the new tests fail (`applyDroppedFinding` is not exported; `line: null` is dropped).
 
-- [ ] **Step 3: Implement** in `src/review/findings.ts`.
+- [x] **Step 3: Implement** in `src/review/findings.ts`.
   - Replace the zod `rawFinding` parse with a lenient reader that follows the table "Reading one entry" in the spec (D1). Keep the id pattern `^[A-Za-z0-9_.-]{1,64}$`.
   - Order of work in `validateFindings`: read each entry (count the failures) → put aside entries whose id is in `RESERVED_IDS` (not counted) → drop repeated ids, first one wins (counted) → when more than `MAX_FINDINGS` remain, choose the 50 by `RANK`, the earlier first within a rank, and keep the chosen in their written order (the rest counted) → build each `Finding` as today → merge on the key `file`, `title`, raw `line` (`''` when absent), the lower `RANK` winning, not counted.
   - `evidence`: `clean(value, 1000, secrets)`, set only when the result is not blank.
@@ -173,9 +173,9 @@ Replace the existing test `merges findings with the same fingerprint, keeping th
   - `applyDroppedFinding`: `withTrustedFinding(v, o.previous, o.dropped > 0 ? <the finding from the spec, D1> : null, DROPPED_ID)`.
   - Update the doc comment of `validateFindings` to the new rules.
 
-- [ ] **Step 4: Run** `npx vitest run test/review-findings.test.ts test/review-records.test.ts test/review-e2e.test.ts`. Expected: PASS. Then `npx tsx /tmp/review/probe/probe.ts`. Expected lines: `P1 0 false 1`; every `P1b` line `dropped 0 green false`; `P5 dropped 10 highs kept 10`; `P6 kept 2 dropped 0`.
+- [x] **Step 4: Run** `npx vitest run test/review-findings.test.ts test/review-records.test.ts test/review-e2e.test.ts`. Expected: PASS. Then `npx tsx /tmp/review/probe/probe.ts`. Expected lines: `P1 0 false 1`; every `P1b` line `dropped 0 green false`; `P5 dropped 10 highs kept 10`; `P6 kept 2 dropped 0`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/review/findings.ts test/review-findings.test.ts
@@ -194,7 +194,7 @@ git commit -m "AI review: findings are read leniently, capped by severity, and a
 - Consumes: `RANK`, `Finding.outside` from Task 1.
 - Produces: `validateFindings(raw, ctx)` where `ctx` gains `codeChanged?: boolean` (true when this round's CODE SIG differs from the previous record's `codeSig`, or there is no previous record; not given counts as `false`). `validateFindings` sets `outside: true` on a finding it moves to `PR description` because its file is not a changed path.
 
-- [ ] **Step 1: Write the failing tests** in `test/review-findings.test.ts`.
+- [x] **Step 1: Write the failing tests** in `test/review-findings.test.ts`.
 
 ```ts
 describe('carried findings are held to their record (G4, G2)', () => {
@@ -257,17 +257,17 @@ In `test/review-records.test.ts` add `const SIG3 = 'c'.repeat(64);` and, in `des
 
 In the existing test `a previous finding left out of the next round is carried forward unchanged (silence is never green)`, change the code of its third and fourth `record(...)` calls from `SIG2` to `SIG3` (the third call marks the high `h1` fixed; the round before it was on `SIG2`).
 
-- [ ] **Step 2: Run** `npx vitest run test/review-findings.test.ts test/review-records.test.ts`. Expected: the new tests fail (severity `low` is taken; `fixed` on the same code is accepted).
+- [x] **Step 2: Run** `npx vitest run test/review-findings.test.ts test/review-records.test.ts`. Expected: the new tests fail (severity `low` is taken; `fixed` on the same code is accepted).
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
   - In `validateFindings`, look the entry's id up in `ctx.previous` (a `Map` by id). When found: `file` and `title` come from the previous finding; `severity` is the one with the lower `RANK`; `outside` is the previous one's; `line` is kept only when the entry's own `file` equals the held `file`. The body prefix "On <path> (not a file this change touches)" is still built from the entry's own `file`.
   - `trustedStatus` gets the held severity, the previous finding and `ctx.codeChanged === true`, and follows the state table in the spec (D2). "About a file": `file !== PR_DESCRIPTION || outside === true`.
   - A new finding moved to `PR description` because its file is not a changed path gets `outside: true`.
   - In `src/cli/review.ts`, `reviewRecord`: pass `codeChanged: prev === null || prev.codeSig !== codeSig` to `validateFindings`.
 
-- [ ] **Step 4: Run** `npx vitest run test/review-findings.test.ts test/review-records.test.ts test/review-post.test.ts test/cli-facts-cost.test.ts`. Expected: PASS. Then `npx tsx /tmp/review/probe/probe.ts`. Expected: `P2 [ [ 'high', 'open' ] ] green false` and `P3 same codeSig, green false`.
+- [x] **Step 4: Run** `npx vitest run test/review-findings.test.ts test/review-records.test.ts test/review-post.test.ts test/cli-facts-cost.test.ts`. Expected: PASS. Then `npx tsx /tmp/review/probe/probe.ts`. Expected: `P2 [ [ 'high', 'open' ] ] green false` and `P3 same codeSig, green false`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/review/findings.ts src/cli/review.ts test/review-findings.test.ts test/review-records.test.ts
@@ -293,7 +293,7 @@ git commit -m "AI review: a carried finding keeps its file, title and severity; 
   - `function checkCriteria(n: number, entries: CriterionVerdict[]): { criteria: CriterionVerdict[]; unverified: number[]; notMet: number[] }`
   - `function applyCriteriaFindings<T extends { findings: Finding[]; bodyOnly: Finding[] }>(v: T, o: { n: number | undefined; entries: CriterionVerdict[]; previous: Finding[]; round: Finding[] }): { validated: T; criteria?: CriterionVerdict[] }`. `n`: `criteriaCount` of the spec, `undefined` when the spec cannot be read. `round`: every finding of the round (this round's and the carried ones), for the `not-met` rule.
 
-- [ ] **Step 1: Write the failing tests** in `test/review-criteria.test.ts`.
+- [x] **Step 1: Write the failing tests** in `test/review-criteria.test.ts`.
 
 ```ts
 import { describe, expect, it } from 'vitest';
@@ -397,17 +397,17 @@ describe('applyCriteriaFindings', () => {
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/review-criteria.test.ts`. Expected: FAIL, the module does not exist.
+- [x] **Step 2: Run** `npx vitest run test/review-criteria.test.ts`. Expected: FAIL, the module does not exist.
 
-- [ ] **Step 3: Implement** `src/review/criteria.ts`.
+- [x] **Step 3: Implement** `src/review/criteria.ts`.
   - `parseCriteria`: `criterion` is read like a finding's `criterion` in Task 1 (a whole number above 0 or a string of digits). Evidence: `clean(oneLine(text), 600, secrets)`.
   - `checkCriteria`: the table in the spec (D3).
   - `applyCriteriaFindings`: held (return `{ validated: v }` untouched) when `o.n === undefined` or `v` holds an open finding whose id is in `HOLD_CRITERIA_IDS`. Otherwise call `withTrustedFinding` twice, once per id, with the open finding from the spec or `null`. With `o.n === 0` both are `null` and `criteria` is not returned. The "held" check looks at `v` (this round's input), never at `o.round`.
   - Bodies: exact copy from the spec; `criterion N` and `it` for one number, `criteria N, M` and `them` for more; `The spec lists 1 acceptance criterion.` when n is 1. Both bodies go through `sliceSafe(body, 2000)` (`src/cli/pr-body.ts`, import only).
 
-- [ ] **Step 4: Run** `npx vitest run test/review-criteria.test.ts`. Expected: PASS.
+- [x] **Step 4: Run** `npx vitest run test/review-criteria.test.ts`. Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/review/criteria.ts test/review-criteria.test.ts
@@ -440,7 +440,7 @@ Outcome rules, per finding of the new round (`was` = the same id in `prev`, if a
 | not open, and `was` was not open either | | `was`'s values, unchanged (absent stays absent) |
 | not open, and `was` was open or there is no `was` | | `closedRound: round`; `closedBy`: `trusted` when the id is in `TRUSTED_FINDING_IDS`; else `reply` for status `accepted`; else `left-change` when the id is not among this round's validated findings (the factory closed it because its file left the change); else `fix` |
 
-- [ ] **Step 1: Write the failing tests.** In `test/review-facts.test.ts`, in the test that already checks `TRUSTED_FINDING_IDS`, add:
+- [x] **Step 1: Write the failing tests.** In `test/review-facts.test.ts`, in the test that already checks `TRUSTED_FINDING_IDS`, add:
 
 ```ts
     for (const id of ['findings-dropped', 'criteria-unverified', 'criteria-unmet']) expect(TRUSTED_FINDING_IDS).toContain(id);
@@ -517,13 +517,13 @@ describe('records written before this change (Review Focus 2)', () => {
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/review-records.test.ts test/review-facts.test.ts`. Expected: the new tests fail (zod strips the new fields; no outcome fields are set).
+- [x] **Step 2: Run** `npx vitest run test/review-records.test.ts test/review-facts.test.ts`. Expected: the new tests fail (zod strips the new fields; no outcome fields are set).
 
-- [ ] **Step 3: Implement.** Add the three ids to `TRUSTED_FINDING_IDS`. In `src/review/records.ts`: extend `findingSchema`, `recordSchema` and `ReviewRecord`; in `nextRecord`, after `roundFindings`, map every finding through the outcome rules (a new object per finding; `roundFindings` and `recheck` stay as they are). `records.ts` imports the value `TRUSTED_FINDING_IDS` from `./prompt-facts.js` (that file imports only a type from `records.ts`, so there is no cycle at run time).
+- [x] **Step 3: Implement.** Add the three ids to `TRUSTED_FINDING_IDS`. In `src/review/records.ts`: extend `findingSchema`, `recordSchema` and `ReviewRecord`; in `nextRecord`, after `roundFindings`, map every finding through the outcome rules (a new object per finding; `roundFindings` and `recheck` stay as they are). `records.ts` imports the value `TRUSTED_FINDING_IDS` from `./prompt-facts.js` (that file imports only a type from `records.ts`, so there is no cycle at run time).
 
-- [ ] **Step 4: Run** `npx vitest run test/review-records.test.ts test/review-facts.test.ts test/review-post.test.ts test/cli-facts-cost.test.ts test/gates.test.ts`, then `npx vitest run test/status-app` (the status app reads records through the same schema). Expected: PASS.
+- [x] **Step 4: Run** `npx vitest run test/review-records.test.ts test/review-facts.test.ts test/review-post.test.ts test/cli-facts-cost.test.ts test/gates.test.ts`, then `npx vitest run test/status-app` (the status app reads records through the same schema). Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/review/records.ts src/review/prompt-facts.ts test/review-records.test.ts test/review-facts.test.ts
@@ -558,7 +558,7 @@ const validated = applyDroppedFinding(c.validated, { dropped, previous });
 // then roundFindings + nextRecord as today, with `validated`, `dropped` and `criteria: c.criteria`
 ```
 
-- [ ] **Step 1: Write the failing tests.** In `test/review-records.test.ts`:
+- [x] **Step 1: Write the failing tests.** In `test/review-records.test.ts`:
 
 ```ts
 describe('factory review record: dropped findings fail closed (G1)', () => {
@@ -686,13 +686,13 @@ In `test/local-run.test.ts`, next to `writeReviewEvidence commits the trusted e2
     });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/review-records.test.ts test/review-facts.test.ts`, and `npx vitest run test/local-run.test.ts -t "criteria list"`. Expected: the new tests fail.
+- [x] **Step 2: Run** `npx vitest run test/review-records.test.ts test/review-facts.test.ts`, and `npx vitest run test/local-run.test.ts -t "criteria list"`. Expected: the new tests fail.
 
-- [ ] **Step 3: Implement** the three changes. In `reviewFactsText` the new sentence goes right before the open-questions sentence. In `writeReviewEvidence` keep `findingsList` as it is and read `criteria` from the same parsed value.
+- [x] **Step 3: Implement** the three changes. In `reviewFactsText` the new sentence goes right before the open-questions sentence. In `writeReviewEvidence` keep `findingsList` as it is and read `criteria` from the same parsed value.
 
-- [ ] **Step 4: Run** `npx vitest run test/review-records.test.ts test/review-facts.test.ts test/review-e2e.test.ts test/cli-facts-cost.test.ts`, then `npx vitest run test/local-run.test.ts`. Expected: PASS.
+- [x] **Step 4: Run** `npx vitest run test/review-records.test.ts test/review-facts.test.ts test/review-e2e.test.ts test/cli-facts-cost.test.ts`, then `npx vitest run test/local-run.test.ts`. Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/cli/review.ts src/review/prompt-facts.ts src/local/run-steps.ts test/review-records.test.ts test/review-facts.test.ts test/local-run.test.ts
@@ -715,7 +715,7 @@ Texts:
 - Under the body of a finding, before a suggestion block: `Evidence: <evidence>`. When the finding is open, `high` or `medium`, has no evidence and its id is not in `TRUSTED_FINDING_IDS`: `No evidence given.` Neither line when the text is cut (`cut = true`).
 - The table is the first cuttable entry of the review body, after the head lines. `cut` is its first line only. Row verdicts read `met`, `not met`, `unverified`. An evidence cell: `|` written as `\|`, at most 300 characters then `…`, and `(none)` when empty. At most 50 rows: rows that are not `met` are taken first, then `met` rows, and the taken rows are shown in number order; when rows are left out the last line is `(<k> more in the review record ai-review.json)`.
 
-- [ ] **Step 1: Write the failing tests** in `test/review-post.test.ts` (helpers `f`, `record`, `SHA` exist).
+- [x] **Step 1: Write the failing tests** in `test/review-post.test.ts` (helpers `f`, `record`, `SHA` exist).
 
 ```ts
 describe('evidence and criteria in the posted review', () => {
@@ -761,13 +761,13 @@ describe('evidence and criteria in the posted review', () => {
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/review-post.test.ts`. Expected: the new tests fail.
+- [x] **Step 2: Run** `npx vitest run test/review-post.test.ts`. Expected: the new tests fail.
 
-- [ ] **Step 3: Implement** in `src/review/post.ts`. `reviewPayload` pushes `criteriaTable(rec.criteria)` as the first element of `entries` when `rec.criteria` has entries, so `capped()` cuts it last. Stored evidence is already cleaned and on one line; the table only escapes `|` and shortens.
+- [x] **Step 3: Implement** in `src/review/post.ts`. `reviewPayload` pushes `criteriaTable(rec.criteria)` as the first element of `entries` when `rec.criteria` has entries, so `capped()` cuts it last. Stored evidence is already cleaned and on one line; the table only escapes `|` and shortens.
 
-- [ ] **Step 4: Run** `npx vitest run test/review-post.test.ts`. Expected: PASS. An existing test that compares a whole high or medium comment body may now see the extra line `No evidence given.`: update that expected text, nothing else.
+- [x] **Step 4: Run** `npx vitest run test/review-post.test.ts`. Expected: PASS. An existing test that compares a whole high or medium comment body may now see the extra line `No evidence given.`: update that expected text, nothing else.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/review/post.ts test/review-post.test.ts
@@ -788,7 +788,7 @@ git commit -m "AI review post: evidence under each finding and the acceptance cr
 
 Do not touch the `## Guardrails` section (it must stay the same in all seven skills). Keep every sentence the existing lint tests pin. No `core/skills/factory-build` or `factory-verify` change.
 
-- [ ] **Step 1: Write the failing lint test** in `test/skills-lint.test.ts`, in `describe('factory-review and fix mode')`. In the existing test `factory-review names its inputs, severities, output files and their shape`, replace the pinned string `'{ "findings": [ ... ] }'` with `'{ "findings": [ ... ], "criteria": [ ... ] }'` and add `'"evidence"'` to its list of quoted keys. Then add:
+- [x] **Step 1: Write the failing lint test** in `test/skills-lint.test.ts`, in `describe('factory-review and fix mode')`. In the existing test `factory-review names its inputs, severities, output files and their shape`, replace the pinned string `'{ "findings": [ ... ] }'` with `'{ "findings": [ ... ], "criteria": [ ... ] }'` and add `'"evidence"'` to its list of quoted keys. Then add:
 
 ```ts
   it('factory-review: check before reporting, read around the diff, compare then judge each criterion, list only open previous findings', () => {
@@ -818,9 +818,9 @@ Do not touch the `## Guardrails` section (it must stay the same in all seven ski
   });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/skills-lint.test.ts`. Expected: the new test and the changed pin fail.
+- [x] **Step 2: Run** `npx vitest run test/skills-lint.test.ts`. Expected: the new test and the changed pin fail.
 
-- [ ] **Step 3: Edit the skill.** The copy below is fixed; keep the document's existing style around it.
+- [x] **Step 3: Edit the skill.** The copy below is fixed; keep the document's existing style around it.
 
   1. **Steps.** Step 2 ends with a new sentence: `Then read the change itself (Reading the change, below).` Step 4 ends with: `Give every acceptance criterion a verdict (Acceptance criteria, below) and check each problem before you report it (Before you report, below).`
   2. **Inputs**, a new bullet after the pull request description bullet:
@@ -890,9 +890,9 @@ Do not touch the `## Guardrails` section (it must stay the same in all seven ski
   8. **Thorough.** After the merge sentence add: `The \`criteria\` list comes from pass A.`
   9. **Never.** Add the bullet: `- Never post a comment: where guardrail 4 below says to note an attempt in a PR comment, raise a \`high\` finding instead.`
 
-- [ ] **Step 4: Run** `npx vitest run test/skills-lint.test.ts test/harness-reviewer.test.ts`. Expected: PASS, and `git status` shows no change under `test/__snapshots__/`.
+- [x] **Step 4: Run** `npx vitest run test/skills-lint.test.ts test/harness-reviewer.test.ts`. Expected: PASS, and `git status` shows no change under `test/__snapshots__/`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add core/skills/factory-review/SKILL.md test/skills-lint.test.ts
@@ -916,7 +916,7 @@ git commit -m "factory-review skill: check before reporting, read around the dif
   - `pausedComment`: when `reviewerOwed(rec)` and the pause is not a no-op fix, the first line is `AI review paused after round <n>: the reviewer's own output was incomplete, which the builder cannot fix.` and way (2) reads `comment \`/factory\` to run the reviewer again`.
 - Consumes: the ids from Tasks 1 and 3.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 In `test/gates.test.ts`, `describe('ai review stages')`:
 
@@ -969,13 +969,13 @@ In `test/review-post.test.ts`, next to the `pausedComment` tests:
   });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/gates.test.ts test/review-records.test.ts test/cli-facts-cost.test.ts test/review-post.test.ts`. Expected: the new tests fail.
+- [x] **Step 2: Run** `npx vitest run test/gates.test.ts test/review-records.test.ts test/cli-facts-cost.test.ts test/review-post.test.ts`. Expected: the new tests fail.
 
-- [ ] **Step 3: Implement** as in Interfaces. No change to `src/ci/`: the loop already runs whatever stage `next-stage` prints, and `review paused` already posts the comment at `await-ai-review-help`.
+- [x] **Step 3: Implement** as in Interfaces. No change to `src/ci/`: the loop already runs whatever stage `next-stage` prints, and `review paused` already posts the comment at `await-ai-review-help`.
 
-- [ ] **Step 4: Run** the same command plus `npx vitest run test/workflow.test.ts test/status-app`. Expected: PASS, hashes unchanged.
+- [x] **Step 4: Run** the same command plus `npx vitest run test/workflow.test.ts test/status-app`. Expected: PASS, hashes unchanged.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/review/records.ts src/gates/facts.ts src/gates/gates.ts src/cli/stage.ts src/review/post.ts test/
@@ -991,14 +991,14 @@ git commit -m "AI review: when only the reviewer's own output is at fault, wait 
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Documents.**
+- [x] **Step 1: Documents.**
   - `docs/cli.md`, row `review record`: lenient reading and the three drop rules; the cap by severity; `findings-dropped`; held file, title and severity; `fixed` needs a changed CODE SIG (and what the CODE SIG covers); the `criteria` list, `criteria-unverified`, `criteria-unmet`, when the check is skipped or held; the new record fields `dropped`, `criteria`, `evidence`, `outside`, `raisedRound`, `closedRound`, `closedBy`. Row `review facts`: the criteria sentence. Row `review post`: the evidence line, "No evidence given.", the criteria table.
   - `docs/workflow.md`, section "AI review": the bullets "Findings and green" (green also needs no open factory-computed finding; an empty list is green only when the spec lists no criteria) and "Posting"; the local-run paragraph that names `review-findings.json` (the `criteria` list travels in it). In the limits list add: the criteria check is held in a round whose app did not start; a spec with prose criteria is not checked.
   - If Task 8 landed: `docs/workflow.md` (the stage rule), `docs/onboarding.md` "Pause and override". If it did not: say in `docs/workflow.md` that with only `findings-dropped` or `criteria-unverified` open, a push or the override label is the way on.
   - `docs/status.md`: a dated entry at the top (what landed, what was run and seen), and the AI reviewer line.
   - `docs/superpowers/specs/2026-12-16-ai-reviewer-design.md`: a last section `## Amendments 2026-12-20` with one line per decision D1 to D6 and a link to the new design.
 
-- [ ] **Step 2: The sweep.** Run each and fix only what this batch explains. Expected state of every user of the changed code:
+- [x] **Step 2: The sweep.** Run each and fix only what this batch explains. Expected state of every user of the changed code:
 
 | File | Uses | Expected |
 |---|---|---|
@@ -1034,7 +1034,7 @@ git diff --stat "$BASE" -- src/ci src/harness test/__snapshots__ test/workflow.t
 
 Expected: all pass; the last command prints nothing. The pipeline tests take about 10 CPU-minutes per file (8 files); do not run them at the same time as the main suite on one machine (time-based tests can fail).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add docs/

@@ -10,6 +10,34 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md` (also binding: `2026-12-09-adaptive-software-factory-design.md`).
 
+## AI reviewer hardening (2026-12-20)
+
+**What was reviewed.** A Fable 5.2 agent audited the AI reviewer's code and ran probes against it (`docs/superpowers/specs/2026-12-20-ai-reviewer-audit.md`); an Opus agent with web research wrote a study of how the industry reviews pull requests with AI (`docs/superpowers/specs/2026-12-20-ai-reviewer-industry-research.md`). The decisions made from them are in the design `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`; the plan is `docs/superpowers/plans/2026-12-20-ai-reviewer-hardening.md`.
+
+**What is built on branch `claude/project-thread-hadtn7` (batch 1):**
+
+- Findings the factory drops fail closed: a high finding `findings-dropped` is added and the round is not green.
+- A carried finding is held to its record (file, title, severity), and `fixed` on a high or medium needs changed code.
+- A verdict for each acceptance criterion, checked by trusted code (`criteria-unverified`, `criteria-unmet`).
+- Evidence on findings, and the outcome fields `raisedRound`, `closedRound` and `closedBy`.
+- The skill's precision rules (check before reporting, read around the diff, compare each criterion).
+- A way out when only the reviewer's own output is at fault: the round waits for a person, whose `/factory` runs the reviewer again.
+
+**State:** built, reviewed by Fable 5.2, tested offline only; pull request open, not merged; never run with a real reviewer. Test results: TO-FILL
+
+**Waiting for the owner.** Proposals; none is approved.
+
+| | Proposal | Cost or change |
+|---|---|---|
+| a | A known-bug set: about 20 small pull requests with one seeded bug each, plus 5 clean ones, to measure the reviewer's precision and recall | free to build; each pass is about 25 reviewer runs, an estimated 5 to 15 USD on Sonnet 5.5, run 3 times; overlaps Q1 |
+| b | A verification run per round that confirms or drops each high and medium | more cost per round |
+| c | A default reviewer model different from the builder's, and a real two-run thorough mode | cost |
+| d | A pause after N review rounds or X USD whatever the finding titles say | changes the decision "no cap on rounds" |
+| e | The builder may dispute a high or medium | gives the agent a new way to close a blocking finding: more rights |
+| f | Low findings stop blocking the gate | changes a design goal |
+
+**Next, no decision needed:** the fix diff between rounds; a person's `/dismiss <id> <reason>`; a per-stage cost split; one automatic retry after a failed reviewer run; lock files out of the review diff; recording who overrode a review.
+
 ## Status on 2026-12-19
 
 **Merged later on 2026-12-19:** factory PR 3 (client-install prep: Claude Code terms, split tests, factory CI), PR 4 (Jira batches 1 and 2, item 10) and PR 5 (proposed items Q1 to Q5 below, not approved). Each was reviewed by Fable 5.2 before merging; main suite 2081 passed and 1 skipped, CI green with the pipeline shards. Next: Jira batch 3.
