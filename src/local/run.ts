@@ -1007,7 +1007,12 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
             rmSync(join(path, 'factory-work', 'review', 'data'), { recursive: true, force: true });
             out(`Running the second look on ${candidates.length} new finding${candidates.length === 1 ? '' : 's'}`);
             const sh = buildCommand(stagePrompt({ skill: SECOND_LOOK_SKILL, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined }) + SECOND_LOOK_NOTE, true);
-            const second = await (d.spawnHarness ?? spawnStreaming)(sh.command, sh.args, { cwd: path, env: harnessEnv, timeoutMs: 600_000 });
+            // As CI's second look: no trusted e2e log (a line in it would count as a run and hide the "none ran" finding) and no playwright directory.
+            const slEnv: NodeJS.ProcessEnv = { ...harnessEnv };
+            delete slEnv[REVIEW_LOG_ENV];
+            delete slEnv['FACTORY_PLAYWRIGHT_DIR'];
+            // Its stream goes through the same handler (readable lines, not raw stream-json); the verdicts are read from its stdout and its file only.
+            const second = await (d.spawnHarness ?? spawnStreaming)(sh.command, sh.args, { cwd: path, env: slEnv, timeoutMs: 600_000, ...(onLine === undefined ? {} : { onLine }) });
             const sr = adapter.parseRun(second.stdout);
             if (adapter.costReporting && sr.costUsd !== null) secondCost = sr.costUsd;
             if (second.exitCode !== 0 || second.timedOut || sr.isError) out('The second look did not finish; every finding stands.');

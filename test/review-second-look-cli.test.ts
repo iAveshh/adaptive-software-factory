@@ -129,3 +129,28 @@ it('review record reads a local round\'s verdicts from the findings file itself'
   expect([...rec().findings, ...rec().bodyOnly].find((x) => x.id === 'h1')).toMatchObject({ status: 'fixed', closedBy: 'not-confirmed' });
   expect(rec().secondLook).toEqual({ state: 'done', checked: 2, confirmed: 0, rejected: 1 });
 });
+it('review record: an empty verdict list, or verdicts naming no candidate, is a failed second look and every finding stands', async () => {
+  expect(await recordWith({ verdicts: [] })).toBe(0);
+  stands();
+});
+it('review record: a verdict for a low alone is a failed second look too', async () => {
+  expect(await recordWith({ verdicts: [{ id: 'l1', verdict: 'rejected', reason: 'a low is no candidate' }] })).toBe(0);
+  stands();
+});
+it('review record: a rejection naming a carried finding, a trusted id or a finding with a criterion changes nothing', async () => {
+  const SIG2 = 'b'.repeat(64);
+  // Round 1: no verdict file, so h1 and m1 are recorded open.
+  expect(await recordWith(undefined)).toBe(0);
+  expect(rec().round).toBe(1);
+  // Round 2, other code: h1 and m1 are carried; a trusted id and a finding with a criterion come with them.
+  const again = [finding(), finding({ id: 'm1', severity: 'medium', title: 'Other' }), finding({ id: 'l1', severity: 'low', title: 'Nit' }),
+    finding({ id: 'findings-dropped', severity: 'high', file: 'PR description', title: 'dropped' }), finding({ id: 'c1', severity: 'high', title: 'A criterion', criterion: 1 })];
+  const rejectAll = { verdicts: ['h1', 'm1', 'findings-dropped', 'c1'].map((id) => ({ id, verdict: 'rejected', reason: 'forged' })) };
+  expect(await main(['review', 'record', ...common(), ...inputs(again), '--e2e', file('e2e.json', { passed: 0, failed: 0 }), '--code', SIG2, '--second-look', file('second-look.json', rejectAll)])).toBe(0);
+  const all = [...rec().findings, ...rec().bodyOnly];
+  expect(rec().round).toBe(2);
+  expect(all.filter((f) => f.closedBy === 'not-confirmed' || f.secondLook !== undefined)).toEqual([]);
+  expect(all.find((f) => f.id === 'h1')).toMatchObject({ status: 'open' });
+  expect(all.find((f) => f.id === 'm1')).toMatchObject({ status: 'open' });
+  expect(rec().secondLook).toMatchObject({ state: 'skipped', checked: 0, rejected: 0 });
+});

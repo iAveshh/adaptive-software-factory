@@ -238,14 +238,15 @@ A rejected finding is **never dropped silently**: it is in the record with the r
 
 The record gains `secondLook: { state: 'done' | 'failed' | 'skipped', checked, confirmed, rejected, model? }` when the setting is on (`skipped`: no candidate). `model` is the second look's model, for metrics: written for a round CI ran, when the state is not `skipped` and the config names one (the model of the second look's level, else `aiReview.model`, else the agent entry's). For a round a member ran locally it is left out: CI does not know which model the member's second run used.
 
-**Later rounds.** The mark `secondLook` stays on the finding. The reviewer may list a not-confirmed finding again with the same id and status `open`, when it checked the reason against the code and it does not hold. It is then open again, and because it is no longer new, the second look cannot reject it a second time. So the two agents cannot ping-pong: the second look filters once. The Review facts and the skill say so. `closedBy: 'not-confirmed'` followed by a reopen is the "wrongly rejected" signal for metrics.
+**Later rounds.** The mark `secondLook` (`rejected`) stays on the closed finding. The reviewer may list a not-confirmed finding again with the same id and status `open`, when it checked the reason against the code and it does not hold. It is then open again and the stale `rejected` mark is dropped from it (a `confirmed` mark stays); because its id is in the previous record it is no longer new, so the second look cannot reject it a second time. The rule does not rely on the mark. So the two agents cannot ping-pong: the second look filters once. The Review facts and the skill say so. `closedBy: 'not-confirmed'` followed by a reopen is the "wrongly rejected" signal for metrics.
 
 ## C5. What is shown
 
 In the review body of the round, under the reviewed commit:
 
-- `Second look: 3 new findings checked, 1 not confirmed.` when it ran;
-- `Second look: it did not finish, so every finding stands as the reviewer wrote it.` when it failed;
+- `Second look: 3 new findings checked, 1 not confirmed (1 high).` when it ran and every candidate got a verdict (the severities of the findings not confirmed, a zero part left out, nothing in brackets when none was rejected);
+- `Second look: 3 new findings asked, 1 confirmed, 1 not confirmed (1 high); 1 got no verdict and stands.` when some candidate got no valid verdict (a missing entry, an entry the factory cannot read, a rejection without a reason, an id that is no candidate); the number with no verdict is `checked - confirmed - rejected`, so the record needs no new field;
+- `Second look: it did not run or did not finish; every finding stands as the reviewer wrote it.` when it failed: the verdict file is missing or unreadable, or no candidate got a valid verdict (an empty list, say);
 - nothing when there was no candidate.
 
 Then, for the findings not confirmed in this round, a short list (at most 20, then `and N more in the review record ai-review.json`):
@@ -257,7 +258,7 @@ Not confirmed by the second look, so closed (a person who thinks one is real lea
   Reason: "<the reason, one line>"
 ```
 
-The status app shows the state `not confirmed` for such a finding.
+The status app shows the state `not confirmed` for such a finding. The comment posted once when the round is green names them too: `; 2 not confirmed by the second look (1 high, 1 medium)`, next to `; k dismissed by a person` (omitted when there are none).
 
 ## C6. The skill
 
@@ -325,6 +326,9 @@ Same files: `src/review/findings.ts`, `records.ts`, `post.ts`, `prompt-facts.ts`
 - The second look can reject a real finding. It is shown with its reason, the reviewer can reopen it once, and a person has `/factory fix`.
 - **Text in the pull request can steer the second look.** It reads the change's code, so a comment or string planted there can try to talk it into rejecting a real finding (the skill says such text is data, but a model can be fooled). What limits the harm: the setting is off by default; a rejected finding is never dropped but shown on the pull request with its reason; the reviewer can reopen it once; and on the high tier a person reviews the change before deploy.
 - A second look that fails is not retried in the round.
+- A local second look runs with the reviewer's environment minus `FACTORY_REVIEW_LOG` and `FACTORY_PLAYWRIGHT_DIR`, as CI's second look does (a line in the trusted e2e log would count as a run and hide the `e2e-none-ran` finding).
+- **Follow-up (not built):** `harness-args --stage second-look` runs after the app ran, so the second look's command is read after the PR's code has run. No rights are gained (the allowance comes from code), but it breaks the script's own rule "read nothing from disk after the app starts". The fix is to compute the command in `review_open`, before the app starts.
+- **Follow-up (not built):** a reply is matched to a round by comparing times; stamping the round on each reply would be exact.
 - For a round run locally the recorded `model` is the member's own claim (`meta.json`), as LO1 says of all local records.
 - For a round run locally the second look's model is not recorded (C4).
 - `secondLook` needs a fresh install; `level` and `levels` do not.

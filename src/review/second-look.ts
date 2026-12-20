@@ -12,7 +12,7 @@ export const SECOND_LOOK_OUTPUT = 'factory-work/review/data/second-look.json';
 /** The trusted sentence the stage prompt gets for the second look's run (it starts with one space). */
 export const SECOND_LOOK_NOTE = ' Second look: check the findings in factory-work/review/second-look-input.json against the code and write factory-work/review/data/second-look.json.';
 
-/** What the second look did in a round. `model` is set by `review record`. */
+/** What the second look did in a round. `checked` is the number of candidates asked; those with no valid verdict are `checked - confirmed - rejected`. `model` is set by `review record`. */
 export interface SecondLookSummary { state: 'done' | 'failed' | 'skipped'; checked: number; confirmed: number; rejected: number; model?: string }
 
 const ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -101,6 +101,7 @@ export function applySecondLook<T extends { findings: Finding[]; bodyOnly: Findi
   };
   const findings = v.findings.map(apply);
   const bodyOnly = v.bodyOnly.map(apply);
-  const state = candidates.length === 0 ? 'skipped' : verdicts === null ? 'failed' : 'done';
+  // Only a candidate with a valid verdict counts: none of them is a failed second look; the others got no verdict and stand.
+  const state = candidates.length === 0 ? 'skipped' : confirmed + rejected === 0 ? 'failed' : 'done';
   return { validated: { ...v, findings, bodyOnly }, summary: { state, checked: candidates.length, confirmed, rejected } };
 }

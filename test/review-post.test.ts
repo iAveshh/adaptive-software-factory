@@ -1538,13 +1538,28 @@ describe('the second look on the pull request (C5)', () => {
   const sl = (over: Partial<NonNullable<ReviewRecord['secondLook']>> = {}): NonNullable<ReviewRecord['secondLook']> => ({ state: 'done', checked: 3, confirmed: 2, rejected: 1, ...over });
 
   it('says in one line what it did', () => {
-    expect(secondLookLine(record({ secondLook: sl() }))).toBe('Second look: 3 new findings checked, 1 not confirmed.');
+    const one = { findings: [gone()] };
+    expect(secondLookLine(record({ ...one, secondLook: sl() }))).toBe('Second look: 3 new findings checked, 1 not confirmed (1 high).');
+    expect(secondLookLine(record({ findings: [gone(), gone({ id: 'm9', severity: 'medium' })], secondLook: sl({ confirmed: 1, rejected: 2 }) }))).toBe('Second look: 3 new findings checked, 2 not confirmed (1 high, 1 medium).');
+    expect(secondLookLine(record({ findings: [gone({ id: 'm9', severity: 'medium' })], secondLook: sl() }))).toBe('Second look: 3 new findings checked, 1 not confirmed (1 medium).');
     expect(secondLookLine(record({ secondLook: sl({ checked: 1, confirmed: 1, rejected: 0 }) }))).toBe('Second look: 1 new finding checked, 0 not confirmed.');
-    expect(secondLookLine(record({ secondLook: sl({ state: 'failed', confirmed: 0, rejected: 0 }) }))).toBe('Second look: it did not finish, so every finding stands as the reviewer wrote it.');
+    expect(secondLookLine(record({ ...one, secondLook: sl({ confirmed: 1 }) }))).toBe('Second look: 3 new findings asked, 1 confirmed, 1 not confirmed (1 high); 1 got no verdict and stands.');
+    expect(secondLookLine(record({ ...one, secondLook: sl({ checked: 4, confirmed: 1 }) }))).toBe('Second look: 4 new findings asked, 1 confirmed, 1 not confirmed (1 high); 2 got no verdict and stand.');
+    expect(secondLookLine(record({ secondLook: sl({ checked: 2, confirmed: 1, rejected: 0 }) }))).toBe('Second look: 2 new findings asked, 1 confirmed, 0 not confirmed; 1 got no verdict and stands.');
+    expect(secondLookLine(record({ secondLook: sl({ state: 'failed', confirmed: 0, rejected: 0 }) }))).toBe('Second look: it did not run or did not finish; every finding stands as the reviewer wrote it.');
     expect(secondLookLine(record({ secondLook: sl({ state: 'skipped', checked: 0, confirmed: 0, rejected: 0 }) }))).toBeNull();
     expect(secondLookLine(record())).toBeNull();
     const parts = reviewPayload(record({ level: 'max', secondLook: sl() }), SHA).body.split('\n\n');
     expect(parts.slice(1, 4)).toEqual([`Reviewed commit ${SHA.slice(0, 12)}.`, 'Review level: max.', 'Second look: 3 new findings checked, 1 not confirmed.']);
+  });
+  it('counts the findings it did not confirm, with their severities, in the approved comment', () => {
+    const m = gone({ id: 'm2', severity: 'medium' });
+    expect(approvedComment(record({ green: true, findings: [gone()] }))).toBe('AI review: approved after 1 round (no open high or medium; 0 low answered; 1 not confirmed by the second look (1 high))');
+    expect(approvedComment(record({ green: true, findings: [m] }))).toContain('; 1 not confirmed by the second look (1 medium))');
+    expect(approvedComment(record({ green: true, findings: [gone(), m, gone({ id: 'h3' })] }))).toContain('; 3 not confirmed by the second look (2 high, 1 medium))');
+    expect(approvedComment(record({ green: true, findings: [gone(), gone({ id: 'x', closedBy: 'dismissed' })] })))
+      .toContain('; 1 not confirmed by the second look (1 high); 1 dismissed by a person)');
+    expect(approvedComment(record({ green: true, findings: [f({ status: 'fixed' })] }))).toBe('AI review: approved after 1 round (no open high or medium; 0 low answered)');
   });
   it('lists the findings it did not confirm in this round, with the reason, and posts none of them inline', () => {
     const { line: _l, ...bodyOnly } = gone({ id: 'm2', severity: 'medium', file: 'src/b.ts', title: 'Other' });

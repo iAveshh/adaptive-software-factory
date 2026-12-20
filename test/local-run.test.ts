@@ -1203,6 +1203,7 @@ cp factory-work/review/diff.patch "$DIR/diff-copy"
 cp factory-work/changed-files.txt "$DIR/changed-copy"
 if [ -w factory.yaml ] || [ -w .factory ]; then echo writable > "$DIR/ro"; else echo read-only > "$DIR/ro"; fi
 echo "\${FACTORY_PLAYWRIGHT_DIR:-none}" > "$DIR/pw"
+env | cut -d= -f1 | sort > "$DIR/rev-env"
 echo '{"findings":[{"id":"f1","severity":"high","file":"code.txt","title":"t","body":"b"}]}' > factory-work/review/findings.json
 echo '{"passed":1,"failed":0}' > factory-work/review/e2e.json
 echo '# e2e' > factory-work/review/e2e.md
@@ -1259,6 +1260,7 @@ printf png > factory-work/e2e/review-e2e-1.png`;
     // The second look's run: the stub's case runs first and ends with exit, so it prints its own result line.
     const SECOND_LOCAL = `case "$*" in *factory-second-look*)
 cp factory-work/review/second-look-input.json "$DIR/sl-input"
+env | cut -d= -f1 | sort > "$DIR/sl-env"
 mkdir -p factory-work/review/data
 echo '{"verdicts":[{"id":"f1","verdict":"rejected","reason":"not there"}]}' > factory-work/review/data/second-look.json
 echo '{"findings":[]}' > factory-work/review/findings.json
@@ -1289,6 +1291,19 @@ exit \${SL_EXIT:-0} ;; esac
       expect(args).toContain('Second look: check the findings in factory-work/review/second-look-input.json against the code and write factory-work/review/data/second-look.json.');
       // The branch had 0.5; the reviewer's run reported 0.25 and the second look 0.125: one total.
       expect(cost(s)).toEqual({ costUsd: 0.875 });
+    }, 60_000);
+    it('ai-review, second look on: the second look gets the reviewer\'s environment without the e2e log and the playwright directory', async () => {
+      const s = scenario('ai-second-look-env', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
+      await verifiedBranch(s);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const rev = readFileSync(join(s.dir, 'rev-env'), 'utf8').split('\n');
+      const sl = readFileSync(join(s.dir, 'sl-env'), 'utf8').split('\n');
+      expect(rev).toContain('FACTORY_REVIEW_LOG');
+      expect(sl).toContain('FACTORY_CHANGE_ID');
+      expect(sl).not.toContain('FACTORY_REVIEW_LOG');
+      expect(sl).not.toContain('FACTORY_PLAYWRIGHT_DIR');
+      expect(sl).not.toContain('GH_TOKEN');
     }, 60_000);
     it('ai-review, second look on: a second look that fails leaves the reviewer\'s outputs and commits no verdicts', async () => {
       const s = scenario('ai-second-look-fail', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });

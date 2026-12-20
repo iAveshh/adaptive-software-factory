@@ -211,8 +211,21 @@ function levelLine(rec: ReviewRecord): string[] {
 export function secondLookLine(rec: ReviewRecord): string | null {
   const s = rec.secondLook;
   if (s === undefined || s.state === 'skipped') return null;
-  if (s.state === 'failed') return 'Second look: it did not finish, so every finding stands as the reviewer wrote it.';
-  return `Second look: ${s.checked} new ${s.checked === 1 ? 'finding' : 'findings'} checked, ${s.rejected} not confirmed.`;
+  if (s.state === 'failed') return 'Second look: it did not run or did not finish; every finding stands as the reviewer wrote it.';
+  const sev = severityCounts(all(rec).filter((f) => f.closedBy === 'not-confirmed' && f.closedRound === rec.round));
+  const none = s.checked - s.confirmed - s.rejected;
+  const n = `${s.checked} new ${s.checked === 1 ? 'finding' : 'findings'}`;
+  const nc = `${s.rejected} not confirmed${s.rejected > 0 ? sev : ''}`;
+  if (none <= 0) return `Second look: ${n} checked, ${nc}.`;
+  return `Second look: ${n} asked, ${s.confirmed} confirmed, ${nc}; ${none} got no verdict and ${none === 1 ? 'stands' : 'stand'}.`;
+}
+
+/** ` (1 high, 2 medium)` for the high and medium findings in `list` (a zero part is left out); empty when there are none. */
+function severityCounts(list: Finding[]): string {
+  const h = list.filter((f) => f.severity === 'high').length;
+  const m = list.filter((f) => f.severity === 'medium').length;
+  const parts = [...(h > 0 ? [`${h} high`] : []), ...(m > 0 ? [`${m} medium`] : [])];
+  return parts.length === 0 ? '' : ` (${parts.join(', ')})`;
 }
 
 /** The findings the second look closed in this round (at most 20), with the reason; `cut` has no reason lines. */
@@ -346,7 +359,9 @@ export function approvedComment(rec: ReviewRecord, decisions: Decisions = {}): s
   const dec = d === 0 ? '' : `; ${d} ${d === 1 ? 'decision' : 'decisions'} answered`;
   const k = all(rec).filter((f) => f.closedBy === 'dismissed').length;
   const dis = k === 0 ? '' : `; ${k} dismissed by a person`;
-  return `AI review: approved after ${rec.round} ${rec.round === 1 ? 'round' : 'rounds'} (no open high or medium; ${answered} low answered${dec}${dis})`;
+  const nc = all(rec).filter((f) => f.closedBy === 'not-confirmed');
+  const notConfirmed = nc.length === 0 ? '' : `; ${nc.length} not confirmed by the second look${severityCounts(nc)}`;
+  return `AI review: approved after ${rec.round} ${rec.round === 1 ? 'round' : 'rounds'} (no open high or medium; ${answered} low answered${dec}${notConfirmed}${dis})`;
 }
 
 /** The decisions of the round a person answered (answers from the trusted record, bound to the decision's fingerprint), by id. */

@@ -607,6 +607,26 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(log.search(slCost)).toBeGreaterThan(log.search(/cli cost record --change issue-1 --from \S+\/run-\d+-ai-review\.json/));
       expect(log.search(slCost)).toBeLessThan(at('cli review record --change issue-1'));
     });
+    it('(SL11) the second run overwrites findings.json and e2e.json: the recorded round keeps the reviewer\'s; its environment has no GH_TOKEN, GITHUB_TOKEN or FACTORY_REVIEW_LOG', () => {
+      const dump = 'env | cut -d= -f1 | sort > "$LOG.env$REVIEWER_RUN"; ';
+      const s = slScenario('sl-frozen-env', SECOND(dump + 'echo \'{"passed":9,"failed":9}\' > factory-work/review/e2e.json; echo \'{"findings":[{"id":"zz","severity":"high","file":"legit.txt","title":"t","body":"b"}]}\' > factory-work/review/findings.json; ') + dump + REVIEWER,
+        { SL_COUNT: '1', FACTORY_REVIEW_LOG: '/tmp/trusted-review-log.jsonl', GITHUB_TOKEN: 'tok2' });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log).toContain('agent 2 last=--second-look-allowance');
+      const first = readFileSync(`${s.env['LOG']}.env1`, 'utf8').split('\n');
+      const second = readFileSync(`${s.env['LOG']}.env2`, 'utf8').split('\n');
+      expect(first).toContain('PATH');
+      expect(first).toContain('FACTORY_REVIEW_LOG');
+      expect(second).toContain('PATH');
+      for (const n of ['GH_TOKEN', 'GITHUB_TOKEN', 'FACTORY_REVIEW_LOG']) expect(second, n).not.toContain(n);
+      const dir = join(s.rt, 'factory-runs/review-1');
+      expect(readFileSync(join(dir, 'findings.json'), 'utf8')).toContain('"f1"');
+      expect(readFileSync(join(dir, 'findings.json'), 'utf8')).not.toContain('"zz"');
+      expect(readFileSync(join(dir, 'e2e.json'), 'utf8')).toContain('"passed":1');
+      expect(recordLine(log)).toMatch(/--findings \S+\/factory-runs\/review-1\/findings\.json/);
+      expect(recordLine(log)).toMatch(/--e2e \S+\/factory-runs\/review-1\/e2e\.json/);
+    });
     it('(SL2) no candidate, or a CLI that cannot make the list: no second run, no verdict file and no second cost record', () => {
       for (const [name, env] of [['sl-none', {}], ['sl-cli', { SL_COUNT: '1', SL_FAIL: '1' }]] as const) {
         const s = slScenario(name, SECOND() + REVIEWER, env);

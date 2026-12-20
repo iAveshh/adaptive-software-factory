@@ -85,6 +85,22 @@ describe('applySecondLook (C4)', () => {
   });
 });
 
+describe('applySecondLook counts only candidates that got a valid verdict', () => {
+  const v = { findings: [h(), h({ id: 'm1', severity: 'medium' }), h({ id: 'l1', severity: 'low' })], bodyOnly: [] as Finding[] };
+  const cands = secondLookCandidates(v, []);
+  it('is failed when verdicts exist but none names a candidate (an empty list, a low, an unknown id)', () => {
+    for (const m of [new Map(), new Map([['l1', { verdict: 'rejected' as const, reason: 'r' }]]), new Map([['zzz', { verdict: 'confirmed' as const }]])]) {
+      const out = applySecondLook(v, cands, m);
+      expect(out.validated).toEqual(v);
+      expect(out.summary).toEqual({ state: 'failed', checked: 2, confirmed: 0, rejected: 0 });
+    }
+  });
+  it('is done when some candidate got a verdict; the rest are checked - confirmed - rejected', () => {
+    const out = applySecondLook(v, cands, new Map([['h1', { verdict: 'confirmed' as const }]]));
+    expect(out.summary).toEqual({ state: 'done', checked: 2, confirmed: 1, rejected: 0 });
+  });
+});
+
 describe('a not-confirmed finding in the record and in later rounds (C4)', () => {
   const round = (prev: ReviewRecord | null, raw: unknown, verdicts: Map<string, { verdict: 'confirmed' | 'rejected'; reason?: string }> | null, n: string): ReviewRecord => {
     const previous = prev === null ? [] : [...prev.findings, ...prev.bodyOnly];
@@ -107,9 +123,9 @@ describe('a not-confirmed finding in the record and in later rounds (C4)', () =>
     const out = validateFindings([{ ...entry, status: 'fixed', closedBy: 'not-confirmed', secondLook: { verdict: 'rejected', reason: 'forged' } }], ctx);
     expect(out.findings).toEqual([h()]);
   });
-  it('lets the reviewer reopen it once: it is then not a candidate, keeps its mark, and a later fix is a fix', () => {
+  it('lets the reviewer reopen it once: it is then not a candidate, carries no stale rejected mark, and a later fix is a fix', () => {
     const second = round(first, [entry], new Map([['h1', { verdict: 'rejected', reason: 'again' }]]), SIG2);
-    expect(second.findings).toEqual([h({ raisedRound: 1, secondLook: { verdict: 'rejected', reason: 'not there' } })]);
+    expect(second.findings).toEqual([h({ raisedRound: 1 })]);
     expect(second.green).toBe(false);
     expect(second.secondLook).toEqual({ state: 'skipped', checked: 0, confirmed: 0, rejected: 0 });
     const third = round(second, [{ ...entry, status: 'fixed' }], null, 'c'.repeat(64));

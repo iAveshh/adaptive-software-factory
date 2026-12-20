@@ -320,7 +320,8 @@ export function validateFindings(
       status: trustedStatus({ id: r.id, severity, status: r.status }, was, replies, codeChanged),
     };
     if (was !== undefined ? was.outside === true : outside) f.outside = true;
-    if (was?.secondLook !== undefined) f.secondLook = was.secondLook;
+    // A reopened finding (closed before, open now) drops the stale rejected mark; it is no candidate again because its id is in `previous`.
+    if (was?.secondLook !== undefined && !(was.secondLook.verdict === 'rejected' && f.status === 'open')) f.secondLook = was.secondLook;
     if (r.criterion !== undefined) f.criterion = r.criterion;
     if (heldBody) {
       if (was.suggestion !== undefined) f.suggestion = was.suggestion;
