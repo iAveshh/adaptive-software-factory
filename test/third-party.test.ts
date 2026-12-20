@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -70,14 +70,17 @@ describe('image entries', () => {
     expect(problems(img(`sha256:${'a'.repeat(64)}`))).toEqual([]);
     expect(problems(img('16.4')).join()).toMatch(/image entries are pinned by digest \(sha256:<64 hex>\)/);
   });
-  it('every image in core/packs is in third-party.json', () => {
+  it('every image in core/packs and core/profiles is in third-party.json', () => {
     const entries = loadRegistry(resolve('third-party.json'));
-    for (const id of ['azurite']) {
-      for (const u of loadPack(`core/packs/${id}`).units) {
-        const [repo] = u.image.split('@')[0]!.split(/:(?=[^/]*$)/);
-        const digest = u.image.split('@')[1]!;
-        expect(entries.some((x) => x.name === `image:${repo}` && x.version === digest), u.image).toBe(true);
-      }
+    const images = [
+      ...readdirSync('core/packs').flatMap((id) => loadPack(`core/packs/${id}`).units.map((u) => u.image)),
+      ...readdirSync('core/profiles').filter((f) => f.endsWith('.yaml')).flatMap((f) => [...readFileSync(`core/profiles/${f}`, 'utf8').matchAll(/^\s*image:\s*(\S+)\s*$/gm)].map((m) => m[1]!)),
+    ];
+    expect(images.length).toBeGreaterThanOrEqual(8);
+    for (const image of images) {
+      const [repo] = image.split('@')[0]!.split(/:(?=[^/]*$)/);
+      const digest = image.split('@')[1]!;
+      expect(entries.some((x) => x.name === `image:${repo}` && x.version === digest), image).toBe(true);
     }
   });
 });
