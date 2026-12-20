@@ -373,6 +373,24 @@ exec "${join(bin, 'gh-stub')}" "$@"
         expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%B factory/issue-1`)).toMatch(/^factory: evidence for issue-1 \(ai-review\)\n[\s\S]*Factory-Verified-Code: /);
       });
 
+      it('(AIL7) a /dismiss run of a factory:local change goes through the loop: the dismissal is recorded and posted, then the stage is computed, and no agent runs', () => {
+        const rec = (over: Obj): string => JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [], findings: [],
+          bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }], ...over });
+        const dismissed = rec({ green: true, bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'fixed', closedBy: 'dismissed' }], dismissReadTo: 501 });
+        const s = scenario('ail-dismiss-run', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-fix', ANTHROPIC_API_KEY: '', DISMISS: dismissed, FACTORY_ANSWER_RUN: 'false', FACTORY_DISMISS_RUN: 'true' },
+          { wf: wfAi, setup: localCommit('ai-review', { 'ai-review.json': rec({}) }) });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        const log = logOf(s);
+        const answers = log.indexOf('cli review answers');
+        const post = log.indexOf('cli review post --change issue-1');
+        expect(answers).toBeGreaterThan(-1);
+        expect(post).toBeGreaterThan(answers);
+        expect(log.indexOf('cli next-stage')).toBeGreaterThan(post);
+        expect(log).not.toContain('AGENT');
+        expect(recordOf(s)['dismissReadTo']).toBe(501);
+      });
+
       it('(AIL6) a review commit by the workflow bot is not taken as a member\'s local run', () => {
         const findings = JSON.stringify({ findings: [] });
         const setup = localCommit('ai-review', { 'review-findings.json': findings })
@@ -471,6 +489,55 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const n = scenario('ai-answer-not', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision', FACTORY_ANSWER_RUN: 'false' }, { preBranch: true, wf: wfAi });
       expect(n.run('run')).toBe(0);
       expect(logOf(n)).toContain('cli review record --change issue-1');
+    });
+
+    it('(AI22) a dismissal recorded by review answers in a run started another way is persisted and posted before the stage is computed', () => {
+      const setup = withRecord([{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }]);
+      const dismissed = JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: true, e2e: { passed: 0, failed: 0 }, history: [], findings: [],
+        bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'fixed', closedBy: 'dismissed' }], dismissReadTo: 501 });
+      const s = scenario('ai-dismiss', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision', DISMISS: dismissed, FACTORY_ANSWER_RUN: 'false' }, { wf: wfAi, setup });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      const answers = log.indexOf('cli review answers');
+      const post = log.indexOf('cli review post --change issue-1');
+      expect(answers).toBeGreaterThan(-1);
+      expect(post).toBeGreaterThan(answers);
+      expect(post).toBeLessThan(log.indexOf('cli next-stage'));
+      expect(log).not.toContain('agent ');
+      expect(sh(s.work, `git --git-dir="${s.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review.json`)).toContain('"closedBy":"dismissed"');
+      // Without a dismissal nothing is posted before the stage is known.
+      const n = scenario('ai-dismiss-none', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'await-decision', FACTORY_ANSWER_RUN: 'false' }, { wf: wfAi, setup });
+      expect(n.run('run')).toBe(0);
+      const nl = logOf(n);
+      expect(nl.indexOf('cli review post --change issue-1')).toBeGreaterThan(nl.indexOf('cli next-stage'));
+    });
+
+    it('(AI23) with a CI agent a /dismiss run records the dismissal, posts and ends before any stage', () => {
+      const setup = withRecord([{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }]);
+      const dismissed = JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: true, e2e: { passed: 0, failed: 0 }, history: [], findings: [],
+        bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'fixed', closedBy: 'dismissed' }], dismissReadTo: 501 });
+      const env = { STUB_PR: '42', STAGES: 'ai-fix', FACTORY_ANSWER_RUN: 'false', FACTORY_DISMISS_RUN: 'true' };
+      const record = (x: { work: string; origin: string }): string => sh(x.work, `git --git-dir="${x.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review.json`);
+      // The change is at ai-fix: a run started another way would start the builder. This one never computes a stage.
+      const s = scenario('ai-dismiss-run', 'fake', REVIEWER, { ...env, DISMISS: dismissed }, { wf: wfAi, setup });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log).toContain('cli review answers');
+      expect(log.indexOf('cli review post --change issue-1')).toBeGreaterThan(log.indexOf('cli review answers'));
+      expect(log).not.toContain('cli next-stage');
+      expect(log).not.toContain('agent ');
+      expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=');
+      expect(record(s)).toContain('"closedBy":"dismissed"');
+      // No new /dismiss to read: nothing is pushed or posted, and still no stage and no agent.
+      const e = scenario('ai-dismiss-run-none', 'fake', REVIEWER, env, { wf: wfAi, setup });
+      const before = sh(e.work, `git --git-dir="${e.origin}" rev-parse factory/issue-1`);
+      expect(e.run('run')).toBe(0);
+      const el = logOf(e);
+      expect(el).toContain('cli review answers');
+      expect(el).not.toContain('cli next-stage');
+      expect(el).not.toContain('cli review post');
+      expect(el).not.toContain('agent ');
+      expect(sh(e.work, `git --git-dir="${e.origin}" rev-parse factory/issue-1`)).toBe(before);
     });
 
     it('(AI20) a dispatched run of a change with no open pull request stops at once', () => {

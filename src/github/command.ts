@@ -182,7 +182,7 @@ function cut(s: string, n: number, note: string): string {
 }
 const lf = (s: string): string => s.replace(/\r\n?/g, '\n');
 const oneLine = (s: string, max: number): string => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-const factoryText = (s: string): boolean => s.includes('<!-- factory:') || /^\s*\/(factory|decide)\b/.test(s);
+const factoryText = (s: string): boolean => s.includes('<!-- factory:') || /^\s*\/(factory|decide|dismiss)\b/.test(s);
 
 /** A review as `reviewBodies` reads it, with its state and time when the API gave them. */
 export interface ReviewBody {

@@ -255,6 +255,21 @@ describe('feedbackFile', () => {
   });
 });
 
+describe('feedbackFile and /dismiss (S8)', () => {
+  it('leaves a /dismiss comment out of the feedback for a redraft, as a /decide answer', async () => {
+    const prComments = [
+      ic(2, 'alice', '/dismiss h1 not a bug', '2026-12-17T09:00:00Z'),
+      ic(3, 'alice', '/decide d1 use v2', '2026-12-17T09:01:00Z'),
+      ic(4, 'alice', 'please add a limit', '2026-12-17T09:02:00Z'),
+    ];
+    const out = await feedbackFile({ cmd: cmd(), doc: 'spec', prComments, issueComments: [], reviewComments: [], reviews: [], isPerson });
+    expect(out.text).toContain('please add a limit');
+    expect(out.text).not.toContain('not a bug');
+    expect(out.text).not.toContain('use v2');
+    expect(out.count).toBe(1);
+  });
+});
+
 describe('commandDone', () => {
   it('replies once in each thread passed on with the commit that followed; never resolves', async () => {
     const gh = client();

@@ -81,6 +81,7 @@ else if (a[0] === 'next-stage') {
   console.log(stages[Math.min(n, stages.length - 1)]);
 } else if (a[0] === 'cost') { if (process.env.COST_FAIL) process.exit(1); }
 else if (a[0] === 'review' && a[1] === 'post' && process.env.DECIDE) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.DECIDE);
+else if (a[0] === 'review' && a[1] === 'answers' && process.env.DISMISS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review.json', process.env.DISMISS);
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.ANSWERS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.ANSWERS);
 else if (a[0] === 'review' && (a[1] === 'paused' || a[1] === 'post') && process.env.POSTED) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-posted.json', process.env.POSTED + a[1]);
 else if (a[0] === 'review' && a[1] === 'e2e' && a[2] === 'start' && process.env.REWRITE_RD) {

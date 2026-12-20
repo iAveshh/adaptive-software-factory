@@ -1460,6 +1460,42 @@ describe('AI review in the workflow', () => {
     expect(on['jobs']['run']['if']).toBe("needs.gate.outputs.change != ''");
   });
 
+  it('on: a /dismiss comment starts a run with the /factory author checks; the run is marked by a boolean expression only, and is not an answer run (S1)', () => {
+    const cond: string = on['jobs']['gate']['if'];
+    expect(cond).toContain("(github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.sender.type != 'Bot' && startsWith(github.event.comment.body, '/dismiss ')"
+      + " && (github.event.comment.author_association == 'OWNER' || github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'COLLABORATOR'))");
+    const env = (on['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env'];
+    expect(env['FACTORY_ANSWER_RUN']).toBe("${{ github.event_name == 'pull_request_review_comment' || (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/decide ')) }}");
+    const DISMISS_RUN = "${{ github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/dismiss ') }}";
+    expect(env['FACTORY_DISMISS_RUN']).toBe(DISMISS_RUN);
+    expect(JSON.stringify((on['jobs']['deploy'].steps as Obj[]).map((s) => s['env'] ?? {}))).not.toContain('FACTORY_DISMISS_RUN');
+    // A factory with no CI agent gets it too (its loop is always in local mode, so the value changes nothing there).
+    const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
+    expect((local['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_DISMISS_RUN']).toBe(DISMISS_RUN);
+    const off = renderWorkflow(ai({}, { enabled: false }), adapter);
+    expect(off).not.toContain('/dismiss');
+    expect(off).not.toContain('DISMISS_RUN');
+  });
+
+  it('on: with a CI agent a /dismiss run records the dismissals and ends before any stage; in local mode the loop goes on (S1)', () => {
+    const run = runOf(on, 'run', 'harness');
+    expect(run).toContain('if [ "${FACTORY_DISMISS_RUN:-}" = true ]; then DISMISS_RUN=1; fi');
+    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$DISMISS_RUN" \] && \[ -z "\$LOCAL_MODE" \]; then\s+if \[ -n "\$PR" \]; then ai_answers \|\| \{ FAILED=1; break; \}; fi\s+echo "::notice::a \/dismiss run reads and records dismissals only"\s+DONE=1\s+break\s+fi\s[\s\S]*?if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts/);
+    const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
+    expect(runOf(local, 'run', 'harness')).toContain('[ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]');
+  });
+
+  it('on: ai_answers persists and posts when review answers changed the review record (S9)', () => {
+    const run = runOf(on, 'run', 'harness');
+    const fn = run.slice(run.indexOf('\nai_answers() {'), run.indexOf('\nai_wait() {'));
+    const sum = '"$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || true)"';
+    expect(fn).toContain(`rec=${sum}`);
+    expect(fn).toContain(`if [ "$before" = "$after" ] && [ "$rec" = ${sum} ]; then return 0; fi`);
+    expect(fn).toContain(`if [ "$rec" != ${sum} ]; then ai_post || return 1; fi`);
+    expect(fn.indexOf('persist_evidence await-decision "$tip" || return 1')).toBeLessThan(fn.indexOf('ai_post || return 1'));
+    expect(fn.indexOf('evidence_times')).toBeLessThan(fn.indexOf('ai_post || return 1'));
+  });
+
   it('on: an answer run is marked by a boolean expression only (never comment text) in the run job\'s harness step', () => {
     const env = (on['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env'];
     expect(env['FACTORY_ANSWER_RUN']).toBe("${{ github.event_name == 'pull_request_review_comment' || (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/decide ')) }}");

@@ -49,8 +49,9 @@ const PERSON_IF = " && (github.event.comment.author_association == 'OWNER'" +
   " || github.event.comment.author_association == 'MEMBER'" +
   " || github.event.comment.author_association == 'COLLABORATOR'))";
 /**
- * With the AI reviewer on, a decision answer starts a run too, with the same author checks as `/factory`: a reply in a
- * review thread (pull_request_review_comment) or an issue comment starting `/decide `. The run reads the answers first.
+ * With the AI reviewer on, a decision answer or a person's dismissal starts a run too, with the same author checks as
+ * `/factory`: a reply in a review thread (pull_request_review_comment) or an issue comment starting `/decide ` or
+ * `/dismiss `. The run reads the answers first.
  */
 const REVIEW_COMMENT_IF = "(github.event_name == 'pull_request_review_comment' && github.event.pull_request.head.repo.full_name == github.repository" +
   " && startsWith(github.event.pull_request.head.ref, 'factory/')" +
@@ -60,6 +61,9 @@ const ANSWER_IF = [
   "(github.event_name == 'issue_comment' && github.event.issue.pull_request" +
     " && github.event.sender.type != 'Bot'" +
     " && startsWith(github.event.comment.body, '/decide ')" + PERSON_IF,
+  "(github.event_name == 'issue_comment' && github.event.issue.pull_request" +
+    " && github.event.sender.type != 'Bot'" +
+    " && startsWith(github.event.comment.body, '/dismiss ')" + PERSON_IF,
 ].join(' || ');
 
 /**
@@ -67,6 +71,13 @@ const ANSWER_IF = [
  * persists answers unless the change waits for them (see the run loop). 'true' or 'false', never comment text.
  */
 const ANSWER_RUN = "${{ github.event_name == 'pull_request_review_comment' || (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/decide ')) }}";
+
+/**
+ * Set in the same places (aiReview on): the run was started by a `/dismiss` comment. It is not an answer run. With a CI
+ * agent it only reads and records the dismissals and ends; in local mode it goes through the loop. 'true' or 'false',
+ * never comment text.
+ */
+const DISMISS_RUN = "${{ github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/dismiss ') }}";
 
 /** The AI reviewer's part of the render, or null when it is off (the workflow is then exactly as without it). */
 /** The Jira project key when jira.tickets is on (a person's dispatch may start a Jira change), else undefined. */
@@ -243,7 +254,10 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
   // The reviewer's screenshots load the Playwright the review-tools step installed (run job only).
   const tools: Record<string, string> = runJob && aiBrowser(config)
     ? { FACTORY_PLAYWRIGHT_DIR: `${TOOLS}/node_modules/playwright`, PLAYWRIGHT_BROWSERS_PATH: `${TOOLS}/browsers` } : {};
-  if (runJob && config.aiReview.enabled) tools['FACTORY_ANSWER_RUN'] = ANSWER_RUN;
+  if (runJob && config.aiReview.enabled) {
+    tools['FACTORY_ANSWER_RUN'] = ANSWER_RUN;
+    tools['FACTORY_DISMISS_RUN'] = DISMISS_RUN;
+  }
   return {
     id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD + extraIf,
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
@@ -277,7 +291,7 @@ function noAgentHarnessStep(config: FactoryConfig): Step {
   const prefixes = stackCommandPrefixes(config);
   return {
     id: 'harness', name: 'Run the factory harness (no CI agent)', if: SKIP_GUARD,
-    env: { ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { FACTORY_ANSWER_RUN: ANSWER_RUN } : {}) },
+    env: { ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { FACTORY_ANSWER_RUN: ANSWER_RUN, FACTORY_DISMISS_RUN: DISMISS_RUN } : {}) },
     run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config)),
   };
 }

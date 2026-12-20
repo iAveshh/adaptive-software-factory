@@ -2834,7 +2834,8 @@ fi
 
 /**
  * The run loop's AI review functions (aiReview on). ai_answers (start of every iteration): `review answers` records the
- * decision answers on the pull request and persists them when new. ai_post: `review post` of the latest round on the
+ * decision answers and the /dismiss commands on the pull request, persists them when new, and posts when a dismissal
+ * changed the review record. ai_post: `review post` of the latest round on the
  * remote tip, for the tip's CODE SIG. ai_wait (await-decision, await-ai-review-help): posts (which reads decision
  * answers), posts the paused comment once per CODE SIG, and when new answers were recorded persists them and computes
  * the stage again (AI_AGAIN). ai_round_open: when the loop ran out of iterations or time while the review round is open (the next stage
@@ -2881,20 +2882,24 @@ ai_post() {
   ai_persist_posts "$before" || return 1
   return "$rc"
 }
-# Decision answers given since the last post are read and recorded (review answers, posts nothing) and persisted before
-# the facts of every iteration, so the stage and the reviewer see them. Moves the remote tip: evidence_times is read again.
+# Decision answers and /dismiss commands given since the last post are read and recorded (review answers) and persisted
+# before the facts of every iteration, so the stage and the reviewer see them. Moves the remote tip: evidence_times is read again.
 ai_answers() {
-  local before after tip
+  local before after rec tip
   [ -f "$EV/ai-review.json" ] || return 0
   before="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
+  rec="$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || true)"
   tcli review answers --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG" || return 1
   after="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
-  [ "$before" != "$after" ] || return 0
+  if [ "$before" = "$after" ] && [ "$rec" = "$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || true)" ]; then return 0; fi
   TESTS_RAN=""
   tip="$(remote_tip)" || return 1
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
   persist_evidence await-decision "$tip" || return 1
   evidence_times
+  # A /dismiss changed the review record: its note, the resolved thread and the approved comment go on the pull request
+  # now, whatever stage comes next.
+  if [ "$rec" != "$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || true)" ]; then ai_post || return 1; fi
 }
 ai_wait() {
   local before after posts rc=0
@@ -2931,6 +2936,9 @@ ai_round_open() {
 # A run started by a decision answer (/decide, or a reply in a review thread; FACTORY_ANSWER_RUN from the workflow).
 ANSWER_RUN=""
 if [ "\${FACTORY_ANSWER_RUN:-}" = true ]; then ANSWER_RUN=1; fi
+# A run started by a /dismiss comment (FACTORY_DISMISS_RUN from the workflow).
+DISMISS_RUN=""
+if [ "\${FACTORY_DISMISS_RUN:-}" = true ]; then DISMISS_RUN=1; fi
 # A dispatched run (the restart job's, or a person's) of a change with no open pull request has nothing to review or
 # post on (merged or closed meanwhile): it stops here.
 if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ -z "$PR" ]${jiraStart ? ' && [ -z "${FACTORY_JIRA_START:-}" ]' : ''}; then
@@ -3248,6 +3256,14 @@ for i in ${Array.from({ length: ai === null ? MAX_ITERATIONS : MAX_ITERATIONS + 
   evidence_times
 ${ai === null ? '' : `  # A member's replies to low findings are recorded before the facts, whatever stage comes next.
   if [ -n "$LOCAL_MODE" ]; then local_replies; fi
+  # A run started by a /dismiss comment, with a CI agent: it reads and records the dismissals (ai_answers persists and
+  # posts) and ends. It starts no stage; the next run of the change goes on. In local mode no agent runs: the loop goes on.
+  if [ "$i" = 1 ] && [ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]; then
+    if [ -n "$PR" ]; then ai_answers || { FAILED=1; break; }; fi
+    echo "::notice::a /dismiss run reads and records dismissals only"
+    DONE=1
+    break
+  fi
   # A run started by an answer reads and persists the answers and goes on only when the stage before them is a
   # decision wait or a pause. At any other stage it ends at once, before it reads or pushes anything: the next run of
   # the change reads the answers from the pull request.
