@@ -384,3 +384,52 @@ describe('factory pr-body', () => {
     expect(readFileSync(b, 'utf8')).toContain('\nTest integrity: no test file deleted or renamed, no skip marker added\n');
   });
 });
+
+describe('network line in the facts block', () => {
+  const T = '2026-12-20T10:00:00.000Z';
+  const setup = () => {
+    const ev = folder({});
+    const base = join(ev, '..');
+    const cfgPath = join(base, 'factory.yaml');
+    const cfg = (net: string) => `client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\n${net}`;
+    const ns = join(base, 'numstat');
+    writeFileSync(ns, NUMSTAT);
+    const [t, b, nf] = [join(base, 't'), join(base, 'b'), join(base, 'network.json')];
+    const args = ['pr-body', '--change', ID, '--evidence-dir', base, '--title-out', t, '--body-out', b, '--config', cfgPath, '--numstat-file', ns];
+    return { cfg, cfgPath, args, b, nf, ev };
+  };
+  const record = JSON.stringify({ runs: [{ stage: 'build', kind: 'tests', mode: 'report', refused: [{ host: 'registry.yarnpkg.com', count: 3 }] }] });
+  it('without --network-file the body is as before (an older workflow)', async () => {
+    const x = setup();
+    writeFileSync(x.cfgPath, x.cfg('network: { mode: enforce }\n'));
+    expect(await main(x.args)).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).not.toContain('Network');
+    expect(readFileSync(x.b, 'utf8')).toBe(buildPrText({ id: ID, evidenceDir: x.ev, numstat: NUMSTAT, config: mk(), secrets: [] }).body);
+  });
+  it('--network-file adds the line before Tier, with the report suffix in report mode', async () => {
+    const x = setup();
+    writeFileSync(x.cfgPath, x.cfg('network: { mode: report }\n'));
+    writeFileSync(x.nf, record);
+    expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).toContain('Tests: npm run test:factory && npm run typecheck → exit 0\nNetwork: 3 calls refused (tests: `registry.yarnpkg.com`) (reported, not enforced)\nDeploy network: reported, not enforced\nTier: medium');
+  });
+  it('mode off or no network section: no line; a missing file: no line; a corrupt file: unknown', async () => {
+    const x = setup();
+    writeFileSync(x.nf, record);
+    for (const net of ['', 'network: { mode: off }\n']) {
+      writeFileSync(x.cfgPath, x.cfg(net));
+      expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
+      expect(readFileSync(x.b, 'utf8')).not.toContain('Network');
+    }
+    writeFileSync(x.cfgPath, x.cfg('network: { mode: enforce }\n'));
+    expect(await main([...x.args, '--network-file', join(x.nf, '..', 'absent')])).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).not.toContain('Network');
+    writeFileSync(x.nf, '{corrupt');
+    expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).toContain('\nNetwork: unknown (the record could not be read)\nTier: medium');
+    writeFileSync(x.nf, JSON.stringify({ runs: [{ stage: 'x', kind: 'tests', mode: 'enforce', refused: [{ host: '@everyone', count: 2 }] }] }));
+    expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).toContain('\nNetwork: 2 calls refused (tests: `?`)\n');
+    expect(T).toBeTruthy();
+  });
+});

@@ -50,5 +50,7 @@ export const SUBCOMMANDS = [
   'jira report',
   'jira check',
   'net proxy',
+  'net selfcheck',
+  'net report',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];
