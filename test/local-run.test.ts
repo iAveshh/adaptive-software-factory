@@ -947,6 +947,18 @@ printf '%s' "$FACTORY_PROMPT"`);
     expect(withNote).toContain("the factory formats the change's files");
     expect(stagePrompt({ ...o, pr: 12, local: false, format: true })).toBe(withNote);
     expect(stagePrompt({ ...o, pr: 12, local: false, format: false })).toBe(shellText('12'));
+    // With local resources: the workflow puts the note after the format note in the same slot.
+    const names = ['FACTORY_DB_HOST', 'FACTORY_DB_URL'];
+    const escript = runHarnessScript('cmd', '', null, ['npm test', `it's "quoted"`], 'agent', true, null, names);
+    const enote = /\nFORMAT_NOTE=(.*)\n/.exec(escript)![1]!;
+    const withEnv = sh(root, `PROJECT_COMMANDS=${cmds}
+FORMAT_NOTE=${enote}
+skill=factory-plan; ID=issue-1; stage=draft-plan; PR='12'; TIER=high; FACTS='${JSON.stringify(facts)}'
+${prompt}
+printf '%s' "$FACTORY_PROMPT"`);
+    expect(withEnv).toContain('Local services: the tests run with these variables set: FACTORY_DB_HOST, FACTORY_DB_URL.');
+    expect(stagePrompt({ ...o, pr: 12, local: false, format: true, envNames: names })).toBe(withEnv);
+    expect(stagePrompt({ ...o, pr: 12, local: false, envNames: [] })).toBe(shellText('12'));
     // A person's command (items 4 and 6): the loop's CMD_NOTE for each kind is stagePrompt's note.
     const loop = runHarnessScript('cmd', '', null, ['npm test', `it's "quoted"`]);
     for (const kind of ['revise-spec', 'revise-plan', 'fix'] as const) {

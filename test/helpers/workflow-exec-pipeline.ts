@@ -9,6 +9,7 @@ import { checkAcceptance } from '../../src/acceptance/check.js';
 import { renderWorkflow } from '../../src/ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_PATH } from '../../src/ci/script.js';
 import { loadConfig } from '../../src/config/load.js';
+import { resolveEnvironments } from '../../src/env/resolve.js';
 import { getAdapter } from '../../src/harness/index.js';
 import { GOOD_PR, GOOD_SPEC } from './docs.js';
 import { today } from './fresh-fixture.js';
@@ -260,6 +261,9 @@ process.stderr.write('stub gh: unexpected ' + k + '\\n'); process.exit(9);
 const CLAUDE = `#!/bin/bash
 set -e
 echo "claude stage=$FACTORY_STAGE" >> "$LOG"
+# What the agent was told and which local-resource variables it had (test/workflow-exec-pipeline-env.test.ts).
+printf '%s' "$*" > "$LOG.prompt-$FACTORY_STAGE"
+env | grep -E '^FACTORY_DB_' | sort > "$LOG.agentenv-$FACTORY_STAGE" || true
 F="node .factory/factory.mjs"
 ID="$FACTORY_CHANGE_ID"
 # The prompt names the ticket inside the repository; drafts go to the same folder (a harness may refuse outside paths).
@@ -453,7 +457,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  */
 const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)$`;
 
-function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean } = {}): Pipe {
+function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; environments?: string } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -475,7 +479,9 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   const yaml2 = opts.format ? yaml.replace('testCommand: npm test\n', 'testCommand: npm test\n  formatCommand: node fmt.js\n') : yaml;
   if (opts.format) writeFileSync(join(seed, 'fmt.js'), FMT_JS);
   const yaml3 = opts.redBase ? yaml2.replace('baselineTests: false', 'baselineTests: true') : yaml2;
-  writeFileSync(join(seed, 'factory.yaml'), opts.redactProbe ? yaml3.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml3);
+  // environments: a YAML block for the local resources; the Postgres image entry it needs is added to thirdParty (the list is last).
+  const yaml4 = opts.environments === undefined ? yaml3 : `${yaml3}  - name: image:postgres\n    version: sha256:${'a'.repeat(64)}\n    license: PostgreSQL\n    reviewedAt: "${today()}"\n    source: https://hub.docker.com/_/postgres\n${opts.environments}`;
+  writeFileSync(join(seed, 'factory.yaml'), opts.redactProbe ? yaml4.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml4);
   // A default branch whose tests already fail (the committed FAIL_TESTS); the build removes it (AGENT_FIX_BASE).
   if (opts.redBase) writeFileSync(join(seed, 'FAIL_TESTS'), '');
   if (opts.redactProbe) {
@@ -520,7 +526,8 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   if (opts.failTests) void 0;
 
   const cfg = loadConfig(join(seed, 'factory.yaml'));
-  const wf = parse(renderWorkflow(cfg, getAdapter('claude-code'))) as Obj;
+  const env = cfg.environments === undefined || Object.keys(cfg.environments.resources).length === 0 ? undefined : resolveEnvironments(cfg.environments, { catalogDir: resolve('core/packs'), clientDir: null });
+  const wf = parse(renderWorkflow(cfg, getAdapter('claude-code'), env === undefined ? {} : { env })) as Obj;
   const p: Pipe = {
     dir, origin, log, state, n: 0, wf,
     gh: () => JSON.parse(readFileSync(state, 'utf8')) as Obj,
@@ -611,6 +618,8 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
           const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (m) cur[k] = outputs[m[1]!]?.[m[2]!] ?? '';
           if (k === 'FACTORY_JOB_ENVIRONMENT' || k === 'FACTORY_SIGN_IN' || k === 'FACTORY_COMMANDS') cur[k] = String(v);
+          // The local resources' variables are literal text in the step's env, with the list of their names.
+          if (k === 'FACTORY_ENV_NAMES' || String((step['env'] ?? {})['FACTORY_ENV_NAMES'] ?? '').split(' ').includes(k)) cur[k] = String(v);
           if (v === '${{ needs.gate.outputs.change }}') cur[k] = p.gateChange;
           const n = /^\$\{\{ needs\.run\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (n) cur[k] = p.runOut[n[1]!] ?? '';

@@ -112,6 +112,9 @@ let activePins: Record<string, string> = {};
 /** The resolved local resources of the render in progress, or null (no resources: nothing below is rendered). */
 let activeEnv: ResolvedEnv | null = null;
 
+/** The names of the local resources' variables, for the agent's prompt (empty without resources). */
+const envVarNames = (): string[] => (activeEnv === null ? [] : Object.keys(activeEnv.vars).sort());
+
 /** The `FACTORY_<RESOURCE>_<OUTPUT>` variables and the list of their names, added to a step's env; a clash throws. */
 function withEnvVars(stepEnv: Record<string, string>): Record<string, string> {
   if (activeEnv === null) return stepEnv;
@@ -243,7 +246,7 @@ function credentialEnv(auth: CiAuth): string | null {
  * resolve) in local mode. For such a change GitHub gives it an EMPTY credential (the expression below), so no model
  * credential reaches the runner; the script refuses to go on if one arrives anyway, and never starts the agent then.
  */
-function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null) => string, extraIf = '', runJob = false): Step {
+function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null, envNames: string[]) => string, extraIf = '', runJob = false): Step {
   // Throws for adapters without a headless implementation; the error propagates to the caller.
   const prefixes = stackCommandPrefixes(config);
   const entry = config.agents[0]!;
@@ -269,7 +272,7 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
     // adapter's ciAuth gives it.
     env: withEnvVars({ ...fixed, ...authEnv, ...h.env, ...tools }),
-    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, runJob ? 'either' : 'agent', runJob && config.stack.formatCommand !== undefined, aiRender(config)),
+    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, runJob ? 'either' : 'agent', runJob && config.stack.formatCommand !== undefined, aiRender(config), envVarNames()),
   };
 }
 
@@ -298,7 +301,7 @@ function noAgentHarnessStep(config: FactoryConfig): Step {
   return {
     id: 'harness', name: 'Run the factory harness (no CI agent)', if: SKIP_GUARD,
     env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { FACTORY_ANSWER_RUN: ANSWER_RUN } : {}) }),
-    run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config)),
+    run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames()),
   };
 }
 

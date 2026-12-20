@@ -47,13 +47,23 @@ export const COMMAND_NOTES = {
 } as const;
 export type CommandNoteKind = keyof typeof COMMAND_NOTES;
 
+/**
+ * '' for no names; else the note that tells the agent which variables the local resources set. Names only (upper case,
+ * digits, underscore), so the prompt's own rule holds: no quote, `$`, backtick or backslash.
+ */
+export function envNote(names: readonly string[]): string {
+  if (names.length === 0) return '';
+  if (names.some((n) => !/^[A-Z0-9_]+$/.test(n))) throw new Error('a local resource variable name must match [A-Z0-9_]+');
+  return ` Local services: the tests run with these variables set: ${names.join(', ')}. Read them from the environment; do not start services yourself and do not hard-code their values.`;
+}
+
 export const LOCAL_RUN_NOTE = 'Local run: never push; the factory pushes for you.';
 
 /**
  * The agent prompt of one stage: the workflow's FACTORY_PROMPT for the same inputs (test/local-run.test.ts renders the
  * shell and compares), with the local-run note appended for a local run.
  */
-export function stagePrompt(o: { skill: string; changeId: string; stage: Stage; pr: number | null; tier: Tier; facts: RunFacts; projectCommands: string; local: boolean; format?: boolean; command?: CommandNoteKind }): string {
+export function stagePrompt(o: { skill: string; changeId: string; stage: Stage; pr: number | null; tier: Tier; facts: RunFacts; projectCommands: string; local: boolean; format?: boolean; envNames?: readonly string[]; command?: CommandNoteKind }): string {
   const text = promptText({
     skill: o.skill,
     changeId: o.changeId,
@@ -62,7 +72,7 @@ export function stagePrompt(o: { skill: string; changeId: string; stage: Stage; 
     tier: o.tier,
     facts: JSON.stringify(o.facts),
     projectCommands: o.projectCommands,
-    format: o.format === true ? FORMAT_NOTE : '',
+    format: (o.format === true ? FORMAT_NOTE : '') + envNote(o.envNames ?? []),
     note: o.command === undefined ? '' : COMMAND_NOTES[o.command],
   });
   return o.local ? `${text} ${LOCAL_RUN_NOTE}` : text;
