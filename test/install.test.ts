@@ -543,6 +543,52 @@ describe('installFactory: the AI reviewer switch in a new factory.yaml (2026-12-
   });
 });
 
+describe('installFactory: a re-install says when the AI reviewer default applies (2026-12-19)', () => {
+  const dropKey = (d: string): string => {
+    const text = read(d, 'factory.yaml').replace(/\n# The AI reviewer[^\n]*\naiReview:\n  enabled: (true|false)\n/, '\n');
+    expect(parse(text).aiReview).toBeUndefined();
+    return text;
+  };
+  const onWarning = (w: string[]) => w.filter((x) => x.includes('AI reviewer is now on by default'));
+  const offWarning = (w: string[]) => w.filter((x) => x.includes('AI reviewer is off by default'));
+  it('a new scaffold writes the key and warns about neither', () => {
+    const d = repo('ai-warn-new');
+    const r = installFactory(base(d));
+    expect(onWarning(r.warnings)).toEqual([]);
+    expect(offWarning(r.warnings)).toEqual([]);
+  });
+  it('no key, Claude Code alone: one warning that the reviewer is now on, with what it adds and how to keep it off', () => {
+    const d = repo('ai-warn-absent');
+    installFactory(base(d));
+    writeFileSync(join(d, 'factory.yaml'), dropKey(d));
+    const r = installFactory(base(d));
+    expect(onWarning(r.warnings)).toEqual([
+      'factory.yaml: the AI reviewer is now on by default for claude-code (aiReview.enabled is not set); it adds agent runs for every change, a workflow_dispatch trigger and the restart job; set aiReview.enabled: false in factory.yaml to keep it off',
+    ]);
+    expect(offWarning(r.warnings)).toEqual([]);
+  });
+  it('the key present (true or false): no warning', () => {
+    for (const v of ['true', 'false']) {
+      const d = repo(`ai-warn-${v}`);
+      installFactory(base(d));
+      writeFileSync(join(d, 'factory.yaml'), dropKey(d) + `aiReview:\n  enabled: ${v}\n`);
+      const r = installFactory(base(d));
+      expect(onWarning(r.warnings), v).toEqual([]);
+      expect(offWarning(r.warnings), v).toEqual([]);
+    }
+  });
+  it('no key, Claude Code CI agent with copilot in localHarnesses: one notice naming the harness that keeps it off', () => {
+    const d = repo('ai-warn-off');
+    installFactory(base(d));
+    writeFileSync(join(d, 'factory.yaml'), dropKey(d) + 'localHarnesses: [copilot]\n');
+    const r = installFactory(base(d));
+    expect(onWarning(r.warnings)).toEqual([]);
+    expect(offWarning(r.warnings)).toEqual([
+      'factory.yaml: the AI reviewer is off by default although the CI agent (claude-code) could run it: copilot in localHarnesses cannot (aiReview.enabled is not set); a change in the middle of an AI review goes on without it; set aiReview.enabled in factory.yaml to choose',
+    ]);
+  });
+});
+
 describe('installFactory: copilot', () => {
   const cp = (d: string) => ({ ...base(d), harness: 'copilot' as const });
   it('succeeds with an unpinned placeholder that fails validation loudly, and warns', () => {

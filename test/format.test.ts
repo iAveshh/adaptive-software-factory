@@ -157,6 +157,13 @@ describe('format: config and fingerprint', () => {
     expect(commandsFingerprint(mk({ formatCommand: 'pnpm fmt' }))).not.toBe(commandsFingerprint(plain));
     expect(commandsFingerprint(mk({ formatCommand: 'pnpm fmt' }))).not.toBe(commandsFingerprint(mk({ formatCommand: 'npm run format' })));
   });
+
+  it('Claude Code without aiReview.enabled: the fingerprint of explicit on, not of explicit off (the default moves it)', () => {
+    const { aiReview: _off, ...noKey } = base;
+    const fp = (extra: Record<string, unknown>) => commandsFingerprint(factoryConfigSchema.parse({ ...noKey, ...extra, stack: { language: 'ts', testCommand: 'npm test' } }));
+    expect(fp({})).toBe(fp({ aiReview: { enabled: true } }));
+    expect(fp({})).not.toBe(fp({ aiReview: { enabled: false } }));
+  });
 });
 
 describe('format: run-format (trusted CLI)', () => {
