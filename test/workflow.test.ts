@@ -1378,6 +1378,19 @@ describe('AI review in the workflow', () => {
   const runOf = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
   const sha = (s: string): string => execFileSync('sha256sum', { input: s, encoding: 'utf8' }).split(' ')[0]!;
 
+  it('on, default: the render is the one before round 2, byte for byte', () => {
+    // Taken after the /dismiss change and before AI reviewer round 2 (lows, reviewer model per level, second look).
+    // With none of the round 2 settings used, a client with the reviewer on gets the same workflow as before round 2.
+    // No task of round 2 may edit these values.
+    const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+    const cases: [Record<string, unknown>, string, string][] = [
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'c4d3aa3092ee19148c58b53ca88cf6e2672bdc65c8435ecef2575fa5af4ca358'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'a687feee028447f00349febc516c6af7a422cd62fbc88ff098f782df54449d1c'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'e7bfe374335a88346f76561609fc7ad06d74c71823faf2ce2665c29e53e67fdb'],
+    ];
+    for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
+  });
+
   it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
     // The sha256 of the current off render, for each kind of sign-in. It differs from the render before the AI reviewer
     // (63077a8) only in the RECORD_NAMES list (the reviewer's agent-written records, review-e2e.json among them, and the
