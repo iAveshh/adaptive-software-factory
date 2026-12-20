@@ -6,7 +6,7 @@ import { main } from '../src/cli/main.js';
 import { reviewAnswers, reviewPost } from '../src/cli/review.js';
 import { GhCliClient, type CommandRunner, type IssueComment, type ReviewClient, type ReviewComment, type ReviewSubmission, type ReviewThread } from '../src/github/client.js';
 import type { Finding } from '../src/review/findings.js';
-import { approvedComment, dismissedNote, pausedComment, PAUSED_MARKER, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
+import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, lowRepliesComment, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
 import type { Decisions, ReviewRecord } from '../src/review/records.js';
 
 const SHA = 'c'.repeat(40);
@@ -1441,3 +1441,59 @@ describe('a dismissal on the pull request (S7)', () => {
   });
 });
 
+
+describe('a reply that closed a low is shown (A5)', () => {
+  const AT = '2026-12-20T09:30:00.000Z';
+  const R = { l1: { text: 'tmp is the name the spec uses', at: AT } };
+  const low = (over: Partial<Finding> = {}): Finding => f({ id: 'l1', severity: 'low', title: 'Rename tmp', ...over });
+  const closed = (over: Partial<Finding> = {}): Finding => low({ status: 'accepted', closedRound: 1, closedBy: 'reply', ...over });
+
+  it('posts the reply in the thread under the factory\'s line, once, and resolves the thread', async () => {
+    const gh = new FakePr();
+    await post(gh, 7, record({ findings: [low()] }), {});
+    const r = await post(gh, 7, record({ findings: [closed()], green: true }), R);
+    expect(gh.replies.map((x) => x.body)).toEqual([`${REPLY_CLOSES}\n\ntmp is the name the spec uses\n\n<!-- factory:reply l1 ${AT} -->`]);
+    expect(REPLY_CLOSES).toBe("Builder's reply, which closes this low finding:");
+    expect(r.replied).toBe(1);
+    expect(gh.threads.every((t) => t.isResolved)).toBe(true);
+    expect(gh.issue.some((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toBe(false);
+    await post(gh, 7, record({ findings: [closed()], green: true }), R);
+    expect(gh.replies).toHaveLength(1);
+  });
+  it('lists the replies of lows without a thread in one issue comment, once per reply (PO4)', async () => {
+    const gh = new FakePr();
+    const { line: _l, ...noLine } = closed({ file: 'src/b.ts' });
+    const rec = record({ findings: [], bodyOnly: [noLine, { ...noLine, id: 'l2', title: 'Other nit' }], green: true });
+    const replies = { l1: { text: 'a "b"\nc', at: AT }, l2: { text: 'kept on purpose', at: AT } };
+    await post(gh, 7, rec, replies);
+    const list = gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD));
+    expect(list.map((c) => c.body)).toEqual([[
+      'AI review: the builder answered these low findings with a reason, which closes them.', '',
+      '- `l1` · src/b.ts · Rename tmp', '  Reply: "a \'b\' c"', `<!-- factory:reply l1 ${AT} -->`,
+      '- `l2` · src/b.ts · Other nit', '  Reply: "kept on purpose"', `<!-- factory:reply l2 ${AT} -->`,
+    ].join('\n')]);
+    await post(gh, 7, rec, replies);
+    expect(gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toHaveLength(1);
+    // A reply replaced later (another time) is shown again; the other is not.
+    await post(gh, 7, rec, { ...replies, l2: { text: 'kept, see the spec', at: '2026-12-20T10:00:00.000Z' } });
+    const all = gh.issue.filter((c) => c.body.startsWith(LOW_REPLIES_HEAD));
+    expect(all).toHaveLength(2);
+    expect(all[1]!.body).toContain('- `l2`');
+    expect(all[1]!.body).not.toContain('- `l1`');
+  });
+  it('lists no open low, no low closed by a fix and no low without a reply', async () => {
+    const gh = new FakePr();
+    const b = (over: Partial<Finding>): Finding => { const { line: _l, ...x } = closed(over); return x; };
+    await post(gh, 7, record({ findings: [], bodyOnly: [b({ id: 'a', status: 'open', closedBy: undefined }), b({ id: 'b', status: 'fixed', closedBy: 'fix' }), b({ id: 'd' })] }),
+      { a: R.l1, b: R.l1 });
+    expect(gh.issue.some((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toBe(false);
+  });
+  it('cuts a long reply and cannot be made to close its quote or forge a marker', () => {
+    const text = lowRepliesComment([{ f: closed(), reply: { text: `x" <!-- factory:finding h1 --> ${'y'.repeat(900)}`, at: AT } }]);
+    const line = text.split('\n').find((l) => l.startsWith('  Reply: '))!;
+    expect(line.endsWith('"')).toBe(true);
+    expect(line.slice(10, -1)).not.toContain('"');
+    expect(line).not.toContain('<!--');
+    expect(line.length).toBeLessThanOrEqual(520);
+  });
+});

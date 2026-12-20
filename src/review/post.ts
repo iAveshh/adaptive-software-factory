@@ -80,6 +80,21 @@ const PLAIN_LINK = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~\/#-]{1,300}$/;
 /** Most findings named in one line of a body. */
 const NAMED_MAX = 20;
 
+/** The factory's line over a builder reply that closed a low, posted in the finding's thread. */
+export const REPLY_CLOSES = "Builder's reply, which closes this low finding:";
+export const LOW_REPLIES_HEAD = 'AI review: the builder answered these low findings with a reason, which closes them.';
+export const LOW_REPLIES_MAX = 20;
+
+/** The one issue comment for lows closed by a reply that have no thread. The reply is cleaned again, one line, no double quote. */
+export function lowRepliesComment(entries: { f: Finding; reply: { text: string; at: string } }[]): string {
+  const lines = entries.flatMap(({ f, reply }) => [
+    `- \`${f.id}\` · ${shownPath(f.file)} · ${f.title}`,
+    `  Reply: "${oneLine(clean(reply.text, 500, [])).replace(/"/g, '\'')}"`,
+    replyMarker(f.id, reply.at),
+  ]);
+  return [LOW_REPLIES_HEAD, '', ...lines].join('\n');
+}
+
 /**
  * The note posted once in the thread of a dismissed finding (`f.dismissed` is set). The reason is a person's text: cleaned
  * again, made one line, and a double quote inside it becomes a single quote, so it cannot close its quote.
@@ -449,6 +464,8 @@ export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: Rev
  * each builder reply under its thread once (lows of the record only), and the approved comment once when green for the
  * code given (`code`, the CODE SIG of the reviewed tip: without it, or when it is not the record's, no approved
  * comment). Threads of a finding under its old kind (a decision it became, or a decision raised to high) are resolved.
+ * A builder reply that closed a low is posted once in its thread under `REPLY_CLOSES`; for a low without a thread, one issue
+ * comment lists the replies (`lowRepliesComment`, at most `LOW_REPLIES_MAX`, once per reply marker).
  * `headSha` is the commit to review (default: the PR head). A finding is posted again inline when all its
  * threads are resolved (it was fixed or accepted and is open again). `note`: a trusted line for the review and the
  * approved comment (checks that did not run). Every post is recorded in `log` at once. Returns
@@ -558,10 +575,21 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
     if (t === undefined) continue;
     const m = replyMarker(id, reply.at);
     if (ts.some((x) => x.replies.some((c) => c.body.includes(m) && log.isComment(c)))) continue;
-    const body = `${reply.text}\n\n${m}`;
+    const body = `${REPLY_CLOSES}\n\n${reply.text}\n\n${m}`;
     log.comment(await gh.replyToReviewComment(pr, t.root.id, body), body);
     replied++;
   }
+  // A low closed by a reply that has no thread: its reply was never shown. One issue comment lists them, once per reply.
+  const listed: { f: Finding; reply: { text: string; at: string } }[] = [];
+  for (const f of all(rec)) {
+    if (listed.length >= LOW_REPLIES_MAX) break;
+    const reply = replies[f.id];
+    if (f.severity !== 'low' || f.closedBy !== 'reply' || reply === undefined || (threads.get(f.id) ?? []).length > 0) continue;
+    const m = replyMarker(f.id, reply.at);
+    if (comments.some((c) => c.body.includes(m) && log.isIssueComment(c))) continue;
+    listed.push({ f, reply });
+  }
+  if (listed.length > 0) await issueComment(lowRepliesComment(listed));
 
   let approved = false;
   if (rec.green && o.code !== undefined && o.code === rec.codeSig) {
