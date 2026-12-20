@@ -1,6 +1,6 @@
 # Jira tickets acceptance runbook (task 14)
 
-**PARTLY EXECUTED** (2026-12-20): the no-agent rows below ran on the trial repository (factory PR 7 build, trial PR 71). Site facts were read on 2026-12-19 through the owner's signed-in browser.
+**PARTLY EXECUTED** (2026-12-20): the no-agent rows and the agent rows ran on the trial repository (factory PR 7 build; CI agent with the API key, trial PR 72). Still open: the status app row, the rows a Free site cannot show, and a licence (local) run of a Jira ticket, which needs the owner's machine with `JIRA_EMAIL` and `JIRA_API_TOKEN` set (a nested `claude -p` in a cloud session fails with api_error). Site facts were read on 2026-12-19 through the owner's signed-in browser.
 
 How to record: write only what you observed, with the date and the plan it ran on. If a row was not run, leave it empty. If it failed, write what happened. Do not write what you expect.
 
@@ -48,9 +48,9 @@ How to record: write only what you observed, with the date and the plan it ran o
 
 | Check | Needs | Plan it ran on | Result |
 |---|---|---|---|
-| One small ticket from dispatch to merge: started, spec, plan, review, deploy notices; the PR link; no duplicates across runs; PR title `<KEY> <title>`; `Jira:` facts line | CI agent on, or local runs | | |
-| A feature: parent and two parts; part 1 merged, then part 2's `feature.md`, `Part of` and `Siblings` lines | | | |
-| Ticket changed after the spec: the notice on the ticket | | | |
+| One small ticket from dispatch to merge: started, spec, plan, review, deploy notices; the PR link; no duplicates across runs; PR title `<KEY> <title>`; `Jira:` facts line | CI agent on (trial PR 72, Sonnet 5.5) | new-site trial (PAID) | Pass up to deploy, 2026-12-20, KAN-6, PR 73: Jira got start, spec ready, plan ready, two run-failed notices, verified, deploy waiting, deploy started and deployed, each once, plus one remote link "Pull request #73". PR title "KAN-6 Show the paste size in KB above 1024 bytes"; facts line "Jira: KAN-6". AI review: 3 rounds, one decision (`/decide d-1`), one round timed out (exit 124) and ran again after `/factory`. The first plan run was rewound because another session pushed protected paths to `scratch/driver` during the run (containment check working as designed). Merged 2026-12-20 (owner lifted the branch rule for the merge) |
+| A feature: parent and two parts; part 1 merged, then part 2's `feature.md`, `Part of` and `Siblings` lines | | new-site trial (PAID) | Pass, 2026-12-20: Epic KAN-7 with KAN-8 (part 1, PR 74) and KAN-9 (part 2, PR 76). After PR 74 merged, PR 76's facts read "Part of KAN-7: [factory test] Paste expiry hints (part 2 of 2)" and "Siblings: KAN-8 merged (#74) · KAN-9 this change". PR 74 had to be merged with goshujin by hand after PR 73 (same lines); the factory re-verified it and, as designed, did not deploy again ("a change deploys once"). KAN-9: AI review approved in 1 round; its first draft-spec run failed once on `gh pr diff` right after the PR was created and passed on `/factory`. A dispatch that sat in GitHub's queue for about 45 minutes later ran and did KAN-9's deploy. No ticket status changed |
+| Ticket changed after the spec: the notice on the ticket | | new-site trial (PAID) | Pass, 2026-12-20, KAN-8, PR 74: after the spec was drafted, a line was added to the Jira description; the next run (50659892866) recorded the ticket and posted the ticket-changed notice on the PR and on KAN-8; the spec was then approved again |
 | Status app card shows the key and opens the Jira page | the status app | | |
 
 ## Rows a Free site cannot show (stay open)
