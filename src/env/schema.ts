@@ -28,11 +28,15 @@ export interface EnvironmentsConfig {
   resources: Record<string, { local: LocalResource }>;
   /** Hashes of the client's own packs in factory-packs/<id>/ (folderHash). */
   packs: Record<string, string>;
+  /** E1b: the owner profile that turns needs into resources, and the sha256 of its file. */
+  profile?: string;
+  profileSha256?: string;
+  needs: Record<string, { type: string }>;
 }
 
 /** Keys of levels that are not built: refused with a message, not ignored. */
 const NOT_BUILT = ['identities', 'allow', 'ledger', 'production', 'policies', 'sandbox', 'iacPaths'];
-const KNOWN = ['resources', 'packs'];
+const KNOWN = ['resources', 'packs', 'profile', 'profileSha256', 'needs'];
 
 const local = z.object({ pack: z.string().regex(PACK_REF_RE, 'must be a pack reference such as container@1') }).catchall(inputValue);
 
@@ -40,6 +44,9 @@ export const environmentsSchema: z.ZodType<EnvironmentsConfig> = z
   .looseObject({
     resources: z.record(z.string().regex(NAME_RE, 'must match ^[a-z][a-z0-9-]{0,30}$'), z.strictObject({ local })).default({}),
     packs: z.record(z.string().regex(NAME_RE), z.string().regex(/^[0-9a-f]{64}$/, 'must be a folder hash (64 hex)')).default({}),
+    profile: z.string().regex(NAME_RE, 'must match ^[a-z][a-z0-9-]{0,30}$').optional(),
+    profileSha256: z.string().regex(/^[0-9a-f]{64}$/, 'must be a sha256 (64 hex)').optional(),
+    needs: z.record(z.string().regex(NAME_RE, 'must match ^[a-z][a-z0-9-]{0,30}$'), z.looseObject({ type: z.string().regex(NAME_RE, 'must be a type name such as postgres') })).default({}),
   })
   .superRefine((v, ctx) => {
     for (const key of Object.keys(v)) {
@@ -50,6 +57,18 @@ export const environmentsSchema: z.ZodType<EnvironmentsConfig> = z
         message: NOT_BUILT.includes(key) ? `environments.${key} is not supported yet (only local resources are built)` : `environments.${key} is not a known key`,
       });
     }
+    for (const [name, need] of Object.entries(v.needs)) {
+      for (const k of Object.keys(need)) {
+        if (k !== 'type') ctx.addIssue({ code: 'custom', path: ['needs', name, k], message: `needs.${name}.${k} is not supported yet` });
+      }
+      if (name in v.resources) ctx.addIssue({ code: 'custom', path: [], message: `environments: ${name} is in both needs and resources; it is refused, not merged` });
+      if (RESERVED_RESOURCE_NAMES.includes(name)) {
+        ctx.addIssue({ code: 'custom', path: ['needs', name], message: `${name} is reserved: FACTORY_${name.toUpperCase()}_* belongs to the factory` });
+      }
+    }
+    if (Object.keys(v.needs).length > 0 && v.profile === undefined) ctx.addIssue({ code: 'custom', path: ['profile'], message: 'needs need a profile (environments.profile and environments.profileSha256)' });
+    if (v.profile !== undefined && v.profileSha256 === undefined) ctx.addIssue({ code: 'custom', path: ['profileSha256'], message: 'profile needs profileSha256 (factory profile add prints it)' });
+    if (v.profileSha256 !== undefined && v.profile === undefined) ctx.addIssue({ code: 'custom', path: ['profile'], message: 'profileSha256 needs profile' });
     for (const name of Object.keys(v.resources)) {
       if (RESERVED_RESOURCE_NAMES.includes(name)) {
         ctx.addIssue({ code: 'custom', path: ['resources', name], message: `${name} is reserved: FACTORY_${name.toUpperCase()}_* belongs to the factory` });
@@ -115,3 +134,26 @@ export const packSchema = z
   });
 
 export type PackFile = z.infer<typeof packSchema>;
+
+// ---- profile file (factory-packs/profiles/<name>.yaml, local level) ----
+
+const LATER_PROFILE_KEYS = ['identities', 'allow', 'ledger', 'production', 'policies', 'sandbox', 'envs'];
+const profileType = z.looseObject({ local }).superRefine((t, ctx) => {
+  for (const key of Object.keys(t)) {
+    if (key === 'local') continue;
+    ctx.addIssue({ code: 'custom', path: [key], message: LATER_PROFILE_KEYS.includes(key) ? `${key} is not supported yet (only the local level is built)` : `${key} is not a known key` });
+  }
+});
+
+export const profileSchema = z
+  .looseObject({
+    name: z.string().regex(NAME_RE),
+    version: z.string().regex(SEMVER, 'must be an exact version X.Y.Z'),
+    types: z.record(z.string().regex(NAME_RE), profileType),
+  })
+  .superRefine((p, ctx) => {
+    for (const key of Object.keys(p)) {
+      if (['name', 'version', 'types'].includes(key)) continue;
+      ctx.addIssue({ code: 'custom', path: [key], message: LATER_PROFILE_KEYS.includes(key) ? `${key} is not supported yet (only the local level is built)` : `${key} is not a known key` });
+    }
+  });

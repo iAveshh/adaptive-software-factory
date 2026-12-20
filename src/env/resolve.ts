@@ -1,6 +1,7 @@
 import { envVarName, IMAGE_RE, NAME_RE } from './names.js';
+import { expandNeeds, type Profile } from './profile.js';
 import { findPack, type Pack, type PackSource, type PackUnit } from './packs.js';
-import { safeText, type EnvironmentsConfig } from './schema.js';
+import { safeText, type EnvironmentsConfig, type LocalResource } from './schema.js';
 
 export type { PackSource };
 
@@ -105,8 +106,14 @@ function packPart(name: string, ref: string, pack: Pack, input: Record<string, u
   return { units, outputs: { ...pack.outputs } };
 }
 
-export function resolveEnvironments(env: EnvironmentsConfig, src: PackSource): ResolvedEnv {
+export function resolveEnvironments(env: EnvironmentsConfig, src: PackSource, profile: Profile | null = null): ResolvedEnv {
   const problems: string[] = [];
+  let resources: Record<string, { local: LocalResource }> = env.resources;
+  try {
+    resources = { ...expandNeeds(env, profile), ...env.resources };
+  } catch (e) {
+    problems.push(...(e as Error).message.split('\n'));
+  }
   const services: ServiceSpec[] = [];
   const steps: StartStep[] = [];
   const vars: Record<string, string> = {};
@@ -114,8 +121,8 @@ export function resolveEnvironments(env: EnvironmentsConfig, src: PackSource): R
   const portBy: Record<number, string> = {};
   const images = new Set<string>();
 
-  for (const name of Object.keys(env.resources).sort()) {
-    const { pack: ref, ...input } = env.resources[name]!.local;
+  for (const name of Object.keys(resources).sort()) {
+    const { pack: ref, ...input } = resources[name]!.local;
     let part: Part | null;
     try {
       const pack = findPack(ref, src, env.packs);
