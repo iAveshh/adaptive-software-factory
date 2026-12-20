@@ -1765,6 +1765,30 @@ describe('shared prelude: loaded from .factory/prelude.sh by its sha256, not car
 });
 
 
+describe('off render pin (Batch B, network limits and client CI)', () => {
+  // With no `network` and no `clientCi`, the render may differ from the one before Batch B only in the prelude's sha256.
+  // So every PRELUDE_SHA256 in the text is replaced with a fixed word and the rest is pinned. Taken on the tree before
+  // any change to src/ci/ for Batch B (and without PR 9's branch merged in); only a merge of PR 9 may move it.
+  const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+  const kinds: [string, Record<string, unknown>, 'claude-code' | 'copilot'][] = [
+    ['anthropic-key', { ...base, harness: 'claude-code' }, 'claude-code'],
+    ['claude-licence', { ...base, agents: [{ harness: 'claude-code', auth: 'claude-licence' }] }, 'claude-code'],
+    ['openrouter-key', { ...base, agents: [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4' }] }, 'claude-code'],
+    ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
+  ];
+  const PINNED: Record<string, string> = {
+    'anthropic-key': '6cb9dbdd029ab931ee09f7d213205def3842853f33253b407a9b4ca280226051',
+    'claude-licence': '9361705e990d8503798ac03242b943cf438c65dda5f5fd01d210a358528a3736',
+    'openrouter-key': 'c19deb3886033c82e4fc19ae4b5db01c079a13e3aba3e5a8c85cd35fee8c1095',
+    'copilot-licence': '62b19bee21b73bba22c0785fcc228c43521627718d26b46e2929b6dcf202b555',
+  };
+  const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
+    createHash('sha256').update(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
+  it('off render, prelude hash aside, is the render before Batch B', () => {
+    for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
+  });
+});
+
 describe('jira.tickets', () => {
   const JIRA = { jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } };
   const jiraOnly = render(mk(JIRA));
