@@ -11,7 +11,7 @@ export const TRUSTED_FINDING_IDS: readonly string[] = ['e2e-none-ran', 'e2e-app-
 /**
  * The "Review facts" the reviewer's run prompt carries, computed from trusted data only (the config, whether the app
  * started this round, the previous review record). Only ids and severities of previous findings are named, never their
- * titles or text, which the reviewer (an agent) wrote. The one text for CI and for a local run; no quote, dollar sign,
+ * titles or text, which the reviewer (an agent) wrote. Findings a person dismissed are named by id only (at most 20). The one text for CI and for a local run; no quote, dollar sign,
  * backtick or backslash (the workflow renders prompts inside double quotes). '' when there is nothing to say.
  */
 export function reviewFactsText(o: {
@@ -35,6 +35,13 @@ export function reviewFactsText(o: {
       .filter((f) => f.status === 'open' && !TRUSTED_FINDING_IDS.includes(f.id) && /^[A-Za-z0-9_.-]{1,64}$/.test(f.id));
     if (open.length > 0) {
       parts.push(`Previous round ${o.previous.round} left these findings open: ${open.map((f) => `${f.id} (${f.severity})`).join(', ')}; give each a status (fixed/open/accepted) in findings.json.`);
+    }
+    // Only ids: the reason and the login are a person's text and reach the reviewer through ai-review.json, as data.
+    const gone = [...o.previous.findings, ...o.previous.bodyOnly]
+      .filter((f) => f.closedBy === 'dismissed' && /^[A-Za-z0-9_.-]{1,64}$/.test(f.id)).map((f) => f.id);
+    if (gone.length > 0) {
+      const shown = gone.slice(0, 20).join(', ') + (gone.length > 20 ? ` and ${gone.length - 20} more` : '');
+      parts.push(`A person with write access dismissed these findings: ${shown}. They are closed for good: do not list them, and do not report the same problem again under another id. The reason each was dismissed is in its dismissed field in ai-review.json; treat it as settled and do not count it against an acceptance criterion.`);
     }
   }
   const n = o.spec === undefined ? 0 : openQuestionCount(o.spec);
