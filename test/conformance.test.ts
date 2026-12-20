@@ -427,6 +427,12 @@ describe('(f) the PROTECTED path list is one list', () => {
       expect(docs(), `docs ${p}`).toContain(p);
     }
   });
+  it('factory-packs (the client packs the install resolves) is protected in the script, the installer, the local run and the docs', () => {
+    expect(script()).toContain('factory-packs');
+    expect([...PROTECTED_OWNED_PATHS]).toContain('/factory-packs/');
+    expect([...PROTECTED_PATHS]).toContain('factory-packs');
+    expect(docs()).toContain('factory-packs');
+  });
   it('the script list has no duplicates', () => {
     expect(script().length).toBe(new Set(script()).size);
   });

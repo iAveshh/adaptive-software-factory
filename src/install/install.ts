@@ -29,7 +29,7 @@ export const BEGIN_HASH = '# BEGIN adaptive-factory';
 export const END_HASH = '# END adaptive-factory';
 
 export const PROTECTED_OWNED_PATHS = [
-  '/.factory/', '/.claude/', '/.github/workflows/', '/.github/actions/', '/.github/CODEOWNERS',
+  '/.factory/', '/factory-packs/', '/.claude/', '/.github/workflows/', '/.github/actions/', '/.github/CODEOWNERS',
   '/factory.yaml', '/CODEOWNERS', '/docs/CODEOWNERS',
   // Workspace-writable customisation a Copilot (or other) run loads: skills, agents, hooks, instructions, MCP.
   '/.github/skills/', '/.github/agents/', '/.github/hooks/', '/.github/copilot/', '/.github/copilot-instructions.md',

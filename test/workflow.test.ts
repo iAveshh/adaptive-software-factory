@@ -1416,9 +1416,9 @@ describe('AI review in the workflow', () => {
     // carrying it (the config step checks the copy too), and its two reviewer-only parts are switched by FX_AI at run time.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '3615c9f241676d88f56b867c2f2359758e3e70eecb54ec4c658c069e7439a72e'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a32e7f70d162deed930eaa5260d30fca48b6a292dc4720466cbf93ff42179706'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '739308ce3a3ceb0ab6de679455a543449fe8cf87aa192617c126d7845efe2090'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '04b308576ffbac914641fc5ba3e262c3b52a57a9a9f89c9796b2507646160d0a'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '7788dea94a9366544a23c1654e93eddf1571706adea6362a0267ac9097e241db'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '8623bc6d49a8f8df135c5de1c60a6beb5a75dd715b20822e60a4837f359d2a55'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

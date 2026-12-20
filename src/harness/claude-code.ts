@@ -58,7 +58,7 @@ const BASE_ALLOWED = [
  * remains the backstop.
  */
 const DENIED = [
-  'Edit(.git/**)', 'Edit(./.claude/**)', 'Edit(./.factory/**)', 'Edit(./.github/workflows/**)',
+  'Edit(.git/**)', 'Edit(./.claude/**)', 'Edit(./.factory/**)', 'Edit(./factory-packs/**)', 'Edit(./.github/workflows/**)',
   'Edit(./factory.yaml)', 'Edit(./CODEOWNERS)', 'Edit(./.github/CODEOWNERS)',
   'Edit(./.npmrc)', 'Edit(./.gitattributes)', 'Edit(./.gitmodules)',
   'Edit(~/.gitconfig)', 'Edit(~/.config/git/**)', 'Edit(~/.npmrc)',
