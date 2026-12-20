@@ -1,0 +1,57 @@
+// The set must never reach a client install: the installer's files and the bundled CLI hold nothing of the bench.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { installFactory } from '../src/install/install.js';
+import { freshRegistry } from './helpers/fresh-fixture.js';
+
+const FORBIDDEN_PATHS = ['test/bench/', 'acceptance/scratch/'];
+const FORBIDDEN_TEXT = ['factory-bench', 'hidden/', 'reference/', 'test/bench/', 'acceptance/scratch/', 'bench-grade'];
+
+let tmp: string;
+let cli: string;
+beforeAll(() => {
+  tmp = mkdtempSync(join(tmpdir(), 'bench-leak-'));
+  cli = join(tmp, 'factory.mjs');
+  const r = spawnSync(process.execPath, ['scripts/bundle.mjs', cli], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`bundle failed: ${r.stderr}`);
+}, 120_000);
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+function files(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (d: string): void => {
+    for (const n of readdirSync(d)) {
+      if (n === '.git') continue;
+      const p = join(d, n);
+      if (statSync(p).isDirectory()) walk(p);
+      else out.push(p);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+describe('the bench does not reach a client install', () => {
+  it('the installer\'s files and the bundled CLI name nothing of the bench', () => {
+    const target = mkdtempSync(join(tmp, 'client-'));
+    spawnSync('git', ['init', '-q', target]);
+    installFactory({ target, harness: 'claude-code', client: 'acme', cliPath: cli, registryPath: freshRegistry(tmp), owner: '@acme/security' });
+    const all = [...files(target), cli];
+    expect(all.length).toBeGreaterThan(10);
+    for (const f of all) {
+      const rel = f === cli ? 'dist/factory.mjs' : relative(target, f);
+      for (const bad of FORBIDDEN_PATHS) expect(rel, `path ${rel}`).not.toContain(bad);
+      const text = readFileSync(f, 'utf8');
+      for (const bad of FORBIDDEN_TEXT) expect(text.includes(bad), `${rel} holds "${bad}"`).toBe(false);
+    }
+  });
+  it('the built dist/factory.mjs, where it exists, holds none of those strings either', () => {
+    const built = resolve('dist/factory.mjs');
+    let text = '';
+    try { text = readFileSync(built, 'utf8'); } catch { return; }
+    for (const bad of FORBIDDEN_TEXT) expect(text.includes(bad), `dist/factory.mjs holds "${bad}"`).toBe(false);
+  });
+});

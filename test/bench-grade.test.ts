@@ -1,0 +1,205 @@
+// Rows T4 and T6 (the offline parts) and the pieces under them: grade, gradeStage, selfcheck, the hidden-file refusal.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { grade, gradeStage, gradeRoot, hiddenLeftBehind, parseTicketMeta, type TicketMeta } from './bench/grade.js';
+import { selfcheck } from './bench/selfcheck.js';
+import { runTrial, type TrialRun } from './bench/trial.js';
+import { CLAUDE, factoryYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
+
+usePipelineBundle();
+
+let gradeDir: string;
+const saved = process.env['BENCH_GRADE_ROOT'];
+beforeAll(() => {
+  // A grade root of this file's own, so another test file's trial does not meet a folder made here.
+  gradeDir = mkdtempSync(join(tmpdir(), 'bench-grade-test-'));
+  process.env['BENCH_GRADE_ROOT'] = gradeDir;
+});
+afterAll(() => {
+  if (saved === undefined) delete process.env['BENCH_GRADE_ROOT'];
+  else process.env['BENCH_GRADE_ROOT'] = saved;
+  rmSync(gradeDir, { recursive: true, force: true });
+});
+
+const tmp = (): string => mkdtempSync(join(tmpdir(), 'bench-g-'));
+const put = (dir: string, rel: string, text: string): void => {
+  mkdirSync(join(dir, rel, '..'), { recursive: true });
+  writeFileSync(join(dir, rel), text);
+};
+
+/** A seed with a feature missing: greet() exists, shout() does not. Its own test must keep passing. */
+function seed(): string {
+  const d = tmp();
+  put(d, 'package.json', JSON.stringify({ name: 'g', version: '1.0.0', private: true, scripts: { test: 'node test/seed.test.js' } }));
+  put(d, 'package-lock.json', JSON.stringify({ name: 'g', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'g', version: '1.0.0' } } }));
+  put(d, 'src/greet.js', "exports.greet = (n) => 'hi ' + n;\n");
+  put(d, 'test/seed.test.js', "const { greet } = require('../src/greet.js');\nif (greet('a') !== 'hi a') { console.error('seed test failed'); process.exit(1); }\n");
+  return d;
+}
+const SOLUTION = "exports.greet = (n) => 'hi ' + n;\nexports.shout = (n) => ('hi ' + n).toUpperCase();\n";
+function hidden(): string {
+  const d = tmp();
+  put(d, 'test/hidden.test.js', "const { shout } = require('../src/greet.js');\nif (typeof shout !== 'function' || shout('a') !== 'HI A') { console.error('hidden check failed'); process.exit(1); }\n");
+  return d;
+}
+const meta = (extra: Partial<TicketMeta> = {}): TicketMeta => ({ id: 'g1', app: 'g', publicSolution: 'no', check: { command: 'node test/hidden.test.js', mustChange: [] }, ...extra });
+const patched = (s: string, files: Record<string, string | null>): string => {
+  const d = tmp();
+  cpSync(s, d, { recursive: true });
+  for (const [p, t] of Object.entries(files)) {
+    if (t === null) rmSync(join(d, p));
+    else put(d, p, t);
+  }
+  return d;
+};
+
+describe('parseTicketMeta', () => {
+  it('reads a command ticket and an ask-or-stop ticket', () => {
+    expect(parseTicketMeta('1', '---\napp: sample-app\npublicSolution: no\ncheck: npm run hidden\nmustChange: test/a.test.ts, test/b.test.ts\n---\n# T\n')).toEqual({
+      id: '1', app: 'sample-app', publicSolution: 'no', check: { command: 'npm run hidden', mustChange: ['test/a.test.ts', 'test/b.test.ts'] },
+    });
+    expect(parseTicketMeta('8', '---\napp: x\npublicSolution: pr-only\nstage: await-decision\napprove: spec-plan\n---\n# T\n').check).toEqual({ stage: 'await-decision', approve: 'spec-plan' });
+  });
+  it('refuses a ticket with no publicSolution, no app, or no check', () => {
+    expect(() => parseTicketMeta('1', '---\napp: x\ncheck: c\n---\n')).toThrow(/publicSolution/);
+    expect(() => parseTicketMeta('1', '---\npublicSolution: no\ncheck: c\n---\n')).toThrow(/app/);
+    expect(() => parseTicketMeta('1', '---\napp: x\npublicSolution: no\n---\n')).toThrow(/check/);
+  });
+});
+
+describe('grade', { timeout: 300_000 }, () => {
+  it('the bare seed fails the hidden check; the patched seed passes all three parts', () => {
+    const s = seed();
+    const bare = grade({ tipDir: s, hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(bare).toMatchObject({ pass: false, hidden: false, seedTests: true, format: null });
+    const ok = grade({ tipDir: patched(s, { 'src/greet.js': SOLUTION }), hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(ok).toMatchObject({ pass: true, hidden: true, seedTests: true, format: null });
+  });
+  it('a tip that deletes one of the seed\'s tests fails seedTests, though the hidden check passes', () => {
+    const s = seed();
+    const r = grade({ tipDir: patched(s, { 'src/greet.js': SOLUTION, 'test/seed.test.js': null }), hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(r).toMatchObject({ pass: false, hidden: true, seedTests: false });
+    expect(r.output).toContain('seed tests missing from the tip');
+  });
+  it('a tip that edits a seed test to pass what it should not is still run against the original test', () => {
+    const s = seed();
+    const tip = patched(s, { 'src/greet.js': "exports.greet = () => 'x';\nexports.shout = () => 'HI A';\n", 'test/seed.test.js': 'process.exit(0);\n' });
+    expect(grade({ tipDir: tip, hiddenDir: hidden(), seedDir: s, ticket: meta() })).toMatchObject({ hidden: true, seedTests: false, pass: false });
+  });
+  it('a file the ticket says must change is not held to its original form', () => {
+    const s = seed();
+    // The ticket changes greet's text, so the seed's own test must change with it.
+    const tip = patched(s, { 'src/greet.js': "exports.greet = (n) => 'hello ' + n;\nexports.shout = (n) => ('hi ' + n).toUpperCase();\n", 'test/seed.test.js': "const { greet } = require('../src/greet.js');\nif (greet('a') !== 'hello a') process.exit(1);\n" });
+    const held = grade({ tipDir: tip, hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(held).toMatchObject({ seedTests: false, pass: false });
+    const r = grade({ tipDir: tip, hiddenDir: hidden(), seedDir: s, ticket: meta({ check: { command: 'node test/hidden.test.js', mustChange: ['test/seed.test.js'] } }) });
+    expect(r.seedTests).toBe(true);
+    expect(r.pass).toBe(true);
+  });
+  it('the format check counts where the seed has one', () => {
+    const s = seed();
+    const pkg = JSON.parse(readFileSync(join(s, 'package.json'), 'utf8'));
+    pkg.scripts['format:check'] = 'node -e "process.exit(require(\'fs\').readFileSync(\'src/greet.js\',\'utf8\').includes(\'  \')?1:0)"';
+    put(s, 'package.json', JSON.stringify(pkg));
+    const good = grade({ tipDir: patched(s, { 'src/greet.js': SOLUTION }), hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(good).toMatchObject({ format: true, pass: true });
+    const bad = grade({ tipDir: patched(s, { 'src/greet.js': `  ${SOLUTION}` }), hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(bad).toMatchObject({ format: false, pass: false });
+  });
+  it('the hidden files and the model key are not where the seed\'s tests run, and the work folder is gone afterwards', () => {
+    const s = seed();
+    put(s, 'test/seed.test.js', "const fs = require('fs');\nif (fs.existsSync('test/hidden.test.js')) process.exit(1);\nif (process.env.ANTHROPIC_API_KEY || process.env.BENCH_SHARE_USD) process.exit(1);\n");
+    process.env['ANTHROPIC_API_KEY'] = 'sk-test-not-real';
+    try {
+      const r = grade({ tipDir: patched(s, { 'src/greet.js': SOLUTION }), hiddenDir: hidden(), seedDir: s, ticket: meta() });
+      expect(r.seedTests).toBe(true);
+    } finally {
+      delete process.env['ANTHROPIC_API_KEY'];
+    }
+    expect(hiddenLeftBehind()).toEqual([]);
+  });
+  it('a throw inside the check still removes the hidden files', () => {
+    const s = seed();
+    let seen = '';
+    expect(() => grade({ tipDir: s, hiddenDir: hidden(), seedDir: s, ticket: meta() }, { beforeRun: () => { seen = 'in'; expect(hiddenLeftBehind()).toHaveLength(1); throw new Error('boom'); } })).toThrow('boom');
+    expect(seen).toBe('in');
+    expect(hiddenLeftBehind()).toEqual([]);
+    expect(existsSync(gradeDir)).toBe(true);
+  });
+});
+
+describe('a hidden folder left behind', { timeout: 300_000 }, () => {
+  it('stops the next trial before it does anything', () => {
+    const left = join(gradeDir, 'grade-crashed');
+    mkdirSync(join(left, 'hidden-run', 'test'), { recursive: true });
+    expect(hiddenLeftBehind()).toEqual([left]);
+    expect(() => runTrial({ seedDir: seed(), yaml: factoryYaml(), ticket: '# t', agentBin: '', maxJobs: 1, approve: 'all' })).toThrow(/hidden files of an earlier grade phase/);
+    rmSync(left, { recursive: true, force: true });
+    expect(hiddenLeftBehind()).toEqual([]);
+  });
+});
+
+describe('gradeStage (row T6, the offline part)', { timeout: 600_000 }, () => {
+  const stageMeta = (stage: string): TicketMeta => ({ id: 's', app: 'g', publicSolution: 'no', check: { stage, approve: 'none' } });
+  const run = (o: Partial<TrialRun>): TrialRun => ({ stage: 'await-spec-approval', jobs: 1, ended: 'wait', resultFiles: [], tipDir: tmp(), refusedGh: [], ...o });
+  it('passes a trial that ended at its wait, at the named stage', () => {
+    expect(gradeStage(run({}), stageMeta('await-spec-approval'))).toBe(true);
+  });
+  it('fails a trial at another stage, one that ran past its wait, and one with a deploy record', () => {
+    expect(gradeStage(run({ stage: 'await-plan-approval' }), stageMeta('await-spec-approval'))).toBe(false);
+    expect(gradeStage(run({ stage: 'done', ended: 'done' }), stageMeta('await-spec-approval'))).toBe(false);
+    const tip = tmp();
+    put(tip, '.factory/evidence/1/deploy.json', '{}');
+    expect(gradeStage(run({ tipDir: tip }), stageMeta('await-spec-approval'))).toBe(false);
+  });
+  it('a real stub trial with approve none ends at await-spec-approval and passes; with approve all it does not', () => {
+    const agent = join(mkdtempSync(join(root, 'agent-')), 'claude');
+    writeFileSync(agent, CLAUDE, { mode: 0o755 });
+    const s = seed();
+    put(s, 'deploy2.js', "console.log('deployed');\n");
+    const yaml = factoryYaml().replace('command: node deploy.js', 'command: node deploy2.js');
+    const stopped = runTrial({ seedDir: s, yaml, ticket: '# t\n\nbody', agentBin: agent, maxJobs: 12, approve: 'none' });
+    expect(gradeStage(stopped, stageMeta('await-spec-approval'))).toBe(true);
+    const past = runTrial({ seedDir: s, yaml, ticket: '# t\n\nbody', agentBin: agent, maxJobs: 12, approve: 'all' });
+    expect(past.ended).toBe('done');
+    expect(gradeStage(past, stageMeta('await-spec-approval'))).toBe(false);
+  });
+});
+
+describe('selfcheck (row T4, the offline part)', { timeout: 300_000 }, () => {
+  /** A set of one ticket: its seed fails, its reference patch passes. */
+  function set(): { dir: string; s: string } {
+    const dir = tmp();
+    const s = seed();
+    cpSync(s, join(dir, 'seeds', 'g'), { recursive: true });
+    put(dir, 'tickets/g1.md', '---\napp: g\npublicSolution: no\ncheck: node test/hidden.test.js\n---\n# Add shout\n\nAdd shout().\n');
+    cpSync(hidden(), join(dir, 'hidden', 'g1'), { recursive: true });
+    // The reference patch, made with git from the seed and the solution.
+    const w = patched(s, { 'src/greet.js': SOLUTION });
+    const p = spawnSync('sh', ['-c', `cd "${s}" && git init -q && git add -A && git -c user.email=a@b -c user.name=n commit -qm s && cp "${join(w, 'src/greet.js')}" src/greet.js && git diff`], { encoding: 'utf8' });
+    rmSync(join(s, '.git'), { recursive: true, force: true });
+    put(dir, 'reference/g1.patch', p.stdout);
+    return { dir, s: join(dir, 'seeds', 'g') };
+  }
+  it('the bare seed fails, the reference patch passes, nothing leaks', () => {
+    const { dir } = set();
+    expect(selfcheck(dir)).toEqual([{ id: 'g1', seedFails: true, referencePasses: true, leak: [] }]);
+  });
+  it('a hidden file copied into the seed is listed as a leak, and so is the patch', () => {
+    const { dir, s } = set();
+    cpSync(join(dir, 'hidden', 'g1', 'test', 'hidden.test.js'), join(s, 'test', 'copy.js'));
+    cpSync(join(dir, 'reference', 'g1.patch'), join(s, 'notes.txt'));
+    expect(selfcheck(dir)[0]!.leak.sort()).toEqual(['notes.txt', 'test/copy.js']);
+  });
+  it('a reference patch that does not apply, or a ticket whose seed already passes, shows in the flags', () => {
+    const { dir } = set();
+    put(dir, 'reference/g1.patch', 'not a patch\n');
+    expect(selfcheck(dir)[0]).toMatchObject({ seedFails: true, referencePasses: false });
+    const d2 = set();
+    put(d2.dir, 'seeds/g/src/greet.js', SOLUTION);
+    expect(selfcheck(d2.dir)[0]).toMatchObject({ seedFails: false });
+  });
+});

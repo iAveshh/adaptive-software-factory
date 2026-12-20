@@ -3,6 +3,7 @@
 // It must run under vitest with usePipelineBundle() active (the helper builds the CLI bundle in a vitest hook).
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { hiddenLeftBehind } from './grade.js';
 import { ISSUE, LABELED, pipeline, root, sh } from '../helpers/workflow-exec-pipeline.js';
 
 export type TrialEnd = 'done' | 'wait' | 'failed-run' | 'guard-stop' | 'max-jobs' | 'ceiling';
@@ -57,6 +58,8 @@ function stageOf(j: { out: string; stage: string }): string {
 }
 
 export function runTrial(o: TrialOptions): TrialRun {
+  const left = hiddenLeftBehind();
+  if (left.length > 0) throw new Error(`bench: hidden files of an earlier grade phase are still there (${left.join(', ')}); remove them first`);
   counter += 1;
   const p = pipeline(`trial${counter}`, { seedDir: o.seedDir, yaml: o.yaml, agentBin: o.agentBin });
   const { title, body } = splitTicket(o.ticket);
