@@ -288,14 +288,15 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
       };
       const rules = (JSON.parse(await this.gh(['api', `repos/${this.repo}/rules/branches/${branch}`, '--paginate', '--slurp'])) as unknown[]).flat() as Array<{ type?: unknown; parameters?: { required_status_checks?: Array<{ context?: unknown; integration_id?: unknown }> } | null } | null>;
       for (const r of rules) if (r?.type === 'required_status_checks') for (const c of r.parameters?.required_status_checks ?? []) add(c?.context, c?.integration_id);
-      // A branch with rulesets only has no classic protection: that call answers 404, which then adds nothing.
-      // Any other error (403, a network fault) leaves the list unknown.
-      type Protection = { required_status_checks?: { contexts?: unknown[]; checks?: Array<{ context?: unknown; app_id?: unknown }> } | null } | null;
-      let prot = null as Protection;
+      // Classic required checks come from the branch itself (readable with a read-only token; /protection needs admin).
+      // Only the explicit "Branch not protected" answer reads as absent; any other error leaves the list unknown.
+      type Branch = { protected?: unknown; protection?: { required_status_checks?: { contexts?: unknown[]; checks?: Array<{ context?: unknown; app_id?: unknown }> } | null } | null } | null;
+      let prot = null as NonNullable<Branch>['protection'] | null;
       try {
-        prot = JSON.parse(await this.gh(['api', `repos/${this.repo}/branches/${branch}/protection`])) as Protection;
+        const br = JSON.parse(await this.gh(['api', `repos/${this.repo}/branches/${branch}`])) as Branch;
+        if (br?.protected === true) prot = br.protection;
       } catch (e) {
-        if (!/HTTP 404|Not Found|Branch not protected/i.test(e instanceof Error ? e.message : '')) throw e;
+        if (!/Branch not protected/i.test(e instanceof Error ? e.message : '')) throw e;
       }
       for (const c of prot?.required_status_checks?.checks ?? []) add(c?.context, c?.app_id !== undefined && c.app_id !== -1 ? c.app_id : undefined);
       for (const c of prot?.required_status_checks?.contexts ?? []) add(c, undefined);

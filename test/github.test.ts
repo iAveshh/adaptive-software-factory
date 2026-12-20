@@ -451,16 +451,32 @@ describe('GhCliClient: checks', () => {
       { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'build', integration_id: 15368 }, { context: 'lint' }] } },
       { type: 'pull_request', parameters: {} },
     ]];
-    const classic = { required_status_checks: { contexts: ['lint', 'test'] } };
+    const classic = { protected: true, protection: { required_status_checks: { contexts: ['lint', 'test'] } } };
     const { run, calls } = routed({ '/rules/branches/main': JSON.stringify(rules), '/branches/main': JSON.stringify(classic) });
     expect(await new GhCliClient(run, 'o/r').requiredChecks('main')).toEqual([{ name: 'build', app: 15368 }, 'lint', 'test']);
     expect(calls[0]).toEqual(['api', 'repos/o/r/rules/branches/main', '--paginate', '--slurp']);
   });
 
-  it('requiredChecks uses the ruleset when classic protection answers 404, and stays null for other errors', async () => {
+  it('requiredChecks reads classic checks from the branch endpoint (read-only token), not from /protection', async () => {
+    const rules = JSON.stringify([[]]);
+    const branch = { protected: true, protection: { required_status_checks: { checks: [{ context: 'ci', app_id: 7 }, { context: 'x', app_id: -1 }] } } };
+    const { run, calls } = routed({ '/rules/': rules, '/branches/main': JSON.stringify(branch) });
+    expect(await new GhCliClient(run, 'o/r').requiredChecks('main')).toEqual([{ name: 'ci', app: 7 }, 'x']);
+    expect(calls.some((c) => c.some((a) => a.endsWith('/protection')))).toBe(false);
+    expect(calls).toContainEqual(['api', 'repos/o/r/branches/main']);
+  });
+
+  it('requiredChecks: an unprotected branch has no classic checks, so the ruleset alone counts', async () => {
     const rules = JSON.stringify([[{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'build' }] } }]]);
-    const answer = (protectionOut: string): CommandRunner => async (_c, args) => (args.some((a) => a.endsWith('/protection')) ? { stdout: protectionOut, exitCode: 1 } : { stdout: rules, exitCode: 0 });
+    const { run } = routed({ '/rules/': rules, '/branches/main': JSON.stringify({ protected: false }) });
+    expect(await new GhCliClient(run, 'o/r').requiredChecks('main')).toEqual(['build']);
+  });
+
+  it('requiredChecks: only the explicit "Branch not protected" answer reads as absent; a plain 404 or 403 is unknown (null)', async () => {
+    const rules = JSON.stringify([[{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'build' }] } }]]);
+    const answer = (out: string): CommandRunner => async (_c, args) => (args.includes('repos/o/r/branches/main') ? { stdout: out, exitCode: 1 } : { stdout: rules, exitCode: 0 });
     expect(await new GhCliClient(answer('{"message":"Branch not protected"} gh: Branch not protected (HTTP 404)'), 'o/r').requiredChecks('main')).toEqual(['build']);
+    expect(await new GhCliClient(answer('gh: Not Found (HTTP 404)'), 'o/r').requiredChecks('main')).toBeNull();
     expect(await new GhCliClient(answer('gh: Resource not accessible (HTTP 403)'), 'o/r').requiredChecks('main')).toBeNull();
   });
 
