@@ -9,7 +9,9 @@ import { checkAcceptance } from '../../src/acceptance/check.js';
 import { renderWorkflow } from '../../src/ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_PATH } from '../../src/ci/script.js';
 import { loadConfig } from '../../src/config/load.js';
+import { loadProfile } from '../../src/env/profile.js';
 import { resolveEnvironments } from '../../src/env/resolve.js';
+import { hasLocalResources } from '../../src/env/schema.js';
 import { getAdapter } from '../../src/harness/index.js';
 import { GOOD_PR, GOOD_SPEC } from './docs.js';
 import { today } from './fresh-fixture.js';
@@ -526,7 +528,8 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   if (opts.failTests) void 0;
 
   const cfg = loadConfig(join(seed, 'factory.yaml'));
-  const env = cfg.environments === undefined || Object.keys(cfg.environments.resources).length === 0 ? undefined : resolveEnvironments(cfg.environments, { catalogDir: resolve('core/packs'), clientDir: null });
+  const prof = cfg.environments?.profile === undefined ? null : loadProfile(resolve('core/profiles', `${cfg.environments.profile}.yaml`), cfg.environments.profileSha256 ?? '');
+  const env = !hasLocalResources(cfg.environments) ? undefined : resolveEnvironments(cfg.environments!, { catalogDir: resolve('core/packs'), clientDir: null }, prof);
   const wf = parse(renderWorkflow(cfg, getAdapter('claude-code'), env === undefined ? {} : { env })) as Obj;
   const p: Pipe = {
     dir, origin, log, state, n: 0, wf,

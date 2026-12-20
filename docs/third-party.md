@@ -65,6 +65,7 @@ Container images (local resources, step E1 of the cloud-environments design) are
 - Entry form: `name: image:<repository>` (for example `image:mcr.microsoft.com/azure-storage/azurite`) and `version: sha256:<64 hex>`, the digest of the multi-arch index. The licence, `reviewedAt` (same 180-day rule), and an https `source` apply as for any entry. `checkRegistry` refuses an `image:` entry whose version is not a digest.
 - The images of the catalog packs (`core/packs/*/pack.yaml`) are reviewed in the factory's `third-party.json`; a test checks that each has an entry.
 - An image a client names in `factory.yaml` (a `container` resource, a client pack) needs an entry in that client's `thirdParty`.
+- The images of the shipped profiles (`core/profiles/*.yaml`) are reviewed in the factory's `third-party.json` too, but only while the client's `factory-packs/profiles/<name>.yaml` is byte-identical to the shipped file; an edited or client-written profile needs the client's own `thirdParty` entries for its images.
 - Digests are read from the registry (a `HEAD` on the manifest with the OCI index and Docker manifest-list `Accept` types, header `Docker-Content-Digest`), never written from memory.
 
 ### Azurite 3.38.0 (reviewed 2026-12-20)
@@ -78,6 +79,14 @@ Image `localstack/localstack:4.14.0`, index digest `sha256:3ebc37595918b8accb852
 ### Google Cloud CLI 596.0.1 emulators image (reviewed 2026-12-20)
 
 Image `gcr.io/google.com/cloudsdktool/google-cloud-cli:596.0.1-emulators`, index digest `sha256:ddf9865dc8322104d50cf7b59988ca53c08c0953cee082d0536f35df51a90d38` (read from `gcr.io` on 2026-12-20; equals the sha256 of the index body). Licence: the `LICENSE` of github.com/GoogleCloudPlatform/cloud-sdk-docker (master, read 2026-12-20) is the Apache License 2.0; recorded as `Apache-2.0`. NOT READ: Google's own terms page for the Google Cloud CLI itself (cloud.google.com/sdk/docs/license) could not be fetched from the build session (the host was refused by the network settings), so the terms of the CLI and its emulator components are not confirmed here; the owner's review of this entry should read that page before relying on it. The image holds the CLI on a Debian base with the Pub/Sub and Firestore emulators; it runs only as a test stand-in and is never redistributed by the factory. Google's registry removes versions older than one year, so this pin stops pulling about 2027-12.
+
+### Postgres 16.16 (reviewed 2026-12-20)
+
+Image `postgres:16.16` (Docker Hub official image), index digest `sha256:ecbbbb0453093dc78b6b392958709fe7a7c631c1e860f0123ef4938c2c5246ea` (read from `registry-1.docker.io` on 2026-12-20 with an anonymous token; equals the sha256 of the index body, 16 platform entries). Licence: the `COPYRIGHT` file of github.com/postgres/postgres (master, read 2026-12-20) is the PostgreSQL Licence (permission to use, copy, modify and distribute without fee); recorded as `PostgreSQL`. NOT READ: the licences of the image's Debian base layers; the image runs only as a test stand-in and is never redistributed by the factory. Used by the shipped profiles `local-only` and `aws-standard`.
+
+### Valkey 9.2.2 (reviewed 2026-12-20)
+
+Image `valkey/valkey:9.2.2` (Docker Hub), index digest `sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91` (read from `registry-1.docker.io` on 2026-12-20; equals the sha256 of the index body, 4 platform entries). Licence: the `COPYING` file of github.com/valkey-io/valkey (unstable, read 2026-12-20) is the BSD 3-Clause licence; recorded as `BSD-3-Clause`. Valkey stands in for Redis for the `redis` type of the shipped profiles (owner decision 2026-12-20): it speaks the same protocol and its licence needs no further review. Same limit as above for the base layers.
 
 ## Considered, not installed
 

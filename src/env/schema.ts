@@ -34,6 +34,9 @@ export interface EnvironmentsConfig {
   needs: Record<string, { type: string }>;
 }
 
+/** True when the config asks for at least one local resource, written directly or as a need. */
+export const hasLocalResources = (e: EnvironmentsConfig | undefined): boolean => e !== undefined && (Object.keys(e.resources).length > 0 || Object.keys(e.needs).length > 0);
+
 /** Keys of levels that are not built: refused with a message, not ignored. */
 const NOT_BUILT = ['identities', 'allow', 'ledger', 'production', 'policies', 'sandbox', 'iacPaths'];
 const KNOWN = ['resources', 'packs', 'profile', 'profileSha256', 'needs'];

@@ -2,6 +2,7 @@
 // (the services are GitHub's job); these tests prove the variables, the prompt and the fingerprint stop.
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { usePipelineBundle, ISSUE, LABELED, pipeline, sh, toVerified } from './helpers/workflow-exec-pipeline.js';
 import type { Pipe } from './helpers/workflow-exec-pipeline.js';
@@ -84,5 +85,15 @@ describe('local resources (environments), executed', { timeout: 600_000 }, () =>
     const p = pipeline('env-none');
     expect(JSON.stringify(p.wf)).not.toContain('FACTORY_ENV_NAMES');
     expect(JSON.stringify(p.wf)).not.toContain('"services"');
+  });
+
+  it('needs through local-only give the same variables', () => {
+    const sha = createHash('sha256').update(readFileSync('core/profiles/local-only.yaml')).digest('hex');
+    const p = pipeline('env-needs', { environments: `environments:\n  profile: local-only\n  profileSha256: ${sha}\n  needs:\n    db: { type: postgres }\n` });
+    const j = toVerified(p);
+    expect(j.rc, j.out).toBe(0);
+    const dumps = trustedDumps(p);
+    expect(dumps.length).toBeGreaterThanOrEqual(2);
+    for (const e of dumps) expect(e['FACTORY_DB_URL']).toBe(URL);
   });
 });

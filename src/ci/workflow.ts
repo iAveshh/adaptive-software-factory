@@ -7,6 +7,7 @@ import {
   resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256, envStartScript,
 } from './script.js';
 import type { ResolvedEnv } from '../env/resolve.js';
+import { hasLocalResources } from '../env/schema.js';
 import { stackCommandPrefixes } from './prefixes.js';
 import { commandsFingerprint, signInFingerprint } from './sign-in.js';
 
@@ -414,7 +415,7 @@ function jiraReportJob(config: FactoryConfig, after: 'run' | 'deploy'): Record<s
 export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, opts: RenderOptions = {}): string {
   const pins = opts.pins ?? {};
   validatePins(pins);
-  const hasResources = config.environments !== undefined && Object.keys(config.environments.resources).length > 0;
+  const hasResources = hasLocalResources(config.environments);
   if (hasResources && opts.env === undefined) throw new Error('the workflow needs the resolved environments (RenderOptions.env); run the install');
   activePins = pins;
   activeEnv = hasResources ? opts.env! : null;

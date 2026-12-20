@@ -308,3 +308,16 @@ describe('evidence init without a CI agent', () => {
     expect(JSON.parse(readFileSync(ev('l1', 'meta.json'), 'utf8'))).toMatchObject({ harness: null, auth: null, tier: 'low' });
   });
 });
+
+describe('profile add', () => {
+  it('prints the two lines for factory.yaml', () => {
+    const target = mkdtempSync(join(tmpdir(), 'factory-profile-'));
+    const r = run(['profile', 'add', 'local-only', '--target', target]);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/profile: local-only\n.*profileSha256: [0-9a-f]{64}/s);
+    expect(r.out).toContain('then re-run the install');
+    expect(existsSync(join(target, 'factory-packs/profiles/local-only.yaml'))).toBe(true);
+    expect(run(['profile', 'add', 'nope', '--target', target]).code).not.toBe(0);
+    rmSync(target, { recursive: true, force: true });
+  });
+});

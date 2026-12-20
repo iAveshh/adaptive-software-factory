@@ -38,7 +38,9 @@ import {
   restoreOutsideWork, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles,
 } from './run-steps.js';
 import { reviewerCommand } from '../cli/harness-args.js';
+import { loadProfile } from '../env/profile.js';
 import { resolveEnvironments } from '../env/resolve.js';
+import { hasLocalResources } from '../env/schema.js';
 import { minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import type { Finding } from '../review/findings.js';
@@ -104,9 +106,10 @@ const SKILLS: Partial<Record<Stage, string>> = {
  */
 function localEnvNames(config: FactoryConfig, dir: string): string[] {
   const env = config.environments;
-  if (env === undefined || Object.keys(env.resources).length === 0) return [];
+  if (!hasLocalResources(env) || env === undefined) return [];
   try {
-    return Object.keys(resolveEnvironments(env, { catalogDir: join(dir, '.factory', 'packs'), clientDir: join(dir, 'factory-packs') }).vars).sort();
+    const profile = env.profile === undefined ? null : loadProfile(join(dir, 'factory-packs', 'profiles', `${env.profile}.yaml`), env.profileSha256 ?? '');
+    return Object.keys(resolveEnvironments(env, { catalogDir: join(dir, '.factory', 'packs'), clientDir: join(dir, 'factory-packs') }, profile).vars).sort();
   } catch {
     return [];
   }

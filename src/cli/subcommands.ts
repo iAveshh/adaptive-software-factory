@@ -16,6 +16,7 @@ export const SUBCOMMANDS = [
   'cost record',
   'third-party check',
   'install',
+  'profile add',
   'run-tests',
   'run-format',
   'deploy-gate',

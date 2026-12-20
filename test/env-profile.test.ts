@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadProfile, expandNeeds } from '../src/env/profile.js';
-import { resolveEnvironments } from '../src/env/resolve.js';
+import { imageEntryKey, resolveEnvironments } from '../src/env/resolve.js';
 import { environmentsSchema } from '../src/env/schema.js';
 
 const D = `sha256:${'a'.repeat(64)}`;
@@ -80,5 +80,34 @@ describe('needs and profiles', () => {
     const p = loadProfile(write(PROFILE), sha(PROFILE));
     const env = environmentsSchema.parse({ profile: 'local-only', profileSha256: sha(PROFILE), needs: { a: { type: 'postgres' }, b: { type: 'postgres' } } });
     expect(() => resolveEnvironments(env, src, p)).toThrow(/host port 5432 is used by a and b/);
+  });
+});
+
+describe('shipped profiles', () => {
+  const TYPES: Record<string, string[]> = { 'local-only': ['postgres', 'redis', 'azure-blob', 's3', 'pubsub'], 'aws-standard': ['postgres', 'redis', 's3', 'sqs'] };
+  for (const [name, types] of Object.entries(TYPES)) {
+    const file = `core/profiles/${name}.yaml`;
+    it(`${name} loads and resolves every type`, () => {
+      const p = loadProfile(file, createHash('sha256').update(readFileSync(file)).digest('hex'));
+      expect(Object.keys(p.types).sort()).toEqual([...types].sort());
+      for (const t of types) {
+        const env = environmentsSchema.parse({ profile: name, profileSha256: 'a'.repeat(64), needs: { n: { type: t } } });
+        const r = resolveEnvironments(env, src, p);
+        expect(Object.keys(r.vars).length, t).toBeGreaterThan(0);
+        expect(r.services.length + r.steps.length, t).toBeGreaterThan(0);
+      }
+    });
+  }
+  it('every image of core/profiles is in third-party.json', () => {
+    const reg = JSON.parse(readFileSync('third-party.json', 'utf8')) as { name: string; version: string }[];
+    for (const name of Object.keys(TYPES)) {
+      const p = loadProfile(`core/profiles/${name}.yaml`, createHash('sha256').update(readFileSync(`core/profiles/${name}.yaml`)).digest('hex'));
+      for (const t of Object.values(p.types)) {
+        const image = t.local['image'];
+        if (typeof image !== 'string') continue;
+        const { name: n, version } = imageEntryKey(image);
+        expect(reg.some((x) => x.name === n && x.version === version), image).toBe(true);
+      }
+    }
   });
 });

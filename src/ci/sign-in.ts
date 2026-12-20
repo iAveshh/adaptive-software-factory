@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { agentSecretName, hasCiAgent, type FactoryConfig } from '../config/schema.js';
+import { hasLocalResources } from '../env/schema.js';
 
 /**
  * What the workflow fixes at install from `agents[0]`: the harness step's env and secret, `--model`, the base URL and
@@ -32,7 +33,7 @@ export function commandsFingerprint(config: FactoryConfig): string {
   // The local resources are rendered as services and variables: with at least one, they join the fingerprint with their
   // keys sorted, so a changed value is caught and a reordered file is not. Absent (or empty) adds nothing.
   const env = config.environments;
-  if (env !== undefined && Object.keys(env.resources).length > 0) parts.push({ environments: sortDeep(env) });
+  if (env !== undefined && hasLocalResources(env)) parts.push({ environments: sortDeep(env) });
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 

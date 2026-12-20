@@ -10,7 +10,7 @@ import { PRELUDE_CORE, PRELUDE_SHA256 } from '../src/ci/script.js';
 import { createHash } from 'node:crypto';
 import { ConfigError, loadConfig } from '../src/config/load.js';
 import { getAdapter } from '../src/harness/index.js';
-import { installFactory } from '../src/install/install.js';
+import { addProfile, installFactory } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
 const CORE = resolve('core');
@@ -849,5 +849,82 @@ describe('installFactory: local resources (environments)', () => {
     const r = installFactory(base(d));
     expect(r.written).toContain('.github/workflows/factory.yml');
     expect(Object.keys(parse(read(d, '.github/workflows/factory.yml')).jobs.run.services).sort()).toEqual(['fx-cache', 'fx-db']);
+  });
+});
+
+describe('profiles: needs through a shipped profile', () => {
+  const CORE_DIR = resolve('core');
+  const shaOf = (p: string): string => createHash('sha256').update(readFileSync(p)).digest('hex');
+  function withProfile(name: string, profile: string, needs: Record<string, unknown>): { d: string; sha: string } {
+    const d = repo(name);
+    installFactory(base(d));
+    const added = addProfile({ target: d, name: profile, coreDir: CORE_DIR });
+    const cfg = parse(read(d, 'factory.yaml')) as Record<string, unknown>;
+    cfg['environments'] = { profile, profileSha256: added.sha256, needs };
+    writeFileSync(join(d, 'factory.yaml'), JSON.stringify(cfg));
+    return { d, sha: added.sha256 };
+  }
+
+  it('profile add copies the file and prints the hash; a second call keeps it; an edited file is kept without force', () => {
+    const d = repo('padd');
+    const a = addProfile({ target: d, name: 'local-only', coreDir: CORE_DIR });
+    expect(a.written).toBe(true);
+    expect(a.path).toBe(join(d, 'factory-packs/profiles/local-only.yaml'));
+    expect(a.sha256).toBe(shaOf(join(CORE_DIR, 'profiles/local-only.yaml')));
+    expect(addProfile({ target: d, name: 'local-only', coreDir: CORE_DIR }).written).toBe(false);
+    writeFileSync(a.path, 'edited\n');
+    const kept = addProfile({ target: d, name: 'local-only', coreDir: CORE_DIR });
+    expect(kept.written).toBe(false);
+    expect(readFileSync(a.path, 'utf8')).toBe('edited\n');
+    expect(addProfile({ target: d, name: 'local-only', coreDir: CORE_DIR, force: true }).written).toBe(true);
+    expect(() => addProfile({ target: d, name: 'nope', coreDir: CORE_DIR })).toThrow(/no shipped profile nope/);
+    expect(() => addProfile({ target: d, name: '../x', coreDir: CORE_DIR })).toThrow(/profile name/);
+  });
+
+  it('the install resolves needs through the copied profile', () => {
+    const { d } = withProfile('pneeds', 'local-only', { db: { type: 'postgres' } });
+    installFactory(base(d));
+    const w = read(d, '.github/workflows/factory.yml');
+    expect(parse(w).jobs.run.services['fx-db'].image).toMatch(/^postgres:16\.16@sha256:/);
+    expect(w).toContain('FACTORY_DB_URL');
+  });
+
+  it('aws-standard resolves an s3 need to LocalStack', () => {
+    const { d } = withProfile('paws', 'aws-standard', { files: { type: 's3' } });
+    installFactory(base(d));
+    expect(parse(read(d, '.github/workflows/factory.yml')).jobs.run.services['fx-files'].image).toMatch(/^localstack\/localstack:/);
+  });
+
+  it('an edited profile fails the hash check', () => {
+    const { d } = withProfile('pedit', 'local-only', { db: { type: 'postgres' } });
+    writeFileSync(join(d, 'factory-packs/profiles/local-only.yaml'), read(d, 'factory-packs/profiles/local-only.yaml') + '# x\n');
+    expect(() => installFactory(base(d))).toThrow(/factory-packs\/profiles\/local-only\.yaml does not match environments\.profileSha256/);
+  });
+
+  it('an edited profile needs the client\'s own entries for its images', () => {
+    const { d } = withProfile('pown', 'local-only', { db: { type: 'postgres' } });
+    const p = join(d, 'factory-packs/profiles/local-only.yaml');
+    writeFileSync(p, read(d, 'factory-packs/profiles/local-only.yaml') + '# mine\n');
+    const cfg = parse(read(d, 'factory.yaml')) as Record<string, any>;
+    cfg['environments'].profileSha256 = shaOf(p);
+    writeFileSync(join(d, 'factory.yaml'), JSON.stringify(cfg));
+    expect(() => installFactory(base(d))).toThrow(/image postgres:16\.16@sha256:[0-9a-f]+: add a reviewed thirdParty entry/);
+  });
+
+  it('the CODEOWNERS block names /factory-packs/; without --owner the warning names factory-packs/', () => {
+    const { d } = withProfile('pco', 'local-only', { db: { type: 'postgres' } });
+    const w = installFactory(base(d));
+    expect(w.warnings.join('\n')).toContain('factory-packs/ holds the profile that decides what every project\'s needs become');
+    installFactory({ ...base(d), owner: '@acme/security' });
+    expect(read(d, '.github/CODEOWNERS')).toContain('/factory-packs/ @acme/security');
+  });
+
+  it('a need with no profile file is refused with a pointer to profile add', () => {
+    const d = repo('pmiss');
+    installFactory(base(d));
+    const cfg = parse(read(d, 'factory.yaml')) as Record<string, unknown>;
+    cfg['environments'] = { profile: 'local-only', profileSha256: 'a'.repeat(64), needs: { db: { type: 'postgres' } } };
+    writeFileSync(join(d, 'factory.yaml'), JSON.stringify(cfg));
+    expect(() => installFactory(base(d))).toThrow(/factory profile add local-only/);
   });
 });

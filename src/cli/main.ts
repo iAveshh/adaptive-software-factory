@@ -5,6 +5,7 @@ import { costRecord, factsCmd } from './facts.js';
 import { deployCmd } from './deploy.js';
 import { deployGateCmd } from './deploy-gate.js';
 import { installCmd } from './install.js';
+import { profileAddCmd } from './profile.js';
 import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
 import { prBodyCmd } from './pr-body.js';
@@ -42,6 +43,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'cost record': costRecord,
   'third-party check': thirdPartyCheck,
   install: installCmd,
+  'profile add': profileAddCmd,
   'run-tests': runTestsCmd,
   'run-format': runFormatCmd,
   'deploy-gate': deployGateCmd,
