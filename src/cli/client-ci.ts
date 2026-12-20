@@ -16,6 +16,15 @@ export interface ClientCiDeps {
   cwd?: string;
 }
 
+/** The host of GITHUB_SERVER_URL (GitHub Enterprise), else github.com. */
+function serverHost(): string {
+  try {
+    return new URL(process.env['GITHUB_SERVER_URL'] ?? 'https://github.com').hostname;
+  } catch {
+    return 'github.com';
+  }
+}
+
 function gitIn(cwd: string | undefined): Git {
   return async (args) => {
     const { stdout, exitCode } = await spawnRunner('git', cwd === undefined ? args : ['-C', cwd, ...args]);
@@ -33,6 +42,11 @@ function gitIn(cwd: string | undefined): Git {
  * no file (an older file at `--out` is removed first), so a failed read is never taken for a result.
  */
 export async function clientCiRead(argv: string[], deps: ClientCiDeps = {}): Promise<number> {
+  // A result file from an earlier read must never be mistaken for this one, even when this call is a usage error
+  // (so it goes before the arguments are even parsed).
+  const outIdx = argv.findIndex((a) => a === '--out' || a.startsWith('--out='));
+  const outArg = outIdx < 0 ? undefined : argv[outIdx]!.startsWith('--out=') ? argv[outIdx]!.slice(6) : argv[outIdx + 1];
+  if (outArg !== undefined && outArg !== '') rmSync(resolve(outArg), { force: true });
   const v = parse(argv, { repo: { type: 'string' }, branch: { type: 'string' }, 'default-branch': { type: 'string' }, config: { type: 'string' }, out: { type: 'string' }, change: { type: 'string' } });
   const branch = required(v, 'branch');
   const def = required(v, 'default-branch');
@@ -52,8 +66,6 @@ export async function clientCiRead(argv: string[], deps: ClientCiDeps = {}): Pro
   } catch (e) {
     throw new UsageError((e as Error).message);
   }
-  // A result file from an earlier read must never be mistaken for this one.
-  rmSync(out, { force: true });
   const git = gitIn(deps.cwd);
   const rev = async (ref: string): Promise<string> => {
     const s = (await git(['rev-parse', '--verify', '-q', `${ref}^{commit}`])).trim();
@@ -73,7 +85,7 @@ export async function clientCiRead(argv: string[], deps: ClientCiDeps = {}): Pro
       if (s !== tipSig) break;
       commits.push({ sha, codeSig: s });
     }
-    const checks = await readClientCi({ checks: cfg.clientCi.checks, commits, defaultTip, repo, gh });
+    const checks = await readClientCi({ checks: cfg.clientCi.checks, commits, defaultTip, repo, gh, host: serverHost() });
     writeFileSync(out, JSON.stringify({ tip, codeSig: tipSig, defaultTip, checks }, null, 2) + '\n');
     return 0;
   } catch (e) {

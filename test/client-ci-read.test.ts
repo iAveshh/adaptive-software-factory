@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  cleanCiText, jobResult, missingOnDefaultWarnings, readClientCi, type CheckOutput, type ClientCiApi, type JobInfo, type RunInfo,
+  cleanCiText, jobResult, safeUrl, missingOnDefaultWarnings, readClientCi, type CheckOutput, type ClientCiApi, type JobInfo, type RunInfo,
 } from '../src/client-ci/read.js';
 import { clientCiRead as readCmd } from '../src/cli/client-ci.js';
 import { Blocked, UsageError } from '../src/cli/context.js';
@@ -191,9 +191,40 @@ describe('readClientCi', () => {
     }
   });
 
+  it('a failed job beats a pending one, which beats a passed one, whatever the order of the jobs', async () => {
+    for (const order of [['failure', null, 'success'], ['success', null, 'failure'], [null, 'failure', 'success']] as const) {
+      const jobs = order.map((c, i) => job(20 + i, 'test', c, { startedAt: `2026-12-20T10:0${i}:00Z` }));
+      const api = fake({ runs: { [A]: [run(1)] }, jobs: { 1: jobs } });
+      expect((await read(api, [{ sha: A, codeSig: 'S' }]))[0]!.result, order.join()).toBe('failed');
+    }
+    const api = fake({ runs: { [A]: [run(1)] }, jobs: { 1: [job(30, 'test', 'success'), job(31, 'test', null)] } });
+    expect((await read(api, [{ sha: A, codeSig: 'S' }]))[0]!.result).toBe('pending');
+  });
+
+  it('a run waiting for approval whose job has failed is still missing', async () => {
+    for (const r of [run(1, { status: 'waiting', conclusion: null }), run(1, { status: 'completed', conclusion: 'action_required' })]) {
+      const api = fake({ runs: { [A]: [r] }, jobs: { 1: [job(11, 'test', 'failure')] } });
+      const [x] = await read(api, [{ sha: A, codeSig: 'S' }]);
+      expect(x!.result).toBe('missing');
+      expect(x!.commit).toBeNull();
+    }
+  });
+
   it('a link that is not an https URL is dropped', async () => {
     const api = fake({ runs: { [A]: [run(1)] }, jobs: { 1: [job(11, 'test', 'success', { url: 'javascript:alert(1)' })] } });
     expect((await read(api, [{ sha: A, codeSig: 'S' }]))[0]!.url).toBeNull();
+    const plain = fake({ runs: { [A]: [run(1)] }, jobs: { 1: [job(11, 'test', 'success', { url: 'http://github.com/acme/app/actions/runs/1' })] } });
+    expect((await read(plain, [{ sha: A, codeSig: 'S' }]))[0]!.url).toBeNull();
+  });
+});
+
+describe('safeUrl: the host', () => {
+  it('only https://github.com/ by default, or the given host', () => {
+    expect(safeUrl('https://github.com/acme/app/actions/runs/1')).not.toBeNull();
+    expect(safeUrl('https://evil.example/acme')).toBeNull();
+    expect(safeUrl('https://github.com.evil.example/x')).toBeNull();
+    expect(safeUrl('https://ghe.corp.example/acme/app', 'ghe.corp.example')).not.toBeNull();
+    expect(safeUrl('https://github.com/acme/app', 'ghe.corp.example')).toBeNull();
   });
 });
 
@@ -205,6 +236,17 @@ describe('cleanCiText', () => {
   it('removes bidi overrides and zero-width tricks, and caps without cutting a surrogate pair', () => {
     expect(cleanCiText('a\u202Eb\u2066c', 100, false)).toBe('a b c'.replace(/ /g, ''));
     expect(cleanCiText('😀'.repeat(10), 3, false)).toBe('😀');
+  });
+  it('a token with an invisible character inside is still redacted (invisibles go first, then the scrub)', () => {
+    const tok = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0';
+    for (const bad of ['ghp_\u200b' + tok.slice(4), tok.slice(0, 10) + '\u202e' + tok.slice(10), 'gh\u2060p_' + tok.slice(4), tok.slice(0, 8) + '\ufeff' + tok.slice(8), tok.slice(0, 6) + '\u2066\u200d' + tok.slice(6)]) {
+      const out = cleanCiText(`x ${bad} y`, 200, false);
+      expect(out, JSON.stringify(bad)).toBe('x [REDACTED] y');
+      expect(out).not.toContain('A1b2');
+    }
+  });
+  it('a closing keyword with an issue number is made neutral and a backtick becomes a quote', () => {
+    expect(cleanCiText('fixes #5 and `x`', 100, false)).toBe("f\u200bixes #\u200b5 and 'x'");
   });
 });
 
@@ -333,6 +375,17 @@ describe('factory client-ci read', () => {
     const api = fake({ runs: { [s.tip]: [run(1)] }, jobs: { 1: [job(11, 'test', 'success')] }, failOn: `runs ${s.def}` });
     expect(await clientCiRead(argv(s), { gh: api, cwd: s.dir })).toBe(1);
     expect(existsSync(s.out)).toBe(false);
+  });
+
+  it('a usage error (exit 2) removes an older result file too', async () => {
+    const s = setup(CFG.split('clientCi')[0]!);
+    writeFileSync(s.out, '{"old":true}');
+    expect(await clientCiRead(argv(s), { gh: fake({}), cwd: s.dir })).toBe(2);
+    expect(existsSync(s.out)).toBe(false);
+    const s2 = setup();
+    writeFileSync(s2.out, '{"old":true}');
+    expect(await clientCiRead(argv(s2).map((a) => (a === 'factory/issue-3' ? '--upload-pack=x' : a)), { gh: fake({}), cwd: s2.dir })).toBe(2);
+    expect(existsSync(s2.out)).toBe(false);
   });
 
   it('a config with no clientCi, a bad branch name and a missing ref are refused with no file', async () => {

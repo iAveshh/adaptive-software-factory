@@ -279,7 +279,7 @@ clientCi:
 
 - A check is a workflow file under `.github/workflows/` and a job name (exact, 100 characters at most, no control character).
 - `validate-config` refuses `factory.yml` and every job name of the factory's own workflow (`gate`, `run`, `deploy`, `restart`, `jira-report`, `jira-report-deploy`, `health`, `client-ci`), and refuses `clientCi` when the CI agent or a local harness is not `claude-code`.
-- It warns when a named workflow file uses a secret other than `GITHUB_TOKEN`. Once a person approves the client's CI, agent-written code runs there with those secrets. The warning is a text search: it cannot see organisation secrets, `secrets: inherit`, reusable workflows, `id-token: write` or self-hosted runners. With `--remote` it also warns about a name with no result on the default branch's tip (run `git fetch` first).
+- It warns when a named workflow file uses a secret other than `GITHUB_TOKEN`. Once a person approves the client's CI, agent-written code runs there with those secrets. It also warns, each as its own line, for `secrets['X']`, `toJSON(secrets)`, `secrets: inherit`, `id-token: write` and a self-hosted runner. The warning is a text search: it cannot tell where a secret is defined (repository, environment or organisation level), or what a reusable workflow from another repository uses. With `--remote` it also warns about a name with no result on the default branch's tip (run `git fetch` first).
 - Adding or changing `clientCi` changes the commands fingerprint, so re-run the install.
 
 ## The documentation standard

@@ -77,19 +77,29 @@ export const CI_CAPS = { title: 200, summary: 2000, message: 2000, path: 300, an
  * unless `multiline` (then line breaks stay, and runs of blank lines are cut to one).
  */
 export function cleanCiText(s: string, cap: number, multiline: boolean): string {
-  let t = scrubSecrets(s)
-    .replace(/\r\n?/g, '\n')
-    .replace(/[\u202a-\u202e\u2066-\u2069\u200b-\u200f\u2060\ufeff]/g, '')
-    .replace(/[\u2028\u2029]/g, '\n')
-    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, ' ');
+  // Invisible and bidi characters go FIRST: a token with one inside would otherwise escape the scrub and be joined back.
+  let t = scrubSecrets(
+    s
+      .normalize('NFKC')
+      .replace(/[\u202a-\u202e\u2066-\u2069\u200b-\u200f\u2060\ufeff]/g, '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\u2028\u2029]/g, '\n')
+      .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, ' '),
+  );
   t = multiline ? t.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n') : t.replace(/\s+/g, ' ');
   t = unmention(defang(t)).replace(/`/g, "'");
   t = t.replace(/^(\s*)::/gm, '$1: :');
-  return sliceSafe(t.trim(), cap);
+  // Once more at the end: nothing the steps above did may have put a token back together.
+  return scrubSecrets(sliceSafe(t.trim(), cap));
 }
 
-const SAFE_URL = /^https:\/\/[A-Za-z0-9.-]+\/[^\s\u0000-\u001f\u007f]*$/;
-export const safeUrl = (u: string | null): string | null => (u !== null && u.length <= CI_CAPS.url && SAFE_URL.test(u) ? u : null);
+const SAFE_URL = /^https:\/\/([A-Za-z0-9.-]+)\/[^\s\u0000-\u001f\u007f]*$/;
+/** A link kept only when it is https and on `host` (github.com, or the GitHub Enterprise host of this server). */
+export function safeUrl(u: string | null, host = 'github.com'): string | null {
+  if (u === null || u.length > CI_CAPS.url) return null;
+  const m = SAFE_URL.exec(u);
+  return m !== null && m[1]!.toLowerCase() === host.toLowerCase() ? u : null;
+}
 
 /**
  * A job's own answer. `success`, `neutral` and `skipped` are passed (GitHub's docs say a required check with `skipped`
@@ -134,6 +144,8 @@ export interface ReadOptions {
   /** `owner/name` of this repository. */
   repo: string;
   gh: ClientCiApi;
+  /** The GitHub host links must be on (default github.com). */
+  host?: string;
 }
 
 /**
@@ -209,7 +221,7 @@ export async function readClientCi(o: ReadOptions): Promise<CheckRead[]> {
       job: c.job,
       result: own.result,
       commit: own.commit,
-      url: safeUrl(own.job?.url ?? null),
+      url: safeUrl(own.job?.url ?? null, o.host),
       startedAt: own.job?.startedAt ?? null,
       title,
       summary,

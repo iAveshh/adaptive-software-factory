@@ -56,21 +56,34 @@ export function clientCiProblems(cfg: FactoryConfig): string[] {
 }
 
 /**
- * Warnings (never errors): a named workflow file holds a secret other than GITHUB_TOKEN. A plain text search, so it cannot
- * see organisation secrets, `secrets: inherit`, reusable workflows, `id-token: write` or self-hosted runners. The client's
- * CI runs agent-written code once a person approves it, with whatever that CI can reach. `read` gets a file name under
- * .github/workflows and answers its text or null.
+ * Warnings (never errors), each its own sentence naming the file: a named workflow file uses a secret other than
+ * GITHUB_TOKEN (`secrets.X`, `secrets['X']`, `toJSON(secrets)`), `secrets: inherit`, `id-token: write`, or a
+ * self-hosted runner. The client's CI runs agent-written code once a person approves it, with whatever that CI can
+ * reach. A text search cannot tell where a secret is defined (repository, environment or organisation level), nor what
+ * a reusable workflow from another repository uses. `read` gets a file name under .github/workflows and answers its
+ * text or null.
  */
 export function clientCiSecretWarnings(cfg: FactoryConfig, read: (workflow: string) => string | null): string[] {
   const c = cfg.clientCi;
   if (c === undefined) return [];
   const out: string[] = [];
+  const limit = 'A text search cannot tell where a secret is defined (repository, environment or organisation level), or what a reusable workflow from another repository uses.';
+  const runs = 'once a person approves the client\'s CI, agent-written code runs there with it';
   for (const w of [...new Set(c.checks.map((k) => k.workflow))]) {
     const text = read(w);
     if (text === null) continue;
-    const names = [...new Set([...text.matchAll(/secrets\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]!))].filter((n) => n !== 'GITHUB_TOKEN');
-    if (names.length === 0) continue;
-    out.push(`clientCi: ${w} uses secrets (${names.slice(0, 5).join(', ')}${names.length > 5 ? ', ...' : ''}); once a person approves the client's CI, agent-written code runs there with them. This check cannot see organisation secrets, \`secrets: inherit\`, reusable workflows, \`id-token: write\` or self-hosted runners`);
+    const found = [
+      ...[...text.matchAll(/secrets\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]!),
+      ...[...text.matchAll(/secrets\[\s*(['"])([^'"\]]+)\1\s*\]/g)].map((m) => m[2]!),
+    ];
+    const names = [...new Set(found)].filter((n) => n !== 'GITHUB_TOKEN');
+    if (names.length > 0) {
+      out.push(`clientCi: ${w} uses secrets (${names.slice(0, 5).join(', ')}${names.length > 5 ? ', ...' : ''}); ${runs} with them. ${limit}`);
+    }
+    if (/toJSON\(\s*secrets\s*\)/i.test(text)) out.push(`clientCi: ${w} passes all secrets on with toJSON(secrets); ${runs} with every secret it can reach. ${limit}`);
+    if (/^[^#\n]*\bsecrets\s*:\s*inherit\b/m.test(text)) out.push(`clientCi: ${w} has \`secrets: inherit\`, which hands every secret to a called workflow; ${runs} with them. ${limit}`);
+    if (/^[^#\n]*\bid-token\s*:\s*write\b/m.test(text)) out.push(`clientCi: ${w} has \`id-token: write\` (cloud access with no stored secret); ${runs} with that access.`);
+    if (/^[^#\n]*\bruns-on\s*:.*self-hosted/m.test(text) || /^[^#\n]*\bruns-on\s*:\s*\n(?:\s*-.*\n)*?\s*-\s*self-hosted/m.test(text)) out.push(`clientCi: ${w} runs on a self-hosted runner; ${runs} on a machine of the client's, with whatever it can reach.`);
   }
   return out;
 }

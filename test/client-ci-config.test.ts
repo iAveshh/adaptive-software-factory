@@ -102,12 +102,47 @@ describe('validate-config: clientCi', () => {
 
 describe('validate-config: secrets in a named workflow file', () => {
   const read = (files: Record<string, string>) => (name: string): string | null => files[name] ?? null;
-  it('warns on a secret other than GITHUB_TOKEN, and says what it cannot see', () => {
+  it('warns on a secret other than GITHUB_TOKEN, and says what a text search cannot tell', () => {
     const w = clientCiSecretWarnings(mk(ci(ok)), read({ 'pr.yml': 'env:\n  K: ${{ secrets.DEPLOY_KEY }}\n' }));
     expect(w).toHaveLength(1);
     expect(w[0]).toContain('pr.yml');
-    expect(w[0]).toContain('secrets: inherit');
-    expect(w[0]).toContain('self-hosted');
+    expect(w[0]).toContain('DEPLOY_KEY');
+    expect(w[0]).toContain('where a secret is defined');
+    expect(w[0]).toContain('another repository');
+    expect(w[0]).not.toContain('cannot see `secrets: inherit`');
+    expect(w[0]).not.toContain('self-hosted runners');
+    expect(w[0]).not.toContain('id-token');
+  });
+  it.each([
+    ["secrets['API_KEY']", 'API_KEY'],
+    ['secrets["API_KEY"]', 'API_KEY'],
+  ])('finds a secret by bracket form %s', (t, name) => {
+    const w = clientCiSecretWarnings(mk(ci(ok)), read({ 'pr.yml': `env:\n  K: \${{ ${t} }}\n` }));
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain(name);
+  });
+  it('a bracket form of GITHUB_TOKEN alone gives no secret warning', () => {
+    expect(clientCiSecretWarnings(mk(ci(ok)), read({ 'pr.yml': "x: ${{ secrets['GITHUB_TOKEN'] }}" }))).toEqual([]);
+  });
+  it.each([
+    ['toJSON(secrets)', 'x: ${{ toJSON(secrets) }}', 'toJSON(secrets)'],
+    ['toJson(secrets)', 'x: ${{ toJson(secrets) }}', 'toJSON(secrets)'],
+    ['secrets: inherit', 'jobs:\n  a:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n', 'secrets: inherit'],
+    ['id-token: write', 'permissions:\n  id-token: write\n', 'id-token: write'],
+    ['self-hosted', 'jobs:\n  a:\n    runs-on: [self-hosted, linux]\n', 'self-hosted'],
+    ['self-hosted (plain)', 'jobs:\n  a:\n    runs-on: self-hosted\n', 'self-hosted'],
+  ])('warns, naming the file, for %s', (_n, text, word) => {
+    const w = clientCiSecretWarnings(mk(ci(ok)), read({ 'pr.yml': text }));
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('pr.yml');
+    expect(w[0]).toContain(word);
+  });
+  it('runs-on: ubuntu-latest and secrets.GITHUB_TOKEN alone give no warning', () => {
+    expect(clientCiSecretWarnings(mk(ci(ok)), read({ 'pr.yml': 'runs-on: ubuntu-latest\nx: ${{ secrets.GITHUB_TOKEN }}\npermissions:\n  id-token: none\n' }))).toEqual([]);
+  });
+  it('several findings in one file are separate sentences', () => {
+    const w = clientCiSecretWarnings(mk(ci(ok)), read({ 'pr.yml': 'runs-on: self-hosted\npermissions:\n  id-token: write\nk: ${{ secrets.ORG_X }}\n' }));
+    expect(w).toHaveLength(3);
   });
   it('is quiet for GITHUB_TOKEN only, for a missing file, and when clientCi is absent', () => {
     expect(clientCiSecretWarnings(mk(ci(ok)), read({ 'pr.yml': 'env:\n  T: ${{ secrets.GITHUB_TOKEN }}\n' }))).toEqual([]);
