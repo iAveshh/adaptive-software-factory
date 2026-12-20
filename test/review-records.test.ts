@@ -496,6 +496,12 @@ describe('records written before this change (Review Focus 2)', () => {
     expect(parseReviewRecord({ ...old, criteria: [{ criterion: 1, verdict: 'passed', evidence: 'e' }] })).toBeNull();
     expect(parseReviewRecord({ ...old, findings: [{ ...old.findings[0]!, closedBy: 'agent' }] })).toBeNull();
   });
+  it('suggestionAsText survives a write and a read; a non-boolean value makes the record unreadable', () => {
+    const withFlag = (v: unknown) => ({ ...old, findings: [{ ...old.findings[0]!, suggestion: 'x', suggestionAsText: v }] });
+    const ok = withFlag(true);
+    expect(parseReviewRecord(JSON.parse(JSON.stringify(ok)))).toEqual(ok);
+    for (const v of ['yes', 1, null, 'true']) expect(parseReviewRecord(withFlag(v))).toBeNull();
+  });
 });
 
 describe('factory review record: dropped findings fail closed (G1)', () => {

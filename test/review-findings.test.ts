@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyDroppedFinding, clean, cleanSuggestion, counts, fingerprint, hunksFromDiff, isGreen, MAX_FINDINGS, noProgress, validateFindings, type Finding,
+  applyDroppedFinding, clean, cleanSuggestion, counts, fingerprint, hunksFromDiff, isGreen, MAX_FINDINGS, noProgress, stripInvisible, validateFindings, type Finding,
 } from '../src/review/findings.js';
 import { parseCriteria } from '../src/review/criteria.js';
 
@@ -503,6 +503,15 @@ describe('more invisible characters and every white space run (review 5 finding 
       expect(chars.some((ch) => c!.evidence.includes(ch))).toBe(false);
     });
   }
+  it('a tag character split by a stripped character does not survive (strip until nothing changes)', () => {
+    const TAG = /[\u{E0000}-\u{E007F}]/u;
+    for (const split of ['\udb40\u200b\udc41', '\udb40\u{e0041}\udc41', '\udb40\u200b\u200b\u{e0001}\udc41']) {
+      const out = validateFindings([raw({ title: `T${split}`, body: `B${split}`, evidence: `E${split}`, suggestion: `x${split}` })], ctx).findings[0]!;
+      for (const v of [out.title, out.body, out.evidence, out.suggestion]) expect(TAG.test(v!)).toBe(false);
+      expect(out.suggestionAsText).toBe(true);
+      expect(TAG.test(stripInvisible(split))).toBe(false);
+    }
+  });
   it('keeps variation selectors (emoji presentation)', () => {
     expect(clean('ok \u2764\ufe0f', 50, [])).toBe('ok \u2764\ufe0f');
     const out = validateFindings([raw({ suggestion: 'const h = "\u2764\ufe0f";' })], ctx).findings[0]!;

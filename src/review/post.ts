@@ -477,8 +477,13 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   // A thread of the finding under its old kind (decision or not) is no longer where it is discussed: resolved.
   for (const t of stale) {
     if (t.thread.isResolved) continue;
-    await gh.resolveThread(t.thread.id);
-    resolved++;
+    try {
+      await gh.resolveThread(t.thread.id);
+      resolved++;
+    } catch (e) {
+      // Only tidying: a later run resolves it again.
+      process.stderr.write(`review post: could not resolve a thread of ${t.root.path} (${(e as Error).message.split('\n', 1)[0]})\n`);
+    }
   }
   for (const f of all(rec)) {
     if (f.status !== 'fixed' && f.status !== 'accepted') continue;

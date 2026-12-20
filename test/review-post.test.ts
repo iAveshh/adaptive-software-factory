@@ -572,6 +572,41 @@ describe('a finding that becomes a decision, or a decision raised to high, gets 
     expect(r5.answers).toEqual({ m1: { login: 'alice', at: '2026-12-16T14:00:00Z', text: 'yes, leave it' } });
   });
 
+  it('a failed resolve of a stale thread does not fail the post; a later run resolves it', async () => {
+    const gh = new FakePr();
+    const m = f({ id: 'm1', severity: 'medium', title: 'SQL built by string concat', body: 'injection in query()' });
+    await post(gh, 7, record({ findings: [m] }), {});
+    const old = roots(gh)[0]!;
+    const d: Finding = { ...m, severity: 'decision', body: 'Is it fine to leave this as is? (yes/no)' };
+    const real = gh.resolveThread.bind(gh);
+    gh.resolveThread = async () => { throw new Error('HTTP 502'); };
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      const r2 = await post(gh, 7, record({ round: 2, findings: [d] }), {});
+      expect(r2.resolved).toBe(0);
+      expect(roots(gh)).toHaveLength(2);
+      expect(err.mock.calls.filter((c) => String(c[0]).includes('review post: could not resolve')).length).toBe(1);
+    } finally { err.mockRestore(); }
+    expect(gh.threads.find((t) => t.rootCommentId === old.id)!.isResolved).toBe(false);
+    gh.resolveThread = real;
+    const r3 = await post(gh, 7, record({ round: 3, findings: [d] }), {});
+    expect(r3.resolved).toBe(1);
+    expect(roots(gh)).toHaveLength(2);
+    expect(gh.threads.find((t) => t.rootCommentId === old.id)!.isResolved).toBe(true);
+  });
+
+  it('a comment by a person with the same first line as a stale factory thread is not resolved', async () => {
+    const gh = new FakePr();
+    const m = f({ id: 'm1', severity: 'medium', title: 'SQL built by string concat', body: 'injection in query()' });
+    await post(gh, 7, record({ findings: [m] }), {});
+    const old = roots(gh)[0]!;
+    const copy = gh.addRoot('alice', old.path, 11, old.body);
+    const d: Finding = { ...m, severity: 'decision', body: 'Is it fine to leave this as is? (yes/no)' };
+    await post(gh, 7, record({ round: 2, findings: [d] }), {});
+    expect(gh.threads.find((t) => t.rootCommentId === copy.id)!.isResolved).toBe(false);
+    expect(gh.threads.find((t) => t.rootCommentId === old.id)!.isResolved).toBe(true);
+  });
+
   it('a lineless medium re-sent as a decision gets its file-level decision comment', async () => {
     const gh = new FakePr();
     const m = f({ id: 'm1', severity: 'medium', title: 'Retry policy', line: undefined });

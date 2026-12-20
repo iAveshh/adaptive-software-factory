@@ -112,7 +112,16 @@ function readEntry(item: unknown): RawFinding | null {
 const INVISIBLE_RE = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\u200b-\u200d\u2060-\u2064\ufeff\u00ad\u180e\u206a-\u206f\u3164\u115f\u1160\uffa0\u{E0000}-\u{E007F}]/gu;
 
 /** `s` without bidi controls and zero-width or invisible characters (INVISIBLE_RE). */
-export const stripInvisible = (s: string): string => s.replace(INVISIBLE_RE, '');
+export function stripInvisible(s: string): string {
+  // Removing a character can join two lone surrogates into a tag character: strip until nothing changes. Each pass
+  // removes at least one character or stops, so this is linear per pass and ends.
+  let prev: string;
+  do {
+    prev = s;
+    s = s.replace(INVISIBLE_RE, '');
+  } while (s !== prev);
+  return s;
+}
 
 /**
  * Untrusted agent text made safe to post: invisible and direction characters removed, secrets scrubbed, no links,
