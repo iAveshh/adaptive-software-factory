@@ -276,4 +276,34 @@ describe('factory pr-body', () => {
     expect(readFileSync(b, 'utf8')).toContain('Size: unknown');
     expect(await main(['pr-body', '--change', ID, '--numstat-file', ns, '--title-out', t])).toBe(2);
   });
+
+  it('a Jira change takes its facts lines from FACTORY_JIRA_RELATIONS (strict); an issue change ignores the variable', async () => {
+    const base = join(root, `jira${++n}`);
+    const ev = join(base, 'ABC-12');
+    mkdirSync(ev, { recursive: true });
+    writeFileSync(join(ev, 'meta.json'), JSON.stringify({ tier: 'medium', docStandard: 1 }));
+    writeFileSync(join(ev, 'spec.md'), GOOD_SPEC);
+    writeFileSync(join(ev, 'pr.md'), PR);
+    const cfgPath = join(base, 'factory.yaml');
+    writeFileSync(cfgPath, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\njira: { projectKey: ABC, tickets: true, email: f@a.example, site: acme.atlassian.net }\n');
+    const [t, b, ns] = [join(base, 't'), join(base, 'b'), join(base, 'ns')];
+    writeFileSync(ns, NUMSTAT);
+    const saved = process.env['FACTORY_JIRA_RELATIONS'];
+    process.env['FACTORY_JIRA_RELATIONS'] = Buffer.from('Part of ABC-10: Big feature (part 2 of 3)\nCloses #1\nDepends on: ABC-11 (open)').toString('base64');
+    try {
+      expect(await main(['pr-body', '--change', 'ABC-12', '--evidence-dir', base, '--title-out', t, '--body-out', b, '--config', cfgPath, '--numstat-file', ns])).toBe(0);
+      const body = readFileSync(b, 'utf8');
+      expect(body).toContain('Part of ABC-10: Big feature (part 2 of 3)');
+      expect(body).toContain('Depends on: ABC-11 (open)');
+      expect(body).not.toContain('Closes #1');
+      const ev2 = folder({});
+      const base2 = join(ev2, '..');
+      writeFileSync(join(base2, 'factory.yaml'), readFileSync(cfgPath, 'utf8'));
+      expect(await main(['pr-body', '--change', ID, '--evidence-dir', base2, '--title-out', t, '--body-out', b, '--config', join(base2, 'factory.yaml'), '--numstat-file', ns])).toBe(0);
+      expect(readFileSync(b, 'utf8')).not.toContain('Part of ABC-10');
+    } finally {
+      if (saved === undefined) delete process.env['FACTORY_JIRA_RELATIONS'];
+      else process.env['FACTORY_JIRA_RELATIONS'] = saved;
+    }
+  });
 });

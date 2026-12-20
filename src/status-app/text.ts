@@ -37,7 +37,7 @@ function stateText(v: ChangeView, now: number): string {
 
 function lines(v: ChangeView, now: number, mine: boolean): string {
   const cost = v.costUsd === null ? 'cost not reported' : `$${v.costUsd.toFixed(3)}`;
-  return `#${v.pr} ${v.title}${mine ? ' (yours)' : ''} — ${stateText(v, now)}\ntests ${v.tests} · review ${v.verdict}${aiReviewText(v)} · ${cost} · ${v.url}`;
+  return `#${v.pr} ${v.title}${mine ? ' (yours)' : ''} — ${stateText(v, now)}\ntests ${v.tests} · review ${v.verdict}${aiReviewText(v)} · ${cost} · ${v.url}${v.ticket ? ` · Jira ${v.ticket.key}${v.ticket.url === null ? '' : ` ${v.ticket.url}`}` : ''}`;
 }
 
 /** The AI review in counts only (its finding text never goes in a tool's text). */

@@ -71,7 +71,9 @@ describe('jira client', () => {
       expect(e.kind).toBe('refused');
       expect(e.message).toBe(JIRA_REFUSED);
     }
-    expect((await err(mk({}).c.issue('ABC-1'))).kind).toBe('not-found');
+    const nf = await err(mk({}).c.issue('ABC-1'));
+    expect(nf.kind).toBe('not-found');
+    expect(nf.message).toContain('did not accept the sign-in');
   });
 
   it('never puts the token in an error message', async () => {
@@ -89,6 +91,14 @@ describe('jira client', () => {
     const capped = mk({ 'GET /issue/ABC-1/comment': [page(0, 100), page(100, 100), page(200, 50)] });
     expect(await capped.c.allComments('ABC-1', 150)).toHaveLength(150);
     expect(capped.calls).toHaveLength(2);
+  });
+
+  it('children: this project only, in key order, at most 100', async () => {
+    const r = mk({ 'GET /search/jql': { status: 200, body: { issues: [{ key: 'ABC-2', fields: { summary: 's', status: { statusCategory: { key: 'done' } }, project: { key: 'ABC' } } }, { key: 'XYZ-1', fields: { summary: 'x' } }] } } });
+    expect(await r.c.children('ABC-1')).toEqual([{ key: 'ABC-2', summary: 's', statusCategory: 'done' }]);
+    const q = new URL(r.calls[0]!.url).searchParams;
+    expect(q.get('jql')).toBe('project = "ABC" AND parent = ABC-1 ORDER BY key ASC');
+    expect(q.get('maxResults')).toBe('100');
   });
 
   it('comments, children, a comment and a remote link', async () => {

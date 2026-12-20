@@ -1498,12 +1498,13 @@ node .factory/factory.mjs checkpoint record --change ${KEY} --id pre-design --so
 cp factory-work/ticket.md "$DIR/ticket-copy"
 env > "$DIR/agent-env"`;
   const desc = { type: 'doc', content: [['Problem', 'Sizes are wrong.'], ['Desired outcome', 'Show TB.']].flatMap(([h, t]) => [{ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: h }] }, { type: 'paragraph', content: [{ type: 'text', text: t }] }]) };
-  const jiraDeps = (labels = ['factory'], calls: string[] = []): Partial<RunDeps> => ({
+  const jiraDeps = (labels = ['factory'], calls: string[] = [], extra: { links?: { type: string; key: string; category: string }[]; children?: unknown[] } = {}): Partial<RunDeps> => ({
     jira: (o) => {
       calls.push(`client ${o.email} ${o.site}`);
       const f = fakeJira({
-        'GET /issue/ABC-12': { status: 200, body: jiraIssueBody({ key: KEY, summary: 'Show TB', description: desc, labels }) },
+        'GET /issue/ABC-12': { status: 200, body: jiraIssueBody({ key: KEY, summary: 'Show TB', description: desc, labels, ...(extra.links ? { links: extra.links } : {}) }) },
         'GET /issue/ABC-12/comment': { status: 200, body: { comments: [] } },
+        ...(extra.children ? { 'GET /search/jql': { status: 200, body: { issues: extra.children } } } : {}),
       });
       return jiraClient({ ...o, fetch: async (u, i) => (calls.push(`${i.method} ${u}`), f.fetch(u, i)), sleep: async () => undefined });
     },
@@ -1533,6 +1534,23 @@ env > "$DIR/agent-env"`;
     expect(agentEnv).not.toMatch(/^JIRA_EMAIL=/m);
     expect(s.remoteFile(`factory/${KEY}`, `factory-evidence/${KEY}/ticket.md`)).toContain('Snapshot of Jira ticket ABC-12');
   }, 60_000);
+
+  it('a blocked ticket, or one with open child tickets, stops on the terminal before any agent; nothing goes to Jira', async () => {
+    const env = { JIRA_EMAIL: 'me@acme.example', JIRA_API_TOKEN: 't' };
+    const s = scenario('jira-blocked', DRAFT_JIRA, { yaml: JIRA_YAML });
+    const calls: string[] = [];
+    const r = await run(s, { changeId: KEY, env: { ...s.env, ...env } }, fakeGh(), jiraDeps(['factory'], calls, { links: [{ type: 'Blocks', key: 'ABC-11', category: 'new' }], children: [] }));
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('Factory stopped: ticket ABC-12 is blocked by ABC-11, not done yet.');
+    expect(r.err).toContain('Nothing was run.');
+    expect(s.ran()).toBe(false);
+    expect(calls.every((c) => !c.startsWith('POST'))).toBe(true);
+    const p = scenario('jira-parts', DRAFT_JIRA, { yaml: JIRA_YAML });
+    const rp = await run(p, { changeId: KEY, env: { ...p.env, ...env } }, fakeGh(), jiraDeps(['factory'], [], { children: [{ key: 'ABC-30', fields: { summary: 'a', status: { statusCategory: { key: 'new' } }, project: { key: 'ABC' } } }] }));
+    expect(rp.code).not.toBe(0);
+    expect(rp.err).toContain('has 1 open child ticket');
+    expect(p.ran()).toBe(false);
+  }, 120_000);
 
   it('a ticket without the factory label stops before any agent', async () => {
     const s = scenario('jira-unmarked', DRAFT_JIRA, { yaml: JIRA_YAML });

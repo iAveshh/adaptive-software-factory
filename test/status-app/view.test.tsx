@@ -338,6 +338,21 @@ describe('status view', () => {
     expect(q('[data-fallback]').length).toBe(0);
   });
 
+  it('a Jira change shows its key and opens its Jira page; a cloudId-only key is text; other hosts are refused', async () => {
+    const bridge = await start({ screen: 'change', data: { screen: 'change', change: change(16, { id: 'ABC-12', ticket: { key: 'ABC-12', url: 'https://acme.atlassian.net/browse/ABC-12' } }), cursor: null }, cursor: null });
+    expect(q('[data-action="ticket"]')[0]?.textContent).toBe('Open ABC-12');
+    await click('[data-action="ticket"]');
+    expect(bridge.openLink).toHaveBeenCalledWith('https://acme.atlassian.net/browse/ABC-12');
+    expect(q('[data-fallback]').length).toBe(0);
+    await start({ screen: 'change', data: { screen: 'change', change: change(16, { id: 'ABC-12', ticket: { key: 'ABC-12', url: null } }), cursor: null }, cursor: null });
+    expect(q('[data-action="ticket"]')).toHaveLength(0);
+    expect(q('[data-ticket]')[0]?.textContent).toBe('ABC-12');
+    const evil = await start({ screen: 'change', data: { screen: 'change', change: change(16, { ticket: { key: 'ABC-12', url: 'https://acme.atlassian.net.evil.example/browse/ABC-12' } }), cursor: null }, cursor: null });
+    await click('[data-action="ticket"]');
+    expect(evil.openLink).not.toHaveBeenCalled();
+    expect(q('[data-fallback]')[0]?.textContent).toContain('evil.example');
+  });
+
   it('Open PR calls openLink; on refusal shows the link as text', async () => {
     const bridge = await start({ screen: 'change', data: { screen: 'change', change: change(16), cursor: null }, cursor: null });
     bridge.openLink.mockResolvedValue(false);
