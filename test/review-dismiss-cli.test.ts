@@ -22,9 +22,10 @@ class Gh {
   posted: string[] = [];
   reads = 0;
   failPost = false;
+  failRead = false;
   constructor(public comments: IssueComment[]) {}
-  async permission(l: string): Promise<string | null> { return ({ alice: 'write', bob: 'read' } as Record<string, string>)[l] ?? null; }
-  async issueComments(): Promise<IssueComment[]> { this.reads++; return this.comments; }
+  async permissionStrict(l: string): Promise<string | null> { return ({ alice: 'write', bob: 'read' } as Record<string, string>)[l] ?? null; }
+  async issueComments(): Promise<IssueComment[]> { this.reads++; if (this.failRead) throw new Error('HTTP 502'); return this.comments; }
   async postComment(_pr: number, body: string): Promise<number> {
     if (this.failPost) throw new Error('HTTP 502');
     this.posted.push(body);
@@ -110,5 +111,25 @@ describe('factory review answers: /dismiss', () => {
     expect(g.reads).toBe(1);
     expect(readFileSync(path('ai-review.json'), 'utf8')).toBe(before);
     expect(printed()).not.toContain('dismissals:');
+  });
+  it('a failed comment read warns on stderr, writes nothing and still exits 0', async () => {
+    write(rec());
+    const before = readFileSync(path('ai-review.json'), 'utf8');
+    const g = new Gh([c(501, 'alice', '/dismiss h1 false alarm')]);
+    g.failRead = true;
+    expect(await reviewAnswers([...common(), '--pr', '7'], client(g))).toBe(0);
+    expect(readFileSync(path('ai-review.json'), 'utf8')).toBe(before);
+    expect(g.posted).toEqual([]);
+    const err = (process.stderr.write as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((x) => String(x[0])).join('');
+    expect(err).toBe('dismissals could not be read: HTTP 502; the next run reads them again\n');
+    expect(printed().endsWith('no decisions to read\n')).toBe(true);
+    expect(printed()).not.toContain('dismissals');
+  });
+  it('a record without decisions and without a /dismiss comment prints only what it printed before', async () => {
+    write(rec());
+    const g = new Gh([c(500, 'alice', 'hello')]);
+    expect(await reviewAnswers([...common(), '--pr', '7'], client(g))).toBe(0);
+    expect(printed().endsWith('no decisions to read\n')).toBe(true);
+    expect(printed()).not.toContain('dismissals');
   });
 });

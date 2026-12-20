@@ -184,7 +184,8 @@ Refused: `Factory: the \`/dismiss\` of @alice (comment 123) was not applied: <wh
 | the comment was deleted before it was read | nothing | nothing |
 | the comment is edited or deleted after it was recorded | nothing changes | the record keeps the dismissal |
 | a finding from an older round | every finding is carried, so it is in the latest record: dismissed when still open, `closed` otherwise | |
-| the permission lookup fails | reading stops at that comment; the next run reads it again | nothing yet |
+| the permission lookup fails (anything but a 404: a rate limit, a 5xx, no token) | reading stops at that comment; the mark does not move past it; the next run reads it again. The dismiss path uses `permissionStrict`, which reads a 404 of the collaborator-permission API as "no access" (`ignored`) and throws on every other failure; `permission` keeps its fail-closed `null` for its other callers | nothing yet |
+| the comments cannot be read (no token, rate limit, 5xx) | `review answers` writes `dismissals could not be read: <reason>; the next run reads them again` to stderr, writes nothing, does not move the mark and exits 0, so a failed read never fails the run of a change that does not use `/dismiss` | nothing yet |
 | no review record yet | nothing is read; the comment is handled once a record exists (then `unknown` or `older`) | |
 
 The record is written first, then the answers are posted. An answer that cannot be posted is a warning; the dismissal stands.
@@ -257,12 +258,17 @@ A later report can count from the records alone: findings with `closedBy: 'dismi
 - `criteria-unmet` can open after a dismissal and then stays open; the override label is the way past (S4, decision 4).
 - A `/dismiss` in a review thread is not read (S1). In a decision's thread it is also not taken as the answer.
 - A person can dismiss a finding on a change they ran themselves, as with the override label today ("a second code owner" in the handoff; decision 6).
-- The rule "unedited" rests on `updated_at` equal to `created_at` for an unedited issue comment. Not yet seen on real GitHub; if GitHub differs, every `/dismiss` is refused as edited (fail closed). A free check on the trial repository is planned before merge (plan, Task 8): an unedited comment keeps `updated_at` equal to `created_at`, an edit changes it, a reaction does not. If `updated_at` drifts, the rule changes to GraphQL `IssueComment.lastEditedAt == null`.
-- Whether the job token can edit a person's comment was not tried; the same check tries it. The rule is kept either way.
+- The rule "unedited" rests on `updated_at` equal to `created_at` for an unedited issue comment. Seen on the trial repository on 2026-12-20 (a test comment on closed PR 71, then deleted): an unedited comment has `updated_at` equal to `created_at`, a reaction does not change it, editing the body does, and the list endpoint shows the same values. If GitHub ever differs, every `/dismiss` is refused as edited (fail closed), and the rule changes to GraphQL `IssueComment.lastEditedAt == null`.
+- Not checked: whether the job token can edit a person's comment (it needs a workflow job; it stays with the edited-comment follow-up for `/decide`). The rule is kept either way.
 - The "unedited" rule holds for `/dismiss` only. `/decide` answers and the text of `/factory fix` and `/factory revise` are still read from comments without it (decision 5; Follow-ups).
 - When a comment is deleted after it was recorded, the pull request no longer shows it. The proof is the record in the trusted commit.
 - At most 20 `/dismiss` comments that need a permission lookup are handled per read; the rest wait for the next read. Bot comments do not count (S3).
 - In local mode a pushed forged record is trusted (LO1, unchanged).
+- A `/dismiss` comment by a bot or by a person without write access still moves the read mark, so the next loop iteration makes one trusted commit and one `review post` with nothing changed (accepted follow-up, not fixed now).
+- Answers are posted before the record is persisted, so if persisting fails the same answers can be posted twice (accepted follow-up, not fixed now).
+- In a local-run change, a `/dismiss` comment from an org member or collaborator without write access starts a full loop run (no agent runs; noise only) (accepted follow-up, not fixed now).
+- In a local run, if the local agent can use the member's own gh login, it could post `/dismiss` as that member (the same class as the documented same-user limit of local runs) (accepted follow-up, not fixed now).
+- A dismissed finding that has only a body entry (no thread) gets no thread note: it shows in the factory's answer comment and in the next round's review body (accepted follow-up, not fixed now).
 
 ## Follow-ups (decided, not in this round)
 

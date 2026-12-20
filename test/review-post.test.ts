@@ -36,6 +36,7 @@ class FakePr implements ReviewClient {
   private nextId = 100;
 
   async permission(login: string): Promise<string | null> { return this.roles[login] ?? null; }
+  async permissionStrict(login: string): Promise<string | null> { return this.permission(login); }
   async postComment(_pr: number, body: string): Promise<number> {
     const id = this.nextId++;
     this.issue.push({ id, login: BOT, at: '2026-12-16T12:00:00Z', body });

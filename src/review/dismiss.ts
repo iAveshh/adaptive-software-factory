@@ -61,7 +61,7 @@ const plainUrl = (u: string | undefined): string | undefined => (u !== undefined
  * Reads the `/dismiss` comments above `rec.dismissReadTo`, in id order, and applies those of people with write access.
  * Bots and logins that are not plain logins are passed over for free; a failed permission lookup stops the read.
  */
-export async function readDismissals(gh: Pick<ReviewClient, 'issueComments' | 'permission'>, pr: number, rec: ReviewRecord, secrets: string[] = []):
+export async function readDismissals(gh: Pick<ReviewClient, 'issueComments' | 'permissionStrict'>, pr: number, rec: ReviewRecord, secrets: string[] = []):
   Promise<{ rec: ReviewRecord; outcomes: DismissOutcome[] }> {
   const mark = rec.dismissReadTo ?? 0;
   const comments = (await gh.issueComments(pr))
@@ -81,7 +81,7 @@ export async function readDismissals(gh: Pick<ReviewClient, 'issueComments' | 'p
     if (counted >= DISMISS_MAX_PER_READ) break;
     counted++;
     if (!roles.has(c.login)) {
-      try { roles.set(c.login, await gh.permission(c.login)); } catch { counted--; break; }
+      try { roles.set(c.login, await gh.permissionStrict(c.login)); } catch { counted--; break; }
     }
     const role = roles.get(c.login) ?? null;
     if (role === null || !APPROVER_ROLES.has(role)) { out('ignored'); continue; }

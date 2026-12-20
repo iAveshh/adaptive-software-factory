@@ -311,7 +311,14 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
   // A corrupt posted record stops here, before the pull request is read.
   posted(folder);
   const secrets = secretValuesFrom();
-  const read = await readDismissals(api(), pr, rec, secrets);
+  let read: Awaited<ReturnType<typeof readDismissals>>;
+  try {
+    read = await readDismissals(api(), pr, rec, secrets);
+  } catch (e) {
+    const why = scrubSecrets((e as Error).message).split('\n')[0]!.slice(0, 200);
+    process.stderr.write(`dismissals could not be read: ${why}; the next run reads them again\n`);
+    return 0;
+  }
   if (read.outcomes.length === 0) return 0;
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(read.rec, null, 2), secrets);
   const log = postedLog(folder);

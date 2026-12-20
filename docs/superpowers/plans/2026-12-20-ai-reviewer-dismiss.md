@@ -1207,7 +1207,7 @@ git commit -m "Status app and local runs: a dismissed finding is shown as dismis
 
 - [x] **Step 8: The two older designs.** In the hardening design: under D2 "Known effect", say that `/dismiss` now exists and link the new design; in "Not in this batch" mark the `/dismiss` row as built; in D5 add `dismissed` to the `closedBy` values. In the 2026-12-16 design: one paragraph in "Amendments 2026-12-20" with a link.
 
-- [ ] **Step 9: The trial-repository check (free: no agent run). To be done before merge, by the main session, not by an implementer.** It checks the two things the "unedited" rule rests on. On the trial repository, with `gh api` on the issue comments of any pull request:
+- [x] **Step 9: The trial-repository check (free: no agent run).** Run on 2026-12-20 on the trial repository (a test comment on closed PR 71, then deleted). Seen: rows 1 to 3 as expected (an unedited issue comment has `updated_at` equal to `created_at`; a reaction does not change `updated_at`; editing the body does; the list endpoint shows the same values). Not checked: row 4 (whether the job token can edit a person's comment; it needs a workflow job, and stays with the edited-comment follow-up for `/decide`). The text below is the original instruction. It checks the two things the "unedited" rule rests on. On the trial repository, with `gh api` on the issue comments of any pull request:
 
 | # | Do | Expected | If not |
 |---|---|---|---|

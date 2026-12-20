@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { IssueComment } from '../src/github/client.js';
+import { GhCliClient, type CommandRunner, type IssueComment } from '../src/github/client.js';
 import type { Dismissal, Finding } from '../src/review/findings.js';
 import type { ReviewRecord } from '../src/review/records.js';
 import {
@@ -23,7 +23,7 @@ const gh = (comments: IssueComment[], roles: Record<string, string | Error> = { 
   return {
     lookups,
     issueComments: async (): Promise<IssueComment[]> => comments,
-    permission: async (l: string): Promise<string | null> => {
+    permissionStrict: async (l: string): Promise<string | null> => {
       lookups.push(l);
       const r = roles[l];
       if (r instanceof Error) throw r;
@@ -260,5 +260,30 @@ describe('dismissReply (S6)', () => {
   });
   it('says nothing to an ignored author', () => {
     expect(dismissReply({ comment: 501, login: 'bob', result: 'ignored' }, r)).toBeNull();
+  });
+});
+
+describe('readDismissals with the real GhCliClient (S6)', () => {
+  const results = (o: { outcomes: DismissOutcome[] }): [number, string, string | undefined][] => o.outcomes.map((x) => [x.comment, x.result, x.id]);
+  const page = [{ id: 501, body: '/dismiss h1 false alarm', user: { login: 'carol', type: 'User' }, created_at: '2026-12-20T10:00:00Z', updated_at: '2026-12-20T10:00:00Z', html_url: 'https://github.com/o/r/pull/7#issuecomment-501' }];
+  const runner = (perm: { stdout: string; exitCode: number }): CommandRunner => async (_cmd, args) =>
+    args.some((a) => a.endsWith('/permission')) ? perm : { stdout: JSON.stringify([page]), exitCode: 0 };
+  const WRITE = { stdout: JSON.stringify({ permission: 'write', role_name: 'write' }), exitCode: 0 };
+
+  it('a lookup that fails (not a 404) does not use up the comment; the next read dismisses it', async () => {
+    const before = rec();
+    const bad = await readDismissals(new GhCliClient(runner({ stdout: '{"message":"Server Error","status":"502"}', exitCode: 1 }), 'o/r'), 7, before);
+    expect(bad.outcomes).toEqual([]);
+    expect(bad.rec).toBe(before);
+    expect(bad.rec.dismissReadTo).toBeUndefined();
+    const good = await readDismissals(new GhCliClient(runner(WRITE), 'o/r'), 7, bad.rec);
+    expect(results(good)).toEqual([[501, 'dismissed', 'h1']]);
+    expect(good.rec.dismissReadTo).toBe(501);
+  });
+  it('a 404 means no access: the comment is ignored and the mark moves', async () => {
+    const out = await readDismissals(new GhCliClient(runner({ stdout: '{"message":"Not Found","status":"404"}', exitCode: 1 }), 'o/r'), 7, rec());
+    expect(results(out)).toEqual([[501, 'ignored', undefined]]);
+    expect(out.rec.dismissReadTo).toBe(501);
+    expect(out.rec.findings[0]!.status).toBe('open');
   });
 });

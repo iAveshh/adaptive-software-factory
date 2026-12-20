@@ -126,6 +126,8 @@ export interface ReviewSubmission {
  */
 export interface ReviewClient {
   permission(login: string): Promise<string | null>;
+  /** Like `permission`, but null only means "this login has no access" (a 404); any other failure throws. */
+  permissionStrict(login: string): Promise<string | null>;
   /** Posts an issue comment on the pull request; resolves to its id. */
   postComment(pr: number, body: string): Promise<number>;
   issueComments(pr: number): Promise<IssueComment[]>;
@@ -283,6 +285,24 @@ export class GhCliClient implements LocalGithubClient, ReviewClient, TicketClien
     } catch {
       return null;
     }
+  }
+
+  /**
+   * The role of a login, null when the login has no access (REST 404 or a login that is not a plain login). Any other
+   * failure throws, so the caller can tell "no access" from "the lookup failed". gh api writes the error body to stdout
+   * (stderr is dropped by the runner), so 404 is read from its JSON status.
+   */
+  async permissionStrict(login: string): Promise<string | null> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) return null;
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/collaborators/${login}/permission`]);
+    if (exitCode !== 0) {
+      if (isNotFound(stdout)) return null;
+      throw new Error('the permission lookup failed');
+    }
+    let o: { permission?: unknown; role_name?: unknown } | null;
+    try { o = JSON.parse(stdout) as typeof o; } catch { throw new Error('the permission lookup gave an unreadable answer'); }
+    const role = typeof o?.role_name === 'string' && o.role_name !== '' ? o.role_name : o?.permission;
+    return typeof role === 'string' ? role.toLowerCase() : null;
   }
 
   private async restReviews(pr: number): Promise<RestReview[]> {
