@@ -41,6 +41,8 @@ export interface ReviewRecord {
   dropped?: number;
   /** The checked verdict per acceptance criterion of this round (computed by trusted code). */
   criteria?: CriterionVerdict[];
+  /** The highest id of a `/dismiss` comment already handled (set by trusted code). */
+  dismissReadTo?: number;
 }
 
 export type Replies = Record<string, { text: string; at: string }>;
@@ -62,7 +64,10 @@ const findingSchema = z.object({
   outside: z.literal(true).optional(),
   raisedRound: z.number().int().positive().optional(),
   closedRound: z.number().int().positive().optional(),
-  closedBy: z.enum(['fix', 'reply', 'left-change', 'trusted']).optional(),
+  closedBy: z.enum(['fix', 'reply', 'left-change', 'trusted', 'dismissed']).optional(),
+  dismissed: z.object({
+    login: z.string(), at: z.string(), reason: z.string(), comment: z.number().int().positive(), url: z.string().optional(),
+  }).optional(),
 });
 const countsSchema = z.object({ high: z.number(), medium: z.number(), low: z.number(), decision: z.number() });
 const recordSchema = z.object({
@@ -88,6 +93,7 @@ const recordSchema = z.object({
   criteria: z.array(z.object({
     criterion: z.number().int().positive(), verdict: z.enum(['met', 'not-met', 'unverified']), evidence: z.string(),
   })).optional(),
+  dismissReadTo: z.number().int().positive().optional(),
 });
 
 function readJson(path: string): unknown {
@@ -275,5 +281,6 @@ export function nextRecord(prev: ReviewRecord | null, input: {
     history: [...(prev?.history ?? []), entry],
     ...(input.dropped !== undefined && input.dropped > 0 ? { dropped: input.dropped } : {}),
     ...(input.criteria !== undefined ? { criteria: input.criteria } : {}),
+    ...(prev?.dismissReadTo !== undefined ? { dismissReadTo: prev.dismissReadTo } : {}),
   };
 }
