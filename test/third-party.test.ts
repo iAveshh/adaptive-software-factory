@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ThirdPartyEntry } from '../src/config/schema.js';
 import { freshFixture, freshRegistry } from './helpers/fresh-fixture.js';
 import { checkRegistry, loadRegistry } from '../src/third-party/registry.js';
+import { loadPack } from '../src/env/packs.js';
 import { CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
@@ -62,6 +63,25 @@ describe('checkRegistry', () => {
   });
 });
 
+describe('image entries', () => {
+  it('an image entry is pinned by digest', () => {
+    const today = NOW.toISOString().slice(0, 10);
+    const img = (version: string) => e({ name: 'image:postgres', version, license: 'PostgreSQL', reviewedAt: today, source: 'https://hub.docker.com/_/postgres' });
+    expect(problems(img(`sha256:${'a'.repeat(64)}`))).toEqual([]);
+    expect(problems(img('16.4')).join()).toMatch(/image entries are pinned by digest \(sha256:<64 hex>\)/);
+  });
+  it('every image in core/packs is in third-party.json', () => {
+    const entries = loadRegistry(resolve('third-party.json'));
+    for (const id of ['azurite']) {
+      for (const u of loadPack(`core/packs/${id}`).units) {
+        const [repo] = u.image.split('@')[0]!.split(/:(?=[^/]*$)/);
+        const digest = u.image.split('@')[1]!;
+        expect(entries.some((x) => x.name === `image:${repo}` && x.version === digest), u.image).toBe(true);
+      }
+    }
+  });
+});
+
 describe('committed third-party.json', () => {
   const file = resolve('third-party.json');
   const entries = loadRegistry(file);
@@ -69,9 +89,9 @@ describe('committed third-party.json', () => {
     const newest = Math.max(...entries.map((x) => Date.parse(x.reviewedAt)));
     expect(checkRegistry(entries, new Date(newest + 100 * 86400000)).problems).toEqual([]);
   });
-  // The day the Claude Code terms were reviewed (the newest reviewedAt in the registry).
-  it('passes with an injected now of 2026-12-19', () => {
-    expect(checkRegistry(entries, new Date('2026-12-19T00:00:00Z'))).toEqual({ ok: true, problems: [] });
+  // The day of the newest review in the registry (the Azurite image, 2026-12-20).
+  it('passes with an injected now of 2026-12-20', () => {
+    expect(checkRegistry(entries, new Date('2026-12-20T00:00:00Z'))).toEqual({ ok: true, problems: [] });
   });
   it('the Claude Code entry is the version the workflow installs, under Anthropic\'s terms', () => {
     const cc = entries.filter((x) => x.name === '@anthropic-ai/claude-code');

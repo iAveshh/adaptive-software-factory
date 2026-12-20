@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NAME_RE, PACK_REF_RE, RESERVED_RESOURCE_NAMES } from './names.js';
+import { IMAGE_RE, NAME_RE, PACK_REF_RE, RESERVED_RESOURCE_NAMES } from './names.js';
 
 /** Text that reaches the workflow YAML: no Actions expression, no control character, at most `max` characters. */
 export function safeText(max = 500): z.ZodString {
@@ -56,3 +56,62 @@ export const environmentsSchema: z.ZodType<EnvironmentsConfig> = z
       }
     }
   }) as unknown as z.ZodType<EnvironmentsConfig>;
+
+// ---- pack.yaml (local level) ----
+
+const SEMVER = /^\d+\.\d+\.\d+$/;
+const HEALTH_RE = /^[A-Za-z0-9 _./:=@%+,-]{1,200}$/;
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+/** Fields of the later levels, refused for now with a message (design: "Packs"). */
+const LATER_PACK_KEYS = ['up', 'down', 'sweep', 'check', 'describe', 'identity', 'hosts', 'tools', 'expiry', 'marking', 'cost', 'runsPullRequestCode'];
+
+const packUnit = z
+  .strictObject({
+    name: z.string().regex(NAME_RE),
+    when: z.string().regex(NAME_RE).optional(),
+    image: z.string().regex(IMAGE_RE, 'must be pinned by digest (name[:tag]@sha256:<64 hex>)'),
+    start: z.enum(['service', 'step']),
+    command: z.array(safeText(200)).min(1).optional(),
+    ports: z.array(z.number().int().min(1).max(65535)).min(1),
+    env: z.record(z.string().regex(ENV_NAME_RE), safeText()).default({}),
+    health: z.string().regex(HEALTH_RE, 'must match /^[A-Za-z0-9 _./:=@%+,-]{1,200}$/').optional(),
+  })
+  .superRefine((u, ctx) => {
+    if (u.start === 'step' && u.command === undefined) ctx.addIssue({ code: 'custom', path: ['command'], message: 'a step unit needs command' });
+    if (u.start === 'service' && u.command !== undefined) ctx.addIssue({ code: 'custom', path: ['command'], message: 'a service unit cannot have command (GitHub service containers run the image as it is)' });
+  });
+
+const packInput = z.strictObject({
+  type: z.enum(['string', 'int', 'list', 'map']),
+  pattern: safeText(200).optional(),
+  default: inputValue.optional(),
+  env: z.string().regex(ENV_NAME_RE).optional(),
+});
+
+export const packSchema = z
+  .looseObject({
+    id: z.string().regex(NAME_RE),
+    version: z.string().regex(SEMVER, 'must be an exact version X.Y.Z'),
+    levels: z.array(z.literal('local')).min(1),
+    generic: z.boolean().optional(),
+    units: z.array(packUnit).default([]),
+    inputs: z.record(z.string().regex(NAME_RE), packInput).default({}),
+    outputs: z.record(z.string().regex(NAME_RE), safeText(2000)).default({}),
+  })
+  .superRefine((p, ctx) => {
+    const known = ['id', 'version', 'levels', 'generic', 'units', 'inputs', 'outputs'];
+    for (const key of Object.keys(p)) {
+      if (known.includes(key)) continue;
+      ctx.addIssue({
+        code: 'custom',
+        path: [key],
+        message: LATER_PACK_KEYS.includes(key) ? `${key} is not supported yet (local packs are data only)` : `${key} is not a known key`,
+      });
+    }
+    const names = p.units.map((u) => u.name);
+    names.forEach((n, i) => {
+      if (names.indexOf(n) !== i) ctx.addIssue({ code: 'custom', path: ['units', i, 'name'], message: `unit ${n} is listed twice` });
+    });
+  });
+
+export type PackFile = z.infer<typeof packSchema>;

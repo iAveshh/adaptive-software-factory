@@ -14,5 +14,6 @@
   { "name": "@anthropic-ai/claude-code", "version": "2.1.319", "license": "LicenseRef-Anthropic-Commercial-Terms", "reviewedAt": "2026-12-19", "source": "https://github.com/anthropics/claude-code/blob/main/LICENSE.md" },
   { "name": "actions/checkout", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/checkout" },
   { "name": "actions/setup-node", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/setup-node" },
-  { "name": "actions/upload-artifact", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/upload-artifact" }
+  { "name": "actions/upload-artifact", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/upload-artifact" },
+  { "name": "image:mcr.microsoft.com/azure-storage/azurite", "version": "sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec", "license": "MIT", "reviewedAt": "2026-12-20", "source": "https://github.com/Azure/Azurite/blob/main/LICENSE" }
 ]

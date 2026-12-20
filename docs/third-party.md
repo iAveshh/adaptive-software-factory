@@ -58,6 +58,19 @@ What Anthropic's [legal and compliance page](https://code.claude.com/docs/en/leg
 
 Conclusion: running the unchanged npm package in an install is permitted under Anthropic's terms when the repository owner's own credential pays (`docs/onboarding.md`, "Claude Code terms"). Re-read the page at each re-review: these terms change.
 
+## Images
+
+Container images (local resources, step E1 of the cloud-environments design) are pinned by digest, not by version: a tag can move, a digest cannot.
+
+- Entry form: `name: image:<repository>` (for example `image:mcr.microsoft.com/azure-storage/azurite`) and `version: sha256:<64 hex>`, the digest of the multi-arch index. The licence, `reviewedAt` (same 180-day rule), and an https `source` apply as for any entry. `checkRegistry` refuses an `image:` entry whose version is not a digest.
+- The images of the catalog packs (`core/packs/*/pack.yaml`) are reviewed in the factory's `third-party.json`; a test checks that each has an entry.
+- An image a client names in `factory.yaml` (a `container` resource, a client pack) needs an entry in that client's `thirdParty`.
+- Digests are read from the registry (a `HEAD` on the manifest with the OCI index and Docker manifest-list `Accept` types, header `Docker-Content-Digest`), never written from memory.
+
+### Azurite 3.38.0 (reviewed 2026-12-20)
+
+Image `mcr.microsoft.com/azure-storage/azurite:3.38.0`, index digest `sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec` (read from `mcr.microsoft.com` on 2026-12-20; the digest equals the sha256 of the index manifest body). Licence: the `LICENSE` file of github.com/Azure/Azurite (main, read 2026-12-20) is "Copyright (c) Microsoft Corporation. MIT License" with the standard MIT permission text. Recorded as `MIT`. The licence of the image's own contents (the Node.js base layers) was not read separately; the image runs only as a test stand-in and is never redistributed by the factory.
+
 ## Considered, not installed
 
 Reference-only; if used they are vendored after review (design spec section 6, skill selection; governance is section 9), never installed from a marketplace.
