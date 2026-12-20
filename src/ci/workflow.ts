@@ -1,5 +1,5 @@
 import { stringify } from 'yaml';
-import { hasCiAgent, JIRA_SECRET, type FactoryConfig } from '../config/schema.js';
+import { ciReviewerHarness, hasCiAgent, JIRA_SECRET, type FactoryConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
@@ -80,7 +80,7 @@ const hasDispatch = (config: FactoryConfig): boolean => config.aiReview.enabled 
 function aiRender(config: FactoryConfig): AiReviewRender | null {
   const r = config.aiReview;
   if (!r.enabled) return null;
-  const harness = config.agents[0]?.harness ?? config.localHarnesses[0] ?? 'claude-code';
+  const harness = ciReviewerHarness(config) ?? 'claude-code';
   return { harness, e2eStart: r.e2e?.start !== undefined, e2eCommand: r.e2e?.command !== undefined, ...(jiraTicketsKey(config) === undefined ? {} : { jiraStart: true }) };
 }
 const aiBrowser = (config: FactoryConfig): boolean => config.aiReview.enabled && config.aiReview.e2e?.use.includes('browser') === true;

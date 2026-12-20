@@ -1,6 +1,6 @@
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
-import type { FactoryConfig, Harness } from '../config/schema.js';
+import { reviewerHarnesses, type FactoryConfig } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
 import { REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
 import { spawnRunner } from './runner.js';
@@ -28,10 +28,7 @@ export function aiReviewProblems(cfg: FactoryConfig): string[] {
   const out: string[] = [];
   // The reviewer runs on the CI agent's harness and on each local harness: every one must be able to hold the reviewer
   // to its allowance (REVIEWER_HARNESSES), whatever aiReview.e2e allows.
-  const harnesses = new Set<Harness>(cfg.localHarnesses);
-  if (cfg.harness !== undefined) harnesses.add(cfg.harness);
-  for (const a of cfg.agents ?? []) harnesses.add(a.harness);
-  for (const h of harnesses) {
+  for (const h of reviewerHarnesses(cfg)) {
     if (!reviewerCanLimitHttp(h)) out.push(`aiReview.enabled: the AI reviewer needs a harness that can hold it to its allowance (${REVIEWER_HARNESSES.join(', ')}); ${h} cannot`);
   }
   r.rules.forEach((rule, i) => {

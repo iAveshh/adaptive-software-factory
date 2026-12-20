@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GOOD_PR, GOOD_SPEC, jiraSpec } from './helpers/docs.js';
+import { withoutAiOff } from './helpers/fresh-fixture.js';
 
 const CLI = resolve('src/cli.ts');
 const FIXTURE = resolve('test/fixtures/factory.valid.yaml');
@@ -305,7 +306,7 @@ describe('ai review facts', () => {
   const OLD = 'b'.repeat(64);
   const SHA = 'c'.repeat(40);
   const AT = '2026-01-03T00:00:00.000Z';
-  const enable = () => writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8') + 'aiReview:\n  enabled: true\n');
+  const enable = () => writeFileSync(join(dir, 'factory.yaml'), withoutAiOff(readFileSync(FIXTURE, 'utf8')) + 'aiReview:\n  enabled: true\n');
   type F = { id: string; severity: string; file: string; title: string; body: string; status: string };
   const finding = (id: string, severity: string, status = 'open'): F => ({ id, severity, file: 'src/a.ts', title: `t-${id}`, body: 'b', status });
   const round = (n: number, codeSig: string, open: string[], serious: string[]) =>

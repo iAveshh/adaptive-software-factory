@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { installDeps, runCheck, startApp, stopApp, type AppSpawn, type FetchFn } from '../src/review/e2e.js';
 import { alive } from './helpers/process.js';
+import { withoutAiOff } from './helpers/fresh-fixture.js';
 
 let dir: string;
 beforeEach(() => {
@@ -183,7 +184,7 @@ describe('factory review e2e (CLI)', () => {
     const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), CLI, 'review', 'e2e', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, CI: '' } });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
-  const yaml = (e2e: string) => writeFileSync(join(dir, 'factory.yaml'), `${readFileSync(FIXTURE, 'utf8')}aiReview:\n  enabled: true\n  e2e:\n${e2e}`);
+  const yaml = (e2e: string) => writeFileSync(join(dir, 'factory.yaml'), `${withoutAiOff(readFileSync(FIXTURE, 'utf8'))}aiReview:\n  enabled: true\n  e2e:\n${e2e}`);
 
   it('start: an app that is not ready in time leaves the one high finding and no pid (exit 0)', () => {
     yaml('    start: "sleep 30"\n    ready: "http://127.0.0.1:1/"\n    readyTimeoutSeconds: 1\n');

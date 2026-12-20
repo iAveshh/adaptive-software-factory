@@ -171,15 +171,15 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 
 Then validate: `node .factory/factory.mjs validate-config` (run in the client repo; prints `ok`).
 
-## AI review (optional)
+## AI review (on by default with Claude Code; switch off with `aiReview.enabled: false`)
 
-The AI reviewer reads each change against its spec and plan, checks it end to end, comments on the pull request and loops with the builder until it is green. A person then reviews once. It is off by default. Turn it on in `factory.yaml`, then re-run the install: the workflow changes.
+The AI reviewer reads each change against its spec and plan, checks it end to end, comments on the pull request and loops with the builder until it is green. A person then reviews once. It is on by default when every harness it would run on (the CI agent and each local harness) is Claude Code, and off otherwise. A new install writes `aiReview.enabled` into `factory.yaml` (`true` for Claude Code, `false` for Copilot). To change it, set `aiReview.enabled` in `factory.yaml`, then re-run the install: the workflow changes.
 
-It runs only on Claude Code. `validate-config` refuses `aiReview.enabled: true` when the CI agent or a local harness is Copilot (it cannot deny reads of `/proc`). OpenCode support was removed (2026-12-16).
+It runs only on Claude Code. `validate-config` refuses `aiReview.enabled: true` when the CI agent or a local harness is Copilot (it cannot deny reads of `/proc`). Without the key, a Copilot config gets `false`, so it passes. Without the key, adding `copilot` to `localHarnesses` of a Claude Code config also turns the reviewer off (the install warns and names the harness); a change in the middle of an AI review then goes on without it. Set `aiReview.enabled` to make the choice yourself. OpenCode support was removed (2026-12-16).
 
 Fields:
 
-- `enabled`: `true` to turn it on.
+- `enabled`: `true` or `false`. Absent: `true` when every harness the reviewer would run on is Claude Code, else `false`.
 - `depth`: `balanced` (one reviewer pass per round, the default) or `thorough` (two passes, merged).
 - `model`: the reviewer's model; default is the agent entry's.
 - `e2e.start`: the command that starts the app. The app must stay in the foreground; a command that backgrounds the app and exits is not supported.
@@ -416,6 +416,14 @@ CI never rewinds a local change, because every commit on its branch is a person'
 The deploy job deploys the PR branch to the environment named in `deploy.environment` (staging or sandbox semantics). A post-merge production deployment flow is out of scope for Phase 1; do not point `deploy.environment` at production.
 
 ## Updating
+
+**Updating across 2026-12-19 (AI reviewer on by default):** after updating, the AI reviewer is on for a Claude Code install unless `factory.yaml` sets `aiReview.enabled: false`. The re-install then renders it into the workflow. It adds agent runs (cost) per change, a `workflow_dispatch` trigger and the restart job. A config with Copilot as the CI agent or a local harness stays off.
+
+Changes in flight when you update a Claude Code install whose `factory.yaml` has no `aiReview.enabled`:
+
+- The commands fingerprint changes even though you did not edit `factory.yaml`. A run that still uses the old workflow with the new CLI stops at the commands check (it fails closed). A change stopped this way goes on after the re-install when its branch is updated or a person comments `/factory`, as the stop comment says. So before you update: let runs finish, approve or cancel waiting deploys, then re-install (as in the "one queue per change" note below).
+- With the new workflow, a change that is verified but not yet deployed gets `ai-review` next. A high-tier review approval or a `factory:deploy-approved` label given before then counts only after the green AI review record, so people may need to approve again.
+- To keep the reviewer off, set `aiReview.enabled: false` in `factory.yaml` before you re-install.
 
 **Updating across 2026-12-19 (one queue per change):** before you merge the new workflow, let the factory runs that are going finish, and approve or cancel deploys that wait for an environment approval. A run of the old workflow and one of the new do not wait for each other.
 

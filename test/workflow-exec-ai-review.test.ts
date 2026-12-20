@@ -7,6 +7,7 @@ import { factoryConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
 import { renderWorkflow } from '../src/ci/workflow.js';
 import { useWorkflowExecBundle, FACTORY_YAML, OK_CLAUDE, bad, bundle, comment, logOf, records, remoteRef, scenario, sh, wfAi } from './helpers/workflow-exec.js';
+import { withoutAiOff } from './helpers/fresh-fixture.js';
 import type { Obj, Scn } from './helpers/workflow-exec.js';
 
 useWorkflowExecBundle();
@@ -195,7 +196,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const e2eConfig = factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api'] } } });
       const wfE2e = parse(renderWorkflow(e2eConfig, getAdapter('claude-code'))) as Obj;
       const probe = REVIEWER + '; printf "%s\\n" "$2" | grep -o "Review facts:.*" >> "$LOG"';
-      const s = scenario('ai-rewrite', 'fake', probe, { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'facts' }, { preBranch: true, wf: wfE2e, yaml: (y) => y + "aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: [api] } }\n" });
+      const s = scenario('ai-rewrite', 'fake', probe, { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'facts' }, { preBranch: true, wf: wfE2e, yaml: (y) => withoutAiOff(y) + "aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: [api] } }\n" });
       s.env['REWRITE_RD'] = join(s.rt, 'factory-runs', 'review-1');
       const code = s.run('run');
       expect(code).toBe(0);

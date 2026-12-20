@@ -19,6 +19,8 @@ const config = factoryConfigSchema.parse({
   stack: { language: 'ts', testCommand: 'npm test', buildCommand: 'npm run build' },
   codeHost: { kind: 'github', defaultBranch: 'main' },
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
+  // The default scenarios run without the AI reviewer (absent, it would be on for claude-code since 2026-12-19).
+  aiReview: { enabled: false },
 });
 const wf = parse(renderWorkflow(config, getAdapter('claude-code'))) as Obj;
 const stepRunIn = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];

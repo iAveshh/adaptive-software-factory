@@ -98,6 +98,7 @@ Restart the host after you change its config.
 ## Limits
 
 - The card can be up to about 20 seconds behind GitHub.
+- Without `aiReview.enabled` in `factory.yaml`, the card can show the AI reviewer as on or off when the repository's workflow does the other: the default changed on 2026-12-19. It is right once the repository has re-installed and the status app is the same version; setting the key removes the doubt.
 - The median ticket-to-merge time and the waiting share need 3 merged changes in the last 14 days; the merged count and cost always show. The wait at each approval and the extra agent runs need the same 3 merged changes. One approval's median can cover fewer changes, so the number is always shown.
 - The extra agent runs are a lower bound ("at least"): a run that failed or was undone before it left an evidence commit is not seen. A change with no evidence commits, or with 250 or more commits (GitHub lists no more than 250), is not counted.
 - With `deploy.approval: environment`, waits for changes that were closed are not counted.

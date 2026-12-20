@@ -39,6 +39,9 @@ tiers:
         - "docs/**"
 advisor:
   enabled: true
+# The AI reviewer reviews each change after verify (docs/workflow.md, "AI review"); more agent runs per change. false turns it off.
+aiReview:
+  enabled: true
 telemetry:
   optIn: false
 # Registry entries the installer ships (from the factory's third-party.json). Re-review dates

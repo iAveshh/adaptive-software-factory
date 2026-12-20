@@ -337,9 +337,51 @@ describe('aiReview config', () => {
   const withAi = (ai: Obj, mutate?: (o: Obj) => void) =>
     loadConfig(writeVariant((o) => { o.aiReview = ai; mutate?.(o); }));
 
-  it('is off by default', () => {
-    const c = loadConfig(FIXTURE);
-    expect(c.aiReview).toEqual({ enabled: false, depth: 'balanced', rules: [] });
+  it('is on by default where the harness can run the reviewer (owner, 2026-12-19)', () => {
+    const c = loadConfig(writeVariant((o) => { delete o.aiReview; }));
+    expect(c.aiReview).toEqual({ enabled: true, depth: 'balanced', rules: [] });
+  });
+
+  describe('the default when aiReview.enabled is absent', () => {
+    const cc = { harness: 'claude-code', auth: 'anthropic-key' };
+    const cp = { harness: 'copilot', auth: 'copilot-licence', version: '1.2.3' };
+    const enabled = (o: Obj): boolean => factoryConfigSchema.parse({ ...base, ...o }).aiReview.enabled;
+    it.each([
+      ['a claude-code CI agent', { agents: [cc] }, true],
+      ['the legacy harness: claude-code', { harness: 'claude-code' }, true],
+      ['a copilot CI agent', { agents: [cp] }, false],
+      ['the legacy harness: copilot', { harness: 'copilot', harnessVersion: '1.2.3' }, false],
+      ['agents: [] with localHarnesses [claude-code]', { agents: [], localHarnesses: ['claude-code'] }, true],
+      ['agents: [] with localHarnesses [copilot]', { agents: [], localHarnesses: ['copilot'] }, false],
+      ['a claude-code CI agent and a copilot local harness', { agents: [cc], localHarnesses: ['copilot'] }, false],
+      ['a claude-code CI agent and a claude-code local harness', { agents: [cc], localHarnesses: ['claude-code'] }, true],
+      ['an empty aiReview block', { agents: [cc], aiReview: {} }, true],
+    ] as [string, Obj, boolean][])('%s: %s', (_n, o, want) => {
+      expect(enabled(o)).toBe(want);
+    });
+
+    it('is off when no harness could run the reviewer (no agents, no local harnesses)', async () => {
+      const { aiReviewDefault } = await import('../src/config/schema.js');
+      expect(aiReviewDefault({ agents: [], localHarnesses: [] })).toBe(false);
+      // The schema itself refuses that config, so the default never reaches a workflow.
+      expect(parseCfg({ agents: [] }).success).toBe(false);
+    });
+
+    it('an explicit value always wins', async () => {
+      const { validateConfigProblems } = await import('../src/cli/stage.js');
+      expect(enabled({ agents: [cc], aiReview: { enabled: false } })).toBe(false);
+      expect(enabled({ agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } })).toBe(false);
+      const on = factoryConfigSchema.parse({ ...base, agents: [cp], aiReview: { enabled: true } });
+      expect(on.aiReview.enabled).toBe(true);
+      expect(validateConfigProblems(on).join()).toMatch(/aiReview.enabled: .*; copilot cannot/);
+    });
+
+    it('a copilot config without the key passes validate-config', async () => {
+      const { validateConfigProblems } = await import('../src/cli/stage.js');
+      for (const o of [{ agents: [cp] }, { harness: 'copilot', harnessVersion: '1.2.3' }, { agents: [], localHarnesses: ['copilot'] }, { agents: [cc], localHarnesses: ['copilot'] }]) {
+        expect(validateConfigProblems(factoryConfigSchema.parse({ ...base, ...o })), JSON.stringify(o)).toEqual([]);
+      }
+    });
   });
 
   it('parses the full example', () => {

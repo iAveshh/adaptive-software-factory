@@ -66,6 +66,9 @@ deploy:
   environment: staging
   secrets: [DEPLOY_TOKEN]
 ${deployApproval ? `  approval: ${deployApproval}\n` : ''}reviewers: [rev1]
+# These pipelines run without the AI reviewer (absent, it would be on for claude-code since 2026-12-19).
+aiReview:
+  enabled: false
 tiers:
   default: medium
   rules:

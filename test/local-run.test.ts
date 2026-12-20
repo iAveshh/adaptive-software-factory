@@ -12,7 +12,7 @@ import { factoryConfigSchema } from '../src/config/schema.js';
 import { codeSig } from '../src/local/trusted-facts.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { loadConfig } from '../src/config/load.js';
-import { freshFixture } from './helpers/fresh-fixture.js';
+import { freshFixture, withoutAiOff } from './helpers/fresh-fixture.js';
 import { alive } from './helpers/process.js';
 import { jiraClient } from '../src/jira/client.js';
 import { fakeJira, jiraIssueBody } from './helpers/fake-jira.js';
@@ -1183,7 +1183,7 @@ echo '* -text' > "$c/info/attributes"`);
   }, 60_000);
 
   describe('AI review', () => {
-    const AI_YAML = (y: string): string => `${y}aiReview:\n  enabled: true\n  e2e:\n    start: ./serve.sh\n    ready: http://localhost:8787\n`;
+    const AI_YAML = (y: string): string => `${withoutAiOff(y)}aiReview:\n  enabled: true\n  e2e:\n    start: ./serve.sh\n    ready: http://localhost:8787\n`;
     const EV = `factory-evidence/${ID}`;
     /**
      * A medium change whose code passed a trusted verify (CI's persist commit records its CODE SIG), every record in
@@ -1381,7 +1381,7 @@ printf png > factory-work/e2e/review-e2e-1.png`;
     }, 60_000);
 
     it('ai-review: the e2e command runs without an app (its folder is created) and its output reaches the reviewer', async () => {
-      const s = scenario('ai-cmd', `cp factory-work/e2e/command.txt "$DIR/cmd-copy"\n${REVIEWER}`, { yaml: (y) => `${y}aiReview:\n  enabled: true\n  e2e:\n    command: echo checked\n` });
+      const s = scenario('ai-cmd', `cp factory-work/e2e/command.txt "$DIR/cmd-copy"\n${REVIEWER}`, { yaml: (y) => `${withoutAiOff(y)}aiReview:\n  enabled: true\n  e2e:\n    command: echo checked\n` });
       await verifiedBranch(s);
       const calls: string[] = [];
       const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls));
@@ -1529,7 +1529,7 @@ describe('nextStep', () => {
   const cfg = (ai: boolean) => factoryConfigSchema.parse({
     client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' },
     codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'prod' },
-    ...(ai ? { aiReview: { enabled: true } } : {}),
+    aiReview: { enabled: ai },
   });
   it('after verify with aiReview on, the AI review runs next, whatever the tier', () => {
     for (const tier of ['low', 'medium', 'high'] as const) expect(nextStep('verify', cfg(true), tier)).toBe('the AI review (run again; it runs the reviewer)');

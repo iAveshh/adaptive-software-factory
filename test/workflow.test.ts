@@ -23,6 +23,8 @@ const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
     stack: { language: 'ts', testCommand: 'npm test' },
     codeHost: { kind: 'github', defaultBranch: 'main' },
     deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
+    // Without the AI reviewer unless a test turns it on (absent, it is on for claude-code since 2026-12-19).
+    aiReview: { enabled: false },
     ...over,
   });
 const config = mk();
@@ -191,7 +193,7 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     FACTORY_SIGN_IN: expect.stringMatching(/^[0-9a-f]{64}$/),
   };
   const withAgent = (agent: Record<string, unknown>, over: Record<string, unknown> = {}): FactoryConfig => {
-    const rest = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] }, ...over };
+    const rest = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] }, aiReview: { enabled: false }, ...over };
     return factoryConfigSchema.parse({ ...rest, agents: [{ ...(agent['harness'] === 'copilot' ? { version: '1.2.3' } : {}), ...agent }] });
   };
   const ROWS: { name: string; agent: Record<string, unknown>; env: Record<string, string>; secret: string | null; perms: Record<string, string> }[] = [
@@ -1421,9 +1423,9 @@ describe('AI review in the workflow', () => {
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', 'e7c201167f03d148f6fcebc47fdffb40c9b3a1ca4b04b7376a46e218719325d2'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'e7c201167f03d148f6fcebc47fdffb40c9b3a1ca4b04b7376a46e218719325d2'],
       [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '85f65c08e2baa0727343dbf7892ded7ced4c398e7e2c96b17da3b494274c3195'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'e8d09271663bf70297c2b72f9fc5fa0fbea3e119a475ec428415d4a2bcb2d5e0'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'e8d09271663bf70297c2b72f9fc5fa0fbea3e119a475ec428415d4a2bcb2d5e0'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1438,6 +1440,19 @@ describe('AI review in the workflow', () => {
     expect(plain).not.toContain('/decide');
     expect(plain).not.toMatch(/actions: write/);
     expect(plain).not.toContain('harness-args');
+  });
+
+  it('default (aiReview.enabled absent, 2026-12-19): claude-code renders the reviewer-on workflow; copilot the off one', () => {
+    const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+    for (const c of [{ ...base, harness: 'claude-code' }, { ...base, agents: [], localHarnesses: ['claude-code'] }]) {
+      const absent = renderWorkflow(factoryConfigSchema.parse(c), adapter);
+      expect(absent).toBe(renderWorkflow(factoryConfigSchema.parse({ ...c, aiReview: { enabled: true } }), adapter));
+      expect(absent).toContain('workflow_dispatch');
+      expect(absent).toContain('harness-args');
+      expect(Buffer.byteLength(absent)).toBeLessThan(WORKFLOW_MAX_BYTES);
+    }
+    const cp = { ...base, harness: 'copilot', harnessVersion: '1.2.3' };
+    expect(renderWorkflow(factoryConfigSchema.parse(cp), getAdapter('copilot'))).toBe(renderWorkflow(factoryConfigSchema.parse({ ...cp, aiReview: { enabled: false } }), getAdapter('copilot')));
   });
 
   it('on: a review comment that does not start a run ends at the gate, outside the queue of the change', () => {

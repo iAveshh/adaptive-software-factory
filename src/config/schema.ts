@@ -34,6 +34,34 @@ export const HARNESS_IDS = harness.options;
  * module cannot import without a cycle; test/config.test.ts keeps the two equal).
  */
 export const LOCAL_HARNESS_IDS = ['claude-code', 'copilot'] as const satisfies readonly Harness[];
+/**
+ * Harnesses whose adapter has the reviewer allowance (`HeadlessOpts.reviewer`); src/harness/index.ts re-exports it.
+ * OpenCode support was removed (2026-12-16), so it has no adapter at all. Copilot has none: it documents no
+ * path-scoped read deny, so its reviewer could read /proc/self/environ (the credential).
+ */
+export const REVIEWER_HARNESSES = ['claude-code'] as const satisfies readonly Harness[];
+
+/**
+ * The harnesses the AI reviewer would run on: the CI agent's (the workflow's reviewer) and every local harness (a
+ * member's `factory run` of ai-review). One list for CI, local runs, validate-config, the installer and the status app.
+ */
+export function reviewerHarnesses(c: { agents: readonly Pick<AgentEntry, 'harness'>[]; localHarnesses: readonly Harness[] }): Harness[] {
+  return [...new Set<Harness>([...c.agents.map((a) => a.harness), ...c.localHarnesses])];
+}
+
+/** The CI reviewer's harness: the CI agent's, else (agents: []) the first local harness; undefined when there is none. */
+export function ciReviewerHarness(c: { agents: readonly Pick<AgentEntry, 'harness'>[]; localHarnesses: readonly Harness[] }): Harness | undefined {
+  return c.agents[0]?.harness ?? c.localHarnesses[0];
+}
+
+/**
+ * `aiReview.enabled` when factory.yaml does not set it (owner, 2026-12-19): on when every harness the reviewer would
+ * run on can run it (REVIEWER_HARNESSES), off when one cannot or there is none. An explicit value always wins.
+ */
+export function aiReviewDefault(c: { agents: readonly Pick<AgentEntry, 'harness'>[]; localHarnesses: readonly Harness[] }): boolean {
+  const hs = reviewerHarnesses(c);
+  return hs.length > 0 && hs.every((h) => (REVIEWER_HARNESSES as readonly Harness[]).includes(h));
+}
 const tier = z.enum(['low', 'medium', 'high']);
 const gate = z.enum(['spec', 'plan', 'deploy']);
 
@@ -205,12 +233,14 @@ export const factoryConfigSchema = z.strictObject({
     })
     .optional(),
   /**
-   * The AI pull-request reviewer. Off by default. Values that validate-config checks (ready host, empty check, timeout)
-   * are accepted here and reported by validateConfigProblems so the message names the field.
+   * The AI pull-request reviewer. `enabled` absent: on where the harness can run it, else off (aiReviewDefault,
+   * resolved in the transform below, so FactoryConfig always carries a boolean). Values that validate-config checks
+   * (ready host, empty check, timeout) are accepted here and reported by validateConfigProblems so the message names
+   * the field.
    */
   aiReview: z
     .strictObject({
-      enabled: z.boolean().default(false),
+      enabled: z.boolean().optional(),
       depth: z.enum(['balanced', 'thorough']).default('balanced'),
       model: modelId.optional(),
       e2e: z
@@ -294,7 +324,8 @@ export const factoryConfigSchema = z.strictObject({
   const first = agents[0];
   const id: Harness = first?.harness ?? c.localHarnesses[0]!;
   const version: string | undefined = first?.version;
-  return { ...c, agents, harness: id, harnessVersion: version };
+  const enabled = c.aiReview.enabled ?? aiReviewDefault({ agents, localHarnesses: c.localHarnesses });
+  return { ...c, agents, harness: id, harnessVersion: version, aiReview: { ...c.aiReview, enabled } };
 });
 
 export type ThirdPartyEntry = z.infer<typeof thirdPartyEntry>;

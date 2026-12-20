@@ -20,7 +20,7 @@
 - Changes opened before this work must keep working: every new document rule applies only to `docStandard: 2`.
 - Text that reaches a comment or a pull-request body from a file name or a login is untrusted: no mentions, no HTML, no control characters (use the helpers in `src/cli/pr-body.ts`).
 - Docs and comments in short, simple English. Record a result only if it was seen.
-- `aiReview.enabled` stays `false` by default (owner's decision of 2026-12-16). This plan does not change it.
+- `aiReview.enabled` is on by default where the harness can run it (Claude Code), off otherwise (owner, 2026-12-19; `docs/decisions.md`). Tests about behaviour without the reviewer set `enabled: false` themselves.
 
 ## Review Focus
 
@@ -160,4 +160,4 @@ Each item below gets its own design in `docs/superpowers/specs/` and its own pla
 | B2. Network limits for the agent and for the tests (must-have 4) | Where the limit sits on a GitHub-hosted runner (firewall rules set by a trusted root step, or a container with no network for the test run); the allow list (GitHub, the package registry, the model provider, the deploy target); how `deps` still installs; how a blocked call is reported | Whether a third-party action may be used (it falls under the 180-day registry rule) |
 | B3. A fixed set of test tickets with hidden checks (Q1) | Where the tickets and their hidden checks live (outside the repository the agent sees); the runner (the gates need a person's label, so either a stand-in for GitHub like the pipeline tests use, with the real agent, or a scripted approver on a private test repository); what is recorded (pass rate, cost, turns, review rounds); how many trials | A budget. One pass of 10 tickets is about 10 to 22 USD on Sonnet 5.5; about 32 USD of the 40 USD trial total is left |
 
-Not planned: turning the AI reviewer on by default. It stays the owner's switch.
+The AI reviewer is on by default where the harness can run it (owner, 2026-12-19; `docs/decisions.md`). `aiReview.enabled: false` in `factory.yaml` turns it off.
