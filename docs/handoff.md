@@ -248,7 +248,7 @@ npm test
 `npm test` runs everything. The two slowest files were split on 2026-12-19 so vitest runs the parts in parallel; shared set-up is in `test/helpers/workflow-exec.ts` and `test/helpers/workflow-exec-pipeline.ts`. To split the run:
 
 - **Main suite:** `npx vitest run --exclude 'test/workflow-exec-pipeline-*.test.ts'`
-- **Pipeline tests** (the whole pipeline against local repositories; 9 files, about 10 CPU-minutes each): `npx vitest run test/workflow-exec-pipeline-`
+- **Pipeline tests** (the whole pipeline against local repositories; 10 files, about 10 CPU-minutes each): `npx vitest run test/workflow-exec-pipeline-`
 
 Run as a normal user, not root: as root, 4 file-lock tests fail because root ignores the locks.
 
@@ -289,4 +289,4 @@ When needed: `docs/onboarding.md` (installing for a client), `docs/cli.md` (ever
 ### A first message for the new session
 
 > Read `docs/handoff.md`, then the top of the plan it names and `docs/status.md`. Tell me in short what is done and what waits for me. Do not change, merge or push anything yet. Then tell me where the Jira plan stands.
-- Local services (`environments`, step E1) are built and tested against stand-ins; the real tries are rows E1-1 to E1-5 of `acceptance/cloud-local.md`. A change to `environments` needs a re-install and a committed workflow. The pipeline tests are now 9 files (`test/workflow-exec-pipeline-env.test.ts` is new). Needs and profiles (E1b) are built the same way: `core/profiles/`, `factory profile add`, row E1b-1 of the runbook.
+- Local services (`environments`, step E1) are built and tested against stand-ins; the real tries are rows E1-1 to E1-5 of `acceptance/cloud-local.md`. A change to `environments` needs a re-install and a committed workflow. The pipeline tests are now 10 files (`test/workflow-exec-pipeline-env.test.ts` and `test/workflow-exec-pipeline-ci.test.ts` are new). The client's CI in the loop (C1, `ci.enabled`) is built the same way: `src/checks/`, `src/ci/script.ts` (`ci`, `ci-fix`, `await-ci`), `gate --kind ci`, `docs/workflow.md` "Client CI"; the real tries are rows C1-1 to C1-7 of the runbook. Needs and profiles (E1b) are built the same way: `core/profiles/`, `factory profile add`, row E1b-1 of the runbook.

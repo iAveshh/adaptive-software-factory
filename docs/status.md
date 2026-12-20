@@ -27,6 +27,7 @@ Seen on real GitHub (private test repositories unless said otherwise):
 |---|---|
 | Copilot, every sign-in (`copilot-licence`, `copilot-org`, its `openrouter-key` and `openai-compatible`) | no Copilot licence |
 | Claude Code: the human re-add in step h | not run |
+| The client's CI in the loop (`ci.enabled`: the `ci`, `ci-fix` and `await-ci` stages, two fix rounds with a CI agent, `/factory fix` in local runs) | built, tested offline only: not yet seen on real GitHub (`acceptance/cloud-local.md`, rows C1-1 to C1-7) |
 | Outside services recipes (Testcontainers, service containers in the client's CI) | written, not tried: `acceptance/cloud-local.md`, row E0-1 |
 | AI reviewer on GitHub: a decision answered in a thread, a reopened finding, a self-restart, an approval before green, the status cards | seen 2026-12-17 on the trial repository (`acceptance/ai-review.md`): rounds posted as comment reviews, a line comment and body findings, the empty-fix pause, a fixed finding's thread resolved, two decisions answered with `/decide` and checked by the next round, "approved after 3 rounds", then the deploy approval and the sandbox deploy (PRs 36, 39, 43); seen 2026-12-19: a browser screenshot and the override label (PR 68); the paths named on the left are not yet run |
 | The weekly `health` job | GitHub started it once, on `factory-acceptance-env` on Monday 2026-12-14 at 22:39 UTC (run 49411046066), 17 hours after its cron time; it passed. No schedule run on the other test repositories: GitHub may be late or skip one |

@@ -58,3 +58,30 @@ describe('needs and profiles (E1b): guide, workflow page, runbook', () => {
     expect(readFileSync('acceptance/cloud-local.md', 'utf8')).toMatch(/\| E1b-1 \|[^\n]*needs: \{ db: \{ type: postgres \} \}[^\n]*local-only[^\n]*\| \|/);
   });
 });
+
+describe("the client's CI (C1): workflow page, guide, runbook, agent files", () => {
+  const wf = section(readFileSync('docs/workflow.md', 'utf8'), '## Client CI (ci.enabled)');
+  const guide = section(readFileSync('docs/onboarding.md', 'utf8'), '## Your CI in the loop');
+  it('the workflow section says what counts, the claim, the permissions and why the wait is a bounded poll', () => {
+    for (const word of ['Factory-Ci-Fix', 'checks: read', 'statuses: read', 'CODE SIG', 'bounded', 'check_suite', 'workflow_run', 'after-merge', 'ci-results.md', 'await-ci']) expect(wf, word).toContain(word);
+    expect(wf).toMatch(/check_run[^\n]*not confirmed|not confirmed[^\n]*check_run/);
+  });
+  it('the guide has the example, the required checks, the fork rule and /factory fix', () => {
+    for (const word of ['ci:', 'requiredChecks', 'waitMinutes', 'fork', '/factory fix', 'persist-credentials: false', 'E1-5']) expect(guide, word).toContain(word);
+  });
+  it('the flow, the triggers and the limits of the workflow page mention the ci stage', () => {
+    const page = readFileSync('docs/workflow.md', 'utf8');
+    expect(page).toMatch(/`ci`[^\n]*`await-ci`/);
+    expect(section(page, '## Limits')).toContain('Client CI');
+    expect(section(page, '## Triggers') + '\n').toContain('checks: read');
+  });
+  it('the runbook has the rows C1-1 to C1-7, not yet run', () => {
+    const book = readFileSync('acceptance/cloud-local.md', 'utf8');
+    for (const row of ['C1-1', 'C1-2', 'C1-3', 'C1-4', 'C1-5', 'C1-6', 'C1-7']) expect(book, row).toMatch(new RegExp(`\\| ${row} \\|[^\\n]*\\| \\|\\n?`));
+  });
+  it('the agent files name the ci stage and the results file', () => {
+    expect(readFileSync('core/AGENTS.md', 'utf8')).toMatch(/`ci`/);
+    expect(readFileSync('core/skills/factory-build/SKILL.md', 'utf8')).toContain('factory-work/ci-results.md');
+    expect(readFileSync('docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md', 'utf8')).toMatch(/Q3[^\n]*tested offline only/);
+  });
+});
