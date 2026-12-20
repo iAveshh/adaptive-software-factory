@@ -4,11 +4,11 @@
 
 **Goal:** A person with write access closes one AI reviewer finding by commenting `/dismiss <id> <reason>` on the factory pull request; trusted code reads the comment, records who, when and why on the finding, and the finding counts as closed from then on.
 
-**Architecture:** The trusted CLI command `review answers` (`src/cli/review.ts`), which the run loop already calls at the start of every iteration, also reads `/dismiss` comments (new module `src/review/dismiss.ts`), checks the author's permission, and writes the dismissal onto the finding in `ai-review.json` (`status: 'fixed'`, `closedBy: 'dismissed'`, `dismissed: {...}`). No new record file. `green` is computed again at once, so no new reviewer round is needed. The workflow gets one more trigger clause and `ai_answers` in the trusted shell persists and posts when the record changed.
+**Architecture:** The trusted CLI command `review answers` (`src/cli/review.ts`), which the run loop already calls at the start of every iteration, also reads `/dismiss` comments (new module `src/review/dismiss.ts`), checks the author's permission, and writes the dismissal onto the finding in `ai-review.json` (`status: 'fixed'`, `closedBy: 'dismissed'`, `dismissed: {...}`). No new record file. `green` is computed again at once, so no new reviewer round is needed. The workflow gets one more trigger clause and marks the run a `/dismiss` comment starts (`FACTORY_DISMISS_RUN`); `ai_answers` in the trusted shell persists and posts when the record changed; with a CI agent a `/dismiss` run does that and ends, without starting any stage.
 
 **Tech Stack:** TypeScript (ESM), Node 22, zod, vitest. Run tests as a normal user, not root.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-ai-reviewer-dismiss-design.md` (read it first: every text, cap, refusal and state rule is there, sections S1 to S10). Background: `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md` (D2, D5), `docs/handoff.md` (section 3, the trust model).
+**Spec:** `docs/superpowers/specs/2026-12-20-ai-reviewer-dismiss-design.md` (read it first: every text, cap, refusal and state rule is there, sections S1 to S10, and the list "Decisions (Opus, 2026-12-20)" at its top). Background: `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md` (D2, D5), `docs/handoff.md` (section 3, the trust model).
 
 ## Global Constraints
 
@@ -16,7 +16,7 @@
 - The ask-first rules of `docs/handoff.md` (section 8) stay: no merge into or push to the factory's `main` without the owner, no fix that gives the agent more rights, no approval label or review in the owner's name.
 - **Do not raise the workflow size limit** (460,000 bytes in `test/workflow.test.ts`). Do not change the size tests.
 - **Do not touch `src/harness/*`.**
-- In `src/ci/`, change only what Task 6 names. Do not edit `PRELUDE_CORE`, `RECORD_NAMES`, `TRUSTED_RECORDS`, `resolveScript` or any shell comment outside `ai_answers`: shell comments are part of the rendered workflow.
+- In `src/ci/`, change only what Task 6 names. Do not edit `PRELUDE_CORE`, `RECORD_NAMES`, `TRUSTED_RECORDS`, `resolveScript` or any shell line or shell comment outside the ones Task 6 names: shell comments are part of the rendered workflow.
 - The three sha256 pins of the **off** render in `test/workflow.test.ts` and the snapshot `test/__snapshots__/harness-reviewer.test.ts.snap` must not change. If one changes, stop and report.
 - Every new record field is optional. A record written before this change must parse and behave as before.
 - `review answers` keeps its flags and its two existing output lines.
@@ -35,23 +35,24 @@
 3. **Green and its time.** A record with a decision must not turn green by a dismissal alone. An approval given before the `/dismiss` comment must not count. Tests in Task 2 and Task 3.
 4. **The reviewer cannot reopen.** A dismissed id sent again as `open`, with a higher severity or new text, stays closed and is not counted as dropped; the dismissal survives a changed CODE SIG and a file that left the change. Tests in Task 1.
 5. **Posted text.** The reason is a person's text: cleaned when recorded and again when posted; it must not forge a hidden marker, mention anyone or break its quote. A finding posted before this change must still be matched to its thread. Tests in Task 4.
-6. **The workflow.** Only the AI-on render changes; the off-render pins and the size limit hold; a `/dismiss` run is not an answer run. Tests in Task 6.
+6. **The workflow.** Only the AI-on render changes; the off-render pins and the size limit hold; with a CI agent a `/dismiss` run records the dismissals and ends before any stage, so it never starts an agent; in local mode it goes through the loop; it is not an answer run. Tests in Task 6.
+7. **A command is never an answer.** A `/dismiss` or `/factory` reply in a decision's thread is not recorded as that decision's answer; `/decide` and plain replies there count as before. Test in Task 4.
 
 ## Planner's notes (where the brief was changed or made exact, and why)
 
-Each is also marked **Planner** in the spec. The coordinator should accept or reverse them before Task 1 starts.
+Each is also marked **Planner** in the spec. **Decided 2026-12-20:** the owner asked that an Opus agent decide the points they left no comment on. It reviewed the design against the code; its decisions are at the top of the spec ("Decisions (Opus, 2026-12-20)") and are taken into the notes and tasks below. Note 3 was reversed in part; notes 6, 7, 8, 10 and 11 were confirmed with the changes they name; the others stand.
 
 1. **No new record file.** The dismissal is stored on the finding in `ai-review.json`. A new file would have to be added to `RECORD_NAMES` and `TRUSTED_RECORDS` in the shared prelude (which moves the prelude's sha256 and the off-render pins), to `RESERVED` (`src/cli/evidence.ts`), `CI_OWNED` (`src/local/run-steps.ts`), `RECORD_NAMES` (`src/local/trusted-facts.ts`) and the status app. `ai-review.json` already has all of that.
 2. **Status stays `fixed`.** A new status value would have to be taught to `isGreen`, `reviewerOwed`, `aiReviewFactsOf`, the builder skill, the thread resolve and the status app, and a missed place would fail in ways that are hard to see. `closedBy: 'dismissed'` and the `dismissed` object carry the meaning.
-3. **Not an answer run.** `/decide` runs end at once when the change is not at a wait (`src/ci/script.ts`, the `ANSWER_RUN` block). A locally run change rests at `ai-fix`; a `/dismiss` there would not be read until the member's next local run. So `/dismiss` joins the trigger but `FACTORY_ANSWER_RUN` stays false for it. Effect: with a CI agent, a `/dismiss` at a stage that runs an agent lets that stage run, like `/factory`. **Owner should confirm.**
+3. **Not an answer run, and with a CI agent never an agent run (decision 1).** `/decide` runs end at once when the change is not at a wait (`src/ci/script.ts`, the `ANSWER_RUN` block). A locally run change rests at `ai-fix`; a `/dismiss` there would not be read until the member's next local run. So `/dismiss` joins the trigger but `FACTORY_ANSWER_RUN` stays false for it. The planner's first form let a `/dismiss` run go through the loop in every mode, so with a CI agent it could start an agent stage. Decided otherwise: the workflow marks the run (`FACTORY_DISMISS_RUN`); with a CI agent the run calls `ai_answers` (which reads, records, persists and posts) and ends before any stage; in local mode it goes through the loop, where no agent runs. Cost: with a CI agent a dismissal that turns the review green does not move the change on by itself; the factory's answer tells the person to comment `/factory`.
 4. **No new reviewer round, but never past a decision.** `green` after a dismissal counts no decision as answered, so a record with a decision goes through the existing `ai-review` or `await-decision` rule. `src/gates/gates.ts` does not change.
 5. **`greenAt` moves to the dismissal comment's time.** Without it an approval given while the finding was open would count after the dismissal.
-6. **Edited comments are refused.** The CI builder holds the job token and may be able to edit a person's comment; the author would still be the person. The same hole exists for `/decide` and `/factory fix` today; it is not fixed here (see "Seen, not changed").
-7. **Each comment once (`dismissReadTo`).** Issue comment ids grow with time, so one number is enough. Without it a refused comment would be judged again on every iteration and could dismiss a finding that was reopened later.
-8. **The id must be visible.** A finding's id is only in a hidden HTML marker today (`findingMarker`, `src/review/post.ts`). Each open dismissable finding gets one trusted line with the exact command. This changes the text of every newly posted finding.
+6. **Edited comments are refused.** The CI builder holds the job token and may be able to edit a person's comment; the author would still be the person. The same hole exists for `/decide` and `/factory fix` today; it is not fixed here (decision 5: a separate small follow-up, listed in the spec's "Follow-ups"). The rule rests on `updated_at`; Task 8 plans a free check of it on the trial repository before merge.
+7. **Each comment once (`dismissReadTo`).** Issue comment ids grow with time, so one number is enough. Without it a refused comment would be judged again on every iteration and could dismiss a finding that was reopened later. Decided with it: bot comments and comments by a login that is not a plain login are dropped before the per-read cap, and the mark moves over them for free.
+8. **The id must be visible.** A finding's id is only in a hidden HTML marker today (`findingMarker`, `src/review/post.ts`). Each open dismissable finding gets one trusted line with the exact command. This changes the text of every newly posted finding. Confirmed (decision 2): the line stays, only on an open, dismissable reviewer finding, never on a decision or a factory-computed id (Task 4 tests exactly that).
 9. **The no-progress pause ignores dismissed fingerprints.** Otherwise a finding that was open for three rounds and then dismissed would keep the others at a pause the builder never had a chance to clear.
-10. **`criteria-unmet` after a dismissal.** A dismissed high no longer covers a `not-met` criterion. Left as a known limit (the override label is the way out); making a dismissal cover the criterion could hide a later, different failure.
-11. **Seen, not changed.** (a) `/decide` answers and `/factory revise|fix` text are read from comments without an edited check. (b) `review answers` and `ai_wait` compare only `ai-review-decisions.json` to decide whether to persist; this plan widens that for `ai_answers` only. (c) The four findings of SC1 are in `TRUSTED_FINDING_IDS`, so `/dismiss` refuses them even though the reviewer can still close them.
+10. **`criteria-unmet` after a dismissal.** A dismissed high no longer covers a `not-met` criterion. Left as a known limit (the override label is the way out); making a dismissal cover the criterion could hide a later, different failure. Confirmed (decision 4).
+11. **Seen, not changed.** (a) `/decide` answers and `/factory revise|fix` text are read from comments without an edited check. (b) `review answers` and `ai_wait` compare only `ai-review-decisions.json` to decide whether to persist; this plan widens that for `ai_answers` only. (c) The four findings of SC1 (`e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed`, `reviewer-changed-files`) are in `TRUSTED_FINDING_IDS`, so `/dismiss` refuses them because trusted code opens them; until SC1 the reviewer can also close them, and a reviewer-written finding under one of these ids is refused too (override label). SC1 is the next change, same release (decision 9). (d) Not in this plan, by decision: `/undismiss` (3), proposal (g) but for the part in Task 4 (7), the known-bug set (8).
 
 ## Order and parallel work
 
@@ -200,13 +201,13 @@ git commit -m "AI review: a dismissal is stored on its finding and holds in late
   - `const DISMISS_REASON_CAP = 500`, `const DISMISS_MAX_PER_READ = 20`
   - `type DismissRefusal = 'usage' | 'no-reason' | 'several' | 'edited' | 'unknown' | 'older' | 'closed' | 'decision' | 'trusted'`
   - `type ParsedDismiss = { ok: true; id: string; reason: string } | { ok: false; why: 'usage' | 'no-reason' | 'several' }`
-  - `function parseDismiss(body: string): ParsedDismiss | null`. Null when the body is not a `/dismiss` command (spec S2). `reason` is one line, not yet cleaned.
+  - `function parseDismiss(body: string): ParsedDismiss | null`. Null when the body is not a `/dismiss` command (spec S2): it must start with `/dismiss` and a space, as the workflow trigger asks, so `/dismiss` alone or followed by a tab or a line break is null. `reason` is one line, not yet cleaned.
   - `function dismissable(rec: ReviewRecord, id: string, at: string): { ok: true; finding: Finding } | { ok: false; why: 'unknown' | 'trusted' | 'decision' | 'closed' | 'older' }`. Checked in that order. `at` is the comment's time; the "newer than the finding" rule is in spec S3.
   - `function applyDismissal(rec: ReviewRecord, id: string, d: Dismissal): ReviewRecord`. Returns a new record: the finding gets `status: 'fixed'`, `closedRound: rec.round`, `closedBy: 'dismissed'`, `dismissed: d`; `green` is `isGreen(all findings, new Set())`. Does not mutate `rec`. Everything else is unchanged.
   - `interface DismissOutcome { comment: number; login: string; result: 'dismissed' | 'ignored' | DismissRefusal; id?: string }`. `id` is set only when `parseDismiss` gave `ok: true` (so for `dismissed`, `unknown`, `older`, `closed`, `decision`, `trusted`, and for `no-reason` when the reason was empty only after cleaning); never for `ignored`, `edited`, `usage`, `several`.
-  - `function readDismissals(gh: Pick<ReviewClient, 'issueComments' | 'permission'>, pr: number, rec: ReviewRecord, secrets?: string[]): Promise<{ rec: ReviewRecord; outcomes: DismissOutcome[] }>`. Handles the `/dismiss` comments with an id above `rec.dismissReadTo`, in id order, at most `DISMISS_MAX_PER_READ`. Per comment, in this order: a bot (`bot: true`, a `[bot]` login) or a login that is not a plain login → `ignored`; the permission lookup (`gh.permission`, one per login; a lookup that throws stops the whole read there, and that comment is not handled); a role that is not write, maintain or admin → `ignored`; `updatedAt` missing or not the same instant as `at` → `edited`; `parseDismiss`; the cleaned reason empty → `no-reason`; `dismissable`; then `applyDismissal`. `dismissReadTo` of the returned record is the id of the last comment handled. With nothing handled, the returned `rec` is the given one.
+  - `function readDismissals(gh: Pick<ReviewClient, 'issueComments' | 'permission'>, pr: number, rec: ReviewRecord, secrets?: string[]): Promise<{ rec: ReviewRecord; outcomes: DismissOutcome[] }>`. Handles the comments whose body starts with `/dismiss ` and whose id is above `rec.dismissReadTo`, in id order. Per comment, in this order: a bot (`bot: true`, a `[bot]` login) or a login that is not a plain login → `ignored`, **before the cap and for free**: no lookup, not counted, and the mark moves past it; every other comment counts toward `DISMISS_MAX_PER_READ`, and when that many were already counted in this read, the read stops before this comment; the permission lookup (`gh.permission`, one per login; a lookup that throws stops the whole read there, and that comment is not handled); a role that is not write, maintain or admin → `ignored`; `updatedAt` missing or not the same instant as `at` → `edited`; `parseDismiss`; the cleaned reason empty → `no-reason`; `dismissable`; then `applyDismissal`. `dismissReadTo` of the returned record is the id of the last comment handled or passed over as a bot's. With nothing handled or passed over, the returned `rec` is the given one.
   - `const dismissAnsweredMarker = (comment: number): string` (`<!-- factory:dismiss-answered <n> -->`), `const DISMISS_HELP: string`
-  - `function dismissReply(o: DismissOutcome, rec: ReviewRecord): string | null`. The factory's answer (spec S6); null for `ignored`. `rec` is the record after the read.
+  - `function dismissReply(o: DismissOutcome, rec: ReviewRecord): string | null`. The factory's answer (spec S6); null for `ignored`. `rec` is the record after the read. The accepted answer ends with the fixed sentence ``Comment `/factory` if the change should go on now.``
 - Produces, in `src/cli/review.ts`: `reviewAnswers(argv, gh?)` keeps its signature. After the decision answers it reads the dismissals whenever a record exists; when any comment was handled it writes `ai-review.json`, then posts each answer (recorded in `ai-review-posted.json` through the existing `postedLog`), and prints `dismissals: <a> applied, <r> refused, <i> ignored`.
 
 - [ ] **Step 1: Write the failing tests** in the new file `test/review-dismiss.test.ts`.
@@ -253,14 +254,19 @@ describe('parseDismiss (S2)', () => {
       expect(parseDismiss(body), body).toBeNull();
     }
   });
+  it('asks for a space after /dismiss, as the workflow trigger does', () => {
+    for (const body of ['/dismiss', '/dismiss\n', '/dismiss\th1 x', '/dismiss\nh1 x', '/dismiss\r\nh1 x']) {
+      expect(parseDismiss(body), JSON.stringify(body)).toBeNull();
+    }
+  });
   it('takes the id, then the reason over every following line, as one line', () => {
     expect(parseDismiss('/dismiss h1 false alarm')).toEqual({ ok: true, id: 'h1', reason: 'false alarm' });
-    expect(parseDismiss('/dismiss\tF-3.a_b   two   spaces ')).toEqual({ ok: true, id: 'F-3.a_b', reason: 'two spaces' });
+    expect(parseDismiss('/dismiss   F-3.a_b   two   spaces ')).toEqual({ ok: true, id: 'F-3.a_b', reason: 'two spaces' });
     expect(parseDismiss('/dismiss h1\r\nfalse alarm,\r\nsee the caller')).toEqual({ ok: true, id: 'h1', reason: 'false alarm, see the caller' });
     expect(parseDismiss('/dismiss h1 a /dismiss h2 b')).toEqual({ ok: true, id: 'h1', reason: 'a /dismiss h2 b' });
   });
   it('refuses no id, an id that is not a plain token, no reason, and a second /dismiss line', () => {
-    for (const body of ['/dismiss', '/dismiss   ', '/dismiss\n', '/dismiss bad$id reason', `/dismiss ${'x'.repeat(65)} reason`]) {
+    for (const body of ['/dismiss ', '/dismiss   ', '/dismiss \n', '/dismiss bad$id reason', `/dismiss ${'x'.repeat(65)} reason`]) {
       expect(parseDismiss(body), body).toEqual({ ok: false, why: 'usage' });
     }
     for (const body of ['/dismiss h1', '/dismiss h1 \n  \n']) expect(parseDismiss(body), body).toEqual({ ok: false, why: 'no-reason' });
@@ -369,7 +375,7 @@ describe('readDismissals (S1, S3, S6)', () => {
     const r = rec({ findings: [f(), f({ id: 'fx', status: 'fixed' }), f({ id: 'd1', severity: 'decision', title: 'Which?' }), f({ id: 'criteria-unmet' }), f({ id: 'late', raisedRound: 2 })],
       round: 2, at: '2026-12-20T11:00:00.000Z', history: [hist(1, '2026-12-20T09:00:00.000Z'), hist(2, '2026-12-20T11:00:00.000Z')] });
     const out = await readDismissals(gh([
-      c(501, 'alice', '/dismiss'),
+      c(501, 'alice', '/dismiss bad$id x'),
       c(502, 'alice', '/dismiss h1'),
       c(503, 'alice', '/dismiss h1 a\n/dismiss fx b'),
       c(504, 'alice', '/dismiss nope not there'),
@@ -410,11 +416,34 @@ describe('readDismissals (S1, S3, S6)', () => {
     expect(out.outcomes).toEqual([]);
     expect(out.rec).toBe(before);
   });
-  it('handles at most DISMISS_MAX_PER_READ comments in one read', async () => {
+  it('handles at most DISMISS_MAX_PER_READ comments that need a permission lookup in one read', async () => {
     const many = Array.from({ length: 25 }, (_, i) => c(501 + i, 'alice', `/dismiss nope${i} x`));
     const out = await readDismissals(gh(many), 7, rec());
     expect(out.outcomes).toHaveLength(DISMISS_MAX_PER_READ);
     expect(out.rec.dismissReadTo).toBe(520);
+  });
+  it('drops bot comments before the cap: 25 /dismiss comments of a bot, then a person\'s, which is handled in the same read', async () => {
+    const bots = Array.from({ length: 25 }, (_, i) => c(501 + i, 'github-actions[bot]', `/dismiss h1 the builder says so ${i}`));
+    const g = gh([...bots, c(526, 'alice', '/dismiss h1 false alarm')]);
+    const out = await readDismissals(g, 7, rec());
+    expect(out.outcomes).toHaveLength(26);
+    expect(out.outcomes.slice(0, 25).every((o) => o.result === 'ignored')).toBe(true);
+    expect(out.outcomes[25]).toEqual({ comment: 526, login: 'alice', result: 'dismissed', id: 'h1' });
+    expect(g.lookups).toEqual(['alice']);
+    expect(out.rec.findings[0]!.closedBy).toBe('dismissed');
+    expect(out.rec.dismissReadTo).toBe(526);
+  });
+  it('moves the read mark over bot comments for free, and stops before the first comment over the cap', async () => {
+    const people = Array.from({ length: DISMISS_MAX_PER_READ }, (_, i) => c(501 + i, 'alice', `/dismiss nope${i} x`));
+    const bots = Array.from({ length: 5 }, (_, i) => c(521 + i, 'helper', '/dismiss h1 an app says so', { bot: true }));
+    const out = await readDismissals(gh([...people, ...bots, c(526, 'alice', '/dismiss h1 false alarm'), c(527, 'not a login', '/dismiss h1 x')]), 7, rec());
+    expect(out.outcomes).toHaveLength(DISMISS_MAX_PER_READ + 5);
+    expect(out.rec.dismissReadTo).toBe(525);
+    expect(out.rec.findings[0]!.status).toBe('open');
+    // The next read starts at the person's comment.
+    const next = await readDismissals(gh([...people, ...bots, c(526, 'alice', '/dismiss h1 false alarm'), c(527, 'not a login', '/dismiss h1 x')]), 7, out.rec);
+    expect(next.outcomes.map((o) => [o.comment, o.result])).toEqual([[526, 'dismissed'], [527, 'ignored']]);
+    expect(next.rec.dismissReadTo).toBe(527);
   });
   it('returns the record as it was when no /dismiss comment is new, and ignores a comment without an id', async () => {
     const before = rec();
@@ -429,7 +458,7 @@ describe('dismissReply (S6)', () => {
   const refused = (why: string): string => `<!-- factory:dismiss-answered 501 -->\nFactory: the \`/dismiss\` of @alice (comment 501) was not applied: ${why}\n\n${DISMISS_HELP}`;
   it('says who dismissed what, and what is still open', () => {
     expect(dismissReply({ comment: 501, login: 'alice', result: 'dismissed', id: 'h1' }, r))
-      .toBe('<!-- factory:dismiss-answered 501 -->\nFactory: finding `h1` (high) is dismissed by @alice (comment 501) and counts as closed. Still open: 0 high, 1 medium, 2 low.');
+      .toBe('<!-- factory:dismiss-answered 501 -->\nFactory: finding `h1` (high) is dismissed by @alice (comment 501) and counts as closed. Still open: 0 high, 1 medium, 2 low. Comment `/factory` if the change should go on now.');
   });
   it('gives each refusal its reason and the help', () => {
     expect(DISMISS_HELP).toBe('To dismiss a finding of the AI reviewer, a person with write access writes `/dismiss <id> <reason>` as a new comment on the pull request, one finding per comment. The id is shown under each finding.');
@@ -522,7 +551,7 @@ describe('factory review answers: /dismiss', () => {
     expect(r.dismissReadTo).toBe(501);
     expect(r.findings[0]).toMatchObject({ id: 'h1', status: 'fixed', closedBy: 'dismissed', closedRound: 1,
       dismissed: { login: 'alice', at: '2026-12-20T10:00:00.000Z', reason: 'false alarm', comment: 501, url: 'https://github.com/o/r/pull/7#issuecomment-501' } });
-    expect(g.posted).toEqual(['<!-- factory:dismiss-answered 501 -->\nFactory: finding `h1` (high) is dismissed by @alice (comment 501) and counts as closed. Still open: 0 high, 0 medium, 0 low.']);
+    expect(g.posted).toEqual(['<!-- factory:dismiss-answered 501 -->\nFactory: finding `h1` (high) is dismissed by @alice (comment 501) and counts as closed. Still open: 0 high, 0 medium, 0 low. Comment `/factory` if the change should go on now.']);
     expect((JSON.parse(readFileSync(path('ai-review-posted.json'), 'utf8')) as { issueComments: number[] }).issueComments).toEqual([901]);
     expect(printed()).toContain('no decisions to read\n');
     expect(printed()).toContain('dismissals: 1 applied, 0 refused, 0 ignored\n');
@@ -589,7 +618,7 @@ it('issueComments gives the update time and the link of each comment', async () 
 
 - [ ] **Step 5: Implement.**
   - `src/github/client.ts`: the two optional fields and their mapping in `issueComments`. Other tests compare `issueComments` results with `toEqual`; a fixture without `updated_at` and `html_url` must give an object without the new keys.
-  - `src/review/dismiss.ts`: the exports above. Use the id pattern of `src/review/findings.ts` (`^[A-Za-z0-9_.-]{1,64}$`), `oneLine` and `clean` from there, `TRUSTED_FINDING_IDS` from `./prompt-facts.js`, `APPROVER_ROLES`, `isBotLogin` and `WORKFLOW_BOT` from `../github/client.js`, and the login pattern `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`. The reason as recorded: `clean(reason, DISMISS_REASON_CAP, secrets)` of the one-line reason. `Dismissal.at` is `new Date(comment.at).toISOString()`. `url` is kept only when it starts with `https://`, has no white space and is at most 300 characters. The texts of `dismissReply` are in the spec, S6; the counts in the accepted answer come from `counts()` of the record.
+  - `src/review/dismiss.ts`: the exports above. Use the id pattern of `src/review/findings.ts` (`^[A-Za-z0-9_.-]{1,64}$`), `oneLine` and `clean` from there, `TRUSTED_FINDING_IDS` from `./prompt-facts.js`, `APPROVER_ROLES`, `isBotLogin` and `WORKFLOW_BOT` from `../github/client.js`, and the login pattern `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`. The reason as recorded: `clean(reason, DISMISS_REASON_CAP, secrets)` of the one-line reason. `Dismissal.at` is `new Date(comment.at).toISOString()`. `url` is kept only when it starts with `https://`, has no white space and is at most 300 characters. `parseDismiss` tests `body.startsWith('/dismiss ')` first; a later line counts as a second command when its first word is `/dismiss`. In `readDismissals` the bot and plain-login check comes before the cap check, and only a comment that passes it is counted. The texts of `dismissReply` are in the spec, S6; the counts in the accepted answer come from `counts()` of the record; its last sentence is fixed text, the same whatever is still open.
   - `src/cli/review.ts`, `reviewAnswers`: keep the two existing output lines (`no decisions to read`, `decisions: <n> answers read`), then, when a record exists: check the posted record (`posted(folder)`, so a corrupt one stops before the pull request is read), call `readDismissals(client, pr, rec, secretValuesFrom())`; when it handled a comment, write `ai-review.json` with `writeEvidence` **first**, then for each outcome post `dismissReply` with `client.postComment` and record it with `postedLog(folder).issueComment(id, body)`; a post that throws is one line on stderr and nothing more; print the `dismissals:` line. When the record also holds decisions, read the dismissals from the record as it is on disk after the decision answers were recorded (the decisions are in their own file, so the record is the same object).
   - Update the doc comment of `reviewAnswers`.
 
@@ -715,6 +744,7 @@ git commit -m "AI review: after a dismissal approvals must be newer than it, and
   - `reviewPayload`: under `Reviewed commit ...` a line `Dismissed by a person: ...` when the record holds a dismissed finding; the closed entry of a dismissed finding reads `<where> · **DISMISSED by \`<login>\`** · <tag> · <title>`.
   - `approvedComment`: `; <k> dismissed by a person` after the decisions part, when `k` is above 0.
   - `pausedComment`: the ways on gain `(4) ...` (spec S7), after way (3) in the same line.
+  - `answersFrom` (not exported; read through `readDecisionAnswers`): a reply in a decision's thread whose body matches `/^\s*\/(dismiss|factory)\b/` is not a candidate for the answer (spec S1, decision 7). Every other reply, one that starts with `/decide` included, is taken as before. Issue comments are not touched: they count only through `decideAnswer`. The pattern is a constant of `src/review/post.ts`, so this task needs nothing from Task 6.
   - `postReview`: for every finding with `closedBy === 'dismissed'` and a thread, posts `dismissedNote` once as a reply in the thread (the unresolved one, else the first), recorded with `log.comment`, before the existing loop resolves the thread. "Once": no reply in the finding's threads that the factory posted (`log.isComment`) holds `dismissedMarker(id)`. The return value does not change.
 
 - [ ] **Step 1: Write the failing tests** in `test/review-post.test.ts` (it has `f`, `record`, `FakePr`, `post`, `SHA`). Add `dismissedNote` to the import from `../src/review/post.js`.
@@ -789,9 +819,31 @@ describe('a dismissal on the pull request (S7)', () => {
 });
 ```
 
-- [ ] **Step 2: Run** `npx vitest run test/review-post.test.ts`. Expected: the new tests fail (`dismissedNote` is not exported).
+And, in the describe that reads decision answers from a thread (it has the helper `posted()`, which gives `{ gh, root, rec }` with the decision `d1`, and the test "records a reply from a write login with its login and time"):
 
-- [ ] **Step 3: Implement** in `src/review/post.ts` as the interfaces say. Way (4) is appended to the existing "Ways on" sentence: the sentence ends `...(the pull request's history shows who added it); (4) a person with write access closes one finding with \`/dismiss <id> <reason>\` (the id is under each finding in the review).` The line `Dismissed by a person:` lists at most 20 findings in record order as `` `id` (severity) ``, then `and N more`.
+```ts
+it('never takes a /dismiss or /factory reply in a decision\'s thread as its answer; /decide and plain replies count as before (S1)', async () => {
+  const { gh, root, rec } = await posted();
+  gh.reply(root, 'alice', '/dismiss d1 not needed', '2026-12-16T11:05:00Z');
+  gh.reply(root, 'alice', '/factory', '2026-12-16T11:06:00Z');
+  gh.reply(root, 'alice', '  /factory fix', '2026-12-16T11:07:00Z');
+  expect(await answers(gh, 7, rec)).toEqual({});
+  // A command written after a real answer does not replace it.
+  gh.reply(root, 'alice', 'use v2', '2026-12-16T11:08:00Z');
+  gh.reply(root, 'alice', '/dismiss h1 false alarm', '2026-12-16T11:09:00Z');
+  expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:08:00Z', text: 'use v2' } });
+  // /decide in the thread keeps working as it does today: the reply is the answer, as written.
+  gh.reply(root, 'alice', '/decide d1 use v3', '2026-12-16T11:10:00Z');
+  expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:10:00Z', text: '/decide d1 use v3' } });
+  // Not commands: the word must end after /dismiss or /factory.
+  gh.reply(root, 'alice', '/dismissed is fine', '2026-12-16T11:11:00Z');
+  expect((await answers(gh, 7, rec))['d1']!.text).toBe('/dismissed is fine');
+});
+```
+
+- [ ] **Step 2: Run** `npx vitest run test/review-post.test.ts`. Expected: the new tests fail (`dismissedNote` is not exported; the `/dismiss` reply is recorded as the answer of `d1`).
+
+- [ ] **Step 3: Implement** in `src/review/post.ts` as the interfaces say. In `answersFrom`, leave such a reply out where the thread replies are collected (the loop over `t.replies`), and say so in its doc comment and in the doc comment of `howToAnswer`, which says "any reply" today. The posted how-to-answer line itself does not change. Way (4) is appended to the existing "Ways on" sentence: the sentence ends `...(the pull request's history shows who added it); (4) a person with write access closes one finding with \`/dismiss <id> <reason>\` (the id is under each finding in the review).` The line `Dismissed by a person:` lists at most 20 findings in record order as `` `id` (severity) ``, then `and N more`.
 
 - [ ] **Step 4: Update the tests that pin a finding's full posted text.** After the change, run `npx vitest run test/review-post.test.ts test/status-app/change.test.ts test/review-criteria.test.ts`. Each failure must be an exact-text pin of an open high, medium or low that now has the `howToDismiss` line before its marker, or the old ending of the "Ways on" sentence. Add the line to the expected text and change nothing else. If a test fails for another reason (a thread no longer matched, a decision text changed), stop: the first line of a finding and its marker must be as before.
 
@@ -801,7 +853,7 @@ describe('a dismissal on the pull request (S7)', () => {
 
 ```bash
 git add src/review/post.ts test/review-post.test.ts
-git commit -m "AI review: a posted finding says how to dismiss it, and a dismissal is shown with who and why"
+git commit -m "AI review: a posted finding says how to dismiss it, a dismissal is shown with who and why, and a command in a decision's thread is not its answer"
 ```
 
 (Add any other test file Step 4 changed.)
@@ -876,16 +928,39 @@ git commit -m "AI review: the reviewer is told which findings a person dismissed
 
 ---
 
-### Task 6: The workflow: a `/dismiss` comment starts a run, and the loop persists and posts (S1, S9)
+### Task 6: The workflow: a `/dismiss` comment starts a run that only records dismissals, and the loop persists and posts (S1, S9)
 
 **Files:**
-- Modify: `src/ci/workflow.ts` (`ANSWER_IF`), `src/ci/script.ts` (`ai_answers` inside `aiLoopFunctions`), `src/github/command.ts` (`factoryText`), `test/helpers/workflow-exec.ts` (one stub line)
+- Modify: `src/ci/workflow.ts` (`ANSWER_IF`, the new `DISMISS_RUN` and the env `FACTORY_DISMISS_RUN`), `src/ci/script.ts` (`ai_answers` and the `DISMISS_RUN` lines inside `aiLoopFunctions`, one block in the run loop), `src/github/command.ts` (`factoryText`), `test/helpers/workflow-exec.ts` (one stub line)
 - Test: `test/workflow.test.ts`, `test/workflow-exec-ai-review.test.ts`, `test/command.test.ts`
 
 **Interfaces:**
 - Consumes: nothing from other tasks (the exec test uses the stub CLI).
 - Produces:
   - `ANSWER_IF` (`src/ci/workflow.ts`) gets a third clause, the `/decide` clause with `'/dismiss '` in place of `'/decide '`. `ANSWER_RUN` and its doc comment's meaning do not change: a `/dismiss` run is not an answer run. Update the doc comment above `ANSWER_IF` (a TypeScript comment; it is not rendered).
+  - A new constant next to `ANSWER_RUN` (`src/ci/workflow.ts`), with a doc comment like its neighbour's: `const DISMISS_RUN = "${{ github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/dismiss ') }}";`. It is set as the env value `FACTORY_DISMISS_RUN` in both places that set `FACTORY_ANSWER_RUN`, under the same condition (`config.aiReview.enabled`): the line `tools['FACTORY_ANSWER_RUN'] = ANSWER_RUN` of the harness step, and the `env` of `noAgentHarnessStep`. 'true' or 'false', never comment text. The deploy job does not get it.
+  - In the template of `aiLoopFunctions` (`src/ci/script.ts`), right after the line `if [ "\${FACTORY_ANSWER_RUN:-}" = true ]; then ANSWER_RUN=1; fi`, these three lines (the backslash is the template's; the rendered text has none):
+
+```bash
+# A run started by a /dismiss comment (FACTORY_DISMISS_RUN from the workflow).
+DISMISS_RUN=""
+if [ "\${FACTORY_DISMISS_RUN:-}" = true ]; then DISMISS_RUN=1; fi
+```
+
+  - In the run loop (`runHarnessScript`), inside the AI-only part, after the line `if [ -n "$LOCAL_MODE" ]; then local_replies; fi` and before the comment `# A run started by an answer reads and persists the answers ...`:
+
+```bash
+  # A run started by a /dismiss comment, with a CI agent: it reads and records the dismissals (ai_answers persists and
+  # posts) and ends. It starts no stage; the next run of the change goes on. In local mode no agent runs: the loop goes on.
+  if [ "$i" = 1 ] && [ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]; then
+    if [ -n "$PR" ]; then ai_answers || { FAILED=1; break; }; fi
+    echo "::notice::a /dismiss run reads and records dismissals only"
+    DONE=1
+    break
+  fi
+```
+
+    `DONE=1` ends the job as a success, as the answer-run block does. `LOCAL_MODE` is set (to `1` or to the empty string) in every render of the loop. In local mode the condition is false, so the run goes through the loop as written.
   - `ai_answers` becomes exactly:
 
 ```bash
@@ -917,13 +992,29 @@ ai_answers() {
 In `test/workflow.test.ts`, inside `describe('AI review in the workflow', ...)` (it has `on`, `ai`, `adapter`, `runOf`, `Obj`):
 
 ```ts
-it('on: a /dismiss comment starts a run with the /factory author checks, and is not an answer run (S1)', () => {
+it('on: a /dismiss comment starts a run with the /factory author checks; the run is marked by a boolean expression only, and is not an answer run (S1)', () => {
   const cond: string = on['jobs']['gate']['if'];
   expect(cond).toContain("(github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.sender.type != 'Bot' && startsWith(github.event.comment.body, '/dismiss ')"
     + " && (github.event.comment.author_association == 'OWNER' || github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'COLLABORATOR'))");
   const env = (on['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env'];
   expect(env['FACTORY_ANSWER_RUN']).toBe("${{ github.event_name == 'pull_request_review_comment' || (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/decide ')) }}");
-  expect(renderWorkflow(ai({}, { enabled: false }), adapter)).not.toContain('/dismiss');
+  const DISMISS_RUN = "${{ github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/dismiss ') }}";
+  expect(env['FACTORY_DISMISS_RUN']).toBe(DISMISS_RUN);
+  expect(JSON.stringify((on['jobs']['deploy'].steps as Obj[]).map((s) => s['env'] ?? {}))).not.toContain('FACTORY_DISMISS_RUN');
+  // A factory with no CI agent gets it too (its loop is always in local mode, so the value changes nothing there).
+  const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
+  expect((local['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_DISMISS_RUN']).toBe(DISMISS_RUN);
+  const off = renderWorkflow(ai({}, { enabled: false }), adapter);
+  expect(off).not.toContain('/dismiss');
+  expect(off).not.toContain('DISMISS_RUN');
+});
+it('on: with a CI agent a /dismiss run records the dismissals and ends before any stage; in local mode the loop goes on (S1)', () => {
+  const run = runOf(on, 'run', 'harness');
+  expect(run).toContain('if [ "${FACTORY_DISMISS_RUN:-}" = true ]; then DISMISS_RUN=1; fi');
+  // At iteration 1, before the answer-run block and before any compute_stage of the loop: ai_answers, then the end.
+  expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$DISMISS_RUN" \] && \[ -z "\$LOCAL_MODE" \]; then\s+if \[ -n "\$PR" \]; then ai_answers \|\| \{ FAILED=1; break; \}; fi\s+echo "::notice::a \/dismiss run reads and records dismissals only"\s+DONE=1\s+break\s+fi\s[\s\S]*?if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts/);
+  const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
+  expect(runOf(local, 'run', 'harness')).toContain('[ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]');
 });
 it('on: ai_answers persists and posts when review answers changed the review record (S9)', () => {
   const run = runOf(on, 'run', 'harness');
@@ -937,10 +1028,10 @@ it('on: ai_answers persists and posts when review answers changed the review rec
 });
 ```
 
-In `test/workflow-exec-ai-review.test.ts`, next to test `(AI19)` (it uses `scenario`, `withRecord`, `REVIEWER`, `wfAi`, `logOf`, `sh`); give it the next free `(AI<n>)` number:
+In `test/workflow-exec-ai-review.test.ts`, next to test `(AI19)` (it uses `scenario`, `withRecord`, `REVIEWER`, `wfAi`, `logOf`, `sh`); give the two tests the next two free `(AI<n>)` numbers. The first is a run that a `/dismiss` comment did not start (a `/factory` run, a later iteration of a running loop); the second is the `/dismiss` run itself with a CI agent. A third test, for local mode, follows below:
 
 ```ts
-it('(AI<n>) a dismissal recorded by review answers is persisted and posted before the stage is computed', () => {
+it('(AI<n>) a dismissal recorded by review answers in a run started another way is persisted and posted before the stage is computed', () => {
   const setup = withRecord([{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }]);
   const dismissed = JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: true, e2e: { passed: 0, failed: 0 }, history: [], findings: [],
     bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'fixed', closedBy: 'dismissed' }], dismissReadTo: 501 });
@@ -960,7 +1051,59 @@ it('(AI<n>) a dismissal recorded by review answers is persisted and posted befor
   const nl = logOf(n);
   expect(nl.indexOf('cli review post --change issue-1')).toBeGreaterThan(nl.indexOf('cli next-stage'));
 });
+
+it('(AI<n+1>) with a CI agent a /dismiss run records the dismissal, posts and ends before any stage', () => {
+  const setup = withRecord([{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }]);
+  const dismissed = JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: true, e2e: { passed: 0, failed: 0 }, history: [], findings: [],
+    bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'fixed', closedBy: 'dismissed' }], dismissReadTo: 501 });
+  const env = { STUB_PR: '42', STAGES: 'ai-fix', FACTORY_ANSWER_RUN: 'false', FACTORY_DISMISS_RUN: 'true' };
+  const record = (x: { work: string; origin: string }): string => sh(x.work, `git --git-dir="${x.origin}" show factory/issue-1:factory-evidence/issue-1/ai-review.json`);
+  // The change is at ai-fix: a run started another way would start the builder. This one never computes a stage.
+  const s = scenario('ai-dismiss-run', 'fake', REVIEWER, { ...env, DISMISS: dismissed }, { wf: wfAi, setup });
+  expect(s.run('run')).toBe(0);
+  const log = logOf(s);
+  expect(log).toContain('cli review answers');
+  expect(log.indexOf('cli review post --change issue-1')).toBeGreaterThan(log.indexOf('cli review answers'));
+  expect(log).not.toContain('cli next-stage');
+  expect(log).not.toContain('agent ');
+  expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('ai_stage=');
+  expect(record(s)).toContain('"closedBy":"dismissed"');
+  // No new /dismiss to read: nothing is pushed or posted, and still no stage and no agent.
+  const e = scenario('ai-dismiss-run-none', 'fake', REVIEWER, env, { wf: wfAi, setup });
+  const before = sh(e.work, `git --git-dir="${e.origin}" rev-parse factory/issue-1`);
+  expect(e.run('run')).toBe(0);
+  const el = logOf(e);
+  expect(el).toContain('cli review answers');
+  expect(el).not.toContain('cli next-stage');
+  expect(el).not.toContain('cli review post');
+  expect(el).not.toContain('agent ');
+  expect(sh(e.work, `git --git-dir="${e.origin}" rev-parse factory/issue-1`)).toBe(before);
+});
 ```
+
+Inside `describe('local runs (factory:local)', ...)` of the same file (it has `labelLocal`, `localCommit` and `recordOf`); give it the next free `(AIL<n>)` number:
+
+```ts
+it('(AIL<n>) a /dismiss run of a factory:local change goes through the loop: the dismissal is recorded and posted, then the stage is computed, and no agent runs', () => {
+  const rec = (over: Obj): string => JSON.stringify({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T09:00:00.000Z', depth: 'balanced', restarts: 0, green: false, e2e: { passed: 0, failed: 0 }, history: [], findings: [],
+    bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'open' }], ...over });
+  const dismissed = rec({ green: true, bodyOnly: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'T', body: 'b', status: 'fixed', closedBy: 'dismissed' }], dismissReadTo: 501 });
+  const s = scenario('ail-dismiss-run', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-fix', ANTHROPIC_API_KEY: '', DISMISS: dismissed, FACTORY_ANSWER_RUN: 'false', FACTORY_DISMISS_RUN: 'true' },
+    { wf: wfAi, setup: localCommit('ai-review', { 'ai-review.json': rec({}) }) });
+  labelLocal(s);
+  expect(s.run('run')).toBe(0);
+  const log = logOf(s);
+  const answers = log.indexOf('cli review answers');
+  const post = log.indexOf('cli review post --change issue-1');
+  expect(answers).toBeGreaterThan(-1);
+  expect(post).toBeGreaterThan(answers);
+  expect(log.indexOf('cli next-stage')).toBeGreaterThan(post);
+  expect(log).not.toContain('AGENT');
+  expect(recordOf(s)['dismissReadTo']).toBe(501);
+});
+```
+
+(If `localCommit` needs another stage name or more files for a change that has a review record, take them from the nearest `(AIL...)` test that starts from one, and keep the assertions: in local mode the loop must reach `next-stage` after the dismissal was persisted and posted, and no agent may run.)
 
 In `test/command.test.ts` (add `feedbackFile` to the import if it is not there):
 
@@ -979,17 +1122,17 @@ it('leaves a /dismiss comment out of the feedback for a redraft, as a /decide an
 
 - [ ] **Step 2: Run** `npx vitest run test/workflow.test.ts test/command.test.ts` and, after `npm run bundle`, `npx vitest run test/workflow-exec-ai-review.test.ts`. Expected: the new tests fail.
 
-- [ ] **Step 3: Implement** the four changes. In `src/ci/script.ts` change nothing but `ai_answers`, the two shell comment lines directly above it and the TypeScript doc comment above `aiLoopFunctions`. Inside the template literal write `$(` and `$rec` as they are; only `${` needs a backslash, and the new lines have none.
+- [ ] **Step 3: Implement** the changes. In `src/ci/script.ts` change nothing but: `ai_answers` and the two shell comment lines directly above it; the three `DISMISS_RUN` lines after the `ANSWER_RUN` lines; the `/dismiss`-run block in the loop with its two comment lines; and the TypeScript doc comments (above `aiLoopFunctions`; none is rendered). Inside the template literal write `$(`, `$rec`, `$i` and `$DISMISS_RUN` as they are; only `${` needs a backslash, and the one new line that has it is `"\${FACTORY_DISMISS_RUN:-}"`. Both new places are inside text rendered only with the reviewer on (`aiLoopFunctions`, and the `ai === null ? '' : ...` part at the top of the loop body).
 
 - [ ] **Step 4: Check the pins.** Run `npx vitest run test/workflow.test.ts`. The test "off: equals the workflow rendered before the AI reviewer, byte for byte" and both size tests must pass **without any edit**. If the off-render test fails, the change reached text that is rendered with the reviewer off: undo that part. Do not update the three hashes and do not touch the 460,000 limit. `test/__snapshots__/harness-reviewer.test.ts.snap` must be unchanged (`git status` shows it clean after `npx vitest run test/harness-reviewer.test.ts`).
 
-- [ ] **Step 5: Run** `npx vitest run test/workflow.test.ts test/command.test.ts test/workflow-exec-ai-review.test.ts test/workflow-exec-scripts-1.test.ts test/workflow-exec-scripts-2.test.ts test/workflow-exec-scripts-3.test.ts test/install.test.ts`. Then the pipeline file that covers local runs: `npx vitest run test/workflow-exec-pipeline-local-runs.test.ts`. Expected: PASS. If the order in `(AI<n>)` differs, read the scenario's log before changing the test: the dismissal must be pushed and `review post` must run before `next-stage`.
+- [ ] **Step 5: Run** `npx vitest run test/workflow.test.ts test/command.test.ts test/workflow-exec-ai-review.test.ts test/workflow-exec-scripts-1.test.ts test/workflow-exec-scripts-2.test.ts test/workflow-exec-scripts-3.test.ts test/install.test.ts`. Then the pipeline file that covers local runs: `npx vitest run test/workflow-exec-pipeline-local-runs.test.ts`. Expected: PASS. If the order in `(AI<n>)` differs, read the scenario's log before changing the test: the dismissal must be pushed and `review post` must run before `next-stage`. In `(AI<n+1>)` a `cli next-stage` or an agent line is a real failure, never a reason to change the test: with a CI agent a `/dismiss` run must not reach a stage. In `(AIL<n>)` a missing `cli next-stage` is one too: in local mode the run must go through the loop. `(AI19)` and the other answer-run tests must pass unchanged.
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add src/ci/workflow.ts src/ci/script.ts src/github/command.ts test/helpers/workflow-exec.ts test/workflow.test.ts test/workflow-exec-ai-review.test.ts test/command.test.ts
-git commit -m "Workflow: a /dismiss comment starts a run; the loop persists and posts a changed review record"
+git commit -m "Workflow: a /dismiss comment starts a run that only records dismissals; the loop persists and posts a changed review record"
 ```
 
 ---
@@ -1048,23 +1191,34 @@ git commit -m "Status app and local runs: a dismissed finding is shown as dismis
 **Files:**
 - Modify: `docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, `docs/handoff.md`, `docs/status.md`, `docs/cli.md`, `docs/workflow.md`, `docs/onboarding.md`, `docs/decisions.md`, `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`, `docs/superpowers/specs/2026-12-16-ai-reviewer-design.md`, this plan (tick the boxes)
 
-- [ ] **Step 1: The master plan**, section "AI reviewer hardening (2026-12-20)": add `/dismiss` to "What is built on branch" (one bullet: a person with write access closes one finding with `/dismiss <id> <reason>`; trusted code reads it; the agents cannot), take it out of "Next, no decision needed", and under proposal (e) note that the dismissal counts per severity (`closedBy: 'dismissed'`) are the numbers to look at first. State: built, tested offline only, never seen on real GitHub.
+- [ ] **Step 1: The master plan**, section "AI reviewer hardening (2026-12-20)": add `/dismiss` to "What is built on branch" (one bullet: a person with write access closes one finding with `/dismiss <id> <reason>`; trusted code reads it; the agents cannot), take it out of "Next, no decision needed", note the follow-ups decided on 2026-12-20 (the edited-comment rule for `/decide` and `/factory fix`; proposal (g) later, with the thread part already built; the known-bug set later, building only; SC1 next, same release), and under proposal (e) note that the dismissal counts per severity (`closedBy: 'dismissed'`) are the numbers to look at first. State: built, tested offline only, never seen on real GitHub.
 
-- [ ] **Step 2: `docs/handoff.md`.** Section 3, "Commands": add `/dismiss <id> <reason>` (close one AI reviewer finding). Section 5, "Tested offline only (AI reviewer hardening ...)": add the dismissal. Section 6, "Not yet seen on real GitHub": add "a `/dismiss` (accepted, refused, edited comment, a person without write access)". Section 6, "AI reviewer hardening": one sentence and the two new documents. Section 12: the design and the plan.
+- [ ] **Step 2: `docs/handoff.md`.** Section 3, "Commands": add `/dismiss <id> <reason>` (close one AI reviewer finding). Section 3 also: with a CI agent a `/dismiss` run only records, and `/factory` lets the change go on. Section 5, "Tested offline only (AI reviewer hardening ...)": add the dismissal. Section 6, "Not yet seen on real GitHub": add "a `/dismiss` (accepted, refused, edited comment, a person without write access)". Section 6, "AI reviewer hardening": one sentence and the two new documents. Section 12: the design and the plan.
 
-- [ ] **Step 3: `docs/status.md`.** What is built; under "Still untested, and why": every `/dismiss` case on real GitHub, and the assumption that an unedited issue comment has `updated_at` equal to `created_at`.
+- [ ] **Step 3: `docs/status.md`.** What is built; under "Still untested, and why": every `/dismiss` case on real GitHub, and the assumption that an unedited issue comment has `updated_at` equal to `created_at` (until Step 9 was done; then what was seen).
 
 - [ ] **Step 4: `docs/cli.md`.** `review answers`: it also reads `/dismiss` comments (who counts, what is written, the answers it posts, the third output line), so it no longer "posts nothing". `review post`: the how-to line, the thread note, the body line, the approved comment. `review facts`: the dismissed sentence. `review record`: a dismissed id is put aside; `dismissReadTo` is carried.
 
-- [ ] **Step 5: `docs/workflow.md`.** "Triggers": the `/dismiss ` clause, and that it is not an answer run. "AI review (aiReview on)": a bullet "Dismissals" after "Answers" with the road of spec S1, the rules of S3 (bot, write access, unedited, newer than the finding, once per comment), the effect of S4 and the list of what cannot be dismissed (S5). "Local runs": the comment works for a locally run change because CI reads it. "Limits": the known limits of the spec.
+- [ ] **Step 5: `docs/workflow.md`.** "Triggers": the `/dismiss ` clause; that such a run is marked with `FACTORY_DISMISS_RUN` (a boolean expression) and is not an answer run; and what it does. Say it plainly: with a CI agent the run reads and records the dismissals, persists, posts, and ends without computing a stage, so it never starts an agent; when the dismissal turned the review green, the record and the approved comment are on the pull request, and the change goes on at its next run, which a person starts with `/factory`; in local mode the run goes through the loop. Also there: a reply in a decision's thread that starts with `/dismiss` or `/factory` is not an answer. "AI review (aiReview on)": a bullet "Dismissals" after "Answers" with the road of spec S1, the rules of S3 (bot, write access, unedited, newer than the finding, once per comment), the effect of S4 and the list of what cannot be dismissed (S5). "Local runs": the comment works for a locally run change because CI reads it. "Limits": the known limits of the spec.
 
-- [ ] **Step 6: `docs/onboarding.md`.** After "How decisions are answered": "How a finding is dismissed", five short sentences for a client (who, the command, one finding per comment, a new unedited comment, what cannot be dismissed and the override label). Note that a client must install again to get the new workflow.
+- [ ] **Step 6: `docs/onboarding.md`.** After "How decisions are answered": "How a finding is dismissed", six short sentences for a client (who, the command, one finding per comment, a new unedited comment, what cannot be dismissed and the override label, and that with a CI agent the change goes on after a dismissal when a person comments `/factory`). Note that a client must install again to get the new workflow.
 
-- [ ] **Step 7: `docs/decisions.md`.** Three rows with their cost: a dismissal survives code changes (cost: a later real problem at the same place needs the reviewer to raise a new finding); a `/dismiss` run is not an answer run (cost: with a CI agent it can start an agent stage); a dismissal cannot be taken back (cost: `/factory fix` is the way to have it looked at again).
+- [ ] **Step 7: `docs/decisions.md`.** Three rows with their cost, and one line that an Opus agent decided them on 2026-12-20 because the owner asked for that where they left no comment (the full list is at the top of the design): a dismissal survives code changes (cost: a later real problem at the same place needs the reviewer to raise a new finding); with a CI agent a `/dismiss` run only reads and records dismissals and never starts an agent stage, and in local mode it goes through the loop (cost: a dismissal that turns the review green does not move the change on by itself; a person comments `/factory`, and until then nothing new says what the change waits for); a dismissal cannot be taken back (cost: `/factory fix` is the way to have it looked at again).
 
 - [ ] **Step 8: The two older designs.** In the hardening design: under D2 "Known effect", say that `/dismiss` now exists and link the new design; in "Not in this batch" mark the `/dismiss` row as built; in D5 add `dismissed` to the `closedBy` values. In the 2026-12-16 design: one paragraph in "Amendments 2026-12-20" with a link.
 
-- [ ] **Step 9: The sweep.** Run each and read the result:
+- [ ] **Step 9: The trial-repository check (free: no agent run). To be done before merge, by the main session, not by an implementer.** It checks the two things the "unedited" rule rests on. On the trial repository, with `gh api` on the issue comments of any pull request:
+
+| # | Do | Expected | If not |
+|---|---|---|---|
+| 1 | A person writes a new comment; read it at once and again after a minute | `updated_at` equals `created_at` both times | fallback below |
+| 2 | The person edits that comment's body; read it again | `updated_at` is later than `created_at` | the rule cannot see an edit: fallback below |
+| 3 | Add a reaction to a second, unedited comment; read it again | `updated_at` still equals `created_at` | fallback below |
+| 4 | From a job that holds the run token (the workflow's `GITHUB_TOKEN`, with the permissions the factory's run job has), try to edit a person's comment (`PATCH /repos/{owner}/{repo}/issues/comments/{id}`) | record what happened: allowed or refused | nothing changes: the rule is kept either way |
+
+Record what was seen, with the date and the comment ids, in `docs/status.md` and in the master plan; take the matching lines out of "Still untested" and out of the design's known limits only for what was seen. **Fallback, when row 1, 2 or 3 fails (`updated_at` drifts or does not move):** do not merge the rule as it is. Change "unedited" to GraphQL `IssueComment.lastEditedAt == null`: `issueComments` (`src/github/client.ts`) reads `lastEditedAt` for the comments, `readDismissals` refuses a comment whose `lastEditedAt` is set or unknown, and the tests of Task 2 that set `updatedAt` change with it. That is one more small task of this plan, with its own tests, before merge.
+
+- [ ] **Step 10: The sweep.** Run each and read the result:
 
 ```bash
 grep -rn "posts nothing" docs/cli.md src/cli/review.ts
@@ -1075,7 +1229,7 @@ grep -n "460_000" test/workflow.test.ts
 
 Expected: the first has no stale sentence about `review answers`; the second passes (no new file holds the whole word; if it fails, reword the sentence it names); the third is empty; the fourth shows the limit unchanged.
 
-- [ ] **Step 10: The full run** (`docs/handoff.md`, section 11; as a normal user, not root):
+- [ ] **Step 11: The full run** (`docs/handoff.md`, section 11; as a normal user, not root):
 
 ```bash
 npm run typecheck
@@ -1086,7 +1240,7 @@ npx vitest run test/workflow-exec-pipeline-
 
 Record the numbers in the master plan and `docs/status.md` only as seen. If the pipeline files cannot be run here, say so and name the factory CI run that ran them.
 
-- [ ] **Step 11: Commit**
+- [ ] **Step 12: Commit**
 
 ```bash
 git add docs
@@ -1095,29 +1249,33 @@ git commit -m "docs: a person's /dismiss of an AI reviewer finding"
 
 ---
 
-## Self-review (planner, 2026-12-20)
+## Self-review (planner, 2026-12-20; amended the same day for the Opus decisions)
 
 **Coverage of the design.**
 
 | Design section | Task |
 |---|---|
-| S1 who, how it is read, the road | 2 (permission, bots, the read), 6 (trigger, not an answer run) |
-| S2 the command | 2 (`parseDismiss`, cleaning) |
-| S3 what is recorded, binding, once per comment, forge and undo | 1 (shapes, the reviewer's file, the carry), 2 (edited, older, the mark) |
+| S1 who, how it is read, the road | 2 (permission, bots, the read), 6 (trigger; a `/dismiss` run with a CI agent ends before any stage, in local mode goes through the loop; not an answer run), 4 (a command in a decision's thread is not its answer) |
+| S2 the command | 2 (`parseDismiss` with the space rule, cleaning) |
+| S3 what is recorded, binding, once per comment, forge and undo | 1 (shapes, the reviewer's file, the carry), 2 (edited, older, the mark, bots before the cap) |
 | S4 effect: green, `greenAt`, later rounds, the pause, the reviewer is told | 1 (later rounds), 2 (`applyDismissal`), 3 (`greenAt`, pause), 5 (facts) |
 | S5 which findings | 2 (`dismissable`) |
-| S6 the answers, every bad input | 2 (`dismissReply`, `readDismissals`, CLI) |
+| S6 the answers, every bad input | 2 (`dismissReply` with the `/factory` sentence, `readDismissals`, CLI) |
 | S7 how it shows | 4 (pull request), 7 (status app, local hint) |
 | S8 skill, builder, `factoryText` | 5 (skill), 6 (`factoryText`); the builder needs no change |
-| S9 workflow, pins, size | 6 |
+| S9 workflow, pins, size | 6 (`ANSWER_IF`, `FACTORY_DISMISS_RUN`, the loop block, `ai_answers`) |
 | S10 metrics | 1 (`closedBy`, `closedRound`, `dismissed` kept on the finding) |
 | Backward compatibility | 1 (old record), 2 (output lines), 4 (old posted comments still matched, Step 4) |
 | Documents | 8 |
+| Decisions 1 to 9 | 1: Tasks 2, 6, 8. 2: Task 4. 3, 4, 6: no change. 5, 8, 9: recorded as follow-ups (spec; Task 8, Step 1). 7: Task 4 for the part taken now |
+| The trial-repository check | 8, Step 9 (planned; run by the main session before merge) |
 
-**Type consistency.** `Dismissal` (`login`, `at`, `reason`, `comment`, `url?`) is defined once in Task 1 and used with the same fields in Tasks 2, 3, 4, 5 and 7. `ClosedBy` gains `'dismissed'` in Task 1; every later task tests on `closedBy === 'dismissed'`, never on a new status. `ReviewRecord.dismissReadTo` is a number in Tasks 1 and 2 and in the stub record of Task 6. `IssueComment.updatedAt` and `url` are produced and consumed inside Task 2. `DismissOutcome.result` values are the same in `readDismissals`, `dismissReply`, the CLI counts and the spec table. `reviewAnswers`, `validateFindings`, `nextRecord`, `aiReviewFactsOf`, `reviewFactsText` and `postReview` keep their signatures and return types.
+**Type consistency.** `Dismissal` (`login`, `at`, `reason`, `comment`, `url?`) is defined once in Task 1 and used with the same fields in Tasks 2, 3, 4, 5 and 7. `ClosedBy` gains `'dismissed'` in Task 1; every later task tests on `closedBy === 'dismissed'`, never on a new status. `ReviewRecord.dismissReadTo` is a number in Tasks 1 and 2 and in the stub record of Task 6. The env value is `FACTORY_DISMISS_RUN` in the workflow, in the test of the render and in the exec scenarios (`(AI<n+1>)`, `(AIL<n>)`); the shell variable is `DISMISS_RUN`; the TypeScript constant is `DISMISS_RUN` (`src/ci/workflow.ts`). `DISMISS_MAX_PER_READ` (20) counts only comments that need a permission lookup, in the interface, the three cap tests and the spec. The accepted answer has the same text in the spec (S6), in the `dismissReply` test and in the CLI test. `parseDismiss` returns null for `/dismiss` without a following space in the interface, the parser tests and the spec (S2); the trigger clause, `FACTORY_DISMISS_RUN` and the parser all ask for `/dismiss` and a space. `IssueComment.updatedAt` and `url` are produced and consumed inside Task 2. `DismissOutcome.result` values are the same in `readDismissals`, `dismissReply`, the CLI counts and the spec table. `reviewAnswers`, `validateFindings`, `nextRecord`, `aiReviewFactsOf`, `reviewFactsText` and `postReview` keep their signatures and return types.
 
-**Review focus.** 1 → Task 1 (two tests), Task 2 (bots, read access, edited). 2 → Task 1 (mark carried), Task 2 (once, lookup failure). 3 → Task 2 (decision never green), Task 3 (approval times). 4 → Task 1. 5 → Task 4. 6 → Task 6, Step 4.
+**Review focus.** 1 → Task 1 (two tests), Task 2 (bots, read access, edited). 2 → Task 1 (mark carried), Task 2 (once, lookup failure, bots before the cap). 3 → Task 2 (decision never green), Task 3 (approval times). 4 → Task 1. 5 → Task 4. 6 → Task 6 (Step 1 for the render and the three exec tests, Step 4 for the pins). 7 → Task 4.
 
-**Assumptions the tests do not prove** (they need real GitHub; listed in the design's known limits and in Task 8, Step 3): an unedited issue comment has `updated_at` equal to `created_at`; issue comment ids grow with time; a `/dismiss` comment's run reaches `review answers` through `resolve` as `other`.
+**Assumptions the tests do not prove** (they need real GitHub; listed in the design's known limits and in Task 8, Step 3): an unedited issue comment has `updated_at` equal to `created_at`, an edit changes it and a reaction does not (Task 8, Step 9 checks these three and whether the run token can edit a person's comment, before merge); issue comment ids grow with time; the expression behind `FACTORY_DISMISS_RUN` is true for a `/dismiss` comment's run and false for every other run; a `/dismiss` comment's run reaches `review answers` through `resolve` as `other`.
 
 **Text checked by running it** (2026-12-20, `clean` and `oneLine` of this branch): `clean('false alarm', 500, [])` is `false alarm`; the reason `say "no" <!-- factory:finding x -->\nnow` posts as `say 'no' &lt;!-- factory:finding x --> now`. No test of this plan was run: the code does not exist yet.
+
+**Amendment check (2026-12-20, after the Opus decisions).** Read against the code of this branch: `ANSWER_RUN` and the two places that set `FACTORY_ANSWER_RUN` (`src/ci/workflow.ts`); the `ANSWER_RUN` lines, `ai_answers`, `ai_post` and the top of the loop body (`src/ci/script.ts`): a `break` with `DONE=1` at iteration 1 ends the job as a success, as the answer-run block does, and `LOCAL_MODE` is set in every render; `answersFrom` (`src/review/post.ts`) takes every thread reply as a candidate today, with the reply's whole body as the text; `TRUSTED_FINDING_IDS` holds the eight ids and `RESERVED_IDS` only three of them. Nothing in this plan or in the spec still says that a `/dismiss` run goes through the loop with a CI agent, or that it can start an agent stage.

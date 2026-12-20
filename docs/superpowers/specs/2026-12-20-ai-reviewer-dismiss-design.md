@@ -1,6 +1,22 @@
 # A person's `/dismiss` of an AI reviewer finding: design (2026-12-20)
 
-Status: the owner approved the idea ("perfect") as the first step after the hardening batch. This document makes it exact. The planner checked each point against the code on branch `claude/project-thread-hadtn7`; where the code forced a choice it is marked **Planner** and listed again in "Planner's notes" of the plan. Not yet approved in this exact form. Plan: `docs/superpowers/plans/2026-12-20-ai-reviewer-dismiss.md`.
+Status: the owner approved the idea ("perfect") as the first step after the hardening batch. This document makes it exact. The planner checked each point against the code on branch `claude/project-thread-hadtn7`; where the code forced a choice it is marked **Planner** and listed again in "Planner's notes" of the plan. An Opus agent then reviewed the design against the code and decided the open points (next section); the text below is changed to match. The owner has not yet approved this exact form. Plan: `docs/superpowers/plans/2026-12-20-ai-reviewer-dismiss.md`.
+
+## Decisions (Opus, 2026-12-20)
+
+The owner asked that an Opus agent decide each open point on which they left no comment. These are its decisions, each with its reason.
+
+1. **With a CI agent, a `/dismiss` run never starts an agent stage.** It reads and records the dismissals, posts, and ends. Reason: a person who dismisses a finding did not ask for a builder or reviewer run, which costs money; `/factory` is the command that says "go on". In local mode the run goes through the loop, because no agent runs there. (S1, S4, S6, S9)
+2. **The visible how-to-dismiss line stays**, only on an open, dismissable reviewer finding, never on a decision or a factory-computed id. Reason: without it a person cannot know the id to type. (S7)
+3. **No `/undismiss`.** Reason: no need shown yet; a review comment and `/factory fix` have the problem looked at again.
+4. **`criteria-unmet` stays open after a dismissal**; the override label is the way past. Reason: a dismissal that covered a criterion could hide a later, different failure of that criterion. (S4)
+5. **The edited-comment rule is not extended to `/decide` and `/factory fix` in this round.** Reason: it changes two commands that are in use; it is a separate small follow-up. (Follow-ups)
+6. **A person may dismiss a finding on a change they ran themselves.** Reason: the override label allows the same today; a second code owner is the control.
+7. **Proposal (g)** (a reply in a decision's thread is the answer only when it starts with `/decide`) **waits for a later round**, except one part taken now: a thread reply that starts with `/dismiss` or `/factory` is never taken as the answer. Reason: (g) changes the documented way to answer a decision; the part taken now only stops a command from being recorded as an answer. (S1)
+8. **The known-bug set** (proposal (a)) **waits for a later round, and then only building it**; running it stays the owner's decision. Reason: building is free, each pass costs reviewer runs.
+9. **SC1 stays a separate change**, the next one, in the same release. Reason: it changes the reviewer step and what the reviewer may close, and needs the pipeline tests; mixing it in would make each review harder. (S9)
+
+Smaller points decided in the same review: bot comments do not count toward the per-read cap (S3); the parser asks for `/dismiss` followed by a space, as the trigger does (S2); the text for the four SC1 ids (S5); a free check on the trial repository before merge (plan, Task 8).
 
 Sources: audit item G6 (`2026-12-20-ai-reviewer-audit.md`), "Known effect" under D2 and the row "`/dismiss <id>` by a person" in `2026-12-20-ai-reviewer-hardening-design.md`. Base design: `2026-12-16-ai-reviewer-design.md`.
 
@@ -29,27 +45,35 @@ The agents get no new right. Only trusted code reads the command, from GitHub, a
 
 **Who.** A person whose repository role is write, maintain or admin, looked up through the API for the comment's author. This is the check that authorises `/decide` answers, `/factory revise`, `/factory fix` and the approval labels. A bot login (`name[bot]`, the workflow's own `github-actions[bot]`, a comment whose author type is Bot) never counts.
 
-**How it is read.** By the trusted CLI command `review answers`, which the run loop already calls at the start of every iteration to read decision answers. It lists the issue comments of the pull request and handles each comment whose body starts with `/dismiss`. It never reads a file an agent can write.
+**How it is read.** By the trusted CLI command `review answers`, which the run loop already calls at the start of every iteration to read decision answers. It lists the issue comments of the pull request and handles each comment whose body starts with `/dismiss` and a space (S2). It never reads a file an agent can write.
 
-**The road, end to end** (the same as for `/decide`, with one difference):
+**The road, end to end:**
 
 1. The comment starts a workflow run. The workflow's `if:` gets one more clause: an issue comment on a pull request, not by a bot, whose body starts with `/dismiss `, with the author association OWNER, MEMBER or COLLABORATOR. As for `/factory`, this is only a first filter. The permission lookup in step 3 is the authority.
 2. `resolve` classifies the comment (`command classify`). A comment that does not start with `/factory` is `other` and goes on. No change.
 3. The loop calls `review answers`. It checks the author's permission, checks the command, changes the record, and posts one answer.
-4. The loop persists the record in a trusted commit, posts (`review post`), then computes the stage from the record.
+4. The loop function that calls it (`ai_answers`) persists the record in a trusted commit and posts (`review post`).
+5. What the run does next depends on how the change is run (below).
 
-**Planner: a `/dismiss` run is not an "answer run".** A run started by `/decide` or a thread reply ends at once when the change is not waiting for answers (`FACTORY_ANSWER_RUN`). A `/dismiss` run does not: it goes through the loop like a run started by `/factory`. Reason: with local runs the change often rests at `ai-fix` ("ready for a local run"). An answer run would end there before reading anything, so the dismissal would wait for the member's next local run, which is the builder run the person wanted to avoid. Effect to know: with a CI agent, a `/dismiss` at a stage that runs an agent lets that stage run, as `/factory` would.
+**A `/dismiss` run reads and records dismissals only (decision 1).** The workflow marks a run started by a `/dismiss` comment with `FACTORY_DISMISS_RUN`, a boolean expression, never comment text.
 
-**In a review thread.** A `/dismiss` written as a reply in a finding's thread is not read. Each posted finding says so (S6). Known limit.
+- **With a CI agent** (the change is not in local mode): at its first iteration the run calls `ai_answers` (when the change has a pull request), prints the notice `a /dismiss run reads and records dismissals only`, and ends. It computes no stage, starts no agent stage and handles no wait. It does this at every stage of the change. It queues with the change's other runs, as an answer run does.
+- **What this means when the dismissal turns the record green.** The record is persisted and posted in that run: the note in the finding's thread, the resolved thread, the approved comment. The change does not move on in that run. It moves on at its next run, which a person starts by commenting `/factory`. Until then nothing new is posted about what the change waits for. The factory's answer to an accepted `/dismiss` says so (S6).
+- **In local mode** (the label `factory:local`, or a factory with no CI agent): the run goes through the loop as a run started by `/factory` does. No agent runs there. The loop reads the dismissal at the start of its first iteration, then computes the stage. Reason: a locally run change often rests at `ai-fix` ("ready for a local run"), and the member's next `factory run` must find the dismissal already recorded, not start the builder on the dismissed finding.
+- **It is not an "answer run".** `FACTORY_ANSWER_RUN` stays false for it. An answer run (`/decide`, a thread reply) ends before it reads anything when the change is not at a wait; a `/dismiss` run always reads.
+
+A `/dismiss` comment is also read by any other run of the change (a `/factory` run, a later iteration of a loop that is running), because every iteration calls `review answers`. Such a run goes on as it would have.
+
+**In a review thread.** A `/dismiss` written as a reply in a finding's thread is not read. Each posted finding says so (S7). Known limit. A reply in a **decision's** thread that starts with `/dismiss` or `/factory` is never taken as that decision's answer (decision 7); before, any reply there by a person with write access was. A reply that starts with `/decide`, and any other reply, counts as before.
 
 ## S2. The command
 
 One parser, `parseDismiss(body)`:
 
-- The comment must **start** with `/dismiss` followed by a space, a tab, a line break or the end. So `/dismiss` inside a quote (`> /dismiss ...`), inside a code block, or after any other text is not a command: nothing is read, nothing is answered. `/dismissed`, `/Dismiss` are not commands.
-- The first word after it is the finding id (`^[A-Za-z0-9_.-]{1,64}$`).
-- Everything after the id is the reason, over as many lines as the person wrote. It is made one line.
-- A later line that starts with `/dismiss` refuses the whole comment: one finding per comment.
+- The comment must **start** with `/dismiss` followed by a space: the nine characters `/dismiss ` and nothing before them. This is what the workflow trigger asks for, as for `/decide `, so every comment the parser reads as a command also starts a run. `/dismiss` alone, `/dismiss` followed by a tab or a line break (`/dismiss` on one line and `F1 ...` on the next), `/dismissed` and `/Dismiss` are not commands. Neither is `/dismiss` inside a quote (`> /dismiss ...`), inside a code block, or after any other text. For none of these is anything read or answered.
+- The first word after it is the finding id (`^[A-Za-z0-9_.-]{1,64}$`). More spaces before the id are fine.
+- Everything after the id is the reason, over as many lines as the person wrote (the reason may start on the next line). It is made one line.
+- A later line whose first word is `/dismiss` refuses the whole comment: one finding per comment.
 
 **The reason as recorded:** made one line, then cleaned like other text (`clean`: invisible and direction characters removed, secrets scrubbed, links and mentions defanged, HTML escaped), cut at 500 characters. A reason that is empty after cleaning is no reason.
 
@@ -75,7 +99,7 @@ The finding also gets `status: 'fixed'`, `closedRound` (the record's round) and 
 
 **What binds a dismissal to its finding.** It is stored on the finding, not beside it under an id. An id in a record keeps its file and title for ever (D2 of the hardening) and never leaves the record (every finding is carried), so the id cannot come to mean another finding. One more rule closes the last gap: the comment must be **newer than the round in which the finding was raised** (the `at` of the history entry of `raisedRound`; for a finding without `raisedRound`, the oldest history entry; with no such entry, the record's own `at`). A `/dismiss F3` written before any finding `F3` existed never dismisses a later `F3`.
 
-**Each comment is handled once.** The record gets `dismissReadTo`: the highest id of a `/dismiss` comment already handled. Comments are handled in id order, only above that mark, at most 20 per read. So a refused comment is never tried again later (for example a `/dismiss` of a finding that was closed then and is open again now), and each comment gets one answer. `review record` carries the mark into the next round.
+**Each comment is handled once.** The record gets `dismissReadTo`: the highest id of a `/dismiss` comment already handled. Comments are handled in id order, only above that mark. A comment by a bot or by a login that is not a plain login is dropped first, at no cost: no permission lookup, and the mark moves past it. Every other comment needs a permission lookup, and at most 20 of those are handled per read; the rest wait for the next read. So 25 `/dismiss` comments by a bot cannot hold back a person's comment that follows them. A refused comment is never tried again later (for example a `/dismiss` of a finding that was closed then and is open again now), and each comment gets one answer. `review record` carries the mark into the next round.
 
 **Why the agents cannot forge or undo it.**
 
@@ -89,7 +113,9 @@ Known limit, unchanged: in local mode CI trusts the four AI review records as pu
 
 ## S4. Effect
 
-**At once, with no new reviewer round.** `review answers` writes the record with the finding closed and `green` computed again. The loop then computes the stage. A change whose last blocking finding was dismissed moves on.
+**At once, with no new reviewer round.** `review answers` writes the record with the finding closed and `green` computed again. From then on the record is green when the dismissed finding was the last one that blocked.
+
+**When the change moves on.** In local mode, and in any run that was not started by the `/dismiss` comment itself, the loop computes the stage right after, so the change moves on in the same run. With a CI agent the run a `/dismiss` comment starts ends after it persisted and posted (S1): the change moves on at its next run, which a person starts with `/factory`.
 
 **Planner:** `green` after a dismissal is `isGreen(all findings, no decision counted as answered)`. So a record that holds a decision finding never turns green by a dismissal alone: the stage rule then sends it to `ai-review` (every decision answered) or `await-decision`, as today. Reason: after a decision answer the design wants the reviewer to look once more; a dismissal must not skip that. Cost: one more reviewer round in the rare case of a decision plus a dismissal.
 
@@ -115,7 +141,7 @@ Known limit, unchanged: in local mode CI trusts the four AI review records as pu
 | `fixNoop` | unchanged: if other findings are open, the change still waits |
 | Override label | unchanged; it must be newer than the record's `at`, which a dismissal does not move |
 | `/factory` resume | unchanged; `/dismiss` is not a resume |
-| `criteria-unmet` | a dismissed finding is not open, so it no longer covers a criterion the reviewer marks `not-met`. The reviewer is told not to count a dismissed finding against a criterion. If it still does, `criteria-unmet` opens and the override label is the way out. Known limit. |
+| `criteria-unmet` | a dismissed finding is not open, so it no longer covers a criterion the reviewer marks `not-met`. The reviewer is told not to count a dismissed finding against a criterion. If it still does, `criteria-unmet` opens and stays open, and the override label is the way past (decision 4). Known limit. |
 
 ## S5. Which findings can be dismissed
 
@@ -123,7 +149,8 @@ Known limit, unchanged: in local mode CI trusts the four AI review records as pu
 |---|---|---|
 | `high`, `medium`, `low` of the reviewer, `open` | yes | the false alarms this step is for |
 | `decision` | no | it already has an answer; a decision is a question, not a claim |
-| factory-computed (`findings-dropped`, `criteria-unverified`, `criteria-unmet`, `e2e-none-ran`, `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed`, `reviewer-changed-files`) | no | they say the review itself was incomplete or was tampered with. Trusted code opens and closes them, so a dismissal would be undone by the next round anyway. A person who wants to pass regardless has the override label, which holds for the current code only. |
+| factory-computed: `findings-dropped`, `criteria-unverified`, `criteria-unmet`, `e2e-none-ran` | no | they say the review itself was incomplete. Trusted code opens and closes them, so a dismissal would be undone by the next round anyway. A person who wants to pass regardless has the override label, which holds for the current code only. |
+| factory-computed: `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed`, `reviewer-changed-files` | no | refused because trusted code opens them; until SC1 the reviewer can also close them, and a reviewer-written finding under one of these ids is refused too (override label). |
 | already `fixed` or `accepted` | no | nothing to dismiss |
 
 The planner agrees with the owner's leaning on the factory-computed findings.
@@ -134,7 +161,9 @@ One short comment per handled `/dismiss` comment of a person with write access, 
 
 Accepted:
 
-`Factory: finding \`F1\` (high) is dismissed by @alice (comment 123) and counts as closed. Still open: 0 high, 1 medium, 2 low.`
+`Factory: finding \`F1\` (high) is dismissed by @alice (comment 123) and counts as closed. Still open: 0 high, 1 medium, 2 low. Comment \`/factory\` if the change should go on now.`
+
+The last sentence is fixed text, the same in every mode and whatever is still open (decision 1). With a CI agent it is how the change goes on after a `/dismiss` run (S1). In local mode the run already went through the loop, and the sentence does no harm.
 
 Refused: `Factory: the \`/dismiss\` of @alice (comment 123) was not applied: <why>`, then a blank line and the help: `To dismiss a finding of the AI reviewer, a person with write access writes \`/dismiss <id> <reason>\` as a new comment on the pull request, one finding per comment. The id is shown under each finding.`
 
@@ -151,6 +180,7 @@ Refused: `Factory: the \`/dismiss\` of @alice (comment 123) was not applied: <wh
 | the id is factory-computed | `trusted` | `` `criteria-unmet` is a check the factory makes itself; a person with write access can add the label `factory:ai-review-override` to accept the review as it is.`` |
 | the author has no write access, or is a bot or the factory's own account | `ignored` | no comment at all (as for `/factory` commands) |
 | `/dismiss` in a quote, a code block or after other text | not a command | nothing |
+| `/dismiss` not followed by a space: alone, or followed by a tab or a line break | not a command | nothing |
 | the comment was deleted before it was read | nothing | nothing |
 | the comment is edited or deleted after it was recorded | nothing changes | the record keeps the dismissal |
 | a finding from an older round | every finding is carried, so it is in the latest record: dismissed when still open, `closed` otherwise | |
@@ -159,11 +189,11 @@ Refused: `Factory: the \`/dismiss\` of @alice (comment 123) was not applied: <wh
 
 The record is written first, then the answers are posted. An answer that cannot be posted is a warning; the dismissal stands.
 
-**Stages.** There is no stage rule. A `/dismiss` is accepted whenever the latest record holds that finding open: in the review loop, at `await-decision`, at `await-ai-review-help`, and also when the record is for older code (the next round carries the dismissal).
+**Stages.** There is no stage rule. A `/dismiss` is accepted whenever the latest record holds that finding open: in the review loop, at `await-decision`, at `await-ai-review-help`, and also when the record is for older code (the next round carries the dismissal). With a CI agent the run the comment starts only records it, at every stage (S1).
 
 ## S7. How a dismissal shows
 
-**On each open dismissable finding** (inline comment or review body entry), one trusted line before the hidden marker: `To close this finding without a fix, a person with write access comments \`/dismiss F1 <reason>\` on the pull request (a new comment, not a reply here).` **Planner:** today a finding's id is only in a hidden marker, so a person could not know what to type. A finding posted before this change keeps its old text and is still matched (its body hash is recorded).
+**On each open dismissable finding** (inline comment or review body entry), one trusted line before the hidden marker: `To close this finding without a fix, a person with write access comments \`/dismiss F1 <reason>\` on the pull request (a new comment, not a reply here).` The line is kept (decision 2). It is added only to a finding that is open and dismissable (S5): never to a decision, a factory-computed id or a closed finding. **Planner:** today a finding's id is only in a hidden marker, so a person could not know what to type. A finding posted before this change keeps its old text and is still matched (its body hash is recorded).
 
 **In the finding's thread**, once: `Dismissed by \`alice\` in https://github.com/o/r/pull/7#issuecomment-123, so this finding counts as closed. Reason: "<reason>"` and the hidden marker `<!-- factory:dismissed F1 -->`. The reason is cleaned again, made one line, and a double quote inside it becomes a single quote. Without a stored URL: `in comment 123`. A login that is not a plain login is shown as `a person`. Then the thread is resolved, as for a fixed finding.
 
@@ -187,12 +217,12 @@ The record is written first, then the answers are posted. An answer that cannot 
 
 ## S9. The workflow and `src/ci`
 
-Yes, two small changes. Both are in the part rendered only with the AI reviewer on.
+Yes, a few small changes. All are in the part rendered only with the AI reviewer on.
 
 | File | Change |
 |---|---|
-| `src/ci/workflow.ts` | `ANSWER_IF` gets a third clause (issue comment, `/dismiss `, the author checks). `ANSWER_RUN` does not change. |
-| `src/ci/script.ts` | `ai_answers` (in `aiLoopFunctions`): it also notices a changed `ai-review.json`, persists then, and calls `ai_post` so the thread note, the resolve and the approved comment are posted whatever stage comes next. |
+| `src/ci/workflow.ts` | `ANSWER_IF` gets a third clause (issue comment, `/dismiss `, the author checks). A new env value `FACTORY_DISMISS_RUN: "${{ github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/dismiss ') }}"` next to `FACTORY_ANSWER_RUN`, in both places that set it: the harness step of the run job with a CI agent, and the harness step of a factory with no CI agent. `ANSWER_RUN` does not change. |
+| `src/ci/script.ts` | (1) `DISMISS_RUN` is set from `FACTORY_DISMISS_RUN`, right after `ANSWER_RUN` and in the same way. (2) In the loop, at iteration 1, before the answer-run block: `if [ "$i" = 1 ] && [ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]; then if [ -n "$PR" ]; then ai_answers \|\| { FAILED=1; break; }; fi; echo "::notice::a /dismiss run reads and records dismissals only"; DONE=1; break; fi`. In local mode the condition is false and the loop goes on as written. (3) `ai_answers` (in `aiLoopFunctions`): it also notices a changed `ai-review.json`, persists then, and calls `ai_post` so the thread note, the resolve and the approved comment are posted whatever comes next. |
 
 Not changed: `RECORD_NAMES`, `TRUSTED_RECORDS`, the shared prelude (`PRELUDE_CORE`, so its sha256 stays), `resolve`, the harness adapters, the reviewer's command line.
 
@@ -201,12 +231,12 @@ Tests and pins:
 - The three sha256 pins of the **off** render in `test/workflow.test.ts` ("off: equals the workflow rendered before the AI reviewer, byte for byte") must **not** move. If one moves, the change touched text outside the AI-only part.
 - `test/__snapshots__/harness-reviewer.test.ts.snap` must not move.
 - The size tests (460,000 bytes) must pass with the limit as it is. The change adds a few hundred bytes to about 199 KB.
-- New assertions in `test/workflow.test.ts` (the trigger clause, `ai_answers`), a new scenario in `test/workflow-exec-ai-review.test.ts`, and one line in the stub CLI of `test/helpers/workflow-exec.ts`.
+- New assertions in `test/workflow.test.ts` (the trigger clause, `FACTORY_DISMISS_RUN`, the `/dismiss`-run block, `ai_answers`), new scenarios in `test/workflow-exec-ai-review.test.ts` (a `/dismiss` run with a CI agent, one in local mode, a dismissal read by a run started another way), and one line in the stub CLI of `test/helpers/workflow-exec.ts`.
 - `docs/workflow.md`: "Triggers" and "AI review".
 
 A client must install again to get the new workflow.
 
-**SC1 stays separate.** The trusted lifecycle for `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files` changes the shared prelude and the steps around the reviewer run, needs the pipeline tests, and changes what the reviewer may close. `/dismiss` touches one `if:` and one loop function. Mixing them would make the hash and pipeline review of each harder. They can ship in the same release so clients install once.
+**SC1 stays separate (decision 9).** The trusted lifecycle for `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files` changes the reviewer step in `src/ci/script.ts` (the steps around the reviewer run) and the local run, not the shared prelude. It needs the pipeline tests and changes what the reviewer may close. `/dismiss` touches one `if:`, one env value, a few lines of the loop and one loop function. Mixing them would make the pipeline review of each harder. SC1 is the next change, in the same release, so clients install once.
 
 ## S10. Metrics
 
@@ -221,25 +251,36 @@ A later report can count from the records alone: findings with `closedBy: 'dismi
 
 ## Known limits (accepted)
 
-- A dismissal cannot be taken back in this step. To have the problem looked at again, a person leaves a review comment and uses `/factory fix`.
+- A dismissal cannot be taken back in this step (decision 3). To have the problem looked at again, a person leaves a review comment and uses `/factory fix`.
+- With a CI agent, a dismissal that turns the review green does not move the change on by itself: a person comments `/factory` (S1, S4). Until then nothing new is posted about what the change waits for.
 - The same problem under a new id is a new finding (S4).
-- `criteria-unmet` can open after a dismissal (S4).
-- A `/dismiss` in a review thread is not read (S1).
-- A person can dismiss a finding on a change they ran themselves, as with the override label today ("a second code owner" in the handoff).
-- The rule "unedited" rests on `updated_at` equal to `created_at` for an unedited issue comment. Not yet seen on real GitHub; if GitHub differs, every `/dismiss` is refused as edited (fail closed).
-- Whether the job token can edit a person's comment was not tried; the rule is kept either way.
+- `criteria-unmet` can open after a dismissal and then stays open; the override label is the way past (S4, decision 4).
+- A `/dismiss` in a review thread is not read (S1). In a decision's thread it is also not taken as the answer.
+- A person can dismiss a finding on a change they ran themselves, as with the override label today ("a second code owner" in the handoff; decision 6).
+- The rule "unedited" rests on `updated_at` equal to `created_at` for an unedited issue comment. Not yet seen on real GitHub; if GitHub differs, every `/dismiss` is refused as edited (fail closed). A free check on the trial repository is planned before merge (plan, Task 8): an unedited comment keeps `updated_at` equal to `created_at`, an edit changes it, a reaction does not. If `updated_at` drifts, the rule changes to GraphQL `IssueComment.lastEditedAt == null`.
+- Whether the job token can edit a person's comment was not tried; the same check tries it. The rule is kept either way.
+- The "unedited" rule holds for `/dismiss` only. `/decide` answers and the text of `/factory fix` and `/factory revise` are still read from comments without it (decision 5; Follow-ups).
 - When a comment is deleted after it was recorded, the pull request no longer shows it. The proof is the record in the trusted commit.
-- At most 20 `/dismiss` comments are handled per read; the rest wait for the next iteration.
+- At most 20 `/dismiss` comments that need a permission lookup are handled per read; the rest wait for the next read. Bot comments do not count (S3).
 - In local mode a pushed forged record is trusted (LO1, unchanged).
+
+## Follow-ups (decided, not in this round)
+
+| Follow-up | When | Note |
+|---|---|---|
+| The edited-comment rule for `/decide` answers and `/factory fix` | a separate small change | decision 5; the hole is the one S3 closes for `/dismiss`: the job token may be able to edit a person's comment |
+| Proposal (g): a thread reply is a decision's answer only when it starts with `/decide` | a later round | decision 7; the part taken now is in S1 |
+| The known-bug set (proposal (a)) | a later round, building only | decision 8; running it stays the owner's decision |
+| SC1 | the next change, same release | decision 9; S9 |
 
 ## Not in this step, and why
 
 | Item | Why not now |
 |---|---|
 | The builder disputing a finding (G5) | gives an agent a new way to close a finding; the owner decides after seeing the dismissal numbers |
-| `/undismiss` | a second command; no need shown yet |
+| `/undismiss` | a second command; no need shown yet (decision 3) |
 | `/dismiss` as a reply in the finding's thread | needs the thread reading that decisions use; more code for a small gain |
 | A dismissed finding covering a `not-met` criterion | would let a dismissal hide a later, different failure of that criterion |
 | Matching a new id to a dismissed finding | would swallow real findings with the same title |
-| SC1 | separate change (S9) |
+| SC1 | separate change, the next one, same release (S9) |
 | A report of dismissals per severity | the fields are recorded now; the report is its own small task |
