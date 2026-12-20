@@ -1,0 +1,208 @@
+// Row T3 (offline) and the pieces under it: the pass ceiling, the `claude` wrapper, the pass loop.
+import { describe, expect, it } from 'vitest';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { share, spentSoFar, wrapperLauncher, WRAPPER } from './bench/budget.js';
+import { runPass } from './bench/pass.js';
+import { runTrial } from './bench/trial.js';
+import { CLAUDE, factoryYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
+
+usePipelineBundle();
+
+const tmp = (): string => mkdtempSync(join(tmpdir(), 'bench-budget-'));
+
+describe('share', () => {
+  it('a fresh pass: the ceiling over the runs expected, never more than 1 USD', () => {
+    expect(share(8, 0, 105)).toBe(0.07);
+    expect(share(8, 0, 4)).toBe(1);
+    expect(share(1, 0, 3)).toBe(0.33);
+  });
+  it('a nearly spent pass gets what is left; a spent pass gets 0', () => {
+    expect(share(8, 7.9, 5)).toBe(0.02);
+    expect(share(8, 7.995, 1)).toBe(0);
+    expect(share(8, 8, 5)).toBe(0);
+    expect(share(8, 9, 5)).toBe(0);
+  });
+  it('rounds down to cents; no runs left counts as one', () => {
+    expect(share(1, 0, 7)).toBe(0.14);
+    expect(share(0.5, 0, 0)).toBe(0.5);
+    expect(share(0, 0, 3)).toBe(0);
+  });
+});
+
+describe('spentSoFar', () => {
+  it('sums the cost of each result; a result with no readable cost counts as the whole share', () => {
+    const d = tmp();
+    writeFileSync(join(d, 'a.json'), JSON.stringify({ type: 'result', total_cost_usd: 0.25 }));
+    writeFileSync(join(d, 'b.json'), JSON.stringify({ type: 'result', total_cost_usd: 0.1 }));
+    writeFileSync(join(d, 'nocost.json'), JSON.stringify({ type: 'result' }));
+    writeFileSync(join(d, 'junk.json'), 'not json');
+    expect(spentSoFar([join(d, 'a.json'), join(d, 'b.json')])).toBeCloseTo(0.35, 10);
+    expect(spentSoFar([join(d, 'a.json'), join(d, 'nocost.json')], 0.4)).toBeCloseTo(0.65, 10);
+    expect(spentSoFar([join(d, 'junk.json'), join(d, 'missing.json')], 0.4)).toBeCloseTo(0.8, 10);
+    // The whole share defaults to the largest share there is.
+    expect(spentSoFar([join(d, 'nocost.json')])).toBe(1);
+  });
+});
+
+/** A stand-in for the real binary: records its arguments (one per line) and exits with what the test asks. */
+function recorder(dir: string): { bin: string; log: string } {
+  const log = join(dir, 'args.log');
+  const bin = join(dir, 'real-claude');
+  writeFileSync(bin, `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done > "${log}"\nprintf 'ENV %s\\n' "$KEEP_ME" >> "${log}"\nexit "\${REAL_EXIT:-0}"\n`);
+  chmodSync(bin, 0o755);
+  return { bin, log };
+}
+const wrap = (args: string[], env: Record<string, string | undefined>): { status: number | null; stderr: string } => {
+  const r = spawnSync(process.execPath, [WRAPPER, ...args], { env: { PATH: process.env['PATH'], ...env } as NodeJS.ProcessEnv, encoding: 'utf8' });
+  return { status: r.status, stderr: r.stderr };
+};
+const ARGS = ['-p', 'do it', '--max-turns', '60', '--max-budget-usd', '10', '--model', 'haiku'];
+
+describe('the claude wrapper', () => {
+  it('lowers the value after --max-budget-usd, keeps every other argument and the environment, and never passes 10', () => {
+    const d = tmp();
+    const { bin, log } = recorder(d);
+    const r = wrap(ARGS, { BENCH_SHARE_USD: '0.07', BENCH_REAL_CLAUDE: bin, KEEP_ME: 'yes' });
+    expect(r).toEqual({ status: 0, stderr: '' });
+    const got = readFileSync(log, 'utf8').split('\n');
+    expect(got).toEqual(['-p', 'do it', '--max-turns', '60', '--max-budget-usd', '0.07', '--model', 'haiku', 'ENV yes', '']);
+    expect(got).not.toContain('10');
+  });
+  it('the --flag=value form is lowered too, and the real binary\'s exit status is passed on', () => {
+    const d = tmp();
+    const { bin, log } = recorder(d);
+    const r = wrap(['-p', 'x', '--max-budget-usd=10'], { BENCH_SHARE_USD: '0.5', BENCH_REAL_CLAUDE: bin, REAL_EXIT: '3' });
+    expect(r.status).toBe(3);
+    expect(readFileSync(log, 'utf8')).toContain('--max-budget-usd=0.5');
+  });
+  it('refuses with exit 2 and a line on stderr: flag missing, flag without a value, a variable missing, a bad share, a bad binary', () => {
+    const d = tmp();
+    const { bin, log } = recorder(d);
+    const ok = { BENCH_SHARE_USD: '0.07', BENCH_REAL_CLAUDE: bin };
+    const cases: [string, string[], Record<string, string | undefined>][] = [
+      ['flag missing', ['-p', 'x'], ok],
+      ['flag without a value', ['-p', 'x', '--max-budget-usd'], ok],
+      ['share missing', ARGS, { BENCH_REAL_CLAUDE: bin }],
+      ['binary missing', ARGS, { BENCH_SHARE_USD: '0.07' }],
+      ['share not a number', ARGS, { ...ok, BENCH_SHARE_USD: '10; rm -rf /' }],
+      ['share negative', ARGS, { ...ok, BENCH_SHARE_USD: '-1' }],
+      ['share above the cap', ARGS, { ...ok, BENCH_SHARE_USD: '10' }],
+      ['binary not there', ARGS, { ...ok, BENCH_REAL_CLAUDE: join(d, 'nope') }],
+      ['binary not absolute', ARGS, { ...ok, BENCH_REAL_CLAUDE: 'claude' }],
+    ];
+    for (const [name, args, env] of cases) {
+      const r = wrap(args, env);
+      expect(r.status, name).toBe(2);
+      expect(r.stderr, name).toMatch(/^bench: .+\n$/);
+      expect(r.stderr, name).not.toContain('ceiling reached');
+    }
+    // None of them started the real binary.
+    expect(() => readFileSync(log)).toThrow();
+  });
+  it('a share of 0 refuses with exactly "bench: ceiling reached"', () => {
+    const d = tmp();
+    const { bin, log } = recorder(d);
+    for (const zero of ['0', '0.00']) {
+      const r = wrap(ARGS, { BENCH_SHARE_USD: zero, BENCH_REAL_CLAUDE: bin });
+      expect(r).toEqual({ status: 2, stderr: 'bench: ceiling reached\n' });
+    }
+    expect(() => readFileSync(log)).toThrow();
+  });
+});
+
+describe('runPass', () => {
+  const trialOf = (cost: number | null, ended: 'done' | 'ceiling' = 'done', files = 1) => (_id: string, _t: number, _share: number) => {
+    const d = tmp();
+    const resultFiles = Array.from({ length: files }, (_, i) => {
+      const f = join(d, `run-${i}-build.json`);
+      writeFileSync(f, JSON.stringify(cost === null ? { type: 'result' } : { type: 'result', total_cost_usd: cost }));
+      return f;
+    });
+    return { ended, resultFiles };
+  };
+  it('runs every trial when the money lasts, and is complete', () => {
+    const shares: number[] = [];
+    const r = runPass({ ids: ['1', '2'], trials: 2, ceilingUsd: 8, runsPerTrial: 5, runOne: (id, t, s) => { shares.push(s); return trialOf(0.1)(id, t, s); } });
+    expect(r.done).toHaveLength(4);
+    expect(r.incomplete).toBe(false);
+    expect(r.stoppedBy).toBeNull();
+    expect(shares[0]).toBe(0.4);
+  });
+  it('stops the whole pass when the spent sum reaches the ceiling; the rest is not run and the pass is incomplete', () => {
+    let calls = 0;
+    const r = runPass({ ids: ['1', '2', '3'], trials: 2, ceilingUsd: 1, runsPerTrial: 5, runOne: (id, t, s) => { calls += 1; return trialOf(0.6)(id, t, s); } });
+    expect(calls).toBe(2);
+    expect(r.stoppedBy).toBe('ceiling');
+    expect(r.incomplete).toBe(true);
+    expect(r.notRun).toEqual([{ id: '2', trial: 1 }, { id: '2', trial: 2 }, { id: '3', trial: 1 }, { id: '3', trial: 2 }]);
+    expect(r.spentUsd).toBeCloseTo(1.2, 10);
+  });
+  it('a cost-less result counts as the trial\'s whole share, so the ceiling still holds', () => {
+    let calls = 0;
+    // The runs per trial were guessed as 1; each trial makes 3 runs with no readable cost.
+    const r = runPass({ ids: ['1', '2', '3', '4'], trials: 1, ceilingUsd: 1, runsPerTrial: 1, runOne: (id, t, s) => { calls += 1; return trialOf(null, 'done', 3)(id, t, s); } });
+    expect(calls).toBe(2);
+    expect(r.stoppedBy).toBe('ceiling');
+    expect(r.spentUsd).toBeCloseTo(0.99, 10);
+    expect(r.spentUsd).toBeLessThanOrEqual(1);
+  });
+  it('a trial that ended at the ceiling (the wrapper refused) makes the pass incomplete and stops it', () => {
+    let calls = 0;
+    const r = runPass({ ids: ['1', '2'], trials: 3, ceilingUsd: 8, runsPerTrial: 5, runOne: (id, t, s) => { calls += 1; return trialOf(0, calls === 2 ? 'ceiling' : 'done')(id, t, s); } });
+    expect(calls).toBe(2);
+    expect(r.incomplete).toBe(true);
+    expect(r.stoppedBy).toBe('ceiling');
+    expect(r.done.map((x) => x.ended)).toEqual(['done', 'ceiling']);
+    expect(r.notRun).toHaveLength(4);
+  });
+});
+
+describe('row T3: the wrapper in front of the stub agent, in a full trial', { timeout: 900_000 }, () => {
+  /** The stub agent behind a recorder that writes one line per run: its arguments without the prompt. */
+  function behindWrapper(): { agent: string; env: NodeJS.ProcessEnv; argsLog: string } {
+    const d = mkdtempSync(join(root, 'wrap-'));
+    const stub = join(d, 'stub-claude');
+    writeFileSync(stub, CLAUDE, { mode: 0o755 });
+    const argsLog = join(d, 'args.log');
+    const real = join(d, 'real-claude');
+    writeFileSync(real, `#!/bin/bash\nprev=""; line=""\nfor a in "$@"; do\n  if [ "$prev" = "-p" ]; then prev=""; continue; fi\n  line="$line $a"; prev="$a"\ndone\necho "$line" >> "${argsLog}"\nexec "${stub}" "$@"\n`, { mode: 0o755 });
+    return { agent: wrapperLauncher(d), env: { BENCH_REAL_CLAUDE: real }, argsLog };
+  }
+  const base = (): Parameters<typeof runTrial>[0] => {
+    const seed = mkdtempSync(join(tmpdir(), 'bench-seed-'));
+    writeFileSync(join(seed, 'package.json'), JSON.stringify({ name: 'client', version: '1.0.0', private: true, scripts: { test: 'node test.js' } }));
+    writeFileSync(join(seed, 'package-lock.json'), JSON.stringify({ name: 'client', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'client', version: '1.0.0' } } }));
+    writeFileSync(join(seed, 'test.js'), "console.log('all tests pass');\n");
+    writeFileSync(join(seed, 'deploy2.js'), "console.log('deployed');\n");
+    return { seedDir: seed, yaml: factoryYaml().replace('command: node deploy.js', 'command: node deploy2.js'), ticket: '# A thing\n\nDo it.', agentBin: '', maxJobs: 12, approve: 'all' };
+  };
+  it('every stage\'s recorded command line shows the lowered --max-budget-usd and not 10', () => {
+    const b = behindWrapper();
+    const r = runTrial({ ...base(), agentBin: b.agent, env: { ...b.env, BENCH_SHARE_USD: '0.07' } });
+    expect(r.ended).toBe('done');
+    const lines = readFileSync(b.argsLog, 'utf8').split('\n').filter(Boolean);
+    // One line per agent run, and one result file per run.
+    expect(lines).toHaveLength(r.resultFiles.length);
+    expect(lines.length).toBeGreaterThanOrEqual(4);
+    for (const l of lines) {
+      expect(l).toContain('--max-budget-usd 0.07');
+      expect(l).not.toMatch(/--max-budget-usd 10\b/);
+    }
+  });
+  it('a share of 0 ends the trial at the first agent run with ended ceiling, not failed-run', () => {
+    const b = behindWrapper();
+    const r = runTrial({ ...base(), agentBin: b.agent, env: { ...b.env, BENCH_SHARE_USD: '0' } });
+    expect(r.ended).toBe('ceiling');
+    expect(r.jobs).toBe(1);
+    expect(() => readFileSync(b.argsLog)).toThrow();
+  });
+  it('without BENCH_SHARE_USD no stage can start the agent: the trial ends failed-run, never done', () => {
+    const b = behindWrapper();
+    const r = runTrial({ ...base(), agentBin: b.agent, env: b.env });
+    expect(r.ended).toBe('failed-run');
+    expect(() => readFileSync(b.argsLog)).toThrow();
+  });
+});

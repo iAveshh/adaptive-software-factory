@@ -1,0 +1,51 @@
+// The pass ceiling: what one agent run may spend, and what has been spent. Test support, never bundled.
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** The largest share a run is given, in USD. */
+export const MAX_SHARE_USD = 1;
+
+/** Absolute path of the wrapper script. */
+export const WRAPPER = join(dirname(fileURLToPath(import.meta.url)), 'claude-wrapper.mjs');
+
+/**
+ * What is left under the ceiling, divided by the runs still expected, never more than 1 USD, rounded down to cents.
+ * 0 when nothing is left (or less than a cent a run). A count of runs below 1 is taken as 1.
+ */
+export function share(ceilingUsd: number, spentUsd: number, runsLeft: number): number {
+  const left = ceilingUsd - spentUsd;
+  if (!(left > 0)) return 0;
+  const each = Math.min(MAX_SHARE_USD, left / Math.max(1, runsLeft));
+  // The small addend keeps 0.02 from becoming 0.01 through float noise (8 - 7.9 is not exactly 0.1).
+  return Math.floor(each * 100 + 1e-9) / 100;
+}
+
+/**
+ * The summed `total_cost_usd` of the runs' result JSON files. A result with no readable cost (a missing or broken
+ * file, no number) counts as the run's whole share: `wholeShareUsd`, by default the largest share there is.
+ */
+export function spentSoFar(resultFiles: string[], wholeShareUsd: number = MAX_SHARE_USD): number {
+  let sum = 0;
+  for (const f of resultFiles) {
+    let cost: unknown;
+    try {
+      cost = (JSON.parse(readFileSync(f, 'utf8')) as { total_cost_usd?: unknown }).total_cost_usd;
+    } catch {
+      cost = undefined;
+    }
+    sum += typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : wholeShareUsd;
+  }
+  return sum;
+}
+
+/**
+ * A file named `claude` in `dir` that starts the wrapper (a launcher, so the wrapper stays an ES module with its own
+ * extension). Returns its path, for `runTrial`'s `agentBin`. The caller sets BENCH_SHARE_USD and BENCH_REAL_CLAUDE.
+ */
+export function wrapperLauncher(dir: string): string {
+  const f = join(dir, 'claude');
+  writeFileSync(f, `#!/bin/sh\nexec "${process.execPath}" "${WRAPPER}" "$@"\n`);
+  chmodSync(f, 0o755);
+  return f;
+}

@@ -10,6 +10,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CLAUDE, root, usePipelineBundle } from '../helpers/workflow-exec-pipeline.js';
+import { wrapperLauncher } from './budget.js';
+import { runPass } from './pass.js';
 import { runTrial } from './trial.js';
 
 usePipelineBundle();
@@ -38,21 +40,35 @@ describe('bench pass', () => {
     const trials = Number(need('BENCH_TRIALS'));
     const out = resolve(need('BENCH_OUT'));
     need('BENCH_MODEL');
-    need('BENCH_CEILING_USD');
+    const ceiling = Number(need('BENCH_CEILING_USD'));
+    expect(ceiling > 0).toBe(true);
     expect(Number.isInteger(trials) && trials > 0).toBe(true);
     mkdirSync(out, { recursive: true });
-    const agent = join(root, 'bench-agent-claude');
-    writeFileSync(agent, CLAUDE, { mode: 0o755 });
-    for (const id of ids) {
-      const ticketFile = join(set, 'tickets', `${id}.md`);
-      expect(existsSync(ticketFile), ticketFile).toBe(true);
-      const ticket = readFileSync(ticketFile, 'utf8');
-      const seedDir = join(set, 'seeds', frontMatter(ticket)['app'] ?? '');
-      const yaml = readFileSync(join(seedDir, 'factory.yaml'), 'utf8');
-      for (let t = 1; t <= trials; t++) {
-        const r = runTrial({ seedDir, yaml, ticket, agentBin: agent, maxJobs: 12, approve: 'all' });
+    // The real binary sits behind the budget wrapper; the wrapper lowers --max-budget-usd to each trial's share.
+    const realClaude = process.env['BENCH_REAL_CLAUDE'] ?? '';
+    const stub = join(root, 'bench-agent-claude');
+    writeFileSync(stub, CLAUDE, { mode: 0o755 });
+    const agent = wrapperLauncher(root);
+    const realBin = realClaude || stub;
+    const RUNS_PER_TRIAL = 6;
+    const pass = runPass({
+      ids,
+      trials,
+      ceilingUsd: ceiling,
+      runsPerTrial: RUNS_PER_TRIAL,
+      runOne: (id, t, shareUsd) => {
+        const ticketFile = join(set, 'tickets', `${id}.md`);
+        expect(existsSync(ticketFile), ticketFile).toBe(true);
+        const ticket = readFileSync(ticketFile, 'utf8');
+        const seedDir = join(set, 'seeds', frontMatter(ticket)['app'] ?? '');
+        const yaml = readFileSync(join(seedDir, 'factory.yaml'), 'utf8');
+        const r = runTrial({ seedDir, yaml, ticket, agentBin: agent, maxJobs: 12, approve: 'all', env: { BENCH_REAL_CLAUDE: realBin, BENCH_SHARE_USD: shareUsd.toFixed(2) } });
         writeFileSync(join(out, `${id}-${t}.json`), JSON.stringify({ id, trial: t, stage: r.stage, jobs: r.jobs, ended: r.ended }, null, 2));
-      }
-    }
+        return { ended: r.ended, resultFiles: r.resultFiles };
+      },
+    });
+    writeFileSync(join(out, 'pass.json'), JSON.stringify({ incomplete: pass.incomplete, stoppedBy: pass.stoppedBy, spentUsd: pass.spentUsd, notRun: pass.notRun }, null, 2));
+    // An incomplete pass is a failed run of the runner: its numbers are no result.
+    expect(pass.incomplete, 'INCOMPLETE: the pass was stopped by the ceiling').toBe(false);
   });
 });
