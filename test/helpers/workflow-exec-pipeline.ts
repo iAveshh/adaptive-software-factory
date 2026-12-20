@@ -288,7 +288,7 @@ if (a[0] === 'api' && /^repos\\/o\\/r\\/commits\\/[0-9a-f]{40}\\/check-runs/.tes
 if (a[0] === 'api' && /^repos\\/o\\/r\\/commits\\/[0-9a-f]{40}\\/status/.test(a[1])) out({ statuses: cks(a[1].split('/')[4]).filter((e) => e.kind === 'status').map((e) => ({ context: e.name, state: e.state, updated_at: e.at, description: e.description })) });
 if (a[0] === 'api' && /^repos\\/o\\/r\\/check-runs\\/\\d+\\/annotations/.test(a[1])) out((S.annotations || {})[a[1].split('/')[4]] || []);
 if (a[0] === 'api' && /^repos\\/o\\/r\\/rules\\/branches\\//.test(a[1])) { if (S.required === null) process.exit(1); out([[{ type: 'required_status_checks', parameters: { required_status_checks: (S.required || []).map((context) => ({ context })) } }]]); }
-if (a[0] === 'api' && /^repos\\/o\\/r\\/branches\\/[^/]+\\/protection$/.test(a[1])) { process.stdout.write('gh: Branch not protected (HTTP 404)'); process.exit(1); }
+if (a[0] === 'api' && /^repos\\/o\\/r\\/branches\\/[^/]+$/.test(a[1])) out({ protected: false });
 process.stderr.write('stub gh: unexpected ' + k + '\\n'); process.exit(9);
 `;
 
