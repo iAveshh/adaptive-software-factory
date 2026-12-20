@@ -5,6 +5,7 @@ import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github
 import { REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
 import { spawnRunner } from './runner.js';
 import { checkRegistry } from '../third-party/registry.js';
+import { REVIEW_LEVELS } from '../review/level.js';
 import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
 
 /** Problems beyond the schema: a configured high tier needs at least one human reviewer (A4). */
@@ -30,6 +31,14 @@ export function aiReviewProblems(cfg: FactoryConfig): string[] {
   // to its allowance (REVIEWER_HARNESSES), whatever aiReview.e2e allows.
   for (const h of reviewerHarnesses(cfg)) {
     if (!reviewerCanLimitHttp(h)) out.push(`aiReview.enabled: the AI reviewer needs a harness that can hold it to its allowance (${REVIEWER_HARNESSES.join(', ')}); ${h} cannot`);
+  }
+  if (r.depth === 'thorough' && r.level !== undefined) out.push('aiReview.depth: thorough is the old name of level max; remove depth and set aiReview.level: max');
+  const first = cfg.agents[0];
+  if (first?.harness === 'claude-code' && first.auth === 'openrouter-key') {
+    for (const l of REVIEW_LEVELS) {
+      const m = r.levels?.[l]?.model;
+      if (m !== undefined && !m.startsWith('anthropic/')) out.push(`aiReview.levels.${l}.model: claude-code on OpenRouter runs Claude models only: set model to an anthropic/ id`);
+    }
   }
   r.rules.forEach((rule, i) => {
     if (rule.check.trim() === '') out.push(`aiReview.rules[${i}].check: must not be empty`);

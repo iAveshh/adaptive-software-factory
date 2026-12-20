@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
+import { commandsFingerprint } from '../src/ci/sign-in.js';
+import { reviewerCommand } from '../src/cli/harness-args.js';
+import { aiReviewProblems } from '../src/cli/stage.js';
+import { depthOf, levelModel, levelsInUse, reviewLevel, secondLookLevel, SECOND_LOOK_BUDGET_USD } from '../src/review/level.js';
+
+const cfg = (aiReview: Record<string, unknown> = {}, agent: Record<string, unknown> = { harness: 'claude-code', auth: 'anthropic-key' }): FactoryConfig => factoryConfigSchema.parse({
+  client: 'c', agents: [agent], stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' },
+  deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, aiReview: { enabled: true, ...aiReview },
+});
+const LEVELS = { levels: { balanced: { model: 'm-bal' }, max: { model: 'm-max' } } };
+const model = (c: FactoryConfig, o: Record<string, unknown> = {}): string | undefined => {
+  const { args } = reviewerCommand(c, 'claude-code', { prompt: 'p', cwd: '.', browser: false, ...o });
+  const i = args.indexOf('--model');
+  return i < 0 ? undefined : args[i + 1];
+};
+const arg = (args: string[], name: string): string => args[args.indexOf(name) + 1]!;
+
+describe('the aiReview level settings (B2, B3, C1)', () => {
+  it('parses a config without them to the same aiReview as before', () => {
+    const ai = cfg().aiReview;
+    expect([ai.level, ai.levels, ai.secondLook]).toEqual([undefined, undefined, undefined]);
+    expect(levelsInUse(ai)).toBe(false);
+  });
+  it('accepts every level, a model per level and the second look', () => {
+    const ai = cfg({ level: 'low', levels: { low: { model: 'claude-haiku-5-5' }, balanced: { model: 'openai/gpt-x:1' }, max: { model: 'claude-opus-5-5' } }, secondLook: { enabled: true, level: 'max' } }).aiReview;
+    expect(ai.levels?.balanced?.model).toBe('openai/gpt-x:1');
+    expect(ai.secondLook).toEqual({ enabled: true, level: 'max' });
+    expect(cfg({ secondLook: {} }).aiReview.secondLook).toEqual({ enabled: false });
+    for (const part of [{ level: 'max' }, LEVELS]) expect(levelsInUse(cfg(part).aiReview), JSON.stringify(part)).toBe(true);
+    expect(levelsInUse(cfg({ secondLook: { enabled: true } }).aiReview)).toBe(false);
+    expect(levelsInUse(cfg({ depth: 'thorough', model: 'm-old' }).aiReview)).toBe(false);
+  });
+  it('refuses an unknown level or key (also levelByTier), an entry without a model and a model id with other characters', () => {
+    for (const bad of [
+      { level: 'thorough' }, { level: 'medium' }, { levels: { medium: { model: 'x' } } }, { levels: { low: {} } }, { levels: { low: { model: 'bad id!' } } },
+      { levels: { low: { model: 'x', effort: 'high' } } }, { levelByTier: { high: 'max' } },
+      { secondLook: { enabled: 'yes' } }, { secondLook: { on: true } }, { secondLook: true }, { secondLook: { enabled: true, level: 'fast' } },
+    ]) expect(() => cfg(bad), JSON.stringify(bad)).toThrow();
+  });
+});
+
+describe('reviewLevel, levelModel, secondLookLevel (B2, C1)', () => {
+  it('takes level, then depth', () => {
+    expect(reviewLevel(cfg().aiReview)).toBe('balanced');
+    expect(reviewLevel(cfg({ depth: 'thorough' }).aiReview)).toBe('max');
+    expect(reviewLevel(cfg({ level: 'low' }).aiReview)).toBe('low');
+    expect(reviewLevel(cfg({ level: 'balanced', depth: 'thorough' }).aiReview)).toBe('balanced');
+    expect(reviewLevel(cfg({ level: 'max' }).aiReview)).toBe('max');
+    expect(reviewLevel.length).toBe(1);
+    expect([depthOf('low'), depthOf('balanced'), depthOf('max')]).toEqual(['balanced', 'balanced', 'thorough']);
+  });
+  it('names the model of the level, else aiReview.model, else none', () => {
+    const ai = cfg({ ...LEVELS, model: 'm-old' }).aiReview;
+    expect([levelModel(ai, 'max'), levelModel(ai, 'balanced'), levelModel(ai, 'low')]).toEqual(['m-max', 'm-bal', 'm-old']);
+    expect(levelModel(cfg(LEVELS).aiReview, 'low')).toBeUndefined();
+    expect(levelModel(cfg().aiReview, 'balanced')).toBeUndefined();
+  });
+  it('gives the second look its own level, else the level of the review', () => {
+    expect(secondLookLevel(cfg({ level: 'low', secondLook: { enabled: true } }).aiReview)).toBe('low');
+    expect(secondLookLevel(cfg({ depth: 'thorough', secondLook: { enabled: true } }).aiReview)).toBe('max');
+    expect(secondLookLevel(cfg({ level: 'low', secondLook: { enabled: true, level: 'balanced' } }).aiReview)).toBe('balanced');
+  });
+});
+
+describe('the reviewer command gets the model of the level (B4)', () => {
+  const AGENT = { harness: 'claude-code', auth: 'anthropic-key', model: 'm-agent' };
+  it('with nothing set uses what it used before', () => {
+    expect(model(cfg())).toBeUndefined();
+    expect(model(cfg({}, AGENT))).toBe('m-agent');
+    expect(model(cfg({ model: 'm-old' }, AGENT))).toBe('m-old');
+  });
+  it('uses the model of the configured level, and --model wins', () => {
+    expect(model(cfg({ ...LEVELS, level: 'balanced' }, AGENT))).toBe('m-bal');
+    expect(model(cfg({ ...LEVELS, level: 'max' }, AGENT))).toBe('m-max');
+    expect(model(cfg({ ...LEVELS, depth: 'thorough' }, AGENT))).toBe('m-max');
+    expect(model(cfg({ ...LEVELS, level: 'max' }, AGENT), { model: 'm-flag' })).toBe('m-flag');
+    // Level low names no model here: aiReview.model, then the agent entry's.
+    expect(model(cfg({ ...LEVELS, level: 'low', model: 'm-old' }, AGENT))).toBe('m-old');
+    expect(model(cfg({ ...LEVELS, level: 'low' }, AGENT))).toBe('m-agent');
+  });
+  it('builds the second look with the reviewer\'s allowance, its level\'s model and a lower budget', () => {
+    const c = cfg({ ...LEVELS, level: 'balanced', secondLook: { enabled: true, level: 'max' } });
+    const review = reviewerCommand(c, 'claude-code', { prompt: 'p', cwd: '.', browser: false });
+    const second = reviewerCommand(c, 'claude-code', { prompt: 'p', cwd: '.', browser: false, secondLook: true });
+    expect(arg(second.args, '--model')).toBe('m-max');
+    expect(arg(second.args, '--allowedTools')).toBe(arg(review.args, '--allowedTools'));
+    expect(arg(second.args, '--disallowedTools')).toBe(arg(review.args, '--disallowedTools'));
+    expect(arg(second.args, '--max-budget-usd')).toBe(String(SECOND_LOOK_BUDGET_USD));
+    expect(SECOND_LOOK_BUDGET_USD).toBe(5);
+    expect(arg(review.args, '--max-budget-usd')).toBe('10');
+    expect(second.env).toEqual(review.env);
+    expect(model(cfg({ ...LEVELS, secondLook: { enabled: true } }), { secondLook: true })).toBe('m-bal');
+  });
+});
+
+describe('validate-config and the install fingerprint (B3, B4, C8)', () => {
+  it('reports depth thorough next to level, and a level model that OpenRouter cannot serve', () => {
+    expect(aiReviewProblems(cfg({ depth: 'thorough', level: 'max' }))).toContain('aiReview.depth: thorough is the old name of level max; remove depth and set aiReview.level: max');
+    expect(aiReviewProblems(cfg({ depth: 'thorough', ...LEVELS }))).toEqual(aiReviewProblems(cfg({ depth: 'thorough' })));
+    const router = { harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-5-5' };
+    expect(aiReviewProblems(cfg({ levels: { low: { model: 'gpt-x' }, max: { model: 'anthropic/claude-opus-5-5' } } }, router)))
+      .toEqual([...aiReviewProblems(cfg({}, router)), 'aiReview.levels.low.model: claude-code on OpenRouter runs Claude models only: set model to an anthropic/ id']);
+    expect(aiReviewProblems(cfg(LEVELS))).toEqual(aiReviewProblems(cfg()));
+  });
+  it('changes the fingerprint only for the second look: a level setting needs no fresh install', () => {
+    const base = commandsFingerprint(cfg());
+    for (const same of [{ level: 'max' }, LEVELS, { level: 'low', ...LEVELS }, { secondLook: { enabled: false } }, { secondLook: {} }]) expect(commandsFingerprint(cfg(same)), JSON.stringify(same)).toBe(base);
+    const second = commandsFingerprint(cfg({ secondLook: { enabled: true } }));
+    expect(second).not.toBe(base);
+    expect(commandsFingerprint(cfg({ secondLook: { enabled: true, level: 'max' }, ...LEVELS }))).toBe(second);
+  });
+});
