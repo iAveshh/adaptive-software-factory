@@ -23,7 +23,7 @@ export class JiraError extends Error {
 }
 
 /** What the factory says when Jira refuses the token. */
-export const JIRA_REFUSED = 'Jira token refused or expired (HTTP 401 or 403): renew JIRA_API_TOKEN';
+export const JIRA_REFUSED = 'Jira token refused or expired (HTTP 401 or 403): renew JIRA_API_TOKEN, and check the e-mail (jira.email or the JIRA_EMAIL secret)';
 
 export interface JiraUser { accountId: string; displayName: string }
 export interface JiraIssue {
@@ -60,7 +60,7 @@ export const JIRA_TRIES = 3;
 export const RETRY_AFTER_MAX_MS = 60_000;
 const TIMEOUT_MS = 20_000;
 const COMMENTS_MAX = 50;
-const CHILDREN_MAX = 50;
+const CHILDREN_MAX = 100;
 
 export interface JiraClientOptions {
   site?: string | undefined;
@@ -101,6 +101,9 @@ const user = (v: unknown): JiraUser | null => {
 };
 const category = (status: unknown): string => s(obj(obj(status)['statusCategory'])['key']);
 
+/** Jira Cloud answers 404, not 401, when it treats a sign-in as anonymous (seen 2026-12-20, trial run 50594877712: an e-mail of another account). */
+export const JIRA_404_HINT = ' (it does not exist, the factory account cannot see it, or Jira did not accept the sign-in: the e-mail must be the one of the account that made the token)';
+
 export function jiraClient(o: JiraClientOptions): JiraClient {
   const base = jiraBase(o);
   const f: FetchLike = o.fetch ?? ((url, init) => fetch(url, init as RequestInit));
@@ -131,7 +134,7 @@ export function jiraClient(o: JiraClientOptions): JiraClient {
         continue;
       }
       if (res.status === 401 || res.status === 403) throw new JiraError('refused', JIRA_REFUSED);
-      if (res.status === 404) throw new JiraError('not-found', `Jira answered 404 for ${path.split('?')[0]}`);
+      if (res.status === 404) throw new JiraError('not-found', `Jira answered 404 for ${path.split('?')[0]}${JIRA_404_HINT}`);
       if (res.status >= 300 && res.status < 400) throw new JiraError('moved', `Jira redirected ${path.split('?')[0]} (HTTP ${res.status}); the factory does not follow redirects`);
       if (res.status === 429 || res.status >= 500) {
         last = `HTTP ${res.status}`;
@@ -198,7 +201,8 @@ export function jiraClient(o: JiraClientOptions): JiraClient {
       return out.slice(0, cap);
     },
     async children(key) {
-      const jql = encodeURIComponent(`parent = ${checkKey(key)} ORDER BY key ASC`);
+      // The project too: a child ticket in another project is never a part (as GitHub reads this repository only).
+      const jql = encodeURIComponent(`project = "${o.projectKey}" AND parent = ${checkKey(key)} ORDER BY key ASC`);
       const r = obj(await call('GET', `/search/jql?jql=${jql}&fields=summary,status,project&maxResults=${CHILDREN_MAX}`));
       const list = Array.isArray(r['issues']) ? (r['issues'] as unknown[]).map(obj) : [];
       return list

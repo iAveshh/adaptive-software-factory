@@ -64,7 +64,17 @@ export interface Relations {
   blockers: Part[];
   /** The ticket's own open sub-issues in this repository. */
   openOwnParts: number;
+  /**
+   * A Jira change (jira.tickets): the Jira project key. Numbers then read as keys (ABC-12), branches are factory/ABC-<n>,
+   * and "issue", "repository" and "closed" read "ticket", "Jira project" and "done". Unset: GitHub issues, as before.
+   */
+  project?: string;
 }
+
+/** How a ticket number reads: #12 on GitHub, ABC-12 in a Jira project. */
+const refOf = (project: string | undefined, n: number): string => (project === undefined ? `#${n}` : `${project}-${n}`);
+/** The change id of ticket n: issue-12, or ABC-12. */
+const idOf = (project: string | undefined, n: number): string => (project === undefined ? `issue-${n}` : `${project}-${n}`);
 
 /** The factory pull request of a branch: the open one, else the newest merged, else the newest closed (this repository only). */
 export function factoryPr(prs: HeadPr[], repo: string): HeadPr | null {
@@ -76,12 +86,15 @@ export function factoryPr(prs: HeadPr[], repo: string): HeadPr | null {
  * The relations of ticket `n` whose parent was already read (`parent`, from the ticket read). Any failure of the other
  * reads gives `read: false` (and no blockers, so nothing stops on an API failure). `repo`: owner/name of this repository.
  */
-export async function readRelations(gh: Partial<RelationsClient>, n: number, parent: RelIssue | null, repo: string): Promise<Relations> {
-  const none: Relations = { self: n, read: false, parent, parts: [], blockers: [], openOwnParts: 0 };
+export async function readRelations(gh: Partial<RelationsClient>, n: number, parent: RelIssue | null, repo: string, project?: string): Promise<Relations> {
+  const tag = project === undefined ? {} : { project };
+  const none: Relations = { self: n, read: false, parent, parts: [], blockers: [], openOwnParts: 0, ...tag };
   if (typeof gh.issueRelations !== 'function' || typeof gh.pullsByHead !== 'function') return none;
   try {
     const r = await gh.issueRelations(n);
-    const pr = async (i: RelIssue): Promise<Part> => ({ ...i, pr: i.sameRepo ? factoryPr(await gh.pullsByHead!(`factory/issue-${i.number}`), repo) : null });
+    // Jira: the ticket states come from Jira, so a pull-request lookup that fails only loses the PR (never the blockers).
+    const lookup = (b: string): Promise<HeadPr[]> => (project === undefined ? gh.pullsByHead!(b) : gh.pullsByHead!(b).catch(() => []));
+    const pr = async (i: RelIssue): Promise<Part> => ({ ...i, pr: i.sameRepo ? factoryPr(await lookup(`factory/${idOf(project, i.number)}`), repo) : null });
     const parts: Part[] = [];
     if (parent !== null && parent.sameRepo && r.parentParts !== null) {
       for (const p of r.parentParts.filter((x) => x.sameRepo).slice(0, PARTS_MAX)) parts.push(p.number === n ? { ...p, pr: null } : await pr(p));
@@ -90,7 +103,7 @@ export async function readRelations(gh: Partial<RelationsClient>, n: number, par
     }
     const blockers: Part[] = [];
     for (const b of r.blockers) blockers.push(await pr(b));
-    return { self: n, read: true, parent, parts, blockers, openOwnParts: r.ownParts.filter((p) => p.sameRepo && p.state === 'open').length };
+    return { self: n, read: true, parent, parts, blockers, openOwnParts: r.ownParts.filter((p) => p.sameRepo && p.state === 'open').length, ...tag };
   } catch {
     return none;
   }
@@ -103,16 +116,21 @@ export function factTitle(t: string): string {
 }
 
 /** How a part or blocker stands: merged (#57), open, PR #61, closed, not planned, ... */
-function standing(p: Part, self: number): string {
+function standing(p: Part, self: number, jira = false): string {
   if (p.number === self) return 'this change';
   if (p.pr?.merged) return `merged (#${p.pr.number})`;
+  if (p.state === 'closed' && jira) return 'done';
   if (p.state === 'closed') return p.reason === 'not_planned' ? 'closed, not planned' : p.reason === 'duplicate' ? 'closed, duplicate' : 'closed';
   if (p.pr !== null) return `open, PR #${p.pr.number}${p.pr.state === 'open' ? '' : ' closed'}`;
   return 'open, not started';
 }
 
 /** A blocker for "Depends on": #51 (merged in #57), #51 (open), #51 (closed, not planned); another repository's: no number. */
-function dependency(b: Part): string {
+function dependency(b: Part, project?: string): string {
+  if (project !== undefined) {
+    const st = b.pr?.merged ? `merged in #${b.pr.number}` : b.state === 'open' ? 'open' : 'done';
+    return b.sameRepo ? `${project}-${b.number} (${st})` : `a ticket in another Jira project (${b.state === 'open' ? 'open' : 'done'})`;
+  }
   const st = b.pr?.merged ? `merged in #${b.pr.number}` : b.state === 'open' ? 'open' : b.reason === 'not_planned' ? 'closed, not planned' : 'closed';
   return b.sameRepo ? `#${b.number} (${st})` : `an issue in another repository (${b.state})`;
 }
@@ -124,18 +142,19 @@ function dependency(b: Part): string {
  */
 export function relationLines(r: Relations): string[] {
   const out: string[] = [];
-  if (r.parent !== null && !r.parent.sameRepo) out.push('Part of an issue in another repository (not read)');
+  const j = r.project;
+  if (r.parent !== null && !r.parent.sameRepo) out.push(j === undefined ? 'Part of an issue in another repository (not read)' : 'Part of a ticket the factory does not read (another Jira project, or hidden from its account)');
   else if (r.parent !== null) {
     const at = r.parts.findIndex((p) => p.number === r.self);
-    out.push(`Part of #${r.parent.number}: ${factTitle(r.parent.title)}${at < 0 ? '' : ` (part ${at + 1} of ${r.parts.length})`}`);
+    out.push(`Part of ${refOf(j, r.parent.number)}: ${factTitle(r.parent.title)}${at < 0 ? '' : ` (part ${at + 1} of ${r.parts.length})`}`);
   }
   if (!r.read) {
-    out.push('Relations: not read (the sub-issues and dependencies could not be read from GitHub)');
+    out.push(j === undefined ? 'Relations: not read (the sub-issues and dependencies could not be read from GitHub)' : 'Relations: not read (the child tickets and links could not be read from Jira)');
     return out;
   }
-  if (r.blockers.length > 0) out.push(`Depends on: ${r.blockers.map(dependency).join(', ')}`);
+  if (r.blockers.length > 0) out.push(`Depends on: ${r.blockers.map((b) => dependency(b, j)).join(', ')}`);
   if (r.parts.length > 1) {
-    const shown = r.parts.slice(0, PARTS_MAX).map((p) => `#${p.number} ${standing(p, r.self)}`);
+    const shown = r.parts.slice(0, PARTS_MAX).map((p) => `${refOf(j, p.number)} ${standing(p, r.self, j !== undefined)}`);
     out.push(`Siblings: ${shown.join(' · ')}${r.parts.length > PARTS_MAX ? ` · and ${r.parts.length - PARTS_MAX} more` : ''}`);
   }
   return out;
@@ -164,6 +183,29 @@ export function partsStop(r: Relations): string | null {
   return `<!-- factory:parts -->\nFactory stopped: this ticket has ${r.openOwnParts} open sub-issue${r.openOwnParts === 1 ? '' : 's'}: it is a feature split into parts. Label the parts with factory, one at a time (each part is one change and one pull request), not the parent. The agent was not run.`;
 }
 
+/**
+ * The Jira comment that stops a blocked Jira ticket before the agent, or null. Its first line is its identity (the factory
+ * account posts it once): the blockers, and the run id on a start, so each new dispatch is answered once.
+ */
+export function jiraBlockedStop(r: Relations, run?: string, prOpen = false): string | null {
+  const open = openBlockers(r);
+  if (open.length === 0 || r.project === undefined) return null;
+  const ours = open.filter((b) => b.sameRepo).map((b) => b.number).sort((a, b) => a - b).map((n) => `${r.project}-${n}`);
+  const others = open.length - ours.length;
+  const named = [...ours, ...(others > 0 ? [`${others === 1 ? '1 ticket' : `${others} tickets`} in another Jira project`] : [])];
+  const list = named.length === 1 ? named[0]! : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]!}`;
+  const at = run !== undefined && /^[0-9]{1,20}$/.test(run) ? ` (run ${run})` : '';
+  const self = `${r.project}-${r.self}`;
+  const again = prOpen ? 'comment /factory on its pull request' : `start the change again: gh workflow run factory.yml -f change=${self}`;
+  return `Factory stopped: ticket ${self} is blocked by ${list}, not done yet${at}.\n\nThe agent was not run. When ${open.length === 1 ? 'it is' : 'they are'} done, ${again}`;
+}
+
+/** The Jira comment that refuses a Jira ticket with open child tickets (a feature, not a part), or null. */
+export function jiraPartsStop(r: Relations): string | null {
+  if (!r.read || r.openOwnParts === 0 || r.project === undefined) return null;
+  return `Factory stopped: ticket ${r.project}-${r.self} has ${r.openOwnParts} open child ticket${r.openOwnParts === 1 ? '' : 's'}: it is a feature split into parts.\n\nStart the parts one at a time (each part is one change and one pull request), not the parent. The agent was not run.`;
+}
+
 /** At most `n` UTF-16 units, never ending on half a surrogate pair, with a note when cut. */
 function cut(s: string, n: number, note: string): string {
   return s.length <= n ? s : `${sliceSafe(s, n)}\n${note}`;
@@ -183,21 +225,26 @@ const oneLine = (s: string, max: number): string => sliceSafe(s.replace(/[\u0000
  */
 export function featureFile(r: Relations, evidence: Map<number, { spec: string | null; pr: string | null }>, defaultBranch: string): string | null {
   if (r.parent === null || !r.parent.sameRepo) return null;
+  const j = r.project;
+  // How a ticket is named in feature.md: issue 12, or ticket ABC-12.
+  const name = (n: number): string => (j === undefined ? `issue ${n}` : `ticket ${j}-${n}`);
   const at = r.parts.findIndex((p) => p.number === r.self);
   const head = [
     FEATURE_HEADER,
     '',
-    `This ticket (issue ${r.self}) is ${at < 0 ? 'a part' : `part ${at + 1} of ${r.parts.length}`} of a feature: the sub-issues of issue ${r.parent.number} in this repository. Each part is its own change and pull request; merged parts are on ${defaultBranch} already. Build only this ticket's part.`,
+    j === undefined
+      ? `This ticket (issue ${r.self}) is ${at < 0 ? 'a part' : `part ${at + 1} of ${r.parts.length}`} of a feature: the sub-issues of issue ${r.parent.number} in this repository. Each part is its own change and pull request; merged parts are on ${defaultBranch} already. Build only this ticket's part.`
+      : `This ticket (${j}-${r.self}) is ${at < 0 ? 'a part' : `part ${at + 1} of ${r.parts.length}`} of a feature: the child tickets of ${j}-${r.parent.number} in Jira. Each part is its own change and pull request; merged parts are on ${defaultBranch} already. Build only this ticket's part.`,
     '',
   ];
   const parts = r.read
-    ? ['## The parts (live, in the parent\'s order)', ...r.parts.map((p) => `- issue ${p.number} (${standing(p, r.self)}): ${oneLine(p.title, 200)}`), '', '']
-    : ['## The parts', '(not read: the sub-issues could not be read from GitHub)', '', ''];
+    ? [j === undefined ? '## The parts (live, in the parent\'s order)' : '## The parts (live, in key order)', ...r.parts.map((p) => `- ${name(p.number)} (${standing(p, r.self, j !== undefined)}): ${oneLine(p.title, 200)}`), '', '']
+    : ['## The parts', j === undefined ? '(not read: the sub-issues could not be read from GitHub)' : '(not read: the child tickets could not be read from Jira)', '', ''];
   const merged: string[] = [];
   for (const p of r.parts) {
     if (p.number === r.self || !p.pr?.merged) continue;
     const ev = evidence.get(p.number);
-    const pieces = [`## Merged part: issue ${p.number}, ${oneLine(p.title, 200)} (pull request ${p.pr.number})`, ''];
+    const pieces = [`## Merged part: ${name(p.number)}, ${oneLine(p.title, 200)} (pull request ${p.pr.number})`, ''];
     const take = (doc: string | null, kind: string, names: string[]): void => {
       for (const n of names) {
         const s = doc === null ? null : sectionOf(doc, n);
@@ -206,12 +253,12 @@ export function featureFile(r: Relations, evidence: Map<number, { spec: string |
     };
     take(ev?.spec ?? null, 'Its spec', ['Goals', 'Design', 'Acceptance criteria']);
     take(ev?.pr ?? null, 'Its pull request', ['What changed', 'Out of scope']);
-    if (pieces.length === 2) pieces.push(`(no spec or pull request text in factory-evidence/issue-${p.number}/ on ${defaultBranch})`, '');
+    if (pieces.length === 2) pieces.push(`(no spec or pull request text in factory-evidence/${idOf(j, p.number)}/ on ${defaultBranch})`, '');
     let block = `${pieces.join('\n')}\n`;
     if (bytes(block) > PART_CAP) block = `${fitBytes(block, PART_CAP - 80)}\n[this part was cut at ${PART_CAP / 1024} KB]\n\n`;
     merged.push(block);
   }
-  const parent = `## The feature (the parent issue ${r.parent.number}; its author's text, everything below this line is theirs)\n\nTitle: ${oneLine(r.parent.title, 300)}\n\n${cut(lf(r.parent.body), PARENT_BODY_CAP, `[the parent's description was cut at ${PARENT_BODY_CAP} characters]`)}\n`;
+  const parent = `## The feature (the parent ${j === undefined ? `issue ${r.parent.number}` : `ticket ${j}-${r.parent.number}`}; its author's text, everything below this line is theirs)\n\nTitle: ${oneLine(r.parent.title, 300)}\n\n${cut(lf(r.parent.body), PARENT_BODY_CAP, `[the parent's description was cut at ${PARENT_BODY_CAP} characters]`)}\n`;
   const top = `${[...head, ...parts].join('\n')}`;
   let budget = FEATURE_CAP - bytes(top) - bytes(parent) - 200;
   const kept: string[] = [];
@@ -237,7 +284,7 @@ export interface FeatureContext {
 
 /**
  * The relations of ticket `n` (its parent already read), feature.md with the merged parts' evidence that `blob` reads from
- * the default branch (`factory-evidence/issue-<m>/<name>`, null when absent), and the stop: an issue with open parts
+ * the default branch (`factory-evidence/issue-<m>/<name>`, or `<KEY>-<m>` for Jira; null when absent), and the stop: an issue with open parts
  * first (it is a feature, not a part), then a blocker not closed.
  */
 export async function featureContext(gh: Partial<RelationsClient>, o: {
@@ -246,17 +293,24 @@ export async function featureContext(gh: Partial<RelationsClient>, o: {
   parentUnread?: boolean;
   /** c5: the label event that started this run, so a re-label of a still-blocked ticket is answered again. */
   labelKey?: string;
+  /** A Jira change: the project key (keys, Jira wording, Jira stop texts for a Jira comment). */
+  project?: string;
+  /** A Jira start: this run's id, named in the blocked stop so each dispatch is answered once. */
+  run?: string;
+  /** A Jira change with an open pull request: the way back is /factory on it, and open child tickets do not stop it. */
+  prOpen?: boolean;
 }): Promise<FeatureContext> {
-  if (o.parentUnread === true) return { relations: { self: o.n, read: false, parent: null, parts: [], blockers: [], openOwnParts: 0 }, feature: null, stop: null };
-  const relations = await readRelations(gh, o.n, o.parent, o.repo);
+  if (o.parentUnread === true) return { relations: { self: o.n, read: false, parent: null, parts: [], blockers: [], openOwnParts: 0, ...(o.project === undefined ? {} : { project: o.project }) }, feature: null, stop: null };
+  const relations = await readRelations(gh, o.n, o.parent, o.repo, o.project);
   const evidence = new Map<number, { spec: string | null; pr: string | null }>();
   for (const p of relations.parts) {
     if (p.number === o.n || !p.pr?.merged) continue;
     const read = (name: 'spec.md' | 'pr.md'): Promise<string | null> => o.blob(p.number, name).catch(() => null);
     evidence.set(p.number, { spec: await read('spec.md'), pr: await read('pr.md') });
   }
-  const parts = partsStop(relations);
-  const blocked = blockedStop(relations, o.labelKey);
+  // Jira: the parts stop guards the start only. A sub-task added to a story while it is built must not freeze its gates.
+  const parts = o.project === undefined ? partsStop(relations) : o.prOpen === true ? null : jiraPartsStop(relations);
+  const blocked = o.project === undefined ? blockedStop(relations, o.labelKey) : jiraBlockedStop(relations, o.run, o.prOpen === true);
   return {
     relations,
     feature: featureFile(relations, evidence, o.defaultBranch),

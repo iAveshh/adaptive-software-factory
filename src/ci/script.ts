@@ -524,7 +524,7 @@ if [ "$LOCAL" = 0 ] && [ -n "$PR" ] && labelled_local pr "$PR"; then LOCAL=1; fi
 export const TICKET_SCRIPT = ticketScript();
 
 /**
- * jira: also a Jira change (jira.tickets). The CLI reads Jira with JIRA_API_TOKEN (this step's env only); the actor of a
+ * jira: also a Jira change (jira.tickets). The CLI reads Jira with JIRA_API_TOKEN, and JIRA_EMAIL without jira.email (this step's env only); the actor of a
  * person's dispatch is a requester. FACTORY_TICKET_STOP=ticket (not marked, sections missing, or not readable; the CLI
  * commented on the Jira ticket when it could) ends the run here: no agent runs.
  */
@@ -544,17 +544,19 @@ if [ -n "\${FACTORY_JIRA_START:-}" ]; then args+=(--started-run "$GITHUB_RUN_ID"
 if [ -f "$T/env" ]; then
   while IFS= read -r l; do
     if [[ "$l" =~ ^FACTORY_TICKET_SIG=[0-9a-f]{64}$ ]] || [[ "$l" =~ ^FACTORY_TICKET_AT=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \\
-      || [[ "$l" =~ ^FACTORY_REQUESTERS=([A-Za-z0-9][A-Za-z0-9-]{0,38}( |$)){0,5}$ ]] || [[ "$l" =~ ^FACTORY_TICKET_STOP=(blocked|parts${jira ? '|ticket' : ''})$ ]] || [ "$l" = FACTORY_TICKET_PARENT=unread ]; then echo "$l" >> "$GITHUB_ENV"; fi
+      || [[ "$l" =~ ^FACTORY_REQUESTERS=([A-Za-z0-9][A-Za-z0-9-]{0,38}( |$)){0,5}$ ]] || [[ "$l" =~ ^FACTORY_TICKET_STOP=(blocked|parts${jira ? '|ticket' : ''})$ ]] || [ "$l" = FACTORY_TICKET_PARENT=unread ]${jira ? ' || { [[ "$l" =~ ^FACTORY_JIRA_RELATIONS=[A-Za-z0-9+/=]+$ ]] && [ "${#l}" -le 8100 ]; }' : ''}; then echo "$l" >> "$GITHUB_ENV"; fi
   done < "$T/env"
 fi
 ${jira ? `# A Jira stop (FACTORY_TICKET_STOP=ticket with a reason), or a Jira change whose ticket was not read and signed (the CLI
 # failed, or wrote no signature: fail closed), runs no agent. With a pull request, one comment per reason says why.
 if [[ "$FACTORY_CHANGE_ID" =~ ^${jiraKey}-[1-9][0-9]{0,9}$ ]] && { grep -qx FACTORY_TICKET_STOP=ticket "$T/env" 2> /dev/null || ! grep -Eq '^FACTORY_TICKET_SIG=[0-9a-f]{64}$' "$T/env" 2> /dev/null; }; then
-  R="$(grep -Eo '^FACTORY_JIRA_REASON=(unmarked|token|unread|sections)$' "$T/env" 2> /dev/null | head -n 1 | cut -d= -f2)" || R=""
+  R="$(grep -Eo '^FACTORY_JIRA_REASON=(unmarked|token|unread|sections|blocked|parts)$' "$T/env" 2> /dev/null | head -n 1 | cut -d= -f2)" || R=""
   case "$R" in
     sections) WHY="its description lacks a required heading (see the comment on the ticket)" ;;
     unmarked) WHY="it does not carry the label factory" ;;
-    token) WHY="JIRA_API_TOKEN or jira.email is not set" ;;
+    blocked) WHY="it is blocked by tickets that are not done yet (see the comment on the ticket)" ;;
+    parts) WHY="it has open child tickets: start its parts, not the parent (see the comment on the ticket)" ;;
+    token) WHY="JIRA_API_TOKEN or the Jira e-mail (jira.email or the JIRA_EMAIL secret) is not set or is not an e-mail address" ;;
     *) R=unread; WHY="it could not be read" ;;
   esac
   echo "::notice::the Jira ticket $FACTORY_CHANGE_ID does not let the run start: $WHY; the agent was not run"
@@ -606,7 +608,7 @@ ${CLI} review restart --change "$CHANGE" --stage "$AI_STAGE" --outcome "$JOB_OUT
 
 /**
  * Step `report` of the two jira-report jobs (jira.tickets on): the trusted CLI reconciles the Jira ticket's notices from
- * GitHub state and enumerated job facts only. env: GH_TOKEN, JIRA_API_TOKEN, CHANGE (the gate's), JOB (run|deploy),
+ * GitHub state and enumerated job facts only. env: GH_TOKEN, JIRA_API_TOKEN (and JIRA_EMAIL without jira.email), CHANGE (the gate's), JOB (run|deploy),
  * JOB_OUTCOME, RUN_STAGE, JIRA_STOP. It never fails the workflow: a problem is a warning, and the next report tries again.
  */
 export const JIRA_REPORT_SCRIPT = `set -euo pipefail
@@ -615,7 +617,7 @@ export GH_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/gh.XXXXXX")"
 ${CLI} jira report --change "$CHANGE" --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --job "$JOB" --outcome "$JOB_OUTCOME" --stage "$RUN_STAGE" --jira-stop "$JIRA_STOP" --config "$RUNNER_TEMP/factory.yaml" || echo "::warning::the Jira report could not be made"
 `;
 
-/** Step of the health job (jira.tickets on): the Jira token still works (env: JIRA_API_TOKEN). */
+/** Step of the health job (jira.tickets on): the Jira token still works (env: JIRA_API_TOKEN, and JIRA_EMAIL without jira.email). */
 export const JIRA_CHECK_SCRIPT = `set -euo pipefail
 ${CLI} jira check --config factory.yaml
 `;

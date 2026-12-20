@@ -98,7 +98,7 @@ Inside `factory-bench`: `tickets/<id>.md`, `seeds/<id>/` (a commit of the app, o
 - The agent's work tree is a clone of the seed with the factory version under test installed. The seed's history holds no hidden check and no reference patch. The runner's self-check proves it: no file of `hidden/` or `reference/` is in the seed, by content hash.
 - Hidden files are removed after grading. Each trial has its own temporary root.
 - The agent has no web tools and no GitHub credential for `factory-bench`.
-- Residual: on one machine as one user, a hidden file left behind by a crashed grade phase could be read by a later trial. The runner refuses to start a trial while any `hidden/` checkout exists. A container per trial would remove the residual (see the network-limits design).
+- Residual (see "What this does not do" below for the full list): on one machine as one user, a hidden file left behind by a crashed grade phase could be read by a later trial. The runner refuses to start a trial while any `hidden/` checkout exists. A container per trial would remove the residual (see the network-limits design).
 
 ### What the agent can still reach
 
@@ -218,6 +218,25 @@ A calibration on real GitHub is not in version 1. If it is wanted later it runs 
 - The stub `gh` and the scripted approvals exist only in the runner. No code path of the shipped CLI accepts a non-person approval.
 - Ticket text is data for the agent, as always. The tickets in the set are written by the owner's side, but the rule does not change.
 - Transcripts can hold whatever the agent printed. They go through the evidence scrubber before they are stored.
+
+### Grading runs agent-written code: where that is safe
+
+Grading installs the tip's dependencies and runs its checks, so it runs code the model wrote. What the runner does by itself (test/bench/grade.ts, run-step.mjs): `npm ci --ignore-scripts` (`pnpm install --frozen-lockfile --ignore-scripts` and `yarn install --frozen-lockfile --ignore-scripts` where the seed has those lock files); an allow-listed environment for every step (`PATH`, `LANG`, `LC_ALL`, a `HOME` and `TMPDIR` inside the grade folder, `CI=1`; the install step also gets proxy and registry names, the checks do not), with the user and global npm config off, `NODE_OPTIONS` and npm's `node-options` empty and `script-shell` fixed to `sh`; any symlink in the tip fails the grade; every step runs in its own process group that is killed when the step ends (see the limits below: not every descendant); the seed's own package.json scripts (always, also when the ticket lists package.json under mustChange; only dependencies stay the tip's), runner keys, runner config and setup files (including `vitest.workspace.*` and `vitest.projects`), every file under `scripts/` that the seed has, and the package-manager rc files (`.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`, `.yarn/`, in any folder: the tip's are removed, the seed's put back) are laid over the tip's before any install or test run; in the seed-run, test files the seed does not have are removed so extra files cannot raise the count; and the tip must run at least as many tests as the seed does (read from the runner's summary line; where the summary is not recognised this check is skipped and the grade output says so, so prefer a runner whose summary is parsed: node:test, jest, vitest, mocha).
+
+**What this does not do (the limits, stated plainly):**
+
+- **Environment variables are the only thing hidden from the agent locally.** The agent's jobs and the grading steps run as the same OS user as the runner, so `/proc/<ancestor>/environ` and the sibling hidden-run folder are readable (seen by the Opus probe: 4 ancestors of the agent held `BENCH_SET`). The allow-list environment keeps names out of the agent's own environment, nothing more.
+- **The hidden files stay in the work tree during the seed-run and format steps** (they are removed when grading ends, not between steps).
+- **A `setsid` or double-forked child escapes the process-group kill** of a step; the kill reaches the group, not every descendant.
+- **The ceiling marker can be forged by a same-user agent.** That only makes a trial look like `ceiling`, never like a pass.
+- **The test count is read from the output of the seed's test command, and tip code that the seed's tests load runs in that same process**: it can print a summary line and exit 0. The restore (seed scripts, rc files, `scripts/`, runner config) and the removal of extra test files close the other ways in; this one stays. The hidden check is the guard against it.
+- **Therefore real-model trials and real-model grading run only in the CI split**: the `bench-agent` and `bench-grade` accounts on separate machines or jobs, with `hidden/` and `reference/` never on the agent's machine. Locally the runner is stub-only: `run.bench.ts` refuses `BENCH_REAL_CLAUDE` unless `GITHUB_ACTIONS=true` and `BENCH_PAID=1` are both set.
+
+None of that stops a hostile tip that has network access or a place to write outside the folder, so grading of a real-model tip offline is only safe in the CI split. On a person's machine or in this container, grade stub-agent tips only.
+
+### What the pass ceiling is, and is not
+
+The ceiling is checked **between trials**: a trial that makes more runs than planned can go past it. `RUNS_PER_TRIAL = 6` in `run.bench.ts` is a planning number for the share of each run, not a limit. The wrapper caps each run at its share (and refuses a command line with `--max-budget-usd` twice), but the only hard stop is the low-limit key of the bench account (O4). A pass with no `BENCH_REAL_CLAUDE` is refused unless `BENCH_STUB=1` says the stub agent is meant; one with it is refused unless `GITHUB_ACTIONS=true` and `BENCH_PAID=1`. "Ended at the ceiling" is decided from a marker file the wrapper writes (its path is in a variable the wrapper strips before it starts the real binary), never from text in the job output.
 
 ## Testing
 

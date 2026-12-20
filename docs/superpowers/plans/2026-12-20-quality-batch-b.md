@@ -382,6 +382,15 @@ If T3 fails for a stage (a command line without the flag): that stage cannot be 
 
 ### Task 9: The set, version 1, and the bench workflow (row T5)
 
+**Limits that apply here (stated plainly; same text as the design doc's "What this does not do"):**
+
+- **Environment variables are the only thing hidden from the agent locally.** The agent's jobs and the grading steps run as the same OS user as the runner, so `/proc/<ancestor>/environ` and the sibling hidden-run folder are readable (seen by the Opus probe: 4 ancestors of the agent held `BENCH_SET`). The allow-list environment keeps names out of the agent's own environment, nothing more.
+- **The hidden files stay in the work tree during the seed-run and format steps** (they are removed when grading ends, not between steps).
+- **A `setsid` or double-forked child escapes the process-group kill** of a step; the kill reaches the group, not every descendant.
+- **The ceiling marker can be forged by a same-user agent.** That only makes a trial look like `ceiling`, never like a pass.
+- **The test count is read from the output of the seed's test command, and tip code that the seed's tests load runs in that same process**: it can print a summary line and exit 0. The restore (seed scripts, rc files, `scripts/`, runner config) and the removal of extra test files close the other ways in; this one stays. The hidden check is the guard against it.
+- **Therefore real-model trials and real-model grading run only in the CI split**: the `bench-agent` and `bench-grade` accounts on separate machines or jobs, with `hidden/` and `reference/` never on the agent's machine. Locally the runner is stub-only: `run.bench.ts` refuses `BENCH_REAL_CLAUDE` unless `GITHUB_ACTIONS=true` and `BENCH_PAID=1` are both set.
+
 Needs O3. Content lives in `factory-bench`, never in the factory repository.
 
 **Files (in `factory-bench`):**
@@ -416,6 +425,15 @@ If N13 showed the proxy cannot carry Claude Code, job `run` has the network open
 - [ ] **Step 6: Commit** in `factory-bench`; in the factory repository only `acceptance/test-ticket-set.md` changes.
 
 ### Task 10: The AI reviewer in the runner, and ticket 8 (row T2)
+
+**Limits that apply here (stated plainly; same text as the design doc's "What this does not do"):**
+
+- **Environment variables are the only thing hidden from the agent locally.** The agent's jobs and the grading steps run as the same OS user as the runner, so `/proc/<ancestor>/environ` and the sibling hidden-run folder are readable (seen by the Opus probe: 4 ancestors of the agent held `BENCH_SET`). The allow-list environment keeps names out of the agent's own environment, nothing more.
+- **The hidden files stay in the work tree during the seed-run and format steps** (they are removed when grading ends, not between steps).
+- **A `setsid` or double-forked child escapes the process-group kill** of a step; the kill reaches the group, not every descendant.
+- **The ceiling marker can be forged by a same-user agent.** That only makes a trial look like `ceiling`, never like a pass.
+- **The test count is read from the output of the seed's test command, and tip code that the seed's tests load runs in that same process**: it can print a summary line and exit 0. The restore (seed scripts, rc files, `scripts/`, runner config) and the removal of extra test files close the other ways in; this one stays. The hidden check is the guard against it.
+- **Therefore real-model trials and real-model grading run only in the CI split**: the `bench-agent` and `bench-grade` accounts on separate machines or jobs, with `hidden/` and `reference/` never on the agent's machine. Locally the runner is stub-only: `run.bench.ts` refuses `BENCH_REAL_CLAUDE` unless `GITHUB_ACTIONS=true` and `BENCH_PAID=1` are both set.
 
 Test support only, but it runs the review stages, which PR 9 is changing: do it after PR 9's branch is merged into this one, or on top of it.
 
