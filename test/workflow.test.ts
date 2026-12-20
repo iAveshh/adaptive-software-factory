@@ -2030,6 +2030,15 @@ describe('client CI (ci.enabled)', () => {
     }
   });
 
+  it('the CI grace follows "verify ran in this job" (also with the AI reviewer, where LAST is ai-review)', () => {
+    for (const c of [on, onAi]) {
+      const run = runOf(parse(renderWorkflow(c, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+      expect(run).toContain('if [ -n "$VERIFY_RAN" ]; then CI_GRACE=90; fi');
+      expect(run).not.toContain('"$LAST" = verify ]; then CI_GRACE');
+      expect(run).toContain('if [ "$STAGE" = verify ]; then VERIFY_RAN=1; fi');
+    }
+  });
+
   it('time: a fix starts only with at least 20 minutes of job time left, from the job start; else it ends at await-ci and spends no round', () => {
     const run = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
     expect(run).toContain('ci_time_left');

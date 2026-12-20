@@ -3443,7 +3443,7 @@ ${ai === null ? '' : `  # An ai-fix run changes the code: the verify after it ma
     break
   fi
   LAST="$STAGE"
-  # The spec is drafted for the ticket as it is now: its snapshot is persisted with the draft.
+${ci ? '  if [ "$STAGE" = verify ]; then VERIFY_RAN=1; fi\n' : ''}  # The spec is drafted for the ticket as it is now: its snapshot is persisted with the draft.
   if [ "$STAGE" = draft-spec ]; then ticket_take || true; fi
   # I4: the ticket of an issue-started change cannot be read: no spec is drafted from nothing, and a change with a
   # snapshot cannot be checked against it. No agent.
@@ -3532,6 +3532,7 @@ CI_JOB_SECONDS=${ai === null ? 3600 : 5400}
 CI_WAITED=no
 CI_FIX_RUN=""
 CI_REREAD=""
+VERIFY_RAN=""
 CI_WAIT_MIN="$(tcli validate-config --ci-wait-minutes --config "$FACTORY_CONFIG" 2> /dev/null || echo 0)"
 [[ "$CI_WAIT_MIN" =~ ^[0-9]{1,2}$ ]] || CI_WAIT_MIN=0
 ci_age() {
@@ -3572,7 +3573,7 @@ function ciArms(ai: AiReviewRender | null): string {
       CI_AGE="$(ci_age)"
       if [ $((2700 - CI_AGE)) -lt "$CI_LEFT" ]; then CI_LEFT=$((2700 - CI_AGE)); fi
       CI_GRACE=0
-      if [ "$LAST" = verify ]; then CI_GRACE=90; fi
+      if [ -n "$VERIFY_RAN" ]; then CI_GRACE=90; fi
       if [ "$CI_LEFT" -gt 0 ]; then
         tcli ci wait --repo "$GITHUB_REPOSITORY" --commits "$CI_COMMITS" --max-seconds "$CI_LEFT" --grace-seconds "$CI_GRACE" --config "$FACTORY_CONFIG" || echo "::warning::the wait for the CI checks failed"
       fi
