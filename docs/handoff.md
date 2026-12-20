@@ -152,6 +152,8 @@ A production alert that opens a ticket; deploys after merge behind feature flags
 
 A benchmark against comparable systems (2026-12-19) found the factory strong on control and weak on proof of quality. Three of its recommendations and two smaller points found in the code are in the plan under "Next: proof of quality" (Q1 to Q5): a fixed set of test tickets with hidden checks, test-integrity facts, the client's CI inside the loop, a permission check on the label that starts a run, and the missing Copilot run limits. None is designed or approved. The full write-up is linked there.
 
+Outside services (2026-12-20): a draft design answers how the agents can build and test client apps that depend on Postgres, Databricks (Lakebase, bundles) or cloud resources: `docs/superpowers/specs/2026-12-20-outside-services-design.md`. It recommends recipes now, declared local services next, and later a guarded sandbox stage with one database branch and bundle deployment per change; the agent never holds a client credential. Reviewed by Opus. Not approved, not planned, not built; it lists eleven owner decisions.
+
 ### Suggested order
 
 1. Correct `README.md` (small).

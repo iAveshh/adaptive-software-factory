@@ -133,6 +133,19 @@ Source: the research write-up "Factory gaps and best-practice benchmark" (https:
 | Q4 | The label that starts a run is checked only for a sender that is not a bot (`src/ci/workflow.ts`); the write-permission check covers commands and approvals, not the `factory` label | a member with the triage role could start an agent run and its cost | found by the reviewer in the code, not tested on GitHub. Proposed fix: the same write-permission check before the agent starts |
 | Q5 | Copilot runs have no turn or cost limit (Claude Code runs have 60 turns and 10 USD); `UNVERIFIED(cp-no-budget-flag)` | a run that loops is stopped only by time (20 minutes a run, then the job timeout), not by turns or cost | known limit of the Copilot CLI as researched; look again when a licence allows a real run |
 
+## Next: outside services (draft of 2026-12-20, not approved)
+
+The owner asked how the factory handles client apps that depend on outside services (Databricks Lakebase and bundles, Postgres, cloud resources). Design draft: `docs/superpowers/specs/2026-12-20-outside-services-design.md`, written by Fable 5.2 and reviewed by Opus. Nothing is built.
+
+| Step | What | State |
+|---|---|---|
+| S1 | Recipes in the onboarding guide (Testcontainers, bundle deploy by OIDC) and one Testcontainers try on the trial repository | waits for the owner |
+| S2 | Declared services, trusted set-up and plain test variables in `factory.yaml` | waits for the owner; needs its own plan |
+| S3 | A guarded sandbox stage: per-change Lakebase or Neon branch and bundle deployment, checked after verify, removed on close | waits for the owner; its own project; depends on the network-limits design (PR 8, B2) |
+| S4 | A read-only snapshot of the service for the agent | later |
+
+Open: the eleven owner decisions at the end of the draft. Decision 5 there proposes an answer to decision 5 of the network-limits draft.
+
 ## Next: ideas adopted from a software-factory one-pager
 
 Source: https://www.ai-native-founder.com/one-pager (read 2026-12-14). Its step-by-step subpage is behind a signup and was not read. Items 1 to 5 and 8 are done, 6 is parked, 7 is not designed. Each gets its own design and plan; it is not a task of this plan.
