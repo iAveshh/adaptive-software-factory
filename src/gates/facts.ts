@@ -6,7 +6,7 @@ import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { approverCheck, reviewApproved, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
 import { answeredIds, readDecisions, readReplies, readReviewRecord, reviewerOwed, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
-import { noProgress } from '../review/findings.js';
+import { fingerprint, noProgress } from '../review/findings.js';
 import { requiredGates, type AiReviewFacts, type RunFacts } from './gates.js';
 
 function nonBlank(path: string): boolean {
@@ -104,6 +104,8 @@ function aiReviewFacts(root: string, rec: ReviewRecord | null, code: string | un
  * The AI reviewer's facts from the latest record and its replies and decision answers, bound to the tip's CODE SIG
  * (`code`); labels and comments (override, resume) are left false for the caller. `resumeAt`: the newest `/factory` of
  * a person with write access; the no-progress pause ignores the rounds before it (a resumed review starts afresh).
+ * After a dismissal `greenAt` is the later of the record's time and the newest `dismissed.at`; the pause leaves the
+ * fingerprints of dismissed findings out of the history (not rewritten), except one a still open finding also has.
  */
 export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, decisions: Decisions, code: string | undefined, resumeAt?: string): AiReviewFacts {
   const reviewedCode = rec !== null && code !== undefined && rec.codeSig === code;
@@ -115,6 +117,11 @@ export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, deci
   if (reviewedCode && rec.green) {
     out.green = true;
     out.greenAt = rec.at;
+    // A dismissal turns the record green at the comment's time: an approval must be newer than the latest one.
+    for (const f of [...rec.findings, ...rec.bodyOnly]) {
+      const at = f.dismissed?.at;
+      if (at !== undefined && !Number.isNaN(ms(at)) && ms(at) > ms(out.greenAt)) out.greenAt = at;
+    }
   }
   const answers = [...Object.values(replies), ...Object.values(decisions)].map((x) => ms(x.at));
   out.repliesNewer = answers.some((t) => t > ms(rec.at));
@@ -127,7 +134,12 @@ export function aiReviewFactsOf(rec: ReviewRecord | null, replies: Replies, deci
   out.fixNoop = reviewedCode && !rec.green && rec.fixNoop?.codeSig === code;
   out.reviewerOwed = reviewedCode && !rec.green && reviewerOwed(rec);
   const since = ms(resumeAt);
-  out.paused = !rec.green && noProgress(Number.isNaN(since) ? rec.history : rec.history.filter((h) => ms(h.at) > since));
+  const rounds = Number.isNaN(since) ? rec.history : rec.history.filter((h) => ms(h.at) > since);
+  // Dismissed findings do not count as stuck: leave their fingerprints out, unless a still open finding shares one.
+  const openPrints = new Set(all.filter((f) => f.status === 'open').map(fingerprint));
+  const dismissed = new Set(all.filter((f) => f.dismissed !== undefined).map(fingerprint).filter((x) => !openPrints.has(x)));
+  const seen = dismissed.size === 0 ? rounds : rounds.map((h) => ({ ...h, open: h.open.filter((x) => !dismissed.has(x)), serious: h.serious.filter((x) => !dismissed.has(x)) }));
+  out.paused = !rec.green && noProgress(seen);
   return out;
 }
 
