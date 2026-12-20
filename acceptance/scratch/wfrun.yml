@@ -1,0 +1,23 @@
+# Scratch for row C8: merged into the default branch by a pull request, removed afterwards.
+name: scratch-wfrun
+on:
+  workflow_run:
+    workflows: ["PR Tests"]
+    types: [completed]
+    branches: ['factory/**']
+permissions: {}
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "head_branch=$HEAD_BRANCH"; echo "head_repo=$HEAD_REPO"; echo "event=$EVENT"
+          echo "conclusion=$CONCLUSION"; echo "sender=$SENDER"; echo "actor=$ACTOR"; echo "triggering_actor=$TRIGGER"
+        env:
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          SENDER: ${{ github.event.sender.login }}
+          ACTOR: ${{ github.actor }}
+          TRIGGER: ${{ github.triggering_actor }}

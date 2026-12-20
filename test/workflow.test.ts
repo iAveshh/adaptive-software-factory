@@ -1897,6 +1897,32 @@ describe('shared prelude: loaded from .factory/prelude.sh by its sha256, not car
 });
 
 
+describe('off render pin (Batch B, network limits and client CI)', () => {
+  // With no `network` and no `clientCi`, the render may differ from the one before Batch B only in the prelude's sha256.
+  // So every PRELUDE_SHA256 in the text is replaced with a fixed word and the rest is pinned. Taken on the tree before
+  // any change to src/ci/ for Batch B (and without PR 9's branch merged in); only a merge of PR 9 may move it.
+  // Moved by the merge of PR 9's branch (2026-12-20): the three claude-code values, where the AI reviewer is on by default,
+  // changed with the /dismiss run (FACTORY_DISMISS_RUN, the dismiss-run block, ai_answers). The copilot value did not move.
+  const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+  const kinds: [string, Record<string, unknown>, 'claude-code' | 'copilot'][] = [
+    ['anthropic-key', { ...base, harness: 'claude-code' }, 'claude-code'],
+    ['claude-licence', { ...base, agents: [{ harness: 'claude-code', auth: 'claude-licence' }] }, 'claude-code'],
+    ['openrouter-key', { ...base, agents: [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4' }] }, 'claude-code'],
+    ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
+  ];
+  const PINNED: Record<string, string> = {
+    'anthropic-key': 'e18da2361faf93248765c8171e5d820dd9410e65a2e9778f285a8c3fc71880a4',
+    'claude-licence': '67233495f79103a60df381076e18d5ee30dc0d5d3d8332a1bfd750b96edcb8f8',
+    'openrouter-key': '91c06027ef774de8e1de2e6f097cd9a3d8db3460e02c0c400fecfb73bb32d1e0',
+    'copilot-licence': '62b19bee21b73bba22c0785fcc228c43521627718d26b46e2929b6dcf202b555',
+  };
+  const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
+    createHash('sha256').update(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
+  it('off render, prelude hash aside, is the render before Batch B', () => {
+    for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
+  });
+});
+
 describe('jira.tickets', () => {
   const JIRA = { jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } };
   const jiraOnly = render(mk(JIRA));

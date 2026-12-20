@@ -3,6 +3,7 @@ import { humanReviewerRequired, nextStage, requiredGates, type Approval, type Ru
 import { reviewerHarnesses, type FactoryConfig } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
 import { REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
+import { hasDefaultRegistry } from '../net/hosts.js';
 import { spawnRunner } from './runner.js';
 import { checkRegistry } from '../third-party/registry.js';
 import { REVIEW_LEVELS } from '../review/level.js';
@@ -19,7 +20,21 @@ export function configProblems(cfg: FactoryConfig): string[] {
 
 /** Everything validate-config checks beyond the schema; `now` is injectable so tests never depend on the wall clock. */
 export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date()): string[] {
-  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg)];
+  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg), ...networkProblems(cfg)];
+}
+
+/** network checks beyond the schema: Claude Code only for now, and a registry for a language with no default. */
+export function networkProblems(cfg: FactoryConfig): string[] {
+  const n = cfg.network;
+  if (n === undefined || n.mode === 'off') return [];
+  const out: string[] = [];
+  if (reviewerHarnesses(cfg).some((h) => h !== 'claude-code')) {
+    out.push('network limits work with Claude Code only for now; set network.mode to off or use claude-code');
+  }
+  if (!hasDefaultRegistry(cfg) && n.deps.length === 0) {
+    out.push(`network.deps: stack.language ${JSON.stringify(cfg.stack.language)} has no default package registry; name it under network.deps (for example registry.npmjs.org) or set network.mode to off`);
+  }
+  return out;
 }
 
 /** aiReview checks beyond the schema (only when the reviewer is enabled). */

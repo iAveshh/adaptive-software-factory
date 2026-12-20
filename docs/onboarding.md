@@ -276,6 +276,29 @@ What the review record holds: each finding has an optional `evidence` line, the 
 
 The records `ai-review.json`, `ai-review-replies.json` and `ai-review-decisions.json` are written by CI only. See `docs/workflow.md`, "AI review".
 
+## Network limits (`network`, Claude Code only, not yet in the workflow)
+
+Design: `docs/superpowers/specs/2026-12-20-network-limits-design.md`. This part of the config is read and checked now; the workflow does not use it yet, so setting `mode` to `report` or `enforce` changes nothing at run time today.
+
+```yaml
+network:
+  mode: report        # off (default) | report | enforce
+  deps: [registry.npmjs.org]   # the install; registry.npmjs.org is added for typescript and javascript
+  tests: []           # the trusted test, build, format and baseline runs: empty means no network
+  deploy: []          # report only, never enforced
+```
+
+- Entries are exact host names: lower-case, with a dot. A wildcard, port, path, IP address or `localhost` is refused, and the message names the entry. There is no `agent` list in version 1.
+- `validate-config` refuses `report` or `enforce` when the CI agent or a local harness is not `claude-code`. For any other language than typescript or javascript, name the registry under `network.deps`.
+- Changing the mode or a list changes the commands fingerprint, so the workflow must be installed again.
+- The proxy (`factory net proxy`) decides on the host name the client asks for. Tools that ignore `HTTPS_PROXY` get no route. Node's own `fetch` ignores `HTTPS_PROXY` (seen on a real runner, row N5), so a test that calls `fetch` goes direct and is refused under `enforce`.
+
+- A `CONNECT` tunnel opened in one phase stays open after the list file changes: the proxy decides when the tunnel opens, not while it runs. The trusted step must kill every process of the limited account between phases (before it replaces the list file), or a later phase keeps a tunnel from an earlier one.
+- The proxy log and the kernel log are read up to 8 MB each. A larger log, or one that ends in a partial line, makes that run unknown: the PR says `Network: unknown (the log was too long)` instead of a count.
+- `factory net selfcheck` blocks only on a refusal-type error or no route (a timeout is not a block and fails the check), and also tries IPv6. The host it asks the proxy to refuse must be refused by the list in force, so for report mode the trusted step runs it against a proxy that reads a list file in `enforce` mode.
+- The proxy decides on the host in the request line (`CONNECT` target or absolute URL), never the `Host` header. Domain fronting (a listed host that is only a front for another site on the same address) and Host-header folding by an upstream are a known limit of a host-name list, as the design says.
+- Known and unbuilt: the proxy waits at most 15 seconds for each read of the request head, not for the head as a whole (a client that sends one byte at a time can hold a connection open), and there is no cap on the number of connections.
+
 ## The documentation standard
 
 Every spec (`spec.md`) and pull-request description (`pr.md`) has a title line and the same `##` headings, in this order. A section needs real content: empty, `N/A`, `None`, `-` or `TBD` count as missing, except the optional ones below. `###` and deeper headings are free inside a section; any other `##` heading is refused.
@@ -432,6 +455,7 @@ CI never rewinds a local change, because every commit on its branch is a person'
 
 ### Limits
 
+- Network limits (`network`), known and unbuilt: the proxy has no total time limit for the request head (`HEAD_WAIT_MS` is an idle wait), and no cap on connections. See "Network limits" above.
 - Local records (spec, plan, review, checkpoints) are only as trustworthy as the member's machine. CI re-checks the tests and the code, not what the agent said.
 - There is no operating-system sandbox. The agent has your access. A process it detaches can act after the factory's checks. Run `factory run` inside a container or a virtual machine; that limits what else on your machine it can reach, not what it can do on GitHub (next point).
 - The "no `gh`, no push" rules bind only the agent's own tool calls (its harness permission rules). The project commands it may run (`stack.testCommand` and the others) run code the agent wrote, as you, with your git credentials and your `gh` login. That code can push, and it can call `gh` to add `factory:spec-approved`, `factory:plan-approved` or `factory:deploy-approved` as you, and CI counts those labels because you have write access. A container does not help: `factory run` itself needs `gh` and git credentials inside it. For the low and medium tiers the gates of a locally run change then rest on you alone. Teams using local runs should set `deploy.approval: environment` (the protected environment's required reviewers approve the deploy, not a label) and keep a second reviewer for the high tier (required already).
