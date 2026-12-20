@@ -512,6 +512,8 @@ describe('factory-review and fix mode', () => {
     expect(c).toMatch(/pass A: the acceptance criteria and the end to end checks/);
     expect(c).toMatch(/pass B: correctness, security, tests and the pull request description/);
     expect(c).toMatch(/merge them/);
+    expect(c).toContain('When the Review facts in the prompt say `Review level: max`, run two separate passes and merge them');
+    expect(c).not.toContain('With `aiReview.depth: thorough`');
   });
 
   it('factory-review: check before reporting, read around the diff, compare then judge each criterion, list only open previous findings', () => {

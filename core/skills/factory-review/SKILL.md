@@ -14,7 +14,7 @@ Work alone and non-interactively: do not ask questions and do not wait for anyon
 1. Stage check: the workflow passes the stage in the run prompt (`Stage: <stage>`). Continue only if it is `ai-review`; otherwise end the run.
 2. Read the inputs (below) with your file tools. The changed lines are in `factory-work/review/diff.patch` and the changed files in `factory-work/changed-files.txt`, both written by the factory. Read them; run no version-control commands. Then read the change itself (Reading the change, below).
 3. Exercise the change end to end (below), criterion by criterion. Hard rule: when the prompt's Review facts say the app is running, send requests to it with `node .factory/factory.mjs review http` or `review screenshot` for every acceptance criterion before you write any finding; a review that sends no request is not green (the factory adds a high finding for it). Do not exercise the app when the facts say it did not start.
-4. Review the change (below). Hard rule: each item in the spec's "Open questions" section is one `decision` finding, unless `ai-review-decisions.json` already answers it. That holds even when the spec or the code settled the question with an assumption (for example "Assumed no for now"): an assumption is not an answer. Put the question and the options in the body; set `file` to the spec path or `PR description` (a spec is not part of the diff). The Review facts in the prompt give the count. With `aiReview.depth: thorough` in `factory.yaml`, run two separate passes and merge them (below). Give every acceptance criterion a verdict (Acceptance criteria, below) and check each problem before you report it (Before you report, below).
+4. Review the change (below). Hard rule: each item in the spec's "Open questions" section is one `decision` finding, unless `ai-review-decisions.json` already answers it. That holds even when the spec or the code settled the question with an assumption (for example "Assumed no for now"): an assumption is not an answer. Put the question and the options in the body; set `file` to the spec path or `PR description` (a spec is not part of the diff). The Review facts in the prompt give the count. When the Review facts in the prompt say `Review level: max`, run two separate passes and merge them (Thorough, below). Give every acceptance criterion a verdict (Acceptance criteria, below) and check each problem before you report it (Before you report, below).
 5. Write `factory-work/review/findings.json`, `factory-work/review/e2e.md` and `factory-work/review/e2e.json` (below), then end the run.
 
 ## Inputs
@@ -157,7 +157,7 @@ Each entry of `criteria`:
 
 ## Thorough
 
-With `aiReview.depth: thorough`, run two independent passes, each from the inputs alone:
+At review level `max`, run two independent passes, each from the inputs alone:
 
 - pass A: the acceptance criteria and the end to end checks;
 - pass B: correctness, security, tests and the pull request description.

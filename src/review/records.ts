@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { CRITERIA_UNVERIFIED_ID, type CriterionVerdict } from './criteria.js';
 import { counts, DROPPED_ID, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
+import { modelId } from '../config/schema.js';
+import type { ReviewLevel } from './level.js';
 
 export const REVIEW_RECORD = 'ai-review.json';
 export const REPLIES_RECORD = 'ai-review-replies.json';
@@ -29,6 +31,10 @@ export interface ReviewRecord {
   codeSig: string;
   at: string;
   depth: Depth;
+  /** The review level, written only when aiReview.level or aiReview.levels is set. */
+  level?: ReviewLevel | undefined;
+  /** The reviewer's model, written only with a level setting. */
+  model?: string | undefined;
   restarts: number;
   findings: Finding[];
   bodyOnly: Finding[];
@@ -75,6 +81,8 @@ const recordSchema = z.object({
   codeSig: z.string(),
   at: z.string(),
   depth: z.enum(['balanced', 'thorough']),
+  level: z.enum(['low', 'balanced', 'max']).optional(),
+  model: modelId.optional(),
   restarts: z.number().int().nonnegative(),
   findings: z.array(findingSchema),
   bodyOnly: z.array(findingSchema),
@@ -250,7 +258,7 @@ export function roundFindings(prev: ReviewRecord | null, validated: { findings: 
  * answered decisions, never taken from the agent. Restarts carry over: they are counted by the self-restart step.
  */
 export function nextRecord(prev: ReviewRecord | null, input: {
-  codeSig: string; at: string; depth: Depth; validated: ReturnType<typeof validateFindings>;
+  codeSig: string; at: string; depth: Depth; level?: ReviewLevel | undefined; model?: string | undefined; validated: ReturnType<typeof validateFindings>;
   current: { changedFiles: string[]; hunks: Record<string, [number, number][]> };
   e2e: { passed: number; failed: number }; answered: ReadonlySet<string>;
   dropped?: number | undefined; criteria?: CriterionVerdict[] | undefined;
@@ -292,6 +300,8 @@ export function nextRecord(prev: ReviewRecord | null, input: {
     codeSig: input.codeSig,
     at: input.at,
     depth: input.depth,
+    ...(input.level !== undefined ? { level: input.level } : {}),
+    ...(input.model !== undefined ? { model: input.model } : {}),
     restarts: prev?.restarts ?? 0,
     findings,
     bodyOnly,

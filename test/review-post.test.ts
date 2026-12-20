@@ -99,6 +99,16 @@ const post = (gh: FakePr, pr: number, rec: ReviewRecord, replies: Parameters<typ
 const answers = (gh: FakePr, pr: number, rec: ReviewRecord) => readDecisionAnswers(gh, pr, rec, gh.log.ids);
 const paused = (gh: FakePr, pr: number, rec: ReviewRecord, replies: Parameters<typeof postPaused>[3], code: string) => postPaused(gh, pr, rec, replies, code, gh.log);
 
+describe('the review names its level and model (B5)', () => {
+  const head = (over: Partial<ReviewRecord>): string[] => reviewPayload(record(over), SHA).body.split('\n\n').slice(0, 3);
+  it('right under the reviewed commit, only when the record has a level', () => {
+    expect(head({ level: 'max', model: 'claude-opus-5-5' })[2]).toBe('Review level: max · model `claude-opus-5-5`.');
+    expect(head({ level: 'low' })[2]).toBe('Review level: low.');
+    expect(head({ level: 'balanced', model: 'x`y <!-- z -->' })[2]).toBe('Review level: balanced.');
+    expect(reviewPayload(record({ model: 'claude-opus-5-5' }), SHA).body).not.toContain('Review level');
+  });
+});
+
 describe('reviewPayload', () => {
   it('is a COMMENT review, never APPROVE or REQUEST_CHANGES, with one inline comment per finding with a line', () => {
     const rec = record({

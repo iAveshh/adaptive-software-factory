@@ -200,6 +200,13 @@ function capped(head: string[], entries: { full: string; cut: string }[], tail: 
 }
 
 /** The line that names the findings a person dismissed (at most NAMED_MAX), or nothing. */
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+/** The review level and model of the round; the model only when it is a model id. */
+function levelLine(rec: ReviewRecord): string[] {
+  if (rec.level === undefined) return [];
+  return [rec.model !== undefined && MODEL_ID.test(rec.model) ? `Review level: ${rec.level} · model \`${rec.model}\`.` : `Review level: ${rec.level}.`];
+}
+
 function dismissedLine(rec: ReviewRecord): string[] {
   const d = all(rec).filter((f) => f.closedBy === 'dismissed');
   if (d.length === 0) return [];
@@ -223,6 +230,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
   const head = [
     `AI review · round ${rec.round} · ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision · e2e ${rec.e2e.passed}/${total}`,
     `Reviewed commit ${headSha.slice(0, 12)}.`,
+    ...levelLine(rec),
     ...dismissedLine(rec),
     ...(note === undefined ? [] : [note]),
   ];

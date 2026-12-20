@@ -641,3 +641,56 @@ describe('reviewerOwed', () => {
     expect(reviewerOwed(of([]))).toBe(false);
   });
 });
+
+describe('the review level in the record (B5)', () => {
+  const YAML = 'client: c\nagents: [{ harness: claude-code, auth: anthropic-key, model: m-agent }]\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\n';
+  const LEVELS = 'levels: { balanced: { model: m-bal }, max: { model: m-max } }';
+
+  it('writes no level and no model without a level setting; depth is as before', async () => {
+    expect(await record([finding()])).toBe(0);
+    expect(rec().depth).toBe('thorough');
+    expect(['level' in rec(), 'model' in rec()]).toEqual([false, false]);
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, model: m-old }\n`);
+    expect(await record([finding()], SIG2)).toBe(0);
+    expect([rec().depth, 'level' in rec(), 'model' in rec()]).toEqual(['balanced', false, false]);
+  });
+  it('writes the configured level and its model, and depth thorough only for max', async () => {
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, level: balanced, ${LEVELS} }\n`);
+    expect(await record([finding()])).toBe(0);
+    expect([rec().level, rec().model, rec().depth]).toEqual(['balanced', 'm-bal', 'balanced']);
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, level: max, ${LEVELS} }\n`);
+    expect(await record([finding()], SIG2)).toBe(0);
+    expect([rec().level, rec().model, rec().depth]).toEqual(['max', 'm-max', 'thorough']);
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, level: low, ${LEVELS} }\n`);
+    expect(await record([finding()], SIG3)).toBe(0);
+    expect([rec().level, rec().model, rec().depth]).toEqual(['low', 'm-agent', 'balanced']);
+  });
+  it('with levels set and no level, the old depth still chooses the level', async () => {
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, depth: thorough, ${LEVELS} }\n`);
+    expect(await record([finding()])).toBe(0);
+    expect([rec().level, rec().model, rec().depth]).toEqual(['max', 'm-max', 'thorough']);
+  });
+  it('for a round a member ran, takes the model from the local run\'s meta.json, when it is a model id', async () => {
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, levels: { balanced: { model: m-bal } } }\n`);
+    vi.stubEnv('FACTORY_LOCAL', '1');
+    const meta = join(ev, ID, 'meta.json');
+    const base0 = JSON.parse(readFileSync(meta, 'utf8')) as Record<string, unknown>;
+    writeFileSync(meta, JSON.stringify({ ...base0, localRun: { harness: 'claude-code', version: '2.1.319', model: 'm-local' } }));
+    expect(await record([finding()])).toBe(0);
+    expect([rec().level, rec().model]).toEqual(['balanced', 'm-local']);
+    writeFileSync(meta, JSON.stringify({ ...base0, localRun: { harness: 'claude-code', version: '2.1.319', model: 'not a model id`' } }));
+    expect(await record([finding()], SIG2)).toBe(0);
+    expect('model' in rec()).toBe(false);
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true }\n`);
+    writeFileSync(meta, JSON.stringify({ ...base0, localRun: { harness: 'claude-code', version: '2.1.319', model: 'm-local' } }));
+    expect(await record([finding()], SIG3)).toBe(0);
+    expect(['level' in rec(), 'model' in rec()]).toEqual([false, false]);
+    vi.unstubAllEnvs();
+  });
+  it('refuses a record whose level or model is not one', () => {
+    const good = { round: 1, codeSig: SIG1, at: 't', depth: 'balanced', restarts: 0, findings: [], bodyOnly: [], e2e: { passed: 0, failed: 0 }, green: true, history: [] };
+    expect(parseReviewRecord({ ...good, level: 'max', model: 'anthropic/claude-opus-5-5' })).not.toBeNull();
+    expect(parseReviewRecord({ ...good, level: 'thorough' })).toBeNull();
+    expect(parseReviewRecord({ ...good, model: 'x y' })).toBeNull();
+  });
+});

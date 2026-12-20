@@ -4,6 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
 import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
+import { depthOf, levelModel, levelsInUse, reviewLevel, type ReviewLevel } from '../review/level.js';
+import { ciReviewerHarness, modelId, type FactoryConfig } from '../config/schema.js';
 import { countsText, integrityCounts, parseCounts, testIntegrity } from '../evidence/test-integrity.js';
 import { readPatch } from './pr-body.js';
 import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
@@ -98,6 +100,22 @@ function byId(rec: ReviewRecord, severity: Finding['severity']): Map<string, Fin
 }
 
 /**
+ * The model recorded for a round, only used with a level setting: CI's round has the level's model, else the agent entry's;
+ * a round a member ran locally has the model of meta.json's localRun, when it is a model id.
+ */
+export function recordedModel(cfg: FactoryConfig, level: ReviewLevel, root: string): string | undefined {
+  const local = process.env['FACTORY_LOCAL'] === '1' || ciReviewerHarness(cfg) === undefined || (cfg.agents ?? []).length === 0;
+  if (!local) return levelModel(cfg.aiReview, level) ?? cfg.agents?.[0]?.model;
+  try {
+    const meta = JSON.parse(readFileSync(join(root, 'meta.json'), 'utf8')) as { localRun?: { model?: unknown } };
+    const m = meta.localRun?.model;
+    return typeof m === 'string' && modelId.safeParse(m).success ? m : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * `factory review record`: validates the reviewer's findings against the change (changed files, diff hunks), and writes
  * the next round of ai-review.json bound to the given CODE SIG, with green computed here.
  */
@@ -114,7 +132,9 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const diffPath = required(v, 'diff');
   const changedPath = required(v, 'changed-files');
   requireInitialised(folder);
-  const depth = config(v).aiReview.depth;
+  const cfgAll = config(v);
+  const level = reviewLevel(cfgAll.aiReview);
+  const depth = depthOf(level);
 
   const raw = parseJson(readInput(findingsPath, folder), 'the findings file');
   // An unreadable shape must never pass as "no findings" (that would be green).
@@ -167,7 +187,9 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const validated = applyDroppedFinding(checked.validated, { dropped, previous });
   const round = roundFindings(prev, validated, current);
   const rec = nextRecord(prev, {
-    codeSig, at: new Date().toISOString(), depth, validated, current, e2e: { passed, failed },
+    codeSig, at: new Date().toISOString(), depth,
+    ...(levelsInUse(cfgAll.aiReview) ? { level, model: recordedModel(cfgAll, level, folder.root) } : {}),
+    validated, current, e2e: { passed, failed },
     answered: answeredIds(recordedAnswers, [...round.findings, ...round.bodyOnly]),
     dropped, criteria: checked.criteria,
   });
@@ -370,7 +392,7 @@ export async function reviewFacts(argv: string[]): Promise<number> {
   if (typeof given === 'string' && counts === undefined) throw new UsageError('--integrity must be four non-negative integers d,r,s,b or unknown');
   const e2e = config(v).aiReview.e2e;
   const text = reviewFactsText({
-    e2e, appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root),
+    e2e, level: reviewLevel(config(v).aiReview), appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root),
     ...(typeof given === 'string' ? { integrity: counts ?? null } : {}),
   });
   if (text !== '') process.stdout.write(`${text}\n`);

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { criteriaCount, openQuestionCount } from '../evidence/document.js';
 import type { ReviewRecord } from './records.js';
 import type { IntegrityCounts } from '../evidence/test-integrity.js';
+import type { ReviewLevel } from './level.js';
 
 /** Ids of findings the factory computes itself: the reviewer cannot act on them, so the prompt does not list them. */
 export const TRUSTED_FINDING_IDS: readonly string[] = ['e2e-none-ran', 'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files',
@@ -20,8 +21,11 @@ export function reviewFactsText(o: {
   e2e: { start?: string | undefined; ready?: string | undefined; use: readonly string[] } | undefined; appStarted: boolean; previous: ReviewRecord | null;
   /** The test-integrity counts of the trusted review diff (null: unknown; absent: no sentence). Counts only, never a path. */
   integrity?: IntegrityCounts | null | undefined;
+  /** The review level (config only). Only `max` adds a sentence. */
+  level?: ReviewLevel | undefined;
 }): string {
   const parts: string[] = [];
+  if (o.level === 'max') parts.push('Review level: max. Run the two passes of the Thorough section and merge them.');
   // Only when the factory starts an app (e2e.start): without a start command it never ran one.
   if (o.e2e?.ready !== undefined && o.e2e.start !== undefined) {
     if (o.appStarted) {

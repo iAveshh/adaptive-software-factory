@@ -129,6 +129,15 @@ describe('reviewFactsText test integrity', () => {
   });
 });
 
+describe('reviewFactsText level', () => {
+  it('names level max first, and says nothing for the other levels (B2)', () => {
+    const max = reviewFactsText({ e2e, appStarted: true, previous: null, level: 'max' });
+    expect(max.startsWith('Review facts: Review level: max. Run the two passes of the Thorough section and merge them. The app is running')).toBe(true);
+    for (const level of ['low', 'balanced', undefined] as const) expect(reviewFactsText({ e2e, appStarted: true, previous: null, level })).toBe(reviewFactsText({ e2e, appStarted: true, previous: null }));
+    expect(reviewFactsText({ e2e: undefined, appStarted: true, previous: null, level: 'max' })).toBe('Review facts: Review level: max. Run the two passes of the Thorough section and merge them.');
+  });
+});
+
 describe('factory review facts', () => {
   let base: string;
   let out = '';
@@ -161,6 +170,16 @@ describe('factory review facts', () => {
     expect(await facts(['--app-started', 'yes'])).toBe(0);
     expect(out).toContain('The spec lists 2 open questions; each is a decision unless answered in ai-review-decisions.json.');
     expect(out).not.toContain('SECRET QUESTION TEXT');
+  });
+  it('prints the level sentence for level max or depth thorough, not for balanced (B2)', async () => {
+    const yaml = (ai: string): void => writeFileSync(join(base, 'factory.yaml'), `client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true, ${ai} }\n`);
+    const SENT = 'Review level: max. Run the two passes of the Thorough section and merge them.';
+    for (const [ai, has] of [['level: max', true], ['depth: thorough', true], ['level: balanced', false], ['level: balanced, depth: thorough', false]] as const) {
+      yaml(ai);
+      out = '';
+      expect(await facts(['--app-started', 'yes'])).toBe(0);
+      expect(out.includes(SENT), ai).toBe(has);
+    }
   });
   it('review integrity: the counts of a diff file; unreadable, or READ_MAX bytes or more, is unknown', async () => {
     const p = join(base, 'diff.patch');
