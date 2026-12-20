@@ -26,6 +26,13 @@ describe('environments in factory.yaml', () => {
     expect(parse({ resources: { db: { local: { pack: 'container' } } } }).success).toBe(false);
     for (const n of ['ticket', 'state', 'change', 'config']) expect(messages(parse({ resources: { [n]: { local: { pack: 'container@1' } } } })).join()).toContain('reserved');
   });
+  it('refuses resource and need names whose first - segment is reserved (forwardedEnv drops FACTORY_TICKET_*)', () => {
+    for (const n of ['ticket-db', 'status-api', 'env-x']) {
+      expect(messages(parse({ resources: { [n]: { local: { pack: 'container@1' } } } })).join(), n).toContain('reserved');
+      expect(messages(parse({ profile: 'p', profileSha256: 'a'.repeat(64), needs: { [n]: { type: 'postgres' } } })).join(), n).toContain('reserved');
+    }
+    expect(parse({ resources: { 'my-ticket': { local: { pack: 'container@1' } } } }).success).toBe(true);
+  });
   it('refuses keys of levels that are not built, naming why', () => {
     expect(messages(parse({ resources: { db: { local: { pack: 'container@1' }, sandbox: { pack: 'neon-branch@1' } } } })).join()).toMatch(/sandbox/);
     for (const k of ['identities', 'allow', 'ledger', 'production', 'policies', 'sandbox', 'iacPaths']) {

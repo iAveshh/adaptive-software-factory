@@ -65,16 +65,16 @@ export const environmentsSchema: z.ZodType<EnvironmentsConfig> = z
         if (k !== 'type') ctx.addIssue({ code: 'custom', path: ['needs', name, k], message: `needs.${name}.${k} is not supported yet` });
       }
       if (name in v.resources) ctx.addIssue({ code: 'custom', path: [], message: `environments: ${name} is in both needs and resources; it is refused, not merged` });
-      if (RESERVED_RESOURCE_NAMES.includes(name)) {
-        ctx.addIssue({ code: 'custom', path: ['needs', name], message: `${name} is reserved: FACTORY_${name.toUpperCase()}_* belongs to the factory` });
+      if (RESERVED_RESOURCE_NAMES.includes(name.split('-')[0] ?? name)) {
+        ctx.addIssue({ code: 'custom', path: ['needs', name], message: `${name} is reserved (its first part '${name.split('-')[0]}' is): FACTORY_${name.toUpperCase().replace(/-/g, '_')}_* belongs to the factory` });
       }
     }
     if (Object.keys(v.needs).length > 0 && v.profile === undefined) ctx.addIssue({ code: 'custom', path: ['profile'], message: 'needs need a profile (environments.profile and environments.profileSha256)' });
     if (v.profile !== undefined && v.profileSha256 === undefined) ctx.addIssue({ code: 'custom', path: ['profileSha256'], message: 'profile needs profileSha256 (factory profile add prints it)' });
     if (v.profileSha256 !== undefined && v.profile === undefined) ctx.addIssue({ code: 'custom', path: ['profile'], message: 'profileSha256 needs profile' });
     for (const name of Object.keys(v.resources)) {
-      if (RESERVED_RESOURCE_NAMES.includes(name)) {
-        ctx.addIssue({ code: 'custom', path: ['resources', name], message: `${name} is reserved: FACTORY_${name.toUpperCase()}_* belongs to the factory` });
+      if (RESERVED_RESOURCE_NAMES.includes(name.split('-')[0] ?? name)) {
+        ctx.addIssue({ code: 'custom', path: ['resources', name], message: `${name} is reserved (its first part '${name.split('-')[0]}' is): FACTORY_${name.toUpperCase().replace(/-/g, '_')}_* belongs to the factory` });
       }
     }
   }) as unknown as z.ZodType<EnvironmentsConfig>;
