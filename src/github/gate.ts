@@ -55,7 +55,7 @@ export interface GateInput {
   /** Values to scrub from quoted document text. */
   secrets?: string[];
   /** ci: what the trusted shell read again just now (`readCi`), the fix rounds used, the config's wait, and local mode. */
-  ci?: { state: CiState; checks: CiCheck[]; rounds: number; waitMinutes: number; local: boolean };
+  ci?: { state: CiState; checks: CiCheck[]; rounds: number; waitMinutes: number; local: boolean; /** The run has too little job time left to start a fix round: the next run fixes. */ noTime?: boolean };
 }
 
 /**
@@ -206,7 +206,10 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       } else if (ci.state === 'failed') {
         const list = ci.checks.filter((c) => c.result === 'fail').map((c) => `${inert(c.name, g.secrets ?? [], 120)}: ${inert(c.conclusion, g.secrets ?? [], 40)}`).join('; ');
         const round = ci.rounds + 1;
-        if (!ci.local && ci.rounds < CI_FIX_ROUNDS) {
+        if (ci.noTime === true && !ci.local && ci.rounds < CI_FIX_ROUNDS) {
+          kind = 'fix-later';
+          text = `Your CI failed on the verified code: ${list}. This run has too little time left to fix it, and no fix round was spent. Comment \`/factory\`: the next run starts fix round ${round} of ${CI_FIX_ROUNDS}.`;
+        } else if (!ci.local && ci.rounds < CI_FIX_ROUNDS) {
           kind = `fix-${round}`;
           text = `Your CI failed on the verified code: ${list}. The builder gets fix round ${round} of ${CI_FIX_ROUNDS} with the check names, results and annotations (no logs).`;
         } else {

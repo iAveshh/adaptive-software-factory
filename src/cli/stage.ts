@@ -74,7 +74,7 @@ export function staleApprovalWarning(branch: string, r: { classic: 'yes' | 'no' 
 }
 
 export async function validateConfig(argv: string[]): Promise<number> {
-  const v = parse(argv, { reviewers: { type: 'boolean' }, 'deploy-approval': { type: 'boolean' }, 'baseline-tests': { type: 'boolean' }, remote: { type: 'boolean' }, repo: { type: 'string' }, 'pack-hash': { type: 'string' } });
+  const v = parse(argv, { reviewers: { type: 'boolean' }, 'deploy-approval': { type: 'boolean' }, 'baseline-tests': { type: 'boolean' }, 'ci-wait-minutes': { type: 'boolean' }, remote: { type: 'boolean' }, repo: { type: 'string' }, 'pack-hash': { type: 'string' } });
   // --pack-hash <dir>: the folder hash a person writes into environments.packs.<id>; needs no config.
   if (typeof v['pack-hash'] === 'string') {
     process.stdout.write(`${folderHash(v['pack-hash'])}\n`);
@@ -97,8 +97,9 @@ export async function validateConfig(argv: string[]): Promise<number> {
   // --reviewers: print the configured reviewer logins (comma-separated) for the trusted workflow.
   // --deploy-approval: print deploy.approval, so the workflow's comments name the right human step.
   // --baseline-tests: print stack.baselineTests (true or false), so the workflow measures the baseline or not.
+  // --ci-wait-minutes: print ci.waitMinutes (read at run time, not rendered), the longest wait for the client's checks.
   const out = v['reviewers'] === true ? cfg.reviewers.join(',') : v['deploy-approval'] === true ? cfg.deploy.approval
-    : v['baseline-tests'] === true ? String(cfg.stack.baselineTests) : 'ok';
+    : v['baseline-tests'] === true ? String(cfg.stack.baselineTests) : v['ci-wait-minutes'] === true ? String(cfg.ci.waitMinutes) : 'ok';
   process.stdout.write(`${out}\n`);
   return 0;
 }

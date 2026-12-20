@@ -31,6 +31,8 @@ type Step = Record<string, unknown>;
 
 const TEMP = '${{ runner.temp }}';
 const SKIP_GUARD = "env.FACTORY_SKIP != '1'";
+/** ci.enabled: the config step writes the job's start, so the run loop knows how much job time is left. */
+const CI_JOB_START = 'date +%s > "$RUNNER_TEMP/factory-job-start"\n';
 
 // Expressions live only in `if:` and `env:` (never in `run:`), see script.ts.
 const RUN_IF = [
@@ -156,7 +158,8 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     {
       id: 'config', name: 'Take factory.yaml from the default branch',
       env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', GH_TOKEN: '${{ github.token }}', FACTORY_COMMANDS: commandsFingerprint(config), FACTORY_PRELUDE: PRELUDE_SHA256, PR_NUMBER: '${{ github.event.pull_request.number }}', PR_BRANCH: '${{ github.event.pull_request.head.ref }}' },
-      run: CONFIG_SCRIPT,
+      // The client's CI: the job's start, for the wait and the fix-round time rules (the run job's loop reads it).
+      run: config.ci.enabled ? CONFIG_SCRIPT.replace('set -euo pipefail\n', () => `set -euo pipefail\n${CI_JOB_START}`) : CONFIG_SCRIPT,
     },
     {
       id: 'resolve', name: 'Resolve change id and check out factory branch',
@@ -247,7 +250,7 @@ function credentialEnv(auth: CiAuth): string | null {
  * resolve) in local mode. For such a change GitHub gives it an EMPTY credential (the expression below), so no model
  * credential reaches the runner; the script refuses to go on if one arrives anyway, and never starts the agent then.
  */
-function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null, envNames: string[]) => string, extraIf = '', runJob = false): Step {
+function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAuth, script: (cmd: string, head: string, credential: string | null, projectCommands: string[], mode: LoopMode, format: boolean, ai: AiReviewRender | null, envNames: string[], ci: boolean) => string, extraIf = '', runJob = false): Step {
   // Throws for adapters without a headless implementation; the error propagates to the caller.
   const prefixes = stackCommandPrefixes(config);
   const entry = config.agents[0]!;
@@ -273,7 +276,7 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
     // adapter's ciAuth gives it.
     env: withEnvVars({ ...fixed, ...authEnv, ...h.env, ...tools }),
-    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, runJob ? 'either' : 'agent', runJob && config.stack.formatCommand !== undefined, aiRender(config), envVarNames()),
+    run: script(harnessCommand(h), cred === null ? '' : agentSecretCheck(cred, auth.secretName!, runJob), cred, prefixes, runJob ? 'either' : 'agent', runJob && config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled),
   };
 }
 
@@ -289,6 +292,8 @@ function harnessFixedEnv(config: FactoryConfig, cred: string | null): Record<str
     FACTORY_SIGN_IN: signInFingerprint(config),
     // The NAME of the credential variable, so the failure reports can blank its value whatever it is called.
     FACTORY_CREDENTIAL_ENV: cred ?? '',
+    // The client's CI (ci.enabled): the trusted shell reads the checks and counts fix rounds.
+    ...(config.ci.enabled ? { FACTORY_CI: '1' } : {}),
   };
 }
 
@@ -302,7 +307,7 @@ function noAgentHarnessStep(config: FactoryConfig): Step {
   return {
     id: 'harness', name: 'Run the factory harness (no CI agent)', if: SKIP_GUARD,
     env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { FACTORY_ANSWER_RUN: ANSWER_RUN } : {}) }),
-    run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames()),
+    run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled),
   };
 }
 
@@ -328,12 +333,13 @@ const artifactStep = (): Step => ({
 /** The run job's verified CODE SIG (job output, written by the trusted harness shell). */
 const VERIFIED_CODE = '${{ needs.run.outputs.code }}';
 
-const TRUSTED_ENV = (): Record<string, string> => ({
+const TRUSTED_ENV = (ci = false): Record<string, string> => ({
   GH_TOKEN: '${{ github.token }}',
   DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
   FACTORY_CONFIG: `${TEMP}/factory.yaml`,
   FACTORY_STATE_DIR: TEMP,
   FACTORY_TICKET: `${TEMP}/ticket.md`,
+  ...(ci ? { FACTORY_CI: '1' } : {}),
 });
 
 /**
@@ -461,8 +467,10 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
   const deployAgent = auth === null ? [] : [harnessStep(config, adapter, auth, deployHarnessScript, " && steps.predeploy.outputs.need_agent == '1' && env.FACTORY_LOCAL != '1'")];
   const authPermissions = auth?.permissions ?? {};
   // A job-level block replaces the workflow's, so a sign-in that needs more (copilot-org) gets the whole set again.
+  // With ci.enabled the agent's job token also reads check runs and commit statuses (never writes them, never reads logs).
+  const ciRead: Record<string, string> = config.ci.enabled ? { checks: 'read', statuses: 'read' } : {};
   const agentJobPermissions = (): Record<string, unknown> =>
-    Object.keys(authPermissions).length === 0 ? {} : { permissions: { ...workflowPermissions(), ...authPermissions } };
+    Object.keys(authPermissions).length === 0 && !config.ci.enabled ? {} : { permissions: { ...workflowPermissions(), ...authPermissions, ...ciRead } };
   const deploySecrets: Record<string, string> = {};
   for (const n of config.deploy.secrets) deploySecrets[n] = `\${{ secrets.${n} }}`;
   const ai = aiRender(config);
@@ -534,7 +542,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
         environment: config.deploy.environment,
         // actions: read lets predeploy's deploy-gate read the environment's protection rules. A job block replaces the
         // workflow's, so the whole set is listed.
-        permissions: { ...workflowPermissions(), ...authPermissions, actions: 'read' },
+        permissions: { ...workflowPermissions(), ...authPermissions, ...ciRead, actions: 'read' },
         ...servicesBlock(),
         'runs-on': 'ubuntu-latest',
         'timeout-minutes': 30,
@@ -542,13 +550,13 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
           ...prepSteps(config, adapter, false),
           // Trusted checks FIRST (no secrets): the stage must be deploy and the evidence complete; outputs the
           // verified remote tip.
-          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_CODE: VERIFIED_CODE, FACTORY_JOB_ENVIRONMENT: config.deploy.environment }, run: predeployScript(auth === null, ai) },
+          { id: 'predeploy', name: 'Check stage and evidence before deploy', if: SKIP_GUARD, env: { ...TRUSTED_ENV(config.ci.enabled), FACTORY_VERIFIED_CODE: VERIFIED_CODE, FACTORY_JOB_ENVIRONMENT: config.deploy.environment }, run: predeployScript(auth === null, ai, config.ci.enabled) },
           // The agent runs only to record a missing pre-deploy checkpoint; it never runs the deploy.
           ...deployAgent,
           // Trusted (no deploy secrets): the tree := the verified remote tip, with no untracked or ignored file.
           {
             id: 'restore', name: 'Restore the verified tree', if: SKIP_GUARD,
-            env: { ...TRUSTED_ENV(), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', FACTORY_VERIFIED_CODE: VERIFIED_CODE },
+            env: { ...TRUSTED_ENV(config.ci.enabled), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', FACTORY_VERIFIED_CODE: VERIFIED_CODE },
             run: restoreStepScript(),
           },
           // AFTER the agent step, so the agent cannot alter the installed dependencies the deploy uses.
@@ -556,8 +564,8 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
           {
             // Environment secrets reach ONLY this trusted step (deploy.secrets), never the agent step.
             id: 'deploy', name: 'Deploy (trusted)', if: SKIP_GUARD,
-            env: withEnvVars({ ...TRUSTED_ENV(), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', FACTORY_VERIFIED_CODE: VERIFIED_CODE, ...deploySecrets }),
-            run: deployStepScript(config.deploy.secrets, ai),
+            env: withEnvVars({ ...TRUSTED_ENV(config.ci.enabled), FACTORY_VERIFIED_TIP: '${{ steps.predeploy.outputs.tip }}', FACTORY_VERIFIED_CODE: VERIFIED_CODE, ...deploySecrets }),
+            run: deployStepScript(config.deploy.secrets, ai, config.ci.enabled),
           },
           artifactStep(),
         ],

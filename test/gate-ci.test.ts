@@ -78,6 +78,15 @@ describe('gate --kind ci: the await-ci comments', () => {
     expect(f.posted[0]).not.toMatch(/install/i);
   });
 
+  it('fix-later: too little job time, the next run fixes, no round is spent', async () => {
+    const f = fake();
+    await postGate(f.gh, input('failed', [check('build', 'fail', 'failure')], { rounds: 0, noTime: true }));
+    expect(f.posted[0]).toContain(`factory:await-ci ${code} fix-later -->`);
+    expect(f.posted[0]).toContain('next run');
+    expect(f.posted[0]).toContain('/factory');
+    expect(f.posted[0]).not.toContain('The builder gets');
+  });
+
   it('green on the re-read posts nothing', async () => {
     const f = fake();
     expect(await postGate(f.gh, input('green', [check('build', 'pass')]))).toBe('skipped');
@@ -129,5 +138,21 @@ process.exit(0);
     const g = gate(green.PATH, ['--rounds', '0', '--waited', 'yes']);
     expect(g.stdout).toContain('ci: skipped');
     expect(readFileSync(green.log, 'utf8')).not.toContain('--body');
+  });
+});
+
+describe('validate-config --ci-wait-minutes', () => {
+  it('prints ci.waitMinutes from the given config (read at run time, not rendered)', () => {
+    const d = mkdtempSync(join(tmpdir(), 'ci-wait-'));
+    try {
+      const raw = parse(readFileSync(resolve('test/fixtures/factory.valid.yaml'), 'utf8')) as Record<string, unknown>;
+      writeFileSync(join(d, 'a.yaml'), stringify({ ...raw, ci: { enabled: true, requiredChecks: ['build'], waitMinutes: 7 } }));
+      writeFileSync(join(d, 'b.yaml'), stringify(raw));
+      const run = (f: string) => spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), resolve('src/cli.ts'), 'validate-config', '--ci-wait-minutes', '--config', join(d, f)], { encoding: 'utf8' });
+      expect(run('a.yaml').stdout.trim()).toBe('7');
+      expect(run('b.yaml').stdout.trim()).toBe('10');
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });

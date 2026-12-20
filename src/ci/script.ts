@@ -5,7 +5,7 @@
  * reaches a script through the step's `env:` and is used only as a quoted shell variable, so ticket titles,
  * branch names and comment text can never become shell code.
  */
-import { COMMAND_NOTES, envNote, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
+import { CI_RESULTS_NOTE, COMMAND_NOTES, envNote, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
 import { PR_SOURCES } from '../cli/pr-body.js';
 import { createHash } from 'node:crypto';
 import type { StartStep } from '../env/resolve.js';
@@ -1323,6 +1323,8 @@ evidence_times() {
   TICKET_SNAP=""
   TICKET_DIFF=""
   TICKET_CHANGED_AT=""
+  CI_COMMITS=""
+  CI_ROUNDS=0
   fresh_repo
   own="$(own_sha)" || return 1
   if [ -n "$own" ]; then
@@ -1341,7 +1343,34 @@ evidence_times() {
       VERIFIED_AT="$(verified_since "$TIP_CODE")"
     fi
     review_commits
+    # The client's CI (FACTORY_CI=1): the commits whose checks count, and the fix rounds spent.
+    if [ "\${FACTORY_CI:-}" = 1 ] && [ "$CODE_OK" = yes ]; then
+      ci_commits
+      ci_rounds
+    fi
   fi
+}
+# The client's CI: CI_COMMITS (comma-separated, newest first, at most 50): the first-parent commits of the remote tip that
+# carry the tip's CODE SIG, up to the first commit with other code. So an evidence-only factory commit, or a person's empty
+# commit that starts the client's CI, keeps the checks of the code they were made for.
+ci_commits() {
+  local c s list=""
+  CI_COMMITS=""
+  while IFS= read -r c; do
+    [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
+    s="$(code_sig "$c")" || break
+    [ "$s" = "$TIP_CODE" ] || break
+    list="$list,$c"
+  done < <(fgit rev-list --first-parent --max-count=50 refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
+  CI_COMMITS="\${list#,}"
+}
+# CI_ROUNDS: the Factory-Ci-Fix claims on this change's own commits (every claim counts, also two for one code). In local
+# mode no round is automatic: 2 means the rounds are used up, so the stage is await-ci and /factory fix runs the round.
+ci_rounds() {
+  CI_ROUNDS="$(fgit log --format=%B refs/remotes/tip --not "$BASE_SHA" 2> /dev/null | grep -Ec '^Factory-Ci-Fix: [0-9a-f]{64}$' || true)"
+  [[ "$CI_ROUNDS" =~ ^[0-9]{1,6}$ ]] || CI_ROUNDS=2
+  if [ "$CI_ROUNDS" -gt 99 ]; then CI_ROUNDS=99; fi
+  if [ -n "\${LOCAL_MODE:-}" ]; then CI_ROUNDS=2; fi
 }
 # High tier: the commits PR reviews were made on (REST commit_id) whose CODE SIG equals TIP_CODE, comma-separated in
 # REVIEW_COMMITS (facts --review-commits). A commit is read from the fresh repo (fetched by SHA when it is not on the
@@ -1369,6 +1398,8 @@ review_commits() {
 compute_facts() {
   local args=(--change "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" --code-verified "$CODE_OK")
   if [ -n "$PR" ]; then args+=(--pr "$PR" --repo "$GITHUB_REPOSITORY" --review-commits "$REVIEW_COMMITS"); fi
+  # The client's CI: without commits the CI fact is unknown (never green).
+  if [ "\${FACTORY_CI:-}" = 1 ] && [ -n "$PR" ] && [ -n "\${CI_COMMITS:-}" ]; then args+=(--ci-commits "$CI_COMMITS" --ci-rounds "\${CI_ROUNDS:-0}" --ci-waited "\${CI_WAITED:-no}"); fi
   if [ -n "$SPEC_AT" ]; then args+=(--spec-updated-at "$SPEC_AT"); fi
   if [ -n "$PLAN_AT" ]; then args+=(--plan-updated-at "$PLAN_AT"); fi
   # Without a verification time no deploy approval counts (facts sets no deployUpdatedAt; fail closed).
@@ -2184,7 +2215,7 @@ unset FX_PRELUDE
  * `agent`: the script runs an agent (the run job's loop, the deploy job's harness step), so it gets run_harness and the
  * functions only it uses; the deploy job's other steps run none and leave them out (the workflow size limit).
  */
-function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false, envNames: readonly string[] = []): string {
+function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false, envNames: readonly string[] = [], ci = false): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   const rv = ai !== null && loop ? ai : null;
@@ -2235,7 +2266,7 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
   work_open || return 1
   # A person's command (items 4 and 6): its input, under its UNTRUSTED header, where the prompt's note names it.
   if [ -n "\${CMD_IN:-}" ]; then
-    { [ ! -f "$CMD_IN/feedback.md" ] || cp -- "$CMD_IN/feedback.md" factory-work/; } && { [ ! -f "$CMD_IN/human-findings.json" ] || { mkdir -p factory-work/review && cp -- "$CMD_IN/human-findings.json" factory-work/review/; }; } || return 1
+    { [ ! -f "$CMD_IN/feedback.md" ] || cp -- "$CMD_IN/feedback.md" factory-work/; } && { [ ! -f "$CMD_IN/human-findings.json" ] || { mkdir -p factory-work/review && cp -- "$CMD_IN/human-findings.json" factory-work/review/; }; }${ci ? ' && { [ ! -f "$CMD_IN/ci-results.md" ] || cp -- "$CMD_IN/ci-results.md" factory-work/; }' : ''} || return 1
   fi
   export FACTORY_STAGE="$stage"
   FACTORY_PROMPT="${SHELL_PROMPT}"
@@ -2929,10 +2960,10 @@ if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]${jiraStart ? ' && [ -z "${F
 fi
 `;
 
-export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = []): string {
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
-  return `${prelude(command, head, projectCommands, format, ai, true, true, envNames)}
+  return `${prelude(command, head, projectCommands, format, ai, true, true, envNames, ci)}
 # LOCAL_MODE: the loop of a locally run change (factory:local) or of a factory with no CI agent; no agent runs.
 ${loopModeHead(mode, credential)}${mode === 'agent' ? '' : localFunctions(format, ai)}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
@@ -3064,7 +3095,7 @@ CMD_SUM=""
 CMD_TIP=""
 HUMAN_FIX=""
 cmd_pending() {
-  local out
+  local ${ci ? 'out was="$STAGE"' : 'out'}
   CMD=""
   CMD_IN=""
   CMD_NOTE=""
@@ -3082,7 +3113,11 @@ cmd_pending() {
   case "\${CMD%% *}" in
     revise-spec) STAGE=draft-spec CMD_NOTE=${shellQuote(COMMAND_NOTES['revise-spec'])} ;;
     revise-plan) STAGE=draft-plan CMD_NOTE=${shellQuote(COMMAND_NOTES['revise-plan'])} ;;
-    fix) STAGE=ai-fix HUMAN_FIX=1 CMD_NOTE=${shellQuote(COMMAND_NOTES.fix)} ;;
+${ci ? `    fix)
+      STAGE=ai-fix HUMAN_FIX=1 CMD_NOTE=${shellQuote(COMMAND_NOTES.fix)}
+      # A person's fix where the client's CI waits for a decision also gets the failed checks (the builder reads them as findings).
+      if [ "$was" = await-ci ] && [ -n "$CI_COMMITS" ] && tcli ci results --repo "$GITHUB_REPOSITORY" --commits "$CI_COMMITS" --out "$CMD_IN" --config "$FACTORY_CONFIG" > /dev/null; then CMD_NOTE="$CMD_NOTE"${shellQuote(CI_RESULTS_NOTE)}; fi
+      ;;` : `    fix) STAGE=ai-fix HUMAN_FIX=1 CMD_NOTE=${shellQuote(COMMAND_NOTES.fix)} ;;`}
     # Item 8: no agent; branch_update merges and answers.
     update) return 0 ;;
     # I2: the CLI refused it (its comment is posted): recorded by a trusted claim commit, never by a bot comment alone.
@@ -3210,7 +3245,7 @@ branch_update() {
     cmd_claim || echo "::warning::the answer to /factory update (comment $cmd) could not be recorded"
   fi
 }
-${ai === null ? '' : aiLoopFunctions(ai.jiraStart === true)}FAILED=0
+${ci ? ciFunctions(ai) : ''}${ai === null ? '' : aiLoopFunctions(ai.jiraStart === true)}FAILED=0
 DONE=0
 LAST=""
 if [ -n "$LOCAL_MODE" ] && [ -z "$PR" ]; then PR="$(${prOfHead('"factory/$ID"')})"; fi
@@ -3220,7 +3255,7 @@ if [ -n "$LOCAL_MODE" ] && ! local_records; then
   revoke_comment "the spec, plan or verification record of factory/$ID could not be stamped with the date of this run, so its approval state cannot be trusted"
   exit 1
 fi
-for i in ${Array.from({ length: ai === null ? MAX_ITERATIONS : MAX_ITERATIONS + 1 }, (_, k) => k + 1).join(' ')}; do
+for i in ${Array.from({ length: MAX_ITERATIONS + (ai === null ? 0 : 1) + (ci ? 2 : 0) }, (_, k) => k + 1).join(' ')}; do
   ITER="$i"
   extract_trusted
   if [ -z "$PR" ]; then
@@ -3249,14 +3284,14 @@ ${ai === null ? '' : `  # A member's replies to low findings are recorded before
 `}  compute_facts
   compute_stage
   echo "iteration $i: tier $TIER stage $STAGE"
-${ai === null ? '' : `  # One pass past the cap: a stage that runs no agent (a wait, deploy, done) still acts; any other ends the loop.
+${ai === null && !ci ? '' : `  # One pass past the cap: a stage that runs no agent (${ci ? 'the CI wait, ' : ''}a wait, deploy, done) still acts; any other ends the loop.
   if [ "$i" -gt ${MAX_ITERATIONS} ]; then
     case "$STAGE" in
-      await-* | deploy | done) ;;
+      ${ci ? 'ci | ' : ''}await-* | deploy | done) ;;
       *) AT_CAP=1; break ;;
     esac
   fi
-  # A run of the review loop starts only while the job has time for it (AI_TIME_BUDGET); the restart job goes on.
+`}${ai === null ? '' : `  # A run of the review loop starts only while the job has time for it (AI_TIME_BUDGET); the restart job goes on.
   case "$STAGE" in
     ai-review | ai-fix | verify)
       if [ "$SECONDS" -ge "$AI_TIME_BUDGET" ] && { [ "$STAGE" != verify ] || [ -n "$AI_RAN" ]; }; then
@@ -3324,7 +3359,7 @@ ${ai === null ? '' : `    ai-review) SKILL=factory-review ;;
       DONE=1
       break
       ;;
-`}    await-review)
+`}${ci ? ciArms(ai) : ''}    await-review)
       gate await-review --code "\${TIP_CODE:-unknown}"
       DONE=1
       break
@@ -3438,7 +3473,17 @@ ${ai === null ? '' : `  # An ai-fix run changes the code: the verify after it ma
     break
   fi
   if [ -n "$CMD" ]; then cmd_done; fi
-${ai === null ? '' : `  if [ "$STAGE" = ai-review ] || [ "$STAGE" = ai-fix ]; then AI_RAN=1; fi
+${ci ? `  # The fix round of the client's CI (ci-fix) ran as the stage ai-fix with a person's fix settings, so it has no review
+  # replies and no no-op check: that is intended, a failed check is no review finding. The settings are reset here, and
+  # the stage goes back to ci-fix, so it is no AI round (AI_RAN) either.
+  if [ -n "\${CI_FIX_RUN:-}" ]; then
+    HUMAN_FIX=""
+    CMD_IN=""
+    CMD_NOTE=""
+    CI_FIX_RUN=""
+    STAGE=ci-fix
+  fi
+` : ''}${ai === null ? '' : `  if [ "$STAGE" = ai-review ] || [ "$STAGE" = ai-fix ]; then AI_RAN=1; fi
   # The records the round was computed with (before the post reads new answers).
   if [ "$STAGE" = ai-review ]; then AI_REVIEWED="$(ai_answers_sig)"; fi
   # Persisted above; now the round goes on the pull request.
@@ -3473,8 +3518,104 @@ exit "$FAILED"
 `;
 }
 
+/**
+ * The client's CI in the run loop (ci.enabled): the job's age (the config step records its start in
+ * `factory-job-start`), the wait budget read from factory.yaml at run time, and the claim of a fix round.
+ */
+function ciFunctions(ai: AiReviewRender | null): string {
+  return `# The client's CI (ci.enabled). The config step records the job's start; a missing or bad record counts as an old job,
+# so no wait and no fix round starts on it. CI_JOB_SECONDS is the job's timeout-minutes.
+CI_JOB_SECONDS=${ai === null ? 3600 : 5400}
+CI_WAITED=no
+CI_FIX_RUN=""
+CI_WAIT_MIN="$(tcli validate-config --ci-wait-minutes --config "$FACTORY_CONFIG" 2> /dev/null || echo 0)"
+[[ "$CI_WAIT_MIN" =~ ^[0-9]{1,2}$ ]] || CI_WAIT_MIN=0
+ci_age() {
+  local t
+  t="$(cat -- "$RUNNER_TEMP/factory-job-start" 2> /dev/null || true)"
+  if [[ "$t" =~ ^[0-9]{9,12}$ ]]; then echo $(( $(date +%s) - t )); else echo 999999; fi
+}
+ci_time_left() { echo $(( CI_JOB_SECONDS - $(ci_age) )); }
+# A fix round is claimed before the builder starts: a trusted commit with only its Factory-Ci-Fix line (the verified CODE SIG),
+# on the tip this iteration read, same tree, pushed with a lease on that tip as cmd_claim does it. Another run that claims
+# the same tip loses the lease. The rounds used are the number of these lines on the change's own commits (ci_rounds).
+ci_claim() {
+  local tip commit
+  tip="$(fgit rev-parse -q --verify 'refs/remotes/tip^{commit}' 2> /dev/null || true)"
+  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || return 1
+  [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || return 1
+  fresh_repo
+  [ "$(own_sha)" = "$tip" ] || return 1
+  fgit fetch -q --no-tags "$ORIGIN_URL" "+refs/heads/factory/$ID:refs/remotes/tip" || return 1
+  [ "$(fgit rev-parse refs/remotes/tip)" = "$tip" ] || return 1
+  commit="$(printf 'factory: ci fix for %s\\n\\nFactory-Ci-Fix: %s\\n' "$ID" "$TIP_CODE" | GIT_AUTHOR_NAME=factory-bot GIT_AUTHOR_EMAIL=factory-bot@users.noreply.github.com \\
+    GIT_COMMITTER_NAME=factory-bot GIT_COMMITTER_EMAIL=factory-bot@users.noreply.github.com fgit commit-tree "$tip^{tree}" -p "$tip")" || return 1
+  fgit push -q --force-with-lease="refs/heads/factory/$ID:$tip" "$ORIGIN_URL" "$commit:refs/heads/factory/$ID" || return 1
+  tgit fetch -q --no-tags "$FR" "$commit" || return 1
+  tgit update-ref "refs/remotes/origin/factory/$ID" "$commit" || return 1
+  tgit reset -q --mixed "$commit" || return 1
+}
+`;
+}
+
+/** The three stages of the client's CI in the loop's case: ci (a bounded wait), ci-fix (one claimed round) and await-ci. */
+function ciArms(ai: AiReviewRender | null): string {
+  void ai;
+  return `    ci)
+      # The client's own CI, after the verify (and the AI review): no agent. A bounded wait while a required check runs (or
+      # for 90 seconds after a verify in this job, so a CI app can pick up the push), at most ci.waitMinutes and only while the
+      # job is younger than 45 minutes; then the facts are read again. It sets no LAST: it is not a stage that ran.
+      CI_LEFT=$((CI_WAIT_MIN * 60))
+      CI_AGE="$(ci_age)"
+      if [ $((2700 - CI_AGE)) -lt "$CI_LEFT" ]; then CI_LEFT=$((2700 - CI_AGE)); fi
+      CI_GRACE=0
+      if [ "$LAST" = verify ]; then CI_GRACE=90; fi
+      if [ "$CI_LEFT" -gt 0 ]; then
+        tcli ci wait --repo "$GITHUB_REPOSITORY" --commits "$CI_COMMITS" --max-seconds "$CI_LEFT" --grace-seconds "$CI_GRACE" --config "$FACTORY_CONFIG" || echo "::warning::the wait for the CI checks failed"
+      fi
+      CI_WAITED=yes
+      continue
+      ;;
+    ci-fix)
+      # The client's CI failed on the verified code: one fix round of the builder, with the failed checks as a file. It starts
+      # only with 20 minutes of job time left (the fix, its verify and the checks need them); else this run ends at await-ci
+      # and the next run fixes, and no round is spent.
+      if [ "$(ci_time_left)" -lt 1200 ]; then
+        echo "::notice::less than 20 minutes of job time are left; the next run fixes the failed CI checks"
+        gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds "$CI_ROUNDS" --waited "$CI_WAITED" --no-time
+        DONE=1
+        break
+      fi
+      CI_OUT="$(mktemp -d "$RUNNER_TEMP/ci.XXXXXX")" || { FAILED=1; break; }
+      CI_NOW="$(tcli ci results --repo "$GITHUB_REPOSITORY" --commits "$CI_COMMITS" --out "$CI_OUT" --config "$FACTORY_CONFIG" || echo unknown)"
+      # The checks turned green (or could not be read) since the facts: read them again.
+      if [ "$CI_NOW" != failed ]; then continue; fi
+      gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds "$CI_ROUNDS" --waited "$CI_WAITED"
+      if ! ci_claim; then
+        echo "::notice::the CI fix round was claimed by another run (or could not be claimed); this run reads the branch again"
+        continue
+      fi
+      # Exactly what a person's /factory fix sets (cmd_pending): the stage ai-fix without review replies, the note, the input
+      # folder with ci-results.md; the builder skill. After the run these are reset (CI_FIX_RUN).
+      STAGE=ai-fix
+      HUMAN_FIX=1
+      CMD_NOTE=${shellQuote(COMMAND_NOTES['ci-fix'])}
+      CMD_IN="$CI_OUT"
+      CI_FIX_RUN=1
+      CI_WAITED=no
+      LAST=""
+      SKILL=factory-build
+      ;;
+    await-ci)
+      gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds "$CI_ROUNDS" --waited "$CI_WAITED" \${LOCAL_MODE:+--local}
+      DONE=1
+      break
+      ;;
+`;
+}
+
 /** Trusted pre-deploy checks shared by the deploy job's steps: the stage must be deploy and the evidence complete. */
-const DEPLOY_CHECKS = `[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
+const deployChecks = (ci: boolean): string => `${ci ? '# The deploy job never waits for the client\'s CI: a required check that is not green refuses the deploy below.\nCI_WAITED=yes\n' : ''}[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
 extract_trusted
 effective_tier
 evidence_times
@@ -3502,7 +3643,7 @@ tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CON
  * Step `predeploy` of the deploy job (trusted, no secrets): stage and evidence checks first; sets the step output
  * need_agent=1 when the pre-deploy checkpoint is missing, so the agent step runs only to record it.
  */
-export function predeployScript(noCiAgent = false, ai: AiReviewRender | null = null): string {
+export function predeployScript(noCiAgent = false, ai: AiReviewRender | null = null, ci = false): string {
   return `${prelude('false', '', [], false, ai)}
 NO_CI_AGENT=${noCiAgent ? '1' : '""'}
 # FIRST: with deploy.approval: environment, an environment without required reviewers approves nothing, so refuse.
@@ -3511,7 +3652,7 @@ if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG" --e
   exit 1
 fi
 PREDEPLOY=1
-${DEPLOY_CHECKS}# The code these checks passed on must be the code the run job verified (needs.run.outputs.code): a push between the
+${deployChecks(ci)}# The code these checks passed on must be the code the run job verified (needs.run.outputs.code): a push between the
 # run job and this job (e.g. while the environment approval was pending) is refused even with a forged trailer.
 if ! [[ "\${FACTORY_VERIFIED_CODE:-}" =~ ^[0-9a-f]{64}$ ]] || [ "$TIP_CODE" != "$FACTORY_VERIFIED_CODE" ]; then
   echo "::error::the code on the remote tip is not the code the run job verified; refusing"
@@ -3558,8 +3699,8 @@ fi
 }
 
 /** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
-export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], _mode: LoopMode = 'agent', _format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = []): string {
-  return `${prelude(command, head, projectCommands, false, ai, false, true, envNames)}
+export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], _mode: LoopMode = 'agent', _format = false, ai: AiReviewRender | null = null, envNames: readonly string[] = [], ci = false): string {
+  return `${prelude(command, head, projectCommands, false, ai, false, true, envNames, ci)}
 ${SIGN_IN_CHECK}[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
 effective_tier
 evidence_times
@@ -3578,10 +3719,10 @@ fi
  * Step \`deploy\` of the deploy job (trusted): re-checks, then runs the trusted \`deploy\` with FACTORY_DEPLOY_ALLOWED=1
  * and without GH_TOKEN (the deploy command sees only the deploy.secrets environment secrets), then persists deploy.json.
  */
-export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null): string {
+export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null, ci = false): string {
   const unset = secretNames.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)).join(' ');
   return `${prelude('false', '', [], false, ai)}
-${DEPLOY_CHECKS}tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CONFIG"
+${deployChecks(ci)}tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CONFIG"
 if ! deploy_tree_ok; then
   [ -n "$COMMENTED" ] || comment "Factory stopped: the code to deploy differs from the verified commit (a change after verification, or a dirty work tree); nothing was deployed."
   exit 1

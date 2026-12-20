@@ -1414,11 +1414,14 @@ describe('AI review in the workflow', () => {
     // CI agent trial 2026-12-18: fgit tries a fetch or ls-remote that fails on the network three times.
     // Workflow size (2026-12-19): the trusted steps load the shared prelude from .factory/prelude.sh by its sha256 instead of
     // carrying it (the config step checks the copy too), and its two reviewer-only parts are switched by FX_AI at run time.
+    // Re-pinned for the client's CI (C1, Task 20): the shared prelude learned ci_commits and ci_rounds, so FACTORY_PRELUDE (and
+    // the sha256 the loader checks) changed. The rest of each off render is byte for byte the same; checked by substituting the
+    // old prelude hash for the new one in the render and comparing with the render before (cmp), for all three configs.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '04b308576ffbac914641fc5ba3e262c3b52a57a9a9f89c9796b2507646160d0a'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '7788dea94a9366544a23c1654e93eddf1571706adea6362a0267ac9097e241db'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '8623bc6d49a8f8df135c5de1c60a6beb5a75dd715b20822e60a4837f359d2a55'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '688251d0f0494fe30f727602510dee751d07234d4bf877b3d0fcff4458fa731f'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a048cc727ac3e31b2cd5227ff7834ee5904b4858a0e1653ca645adfe99c9dafe'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'f003e2b10e3ca77d3558aa67bcd0e2bd255dc110e02a9ef8b7df58221879ec5b'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1943,5 +1946,146 @@ describe('local resources (environments)', () => {
     });
     const bigger: ResolvedEnv = { ...ENV, services: [...ENV.services, { ...ENV.services[0]!, id: 'fx-q', ports: ['6379:6379'] }, { ...ENV.services[0]!, id: 'fx-z', ports: ['6380:6379'] }] };
     expect(Buffer.byteLength(renderWorkflow(full, adapter, { env: bigger }))).toBeLessThanOrEqual(460_000);
+  });
+});
+
+describe('client CI (ci.enabled)', () => {
+  const CI = { enabled: true, requiredChecks: ['build'], waitMinutes: 10 };
+  const off = mk();
+  const on = mk({ ci: CI });
+  const onAi = mk({ ci: CI, aiReview: { enabled: true } });
+  const noAgent = mk({ ci: CI, harness: undefined, agents: [], localHarnesses: ['claude-code'] });
+  const runOf = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
+  const wOff = parse(renderWorkflow(off, adapter)) as Obj;
+  const wOn = parse(renderWorkflow(on, adapter)) as Obj;
+  const READ = { checks: 'read', statuses: 'read' };
+
+  it('off: no checks permission, no FACTORY_CI, no ci case in the loop', () => {
+    const yaml = renderWorkflow(off, adapter);
+    expect(wOff['jobs']['run']['permissions']).toBeUndefined();
+    expect(yaml).not.toContain('FACTORY_CI');
+    expect(yaml).not.toContain('ci wait');
+    expect(yaml).not.toContain('Factory-Ci-Fix');
+    expect(yaml).not.toContain('checks: read');
+    // ci settings that are present but off change nothing.
+    expect(renderWorkflow(mk({ ci: { enabled: false, requiredChecks: ['x'], waitMinutes: 3 } }), adapter)).toBe(yaml);
+  });
+
+  it('on: run and deploy get checks: read and statuses: read; gate, health, restart and jira-report do not', () => {
+    for (const j of ['run', 'deploy']) expect(wOn['jobs'][j]['permissions'], j).toMatchObject({ contents: 'write', 'pull-requests': 'write', issues: 'write', ...READ });
+    expect(wOn['jobs']['deploy']['permissions']['actions']).toBe('read');
+    const full = parse(renderWorkflow(mk({ ci: CI, aiReview: { enabled: true }, jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } }), adapter)) as Obj;
+    for (const j of ['gate', 'health', 'restart', 'jira-report', 'jira-report-deploy']) expect(JSON.stringify(full['jobs'][j]['permissions']), j).not.toMatch(/checks|statuses/);
+    expect(JSON.stringify(full['permissions'])).not.toMatch(/checks|statuses/);
+  });
+
+  it('on: FACTORY_CI is in the harness step and the trusted deploy steps, and the job start is recorded', () => {
+    expect((wOn['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_CI']).toBe('1');
+    for (const id of ['predeploy', 'restore', 'deploy']) expect((wOn['jobs']['deploy'].steps as Obj[]).find((s) => s['id'] === id)!['env']['FACTORY_CI'], id).toBe('1');
+    expect(runOf(wOn, 'run', 'config')).toContain('factory-job-start');
+    expect(runOf(wOff, 'run', 'config')).not.toContain('factory-job-start');
+  });
+
+  it('on: the loop has the three cases and every script parses', () => {
+    for (const c of [on, onAi, noAgent]) {
+      const w = parse(renderWorkflow(c, adapter)) as Obj;
+      for (const [job, j] of Object.entries(w['jobs'] as Obj)) {
+        for (const s of (j.steps as Obj[]).filter((x) => typeof x['run'] === 'string')) {
+          const r = spawnSync('bash', ['-n'], { input: s['run'], encoding: 'utf8' });
+          expect(r.status, `${job} ${s['name']}: ${r.stderr}`).toBe(0);
+        }
+      }
+      const run = runOf(w, 'run', 'harness');
+      expect(run).toContain('    ci)');
+      expect(run).toContain('    ci-fix)');
+      expect(run).toContain('    await-ci)');
+      expect(run).toContain('ci wait');
+      expect(run).toContain('ci results');
+    }
+  });
+
+  it('the ci-fix case: claim, results, the human-fix settings, the builder skill, and a reset afterwards', () => {
+    const run = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    const at = run.indexOf('    ci-fix)');
+    const arm = run.slice(at, run.indexOf(';;', at));
+    expect(arm).toContain('SKILL=factory-build');
+    expect(arm).toContain('STAGE=ai-fix');
+    expect(arm).toContain('HUMAN_FIX=1');
+    expect(arm).toContain('CMD_NOTE=');
+    expect(arm).toContain('CMD_IN=');
+    expect(arm).toContain('ci_claim');
+    expect(arm).toContain('gate ci');
+    // The fix has no review replies and no no-op check (HUMAN_FIX), and the settings are reset after the run.
+    const after = run.slice(run.indexOf('run_harness "$STAGE" "$SKILL"'));
+    expect(after.slice(0, 600)).toMatch(/HUMAN_FIX=""[\s\S]*CMD_IN=""|CMD_IN=""[\s\S]*HUMAN_FIX=""/);
+    expect(runOf(parse(renderWorkflow(on, adapter, { keepComments: true })) as Obj, 'run', 'harness')).toContain('that is intended');
+  });
+
+  it('time: a fix starts only with at least 20 minutes of job time left, from the job start; else it ends at await-ci and spends no round', () => {
+    const run = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    expect(run).toContain('ci_time_left');
+    expect(run).toContain('-lt 1200');
+    expect(run).toContain('factory-job-start');
+    const at = run.indexOf('    ci-fix)');
+    const arm = run.slice(at, run.indexOf(';;', at));
+    expect(arm.indexOf('ci_time_left')).toBeGreaterThan(-1);
+    expect(arm.indexOf('ci_time_left')).toBeLessThan(arm.indexOf('ci_claim'));
+    expect(arm).toContain('--no-time');
+    // 60-minute job without the AI reviewer, 90 with it.
+    expect(run).toContain('CI_JOB_SECONDS=3600');
+    expect(runOf(parse(renderWorkflow(onAi, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness')).toContain('CI_JOB_SECONDS=5400');
+  });
+
+  it('the claim commit carries only the Factory-Ci-Fix line, in one commit-tree call', () => {
+    const run = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    expect(run.split('Factory-Ci-Fix: ').length - 1).toBeGreaterThanOrEqual(2); // the count in the prelude, the claim here
+    const claim = run.slice(run.indexOf('ci_claim() {'));
+    expect(claim.slice(0, claim.indexOf('\n}\n'))).toContain('commit-tree');
+    expect(claim.slice(0, claim.indexOf('\n}\n')).split('Factory-Ci-Fix: ').length - 1).toBe(1);
+  });
+
+  it('the pass past the cap may act on ci, an await stage, deploy or done only; two more passes', () => {
+    const run = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    expect(run).toMatch(/for i in 1 2 3 4 5 6 7 8; do/);
+    expect(run).toContain('ci | await-* | deploy | done) ;;');
+    const withAi = runOf(parse(renderWorkflow(onAi, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    expect(withAi).toMatch(/for i in 1 2 3 4 5 6 7 8 9; do/);
+    expect(runOf(wOff, 'run', 'harness')).toMatch(/for i in 1 2 3 4 5 6; do/);
+  });
+
+  it('never pull_request_target or workflow_run, and no new trigger', () => {
+    expect(Object.keys(wOn['on'])).toEqual(Object.keys(wOff['on']));
+    expect(renderWorkflow(on, adapter)).not.toMatch(/pull_request_target|workflow_run/);
+  });
+
+  it('the deploy job re-reads the checks and never waits', () => {
+    const pre = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'deploy', 'predeploy');
+    expect(pre).toContain('CI_WAITED=yes');
+    expect(pre).not.toContain('ci wait');
+    expect(runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'deploy', 'deploy')).toContain('CI_WAITED=yes');
+  });
+
+  it('prelude: ci_commits and ci_rounds exist and facts get the flags only with FACTORY_CI=1', () => {
+    expect(PRELUDE_CORE).toContain('ci_commits() {');
+    expect(PRELUDE_CORE).toContain('ci_rounds() {');
+    expect(PRELUDE_CORE).toContain('--ci-commits "$CI_COMMITS"');
+    expect(PRELUDE_CORE).toMatch(/FACTORY_CI:-\}" = 1/);
+  });
+
+  it('commandsFingerprint differs with ci on, and only ci.enabled counts', () => {
+    expect(commandsFingerprint(on)).not.toBe(commandsFingerprint(off));
+    expect(commandsFingerprint(mk({ ci: { ...CI, waitMinutes: 3, requiredChecks: ['a', 'b'] } }))).toBe(commandsFingerprint(on));
+    expect(commandsFingerprint(mk({ ci: { enabled: false, waitMinutes: 3 } }))).toBe(commandsFingerprint(off));
+  });
+
+  it('size: everything on with ci stays at or under 460,000 bytes', () => {
+    const full = mk({
+      ci: CI,
+      jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' },
+      stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci', formatCommand: 'npm run fmt' },
+      deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] },
+      aiReview: { enabled: true, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } },
+    });
+    expect(Buffer.byteLength(renderWorkflow(full, adapter))).toBeLessThanOrEqual(460_000);
   });
 });
