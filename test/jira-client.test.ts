@@ -71,7 +71,9 @@ describe('jira client', () => {
       expect(e.kind).toBe('refused');
       expect(e.message).toBe(JIRA_REFUSED);
     }
-    expect((await err(mk({}).c.issue('ABC-1'))).kind).toBe('not-found');
+    const nf = await err(mk({}).c.issue('ABC-1'));
+    expect(nf.kind).toBe('not-found');
+    expect(nf.message).toContain('did not accept the sign-in');
   });
 
   it('never puts the token in an error message', async () => {

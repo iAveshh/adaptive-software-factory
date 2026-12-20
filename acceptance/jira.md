@@ -1,6 +1,6 @@
 # Jira tickets acceptance runbook (task 14)
 
-**NOT YET EXECUTED** against the factory. Site facts below were read on 2026-12-19 through the owner's signed-in browser; no row has run yet.
+**PARTLY EXECUTED** (2026-12-20): the no-agent rows below ran on the trial repository (factory PR 7 build, trial PR 71). Site facts were read on 2026-12-19 through the owner's signed-in browser.
 
 How to record: write only what you observed, with the date and the plan it ran on. If a row was not run, leave it empty. If it failed, write what happened. Do not write what you expect.
 
@@ -32,12 +32,12 @@ How to record: write only what you observed, with the date and the plan it ran o
 |---|---|---|---|
 | Health job: `factory jira check` passes with the token | set-up | | |
 | Sign-in on the cloudId form with a scoped token | a second token, config change | | |
-| A ticket without the `factory` label: log line only, nothing on the ticket | | | Not reached yet. 2026-12-19, run 50548644267 (KAN-1): the ticket step stopped before reading Jira with "JIRA_API_TOKEN or the Jira e-mail ... is not set or is not an e-mail address", although both secrets exist (settings page lists them). So the `JIRA_EMAIL` value fails the e-mail shape check (spaces, no @ or no dot). Nothing was posted; the agent was not run. The message now names the part that is wrong (factory PR 7) |
-| Missing headings: one Jira comment; a second dispatch adds none | | | |
+| A ticket without the `factory` label: log line only, nothing on the ticket | | new-site trial (PAID) | Pass, 2026-12-20, run 50596437738 (KAN-1): notice "ticket KAN-1 does not have the label factory", no comment on the ticket, agent not run. Before it, two runs stopped at sign-in: the `JIRA_EMAIL` value was not an e-mail address (run 50548644267), then an e-mail of another Atlassian account (run 50594877712), which Jira answered with **404, not 401**: it treats an unmatched sign-in as anonymous. The 404 message now says so (factory PR 7) |
+| Missing headings: one Jira comment; a second dispatch adds none | | new-site trial (PAID) | Pass, 2026-12-20, runs 50596533449 and 50596621410 (KAN-4): one comment "has no Problem and Desired outcome heading"; the second run added none |
 | Real-editor ADF (table, panel, media, mention, link) reads as text | a local run reading ticket.md | | |
-| A blocked ticket (Blocks link, blocker not done) stops with one comment; runs once the blocker is done | two tickets | | |
-| A parent with open child tickets: the parts stop at its start | parent + child | | |
-| `parent =` search works on a team-managed project | | | |
+| A blocked ticket (Blocks link, blocker not done) stops with one comment; runs once the blocker is done | two tickets | new-site trial (PAID) | Pass, 2026-12-20: run 50596791186 (KAN-6, blocked by KAN-5 in To Do) stopped with one comment naming KAN-5 and the restart command. KAN-5 moved to Done; run 50597128654 started KAN-6: start notice on the ticket, branch `factory/KAN-6`, stage draft-spec ready for a local run (no CI agent on the trial) |
+| A parent with open child tickets: the parts stop at its start | parent + child | new-site trial (PAID) | Pass, 2026-12-20, run 50596925338 (Epic KAN-7, child KAN-8 open): one comment "has 1 open child ticket ... start the parts one at a time" |
+| `parent =` search works on a team-managed project | | new-site trial (PAID) | Pass, 2026-12-20: the KAN-7 run found its child KAN-8 through `project = "KAN" AND parent = KAN-7` |
 | `parent =` search on a company-managed project | a company-managed project | | |
 | A ticket moved to another project: the "moved" stop | | | |
 | A dispatched key of another project is refused by resolve | | new-site trial (license API: PAID) | Pass, 2026-12-19, run 50548948077: `SAM1-1` is not treated as a Jira change; resolve found no branch `factory/SAM1-1` (notice), set FACTORY_SKIP, no Jira call, nothing posted |

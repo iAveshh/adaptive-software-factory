@@ -101,6 +101,9 @@ const user = (v: unknown): JiraUser | null => {
 };
 const category = (status: unknown): string => s(obj(obj(status)['statusCategory'])['key']);
 
+/** Jira Cloud answers 404, not 401, when it treats a sign-in as anonymous (seen 2026-12-19: an e-mail of another account). */
+export const JIRA_404_HINT = ' (the ticket does not exist, the factory account cannot see it, or Jira did not accept the sign-in: the e-mail must be the one of the account that made the token)';
+
 export function jiraClient(o: JiraClientOptions): JiraClient {
   const base = jiraBase(o);
   const f: FetchLike = o.fetch ?? ((url, init) => fetch(url, init as RequestInit));
@@ -131,7 +134,7 @@ export function jiraClient(o: JiraClientOptions): JiraClient {
         continue;
       }
       if (res.status === 401 || res.status === 403) throw new JiraError('refused', JIRA_REFUSED);
-      if (res.status === 404) throw new JiraError('not-found', `Jira answered 404 for ${path.split('?')[0]}`);
+      if (res.status === 404) throw new JiraError('not-found', `Jira answered 404 for ${path.split('?')[0]}${JIRA_404_HINT}`);
       if (res.status >= 300 && res.status < 400) throw new JiraError('moved', `Jira redirected ${path.split('?')[0]} (HTTP ${res.status}); the factory does not follow redirects`);
       if (res.status === 429 || res.status >= 500) {
         last = `HTTP ${res.status}`;

@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-19-jira-tickets-design.md` (approved by the owner 2026-12-19, with the rulings in its "Owner rulings" section).
 
-**Progress (2026-12-19):** the workflow shrink is merged (PR 2). Batches 1 and 2 (tasks 1 to 11) are merged into `main` (factory PR 4), each reviewed by Fable 5.2 and fixed. Batch 3 tasks 12 and 13 are built and tested offline, reviewed by Fable 5.2 (factory PR 7). Task 14 (the real-site run): set-up done on the trial repo and the Jira site; the trial's install PR 71 waits for the owner's merge (branch rule). See the notes per batch at the end.
+**Progress (2026-12-19):** the workflow shrink is merged (PR 2). Batches 1 and 2 (tasks 1 to 11) are merged into `main` (factory PR 4), each reviewed by Fable 5.2 and fixed. Batch 3 tasks 12 and 13 are built and tested offline, reviewed by Fable 5.2 (factory PR 7). Task 14 (the real-site run): trial PR 71 merged; the no-agent rows passed on 2026-12-20 (unmarked, missing headings, blocked then unblocked, parent with open child, `parent =` search, another project's key); see `acceptance/jira.md`. Agent rows wait for the owner's spend OK. See the notes per batch at the end.
 
 ## Global Constraints
 
