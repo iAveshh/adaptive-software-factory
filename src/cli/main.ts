@@ -21,6 +21,7 @@ import { SUBCOMMANDS } from './subcommands.js';
 import { commandClassify, commandDoneCmd, commandPending } from './command.js';
 import { updateDone, updatePlan } from './update.js';
 import { jiraCheck, jiraReport } from './jira.js';
+import { netProxy } from './net.js';
 
 type Handler = (argv: string[]) => Promise<number>;
 
@@ -75,6 +76,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'update done': updateDone,
   'jira report': (argv: string[]) => jiraReport(argv),
   'jira check': (argv: string[]) => jiraCheck(argv),
+  'net proxy': netProxy,
 };
 
 export async function main(argv: string[]): Promise<number> {
