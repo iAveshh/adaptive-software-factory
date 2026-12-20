@@ -874,3 +874,22 @@ Found by reading the design against the code. Each is built as this plan says.
 ## Not in this plan
 
 A sandbox level, identities, the ledger, deploy packs and previews; `factory env init` and `doctor`; a command that starts the local services on a member's machine; wake-up events for app-based CI; starting the client's CI from the factory (decision 16's next step); an override label for a stuck `await-ci`; fix rounds in local runs; raw CI logs for the builder; the Jira notices for the new stages.
+
+## Amendments after the Opus plan review (2026-12-20)
+
+An independent Opus review answered CONCERNS with 14 findings. They override the tasks above where they differ; the builder applies each in the task named.
+
+1. **Forged green checks (Tasks 15, 16, 21).** On one commit the worst result wins across a name's latest check run and latest status: any failure fails, pass only when every source passes. Where the ruleset gives an `integration_id`, accept only check runs from that app; `ci.requiredChecks` entries may name an optional `app`. Task 21 adds the case "failed check run, then a forged success status, gives failed". The guide (Task 23) tells clients to use `persist-credentials: false` and a read-only token on jobs that run for `factory/*`.
+2. **Rate limit (Tasks 18, 20).** Read the required list once per wait; during the poll re-read only commits with pending or missing reports; poll every 45 seconds. A 403, 429 or secondary limit maps to `unknown`, which goes to `await-ci` and is never green. Task 18's tests assert the number of API calls.
+3. **Job time (Task 20).** Claim and start `ci-fix` only when at least 20 minutes of job time remain, measured from the job's start (record the start time in the first step), not from bash `SECONDS` of one step. Otherwise end at `await-ci` with "the next run fixes", and spend no round. Add a test.
+4. **The `ci-fix` branch (Task 20).** Write the exact shell, including `SKILL=factory-build` and an explicit reset of `HUMAN_FIX`, `CMD_IN` and `CMD_NOTE` after `run_harness`. Skipping review replies and the no-op check is intended and stated in a comment. Task 21 adds a case with the AI reviewer on.
+5. **Image pull failures (Tasks 5, 11).** Service containers start before any step, so a pull or health failure fails the job before it can comment, spec and plan runs included. Say so in the guide and add runbook row E1-5. Lazy start steps stay a later option (design correction 12).
+6. **Scope (Tasks 13, 23).** Task 13 also ships a local-level `aws-standard` profile (its local mappings only; sandbox and shared levels are later). Task 23 adds a paragraph documenting deploy mode `after-merge`.
+7. **Wording (Global Constraints).** Replace "The agent gets no new right" with: with `ci.enabled`, the agent's job token gains `checks: read` and `statuses: read` (owner question 1); nothing else changes.
+8. **Fingerprint (Tasks 15, 19, 20).** `ci.waitMinutes` and `ci.requiredChecks` are read from `factory.yaml` at run time, not rendered, so no re-install is needed; the `unreadable` text in Task 19 does not say "re-run the install".
+9. **Packs only when used (Task 8).** The install copies catalog packs into `.factory/packs/` only when `environments` is set, so installs without it are unchanged.
+10. **AI reviewer e2e (Task 6).** `src/review/e2e.ts` and `src/cli/review.ts` forward the same variables to the app under review.
+11. **Image digests (Tasks 3, 10, 13).** Without `docker buildx` or `skopeo`, read the multi-arch index digest from the registry HTTP API (`HEAD` the manifest with the OCI index and Docker manifest-list `Accept` types, read `Docker-Content-Digest`). Never invent a digest.
+12. **`/factory fix` at `await-ci` (Tasks 19, 23).** A person's fix there also gets `ci-results.md`. If `gate --kind ci` finds the checks green on re-read, it posts nothing.
+13. **Helpers (Tasks 17, 6).** The inert-text helpers are `defang` and `unmention` in `src/cli/pr-body.ts`. For Task 6's minimal-environment test, use `test/cli-support.test.ts`.
+14. **Design correction 2.** Soften to: GitHub documents that `check_suite` events are not delivered for suites created by GitHub Actions; `check_run` was not confirmed. The conclusion (bounded poll plus the existing resume events) stands.
