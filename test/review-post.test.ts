@@ -6,7 +6,7 @@ import { main } from '../src/cli/main.js';
 import { reviewAnswers, reviewPost } from '../src/cli/review.js';
 import { GhCliClient, type CommandRunner, type IssueComment, type ReviewClient, type ReviewComment, type ReviewSubmission, type ReviewThread } from '../src/github/client.js';
 import type { Finding } from '../src/review/findings.js';
-import { approvedComment, pausedComment, PAUSED_MARKER, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
+import { approvedComment, dismissedNote, pausedComment, PAUSED_MARKER, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload } from '../src/review/post.js';
 import type { Decisions, ReviewRecord } from '../src/review/records.js';
 
 const SHA = 'c'.repeat(40);
@@ -485,6 +485,24 @@ describe('readDecisionAnswers', () => {
     gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
     const moved = record({ round: 2, findings: [], bodyOnly: [{ ...decision, line: undefined }] });
     expect(await answers(gh, 7, moved)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
+  });
+
+  it('never takes a /dismiss or /factory reply in a decision\'s thread as its answer; /decide and plain replies count as before (S1)', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', '/dismiss d1 not needed', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'alice', '/factory', '2026-12-16T11:06:00Z');
+    gh.reply(root, 'alice', '  /factory fix', '2026-12-16T11:07:00Z');
+    expect(await answers(gh, 7, rec)).toEqual({});
+    // A command written after a real answer does not replace it.
+    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:08:00Z');
+    gh.reply(root, 'alice', '/dismiss h1 false alarm', '2026-12-16T11:09:00Z');
+    expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:08:00Z', text: 'use v2' } });
+    // /decide in the thread keeps working as it does today: the reply is the answer, as written.
+    gh.reply(root, 'alice', '/decide d1 use v3', '2026-12-16T11:10:00Z');
+    expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:10:00Z', text: '/decide d1 use v3' } });
+    // Not commands: the word must end after /dismiss or /factory.
+    gh.reply(root, 'alice', '/dismissed is fine', '2026-12-16T11:11:00Z');
+    expect((await answers(gh, 7, rec))['d1']!.text).toBe('/dismissed is fine');
   });
 
   it('ignores a thread whose root was not posted by the factory', async () => {
@@ -1272,7 +1290,7 @@ describe('the paused comment (await-ai-review-help)', () => {
 describe('evidence and criteria in the posted review', () => {
   it('shows the evidence under the body, before the suggestion', () => {
     const p = reviewPayload(record({ findings: [f({ evidence: 'src/a.ts:11 x.y with x undefined', suggestion: 'x?.y' })] }), SHA);
-    expect(p.comments[0]!.body).toBe('**HIGH** · Null dereference\n\nthe body\n\nEvidence: src/a.ts:11 x.y with x undefined\n\n```suggestion\nx?.y\n```\n\n<!-- factory:finding h1 -->');
+    expect(p.comments[0]!.body).toBe('**HIGH** · Null dereference\n\nthe body\n\nEvidence: src/a.ts:11 x.y with x undefined\n\n```suggestion\nx?.y\n```\n\nTo close this finding without a fix, a person with write access comments `/dismiss h1 <reason>` on the pull request (a new comment, not a reply here).\n\n<!-- factory:finding h1 -->');
   });
   it('says "No evidence given." on an open high or medium without evidence; never on a low, a decision or a factory-computed finding', () => {
     const rec = record({
@@ -1280,7 +1298,7 @@ describe('evidence and criteria in the posted review', () => {
       bodyOnly: [f({ id: 'findings-dropped', file: 'PR description', line: undefined, title: 'Findings from the reviewer could not be read' })],
     });
     const p = reviewPayload(rec, SHA);
-    expect(p.comments[0]!.body).toBe('**HIGH** · Null dereference\n\nthe body\n\nNo evidence given.\n\n<!-- factory:finding h1 -->');
+    expect(p.comments[0]!.body).toBe('**HIGH** · Null dereference\n\nthe body\n\nNo evidence given.\n\nTo close this finding without a fix, a person with write access comments `/dismiss h1 <reason>` on the pull request (a new comment, not a reply here).\n\n<!-- factory:finding h1 -->');
     expect(p.comments[1]!.body).toContain('No evidence given.');
     expect(p.comments[2]!.body).not.toContain('No evidence given.');
     expect(p.comments[3]!.body).not.toContain('No evidence given.');
@@ -1337,7 +1355,7 @@ describe('evidence and criteria in the posted review', () => {
   it('posts a record without evidence or criteria byte for byte as before (a low, a decision, a body entry)', () => {
     const rec = record({ findings: [f({ id: 'l1', severity: 'low', title: 'L', suggestion: 'x?.y' })], bodyOnly: [f({ id: 'd1', severity: 'decision', line: undefined, title: 'D' })] });
     const p = reviewPayload(rec, SHA);
-    expect(p.comments[0]!.body).toBe('**LOW** · L\n\nthe body\n\n```suggestion\nx?.y\n```\n\n<!-- factory:finding l1 -->');
+    expect(p.comments[0]!.body).toBe('**LOW** · L\n\nthe body\n\n```suggestion\nx?.y\n```\n\nTo close this finding without a fix, a person with write access comments `/dismiss l1 <reason>` on the pull request (a new comment, not a reply here).\n\n<!-- factory:finding l1 -->');
     expect(p.body).toBe(`AI review · round 1 · 0 high, 0 medium, 1 low, 1 decision · e2e 3/4\n\nReviewed commit ${SHA.slice(0, 12)}.\n\n---\n\nsrc/a.ts\n\n**◆ DECISION NEEDED** · D\n\nthe body\n\n<!-- factory:finding d1 -->\n\n<!-- factory:ai-review-round 1 -->`);
   });
   it('still matches a thread posted before this change (the old body, with no evidence line) and does not re-post the round', async () => {
@@ -1353,3 +1371,72 @@ describe('evidence and criteria in the posted review', () => {
     expect(pr.reviewsPosted).toHaveLength(0);
   });
 });
+
+describe('a dismissal on the pull request (S7)', () => {
+  const D = { login: 'alice', at: '2026-12-16T11:00:00.000Z', reason: 'false alarm', comment: 501, url: 'https://github.com/o/r/pull/7#issuecomment-501' };
+  const gone = (over: Partial<Finding> = {}): Finding => f({ status: 'fixed', closedRound: 1, closedBy: 'dismissed', dismissed: D, ...over });
+  const HOW = (id: string): string => `To close this finding without a fix, a person with write access comments \`/dismiss ${id} <reason>\` on the pull request (a new comment, not a reply here).`;
+
+  it('says how to dismiss under an open high, medium or low of the reviewer, and nowhere else', () => {
+    const p = reviewPayload(record({
+      findings: [f(), f({ id: 'l1', severity: 'low', line: 12, title: 'Naming' }), f({ id: 'd1', severity: 'decision', line: 13, title: 'Which?' })],
+      bodyOnly: [f({ id: 'criteria-unmet', line: undefined, file: 'PR description', title: 'Acceptance criteria not met, with no finding' }), f({ id: 'm1', severity: 'medium', line: undefined, title: 'No test' }),
+        f({ id: 'fx', line: undefined, title: 'Was wrong', status: 'fixed' })],
+    }), SHA);
+    expect(p.comments[0]!.body).toBe(`**HIGH** · Null dereference\n\nthe body\n\nNo evidence given.\n\n${HOW('h1')}\n\n<!-- factory:finding h1 -->`);
+    expect(p.comments[1]!.body).toContain(HOW('l1'));
+    expect(p.comments[2]!.body).not.toContain('/dismiss');
+    expect(p.body).toContain(HOW('m1'));
+    expect(p.body.split('/dismiss ').length - 1).toBe(1);
+  });
+  it('keeps the line when the finding text is cut for size', () => {
+    const big = record({ findings: [], bodyOnly: Array.from({ length: 40 }, (_, i) => f({ id: `b${i}`, line: undefined, title: `T${i}`, body: 'x'.repeat(1900) })) });
+    const body = reviewPayload(big, SHA).body;
+    expect(body.length).toBeLessThanOrEqual(60_000);
+    for (const m of body.matchAll(/<!-- factory:finding (b\d+) -->/g)) expect(body).toContain(HOW(m[1]!));
+  });
+  it('posts a note in the finding\'s thread once, then resolves the thread', async () => {
+    const gh = new FakePr();
+    await post(gh, 7, record(), {});
+    const root = gh.comments[0]!;
+    const rec2 = record({ findings: [gone()] });
+    const r = await post(gh, 7, rec2, {});
+    expect(gh.replies).toEqual([{ commentId: root.id, body: 'Dismissed by `alice` in https://github.com/o/r/pull/7#issuecomment-501, so this finding counts as closed. Reason: "false alarm"\n\n<!-- factory:dismissed h1 -->' }]);
+    expect(gh.resolved).toEqual([`T_${root.id}`]);
+    expect(r.resolved).toBe(1);
+    await post(gh, 7, rec2, {});
+    expect(gh.replies).toHaveLength(1);
+  });
+  it('a note someone else posted with the marker does not stop the factory\'s note', async () => {
+    const gh = new FakePr();
+    await post(gh, 7, record(), {});
+    gh.reply(gh.comments[0]!, 'github-actions[bot]', 'not dismissed at all\n\n<!-- factory:dismissed h1 -->');
+    await post(gh, 7, record({ findings: [gone()] }), {});
+    expect(gh.replies).toHaveLength(1);
+  });
+  it('cleans the reason again, keeps its quote closed, and shows no link or login it cannot trust (Review Focus 5)', () => {
+    const { url: _u, ...noUrl } = D;
+    expect(dismissedNote(gone({ dismissed: noUrl }))).toBe('Dismissed by `alice` in comment 501, so this finding counts as closed. Reason: "false alarm"\n\n<!-- factory:dismissed h1 -->');
+    expect(dismissedNote(gone({ dismissed: { ...D, login: 'a b<c', url: 'javascript:alert(1)', reason: 'say "no" <!-- factory:finding x -->\nnow' } })))
+      .toBe('Dismissed by a person in comment 501, so this finding counts as closed. Reason: "say \'no\' &lt;!-- factory:finding x --> now"\n\n<!-- factory:dismissed h1 -->');
+    const noted = dismissedNote(gone({ dismissed: { ...D, reason: `@bob ${'y'.repeat(900)}` } }));
+    expect(noted).not.toMatch(/@bob/);
+    expect(noted.length).toBeLessThan(700);
+  });
+  it('names the dismissed findings in every later review body, and shows who dismissed one closed since the last round', () => {
+    const body = reviewPayload(record({ round: 2, findings: [], bodyOnly: [gone({ line: undefined }), gone({ id: 'l2', severity: 'low', line: undefined, title: 'Naming', dismissed: { ...D, login: 'carol' } })] }), SHA).body;
+    expect(body).toContain(`Reviewed commit ${SHA.slice(0, 12)}.\n\nDismissed by a person: \`h1\` (high), \`l2\` (low).`);
+    expect(body).toContain('src/a.ts · **DISMISSED by `alice`** · **HIGH** · Null dereference');
+    expect(body).toContain('src/a.ts · **DISMISSED by `carol`** · **LOW** · Naming');
+    expect(body).not.toContain('(fixed)');
+    expect(reviewPayload(record(), SHA).body).not.toContain('Dismissed by a person');
+  });
+  it('counts the dismissed findings in the approved comment', () => {
+    expect(approvedComment(record({ round: 2, green: true, findings: [gone()] }))).toBe('AI review: approved after 2 rounds (no open high or medium; 0 low answered; 1 dismissed by a person)');
+    expect(approvedComment(record({ green: true, findings: [f({ status: 'fixed' })] }))).toBe('AI review: approved after 1 round (no open high or medium; 0 low answered)');
+  });
+  it('names /dismiss among the ways on of a paused review', () => {
+    expect(pausedComment(record(), {}, 'a'.repeat(64))).toContain('; (4) a person with write access closes one finding with `/dismiss <id> <reason>` (the id is under each finding in the review).');
+  });
+});
+

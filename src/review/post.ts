@@ -23,6 +23,8 @@ export const roundMarker = (round: number): string => `<!-- factory:ai-review-ro
 /** Hidden marker of the approved comment of a round. */
 export const approvedMarker = (round: number): string => `<!-- factory:ai-review-approved ${round} -->`;
 const REPLY_MARKER_PREFIX = '<!-- factory:reply ';
+/** Hidden marker of the note posted in a dismissed finding's thread: the note is posted once. */
+export const dismissedMarker = (id: string): string => `<!-- factory:dismissed ${id} -->`;
 /** Hidden marker of a posted builder reply, by finding id and the reply's time. */
 export const replyMarker = (id: string, at: string): string => `${REPLY_MARKER_PREFIX}${id} ${at} -->`;
 
@@ -56,13 +58,38 @@ const MAX_ROWS = 50;
 
 /**
  * The factory's own line under a posted decision that says how to answer it, by where it is posted: a thread (inline or
- * file-level comment: any reply there by a person with write access is the answer, see `answersFrom`) or an issue
- * comment (answered by `/decide <id> <answer>`). Trusted text; the id is a plain token (ID_RE).
+ * file-level comment: the latest reply there by a person with write access is the answer, a command reply excepted, see `answersFrom`) or an issue
+ * comment (answered by `/decide <id> <answer>`). Trusted text; the id is a plain token (ID_RE). A reply that starts
+ * with `/dismiss` or `/factory` is a command and is never taken as the answer (`answersFrom`).
  */
 export function howToAnswer(id: string, form: 'thread' | 'issue'): string {
   return form === 'thread'
     ? `To answer, reply in this thread with only your answer: the latest reply here by a person with write access is recorded as the answer of \`${id}\`, a question back included.`
     : `Answer with a comment starting \`/decide ${id} \` followed by your answer.`;
+}
+
+/** The factory's line under an open finding of the reviewer that a person can dismiss: the exact command, the id included. */
+export function howToDismiss(id: string): string {
+  return `To close this finding without a fix, a person with write access comments \`/dismiss ${id} <reason>\` on the pull request (a new comment, not a reply here).`;
+}
+
+/** A login as GitHub writes it; anything else is shown as `a person`. */
+const PLAIN_LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+/** A comment link that is safe to show: plain https, no white space or markup. */
+const PLAIN_LINK = /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~\/#-]{1,300}$/;
+/** Most findings named in one line of a body. */
+const NAMED_MAX = 20;
+
+/**
+ * The note posted once in the thread of a dismissed finding (`f.dismissed` is set). The reason is a person's text: cleaned
+ * again, made one line, and a double quote inside it becomes a single quote, so it cannot close its quote.
+ */
+export function dismissedNote(f: Finding): string {
+  const d = f.dismissed!;
+  const who = PLAIN_LOGIN.test(d.login) ? `\`${d.login}\`` : 'a person';
+  const where = d.url !== undefined && PLAIN_LINK.test(d.url) ? d.url : `comment ${d.comment}`;
+  const reason = oneLine(clean(d.reason, 500, [])).replace(/"/g, '\'');
+  return `Dismissed by ${who} in ${where}, so this finding counts as closed. Reason: "${reason}"\n\n${dismissedMarker(f.id)}`;
 }
 
 /** The factory's line over a suggestion that cleaning changed (findingText): shown as quoted, cleaned text. */
@@ -99,6 +126,7 @@ export function findingText(f: Finding, cut = false, thread = false): string {
     }
   }
   if (thread && f.severity === 'decision') s += `\n\n${howToAnswer(f.id, 'thread')}`;
+  if (f.status === 'open' && f.severity !== 'decision' && !TRUSTED_FINDING_IDS.includes(f.id)) s += `\n\n${howToDismiss(f.id)}`;
   return `${s}\n\n${findingMarker(f.id)}`;
 }
 
@@ -156,6 +184,14 @@ function capped(head: string[], entries: { full: string; cut: string }[], tail: 
   return out.length > BODY_CAP ? sliceSafe(out, BODY_CAP) : out;
 }
 
+/** The line that names the findings a person dismissed (at most NAMED_MAX), or nothing. */
+function dismissedLine(rec: ReviewRecord): string[] {
+  const d = all(rec).filter((f) => f.closedBy === 'dismissed');
+  if (d.length === 0) return [];
+  const named = d.slice(0, NAMED_MAX).map((f) => `\`${f.id}\` (${f.severity})`);
+  return [`Dismissed by a person: ${named.join(', ')}${d.length > NAMED_MAX ? ` and ${d.length - NAMED_MAX} more` : ''}.`];
+}
+
 /**
  * The review of the record's round: always a COMMENT. One inline comment per open finding with a line, except those
  * already posted (`posted`: ids with a thread from an earlier round); the body holds the round, the open counts, the
@@ -172,6 +208,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
   const head = [
     `AI review · round ${rec.round} · ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision · e2e ${rec.e2e.passed}/${total}`,
     `Reviewed commit ${headSha.slice(0, 12)}.`,
+    ...dismissedLine(rec),
     ...(note === undefined ? [] : [note]),
   ];
   const answeredBy = answeredDecisions(rec, decisions);
@@ -186,7 +223,8 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
       entries.push({ full: `---\n\n${where}\n\n${findingText(f)}`, cut: `---\n\n${where}\n\n${findingText(f, true)}` });
     } else if (prev === undefined || prev.has(fingerprint(f)) || f.severity === 'decision') {
       const by = f.severity === 'decision' ? answeredBy.get(f.id) : undefined;
-      const line = by === undefined ? `---\n\n${where} (${f.status}) · ${TAG[f.severity]} · ${f.title}` : `---\n\n${where} · **◆ DECISION ANSWERED by \`${by}\`** · ${f.title}`;
+      const dis = f.closedBy === 'dismissed' && f.dismissed !== undefined ? (PLAIN_LOGIN.test(f.dismissed.login) ? `\`${f.dismissed.login}\`` : 'a person') : undefined;
+      const line = dis !== undefined ? `---\n\n${where} · **DISMISSED by ${dis}** · ${TAG[f.severity]} · ${f.title}` : by === undefined ? `---\n\n${where} (${f.status}) · ${TAG[f.severity]} · ${f.title}` : `---\n\n${where} · **◆ DECISION ANSWERED by \`${by}\`** · ${f.title}`;
       entries.push({ full: line, cut: line });
     }
   }
@@ -254,7 +292,9 @@ export function approvedComment(rec: ReviewRecord, decisions: Decisions = {}): s
   const answered = all(rec).filter((f) => f.severity === 'low' && f.status === 'accepted').length;
   const d = answeredDecisions(rec, decisions).size;
   const dec = d === 0 ? '' : `; ${d} ${d === 1 ? 'decision' : 'decisions'} answered`;
-  return `AI review: approved after ${rec.round} ${rec.round === 1 ? 'round' : 'rounds'} (no open high or medium; ${answered} low answered${dec})`;
+  const k = all(rec).filter((f) => f.closedBy === 'dismissed').length;
+  const dis = k === 0 ? '' : `; ${k} dismissed by a person`;
+  return `AI review: approved after ${rec.round} ${rec.round === 1 ? 'round' : 'rounds'} (no open high or medium; ${answered} low answered${dec}${dis})`;
 }
 
 /** The decisions of the round a person answered (answers from the trusted record, bound to the decision's fingerprint), by id. */
@@ -321,6 +361,9 @@ async function findingThreads(gh: ReviewClient, pr: number, rec: ReviewRecord, l
   return { threads: out, stale };
 }
 
+/** A reply that starts with `/dismiss` or `/factory` is a command, never the answer of a decision (S1). */
+const COMMAND_REPLY = /^\s*\/(dismiss|factory)\b/;
+
 type Answers = Record<string, { login: string; at: string; text: string }>;
 
 /** An open decision with no postable line: on a changed file (file-level comment) or on the PR description (issue comment). */
@@ -367,7 +410,7 @@ async function answersFrom(rec: ReviewRecord, threads: Map<string, FindingThread
   for (const f of all(rec)) {
     if (f.severity !== 'decision') continue;
     const candidates: { login: string; at: string; text: string }[] = [];
-    for (const t of threads.get(f.id) ?? []) for (const r of t.replies) candidates.push({ login: r.login, at: r.at, text: r.body });
+    for (const t of threads.get(f.id) ?? []) for (const r of t.replies) if (!COMMAND_REPLY.test(r.body)) candidates.push({ login: r.login, at: r.at, text: r.body });
     // A posted builder reply is never an answer (in local runs it is posted by the person running the factory).
     const post = posts.get(f.id);
     if (post !== undefined) {
@@ -471,6 +514,18 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
       }
     }
     await issueComment(decisionIssueText(f));
+  }
+
+  // A finding a person dismissed gets one note in its thread, before the thread is resolved below.
+  for (const f of all(rec)) {
+    if (f.closedBy !== 'dismissed' || f.dismissed === undefined) continue;
+    const ts = threads.get(f.id) ?? [];
+    const t = ts.find((x) => !x.thread.isResolved) ?? ts[0];
+    if (t === undefined) continue;
+    const m = dismissedMarker(f.id);
+    if (ts.some((x) => x.replies.some((c) => c.body.includes(m) && log.isComment(c)))) continue;
+    const body = dismissedNote(f);
+    log.comment(await gh.replyToReviewComment(pr, t.root.id, body), body);
   }
 
   let resolved = 0;
@@ -588,7 +643,7 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   }
   const tail = [
     '',
-    `Ways on: (1) push a fix to this branch; (2) comment \`/factory\` to ${owed ? 'run the reviewer again' : 'have the builder try the open findings once more'}; (3) a person with write access adds the label \`factory:ai-review-override\`, which counts as green for the current code only (the pull request's history shows who added it).`,
+    `Ways on: (1) push a fix to this branch; (2) comment \`/factory\` to ${owed ? 'run the reviewer again' : 'have the builder try the open findings once more'}; (3) a person with write access adds the label \`factory:ai-review-override\`, which counts as green for the current code only (the pull request's history shows who added it); (4) a person with write access closes one finding with \`/dismiss <id> <reason>\` (the id is under each finding in the review).`,
     '',
     PAUSED_MARKER,
     pausedCodeMarker(code),
