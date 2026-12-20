@@ -133,18 +133,20 @@ Source: the research write-up "Factory gaps and best-practice benchmark" (https:
 | Q4 | The label that starts a run is checked only for a sender that is not a bot (`src/ci/workflow.ts`); the write-permission check covers commands and approvals, not the `factory` label | a member with the triage role could start an agent run and its cost | found by the reviewer in the code, not tested on GitHub. Proposed fix: the same write-permission check before the agent starts |
 | Q5 | Copilot runs have no turn or cost limit (Claude Code runs have 60 turns and 10 USD); `UNVERIFIED(cp-no-budget-flag)` | a run that loops is stopped only by time (20 minutes a run, then the job timeout), not by turns or cost | known limit of the Copilot CLI as researched; look again when a licence allows a real run |
 
-## Next: outside services (draft of 2026-12-20, not approved)
+## Next: cloud services and VMs for any client (drafts of 2026-12-20, not approved)
 
-The owner asked how the factory handles client apps that depend on outside services (Databricks Lakebase and bundles, Postgres, cloud resources). Design draft: `docs/superpowers/specs/2026-12-20-outside-services-design.md`, written by Fable 5.2 and reviewed by Opus. Nothing is built.
+The owner asked how the factory handles client apps that depend on outside services. A first draft covered Databricks Lakebase, bundles and Postgres (`docs/superpowers/specs/2026-12-20-outside-services-design.md`, factory PR 10, written by Fable 5.2 and reviewed by Opus). The owner then said those were examples: the factory must support any cloud service, managed database, data platform or VM, plug and play. The general design is `docs/superpowers/specs/2026-12-20-cloud-environments-design.md` (researched and written by Opus, reviewed by a separate Opus agent: CONCERNS, 15 findings, all applied). It replaces client-written scripts with **packs**: versioned folders with a fixed contract, a starter catalog, an OpenTofu pack for any other resource, split identities per GitHub environment, a ledger for clean-up, and a bootstrap module per cloud. Nothing is built.
 
 | Step | What | State |
 |---|---|---|
-| S1 | Recipes in the onboarding guide (Testcontainers, bundle deploy by OIDC) and one Testcontainers try on the trial repository | waits for the owner |
-| S2 | Declared services, trusted set-up and plain test variables in `factory.yaml` | waits for the owner; needs its own plan |
-| S3 | A guarded sandbox stage: per-change Lakebase or Neon branch and bundle deployment, checked after verify, removed on close | waits for the owner; its own project; depends on the network-limits design (PR 8, B2) |
-| S4 | A read-only snapshot of the service for the agent | later |
+| E0 | Recipes in the onboarding guide and one Testcontainers try on the trial repository (was S1) | waits for the owner |
+| E1 | Environment manifest with local stand-ins only (service containers, LocalStack, Azurite, Google Cloud emulators); outputs as test variables (was S2) | waits for the owner; needs its own plan |
+| E2 | AWS bootstrap, identity adapters, ledger, `sandbox` stage and clean-up jobs, pack runner and conformance suite; packs `opentofu-stack`, `neon-branch`, `script` (was S3) | waits for the owner; its own project; hard dependency on the network-limits design (PR 8, B2) |
+| E3 | Azure and Google Cloud bootstraps, more adapters and packs (Lakebase, Databricks bundle, Snowflake, BigQuery, Kubernetes namespace, VM) | after E2 |
+| E4 | Read-only snapshots for the agent, IaC plans as evidence, policy baseline (was S4) | after E2 |
+| E5 | Optional: staging deploy through packs | after E3 |
 
-Open: the eleven owner decisions at the end of the draft. Decision 5 there proposes an answer to decision 5 of the network-limits draft.
+Open: the fifteen owner decisions at the end of the general design (they absorb PR 10's eleven). Decision 14 there makes the sandbox stage wait for the network-limits work.
 
 ## Next: ideas adopted from a software-factory one-pager
 

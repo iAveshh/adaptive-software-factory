@@ -2,6 +2,8 @@
 
 Status: draft for the owner, revised on 2026-12-20 after an independent review by Opus. Not approved, not planned, not built. Nothing in it was run. Read against the code at `main` (commit 11043ad) and the network-limits draft on the PR 8 branch (`docs/superpowers/specs/2026-12-20-network-limits-design.md` there). Web pages were read on 2026-12-20.
 
+**Superseded in scope (2026-12-20):** the owner said Databricks, Lakebase and Postgres were only examples. The general design for any cloud service, managed database, data platform or VM is `docs/superpowers/specs/2026-12-20-cloud-environments-design.md`. It keeps this draft's trust rules and sandbox stage, replaces client-written scripts with a catalog of packs, and carries this draft's Databricks flow as its appendix A. Read this one for the Databricks background and the security reasoning it builds on.
+
 The owner's question: how will the factory's agents build and test changes for client apps that depend on things outside the repository, such as Databricks (Lakebase, bundles), Postgres and other databases, and cloud resources?
 
 ## Short answer
