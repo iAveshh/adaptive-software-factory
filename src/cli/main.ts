@@ -22,6 +22,7 @@ import { SUBCOMMANDS } from './subcommands.js';
 import { commandClassify, commandDoneCmd, commandPending } from './command.js';
 import { updateDone, updatePlan } from './update.js';
 import { jiraCheck, jiraReport } from './jira.js';
+import { ciResultsCmd, ciWaitCmd } from './ci.js';
 
 type Handler = (argv: string[]) => Promise<number>;
 
@@ -75,6 +76,8 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'update done': updateDone,
   'jira report': (argv: string[]) => jiraReport(argv),
   'jira check': (argv: string[]) => jiraCheck(argv),
+  'ci wait': (argv: string[]) => ciWaitCmd(argv),
+  'ci results': (argv: string[]) => ciResultsCmd(argv),
 };
 
 export async function main(argv: string[]): Promise<number> {

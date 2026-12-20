@@ -13,7 +13,7 @@ export type CiState = 'green' | 'pending' | 'missing' | 'failed' | 'unknown';
 export interface CiCheck { name: string; result: CheckResult | 'missing'; conclusion: string; commit?: string; checkRunId?: number }
 export interface CiReport { state: CiState; checks: CiCheck[] }
 /** A required check: a name, or a name that only one app's check runs may satisfy. */
-export type RequiredCheck = string | { name: string; app?: number };
+export type RequiredCheck = string | { name: string; app?: number | undefined };
 export const CI_FIX_ROUNDS = 2;
 
 const PASS_CONCLUSIONS = new Set(['success', 'neutral', 'skipped']);
