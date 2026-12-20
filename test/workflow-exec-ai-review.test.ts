@@ -293,6 +293,44 @@ exec "${join(bin, 'gh-stub')}" "$@"
       expect(readFileSync(other.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_SKIP=1');
     });
 
+    describe('client CI together with the AI review', () => {
+      const wfAiCi = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true }, ci: { enabled: true } }), getAdapter('claude-code'))) as Obj;
+      const BUILDER = 'printf "%s\\n" "$2" | grep -o "Stage: [a-z-]*" >> "$LOG"; if [ -f factory-work/ci-results.md ]; then echo "SAW-CI-RESULTS" >> "$LOG"; fi; ' +
+        'echo "agent-env FACTORY_STAGE=$FACTORY_STAGE" >> "$LOG"; cat "$FIXTURE"';
+
+      it('(CI1) a ci-fix round with the AI reviewer on: the builder runs once with ci-results.md, no review replies, no no-op mark, then the stage is the ci stage again', () => {
+        const s = scenario('ai-ci-fix', 'fake', BUILDER, { STUB_PR: '42', STAGES: 'ci-fix,await-ci', FACTORY_CI: '1' }, { preBranch: true, wf: wfAiCi });
+        expect(s.run('run')).toBe(0);
+        const log = logOf(s);
+        expect(log).toContain('cli ci results');
+        expect(log.match(/SAW-CI-RESULTS/g)).toHaveLength(1);
+        expect(log.match(/^agent-env /gm)).toHaveLength(1);
+        // It is not a review round: no replies are posted, no no-op is marked, no review is recorded.
+        expect(log).not.toContain('cli review replies');
+        expect(log).not.toContain('cli review fix-noop');
+        expect(log).not.toContain('cli review record');
+        // The round is claimed with a trusted commit before the builder started.
+        expect(sh(s.work, `git --git-dir="${s.origin}" log --format=%B factory/issue-1`)).toMatch(/^Factory-Ci-Fix: [0-9a-f]{64}$/m);
+        expect(log.indexOf('cli ci results')).toBeLessThan(log.indexOf('SAW-CI-RESULTS'));
+        // After the round the next stage is computed again (a person's fix settings are reset, so await-ci is a plain wait).
+        expect(log.lastIndexOf('cli next-stage')).toBeGreaterThan(log.indexOf('SAW-CI-RESULTS'));
+        expect(log).toMatch(/cli gate .* --kind ci /);
+      });
+
+      it("(CI2) a person's /factory fix at await-ci gives the builder ci-results.md as well", () => {
+        // A branch whose tip carries the Factory-Verified-Code trailer of its own CODE SIG: the checks of that commit count.
+        const setup = 'git switch -q -c factory/issue-1 && echo legit > legit.txt && git add legit.txt && git commit -qm legit && ' +
+          'S="$(git ls-tree -r -z HEAD | sha256sum | cut -c1-64)" && git commit -q --amend -m "legit" -m "Factory-Verified-Code: $S" && ' +
+          'git push -q origin factory/issue-1 && git switch -q main && git branch -q -D factory/issue-1';
+        const s = scenario('ci-person-fix', 'fake', BUILDER, { STUB_PR: '42', STAGES: 'await-ci,await-ci', CMD_PENDING: 'fix 78', FACTORY_CI: '1' }, { setup, wf: wfAiCi });
+        expect(s.run('run')).toBe(0);
+        const log = logOf(s);
+        expect(log).toMatch(/cli ci results --repo o\/r --commits [0-9a-f]{40} --out /);
+        expect(log).toContain('SAW-CI-RESULTS');
+        expect(log).toContain('Stage: ai-fix');
+      });
+    });
+
     describe('local runs (factory:local)', () => {
       /** gh reports the label factory:local on the change: the run job's loop is in local mode (no agent). */
       const labelLocal = (s: Scn): void => {

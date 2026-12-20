@@ -48,6 +48,8 @@ else if (a[0] === 'command' && a[1] === 'pending' && process.env.CMD_PENDING && 
   else writeFileSync(d + '/feedback.md', 'UNTRUSTED FEEDBACK\\nmake it smaller\\n');
   console.log(process.env.CMD_PENDING);
 }
+else if (a[0] === 'validate-config' && a.includes('--ci-wait-minutes')) console.log('1');
+else if (a[0] === 'ci' && a[1] === 'results') { writeFileSync(flag('--out') + '/ci-results.md', 'UNTRUSTED CI RESULTS\\nbuild: failure\\n'); console.log(process.env.CI_NOW ?? 'failed'); }
 else if (a[0] === 'validate-config') console.log(a.includes('--baseline-tests') ? (process.env.BASELINE ?? 'false') : 'ok');
 else if (a[0] === 'ticket' && a[1] === 'snapshot' && !existsSync(flag('--from'))) process.exit(1);
 else if (a[0] === 'ticket' && a[1] === 'snapshot') writeFileSync('factory-evidence/' + flag('--change') + '/ticket.md', 'snapshot ' + flag('--sig') + '\\n');

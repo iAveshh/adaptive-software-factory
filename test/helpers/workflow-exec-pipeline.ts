@@ -194,7 +194,8 @@ const fs = require('fs'), cp = require('child_process');
 const a = process.argv.slice(2), k = a.join(' ');
 const S = JSON.parse(fs.readFileSync(process.env.GHSTATE, 'utf8'));
 fs.appendFileSync(process.env.LOG, 'gh ' + k + '\\n');
-const save = () => fs.writeFileSync(process.env.GHSTATE, JSON.stringify(S, null, 1));
+// Atomic: the checks of several commits are read in parallel, and a reader must never see a half-written file.
+const save = () => { const t = process.env.GHSTATE + '.' + process.pid; fs.writeFileSync(t, JSON.stringify(S, null, 1)); fs.renameSync(t, process.env.GHSTATE); };
 const out = (x) => { process.stdout.write(typeof x === 'string' ? x : JSON.stringify(x)); process.exit(0); };
 const flag = (n) => a[a.indexOf(n) + 1];
 if (k === 'auth setup-git') process.exit(0);
@@ -253,6 +254,41 @@ if (a[0] === 'pr' && a[1] === 'edit' && k.includes('--remove-label')) {
   save(); process.exit(0);
 }
 if (a[0] === 'pr' && a[1] === 'edit') process.exit(0);
+// The client's CI (test/workflow-exec-pipeline-ci.test.ts). S.checks maps a commit sha, the word tip, or code:<sig> (every
+// commit with that CODE SIG) to entries { kind: run|status, id, name, status, conclusion, state, at, output }; S.annotations
+// maps a check run id to annotations; S.required is the branch's required names (null: the rules cannot be read);
+// S.checkFlip: after that many reads of check runs, the entries still pending turn into success.
+const tipSha = () => cp.execFileSync('git', ['--git-dir=' + process.env.ORIGIN_PATH, 'rev-parse', '-q', '--verify', 'refs/heads/factory/issue-1'], { encoding: 'utf8' }).trim();
+const sigOf = (sha) => {
+  const re = process.env.CODESIG_RE.replace("$(printf '\\\\t')", '\\t');
+  return cp.execSync('git --git-dir="$ORIGIN_PATH" ls-tree -r -z ' + sha + ' | { grep -z -v -E "$RE" || true; } | sha256sum | cut -c1-64', { encoding: 'utf8', env: { ...process.env, RE: re }, shell: '/bin/bash' }).trim();
+};
+// code:first = the code whose checks were read first (the verified code), code:other = any other code.
+const cks = (sha) => {
+  const out = [...((S.checks || {})[sha] || [])];
+  if (sha === tipSha()) out.push(...((S.checks || {}).tip || []));
+  const keys = Object.keys(S.checks || {}).filter((k) => k.startsWith('code:'));
+  if (keys.length > 0) {
+    const sig = sigOf(sha);
+    if (S.firstSig === undefined) { S.firstSig = sig; save(); }
+    for (const k of keys) if (k.slice(5) === sig || (k === 'code:first' && sig === S.firstSig) || (k === 'code:other' && sig !== S.firstSig)) out.push(...S.checks[k]);
+  }
+  return out;
+};
+if (a[0] === 'api' && /^repos\\/o\\/r\\/commits\\/[0-9a-f]{40}\\/check-runs/.test(a[1])) {
+  // The reads that count for checkFlip are those of the tip's check runs.
+  if (a[1].split('/')[4] === tipSha()) { S.checkReads = (S.checkReads || 0) + 1; save(); }
+  const flip = S.checkFlip !== undefined && (S.checkReads || 0) > S.checkFlip;
+  const runs = cks(a[1].split('/')[4]).filter((e) => e.kind === 'run').map((e, i) => {
+    const pending = (e.status || 'completed') !== 'completed' && !flip;
+    return { id: e.id ?? 100 + i, name: e.name, status: pending ? e.status : 'completed', conclusion: pending ? null : (e.status && e.status !== 'completed' ? 'success' : e.conclusion), started_at: e.at, completed_at: e.at, app: { id: e.app ?? 15368 }, output: e.output || {} };
+  });
+  out([{ total_count: runs.length, check_runs: runs }]);
+}
+if (a[0] === 'api' && /^repos\\/o\\/r\\/commits\\/[0-9a-f]{40}\\/status/.test(a[1])) out({ statuses: cks(a[1].split('/')[4]).filter((e) => e.kind === 'status').map((e) => ({ context: e.name, state: e.state, updated_at: e.at, description: e.description })) });
+if (a[0] === 'api' && /^repos\\/o\\/r\\/check-runs\\/\\d+\\/annotations/.test(a[1])) out((S.annotations || {})[a[1].split('/')[4]] || []);
+if (a[0] === 'api' && /^repos\\/o\\/r\\/rules\\/branches\\//.test(a[1])) { if (S.required === null) process.exit(1); out([[{ type: 'required_status_checks', parameters: { required_status_checks: (S.required || []).map((context) => ({ context })) } }]]); }
+if (a[0] === 'api' && /^repos\\/o\\/r\\/branches\\/[^/]+\\/protection$/.test(a[1])) { process.stdout.write('gh: Branch not protected (HTTP 404)'); process.exit(1); }
 process.stderr.write('stub gh: unexpected ' + k + '\\n'); process.exit(9);
 `;
 
@@ -351,6 +387,19 @@ case "$FACTORY_STAGE" in
     fi
     if [ -n "\${AGENT_BREAK_TESTS:-}" ]; then touch FAIL_TESTS && git add FAIL_TESTS && git commit -qm "chore: break" && git push -q origin HEAD; fi
     ;;
+  ai-fix)
+    # A CI fix round (or a person's fix): keeps a copy of what it was given, and changes the code when asked to.
+    n="$(ls "$LOG".aifix-* 2> /dev/null | wc -l)"
+    if [ -f factory-work/ci-results.md ]; then cp factory-work/ci-results.md "$LOG.ciresults-$n"; fi
+    echo "$n" > "$LOG.aifix-$n"
+    if [ -n "\${AGENT_FIX_CODE:-}" ]; then
+      echo "module.exports = 10 + $n;" > src/feature.js
+      npm test > /dev/null
+      git add src/feature.js
+      git commit -qm "fix: failed checks ($n)"
+      git push -q origin HEAD
+    fi
+    ;;
   deploy)
     $F checkpoint record --change "$ID" --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null
     if [ -n "\${AGENT_CHANGE_CODE:-}" ]; then echo "module.exports = 2;" > src/feature.js && git commit -qam "sneak" && git push -q origin HEAD; fi
@@ -399,7 +448,7 @@ interface Pipe {
   /** CODE SIG of a commit on origin: sha256 of its ls-tree -r -z records outside factory-evidence/. */
   codeSig: (commit: string) => string;
   /** A human clones factory/issue-1, runs `edit`, commits everything and pushes; forge adds a matching Factory-Verified-Code trailer. */
-  human: (edit: string, opts?: { forge?: boolean }) => void;
+  human: (edit: string, opts?: { forge?: boolean; empty?: boolean }) => void;
   /** A PR review on the given commit (default: the current remote tip); commit null omits commit_id. */
   review: (login: string, state: string, commit?: string | null) => void;
 }
@@ -459,7 +508,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  */
 const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)$`;
 
-function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; environments?: string } = {}): Pipe {
+function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; environments?: string; ci?: { requiredChecks?: string[]; waitMinutes?: number } } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -483,7 +532,9 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   const yaml3 = opts.redBase ? yaml2.replace('baselineTests: false', 'baselineTests: true') : yaml2;
   // environments: a YAML block for the local resources; the Postgres image entry it needs is added to thirdParty (the list is last).
   const yaml4 = opts.environments === undefined ? yaml3 : `${yaml3}  - name: image:postgres\n    version: sha256:${'a'.repeat(64)}\n    license: PostgreSQL\n    reviewedAt: "${today()}"\n    source: https://hub.docker.com/_/postgres\n${opts.environments}`;
-  writeFileSync(join(seed, 'factory.yaml'), opts.redactProbe ? yaml4.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml4);
+  // ci: the client's CI block (the last top-level key, after the thirdParty list).
+  const yaml5 = opts.ci === undefined ? yaml4 : `${yaml4}ci:\n  enabled: true\n${opts.ci.requiredChecks === undefined ? '' : `  requiredChecks: [${opts.ci.requiredChecks.join(', ')}]\n`}  waitMinutes: ${opts.ci.waitMinutes ?? 10}\n`;
+  writeFileSync(join(seed, 'factory.yaml'), opts.redactProbe ? yaml5.replace('testCommand: npm test', 'testCommand: sh probe.sh') : yaml5);
   // A default branch whose tests already fail (the committed FAIL_TESTS); the build removes it (AGENT_FIX_BASE).
   if (opts.redBase) writeFileSync(join(seed, 'FAIL_TESTS'), '');
   if (opts.redactProbe) {
@@ -554,7 +605,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
       const h = join(dir, `human${p.n}`);
       sh(dir, `git clone -q -b factory/issue-1 "${origin}" "${h}"`);
       const forge = o.forge ? `S="$(git ls-tree -r -z "$(git write-tree)" | { grep -z -v -E "${RECORD_RE}" || true; } | sha256sum | cut -c1-64)" && M="$(printf 'after verify\\n\\nFactory-Verified-Code: %s' "$S")"` : 'M="after verify"';
-      sh(h, `git config user.email h@h && git config user.name human && ${edit} && git add -A -f . && ${forge} && git commit -qm "$M" && git push -q origin HEAD`);
+      sh(h, `git config user.email h@h && git config user.name human && ${edit} && git add -A -f . && ${forge} && git commit -q ${o.empty ? '--allow-empty ' : ''}-m "$M" && git push -q origin HEAD`);
     },
     review: (login, state, commit) => {
       const c = commit === undefined ? p.tip() : commit;
@@ -576,7 +627,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         ...process.env,
         // ubin: a user-writable directory ahead of everything else on the job PATH (like ~/.local/bin).
         PATH: `${ubin}:${bin}:${process.env['PATH']}`,
-        GH_STUB: join(bin, 'gh'),
+        GH_STUB: join(bin, 'gh'), CODESIG_RE: RECORD_RE,
         LOG: log, GHSTATE: state, ORIGIN_PATH: origin, FIXTURE: resolve('test/fixtures/claude-run.json'), ERROR_FIXTURE: resolve('test/fixtures/claude-run-real-error.json'), AGENT_FILE: 'src/feature.js',
         TMPDIR: systemTmp, RUNNER_TEMP: rt, GITHUB_REPOSITORY: 'o/r', GITHUB_SERVER_URL: 'https://x', GITHUB_RUN_ID: String(p.n),
         GH_TOKEN: 'ghs_jobtoken0123456789abcdef', ANTHROPIC_API_KEY: 'sk-ant-apikey0123456789', DEPLOY_TOKEN: 'dep-secret-value',
@@ -620,7 +671,7 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
         for (const [k, v] of Object.entries((step['env'] ?? {}) as Record<string, string>)) {
           const m = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/.exec(String(v));
           if (m) cur[k] = outputs[m[1]!]?.[m[2]!] ?? '';
-          if (k === 'FACTORY_JOB_ENVIRONMENT' || k === 'FACTORY_SIGN_IN' || k === 'FACTORY_COMMANDS') cur[k] = String(v);
+          if (k === 'FACTORY_JOB_ENVIRONMENT' || k === 'FACTORY_SIGN_IN' || k === 'FACTORY_COMMANDS' || k === 'FACTORY_CI') cur[k] = String(v);
           // The local resources' variables are literal text in the step's env, with the list of their names.
           if (k === 'FACTORY_ENV_NAMES' || String((step['env'] ?? {})['FACTORY_ENV_NAMES'] ?? '').split(' ').includes(k)) cur[k] = String(v);
           if (v === '${{ needs.gate.outputs.change }}') cur[k] = p.gateChange;
