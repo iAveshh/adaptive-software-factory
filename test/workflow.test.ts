@@ -1578,6 +1578,89 @@ describe('AI review in the workflow', () => {
     expect(check).toBeLessThan(run.indexOf('if persist_evidence "$stage" "${PRE_REMOTE_TIP:-$BASE_SHA}"'));
   });
 
+  describe('second look (aiReview.secondLook)', () => {
+    const FULLSL = { stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci', formatCommand: 'npm run fmt' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] } };
+    const SL = ai(FULLSL, { enabled: true, secondLook: { enabled: true } });
+    const runScript = (c: FactoryConfig, a: HarnessAdapter = adapter): string => runOf(parse(renderWorkflow(c, a, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    const localScript = (c: FactoryConfig): string => runScript(c);
+
+    it('second look on: the run script has the second run inside the reviewer bracket', () => {
+      const run = runScript(SL);
+      for (const s of ['second_look() {', 'tcli review second-look --change "$ID" --findings "$RD/findings.json"', 'tcli harness-args --stage second-look --harness claude-code',
+        'setsid timeout -k 30 600 env -u GH_TOKEN -u GITHUB_TOKEN -u FACTORY_REVIEW_LOG GIT_CONFIG_GLOBAL=/dev/null', 'if [ -n "$SL_FROZEN" ]; then return 0; fi',
+        '${SL_OUT:+--second-look "$SL_OUT"}', 'Run the $skill skill', 'Second look: check the findings in factory-work/review/second-look-input.json',
+        'mapfile -d \'\' -t cmd < "$RD/second-look-argv" || return 0', '[ "${#cmd[@]}" -gt 0 ] || { echo "::warning::the second look was not run: no command"; return 0; }']) expect(run, s).toContain(s);
+      const fn = run.indexOf('run_harness() {');
+      const kill = run.indexOf('  kill_session "$pid" || viol=1\n', fn);
+      const call = run.indexOf('second_look || viol=1', fn);
+      const take = run.indexOf('review_take "$stage" || viol=1', fn);
+      const close = run.indexOf('  work_close || viol=1', fn);
+      expect(kill).toBeGreaterThan(fn);
+      expect(call).toBeGreaterThan(kill);
+      expect(take).toBeGreaterThan(call);
+      expect(close).toBeGreaterThan(take);
+      // Only after a reviewer run that ended with exit 0, was contained, and whose output passed the output check.
+      const line = run.slice(run.lastIndexOf('\n', call) + 1, run.indexOf('\n', call));
+      expect(line.startsWith('  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e \'')).toBe(true);
+      expect(line.endsWith('\' "$result" 2> /dev/null; then second_look || viol=1; fi')).toBe(true);
+    });
+    it('second look on: its three variables are reset in the RD block of every ai-review and ai-fix run, before review_open', () => {
+      const run = runScript(SL);
+      const fn = run.indexOf('run_harness() {');
+      const rd = run.indexOf('    RD="$RUNS/review-$ITER"\n', fn);
+      const open = run.indexOf('review_open || return 1', fn);
+      expect(rd).toBeGreaterThan(fn);
+      expect(open).toBeGreaterThan(rd);
+      for (const v of ['SL_FROZEN=""', 'SL_OUT=""', 'SL_RESULT=""']) {
+        const at = run.indexOf(`    ${v}\n`, rd);
+        expect(at, v).toBeGreaterThan(rd);
+        expect(at, v).toBeLessThan(open);
+      }
+    });
+    it('second look on: its cost is recorded by run_harness after the tamper check, never inside second_look', () => {
+      const run = runScript(SL);
+      const fn = run.indexOf('run_harness() {');
+      const check = run.indexOf('review_check || viol=1', fn);
+      const own = run.indexOf('if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then', fn);
+      const second = run.indexOf('  if [ -n "$SL_RESULT" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n', fn);
+      const viol = run.indexOf('rewind_unpersisted "the agent run could not be contained"', fn);
+      expect(check).toBeGreaterThan(fn);
+      expect(own).toBeGreaterThan(check);
+      expect(second).toBeGreaterThan(own);
+      expect(viol).toBeGreaterThan(second);
+      const start = run.indexOf('second_look() {');
+      const body = run.slice(start, run.indexOf('\n}\n', start));
+      expect(body).not.toContain('cost record');
+      expect(body).toContain('  SL_RESULT="$sl"\n  kill_session "$pid" || return 1');
+    });
+    it('second look on: a local round passes its findings file as the verdict file', () => {
+      expect(localScript(SL)).toContain('SL_OUT="$RD/findings.json"');
+      expect(localScript(ai())).not.toContain('SL_OUT');
+    });
+    it('second look off: no trace of it in the render, and a level setting changes no byte', () => {
+      for (const s of ['second_look', 'SL_FROZEN', 'SL_OUT', 'SL_RESULT', 'second-look']) expect(text, s).not.toContain(s);
+      const cp = { agents: undefined, harness: 'copilot', harnessVersion: '1.2.3' };
+      for (const [a, extra] of [[adapter, {}], [getAdapter('copilot'), cp]] as const) {
+        const lv = ai({ ...FULLSL, ...extra }, { enabled: true, level: 'max', levels: { max: { model: 'claude-opus-5-5' } } });
+        expect(renderWorkflow(lv, a), a.id).toBe(renderWorkflow(ai({ ...FULLSL, ...extra }), a));
+      }
+    });
+    it('second look on, with e2e and the format step: under 460,000 bytes, and every script parses', () => {
+      for (const a of [adapter, getAdapter('copilot')]) {
+        const c = ai({ ...FULLSL, ...(a === adapter ? {} : { agents: undefined, harness: 'copilot', harnessVersion: '1.2.3' }) },
+          { enabled: true, secondLook: { enabled: true }, e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } });
+        const yaml = renderWorkflow(c, a);
+        const size = Buffer.byteLength(yaml);
+        console.log(`second look on, ${a.id}: ${size} bytes`);
+        expect(size).toBeLessThanOrEqual(460_000);
+        for (const [job, j] of Object.entries((parse(yaml) as Obj)['jobs'] as Obj))
+          for (const s of (j.steps as Obj[]).filter((x) => typeof x['run'] === 'string')) {
+            expect(() => execFileSync('bash', ['-n'], { input: s['run'] as string, stdio: ['pipe', 'pipe', 'pipe'] }), `${job}: ${s['name']}`).not.toThrow();
+          }
+      }
+    });
+  });
+
   it('on: the review diff keeps paths unquoted; ai-review-posted.json is a CI-only record', () => {
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('fgit -c core.quotePath=false diff --no-color');

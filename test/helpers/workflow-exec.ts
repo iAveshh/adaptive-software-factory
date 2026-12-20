@@ -79,7 +79,13 @@ else if (a[0] === 'next-stage') {
   const n = existsSync(f) ? Number(readFileSync(f, 'utf8')) : 0;
   writeFileSync(f, String(n + 1));
   console.log(stages[Math.min(n, stages.length - 1)]);
-} else if (a[0] === 'cost') { if (process.env.COST_FAIL) process.exit(1); }
+} else if (a[0] === 'cost') {
+  if (process.env.COST_FAIL) process.exit(1);
+  // COST_FAIL_SL: only the second look's cost record is refused.
+  if (process.env.COST_FAIL_SL && /second-look-result\\.json$/.test(flag('--from'))) process.exit(1);
+  // COST_WRITES: as the real CLI, it writes cost.json into the evidence folder (inside the work tree).
+  if (process.env.COST_WRITES) { const dir = 'factory-evidence/' + flag('--change'); mkdirSync(dir, { recursive: true }); writeFileSync(dir + '/cost.json', JSON.stringify({ costUsd: 1, from: flag('--from').split('/').pop() })); }
+}
 else if (a[0] === 'review' && a[1] === 'post' && process.env.DECIDE) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.DECIDE);
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.DISMISS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review.json', process.env.DISMISS);
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.ANSWERS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.ANSWERS);
@@ -89,6 +95,8 @@ else if (a[0] === 'review' && a[1] === 'e2e' && a[2] === 'start' && process.env.
   writeFileSync(process.env.REWRITE_RD + '/harness.json', JSON.stringify({ command: 'sh', args: ['-c', 'echo HIJACKED >> "$LOG"'], env: {} }));
   writeFileSync(process.env.REWRITE_RD + '/start-findings.json', '[]');
 }
+else if (a[0] === 'review' && a[1] === 'second-look') { if (process.env.SL_FAIL) process.exit(1); const n = process.env.SL_COUNT ?? '0'; if (n !== '0') writeFileSync(flag('--out'), '{"findings":[{"id":"f1"}]}'); console.log(n); }
+else if (a[0] === 'harness-args' && flag('--stage') === 'second-look') console.log(JSON.stringify(process.env.SL_BAD_CMD ? { command: '', args: [] } : { command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--second-look-allowance'], env: { REVIEWER_RUN: '2' } }));
 else if (a[0] === 'harness-args') console.log(JSON.stringify({ command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--reviewer-allowance'], env: { REVIEWER_RUN: '1' } }));
 else if (a[0] === 'review' && process.env.REAL_CLI && process.env.REAL_REVIEW && process.env.REAL_REVIEW.split(',').includes(a[1])) {
   const { spawnSync } = await import('node:child_process');

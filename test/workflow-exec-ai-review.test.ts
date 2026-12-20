@@ -1,6 +1,6 @@
 // Part of the former workflow-exec.test.ts, split so vitest can run the parts in parallel. Shared set-up: helpers/workflow-exec.ts.
 import { describe, expect, it } from 'vitest';
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { factoryConfigSchema } from '../src/config/schema.js';
@@ -16,6 +16,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
   describe('AI review', () => {
     const aiConfig = factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true } });
     const wfAi = parse(renderWorkflow(aiConfig, getAdapter('claude-code'))) as Obj;
+    const wfSl = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, secondLook: { enabled: true } } }), getAdapter('claude-code'))) as Obj;
     /** The stub reviewer: the reviewer command (from harness-args) writes findings; anything else is the plain stub. */
     const REVIEWER = 'echo "agent $REVIEWER_RUN $1 last=${@: -1}" >> "$LOG"; printf "%s\\n" "$2" | grep -o "Stage: [a-z-]*" >> "$LOG"; mkdir -p factory-work/review; ' +
       'echo \'{"findings":[{"id":"f1","severity":"high","file":"legit.txt","title":"t","body":"b"}]}\' > factory-work/review/findings.json; ' +
@@ -573,6 +574,121 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const bad = scenario('ai-dispatch-bad', 'fake', REVIEWER, { STAGES: 'await-decision', EVENT_NAME: 'workflow_dispatch', DISPATCH_CHANGE: '../x', ISSUE_NUMBER: '' }, { preBranch: true, wf: wfAi });
       expect(bad.run('run')).toBe(0);
       expect(readFileSync(bad.env['GITHUB_ENV']!, 'utf8')).toContain('FACTORY_SKIP=1');
+    });
+
+    /** The second run (REVIEWER_RUN=2): logs what it was given, overwrites the reviewer's findings, writes its verdicts. */
+    const SECOND = (extra = ''): string => 'if [ "${REVIEWER_RUN:-}" = 2 ]; then echo "agent 2 last=${@: -1}" >> "$LOG"; printf "%s\\n" "$2" | grep -o "Run the factory-second-look skill" >> "$LOG"; ' +
+      'printf "%s\\n" "$2" | grep -o "Second look: check the findings" >> "$LOG"; if [ -f factory-work/review/second-look-input.json ]; then echo "input present" >> "$LOG"; fi; ' +
+      'mkdir -p factory-work/review/data; echo \'{"verdicts":[{"id":"f1","verdict":"rejected","reason":"r"}]}\' > factory-work/review/data/second-look.json; ' +
+      'echo \'{"findings":[]}\' > factory-work/review/findings.json; ' + extra + 'cat "$FIXTURE"; exit 0; fi; ';
+    /** The reviewer's own screenshot, written before REVIEWER runs. */
+    const SHOT = 'mkdir -p factory-work/e2e; printf PNG1 > factory-work/e2e/review-e2e-1.png; ';
+    const recordLine = (log: string): string => log.slice(log.indexOf('cli review record --change issue-1')).split('\n')[0]!;
+    const slCost = /cli cost record --change issue-1 --from \S+\/factory-runs\/review-1\/second-look-result\.json/;
+    const slScenario = (name: string, agent: string, env: Record<string, string> = {}) =>
+      scenario(name, 'fake', agent, { STUB_PR: '42', STAGES: 'ai-review,await-decision', ...env }, { preBranch: true, wf: wfSl });
+
+    it('(SL1) the second look runs after the reviewer, inside the bracket; its verdict file reaches review record; the reviewer\'s findings and screenshots are final', () => {
+      const s = slScenario('sl-run', SECOND('printf OTHER > factory-work/e2e/review-e2e-1.png; printf NEW > factory-work/e2e/review-e2e-2.png; ') + SHOT + REVIEWER, { SL_COUNT: '1' });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      const at = (t: string): number => log.indexOf(t);
+      const order = ['agent 1 -p last=--reviewer-allowance', 'cli review second-look --change issue-1', 'cli harness-args --stage second-look --harness claude-code', 'agent 2 last=--second-look-allowance', 'cli review record --change issue-1'];
+      for (const [i, t] of order.entries()) { expect(at(t), t).toBeGreaterThan(-1); if (i > 0) expect(at(t), t).toBeGreaterThan(at(order[i - 1]!)); }
+      for (const t of ['Run the factory-second-look skill', 'Second look: check the findings', 'input present']) expect(log).toContain(t);
+      expect(recordLine(log)).toMatch(/--second-look \S+\/factory-runs\/review-1\/second-look\.json/);
+      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+      expect(readFileSync(join(s.rt, 'factory-runs/review-1/second-look.json'), 'utf8')).toContain('"rejected"');
+      // The second run overwrote the reviewer's screenshot and added one: what was taken before it is unchanged.
+      expect(readdirSync(join(s.rt, 'factory-runs/review-1/shots'))).toEqual(['review-e2e-1.png']);
+      expect(readFileSync(join(s.rt, 'factory-runs/review-1/shots/review-e2e-1.png'), 'utf8')).toBe('PNG1');
+      // Its cost is recorded once, after the reviewer's own and before the round is recorded.
+      expect(log.split('second-look-result.json').length - 1).toBe(1);
+      expect(log.search(slCost)).toBeGreaterThan(log.search(/cli cost record --change issue-1 --from \S+\/run-\d+-ai-review\.json/));
+      expect(log.search(slCost)).toBeLessThan(at('cli review record --change issue-1'));
+    });
+    it('(SL2) no candidate, or a CLI that cannot make the list: no second run, no verdict file and no second cost record', () => {
+      for (const [name, env] of [['sl-none', {}], ['sl-cli', { SL_COUNT: '1', SL_FAIL: '1' }]] as const) {
+        const s = slScenario(name, SECOND() + REVIEWER, env);
+        expect(s.run('run')).toBe(0);
+        const log = logOf(s);
+        expect(log).not.toContain('agent 2');
+        expect(log).not.toContain('--stage second-look');
+        expect(log).not.toMatch(slCost);
+        expect(recordLine(log)).not.toContain('--second-look');
+      }
+    });
+    it('(SL3) a second look that fails does not fail the round: every finding stands, and its cost is still recorded (Review Focus 6)', () => {
+      const s = slScenario('sl-fail', 'if [ "${REVIEWER_RUN:-}" = 2 ]; then echo \'{"findings":[]}\' > factory-work/review/findings.json; exit 3; fi; ' + REVIEWER, { SL_COUNT: '1' });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(recordLine(log)).not.toContain('--second-look');
+      expect(recordLine(log)).toMatch(/--findings \S+\/factory-runs\/review-1\/findings\.json/);
+      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+      expect(log).toMatch(slCost);
+      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toContain('factory: evidence for issue-1 (ai-review)');
+    });
+    it('(SL4) a second look that changes a file outside factory-work/ is undone; the round is the one tamper finding (Review Focus 3)', () => {
+      const s = slScenario('sl-tamper', SECOND('echo evil >> legit.txt; ') + REVIEWER, { SL_COUNT: '1' });
+      expect(s.run('run')).toBe(0);
+      expect(readFileSync(join(s.work, 'legit.txt'), 'utf8')).toBe('legit\n');
+      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('the reviewer changed files outside factory-work/');
+      expect(recordLine(logOf(s))).not.toContain('--second-look');
+    });
+    it('(SL5) an ai-fix run after a review in the same job still has its replies taken, and the second look\'s cost is not recorded again', () => {
+      const agent = 'if [ -z "${REVIEWER_RUN:-}" ]; then mkdir -p factory-work/review; echo \'{"l1":"kept"}\' > factory-work/review/replies.json; cat "$FIXTURE"; exit 0; fi; ' + SECOND() + REVIEWER;
+      const s = slScenario('sl-then-fix', agent, { SL_COUNT: '1', STAGES: 'ai-review,ai-fix,await-decision' });
+      expect(s.run('run')).toBe(0);
+      expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/factory-runs\/review-2\/replies\.json/);
+      expect(logOf(s).split('second-look-result.json').length - 1).toBe(1);
+    });
+    it('(SL6) a second look that exits 0 but writes no verdict file: a warning, every finding stands', () => {
+      const s = slScenario('sl-no-file', 'if [ "${REVIEWER_RUN:-}" = 2 ]; then echo "agent 2 ran" >> "$LOG"; cat "$FIXTURE"; exit 0; fi; ' + REVIEWER, { SL_COUNT: '1' });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log).toContain('agent 2 ran');
+      expect(recordLine(log)).not.toContain('--second-look');
+      expect(existsSync(join(s.rt, 'factory-runs/review-1/second-look.json'))).toBe(false);
+      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+      expect(log).toMatch(slCost);
+    });
+    it('(SL7) a cost record that writes into factory-evidence/ is no tampering: the round keeps its findings and its verdicts (Review Focus 7)', () => {
+      const s = slScenario('sl-cost-writes', SECOND() + REVIEWER, { SL_COUNT: '1', COST_WRITES: '1' });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      const findings = readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8');
+      expect(findings).not.toContain('the reviewer changed files outside factory-work/');
+      expect(findings).toContain('"f1"');
+      expect(recordLine(log)).toMatch(/--second-look \S+\/factory-runs\/review-1\/second-look\.json/);
+      expect(log).toMatch(slCost);
+    });
+    it('(SL8) a refused cost record of the second look is a warning: the round is still recorded, with its verdicts (Review Focus 6)', () => {
+      const s = slScenario('sl-cost-fail', SECOND() + REVIEWER, { SL_COUNT: '1', COST_FAIL_SL: '1' });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log).toMatch(slCost);
+      expect(recordLine(log)).toMatch(/--second-look \S+\/factory-runs\/review-1\/second-look\.json/);
+      expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toContain('factory: evidence for issue-1 (ai-review)');
+    });
+    it('(SL9) a reviewer whose output does not pass the output check gets no second look', () => {
+      const broken = 'if [ "${REVIEWER_RUN:-}" = 1 ]; then mkdir -p factory-work/review; echo \'{"findings":[{"id":"f1","severity":"high","file":"legit.txt","title":"t","body":"b"}]}\' > factory-work/review/findings.json; ' +
+        'echo \'{"type":"result","is_error":true}\'; exit 0; fi; ';
+      const s = slScenario('sl-reviewer-bad', broken + SECOND() + REVIEWER, { SL_COUNT: '1' });
+      s.run('run');
+      const log = logOf(s);
+      expect(log).not.toContain('cli review second-look');
+      expect(log).not.toContain('agent 2');
+      expect(log).not.toMatch(slCost);
+    });
+    it('(SL10) a second-look command that cannot be used: a warning, no second run, the round is recorded', () => {
+      const s = slScenario('sl-no-cmd', SECOND() + REVIEWER, { SL_COUNT: '1', SL_BAD_CMD: '1' });
+      expect(s.run('run')).toBe(0);
+      const log = logOf(s);
+      expect(log).toContain('cli harness-args --stage second-look');
+      expect(log).not.toContain('agent 2');
+      expect(log).not.toMatch(slCost);
+      expect(recordLine(log)).not.toContain('--second-look');
+      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
     });
   });
 });

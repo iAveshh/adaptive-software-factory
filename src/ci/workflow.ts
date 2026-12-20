@@ -92,7 +92,7 @@ function aiRender(config: FactoryConfig): AiReviewRender | null {
   const r = config.aiReview;
   if (!r.enabled) return null;
   const harness = ciReviewerHarness(config) ?? 'claude-code';
-  return { harness, e2eStart: r.e2e?.start !== undefined, e2eCommand: r.e2e?.command !== undefined, ...(jiraTicketsKey(config) === undefined ? {} : { jiraStart: true }) };
+  return { harness, e2eStart: r.e2e?.start !== undefined, e2eCommand: r.e2e?.command !== undefined, ...(jiraTicketsKey(config) === undefined ? {} : { jiraStart: true }), ...(r.secondLook?.enabled === true ? { secondLook: true } : {}) };
 }
 const aiBrowser = (config: FactoryConfig): boolean => config.aiReview.enabled && config.aiReview.e2e?.use.includes('browser') === true;
 /** Where the review-tools step installs Playwright and its browser (outside the repository). */
