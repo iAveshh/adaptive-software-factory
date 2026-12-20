@@ -636,6 +636,8 @@ E2 is the expensive step and should be trialled with the cheapest real cloud the
 
 ## Decisions only the owner can make
 
+**Owner's answers so far (2026-12-20):** decisions 1 (packs), 5 (starter catalog), 16 (how the client's CI is started: a person's approval or the client's own app for now, trusted dispatch next) and 19 (needs by type plus owner profiles) approved as recommended, with the go-ahead to build E0, E1, E1b and C1. The rest are open.
+
 1. **The approach: packs with a fixed contract and a starter catalog (B).** Recommendation: yes. The alternative is PR 10's client-written scripts (A): less to build, but tagging, expiry, clean-up and sign-in are left to every client, and mistakes there are security bugs.
 2. **The agent never holds a cloud credential of its own and gets snapshots instead,** accepting that the `run` identity counts as agent-held once a person approves the sandbox stage. Recommendation: yes for version 1. A later option is a read-only tool server behind a credential-injecting proxy; that is an "ask first" change and its own design.
 3. **Sandbox approval.** Recommendation: required each time until the network-limits list for the `run` job is enforced; after that a client may switch to automatic for a sandbox-only account with no production data.
