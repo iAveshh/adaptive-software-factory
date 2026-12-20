@@ -70,6 +70,8 @@ function checkInput(name: string, key: string, spec: Pack['inputs'][string], val
     }
     if (spec.type === 'list') {
       if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) return problems.push(`${at} must be a list of text`), null;
+      const bad = spec.pattern === undefined ? undefined : (v as string[]).find((x) => !new RegExp(spec.pattern!).test(x));
+      if (bad !== undefined) return problems.push(`${at}: ${JSON.stringify(bad)} does not match ${spec.pattern}`), null;
       return v.join(',');
     }
     if (!isMap(v)) return problems.push(`${at} must be a map of text`), null;

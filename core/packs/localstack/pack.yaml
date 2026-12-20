@@ -1,0 +1,23 @@
+id: localstack
+version: 1.0.0
+levels: [local]
+units:
+  - name: main
+    image: localstack/localstack:4.14.0@sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a
+    start: service
+    ports: [4566]
+    env:
+      # The free edition sends usage events by default; a test stand-in has no reason to.
+      DISABLE_EVENTS: "1"
+    health: curl -f http://localhost:4566/_localstack/health
+inputs:
+  services:
+    type: list
+    pattern: "^[a-z0-9-]{1,30}$"
+    default: [s3]
+    env: SERVICES
+outputs:
+  endpoint: http://localhost:4566
+  region: us-east-1
+  access-key-id: test
+  secret-access-key: test

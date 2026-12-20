@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -85,5 +86,24 @@ describe('packs', () => {
     expect(() => load(PACK().replace('start: service', 'start: step'))).toThrow(/command/);
     expect(() => load(PACK().replace('ports: [8080]', 'ports: [8080]\n    health: \'sh -c "x"\''))).toThrow();
     expect(load(PACK())).toBeTruthy();
+  });
+
+  it('loads the emulator packs localstack and gcp-emulators', () => {
+    const ls = loadPack('core/packs/localstack');
+    expect(ls.id).toBe('localstack');
+    expect(ls.units).toHaveLength(1);
+    expect(ls.units[0]).toMatchObject({ start: 'service', ports: [4566] });
+    expect(ls.units[0]!.image).toMatch(/^localstack\/localstack:4\.14\.0@sha256:[0-9a-f]{64}$/);
+    expect(ls.inputs['services']).toMatchObject({ type: 'list', env: 'SERVICES' });
+    const gcp = loadPack('core/packs/gcp-emulators');
+    expect(gcp.units.map((u) => [u.name, u.start, u.when, u.ports])).toEqual([['pubsub', 'step', 'pubsub', [8085]], ['firestore', 'step', 'firestore', [8086]]]);
+    expect(gcp.units[0]!.command).toEqual(['gcloud', 'beta', 'emulators', 'pubsub', 'start', '--host-port=0.0.0.0:8085', '--project=factory-local']);
+  });
+  it('the localstack README says, first, that it is the last free Community release', () => {
+    const md = readFileSync('core/packs/localstack/README.md', 'utf8');
+    const first = md.split('\n\n')[1] ?? '';
+    expect(first).toMatch(/last free Community release/);
+    expect(first).toContain('2026-03-23');
+    expect(first).toMatch(/Moto/);
   });
 });

@@ -41,4 +41,23 @@ describe('resolveEnvironments', () => {
   it('configImages lists the images written in factory.yaml', () => {
     expect(configImages(env({ db: { local: { pack: 'container@1', image: `postgres:16.4@${D}`, port: 5432 } }, files: { local: { pack: 'azurite@1' } } }))).toEqual([`postgres:16.4@${D}`]);
   });
+
+  it('localstack: the services list becomes SERVICES and the endpoint variables', () => {
+    const r = resolveEnvironments(env({ aws: { local: { pack: 'localstack@1', services: ['s3', 'sqs'] } } }), src);
+    expect(r.services).toHaveLength(1);
+    expect(r.services[0]).toMatchObject({ id: 'fx-aws', ports: ['4566:4566'] });
+    expect(r.services[0]!.env['SERVICES']).toBe('s3,sqs');
+    expect(r.vars['FACTORY_AWS_ENDPOINT']).toBe('http://localhost:4566');
+    expect(r.vars['FACTORY_AWS_ACCESS_KEY_ID']).toBe('test');
+  });
+  it('gcp-emulators: a start step per listed service, no service container', () => {
+    const r = resolveEnvironments(env({ events: { local: { pack: 'gcp-emulators@1' } } }), src);
+    expect(r.services).toEqual([]);
+    expect(r.steps).toHaveLength(1);
+    expect(r.steps[0]).toMatchObject({ id: 'fx-events-pubsub', waitPort: 8085 });
+    expect(r.vars['FACTORY_EVENTS_PUBSUB_HOST']).toBe('localhost:8085');
+    const both = resolveEnvironments(env({ events: { local: { pack: 'gcp-emulators@1', services: ['pubsub', 'firestore'] } } }), src);
+    expect(both.steps.map((x) => [x.id, x.waitPort])).toEqual([['fx-events-firestore', 8086], ['fx-events-pubsub', 8085]]);
+    expect(() => resolveEnvironments(env({ events: { local: { pack: 'gcp-emulators@1', services: ['spanner'] } } }), src)).toThrow(/events: services/);
+  });
 });
