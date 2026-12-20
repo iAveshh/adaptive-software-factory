@@ -102,7 +102,7 @@ Use exactly one of `high`, `medium`, `low` or `decision`:
 
 - `high`: the change is wrong or unsafe: a failed acceptance criterion, a bug that breaks behaviour, a security hole, data loss.
 - `medium`: a real problem that should be fixed before merge: an unhandled edge case, a missing test for changed behaviour, a description that misstates the change.
-- `low`: a small improvement: naming, clarity, a minor gap. The builder may fix it or reply with a reason.
+- `low`: a small improvement: naming, clarity, a minor gap. The builder may fix it or reply with a reason. A reply with a reason closes it.
 - `decision` (hard rule): every open question of the spec, and every trade-off in privacy or security. A change that stores, logs or sends personal data (IP addresses, emails, names, identifiers), or weakens a security control, gets a `decision` on the trade-off unless the spec's own non-goals or `ai-review-decisions.json` settle it. Name what is stored, where it is stored, how long it is kept and who can read it. A decision never asks the builder to act. In general, a `decision` is a question that needs a person's judgement rather than a code fix. Use it when the spec and `factory.yaml` conflict; when the change alters an intended public API, a data format or user-visible behaviour in a way the spec does not settle; or for a security or privacy trade-off. State the question and the options in `body`. The builder never acts on an open decision: a person answers it on the pull request.
 
 ## Previous findings
@@ -113,7 +113,7 @@ When there is a previous round, list each previous finding that is still open, a
 
 - `fixed` only when the current code really fixes it (check the code, not the builder's word);
 - `open` when it is not fixed;
-- `accepted` only for a `low` the builder replied to in `ai-review-replies.json`, when you accept the reply's reason. Never mark a low accepted without a reply: the factory keeps it open anyway.
+- A `low` the builder answered in `ai-review-replies.json` is closed by the answer: the factory closes it before you run. Do not list it, and do not report the same problem again as a low. If it is a real defect that must be fixed before merge, raise a new finding of severity `medium` or `high` with a new `id` and say in its body why the answer does not hold. The status `accepted` is no longer needed.
 
 Do not list a finding that was already `fixed` or `accepted` in the previous round, unless it is a problem again (then `open`). The factory keeps the `file` and `title` it first recorded and never lowers a severity. On a `high` or `medium` in a file, `fixed` counts only when the code changed since the previous round. Leave out the findings the factory computes itself (`e2e-none-ran`, `findings-dropped`, `criteria-unverified`, `criteria-unmet`): it sets their status. The factory adds `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files` but only your `fixed` closes them: when one is open in the previous round and its problem is gone this round (the app started; you changed no file outside `factory-work/`), list it as `fixed` with the same `id`, `severity`, `file` and `title`. While the problem stays, the factory adds it again whatever you write.
 

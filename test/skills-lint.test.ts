@@ -485,6 +485,13 @@ describe('factory-review and fix mode', () => {
     for (const k of ['"severity"', '"file"', '"line"', '"criterion"', '"title"', '"body"', '"evidence"', '"suggestion"', '"status"']) expect(c, k).toContain(k);
   });
 
+  it('fix mode: a reply with a reason closes a low finding and is shown on the pull request', () => {
+    const c = skill('factory-build');
+    expect(c).toContain('each with a real reason (an empty reply does not count)');
+    expect(c).toContain('a reply closes its low finding, and the reply is shown on the pull request');
+    expect(c).not.toContain('the reviewer decides whether to accept them');
+  });
+
   it('factory-review explains decisions, carrying findings forward, the write limit, data and thorough passes', () => {
     const c = skill('factory-review');
     expect(c).toMatch(/spec and `factory\.yaml` conflict/);
@@ -493,7 +500,9 @@ describe('factory-review and fix mode', () => {
     expect(c).toMatch(/builder never acts on an open decision/);
     expect(c).toMatch(/same `id`/);
     expect(c).toMatch(/`fixed` only when the current code really fixes it/);
-    expect(c).toMatch(/Never mark a low accepted without a reply/);
+    expect(c).toContain('A `low` the builder answered in `ai-review-replies.json` is closed by the answer');
+    expect(c).toContain('raise a new finding of severity `medium` or `high` with a new `id` and say in its body why the answer does not hold');
+    expect(c).not.toContain('when you accept the reply');
     expect(c).toMatch(/A previous finding you leave out stays as it was/);
     expect(c).toMatch(/to ask a different question raise a new decision with a new `id`; the earlier decision still needs its answer, since a decision is never withdrawn/);
     expect(c).toContain('Write only `factory-work/review/findings.json`, `factory-work/review/e2e.md`, `factory-work/review/e2e.json` and request bodies under `factory-work/review/data/`');

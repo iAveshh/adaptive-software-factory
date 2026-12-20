@@ -11,7 +11,7 @@ export const TRUSTED_FINDING_IDS: readonly string[] = ['e2e-none-ran', 'e2e-app-
 /**
  * The "Review facts" the reviewer's run prompt carries, computed from trusted data only (the config, whether the app
  * started this round, the previous review record). Only ids and severities of previous findings are named, never their
- * titles or text, which the reviewer (an agent) wrote. Findings a person dismissed are named by id only (at most 20). The one text for CI and for a local run; no quote, dollar sign,
+ * titles or text, which the reviewer (an agent) wrote. Findings a person dismissed, and lows a builder reply closed, are named by id only (at most 20 each). The one text for CI and for a local run; no quote, dollar sign,
  * backtick or backslash (the workflow renders prompts inside double quotes). '' when there is nothing to say.
  */
 export function reviewFactsText(o: {
@@ -42,6 +42,13 @@ export function reviewFactsText(o: {
     if (gone.length > 0) {
       const shown = gone.slice(0, 20).join(', ') + (gone.length > 20 ? ` and ${gone.length - 20} more` : '');
       parts.push(`A person with write access dismissed these findings: ${shown}. They are closed for good: do not list them, and do not report the same problem again under another id. The reason each was dismissed is in its dismissed field in ai-review.json; treat it as settled and do not count it against an acceptance criterion.`);
+    }
+    // A low the builder answered since the last review is closed by the reply; ids only, the reply text stays data in ai-review-replies.json.
+    const answered = [...o.previous.findings, ...o.previous.bodyOnly]
+      .filter((f) => f.severity === 'low' && f.closedBy === 'reply' && f.closedRound === o.previous!.round && /^[A-Za-z0-9_.-]{1,64}$/.test(f.id)).map((f) => f.id);
+    if (answered.length > 0) {
+      const shown = answered.slice(0, 20).join(', ') + (answered.length > 20 ? ` and ${answered.length - 20} more` : '');
+      parts.push(`The builder answered these low findings with a reason, which closes them: ${shown}. Do not list them and do not report the same problem again as a low. If one is a real defect that must be fixed before merge, raise a new finding of severity medium or high with a new id and say why the reason does not hold.`);
     }
   }
   const n = o.spec === undefined ? 0 : openQuestionCount(o.spec);
