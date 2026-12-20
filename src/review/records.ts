@@ -6,6 +6,7 @@ import { counts, DROPPED_ID, fingerprint, isGreen, PR_DESCRIPTION, type Finding,
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 import { modelId } from '../config/schema.js';
 import type { ReviewLevel } from './level.js';
+import type { SecondLookSummary } from './second-look.js';
 
 export const REVIEW_RECORD = 'ai-review.json';
 export const REPLIES_RECORD = 'ai-review-replies.json';
@@ -49,6 +50,8 @@ export interface ReviewRecord {
   criteria?: CriterionVerdict[];
   /** The highest id of a `/dismiss` comment already handled (set by trusted code). */
   dismissReadTo?: number;
+  /** What the second look did in this round; written only when aiReview.secondLook is on. */
+  secondLook?: SecondLookSummary | undefined;
 }
 
 export type Replies = Record<string, { text: string; at: string }>;
@@ -70,7 +73,8 @@ const findingSchema = z.object({
   outside: z.literal(true).optional(),
   raisedRound: z.number().int().positive().optional(),
   closedRound: z.number().int().positive().optional(),
-  closedBy: z.enum(['fix', 'reply', 'left-change', 'trusted', 'dismissed']).optional(),
+  closedBy: z.enum(['fix', 'reply', 'left-change', 'trusted', 'dismissed', 'not-confirmed']).optional(),
+  secondLook: z.object({ verdict: z.enum(['confirmed', 'rejected']), reason: z.string().optional() }).optional(),
   dismissed: z.object({
     login: z.string(), at: z.string(), reason: z.string(), comment: z.number().int().positive(), url: z.string().optional(),
   }).optional(),
@@ -102,6 +106,11 @@ const recordSchema = z.object({
     criterion: z.number().int().positive(), verdict: z.enum(['met', 'not-met', 'unverified']), evidence: z.string(),
   })).optional(),
   dismissReadTo: z.number().int().positive().optional(),
+  secondLook: z.object({
+    state: z.enum(['done', 'failed', 'skipped']),
+    checked: z.number().int().nonnegative(), confirmed: z.number().int().nonnegative(), rejected: z.number().int().nonnegative(),
+    model: modelId.optional(),
+  }).optional(),
 });
 
 function readJson(path: string): unknown {
@@ -261,7 +270,7 @@ export function nextRecord(prev: ReviewRecord | null, input: {
   codeSig: string; at: string; depth: Depth; level?: ReviewLevel | undefined; model?: string | undefined; validated: ReturnType<typeof validateFindings>;
   current: { changedFiles: string[]; hunks: Record<string, [number, number][]> };
   e2e: { passed: number; failed: number }; answered: ReadonlySet<string>;
-  dropped?: number | undefined; criteria?: CriterionVerdict[] | undefined;
+  dropped?: number | undefined; criteria?: CriterionVerdict[] | undefined; secondLook?: SecondLookSummary | undefined;
 }): ReviewRecord {
   const round = (prev?.round ?? 0) + 1;
   const rf = roundFindings(prev, input.validated, input.current);
@@ -280,6 +289,10 @@ export function nextRecord(prev: ReviewRecord | null, input: {
       return out;
     }
     out.closedRound = round;
+    if (w === undefined && f.secondLook?.verdict === 'rejected') {
+      out.closedBy = 'not-confirmed';
+      return out;
+    }
     out.closedBy = TRUSTED_FINDING_IDS.includes(f.id) ? 'trusted' : f.status === 'accepted' ? 'reply' : !validatedIds.has(f.id) ? 'left-change' : 'fix';
     return out;
   };
@@ -311,5 +324,6 @@ export function nextRecord(prev: ReviewRecord | null, input: {
     ...(input.dropped !== undefined && input.dropped > 0 ? { dropped: input.dropped } : {}),
     ...(input.criteria !== undefined ? { criteria: input.criteria } : {}),
     ...(prev?.dismissReadTo !== undefined ? { dismissReadTo: prev.dismissReadTo } : {}),
+    ...(input.secondLook !== undefined ? { secondLook: input.secondLook } : {}),
   };
 }

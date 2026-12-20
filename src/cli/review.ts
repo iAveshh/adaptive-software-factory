@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
 import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
-import { depthOf, levelModel, levelsInUse, reviewLevel, type ReviewLevel } from '../review/level.js';
+import { depthOf, levelModel, levelsInUse, reviewLevel, secondLookLevel, type ReviewLevel } from '../review/level.js';
 import { ciReviewerHarness, modelId, type FactoryConfig } from '../config/schema.js';
 import { countsText, integrityCounts, parseCounts, testIntegrity } from '../evidence/test-integrity.js';
 import { readPatch } from './pr-body.js';
@@ -15,6 +15,7 @@ import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { z } from 'zod';
 import { applyDroppedFinding, clean, fingerprint, hunksFromDiff, validateFindings, type Finding } from '../review/findings.js';
+import { applySecondLook, type SecondLookSummary, candidatesFromRaw, parseSecondLook, secondLookCandidates, secondLookInput } from '../review/second-look.js';
 import { applyCriteriaFindings, parseCriteria } from '../review/criteria.js';
 import { criteriaCount } from '../evidence/document.js';
 import {
@@ -99,12 +100,17 @@ function byId(rec: ReviewRecord, severity: Finding['severity']): Map<string, Fin
   return new Map([...rec.findings, ...rec.bodyOnly].filter((f) => f.severity === severity).map((f) => [f.id, f]));
 }
 
+/** True when a member ran the round locally (or CI has no agent to name a model). */
+function localRound(cfg: FactoryConfig): boolean {
+  return process.env['FACTORY_LOCAL'] === '1' || ciReviewerHarness(cfg) === undefined || (cfg.agents ?? []).length === 0;
+}
+
 /**
  * The model recorded for a round, only used with a level setting: CI's round has the level's model, else the agent entry's;
  * a round a member ran locally has the model of meta.json's localRun, when it is a model id.
  */
 export function recordedModel(cfg: FactoryConfig, level: ReviewLevel, root: string): string | undefined {
-  const local = process.env['FACTORY_LOCAL'] === '1' || ciReviewerHarness(cfg) === undefined || (cfg.agents ?? []).length === 0;
+  const local = localRound(cfg);
   if (!local) return levelModel(cfg.aiReview, level) ?? cfg.agents?.[0]?.model;
   try {
     const meta = JSON.parse(readFileSync(join(root, 'meta.json'), 'utf8')) as { localRun?: { model?: unknown } };
@@ -115,6 +121,56 @@ export function recordedModel(cfg: FactoryConfig, level: ReviewLevel, root: stri
   }
 }
 
+/** The reviewer's findings file, as `review record` and `review second-look` read it: parsed, and refused when it holds no list. */
+function readFindingsFile(path: string, folder: EvidenceFolder): unknown {
+  const raw = parseJson(readInput(path, folder), 'the findings file');
+  // An unreadable shape must never pass as "no findings" (that would be green).
+  if (!Array.isArray(raw) && !(isObject(raw) && Array.isArray(raw['findings']))) {
+    throw new Blocked('the findings file holds no findings list', ['the findings file holds no findings list']);
+  }
+  return raw;
+}
+
+/** The changed files, one per line, as `review record` reads them. */
+function readChangedFiles(path: string, folder: EvidenceFolder): string[] {
+  return readInput(path, folder).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '');
+}
+
+/**
+ * `factory review second-look --change id --findings f --diff f --changed-files f --out f`: writes the findings the
+ * second look is asked about (see candidatesFromRaw) to `--out` and prints how many. Prints 0 and writes nothing with
+ * `aiReview.secondLook.enabled` not true or with no candidate. Trusted, called by the workflow only.
+ *
+ * The workflow calls it inside the reviewer's bracket, before `records_restore`, so the previous record and the replies
+ * record it reads may be files the reviewer's run changed. That is harmless: its output only chooses what the second run
+ * is asked about, `review record` chooses the candidates again after the records were restored, and a changed record
+ * file makes the round the tamper finding.
+ */
+export async function reviewSecondLook(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, findings: { type: 'string' }, diff: { type: 'string' }, 'changed-files': { type: 'string' }, out: { type: 'string' } });
+  const folder = folderFor(v);
+  const findingsPath = required(v, 'findings');
+  const diffPath = required(v, 'diff');
+  const changedPath = required(v, 'changed-files');
+  const outPath = required(v, 'out');
+  requireInitialised(folder);
+  if (config(v).aiReview.secondLook?.enabled !== true) {
+    process.stdout.write('0\n');
+    return 0;
+  }
+  const raw = readFindingsFile(findingsPath, folder);
+  const candidates = candidatesFromRaw(raw, {
+    changedFiles: readChangedFiles(changedPath, folder), diff: readInput(diffPath, folder), prev: latestRecord(folder),
+    replies: replies(folder), secrets: secretValuesFrom(),
+  });
+  if (candidates.length > 0) {
+    mkdirSync(resolve(outPath, '..'), { recursive: true });
+    writeFileSync(outPath, secondLookInput(candidates));
+  }
+  process.stdout.write(`${candidates.length}\n`);
+  return 0;
+}
+
 /**
  * `factory review record`: validates the reviewer's findings against the change (changed files, diff hunks), and writes
  * the next round of ai-review.json bound to the given CODE SIG, with green computed here.
@@ -122,7 +178,7 @@ export function recordedModel(cfg: FactoryConfig, level: ReviewLevel, root: stri
 export async function reviewRecord(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, findings: { type: 'string' }, e2e: { type: 'string' }, diff: { type: 'string' },
-    'changed-files': { type: 'string' }, code: { type: 'string' }, 'e2e-log': { type: 'string' },
+    'changed-files': { type: 'string' }, code: { type: 'string' }, 'e2e-log': { type: 'string' }, 'second-look': { type: 'string' },
   });
   const folder = folderFor(v);
   const codeSig = required(v, 'code');
@@ -136,11 +192,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const level = reviewLevel(cfgAll.aiReview);
   const depth = depthOf(level);
 
-  const raw = parseJson(readInput(findingsPath, folder), 'the findings file');
-  // An unreadable shape must never pass as "no findings" (that would be green).
-  if (!Array.isArray(raw) && !(isObject(raw) && Array.isArray(raw['findings']))) {
-    throw new Blocked('the findings file holds no findings list', ['the findings file holds no findings list']);
-  }
+  const raw = readFindingsFile(findingsPath, folder);
   const e2eRaw = parseJson(readInput(e2ePath, folder), 'the e2e file');
   const count = (k: string): number | undefined => {
     const n = isObject(e2eRaw) ? e2eRaw[k] : undefined;
@@ -162,7 +214,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
     }
   }
   const hunks = hunksFromDiff(readInput(diffPath, folder));
-  const changedFiles = readInput(changedPath, folder).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '');
+  const changedFiles = readChangedFiles(changedPath, folder);
 
   const latest = latestRecord(folder);
   const prev = latest === null ? null : closeRepliedLows(latest, replies(folder)).rec;
@@ -170,11 +222,30 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const previous = prev === null ? [] : [...prev.findings, ...prev.bodyOnly];
   const aiCfg = config(v).aiReview;
   const recordedAnswers = decisions(folder);
-  const v0 = validateFindings(raw, {
+  const v00 = validateFindings(raw, {
     changedFiles, hunks, secrets, previous,
     replies: new Set(Object.keys(replies(folder))),
     codeChanged: prev === null || prev.codeSig !== codeSig,
   });
+  // The second look (off by default): trusted code picks the candidates again and reads only a verdict per candidate id.
+  // A missing or unreadable verdict file is a failed second look: every finding stands.
+  let secondLook: SecondLookSummary | undefined;
+  let v0 = v00;
+  if (aiCfg.secondLook?.enabled === true) {
+    const given = v['second-look'];
+    let verdicts: ReturnType<typeof parseSecondLook> = null;
+    if (typeof given === 'string') {
+      try {
+        verdicts = parseSecondLook(JSON.parse(readInput(given, folder)) as unknown, secrets);
+      } catch {
+        verdicts = null;
+      }
+    }
+    const applied = applySecondLook(v00, secondLookCandidates(v00, previous), verdicts);
+    v0 = applied.validated;
+    const model = applied.summary.state === 'skipped' || localRound(cfgAll) ? undefined : recordedModel(cfgAll, secondLookLevel(aiCfg), folder.root);
+    secondLook = { ...applied.summary, ...(model !== undefined ? { model } : {}) };
+  }
   // Only validateFindings' own drops count: an entry the reviewer copied forward with a factory-computed id is not one.
   const dropped = v0.dropped;
   const v1 = applyNoE2eFinding(v0, { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
@@ -191,7 +262,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
     ...(levelsInUse(cfgAll.aiReview) ? { level, model: recordedModel(cfgAll, level, folder.root) } : {}),
     validated, current, e2e: { passed, failed },
     answered: answeredIds(recordedAnswers, [...round.findings, ...round.bodyOnly]),
-    dropped, criteria: checked.criteria,
+    dropped, criteria: checked.criteria, secondLook,
   });
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secrets);
   const c = rec.history[rec.history.length - 1]!.counts;

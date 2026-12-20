@@ -29,11 +29,16 @@ export interface Finding {
   closedBy?: ClosedBy;
   /** Set by trusted code when a person with write access dismissed the finding. */
   dismissed?: Dismissal;
+  /** Set by trusted code from the second look's verdict; never copied from the reviewer's entry. */
+  secondLook?: SecondLook;
   status: 'open' | 'fixed' | 'accepted';
 }
 
-/** How a finding was closed: a code fix, a builder reply, its file left the change, trusted code closed it, or a person dismissed it. */
-export type ClosedBy = 'fix' | 'reply' | 'left-change' | 'trusted' | 'dismissed';
+/** How a finding was closed: a code fix, a builder reply, its file left the change, trusted code closed it, a person dismissed it, or the second look did not confirm it. */
+export type ClosedBy = 'fix' | 'reply' | 'left-change' | 'trusted' | 'dismissed' | 'not-confirmed';
+
+/** The second look's verdict on a finding; a rejection carries its reason (one line, cleaned). */
+export interface SecondLook { verdict: 'confirmed' | 'rejected'; reason?: string }
 
 /** A person's `/dismiss` of a finding: who, when, why, and the comment it was written in. */
 export interface Dismissal { login: string; at: string; reason: string; comment: number; url?: string }
@@ -309,6 +314,7 @@ export function validateFindings(
       status: trustedStatus({ id: r.id, severity, status: r.status }, was, replies, codeChanged),
     };
     if (was !== undefined ? was.outside === true : outside) f.outside = true;
+    if (was?.secondLook !== undefined) f.secondLook = was.secondLook;
     if (r.criterion !== undefined) f.criterion = r.criterion;
     if (heldBody) {
       if (was.suggestion !== undefined) f.suggestion = was.suggestion;
