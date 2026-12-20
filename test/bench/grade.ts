@@ -5,7 +5,8 @@
 // safe in the CI split: the agent job and the grade job are different accounts (bench-agent, bench-grade), and the
 // checks run with no network. Run locally, grade stub-agent tips only. What this file does on its own: install with
 // `--ignore-scripts`, give each step an allow-list environment with a HOME of its own, refuse any symlink in the tip,
-// kill the whole process group of every step when it ends, and lay the seed's own test setup over the tip's.
+// kill the process group of every step when it ends (a setsid or double-forked child escapes it), and lay the seed's own
+// test setup over the tip's. Hidden files stay in the work tree during the seed-run and format steps.
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -82,7 +83,12 @@ function stepEnv(work: string, install: boolean): NodeJS.ProcessEnv {
   const temp = join(work, 'tmp');
   mkdirSync(home, { recursive: true });
   mkdirSync(temp, { recursive: true });
-  return { ...env, HOME: home, TMPDIR: temp, CI: '1' };
+  // The user and global npm config are off, so no node options and no other shell can be set through them; the
+  // project's own rc files are removed from every copy (see restoreSeedSetup).
+  // npm refuses the same file as user and global config, so the global one is an empty file of its own.
+  const emptyRc = join(work, 'empty-npmrc');
+  writeFileSync(emptyRc, '');
+  return { ...env, HOME: home, TMPDIR: temp, CI: '1', npm_config_userconfig: '/dev/null', npm_config_globalconfig: emptyRc, npm_config_node_options: '', npm_config_script_shell: 'sh', NODE_OPTIONS: '' };
 }
 
 const SKIP = new Set(['.git', 'node_modules']);
@@ -121,7 +127,7 @@ export function findSymlinks(dir: string): string[] {
 /** The seed's own tests: files under test/, tests/, __tests__/ or named *.test.* / *.spec.*. */
 const isTestFile = (p: string): boolean => /(^|\/)(test|tests|__tests__)\//.test(p) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(p);
 
-/** One step: its own process group, killed whole when the step ends (see run-step.mjs). */
+/** One step: its own process group, its group is killed when the step ends (see run-step.mjs). */
 function run(cwd: string, command: string, env: NodeJS.ProcessEnv): { ok: boolean; output: string; status: number | null } {
   const r = spawnSync(process.execPath, [STEP, cwd, '900000', command], { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   let status: number | null = null;
@@ -145,18 +151,40 @@ const INSTALL: Record<Pm, { lock: string; command: string }> = {
 };
 
 /** The runner's own configuration and setup files: the seed's version counts, never the tip's. */
-const RUNNER_CONFIG = /(^|\/)((vitest|vite|jest|mocha|ava|karma|babel|prettier)\.config\.[cm]?[jt]s|jest\.config\.json|\.(mocharc|nycrc|c8rc|babelrc|prettierrc|prettierignore)(\.[\w]+)?|(jest|vitest|mocha|test)[.-]?setup[\w.-]*|setup(Tests|Files)?\.[cm]?[jt]sx?)$/;
+const RUNNER_CONFIG = /(^|\/)((vitest|vite|jest|mocha|ava|karma|babel|prettier)\.config\.[cm]?[jt]s|jest\.config\.json|\.(mocharc|nycrc|c8rc|babelrc|prettierrc|prettierignore)(\.[\w]+)?|vitest\.(workspace|projects)(\.[\w]+)*|(jest|vitest|mocha|test)[.-]?setup[\w.-]*|setup(Tests|Files)?\.[cm]?[jt]sx?)$/;
+/** Package-manager rc and workspace files, in any folder: they can set node options or the script shell, or run code. */
+const PM_CONFIG = /(^|\/)(\.npmrc|\.yarnrc|\.yarnrc\.yml|\.pnpmfile\.cjs|pnpm-workspace\.yaml)$|(^|\/)\.yarn\//;
 /** The package.json keys that configure a test runner or the format check, besides `scripts`. */
 const PKG_RUNNER_KEYS = ['jest', 'mocha', 'ava', 'vitest', 'nyc', 'c8', 'prettier'];
 
 /**
- * Lays the seed's test setup over a copy of the tip: package.json's scripts and runner keys, and the runner's config
- * and setup files (a config file the tip added and the seed does not have is removed). Files the ticket says must
- * change are left alone. Without this, "test": "true" in the tip's package.json passes anything.
+ * Package-manager rc files: every one the tip has is removed and the seed's own are copied back (no exemption).
+ */
+function restorePmConfig(seedDir: string, dir: string): void {
+  for (const p of listFiles(dir)) if (PM_CONFIG.test(p)) rmSync(join(dir, p), { force: true });
+  for (const p of listFiles(seedDir)) {
+    if (!PM_CONFIG.test(p)) continue;
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    copyFileSync(join(seedDir, p), join(dir, p));
+  }
+}
+
+/**
+ * Lays the seed's test setup over a copy of the tip: package.json's scripts and runner keys (always, also when the
+ * ticket lists package.json under mustChange: only dependencies stay the tip's), the runner's config and setup files
+ * (a config file the tip added and the seed does not have is removed), every file under scripts/ that the seed has,
+ * and the package-manager rc files. Files the ticket says must change are left alone, but never an rc file.
+ * Without this, "test": "true" in the tip's package.json passes anything.
  */
 function restoreSeedSetup(seedDir: string, dir: string, mustChange: Set<string>): void {
+  restorePmConfig(seedDir, dir);
+  for (const p of listFiles(seedDir)) {
+    if (!/^scripts\//.test(p) || mustChange.has(p)) continue;
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    copyFileSync(join(seedDir, p), join(dir, p));
+  }
   const seedPkgPath = join(seedDir, 'package.json');
-  if (existsSync(seedPkgPath) && existsSync(join(dir, 'package.json')) && !mustChange.has('package.json')) {
+  if (existsSync(seedPkgPath) && existsSync(join(dir, 'package.json'))) {
     const seedPkg = JSON.parse(readFileSync(seedPkgPath, 'utf8')) as Record<string, unknown>;
     const tipPkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as Record<string, unknown>;
     for (const k of ['scripts', ...PKG_RUNNER_KEYS]) {
@@ -175,8 +203,10 @@ function restoreSeedSetup(seedDir: string, dir: string, mustChange: Set<string>)
 }
 
 /** A clean copy of the tip (no .git, no node_modules) with fresh dependencies where there is a lock file. */
-function freshCopy(tipDir: string, to: string, pm: Pm, work: string): { ok: boolean; output: string } {
+function freshCopy(tipDir: string, to: string, pm: Pm, work: string, seedDir: string): { ok: boolean; output: string } {
   cpSync(tipDir, to, { recursive: true, filter: (s) => !SKIP.has(s.split('/').pop() ?? '') });
+  // The tip's rc files must not steer the install either (registry, scripts): the seed's own are used.
+  restorePmConfig(seedDir, to);
   if (existsSync(join(to, INSTALL[pm].lock))) return run(to, INSTALL[pm].command, stepEnv(work, true));
   return { ok: true, output: '' };
 }
@@ -245,7 +275,7 @@ export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; t
     let seedCount: number | null = null;
     if (testCommand) {
       const base = join(work, 'seed-base');
-      const fs0 = freshCopy(o.seedDir, base, pm, work);
+      const fs0 = freshCopy(o.seedDir, base, pm, work, o.seedDir);
       output += fs0.output;
       const r0 = fs0.ok ? run(base, testCommand, stepEnv(work, false)) : { ok: false, output: '' };
       output += r0.output;
@@ -254,7 +284,7 @@ export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; t
     }
     // 1. Hidden check: a clean copy of the tip, the seed's setup under it, the hidden files laid over it.
     const a = join(work, 'hidden-run');
-    const fa = freshCopy(o.tipDir, a, pm, work);
+    const fa = freshCopy(o.tipDir, a, pm, work, o.seedDir);
     output += fa.output;
     restoreSeedSetup(o.seedDir, a, mustChange);
     const overlayError = overlayHidden(o.hiddenDir, a);
@@ -264,11 +294,14 @@ export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; t
     output += h.output;
     // 2. The seed's tests in their original form, on a copy with no hidden files.
     const b = join(work, 'seed-run');
-    const fb = freshCopy(o.tipDir, b, pm, work);
+    const fb = freshCopy(o.tipDir, b, pm, work, o.seedDir);
     output += fb.output;
     const seedTestFiles = listFiles(o.seedDir).filter((p) => isTestFile(p) && !mustChange.has(p));
     const deleted = seedTestFiles.filter((p) => !existsSync(join(o.tipDir, p)));
     if (deleted.length > 0) output += `seed tests missing from the tip: ${deleted.join(', ')}\n`;
+    // A test file the seed does not have is removed: extra files must not raise the count of tests that ran.
+    const seedAllTests = new Set(listFiles(o.seedDir).filter(isTestFile));
+    for (const p of listFiles(b)) if (isTestFile(p) && !seedAllTests.has(p)) rmSync(join(b, p), { force: true });
     for (const p of seedTestFiles) cpSync(join(o.seedDir, p), join(b, p), { recursive: true });
     restoreSeedSetup(o.seedDir, b, mustChange);
     const s = fb.ok && testCommand && deleted.length === 0 ? run(b, testCommand, stepEnv(work, false)) : { ok: false, output: '' };

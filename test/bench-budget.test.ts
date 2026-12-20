@@ -241,8 +241,16 @@ describe('realBinFor: which binary a paid pass starts', () => {
     expect(() => realBinFor({ BENCH_STUB: 'yes' }, '/stub')).toThrow(/BENCH_REAL_CLAUDE/);
     expect(realBinFor({ BENCH_STUB: '1' }, '/stub')).toBe('/stub');
   });
-  it('takes the real binary when it is set; setting both is refused', () => {
-    expect(realBinFor({ BENCH_REAL_CLAUDE: '/real/claude' }, '/stub')).toBe('/real/claude');
-    expect(() => realBinFor({ BENCH_REAL_CLAUDE: '/real/claude', BENCH_STUB: '1' }, '/stub')).toThrow(/both/);
+  it('takes the real binary only in CI with BENCH_PAID=1; setting both real and stub is refused', () => {
+    const ci = { GITHUB_ACTIONS: 'true', BENCH_PAID: '1' };
+    expect(realBinFor({ BENCH_REAL_CLAUDE: '/real/claude', ...ci }, '/stub')).toBe('/real/claude');
+    expect(() => realBinFor({ BENCH_REAL_CLAUDE: '/real/claude', BENCH_STUB: '1', ...ci }, '/stub')).toThrow(/both/);
+  });
+  it('refuses a paid pass outside CI, or without BENCH_PAID=1', () => {
+    expect(() => realBinFor({ BENCH_REAL_CLAUDE: '/real/claude' }, '/stub')).toThrow(/CI/);
+    expect(() => realBinFor({ BENCH_REAL_CLAUDE: '/real/claude', BENCH_PAID: '1' }, '/stub')).toThrow(/CI/);
+    expect(() => realBinFor({ BENCH_REAL_CLAUDE: '/real/claude', GITHUB_ACTIONS: 'true' }, '/stub')).toThrow(/BENCH_PAID/);
+    expect(() => realBinFor({ BENCH_REAL_CLAUDE: '/real/claude', GITHUB_ACTIONS: 'yes', BENCH_PAID: '1' }, '/stub')).toThrow(/CI/);
+    expect(realBinFor({ BENCH_STUB: '1' }, '/stub')).toBe('/stub');
   });
 });

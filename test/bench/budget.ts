@@ -53,13 +53,18 @@ export function wrapperLauncher(dir: string): string {
 /**
  * The binary a pass starts behind the wrapper: BENCH_REAL_CLAUDE. A pass with no real binary set is refused, so a
  * missing variable can never quietly run the stub for a pass meant to be paid; the stub needs BENCH_STUB=1, and
- * setting both is refused too.
+ * setting both is refused too. A real binary is only taken in CI (GITHUB_ACTIONS=true) with BENCH_PAID=1.
  */
 export function realBinFor(env: Record<string, string | undefined>, stub: string): string {
   const real = env['BENCH_REAL_CLAUDE'] ?? '';
   const stubWanted = env['BENCH_STUB'] === '1';
   if (real && stubWanted) throw new Error('bench: both BENCH_REAL_CLAUDE and BENCH_STUB=1 are set; pick one');
-  if (real) return real;
+  if (real) {
+    // Locally the agent shares an OS user with the runner, so a paid pass is only allowed in the CI split.
+    if (env['GITHUB_ACTIONS'] !== 'true') throw new Error('bench: a pass with the real claude runs only in CI (GITHUB_ACTIONS=true); locally the runner is stub-only (BENCH_STUB=1)');
+    if (env['BENCH_PAID'] !== '1') throw new Error('bench: a pass with the real claude needs BENCH_PAID=1');
+    return real;
+  }
   if (stubWanted) return stub;
   throw new Error('bench: BENCH_REAL_CLAUDE is not set (the path of the real claude); for a run with the stub agent set BENCH_STUB=1');
 }

@@ -62,7 +62,7 @@ export function runTrial(o: TrialOptions): TrialRun {
   const left = hiddenLeftBehind();
   if (left.length > 0) throw new Error(`bench: hidden files of an earlier grade phase are still there (${left.join(', ')}); remove them first`);
   counter += 1;
-  // The jobs get an allow-list of the operator's names (never BENCH_SET, the hold-out's place) and a HOME of their own.
+  // The jobs get an allow-list of the operator's names (never BENCH_SET in the job's own environment; same-user /proc/<ancestor>/environ still shows it, so real-model trials run only in the CI split) and a HOME of their own.
   const p = pipeline(`trial${counter}`, { seedDir: o.seedDir, yaml: o.yaml, agentBin: o.agentBin, isolateEnv: AGENT_ENV_NAMES });
   // Only the wrapper and this runner know this file; the wrapper writes it when it refuses to start at share 0.
   const ceilingMark = join(mkdtempSync(join(root, 'mark-')), 'ceiling');

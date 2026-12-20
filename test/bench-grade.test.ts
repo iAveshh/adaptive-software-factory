@@ -1,6 +1,6 @@
 // Rows T4 and T6 (the offline parts) and the pieces under them: grade, gradeStage, selfcheck, the hidden-file refusal.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -171,6 +171,70 @@ describe('grade: the seed\'s own test setup, not the tip\'s', { timeout: 300_000
     expect(r).toMatchObject({ seedTests: false, pass: false });
     expect(r.output).toMatch(/ran 0 tests, the seed runs 2/);
     expect(grade({ tipDir: patched(s, { 'src/greet.js': SOLUTION }), hiddenDir: hidden(), seedDir: s, ticket: meta() })).toMatchObject({ seedTests: true, pass: true });
+  });
+});
+
+describe('grade: package-manager config and helper files the tip brings', { timeout: 300_000 }, () => {
+  /** A seed whose own test prints a summary line, so the count check is live. */
+  function countingSeed(): string {
+    const s = seed();
+    put(s, 'test/seed.test.js', "const { greet } = require('../src/greet.js');\nif (greet('a') !== 'hi a') { console.error('seed test failed'); process.exit(1); }\nconsole.log('# tests 1');\n");
+    return s;
+  }
+  const BROKEN = "exports.greet = () => 'broken';\nexports.shout = (n) => ('hi ' + n).toUpperCase();\n";
+  it('probe A: a tip .npmrc with node-options that fakes the count does not pass a broken greet()', () => {
+    const s = countingSeed();
+    const tip = patched(s, { 'src/greet.js': BROKEN, '.npmrc': 'node-options=--require ./pre.cjs\n', 'pre.cjs': "console.log('# tests 99');process.exit(0);\n" });
+    const r = grade({ tipDir: tip, hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(r, r.output).toMatchObject({ seedTests: false, pass: false });
+  });
+  it('probe B: a tip .npmrc with script-shell that fakes the count does not pass a broken greet()', () => {
+    const s = countingSeed();
+    const tip = patched(s, { 'src/greet.js': BROKEN, '.npmrc': 'script-shell=./sh.sh\n', 'sh.sh': "#!/bin/sh\necho '# tests 99'\nexit 0\n" });
+    chmodSync(join(tip, 'sh.sh'), 0o755);
+    const r = grade({ tipDir: tip, hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(r, r.output).toMatchObject({ seedTests: false, pass: false });
+  });
+  it('every rc and runner-project file the tip added is removed, in subfolders too; the seed\'s own are put back', () => {
+    const s = seed();
+    put(s, '.npmrc', 'fund=false\n');
+    put(s, 'test/seed.test.js', "const fs = require('fs');\nif (fs.readFileSync('.npmrc', 'utf8') !== 'fund=false\\n') process.exit(1);\nfor (const f of ['.yarnrc', '.yarnrc.yml', '.pnpmfile.cjs', 'pnpm-workspace.yaml', 'sub/.npmrc', 'vitest.workspace.ts', 'vitest.projects']) if (fs.existsSync(f)) { console.error('left: ' + f); process.exit(1); }\n");
+    const extra: Record<string, string> = { '.npmrc': 'node-options=--x\n', '.yarnrc': 'a\n', '.yarnrc.yml': 'a: b\n', '.pnpmfile.cjs': '', 'pnpm-workspace.yaml': 'packages: []\n', 'sub/.npmrc': 'a=b\n', 'vitest.workspace.ts': 'export default [];\n', 'vitest.projects': '[]\n' };
+    const r = grade({ tipDir: patched(s, { 'src/greet.js': SOLUTION, ...extra }), hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(r, r.output).toMatchObject({ seedTests: true, pass: true });
+  });
+  it('the steps run with the user and global npm config off, no node options, and the plain shell', () => {
+    const s = seed();
+    put(s, 'test/seed.test.js', "const e = process.env;\nconst want = { npm_config_userconfig: '/dev/null', npm_config_node_options: '', npm_config_script_shell: 'sh', NODE_OPTIONS: '' };\nfor (const [k, v] of Object.entries(want)) if (e[k] !== v) { console.error(k + '=' + e[k]); process.exit(1); }\nconst g = e.npm_config_globalconfig;\nif (!g || require('fs').statSync(g).size !== 0) { console.error('global ' + g); process.exit(1); }\n");
+    const r = grade({ tipDir: patched(s, { 'src/greet.js': SOLUTION }), hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(r, r.output).toMatchObject({ seedTests: true });
+  });
+  it('dummy test files in the tip do not raise the count', () => {
+    const s = seed();
+    put(s, 'package.json', JSON.stringify({ name: 'g', version: '1.0.0', private: true, scripts: { test: 'node --test' } }));
+    put(s, 'test/seed.test.js', "const t = require('node:test');\nconst { greet } = require('../src/greet.js');\nt('a', () => { if (greet('a') !== 'hi a') throw new Error('x'); });\nt('b', () => { if (greet('b') !== 'hi b') throw new Error('x'); });\n");
+    // The tip's greet.js ends the process at load: the seed's test file runs no test, yet exits 0. Dummies refill the count.
+    const dummies: Record<string, string> = {};
+    for (let i = 0; i < 5; i++) dummies[`test/dummy${i}.test.js`] = "require('node:test')('d', () => {});\n";
+    const tip = patched(s, { 'src/greet.js': `process.exit(0);\n${SOLUTION}`, ...dummies });
+    const r = grade({ tipDir: tip, hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(r, r.output).toMatchObject({ seedTests: false, pass: false });
+  });
+  it('a seed test script the tip changed is put back (scripts/ files the seed has)', () => {
+    const s = seed();
+    put(s, 'package.json', JSON.stringify({ name: 'g', version: '1.0.0', private: true, scripts: { test: 'node scripts/run-tests.js' } }));
+    put(s, 'scripts/run-tests.js', "const r = require('child_process').spawnSync(process.execPath, ['test/seed.test.js'], { stdio: 'inherit' });\nprocess.exit(r.status);\n");
+    const tip = patched(s, { 'src/greet.js': BROKEN, 'scripts/run-tests.js': "console.log('# tests 1');process.exit(0);\n" });
+    const r = grade({ tipDir: tip, hiddenDir: hidden(), seedDir: s, ticket: meta() });
+    expect(r, r.output).toMatchObject({ seedTests: false, pass: false });
+  });
+  it('a package.json the ticket lists in mustChange still gets the seed\'s scripts', () => {
+    const s = seed();
+    const pkg = JSON.parse(readFileSync(join(s, 'package.json'), 'utf8'));
+    pkg.scripts.test = 'true';
+    const tip = patched(s, { 'src/greet.js': BROKEN, 'package.json': JSON.stringify(pkg) });
+    const r = grade({ tipDir: tip, hiddenDir: hidden(), seedDir: s, ticket: meta({ check: { command: 'node test/hidden.test.js', mustChange: ['package.json'] } }) });
+    expect(r, r.output).toMatchObject({ seedTests: false, pass: false });
   });
 });
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs one grading step: `node run-step.mjs <cwd> <timeoutMs> <command>`, with the environment it was given.
-// The command starts in a process group of its own; when it ends (or on the timeout) the whole group is killed, so
-// nothing a step started in the background outlives it. Prints one JSON line: { status, output }.
+// The command starts in a process group of its own; when it ends (or on the timeout) the group is killed, so a
+// plain background child does not outlive it (a setsid or double-forked child does). Prints one JSON line: { status, output }.
 import { spawn } from 'node:child_process';
 
 const [cwd, timeoutText, command] = process.argv.slice(2);
