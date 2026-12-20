@@ -88,6 +88,8 @@ export interface CommandComment {
   at: string;
   kind: 'revise' | 'fix' | 'update';
   text: string;
+  /** B5: the comment has no `updatedAt` or it differs from `at` (it was edited after it was written). */
+  edited: boolean;
 }
 
 type IsPerson = (login: string) => Promise<boolean>;
@@ -115,7 +117,7 @@ export async function newestCommand(comments: IssueComment[], isPerson: IsPerson
       if (seen.size >= COMMAND_LOOKUPS) continue;
       seen.add(key);
     }
-    if (await isPerson(c.login)) return { id: c.id, login: c.login, at: c.at, kind: p.kind, text: p.text };
+    if (await isPerson(c.login)) return { id: c.id, login: c.login, at: c.at, kind: p.kind, text: p.text, edited: c.updatedAt === undefined || c.updatedAt !== c.at };
   }
   return null;
 }
@@ -399,6 +401,11 @@ export async function pendingCommand(gh: CommandClient, o: { pr: number; issue: 
   }
   // /factory update: the caller merges (src/git/branch-update.ts) and answers; any stage, no agent.
   if (cmd.kind === 'update') return { line: `update ${cmd.id}` };
+  // B5: the text of a revise or fix goes to an agent; an edited one is refused once (the check and the text come from this read).
+  if (cmd.edited) {
+    await refuseOnce(`${handledMarker(cmd.id)}\nFactory: the \`/factory ${cmd.kind}\` of @${cmd.login} was not run: the comment was edited after it was written. Write the command again as a new comment.`);
+    return { line: `refused ${cmd.id}` };
+  }
   // c4: a ticket stopped before the agent (blocked, or a feature's parent) runs no revise or fix: one refusal, no "started".
   if (o.blocked !== undefined) {
     const why = o.blocked === 'blocked' ? 'the ticket is blocked by an issue that is not closed (see the comment on the ticket)' : 'the ticket is a feature with open parts (label the parts, not the parent)';

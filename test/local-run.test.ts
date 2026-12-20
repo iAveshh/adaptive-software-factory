@@ -645,7 +645,7 @@ node .factory/factory.mjs evidence write --change ${ID} --name spec.md <<'SPEC' 
 ${GOOD_SPEC.replace('## Problem', '## Problem\nRevised.')}SPEC`;
     const s = scenario('revise', redraft);
     sh(s.work, `git switch -q -c ${BR} && mkdir -p factory-evidence/${ID} && echo '{"factoryVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > factory-evidence/${ID}/meta.json && printf '%s' '${GOOD_SPEC}' > factory-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
-    const gh = fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', body: '/factory revise call it Size' }] });
+    const gh = fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/factory revise call it Size' }] });
     const r = await run(s, {}, gh);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain('Answering /factory revise (comment 501) on #7: stage draft-spec.');
@@ -671,7 +671,7 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     sh(s.work, `git switch -q -c ${BR} && echo code > app.txt && git add app.txt && git commit -qm code && mkdir -p factory-evidence/${ID} && echo '{"factoryVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > factory-evidence/${ID}/meta.json && echo '# Spec' > factory-evidence/${ID}/spec.md && echo '# Plan' > factory-evidence/${ID}/plan.md && echo ok > factory-evidence/${ID}/test-output.txt && git add -A && git commit -qm 'factory: evidence for issue-1 (verify)' -m 'Factory-Verified-Code: ${'a'.repeat(64)}' && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
     const gh = fakeGh({
       pr: 7, events: approved,
-      prComments: [{ id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', body: '/factory fix' }],
+      prComments: [{ id: 601, login: 'alice', at: '2099-01-02T00:00:00Z', updatedAt: '2099-01-02T00:00:00Z', body: '/factory fix' }],
       threads: [{ id: 'T', isResolved: false, rootCommentId: 70 }],
       reviewComments: [{ id: 70, login: 'bob', at: '2099-01-01T00:00:00Z', body: 'rename this', path: 'app.txt', line: 1 }],
     });
@@ -694,7 +694,7 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
   it('B1: factory run claims the command before the agent; a run that then fails says once to comment it again', async () => {
     const s = scenario('revise-fails', 'exit 3');
     sh(s.work, `git switch -q -c ${BR} && mkdir -p factory-evidence/${ID} && echo '{"factoryVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > factory-evidence/${ID}/meta.json && echo '# Spec' > factory-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
-    const gh = fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', body: '/factory revise x' }] });
+    const gh = fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/factory revise x' }] });
     const r = await run(s, {}, gh);
     expect(r.code).toBe(1);
     expect(s.lastCommitMessage(BR)).toBe('factory: command for issue-1\n\nFactory-Command-Handled: revise-spec 501');
@@ -704,10 +704,10 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
   it('items 4 and 6: an agent commit carrying Factory-Command-Handled is refused; a refused command gets one comment and no run', async () => {
     const s = scenario('revise-forged', `git commit -q --allow-empty -m x -m 'Factory-Command-Handled: revise-spec 9'`);
     sh(s.work, `git switch -q -c ${BR} && mkdir -p factory-evidence/${ID} && echo '{"factoryVersion":"0","harness":null,"auth":null,"tier":"medium","gates":["spec","plan","deploy"]}' > factory-evidence/${ID}/meta.json && echo '# Spec' > factory-evidence/${ID}/spec.md && git add -A && git commit -qm spec && git push -q origin ${BR} && git switch -q main && git branch -q -D ${BR}`);
-    const r = await run(s, {}, fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', body: '/factory revise x' }] }));
+    const r = await run(s, {}, fakeGh({ pr: 7, prComments: [{ id: 501, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/factory revise x' }] }));
     expect(r.code).toBe(1);
     expect(r.err).toContain('Factory-Command-Handled line');
-    const fix = fakeGh({ pr: 7, prComments: [{ id: 502, login: 'alice', at: '2099-01-01T00:00:00Z', body: '/factory fix' }] });
+    const fix = fakeGh({ pr: 7, prComments: [{ id: 502, login: 'alice', at: '2099-01-01T00:00:00Z', updatedAt: '2099-01-01T00:00:00Z', body: '/factory fix' }] });
     const early = scenario('fix-early', 'true');
     const f = await run(early, {}, fix);
     expect(f.code).toBe(0);
