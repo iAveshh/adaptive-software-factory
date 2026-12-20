@@ -133,20 +133,23 @@ Source: the research write-up "Factory gaps and best-practice benchmark" (https:
 | Q4 | The label that starts a run is checked only for a sender that is not a bot (`src/ci/workflow.ts`); the write-permission check covers commands and approvals, not the `factory` label | a member with the triage role could start an agent run and its cost | found by the reviewer in the code, not tested on GitHub. Proposed fix: the same write-permission check before the agent starts |
 | Q5 | Copilot runs have no turn or cost limit (Claude Code runs have 60 turns and 10 USD); `UNVERIFIED(cp-no-budget-flag)` | a run that loops is stopped only by time (20 minutes a run, then the job timeout), not by turns or cost | known limit of the Copilot CLI as researched; look again when a licence allows a real run |
 
-## Next: cloud services and VMs for any client (drafts of 2026-12-20, not approved)
+## Next: cloud integrations for any client (drafts of 2026-12-20, not approved)
 
-The owner asked how the factory handles client apps that depend on outside services. A first draft covered Databricks Lakebase, bundles and Postgres (`docs/superpowers/specs/2026-12-20-outside-services-design.md`, factory PR 10, written by Fable 5.2 and reviewed by Opus). The owner then said those were examples: the factory must support any cloud service, managed database, data platform or VM, plug and play. The general design is `docs/superpowers/specs/2026-12-20-cloud-environments-design.md` (researched and written by Opus, reviewed by a separate Opus agent: CONCERNS, 15 findings, all applied). It replaces client-written scripts with **packs**: versioned folders with a fixed contract, a starter catalog, an OpenTofu pack for any other resource, split identities per GitHub environment, a ledger for clean-up, and a bootstrap module per cloud. Nothing is built.
+The owner asked how the factory handles client apps that depend on outside services. A first draft covered Databricks Lakebase, bundles and Postgres (`docs/superpowers/specs/2026-12-20-outside-services-design.md`, factory PR 10, written by Fable 5.2 and reviewed by Opus). The owner then said those were examples: the factory must support any cloud service, managed database, data platform or VM, plug and play. The general design is `docs/superpowers/specs/2026-12-20-cloud-environments-design.md` (researched and written by Opus, reviewed by a separate Opus agent: CONCERNS, 15 findings, all applied). It replaces client-written scripts with **packs**: versioned folders with a fixed contract, a starter catalog, an OpenTofu pack for any other resource, split identities per GitHub environment, a ledger for clean-up, and a bootstrap module per cloud. The owner then stressed that the factory is nothing without cloud integrations (App Service, serverless, databases) and must sit beside the client's own CI. The design was widened the same day, with a second Opus review (CONCERNS, 12 findings, all applied): the project declares **needs** by type and the factory owner's **profile** maps them to packs per environment (as Score, Radius and Crossplane do); **deploy packs** for App Service, Functions, Container Apps, Lambda, ECS, Cloud Run, Kubernetes, Vercel and Databricks, with previews in the sandbox account; a `ci` stage that reads the client's checks from any CI that reports to GitHub; deploy modes `factory`, `delegate` and `after-merge`. Nothing is built.
 
 | Step | What | State |
 |---|---|---|
+| C1 | Read the client's checks on the verified commit (`ci` stage), send names, conclusions and annotations back to the builder; generalises Q3 | waits for the owner; depends on decision 16 (how the client's CI is started) |
 | E0 | Recipes in the onboarding guide and one Testcontainers try on the trial repository (was S1) | waits for the owner |
 | E1 | Environment manifest with local stand-ins only (service containers, LocalStack, Azurite, Google Cloud emulators); outputs as test variables (was S2) | waits for the owner; needs its own plan |
 | E2 | AWS bootstrap, identity adapters, ledger, `sandbox` stage and clean-up jobs, pack runner and conformance suite; packs `opentofu-stack`, `neon-branch`, `script` (was S3) | waits for the owner; its own project; hard dependency on the network-limits design (PR 8, B2) |
+| E1b | `needs` and profiles, local level only | after E1 |
+| D1 | Deploy packs (first: App Service, Lambda, Cloud Run, `command`), restricted previews in the sandbox account, `delegate` deploy mode | after E2, plus E3's adapters for other clouds |
 | E3 | Azure and Google Cloud bootstraps, more adapters and packs (Lakebase, Databricks bundle, Snowflake, BigQuery, Kubernetes namespace, VM) | after E2 |
 | E4 | Read-only snapshots for the agent, IaC plans as evidence, policy baseline (was S4) | after E2 |
-| E5 | Optional: staging deploy through packs | after E3 |
+| E5 | Staging deploy through packs for every profile | after E3 and D1 |
 
-Open: the fifteen owner decisions at the end of the general design (they absorb PR 10's eleven). Decision 14 there makes the sandbox stage wait for the network-limits work.
+Open: the twenty-two owner decisions at the end of the general design (they absorb PR 10's eleven). Decision 14 makes the sandbox stage wait for the network-limits work; decision 16 is Q3's open question.
 
 ## Next: ideas adopted from a software-factory one-pager
 
