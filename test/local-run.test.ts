@@ -1498,7 +1498,7 @@ printf png > factory-work/e2e/review-e2e-1.png`;
 
 describe('waiting texts', () => {
   it('the AI review pause names both causes: no progress, or the reviewer\'s output was incomplete (F11)', () => {
-    expect(WAITS_ON['await-ai-review-help']).toBe('The AI review is paused (no progress, or the reviewer\'s output was incomplete): a person with write access comments /factory to resume it or adds the label factory:ai-review-override.');
+    expect(WAITS_ON['await-ai-review-help']).toBe('The AI review is paused (no progress, or the reviewer\'s output was incomplete): a person with write access comments /factory to resume it, closes one finding with /dismiss <id> <reason>, or adds the label factory:ai-review-override.');
   });
 });
 

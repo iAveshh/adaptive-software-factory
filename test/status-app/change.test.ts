@@ -491,6 +491,20 @@ describe('readChange with the AI reviewer on', () => {
     return { client, ...(await readChangeAndText(client, REPO, pr, cfg ?? (await on()), { factoryLogin: 'me' })) };
   }
 
+  it('shows a finding a person dismissed as dismissed, and links the /dismiss comment to it (S7)', async () => {
+    const rec = structuredClone(record());
+    const all = [...rec.findings, ...rec.bodyOnly];
+    // The finding with key 1 is the medium that the test below shows as fixed.
+    Object.assign(all[1]!, { closedBy: 'dismissed', closedRound: 2, dismissed: { login: 'iAveshh', at: '2026-12-14T21:39:50Z', reason: 'false alarm', comment: 203 } });
+    const { view, reviewText } = await read({
+      [ev('ai-review.json')]: json(rec),
+      '/issues/16/comments': [...issueComments, { id: 203, body: `/dismiss ${all[1]!.id} false alarm`, created_at: '2026-12-14T21:39:50Z', user: { login: 'iAveshh' }, html_url: `${URL}#issuecomment-203` }],
+    });
+    expect(view.review?.items.find((i) => i.key === '1')?.state).toBe('dismissed');
+    expect(view.review?.counts).toEqual({ high: 1, medium: 0, low: 0, decision: 1 });
+    expect(reviewText?.comments.find((x) => x.id === 203)?.findingKey).toBe('1');
+  });
+
   it('gives the review as counts, severities, file:line, states and links, with no finding or comment text', async () => {
     const { view } = await read();
     expect(view.stage).toBe('ai-fix');
