@@ -151,7 +151,7 @@ A production alert that opens a ticket; deploys after merge behind feature flags
 
 ### AI reviewer hardening
 
-An audit and an industry study of the AI reviewer (2026-12-19) led to batch 1 of hardening, built on branch `claude/project-thread-hadtn7` with a pull request open, not merged, tested offline only, reviewed by Fable 5.2. The owner's decisions list (six proposals, none approved) and the next steps that need no decision are in the master plan, "AI reviewer hardening (2026-12-20)". The owner decided on 2026-12-19 that the AI reviewer will be on by default; the add-ons branch (factory PR 8) owns that change, not this one.
+An audit and an industry study of the AI reviewer (2026-12-19) led to batch 1 of hardening, built on branch `claude/project-thread-hadtn7` with a pull request open, not merged, tested offline only, reviewed by Fable 5.2. The owner's decisions list (six proposals, none approved) and the next steps that need no decision are in the master plan, "AI reviewer hardening (2026-12-20)". The owner decided on 2026-12-19 that the AI reviewer is on by default; the add-ons branch (factory PR 8) makes that change (on for Claude Code, off with Copilot), not this one. Pull request 9 is stacked on PR 8. Last results: main suite 2233 passed and 1 skipped as a non-root user, factory CI green with all four pipeline shards (commit a3069c4, 2026-12-20). No real reviewer has run with the new rules.
 
 ### Proof of quality
 

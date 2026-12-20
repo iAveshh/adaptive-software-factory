@@ -23,7 +23,7 @@
 - The skill's precision rules (check before reporting, read around the diff, compare each criterion).
 - A way out when only the reviewer's own output is at fault: the round waits for a person, whose `/factory` runs the reviewer again.
 
-**State:** built, reviewed by Fable 5.2, tested offline only; pull request open, not merged; never run with a real reviewer. Test results: TO-FILL
+**State:** built, reviewed by Fable 5.2, tested offline only; pull request open, not merged; never run with a real reviewer. Test results: main suite 2233 passed and 1 skipped, types clean, run as a non-root user on commit a3069c4 (this branch with PR 8 merged in up to 238596a); factory CI green on that commit, main suite and all four pipeline shards (2026-12-20). No real reviewer run.
 
 **Waiting for the owner.** Proposals; none is approved.
 
