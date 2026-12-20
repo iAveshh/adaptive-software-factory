@@ -183,6 +183,25 @@ export function answeredIds(decisions: Decisions, current: Finding[]): Set<strin
   return out;
 }
 
+/**
+ * A low that is open and has a builder reply (a text that is not blank) is closed by the reply: `accepted`, closed in
+ * this record's round by `reply`; green is computed again with no decision answered. Only a recorded low counts, and
+ * never a factory-computed finding. `rec` is not mutated; with nothing to close the given object comes back.
+ */
+export function closeRepliedLows(rec: ReviewRecord, replies: Replies): { rec: ReviewRecord; closed: string[] } {
+  const closed: string[] = [];
+  const close = (f: Finding): Finding => {
+    if (f.severity !== 'low' || f.status !== 'open' || TRUSTED_FINDING_IDS.includes(f.id)) return f;
+    if (!Object.hasOwn(replies, f.id) || replies[f.id]!.text.trim() === '') return f;
+    closed.push(f.id);
+    return { ...f, status: 'accepted', closedRound: rec.round, closedBy: 'reply' };
+  };
+  const findings = rec.findings.map(close);
+  const bodyOnly = rec.bodyOnly.map(close);
+  if (closed.length === 0) return { rec, closed };
+  return { rec: { ...rec, findings, bodyOnly, green: isGreen([...findings, ...bodyOnly], new Set()) }, closed };
+}
+
 /** The factory's findings that only the reviewer can clear (its own omissions): the builder cannot fix them. */
 export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID];
 

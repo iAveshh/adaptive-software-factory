@@ -210,7 +210,7 @@ function trustedStatus(r: { id: string; severity: Severity; status: Finding['sta
  *
  * Each entry is read leniently (see `readEntry`); only an entry that is not an object, has an invalid id or severity,
  * or has a title that is empty after cleaning (or not a string) while its id is not in `previous` is dropped. An entry with an id trusted code computes (`RESERVED_IDS`)
- * is put aside and not counted, as is an entry for an id a person dismissed in `previous`. A repeated id is dropped, the first one kept. When more than 50 remain, the most
+ * is put aside and not counted, as is an entry for an id a person dismissed, or a builder reply closed, in `previous`. A repeated id is dropped, the first one kept. When more than 50 remain, the most
  * severe are kept (high, decision, medium, low; the earlier first within a severity), in the order written; the rest
  * are dropped. `dropped` counts exactly these three causes. Two new findings (ids not in `previous`) with the same
  * file, title and line are merged into the more severe one (the first on equal severity), not counted; a carried id is
@@ -260,7 +260,7 @@ export function validateFindings(
       continue;
     }
     if (RESERVED_IDS.includes(r.id)) continue;
-    if (previousById.get(r.id)?.closedBy === 'dismissed') continue;
+    if (previousById.get(r.id)?.closedBy === 'dismissed' || previousById.get(r.id)?.closedBy === 'reply') continue;
     if (ids.has(r.id)) {
       dropped++;
       continue;

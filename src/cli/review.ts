@@ -16,7 +16,7 @@ import { applyDroppedFinding, clean, fingerprint, hunksFromDiff, validateFinding
 import { applyCriteriaFindings, parseCriteria } from '../review/criteria.js';
 import { criteriaCount } from '../evidence/document.js';
 import {
-  answeredIds, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
+  answeredIds, closeRepliedLows, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
   roundFindings, type Decisions, type PostedIds, type Replies, type ReviewRecord,
 } from '../review/records.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
@@ -24,6 +24,7 @@ import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
 import { PostedLog, postPaused, postReview, readDecisionAnswers } from '../review/post.js';
 import { dismissReply, readDismissals } from '../review/dismiss.js';
+import { TRUSTED_FINDING_IDS } from '../review/prompt-facts.js';
 import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
 import { STAGES, type Stage } from '../gates/gates.js';
 import { spawnRunner } from './runner.js';
@@ -143,7 +144,8 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const hunks = hunksFromDiff(readInput(diffPath, folder));
   const changedFiles = readInput(changedPath, folder).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '');
 
-  const prev = latestRecord(folder);
+  const latest = latestRecord(folder);
+  const prev = latest === null ? null : closeRepliedLows(latest, replies(folder)).rec;
   const secrets = secretValuesFrom();
   const previous = prev === null ? [] : [...prev.findings, ...prev.bodyOnly];
   const aiCfg = config(v).aiReview;
@@ -196,7 +198,7 @@ export async function reviewReplies(argv: string[]): Promise<number> {
   let ignored = 0;
   for (const [id, value] of Object.entries(input)) {
     const text = typeof value === 'string' ? value : isObject(value) && typeof value['text'] === 'string' ? value['text'] : undefined;
-    if (!FINDING_ID.test(id) || !lows.has(id) || text === undefined || text.trim() === '') {
+    if (!FINDING_ID.test(id) || !lows.has(id) || TRUSTED_FINDING_IDS.includes(id) || text === undefined || text.trim() === '') {
       ignored++;
       continue;
     }
@@ -292,10 +294,16 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
   const folder = folderFor(v);
   const pr = parsePr(required(v, 'pr'));
   requireInitialised(folder);
-  const rec = latestRecord(folder);
-  if (rec === null) {
+  const stored = latestRecord(folder);
+  if (stored === null) {
     process.stdout.write('no decisions to read\n');
     return 0;
+  }
+  const closedLows = closeRepliedLows(stored, replies(folder));
+  const rec = closedLows.rec;
+  if (closedLows.closed.length > 0) {
+    writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secretValuesFrom());
+    process.stdout.write(`lows: ${closedLows.closed.length} closed by a builder reply\n`);
   }
   let client: ReviewClient | undefined = gh;
   const api = (): ReviewClient => (client ??= ghClient(v));
