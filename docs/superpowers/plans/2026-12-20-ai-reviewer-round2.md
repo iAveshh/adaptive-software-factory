@@ -4,11 +4,11 @@
 
 **Goal:** (A) a low finding the builder replied to is closed by the reply and the reviewer cannot keep it open; (B) `factory.yaml` names the reviewer's model for each review level (`low`, `balanced`, `max`); (C) an optional second look, default off, checks each new high and medium finding in one more short agent run and closes the ones it does not confirm, visibly.
 
-**Architecture:** All three are rules of trusted code. A: `closeRepliedLows` (`src/review/records.ts`) is applied by `review answers` (start of every loop iteration) and by `review record`; no workflow change. B: a new module `src/review/level.ts` resolves the level and model from the trusted config (and the risk tier); `reviewerCommand` passes the model to the adapter's existing `model` option. C: a new module `src/review/second-look.ts` chooses the candidates and applies the verdicts inside `review record`; the trusted shell runs the second agent inside the reviewer's guarded bracket, rendered only when the setting is on. `src/harness/*` does not change.
+**Architecture:** All three are rules of trusted code. A: `closeRepliedLows` (`src/review/records.ts`) is applied by `review answers` (start of every loop iteration) and by `review record`; no workflow change. B: a new module `src/review/level.ts` resolves the level and model from the trusted config alone; `reviewerCommand` passes the model to the adapter's existing `model` option; no workflow change. C: a new module `src/review/second-look.ts` chooses the candidates and applies the verdicts inside `review record`; the trusted shell runs the second agent inside the reviewer's guarded bracket, rendered only when the setting is on. `src/harness/*` does not change.
 
 **Tech Stack:** TypeScript (ESM), Node 22, zod, vitest, bash (the rendered workflow). Run tests as a normal user, not root.
 
-**Spec:** `docs/superpowers/specs/2026-12-20-ai-reviewer-round2-design.md` (read it first: every text, cap and rule is there; sections A1 to A8, B1 to B6, C1 to C9). It is built after `docs/superpowers/plans/2026-12-20-ai-reviewer-dismiss.md` (all eight tasks done), against the code as it is then. Background: `docs/superpowers/specs/2026-12-20-ai-reviewer-dismiss-design.md`, `docs/handoff.md` (section 3, the trust model).
+**Spec:** `docs/superpowers/specs/2026-12-20-ai-reviewer-round2-design.md` (read it first: every text, cap and rule is there; sections A1 to A8, B1 to B6, C1 to C9). It is built after `docs/superpowers/plans/2026-12-20-ai-reviewer-dismiss.md` (all eight tasks done), against the code as it is then. Nothing in this plan runs at the same time as a dismiss task. An independent Opus validator checked the spec and this plan against the code on 2026-12-20; its decisions (spec, "Decisions") and corrections are taken in. Background: `docs/superpowers/specs/2026-12-20-ai-reviewer-dismiss-design.md`, `docs/handoff.md` (section 3, the trust model).
 
 ## Global Constraints
 
@@ -17,8 +17,8 @@
 - **Do not raise the workflow size limit** (460,000 bytes in `test/workflow.test.ts`). Do not change the size tests.
 - **Do not touch `src/harness/*`.** If a step seems to need it, stop and report.
 - **Defaults keep today's behaviour**, except feature A, which the owner chose as the new behaviour. With no new key in `factory.yaml`: the rendered workflow, `commandsFingerprint`, the reviewer's command line and the record's keys are as before (A's fields aside).
-- In `src/ci/`, change only what Task 9 names. Do not edit `PRELUDE_CORE`, `RECORD_NAMES`, `TRUSTED_RECORDS` or `resolveScript`. Shell comments are part of the rendered workflow.
-- The three sha256 pins of the reviewer-**off** render in `test/workflow.test.ts` and the snapshot `test/__snapshots__/harness-reviewer.test.ts.snap` must not change. If one changes, stop and report.
+- In `src/ci/`, change only what Task 5 (`sign-in.ts`, the fingerprint) and Task 9 name. Do not edit `PRELUDE_CORE`, `RECORD_NAMES`, `TRUSTED_RECORDS` or `resolveScript`. Shell comments are part of the rendered workflow.
+- The three sha256 pins of the reviewer-**off** render in `test/workflow.test.ts`, the three pins of the reviewer-**on** default render that Task 0 commits, and the snapshot `test/__snapshots__/harness-reviewer.test.ts.snap` must not change. No task edits a pin. If one changes, stop and report.
 - Every new record field is optional. A record written before this change must parse and behave as before.
 - Do not contradict the dismiss change: a dismissed finding stays closed; `review answers` keeps its flags and its output lines; `ai_answers` stays as dismiss Task 6 wrote it.
 - Text from an agent that is stored or posted goes through `clean()` (`src/review/findings.ts`). A second-look reason and a quoted reply: one line, cap 500.
@@ -35,37 +35,42 @@
 1. **A reply closes only a recorded low.** A finding id such as `constructor` with a plain-object replies map; a reviewer entry that re-sends a replied low as `medium` or `open`; a reply entry for a high. None may close a high or medium, and none may reopen the low. Tests in Task 1.
 2. **The second look fails closed.** A missing or malformed verdict file, an id listed twice, `rejected` without a reason, a verdict for a carried finding, a low, a decision, a factory-computed id or a finding with a `criterion`: every such finding stands. Tests in Task 7.
 3. **The reviewer's outputs are final before the second run.** A second run that overwrites `findings.json`, fails, or changes a file outside `factory-work/` must not change what is recorded, other than the tamper finding. Tests in Task 9 and Task 10.
-4. **Off means off.** With no new key the reviewer-on render is byte for byte the render before this plan (new pin), `commandsFingerprint` is unchanged, and the record has no `level`, `model` or `secondLook` key. Tests in Task 5, Task 6, Task 9.
-5. **Strings that reach a prompt or a post.** A model id is posted only when it matches the model pattern; a reason or a reply cannot close its quote or forge a hidden marker; an unknown `--tier` is refused. Tests in Task 3, Task 5, Task 6, Task 8.
-6. **A failed second look never fails the round.** Its failure, a refused `cost record` and a missing output file are warnings; the round is recorded with every finding standing. Tests in Task 9.
+4. **Off means off.** With no new key the reviewer-on render is byte for byte the render before this plan (the pin of Task 0), `commandsFingerprint` is unchanged, and the record has no `level`, `model` or `secondLook` key. With `level` or `levels` set and no `secondLook`, the render and the fingerprint are still unchanged. Tests in Task 0, Task 5, Task 6, Task 9.
+5. **Strings that reach a prompt or a post.** A model id is posted only when it matches the model pattern; a reason or a reply cannot close its quote or forge a hidden marker. Tests in Task 3, Task 6, Task 8.
+6. **A failed second look never fails the round.** Its failure, a refused `cost record` (test SL8), a missing output file (SL6) and a command that cannot be used (SL10) are warnings; the round is recorded with every finding standing. Tests in Task 9.
+7. **The second look's cost never looks like tampering.** `cost record` writes into `factory-evidence/`, inside the work tree the tamper check compares; the second look's cost is recorded after that check. Test SL7 in Task 9.
+8. **A factory-computed finding is never closed by a reply**, also one recorded as `low` with a reply in an older replies record. Tests in Task 1.
 
-## Planner's notes (where the brief was made exact, and why)
+## Decisions this plan is written on
 
-Each is marked **Planner** in the spec and listed under "Open points for the validator" there. The coordinator should accept or reverse them before Task 1 starts.
+The planner's choices are marked **Planner** in the spec. The Opus validator decided the 14 open points (spec, "Decisions (Opus validator, 2026-12-20)"); what follows is the state after its decisions.
 
-1. **A low closes at `review answers`, not at the next reviewer round** (A2). A reply-only fix then needs no reviewer round. It also means no workflow change: dismiss Task 6 made `ai_answers` persist and post a changed record.
-2. **An exact repeat of a replied low is recorded closed** (`repeatOf`, A3). The dismiss design does not match new ids to dismissed findings; for lows the cost of a wrong match is small and it is what stops the loop.
-3. **`closedBy` stays `'reply'`** (A2).
-4. **`levelByTier` is in; a per-change choice by a person and an effort value are out** (B2, B4). The tier flags are rendered only when `levelByTier` is set.
-5. **The level is in the record only when a level setting is used** (B5), so a client who sets nothing sees no changed text.
-6. **The second look uses the reviewer's allowance as it is**, writes under `factory-work/review/data/` and runs after the app is stopped (C3). No `src/harness/*` change.
-7. **A finding with a `criterion` is not a candidate** (C2), and **a not-confirmed finding can be reopened once by the reviewer** (C4).
-8. **Seen, not changed.** (a) `aiReview.model` has no OpenRouter check; only the new level models get one. (b) `repliesNewer` still sends a reply-only fix with other findings open to a reviewer round on unchanged code. (c) The reviewer skill told the reviewer to read `aiReview.depth` from `factory.yaml`; Task 6 moves that into the trusted Review facts.
+1. **A low closes at `review answers`, not at the next reviewer round** (A2, decision 1). A reply-only fix then needs no reviewer round. It also means no workflow change: dismiss Task 6 made `ai_answers` persist and post a changed record.
+2. **No matching of a new low to a replied one** (A3, decision 2). `repeatOf` is not built: a new low with the same file and title is open.
+3. **`closedBy` stays `'reply'`** (A2, decision 4).
+4. **`levelByTier` is out** (decision 5), and so are a per-change choice by a person and an effort value (B2, B4). The level comes from the config alone; no command gets a `--tier` flag for it; feature B changes no workflow text. "Choose the level by risk tier automatically" is a follow-up: ask the owner.
+5. **`level` and `model` are in the record only when a level setting is used** (`levelsInUse`, B5), so a client who sets nothing sees no changed record and no changed text.
+6. **The second look uses the reviewer's allowance as it is**, writes under `factory-work/review/data/` and runs after the app is stopped (C3, decisions 12 and 14). No `src/harness/*` change.
+7. **A finding with a `criterion` is not a candidate** (C2, decision 10), and **a not-confirmed finding can be reopened once by the reviewer** (C4, decision 11).
+8. **The second look's cost is recorded after the tamper check**, in `run_harness`, not inside `second_look` (C3; the validator's correction 1).
+9. **Seen, not changed.** (a) `aiReview.model` has no OpenRouter check; only the new level models get one. (b) `repliesNewer` still sends a reply-only fix with other findings open to a reviewer round on unchanged code. The validator offered to change that; it was checked against `src/gates/gates.ts` and the run loop and is **not** applied: with `repliesNewer` false after such a fix the next stage is `ai-fix` again (the run replied, so it is no fix-noop), and the loop then stops with `stage ai-fix repeated without progress` (spec A6). (c) The reviewer skill told the reviewer to read `aiReview.depth` from `factory.yaml`; Task 6 moves that into the trusted Review facts.
 
 ## Order and parallel work
 
-All of this plan comes after the dismiss plan, with one exception: **Task 5 shares no file with any dismiss task** and may run at the same time as them.
+All of this plan comes after the dismiss plan. **Nothing in round 2 runs at the same time as a dismiss task**: Task 0 pins the render the dismiss plan leaves, and Tasks 1 to 4, 6 to 10 change files the dismiss plan also changes.
 
 | Step | Tasks that may run at the same time | Files each one owns |
 |---|---|---|
+| 0 | Task 0 (the coordinator, alone, after the last dismiss task and before anything else) | `test/workflow.test.ts` (the pin test only) |
 | 1 | Task 1, Task 5 | T1: `src/review/findings.ts`, `src/review/records.ts`, `src/cli/review.ts`, `test/review-lows.test.ts` (new), `test/review-lows-cli.test.ts` (new). T5: `src/config/schema.ts`, `src/review/level.ts` (new), `src/cli/harness-args.ts`, `src/cli/stage.ts`, `src/ci/sign-in.ts`, `src/cli/sign-in-check.ts`, `test/review-level.test.ts` (new), `test/harness-reviewer.test.ts`, `test/config.test.ts` |
 | 2 | Task 2, Task 3, Task 4 | T2: `src/gates/facts.ts`, `test/review-lows-facts.test.ts` (new). T3: `src/review/post.ts`, `test/review-post.test.ts`. T4: `src/review/prompt-facts.ts`, `core/skills/factory-review/SKILL.md`, `core/skills/factory-build/SKILL.md`, `test/review-facts.test.ts`, `test/skills-lint.test.ts` |
 | 3 | Task 6 | `src/review/records.ts`, `src/cli/review.ts`, `src/review/prompt-facts.ts`, `src/review/post.ts`, `core/skills/factory-review/SKILL.md`, `test/review-records.test.ts`, `test/review-facts.test.ts`, `test/review-post.test.ts`, `test/skills-lint.test.ts` |
+| 3a | **Checkpoint: an Opus review of features A and B** (Tasks 1 to 6: the diff since Task 0, against spec A and B and Review Focus 1, 4, 5, 8). Its findings are fixed before Task 7 starts. No file of its own. | - |
 | 4 | Task 7 | `src/review/second-look.ts` (new), `src/review/findings.ts`, `src/review/records.ts`, `src/cli/review.ts`, `src/cli/main.ts`, `src/cli/subcommands.ts`, `test/review-second-look.test.ts` (new), `test/review-second-look-cli.test.ts` (new) |
-| 5 | Task 8, Task 9, Task 10 | T8: `src/review/post.ts`, `src/review/prompt-facts.ts`, `core/skills/factory-second-look/SKILL.md` (new), `core/skills/factory-review/SKILL.md`, `core/AGENTS.md`, `test/review-post.test.ts`, `test/review-facts.test.ts`, `test/skills-lint.test.ts`. T10: `src/local/run.ts`, `src/local/run-steps.ts`, `src/status-app/change.ts`, `src/status-app/view/screens.tsx`, `test/local-run.test.ts`, `test/status-app/change.test.ts`, `test/status-app/view.test.tsx`, `test/review-second-look-cli.test.ts`. T9: `src/ci/script.ts`, `src/ci/workflow.ts`, `test/workflow.test.ts`, `test/workflow-exec-ai-review.test.ts`, `test/helpers/workflow-exec.ts` |
+| 5 | Task 8, Task 9, Task 10 | T8: `src/review/post.ts`, `src/review/prompt-facts.ts`, `core/skills/factory-second-look/SKILL.md` (new), `core/skills/factory-review/SKILL.md`, `core/AGENTS.md`, `test/review-post.test.ts`, `test/review-facts.test.ts`, `test/skills-lint.test.ts`. T10: `src/local/run.ts`, `src/local/run-steps.ts`, `src/status-app/change.ts`, `src/status-app/view/screens.tsx`, `test/local-run.test.ts`, `test/status-app/change.test.ts`, `test/status-app/view.test.tsx`, `test/review-second-look-cli.test.ts`. T9: `src/ci/script.ts`, `src/ci/workflow.ts`, `test/workflow.test.ts` (not the pin test), `test/workflow-exec-ai-review.test.ts`, `test/helpers/workflow-exec.ts` |
 | 6 | Task 11 | docs, the sweep, the full run |
 
-Task 9 tests with a stub CLI, but its script source reads `SECOND_LOOK_NOTE` from Task 7's module, so it comes after Task 7. Task 1 to Task 4 are feature A, Task 5 and Task 6 feature B, Task 7 to Task 10 feature C (Task 9 and Task 10 also carry B's tier flag and model order). Every task leaves `npx vitest run --exclude 'test/workflow-exec-pipeline-*.test.ts'` green.
+Task 9 tests with a stub CLI, but its script source reads `SECOND_LOOK_NOTE` from Task 7's module, so it comes after Task 7. Task 1 to Task 4 are feature A, Task 5 and Task 6 feature B (Task 5 also carries the `secondLook` setting and the second look's command, so the config is changed once), Task 7 to Task 10 feature C (Task 10 also carries B's model order for local runs). Every task leaves `npx vitest run --exclude 'test/workflow-exec-pipeline-*.test.ts'` green.
 
 ## Running tests
 
@@ -73,6 +78,30 @@ Task 9 tests with a stub CLI, but its script source reads `SECOND_LOOK_NOTE` fro
 - Run as a normal user, not root: as root, 4 file-lock tests fail because root ignores the locks (`docs/handoff.md`, section 11).
 - `dist/` is not in git: run `npm run bundle` once in a fresh clone before `test/workflow-exec-*.test.ts`.
 - The pipeline files (`test/workflow-exec-pipeline-*.test.ts`) take about 10 CPU-minutes each; only Task 9 and Task 11 run them.
+
+---
+
+### Task 0 (the coordinator): pin the reviewer-on render before round 2 (C8)
+
+**Files:**
+- Test: `test/workflow.test.ts` (one new test, nothing else)
+
+**When:** after the dismiss plan has fully landed (all eight tasks committed, its tests green) and before any other task of this plan. The coordinator does it alone, so that no task of this round can pin a render it already changed.
+
+**Interfaces:**
+- Consumes: the code as the dismiss plan left it.
+- Produces: the test `on, default: the render is the one before round 2, byte for byte`, with three literal sha256 values. Every later task must leave it green and must not edit it.
+
+- [ ] **Step 1: Print the three values.** In `test/workflow.test.ts`, next to the test `off: equals the workflow rendered before the AI reviewer, byte for byte`, write the new test with empty strings where the values go: it asserts `sha(text)` (the default reviewer-on render of that block) and `sha(renderWorkflow(c, a))` for each entry of `HARNESSES`. Run `npx vitest run test/workflow.test.ts -t "the render is the one before round 2"`: it fails and prints the three values.
+
+- [ ] **Step 2: Write the three values into the test** and run it again. Expected: PASS. Run the whole file: `npx vitest run test/workflow.test.ts`. Expected: PASS, the three off pins unchanged.
+
+- [ ] **Step 3: Commit the pin alone**, with the commit it was taken at in the body
+
+```bash
+git add test/workflow.test.ts
+git commit -m "test: pin the reviewer-on render before AI reviewer round 2" -m "The three sha256 values are the default reviewer-on render at $(git rev-parse --short HEAD), after the dismiss change."
+```
 
 ---
 
@@ -85,14 +114,12 @@ Task 9 tests with a stub CLI, but its script source reads `SECOND_LOOK_NOTE` fro
 **Interfaces:**
 - Consumes (from the dismiss change): `ClosedBy` with `'dismissed'`, `Finding.dismissed`, the put-aside rule for dismissed ids in `validateFindings`, `reviewAnswers` reading `/dismiss`.
 - Produces, in `src/review/findings.ts`:
-  - `interface Finding` gains `repeatOf?: string` (doc comment: set by trusted code; the id of the low, closed by a reply, that this new low repeats).
-  - `validateFindings` keeps its signature. Two new rules:
-    1. an entry whose id is in `ctx.previous` with `closedBy === 'reply'` is put aside, at the place where a dismissed id is put aside: not in the result, not counted in `dropped`;
-    2. a **new** entry (id not in `ctx.previous`) whose built finding has severity `low` and the fingerprint (`fingerprint(f)`: file and title) of a finding in `ctx.previous` with `severity === 'low'` and `closedBy === 'reply'` gets `status: 'accepted'` and `repeatOf: <that finding's id>` (the first such finding in `ctx.previous`).
+  - `validateFindings` keeps its signature. One new rule: an entry whose id is in `ctx.previous` with `closedBy === 'reply'` is put aside, at the place where a dismissed id is put aside: not in the result, not counted in `dropped`.
+  - No matching of new ids (decision 2): a **new** entry (id not in `ctx.previous`) is validated as before, whatever its file and title. `Finding` gains no field.
 - Produces, in `src/review/records.ts`:
-  - the zod finding schema accepts `repeatOf` (optional string).
-  - `export function closeRepliedLows(rec: ReviewRecord, replies: Replies): { rec: ReviewRecord; closed: string[] }`. For every finding of `rec.findings` and `rec.bodyOnly` with `severity === 'low'`, `status === 'open'` and an own entry in `replies` (`Object.hasOwn`) whose `text` is not blank: `status: 'accepted'`, `closedRound: rec.round`, `closedBy: 'reply'`. `closed` holds their ids in record order. When any closed: `green` is `isGreen(all findings, new Set())`. Nothing else changes; `rec` is not mutated. With nothing to close the returned `rec` is the given object.
+  - `export function closeRepliedLows(rec: ReviewRecord, replies: Replies): { rec: ReviewRecord; closed: string[] }`. For every finding of `rec.findings` and `rec.bodyOnly` with `severity === 'low'`, `status === 'open'`, an id that is **not** in `TRUSTED_FINDING_IDS` and an own entry in `replies` (`Object.hasOwn`) whose `text` is not blank: `status: 'accepted'`, `closedRound: rec.round`, `closedBy: 'reply'`. `closed` holds their ids in record order. When any closed: `green` is `isGreen(all findings, new Set())`. Nothing else changes; `rec` is not mutated. With nothing to close the returned `rec` is the given object. The finding schema does not change.
 - Produces, in `src/cli/review.ts`:
+  - `reviewReplies`: an id in `TRUSTED_FINDING_IDS` is ignored (counted with the ignored ones), next to the existing check "is a low of the latest record" (spec A4: today that is the only check).
   - `reviewAnswers(argv, gh?)` keeps its signature. As its first step with a record: `closeRepliedLows(record, replies(folder))`; when `closed` is not empty it writes `ai-review.json` at once (before the pull request is read) and prints `lows: <n> closed by a builder reply`. Everything after (decision answers, `/dismiss`) works on that record. With nothing closed it prints no new line.
   - `reviewRecord`: the previous record it validates against and passes to `nextRecord` is `closeRepliedLows(latest, replies(folder)).rec`.
 
@@ -101,7 +128,7 @@ Task 9 tests with a stub CLI, but its script source reads `SECOND_LOOK_NOTE` fro
 ```ts
 import { describe, expect, it } from 'vitest';
 import { validateFindings, type Finding } from '../src/review/findings.js';
-import { closeRepliedLows, nextRecord, parseReviewRecord, type Replies, type ReviewRecord } from '../src/review/records.js';
+import { closeRepliedLows, nextRecord, type Replies, type ReviewRecord } from '../src/review/records.js';
 
 const SIG1 = 'a'.repeat(64);
 const SIG2 = 'b'.repeat(64);
@@ -158,6 +185,15 @@ describe('closeRepliedLows (A1, A2, A4)', () => {
     const r = rec({ findings: [low({ status: 'fixed', closedRound: 1, closedBy: 'fix' })] });
     expect(closeRepliedLows(r, R).rec).toBe(r);
   });
+  it('never closes a factory-computed finding, also one recorded as low that has a reply (A4, Review Focus 8)', () => {
+    const r = rec({ findings: [low({ id: 'e2e-none-ran', title: 'No end-to-end check ran' }), low()] });
+    const out = closeRepliedLows(r, { ...R, 'e2e-none-ran': { text: 'not needed here', at: '2026-12-20T09:30:00.000Z' } });
+    expect(out.closed).toEqual(['l1']);
+    expect(out.rec.findings.map((f) => [f.id, f.status])).toEqual([['e2e-none-ran', 'open'], ['l1', 'accepted']]);
+    expect(out.rec.green).toBe(false);
+    const only = rec({ findings: [low({ id: 'e2e-none-ran' })] });
+    expect(closeRepliedLows(only, { 'e2e-none-ran': R['l1']! }).rec).toBe(only);
+  });
   it('is not green while something else blocks, and never green with a decision', () => {
     expect(closeRepliedLows(rec({ findings: [low(), low({ id: 'm1', severity: 'medium', title: 'Bug' })] }), R).rec.green).toBe(false);
     expect(closeRepliedLows(rec({ findings: [low(), low({ id: 'd1', severity: 'decision', title: 'Which?' })] }), R).rec.green).toBe(false);
@@ -182,33 +218,17 @@ describe('the reviewer cannot keep a replied low open (A3)', () => {
     expect(next.green).toBe(true);
     expect(next.history[1]!.open).toEqual([]);
   });
-  it('records a new low with the same file and title closed at once, as a repeat', () => {
-    const out = validateFindings([{ id: 'l9', severity: 'low', file: 'src/a.ts', line: 14, title: 'Rename tmp', body: 'again', status: 'open' }], { ...ctx, previous: prev.findings });
-    expect(out.findings).toEqual([{ id: 'l9', severity: 'low', file: 'src/a.ts', line: 14, title: 'Rename tmp', body: 'again', status: 'accepted', repeatOf: 'l1' }]);
-    const next = round(prev, [{ id: 'l9', severity: 'low', file: 'src/a.ts', line: 14, title: 'Rename tmp', body: 'again', status: 'open' }]);
-    expect(next.findings.find((f) => f.id === 'l9')).toEqual({ id: 'l9', severity: 'low', file: 'src/a.ts', line: 14, title: 'Rename tmp', body: 'again', status: 'accepted', repeatOf: 'l1', raisedRound: 2, closedRound: 2, closedBy: 'reply' });
-    expect(next.green).toBe(true);
-    expect(parseReviewRecord(JSON.parse(JSON.stringify(next)))).toEqual(next);
-  });
-  it('keeps a new finding open when it is not such a repeat', () => {
-    const open = (entry: Record<string, unknown>, previous: Finding[] = prev.findings): string =>
-      [...((v) => [...v.findings, ...v.bodyOnly])(validateFindings([{ id: 'n1', file: 'src/a.ts', line: 14, body: 'x', status: 'open', ...entry }], { ...ctx, previous }))][0]!.status;
-    expect(open({ severity: 'low', title: 'Rename tmp2' })).toBe('open');
-    expect(open({ severity: 'medium', title: 'Rename tmp' })).toBe('open');
-    expect(open({ severity: 'high', title: 'Rename tmp' })).toBe('open');
-    expect(open({ severity: 'low', title: 'Rename tmp', file: 'src/b.ts', line: undefined }, prev.findings)).toBe('open');
-    // The earlier low was closed by a fix, or dismissed, not by a reply.
-    expect(open({ severity: 'low', title: 'Rename tmp' }, [low({ status: 'fixed', closedRound: 1, closedBy: 'fix' })])).toBe('open');
-    expect(open({ severity: 'low', title: 'Rename tmp' }, [low({ status: 'fixed', closedRound: 1, closedBy: 'dismissed', dismissed: { login: 'alice', at: '2026-12-20T10:00:00.000Z', reason: 'r', comment: 5 } })])).toBe('open');
-  });
-  it('copies no repeatOf from the reviewer\'s file', () => {
-    const out = validateFindings([{ id: 'n1', severity: 'low', file: 'src/a.ts', line: 14, title: 'T', body: 'b', status: 'accepted', repeatOf: 'l1', closedBy: 'reply' }], ctx);
-    expect(out.findings).toEqual([{ id: 'n1', severity: 'low', file: 'src/a.ts', line: 14, title: 'T', body: 'b', status: 'open' }]);
+  it('keeps a new low with the same file and title open: new ids are not matched (decision 2)', () => {
+    const entry = { id: 'l9', severity: 'low', file: 'src/a.ts', line: 14, title: 'Rename tmp', body: 'again', status: 'open' };
+    const out = validateFindings([entry], { ...ctx, previous: prev.findings });
+    expect(out.findings).toEqual([{ id: 'l9', severity: 'low', file: 'src/a.ts', line: 14, title: 'Rename tmp', body: 'again', status: 'open' }]);
+    const next = round(prev, [entry]);
+    expect(next.findings.find((f) => f.id === 'l9')).toEqual({ id: 'l9', severity: 'low', file: 'src/a.ts', line: 14, title: 'Rename tmp', body: 'again', status: 'open', raisedRound: 2 });
+    expect(next.findings.find((f) => f.id === 'l1')).toEqual(answered());
+    expect(next.green).toBe(false);
   });
 });
 ```
-
-(`ctx.changedFiles` holds only `src/a.ts`, so the `src/b.ts` case is a finding moved to the PR description: another file, no repeat.)
 
 - [ ] **Step 2: Write the failing CLI tests** in the new file `test/review-lows-cli.test.ts`. Copy the set-up of `test/review-dismiss-cli.test.ts` (its imports, `Gh`, `client`, `common`, `path`, `write`, `read`, `printed`, `beforeEach`, `afterEach`; temp folder prefix `review-lows-`) and the helpers `file` and `DIFF` of `test/review-records.test.ts`. Use `low`, `rec`, `R` as in Step 1 (the low on line 11, inside `DIFF`'s hunk).
 
@@ -244,6 +264,17 @@ it('a /dismiss of a low the reply already closed is refused as closed', async ()
   expect(read().findings[0]!.closedBy).toBe('reply');
   expect(g.posted[0]).toContain('finding `l1` is already closed.');
 });
+it('review replies records no reply for a factory-computed id, and one already in the replies record closes nothing (A4)', async () => {
+  write(rec({ findings: [low({ id: 'e2e-none-ran', title: 'No end-to-end check ran' }), low()] }));
+  expect(await main(['review', 'replies', ...common(), '--from', file('replies.json', { 'e2e-none-ran': 'not needed here', l1: 'tmp is the name the spec uses' })])).toBe(0);
+  expect(Object.keys(JSON.parse(readFileSync(path('ai-review-replies.json'), 'utf8')) as Replies)).toEqual(['l1']);
+  // An older replies record that already holds such an entry: review answers still leaves the finding open.
+  writeReplies({ ...R, 'e2e-none-ran': { text: 'not needed here', at: '2026-12-20T09:30:00.000Z' } });
+  expect(await reviewAnswers([...common(), '--pr', '7'], client(new Gh([])))).toBe(0);
+  expect(read().findings.map((f) => [f.id, f.status])).toEqual([['e2e-none-ran', 'open'], ['l1', 'accepted']]);
+  expect(read().green).toBe(false);
+  expect(printed()).toContain('lows: 1 closed by a builder reply\n');
+});
 it('review record holds a replied low closed even when review answers did not run first', async () => {
   write(rec());
   writeReplies(R);
@@ -256,12 +287,14 @@ it('review record holds a replied low closed even when review answers did not ru
 });
 ```
 
-- [ ] **Step 3: Run** `npx vitest run test/review-lows.test.ts test/review-lows-cli.test.ts`. Expected: FAIL (`closeRepliedLows` is not exported; the re-sent low is reopened or raised).
+(The `review replies` test passes the replies file the way the existing `review replies` tests of `test/review-records.test.ts` do; keep the assertions.)
+
+- [ ] **Step 3: Run** `npx vitest run test/review-lows.test.ts test/review-lows-cli.test.ts`. Expected: FAIL (`closeRepliedLows` is not exported; the re-sent low is reopened or raised; a reply for `e2e-none-ran` is recorded).
 
 - [ ] **Step 4: Implement.**
-  - `src/review/findings.ts`: `Finding.repeatOf`; rule 1 next to the dismissed put-aside (after the `r === null` check, before the repeated-id check); rule 2 after the finding `f` is built and before it goes into `byKey`. Add two sentences to the doc comment of `validateFindings`. Do not change `trustedStatus`.
-  - `src/review/records.ts`: the schema field; `closeRepliedLows`. Do not change `stamp`: a new finding that is `accepted` already gets `closedBy: 'reply'`, and a carried closed one keeps its fields.
-  - `src/cli/review.ts`: the two call sites. In `reviewAnswers` the step comes before the early return for a record without decisions.
+  - `src/review/findings.ts`: the put-aside rule next to the dismissed put-aside (after the `r === null` check, before the repeated-id check). Add one sentence to the doc comment of `validateFindings`. Do not change `trustedStatus`. Add no field and no matching of new ids.
+  - `src/review/records.ts`: `closeRepliedLows` (it already imports `TRUSTED_FINDING_IDS`). Do not change `stamp` or the schema: a carried closed finding keeps its fields.
+  - `src/cli/review.ts`: the check in `reviewReplies` (in the same `if` as `!lows.has(id)`), and the two call sites. In `reviewAnswers` the step comes before the early return for a record without decisions.
 
 - [ ] **Step 5: Run** `npx vitest run test/review-lows.test.ts test/review-lows-cli.test.ts test/review-findings.test.ts test/review-records.test.ts test/review-dismiss-record.test.ts test/review-dismiss.test.ts test/review-dismiss-cli.test.ts test/review-criteria.test.ts` and `npm run typecheck`. Expected: PASS, types clean. An existing test that expected the reviewer to keep a replied low open now states the old rule: change it to the new one and say so in the commit body.
 
@@ -285,7 +318,7 @@ git commit -m "AI review: a builder reply closes its low finding; the reviewer c
 - Produces: `aiReviewFactsOf` keeps its signature. Two rules widen:
   - `greenAt` also takes the `at` of `replies[f.id]` for every finding `f` of the record with `closedBy === 'reply'` and an own entry in `replies` (a time that does not parse is left out).
   - the pause history also leaves out the fingerprint of every finding with `closedBy === 'reply'`, with the same exception.
-- `src/gates/gates.ts` does not change. `repliesNewer` does not change.
+- `src/gates/gates.ts` does not change. `repliesNewer` does not change, and must not: the validator's optional change (leave out the replies of lows a reply already closed) was checked and is not applied. With it, a reply-only `ai-fix` with another finding still open would be followed by `ai-fix` again (`nextStage`: not `repliesNewer`, not `fixNoop` because the run replied), and the run loop stops a repeated stage as a failed job (`stage ai-fix repeated without progress`). Spec A6 and "Not in this step".
 
 - [ ] **Step 1: Write the failing tests** in the new file `test/review-lows-facts.test.ts`.
 
@@ -356,13 +389,13 @@ git commit -m "AI review: a low closed by a reply moves the green time and leave
 - Test: `test/review-post.test.ts`
 
 **Interfaces:**
-- Consumes: `closedBy: 'reply'`, `Finding.repeatOf` (Task 1).
+- Consumes: `closedBy: 'reply'` (Task 1).
 - Produces, exported from `src/review/post.ts`:
   - `const REPLY_CLOSES = "Builder's reply, which closes this low finding:"`. The thread reply body becomes `${REPLY_CLOSES}\n\n${reply.text}\n\n${replyMarker(id, reply.at)}`. "Once" is still decided by the marker.
   - `const LOW_REPLIES_HEAD = 'AI review: the builder answered these low findings with a reason, which closes them.'`, `const LOW_REPLIES_MAX = 20`.
   - `function lowRepliesComment(entries: { f: Finding; reply: { text: string; at: string } }[]): string`: `LOW_REPLIES_HEAD`, a blank line, then per entry the three lines `` - `<id>` · <shown path> · <title> `` / `  Reply: "<text>"` / `<replyMarker(id, at)>`. `<text>` is `oneLine(clean(reply.text, 500, []))` with every `"` turned into `'`.
-  - `postReview`: after the thread replies, one issue comment (recorded with `log.issueComment`) for the lows of the record that have `closedBy === 'reply'`, no `repeatOf`, an own entry in `replies`, **no thread**, and whose `replyMarker(id, at)` is in no issue comment the factory posted (`log.isIssueComment`). At most `LOW_REPLIES_MAX` per call, in record order; none: no comment. The return value does not change.
-  - `reviewPayload`: for findings with `repeatOf` and `closedRound === rec.round` (both ids plain tokens), the head gains the line `` Closed as a repeat of a low the builder already answered: `l9` (same as `l1`). `` (entries joined with `, `; at most 20, then ` and <N> more`), after the `Reviewed commit` line and after the dismiss line when there is one, before `note`.
+  - `postReview`: after the thread replies, one issue comment (recorded with `log.issueComment`) for the lows of the record that have `closedBy === 'reply'`, an own entry in `replies`, **no thread**, and whose `replyMarker(id, at)` is in no issue comment the factory posted (`log.isIssueComment`). At most `LOW_REPLIES_MAX` per call, in record order; none: no comment. The return value does not change.
+  - `reviewPayload` does not change in this task.
 
 - [ ] **Step 1: Write the failing tests** in `test/review-post.test.ts` (it has `f`, `record`, `FakePr`, `post`, `SHA`). Add `lowRepliesComment`, `LOW_REPLIES_HEAD`, `REPLY_CLOSES` to the import.
 
@@ -406,11 +439,11 @@ describe('a reply that closed a low is shown (A5)', () => {
     expect(all[1]!.body).toContain('- `l2`');
     expect(all[1]!.body).not.toContain('- `l1`');
   });
-  it('lists no open low, no low closed by a fix, no repeat and no low without a reply', async () => {
+  it('lists no open low, no low closed by a fix and no low without a reply', async () => {
     const gh = new FakePr();
     const b = (over: Partial<Finding>): Finding => { const { line: _l, ...x } = closed(over); return x; };
-    await post(gh, 7, record({ findings: [], bodyOnly: [b({ id: 'a', status: 'open', closedBy: undefined }), b({ id: 'b', status: 'fixed', closedBy: 'fix' }), b({ id: 'c', repeatOf: 'l1' }), b({ id: 'd' })] }),
-      { a: R.l1, b: R.l1, c: R.l1 });
+    await post(gh, 7, record({ findings: [], bodyOnly: [b({ id: 'a', status: 'open', closedBy: undefined }), b({ id: 'b', status: 'fixed', closedBy: 'fix' }), b({ id: 'd' })] }),
+      { a: R.l1, b: R.l1 });
     expect(gh.issue.some((c) => c.body.startsWith(LOW_REPLIES_HEAD))).toBe(false);
   });
   it('cuts a long reply and cannot be made to close its quote or forge a marker', () => {
@@ -421,19 +454,12 @@ describe('a reply that closed a low is shown (A5)', () => {
     expect(line).not.toContain('<!--');
     expect(line.length).toBeLessThanOrEqual(520);
   });
-  it('names a repeat recorded in this round in the review body', () => {
-    const rec = record({ round: 2, findings: [closed(), closed({ id: 'l9', line: 14, closedRound: 2, repeatOf: 'l1', raisedRound: 2 }), closed({ id: 'l8', closedRound: 1, repeatOf: 'l1' })] });
-    const parts = reviewPayload(rec, SHA).body.split('\n\n');
-    expect(parts).toContain('Closed as a repeat of a low the builder already answered: `l9` (same as `l1`).');
-    expect(parts.indexOf('Closed as a repeat of a low the builder already answered: `l9` (same as `l1`).')).toBeGreaterThan(parts.indexOf(`Reviewed commit ${SHA.slice(0, 12)}.`));
-    expect(reviewPayload(record({ findings: [closed()] }), SHA).body).not.toContain('Closed as a repeat');
-  });
 });
 ```
 
 - [ ] **Step 2: Run** `npx vitest run test/review-post.test.ts`. Expected: the new tests fail; existing tests that pin the thread reply body as `<text>\n\n<marker>` fail too once Step 3 is done: change those pins to the new body.
 
-- [ ] **Step 3: Implement** in `src/review/post.ts`. The reply text in the replies record is already cleaned; clean it again for the list (a record file is not trusted twice). Update the doc comments of `postReview` and `reviewPayload`.
+- [ ] **Step 3: Implement** in `src/review/post.ts`. The reply text in the replies record is already cleaned; clean it again for the list (a record file is not trusted twice). Update the doc comment of `postReview`.
 
 - [ ] **Step 4: Run** `npx vitest run test/review-post.test.ts test/status-app/change.test.ts` and `npm run typecheck`. Expected: PASS.
 
@@ -496,7 +522,7 @@ it('fix mode: a reply with a reason closes a low finding and is shown on the pul
   - `src/review/prompt-facts.ts`: the sentence. Update the doc comment of `reviewFactsText`.
   - `core/skills/factory-review/SKILL.md`, "Previous findings": replace the bullet that starts `` - `accepted` only for a `low` `` with
 
-    > - A `low` the builder answered in `ai-review-replies.json` is closed by the answer: the factory closes it before you run. Do not list it, and do not report the same problem again as a low (the factory closes a new low with the same file and title at once). If it is a real defect that must be fixed before merge, raise a new finding of severity `medium` or `high` with a new `id` and say in its body why the answer does not hold. The status `accepted` is no longer needed.
+    > - A `low` the builder answered in `ai-review-replies.json` is closed by the answer: the factory closes it before you run. Do not list it, and do not report the same problem again as a low. If it is a real defect that must be fixed before merge, raise a new finding of severity `medium` or `high` with a new `id` and say in its body why the answer does not hold. The status `accepted` is no longer needed.
 
     In "Severities", the `low` bullet ends: `The builder may fix it or reply with a reason; a reply with a reason closes it.` In "Inputs", leave the replies file where it is. Leave the sentence "every one of them must appear in `findings.json` with a status (`fixed`, `open` or `accepted`)" as it is (a test pins it; `accepted` is still read).
   - `core/skills/factory-build/SKILL.md`, fix mode step 3, last sentence becomes: `Reply to low findings only, each with a real reason (an empty reply does not count); the factory records the replies, a reply closes its low finding, and the reply is shown on the pull request. Fix a low when the fix is small and right; reply when there is a reason to leave it.`
@@ -520,26 +546,25 @@ git commit -m "AI review: tell the reviewer and the builder that a reply closes 
 - Test: `test/review-level.test.ts` (new), `test/harness-reviewer.test.ts`, `test/config.test.ts`
 
 **Interfaces:**
-- Consumes: nothing from other tasks. It shares no file with the dismiss plan.
+- Consumes: nothing from other tasks of this plan. It still starts only after Task 0 (the pin).
 - Produces, in `src/config/schema.ts`, inside `aiReview` (all optional, so a config without them parses to the same object as before):
   - `level: z.enum(['low', 'balanced', 'max']).optional()`
   - `levels: z.strictObject({ low: entry.optional(), balanced: entry.optional(), max: entry.optional() }).optional()` with `entry = z.strictObject({ model: modelId })`
-  - `levelByTier: z.strictObject({ low: level.optional(), medium: level.optional(), high: level.optional() }).optional()`
   - `secondLook: z.strictObject({ enabled: z.boolean().default(false), level: level.optional() }).optional()`
-  - `depth` and `model` stay as they are.
-- Produces, all exported from `src/review/level.ts` (`Ai` is `FactoryConfig['aiReview']`):
+  - `depth` and `model` stay as they are. **No `levelByTier`** (decision 5): `aiReview` is a strict object, so that key is refused as unknown.
+- Produces, all exported from `src/review/level.ts` (`Ai` is `FactoryConfig['aiReview']`). No function takes a tier:
   - `type ReviewLevel = 'low' | 'balanced' | 'max'`, `const REVIEW_LEVELS: readonly ReviewLevel[]`
-  - `function levelsInUse(ai: Ai): boolean`: `level`, `levels` or `levelByTier` is set.
-  - `function reviewLevel(ai: Ai, tier?: Tier): ReviewLevel`: `levelByTier[tier]`, else `level`, else `max` when `depth` is `thorough`, else `balanced`.
+  - `function levelsInUse(ai: Ai): boolean`: `level` or `levels` is set.
+  - `function reviewLevel(ai: Ai): ReviewLevel`: `level`, else `max` when `depth` is `thorough`, else `balanced`.
   - `function levelModel(ai: Ai, level: ReviewLevel): string | undefined`: `levels[level].model`, else `ai.model`.
-  - `function secondLookLevel(ai: Ai, tier?: Tier): ReviewLevel`: `secondLook.level`, else `reviewLevel(ai, tier)`.
+  - `function secondLookLevel(ai: Ai): ReviewLevel`: `secondLook.level`, else `reviewLevel(ai)`.
   - `function depthOf(level: ReviewLevel): 'balanced' | 'thorough'`: `thorough` for `max`.
   - `const SECOND_LOOK_BUDGET_USD = 5`
 - Produces, in `src/cli/harness-args.ts`:
-  - `reviewerCommand(cfg, h, o)`: `o` gains `tier?: Tier` and `secondLook?: boolean`. The model is `o.model`, else `levelModel(cfg.aiReview, level)`, else the harness's agent entry's, where `level` is `secondLookLevel(...)` for the second look and `reviewLevel(...)` otherwise. For the second look it also passes `maxBudgetUsd: SECOND_LOOK_BUDGET_USD`. The `reviewer` allowance is the same object in both cases.
-  - `harness-args --stage ai-review|second-look ... [--tier low|medium|high]`. Another stage: `--stage must be ai-review or second-look, not "<stage>"`. `--tier` is checked with `parseTier`.
-- Produces, in `src/cli/stage.ts`, `aiReviewProblems` (reviewer on) gains the two problems of spec B3, with exactly those texts.
-- Produces, in `src/ci/sign-in.ts`: with the reviewer on, the `aiReview` list of `commandsFingerprint` gains the string `'tier-level'` when `levelByTier` is set and then `'second-look'` when `secondLook.enabled` is true. With neither, the list and the fingerprint are as before. `src/cli/sign-in-check.ts`: in the commands message, `aiReview: on, e2e start, command or browser` becomes `aiReview: on, e2e start, command or browser, levelByTier or secondLook`.
+  - `reviewerCommand(cfg, h, o)`: `o` gains `secondLook?: boolean` (and no `tier`). The model is `o.model`, else `levelModel(cfg.aiReview, level)`, else the harness's agent entry's, where `level` is `secondLookLevel(cfg.aiReview)` for the second look and `reviewLevel(cfg.aiReview)` otherwise. For the second look it also passes `maxBudgetUsd: SECOND_LOOK_BUDGET_USD`. The `reviewer` allowance is the same object in both cases.
+  - `harness-args --stage ai-review|second-look ...`. Another stage: `--stage must be ai-review or second-look, not "<stage>"`. No `--tier` flag.
+- Produces, in `src/cli/stage.ts`, `aiReviewProblems` (reviewer on) gains the two problems of spec B3, with exactly those texts (the `depth` problem when `depth` is `thorough` and `level` is set).
+- Produces, in `src/ci/sign-in.ts`: with the reviewer on, the `aiReview` list of `commandsFingerprint` gains the string `'second-look'` when `secondLook.enabled` is true, and nothing else. Without it (also with `level` or `levels` set) the list and the fingerprint are as before. `src/cli/sign-in-check.ts`: in the commands message, `aiReview: on, e2e start, command or browser` becomes `aiReview: on, e2e start, command, browser or secondLook`.
 
 - [ ] **Step 1: Write the failing tests** in the new file `test/review-level.test.ts`.
 
@@ -566,35 +591,35 @@ const arg = (args: string[], name: string): string => args[args.indexOf(name) + 
 describe('the aiReview level settings (B2, B3, C1)', () => {
   it('parses a config without them to the same aiReview as before', () => {
     const ai = cfg().aiReview;
-    expect([ai.level, ai.levels, ai.levelByTier, ai.secondLook]).toEqual([undefined, undefined, undefined, undefined]);
+    expect([ai.level, ai.levels, ai.secondLook]).toEqual([undefined, undefined, undefined]);
     expect(levelsInUse(ai)).toBe(false);
   });
-  it('accepts every level, a model per level, a level per tier and the second look', () => {
-    const ai = cfg({ level: 'low', levels: { low: { model: 'claude-haiku-5-5' }, balanced: { model: 'openai/gpt-x:1' }, max: { model: 'claude-opus-5-5' } }, levelByTier: { low: 'low', high: 'max' }, secondLook: { enabled: true, level: 'max' } }).aiReview;
+  it('accepts every level, a model per level and the second look', () => {
+    const ai = cfg({ level: 'low', levels: { low: { model: 'claude-haiku-5-5' }, balanced: { model: 'openai/gpt-x:1' }, max: { model: 'claude-opus-5-5' } }, secondLook: { enabled: true, level: 'max' } }).aiReview;
     expect(ai.levels?.balanced?.model).toBe('openai/gpt-x:1');
     expect(ai.secondLook).toEqual({ enabled: true, level: 'max' });
     expect(cfg({ secondLook: {} }).aiReview.secondLook).toEqual({ enabled: false });
-    for (const part of [{ level: 'max' }, LEVELS, { levelByTier: { high: 'max' } }]) expect(levelsInUse(cfg(part).aiReview), JSON.stringify(part)).toBe(true);
+    for (const part of [{ level: 'max' }, LEVELS]) expect(levelsInUse(cfg(part).aiReview), JSON.stringify(part)).toBe(true);
     expect(levelsInUse(cfg({ secondLook: { enabled: true } }).aiReview)).toBe(false);
+    expect(levelsInUse(cfg({ depth: 'thorough', model: 'm-old' }).aiReview)).toBe(false);
   });
-  it('refuses an unknown level, tier or key, an entry without a model and a model id with other characters', () => {
+  it('refuses an unknown level or key (also levelByTier), an entry without a model and a model id with other characters', () => {
     for (const bad of [
       { level: 'thorough' }, { level: 'medium' }, { levels: { medium: { model: 'x' } } }, { levels: { low: {} } }, { levels: { low: { model: 'bad id!' } } },
-      { levels: { low: { model: 'x', effort: 'high' } } }, { levelByTier: { critical: 'max' } }, { levelByTier: { low: 'fast' } },
-      { secondLook: { enabled: 'yes' } }, { secondLook: { on: true } }, { secondLook: true },
+      { levels: { low: { model: 'x', effort: 'high' } } }, { levelByTier: { high: 'max' } },
+      { secondLook: { enabled: 'yes' } }, { secondLook: { on: true } }, { secondLook: true }, { secondLook: { enabled: true, level: 'fast' } },
     ]) expect(() => cfg(bad), JSON.stringify(bad)).toThrow();
   });
 });
 
 describe('reviewLevel, levelModel, secondLookLevel (B2, C1)', () => {
-  it('takes the tier entry, then level, then depth', () => {
+  it('takes level, then depth', () => {
     expect(reviewLevel(cfg().aiReview)).toBe('balanced');
-    expect(reviewLevel(cfg().aiReview, 'high')).toBe('balanced');
     expect(reviewLevel(cfg({ depth: 'thorough' }).aiReview)).toBe('max');
-    expect(reviewLevel(cfg({ level: 'low' }).aiReview, 'high')).toBe('low');
-    const byTier = cfg({ level: 'low', levelByTier: { high: 'max' } }).aiReview;
-    expect([reviewLevel(byTier, 'high'), reviewLevel(byTier, 'medium'), reviewLevel(byTier, 'low'), reviewLevel(byTier)]).toEqual(['max', 'low', 'low', 'low']);
-    expect(reviewLevel(cfg({ levelByTier: { low: 'low' } }).aiReview, 'medium')).toBe('balanced');
+    expect(reviewLevel(cfg({ level: 'low' }).aiReview)).toBe('low');
+    expect(reviewLevel(cfg({ level: 'balanced', depth: 'thorough' }).aiReview)).toBe('balanced');
+    expect(reviewLevel(cfg({ level: 'max' }).aiReview)).toBe('max');
+    expect(reviewLevel.length).toBe(1);
     expect([depthOf('low'), depthOf('balanced'), depthOf('max')]).toEqual(['balanced', 'balanced', 'thorough']);
   });
   it('names the model of the level, else aiReview.model, else none', () => {
@@ -604,22 +629,27 @@ describe('reviewLevel, levelModel, secondLookLevel (B2, C1)', () => {
     expect(levelModel(cfg().aiReview, 'balanced')).toBeUndefined();
   });
   it('gives the second look its own level, else the level of the review', () => {
-    const ai = cfg({ level: 'low', levelByTier: { high: 'max' }, secondLook: { enabled: true } }).aiReview;
-    expect([secondLookLevel(ai), secondLookLevel(ai, 'high')]).toEqual(['low', 'max']);
-    expect(secondLookLevel(cfg({ level: 'low', secondLook: { enabled: true, level: 'balanced' } }).aiReview, 'high')).toBe('balanced');
+    expect(secondLookLevel(cfg({ level: 'low', secondLook: { enabled: true } }).aiReview)).toBe('low');
+    expect(secondLookLevel(cfg({ depth: 'thorough', secondLook: { enabled: true } }).aiReview)).toBe('max');
+    expect(secondLookLevel(cfg({ level: 'low', secondLook: { enabled: true, level: 'balanced' } }).aiReview)).toBe('balanced');
   });
 });
 
 describe('the reviewer command gets the model of the level (B4)', () => {
+  const AGENT = { harness: 'claude-code', auth: 'anthropic-key', model: 'm-agent' };
   it('with nothing set uses what it used before', () => {
     expect(model(cfg())).toBeUndefined();
-    expect(model(cfg({}, { harness: 'claude-code', auth: 'anthropic-key', model: 'm-agent' }))).toBe('m-agent');
-    expect(model(cfg({ model: 'm-old' }, { harness: 'claude-code', auth: 'anthropic-key', model: 'm-agent' }))).toBe('m-old');
+    expect(model(cfg({}, AGENT))).toBe('m-agent');
+    expect(model(cfg({ model: 'm-old' }, AGENT))).toBe('m-old');
   });
-  it('uses the level of the tier, and --model wins', () => {
-    const c = cfg({ ...LEVELS, level: 'balanced', levelByTier: { high: 'max' } }, { harness: 'claude-code', auth: 'anthropic-key', model: 'm-agent' });
-    expect([model(c), model(c, { tier: 'medium' }), model(c, { tier: 'high' }), model(c, { tier: 'high', model: 'm-flag' })]).toEqual(['m-bal', 'm-bal', 'm-max', 'm-flag']);
-    expect(model(cfg({ ...LEVELS, level: 'low' }, { harness: 'claude-code', auth: 'anthropic-key', model: 'm-agent' }))).toBe('m-agent');
+  it('uses the model of the configured level, and --model wins', () => {
+    expect(model(cfg({ ...LEVELS, level: 'balanced' }, AGENT))).toBe('m-bal');
+    expect(model(cfg({ ...LEVELS, level: 'max' }, AGENT))).toBe('m-max');
+    expect(model(cfg({ ...LEVELS, depth: 'thorough' }, AGENT))).toBe('m-max');
+    expect(model(cfg({ ...LEVELS, level: 'max' }, AGENT), { model: 'm-flag' })).toBe('m-flag');
+    // Level low names no model here: aiReview.model, then the agent entry's.
+    expect(model(cfg({ ...LEVELS, level: 'low', model: 'm-old' }, AGENT))).toBe('m-old');
+    expect(model(cfg({ ...LEVELS, level: 'low' }, AGENT))).toBe('m-agent');
   });
   it('builds the second look with the reviewer\'s allowance, its level\'s model and a lower budget', () => {
     const c = cfg({ ...LEVELS, level: 'balanced', secondLook: { enabled: true, level: 'max' } });
@@ -637,22 +667,20 @@ describe('the reviewer command gets the model of the level (B4)', () => {
 });
 
 describe('validate-config and the install fingerprint (B3, B4, C8)', () => {
-  it('reports depth thorough next to a level setting, and a level model that OpenRouter cannot serve', () => {
+  it('reports depth thorough next to level, and a level model that OpenRouter cannot serve', () => {
     expect(aiReviewProblems(cfg({ depth: 'thorough', level: 'max' }))).toContain('aiReview.depth: thorough is the old name of level max; remove depth and set aiReview.level: max');
-    expect(aiReviewProblems(cfg({ depth: 'thorough', levelByTier: { high: 'max' } }))).toContain('aiReview.depth: thorough is the old name of level max; remove depth and set aiReview.level: max');
     expect(aiReviewProblems(cfg({ depth: 'thorough', ...LEVELS }))).toEqual(aiReviewProblems(cfg({ depth: 'thorough' })));
     const router = { harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-5-5' };
     expect(aiReviewProblems(cfg({ levels: { low: { model: 'gpt-x' }, max: { model: 'anthropic/claude-opus-5-5' } } }, router)))
       .toEqual([...aiReviewProblems(cfg({}, router)), 'aiReview.levels.low.model: claude-code on OpenRouter runs Claude models only: set model to an anthropic/ id']);
     expect(aiReviewProblems(cfg(LEVELS))).toEqual(aiReviewProblems(cfg()));
   });
-  it('changes the fingerprint only for a setting the workflow is rendered with', () => {
+  it('changes the fingerprint only for the second look: a level setting needs no fresh install', () => {
     const base = commandsFingerprint(cfg());
-    for (const same of [{ level: 'max' }, LEVELS, { secondLook: { enabled: false } }, { secondLook: {} }]) expect(commandsFingerprint(cfg(same)), JSON.stringify(same)).toBe(base);
-    const tier = commandsFingerprint(cfg({ levelByTier: { high: 'max' } }));
+    for (const same of [{ level: 'max' }, LEVELS, { level: 'low', ...LEVELS }, { secondLook: { enabled: false } }, { secondLook: {} }]) expect(commandsFingerprint(cfg(same)), JSON.stringify(same)).toBe(base);
     const second = commandsFingerprint(cfg({ secondLook: { enabled: true } }));
-    const both = commandsFingerprint(cfg({ levelByTier: { high: 'max' }, secondLook: { enabled: true } }));
-    expect(new Set([base, tier, second, both]).size).toBe(4);
+    expect(second).not.toBe(base);
+    expect(commandsFingerprint(cfg({ secondLook: { enabled: true, level: 'max' }, ...LEVELS }))).toBe(second);
   });
 });
 ```
@@ -660,25 +688,24 @@ describe('validate-config and the install fingerprint (B3, B4, C8)', () => {
 In `test/harness-reviewer.test.ts`, in `describe('factory harness-args', ...)`: change the pinned refusal of another stage to `--stage must be ai-review or second-look, not "build"`, and add, with that describe's own way of calling the command and reading its JSON:
 
 ```ts
-it('prints the second look\'s command for --stage second-look, and refuses a tier that is not one', async () => {
+it('prints the second look\'s command for --stage second-look', async () => {
   // --stage second-look --harness claude-code: the same command as --stage ai-review but --max-budget-usd 5.
-  // --stage ai-review --tier urgent: a usage error (exit 2) that names --tier.
 });
 ```
 
-Write its body from the two comments: compare the two printed objects (`command`, `env` equal; `args` equal but for the budget value), and assert the usage error.
+Write its body from the comment: compare the two printed objects (`command`, `env` equal; `args` equal but for the budget value). `harness-args` gets no `--tier` flag (decision 5).
 
 - [ ] **Step 2: Run** `npx vitest run test/review-level.test.ts test/harness-reviewer.test.ts`. Expected: FAIL (`src/review/level.ts` does not exist).
 
 - [ ] **Step 3: Implement.** `src/review/level.ts` imports only types from the config. In `reviewerCommand` keep the argument order of `adapter.headless` as it is, so the snapshot `test/__snapshots__/harness-reviewer.test.ts.snap` does not move. In `aiReviewProblems` the OpenRouter rule looks at `cfg.agents[0]` (harness `claude-code`, auth `openrouter-key`), one problem per level in the order `low`, `balanced`, `max`. Update the doc comments of `reviewerCommand`, `harnessArgsCmd` and the `aiReview` schema comment.
 
-- [ ] **Step 4: Run** `npx vitest run test/review-level.test.ts test/harness-reviewer.test.ts test/config.test.ts test/workflow.test.ts test/install.test.ts test/cli.test.ts test/local-run.test.ts` and `npm run typecheck`. Expected: PASS with no snapshot written; the pins of `test/workflow.test.ts` hold. A test in `test/config.test.ts` that compares a whole parsed config must pass unchanged (the new keys are absent when not set).
+- [ ] **Step 4: Run** `npx vitest run test/review-level.test.ts test/harness-reviewer.test.ts test/config.test.ts test/workflow.test.ts test/install.test.ts test/cli.test.ts test/local-run.test.ts` and `npm run typecheck`. Expected: PASS with no snapshot written; the pins of `test/workflow.test.ts` (off, and Task 0's on) hold. A test in `test/config.test.ts` that compares a whole parsed config must pass unchanged (the new keys are absent when not set).
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add src/review/level.ts src/config/schema.ts src/cli/harness-args.ts src/cli/stage.ts src/ci/sign-in.ts src/cli/sign-in-check.ts test/review-level.test.ts test/harness-reviewer.test.ts test/config.test.ts
-git commit -m "AI review: a reviewer model per review level, a level per risk tier, and the second-look setting"
+git commit -m "AI review: a reviewer model per review level, and the second-look setting"
 ```
 
 ---
@@ -692,9 +719,9 @@ git commit -m "AI review: a reviewer model per review level, a level per risk ti
 **Interfaces:**
 - Consumes: `reviewLevel`, `levelModel`, `levelsInUse`, `depthOf`, `ReviewLevel` (Task 5); the files as Tasks 1, 3 and 4 left them.
 - Produces, in `src/review/records.ts`: `ReviewRecord` gains `level?: ReviewLevel` and `model?: string`; the schema accepts them (`model` must match the `modelId` pattern of `src/config/schema.ts`); `nextRecord`'s input gains `level?: ReviewLevel | undefined` and `model?: string | undefined`, written into the record when defined.
-- Produces, in `src/cli/review.ts`:
-  - `review record ... [--tier low|medium|high]`. `level = reviewLevel(aiReview, tier)`; the record's `depth` is `depthOf(level)`; `level` is passed to `nextRecord` only when `levelsInUse(aiReview)`. `model`: for a round run by CI, `levelModel(aiReview, level)`, else the model of the agent entry of `ciReviewerHarness(cfg)`; for a round a member ran (`process.env.FACTORY_LOCAL === '1'`, or the config has no CI agent), `meta.json`'s `localRun.model` when it is a string that matches the `modelId` pattern, else none.
-  - `review facts ... [--tier low|medium|high]` passes `level: reviewLevel(aiReview, tier)` to `reviewFactsText`.
+- Produces, in `src/cli/review.ts` (no new flag: neither command gets `--tier`):
+  - `review record`: `level = reviewLevel(aiReview)`; the record's `depth` is `depthOf(level)`. **`level` and `model` are passed to `nextRecord` only when `levelsInUse(aiReview)`** (`level` or `levels` is set); otherwise neither is written, also when `aiReview.model` or the agent entry names a model (spec B5). When in use, `model` is: for a round run by CI, `levelModel(aiReview, level)`, else the model of the agent entry of `ciReviewerHarness(cfg)`; for a round a member ran (`process.env.FACTORY_LOCAL === '1'`, or the config has no CI agent), `meta.json`'s `localRun.model` when it is a string that matches the `modelId` pattern, else none. One local helper `recordedModel(cfg, level, folder)` does this; Task 7 uses it again for the second look's model.
+  - `review facts` passes `level: reviewLevel(aiReview)` to `reviewFactsText`.
 - Produces, in `src/review/prompt-facts.ts`: `reviewFactsText`'s input gains `level?: ReviewLevel | undefined`. For `max` the text gains, as its first sentence: `Review level: max. Run the two passes of the Thorough section and merge them.` Other levels add nothing.
 - Produces, in `src/review/post.ts`: `reviewPayload`'s head gains, right after the `Reviewed commit` line, `` Review level: <level> · model `<model>`. `` when the record has a `level`; without a `model`, or with one that does not match `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`, `Review level: <level>.`
 
@@ -705,25 +732,34 @@ In `test/review-records.test.ts` (it has `record`, `rec`, `finding`, `common`, `
 ```ts
 describe('the review level in the record (B5)', () => {
   const YAML = 'client: c\nagents: [{ harness: claude-code, auth: anthropic-key, model: m-agent }]\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\n';
-  const withTier = (tier: string): Promise<number> => main(['review', 'record', ...common(), '--findings', file('findings.json', [finding()]), '--e2e', file('e2e.json', { passed: 0, failed: 0 }),
-    '--diff', file('diff', DIFF), '--changed-files', file('changed', 'src/a.ts\n'), '--code', SIG1, '--tier', tier]);
+  const LEVELS = 'levels: { balanced: { model: m-bal }, max: { model: m-max } }';
+  const SIG3 = 'c'.repeat(64);
 
-  it('writes no level without a level setting; depth and the model are as before', async () => {
+  it('writes no level and no model without a level setting; depth is as before', async () => {
     expect(await record([finding()])).toBe(0);
     expect(rec().depth).toBe('thorough');
-    expect('level' in rec()).toBe(false);
-    expect('model' in rec()).toBe(false);
+    expect(['level' in rec(), 'model' in rec()]).toEqual([false, false]);
+    // A model named the old way, or by the agent entry, is not a level setting: still neither key.
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, model: m-old }\n`);
+    expect(await record([finding()], SIG2)).toBe(0);
+    expect([rec().depth, 'level' in rec(), 'model' in rec()]).toEqual(['balanced', false, false]);
   });
-  it('writes the level of the change and its model, and depth thorough only for max', async () => {
-    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, level: balanced, levels: { balanced: { model: m-bal }, max: { model: m-max } }, levelByTier: { high: max, low: low } }\n`);
+  it('writes the configured level and its model, and depth thorough only for max', async () => {
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, level: balanced, ${LEVELS} }\n`);
     expect(await record([finding()])).toBe(0);
     expect([rec().level, rec().model, rec().depth]).toEqual(['balanced', 'm-bal', 'balanced']);
-    expect(await withTier('high')).toBe(0);
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, level: max, ${LEVELS} }\n`);
+    expect(await record([finding()], SIG2)).toBe(0);
     expect([rec().level, rec().model, rec().depth]).toEqual(['max', 'm-max', 'thorough']);
     // Level low names no model: the agent entry's is what the reviewer ran with.
-    expect(await withTier('low')).toBe(0);
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, level: low, ${LEVELS} }\n`);
+    expect(await record([finding()], SIG3)).toBe(0);
     expect([rec().level, rec().model, rec().depth]).toEqual(['low', 'm-agent', 'balanced']);
-    expect(await withTier('urgent')).toBe(2);
+  });
+  it('with levels set and no level, the old depth still chooses the level', async () => {
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, depth: thorough, ${LEVELS} }\n`);
+    expect(await record([finding()])).toBe(0);
+    expect([rec().level, rec().model, rec().depth]).toEqual(['max', 'm-max', 'thorough']);
   });
   it('for a round a member ran, takes the model from the local run\'s meta.json, when it is a model id', async () => {
     writeFileSync(cfg, `${YAML}aiReview: { enabled: true, levels: { balanced: { model: m-bal } } }\n`);
@@ -736,6 +772,11 @@ describe('the review level in the record (B5)', () => {
     writeFileSync(meta, JSON.stringify({ ...base, localRun: { harness: 'claude-code', version: '2.1.319', model: 'not a model id`' } }));
     expect(await record([finding()], SIG2)).toBe(0);
     expect('model' in rec()).toBe(false);
+    // Without a level setting a local round's model is not written either.
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true }\n`);
+    writeFileSync(meta, JSON.stringify({ ...base, localRun: { harness: 'claude-code', version: '2.1.319', model: 'm-local' } }));
+    expect(await record([finding()], SIG3)).toBe(0);
+    expect(['level' in rec(), 'model' in rec()]).toEqual([false, false]);
     vi.unstubAllEnvs();
   });
   it('refuses a record whose level or model is not one', () => {
@@ -760,7 +801,7 @@ it('names level max first, and says nothing for the other levels (B2)', () => {
 });
 ```
 
-and, in the describe of that file that runs `review facts` through `main` (it writes a config and reads the printed line): a config with `levelByTier: { high: max }` prints the level sentence with `--tier high` and not with `--tier low` or without `--tier`; a config with `depth: thorough` prints it without `--tier`.
+and, in the describe of that file that runs `review facts` through `main` (it writes a config and reads the printed line): a config with `level: max` prints the level sentence; so does a config with `depth: thorough` and no `level`; a config with `level: balanced`, and one with `level: balanced` and `depth: thorough`, do not.
 
 In `test/review-post.test.ts`:
 
@@ -786,7 +827,7 @@ expect(c).not.toContain('With `aiReview.depth: thorough`');
 - [ ] **Step 2: Run** `npx vitest run test/review-records.test.ts test/review-facts.test.ts test/review-post.test.ts test/skills-lint.test.ts`. Expected: the new tests fail.
 
 - [ ] **Step 3: Implement.**
-  - `src/review/records.ts`, `src/cli/review.ts`, `src/review/prompt-facts.ts`, `src/review/post.ts` as in Interfaces. `reviewRecord` reads `meta.json` with a `try`: an unreadable file means no model.
+  - `src/review/records.ts`, `src/cli/review.ts`, `src/review/prompt-facts.ts`, `src/review/post.ts` as in Interfaces. `reviewRecord` reads `meta.json` with a `try`: an unreadable file means no model. It reads `meta.json` only when `levelsInUse`.
   - `core/skills/factory-review/SKILL.md`: in step 4, replace the sentence ``With `aiReview.depth: thorough` in `factory.yaml`, run two separate passes and merge them (below).`` with ``When the Review facts in the prompt say `Review level: max`, run two separate passes and merge them (Thorough, below).`` In "## Thorough", the first line becomes ``At review level `max`, run two independent passes, each from the inputs alone:``. The rest of the section stays.
 
 - [ ] **Step 4: Run** `npx vitest run test/review-records.test.ts test/review-facts.test.ts test/review-post.test.ts test/skills-lint.test.ts test/review-lows.test.ts test/review-dismiss-record.test.ts test/status-app/change.test.ts test/local-run.test.ts` and `npm run typecheck`. Expected: PASS.
@@ -808,7 +849,7 @@ git commit -m "AI review: the record, the prompt and the posted review name the 
 - Test: `test/review-second-look.test.ts` (new), `test/review-second-look-cli.test.ts` (new)
 
 **Interfaces:**
-- Consumes: `aiReview.secondLook` (Task 5); `closeRepliedLows` (Task 1); the files as Task 6 left them.
+- Consumes: `aiReview.secondLook`, `secondLookLevel`, `levelModel` (Task 5); `closeRepliedLows` (Task 1); `recordedModel` and the files as Task 6 left them; the fixes of the checkpoint after Task 6.
 - Produces, in `src/review/findings.ts`:
   - `interface SecondLook { verdict: 'confirmed' | 'rejected'; reason?: string }`
   - `type ClosedBy` gains `'not-confirmed'`; `interface Finding` gains `secondLook?: SecondLook` (doc comment: set by trusted code from the second look's verdict).
@@ -818,16 +859,16 @@ git commit -m "AI review: the record, the prompt and the posted review name the 
   - `const SECOND_LOOK_SKILL = 'factory-second-look'`
   - `const SECOND_LOOK_INPUT = 'factory-work/review/second-look-input.json'`, `const SECOND_LOOK_OUTPUT = 'factory-work/review/data/second-look.json'`
   - `const SECOND_LOOK_NOTE = ' Second look: check the findings in factory-work/review/second-look-input.json against the code and write factory-work/review/data/second-look.json.'` (it starts with one space, as the other prompt notes do)
-  - `interface SecondLookSummary { state: 'done' | 'failed' | 'skipped'; checked: number; confirmed: number; rejected: number }`
+  - `interface SecondLookSummary { state: 'done' | 'failed' | 'skipped'; checked: number; confirmed: number; rejected: number; model?: string }` (`model`: the second look's model, set by `review record`, spec C4)
   - `function secondLookCandidates(v: { findings: Finding[]; bodyOnly: Finding[] }, previous: Finding[]): Finding[]` (spec C2: the order is all highs, then all mediums, each in the order `findings` then `bodyOnly`; at most `SECOND_LOOK_MAX`).
   - `function candidatesFromRaw(raw: unknown, ctx: { changedFiles: string[]; diff: string; prev: ReviewRecord | null; replies: Replies; secrets?: string[] }): Finding[]`: `closeRepliedLows` on `prev`, `validateFindings` (hunks from `hunksFromDiff(ctx.diff)`), then `secondLookCandidates`. One function for the CLI and the local run.
   - `function secondLookInput(candidates: Finding[]): string`: JSON text `{ "findings": [...] }`, each entry with only `id`, `severity`, `file`, `line` (when set), `title`, `body`, `evidence` (when set), two-space indented.
-  - `function parseSecondLook(raw: unknown, secrets?: string[]): Map<string, SecondLook> | null` (spec C4). `raw` is an object with a `verdicts` array, or a bare array; anything else: null. Per entry: an object with an `id` matching `^[A-Za-z0-9_.-]{1,64}$` and `verdict` `confirmed` or `rejected`, else skipped. `rejected` needs a `reason` string that is not empty after `oneLine(clean(reason, SECOND_LOOK_REASON_CAP, secrets))`, else skipped; the map holds that cleaned reason. `confirmed` holds no reason. An id seen twice (as valid entries) is removed from the map.
-  - `function applySecondLook<T extends { findings: Finding[]; bodyOnly: Finding[] }>(v: T, candidates: Finding[], verdicts: Map<string, SecondLook> | null): { validated: T; summary: SecondLookSummary }`. Only ids of `candidates` are touched: `rejected` sets `status: 'fixed'` and `secondLook`; `confirmed` sets `secondLook`. `summary.state`: `skipped` with no candidate, `failed` when `verdicts` is null, else `done`; `checked` is the number of candidates. `v` is not mutated.
-- Produces, in `src/review/records.ts`: the finding schema accepts `secondLook` (`verdict` enum, `reason` optional string) and `closedBy: 'not-confirmed'`; `ReviewRecord` gains `secondLook?: SecondLookSummary` (schema: the three states, three non-negative integers); `nextRecord`'s input gains `secondLook?: SecondLookSummary | undefined`, written when defined; in `stamp`, a finding that is new in this round (`w === undefined`), not open, with `secondLook?.verdict === 'rejected'` gets `closedBy: 'not-confirmed'`.
+  - `function parseSecondLook(raw: unknown, secrets?: string[]): Map<string, SecondLook> | null` (spec C4). `raw` must be an object (not a list) with a `verdicts` array: only `{ "verdicts": [...] }` is read. Anything else, also a bare list: null. Per entry: an object with an `id` matching `^[A-Za-z0-9_.-]{1,64}$` and `verdict` `confirmed` or `rejected`, else skipped. `rejected` needs a `reason` string that is not empty after `oneLine(clean(reason, SECOND_LOOK_REASON_CAP, secrets))`, else skipped; the map holds that cleaned reason. `confirmed` holds no reason. An id seen twice (as valid entries) is removed from the map.
+  - `function applySecondLook<T extends { findings: Finding[]; bodyOnly: Finding[] }>(v: T, candidates: Finding[], verdicts: Map<string, SecondLook> | null): { validated: T; summary: SecondLookSummary }`. Only ids of `candidates` are touched: `rejected` sets `status: 'fixed'` and `secondLook`; `confirmed` sets `secondLook`. `summary.state`: `skipped` with no candidate, `failed` when `verdicts` is null, else `done`; `checked` is the number of candidates. It sets no `model`. `v` is not mutated.
+- Produces, in `src/review/records.ts`: the finding schema accepts `secondLook` (`verdict` enum, `reason` optional string) and `closedBy: 'not-confirmed'`; `ReviewRecord` gains `secondLook?: SecondLookSummary` (schema: the three states, three non-negative integers, an optional `model` that must match the `modelId` pattern); `nextRecord`'s input gains `secondLook?: SecondLookSummary | undefined`, written when defined; in `stamp`, a finding that is new in this round (`w === undefined`), not open, with `secondLook?.verdict === 'rejected'` gets `closedBy: 'not-confirmed'`.
 - Produces, in `src/cli/review.ts`:
-  - `review second-look --change id --findings f --diff f --changed-files f --out f [--config c]` (`export async function reviewSecondLook(argv: string[]): Promise<number>`; registered in `src/cli/main.ts` and `src/cli/subcommands.ts` the way `review facts` is). Trusted, workflow only. With `aiReview.secondLook.enabled` not true it prints `0` and writes nothing. Else it reads the inputs as `review record` does, computes `candidatesFromRaw`, writes `secondLookInput(...)` to `--out` when there is at least one, and prints the count on one line. A findings file that is not valid JSON or holds no list stops it as it stops `review record`.
-  - `review record ... [--second-look f]`. Only with `aiReview.secondLook.enabled`: after `validateFindings`, `candidates = secondLookCandidates(v0, previous)`; `verdicts` = `parseSecondLook` of the file when the flag is given and the file can be read as JSON, else null; `applySecondLook`; the result goes on through the existing steps (`applyNoE2eFinding`, criteria, dropped) and `summary` goes to `nextRecord`. With the setting off the flag is ignored and the record has no `secondLook` key.
+  - `review second-look --change id --findings f --diff f --changed-files f --out f [--config c]` (`export async function reviewSecondLook(argv: string[]): Promise<number>`; registered in `src/cli/main.ts` and `src/cli/subcommands.ts` the way `review facts` is). Trusted, workflow only. With `aiReview.secondLook.enabled` not true it prints `0` and writes nothing. Else it reads the inputs as `review record` does, computes `candidatesFromRaw`, writes `secondLookInput(...)` to `--out` when there is at least one, and prints the count on one line. A findings file that is not valid JSON or holds no list stops it as it stops `review record`. Its doc comment says: the workflow calls it inside the reviewer's bracket, before `records_restore`, so the previous record and the replies record it reads may be files the reviewer's run changed; that is harmless, because its output only chooses what the second run is asked about, `review record` chooses the candidates again after the records were restored, and a changed record file makes the round the tamper finding.
+  - `review record ... [--second-look f]`. Only with `aiReview.secondLook.enabled`: after `validateFindings`, `candidates = secondLookCandidates(v0, previous)`; `verdicts` = `parseSecondLook` of the file when the flag is given and the file can be read as JSON, else null; `applySecondLook`; the result goes on through the existing steps (`applyNoE2eFinding`, criteria, dropped) and `summary` goes to `nextRecord`, with `model` added when the state is not `skipped`, the round was run by CI and a model is named: `recordedModel(cfg, secondLookLevel(aiReview), folder)` (for a round a member ran: no `model`, spec C4). With the setting off the flag is ignored and the record has no `secondLook` key.
 
 - [ ] **Step 1: Write the failing tests** in the new file `test/review-second-look.test.ts`.
 
@@ -882,12 +923,12 @@ describe('parseSecondLook (C4)', () => {
   it('reads a verdict and a cleaned one-line reason per id', () => {
     const m = parseSecondLook({ verdicts: [{ id: 'h1', verdict: 'rejected', reason: 'the caller checks\nfor null at src/b.ts:3' }, { id: 'm1', verdict: 'confirmed', reason: 'yes' }] })!;
     expect([...m]).toEqual([['h1', { verdict: 'rejected', reason: 'the caller checks for null at src/b.ts:3' }], ['m1', { verdict: 'confirmed' }]]);
-    expect([...parseSecondLook([{ id: 'h1', verdict: 'confirmed' }])!]).toEqual([['h1', { verdict: 'confirmed' }]]);
     expect(parseSecondLook({ verdicts: [{ id: 'h1', verdict: 'rejected', reason: 'x'.repeat(900) }] })!.get('h1')!.reason!.length).toBeLessThanOrEqual(500);
     expect(parseSecondLook({ verdicts: [{ id: 'h1', verdict: 'rejected', reason: 'see <!-- factory:finding m1 -->' }] })!.get('h1')!.reason).not.toContain('<!--');
   });
   it('is null for anything that is not a verdict list', () => {
-    for (const raw of ['x', 7, null, {}, { verdicts: 'none' }, { verdicts: { h1: 'rejected' } }]) expect(parseSecondLook(raw), JSON.stringify(raw)).toBeNull();
+    for (const raw of ['x', 7, null, {}, { verdicts: 'none' }, { verdicts: { h1: 'rejected' } }, [], [{ id: 'h1', verdict: 'rejected', reason: 'a bare list is not read' }],
+      { findings: [{ id: 'h1' }] }]) expect(parseSecondLook(raw), JSON.stringify(raw)).toBeNull();
     expect(parseSecondLook({ verdicts: [] })!.size).toBe(0);
   });
   it('skips an entry it cannot read, a rejection without a reason, and an id listed twice (Review Focus 2)', () => {
@@ -989,12 +1030,35 @@ it('review record applies the verdicts: a rejected finding is closed as not-conf
   expect(rec().secondLook).toEqual({ state: 'done', checked: 2, confirmed: 1, rejected: 1 });
   expect(rec().green).toBe(false);
 });
-it('review record fails closed: no file, a broken file or a file of another shape leaves every finding open', async () => {
-  for (const verdicts of [undefined, 'not json {', { verdicts: 'none' }]) {
-    expect(await recordWith(verdicts)).toBe(0);
-    expect([...rec().findings, ...rec().bodyOnly].filter((f) => f.status === 'open').map((f) => f.id).sort()).toEqual(['h1', 'l1', 'm1']);
-    expect(rec().secondLook).toMatchObject({ state: 'failed', checked: 2, rejected: 0 });
-  }
+// Three tests, each from the fresh evidence folder of beforeEach: in a second round on the same code the findings
+// are carried, so there would be no candidate and the case would prove nothing.
+const stands = (): void => {
+  expect([...rec().findings, ...rec().bodyOnly].filter((f) => f.status === 'open').map((f) => f.id).sort()).toEqual(['h1', 'l1', 'm1']);
+  expect(rec().round).toBe(1);
+  expect(rec().secondLook).toMatchObject({ state: 'failed', checked: 2, confirmed: 0, rejected: 0 });
+};
+it('review record fails closed without a verdict file: every finding stays open (Review Focus 2)', async () => {
+  expect(await recordWith(undefined)).toBe(0);
+  stands();
+});
+it('review record fails closed on a verdict file that is not JSON', async () => {
+  expect(await recordWith('not json {')).toBe(0);
+  stands();
+});
+it('review record fails closed on a verdict file of another shape', async () => {
+  expect(await recordWith({ verdicts: 'none' })).toBe(0);
+  stands();
+});
+it('review record reads no bare list of verdicts', async () => {
+  expect(await recordWith([{ id: 'h1', verdict: 'rejected', reason: 'r' }])).toBe(0);
+  stands();
+});
+it('review record writes the second look\'s model for a CI round, and none when no candidate was checked', async () => {
+  writeFileSync(cfg, readFileSync(cfg, 'utf8').replace('secondLook: { enabled: true }', 'level: balanced, levels: { balanced: { model: m-bal }, max: { model: m-max } }, secondLook: { enabled: true, level: max }'));
+  expect(await recordWith({ verdicts: [{ id: 'h1', verdict: 'confirmed' }] })).toBe(0);
+  expect([rec().model, rec().secondLook]).toEqual(['m-bal', { state: 'done', checked: 2, confirmed: 1, rejected: 0, model: 'm-max' }]);
+  expect(await main(['review', 'record', ...common(), ...inputs([finding({ id: 'l9', severity: 'low', title: 'Nit 2' })]), '--e2e', file('e2e.json', { passed: 0, failed: 0 }), '--code', 'b'.repeat(64)])).toBe(0);
+  expect(rec().secondLook).toEqual({ state: 'skipped', checked: 0, confirmed: 0, rejected: 0 });
 });
 it('review record ignores the file with the setting off', async () => {
   off();
@@ -1004,7 +1068,7 @@ it('review record ignores the file with the setting off', async () => {
 });
 ```
 
-(`recordWith` records round after round on the same code in the loop of the fail-closed test; from the second round on the findings are carried, so there is no candidate: assert the loop's first pass as written and, for the other two, start each from a fresh evidence folder, or make each its own `it`. Choose the form that keeps the three cases.)
+(`file('second-look.json', 'not json {')` must write that text as it is: if the helper `file` turns a string into JSON, write the broken file with `writeFileSync` and pass its path.)
 
 - [ ] **Step 3: Run** `npx vitest run test/review-second-look.test.ts test/review-second-look-cli.test.ts`. Expected: FAIL (`src/review/second-look.ts` does not exist).
 
@@ -1201,34 +1265,37 @@ git commit -m "AI review: show what the second look did not confirm; the second-
 
 ---
 
-### Task 9: The workflow: the tier flag and the second look (B4, C3, C8)
+### Task 9: The workflow: the second look (C3, C8)
 
 **Files:**
 - Modify: `src/ci/script.ts` (`AiReviewRender`, `reviewFunctions`, `run_harness`, the local review functions), `src/ci/workflow.ts` (`aiRender`)
-- Test: `test/workflow.test.ts`, `test/workflow-exec-ai-review.test.ts`, `test/helpers/workflow-exec.ts` (the stub CLI)
+- Test: `test/workflow.test.ts` (new tests only; the pin test of Task 0 is not edited), `test/workflow-exec-ai-review.test.ts`, `test/helpers/workflow-exec.ts` (the stub CLI)
 
-Both files are also changed by dismiss Task 6 (`ai_answers`, `ai_post`). Do not touch those functions.
+Both files are also changed by dismiss Task 6 (`ai_answers`, `ai_post`). Do not touch those functions. Feature B needs nothing here: no command gets a `--tier` flag for the review level (decision 5). The run script already holds `--tier "$TIER"` on other commands (`next-stage`, `gate`, `evidence init`), so **no test may assert that the script has no `--tier`**.
 
 **Interfaces:**
-- Consumes: the config keys `aiReview.levelByTier` and `aiReview.secondLook` (Task 5); `SECOND_LOOK_NOTE`, `SECOND_LOOK_SKILL` (Task 7); the command lines `harness-args --stage second-look`, `review second-look`, `review record --second-look`, and `--tier` on `harness-args`, `review facts`, `review record` (Tasks 5, 6, 7).
-- Produces, in `src/ci/script.ts`: `interface AiReviewRender` gains `secondLook?: boolean` (`aiReview.secondLook.enabled`) and `tierLevel?: boolean` (`aiReview.levelByTier` is set). `aiRender` (`src/ci/workflow.ts`) sets each key only when true, as it does for `jiraStart`.
-- Produces, rendered **only with `tierLevel`**: the text `` ${TIER:+--tier "$TIER"}`` right after `--config "$FACTORY_CONFIG"` in the `harness-args` call of `review_open`, the `review facts` call of `review_prompt`, the `review record` call of `review_record`, and the `harness-args` call of `second_look`. (An empty `TIER` passes no flag: the level is then the config's `level`.)
+- Consumes: the config key `aiReview.secondLook` (Task 5); `SECOND_LOOK_NOTE`, `SECOND_LOOK_SKILL` (Task 7); the command lines `harness-args --stage second-look`, `review second-look`, `review record --second-look` (Tasks 5, 7); the pin of Task 0.
+- Produces, in `src/ci/script.ts`: `interface AiReviewRender` gains `secondLook?: boolean` (`aiReview.secondLook.enabled`). `aiRender` (`src/ci/workflow.ts`) sets the key only when true, as it does for `jiraStart`.
 - Produces, rendered **only with `secondLook`**:
-  - two variables next to `REVIEW_CMD=()`: `SL_FROZEN=""` and `SL_OUT=""`, with a comment line: the reviewer's outputs are already taken; the second look's verdict file for review record.
+  - three variables next to `REVIEW_CMD=()`: `SL_FROZEN=""`, `SL_OUT=""` and `SL_RESULT=""`, with a comment line: the reviewer's outputs are already taken; the second look's verdict file for review record; the second look's result file, for its cost.
   - the function `second_look` (below), after `review_take`.
   - in `review_take`, as its first line after `local`: `if [ -n "$SL_FROZEN" ]; then return 0; fi`
-  - in `run_harness`, inside the block that sets `RD` for `ai-review` and `ai-fix`: `SL_FROZEN=""` and `SL_OUT=""` (so an `ai-fix` run after a review in the same job still has its replies taken).
-  - in `run_harness`, right after `kill_session "$pid" || viol=1` and before the `review_take` line: `if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ]; then second_look || viol=1; fi`
+  - in `run_harness`, inside the block that sets `RD` for `ai-review` and `ai-fix`, after `mkdir -p -- "$RD"`: the three lines `SL_FROZEN=""`, `SL_OUT=""`, `SL_RESULT=""` (so an `ai-fix` run after a review in the same job still has its replies taken, and no cost is recorded twice). They come before `review_open`.
+  - in `run_harness`, right after `kill_session "$pid" || viol=1` and before the `review_take` line: `if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e '<outputCheck()>' "$result" 2> /dev/null; then second_look || viol=1; fi` (the second look runs only after a reviewer run with exit status 0 whose output passed the same check `run_harness` makes later).
+  - in `run_harness`, **right after the `fi` of the reviewer's own `if ! tcli cost record ... "$result" ...` block** (so after `records_restore` and `review_check`) and before `if [ "$viol" -ne 0 ]`: `if [ -n "$SL_RESULT" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi`
   - in `review_record`: inside the `REVIEW_TAMPER` branch `SL_OUT=""`; on the `review record` line, at its end, `` ${SL_OUT:+--second-look "$SL_OUT"}``.
   - in `local_review`, before `review_record`: `SL_OUT="$RD/findings.json"` (a local round carries its verdicts in the findings file, spec C7). `LOCAL_REVIEW_FUNCTIONS` becomes a function of `ai` for this one line.
-- With neither key, every script is byte for byte as before.
+- Without the key, every script is byte for byte as before (the pin of Task 0), also when `level` or `levels` is set.
 
-The function (the second run is security-relevant, so the body is given; `H` is `ai.harness`, `TIERFLAG` the tier text above or nothing):
+**Why the cost is not recorded inside `second_look`.** `tcli cost record` writes `factory-evidence/<id>/cost.json` (`src/cli/facts.ts`), and `tree_sig` leaves out only `factory-work`. A cost written inside the bracket would make `review_check` see a changed tree: every round with a second look would become the tamper finding. So `second_look` only sets `SL_RESULT`, and `run_harness` records the cost after `review_check`.
+
+The function (the second run is security-relevant, so the body is given; `H` is `ai.harness`):
 
 ```bash
 # The second look (aiReview.secondLook): one more short run in the reviewer's bracket, after the reviewer's outputs were
 # taken to RUNNER_TEMP and the app was stopped. Nothing it writes changes those outputs. 1: the run could not be
-# contained. Any other failure is a warning: every finding then stands (review record gets no verdict file).
+# contained. Any other failure is a warning: every finding then stands (review record gets no verdict file). Its cost
+# is recorded by run_harness after the tamper check (SL_RESULT): cost record writes into factory-evidence/.
 second_look() {
   local n j p code=0 pid src w=factory-work/review skill=factory-second-look sl="$RD/second-look-result.json"
   local -a cmd=()
@@ -1239,15 +1306,16 @@ second_look() {
   [[ "$n" =~ ^[1-9][0-9]?$ ]] || return 0
   rm -rf -- "$w/data" "$w/second-look-input.json" || return 1
   cp -- "$RD/second-look-input.json" "$w/second-look-input.json" || return 1
-  j="$(tcli harness-args --stage second-look --harness H --config "$FACTORY_CONFIG"TIERFLAG ${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || { echo "::warning::the second look was not run: harness-args gave no command"; return 0; }
+  j="$(tcli harness-args --stage second-look --harness H --config "$FACTORY_CONFIG" ${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || { echo "::warning::the second look was not run: harness-args gave no command"; return 0; }
   p="<SHELL_PROMPT><SECOND_LOOK_NOTE>"
   printf '%s' "$j" | FACTORY_PROMPT="$p" node -e '<REVIEW_ARGV>' > "$RD/second-look-argv" || { echo "::warning::the second look was not run: harness-args gave no usable command"; return 0; }
-  mapfile -d '' -t cmd < "$RD/second-look-argv"
+  mapfile -d '' -t cmd < "$RD/second-look-argv" || return 0
+  [ "${#cmd[@]}" -gt 0 ] || { echo "::warning::the second look was not run: no command"; return 0; }
   setsid timeout -k 30 600 env -u GH_TOKEN -u GITHUB_TOKEN -u FACTORY_REVIEW_LOG GIT_CONFIG_GLOBAL=/dev/null "${cmd[@]}" > "$sl" &
   pid=$!
   wait "$pid" || code=$?
+  SL_RESULT="$sl"
   kill_session "$pid" || return 1
-  tcli cost record --change "$ID" --from "$sl" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"
   if [ "$code" -ne 0 ] || ! node -e '<outputCheck()>' "$sl" 2> /dev/null; then echo "::warning::the second look failed (exit status $code); every finding stands"; return 0; fi
   src="$w/data/second-look.json"
   if [ -L factory-work ] || [ -L "$w" ] || [ -L "$w/data" ] || [ -L "$src" ] || [ ! -f "$src" ]; then echo "::warning::the second look wrote no verdict file; every finding stands"; return 0; fi
@@ -1256,58 +1324,102 @@ second_look() {
 }
 ```
 
-Notes for the body: `skill` is a local that shadows `run_harness`'s, so `SHELL_PROMPT` names `factory-second-look` while `$stage` stays `ai-review`. The function is called on the left of `||`, where bash ignores `set -e`: every command that must not fail carries its own `|| return`. The script source throws at load time if `SECOND_LOOK_NOTE` holds a double quote, backtick, backslash or dollar sign. The tamper check (`review_check`) runs after the bracket and so covers both runs.
+Notes for the body:
+- `skill` is a local that shadows `run_harness`'s, so `SHELL_PROMPT` names `factory-second-look` while `$stage` stays `ai-review`.
+- The function is called on the left of `||`, where bash ignores `set -e`: every command that must not fail carries its own `|| return`.
+- **The empty command.** `REVIEW_ARGV` already refuses a command name that is empty, so the two `cmd` lines are a second guard: a `mapfile` that fails, or an argv file that gives no word, is a warning and no run, never `env` started with nothing to run.
+- `SL_RESULT` is set as soon as the process ended, before `kill_session`, so the cost of a second look that could not be contained is still recorded.
+- **Escapes in the TypeScript source.** The script is a template literal: write every shell `${...}` with an escaped dollar, as the neighbouring lines do: `\${SL_OUT:+--second-look "$SL_OUT"}`, `\${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"}`, `\${#cmd[@]}`, `"\${cmd[@]}"`. Unescaped, TypeScript would try to read them as its own expressions.
+- The script source throws at load time if `SECOND_LOOK_NOTE` holds a double quote, backtick, backslash or dollar sign.
+- The tamper check (`review_check`) runs after the bracket and so covers both runs.
 
-- [ ] **Step 1: Pin the reviewer-on render before any change.** In `test/workflow.test.ts`, next to the test `off: equals the workflow rendered before the AI reviewer, byte for byte`, add a test `on, no level and no second look: the render is the one before round 2, byte for byte`. It asserts `sha(text)` (the default reviewer-on render of that block) and `sha(renderWorkflow(c, a))` for each entry of `HARNESSES` against three literal sha256 values. Take the three values from the code as it is now (print them once with a throwaway test run), write them into the test, run it: PASS. These values must not change in any later step of this plan.
+- [ ] **Step 1: The pin exists; never edit it.** Run `npx vitest run test/workflow.test.ts -t "the render is the one before round 2"`. Expected: PASS (Task 0 committed it). If the test is missing, stop and report to the coordinator: do not write it now, the render may already have moved. The three values must not change in any step of this task.
 
-- [ ] **Step 2: Write the failing render tests** in `test/workflow.test.ts`, same block. `SL = ai({ ...FULL, aiReview: { ...ai().aiReview, secondLook: { enabled: true } } })`, `TL` the same with `levelByTier: { high: 'max' }` instead, `BOTH` with both (build them the way `ai(...)` builds its configs). Read the run step's script the way the test of `REVIEW_SUM=` does.
+- [ ] **Step 2: Write the failing render tests** in `test/workflow.test.ts`, same block. `SL = ai({ ...FULL, aiReview: { ...ai().aiReview, secondLook: { enabled: true } } })`, and `LV` the same with `level: 'max', levels: { max: { model: 'claude-opus-5-5' } }` instead of `secondLook` (build them the way `ai(...)` builds its configs). Read the run step's script the way the test of `REVIEW_SUM=` does.
 
 ```ts
 it('second look on: the run script has the second run inside the reviewer bracket', () => {
   const run = runScript(SL);
   for (const s of ['second_look() {', 'tcli review second-look --change "$ID" --findings "$RD/findings.json"', 'tcli harness-args --stage second-look --harness claude-code',
     'setsid timeout -k 30 600 env -u GH_TOKEN -u GITHUB_TOKEN -u FACTORY_REVIEW_LOG GIT_CONFIG_GLOBAL=/dev/null', 'if [ -n "$SL_FROZEN" ]; then return 0; fi',
-    '${SL_OUT:+--second-look "$SL_OUT"}', 'Run the $skill skill', 'Second look: check the findings in factory-work/review/second-look-input.json']) expect(run, s).toContain(s);
-  const kill = run.indexOf('  kill_session "$pid" || viol=1\n');
-  const call = run.indexOf('second_look || viol=1');
-  const take = run.indexOf('review_take "$stage" || viol=1');
-  const close = run.indexOf('  work_close || viol=1');
-  expect(kill).toBeGreaterThan(-1);
+    '${SL_OUT:+--second-look "$SL_OUT"}', 'Run the $skill skill', 'Second look: check the findings in factory-work/review/second-look-input.json',
+    'mapfile -d \'\' -t cmd < "$RD/second-look-argv" || return 0', '[ "${#cmd[@]}" -gt 0 ] || { echo "::warning::the second look was not run: no command"; return 0; }']) expect(run, s).toContain(s);
+  const fn = run.indexOf('run_harness() {');
+  const kill = run.indexOf('  kill_session "$pid" || viol=1\n', fn);
+  const call = run.indexOf('second_look || viol=1', fn);
+  const take = run.indexOf('review_take "$stage" || viol=1', fn);
+  const close = run.indexOf('  work_close || viol=1', fn);
+  expect(kill).toBeGreaterThan(fn);
   expect(call).toBeGreaterThan(kill);
   expect(take).toBeGreaterThan(call);
   expect(close).toBeGreaterThan(take);
-  expect(run).not.toContain('--tier');
+  // Only after a reviewer run that ended with exit 0, was contained, and whose output passed the output check.
+  const line = run.slice(run.lastIndexOf('\n', call) + 1, run.indexOf('\n', call));
+  expect(line.startsWith('  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e \'')).toBe(true);
+  expect(line.endsWith('\' "$result" 2> /dev/null; then second_look || viol=1; fi')).toBe(true);
+});
+it('second look on: its three variables are reset in the RD block of every ai-review and ai-fix run, before review_open', () => {
+  const run = runScript(SL);
+  const fn = run.indexOf('run_harness() {');
+  const rd = run.indexOf('    RD="$RUNS/review-$ITER"\n', fn);
+  const open = run.indexOf('review_open || return 1', fn);
+  expect(rd).toBeGreaterThan(fn);
+  expect(open).toBeGreaterThan(rd);
+  for (const v of ['SL_FROZEN=""', 'SL_OUT=""', 'SL_RESULT=""']) {
+    const at = run.indexOf(`    ${v}\n`, rd);
+    expect(at, v).toBeGreaterThan(rd);
+    expect(at, v).toBeLessThan(open);
+  }
+});
+it('second look on: its cost is recorded by run_harness after the tamper check, never inside second_look', () => {
+  const run = runScript(SL);
+  const fn = run.indexOf('run_harness() {');
+  const check = run.indexOf('review_check || viol=1', fn);
+  const own = run.indexOf('if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then', fn);
+  const second = run.indexOf('  if [ -n "$SL_RESULT" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n', fn);
+  const viol = run.indexOf('rewind_unpersisted "the agent run could not be contained"', fn);
+  expect(check).toBeGreaterThan(fn);
+  expect(own).toBeGreaterThan(check);
+  expect(second).toBeGreaterThan(own);
+  expect(viol).toBeGreaterThan(second);
+  const start = run.indexOf('second_look() {');
+  const body = run.slice(start, run.indexOf('\n}\n', start));
+  expect(body).not.toContain('cost record');
+  expect(body).toContain('  SL_RESULT="$sl"\n  kill_session "$pid" || return 1');
 });
 it('second look on: a local round passes its findings file as the verdict file', () => {
   expect(localScript(SL)).toContain('SL_OUT="$RD/findings.json"');
   expect(localScript(ai())).not.toContain('SL_OUT');
 });
-it('levelByTier set: the three reviewer commands get the tier, and nothing else changes', () => {
-  const run = runScript(TL);
-  expect(run.split('${TIER:+--tier "$TIER"}').length - 1).toBe(3);
-  expect(run).toMatch(/tcli harness-args --stage ai-review --harness claude-code --config "\$FACTORY_CONFIG" \$\{TIER:\+--tier "\$TIER"\}/);
-  expect(run).not.toContain('second_look');
-  expect(runScript(BOTH).split('${TIER:+--tier "$TIER"}').length - 1).toBe(4);
+it('second look off: no trace of it in the render, and a level setting changes no byte', () => {
+  for (const s of ['second_look', 'SL_FROZEN', 'SL_OUT', 'SL_RESULT', 'second-look']) expect(text, s).not.toContain(s);
+  for (const a of HARNESSES) expect(renderWorkflow(LV, a), a.id).toBe(renderWorkflow(ai(FULL), a));
 });
-it('neither set: no trace of either in the render', () => {
-  for (const s of ['second_look', 'SL_FROZEN', 'SL_OUT', '--tier', 'second-look']) expect(text, s).not.toContain(s);
-});
-it('both on, with e2e and the format step: under 460,000 bytes, and every script parses', () => {
+it('second look on, with e2e and the format step: under 460,000 bytes, and every script parses', () => {
   // for claude-code and copilot: Buffer.byteLength(renderWorkflow(cfg, a)) <= 460_000, and bash -n on every run script,
   // the way the test 'on, %s: the rendered size stays under WORKFLOW_MAX_BYTES and every script parses' does it.
 });
 ```
 
-(`runScript(cfg)` and `localScript(cfg)` are two small helpers of the test: the run job's agent step script and the local-mode step script of `renderWorkflow(cfg, adapter)`, read with `runOf`.)
+(`runScript(cfg)` and `localScript(cfg)` are two small helpers of the test: the run job's agent step script and the local-mode step script of `renderWorkflow(cfg, adapter)`, read with `runOf`. In the level test, compare `LV` with the config it was built from, whatever `ai(...)` calls it. None of these tests looks for `--tier`: the script has that flag on other commands.)
 
-- [ ] **Step 3: The stub CLI** (`test/helpers/workflow-exec.ts`), before the `harness-args` line:
+- [ ] **Step 3: The stub CLI** (`test/helpers/workflow-exec.ts`). Replace the `cost` line with one that has two more modes, and add two lines before the `harness-args` line:
 
 ```js
+} else if (a[0] === 'cost') {
+  if (process.env.COST_FAIL) process.exit(1);
+  // COST_FAIL_SL: only the second look's cost record is refused.
+  if (process.env.COST_FAIL_SL && /second-look-result\.json$/.test(flag('--from'))) process.exit(1);
+  // COST_WRITES: as the real CLI, it writes cost.json into the evidence folder (inside the work tree).
+  if (process.env.COST_WRITES) { const dir = 'factory-evidence/' + flag('--change'); mkdirSync(dir, { recursive: true }); writeFileSync(dir + '/cost.json', JSON.stringify({ costUsd: 1, from: flag('--from').split('/').pop() })); }
+}
 else if (a[0] === 'review' && a[1] === 'second-look') { if (process.env.SL_FAIL) process.exit(1); const n = process.env.SL_COUNT ?? '0'; if (n !== '0') writeFileSync(flag('--out'), '{"findings":[{"id":"f1"}]}'); console.log(n); }
-else if (a[0] === 'harness-args' && flag('--stage') === 'second-look') console.log(JSON.stringify({ command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--second-look-allowance'], env: { REVIEWER_RUN: '2' } }));
+else if (a[0] === 'harness-args' && flag('--stage') === 'second-look') console.log(JSON.stringify(process.env.SL_BAD_CMD ? { command: '', args: [] } : { command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--second-look-allowance'], env: { REVIEWER_RUN: '2' } }));
 ```
 
-- [ ] **Step 4: Write the failing exec tests** in `test/workflow-exec-ai-review.test.ts`, block `AI review`. `wfSl` is `wfAi` rendered with `aiReview: { enabled: true, secondLook: { enabled: true } }`; `wfTl` with `aiReview: { enabled: true, levelByTier: { medium: 'max' } }`.
+(Keep the stub's own shape: its `if` chain, its `flag` helper and its imports; add `mkdirSync` to the import when it is missing. The stub logs every call before it acts, so a refused call is still in the log.)
+
+- [ ] **Step 4: Write the failing exec tests** in `test/workflow-exec-ai-review.test.ts`, block `AI review`. `wfSl` is `wfAi` rendered with `aiReview: { enabled: true, secondLook: { enabled: true } }`.
 
 ```ts
 /** The second run (REVIEWER_RUN=2): logs what it was given, overwrites the reviewer's findings, writes its verdicts. */
@@ -1315,12 +1427,15 @@ const SECOND = (extra = ''): string => 'if [ "${REVIEWER_RUN:-}" = 2 ]; then ech
   'printf "%s\\n" "$2" | grep -o "Second look: check the findings" >> "$LOG"; if [ -f factory-work/review/second-look-input.json ]; then echo "input present" >> "$LOG"; fi; ' +
   'mkdir -p factory-work/review/data; echo \'{"verdicts":[{"id":"f1","verdict":"rejected","reason":"r"}]}\' > factory-work/review/data/second-look.json; ' +
   'echo \'{"findings":[]}\' > factory-work/review/findings.json; ' + extra + 'cat "$FIXTURE"; exit 0; fi; ';
+/** The reviewer's own screenshot, written before REVIEWER runs. */
+const SHOT = 'mkdir -p factory-work/e2e; printf PNG1 > factory-work/e2e/review-e2e-1.png; ';
 const recordLine = (log: string): string => log.slice(log.indexOf('cli review record --change issue-1')).split('\n')[0]!;
+const slCost = /cli cost record --change issue-1 --from \S+\/factory-runs\/review-1\/second-look-result\.json/;
 const slScenario = (name: string, agent: string, env: Record<string, string> = {}) =>
   scenario(name, 'fake', agent, { STUB_PR: '42', STAGES: 'ai-review,await-decision', ...env }, { preBranch: true, wf: wfSl });
 
-it('(SL1) the second look runs after the reviewer, inside the bracket; its verdict file reaches review record; the reviewer\'s findings are final', () => {
-  const s = slScenario('sl-run', SECOND() + REVIEWER, { SL_COUNT: '1' });
+it('(SL1) the second look runs after the reviewer, inside the bracket; its verdict file reaches review record; the reviewer\'s findings and screenshots are final', () => {
+  const s = slScenario('sl-run', SECOND('printf OTHER > factory-work/e2e/review-e2e-1.png; printf NEW > factory-work/e2e/review-e2e-2.png; ') + SHOT + REVIEWER, { SL_COUNT: '1' });
   expect(s.run('run')).toBe(0);
   const log = logOf(s);
   const at = (t: string): number => log.indexOf(t);
@@ -1330,25 +1445,33 @@ it('(SL1) the second look runs after the reviewer, inside the bracket; its verdi
   expect(recordLine(log)).toMatch(/--second-look \S+\/factory-runs\/review-1\/second-look\.json/);
   expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
   expect(readFileSync(join(s.rt, 'factory-runs/review-1/second-look.json'), 'utf8')).toContain('"rejected"');
-  expect(log).toMatch(/cli cost record --change issue-1 --from \S+\/factory-runs\/review-1\/second-look-result\.json/);
+  // The second run overwrote the reviewer's screenshot and added one: what was taken before it is unchanged.
+  expect(readdirSync(join(s.rt, 'factory-runs/review-1/shots'))).toEqual(['review-e2e-1.png']);
+  expect(readFileSync(join(s.rt, 'factory-runs/review-1/shots/review-e2e-1.png'), 'utf8')).toBe('PNG1');
+  // Its cost is recorded once, after the reviewer's own and before the round is recorded.
+  expect(log.split('second-look-result.json').length - 1).toBe(1);
+  expect(log.search(slCost)).toBeGreaterThan(log.search(/cli cost record --change issue-1 --from \S+\/run-\d+-ai-review\.json/));
+  expect(log.search(slCost)).toBeLessThan(at('cli review record --change issue-1'));
 });
-it('(SL2) no candidate, or a CLI that cannot make the list: no second run and no verdict file', () => {
+it('(SL2) no candidate, or a CLI that cannot make the list: no second run, no verdict file and no second cost record', () => {
   for (const [name, env] of [['sl-none', {}], ['sl-cli', { SL_COUNT: '1', SL_FAIL: '1' }]] as const) {
     const s = slScenario(name, SECOND() + REVIEWER, env);
     expect(s.run('run')).toBe(0);
     const log = logOf(s);
     expect(log).not.toContain('agent 2');
     expect(log).not.toContain('--stage second-look');
+    expect(log).not.toMatch(slCost);
     expect(recordLine(log)).not.toContain('--second-look');
   }
 });
-it('(SL3) a second look that fails does not fail the round: every finding stands (Review Focus 6)', () => {
+it('(SL3) a second look that fails does not fail the round: every finding stands, and its cost is still recorded (Review Focus 6)', () => {
   const s = slScenario('sl-fail', 'if [ "${REVIEWER_RUN:-}" = 2 ]; then echo \'{"findings":[]}\' > factory-work/review/findings.json; exit 3; fi; ' + REVIEWER, { SL_COUNT: '1' });
   expect(s.run('run')).toBe(0);
   const log = logOf(s);
   expect(recordLine(log)).not.toContain('--second-look');
   expect(recordLine(log)).toMatch(/--findings \S+\/factory-runs\/review-1\/findings\.json/);
   expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+  expect(log).toMatch(slCost);
   expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toContain('factory: evidence for issue-1 (ai-review)');
 });
 it('(SL4) a second look that changes a file outside factory-work/ is undone; the round is the one tamper finding (Review Focus 3)', () => {
@@ -1358,38 +1481,76 @@ it('(SL4) a second look that changes a file outside factory-work/ is undone; the
   expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('the reviewer changed files outside factory-work/');
   expect(recordLine(logOf(s))).not.toContain('--second-look');
 });
-it('(SL5) an ai-fix run after a review in the same job still has its replies taken', () => {
+it('(SL5) an ai-fix run after a review in the same job still has its replies taken, and the second look\'s cost is not recorded again', () => {
   const agent = 'if [ -z "${REVIEWER_RUN:-}" ]; then mkdir -p factory-work/review; echo \'{"l1":"kept"}\' > factory-work/review/replies.json; cat "$FIXTURE"; exit 0; fi; ' + SECOND() + REVIEWER;
   const s = slScenario('sl-then-fix', agent, { SL_COUNT: '1', STAGES: 'ai-review,ai-fix,await-decision' });
   expect(s.run('run')).toBe(0);
   expect(logOf(s)).toMatch(/cli review replies --change issue-1 --from \S+\/factory-runs\/review-2\/replies\.json/);
+  expect(logOf(s).split('second-look-result.json').length - 1).toBe(1);
 });
-it('(SL6) levelByTier: the tier reaches harness-args, review facts and review record; without it no --tier is passed', () => {
-  const s = scenario('tier-level', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfTl });
+it('(SL6) a second look that exits 0 but writes no verdict file: a warning, every finding stands', () => {
+  const s = slScenario('sl-no-file', 'if [ "${REVIEWER_RUN:-}" = 2 ]; then echo "agent 2 ran" >> "$LOG"; cat "$FIXTURE"; exit 0; fi; ' + REVIEWER, { SL_COUNT: '1' });
   expect(s.run('run')).toBe(0);
   const log = logOf(s);
-  expect(log).toMatch(/cli harness-args --stage ai-review --harness claude-code --config \S+ --tier (low|medium|high)\b/);
-  expect(log).toMatch(/cli review facts .*--config \S+ --tier (low|medium|high)\b/);
-  expect(recordLine(log)).toMatch(/--config \S+ --tier (low|medium|high)\b/);
-  const plain = scenario('tier-none', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
-  expect(plain.run('run')).toBe(0);
-  expect(logOf(plain)).not.toContain('--tier');
+  expect(log).toContain('agent 2 ran');
+  expect(recordLine(log)).not.toContain('--second-look');
+  expect(existsSync(join(s.rt, 'factory-runs/review-1/second-look.json'))).toBe(false);
+  expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
+  expect(log).toMatch(slCost);
+});
+it('(SL7) a cost record that writes into factory-evidence/ is no tampering: the round keeps its findings and its verdicts (Review Focus 7)', () => {
+  const s = slScenario('sl-cost-writes', SECOND() + REVIEWER, { SL_COUNT: '1', COST_WRITES: '1' });
+  expect(s.run('run')).toBe(0);
+  const log = logOf(s);
+  const findings = readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8');
+  expect(findings).not.toContain('the reviewer changed files outside factory-work/');
+  expect(findings).toContain('"f1"');
+  expect(recordLine(log)).toMatch(/--second-look \S+\/factory-runs\/review-1\/second-look\.json/);
+  expect(log).toMatch(slCost);
+});
+it('(SL8) a refused cost record of the second look is a warning: the round is still recorded, with its verdicts (Review Focus 6)', () => {
+  const s = slScenario('sl-cost-fail', SECOND() + REVIEWER, { SL_COUNT: '1', COST_FAIL_SL: '1' });
+  expect(s.run('run')).toBe(0);
+  const log = logOf(s);
+  expect(log).toMatch(slCost);
+  expect(recordLine(log)).toMatch(/--second-look \S+\/factory-runs\/review-1\/second-look\.json/);
+  expect(sh(s.work, `git --git-dir="${s.origin}" log -1 --format=%s factory/issue-1`)).toContain('factory: evidence for issue-1 (ai-review)');
+});
+it('(SL9) a reviewer whose output does not pass the output check gets no second look', () => {
+  const broken = 'if [ "${REVIEWER_RUN:-}" = 1 ]; then mkdir -p factory-work/review; echo \'{"findings":[{"id":"f1","severity":"high","file":"legit.txt","title":"t","body":"b"}]}\' > factory-work/review/findings.json; ' +
+    'echo \'{"type":"result","is_error":true}\'; exit 0; fi; ';
+  const s = slScenario('sl-reviewer-bad', broken + SECOND() + REVIEWER, { SL_COUNT: '1' });
+  s.run('run');
+  const log = logOf(s);
+  expect(log).not.toContain('cli review second-look');
+  expect(log).not.toContain('agent 2');
+  expect(log).not.toMatch(slCost);
+});
+it('(SL10) a second-look command that cannot be used: a warning, no second run, the round is recorded', () => {
+  const s = slScenario('sl-no-cmd', SECOND() + REVIEWER, { SL_COUNT: '1', SL_BAD_CMD: '1' });
+  expect(s.run('run')).toBe(0);
+  const log = logOf(s);
+  expect(log).toContain('cli harness-args --stage second-look');
+  expect(log).not.toContain('agent 2');
+  expect(log).not.toMatch(slCost);
+  expect(recordLine(log)).not.toContain('--second-look');
+  expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('"f1"');
 });
 ```
 
-(SL5: if the stub loop needs more set-up to run `ai-fix` after `ai-review` in one job, take it from test AI3; the assertion stays.)
+(SL5: if the stub loop needs more set-up to run `ai-fix` after `ai-review` in one job, take it from test AI3; the assertions stay. SL7 fails before Step 6 only if the body of `second_look` records the cost itself: it is the test that keeps the cost out of the bracket. SL9 asserts nothing about the exit status of the run: a failed reviewer run is handled as today. SL10 goes through the `REVIEW_ARGV` check; the two `cmd` lines after it are covered by the render test of Step 2. Add `readdirSync` and `existsSync` to the imports when missing.)
 
-- [ ] **Step 5: Run** `npm run bundle`, then `npx vitest run test/workflow.test.ts test/workflow-exec-ai-review.test.ts`. Expected: the tests of Steps 2 and 4 FAIL, the pin test of Step 1 and the off pins PASS.
+- [ ] **Step 5: Run** `npm run bundle`, then `npx vitest run test/workflow.test.ts test/workflow-exec-ai-review.test.ts`. Expected: the tests of Steps 2 and 4 FAIL, the pin test of Task 0 and the off pins PASS.
 
 - [ ] **Step 6: Implement** the Interfaces block in `src/ci/script.ts` and `src/ci/workflow.ts`.
 
-- [ ] **Step 7: Run** `npm run bundle`, `npx vitest run test/workflow.test.ts test/workflow-exec-ai-review.test.ts test/workflow-exec.test.ts test/sign-in.test.ts test/harness-reviewer.test.ts` and `npm run typecheck`. Expected: PASS, with the three off pins, the three on pins of Step 1 and the snapshot unchanged. Then `npx vitest run test/workflow-exec-pipeline-local-runs.test.ts` (about 10 CPU-minutes). Expected: PASS.
+- [ ] **Step 7: Run** `npm run bundle`, `npx vitest run test/workflow.test.ts test/workflow-exec-ai-review.test.ts test/workflow-exec.test.ts test/sign-in.test.ts test/harness-reviewer.test.ts` and `npm run typecheck`. Expected: PASS, with the three off pins, the three on pins of Task 0 and the snapshot unchanged. Then `npx vitest run test/workflow-exec-pipeline-local-runs.test.ts` (about 10 CPU-minutes). Expected: PASS.
 
 - [ ] **Step 8: Commit**
 
 ```bash
 git add src/ci/script.ts src/ci/workflow.ts test/workflow.test.ts test/workflow-exec-ai-review.test.ts test/helpers/workflow-exec.ts
-git commit -m "Workflow: the reviewer's tier flag and the second look, rendered only when set"
+git commit -m "Workflow: the second look, rendered only when set; its cost is recorded after the tamper check"
 ```
 
 ---
@@ -1403,21 +1564,29 @@ git commit -m "Workflow: the reviewer's tier flag and the second look, rendered 
 `src/local/run.ts` and `src/status-app/*` are also changed by the dismiss plan (its Task 7). No new evidence file name: `REVIEW_OUTPUTS`, `RECORD_NAMES` (`src/local/trusted-facts.ts`) and the workflow's `RECORD_NAMES` stay as they are.
 
 **Interfaces:**
-- Consumes: `reviewLevel`, `levelModel` (Task 5); `reviewerCommand`'s `tier` and `secondLook` options (Task 5); `reviewFactsText`'s `level` (Task 6); `candidatesFromRaw`, `secondLookInput`, `SECOND_LOOK_SKILL`, `SECOND_LOOK_NOTE`, `SECOND_LOOK_INPUT`, `SECOND_LOOK_OUTPUT` (Task 7); `ClosedBy` `'not-confirmed'`, `ReviewRecord.level` (Tasks 6, 7).
+- Consumes: `reviewLevel`, `levelModel`, `secondLookLevel` (Task 5); `reviewerCommand`'s `secondLook` option (Task 5); `reviewFactsText`'s `level` (Task 6); `candidatesFromRaw`, `secondLookInput`, `SECOND_LOOK_SKILL`, `SECOND_LOOK_NOTE`, `SECOND_LOOK_INPUT`, `SECOND_LOOK_OUTPUT` (Task 7); `ClosedBy` `'not-confirmed'`, `ReviewRecord.level` (Tasks 6, 7).
 - Produces, in `src/local/run-steps.ts`:
   - `type ReviewSnapshot = Map<string, Buffer>`
   - `function snapshotReviewOutputs(worktree: string): ReviewSnapshot`: the files `writeReviewEvidence` reads (`factory-work/review/findings.json`, `e2e.json`, `e2e.md`, and `factory-work/e2e/review-e2e-<n>.png`), regular files only, keyed by their path relative to the worktree. Empty when `factory-work`, `factory-work/review` or `factory-work/e2e` is a symlink.
   - `function restoreReviewOutputs(worktree: string, snap: ReviewSnapshot): void`: each of those paths is put back from the snapshot, or removed when it is not in it (a screenshot name the snapshot does not hold is removed; a path that became a symlink or a folder is removed first). With one of the three folders a symlink it does nothing (`writeReviewEvidence` then refuses).
-  - `function readSecondLook(worktree: string): unknown[] | null`: `factory-work/review/data/second-look.json` when it and every folder on its path are no symlink and it is a regular file of at most 1 MiB that parses as JSON: its `verdicts` list, or the list itself when the file is a bare list. Else null.
+  - `function readSecondLook(worktree: string): unknown[] | null`: `factory-work/review/data/second-look.json` when it and every folder on its path are no symlink and it is a regular file of at most 1 MiB that parses as JSON to an object with a `verdicts` list: that list. Else null, also for a bare list (only `{ "verdicts": [...] }` is read, as in `parseSecondLook`).
   - `writeReviewEvidence(worktree, folder, o)`: `o` gains `verdicts?: unknown[]`. When given and not `o.tampered`, `review-findings.json` gains the top-level key `verdicts` (after `findings` and `criteria`). A `verdicts` key of the reviewer's own file is never copied.
 - Produces, in `src/local/run.ts` (stage `ai-review`):
-  - the model: `o.model`, else `levelModel(config.aiReview, reviewLevel(config.aiReview, st.tier))`, else `config.localModel`, else the agent entry's. `reviewerCommand` gets `tier: st.tier`. `reviewFactsText` gets `level: reviewLevel(config.aiReview, st.tier)`.
-  - the second look, only with `config.aiReview.secondLook?.enabled` and a reviewer run that ended with exit 0 in time: stop the app (once; the `finally` must not stop it again), `snapshotReviewOutputs`, `candidatesFromRaw` on the snapshot's findings file (changed files and diff as written for the reviewer, the previous record and the replies record from the evidence folder), and with at least one candidate: write `secondLookInput` to `SECOND_LOOK_INPUT`, remove `factory-work/review/data`, run `reviewerCommand(config, adapter.id, { ..., secondLook: true, tier: st.tier })` with the prompt `stagePrompt({ ...same parts, skill: SECOND_LOOK_SKILL }) + SECOND_LOOK_NOTE`, the same environment and a 10 minute limit, then `readSecondLook`, then `restoreReviewOutputs`. A run that fails or runs out of time prints `The second look did not finish; every finding stands.` and gives no verdicts. The verdicts go to `writeReviewEvidence`. The cost of the second run is added to the run's cost the way the reviewer's is recorded. The tamper check that follows covers both runs.
+  - the model: `o.model`, else `levelModel(config.aiReview, reviewLevel(config.aiReview))`, else `config.localModel`, else the agent entry's. `reviewFactsText` gets `level: reviewLevel(config.aiReview)`. No tier is read for the level (decision 5).
+  - the second look, only with `config.aiReview.secondLook?.enabled` and a reviewer run that ended in time with exit status 0 and `adapter.parseRun(result.stdout).isError` false. **It happens inside the same `try` as the reviewer's run, after the reviewer's `spawnHarness` call and before the `finally`**, so the protected paths are still read-only (`makeReadOnly(path, REVIEW_READ_ONLY)` is undone only in the `finally`). In order:
+    1. stop the app, once: call `stopApp` and set `appPid = null`, so the `finally` does not stop it again;
+    2. `snapshotReviewOutputs`;
+    3. `candidatesFromRaw` on the snapshot's findings file (changed files and diff as written for the reviewer, the previous record and the replies record from the evidence folder); no candidate: no second run;
+    4. write `secondLookInput` to `SECOND_LOOK_INPUT`, remove `factory-work/review/data`;
+    5. run `reviewerCommand(config, adapter.id, { ..., secondLook: true, model })` with the prompt `stagePrompt({ ...same parts, skill: SECOND_LOOK_SKILL }) + SECOND_LOOK_NOTE`, the same environment and a limit of 10 minutes (`timeoutMs: 600_000`). Its model: `o.model`, else `levelModel(config.aiReview, secondLookLevel(config.aiReview))`, else `config.localModel`, else the agent entry's;
+    6. **the second look failed** when its exit code is not 0, or it timed out, or `adapter.parseRun(second.stdout).isError`. Then print `The second look did not finish; every finding stands.` and take no verdicts. **Its timeout never throws `Stop`**: the `Stop` after the `finally` looks only at the reviewer's `result.timedOut`, so keep the second run's result in its own variable. When it did not fail: `readSecondLook`;
+    7. `restoreReviewOutputs`, always (also after a failed second look, and in a `finally` of its own so a thrown error still puts the reviewer's outputs back).
+  - The verdicts go to `writeReviewEvidence`. **Cost:** the second look's cost is `adapter.parseRun(second.stdout).costUsd` when the adapter reports costs and the value is not null, also for a failed second look; it is added to the reviewer's `run.costUsd`, and the sum is what `recordRun` gets (one `cost.json` total; both null stays null). The checks after the `finally` (git configuration, hooks, protected paths, the tamper check) cover both runs.
 - Produces, in `src/status-app/change.ts`: `ReviewItemState` gains `'not-confirmed'` (a finding with `closedBy: 'not-confirmed'`); `ReviewView` gains `level?: ReviewLevel` (the record's). In `src/status-app/view/screens.tsx`: `STATE_TEXT['not-confirmed'] = 'not confirmed'`; next to the round count, ` · level <level>` when the view has one. A not-confirmed item ranks with the settled ones.
 
 - [ ] **Step 1: Write the failing tests.**
 
-In `test/local-run.test.ts`, block of the `ai-review` tests (`REVIEWER`, `AI_YAML`, `app`, `run`, `scenario`, `verifiedBranch`, `fakeGh`, `approved`, `BR`, `EV` exist). `SL_YAML` is `AI_YAML` with `secondLook: { enabled: true }` under `aiReview`; `LEVEL_YAML` is `AI_YAML` with `levels: { max: { model: claude-opus-5-5 } }` and `levelByTier: { low: max, medium: max, high: max }`. The stub harness appends its arguments to `$DIR/args`; `SECOND_LOCAL` is put before `REVIEWER`:
+In `test/local-run.test.ts`, block of the `ai-review` tests (`REVIEWER`, `AI_YAML`, `app`, `run`, `scenario`, `verifiedBranch`, `fakeGh`, `approved`, `BR`, `EV` exist). `SL_YAML` is `AI_YAML` with `secondLook: { enabled: true }` under `aiReview`; `LEVEL_YAML` is `AI_YAML` with `level: max` and `levels: { max: { model: claude-opus-5-5 } }`. The stub harness writes its arguments to `$DIR/args`; `SECOND_LOCAL` is put before `REVIEWER`. The stub prints its result line only after its body, and `SECOND_LOCAL` ends its branch with `exit`, so it prints its own result line first (cost 0.125; with `SL_ERR` set, an error result):
 
 ```ts
 const SECOND_LOCAL = `case "$*" in *factory-second-look*)
@@ -1427,8 +1596,11 @@ echo '{"verdicts":[{"id":"f1","verdict":"rejected","reason":"not there"}]}' > fa
 echo '{"findings":[]}' > factory-work/review/findings.json
 printf other > factory-work/e2e/review-e2e-1.png
 printf new > factory-work/e2e/review-e2e-2.png
+if [ -n "\${SL_ERR:-}" ]; then echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"no","num_turns":1,"total_cost_usd":0.125}'
+else echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","num_turns":1,"total_cost_usd":0.125}'; fi
 exit \${SL_EXIT:-0} ;; esac
 `;
+const cost = (s: Scn): unknown => JSON.parse(s.remoteFile(BR, `${EV}/cost.json`)!);
 const committed = (s: Scn): { findings: { id: string }[]; verdicts?: unknown } => JSON.parse(s.remoteFile(BR, `${EV}/review-findings.json`)!);
 
 it('ai-review, second look on: runs it after the reviewer with the app stopped, keeps the reviewer\'s outputs, commits the verdicts in review-findings.json', async () => {
@@ -1447,12 +1619,47 @@ it('ai-review, second look on: runs it after the reviewer with the app stopped, 
   const args = readFileSync(join(s.dir, 'args'), 'utf8');
   expect(args).toContain('Run the factory-second-look skill for change issue-1. Stage: ai-review.');
   expect(args).toContain('Second look: check the findings in factory-work/review/second-look-input.json against the code and write factory-work/review/data/second-look.json.');
+  // The branch had 0.5; the reviewer's run reported 0.25 and the second look 0.125: one total.
+  expect(cost(s)).toEqual({ costUsd: 0.875 });
 }, 60_000);
 it('ai-review, second look on: a second look that fails leaves the reviewer\'s outputs and commits no verdicts', async () => {
   const s = scenario('ai-second-look-fail', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
   await verifiedBranch(s);
   const r = await run(s, { SL_EXIT: '3' }, fakeGh({ pr: 7, events: approved }), app([]));
   expect(r.code, r.err).toBe(0);
+  expect(r.out).toContain('The second look did not finish; every finding stands.');
+  expect(committed(s).findings.map((f) => f.id)).toEqual(['f1']);
+  expect('verdicts' in committed(s)).toBe(false);
+  expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBe('png');
+  expect(s.remoteFile(BR, `${EV}/review-e2e-2.png`)).toBeNull();
+  // A failed second look still cost what it reported.
+  expect(cost(s)).toEqual({ costUsd: 0.875 });
+}, 60_000);
+it('ai-review, second look on: a second look whose result is an error counts as failed, though it exits 0', async () => {
+  const s = scenario('ai-second-look-error', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
+  await verifiedBranch(s);
+  const r = await run(s, { SL_ERR: '1' }, fakeGh({ pr: 7, events: approved }), app([]));
+  expect(r.code, r.err).toBe(0);
+  expect(r.out).toContain('The second look did not finish; every finding stands.');
+  expect(committed(s).findings.map((f) => f.id)).toEqual(['f1']);
+  expect('verdicts' in committed(s)).toBe(false);
+}, 60_000);
+it('ai-review, second look on: a second look that runs out of time is no stop; it gets 10 minutes, and the app is stopped once', async () => {
+  const s = scenario('ai-second-look-timeout', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
+  await verifiedBranch(s);
+  const limits: number[] = [];
+  const calls: string[] = [];
+  // The real stub runs for both calls; the second look's result is then reported as timed out.
+  const spawnHarness: SpawnHarness = async (cmd, args, o) => {
+    const second = args.some((a) => a.includes('factory-second-look'));
+    if (second) limits.push(o.timeoutMs);
+    const p = spawnSync(cmd, args, { cwd: o.cwd, env: o.env, encoding: 'utf8' });
+    return { exitCode: p.status ?? 1, stdout: p.stdout, timedOut: second };
+  };
+  const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), { ...app(calls), spawnHarness });
+  expect(r.code, r.err).toBe(0);
+  expect(limits).toEqual([600_000]);
+  expect(calls.filter((c) => c.startsWith('stop '))).toEqual(['stop 4242']);
   expect(r.out).toContain('The second look did not finish; every finding stands.');
   expect(committed(s).findings.map((f) => f.id)).toEqual(['f1']);
   expect('verdicts' in committed(s)).toBe(false);
@@ -1472,8 +1679,9 @@ it('ai-review, second look off: one run, and a verdicts key the reviewer wrote i
   expect(r.code, r.err).toBe(0);
   expect('verdicts' in committed(s)).toBe(false);
   expect(readFileSync(join(s.dir, 'args'), 'utf8')).not.toContain('factory-second-look');
+  expect(cost(s)).toEqual({ costUsd: 0.75 });
 }, 60_000);
-it('ai-review: the reviewer runs with the model of the level of the change\'s tier, and the prompt names level max', async () => {
+it('ai-review: the reviewer runs with the model of the configured level, and the prompt names level max', async () => {
   const s = scenario('ai-level', REVIEWER, { yaml: LEVEL_YAML });
   await verifiedBranch(s);
   const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
@@ -1484,9 +1692,9 @@ it('ai-review: the reviewer runs with the model of the level of the change\'s ti
 });
 ```
 
-(How `run` passes an environment value to the stub, and the tamper finding's id, are as the neighbouring tests have them; keep the assertions.)
+(How `run` passes an environment value such as `SL_EXIT` or `SL_ERR` to the stub, and the tamper finding's id, are as the neighbouring tests have them; keep the assertions. `SpawnHarness` is a type export of `src/local/run.ts`; `0.5` is the `cost.json` the helper `verifiedBranch` commits, `0.25` the stub's own result line.)
 
-Also in `test/local-run.test.ts`, next to the `writeReviewEvidence` tests: `readSecondLook` gives null for a missing file, a symlinked `factory-work/review/data`, a file over 1 MiB and a file that is not JSON, the list for `{ "verdicts": [...] }` and for a bare list; `restoreReviewOutputs(wt, snapshotReviewOutputs(wt))` after the files were overwritten, one removed and one new screenshot added gives back exactly the first state.
+Also in `test/local-run.test.ts`, next to the `writeReviewEvidence` tests: `readSecondLook` gives null for a missing file, a symlinked `factory-work/review/data`, a file over 1 MiB, a file that is not JSON and a bare list, and the list for `{ "verdicts": [...] }`; `restoreReviewOutputs(wt, snapshotReviewOutputs(wt))` after the files were overwritten, one removed and one new screenshot added gives back exactly the first state.
 
 In `test/review-second-look-cli.test.ts` (Task 7's file), one more test, the form CI's `local_review` uses:
 
@@ -1523,19 +1731,19 @@ git commit -m "Local runs and the status app: the review level and the second lo
 
 Short, simple English. Write only what was built and seen. Do not write the whole word the acceptance-runbook test greps for (Global Constraints).
 
-- [ ] **Step 1: The master plan**, section "AI reviewer hardening (2026-12-20)". Under "What is built on branch", three bullets: (A) a low the builder replied to is closed by the reply; the reviewer cannot keep it open or reopen it; an exact repeat is recorded closed; (B) `aiReview.level`, `levels.<level>.model`, `levelByTier`: the reviewer's model per review level; (C) `aiReview.secondLook`, default off: one more short run checks each new high and medium finding, and a finding it does not confirm is closed and shown with the reason. Mark the proposals these answer as decided by the owner, with the owner's words from the spec's first lines of A, B and C. State for all three: built, tested offline only, never seen on real GitHub. Under "Next": the first real run with `secondLook` on, to set the limits (spec open point 13).
+- [ ] **Step 1: The master plan**, section "AI reviewer hardening (2026-12-20)". Under "What is built on branch", three bullets: (A) a low the builder replied to is closed by the reply; the reviewer cannot keep it open or reopen it; a factory-computed finding is never closed by a reply; (B) `aiReview.level`, `levels.<level>.model`: the reviewer's model per review level, with no workflow change; (C) `aiReview.secondLook`, default off: one more short run checks each new high and medium finding, and a finding it does not confirm is closed and shown with the reason. Mark the proposals these answer as decided by the owner, with the owner's words from the spec's first lines of A, B and C. State for all three: built, tested offline only, never seen on real GitHub. Under "Next": the first real run with `secondLook` on, to set the limits (spec decision 13); and the two follow-ups of the spec's "Not in this step" that need the owner or a change of their own: "choose the level by risk tier automatically: ask the owner", and the reviewer round a reply-only fix still costs when other findings are open (`repliesNewer`).
 
-- [ ] **Step 2: `docs/handoff.md`.** In the AI reviewer part: the three rules, each in two or three lines, and where they live (`src/review/records.ts` `closeRepliedLows`, `src/review/level.ts`, `src/review/second-look.ts`, `second_look` in `src/ci/script.ts`). In the trust model (section 3): the second look runs with the reviewer's allowance, unchanged, inside the reviewer's bracket; its verdicts are applied by trusted code and only to new high and medium findings of that round; a verdict it cannot read changes nothing. In the list of known limits: the limits of the spec's "Known limits". In the pins list: the new reviewer-on pin in `test/workflow.test.ts`.
+- [ ] **Step 2: `docs/handoff.md`.** In the AI reviewer part: the three rules, each in two or three lines, and where they live (`src/review/records.ts` `closeRepliedLows`, `src/review/level.ts`, `src/review/second-look.ts`, `second_look` in `src/ci/script.ts`). In the trust model (section 3): the second look runs with the reviewer's allowance, unchanged, inside the reviewer's bracket; its verdicts are applied by trusted code and only to new high and medium findings of that round; a verdict it cannot read changes nothing. Also there: the second look's cost is recorded after the tamper check, because `cost record` writes into the work tree. In the list of known limits: the limits of the spec's "Known limits", with the one on text in the pull request steering the second look and what limits it. In the pins list: the reviewer-on pin of Task 0 in `test/workflow.test.ts`.
 
 - [ ] **Step 3: `docs/status.md`.** One entry for this round: what was built, the test counts of Step 8 as seen, and "not yet run on real GitHub".
 
-- [ ] **Step 4: `docs/cli.md`.** A row for `review second-look` (trusted, workflow only; its flags; prints the number of findings to check). `review record`: `--tier`, `--second-look`. `review facts`: `--tier`. `harness-args`: `--stage ai-review|second-look`, `--tier`. `review answers`: it also closes lows the builder replied to.
+- [ ] **Step 4: `docs/cli.md`.** A row for `review second-look` (trusted, workflow only; its flags; prints the number of findings to check). `review record`: `--second-look`. `harness-args`: `--stage ai-review|second-look`. `review answers`: it also closes lows the builder replied to. `review replies`: it ignores a factory-computed id. No command gets `--tier` for the review level.
 
-- [ ] **Step 5: `docs/workflow.md`** (AI review): a low closes at the next `review answers`; with `levelByTier` the three commands get `--tier`; with `secondLook` the run step has `second_look` (the six steps of spec C3) and what is rendered only then (spec C8 table). State that with neither key the workflow is byte for byte as before, and that turning either on needs a fresh install.
+- [ ] **Step 5: `docs/workflow.md`** (AI review): a low closes at the next `review answers`; `level` and `levels` change nothing in the workflow; with `secondLook` the run step has `second_look` (the six steps of spec C3), its cost is recorded after the tamper check, and what is rendered only then (spec C8 table). State that without `secondLook` the workflow is byte for byte as before, and that turning it on needs a fresh install.
 
-- [ ] **Step 6: `docs/onboarding.md`** (the `aiReview` settings): `level`, `levels`, `levelByTier`, `secondLook` with one example block each, copied from spec B2 and C1; `depth: thorough` is the old name of `level: max`; an OpenRouter sign-in with `claude-code` needs `anthropic/` model ids; the cost note of spec C9; "install again after you set `levelByTier` or `secondLook`". For a contributor replying to a low: the reply closes it; say why in one line. `docs/status-app.md`: the state `not confirmed` and the level next to the round.
+- [ ] **Step 6: `docs/onboarding.md`** (the `aiReview` settings): `level`, `levels`, `secondLook` with one example block each, copied from spec B2 and C1; `depth: thorough` is the old name of `level: max`; an OpenRouter sign-in with `claude-code` needs `anthropic/` model ids; the cost note of spec C9; "install again after you turn on `secondLook`; `level` and `levels` need no new install". For a contributor replying to a low: the reply closes it; say why in one line. `docs/status-app.md`: the state `not confirmed` and the level next to the round.
 
-- [ ] **Step 7: `docs/decisions.md` and the earlier designs.** `docs/decisions.md`: one entry per feature with the owner's words and the date 2026-12-20, and the planner's choices of this plan's "Planner's notes" as accepted or reversed by the validator. In `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md` and `docs/superpowers/specs/2026-12-16-ai-reviewer-design.md`: one dated note each where they describe lows, `depth` and the reviewer's single run, pointing to the round 2 design. Do not rewrite their text.
+- [ ] **Step 7: `docs/decisions.md` and the earlier designs.** `docs/decisions.md`: one entry per feature with the owner's words and the date 2026-12-20, and the validator's 14 decisions from the spec's "Decisions (Opus validator, 2026-12-20)" (12 defaults kept; no matching of a new low; `levelByTier` dropped), one line each. In `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md` and `docs/superpowers/specs/2026-12-16-ai-reviewer-design.md`: one dated note each where they describe lows, `depth` and the reviewer's single run, pointing to the round 2 design. Do not rewrite their text.
 
 - [ ] **Step 8: The sweep and the full run.**
   - `grep -rn "aiReview.depth\|depth: thorough" core docs --include=*.md` : each hit either explains the old name or is updated.
@@ -1554,14 +1762,40 @@ git commit -m "docs: AI reviewer round 2 (lows closed by a reply, reviewer model
 
 ---
 
-## Self-review (planner, 2026-12-20)
+## Self-review (planner, 2026-12-20; redone after the Opus validation)
 
-**Spec coverage.** A1, A2, A3, A4, A8: Task 1. A5: Task 3. A6: Task 2. A7: Task 4. B1 (today's state): no task. B2, B3, B4: Task 5 (settings, command, fingerprint), Task 6 (record, facts), Task 9 (tier flag). B5: Task 6. B6: Task 10. C1: Task 5. C2, C4: Task 7. C3, C8: Task 9. C5: Task 8. C6: Task 8. C7: Task 10 (and Task 9's one line in `local_review`). C9: Task 5 (budget), Task 9 (600 seconds), Task 11 (the cost note). Metrics: the record fields of Tasks 1, 6, 7. Overlap with dismiss: the Files lines of Tasks 1, 2, 3, 4, 9, 10 and "Order and parallel work". No gap found.
+**Spec coverage.** A1, A2, A3, A4, A8: Task 1. A5: Task 3. A6: Task 2. A7: Task 4. B1 (today's state): no task. B2, B3, B4: Task 5 (settings, command, fingerprint), Task 6 (record, facts). B5: Task 6. B6: Task 10. C1: Task 5. C2, C4: Task 7. C3, C8: Task 9, and Task 0 for the pin. C5: Task 8. C6: Task 8. C7: Task 10 (and Task 9's one line in `local_review`). C9: Task 5 (budget), Task 9 (600 seconds), Task 11 (the cost note). Metrics: the record fields of Tasks 6, 7. Overlap with dismiss: the Files lines of Tasks 1, 2, 3, 4, 9, 10 and "Order and parallel work". No gap found.
 
-**Names used across tasks.** `closeRepliedLows` (T1; used in T7). `reviewLevel`, `levelModel`, `levelsInUse`, `secondLookLevel`, `depthOf`, `SECOND_LOOK_BUDGET_USD` (T5; used in T6, T7, T10). `secondLookCandidates`, `candidatesFromRaw`, `secondLookInput`, `parseSecondLook`, `applySecondLook`, `SECOND_LOOK_NOTE`, `SECOND_LOOK_SKILL`, `SECOND_LOOK_INPUT`, `SECOND_LOOK_OUTPUT` (T7; used in T8, T9, T10). `AiReviewRender.secondLook`, `.tierLevel` (T9). Flags: `--tier` (T5 `harness-args`, T6 `review facts` and `review record`, T9), `--second-look` (T7, T9, T10), `--stage second-look` (T5, T9). `closedBy: 'not-confirmed'` (T7; shown in T8, T10).
+**The validator's points, and where each is.**
+
+| Point | Where |
+|---|---|
+| 1. The second look's cost trips the tamper check | Spec C3 step 5, C8. Task 9: `SL_RESULT`, the cost block in `run_harness`, the render test "its cost is recorded by run_harness", exec tests SL7 (`COST_WRITES`) and SL8 (`COST_FAIL_SL`), the two stub modes |
+| 2. No test asserts the script lacks `--tier` | Task 9: the two assertions are gone; the note in its head and under Step 2 |
+| 3. The reviewer-on pin | Task 0 (the coordinator, after dismiss, before round 2); Task 9 Step 1 "the pin exists; never edit it"; "Task 5 may run with the dismiss tasks" is gone |
+| 4. Factory-computed findings and replies | Spec A1, A4, Words. Task 1: `closeRepliedLows` skips `TRUSTED_FINDING_IDS`, `reviewReplies` ignores them, one unit test and one CLI test with `e2e-none-ran` |
+| 5. `level` and `model` only when `levelsInUse` | Spec B5. Task 6 Interfaces and its first and fourth tests |
+| 6. The local second look: result line, failure rule, cost, same `try` | Spec C7. Task 10 Interfaces (seven steps), `SECOND_LOCAL`, `cost.json` 0.875, the error and the timeout tests |
+| 7. The empty command; the escapes | Task 9: the two `cmd` lines, the notes "The empty command" and "Escapes in the TypeScript source", render assertions, SL10 |
+| 8a. `levelByTier` dropped | Spec B2 to B6, C8, Not in this step, decision 5. Tasks 5, 6, 9, 10, 11: no `tier` argument, no `--tier`, no `tierLevel`, fingerprint gains only `second-look` |
+| 8b. `repeatOf` dropped | Spec A3, A5, A8, Metrics, decision 2. Tasks 1, 3, 4: one test left ("keeps a new low with the same file and title open") |
+| Optional: `repliesNewer` | **Not applied**, on purpose: spec A6 and "Not in this step", Task 2 Interfaces |
+| Optional: only `{ "verdicts": [...] }` | Spec C3, C4. Task 7 `parseSecondLook` and tests; Task 10 `readSecondLook` |
+| Optional: second look only after `outputCheck` | Spec C3. Task 9: the call line, its render assertion, SL9 |
+| Optional: extra tests | SL1 (screenshot overwritten, `$RD/shots` unchanged), SL6 (exit 0, no verdict file), the render test of the `RD` block, Task 7's fail-closed cases as separate `it`s |
+| Optional: known limit on PR content | Spec "Known limits"; Task 11 Step 2 |
+| Optional: the second look's model in the record | Spec C4, Metrics. Task 7: `SecondLookSummary.model`, `recordedModel`, one CLI test |
+| Optional: the doc comment on `review second-look` | Spec C3. Task 7 Interfaces |
+| Optional: an Opus review after Task 6 | "Order and parallel work", step 3a |
+
+**Names used across tasks.** `closeRepliedLows` (T1; used in T7). `reviewLevel(ai)`, `levelModel`, `levelsInUse`, `secondLookLevel(ai)`, `depthOf`, `SECOND_LOOK_BUDGET_USD` (T5; used in T6, T7, T10). `recordedModel` (T6; used in T7). `secondLookCandidates`, `candidatesFromRaw`, `secondLookInput`, `parseSecondLook`, `applySecondLook`, `SecondLookSummary` (with `model?`), `SECOND_LOOK_NOTE`, `SECOND_LOOK_SKILL`, `SECOND_LOOK_INPUT`, `SECOND_LOOK_OUTPUT` (T7; used in T8, T9, T10). `AiReviewRender.secondLook` (T9). Shell variables `SL_FROZEN`, `SL_OUT`, `SL_RESULT` (T9 only). Stub modes `SL_COUNT`, `SL_FAIL`, `SL_BAD_CMD`, `COST_WRITES`, `COST_FAIL_SL` (T9 only). Flags: `--second-look` (T7, T9, T10), `--stage second-look` (T5, T9). `closedBy: 'not-confirmed'` (T7; shown in T8, T10). Nothing uses a tier, `levelByTier`, `tierLevel` or `repeatOf`.
 
 **Changed after the first draft.** (1) A local round's verdicts travel inside `review-findings.json`, not in a new file: a new evidence file name would have to join `RECORD_NAMES`, which is in the reviewer-off render and would move its pins. (2) `SL_FROZEN` is reset for every `ai-review` and `ai-fix` run, not only in `review_open`: otherwise an `ai-fix` run after a review in the same job would lose its replies (test SL5). (3) Task 9 moved after Task 7, because it reads `SECOND_LOOK_NOTE` from Task 7's module.
 
-**Not checked by a test of this plan, for the reviewers to look at.** The cost of a local second look (Task 10 says where it goes, no assertion). The exact byte count the second look adds to the workflow (the size test passes or fails as a whole). Real behaviour of a model as second look: no paid run was made; the limits in spec open point 13 are guesses.
+**Changed by the Opus validation.** The table above. In short: the cost of the second look moved out of the bracket; `levelByTier` and `repeatOf` are gone; the pin became Task 0; factory-computed findings are closed to replies; the local second look has exact failure and cost rules; and a review checkpoint sits between features A and B and feature C.
 
-**Proportion.** The plan is about three times the spec. Most of its length is test code with exact values; the only bodies given are the shell function of Task 9 and the skill text of Task 8, which the tests do not determine.
+**Not applied as the validator wrote it, and why.** (a) The `repliesNewer` change: checked in `src/gates/gates.ts` (`nextStage`), `review_fix_noop` and the run loop; it would end a reply-only fix with another finding open in `stage ai-fix repeated without progress`. Left as it is, recorded as a follow-up. (b) The guard for an empty second-look command is in the script as written, but no exec test reaches the two `cmd` lines themselves: `REVIEW_ARGV` already refuses an empty command name one line earlier (SL10 covers that path; the render test pins the two lines). (c) The second look's model is recorded for CI rounds only: CI cannot know the model of a member's local second run.
+
+**Not checked by a test of this plan, for the reviewers to look at.** The exact byte count the second look adds to the workflow (the size test passes or fails as a whole). The two `cmd` guard lines in a real run (see (b)). Whether a factory-computed finding is ever recorded as `low` today (Task 1 closes the door either way). Real behaviour of a model as second look: no paid run was made; the limits in spec decision 13 are guesses.
+
+**Proportion.** The plan is about four times the spec. Most of its length is test code with exact values; the only bodies given are the shell function of Task 9 and the skill text of Task 8, which the tests do not determine.
