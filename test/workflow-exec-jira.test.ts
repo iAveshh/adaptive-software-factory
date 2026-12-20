@@ -110,6 +110,19 @@ exit 0
     expect(sec.log).not.toContain('gh pr comment');
   });
 
+  it('blocked and parts stops end the run with a PR comment; the relations line reaches GITHUB_ENV, a forged one does not', () => {
+    const rel = Buffer.from('Depends on: ABC-11 (open)').toString('base64');
+    for (const reason of ['blocked', 'parts']) {
+      const t = ticketStep('ABC-12', { FAKE_ENV: `${SIG}\\nFACTORY_JIRA_RELATIONS=${rel}\\nFACTORY_TICKET_STOP=ticket\\nFACTORY_JIRA_REASON=${reason}\\n`, FACTORY_PR: '42' });
+      expect(t.env).toContain('FACTORY_SKIP=1');
+      expect(t.env).toContain(`FACTORY_JIRA_RELATIONS=${rel}`);
+      expect(t.log).toContain('gh pr comment 42');
+    }
+    const ok = ticketStep('ABC-12', { FAKE_ENV: `${SIG}\\nFACTORY_JIRA_RELATIONS=${rel}\\nFACTORY_JIRA_RELATIONS=bad value;x\\nFACTORY_JIRA_RELATIONS=${'A'.repeat(8200)}\\n` });
+    expect(ok.env).not.toContain('FACTORY_SKIP=1');
+    expect(ok.env.match(/FACTORY_JIRA_RELATIONS=/g)).toHaveLength(1);
+  });
+
   it('a Jira start passes --started-run with this run id; a resumed or issue run does not', () => {
     expect(ticketStep('ABC-12', { FAKE_ENV: `${SIG}\\n`, FACTORY_JIRA_START: '1', GITHUB_RUN_ID: '4242' }).args).toContain('--started-run\n4242\n');
     expect(ticketStep('ABC-12', { FAKE_ENV: `${SIG}\\n`, GITHUB_RUN_ID: '4242' }).args).not.toContain('--started-run');

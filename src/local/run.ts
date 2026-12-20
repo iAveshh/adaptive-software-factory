@@ -47,7 +47,8 @@ import { readReviewRecord } from '../review/records.js';
 import { appendReviewLog, installDeps, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
 import { jiraClient, JiraError, type JiraClient, type JiraClientOptions } from '../jira/client.js';
-import { readJiraTicket } from '../jira/ticket.js';
+import { jiraNumber, readJiraTicket } from '../jira/ticket.js';
+import { jiraRelationsClient } from '../jira/relations.js';
 
 export interface RunOptions {
   changeId: string;
@@ -673,6 +674,17 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         if (t.stop !== null) throw new Stop(t.stop.text.replace('The agent was not run.', 'Nothing was run.'));
         ticketText = ticketFile(t.parts);
         snapshot = t.snapshot;
+        // Item 5 for Jira, as CI's ticket step: parent, parts and blockers (a stop is said here only, nothing goes to Jira).
+        if (t.issue !== null && typeof d.gh.pullsByHead === 'function') {
+          const gh = d.gh as { pullsByHead: NonNullable<typeof d.gh.pullsByHead> };
+          const rc = jiraRelationsClient(jira, gh, t.issue, t.parentKey, config);
+          feature = await featureContext(rc, {
+            n: jiraNumber(id), parent: t.parent, repo: o.repo, defaultBranch, project: jiraCfg.projectKey, prOpen: (await d.gh.prForBranch(branch).catch(() => null)) !== null,
+            blob: (m, name) => g(['cat-file', 'blob', `${baseSha}:factory-evidence/${jiraCfg.projectKey}-${m}/${name}`]),
+          }).catch(() => null);
+          if (feature?.stop) throw new Stop(feature.stop.text.replace(/\n\n/g, ' ').replace('The agent was not run.', 'Nothing was run.'));
+          if (rc.childrenUnread) err(`warning: the child tickets of ${id} could not be read; no parts check was made`);
+        }
       } catch (e) {
         if (e instanceof Stop) throw e;
         throw new Stop(`the Jira ticket ${id} could not be read (${e instanceof JiraError ? e.message : firstLine(e)}); nothing was run`);
@@ -682,7 +694,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       await issueNotice(d.gh, issueNumber, feature.stop.text).catch((e: unknown) => err(`warning: the comment could not be posted on #${issueNumber}: ${firstLine(e)}`));
       throw new Stop(feature.stop.text.replace(/^<!-- factory:[^\n]* -->\n/, '').replace('The agent was not run.', 'Nothing was run.'));
     }
-    const relations = issueNumber === null ? undefined : feature === null ? relationLines({ self: issueNumber, read: false, parent: null, parts: [], blockers: [], openOwnParts: 0 }) : relationLines(feature.relations);
+    const relations = issueNumber === null ? (feature === null ? undefined : relationLines(feature.relations)) : feature === null ? relationLines({ self: issueNumber, read: false, parent: null, parts: [], blockers: [], openOwnParts: 0 }) : relationLines(feature.relations);
     // Item 8: git that measures and merges in the worktree, before the agent (the member's own configuration).
     const rg = spawnGit(env, path);
     let pr = await d.gh.prForBranch(branch);

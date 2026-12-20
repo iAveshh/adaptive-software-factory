@@ -153,7 +153,7 @@ export function snapshotRecord(s: TicketSnapshot): string {
     '',
     s.body,
     '',
-    ...(s.parent === undefined ? [] : [`## Parent issue ${s.parent.number} (part of the signed ticket)`, '', `Title: ${s.parent.title}`, '', s.parent.body, '']),
+    ...(s.parent === undefined ? [] : [`## Parent ${s.key === undefined ? `issue ${s.parent.number}` : `ticket ${s.key.slice(0, s.key.lastIndexOf('-'))}-${s.parent.number}`} (part of the signed ticket)`, '', `Title: ${s.parent.title}`, '', s.parent.body, '']),
   ].join('\n');
 }
 
@@ -165,7 +165,8 @@ export function changeSummary(record: string | null, live: TicketSnapshot): stri
   const title = t !== sha(lf(live.title));
   const body = b !== sha(lf(live.body));
   const parentNow = live.parent === undefined ? null : sha(`${lf(live.parent.title)}\n${lf(live.parent.body)}`);
-  if (!title && !body && p !== parentNow) return parentNow === null ? 'it is no longer part of a parent issue' : p === null ? 'it became part of a parent issue' : 'the title or description of its parent issue changed';
+  const what = live.key === undefined ? 'issue' : 'ticket';
+  if (!title && !body && p !== parentNow) return parentNow === null ? `it is no longer part of a parent ${what}` : p === null ? `it became part of a parent ${what}` : `the title or description of its parent ${what} changed`;
   if (title && body) return 'its title and its description changed';
   if (title) return 'its title changed';
   if (body) return 'its description changed';
