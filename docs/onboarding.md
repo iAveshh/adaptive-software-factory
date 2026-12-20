@@ -419,7 +419,7 @@ The deploy job deploys the PR branch to the environment named in `deploy.environ
 
 Changes in flight when you update a Claude Code install whose `factory.yaml` has no `aiReview.enabled`:
 
-- The commands fingerprint changes even though you did not edit `factory.yaml`. A run that still uses the old workflow with the new CLI stops at the commands check (it fails closed). So before you update: let runs finish, approve or cancel waiting deploys, then re-install (as in the "one queue per change" note below).
+- The commands fingerprint changes even though you did not edit `factory.yaml`. A run that still uses the old workflow with the new CLI stops at the commands check (it fails closed). A change stopped this way goes on after the re-install when its branch is updated or a person comments `/factory`, as the stop comment says. So before you update: let runs finish, approve or cancel waiting deploys, then re-install (as in the "one queue per change" note below).
 - With the new workflow, a change that is verified but not yet deployed gets `ai-review` next. A high-tier review approval or a `factory:deploy-approved` label given before then counts only after the green AI review record, so people may need to approve again.
 - To keep the reviewer off, set `aiReview.enabled: false` in `factory.yaml` before you re-install.
 

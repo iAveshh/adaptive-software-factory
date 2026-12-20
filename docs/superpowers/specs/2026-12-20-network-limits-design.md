@@ -21,7 +21,7 @@ The agent, the tests it writes and the trusted steps run on one machine as one u
    | the deploy command | the deploy target | **report only, not a control** (see "Deploy") |
 
 2. A blocked call is reported to people and to the builder.
-3. It fails closed: if the limit cannot be set, the untrusted code does not run.
+3. It fails closed: if the limit cannot be set, the untrusted code does not run. (Goals 3 to 5 are about the runs of the agent's code under the `factory-code` account; in version 1 the agent's own network stays open and the deploy list only reports.)
 4. Code the agent wrote cannot switch the limit off.
 5. No new right for the agent. It loses rights.
 
