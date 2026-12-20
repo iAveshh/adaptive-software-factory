@@ -243,6 +243,23 @@ Pause and override. When the same open findings stand on unchanged code, the sam
 
 The records `ai-review.json`, `ai-review-replies.json` and `ai-review-decisions.json` are written by CI only. See `docs/workflow.md`, "AI review".
 
+## Network limits (`network`, Claude Code only, not yet in the workflow)
+
+Design: `docs/superpowers/specs/2026-12-20-network-limits-design.md`. This part of the config is read and checked now; the workflow does not use it yet, so setting `mode` to `report` or `enforce` changes nothing at run time today.
+
+```yaml
+network:
+  mode: report        # off (default) | report | enforce
+  deps: [registry.npmjs.org]   # the install; registry.npmjs.org is added for typescript and javascript
+  tests: []           # the trusted test, build, format and baseline runs: empty means no network
+  deploy: []          # report only, never enforced
+```
+
+- Entries are exact host names: lower-case, with a dot. A wildcard, port, path, IP address or `localhost` is refused, and the message names the entry. There is no `agent` list in version 1.
+- `validate-config` refuses `report` or `enforce` when the CI agent or a local harness is not `claude-code`. For any other language than typescript or javascript, name the registry under `network.deps`.
+- Changing the mode or a list changes the commands fingerprint, so the workflow must be installed again.
+- The proxy (`factory net proxy`) decides on the host name the client asks for. Tools that ignore `HTTPS_PROXY` get no route. Node's own `fetch` ignores `HTTPS_PROXY` (seen on a real runner, row N5), so a test that calls `fetch` goes direct and is refused under `enforce`.
+
 ## The documentation standard
 
 Every spec (`spec.md`) and pull-request description (`pr.md`) has a title line and the same `##` headings, in this order. A section needs real content: empty, `N/A`, `None`, `-` or `TBD` count as missing, except the optional ones below. `###` and deeper headings are free inside a section; any other `##` heading is refused.

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { networkLists } from '../net/hosts.js';
 import { agentSecretName, hasCiAgent, type FactoryConfig } from '../config/schema.js';
 
 /**
@@ -29,5 +30,8 @@ export function commandsFingerprint(config: FactoryConfig): string {
   // Playwright install for browser checks). Off adds nothing, so the fingerprint of a workflow without it is unchanged.
   const r = config.aiReview;
   if (r.enabled) parts.push({ aiReview: [r.e2e?.start !== undefined, r.e2e?.command !== undefined, r.e2e?.use.includes('browser') === true] });
+  // With a network section the render fixes the limit's set-up, so its mode and lists (with the default registry) are
+  // covered. Absent adds nothing, so an install without it keeps its fingerprint.
+  if (config.network !== undefined) parts.push({ network: [config.network.mode, networkLists(config)] });
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }

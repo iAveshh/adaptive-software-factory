@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isHostName } from '../net/hosts.js';
 
 export type Harness = 'claude-code' | 'copilot' | 'cursor';
 export type Tier = 'low' | 'medium' | 'high';
@@ -127,6 +128,11 @@ const AUTH_BY_HARNESS: Record<Harness, readonly AuthKind[]> = {
   cursor: [],
 };
 
+/** One network allow-list entry: an exact host name, nothing else (see src/net/hosts.ts). */
+const hostEntry = z.string().refine(isHostName, { error: (iss) => `${JSON.stringify(iss.input)} is not an exact host name (lower-case, with a dot; no wildcard, port, path or IP address)` });
+
+export type NetworkMode = 'off' | 'report' | 'enforce';
+
 export const factoryConfigSchema = z.strictObject({
   client: z.string().min(1),
   /** The single-agent form; `agents` is the other. Exactly one of the two must be given. */
@@ -216,6 +222,19 @@ export const factoryConfigSchema = z.strictObject({
    */
   branchUpdate: z.strictObject({ auto: z.boolean().default(true) }).prefault({}),
   thirdParty: z.array(thirdPartyEntry).default([]),
+  /**
+   * Network limits for the code the agent writes (docs/superpowers/specs/2026-12-20-network-limits-design.md). Absent:
+   * nothing changes. `off` is the default mode; `report` logs what would be refused; `enforce` refuses. Exact host names
+   * only. There is no `agent` list in version 1.
+   */
+  network: z
+    .strictObject({
+      mode: z.enum(['off', 'report', 'enforce']).default('off'),
+      deps: z.array(hostEntry).default([]),
+      tests: z.array(hostEntry).default([]),
+      deploy: z.array(hostEntry).default([]),
+    })
+    .optional(),
   /**
    * Optional Jira: when set, specs, pull requests and tickets carry an id of this project. With `tickets: true` a Jira
    * Cloud ticket of this project starts a change by its key (docs/superpowers/specs/2026-12-19-jira-tickets-design.md).
