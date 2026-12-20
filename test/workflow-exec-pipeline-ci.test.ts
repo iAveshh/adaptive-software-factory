@@ -246,6 +246,27 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=');
   });
 
+  it('ci-fix whose re-read of the results never says failed (rate limit) still ends at await-ci with a comment', () => {
+    const p = pipeline('ci-reread-unknown', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
+    const j = toCi(p, { AGENT_FIX_CODE: '1' }, (r) => FAST(r).replace('CI_NOW="$(tcli ci results', 'CI_NOW="$(false tcli ci results'));
+    expect(j.rc, j.out).toBe(0);
+    expect(j.out).not.toContain('iteration cap');
+    expect(claimCommits(p)).toEqual([]);
+    expect(fixRuns(p)).toBe(0);
+    expect(ciComments(p)).toHaveLength(1);
+  });
+
+  it('ci-fix whose claim fails ends at await-ci with a comment instead of looping', () => {
+    const p = pipeline('ci-claim-fails', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
+    const j = toCi(p, { AGENT_FIX_CODE: '1' }, (r) => FAST(r).replace('if ! ci_claim; then', 'if ! false; then'));
+    expect(j.rc, j.out).toBe(0);
+    expect(j.out).not.toContain('iteration cap');
+    expect(fixRuns(p)).toBe(0);
+    expect(ciComments(p)).toHaveLength(1);
+  });
+
   it('with less than 20 minutes of job time left no fix round starts or is spent: the run ends at await-ci', () => {
     const p = pipeline('ci-no-time', { ci: { requiredChecks: ['build'] } });
     setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });

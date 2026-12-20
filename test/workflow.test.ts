@@ -2021,6 +2021,15 @@ describe('client CI (ci.enabled)', () => {
     expect(runOf(parse(renderWorkflow(on, adapter, { keepComments: true })) as Obj, 'run', 'harness')).toContain('that is intended');
   });
 
+  it('the last pass of the loop at ci posts the gate, and ci-fix ends at await-ci when the results do not read as failed twice', () => {
+    for (const c of [on, onAi]) {
+      const run = runOf(parse(renderWorkflow(c, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+      const at = run.indexOf('    ci)');
+      expect(run.slice(at, run.indexOf(';;', at))).toMatch(/"\$i" -ge \d+ \]; then\n\s+gate ci /);
+      expect(run).toContain('CI_REREAD');
+    }
+  });
+
   it('time: a fix starts only with at least 20 minutes of job time left, from the job start; else it ends at await-ci and spends no round', () => {
     const run = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
     expect(run).toContain('ci_time_left');

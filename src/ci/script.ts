@@ -877,6 +877,9 @@ export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand
  * put back as they were, so a record an agent wrote (a forged ticket, a forged green, a forged answer) is never
  * persisted; persist_evidence also removes one that is missing from the workspace (an agent's push).
  */
+/** The number of passes of the run loop: the cap, one more for the AI review's wait, two more for the client's CI. */
+const lastIteration = (ai: AiReviewRender | null, ci = true): number => MAX_ITERATIONS + (ai === null ? 0 : 1) + (ci ? 2 : 0);
+
 const trustedRecords = (ai: boolean): string => `TRUSTED_RECORDS=(ticket.md baseline.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''})
 `;
 const RECORD_FUNCTIONS = `REC_HOLD=""
@@ -3255,7 +3258,7 @@ if [ -n "$LOCAL_MODE" ] && ! local_records; then
   revoke_comment "the spec, plan or verification record of factory/$ID could not be stamped with the date of this run, so its approval state cannot be trusted"
   exit 1
 fi
-for i in ${Array.from({ length: MAX_ITERATIONS + (ai === null ? 0 : 1) + (ci ? 2 : 0) }, (_, k) => k + 1).join(' ')}; do
+for i in ${Array.from({ length: lastIteration(ai, ci) }, (_, k) => k + 1).join(' ')}; do
   ITER="$i"
   extract_trusted
   if [ -z "$PR" ]; then
@@ -3528,6 +3531,7 @@ function ciFunctions(ai: AiReviewRender | null): string {
 CI_JOB_SECONDS=${ai === null ? 3600 : 5400}
 CI_WAITED=no
 CI_FIX_RUN=""
+CI_REREAD=""
 CI_WAIT_MIN="$(tcli validate-config --ci-wait-minutes --config "$FACTORY_CONFIG" 2> /dev/null || echo 0)"
 [[ "$CI_WAIT_MIN" =~ ^[0-9]{1,2}$ ]] || CI_WAIT_MIN=0
 ci_age() {
@@ -3560,7 +3564,6 @@ ci_claim() {
 
 /** The three stages of the client's CI in the loop's case: ci (a bounded wait), ci-fix (one claimed round) and await-ci. */
 function ciArms(ai: AiReviewRender | null): string {
-  void ai;
   return `    ci)
       # The client's own CI, after the verify (and the AI review): no agent. A bounded wait while a required check runs (or
       # for 90 seconds after a verify in this job, so a CI app can pick up the push), at most ci.waitMinutes and only while the
@@ -3574,6 +3577,12 @@ function ciArms(ai: AiReviewRender | null): string {
         tcli ci wait --repo "$GITHUB_REPOSITORY" --commits "$CI_COMMITS" --max-seconds "$CI_LEFT" --grace-seconds "$CI_GRACE" --config "$FACTORY_CONFIG" || echo "::warning::the wait for the CI checks failed"
       fi
       CI_WAITED=yes
+      # The last pass of the loop ends here at await-ci, with its comment: nothing would read the facts again.
+      if [ "$i" -ge ${lastIteration(ai)} ]; then
+        gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds "$CI_ROUNDS" --waited "$CI_WAITED"
+        DONE=1
+        break
+      fi
       continue
       ;;
     ci-fix)
@@ -3589,11 +3598,19 @@ function ciArms(ai: AiReviewRender | null): string {
       CI_OUT="$(mktemp -d "$RUNNER_TEMP/ci.XXXXXX")" || { FAILED=1; break; }
       CI_NOW="$(tcli ci results --repo "$GITHUB_REPOSITORY" --commits "$CI_COMMITS" --out "$CI_OUT" --config "$FACTORY_CONFIG" || echo unknown)"
       # The checks turned green (or could not be read) since the facts: read them again.
-      if [ "$CI_NOW" != failed ]; then continue; fi
+      # Once: if they still do not read as failed (unknown under a rate limit), this run ends at await-ci instead of looping.
+      if [ "$CI_NOW" != failed ]; then
+        if [ -z "$CI_REREAD" ]; then CI_REREAD=1; continue; fi
+        echo "::notice::the CI checks do not read as failed again; this run ends at await-ci"
+        gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds "$CI_ROUNDS" --waited "$CI_WAITED"
+        DONE=1
+        break
+      fi
       gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds "$CI_ROUNDS" --waited "$CI_WAITED"
       if ! ci_claim; then
-        echo "::notice::the CI fix round was claimed by another run (or could not be claimed); this run reads the branch again"
-        continue
+        echo "::notice::the CI fix round was claimed by another run (or could not be claimed); this run ends at await-ci"
+        DONE=1
+        break
       fi
       # Exactly what a person's /factory fix sets (cmd_pending): the stage ai-fix without review replies, the note, the input
       # folder with ci-results.md; the builder skill. After the run these are reset (CI_FIX_RUN).
