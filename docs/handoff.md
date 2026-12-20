@@ -144,6 +144,8 @@ A reopened AI finding, a decision answered in a review thread, a review that res
 
 The status app has not been tried in Claude Desktop chat or VS Code. The full list is in the plan, "Pending: not yet tested on a real system", and in `docs/status.md`, "Still untested, and why".
 
+Outside services recipes (`docs/onboarding.md`, "Outside services") are written and not tried; `acceptance/cloud-local.md` row E0-1 waits for a session on the trial repository.
+
 ### Later, not designed
 
 A production alert that opens a ticket; deploys after merge behind feature flags; Phases 2 and 3.

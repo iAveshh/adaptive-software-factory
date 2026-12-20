@@ -170,6 +170,68 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 
 Then validate: `node .factory/factory.mjs validate-config` (run in the client repo; prints `ok`).
 
+## Outside services
+
+Today the trusted tests run `stack.testCommand` with a minimal environment and no secret, on GitHub's Ubuntu runner, which has Docker. A test may therefore start its own containers. This is level 1 of the cloud-environments design, done by recipe. A later `environments` section in `factory.yaml` will make the same thing declarative; until it is installed, use these recipes. Nothing here gives the agent a secret. Local stand-ins hold no secret and no credential: their passwords are fixed test values.
+
+### Recipe 1: Testcontainers
+
+The test starts Postgres (or any image) itself and removes it when it ends. Example with `@testcontainers/postgresql` (Node, vitest):
+
+```ts
+import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { Client } from 'pg';
+import { expect, it } from 'vitest';
+
+it('talks to a real Postgres', async () => {
+  const pg = await new PostgreSqlContainer('postgres:16.4@sha256:<digest>').start();
+  const db = new Client({ connectionString: pg.getConnectionUri() });
+  await db.connect();
+  expect((await db.query('select 1 as one')).rows[0].one).toBe(1);
+  await db.end();
+  await pg.stop();
+}, 120_000);
+```
+
+Notes:
+
+- Pin the image by digest (`name:tag@sha256:<64 hex>`), as the factory does for its own images.
+- The package is the client's own dependency. Give it a `thirdParty` entry in `factory.yaml` (see `docs/third-party.md`).
+- The agent's own test runs need Docker too. A CI agent has it; a local run has it only if the member's machine does.
+- The image pull adds time to every trusted test run (`stack.testCommand` runs in the run job and again in the deploy job).
+- Put the test command in `stack.testCommand` as usual (for example a package script); the workflow refuses shell metacharacters in it.
+
+### Recipe 2: service containers in your own CI
+
+For checks the factory does not run, add a `services:` block to the client's own CI workflow file:
+
+```yaml
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16.4@sha256:<digest>
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@<sha>
+      - run: npm ci && npm test
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+```
+
+The factory's pushes do not start that workflow (prerequisite 5); a person re-triggers it when the change is ready.
+
+### What not to do
+
+- Do not put a real cloud credential in the test command, in a test or in `factory.yaml`.
+- Test passwords such as `postgres` are fixed values with no secret in them; keep it that way.
+
 ## AI review (optional)
 
 The AI reviewer reads each change against its spec and plan, checks it end to end, comments on the pull request and loops with the builder until it is green. A person then reviews once. It is off by default. Turn it on in `factory.yaml`, then re-run the install: the workflow changes.
