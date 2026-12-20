@@ -1,7 +1,7 @@
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { minimalEnv } from '../cli/run-tests.js';
+import { forwardedEnv, minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { clean, oneLine, PR_DESCRIPTION, type Finding } from './findings.js';
@@ -122,7 +122,7 @@ export async function startApp(o: {
   const home = join(o.cwd, E2E_DIR, 'home');
   mkdirSync(home, { recursive: true });
   mkdirSync(join(logPath, '..'), { recursive: true });
-  const env = minimalEnv(home, o.env);
+  const env = { ...minimalEnv(home, o.env), ...forwardedEnv(o.env) };
   const fd = openSync(logPath, 'w');
   let child: SpawnedApp;
   let exited = false;

@@ -78,3 +78,15 @@ describe('I-2 pinned git/gh for the trusted CLI', () => {
     expect(pinnedCommand('gh', {})).toBe('gh');
   });
 });
+
+describe('forwardedEnv (the local resources variables for the trusted test run)', () => {
+  it('forwards only the listed, well-formed, non-reserved names', async () => {
+    const { forwardedEnv } = await import('../src/cli/run-tests.js');
+    const parent = { FACTORY_ENV_NAMES: 'FACTORY_DB_URL FACTORY_TICKET_SIG GH_TOKEN FACTORY_MISSING_X bad FACTORY_STATE_DIR', FACTORY_DB_URL: 'postgres://x', FACTORY_TICKET_SIG: 's', GH_TOKEN: 't', FACTORY_STATE_DIR: '/tmp' };
+    expect(forwardedEnv(parent)).toEqual({ FACTORY_DB_URL: 'postgres://x' });
+  });
+  it('forwards nothing without the list', async () => {
+    const { forwardedEnv } = await import('../src/cli/run-tests.js');
+    expect(forwardedEnv({ FACTORY_DB_URL: 'x' })).toEqual({});
+  });
+});

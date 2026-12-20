@@ -125,6 +125,17 @@ describe('A2 run-tests (trusted test run with a minimal env)', () => {
     expect(typeof rec.durationMs).toBe('number');
     expect(typeof rec.at).toBe('string');
   });
+  it('forwards the listed local-resource variables to the test command, and still no token', () => {
+    writeFileSync(join(dir, 't.js'), "require('fs').writeFileSync('env.json', JSON.stringify(process.env))");
+    setStack('node t.js');
+    run(['evidence', 'init', '--change', 'tf', '--tier', 'low']);
+    const r = run(['run-tests', '--change', 'tf'], { env: { FACTORY_ENV_NAMES: 'FACTORY_DB_URL', FACTORY_DB_URL: 'postgres://x', GH_TOKEN: 'ghs_secret_token_value_123456' } });
+    expect(r.code, r.err).toBe(0);
+    const env = JSON.parse(readFileSync(join(dir, 'env.json'), 'utf8')) as Record<string, string>;
+    expect(env['FACTORY_DB_URL']).toBe('postgres://x');
+    expect(env['FACTORY_ENV_NAMES']).toBeUndefined();
+    expect(JSON.stringify(env)).not.toMatch(/ghs_secret/);
+  });
   it('a secret split by the collection cut leaves no fragment in the evidence', () => {
     // 997 characters, printed over and over: wherever the 256 KiB collection buffer is cut, it is inside a copy.
     const secret = Array.from({ length: 997 }, (_, i) => String.fromCharCode(97 + ((i * 7 + (i >> 5)) % 26))).join('');

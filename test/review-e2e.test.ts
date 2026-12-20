@@ -33,6 +33,16 @@ describe('startApp', () => {
     }
   });
 
+  it('the app under review gets the local-resource variables the list names, and no token', async () => {
+    const fetchImpl: FetchFn = async () => { throw new Error('refused'); };
+    const out = join(dir, 'app-env.txt');
+    const env = { ...process.env, FACTORY_ENV_NAMES: 'FACTORY_DB_URL', FACTORY_DB_URL: 'postgres://x', GH_TOKEN: 'ghs_tok' };
+    await startApp({ cmd: `env > ${out}; exit 1`, ready: 'http://127.0.0.1:9/', timeoutMs: 2000, cwd: dir, env, fetchImpl, pollMs: 20 });
+    const seen = readFileSync(out, 'utf8');
+    expect(seen).toContain('FACTORY_DB_URL=postgres://x');
+    expect(seen).not.toContain('GH_TOKEN');
+  });
+
   it('gives one high finding with the scrubbed last 40 log lines when never ready, without hanging', async () => {
     const cmd = 'for i in $(seq 1 60); do echo "line $i"; done; echo "token=SEEDED-SECRET-VALUE"; sleep 60';
     const fetchImpl: FetchFn = async () => { throw new Error('refused'); };
