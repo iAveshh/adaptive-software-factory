@@ -23,6 +23,10 @@
 - The skill's precision rules (check before reporting, read around the diff, compare each criterion).
 - A way out when only the reviewer's own output is at fault: the round waits for a person, whose `/factory` runs the reviewer again.
 - `/dismiss`: a person with write access closes one finding with `/dismiss <id> <reason>` on the pull request. Trusted code reads it and records who, when and why on the finding; the agents cannot dismiss, forge or undo it. Design `docs/superpowers/specs/2026-12-20-ai-reviewer-dismiss-design.md`, plan `docs/superpowers/plans/2026-12-20-ai-reviewer-dismiss.md`. State: built, tested offline only, never seen on real GitHub. The trial-repository check of the "unedited comment" rule (plan Task 8, Step 9) was run on 2026-12-20 (unedited, edited and reaction seen; not checked: whether the job token can edit a person's comment). The full test run is not done yet.
+- **Round 2 (2026-12-20), three more rules.** Design `docs/superpowers/specs/2026-12-20-ai-reviewer-round2-design.md`, plan `docs/superpowers/plans/2026-12-20-ai-reviewer-round2.md`. Each is built, tested offline only, and never seen on real GitHub. No real reviewer, second look or `/dismiss` has run on GitHub or with a paid agent.
+  - (A) A low the builder replied to is closed by the reply. The reviewer cannot keep it open or reopen it. A factory-computed finding is never closed by a reply. Owner: "sure middle it is."
+  - (B) `aiReview.level` and `aiReview.levels.<level>.model`: the reviewer's model for each review level (`low`, `balanced`, `max`), with no change to the workflow. Owner: "there should be an option to choose the reviewer model for each review type - low effort review, medium/balanced effort review and max effort review".
+  - (C) `aiReview.secondLook`, off by default: one more short run checks each new high and medium finding. A finding it does not confirm is closed and shown with the reason. Owner: "add an option in the factory settings, defaults to off".
 
 **State:** built, reviewed by Fable 5.2, tested offline only; pull request open, not merged; never run with a real reviewer. Test results: main suite 2233 passed and 1 skipped, types clean, run as a non-root user on commit a3069c4 (this branch with PR 8 merged in up to 238596a); factory CI green on that commit, main suite and all four pipeline shards (2026-12-20). No real reviewer run. After the second audit and its fixes (2026-12-20, commit 7bbcb17): main suite 2268 passed and 1 skipped, types clean, as a non-root user; the pipeline shards for that commit run in factory CI on pull request 9.
 
@@ -33,14 +37,21 @@
 | | Proposal | Cost or change |
 |---|---|---|
 | a | A known-bug set: about 20 small pull requests with one seeded bug each, plus 5 clean ones, to measure the reviewer's precision and recall | free to build; each pass is about 25 reviewer runs, an estimated 5 to 15 USD on Sonnet 5.5, run 3 times; overlaps Q1 |
-| b | A verification run per round that confirms or drops each high and medium | more cost per round |
-| c | A default reviewer model different from the builder's, and a real two-run thorough mode | cost |
+| b | A verification run per round that confirms or drops each high and medium | more cost per round. **Decided by the owner on 2026-12-20: built as the second look, a factory setting that is off by default (round 2, C).** |
+| c | A default reviewer model different from the builder's, and a real two-run thorough mode | cost. **Decided by the owner on 2026-12-20: the reviewer model is a setting for each review level (round 2, B). No new default model.** |
 | d | A pause after N review rounds or X USD whatever the finding titles say | changes the decision "no cap on rounds" |
 | e | The builder may dispute a high or medium | gives the agent a new way to close a blocking finding: more rights. Look first at the `/dismiss` counts per severity (`closedBy: 'dismissed'` in the records): they are the numbers to look at before deciding |
-| f | Low findings stop blocking the gate | changes a design goal |
+| f | Low findings stop blocking the gate | changes a design goal. **Decided by the owner on 2026-12-20: the middle option, a low the builder replied to is closed by the reply (round 2, A).** |
 | g | A reply in a decision's thread counts as the answer only when it starts with `/decide` (PO2 (b) of the second audit) | changes the documented way to answer a decision |
 
 **Next, no decision needed:** the fix diff between rounds; a per-stage cost split; one automatic retry after a failed reviewer run; lock files out of the review diff; recording who overrode a review; `reviewer-changed-files` among the ids the reviewer owes, so `/factory` at that pause runs the reviewer rather than the builder (O1 of the second review; today that finding needs a push or the override label).
+
+**Next after round 2:**
+
+- The first real run with `secondLook` on, to set its limits (20 candidates, 600 seconds, 60 turns, 5 USD). They are guesses until then.
+- Waiting for the owner: choosing the review level automatically by risk tier (`levelByTier`). The Opus validator dropped it from round 2. Ask the owner first.
+- Still open for a later round: the reviewer round that a reply-only fix still costs when other findings are open (`repliesNewer`); an effort value for each level (needs `src/harness/*`); SC1; the known-bug set (build only; running it is the owner's call); `/decide`-only answers; the edited-comment rule for `/decide` and `/factory fix`; the builder disputing a high or medium (the owner: waits).
+- Owner rule from 2026-12-20 for all threads: plan with Fable 5.2, build with Sonnet, review and validate with Opus. An independent Opus review of the second look: review in progress. The full test run of round 2: not done yet.
 
 **Follow-ups decided on 2026-12-20** (an Opus agent decided them, because the owner asked for that where they left no comment): the edited-comment rule for `/decide` answers and `/factory fix` (a separate small change); proposal (g) later, with the part about `/dismiss` and `/factory` replies in a decision's thread already built; the known-bug set (proposal (a)) later, building only, running it stays the owner's decision; SC1 (a trusted life cycle for `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files`) is the next change, in the same release.
 

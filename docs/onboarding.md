@@ -180,8 +180,11 @@ It runs only on Claude Code. `validate-config` refuses `aiReview.enabled: true` 
 Fields:
 
 - `enabled`: `true` or `false`. Absent: `true` when every harness the reviewer would run on is Claude Code, else `false`.
-- `depth`: `balanced` (one reviewer pass per round, the default) or `thorough` (two passes, merged).
-- `model`: the reviewer's model; default is the agent entry's.
+- `depth`: `balanced` (one reviewer pass per round, the default) or `thorough` (two passes, merged). `thorough` is the old name of `level: max`; use `level` in new files. `validate-config` refuses `depth: thorough` together with a `level`.
+- `level`: `low`, `balanced` or `max`. The level of every review. Default: `max` when `depth` is `thorough`, else `balanced`. `low` and `balanced` are one pass; `max` runs two passes. They differ in the model you name for them.
+- `levels.<level>.model`: the reviewer's model at that level. The factory keeps no list of model names; it passes the id to the harness. Use an id your harness or provider accepts.
+- `secondLook.enabled`: `false` by default. When `true`, one more short run checks each new high and medium finding, and closes the ones it does not confirm (they are shown on the pull request with the reason). `secondLook.level` (optional) picks the level whose model it uses; default: the level of the review.
+- `model`: the reviewer's model; default is the agent entry's. A model in `levels` for the review's level wins over it.
 - `e2e.start`: the command that starts the app. The app must stay in the foreground; a command that backgrounds the app and exits is not supported.
 - `e2e.ready`: an `http://localhost` or `http://127.0.0.1` URL the app answers on. The factory waits for it to answer, then the reviewer can reach this origin (the scheme, host and port), not only this path: `http://localhost:3000/health` lets it reach any path on `http://localhost:3000`.
 - `e2e.readyTimeoutSeconds`: how long to wait for the app (default 120). An app that does not start becomes one high finding.
@@ -189,12 +192,38 @@ Fields:
 - `e2e.command`: an optional end-to-end test command, run before the reviewer; its output goes to the reviewer as data. A failing command does not stop the run: its output and exit code go to `factory-work/e2e/command.txt`, the reviewer reads them, and the failures show up as its findings (and in the e2e counts of the review).
 - `rules`: extra checks for paths, each `{paths: [globs], check: "what to check"}`.
 
+A reviewer model for each level (`level` and `levels` need no new install; the next run reads them from the default branch):
+
+```yaml
+aiReview:
+  level: balanced
+  levels:
+    low:      { model: claude-haiku-5-5 }
+    balanced: { model: claude-sonnet-5-5 }
+    max:      { model: claude-opus-5-5 }
+```
+
+The second look, off by default (install again after you turn it on; `sign-in-check` says so when you do not):
+
+```yaml
+aiReview:
+  secondLook:
+    enabled: true
+    level: max     # optional
+```
+
+With `claude-code` and an OpenRouter sign-in only Claude models run, so each model id in `levels` must start with `anthropic/`; `validate-config` checks it.
+
+Cost of the second look: one more run in each round that has a new high or medium finding. At most 600 seconds, 60 turns and 5 USD per run (the limits are guesses until a first real run). Its cost is added to the change's total in `cost.json`. Not yet run for real.
+
+When a low finding is answered: if a low finding is a nit you do not want to change, the builder replies with its reason, and the reply closes the low. The reply is shown on the pull request. A real defect is not a low: the reviewer raises it again as a medium or high with a new id.
+
 Frontend repository (browser checks):
 
 ```yaml
 aiReview:
   enabled: true
-  depth: thorough
+  level: max
   e2e:
     start: npm run dev
     ready: http://localhost:5173

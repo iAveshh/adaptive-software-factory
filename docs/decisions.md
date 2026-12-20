@@ -145,3 +145,33 @@ An Opus agent decided these points on 2026-12-20, because the owner asked for th
 - A dismissal survives code changes. Cost if wrong: a later real problem at the same place needs the reviewer to raise a new finding.
 - With a CI agent a `/dismiss` run only reads and records dismissals and never starts an agent stage; in local mode it goes through the loop. Cost if wrong: a dismissal that turns the review green does not move the change on by itself; a person comments `/factory`, and until then nothing new says what the change waits for.
 - A dismissal cannot be taken back (no `/undismiss`). Cost if wrong: `/factory fix` is the way to have the problem looked at again.
+
+## 2026-12-20: AI reviewer round 2 (lows, a reviewer model per level, the second look)
+
+Design `docs/superpowers/specs/2026-12-20-ai-reviewer-round2-design.md`, plan `docs/superpowers/plans/2026-12-20-ai-reviewer-round2.md`. Built, tested offline only, not run on real GitHub.
+
+Owner decisions on 2026-12-20:
+
+- Lows: "sure middle it is." A low the builder replied to is closed by the reply; the reviewer cannot keep it open. Cost if wrong: a thin reason can close a nit; a real defect has to be raised as a new medium or high.
+- Reviewer model: "there should be an option to choose the reviewer model for each review type - low effort review, medium/balanced effort review and max effort review". Done as `aiReview.level` and `aiReview.levels.<level>.model`. Cost if wrong: none while unset.
+- Second look: "add an option in the factory settings, defaults to off". Done as `aiReview.secondLook`. Cost if wrong: when it is on, one more agent run in each round that has a new high or medium finding.
+- Owner rule for all threads: plan with Fable 5.2, build with Sonnet, review and validate with Opus.
+
+An Opus validator decided the 14 points the owner's words do not settle, because the owner asked for that where they left no comment (the table is in the round 2 design, "Decisions (Opus validator, 2026-12-20)"). Twelve keep the planner's default; two changed (2 and 5).
+
+1. A low closes at the next `review answers`, not at the next reviewer round. A reply-only fix then needs no reviewer round.
+2. Changed: no matching of a new low to a replied one. A new low is open, whatever its file and title. Cost if wrong: the same nit under a new id needs a new reply; the five-round backstop limits a loop.
+3. The reviewer may escalate a replied low only as a new medium or high with a new id, never by reopening the old id.
+4. `closedBy` stays `'reply'`.
+5. Changed: choosing the level by risk tier (`levelByTier`) is dropped. `aiReview.level` alone. It waits for the owner's word.
+6. Model only, no effort value (an effort value needs `src/harness/*`).
+7. `low` does nothing beyond its model: one pass, as `balanced`.
+8. The level line in the review is shown only when a level setting is used.
+9. The second look uses the review's level for its model; `secondLook.level` overrides.
+10. A finding with a `criterion` is not a candidate for the second look.
+11. The reviewer may reopen a not-confirmed finding once, with the same id.
+12. The second look's output file is `factory-work/review/data/second-look.json`, inside the reviewer's existing write paths.
+13. The second look's limits: 20 candidates, 600 seconds, 60 turns, 5 USD. Guesses until a first real run.
+14. The app is stopped before the second look.
+
+Also taken from the validator: the second look's cost is recorded after the tamper check; a factory-computed finding is never closed by a reply; `level` and `model` are in the record only when a level setting is used; only the `{ "verdicts": [...] }` shape is read; the reviewer-on workflow is pinned in its own commit before round 2.

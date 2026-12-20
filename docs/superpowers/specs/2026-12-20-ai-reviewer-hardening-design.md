@@ -6,6 +6,8 @@ Sources: the audit (items G1, G2, G3, G4, G8, G9, P1, P3, P5, P6, P9, P10, C1, M
 
 ## Intent
 
+> Note (2026-12-20): later changes of the same day touch what this design says about lows, `depth` and the reviewer's single run. A low the builder replied to is now closed by the reply; `depth: thorough` is the old name of `aiReview.level: max`, with a reviewer model for each level; an optional second look can follow the reviewer's run. See `2026-12-20-ai-reviewer-round2-design.md`. The text below is as it was written.
+
 The trusted shell around the reviewer is strong. The weak part is how much the gate believes the reviewer's file. Today a finding with `"line": null` is thrown away and the round is green; the reviewer alone can lower a high to a low or call it fixed on unchanged code; an empty list is green with no proof of work.
 
 This batch makes trusted code check more and believe less, and gives the reviewer clearer instructions. The agent gets no new right: the reviewer still writes only `findings.json`, `e2e.md`, `e2e.json` and `data/**`. The generated workflow, the harness adapters and `aiReview.enabled` do not change.

@@ -2,6 +2,8 @@
 
 Status: approved; built on branch ai-review-design. First real runs on 2026-12-17 (trial repository, PRs 36 and 39): the review loop went to green and the deploy gate; decisions, the override, restarts and browser checks not yet seen (`acceptance/ai-review.md`).
 
+> Note (2026-12-20): round 2 changes what this design says about lows, `depth` and the reviewer's single run: a low the builder replied to is closed by the reply (the reviewer no longer decides), `depth: thorough` is the old name of `aiReview.level: max` (with a reviewer model for each level), and an optional second look can follow the reviewer's run. See `2026-12-20-ai-reviewer-round2-design.md`. The text below is as it was written.
+
 Builds on the factory's existing stages (`src/gates/gates.ts`), the documentation standard (`2026-12-15-documentation-standard-design.md`) and the live board (`2026-12-15-live-board-design.md`).
 
 ## Intent

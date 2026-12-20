@@ -38,6 +38,8 @@ With `aiReview` on, the change card also shows the AI review:
 - the counts of open findings by severity and the round number;
 - a comments panel for the change (the findings as posted on the pull request, switching with the change you pick);
 - a decision strip listing the decisions waiting for an answer;
+- the review level next to the round (`level max`), only when the record has one (`aiReview.level` or `aiReview.levels` is set);
+- the state `not confirmed` for a finding the second look did not confirm (only with `aiReview.secondLook`);
 - on the board, an `AI review · avg rounds` figure for the last 14 days.
 - The AI approval shown here comes from the review record (`green` for the tip's code), never from the text of a pull request comment: an approved comment the factory later marks as superseded (`<!-- factory:ai-review-approved-superseded <n> -->`) cannot count.
 
