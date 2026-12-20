@@ -866,6 +866,8 @@ Found by reading the design against the code. Each is built as this plan says.
 
 ## Owner questions
 
+**Answered 2026-12-20: the owner accepted all four recommendations** ("ok to all"): `checks: read` and `statuses: read` with `ci.enabled`; LocalStack pinned to the last free Community release with a README note; automatic fix rounds only with a CI agent; the five images approved (Valkey for `redis`).
+
 1. **Two read permissions.** With `ci.enabled`, may the run and deploy jobs get `checks: read` and `statuses: read`? The agent's token can then read this repository's check results and annotations (not logs). Without them C1 cannot read anything on a private repository. Recommendation: yes; it is opt-in and read-only. Needed before batch 5 merges.
 2. **LocalStack.** Ship `localstack` pinned to the last free Community release (ages, no fixes), ship a Moto-based AWS pack instead, or leave the AWS emulator out of E1? Recommendation: pin the Community release now and say so in its README; Moto already works through the `container` pack. Needed before Task 10.
 3. **Fix rounds in local-run mode.** C1 gives automatic fix rounds only with a CI agent; a locally run change stops with the failed list and `/factory fix` runs the round. The trial repository is local-only, so seeing the two automatic rounds for real needs the CI agent put back for one ticket (a small API cost). Is that order fine, or should local fix rounds be in C1?
