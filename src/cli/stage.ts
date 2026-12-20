@@ -166,7 +166,18 @@ export function parseFacts(text: string): RunFacts {
     }
   }
   if (r['aiReview'] !== undefined) parseAiReview(r['aiReview']);
+  if (r['ci'] !== undefined) parseCi(r['ci']);
   return r as unknown as RunFacts;
+}
+
+const CI_STATES = ['green', 'pending', 'missing', 'failed', 'unknown'];
+
+function parseCi(x: unknown): void {
+  if (typeof x !== 'object' || x === null || Array.isArray(x)) throw new UsageError('--facts.ci must be an object');
+  const c = x as Record<string, unknown>;
+  for (const k of ['enabled', 'waited']) if (typeof c[k] !== 'boolean') throw new UsageError(`--facts.ci.${k} must be a boolean`);
+  if (typeof c['state'] !== 'string' || !CI_STATES.includes(c['state'])) throw new UsageError(`--facts.ci.state must be one of ${CI_STATES.join(', ')}`);
+  if (typeof c['fixRounds'] !== 'number' || !Number.isInteger(c['fixRounds']) || c['fixRounds'] < 0) throw new UsageError('--facts.ci.fixRounds must be a whole number');
 }
 
 const AI_BOOLS = ['enabled', 'reviewedCode', 'green', 'repliesNewer', 'onlyDecisionsOpen', 'onlyAnsweredDecisions', 'fixNoop', 'resumeRequested', 'paused', 'overridden'] as const;

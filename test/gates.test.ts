@@ -8,6 +8,7 @@ import {
   nextStage,
   requiredGates,
   type RunFacts,
+  type CiFacts,
 } from '../src/gates/gates.js';
 
 const path = fileURLToPath(new URL('./fixtures/factory.valid.yaml', import.meta.url));
@@ -300,4 +301,35 @@ describe('ai review stages', () => {
     expect(nextStage(['spec'], [human], bots, { ...ready, aiReview: { ...off, reviewedCode: true, green: true, greenAt: GREEN_AT } }, 'low')).toBe('done');
     expect(nextStage(['spec'], [human], bots, { ...ready, aiReview: off }, 'low')).toBe('ai-review');
   });
+});
+
+describe('nextStage ci', () => {
+  const done: RunFacts = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false };
+  const ciOf = (state: CiFacts['state'], over: Partial<CiFacts> = {}): CiFacts => ({ enabled: true, state, fixRounds: 0, waited: false, ...over });
+  const stage = (f: Partial<RunFacts>, tier: 'low' | 'medium' | 'high' = 'low') =>
+    nextStage(requiredGates(config, tier), [{ gate: 'spec', actor: 'alice', at: '2026-12-20T10:00:00Z' }, { gate: 'plan', actor: 'alice', at: '2026-12-20T10:00:00Z' }], bots, { ...done, specUpdatedAt: '2026-12-20T09:00:00Z', planUpdatedAt: '2026-12-20T09:00:00Z', ...f }, tier);
+  it('no ci fact: as today', () => expect(stage({})).toBe('done'));
+  it('ci disabled: as today', () => expect(stage({ ci: ciOf('failed', { enabled: false }) })).toBe('done'));
+  it('green: the stage it would be without it', () => expect(stage({ ci: ciOf('green') })).toBe('done'));
+  it('pending and not waited: ci', () => expect(stage({ ci: ciOf('pending') })).toBe('ci'));
+  it('pending or missing after the wait: await-ci', () => {
+    expect(stage({ ci: ciOf('pending', { waited: true }) })).toBe('await-ci');
+    expect(stage({ ci: ciOf('missing', { waited: true }) })).toBe('await-ci');
+    expect(stage({ ci: ciOf('missing') })).toBe('ci');
+  });
+  it('failed: ci-fix for rounds 0 and 1, await-ci at 2', () => {
+    expect(stage({ ci: ciOf('failed', { fixRounds: 0 }) })).toBe('ci-fix');
+    expect(stage({ ci: ciOf('failed', { fixRounds: 1 }) })).toBe('ci-fix');
+    expect(stage({ ci: ciOf('failed', { fixRounds: 2 }) })).toBe('await-ci');
+  });
+  it('unknown: await-ci, never green', () => expect(stage({ ci: ciOf('unknown') })).toBe('await-ci'));
+  it('the AI review comes before ci', () => {
+    const ai = { enabled: true, reviewedCode: false, green: false, repliesNewer: false, onlyDecisionsOpen: false, onlyAnsweredDecisions: false, fixNoop: false, resumeRequested: false, paused: false, overridden: false };
+    expect(stage({ ci: ciOf('pending'), aiReview: ai })).toBe('ai-review');
+  });
+  it('high tier: green goes to await-review, pending to ci', () => {
+    expect(stage({ ci: ciOf('green') }, 'high')).toBe('await-review');
+    expect(stage({ ci: ciOf('pending') }, 'high')).toBe('ci');
+  });
+  it('never before verify', () => expect(stage({ verified: false, ci: ciOf('failed') })).toBe('verify'));
 });

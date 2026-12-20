@@ -34,6 +34,8 @@ export function commandsFingerprint(config: FactoryConfig): string {
   // keys sorted, so a changed value is caught and a reordered file is not. Absent (or empty) adds nothing.
   const env = config.environments;
   if (env !== undefined && hasLocalResources(env)) parts.push({ environments: sortDeep(env) });
+  // The client's CI adds the ci stages and the read permissions to the render; waitMinutes and requiredChecks are read at run time.
+  if (config.ci.enabled) parts.push({ ci: true });
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
