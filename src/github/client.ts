@@ -1,4 +1,5 @@
 import type { Approval } from '../gates/gates.js';
+import { fromCheckRun, fromStatus, type CheckReport, type RequiredCheck } from '../checks/state.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,16 @@ export interface LabelEvent {
   createdAt?: string;
   /** API event id; tie-breaker when createdAt is equal. */
   id?: number;
+}
+
+/** What the client's CI checks need from GitHub (a separate interface: the many fakes of GithubClient stay as they are). */
+export interface ChecksClient {
+  /** Check runs (paginated) and commit statuses of one commit, mapped to reports; rejects when unreadable. */
+  checkReports(sha: string): Promise<CheckReport[]>;
+  /** First page (at most 50) of a check run's annotations, with nothing but path, line, level and message. */
+  annotations(checkRunId: number): Promise<{ path: string; line: number; level: string; message: string }[]>;
+  /** The default branch's required check names (with an app where the ruleset gives one), or null when none can be read. */
+  requiredChecks(branch: string): Promise<RequiredCheck[] | null>;
 }
 
 export interface GithubClient {
@@ -229,7 +240,7 @@ export interface Review {
  *   addAssignees: gh pr edit <n> --repo <repo> --add-assignee <a,b>
  *   protection:   gh api repos/<repo>/branches/<branch>/protection ; gh api repos/<repo>/rules/branches/<branch> --paginate --slurp
  */
-export class GhCliClient implements LocalGithubClient, ReviewClient, TicketClient, RelationsClient {
+export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClient, TicketClient, RelationsClient {
   constructor(
     private readonly run: CommandRunner,
     private readonly repo: string,
@@ -245,6 +256,46 @@ export class GhCliClient implements LocalGithubClient, ReviewClient, TicketClien
       throw new Error(`command failed (exit ${exitCode}): gh ${shown.join(' ')}\n${scrubSecrets(stdout).slice(0, 500)}`);
     }
     return stdout;
+  }
+
+  async checkReports(sha: string): Promise<CheckReport[]> {
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('invalid sha');
+    const pages = JSON.parse(await this.gh(['api', `repos/${this.repo}/commits/${sha}/check-runs?per_page=100`, '--paginate', '--slurp'])) as unknown;
+    const runs = (Array.isArray(pages) ? pages : [pages]).flatMap((p) => (Array.isArray((p as { check_runs?: unknown } | null)?.check_runs) ? (p as { check_runs: Parameters<typeof fromCheckRun>[0][] }).check_runs : []));
+    const status = JSON.parse(await this.gh(['api', `repos/${this.repo}/commits/${sha}/status?per_page=100`])) as { statuses?: Parameters<typeof fromStatus>[0][] } | null;
+    return [...runs.map(fromCheckRun), ...(status?.statuses ?? []).map(fromStatus)];
+  }
+
+  async annotations(checkRunId: number): Promise<{ path: string; line: number; level: string; message: string }[]> {
+    if (!Number.isInteger(checkRunId) || checkRunId < 1) throw new Error('invalid check run id');
+    const raw = JSON.parse(await this.gh(['api', `repos/${this.repo}/check-runs/${checkRunId}/annotations?per_page=50`])) as Array<Record<string, unknown>> | null;
+    return (Array.isArray(raw) ? raw : []).slice(0, 50).map((a) => ({
+      path: typeof a['path'] === 'string' ? a['path'] : '',
+      line: typeof a['start_line'] === 'number' ? a['start_line'] : 0,
+      level: typeof a['annotation_level'] === 'string' ? a['annotation_level'] : '',
+      message: typeof a['message'] === 'string' ? a['message'] : '',
+    }));
+  }
+
+  async requiredChecks(branch: string): Promise<RequiredCheck[] | null> {
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch)) return null;
+    try {
+      const found = new Map<string, number | undefined>();
+      const add = (name: unknown, app: unknown): void => {
+        if (typeof name !== 'string' || name === '') return;
+        const id = typeof app === 'number' && app > 0 ? app : undefined;
+        if (!found.has(name) || (found.get(name) === undefined && id !== undefined)) found.set(name, id);
+      };
+      const rules = (JSON.parse(await this.gh(['api', `repos/${this.repo}/rules/branches/${branch}`, '--paginate', '--slurp'])) as unknown[]).flat() as Array<{ type?: unknown; parameters?: { required_status_checks?: Array<{ context?: unknown; integration_id?: unknown }> } | null } | null>;
+      for (const r of rules) if (r?.type === 'required_status_checks') for (const c of r.parameters?.required_status_checks ?? []) add(c?.context, c?.integration_id);
+      const prot = JSON.parse(await this.gh(['api', `repos/${this.repo}/branches/${branch}/protection`])) as { required_status_checks?: { contexts?: unknown[]; checks?: Array<{ context?: unknown; app_id?: unknown }> } | null } | null;
+      for (const c of prot?.required_status_checks?.checks ?? []) add(c?.context, c?.app_id !== undefined && c.app_id !== -1 ? c.app_id : undefined);
+      for (const c of prot?.required_status_checks?.contexts ?? []) add(c, undefined);
+      if (found.size === 0) return null;
+      return [...found].map(([name, app]) => (app === undefined ? name : { name, app }));
+    } catch {
+      return null;
+    }
   }
 
   async labelEvents(pr: number): Promise<LabelEvent[]> {

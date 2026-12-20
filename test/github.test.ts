@@ -400,3 +400,66 @@ describe('deploy-gate', () => {
     expect((await gate('Not Found', 1, '  approval: label\n')).rc).toBe(0);
   });
 });
+
+describe('GhCliClient: checks', () => {
+  const sha = 'a'.repeat(40);
+  /** Answers by the path inside the args. */
+  function routed(answers: Record<string, string | number>) {
+    const calls: string[][] = [];
+    const run: CommandRunner = async (_cmd, args) => {
+      calls.push(args);
+      const key = Object.keys(answers).find((k) => args.some((a) => a.includes(k)));
+      const v = key === undefined ? 1 : answers[key]!;
+      return typeof v === 'number' ? { stdout: 'HTTP 403', exitCode: v } : { stdout: v, exitCode: 0 };
+    };
+    return { run, calls };
+  }
+
+  it('checkReports reads check runs (paginated) and the combined status, mapped', async () => {
+    const runs = [
+      { total_count: 2, check_runs: [{ id: 1, name: 'build', status: 'completed', conclusion: 'success', completed_at: '2026-12-20T10:00:00Z', app: { id: 15368 } }] },
+      { total_count: 2, check_runs: [{ id: 2, name: 'lint', status: 'in_progress', conclusion: null, started_at: '2026-12-20T10:01:00Z' }] },
+    ];
+    const status = { statuses: [{ context: 'ci/x', state: 'failure', updated_at: '2026-12-20T10:02:00Z', description: 'SECRET-TEXT' }] };
+    const { run, calls } = routed({ 'check-runs?': JSON.stringify(runs), '/status': JSON.stringify(status) });
+    const reps = await new GhCliClient(run, 'o/r').checkReports(sha);
+    expect(calls[0]).toEqual(['api', `repos/o/r/commits/${sha}/check-runs?per_page=100`, '--paginate', '--slurp']);
+    expect(calls[1]).toEqual(['api', `repos/o/r/commits/${sha}/status?per_page=100`]);
+    expect(reps).toEqual([
+      { name: 'build', result: 'pass', conclusion: 'success', at: '2026-12-20T10:00:00Z', checkRunId: 1, appId: 15368, source: 'check-run' },
+      { name: 'lint', result: 'pending', conclusion: 'in_progress', at: '2026-12-20T10:01:00Z', checkRunId: 2, source: 'check-run' },
+      { name: 'ci/x', result: 'fail', conclusion: 'failure', at: '2026-12-20T10:02:00Z', source: 'status' },
+    ]);
+    expect(JSON.stringify(reps)).not.toContain('SECRET-TEXT');
+  });
+
+  it('checkReports rejects on an API failure and on a bad sha (the caller fails closed)', async () => {
+    await expect(new GhCliClient(routed({ 'check-runs?': 1 }).run, 'o/r').checkReports(sha)).rejects.toThrow();
+    await expect(new GhCliClient(routed({ '/status': 1, 'check-runs?': '[]' }).run, 'o/r').checkReports(sha)).rejects.toThrow();
+    await expect(new GhCliClient(routed({}).run, 'o/r').checkReports('../x')).rejects.toThrow(/sha/);
+  });
+
+  it('annotations keeps only path, line, level and message, first page of 50', async () => {
+    const raw = [{ path: 'a.ts', start_line: 3, end_line: 4, annotation_level: 'failure', message: 'bad', title: 'T', raw_details: 'LOG', blob_href: 'x' }];
+    const { run, calls } = routed({ annotations: JSON.stringify(raw) });
+    expect(await new GhCliClient(run, 'o/r').annotations(9)).toEqual([{ path: 'a.ts', line: 3, level: 'failure', message: 'bad' }]);
+    expect(calls[0]).toEqual(['api', 'repos/o/r/check-runs/9/annotations?per_page=50']);
+  });
+
+  it('requiredChecks merges rulesets and classic protection without doubles, keeping an app', async () => {
+    const rules = [[
+      { type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'build', integration_id: 15368 }, { context: 'lint' }] } },
+      { type: 'pull_request', parameters: {} },
+    ]];
+    const classic = { required_status_checks: { contexts: ['lint', 'test'] } };
+    const { run, calls } = routed({ '/rules/branches/main': JSON.stringify(rules), '/branches/main': JSON.stringify(classic) });
+    expect(await new GhCliClient(run, 'o/r').requiredChecks('main')).toEqual([{ name: 'build', app: 15368 }, 'lint', 'test']);
+    expect(calls[0]).toEqual(['api', 'repos/o/r/rules/branches/main', '--paginate', '--slurp']);
+  });
+
+  it('requiredChecks is null when nothing is required or any read fails', async () => {
+    expect(await new GhCliClient(routed({ '/rules/': '[[]]', '/branches/main': JSON.stringify({}) }).run, 'o/r').requiredChecks('main')).toBeNull();
+    expect(await new GhCliClient(routed({ '/rules/': 1 }).run, 'o/r').requiredChecks('main')).toBeNull();
+    expect(await new GhCliClient(routed({ '/rules/': '[[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"a"}]}}]]', '/branches/main': 1 }).run, 'o/r').requiredChecks('main')).toBeNull();
+  });
+});
