@@ -29,7 +29,7 @@ In the factory's own config, a team that uses a catalog pack fills in three to s
 
 ## Contents
 
-[What changed from PR 10](#what-changed-from-pr-10) · [How the industry handles it](#how-the-industry-handles-it) · [Best practices](#best-practices-we-adopt) · [Options](#options) · [Recommended architecture](#recommended-architecture) · [Two audiences](#two-audiences-the-factory-owners-catalog-and-the-projects-needs) · [Deploy targets](#deploy-targets) · [The client's own CI and CD](#the-clients-own-ci-and-cd) · [VMs and private networks](#vms-and-private-networks) · [Security](#security) · [Rollout](#rollout) · [Owner decisions](#decisions-only-the-owner-can-make) · [Not verified](#not-verified) · [Appendix A: Databricks](#appendix-a-databricks-and-lakebase-as-a-worked-example) · [Sources](#sources)
+[What changed from PR 10](#what-changed-from-pr-10) · [How the industry handles it](#how-the-industry-handles-it) · [Best practices](#best-practices-we-adopt) · [Options](#options) · [Recommended architecture](#recommended-architecture) · [Two audiences](#two-audiences-the-factory-owners-catalog-and-the-projects-needs) · [Deploy targets](#deploy-targets) · [The client's own CI and CD](#the-clients-own-ci-and-cd) · [Promotion](#promotion-across-environments-dev-qa-prod) · [VMs and private networks](#vms-and-private-networks) · [Security](#security) · [Rollout](#rollout) · [Owner decisions](#decisions-only-the-owner-can-make) · [Not verified](#not-verified) · [Appendix A: Databricks](#appendix-a-databricks-and-lakebase-as-a-worked-example) · [Sources](#sources)
 
 ## What changed from PR 10
 
@@ -176,7 +176,7 @@ Agent sandboxes (E2B, Daytona, Modal, Docker sandboxes) use microVMs (Firecracke
 | 0. None | unit tests with fakes | none | trusted tests |
 | 1. Local stand-in | Postgres container, LocalStack, Azurite, Pub/Sub emulator, Spark local | none | trusted tests and the agent's own test runs |
 | 2. Per-change sandbox | DB branch, Snowflake clone, namespaced IaC stack, bundle dev target, throwaway VM | short-lived, sandbox-only | sandbox stage |
-| 3. Shared staging | today's `deploy.command` | environment secrets or OIDC, after approval | deploy job |
+| 3. Shared environments | today's `deploy.command`; after P1, dev, QA and production (see "Promotion") | one identity per environment, after approval | deploy job; after P1, the post-merge pipeline |
 
 A client may use only level 1, only level 2, or both. Level 1 alone is valid and is the default for the starter templates.
 
@@ -211,14 +211,14 @@ types:
   postgres:
     local:   { pack: container@1, image: "postgres:16@sha256:..." }
     sandbox: { pack: neon-branch@1, identity: neon, parent: dev-seed }
-    staging: { pack: opentofu-stack@1, module: modules/azure-postgres, identity: staging }
+    envs: { dev: { pack: opentofu-stack@1, module: modules/azure-postgres, identity: dev } }
   object-store:
     local:   { pack: azurite@1 }
     sandbox: { pack: opentofu-stack@1, module: modules/azure-storage }
   web-app:
     sandbox: { pack: azure-app-service@1, preview: app-per-change, plan: fx-sandbox-plan }  # in the sandbox account
-    staging: { pack: azure-app-service@1, app: shop-staging, identity: staging }
-identities: { ... }                  # as in the full manifest below, plus `staging` (see "Deploy targets")
+    envs: { dev: { pack: azure-app-service@1, app: shop-dev, identity: dev } }
+identities: { ... }                  # as in the full manifest below, plus one per shared environment (see "Deploy targets" and "Promotion")
 allow: { ... }
 ledger: { ... }
 production: [ ... ]
@@ -305,7 +305,7 @@ packs/neon-branch/
 | Field | Meaning |
 | --- | --- |
 | `id`, `version` | exact semver; the manifest pins `@major` and the install records the exact version and a hash |
-| `levels` | any of `local`, `sandbox`, `staging` (deploy packs use `sandbox` for previews and `staging` for the real deploy) |
+| `levels` | any of `local`, `sandbox`, `shared` (deploy packs use `sandbox` for previews and `shared` for deploys to a named shared environment such as dev) |
 | `inputs` | typed options with defaults (validated by the factory before anything runs) |
 | `outputs` | names, and which are secret |
 | `identity` | which adapters it accepts, and the least permissions each of its identities needs, written out for the client's cloud admin |
@@ -455,9 +455,9 @@ How the platforms themselves give one change its own preview:
 | --- | --- | --- |
 | `run` (existing) | `factory-sandbox-run` | building the app and deploying the preview. Building runs pull-request code (`npm run build`, `cdk synth`, `sam build`), so this happens in the `sandbox-run` job |
 | `preview-runtime` (new) | none: it is the identity the running preview has (a slot's managed identity, a Lambda execution role, a Cloud Run service account) | rights only to that change's sandbox resources; created by the bootstrap; it is one of the fixed roles `create` and `run` may pass (see "VMs") |
-| `staging` (new) | `deploy.environment`, as today | the real staging deploy after the deploy approval, through the deploy job's OIDC or `deploy.secrets` |
+| one per shared environment (new: `dev`, later `qa`, `production`) | `deploy.environment` today; one GitHub environment each after P1 | deploys to that environment only, through OIDC or `deploy.secrets` (see "Promotion") |
 
-**The pack contract for deploys.** A deploy pack is an ordinary pack whose `up` and `down` make and remove the preview (so previews use the ledger, marks and sweep like any resource) plus one more script, `deploy`, used only at the `staging` level after the deploy approval. Staging-level packs never delete anything: `down` and `sweep` do not run at that level. The schema becomes `deploy: { adapter: command | pack, pack?: <id>@<major>, ... }`, keeping `command` as the escape hatch.
+**The pack contract for deploys.** A deploy pack is an ordinary pack whose `up` and `down` make and remove the preview (so previews use the ledger, marks and sweep like any resource) plus one more script, `deploy`, used only at the `shared` level, for a named shared environment. Shared-level packs never delete anything: `down` and `sweep` do not run at that level. The schema becomes `deploy: { adapter: command | pack, pack?: <id>@<major>, ... }`, keeping `command` as the escape hatch.
 
 **Preview clean-up details.** Lambda aliases and Cloud Run tags cannot carry tags, so those packs use `marking: name`, and `down` must delete the underlying Lambda version and the Cloud Run revision too, or code storage and the revision limit fill up. Platform-managed previews (Vercel, Netlify, Static Web Apps) are outside the ledger: the platform cleans them up, and the platform builds pull-request code with its own preview secrets (see "The client's own CI and CD").
 
@@ -507,6 +507,80 @@ Decision 17:
 
 In `delegate` mode the factory cannot restore and re-test the tree itself, so the client's workflow carries that duty; the onboarding guide gives a template job that checks out the SHA and refuses anything else. The factory never asks for the client's pipeline credentials.
 
+## Promotion across environments: dev, QA, prod
+
+Added on 2026-12-20 at the owner's request, and reviewed by a separate Opus agent (see "Third review"). Today the factory deploys a change once, **before merge**, to one target (`deploy.environment`, staging or sandbox semantics); `docs/workflow.md` says post-merge production flows are out of scope. Real clients move code through several shared environments, so the design needs a stance on that.
+
+### How teams usually do it
+
+1. **Build once, promote the same artifact.** One build per merged commit (a container image digest, a zip, a bundle) goes to every environment; nobody rebuilds for QA or prod, so what QA tested is what reaches prod. A signed provenance record (GitHub artifact attestations, SLSA) proves which workflow built it from which commit.
+2. **Only configuration differs per environment:** addresses, sizes, feature flags, secrets. Frontend values baked in at build time (for example `NEXT_PUBLIC_*`) break this and must move to runtime configuration.
+3. **Each environment is a gate.** In GitHub: one GitHub environment per stage (`dev`, `qa`, `production`), each with its own sign-in identity, required reviewers (with "prevent self-review"), an optional wait timer, and a deployment-branch rule.
+4. **Promotion is a deliberate step:** merge deploys to dev, a QA sign-off promotes to QA, a release approval promotes to prod. Argo CD, Azure DevOps releases and Octopus often do this. Inside one environment, platforms add safe cut-overs (an App Service slot swap, Cloud Run traffic shifting, Lambda alias weights); these are not promotions between environments.
+5. **Feature flags separate deploy from release:** code can reach prod switched off. Flag values are per-environment configuration.
+6. **Rollback is redeploying the previous artifact** or swapping back, which only works if database migrations stay backward-compatible: expand in one release, contract in a later one.
+
+### How it fits the factory
+
+| Step | When | Code | Who acts | Identity |
+| --- | --- | --- | --- | --- |
+| Preview of one change | before merge | the change | factory (sandbox stage) | `run` in the sandbox account |
+| Post-merge build | after merge | the merged commit | factory, its own job | `build`: push to the registry only |
+| Dev | after merge | the recorded artifact | factory deploy pack, or the client's CD | `dev` |
+| QA | after QA sign-off | the same artifact | the client's CD in version 1 | `qa` |
+| Production | after release approval | the same artifact | the client's CD in version 1 | `production`, never used by a factory job unless the client opts in (P3) |
+
+**The honest limit.** Merged code was written by the agent and reviewed by people. The merge review is the only control between that code and production: it reaches dev automatically (including its migrations, run with the `dev` identity), and later prod. So migrations and IaC under any shared environment raise the tier to high (a named reviewer), and the trusted tests run again on the merged commit before the dev deploy, because a squash or merge commit is not the verified tip and its CODE SIG check does not carry over.
+
+Rules:
+
+- **The agent's work ends at merge.** No agent runs in any promotion job, and no promotion job runs before merge. The post-merge pipeline is not part of the per-pull-request stage machine and writes nothing to the change's evidence folder.
+- **The post-merge build is not trusted code.** It runs agent-written build scripts. So it runs in its own job, in a GitHub environment `factory-build` limited to the default branch, with `contents: read` and only a registry-push identity, and with no deploy identity. A **separate** later job, which does not run the build, records the digest and creates a GitHub artifact attestation. Every deploy checks that attestation (built by this repository's post-merge workflow from a default-branch commit) and deploys **by digest**. Dev, QA and production identities may only pull from the registry, and tags are immutable.
+- **The release record lives outside the repository.** It is the GitHub attestation plus GitHub Deployments written by the record job, or a store in the client's account that only the `build` record job and promotion identities can write (the ledger model). It is never a file in the repository, under `factory-evidence/`, or a GitHub release, all of which a pull request or the agent's token could write.
+- **Deployment-branch rules allow only the default branch** in version 1. Release tags are not allowed, because the agent's job token can push tags; if a client later wants tags, a tag ruleset must limit who creates them, and promotion still checks that the commit is in the default branch's history.
+- **Each environment has its own GitHub environment and identity,** with trust rules pinned to the environment and, where the cloud supports custom claims, to `job_workflow_ref` (the post-merge workflow on the default branch), since an environment job's `sub` does not include the ref. Production credentials therefore cannot exist in any job that runs pull-request code. The profile's `production` refusal list applies to every job except that environment's own deploy job.
+- **Releases, not commits.** Each merged commit makes a release; a dev deploy superseded by a newer one may be skipped. A promotion refuses a release that has not been deployed to the previous environment in `order`. A QA or prod promotion reports to every pull request merged since the previous release in that environment.
+- **Hotfixes** follow the same path, fast: a hotfix release is built from the default branch (or a protected release branch), and skipping dev or QA needs the production approvers' explicit consent, recorded with the release.
+- **Migrations run per environment** in the deploy pack's `deploy`. The planning skill tells the agent to split destructive changes into expand and contract steps across releases. Every spec and `pr.md` already has a "Risks and rollback" section under the documentation standard; promotion makes it matter.
+- **Feature flags** are per-environment configuration owned by the profile or the client; the agent may add a flag in code, never set its value for QA or production.
+- **Rollback** is promoting the previous release to that environment, or the platform's swap back, recorded the same way.
+- **A failed dev deploy** leaves dev on the last good release, comments on the merged pull request and the ticket, and opens an issue for people to decide on a fix or revert.
+
+### Vocabulary after this change
+
+Profiles grow from three levels to named shared environments. `local` and `sandbox` stay. The old `staging` level becomes `envs.<name>`, and packs' `levels` field takes `local`, `sandbox` and `shared` (a shared environment, named in the profile). Shared-environment packs never delete anything. Until P1 ships, today's single pre-merge deploy to `deploy.environment` stays exactly as it is; after P1, `deploy.environment` names the dev environment. The project's `needs` do not change:
+
+```yaml
+types:
+  postgres:
+    local:   { pack: container@1, image: "postgres:16@sha256:..." }
+    sandbox: { pack: neon-branch@1, identity: neon, parent: dev-seed }
+    envs:
+      dev:        { pack: opentofu-stack@1, module: modules/azure-postgres, identity: dev, vars: { sku: B1ms } }
+      qa:         { pack: opentofu-stack@1, module: modules/azure-postgres, identity: qa, vars: { sku: B2s } }          # P3 only
+      production: { pack: opentofu-stack@1, module: modules/azure-postgres, identity: production, vars: { sku: D4s } }  # P3 only
+promotion:
+  order: [dev, qa, production]
+  artifact: image                     # image | zip | bundle; built once per merged commit
+  modes: { dev: factory, qa: report-only, production: report-only }
+```
+
+Promotion modes are separate from the pre-merge deploy modes:
+
+| Promotion mode | Meaning |
+| --- | --- |
+| `factory` | the factory deploys the recorded artifact with the environment's deploy pack |
+| `delegate` | the factory dispatches the client's CD with the release id (from the default branch, as for pre-merge `delegate`) and accepts only a deployment status for a digest in the release record |
+| `report-only` | the client's CD deploys on its own; the factory reads the GitHub deployment statuses and reports them on the pull requests and tickets |
+
+Once previews exist (D1), today's pre-merge `deploy` stage becomes the preview inside the sandbox stage, the protected-environment deploy job, the `factory-deploy` skill and the `pre-deploy` checkpoint move to the post-merge pipeline, and a change is `done` before merge (ready to merge). P1's plan lists `docs/workflow.md` item 9 and the skills among the things it updates.
+
+### What version 1 does
+
+- **The factory takes a change up to dev.** Before merge: checks, sandbox and preview. After merge: the post-merge build and the dev deploy.
+- **The client's CD promotes to QA and production** (`report-only` or `delegate`), as most clients already work.
+- **Later, opt-in (P3):** a `factory promote <release> --to <env>` started only by `workflow_dispatch` from a person with write access (never by a comment in version 1), deploying the recorded artifact through that environment's required reviewers. Production never moves automatically, and a client must switch production promotion on explicitly.
+
 ## VMs and private networks
 
 A VM is a resource like any other, with four extra rules:
@@ -554,7 +628,9 @@ Each step is useful alone. Steps E2 onward each need their own plan and the owne
 | C1 | Read the client's checks on the verified commit and send failures back to the builder (master plan Q3, for any CI that reports to GitHub); deploy mode `after-merge` documented | nothing; can start before E1 |
 | E1b | `needs` and profiles, local level only; ship `local-only` and one cloud profile | E1 |
 | D1 | Deploy packs for the first targets (decision 18) with previews in the sandbox account, restricted preview addresses, deploy mode `delegate` | E2, plus E3's adapter and bootstrap for each target beyond E2's cloud |
-| E5 | The staging deploy through packs for every profile | E3, D1 |
+| P1 | A separate post-merge workflow file (its own concurrency group per environment, `cancel-in-progress: false`): trusted re-test of the merged commit, post-merge build in `factory-build`, attestation and release record, dev deploy through packs for every profile; the pre-merge deploy becomes the preview; doctor checks for the new environments and their branch rules. Replaces the old E5 | D1, E3 |
+| P2 | `report-only` and `delegate` promotion: the client's QA and production deployments reported on the pull requests and tickets | P1 |
+| P3 | Optional: `factory promote` (dispatch only) through `qa` and `production` behind required reviewers, rollback, hotfix path | P1; client opt-in |
 
 E2 is the expensive step and should be trialled with the cheapest real cloud the owner can provide (owner decision 11).
 
@@ -576,12 +652,15 @@ E2 is the expensive step and should be trialled with the cheapest real cloud the
 14. **The sandbox stage waits for the network-limits work.** Recommendation: yes, a hard dependency: no sandbox stage before the `factory-code` account, no automatic runs before the `run` job's list is enforced.
 15. **The clean-up environment.** Recommendation: `factory-cleanup`, default branch only, no reviewer, with a delete-only identity; daily sweep.
 16. **How the client's CI is started for factory pushes.** Recommendation: for now a person's "Approve workflows to run" (no new right) or the client's own GitHub app for non-Actions CI; a trusted `workflow_dispatch` (needs `actions: write` on one trusted job) as the next step. This is master plan Q3's open question.
-17. **Default deploy mode.** Recommendation: `factory` for previews always; for staging, `delegate` when the client already has a CD pipeline, `factory` otherwise; `after-merge` as the strict option.
+17. **Default deploy mode.** Recommendation: `factory` for previews always; for the shared pre-merge deploy (dev after P1), `delegate` when the client already has a CD pipeline, `factory` otherwise; `after-merge` as the strict option.
 18. **First deploy targets.** Recommendation: `azure-app-service`, `aws-lambda`, `gcp-cloud-run` and `command`; then Container Apps, ECS, Kubernetes, Vercel and Databricks as clients need them.
 19. **Needs by type plus owner profiles.** Recommendation: yes, with shipped profiles `local-only`, `aws-standard`, `azure-standard`, `gcp-standard` and `databricks`; a client's profile copied into each repository's `factory-packs/profiles/` with its hash in `factory.yaml` and a CODEOWNERS rule for the factory owner. A central, hash-pinned profile repository per client is a later option.
 20. **Which cloud first.** Recommendation: the cloud the owner's first real client uses; failing that, Azure (App Service, Postgres flexible server, Storage), because `azd` already automates the GitHub sign-in set-up, or AWS if decision 11 picks an AWS sandbox account.
 21. **Who can reach a preview.** Recommendation: restricted by default, with a trusted step minting short-lived signed addresses for the pull request's people and the AI reviewer; public previews only when the client says so.
 22. **Does the client's CI build factory branches before verify?** Recommendation: the client's CI may run its secret-free checks on every push, and any job with secrets runs only after the factory's verify (or a person's approval). The bootstrap and the guide say how for Actions; for other CI the client sets it up.
+23. **How far the factory deploys.** Recommendation: up to dev in version 1; the client's CD promotes to QA and production (`report-only` by default); `factory promote` later as an opt-in started only by dispatch, with production promotion off unless the client switches it on.
+24. **Build once, promote the artifact.** Recommendation: yes; the post-merge build runs in its own `factory-build` environment with only a registry-push identity, a separate job attests and records the digest, and every environment deploys that digest after checking the attestation. Clients whose platform cannot deploy a prebuilt artifact use `delegate`.
+25. **Move shared environments to after merge.** Recommendation: yes once previews exist (D1): the pre-merge deploy becomes the per-change preview, and dev is the first shared environment, after merge. Until D1, today's pre-merge staging deploy stays as it is.
 
 ## Not verified
 
@@ -599,6 +678,9 @@ E2 is the expensive step and should be trialled with the cheapest real cloud the
 - That `repository_dispatch` runs the workflow from the default branch and passes the SHA as described, on the trial repository.
 - Function-URL or API Gateway access per Lambda alias; slot support on each Azure Functions plan.
 - Signed, short-lived preview addresses on each platform (Cloud Run identity tokens, App Service access restrictions).
+- That each deploy target can deploy a prebuilt artifact by digest (container platforms can; some zip-based and bundle flows rebuild).
+- GitHub artifact attestations and required reviewers on the client's GitHub plan for private repositories.
+- Whether the agent's job token can push tags or create releases on the trial repository (assumed yes, which is why tags are not allowed).
 - Everything PR 10 and the network-limits draft list as not verified.
 
 ## Review
@@ -641,6 +723,10 @@ Reviewed by a separate Opus agent on 2026-12-20, verdict CONCERNS with 12 findin
 | Standing cost of slot-capable plans | app per change on a Basic plan as the cheap default; the bootstrap states standing costs |
 | Crossplane v2 wording | "namespaced composite resource (formerly a claim)" |
 | Missing "Not verified" items | added |
+
+### Third review (promotion)
+
+Reviewed by a separate Opus agent on 2026-12-20, verdict CONCERNS with 11 findings. All were applied: the post-merge build is treated as untrusted (own environment, push-only identity, attestation by a separate job, deploy by digest, pull-only environment identities); release tags are not allowed in version 1; the release record lives outside the repository; `factory promote` is dispatch-only; the residual risk of merged code reaching dev and prod is stated, with a re-test of the merged commit and a high tier for shared-environment migrations and IaC; the `staging` vocabulary became `envs` and pack level `shared`; one name `production`; promotion modes `factory`, `delegate`, `report-only`; what happens to the `deploy` stage after D1; P1 is a separate post-merge workflow and absorbs E5; dev deploy failures, releases spanning several merges, hotfixes, feature flags, build-time config, expand and contract, and slot swaps are covered.
 
 ## Appendix A: Databricks and Lakebase as a worked example
 
