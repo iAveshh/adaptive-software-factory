@@ -288,7 +288,15 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
       };
       const rules = (JSON.parse(await this.gh(['api', `repos/${this.repo}/rules/branches/${branch}`, '--paginate', '--slurp'])) as unknown[]).flat() as Array<{ type?: unknown; parameters?: { required_status_checks?: Array<{ context?: unknown; integration_id?: unknown }> } | null } | null>;
       for (const r of rules) if (r?.type === 'required_status_checks') for (const c of r.parameters?.required_status_checks ?? []) add(c?.context, c?.integration_id);
-      const prot = JSON.parse(await this.gh(['api', `repos/${this.repo}/branches/${branch}/protection`])) as { required_status_checks?: { contexts?: unknown[]; checks?: Array<{ context?: unknown; app_id?: unknown }> } | null } | null;
+      // A branch with rulesets only has no classic protection: that call answers 404, which then adds nothing.
+      // Any other error (403, a network fault) leaves the list unknown.
+      type Protection = { required_status_checks?: { contexts?: unknown[]; checks?: Array<{ context?: unknown; app_id?: unknown }> } | null } | null;
+      let prot = null as Protection;
+      try {
+        prot = JSON.parse(await this.gh(['api', `repos/${this.repo}/branches/${branch}/protection`])) as Protection;
+      } catch (e) {
+        if (!/HTTP 404|Not Found|Branch not protected/i.test(e instanceof Error ? e.message : '')) throw e;
+      }
       for (const c of prot?.required_status_checks?.checks ?? []) add(c?.context, c?.app_id !== undefined && c.app_id !== -1 ? c.app_id : undefined);
       for (const c of prot?.required_status_checks?.contexts ?? []) add(c, undefined);
       if (found.size === 0) return null;

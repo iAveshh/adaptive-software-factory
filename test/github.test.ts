@@ -457,6 +457,13 @@ describe('GhCliClient: checks', () => {
     expect(calls[0]).toEqual(['api', 'repos/o/r/rules/branches/main', '--paginate', '--slurp']);
   });
 
+  it('requiredChecks uses the ruleset when classic protection answers 404, and stays null for other errors', async () => {
+    const rules = JSON.stringify([[{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'build' }] } }]]);
+    const answer = (protectionOut: string): CommandRunner => async (_c, args) => (args.some((a) => a.endsWith('/protection')) ? { stdout: protectionOut, exitCode: 1 } : { stdout: rules, exitCode: 0 });
+    expect(await new GhCliClient(answer('{"message":"Branch not protected"} gh: Branch not protected (HTTP 404)'), 'o/r').requiredChecks('main')).toEqual(['build']);
+    expect(await new GhCliClient(answer('gh: Resource not accessible (HTTP 403)'), 'o/r').requiredChecks('main')).toBeNull();
+  });
+
   it('requiredChecks is null when nothing is required or any read fails', async () => {
     expect(await new GhCliClient(routed({ '/rules/': '[[]]', '/branches/main': JSON.stringify({}) }).run, 'o/r').requiredChecks('main')).toBeNull();
     expect(await new GhCliClient(routed({ '/rules/': 1 }).run, 'o/r').requiredChecks('main')).toBeNull();
