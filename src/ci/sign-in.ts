@@ -29,5 +29,15 @@ export function commandsFingerprint(config: FactoryConfig): string {
   // Playwright install for browser checks). Off adds nothing, so the fingerprint of a workflow without it is unchanged.
   const r = config.aiReview;
   if (r.enabled) parts.push({ aiReview: [r.e2e?.start !== undefined, r.e2e?.command !== undefined, r.e2e?.use.includes('browser') === true] });
+  // The local resources are rendered as services and variables: with at least one, they join the fingerprint with their
+  // keys sorted, so a changed value is caught and a reordered file is not. Absent (or empty) adds nothing.
+  const env = config.environments;
+  if (env !== undefined && Object.keys(env.resources).length > 0) parts.push({ environments: sortDeep(env) });
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+function sortDeep(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(sortDeep);
+  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sortDeep(x)]));
+  return v;
 }

@@ -16,6 +16,7 @@ import { commandsFingerprint, signInFingerprint } from '../src/ci/sign-in.js';
 import { CONFIG_SCRIPT, MAX_ITERATIONS, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256 } from '../src/ci/script.js';
 import { createHash } from 'node:crypto';
 import { main } from '../src/cli/main.js';
+import type { ResolvedEnv } from '../src/env/resolve.js';
 
 const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
   factoryConfigSchema.parse({
@@ -1842,5 +1843,105 @@ describe('jira.tickets', () => {
       aiReview: { enabled: true, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } },
     });
     expect(Buffer.byteLength(renderWorkflow(full, adapter))).toBeLessThanOrEqual(460_000);
+  });
+});
+
+describe('local resources (environments)', () => {
+  const D = `sha256:${'a'.repeat(64)}`;
+  const PG = `postgres:16.4@${D}`;
+  const GCLOUD = `gcr.io/google.com/cloudsdktool/google-cloud-cli:500.0.0-emulators@${D}`;
+  const ENV: ResolvedEnv = {
+    services: [{ id: 'fx-db', image: PG, ports: ['5432:5432'], env: { POSTGRES_PASSWORD: 'postgres' }, options: '--health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20' }],
+    steps: [{ id: 'fx-events-pubsub', image: GCLOUD, ports: ['8085:8085'], env: {}, command: ['gcloud', 'beta', 'emulators', 'pubsub', 'start', '--host-port=0.0.0.0:8085', '--project=factory-local'], waitPort: 8085 }],
+    vars: { FACTORY_DB_URL: 'postgres://postgres:postgres@localhost:5432/postgres', FACTORY_EVENTS_PUBSUB_HOST: 'localhost:8085' },
+    images: [GCLOUD, PG],
+  };
+  const withEnv = (over: Record<string, unknown> = {}): FactoryConfig => mk({
+    environments: { resources: { db: { local: { pack: 'container@1', image: PG, port: 5432 } }, events: { local: { pack: 'gcp-emulators@1' } } } }, ...over,
+  });
+  const renderEnv = (c: FactoryConfig = withEnv(), env: ResolvedEnv = ENV): Obj => parse(renderWorkflow(c, adapter, { inlinePrelude: true, env })) as Obj;
+  const stepOf = (w: Obj, job: string, id: string): Obj => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!;
+
+  it('renders the services into run and deploy only', () => {
+    const w = renderEnv();
+    expect(w['jobs']['run'].services['fx-db']).toEqual({ image: PG, ports: ['5432:5432'], env: { POSTGRES_PASSWORD: 'postgres' }, options: ENV.services[0]!.options });
+    expect(w['jobs']['deploy'].services['fx-db']).toEqual(w['jobs']['run'].services['fx-db']);
+    for (const job of Object.keys(w['jobs']).filter((j) => j !== 'run' && j !== 'deploy')) expect(w['jobs'][job].services, job).toBeUndefined();
+  });
+
+  it('the variables reach the harness step and the deploy step, with the list of names, and no other step', () => {
+    const w = renderEnv(withEnv({ stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci' } }));
+    const names = 'FACTORY_DB_URL FACTORY_EVENTS_PUBSUB_HOST';
+    const holders: string[] = [];
+    for (const [job, j] of Object.entries(w['jobs'] as Obj)) {
+      for (const s of (j.steps ?? []) as Obj[]) if (s['env']?.['FACTORY_ENV_NAMES'] !== undefined) holders.push(`${job}.${s['id']}`);
+    }
+    expect(holders.sort()).toEqual(['deploy.deploy', 'deploy.harness', 'run.harness']);
+    for (const [job, id] of [['run', 'harness'], ['deploy', 'harness'], ['deploy', 'deploy']]) {
+      const e = stepOf(w, job!, id!)['env'];
+      expect(e['FACTORY_ENV_NAMES']).toBe(names);
+      expect(e['FACTORY_DB_URL']).toBe(ENV.vars['FACTORY_DB_URL']);
+    }
+  });
+
+  it('the no-agent form carries the variables on its harness step too', () => {
+    const w = renderEnv(withEnv({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
+    expect(stepOf(w, 'run', 'harness')['env']['FACTORY_ENV_NAMES']).toBe('FACTORY_DB_URL FACTORY_EVENTS_PUBSUB_HOST');
+    expect(stepOf(w, 'deploy', 'deploy')['env']['FACTORY_DB_URL']).toBeDefined();
+  });
+
+  it('the start step runs before resolve, holds no secret, and its script parses', () => {
+    const w = renderEnv();
+    for (const job of ['run', 'deploy']) {
+      const ids = (w['jobs'][job].steps as Obj[]).map((s) => s['id']);
+      expect(ids.indexOf('env-start'), job).toBeGreaterThan(ids.indexOf('config'));
+      expect(ids.indexOf('env-start'), job).toBeLessThan(ids.indexOf('resolve'));
+      const s = stepOf(w, job, 'env-start');
+      expect(JSON.stringify(s['env'] ?? {})).not.toMatch(/secrets\.|GH_TOKEN|github\.token/);
+      expect(s['run']).toContain('docker run -d --name fx-events-pubsub -p 8085:8085');
+      expect(s['run']).toContain('::error::local resource fx-events-pubsub did not start');
+      expect(spawnSync('bash', ['-n'], { input: s['run'], encoding: 'utf8' }).status).toBe(0);
+    }
+  });
+
+  it('without start steps there is no env-start step', () => {
+    const w = renderEnv(withEnv(), { ...ENV, steps: [] });
+    expect((w['jobs']['run'].steps as Obj[]).some((s) => s['id'] === 'env-start')).toBe(false);
+  });
+
+  it('throws without the resolved environments, and on a name the step already has', () => {
+    expect(() => renderWorkflow(withEnv(), adapter)).toThrow(/needs the resolved environments/);
+    expect(() => renderEnv(withEnv(), { ...ENV, vars: { ...ENV.vars, FACTORY_SIGN_IN: 'x' } })).toThrow(/FACTORY_SIGN_IN/);
+  });
+
+  it('a config without resources renders exactly as before, with no FACTORY_ENV_NAMES', () => {
+    const plain = renderWorkflow(config, adapter, { inlinePrelude: true });
+    expect(plain).not.toContain('FACTORY_ENV_NAMES');
+    expect(plain).not.toContain('env-start');
+    expect(renderWorkflow(mk({ environments: { resources: {} } }), adapter, { inlinePrelude: true })).toBe(plain);
+  });
+
+  it('commandsFingerprint: unchanged without environments, different with, and different again when a value changes', () => {
+    const base = commandsFingerprint(config);
+    expect(commandsFingerprint(mk({ environments: { resources: {} } }))).toBe(base);
+    const a = commandsFingerprint(withEnv());
+    expect(a).not.toBe(base);
+    expect(commandsFingerprint(withEnv())).toBe(a);
+    const other = mk({ environments: { resources: { db: { local: { pack: 'container@1', image: PG, port: 5433 } }, events: { local: { pack: 'gcp-emulators@1' } } } } });
+    expect(commandsFingerprint(other)).not.toBe(a);
+    // key order of the YAML does not matter
+    const swapped = mk({ environments: { resources: { events: { local: { pack: 'gcp-emulators@1' } }, db: { local: { port: 5432, image: PG, pack: 'container@1' } } } } });
+    expect(commandsFingerprint(swapped)).toBe(a);
+  });
+
+  it('size: everything on plus three resources stays under 460,000 bytes', () => {
+    const full = withEnv({
+      jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' },
+      stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci', formatCommand: 'npm run fmt' },
+      deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] },
+      aiReview: { enabled: true, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } },
+    });
+    const bigger: ResolvedEnv = { ...ENV, services: [...ENV.services, { ...ENV.services[0]!, id: 'fx-q', ports: ['6379:6379'] }, { ...ENV.services[0]!, id: 'fx-z', ports: ['6380:6379'] }] };
+    expect(Buffer.byteLength(renderWorkflow(full, adapter, { env: bigger }))).toBeLessThanOrEqual(460_000);
   });
 });

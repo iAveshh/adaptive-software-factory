@@ -8,6 +8,7 @@
 import { COMMAND_NOTES, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
 import { PR_SOURCES } from '../cli/pr-body.js';
 import { createHash } from 'node:crypto';
+import type { StartStep } from '../env/resolve.js';
 
 /**
  * Every workflow-level CLI call uses this copy, extracted from the DEFAULT branch by the config step. The in-tree
@@ -3660,4 +3661,26 @@ if [ -e "$EVH/fe" ] || [ -L "$EVH/fe" ]; then mv -T -- "$EVH/fe" factory-evidenc
 rmdir -- "$EVH"
 exit "$rc"
 `;
+}
+
+/**
+ * Step `env-start`: starts the emulators of the local resources that need a command (a service container cannot be
+ * given one). Runs after `config` and before `resolve`, so before any repository code is checked out; no secret and no
+ * token reach it. Every argument is quoted; nothing here comes from the pull request.
+ */
+export function envStartScript(steps: StartStep[]): string {
+  const lines = ['set -euo pipefail'];
+  for (const s of steps) {
+    const args = ['docker', 'run', '-d', '--name', s.id, ...s.ports.flatMap((p) => ['-p', p]), ...Object.entries(s.env).flatMap(([k, v]) => ['-e', `${k}=${v}`]), s.image, ...s.command];
+    lines.push(
+      args.map(shellQuote).join(' '),
+      `ok=0`,
+      `for _ in $(seq 1 60); do`,
+      `  if (exec 3<> "/dev/tcp/127.0.0.1/${s.waitPort}") 2> /dev/null; then ok=1; break; fi`,
+      `  sleep 2`,
+      `done`,
+      `if [ "$ok" != 1 ]; then echo "::error::local resource ${s.id} did not start"; exit 1; fi`,
+    );
+  }
+  return lines.join('\n') + '\n';
 }
