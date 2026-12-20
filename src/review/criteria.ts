@@ -9,7 +9,10 @@ export interface CriterionVerdict { criterion: number; verdict: Verdict; evidenc
 export const CRITERIA_UNVERIFIED_ID = 'criteria-unverified';
 export const CRITERIA_UNMET_ID = 'criteria-unmet';
 
-/** Findings that mean CI may have lost the reviewer's `criteria` list: the check is held while one is open. */
+/**
+ * Findings that mean CI may have lost the reviewer's `criteria` list: the check is held while one is an open high. The
+ * factory's own are always open highs; the same id written by the reviewer with another severity holds nothing.
+ */
 export const HOLD_CRITERIA_IDS: readonly string[] = ['e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files'];
 
 const VERDICTS: readonly string[] = ['met', 'not-met', 'unverified'];
@@ -65,24 +68,40 @@ export function checkCriteria(n: number, entries: CriterionVerdict[]): { criteri
 const list = (nums: number[]): string => nums.join(', ');
 
 /**
- * Adds the open high `criteria-unverified` and `criteria-unmet` findings when a criterion has no usable verdict, or is
- * not met with no open high finding for it, and closes them after. Held (nothing changed) when the spec cannot be read
- * (`n` undefined) or this round's input holds an open finding in `HOLD_CRITERIA_IDS`. `criteria` is returned only when
+ * Adds the open high `criteria-unverified` and `criteria-unmet` findings when a criterion has no usable verdict (or the
+ * reviewer could not check it: an explicit `unverified` with evidence, whose reason the body quotes), or is not met with
+ * no open high finding for it, and closes them after. Held (nothing changed) when the spec cannot be read
+ * (`n` undefined) or this round's input holds an open high finding in `HOLD_CRITERIA_IDS`. `criteria` is returned only when
  * the check ran with n above 0. `v` is not changed.
  */
 export function applyCriteriaFindings<T extends { findings: Finding[]; bodyOnly: Finding[] }>(v: T,
   o: { n: number | undefined; entries: CriterionVerdict[]; previous: Finding[]; round: Finding[] }): { validated: T; criteria?: CriterionVerdict[] } {
-  const held = [...v.findings, ...v.bodyOnly].some((f) => f.status === 'open' && HOLD_CRITERIA_IDS.includes(f.id));
+  const held = [...v.findings, ...v.bodyOnly].some((f) => f.severity === 'high' && f.status === 'open' && HOLD_CRITERIA_IDS.includes(f.id));
   if (o.n === undefined || held) return { validated: v };
   const { criteria, unverified, notMet } = checkCriteria(o.n, o.entries);
   const unmet = notMet.filter((c) => !o.round.some((f) => f.status === 'open' && f.severity === 'high' && f.criterion === c));
   let openUnverified: Finding | null = null;
   if (unverified.length > 0) {
     const count = o.n === 1 ? '1 acceptance criterion' : `${o.n} acceptance criteria`;
-    const which = unverified.length === 1 ? `criterion ${unverified[0]}` : `criteria ${list(unverified)}`;
+    const which = (nums: number[]): string => (nums.length === 1 ? `criterion ${nums[0]}` : `criteria ${list(nums)}`);
+    // An explicit `unverified` with evidence is the reviewer saying it could not check; anything else gave no usable verdict.
+    const couldNot = unverified.filter((c) => criteria[c - 1]!.evidence !== '');
+    const noVerdict = unverified.filter((c) => criteria[c - 1]!.evidence === '');
+    const parts = [`The spec lists ${count}.`];
+    if (couldNot.length > 0) {
+      // The reason is agent text: cleaned again (as the posted table does), one line, capped.
+      const lines = couldNot.map((c) => `- Criterion ${c}: ${oneLine(clean(criteria[c - 1]!.evidence, EVIDENCE_CAP, []))}`).join('\n');
+      parts.push(`The reviewer could not check ${which(couldNot)}:\n\n${lines}\n\n`);
+    }
+    if (noVerdict.length > 0) {
+      parts.push(`The reviewer gave no usable verdict for ${which(noVerdict)}: each needs one entry in the criteria list of findings.json with the verdict met or not-met and its evidence. The next review round clears this when every criterion has a verdict.`);
+    }
+    parts.push(couldNot.length > 0
+      ? 'A criterion the reviewer could not check keeps the change from green until a person decides: a person checks it and adds the label factory:ai-review-override to accept the review, or makes it checkable and comments /factory to run the reviewer again.'
+      : 'A person can add the label factory:ai-review-override to accept the review without them.');
     openUnverified = {
       id: CRITERIA_UNVERIFIED_ID, severity: 'high', file: PR_DESCRIPTION, title: 'Acceptance criteria without a verdict', status: 'open',
-      body: sliceSafe(`The spec lists ${count}. The reviewer gave no usable verdict for ${which}: each needs one entry in the criteria list of findings.json with the verdict met or not-met and its evidence. The next review round clears this when every criterion has a verdict. A person can add the label factory:ai-review-override to accept the review without them.`, BODY_CAP),
+      body: sliceSafe(parts.join(' ').replace(/\n\n /g, '\n\n'), BODY_CAP),
     };
   }
   let openUnmet: Finding | null = null;

@@ -5,7 +5,9 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
 import { noProgress, validateFindings, type Finding } from '../src/review/findings.js';
-import { nextRecord, parseReviewRecord, readReviewRecord, reviewerOwed, type ReviewRecord } from '../src/review/records.js';
+import { nextRecord, parseReviewRecord, readDecisions, readReplies, readReviewRecord, reviewerOwed, type ReviewRecord } from '../src/review/records.js';
+import { aiReviewFactsOf } from '../src/gates/facts.js';
+import { nextStage } from '../src/gates/gates.js';
 import { codeSig, type Git } from '../src/local/trusted-facts.js';
 
 const ID = 'issue-7';
@@ -136,6 +138,18 @@ describe('configured e2e that ran nothing', () => {
     expect(await record([finding({ id: 'e2e-port-in-use', file: 'PR description', line: undefined, title: "The app's port was already in use" })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
     expect(none()).toHaveLength(0);
   });
+  it('a hold id the reviewer wrote as a decision or a low does not suppress it; the factory\'s own high does (F1)', async () => {
+    writeFileSync(cfg, E2E_CFG(USE));
+    for (const id of ['e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed']) {
+      for (const severity of ['decision', 'low']) {
+        expect(await record([finding({ id, severity, file: 'PR description', line: undefined, title: 'Keep the old name?' })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+        expect(none().map((f) => f.status), `${id} ${severity}`).toEqual(['open']);
+        rmSync(join(ev, ID, 'ai-review.json'));
+      }
+    }
+    expect(await record([finding({ id: 'e2e-install-failed', file: 'PR description', line: undefined, title: 'The dependency install failed' })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(none()).toHaveLength(0);
+  });
   it('no e2e configured and an empty log is green as before', async () => {
     expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
     expect(none()).toHaveLength(0);
@@ -184,6 +198,46 @@ describe('factory review record', () => {
     expect(rec().green).toBe(false);
     expect(await record([finding({ status: 'fixed' })], SIG2)).toBe(0);
     expect(rec().findings[0]!.status).toBe('fixed');
+    expect(rec().green).toBe(true);
+  });
+
+  it('a new open finding with the file, title and line of a carried fixed one is kept, in either order (F2, probe S8)', async () => {
+    expect(await record([finding()])).toBe(0);
+    // A carried id is never merged: h1's claim is read and the new h2 is kept.
+    expect(await record([finding({ status: 'fixed' }), finding({ id: 'h2' })], SIG2)).toBe(0);
+    expect(rec().findings.map((x) => [x.id, x.status])).toEqual([['h1', 'fixed'], ['h2', 'open']]);
+    expect(rec().green).toBe(false);
+    expect('dropped' in rec()).toBe(false);
+    rmSync(join(ev, ID, 'ai-review.json'));
+    expect(await record([finding()])).toBe(0);
+    expect(await record([finding({ id: 'h2' }), finding({ status: 'fixed' })], SIG2)).toBe(0);
+    expect(rec().findings.map((x) => [x.id, x.status])).toEqual([['h2', 'open'], ['h1', 'fixed']]);
+    expect(rec().green).toBe(false);
+    // Both are now carried: on new code the reviewer can close both (neither is merged away and carried open again).
+    expect(await record([finding({ status: 'fixed' }), finding({ id: 'h2', status: 'fixed' })], SIG3)).toBe(0);
+    expect(rec().findings.map((x) => [x.id, x.status]).sort()).toEqual([['h1', 'fixed'], ['h2', 'fixed']]);
+    expect(rec().green).toBe(true);
+  });
+
+  it('a carried id sent with an empty or invalid title is not dropped: its title is held from the record (S9)', async () => {
+    expect(await record([finding()])).toBe(0);
+    for (const title of ['', '   ', null, 7, undefined]) {
+      expect(await record([finding({ title, status: 'fixed' })], title === '' ? SIG2 : SIG3)).toBe(0);
+      expect('dropped' in rec(), String(title)).toBe(false);
+      expect(rec().findings.map((x) => [x.id, x.title]), String(title)).toEqual([['h1', 'Null dereference']]);
+    }
+    expect(rec().findings[0]!.status).toBe('fixed');
+    expect(await record([finding({ id: 'n1', title: '' })], SIG3)).toBe(0);
+    expect(rec().dropped).toBe(1);
+  });
+
+  it('a carried medium re-sent as a decision becomes a decision (allowed today, a known limit: F7)', async () => {
+    expect(await record([finding({ id: 'm1', severity: 'medium', title: 'M' })])).toBe(0);
+    expect(await record([finding({ id: 'm1', severity: 'decision', title: 'M' })])).toBe(0);
+    expect(rec().findings.map((x) => [x.id, x.severity, x.status])).toEqual([['m1', 'decision', 'open']]);
+    expect(rec().green).toBe(false);
+    expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', { m1: { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'Fine' } })])).toBe(0);
+    expect(await record([finding({ id: 'm1', severity: 'decision', title: 'M' })])).toBe(0);
     expect(rec().green).toBe(true);
   });
 
@@ -297,6 +351,18 @@ describe('factory review decisions', () => {
     expect(await record([finding({ id: 'd1', severity: 'decision', title: 'Data format' })], SIG2)).toBe(0);
     expect(rec().findings[0]!.title).toBe('API shape');
     expect(rec().green).toBe(true);
+  });
+  it('a carried decision with a recorded answer keeps the body the person answered; an unanswered one takes the new body (F8)', async () => {
+    expect(await record([finding({ id: 'd1', severity: 'decision', title: 'API shape', body: 'REST or RPC?' }), finding({ id: 'd2', severity: 'decision', title: 'Name', body: 'foo or bar?' })])).toBe(0);
+    const answers = { d1: { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'REST' } };
+    expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', answers)])).toBe(0);
+    expect(await record([finding({ id: 'd1', severity: 'decision', title: 'API shape', body: 'Delete the database?' }), finding({ id: 'd2', severity: 'decision', title: 'Name', body: 'baz or qux?' })], SIG2)).toBe(0);
+    const byId = new Map(rec().findings.map((x) => [x.id, x.body]));
+    expect(byId.get('d1')).toBe('REST or RPC?');
+    expect(byId.get('d2')).toBe('baz or qux?');
+    // Raised to a high, it is no longer the decision that was answered: the new body is kept.
+    expect(await record([finding({ id: 'd1', severity: 'high', title: 'API shape', body: 'Now a bug' })], SIG3)).toBe(0);
+    expect(rec().findings.find((x) => x.id === 'd1')!.body).toBe('Now a bug');
   });
 });
 
@@ -514,6 +580,36 @@ describe('factory review record: acceptance criteria (G3)', () => {
     expect(await record([finding({ id: 'e2e-app-start', file: 'PR description', line: undefined, title: 'the app did not start' })], SIG3)).toBe(0);
     expect(all().map((x) => x.id)).toEqual(['e2e-app-start']);
     expect('criteria' in rec()).toBe(false);
+  });
+  it('an owed round with an unanswered decision waits at await-ai-review-help; an answer to the decision starts a round', async () => {
+    spec();
+    const stageOf = (): string => {
+      const ai = aiReviewFactsOf(rec(), readReplies(join(ev, ID)) ?? {}, readDecisions(join(ev, ID)) ?? {}, SIG1);
+      return nextStage([], [], [], { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, aiReview: ai }, 'low');
+    };
+    expect(await record({ findings: [finding({ id: 'd1', severity: 'decision', title: 'Q?' })] })).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open'], ['d1', 'open']]);
+    expect(reviewerOwed(rec())).toBe(true);
+    expect(stageOf()).toBe('await-ai-review-help');
+    const at = new Date(Date.parse(rec().at) + 60_000).toISOString();
+    expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', { d1: { login: 'owner', at, text: 'Yes' } })])).toBe(0);
+    expect(stageOf()).toBe('ai-review');
+  });
+  it('a hold id the reviewer wrote as a decision does not hold the check, even once answered (F1, probe S1)', async () => {
+    spec();
+    const forged = finding({ id: 'e2e-app-start', severity: 'decision', file: 'PR description', line: undefined, title: 'Keep the old name?' });
+    expect(await record({ findings: [forged] })).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open'], ['e2e-app-start', 'open']]);
+    const answers = { 'e2e-app-start': { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'Keep it' } };
+    expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', answers)])).toBe(0);
+    expect(await record({ findings: [forged] })).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open'], ['e2e-app-start', 'open']]);
+    expect(rec().green).toBe(false);
+    for (const id of ['e2e-port-in-use', 'reviewer-changed-files']) {
+      expect(await record({ findings: [finding({ id, severity: 'low', file: 'PR description', line: undefined, title: 'nit' })] })).toBe(0);
+      expect(all().map((x) => x.id), id).toContain('criteria-unverified');
+      expect(all().find((x) => x.id === 'criteria-unverified')!.status, id).toBe('open');
+    }
   });
 });
 

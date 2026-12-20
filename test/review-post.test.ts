@@ -988,6 +988,25 @@ describe('the paused comment (await-ai-review-help)', () => {
     expect(noop).toContain('(2) comment `/factory` to run the reviewer again;');
   });
 
+  it('a pause for criteria the reviewer could not check quotes its reasons (F3)', () => {
+    const owed = f({ id: 'criteria-unverified', file: 'PR description', line: undefined, title: 'Acceptance criteria without a verdict' });
+    const criteria = [{ criterion: 1, verdict: 'met' as const, evidence: 'ok' }, { criterion: 2, verdict: 'unverified' as const, evidence: 'needs the payment sandbox' }];
+    const body = pausedComment({ ...record({ findings: [], bodyOnly: [owed] }), criteria }, {}, CODE);
+    expect(body).toContain('AI review paused after round 1: the reviewer could not check acceptance criterion 2 ("needs the payment sandbox"), which the builder cannot fix; a person decides.');
+    expect(body).not.toContain('incomplete');
+    expect(body).toContain('(2) comment `/factory` to run the reviewer again;');
+    // With an entry that has no usable verdict too, or unreadable findings, the line says that as well.
+    const both = [...criteria, { criterion: 3, verdict: 'unverified' as const, evidence: '' }];
+    expect(pausedComment({ ...record({ findings: [], bodyOnly: [owed] }), criteria: both }, {}, CODE))
+      .toContain('the reviewer could not check acceptance criterion 2 ("needs the payment sandbox") and its other output was incomplete, which the builder cannot fix; a person decides.');
+    const two = [{ criterion: 1, verdict: 'unverified' as const, evidence: 'a' }, { criterion: 2, verdict: 'unverified' as const, evidence: 'b' }];
+    expect(pausedComment({ ...record({ findings: [], bodyOnly: [owed] }), criteria: two }, {}, CODE))
+      .toContain('could not check acceptance criteria 1 ("a"), 2 ("b"), which');
+    // Without an explicit unverified, the old line stays.
+    expect(pausedComment({ ...record({ findings: [], bodyOnly: [owed] }), criteria: [{ criterion: 1, verdict: 'unverified', evidence: '' }] }, {}, CODE))
+      .toContain("the reviewer's own output was incomplete, which the builder cannot fix.");
+  });
+
   it('is posted once per CODE SIG, and again for new code', async () => {
     const pr = new FakePr();
     expect(await paused(pr, 7, rec(), {}, CODE)).toBe(true);

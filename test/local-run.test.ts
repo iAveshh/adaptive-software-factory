@@ -7,7 +7,7 @@ import { runHarnessScript } from '../src/ci/script.js';
 import type { IssueComment, LabelEvent, LocalGithubClient, ReviewComment, ReviewThread } from '../src/github/client.js';
 import type { RelIssue } from '../src/github/relations.js';
 import { stagePrompt } from '../src/local/prompt.js';
-import { gitRunner, nextStep, runLocal, type RunDeps, type RunOptions } from '../src/local/run.js';
+import { gitRunner, nextStep, runLocal, WAITS_ON, type RunDeps, type RunOptions } from '../src/local/run.js';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import { codeSig } from '../src/local/trusted-facts.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
@@ -1493,6 +1493,12 @@ printf png > factory-work/e2e/review-e2e-1.png`;
     expect(resolveRepo('x/y', '/tmp/origin.git')).toBe('x/y');
     expect(resolveRepo(null, 'https://github.com/o/r')).toBe('o/r');
     expect(() => resolveRepo(null, '/tmp/origin.git')).toThrow('origin is not a GitHub repository');
+  });
+});
+
+describe('waiting texts', () => {
+  it('the AI review pause names both causes: no progress, or the reviewer\'s output was incomplete (F11)', () => {
+    expect(WAITS_ON['await-ai-review-help']).toBe('The AI review is paused (no progress, or the reviewer\'s output was incomplete): a person with write access comments /factory to resume it or adds the label factory:ai-review-override.');
   });
 });
 

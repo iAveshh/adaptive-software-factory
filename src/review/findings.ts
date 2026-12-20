@@ -63,20 +63,20 @@ function text(v: unknown): string | undefined {
 }
 
 /**
- * Reads one entry leniently. Only an entry that is not an object, an invalid id, an invalid severity or a title that is
- * not a string drops it (null). Other fields that are null or invalid are read as absent or as their default.
+ * Reads one entry leniently. Only an entry that is not an object, an invalid id or an invalid severity drops it (null).
+ * A title that is not a string is read as empty (the caller drops it unless the id is carried and its title held). Other
+ * fields that are null or invalid are read as absent or as their default.
  */
 function readEntry(item: unknown): RawFinding | null {
   if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
   const o = item as Record<string, unknown>;
   if (typeof o.id !== 'string' || !ID_RE.test(o.id)) return null;
   if (typeof o.severity !== 'string' || !(SEVERITIES as readonly string[]).includes(o.severity)) return null;
-  if (typeof o.title !== 'string') return null;
   const r: RawFinding = {
     id: o.id,
     severity: o.severity as Severity,
     file: typeof o.file === 'string' && o.file !== '' ? o.file : PR_DESCRIPTION,
-    title: o.title,
+    title: typeof o.title === 'string' ? o.title : '',
     body: typeof o.body === 'string' ? o.body : '',
     status: typeof o.status === 'string' && (STATUSES as readonly string[]).includes(o.status) ? o.status as Finding['status'] : 'open',
   };
@@ -144,24 +144,28 @@ function trustedStatus(r: { id: string; severity: Severity; status: Finding['sta
  * path it named (and line). The title is made one line.
  *
  * Each entry is read leniently (see `readEntry`); only an entry that is not an object, has an invalid id or severity,
- * or has a title that is empty after cleaning is dropped. An entry with an id trusted code computes (`RESERVED_IDS`)
+ * or has a title that is empty after cleaning (or not a string) while its id is not in `previous` is dropped. An entry with an id trusted code computes (`RESERVED_IDS`)
  * is put aside and not counted. A repeated id is dropped, the first one kept. When more than 50 remain, the most
  * severe are kept (high, decision, medium, low; the earlier first within a severity), in the order written; the rest
- * are dropped. `dropped` counts exactly these three causes. Two findings with the same file, title and line are merged
- * into the more severe one, not counted. No field is ever copied from the entry as a whole: outcome fields such as
+ * are dropped. `dropped` counts exactly these three causes. Two new findings (ids not in `previous`) with the same
+ * file, title and line are merged into the more severe one (the first on equal severity), not counted; a carried id is
+ * never merged. No field is ever copied from the entry as a whole: outcome fields such as
  * `raisedRound` are set only by trusted code. `previous` is the previous round's findings and `replies` the ids the
  * builder replied to: they decide which statuses are kept (see `trustedStatus`). `codeChanged` is true when this
  * round's CODE SIG differs from the previous record's (or there is none); not given, it counts as false.
  *
  * An entry whose id is in `previous` is held to that record: its file and title are the previous ones, its severity
  * the more severe of the two (never lowered), its `outside` the previous one's, and its line is kept only when it names
- * the same file. A new finding moved to the PR description from a file outside the change gets `outside: true`.
+ * the same file. A new finding moved to the PR description from a file outside the change gets `outside: true`. A carried
+ * decision whose id is in `answered` (a recorded answer) that stays a decision also keeps its previous body.
  */
 export function validateFindings(
   raw: unknown,
   ctx: {
     changedFiles: string[]; hunks: Record<string, [number, number][]>; secrets?: string[];
     previous?: Finding[]; replies?: ReadonlySet<string>; codeChanged?: boolean;
+    /** Ids of previous decisions with a recorded answer (see `answeredIds`): their body is held. */
+    answered?: ReadonlySet<string>;
   },
 ): { findings: Finding[]; bodyOnly: Finding[]; dropped: number } {
   const list: unknown[] = Array.isArray(raw)
@@ -174,6 +178,7 @@ export function validateFindings(
   const previousById = new Map((ctx.previous ?? []).map((f) => [f.id, f]));
   const codeChanged = ctx.codeChanged === true;
   const replies = ctx.replies ?? new Set<string>();
+  const answered = ctx.answered ?? new Set<string>();
   let dropped = 0;
   // Read each entry; put aside the ids trusted code computes; drop a repeated id.
   const ids = new Set<string>();
@@ -181,7 +186,8 @@ export function validateFindings(
   for (const item of list) {
     const r = readEntry(item);
     const title = r === null ? '' : clean(oneLine(r.title), CAPS.title, secrets).trim();
-    if (r === null || title === '') {
+    // A carried id keeps the title of its record, so an empty or invalid title is no reason to drop it.
+    if (r === null || (title === '' && !previousById.has(r.id))) {
       dropped++;
       continue;
     }
@@ -213,12 +219,14 @@ export function validateFindings(
     const severity = was !== undefined && RANK[was.severity] < RANK[r.severity] ? was.severity : r.severity;
     const file = was !== undefined ? was.file : outside ? PR_DESCRIPTION : r.file;
     const line = was !== undefined ? (r.file === was.file ? r.line : undefined) : outside ? undefined : r.line;
+    // A carried decision a person answered keeps the body they saw, so the answer stays with its question.
+    const heldBody = was !== undefined && was.severity === 'decision' && severity === 'decision' && answered.has(r.id);
     const f: Finding = {
       id: r.id,
       severity,
       file,
       title: was !== undefined ? was.title : title,
-      body: clean(outside ? `On ${named} (not a file this change touches):\n\n${r.body}` : r.body, CAPS.body, secrets),
+      body: heldBody ? was.body : clean(outside ? `On ${named} (not a file this change touches):\n\n${r.body}` : r.body, CAPS.body, secrets),
       status: trustedStatus({ id: r.id, severity, status: r.status }, was, replies, codeChanged),
     };
     if (was !== undefined ? was.outside === true : outside) f.outside = true;
@@ -228,8 +236,10 @@ export function validateFindings(
       const evidence = clean(r.evidence, CAPS.evidence, secrets);
       if (evidence.trim() !== '') f.evidence = evidence;
     }
-    // Merged only when the file, the title and the line are all the same; the more severe one is kept.
-    const key = `${was !== undefined ? was.file : r.file}\u0000${f.title}\u0000${(was !== undefined ? line : r.line) ?? ''}`;
+    // Two new findings are merged only when the file, the title and the line are all the same; the more severe one is
+    // kept. A carried id is never merged: its status claim would be lost and it would be carried again as recorded, so
+    // a new open finding could vanish into a carried fixed one, or two carried ones could never both be closed.
+    const key = was !== undefined ? `\u0001${r.id}` : `${r.file}\u0000${f.title}\u0000${r.line ?? ''}`;
     const had = byKey.get(key);
     if (had === undefined || RANK[f.severity] < RANK[had.f.severity]) byKey.set(key, { f, line });
   }

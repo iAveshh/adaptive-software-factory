@@ -46,7 +46,7 @@ export function reviewFactsText(o: {
   }
   const ac = o.spec === undefined ? 0 : criteriaCount(o.spec);
   if (ac > 0) {
-    parts.push(`The spec lists ${ac} acceptance ${ac === 1 ? 'criterion' : 'criteria'}; findings.json needs a criteria list with one entry for ${ac === 1 ? 'number 1' : `each number 1 to ${ac}`}, with a verdict (met, not-met or unverified) and its evidence, or the round is not green.`);
+    parts.push(`The spec lists ${ac} acceptance ${ac === 1 ? 'criterion' : 'criteria'}; findings.json needs a criteria list with one entry for ${ac === 1 ? 'number 1' : `each number 1 to ${ac}`}, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.`);
   }
   if (n > 0) parts.push(`The spec lists ${n} open question${n === 1 ? '' : 's'}; each is a decision unless answered in ai-review-decisions.json.`);
   return parts.length === 0 ? '' : `Review facts: ${parts.join(' ')}`;

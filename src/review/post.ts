@@ -494,6 +494,8 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
 
 /** Hidden marker of the comment posted when the review pauses for lack of progress (await-ai-review-help). */
 export const PAUSED_MARKER = '<!-- factory:ai-review-paused -->';
+/** Longest quoted reason per criterion in the paused comment's first line. */
+const PAUSED_REASON_CAP = 200;
 /** Binds a paused comment to the CODE SIG it was posted for: one comment per code. */
 const pausedCodeMarker = (code: string): string => `<!-- factory:ai-review-paused-code ${code} -->`;
 
@@ -508,8 +510,14 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   // Only the reviewer's own omissions open: the stage never asks the builder, and /factory runs the reviewer again.
   const owed = reviewerOwed(rec);
   const why = noop ? 'the builder\'s last fix run changed no code and replied to nothing' : 'the same findings stayed open without progress';
+  // Criteria the reviewer said it could not check (an explicit unverified with evidence): quoted, and a person decides.
+  const couldNot = open.some((f) => f.id === 'criteria-unverified') ? (rec.criteria ?? []).filter((c) => c.verdict === 'unverified' && c.evidence !== '') : [];
+  const incomplete = open.some((f) => f.id === 'findings-dropped') || (rec.criteria ?? []).some((c) => c.verdict === 'unverified' && c.evidence === '');
+  const quoted = couldNot.map((c) => `${c.criterion} ("${oneLine(clean(c.evidence, PAUSED_REASON_CAP, []))}")`).join(', ');
   const first = owed && !noop
-    ? `AI review paused after round ${rec.round}: the reviewer's own output was incomplete, which the builder cannot fix.`
+    ? couldNot.length > 0
+      ? `AI review paused after round ${rec.round}: the reviewer could not check acceptance ${couldNot.length === 1 ? 'criterion' : 'criteria'} ${quoted}${incomplete ? ' and its other output was incomplete' : ''}, which the builder cannot fix; a person decides.`
+      : `AI review paused after round ${rec.round}: the reviewer's own output was incomplete, which the builder cannot fix.`
     : `AI review paused after round ${rec.round}: ${why}, so the factory stopped asking the builder to fix them.`;
   const head = [first, '', 'Open findings:'];
   const entries: { full: string; cut: string }[] = open.map((f) => {

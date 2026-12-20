@@ -146,10 +146,12 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const secrets = secretValuesFrom();
   const previous = prev === null ? [] : [...prev.findings, ...prev.bodyOnly];
   const aiCfg = config(v).aiReview;
+  const recordedAnswers = decisions(folder);
   const v0 = validateFindings(raw, {
     changedFiles, hunks, secrets, previous,
     replies: new Set(Object.keys(replies(folder))),
     codeChanged: prev === null || prev.codeSig !== codeSig,
+    answered: answeredIds(recordedAnswers, previous),
   });
   // Only validateFindings' own drops count: an entry the reviewer copied forward with a factory-computed id is not one.
   const dropped = v0.dropped;
@@ -164,7 +166,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const round = roundFindings(prev, validated, current);
   const rec = nextRecord(prev, {
     codeSig, at: new Date().toISOString(), depth, validated, current, e2e: { passed, failed },
-    answered: answeredIds(decisions(folder), [...round.findings, ...round.bodyOnly]),
+    answered: answeredIds(recordedAnswers, [...round.findings, ...round.bodyOnly]),
     dropped, criteria: checked.criteria,
   });
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secrets);
