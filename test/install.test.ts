@@ -731,6 +731,11 @@ describe('installFactory: ticket form', () => {
     expect(t).toContain('gh workflow run factory.yml -f change=ABC-123');
     expect(JSON.parse(read(d, '.factory/MANIFEST.json')).files['.factory/jira-ticket-template.md']).toBeDefined();
     expect(on.next.join('\n')).toContain('gh secret set JIRA_API_TOKEN --repo <owner>/<repo>');
+    expect(on.next.join('\n')).not.toContain('JIRA_EMAIL');
+    writeFileSync(join(d, 'factory.yaml'), read(d, 'factory.yaml').replace('  email: f@acme.example\n', ''));
+    const noMail = installFactory({ ...base(d), owner: '@acme/security' }).next.join('\n');
+    expect(noMail).toContain('gh secret set JIRA_EMAIL --repo <owner>/<repo>');
+    expect(noMail).not.toMatch(/undefined|jira\.email\)/);
   });
 
   it('keeps a client form of the same name and warns', () => {

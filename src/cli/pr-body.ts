@@ -12,6 +12,7 @@ import { secretValuesFrom } from '../evidence/secrets.js';
 import { COMMON_OPTS, config, folderFor, parse, required } from './context.js';
 import { GhCliClient } from '../github/client.js';
 import { relationFacts } from '../github/relations.js';
+import { decodeFacts } from '../jira/relations.js';
 import { bareGit, baseLine, measure } from '../git/branch-update.js';
 import { PROTECTED_PATHS } from '../install/install.js';
 import { spawnRunner } from './runner.js';
@@ -248,6 +249,9 @@ export async function prBodyCmd(argv: string[]): Promise<number> {
     } catch {
       relations = undefined;
     }
+  } else if (cfg.jira?.tickets === true && isJiraChange(folder.changeId, cfg.jira.projectKey)) {
+    // A Jira change: the ticket step read the relations from Jira (no Jira token here) and passed the lines on.
+    relations = decodeFacts(process.env['FACTORY_JIRA_RELATIONS']);
   }
   let line: string | undefined;
   const [gitDir, tip, base] = [v['git-dir'], v['tip'], v['base']];

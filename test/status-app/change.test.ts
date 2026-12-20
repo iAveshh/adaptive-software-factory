@@ -589,3 +589,22 @@ describe('the factory commit of a CI fix round', () => {
     expect(verifiedCodeOf([c!])).toBeNull();
   });
 });
+
+describe('the Jira ticket of a change', () => {
+  it('jira.tickets with a site gives the key and its browse URL; cloudId only gives the key; off or an issue id gives nothing', async () => {
+    const { jiraTicketOf } = await import('../../src/status-app/change.js');
+    const { factoryConfigSchema } = await import('../../src/config/schema.js');
+    const base = { client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+    const site = factoryConfigSchema.parse({ ...base, jira: { projectKey: 'ABC', tickets: true, email: 'f@a.example', site: 'acme.atlassian.net' } });
+    const cloud = factoryConfigSchema.parse({ ...base, jira: { projectKey: 'ABC', tickets: true, email: 'f@a.example', cloudId: '0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0' } });
+    const keyOnly = factoryConfigSchema.parse({ ...base, jira: { projectKey: 'ABC' } });
+    expect(jiraTicketOf(site, 'ABC-12')).toEqual({ key: 'ABC-12', url: 'https://acme.atlassian.net/browse/ABC-12' });
+    expect(jiraTicketOf(cloud, 'ABC-12')).toEqual({ key: 'ABC-12', url: null });
+    expect(jiraTicketOf(site, 'issue-15')).toBeUndefined();
+    expect(jiraTicketOf(keyOnly, 'ABC-12')).toBeUndefined();
+  });
+
+  it('a GitHub-issue change has no ticket field (the view is as before)', async () => {
+    expect('ticket' in (await at(commits16[commits16.length - 1]!.sha.slice(0, 7)))).toBe(false);
+  });
+});

@@ -1,5 +1,5 @@
 import { stringify } from 'yaml';
-import { hasCiAgent, JIRA_SECRET, type FactoryConfig } from '../config/schema.js';
+import { hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type FactoryConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
@@ -78,6 +78,11 @@ function jiraTicketsKey(config: FactoryConfig): string | undefined {
   return config.jira?.tickets === true ? config.jira.projectKey : undefined;
 }
 
+/** The Jira secrets of a trusted Jira step: the token, and the e-mail too when jira.email is not in factory.yaml. */
+const jiraEnv = (config: FactoryConfig): Record<string, string> => ({
+  [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}`,
+  ...(config.jira?.email === undefined ? { [JIRA_EMAIL_SECRET]: `\${{ secrets.${JIRA_EMAIL_SECRET} }}` } : {}),
+});
 /** The workflow has a workflow_dispatch trigger: the AI reviewer's restart job, or jira.tickets. */
 const hasDispatch = (config: FactoryConfig): boolean => config.aiReview.enabled || jiraTicketsKey(config) !== undefined;
 
@@ -184,7 +189,7 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
     {
       id: 'ticket', name: 'Fetch ticket text to a file', if: SKIP_GUARD,
       // jira.tickets: the Jira token reaches this step (before any repository code) and the jira-report job only.
-      env: { ...EVENT_ENV, FACTORY_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', ...(jiraKey === undefined ? {} : { [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}` }) },
+      env: { ...EVENT_ENV, FACTORY_TICKET: `${TEMP}/ticket.md`, GH_TOKEN: '${{ github.token }}', DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}', ...(jiraKey === undefined ? {} : jiraEnv(config)) },
       run: jiraKey === undefined ? TICKET_SCRIPT : ticketScript(jiraKey),
     },
   ];
@@ -406,7 +411,7 @@ function jiraReportJob(config: FactoryConfig, after: 'run' | 'deploy'): Record<s
       {
         id: 'report', name: 'Tell the Jira ticket (trusted)',
         env: {
-          GH_TOKEN: '${{ github.token }}', [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}`,
+          GH_TOKEN: '${{ github.token }}', ...jiraEnv(config),
           CHANGE: '${{ needs.gate.outputs.change }}', JOB: after,
           JOB_OUTCOME: after === 'run' ? '${{ needs.run.result }}' : '${{ needs.deploy.result }}',
           RUN_STAGE: '${{ needs.run.outputs.stage }}', JIRA_STOP: after === 'run' ? '${{ needs.run.outputs.jira_stop }}' : '',
@@ -580,7 +585,7 @@ function renderDoc(config: FactoryConfig, adapter: HarnessAdapter, ship: (script
         steps: [
           checkout(), setupNode(),
           { name: 'Validate factory config', env: { DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}' }, run: HEALTH_SCRIPT },
-          ...(jiraTicketsKey(config) === undefined ? [] : [{ name: 'Check the Jira token', env: { [JIRA_SECRET]: `\${{ secrets.${JIRA_SECRET} }}` }, run: JIRA_CHECK_SCRIPT }]),
+          ...(jiraTicketsKey(config) === undefined ? [] : [{ name: 'Check the Jira token', env: jiraEnv(config), run: JIRA_CHECK_SCRIPT }]),
         ],
       },
     },
