@@ -9,7 +9,7 @@ A cell is filled only with what was seen. An empty "seen" cell stays empty and s
 
 | Row | What was done | Expected | Seen | Run link | Date |
 |---|---|---|---|---|---|
-| T1 | `runTrial` on a sample-app seed with the stub agent, end to end | completes | | | |
+| T1 | `runTrial` on a sample-app seed with the stub agent, end to end | completes | `runTrial` (seed `sample-app`, ticket 01, its own `factory.yaml` with `aiReview` off, stub agent) ran 4 jobs to stage `done`, ended `done`, 5 result files, no refused `gh` call, deploy.json `success: true` (`node scripts/deploy-sandbox.mjs`). Needs a PID 1 that reaps orphans: see the note below the table | offline, 2026-12-20 | 2026-12-20 |
 | T2 | The same with the AI reviewer on (app start, review rounds, restart) | completes | | | |
 | T3 | Runner's `claude` wrapper with the stub agent behind it; stub records arguments | every stage's command line shows the lowered `--max-budget-usd`, not 10 | | | |
 | T4 | Hidden check and reference patch for sample-app ticket 1 | bare seed fails, patched seed passes | | | |
@@ -17,6 +17,8 @@ A cell is filled only with what was seen. An empty "seen" cell stays empty and s
 | T6 | An "ask or stop" ticket with the stub agent | ends at its wait; the check reads the stage | | | |
 | T7 | **Paid.** Sample-app ticket 1, Haiku, real `claude` (with T8 at most 1 USD) | recorded: refused `gh` calls, cost, turns, transcript place, hosts | | | |
 | T8 | **Paid.** The same ticket once more | two trials compared | | | |
+
+Note on T1 (what was seen, 2026-12-20). In this cloud container PID 1 (`/process_api --firecracker-init`) reaps orphaned processes only after some seconds. The sample app's `npm test` is vitest, which leaves a `vitest-watchdog` process that is defunct (a zombie) after the agent's session is killed. The factory's `kill_session` (`pgrep -s`) counts a zombie, three checks 0.2 s apart still see it, and the run stops with "processes of the agent session survived" (a guard stop at the build stage, 3 jobs). On a GitHub runner this was not seen and is not claimed there. For T1 the same test ran inside `unshare -p -f --kill-child --mount-proc` with a 10-line init that calls `wait()` in a loop: then it ended `done`. The stub agent's own `npm test` is the only cause; no factory code was changed. `bench-trial.test.ts` uses a small seed with a plain test script, so it does not depend on this. The real agent also runs the sample app's `npm test`, so T7 on a machine whose PID 1 does not reap quickly will meet the same stop.
 
 ## Passes
 

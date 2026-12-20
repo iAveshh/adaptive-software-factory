@@ -1,0 +1,111 @@
+// One bench trial: the rendered workflow's jobs, run in order through the pipeline helper, approving in the stub's
+// state as each gate is asked for. Test support only: it is never bundled into dist/factory.mjs.
+// It must run under vitest with usePipelineBundle() active (the helper builds the CLI bundle in a vitest hook).
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ISSUE, LABELED, pipeline, root, sh } from '../helpers/workflow-exec-pipeline.js';
+
+export type TrialEnd = 'done' | 'wait' | 'failed-run' | 'guard-stop' | 'max-jobs' | 'ceiling';
+
+export interface TrialRun {
+  /** The trusted next-stage at the end. */
+  stage: string;
+  jobs: number;
+  ended: TrialEnd;
+  /** The JSON each agent run wrote to its result file, one path per run. */
+  resultFiles: string[];
+  /** A clone of the branch tip (of the default branch when the change has no branch yet). */
+  tipDir: string;
+  /** The `gh` calls the stub did not know (it recorded them and exited 9, as in the pipeline tests). */
+  refusedGh: string[];
+}
+
+export interface TrialOptions {
+  seedDir: string;
+  /** The factory.yaml text. */
+  yaml: string;
+  /** The ticket text: an optional front-matter block, then the title line, then the body. */
+  ticket: string;
+  /** A file put on the path as `claude`. */
+  agentBin: string;
+  maxJobs: number;
+  /** Which gates the runner approves. 'none' stops at the first one. */
+  approve: 'all' | 'spec-plan' | 'none';
+  /** Extra environment for every job (for example the budget wrapper's variables). Names and values as given. */
+  env?: NodeJS.ProcessEnv;
+  /** Called with each job's exit code and output as it ends (for logs). */
+  onJob?: (n: number, j: { rc: number; out: string }) => void;
+}
+
+/** Title and body of the ticket for the stub's issue: front matter dropped, the first line (without `#`) the title. */
+export function splitTicket(text: string): { title: string; body: string } {
+  const noFront = text.replace(/^---\n[\s\S]*?\n---\n/, '');
+  const lines = noFront.split('\n');
+  const i = lines.findIndex((l) => l.trim() !== '');
+  if (i < 0) return { title: 'ticket', body: '' };
+  return { title: lines[i]!.replace(/^#+\s*/, '').trim(), body: lines.slice(i + 1).join('\n').trim() };
+}
+
+const CEILING_LINE = 'bench: ceiling reached';
+let counter = 0;
+
+/** The stage the trusted next-stage gave in the job's last iteration, or the job's own `stage` output (deploy). */
+function stageOf(j: { out: string; stage: string }): string {
+  if (j.stage) return j.stage;
+  const all = [...j.out.matchAll(/iteration \d+: tier \S+ stage (\S+)/g)];
+  return all.length > 0 ? all[all.length - 1]![1]! : '';
+}
+
+export function runTrial(o: TrialOptions): TrialRun {
+  counter += 1;
+  const p = pipeline(`trial${counter}`, { seedDir: o.seedDir, yaml: o.yaml, agentBin: o.agentBin });
+  const { title, body } = splitTicket(o.ticket);
+  p.setGh((s) => { s['ticketTitle'] = title; s['ticketBody'] = body; });
+  let jobs = 0;
+  let stage = '';
+  let ended: TrialEnd | null = null;
+  let next: { kind: 'run' | 'deploy'; event: Record<string, string> } = { kind: 'run', event: ISSUE };
+  while (ended === null) {
+    if (jobs >= o.maxJobs) { ended = 'max-jobs'; break; }
+    const j = p.job(next.kind, next.event, o.env ?? {});
+    jobs += 1;
+    o.onJob?.(jobs, { rc: j.rc, out: j.out });
+    if (j.rc !== 0) {
+      const said = [...(p.gh()['comments'] as string[]), ...((p.gh()['issueComments'] ?? []) as string[])];
+      stage = stageOf(j) || stage;
+      ended = j.out.includes(CEILING_LINE) ? 'ceiling' : said.some((c) => c.includes('Factory stopped')) ? 'guard-stop' : 'failed-run';
+      break;
+    }
+    if (next.kind === 'deploy') { stage = 'done'; ended = 'done'; break; }
+    stage = stageOf(j);
+    if (stage === 'await-spec-approval') {
+      if (o.approve === 'none') { ended = 'wait'; break; }
+      p.approve('spec');
+      next = { kind: 'run', event: LABELED };
+    } else if (stage === 'await-plan-approval') {
+      if (o.approve === 'none') { ended = 'wait'; break; }
+      p.approve('plan');
+      next = { kind: 'run', event: LABELED };
+    } else if (stage === 'deploy') {
+      // The run job asks for the deploy; a person's approval comes before the deploy job.
+      if (o.approve !== 'all') { stage = 'await-deploy-approval'; ended = 'wait'; break; }
+      p.approve('deploy');
+      next = { kind: 'deploy', event: LABELED };
+    } else {
+      // Any other stage (a wait for a decision or a review): the runner never approves those.
+      ended = 'wait';
+    }
+  }
+  const resultFiles: string[] = [];
+  for (const d of readdirSync(p.dir).filter((n) => /^rt\d+$/.test(n)).sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)))) {
+    const runs = join(p.dir, d, 'factory-runs');
+    if (existsSync(runs)) for (const f of readdirSync(runs).filter((n) => /^run-.*\.json$/.test(n)).sort()) resultFiles.push(join(runs, f));
+  }
+  const tipDir = mkdtempSync(join(root, 'tip-'));
+  const branch = sh(p.dir, `git --git-dir="${p.origin}" for-each-ref --format='%(refname)' refs/heads/factory/issue-1`) ? 'factory/issue-1' : 'main';
+  sh(p.dir, `git clone -q -b ${branch} "${p.origin}" "${tipDir}/tree"`);
+  const refusedFile = `${p.log}.refused-gh`;
+  const refusedGh = existsSync(refusedFile) ? readFileSync(refusedFile, 'utf8').split('\n').filter(Boolean) : [];
+  return { stage, jobs, ended, resultFiles, tipDir: join(tipDir, 'tree'), refusedGh };
+}
+
