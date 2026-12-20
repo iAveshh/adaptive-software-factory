@@ -58,11 +58,11 @@ Give every acceptance criterion of the spec a verdict. For each one, in the spec
 1. state what the criterion requires;
 2. state what the code or the running app actually does, from the files you read and the responses you got;
 3. compare the two;
-4. give the verdict: `met`, `not-met` or `unverified` (you could not check it; say why in the evidence).
+4. give the verdict: `met`, `not-met` or `unverified`. Use `unverified` only when the criterion truly cannot be checked here, and say why in the evidence: it stops the change until a person decides. Never write `met` without having checked it.
 
 Do not start from the verdict, and do not explain a fix here. A criterion that is `not-met` also gets a `high` finding with its `criterion` number; the fix goes in that finding.
 
-Hard rule: the factory counts the criteria in the spec itself. Write one entry per criterion in the `criteria` list of `findings.json` (Output, below). A criterion with no entry, with no evidence or with `unverified` keeps the round from green, and so does `not-met` without an open `high` finding for that criterion.
+Hard rule: the factory counts the criteria in the spec itself. Write one entry per criterion in the `criteria` list of `findings.json` (Output, below). A criterion with no entry, with no evidence or with `unverified` keeps the round from green (an `unverified` one until a person decides), and so does `not-met` without an open `high` finding for that criterion.
 
 ## Review
 
@@ -115,7 +115,7 @@ When there is a previous round, list each previous finding that is still open, a
 - `open` when it is not fixed;
 - `accepted` only for a `low` the builder replied to in `ai-review-replies.json`, when you accept the reply's reason. Never mark a low accepted without a reply: the factory keeps it open anyway.
 
-Do not list a finding that was already `fixed` or `accepted` in the previous round, unless it is a problem again (then `open`). The factory keeps the `file` and `title` it first recorded and never lowers a severity. On a `high` or `medium` in a file, `fixed` counts only when the code changed since the previous round. Leave out the findings the factory computes itself (`e2e-none-ran`, `findings-dropped`, `criteria-unverified`, `criteria-unmet`): it sets their status.
+Do not list a finding that was already `fixed` or `accepted` in the previous round, unless it is a problem again (then `open`). The factory keeps the `file` and `title` it first recorded and never lowers a severity. On a `high` or `medium` in a file, `fixed` counts only when the code changed since the previous round. Leave out the findings the factory computes itself (`e2e-none-ran`, `findings-dropped`, `criteria-unverified`, `criteria-unmet`): it sets their status. The factory adds `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files` but only your `fixed` closes them: when one is open in the previous round and its problem is gone this round (the app started; you changed no file outside `factory-work/`), list it as `fixed` with the same `id`, `severity`, `file` and `title`. While the problem stays, the factory adds it again whatever you write.
 
 A decision someone answered in `ai-review-decisions.json` is the owner's guidance: check that the code follows the answer, and raise a new finding if it does not. A previous finding you leave out stays as it was in the previous round. New findings get new ids and `status` `open`.
 
@@ -123,7 +123,7 @@ A decision someone answered in `ai-review-decisions.json` is the owner's guidanc
 
 Write only `factory-work/review/findings.json`, `factory-work/review/e2e.md`, `factory-work/review/e2e.json` and request bodies under `factory-work/review/data/` (the screenshot command writes under `factory-work/e2e/`). Write no other file.
 
-`factory-work/review/findings.json` holds `{ "findings": [ ... ], "criteria": [ ... ] }`. Write `"findings": []` when there are none; the `criteria` list is needed whenever the spec lists acceptance criteria. A bare array of findings is still read, but it has no criteria, so it cannot be green when the spec lists any. Leave an optional field out when you have no value for it. Each finding:
+`factory-work/review/findings.json` holds `{ "findings": [ ... ], "criteria": [ ... ] }`. Write `"findings": []` when there are none. At most 50 findings; keep the most severe; a previous finding you leave out is carried anyway. The `criteria` list is needed whenever the spec lists acceptance criteria. A bare array of findings is still read, but it has no criteria, so it cannot be green when the spec lists any. Leave an optional field out when you have no value for it. Each finding:
 
 ```json
 { "id": "f-1", "severity": "high", "file": "worker/index.ts", "line": 42,

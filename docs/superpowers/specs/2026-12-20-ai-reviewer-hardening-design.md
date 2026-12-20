@@ -45,7 +45,7 @@ This batch makes trusted code check more and believe less, and gives the reviewe
 
 The record stores `dropped` (a number, only when above 0). The finding is posted like any other.
 
-**Merging in one round.** Two entries merge only when `file`, `title` **and** `line` are the same; the more severe one is kept and the other is not counted as dropped. Two findings with the same title at lines 3 and 30 are both kept. `fingerprint()` stays `file` + `title`.
+**Merging in one round.** Two new entries merge only when `file`, `title` **and** `line` are the same; the more severe one is kept and the other is not counted as dropped. A carried id is never merged (review follow-up F2): merged away, its status claim was lost and it was carried again as recorded, so a new open finding could vanish into a carried fixed one, and two carried ones at one place could never both be closed. Two findings with the same title at lines 3 and 30 are both kept. `fingerprint()` stays `file` + `title`.
 
 ## D2. Carried findings are held to their record (G4, G2)
 
@@ -96,16 +96,16 @@ Entries for a number above n are ignored. A bare-array `findings.json` has no cr
 
 **Factory-computed findings** (both `high`, on `PR description`):
 
-- `criteria-unverified`, title `Acceptance criteria without a verdict`, when any number is unverified. Body: `The spec lists <n> acceptance criteria. The reviewer gave no usable verdict for criteria 2, 3: each needs one entry in the criteria list of findings.json with the verdict met or not-met and its evidence. The next review round clears this when every criterion has a verdict. A person can add the label factory:ai-review-override to accept the review without them.` (`criterion 2` for one number; `1 acceptance criterion` when n is 1.)
+- `criteria-unverified`, title `Acceptance criteria without a verdict`, when any number is unverified. Body: `The spec lists <n> acceptance criteria. The reviewer gave no usable verdict for criteria 2, 3: each needs one entry in the criteria list of findings.json with the verdict met or not-met and its evidence. The next review round clears this when every criterion has a verdict. A person can add the label factory:ai-review-override to accept the review without them.` (`criterion 2` for one number; `1 acceptance criterion` when n is 1.) A number with an explicit `unverified` and evidence reads instead `The reviewer could not check criterion 2:` then one line per number, `- Criterion 2: <evidence>` (cleaned again, one line), and the body ends `A criterion the reviewer could not check keeps the change from green until a person decides: a person checks it and adds the label factory:ai-review-override to accept the review, or makes it checkable and comments /factory to run the reviewer again.` Numbers with no usable verdict keep their sentence next to it. The pause comment's first line then names those criteria and quotes the reasons.
 - `criteria-unmet`, title `Acceptance criteria not met, with no finding`, when a number is `not-met` and the round holds no finding that is `open`, `high` and has that `criterion` number (findings carried from the previous round count). Body: `The reviewer marked criteria 2, 3 as not met but raised no open high finding for them. What the reviewer saw:` then one line per number, `- Criterion 2: <evidence>`, then `The change is not green until the reviewer marks them met.`
 
 **When the check does not run:**
 
 - `spec.md` cannot be read: the check is held; an earlier criteria finding stays as it was.
 - n is 0 (no list under "Acceptance criteria"): nothing is asked; an earlier open criteria finding is closed. An empty findings list is then still green. This is a known limit.
-- **Planner:** this round's input holds an open `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` or `reviewer-changed-files`: the check is held. In those rounds the CI step that merges the app-start finding (`MERGE_FINDINGS`) writes only `{findings}` and so loses the `criteria` list, and the tamper replacement has none. The round is not green anyway. Passing `criteria` through that step would change `src/ci/script.ts` and the workflow hashes, so it is left for later.
+- **Planner:** this round's input holds an open high `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` or `reviewer-changed-files`: the check is held. In those rounds the CI step that merges the app-start finding (`MERGE_FINDINGS`) writes only `{findings}` and so loses the `criteria` list, and the tamper replacement has none. The round is not green anyway. Only an open high counts: the factory's own are always open highs, while the reviewer could write the same id as a decision (which a person's answer then turns green) to switch the check off. The same rule applies to the app-start ids that stand in for `e2e-none-ran`. Passing `criteria` through that step would change `src/ci/script.ts` and the workflow hashes, so it is left for later.
 
-The record stores `criteria`: the n resolved entries, only when the check ran with n above 0. The Review facts in the prompt say: `The spec lists 3 acceptance criteria; findings.json needs a criteria list with one entry for each number 1 to 3, with a verdict (met, not-met or unverified) and its evidence, or the round is not green.` The posted review shows `Acceptance criteria: 2 of 3 met` and a table (number, verdict, evidence).
+The record stores `criteria`: the n resolved entries, only when the check ran with n above 0. The Review facts in the prompt say: `The spec lists 3 acceptance criteria; findings.json needs a criteria list with one entry for each number 1 to 3, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.` The posted review shows `Acceptance criteria: 2 of 3 met` and a table (number, verdict, evidence).
 
 Local runs: `factory run` copies the reviewer's `criteria` list into `review-findings.json` unchanged; CI checks it with the same code.
 
@@ -143,6 +143,7 @@ A finding that is open again loses `closedRound` and `closedBy`. `fix` means "th
 - **Acceptance criteria** (D3): for each criterion, say what it requires, say what the code or app does, compare, then give the verdict. Do not start from the verdict.
 - **Previous findings** (P10): list only those still open, plus any closed this round.
 - **Unchanged files** (P5): a finding there only when the change causes or exposes the problem.
+- **Output** (review follow-up): at most 50 findings, the most severe kept, a left-out previous finding carried anyway; `unverified` only for a criterion that truly cannot be checked (it stops the change for a person), never `met` unchecked. `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files` are added by the factory but closed only by the reviewer's `fixed` (nothing in trusted code closes them), so the skill tells the reviewer to mark them `fixed` once the problem is gone rather than leave them out.
 - **Guardrail 4** (P9): **Planner:** the Guardrails block must be word for word the same in all seven skills (`test/skills-lint.test.ts`), so it cannot be reworded for this skill alone. The skill keeps its sentence that overrides it and gains a clear line under "Never".
 
 `factory-build` and `factory-verify` do not describe the findings shape in a way that becomes wrong; they do not change.
@@ -167,6 +168,16 @@ An honest `unverified` (the reviewer could not check a criterion) ends the same 
 - No change to `src/ci/`, `src/harness/` or the generated workflow: the sha256 hashes in `test/workflow.test.ts` and the pinned reviewer command lines in `test/__snapshots__/` must not move.
 - A change in flight: its next review round is checked by the new rules. With a spec that lists criteria, a reviewer that writes no `criteria` list is not green. The skill and the CLI are installed together, so the reviewer is told.
 - The status app reads the record through the same schema; unknown or missing optional fields do not break it.
+
+## Known limits (accepted)
+
+Found in the review of this batch and left as they are on purpose:
+
+- `fixed` on the reviewer's word still closes a high or medium on `PR description`, including one written with no `file` (which defaults to `PR description`). The code-change rule applies only to findings about a file; a description finding can be fixed in `pr.md` alone, which the CODE SIG does not cover. (F5)
+- A fix the reviewer notices one round late stays open until the next commit: `fixed` on a high or medium about a file counts only when the CODE SIG differs from the previous record's, so a second round on the same code cannot close it. (F6)
+- A carried medium or low can be re-sent as a `decision`: `decision` ranks above `medium`, so it is a raise, and a person's answer then closes it whatever the code. It needs a person. (F7)
+- An unclosed code fence in a finding's `evidence` (or `body`) swallows the rest of the posted review body into a code block. Matching of factory markers is not affected. (F10)
+- Zero-width text counts as text: criteria evidence or a finding title of only `\u200b` is not empty. No gate effect beyond what `.` as evidence already gives. (F9)
 
 ## Not in this batch, and why
 
