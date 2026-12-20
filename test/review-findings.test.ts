@@ -512,6 +512,36 @@ describe('more invisible characters and every white space run (review 5 finding 
       expect(TAG.test(stripInvisible(split))).toBe(false);
     }
   });
+  it('is linear on nested input: 200000 nested tag halves around a stripped character', () => {
+    const n = 200000;
+    const s = '\udb40'.repeat(n) + '\u200b' + '\udc41'.repeat(n);
+    const t = Date.now();
+    expect(stripInvisible(s)).toBe('');
+    expect(Date.now() - t).toBeLessThan(2000);
+  });
+  it('equals the old fixed-point loop on 2000 random strings and leaves no stripped character', () => {
+    const OLD_RE = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\u200b-\u200d\u2060-\u2064\ufeff\u00ad\u180e\u206a-\u206f\u3164\u115f\u1160\uffa0\u{E0000}-\u{E007F}]/gu;
+    const reference = (x: string): string => {
+      let prev: string;
+      do {
+        prev = x;
+        x = x.replace(OLD_RE, '');
+      } while (x !== prev);
+      return x;
+    };
+    const ALPHABET = ['a', '\u200b', '\udb40', '\udc41', '\u{e0041}', '\u202e', '😀', '\ud83d', '\u3164'];
+    const STRIPPED = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\u200b-\u200d\u2060-\u2064\ufeff\u00ad\u180e\u206a-\u206f\u3164\u115f\u1160\uffa0\u{E0000}-\u{E007F}]/u;
+    let seed = 12345;
+    const rnd = (): number => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x80000000);
+    for (let i = 0; i < 2000; i++) {
+      const len = Math.floor(rnd() * 13);
+      let s = '';
+      for (let j = 0; j < len; j++) s += ALPHABET[Math.floor(rnd() * ALPHABET.length)];
+      const out = stripInvisible(s);
+      expect(out).toBe(reference(s));
+      expect(STRIPPED.test(out)).toBe(false);
+    }
+  });
   it('keeps variation selectors (emoji presentation)', () => {
     expect(clean('ok \u2764\ufe0f', 50, [])).toBe('ok \u2764\ufe0f');
     const out = validateFindings([raw({ suggestion: 'const h = "\u2764\ufe0f";' })], ctx).findings[0]!;

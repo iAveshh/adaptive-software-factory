@@ -108,19 +108,26 @@ function readEntry(item: unknown): RawFinding | null {
  * family emoji shows as its members) and removing tag characters turns a subdivision flag into a black flag, which is
  * accepted in review text; a suggestion changed this way is posted as text (`suggestionAsText`). Variation selectors
  * (U+FE00-U+FE0F) stay: emoji presentation needs them.
+ * The BMP part is a regex without the `u` flag, so it never touches surrogates; tag characters are handled by a stack.
  */
-const INVISIBLE_RE = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\u200b-\u200d\u2060-\u2064\ufeff\u00ad\u180e\u206a-\u206f\u3164\u115f\u1160\uffa0\u{E0000}-\u{E007F}]/gu;
+const INVISIBLE_BMP_RE = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\u200b-\u200d\u2060-\u2064\ufeff\u00ad\u180e\u206a-\u206f\u3164\u115f\u1160\uffa0]/g;
+const HAS_INVISIBLE_RE = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\u200b-\u200d\u2060-\u2064\ufeff\u00ad\u180e\u206a-\u206f\u3164\u115f\u1160\uffa0\udb40]/;
 
-/** `s` without bidi controls and zero-width or invisible characters (INVISIBLE_RE). */
+/** `s` without bidi controls and zero-width or invisible characters, and tag characters (U+E0000-U+E007F), in one linear pass. */
 export function stripInvisible(s: string): string {
-  // Removing a character can join two lone surrogates into a tag character: strip until nothing changes. Each pass
-  // removes at least one character or stops, so this is linear per pass and ends.
-  let prev: string;
-  do {
-    prev = s;
-    s = s.replace(INVISIBLE_RE, '');
-  } while (s !== prev);
-  return s;
+  if (!HAS_INVISIBLE_RE.test(s)) return s;
+  s = s.replace(INVISIBLE_BMP_RE, '');
+  // Tag characters are the pair \udb40 + \udc00-\udc7f. A stack over code units drops a pair also when earlier removals
+  // made its halves adjacent, so nesting unwinds in the same pass. Removing surrogates never creates a BMP character.
+  const out: number[] = [];
+  const chunks: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xdc00 && c <= 0xdc7f && out.length > 0 && out[out.length - 1] === 0xdb40) out.pop();
+    else out.push(c);
+  }
+  for (let i = 0; i < out.length; i += 8192) chunks.push(String.fromCharCode(...out.slice(i, i + 8192)));
+  return chunks.join('');
 }
 
 /**
