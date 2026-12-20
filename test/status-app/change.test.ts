@@ -498,7 +498,7 @@ describe('readChange with the AI reviewer on', () => {
     Object.assign(all[1]!, { closedBy: 'dismissed', closedRound: 2, dismissed: { login: 'iAveshh', at: '2026-12-14T21:39:50Z', reason: 'false alarm', comment: 203 } });
     const { view, reviewText } = await read({
       [ev('ai-review.json')]: json(rec),
-      '/issues/16/comments': [...issueComments, { id: 203, body: `/dismiss ${m1.id} false alarm`, created_at: '2026-12-14T21:39:50Z', user: { login: 'iAveshh' }, html_url: `${URL}#issuecomment-203` }],
+      '/issues/16/comments': [...issueComments, { id: 203, body: `/dismiss m1 false alarm`, created_at: '2026-12-14T21:39:50Z', user: { login: 'iAveshh' }, html_url: `${URL}#issuecomment-203` }],
     });
     expect(view.review?.items.find((i) => i.key === '1')?.state).toBe('dismissed');
     expect(view.review?.counts).toEqual({ high: 1, medium: 0, low: 0, decision: 1 });
