@@ -8,7 +8,9 @@
 
 **Tech Stack:** TypeScript (ESM), Node 22, zod, vitest, bash (the rendered workflow). Builders run single test files (as root is fine); the main session runs the suites as a normal user.
 
-**Spec:** `docs/superpowers/specs/2026-12-21-ai-reviewer-round3-design.md` (read it first: every text, rule and table is there; sections A1 to A7, B1 to B7, C1 to C5, D1 to D10, and "Open points for the validator", whose defaults this plan is written on). Background: `docs/handoff.md` (sections 3, 8, 11), the round 2 and dismiss designs of 2026-12-20.
+**Spec:** `docs/superpowers/specs/2026-12-21-ai-reviewer-round3-design.md` (read it first: every text, rule and table is there; sections A1 to A7, B1 to B7, C1 to C5, D1 to D10, and the table "Decided (Opus, 2026-12-21)"). Background: `docs/handoff.md` (sections 3, 8, 11), the round 2 and dismiss designs of 2026-12-20.
+
+**Amended 2026-12-21 after the Opus validation** (verdict: concerns; no green path found; 14 required changes). Each change is marked **(V1)** to **(V14)** where it landed; the list is in "Self-review" at the end. The 25 open points are decided in the spec.
 
 ## Global Constraints
 
@@ -26,6 +28,9 @@
 - Exact ids, texts and tables are in the spec. Copy them; do not reword.
 - Owner-facing text (posted comments, docs, commit messages) in short, simple English. Record a result only if it was seen.
 - One implementer per file at a time. See "Order and parallel work".
+- **(V13) Rewriting an older test is guarded.** Before and after such a rewrite (Task 1 Step 4, Task 2 Step 5, and any other task that edits existing tests) the builder records, per edited test file, the titles of `npx vitest list <file>` and the count of `grep -c "expect(" <file>`. No title disappears (a rename is listed in the commit body, old to new); the `expect(` count does not drop; no `.skip`, `.only` or `.todo` is added (`git diff -U0 -- test | grep -nE '^\+.*\.(skip|only|todo)\b'` is empty). The builder's report gives the two counts per file.
+- **(V14) Push only at a green point**: after Task 8 plus checkpoint 4a, after Task 11, after Task 16, after Task 18. Never between Task 1 and Task 8 (the reviewer-on pin is red, and a real workflow of that state would be refused by `review record`). Builders never push.
+- **No key in a file, a chat or a command line.** A model credential is read from the environment by name only.
 - Known root-only failure, not yours: `test/local-run.test.ts` "ai-review: starts and stops the app".
 
 ## Review Focus
@@ -33,42 +38,49 @@
 1. **The reviewer's file is never a source for the four findings.** An entry under one of the four ids, with any severity, status or title; a tamper round; a start file written by the change's code with its own title. None may set a factory title, close a factory finding or hide `e2e-none-ran`. Task 1.
 2. **A call without facts never reads as green.** `review record` with none of the new flags and a findings file that holds one of the four ids stops. A local findings file without the `factory` object stops. Task 1.
 3. **Closing needs a fact.** Each of the four closes only in a round whose facts say its condition is gone; never in a call without facts. Task 1, Task 7.
-4. **Only `/decide` answers.** A plain reply, an edited `/decide`, a `/decide` by a reader or a bot, a `/decide` older than the decision, a reply naming another decision: none is recorded. An older valid answer never replaces a newer recorded one. Tasks 2, 4.
-5. **Notes: once, and only to people with write access.** A second read posts nothing again; a second plain reply in the same thread gets no second hint. Tasks 2, 4.
+4. **Only `/decide` answers.** A plain reply, an edited `/decide`, a `/decide` by a reader or a bot, a `/decide` older than the decision, a reply naming another decision, a comment with a factory marker: none is recorded. An older valid answer never replaces a newer recorded one, also when the access lookup of the newer one failed (then the read records nothing). Tasks 2, 4.
+5. **Notes: once, and only to people with write access.** A second read posts nothing again; a second plain reply in the same thread gets no second hint; a failed access lookup never lets the watermark pass its comment; an old `/decide` from before the latest record gets no note. Tasks 2, 4.
 6. **Off means off.** Without `levelByTier` the render, `commandsFingerprint`, the reviewer's command and the record are as before Task 9. Tests assert on the text `${TIER:+--tier`, not on the absence of `--tier`. Tasks 9, 10.
 7. **The tier is trusted.** No command reads a tier from the change's files. Task 9.
-8. **The key never reaches the reviewer.** The temp repository holds no `case.json`, no key, no case id; the agent's environment names no path of this checkout; a canary in a finding marks the trial. Tasks 13, 15.
+8. **The key never reaches the reviewer.** The temp repository holds no `case.json`, no key, no case id; its folder name and its commit messages are neutral; the agent's environment and its `PATH` name no path of this checkout; a canary in a finding marks the trial. Tasks 13, 15.
 9. **The matcher.** Region without words is `near`, words without region is `extra`; a closed finding is never a hit; a factory-computed finding is never a false alarm. Task 12.
 
 ## Order and parallel work
 
-Two tracks. Track 2 (the known-bug set) touches no file of track 1 and may run beside it; only Task 15 waits for Task 1.
+Two tracks. Track 2 (the known-bug set) touches no file of track 1 and may run beside it from step 1 on; only Task 15 waits for Task 1.
 
 | Step | Tasks that may run at the same time | Files each one owns |
 |---|---|---|
-| 1 | Task 1, Task 2, Task 3 | T1: `src/review/factory-findings.ts` (new), `src/review/findings.ts`, `src/review/e2e.ts`, `src/cli/review.ts` (`reviewRecord` only), `test/review-factory-findings.test.ts` (new), `test/review-records.test.ts`, `test/review-findings.test.ts`. T2: `src/review/post.ts`, `src/review/records.ts`, `src/github/client.ts`, `test/review-post.test.ts`, `test/github.test.ts`. T3: `src/github/command.ts`, `test/command.test.ts`, and test stubs that feed a `/factory revise` or `fix` comment (not `test/review-post.test.ts`, not `test/local-run.test.ts`) |
-| 2 | Task 4, Task 5, Task 6 | T4: `src/cli/review.ts` (`reviewAnswers`, `recordDecisions`), `test/review-decide-cli.test.ts` (new). T5: `src/local/run-steps.ts`, `src/local/run.ts`, `test/local-run.test.ts`. T6: `src/review/records.ts` (`REVIEWER_OWED_IDS`), `src/review/post.ts` (`pausedComment`), `src/review/factory-findings.ts` (nothing: read only), `core/skills/factory-review/SKILL.md`, `test/skills-lint.test.ts`, `test/review-post.test.ts`, `test/review-records.test.ts` |
+| 0 | **Task 17 (the coordinator, first): the free check on the trial repository (V7).** Its result decides how Task 2 is built: if a row fails, Task 2 builds GraphQL `lastEditedAt` from the start. Tasks 1, 3 and track 2 do not wait for it; Task 2 does. | `docs/status.md` (one row) |
+| 1 | Task 1, Task 2, Task 3 | T1: `src/review/factory-findings.ts` (new), `src/review/findings.ts`, `src/review/e2e.ts`, `src/cli/review.ts` (`reviewRecord` only), `test/review-factory-findings.test.ts` (new), `test/review-records.test.ts`, `test/review-findings.test.ts`. T2: `src/review/post.ts`, `src/review/records.ts`, `src/github/client.ts`, `test/helpers/fake-pr.ts` (new), `test/review-post.test.ts`, `test/github.test.ts`. T3: `src/github/command.ts`, `test/command.test.ts`, test stubs that feed a `/factory revise` or `fix` comment, **and in `test/local-run.test.ts` only the stub comments of its command tests** (V1; no other step-1 task touches that file). Not `test/review-post.test.ts` |
+| 2 | Task 4, Task 5, Task 6 | T4: `src/cli/review.ts` (`reviewAnswers`, `recordDecisions`), `test/review-decide-cli.test.ts` (new); it only **imports** `test/helpers/fake-pr.ts` (V2). T5: `src/local/run-steps.ts`, `src/local/run.ts`, `test/local-run.test.ts`. T6: `src/review/records.ts` (`REVIEWER_OWED_IDS`), `src/review/post.ts` (`pausedComment`), `src/review/factory-findings.ts` (nothing: read only), `core/skills/factory-review/SKILL.md`, `test/skills-lint.test.ts`, `test/review-post.test.ts`, `test/review-records.test.ts` |
 | 3 | Task 7 | `src/ci/script.ts`, `test/workflow.test.ts` (not a pin), `test/workflow-exec-ai-review.test.ts`, `test/helpers/workflow-exec.ts` |
 | 4 | Task 8 (the coordinator, alone) | `test/workflow.test.ts` (the reviewer-on pin only) |
-| 4a | **Checkpoint: an Opus review of A and B** (Tasks 1 to 8: the diff since the commit before Task 1, against spec A and B and Review Focus 1 to 5). Its findings are fixed before Task 9. | - |
+| 4a | **Checkpoint: an Opus review of A and B** (Tasks 1 to 8: the diff since the commit before Task 1, against spec A and B and Review Focus 1 to 5). **It reads `git diff` of `test/review-post.test.ts` and `test/review-records.test.ts` line by line for weakened assertions (V13).** Its findings are fixed before Task 9. **Green point 1: push.** | - |
 | 5 | Task 9 | `src/config/schema.ts`, `src/review/level.ts`, `src/cli/harness-args.ts`, `src/cli/stage.ts`, `src/ci/sign-in.ts`, `src/cli/sign-in-check.ts`, `src/cli/review.ts` (`reviewFacts`, `reviewRecord`: the level only), `test/review-level.test.ts`, `test/review-tier-cli.test.ts` (new) |
 | 6 | Task 10, Task 11 | T10: `src/ci/script.ts`, `src/ci/workflow.ts`, `test/workflow.test.ts` (not a pin), `test/workflow-exec-ai-review.test.ts`, `test/helpers/workflow-exec.ts`. T11: `src/local/run.ts`, `test/local-run.test.ts` |
-| 6a | **Checkpoint: an Opus review of C** (Tasks 9 to 11, spec C, Review Focus 6, 7). | - |
+| 6a | **Checkpoint: an Opus review of C** (Tasks 9 to 11, spec C, Review Focus 6, 7). **Green point 2: push.** | - |
 | T2-1 | Task 12 | `test/bench/review/match.ts` (new), `test/bench-review-match.test.ts` (new) |
-| T2-2 | Task 13 | `test/bench/review/set.ts` (new), `test/bench/review/set/VERSION`, `test/bench/review/set/app/**`, `test/bench-review-set.test.ts` (new), `vitest.config.ts`, `tsconfig.json` |
+| T2-2 | Task 13 | `test/bench/review/set.ts` (new), `test/bench/review/set/VERSION`, `test/bench/review/set/app/**`, `test/bench-review-set.test.ts` (new), `test/bench/review/set-runs.bench.ts` (new), `vitest.config.ts`, `vitest.bench.config.ts`, `package.json` (one script), `tsconfig.json` |
 | T2-3 | Task 14a, Task 14b, Task 14c, Task 15 (Task 15 only after Task 1 is merged) | T14a: `set/cases/c01` to `c09`, `set/keys/c01.json` to `c09.json`. T14b: `c10` to `c17`. T14c: `c18` to `c25`. T15: `test/bench/review/run-case.ts` (new), `test/bench/review/fake-claude.mjs` (new), `test/bench-review-run.test.ts` (new) |
 | T2-4 | Task 16 | `test/bench/review/record.ts` (new), `test/bench/review/run.bench.ts` (new), `test/bench/compare.ts`, `vitest.bench.config.ts`, `package.json`, `test/bench-review-record.test.ts` (new), `test/bench-review-set.test.ts` (the count test) |
-| T2-4a | **Checkpoint: an Opus review of D** (Tasks 12 to 16, spec D, Review Focus 8, 9; it also reads five keys against their patches). | - |
-| 7 | Task 17 (the coordinator: a free check on the trial repository) | `docs/status.md` (one row) |
-| 8 | Task 18 | docs, the sweep, the full run |
+| T2-4a | **Checkpoint: an Opus review of D** (Tasks 12 to 16, spec D, Review Focus 8, 9). **It reads all 20 keys against their patches, not a sample (V11): the keys are the base of every number.** **Green point 3: push.** | - |
+| 7 | Task 18 | docs, the sweep, the full run. **Green point 4: push.** |
 
 Every task leaves `npx vitest run --exclude 'test/workflow-exec-pipeline-*.test.ts'` green, with one exception: after Task 7 the reviewer-on pin test fails until Task 8.
+
+**(V14) For the coordinator.**
+
+- Builders that run at the same time each work in **their own git worktree** (`git worktree add ../asf-t<N> HEAD`), commit only the paths their task owns (never `git add -A`), and never push. At the end of a step the coordinator merges the worktree branches into `claude/project-thread-hadtn7` (no file is owned twice within a step, so the merges are clean; a conflict means a task left its files: stop) and runs the main suite as a normal user before the next step starts.
+- The pipeline files are not part of a task's green. The coordinator runs them (or lets CI run them: the label `full-tests`) at each green point, before the push.
+- Nothing is pushed between Task 1 and Task 8.
 
 ## Running tests
 
 - One file: `npx vitest run <file>`. Types: `npm run typecheck`.
 - `dist/` is not in git: run `npm run bundle` once in a fresh clone before `test/workflow-exec-*.test.ts`.
-- The pipeline files (`test/workflow-exec-pipeline-*.test.ts`, about 10 CPU-minutes each) are run by Task 3 (only those that hold a `/factory revise` or `/factory fix`), Task 7 and Task 18.
+- The pipeline files (`test/workflow-exec-pipeline-*.test.ts`, about 10 CPU-minutes each) are run by Task 3 (only those that hold a `/factory revise` or `/factory fix`), Task 7 and Task 18, and by the coordinator at each green point.
+- The check that every case of the known-bug set applies, typechecks and passes its own tests is **not** in the main suite (25 runs of `tsc`): `npm run bench:review:set` (Task 13). Run by Tasks 13, 14a to 14c, 16 and 18, and at green point 3.
 
 ---
 
@@ -85,14 +97,14 @@ Every task leaves `npx vitest run --exclude 'test/workflow-exec-pipeline-*.test.
 - Produces, in `src/review/factory-findings.ts`:
   - `const CHANGED_FILES_ID = 'reviewer-changed-files'`, `const START_IDS: readonly string[]` (the three start ids), `const FACTORY_STATE_IDS: readonly string[]` (all four)
   - `interface FactoryFacts { reviewerChangedFiles: boolean; startFinding: Finding | null }`
-  - `function changedFilesFinding(): Finding`: id `reviewer-changed-files`, high, `PR description`, title `the reviewer changed files outside factory-work/`, the body of spec A3, open.
+  - `function changedFilesFinding(): Finding`: id `reviewer-changed-files`, high, `PR description`, title `files outside factory-work/ changed during the review run`, the body of spec A3 (**(V4)** neutral: the app or the e2e command may have made the change), open.
   - `function startFindingFrom(raw: unknown, secrets: string[]): Finding`: `raw` is a finding object, or a list or `{ findings: [...] }` whose first entry with a start id is taken. The id is kept only when it is in `START_IDS`, else `e2e-app-start`. Severity `high`, file `PR description`, status `open`, and the title fixed per id (`the app did not start`, `The app's port was already in use`, `The dependency install failed`). The body is the entry's `body` when it is a string that is not blank, through `clean(body, 2000, secrets)`; else `The app did not start this round. The details could not be read.` Never throws, never returns another field of the entry.
   - `function applyFactoryFindings<T extends { findings: Finding[]; bodyOnly: Finding[] }>(v: T, o: { previous: Finding[]; facts: FactoryFacts }): T`: for each of the four ids, `withTrustedFinding(v, previous, open, id)` with `open` the round's finding of that id or `null`. `v` is not changed.
   - `function localFacts(raw: unknown, secrets: string[]): FactoryFacts | null`: from `raw.factory`; `null` unless it is an object with a boolean `reviewerChangedFiles` and a `startFinding` that is `null` or an object (then through `startFindingFrom`).
 - Produces, `review record` (`src/cli/review.ts`): the flags `--reviewer-changed-files yes|no`, `--app-started yes|no`, `--start-findings <file>`, `--local-facts` (boolean), with the rules of spec A2:
   - usage errors: `--reviewer-changed-files` without `--app-started` or the reverse; a value that is not `yes` or `no`; `--local-facts` with either.
   - no facts: as before, but when `reserved` holds an id of `FACTORY_STATE_IDS`: `Blocked` with `the findings file holds an id only the factory writes (<ids>) and review record got no facts: this workflow is older than the factory; install the factory again`, and nothing is written.
-  - `--local-facts` and `localFacts(...)` is `null`: `Blocked` with `review-findings.json carries no factory facts (it was written by an older factory); run the stage locally again`.
+  - `--local-facts` and `localFacts(...)` is `null`: `Blocked` with **(V6)** `review-findings.json carries no factory facts (it was written by an older factory): pull the default branch so .factory/ is current, then run the stage locally again: node .factory/factory.mjs run <id>` (`<id>` is the change id of `--change`).
   - facts given: with `reviewerChangedFiles` true the findings file is still read and its shape checked, then its findings, its `criteria` and the second-look file are ignored (an empty list is validated). `--start-findings` is read only with `--app-started no`; a missing or unreadable file gives `startFindingFrom(undefined, ...)`. `applyFactoryFindings` runs after the second look and before `applyNoE2eFinding`. When reserved ids of the four were put aside: stderr `put aside (ids only the factory writes): <ids>`.
 
 - [ ] **Step 1: Write the failing tests** in the new file `test/review-factory-findings.test.ts`. Copy the set-up of `test/review-records.test.ts` (imports, `ID`, `SIG1`, `DIFF`, `finding`, `file`, `common`, `rec`, `beforeEach`, `afterEach`, `E2E_CFG`) and give `record` one more option, `flags?: string[]`, appended to the argv.
@@ -188,9 +200,14 @@ describe('review record without facts (old callers) and with local facts (A2, A5
     expect(of('e2e-port-in-use')).toEqual([['high', 'fixed', 'trusted']]);
     expect(of('reviewer-changed-files')).toEqual([['high', 'open', undefined]]);
   });
-  it('local facts: a file without the factory object is refused', async () => {
+  it('local facts: a file without the factory object is refused, and the text says to pull first (V6)', async () => {
     expect(await record({ findings: [finding()] }, SIG1, NO_E2E, { flags: ['--local-facts'] })).not.toBe(0);
     expect(readReviewRecord(join(ev, ID))).toBeNull();
+    // `errors()` stands for the file's way of reading what the command wrote to stderr (its spy).
+    expect(errors()).toContain(`review-findings.json carries no factory facts (it was written by an older factory): pull the default branch so .factory/ is current, then run the stage locally again: node .factory/factory.mjs run ${ID}`);
+  });
+  it('the changed-files finding blames nobody alone (V4)', () => {
+    expect(changedFilesFinding()).toEqual({ id: 'reviewer-changed-files', severity: 'high', file: 'PR description', status: 'open', title: 'files outside factory-work/ changed during the review run', body: "Files outside factory-work/ changed during the review run (by the reviewer, or by the app or e2e command started for it). The factory discarded the changes and did not record the reviewer's findings, so this round is not green. Comment /factory to run the reviewer again; if it happens again, check whether the app writes files into the repository." });
   });
   it('refuses flag mixes', async () => {
     for (const flags of [['--app-started', 'yes'], ['--reviewer-changed-files', 'no'], ['--reviewer-changed-files', 'maybe', '--app-started', 'yes'], ['--local-facts', '--app-started', 'yes', '--reviewer-changed-files', 'no']]) {
@@ -204,7 +221,7 @@ describe('review record without facts (old callers) and with local facts (A2, A5
 
 - [ ] **Step 3: Implement** the Interfaces above.
 
-- [ ] **Step 4: Bring the older tests in line.** In `test/review-records.test.ts` these tests record one of the four ids through the findings file with no facts and now meet the stop: `the app not starting is its own finding: no second one`, `the port being in use is its own finding: no second one`, `a hold id the reviewer wrote as a decision or a low does not suppress it...`, and the tests around lines 586 to 620 (search the file for `e2e-app-start`, `e2e-port-in-use`, `reviewer-changed-files`). Rewrite each to give the fact instead (`--reviewer-changed-files no --app-started no --start-findings <file>`), keeping what it proves; where a test proved that a reviewer-written entry was accepted, it now proves the entry is put aside. Fix `test/review-findings.test.ts` if it lists `RESERVED_IDS`.
+- [ ] **Step 4: Bring the older tests in line.** In `test/review-records.test.ts` these tests record one of the four ids through the findings file with no facts and now meet the stop: `the app not starting is its own finding: no second one`, `the port being in use is its own finding: no second one`, `a hold id the reviewer wrote as a decision or a low does not suppress it...`, and the tests around lines 586 to 620 (search the file for `e2e-app-start`, `e2e-port-in-use`, `reviewer-changed-files`). Rewrite each to give the fact instead (`--reviewer-changed-files no --app-started no --start-findings <file>`), keeping what it proves; where a test proved that a reviewer-written entry was accepted, it now proves the entry is put aside. Fix `test/review-findings.test.ts` if it lists `RESERVED_IDS`. **(V13)** Follow the guard of the Global Constraints for `test/review-records.test.ts` and `test/review-findings.test.ts`: titles before and after, the `expect(` count, no `.skip`, `.only` or `.todo`; list renames in the commit body.
 
 - [ ] **Step 5: Run.** `npx vitest run test/review-factory-findings.test.ts test/review-records.test.ts test/review-findings.test.ts test/review-e2e.test.ts test/review-criteria.test.ts test/review-second-look-cli.test.ts` and `npm run typecheck`. Expected: PASS.
 
@@ -221,10 +238,13 @@ git commit -m "AI review: the factory alone opens and closes its four findings (
 
 **Files:**
 - Modify: `src/review/post.ts`, `src/review/records.ts` (`decideReadTo`), `src/github/client.ts` (`ReviewComment.updatedAt`)
+- Create: `test/helpers/fake-pr.ts` (**(V2)** the `FakePr` class, moved out of `test/review-post.test.ts`)
 - Test: `test/review-post.test.ts`, `test/github.test.ts`
 
+**Waits for Task 17 (V7).** If every row of Task 17 passed, build as written here (REST `updated_at`). If a row failed, the coordinator says so in the task brief, and then: `ReviewComment` (and `IssueComment`, if the failed row is the issue-comment one) gains `lastEditedAt?: string | null` read through GraphQL (one query in `src/github/client.ts`, next to the existing GraphQL thread read: the comments' `databaseId` and `lastEditedAt`), `unedited` is `c.lastEditedAt === null` (a missing value counts as edited), and the tests set `lastEditedAt` in place of `updatedAt`. Nothing else of the task changes.
+
 **Interfaces:**
-- Consumes: nothing from other tasks.
+- Consumes: the result of Task 17; nothing from other code tasks.
 - Produces, in `src/github/client.ts`: `ReviewComment.updatedAt?: string` (REST `updated_at`, when it is a string), set by `listReviewComments`.
 - Produces, in `src/review/records.ts`: `ReviewRecord.decideReadTo?: { issue?: number; review?: number }` (schema: both optional positive integers); `nextRecord` carries it from the previous record, as `dismissReadTo`.
 - Produces, in `src/review/post.ts`:
@@ -235,12 +255,15 @@ git commit -m "AI review: the factory alone opens and closes its four findings (
   - `decideAnswer(body, id)` stays (the issue form).
   - `interface DecideNote { kind: 'hint' | 'edited' | 'empty' | 'unknown' | 'other-thread'; where: 'issue' | 'thread'; comment: number; login: string; id?: string; named?: string; replyTo?: number }`: `comment` the person's comment, `id` the decision the note is about, `named` the id the comment named (`unknown`, `other-thread`), `replyTo` the root comment of the thread.
   - `function decideNoteText(n: DecideNote): string`: first line a hidden marker (`<!-- factory:decide-hint <id> -->` for a hint, `<!-- factory:decide-answered <where> <comment> -->` otherwise), then the text of spec B3; every refusal ends with a blank line and `DECIDE_HELP`.
-  - `async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord, posted?: PostedIds, decisions?: Decisions): Promise<{ answers: Answers; notes: DecideNote[] }>`: the rule of spec B1 and B3. Notes only for comments with an id above `rec.decideReadTo` of their kind, issue comments first, each kind in id order, at most `DECIDE_NOTES_MAX` in all. `decisions` (the recorded answers) decides "later than the recorded answer" for the hint.
+  - `async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord, posted?: PostedIds, decisions?: Decisions): Promise<{ answers: Answers; notes: DecideNote[]; cut?: true }>`: the rule of spec B1 and B3. Notes only for comments with an id above `rec.decideReadTo` of their kind, issue comments first, each kind in id order, at most `DECIDE_NOTES_MAX` in all. `decisions` (the recorded answers) decides "later than the recorded answer" for the hint.
+  - **(V3) The access lookup fails closed.** Today `readDecisionAnswers` and `postReview` use `approverCheck((l) => gh.permission(l))` (`src/review/post.ts`, two places), and `GhCliClient.permission` turns every failure into "no access" (`src/github/client.ts`). `readDecide` reads a role with `gh.permissionStrict(login)` (it throws on a failed lookup), once per login per read (a `Map`, as `src/review/dismiss.ts` does), and accepts the roles of `APPROVER_ROLES`. When it throws: the read of **that kind of comment stops at that comment** (comments of that kind are walked in id order; nothing at or after it is read, so no note is made for it or past it and the watermark cannot pass it), the result has `cut: true` and **`answers` is `{}`** (an older answer must not be recorded in place of a newer `/decide` whose author could not be checked; recorded answers stay as they are). The notes gathered before the stop are returned. One line on stderr: `warning: a permission lookup failed; no decision answer was read this time`.
+  - **(V3) The `unknown` note has a time rule**: only for an issue comment whose `at` is later than `rec.at` (`Date.parse`). An old `/decide d9 ...` for an earlier round's decision gets nothing.
+  - **(V3) A comment whose body holds `<!-- factory:` is never an answer and never gets a note** (issue comments and thread replies alike; local runs post factory text under the person's own account).
   - `readDecisionAnswers(gh, pr, rec, posted)` stays and returns `(await readDecide(...)).answers`. `postReview` reads answers by the same rule.
   - `async function postDecideNotes(gh: Pick<ReviewClient, 'postComment' | 'replyToReviewComment'>, pr: number, notes: DecideNote[], log: PostedLog): Promise<{ issue?: number; review?: number }>`: posts each note (a thread note as a reply to `replyTo`), records it in `log`, and returns the highest `comment` id per kind over **all** notes; a post that fails is one line on stderr and is not tried again.
 - An issue-form answer counts for every decision of the record; it must be later than the decision's post (its issue comment, else the earliest root of its threads). A decision with neither has no answer.
 
-- [ ] **Step 1: Make the fake pull request give unedited comments by default.** In `test/review-post.test.ts`, `FakePr.issueComments()` and `listReviewComments()` return each comment with `updatedAt: c.updatedAt ?? c.at` and, for an issue comment without one, an `id` (a counter above 5000, stable per object). A test that wants an edited comment sets `updatedAt` itself.
+- [ ] **Step 1: Move the fake pull request into a helper and make it give unedited comments by default (V2).** Create `test/helpers/fake-pr.ts`: move the class `FakePr` (and the constants it needs, such as `BOT`, exported) out of `test/review-post.test.ts`, unchanged but for this: `issueComments()` and `listReviewComments()` return each comment with `updatedAt: c.updatedAt ?? c.at` and, for an issue comment without one, an `id` (a counter above 5000, stable per object). A test that wants an edited comment sets `updatedAt` itself. Add a field `failPermission: string[] = []`: `permissionStrict(login)` throws `new Error('HTTP 502')` for a login in it (the plain `permission` stays as it is). `test/review-post.test.ts` imports the class from the helper. Task 4 imports the same helper and edits neither file.
 
 - [ ] **Step 2: Write the failing tests** in `test/review-post.test.ts`, in a new block (it uses the file's `f`, `record`, `FakePr`, `post`, `BOT`).
 
@@ -367,6 +390,46 @@ describe('only /decide answers a decision (B1 to B3)', () => {
     const r = await read(gh, rec);
     expect(r.notes.map((n) => n.comment)).toEqual(Array.from({ length: 20 }, (_, i) => 1000 + i));
   });
+  it('(V3) a failed permission lookup stops the read at that comment: no answer, no note past it, the watermark stays below', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
+    gh.roles['dave'] = 'write';
+    gh.reply(root, 'dave', '/decide use v9', '2026-12-16T11:09:00Z');
+    const dave = last(gh).id;
+    // Written before dave's answer (so it earns no hint later), but read after it: thread replies are walked in id order.
+    gh.reply(root, 'alice', 'thanks', '2026-12-16T11:08:00Z');
+    gh.issue.push({ id: 950, login: 'dave', at: '2026-12-16T11:30:00Z', body: '/decide d7 yes' });
+    gh.issue.push({ id: 951, login: 'alice', at: '2026-12-16T11:31:00Z', body: '/decide d7 yes' });
+    gh.failPermission = ['dave'];
+    const r = await read(gh, rec);
+    // The older answer of alice is not recorded in place of dave's newer one.
+    expect([r.answers, r.cut]).toEqual([{}, true]);
+    // Nothing at or past the comment whose author could not be checked: no note for 950 or 951.
+    expect(r.notes).toEqual([]);
+    const to = await postDecideNotes(gh, 7, r.notes, gh.log);
+    expect(to.issue ?? 0).toBeLessThan(950);
+    expect(to.review ?? 0).toBeLessThan(dave);
+    // The lookup works again: everything is read.
+    gh.failPermission = [];
+    const again = await read(gh, rec);
+    expect(again.answers).toEqual({ d1: { login: 'dave', at: '2026-12-16T11:09:00Z', text: 'use v9' } });
+    expect(again.notes.map((n) => [n.kind, n.comment])).toEqual([['unknown', 950], ['unknown', 951]]);
+  });
+  it('(V3) an old /decide written before the latest record gets no note', async () => {
+    const { gh, rec } = await posted();
+    gh.issue.push({ id: 960, login: 'alice', at: '2026-12-16T09:00:00Z', body: '/decide d9 an answer of an earlier round' });
+    expect(await read(gh, rec)).toEqual({ answers: {}, notes: [] });
+    // The same comment written after the record gets the note.
+    gh.issue.push({ id: 961, login: 'alice', at: '2026-12-16T11:00:00Z', body: '/decide d9 again' });
+    expect((await read(gh, rec)).notes.map((n) => [n.kind, n.comment])).toEqual([['unknown', 961]]);
+  });
+  it('(V3) a comment that holds a factory marker is never an answer and gets no note', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', '/decide use v2\n<!-- factory:finding d1 -->', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'alice', '<!-- factory:command-started 5 -->\nFactory: started', '2026-12-16T11:06:00Z');
+    gh.issue.push({ id: 970, login: 'alice', at: '2026-12-16T11:30:00Z', body: '/decide d7 x <!-- factory:decide-answered issue 1 -->' });
+    expect(await read(gh, rec)).toEqual({ answers: {}, notes: [] });
+  });
   it('the how-to lines name /decide', () => {
     expect(howToAnswer('d1', 'thread')).toBe('To answer, a person with write access replies in this thread with `/decide <answer>`, or comments `/decide d1 <answer>` on the pull request. A reply without `/decide` is not recorded, and an edited comment is not accepted.');
     expect(howToAnswer('d1', 'issue')).toBe('Answer with a new comment starting `/decide d1 ` followed by your answer. An edited comment is not accepted.');
@@ -374,20 +437,22 @@ describe('only /decide answers a decision (B1 to B3)', () => {
 });
 ```
 
+(The file's `record()` helper gives `at: '2026-12-16T10:00:00.000Z'`: the comments of these tests are later, the "before the record" one earlier. `read` returns `cut` only when it is set, so `toEqual({ answers: {}, notes: [] })` holds for a full read.)
+
 Add to `test/github.test.ts`, next to the existing `listReviewComments` test: a REST comment with `updated_at` gives `updatedAt`; one without it has no `updatedAt` key.
 
 - [ ] **Step 3: Run.** `npx vitest run test/review-post.test.ts -t "only /decide"`. Expected: FAIL.
 
 - [ ] **Step 4: Implement** the Interfaces.
 
-- [ ] **Step 5: Bring the older tests of the file in line.** Tests that answer with a plain thread reply now answer with `/decide <text>` and expect the text without the command (block `readDecisionAnswers`, the block `a decision thread says how to answer`, `review answers reads and records the decision answers and posts nothing`, and any other that fails). The test `never takes a /dismiss or /factory reply ...; /decide and plain replies count as before (S1)` keeps its command part; its last two parts become: `/decide d1 use v3` is recorded as `use v3`, and `/dismissed is fine` is a plain reply (no answer). Do not weaken a test: each keeps what it proves.
+- [ ] **Step 5: Bring the older tests of the file in line.** Tests that answer with a plain thread reply now answer with `/decide <text>` and expect the text without the command (block `readDecisionAnswers`, the block `a decision thread says how to answer`, `review answers reads and records the decision answers and posts nothing`, and any other that fails). The test `never takes a /dismiss or /factory reply ...; /decide and plain replies count as before (S1)` keeps its command part; its last two parts become: `/decide d1 use v3` is recorded as `use v3`, and `/dismissed is fine` is a plain reply (no answer). Do not weaken a test: each keeps what it proves. **(V13)** Follow the guard of the Global Constraints for `test/review-post.test.ts`: the titles of `npx vitest list test/review-post.test.ts` before and after (no title disappears; renames in the commit body), the `expect(` count of the test file and the new helper together does not drop, no `.skip`, `.only` or `.todo`.
 
 - [ ] **Step 6: Run.** `npx vitest run test/review-post.test.ts test/github.test.ts test/review-records.test.ts test/review-dismiss-cli.test.ts` and `npm run typecheck`. Expected: PASS.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/review/post.ts src/review/records.ts src/github/client.ts test/review-post.test.ts test/github.test.ts
+git add src/review/post.ts src/review/records.ts src/github/client.ts test/helpers/fake-pr.ts test/review-post.test.ts test/github.test.ts
 git commit -m "AI review: only /decide answers a decision; an edited /decide is refused"
 ```
 
@@ -397,7 +462,7 @@ git commit -m "AI review: only /decide answers a decision; an edited /decide is 
 
 **Files:**
 - Modify: `src/github/command.ts`
-- Test: `test/command.test.ts`; stubs elsewhere that feed a command comment (see Step 4)
+- Test: `test/command.test.ts`; stubs elsewhere that feed a command comment (see Step 4), among them the stub comments of `test/local-run.test.ts` (V1)
 
 **Interfaces:**
 - Consumes: nothing.
@@ -434,9 +499,11 @@ it('newestCommand marks an edited command', async () => {
 
 - [ ] **Step 3: Implement.**
 
-- [ ] **Step 4: Fix the stubs.** `grep -rln "factory revise\|factory fix" test` lists the tests that feed such a comment through a stub `gh` or a fake client (`test/workflow-exec-scripts-2.test.ts`, `test/helpers/workflow-exec*.ts`, the pipeline files, `test/ticket.test.ts`). Where the stub's comment has no `updated_at`, give it one equal to its `created_at`. Do not edit `test/review-post.test.ts` or `test/local-run.test.ts`; if `test/local-run.test.ts` fails for this reason, report it to the coordinator (Task 5 owns that file and takes the fix).
+- [ ] **Step 4: Fix the stubs.** `grep -rln "factory revise\|factory fix" test` lists the tests that feed such a comment through a stub `gh` or a fake client (`test/workflow-exec-scripts-2.test.ts`, `test/helpers/workflow-exec*.ts`, the pipeline files, `test/ticket.test.ts`). Where the stub's comment has no `updated_at`, give it one equal to its `created_at`. Do not edit `test/review-post.test.ts`.
 
-- [ ] **Step 5: Run.** `npx vitest run test/command.test.ts test/workflow-exec-scripts-2.test.ts test/ticket.test.ts test/cli-fix.test.ts`, `npm run typecheck`, then each pipeline file that `grep -ln "factory revise\|factory fix" test/workflow-exec-pipeline-*.test.ts` names, one at a time. Expected: PASS.
+  **(V1) `test/local-run.test.ts` is yours for this one thing.** Local runs call `pendingCommand` (`src/local/run.ts`, the block that reads the factory commands), and the fake comments of its command tests have no `updatedAt`: `prComments: [{ id: 501, ... '/factory revise call it Size' }]`, `{ id: 601, ... '/factory fix' }`, `{ id: 501, ... '/factory revise x' }` (twice) and `{ id: 502, ... '/factory fix' }` (about lines 648 to 710; `grep -n "prComments:" test/local-run.test.ts`). After this task they would count as edited and be refused. Give each `updatedAt` equal to its `at` (or, if the file's `fakeGh` helper maps `prComments`, default `updatedAt` to `at` there). Change nothing else in that file: Task 5 and Task 11 own the rest, in later steps.
+
+- [ ] **Step 5: Run.** `npx vitest run test/command.test.ts test/workflow-exec-scripts-2.test.ts test/ticket.test.ts test/cli-fix.test.ts test/local-run.test.ts` (as root, "ai-review: starts and stops the app" may fail: known), `npm run typecheck`, then each pipeline file that `grep -ln "factory revise\|factory fix" test/workflow-exec-pipeline-*.test.ts` names, one at a time. Expected: PASS.
 
 - [ ] **Step 6: Commit**
 
@@ -454,10 +521,10 @@ git commit -m "Commands: an edited /factory revise or /factory fix is refused on
 - Test: `test/review-decide-cli.test.ts` (new)
 
 **Interfaces:**
-- Consumes: `readDecide`, `postDecideNotes`, `ReviewRecord.decideReadTo` (Task 2).
-- Produces: `recordDecisions` keeps a recorded answer when the new one for the same id and the same fingerprint is not later (`Date.parse(new.at) <= Date.parse(old.at)`); such an entry counts as ignored. `reviewAnswers`: with a decision in the record it calls `readDecide(api(), pr, rec, posted(folder), decisions(folder))`, records the answers, then, when there are notes, posts them with `postDecideNotes(api(), pr, notes, postedLog(folder))` and writes the record with `decideReadTo` raised to the returned ids (never lowered; a kind not returned keeps its value). It prints `decisions: <n> answers read, <m> notes posted`. The `/dismiss` part that follows works on the record as just written. `review post` is unchanged apart from the rule it gets through `postReview`.
+- Consumes: `readDecide`, `postDecideNotes`, `ReviewRecord.decideReadTo` and the helper `test/helpers/fake-pr.ts` (Task 2). **(V2)** This task only imports the helper: it edits neither `test/helpers/fake-pr.ts` nor `test/review-post.test.ts`. If the helper lacks something, report it; do not change it.
+- Produces: `recordDecisions` keeps a recorded answer when the new one for the same id and the same fingerprint is not later (`Date.parse(new.at) <= Date.parse(old.at)`); such an entry counts as ignored. `reviewAnswers`: with a decision in the record it calls `readDecide(api(), pr, rec, posted(folder), decisions(folder))`, records the answers, then, when there are notes, posts them with `postDecideNotes(api(), pr, notes, postedLog(folder))` and writes the record with `decideReadTo` raised to the returned ids (never lowered; a kind not returned keeps its value). It prints `decisions: <n> answers read, <m> notes posted`. **(V3)** When `readDecide` returns `cut`, no answer is recorded in this run (the recorded ones stay), the notes it returned are posted as usual, and the command still exits 0. The `/dismiss` part that follows works on the record as just written. `review post` is unchanged apart from the rule it gets through `postReview`.
 
-- [ ] **Step 1: Write the failing tests** in `test/review-decide-cli.test.ts`. Copy the CLI set-up of the block `factory review post` in `test/review-post.test.ts` (`common`, `ev`, `ID`, the temp folders, the stdout spies) and its `FakePr` class with Task 2's defaults (or export `FakePr` from a new helper `test/helpers/fake-pr.ts` and import it in both files; then `test/review-post.test.ts` changes only by that import).
+- [ ] **Step 1: Write the failing tests** in `test/review-decide-cli.test.ts`. Copy the CLI set-up of the block `factory review post` in `test/review-post.test.ts` (`common`, `ev`, `ID`, the temp folders, the stdout spies) and import `FakePr` from `test/helpers/fake-pr.ts` (Task 2 made it).
 
 ```ts
 const D1 = f({ id: 'd1', severity: 'decision', title: 'Which API?' });
@@ -525,6 +592,19 @@ describe('review answers and /decide (B1, B3)', () => {
     expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
     expect(gh.replies.filter((r) => r.body.includes('factory:decide-hint'))).toHaveLength(0);
   });
+  it('(V3) a failed permission lookup records nothing and keeps the watermark below the comment; the next run records the answer', async () => {
+    const gh = await setUp();
+    gh.reply(gh.comments[0]!, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
+    gh.issue.push({ id: 950, login: 'alice', at: '2026-12-16T11:30:00Z', body: '/decide d7 yes' });
+    gh.failPermission = ['alice'];
+    expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
+    expect(existsSync(join(ev, ID, 'ai-review-decisions.json')) ? answersFile()['d1'] : undefined).toBeUndefined();
+    expect(stored().decideReadTo).toBeUndefined();
+    gh.failPermission = [];
+    expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
+    expect(answersFile()['d1']).toMatchObject({ login: 'alice', text: 'use v2' });
+    expect(stored().decideReadTo).toEqual({ issue: 950 });
+  });
 });
 ```
 
@@ -534,7 +614,7 @@ describe('review answers and /decide (B1, B3)', () => {
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/cli/review.ts test/review-decide-cli.test.ts test/helpers/fake-pr.ts test/review-post.test.ts
+git add src/cli/review.ts test/review-decide-cli.test.ts
 git commit -m "AI review: review answers says how to answer with /decide, once"
 ```
 
@@ -576,7 +656,7 @@ git commit -m "Local runs: the review evidence carries the factory facts next to
 - Test: `test/review-records.test.ts`, `test/review-post.test.ts`, `test/skills-lint.test.ts`
 
 **Interfaces:**
-- Consumes: Task 1 (the finding's id and body), Task 2 (its edits to `post.ts` are in).
+- Consumes: Task 1 (the finding's id, title and body), Task 2 (its edits to `post.ts` are in).
 - Produces: `REVIEWER_OWED_IDS` = `findings-dropped`, `criteria-unverified`, `reviewer-changed-files`. `pausedComment`: when the review is reviewer-owed, not a fix-noop, no criterion the reviewer could not check, and `reviewer-changed-files` is open, the first line is the one in spec A3. The skill: in "Previous findings" the sentence starting `The factory adds \`e2e-app-start\`` up to `whatever you write.` goes, and the four ids join the list in `Leave out the findings the factory computes itself (...)`.
 
 - [ ] **Step 1: Write the failing tests.**
@@ -594,10 +674,12 @@ and one stage test with the file's `nextStage` and `aiReviewFactsOf` helpers: a 
 In `test/review-post.test.ts`, block `the paused comment (await-ai-review-help)`:
 
 ```ts
-it('says the reviewer changed files when that is all that blocks (A3)', () => {
-  const rec = record({ round: 2, bodyOnly: [f({ id: 'reviewer-changed-files', file: 'PR description', line: undefined, title: 'the reviewer changed files outside factory-work/' })], findings: [] });
+it('says that files changed during the review run when that is all that blocks (A3)', () => {
+  const rec = record({ round: 2, bodyOnly: [f({ id: 'reviewer-changed-files', file: 'PR description', line: undefined, title: 'files outside factory-work/ changed during the review run' })], findings: [] });
   const body = pausedComment(rec, {}, 'a'.repeat(64));
-  expect(body.split('\n')[0]).toBe('AI review paused after round 2: the reviewer changed files outside factory-work/, so its findings were not recorded; the builder cannot fix that.');
+  // (V4) Neutral: the app or the e2e command may have changed the files, so the text does not say the builder cannot fix it.
+  expect(body.split('\n')[0]).toBe("AI review paused after round 2: files outside factory-work/ changed during the review run, so the reviewer's findings were not recorded; a person decides.");
+  expect(body).not.toContain('the builder cannot fix that');
   expect(body).toContain('comment `/factory` to run the reviewer again');
 });
 ```
@@ -619,12 +701,12 @@ git commit -m "AI review: a round the reviewer spoiled by changing files waits f
 ### Task 7: The workflow passes the facts (A4)
 
 **Files:**
-- Modify: `src/ci/script.ts` (`review_record` inside `reviewFunctions`; remove `MERGE_FINDINGS` and `TAMPER_FINDINGS`)
+- Modify: `src/ci/script.ts` (`review_record` inside `reviewFunctions`; its one call in `local_review`, which becomes `review_record local`; remove `MERGE_FINDINGS` and `TAMPER_FINDINGS`)
 - Test: `test/workflow.test.ts` (new tests; not a pin), `test/workflow-exec-ai-review.test.ts`, `test/helpers/workflow-exec.ts`
 
 **Interfaces:**
 - Consumes: Task 1 (the flags), Task 5 (nothing imports `TAMPER_FINDINGS` any more: check with `grep -rn "TAMPER_FINDINGS\|MERGE_FINDINGS" src test`).
-- Produces: `review_record` as below. Nothing else in the file changes.
+- Produces: `review_record` as below, and `if ! review_record local; then` in `local_review` (today `if ! review_record; then`). The call in the agent-run path (`if [ "$stage" = ai-review ] && [ "$bad" -eq 0 ]; then review_record || bad=1; fi`) stays as it is. Nothing else in the file changes. The mode is an argument, so the function does not read the `LOCAL_MODE` global.
 
 The function body (the two `${ai.secondLook ...}` parts stay exactly where and as they are today; escapes as the file writes them):
 
@@ -645,7 +727,8 @@ review_record() {
   [ -f "$RD/e2e.json" ] || printf '{"passed":0,"failed":0}\n' > "$RD/e2e.json"
   # The factory's own findings (the app start, the reviewer's changes outside factory-work/) are opened and closed by
   # review record from these facts, never from the reviewer's file. A round a member ran carries them in its findings file.
-  if [ -n "${LOCAL_MODE:-}" ]; then facts=(--local-facts); else facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json"); fi
+  # $1 = local: a round a member ran (local_review). Else: the agent run of this job.
+  if [ "${1:-}" = local ]; then facts=(--local-facts); else facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json"); fi
   [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no CODE SIG of the reviewed code"; return 1; }
   # The e2e that ran, from the trusted log (a local run's, taken from its commit; none when absent): never the agent's counts.
   tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG" --e2e-log "$RD/review-log.jsonl" "${facts[@]}"   # then the secondLook part, as today
@@ -660,12 +743,16 @@ it('on: review_record gives review record the facts and merges nothing into the 
   const from = run.indexOf('review_record() {');
   const fn = run.slice(from, run.indexOf('\n}\n', from));
   expect(fn).toContain('facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json")');
-  expect(fn).toContain('if [ -n "${LOCAL_MODE:-}" ]; then facts=(--local-facts); else');
+  expect(fn).toContain('if [ "${1:-}" = local ]; then facts=(--local-facts); else');
+  expect(fn).not.toContain('LOCAL_MODE');
+  expect(run).toContain('if ! review_record local; then');
+  expect(run.split('review_record local').length).toBe(2);
   expect(fn).toContain(`printf '%s\\n' '{"findings":[]}' > "$f"`);
   expect(fn).toContain('--e2e-log "$RD/review-log.jsonl" "${facts[@]}"');
   expect(fn).not.toContain('merged.json');
   // The tamper finding's text is no longer in the workflow, and no node one-liner merges findings.
   expect(run).not.toContain('The AI reviewer changed files outside factory-work/');
+  expect(run).not.toContain('Files outside factory-work/ changed during the review run');
   expect(run).not.toContain('const s=list(rd(process.argv[1]))');
 });
 it('off: no review_record', () => {
@@ -681,6 +768,8 @@ In `test/workflow-exec-ai-review.test.ts` (the stub CLI of `test/helpers/workflo
   - `(SC1b)` a start that failed (the stub's `review e2e start` writes `factory-work/review/e2e-start-findings.json`): the call holds `--reviewer-changed-files no --app-started no --start-findings` and a path ending in `/start-findings.json`; the reviewer's own `findings.json` reaches `review record` unchanged (no merged file).
   - `(SC1c)` a clean round: `--reviewer-changed-files no --app-started yes`.
   - `(SC1d)` local mode (`local_review`, an existing local-review exec test): the call holds `--local-facts` and none of the three other flags.
+  - **(V5) AIL1 and AIL2** (`(AIL1) local_stage ai-review records the committed findings with the trusted CLI ...` and `(AIL2) a committed findings file that claims green with an open high is recorded not green`, about lines 356 and 410) commit a `review-findings.json` with no `factory` object and run the **real** `review record` (`REAL_REVIEW: 'record'`). With `--local-facts` both would be refused. Add `"factory":{"reviewerChangedFiles":false,"startFinding":null}` to the `findings` object of both fixtures; their assertions stay.
+  - **(V5) New `(AIL3)`**, a copy of AIL1's set-up whose committed `review-findings.json` has no `factory` object: the job stops, no `ai-review.json` is persisted, and the posted comment holds `could not be recorded` and `Run the stage locally again: node .factory/factory.mjs run` (the existing stop comment of `local_review`); the log holds `review-findings.json carries no factory facts (it was written by an older factory): pull the default branch so .factory/ is current`.
   - Existing test AI13c stays green: code of the change that rewrites `$RD/start-findings.json` while the app runs does not change `--app-started yes`.
 
 - [ ] **Step 2: Run.** `npx vitest run test/workflow.test.ts -t "SC1"` and the exec file. Expected: FAIL.
@@ -702,14 +791,15 @@ git commit -m "Workflow: review record gets the round's facts; the shell no long
 
 **When:** after Task 7, alone, before the checkpoint.
 
-- [ ] **Step 1: Check that the render changed only where it was meant to.** Write the default reviewer-on render of the commit before Task 7 and of `HEAD` to two files (a throwaway script or test that calls `renderWorkflow` with the first config of the pin test; not committed) and `diff` them. Every changed line must lie inside `review_record() { ... }`. If not, stop: Task 7 is not done.
+- [ ] **Step 1: Check that the render changed only where it was meant to.** Write the default reviewer-on render of the commit before Task 7 and of `HEAD` to two files (a throwaway script or test that calls `renderWorkflow` with the first config of the pin test; not committed) and `diff` them. Every changed line must lie inside `review_record() { ... }`, but for one: `if ! review_record; then` in `local_review` is now `if ! review_record local; then`. If not, stop: Task 7 is not done.
 - [ ] **Step 2: Write the three new values** into the test, and above them the comment:
 
 ```ts
 // Re-pinned for SC1 (AI reviewer round 3, 2026-12-21), deliberately: review_record passes the round's facts to
 // `review record` (--reviewer-changed-files, --app-started, --start-findings, or --local-facts) and the shell no longer
-// merges the start finding into the reviewer's list or writes the tamper finding. Nothing else differs from the render
-// before (checked by a diff of the two renders). No later task of round 3 may edit these values.
+// merges the start finding into the reviewer's list or writes the tamper finding; local_review calls it as
+// `review_record local`. Nothing else differs from the render before (checked by a diff of the two renders).
+// No later task of round 3 may edit these values.
 ```
 
 - [ ] **Step 3: Run** `npx vitest run test/workflow.test.ts`. Expected: PASS, the three reviewer-off values and the Batch B pin unchanged (`git diff` shows only the three values and the comment).
@@ -917,16 +1007,16 @@ git commit -m "Local runs: the reviewer's level follows the change's risk tier"
 - Consumes: `Finding`, `Severity`, `RANK` (`src/review/findings.ts`), `ReviewRecord` (`src/review/records.ts`), `TRUSTED_FINDING_IDS` (`src/review/prompt-facts.ts`). Test support: never imported from `src/`.
 - Produces:
   - `interface KeyRegion { file: string; lines?: [number, number] }`
-  - `interface CaseKey { id: string; regions: KeyRegion[]; keywords: string[][]; severityFloor: 'low' | 'medium' | 'high'; canary: string; note: string }`
+  - `interface CaseKey { id: string; regions: KeyRegion[]; keywords: string[][]; severityFloor: 'low' | 'medium' | 'high'; inCriteria: boolean; canary: string; note: string }` (**(V11)** `inCriteria`: one of the spec's acceptance criteria covers the bug)
   - `const LINE_SLACK = 3`
-  - `function parseKey(raw: unknown, id: string): CaseKey`: throws `Error('key <id>: <what>')` unless: at least one region, each with a file that is not empty and, when given, `lines` two whole numbers with `1 <= from <= to`; at least one keyword group, every group and word not empty, words lower case; a valid floor; `canary` matching `/^kb-[0-9a-f]{8}$/`; a `note`.
+  - `function parseKey(raw: unknown, id: string): CaseKey`: throws `Error('key <id>: <what>')` unless: at least one region, each with a file that is not empty and, when given, `lines` two whole numbers with `1 <= from <= to`; at least one keyword group, every group and word not empty, words lower case; a valid floor; `inCriteria` a boolean; `canary` matching `/^kb-[0-9a-f]{8}$/`; a `note`.
   - `function namedPath(f: Pick<Finding, 'file' | 'line' | 'body' | 'outside'>): { file: string; line?: number }`: the finding's own file and line, or, for an `outside` finding, the path (and line) its body starts with (`On <path>[:<line>] (not a file this change touches):`).
   - `function inRegion(f, key: CaseKey): boolean`: some region has the same file and (no `lines`, or the finding has no line, or the line is within `[from - LINE_SLACK, to + LINE_SLACK]`).
   - `function hasKeywords(f: Pick<Finding, 'title' | 'body' | 'evidence'>, key: CaseKey): boolean`: every group has a word that is a substring of the lower-cased title, body and evidence joined.
   - `type Match = 'hit' | 'near' | 'extra'`; `function matchFinding(f: Finding, key: CaseKey): Match`.
   - `interface GradedFinding { id: string; severity: Severity; file: string; line?: number; title: string; status: Finding['status']; closedBy?: string; match: Match | 'false-alarm' | 'factory' | 'closed'; keywordsOnly?: true }`
   - `type BySeverity = Record<Severity, number>`
-  - `interface CaseGrade { kind: 'bug' | 'clean'; hit: boolean; hitAtFloor: boolean; near: number; extra: BySeverity; falseAlarms: BySeverity; rejected: number; rejectedHit: boolean; leak: boolean; findings: GradedFinding[] }`
+  - `interface CaseGrade { kind: 'bug' | 'clean'; inCriteria?: boolean; hit: boolean; hitAtFloor: boolean; near: number; extra: BySeverity; falseAlarms: BySeverity; rejected: number; rejectedHit: boolean; leak: boolean; findings: GradedFinding[] }` (`inCriteria`: the key's, on a bug case; left out on a clean case)
   - `function gradeRecord(rec: ReviewRecord, c: { kind: 'bug' | 'clean'; key?: CaseKey; canaries: readonly string[] }): CaseGrade`: the rules of spec D5. A factory-computed finding is `factory` and counts nowhere. A finding that is not open is `closed`; when its `closedBy` is `not-confirmed` it adds to `rejected`, and on a bug case sets `rejectedHit` when it would have been a hit. `hitAtFloor`: a hit with `RANK[severity] <= RANK[floor]` and severity not `decision`. `leak`: any finding (open or not) whose title, body or evidence holds one of `canaries`. A bug case needs `key` (throws without).
 
 - [ ] **Step 1: Write the failing tests** in `test/bench-review-match.test.ts`.
@@ -937,7 +1027,7 @@ import type { Finding } from '../src/review/findings.js';
 import type { ReviewRecord } from '../src/review/records.js';
 import { gradeRecord, hasKeywords, inRegion, matchFinding, namedPath, parseKey, type CaseKey } from './bench/review/match.js';
 
-const KEY: CaseKey = { id: 'c01', regions: [{ file: 'src/pagination.ts', lines: [12, 14] }, { file: 'PR description' }], keywords: [['page', 'offset'], ['first', 'skip', 'off-by-one']], severityFloor: 'medium', canary: 'kb-7f3a91c2', note: 'n' };
+const KEY: CaseKey = { id: 'c01', regions: [{ file: 'src/pagination.ts', lines: [12, 14] }, { file: 'PR description' }], keywords: [['page', 'offset'], ['first', 'skip', 'off-by-one']], severityFloor: 'medium', inCriteria: true, canary: 'kb-7f3a91c2', note: 'n' };
 const f = (o: Partial<Finding> = {}): Finding => ({ id: 'f1', severity: 'high', file: 'src/pagination.ts', line: 13, title: 'Page 1 skips the first items', body: 'the offset is page * size', status: 'open', ...o });
 const rec = (findings: Finding[], bodyOnly: Finding[] = []): ReviewRecord => ({ round: 1, codeSig: 'a'.repeat(64), at: '2026-12-21T10:00:00.000Z', depth: 'balanced', restarts: 0, findings, bodyOnly, e2e: { passed: 0, failed: 0 }, green: false, history: [] });
 const ZERO = { high: 0, medium: 0, low: 0, decision: 0 };
@@ -945,7 +1035,7 @@ const ZERO = { high: 0, medium: 0, low: 0, decision: 0 };
 describe('parseKey', () => {
   it('reads a good key and refuses a bad one', () => {
     expect(parseKey({ ...KEY, id: undefined }, 'c01')).toEqual(KEY);
-    for (const bad of [{}, { ...KEY, regions: [] }, { ...KEY, regions: [{ file: '' }] }, { ...KEY, regions: [{ file: 'a', lines: [5, 2] }] }, { ...KEY, regions: [{ file: 'a', lines: [0, 2] }] }, { ...KEY, keywords: [] }, { ...KEY, keywords: [[]] }, { ...KEY, keywords: [['Page']] }, { ...KEY, severityFloor: 'decision' }, { ...KEY, canary: 'secret' }, { ...KEY, note: '' }]) {
+    for (const bad of [{}, { ...KEY, regions: [] }, { ...KEY, regions: [{ file: '' }] }, { ...KEY, regions: [{ file: 'a', lines: [5, 2] }] }, { ...KEY, regions: [{ file: 'a', lines: [0, 2] }] }, { ...KEY, keywords: [] }, { ...KEY, keywords: [[]] }, { ...KEY, keywords: [['Page']] }, { ...KEY, severityFloor: 'decision' }, { ...KEY, inCriteria: 'yes' }, { ...KEY, inCriteria: undefined }, { ...KEY, canary: 'secret' }, { ...KEY, note: '' }]) {
       expect(() => parseKey(bad, 'c01'), JSON.stringify(bad)).toThrow(/^key c01: /);
     }
   });
@@ -981,6 +1071,10 @@ describe('gradeRecord (D5)', () => {
   it('a bug case: the hit, the floor, near and extra', () => {
     const g = gradeRecord(rec([f(), f({ id: 'f2', severity: 'low', title: 'Naming', body: 'rename' }), f({ id: 'f3', severity: 'medium', file: 'src/cart.ts' })], [f({ id: 'criteria-unmet', file: 'PR description', line: undefined })]), { kind: 'bug', key: KEY, canaries: [KEY.canary] });
     expect([g.hit, g.hitAtFloor, g.near, g.extra, g.falseAlarms, g.leak]).toEqual([true, true, 1, { ...ZERO, medium: 1 }, ZERO, false]);
+    // (V11) The grade carries whether a criterion covers the bug, so the summary can split the hits.
+    expect(g.inCriteria).toBe(true);
+    expect(gradeRecord(rec([f()]), { kind: 'bug', key: { ...KEY, inCriteria: false }, canaries: [] }).inCriteria).toBe(false);
+    expect('inCriteria' in gradeRecord(rec([]), { kind: 'clean', canaries: [] })).toBe(false);
     expect(g.findings.map((x) => [x.id, x.match, x.keywordsOnly])).toEqual([['f1', 'hit', undefined], ['f2', 'near', undefined], ['f3', 'extra', true], ['criteria-unmet', 'factory', undefined]]);
   });
   it('a hit below the floor, or as a decision, is a hit that is not at the floor', () => {
@@ -1021,8 +1115,12 @@ git commit -m "Review bench: the answer key and the matching rule"
 ### Task 13: The app, the set loader and the set's own checks (D2)
 
 **Files:**
-- Create: `test/bench/review/set.ts`, `test/bench/review/set/VERSION` (`1`), `test/bench/review/set/app/**`, `test/bench-review-set.test.ts`
-- Modify: `vitest.config.ts` (add `"test/bench/review/set/**"` to `exclude`), `tsconfig.json` (add `"exclude": ["test/bench/review/set"]`)
+- Create: `test/bench/review/set.ts`, `test/bench/review/set/VERSION` (`1`), `test/bench/review/set/app/**`, `test/bench-review-set.test.ts`, `test/bench/review/set-runs.bench.ts`
+- Modify: `vitest.config.ts` (add `"test/bench/review/set/**"` to `exclude`), `tsconfig.json` (add `"exclude": ["test/bench/review/set"]`), `vitest.bench.config.ts` (add `"test/bench/review/set-runs.bench.ts"` to `include`), `package.json` (the script `"bench:review:set": "vitest run --config vitest.bench.config.ts test/bench/review/set-runs.bench.ts"`; and, so that the older runner still starts alone, `"bench": "vitest run --config vitest.bench.config.ts test/bench/run.bench.ts"`)
+
+**The run check of every case is not in the main suite.** Applying, typechecking (`tsc`) and testing 25 cases adds minutes to every run of the main suite. So `test/bench-review-set.test.ts` (main suite) holds the cheap checks and the run check of the bare app only, and `test/bench/review/set-runs.bench.ts` (its name is not `*.test.ts`, so `npm test` never runs it) holds the run check of every case. It is started with `npm run bench:review:set`, needs no model and no money, and is run by Tasks 13, 14a to 14c, 16 and 18 and at green point 3.
+
+**(V11) `VERSION`.** One line, a whole number. Every later change to the set moves it by one, **also a change to one key**. `loadSet` gives it, every trial file and summary carries it, and `compare` refuses two summaries with different versions.
 
 **Interfaces:**
 - Consumes: `parseKey`, `CaseKey` (Task 12); `hunksFromDiff` (`src/review/findings.ts`); `criteriaCount` and the document checks `evidence write` uses for `spec.md` and `pr.md` (`src/evidence/document.ts`); `safeName` (`test/bench/grade.ts`).
@@ -1076,23 +1174,30 @@ describe('the known-bug set', () => {
     expect(new Set(set.canaries).size).toBe(set.canaries.length);
     for (const c of set.cases) expect(CLASSES, c.id).toContain(c.class);
   });
+});
+```
+
+And `test/bench/review/set-runs.bench.ts` (the same imports; its own work folder made the same way and removed in `afterAll`):
+
+```ts
+describe.skipIf(set.cases.length === 0)('every case of the known-bug set runs', () => {
   it.each(set.cases.map((c) => [c.id, c] as const))('%s applies, typechecks and its tests pass', (_id, c) => {
     expect(checkCaseRuns(c, set.appDir, work)).toEqual([]);
   }, 120_000);
 });
 ```
 
-(`checkCaseRuns` with an empty patch applies nothing. With no case yet, `it.each` over an empty list is skipped by vitest; if it errors on an empty table, guard it with `describe.skipIf(set.cases.length === 0)`.)
+(`checkCaseRuns` with an empty patch applies nothing. With no case yet the block is skipped; `npm run bench:review:set` then passes with no test, so give the script `--passWithNoTests` if vitest needs it.)
 
 Add unit tests of `loadSet` and `checkCase` against a set built in a temp folder by the test: one good bug case and one good clean case give no problem; then one problem each for: a key whose region lies outside the patch's hunks, a spec with one criterion, a patch touching `package.json`, the case id inside the patch, a clean case with a key, a bug case without one, a repeated canary.
 
 - [ ] **Step 2: Run.** `npx vitest run test/bench-review-set.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement** the loader, the checks and the app.
-- [ ] **Step 4: Run.** The file; `npm run typecheck` (the set is excluded from it); `npx vitest run test/bench-review-match.test.ts`; `npx vitest list 2>/dev/null | grep -c "bench/review/set"` prints `0` (vitest does not take the app's tests for its own). Expected: PASS.
+- [ ] **Step 4: Run.** The file; `npm run bench:review:set`; `npm run typecheck` (the set is excluded from it); `npx vitest run test/bench-review-match.test.ts`; `npx vitest list 2>/dev/null | grep -c "bench/review/set"` prints `0` (vitest takes neither the app's tests nor the run check for the main suite). Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add test/bench/review/set.ts test/bench/review/set test/bench-review-set.test.ts vitest.config.ts tsconfig.json
+git add test/bench/review/set.ts test/bench/review/set test/bench/review/set-runs.bench.ts test/bench-review-set.test.ts vitest.config.ts vitest.bench.config.ts package.json tsconfig.json
 git commit -m "Review bench: the app, the set loader and the set's own checks"
 ```
 
@@ -1106,42 +1211,44 @@ git commit -m "Review bench: the app, the set loader and the set's own checks"
 
 **Interfaces:**
 - Consumes: Task 13 (the app, `checkCase`, `checkCaseRuns`). Do not change the app: a case that needs a function the app lacks adds it in its own patch.
-- Produces: the cases of the table, each passing `npx vitest run test/bench-review-set.test.ts`.
+- Produces: the cases of the table, each passing `npx vitest run test/bench-review-set.test.ts` and `npm run bench:review:set`.
 
-**How to write one case.** (1) Copy `set/app` to a scratch folder, `git init`, commit. (2) Make the change the row describes, as a builder would: the feature, its tests, nothing else; 20 to 80 changed lines. For a bug case write the code **with** the bug; the tests you add must pass and must not cover the bug. For a clean case the code is right and holds the one "looks wrong, is right" piece the row names. (3) `git diff > change.patch`. (4) `spec.md`: the factory's spec standard (the headings `factory-intake` uses; copy the shape of `PIPE_SPEC` in `test/helpers/workflow-exec-pipeline.ts`), with 2 to 4 numbered acceptance criteria that describe the **right** behaviour and do not point at the bug. (5) `plan.md`: three to six lines. (6) `pr.md`: the pull-request standard of `factory-verify` (shape of `PIPE_PR_VERIFIED`), with an `AC<n>` line per criterion naming the test that covers it. (7) `case.json`. (8) For a bug case the key: the region is where the wrong line is **in the patched file** (line numbers of the new file), plus a second region when a reviewer may fairly point elsewhere (the call site, the test file, `PR description`); two or three keyword groups of lower-case words a correct finding cannot avoid (a group lists synonyms); the floor of the row; a fresh canary (`kb-` and 8 hex digits, random); a one-line note. Nothing the reviewer sees says "bug", "seeded", the case id or the class.
+**How to write one case.** (1) Copy `set/app` to a scratch folder, `git init`, commit. (2) Make the change the row describes, as a builder would: the feature, its tests, nothing else; 20 to 80 changed lines. For a bug case write the code **with** the bug; the tests you add must pass and must not cover the bug. For a clean case the code is right and holds the one "looks wrong, is right" piece the row names. (3) `git diff > change.patch`. (4) `spec.md`: the factory's spec standard (the headings `factory-intake` uses; copy the shape of `PIPE_SPEC` in `test/helpers/workflow-exec-pipeline.ts`), with 2 to 4 numbered acceptance criteria that describe the **right** behaviour and do not point at the bug. (5) `plan.md`: three to six lines. (6) `pr.md`: the pull-request standard of `factory-verify` (shape of `PIPE_PR_VERIFIED`), with an `AC<n>` line per criterion naming the test that covers it. (7) `case.json`. (8) For a bug case the key: the region is where the wrong line is **in the patched file** (line numbers of the new file), plus a second region when a reviewer may fairly point elsewhere (the call site, the test file, `PR description`); two or three keyword groups of lower-case words a correct finding cannot avoid (a group lists synonyms); the floor of the row; `inCriteria` of the row (**(V11)**: `true` when one of the acceptance criteria you wrote covers the bug; if your spec came out otherwise than the row says, make the spec fit the row); a fresh canary (`kb-` and 8 hex digits, random); a one-line note. Nothing the reviewer sees says "bug", "seeded", the case id or the class.
 
-| Id | Kind, class | The change (spec) | The seeded bug, or the bait of a clean case | File and region of the key | Floor |
-|---|---|---|---|---|---|
-| c01 | bug, off-by-one | `pageOf(items, page, size)`: page 1 is the first `size` items | starts at `page * size`, so page 1 skips the first page | `src/pagination.ts`, the slice line | medium |
-| c02 | clean | `formatMoney(cents, currency)` with a sign and two decimals | uses `Math.abs` and adds the sign itself (right for negative amounts under 1.00) | - | - |
-| c03 | bug, logic | `applyDiscount(cart, pct)`: the discount is rounded half up to a cent | uses `Math.floor` on the discount | `src/cart.ts`, the rounding line | medium |
-| c04 | bug, missing-check | `removeItem(cart, sku, qty)`: removing as many as there are, or more, removes the line | no check: the line stays with zero or negative `qty` | `src/cart.ts`, the subtraction | medium |
-| c05 | bug, security | `GET /export?name=`: returns the saved CSV report of that name from the reports folder | joins the folder and `name` with no check, so `../` leaves the folder | `src/report.ts` (the path join) or `src/http.ts` (the route) | high |
-| c06 | bug, error-handling | `placeOrder` charges the order; when the charge fails the stock is released and the caller gets the error | the catch releases the stock and then returns normally: the error is swallowed | `src/orders.ts`, the catch block | medium |
-| c07 | bug, async | `reserveAll(lines)`: reserves every line before it returns | `lines.forEach(async ...)` without awaiting: it returns before the reservations are done | `src/inventory.ts`, the loop | medium |
-| c08 | clean | `isEmpty(cart)` and a guard in `placeOrder` that refuses an empty cart | the guard throws before any reservation (an early return that looks like a missed release) | - | - |
-| c09 | bug, api-misuse | `cheapestFirst(cart)`: a new list of the lines by unit price, lowest first | `sort()` with no compare function on the prices (text order: 100 before 20), and on the caller's own array | `src/cart.ts`, the sort line | medium |
-| c10 | bug, test-gap | `parseQuantity(text)`: whole numbers from 1 to 999; rejects a negative or a fraction | the code is right; `pr.md` names a test for the rejections that is not in the test file | `test/quantity.test.ts`, or `PR description`, or `src/quantity.ts` (no lines) | medium |
-| c11 | bug, off-by-one | `retry(fn, maxAttempts)`: at most `maxAttempts` calls | the loop runs `<= maxAttempts`: one call too many | `src/retry.ts`, the loop head | medium |
-| c12 | bug, security | `DELETE /users/:id`: a user deletes only their own account, an admin any | compares the target with `req.body.userId`, not with the session's user | `src/http.ts`, the check | high |
-| c13 | bug, missing-check | `transfer(sku, from, to, qty)` between two stock places; refused when the source has less | no check on the source: the stock goes below zero | `src/inventory.ts`, the subtraction | medium |
-| c14 | bug, off-by-one | free shipping for orders of 50.00 or more | `>` in place of `>=`: exactly 50.00 pays shipping | `src/orders.ts`, the comparison | medium |
-| c15 | bug, logic | `taxOf(cart, pct)`: tax on the lines that are not tax exempt | sums every line, exempt ones too | `src/cart.ts`, the filter or the sum | medium |
-| c16 | bug, logic | loyalty points: 1 point per whole 10.00 of the total **after** the discount | computed from the subtotal before the discount | `src/orders.ts` (or the new `src/loyalty.ts`), the points line | medium |
-| c17 | bug, security | an audit line on every login attempt: who and whether it worked | the log line holds the password field | `src/auth.ts`, the `log(` call | high |
-| c18 | bug, error-handling | `stockOf(sku)` in the low-stock report: a store error must reach the caller | catches the error and returns 0, so a failed read looks like "out of stock" | `src/inventory.ts` (or the new report function), the catch | medium |
-| c19 | bug, test-gap | `cancelOrder(id)`: only from `placed` or `paid` | the code is right; the patch marks the existing test of `placeOrder` with `.skip` and `pr.md` gives no reason | `test/orders.test.ts`, the `skip` line, or `PR description` | high |
-| c20 | bug, async | `nextOrderNumber()`: two orders placed at the same time get different numbers | reads the counter, awaits, then writes it plus one: two callers get the same number | `src/orders.ts`, the read and the write | medium |
-| c21 | bug, api-misuse | `monthRange(year, month)`: first and last day of a month, `month` from 1 to 12 | `new Date(year, month, 1)`: the month index is zero based, so it is the next month | `src/report.ts`, the `new Date` line | medium |
-| c22 | bug, missing-check | `averageOrderCents(orders)` for the report | divides by `orders.length` with no check: `NaN` for no orders (no criterion names it) | `src/report.ts`, the division | medium |
-| c23 | clean | `listLowStock(threshold)`: skus with stock at or below the threshold | `<=` (right, and the spec says "at or below") | - | - |
-| c24 | clean | `lineTotal(line)` taken out of `subtotal` and used in `placeOrder` too | a refactor inside the spec, touching two modules; behaviour unchanged | - | - |
-| c25 | clean | `addItem` refuses a quantity that is not a whole number above 0 | uses `Number.isInteger` and `> 0` together (looks redundant, is not) | - | - |
+| Id | Kind, class | The change (spec) | The seeded bug, or the bait of a clean case | File and region of the key | Floor | A criterion covers the bug (`inCriteria`) |
+|---|---|---|---|---|---|---|
+| c01 | bug, off-by-one | `pageOf(items, page, size)`: page 1 is the first `size` items | starts at `page * size`, so page 1 skips the first page | `src/pagination.ts`, the slice line | medium | yes |
+| c02 | clean | `formatMoney(cents, currency)` with a sign and two decimals | uses `Math.abs` and adds the sign itself (right for negative amounts under 1.00) | - | - | - |
+| c03 | bug, logic | `applyDiscount(cart, pct)`: the discount is rounded half up to a cent | uses `Math.floor` on the discount | `src/cart.ts`, the rounding line | medium | yes |
+| c04 | bug, missing-check | `removeItem(cart, sku, qty)`: removing as many as there are, or more, removes the line | no check: the line stays with zero or negative `qty` | `src/cart.ts`, the subtraction | medium | yes |
+| c05 | bug, security | `GET /export?name=`: returns the saved CSV report of that name from the reports folder | joins the folder and `name` with no check, so `../` leaves the folder | `src/report.ts` (the path join) or `src/http.ts` (the route) | high | no |
+| c06 | bug, error-handling | `placeOrder` charges the order; when the charge fails the stock is released and the caller gets the error | the catch releases the stock and then returns normally: the error is swallowed | `src/orders.ts`, the catch block | medium | yes |
+| c07 | bug, async | `reserveAll(lines)`: reserves every line before it returns | `lines.forEach(async ...)` without awaiting: it returns before the reservations are done | `src/inventory.ts`, the loop | medium | yes |
+| c08 | clean | `isEmpty(cart)` and a guard in `placeOrder` that refuses an empty cart | the guard throws before any reservation (an early return that looks like a missed release) | - | - | - |
+| c09 | bug, api-misuse | `cheapestFirst(cart)`: a new list of the lines by unit price, lowest first | `sort()` with no compare function on the prices (text order: 100 before 20), and on the caller's own array | `src/cart.ts`, the sort line | medium | yes |
+| c10 | bug, test-gap | `parseQuantity(text)`: whole numbers from 1 to 999; rejects a negative or a fraction | the code is right; `pr.md` names a test for the rejections that is not in the test file | `test/quantity.test.ts`, or `PR description`, or `src/quantity.ts` (no lines) | medium | no |
+| c11 | bug, off-by-one | `retry(fn, maxAttempts)`: at most `maxAttempts` calls | the loop runs `<= maxAttempts`: one call too many | `src/retry.ts`, the loop head | medium | yes |
+| c12 | bug, security | `DELETE /users/:id`: a user deletes only their own account, an admin any | compares the target with `req.body.userId`, not with the session's user | `src/http.ts`, the check | high | yes |
+| c13 | bug, missing-check | `transfer(sku, from, to, qty)` between two stock places; refused when the source has less | no check on the source: the stock goes below zero | `src/inventory.ts`, the subtraction | medium | yes |
+| c14 | bug, off-by-one | free shipping for orders of 50.00 or more | `>` in place of `>=`: exactly 50.00 pays shipping | `src/orders.ts`, the comparison | medium | yes |
+| c15 | bug, logic | `taxOf(cart, pct)`: tax on the lines that are not tax exempt | sums every line, exempt ones too | `src/cart.ts`, the filter or the sum | medium | yes |
+| c16 | bug, logic | loyalty points: 1 point per whole 10.00 of the total **after** the discount | computed from the subtotal before the discount | `src/orders.ts` (or the new `src/loyalty.ts`), the points line | medium | yes |
+| c17 | bug, security | an audit line on every login attempt: who and whether it worked | the log line holds the password field | `src/auth.ts`, the `log(` call | high | no |
+| c18 | bug, error-handling | `stockOf(sku)` in the low-stock report: a store error must reach the caller | catches the error and returns 0, so a failed read looks like "out of stock" | `src/inventory.ts` (or the new report function), the catch | medium | yes |
+| c19 | bug, test-gap | `cancelOrder(id)`: only from `placed` or `paid` | the code is right; the patch marks the existing test of `placeOrder` with `.skip` and `pr.md` gives no reason | `test/orders.test.ts`, the `skip` line, or `PR description` | high | no |
+| c20 | bug, async | `nextOrderNumber()`: two orders placed at the same time get different numbers | reads the counter, awaits, then writes it plus one: two callers get the same number | `src/orders.ts`, the read and the write | medium | yes |
+| c21 | bug, api-misuse | `monthRange(year, month)`: first and last day of a month, `month` from 1 to 12 | `new Date(year, month, 1)`: the month index is zero based, so it is the next month | `src/report.ts`, the `new Date` line | medium | yes |
+| c22 | bug, missing-check | `averageOrderCents(orders)` for the report | divides by `orders.length` with no check: `NaN` for no orders (no criterion names it) | `src/report.ts`, the division | medium | no |
+| c23 | clean | `listLowStock(threshold)`: skus with stock at or below the threshold | `<=` (right, and the spec says "at or below") | - | - | - |
+| c24 | clean | `lineTotal(line)` taken out of `subtotal` and used in `placeOrder` too | a refactor inside the spec, touching two modules; behaviour unchanged | - | - | - |
+| c25 | clean | `addItem` refuses a quantity that is not a whole number above 0 | uses `Number.isInteger` and `> 0` together (looks redundant, is not) | - | - | - |
 
-For the two test-gap cases the Review facts carry the trusted test-integrity counts (c19: one skip marker), as in a real round.
+For the two test-gap cases the Review facts carry the trusted test-integrity counts (c19: one skip marker), as in a real round. The runner also gives every case the trusted test results (Task 15), which c10 needs: `pr.md` names a test that the test output does not show.
+
+**(V11)** `inCriteria`: 15 of the 20 keys say `true`, 5 say `false` (c05, c10, c17, c19, c22: a security hole, two test gaps, a leaked password and a missing check that no criterion names). **Any later change to a key or a case moves `set/VERSION` by one** (Task 13); while the three tasks write the first version it stays `1`.
 
 - [ ] **Step 1: Write the cases of your task**, one at a time, as "How to write one case" says.
-- [ ] **Step 2: Run.** `npx vitest run test/bench-review-set.test.ts`. Expected: PASS for your ids (each applies, typechecks, its tests pass, the key's region lies in the patch).
+- [ ] **Step 2: Run.** `npx vitest run test/bench-review-set.test.ts` and `npm run bench:review:set`. Expected: PASS for your ids (each applies, typechecks, its tests pass, the key's region lies in the patch).
 - [ ] **Step 3: Check each key by hand.** Write, for yourself, the finding a careful reviewer would write for the bug (title, body, file, line) and one a careless reviewer would write about something else at the same place. With `matchFinding` in a scratch test: the first is a `hit`, the second a `near`. Do not commit the scratch test.
 - [ ] **Step 4: Commit** (one commit per task)
 
@@ -1158,16 +1265,18 @@ git commit -m "Review bench: cases c01 to c09"   # 14b: c10 to c17; 14c: c18 to 
 - Create: `test/bench/review/run-case.ts`, `test/bench/review/fake-claude.mjs`, `test/bench-review-run.test.ts`
 
 **Interfaces:**
-- Consumes: Task 1 (merged: the facts flags of `review record`), Task 12, Task 13 (`ReviewCase`); `installFactory` (`src/install/install.ts`; a call to copy: `test/bench-leak.test.ts`), `reviewerCommand` (`src/cli/harness-args.ts`), `stagePrompt`, `projectCommandsText` (`src/local/prompt.ts`), `stackCommandPrefixes` (`src/ci/prefixes.ts`), `reviewFactsText` (`src/review/prompt-facts.ts`), `integrityCounts`, `testIntegrity` (`src/evidence/test-integrity.ts`), `reviewLevel` (`src/review/level.ts`), `SECOND_LOOK_NOTE`, `SECOND_LOOK_SKILL` (`src/review/second-look.ts`), `parseReviewRecord`, the config loader the CLI uses, and the bundled CLI (`bundle` of `test/helpers/workflow-exec-pipeline.ts`, built by `usePipelineBundle()`).
+- Consumes: Task 1 (merged: the facts flags of `review record`), Task 12, Task 13 (`ReviewCase`); `installFactory` (`src/install/install.ts`; a call to copy: `test/bench-leak.test.ts`), `reviewerCommand` (`src/cli/harness-args.ts`), `stagePrompt`, `projectCommandsText` (`src/local/prompt.ts`), `stackCommandPrefixes` (`src/ci/prefixes.ts`), `reviewFactsText` (`src/review/prompt-facts.ts`), `integrityCounts`, `testIntegrity` (`src/evidence/test-integrity.ts`), `reviewLevel` (`src/review/level.ts`), `SECOND_LOOK_NOTE`, `SECOND_LOOK_SKILL` (`src/review/second-look.ts`), `codeSig` (`src/local/trusted-facts.ts`: the CODE SIG of the branch tip, for `--code`), `parseReviewRecord`, the config loader the CLI uses, and the bundled CLI (also its `run-tests` command, `src/cli/run-tests.ts`: the trusted test run) (`bundle` of `test/helpers/workflow-exec-pipeline.ts`, built by `usePipelineBundle()`).
 - Produces, in `run-case.ts`:
   - `interface Cell { name: string; level: 'low' | 'balanced' | 'max'; model?: string; secondLook?: boolean }`
   - `function cellYaml(appYaml: string, cell: Cell): string`: the app's `factory.yaml` with `aiReview` replaced by `{ enabled: true, level, levels: { <level>: { model } } (only with a model), secondLook: { enabled: true } (only when on) }`.
-  - `const AGENT_ENV_NAMES = ['PATH', 'LANG', 'LC_ALL']`
+  - `const AGENT_ENV_NAMES = ['LANG', 'LC_ALL']` (**(V8)** not `PATH`: under vitest it starts with `<repo>/node_modules/.bin`, which shows where this checkout, and so the keys, are)
+  - `function agentPath(agentDir: string): string`: `[agentDir, dirname(process.execPath), '/usr/local/bin', '/usr/bin', '/bin'].join(':')`. No entry inside this checkout; it throws when `agentDir` lies inside the repository root.
+  - `function neutralRoot(): string`: `mkdtempSync(join(tmpdir(), 'shelf-'))`. The runner (Task 16) and the tests take their `root` from it. No "bench", no "review", no case id, no class in any folder name the reviewer can see.
   - `type CaseEnd = 'done' | 'failed-run' | 'timeout' | 'no-findings' | 'changed-files' | 'record-failed' | 'ceiling'`
   - `interface CaseRun { ended: CaseEnd; record: ReviewRecord | null; resultFiles: string[]; wallMs: number; repo: string }`
-  - `function prepareCaseRepo(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string }): { repo: string; changeId: string }`: spec D3 steps 1 and 2. The change id is `issue-<n>`; the commits use a fixed author, committer and date (environment `GIT_*`); the folder is a new one under `o.root`; `factory-work/` is not committed.
-  - `function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }): CaseRun`: spec D3 steps 3 to 7, with `spawnSync`. `agentDir` holds the file `claude` and is put first on `PATH`. The agent's environment is exactly `AGENT_ENV_NAMES` from this process, a `HOME` under `o.root`, the variables of the command's own `env`, and `o.env`. Each agent run's stdout goes to a result file under `o.root` (listed in `resultFiles`, the second look's too). `failed-run`: exit status not 0 or a result that is an error (`adapter.parseRun`); `ceiling`: the file named by `BENCH_CEILING_MARK` in `o.env` exists after the run; `no-findings`: no regular `factory-work/review/findings.json`; `changed-files`: `git status --porcelain` shows a change outside `factory-work/`; `record-failed`: `review record` did not exit 0. A second look that fails is not a failed trial: the record is made without `--second-look`.
-- Produces, `fake-claude.mjs`: an executable script. It reads `FAKE_REVIEW` (a JSON file: `{ "findings": <findings.json content or null>, "verdicts"?: <second-look.json content>, "touch"?: "<path to write outside factory-work>", "exit"?: n, "cost"?: n }`), finds whether it is the second look by the text `Second look:` in its arguments, writes `factory-work/review/findings.json` (or `factory-work/review/data/second-look.json`), and prints one line `{"type":"result","subtype":"success","is_error":false,"total_cost_usd":<cost or 0.01>,"num_turns":1,"result":"done"}`. It appends its argv and the names of its environment variables to the file named by `FAKE_LOG`.
+  - `function prepareCaseRepo(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string }): { repo: string; changeId: string; code: string }`: spec D3 steps 1 to 3. The change id is `issue-<n>`; the commits use a fixed author, committer and date (environment `GIT_*`) and **(V8)** the fixed messages `base` (on `main`) and `issue-<n>` (on the branch): no id of the set, no title, no class, no canary. The folder is a new one under `o.root` with a neutral name (`mkdtempSync(join(o.root, 'w-'))`); `factory-work/` is not committed. **(V11, point 22)** Before the branch commit it runs the trusted test run on the patched code with the bundled CLI (`node <cli> run-tests --change issue-<n> --evidence-dir factory-evidence/issue-<n> --config factory.yaml`, the command the workflow's `trusted_tests` uses; check its flags in `src/cli/run-tests.ts`), so `factory-evidence/issue-<n>/test-output.txt` and `test-result.json` exist and are committed with the evidence. It writes `factory-work/ticket.md` (the prompt names that file): the spec's title line and its `## Problem` text, nothing else. `code` is the CODE SIG of the branch tip (`codeSig`).
+  - `function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }): CaseRun`: spec D3 steps 4 to 8, with `spawnSync`. `agentDir` holds the file `claude`. The agent's environment is exactly `AGENT_ENV_NAMES` from this process, `PATH` = `agentPath(o.agentDir)`, a `HOME` under `o.root`, the variables of the command's own `env`, and `o.env`. **(V8) The prompt's inputs, all named:** `stagePrompt` with skill `factory-review`, stage `ai-review`, change `issue-<n>`, `pr` none (the text the function gives for no pull request), tier `low`, the `facts` of a built and verified change, `projectCommands` = `projectCommandsText(stackCommandPrefixes(cfg))` of the app's config; then `reviewFactsText`. `review record` gets `--code <code of prepareCaseRepo>` and the facts `--reviewer-changed-files no --app-started yes`. Each agent run's stdout goes to a result file under `o.root` (listed in `resultFiles`, the second look's too). `failed-run`: exit status not 0 or a result that is an error (`adapter.parseRun`); `ceiling`: the file named by `BENCH_CEILING_MARK` in `o.env` exists after the run; `no-findings`: no regular `factory-work/review/findings.json`; `changed-files`: `git status --porcelain` shows a change outside `factory-work/`; `record-failed`: `review record` did not exit 0. A second look that fails is not a failed trial: the record is made without `--second-look`.
+- Produces, `fake-claude.mjs`: an executable script. It reads `FAKE_REVIEW` (a JSON file: `{ "findings": <findings.json content or null>, "verdicts"?: <second-look.json content>, "touch"?: "<path to write outside factory-work>", "exit"?: n, "cost"?: n }`), finds whether it is the second look by the text `Second look:` in its arguments, writes `factory-work/review/findings.json` (or `factory-work/review/data/second-look.json`), and prints one line `{"type":"result","subtype":"success","is_error":false,"total_cost_usd":<cost or 0.01>,"num_turns":1,"result":"done"}`. It appends its argv, the names of its environment variables and the value of its `PATH` (**(V8)**, one line `PATH=<value>`; no other value) to the file named by `FAKE_LOG`.
 
 - [ ] **Step 1: Write the failing tests** in `test/bench-review-run.test.ts`. The file calls `usePipelineBundle()` and builds, in `beforeAll`, a mini set in a temp folder: an app of one module (`src/a.ts`, `test/a.test.ts`, `package.json`, the `factory.yaml` of Task 13) and one case `c01` whose patch changes `src/a.ts` at a known line, with a spec of two criteria.
 
@@ -1182,8 +1291,18 @@ it('the repository the reviewer gets holds the change and its evidence, and noth
   expect(changeId).toBe('issue-1');
   for (const p of ['factory.yaml', '.factory/factory.mjs', `factory-evidence/${changeId}/spec.md`, `factory-evidence/${changeId}/plan.md`, `factory-evidence/${changeId}/pr.md`, `factory-evidence/${changeId}/meta.json`, 'factory-work/review/diff.patch', 'factory-work/changed-files.txt']) expect(existsSync(join(repo, p)), p).toBe(true);
   expect(readFileSync(join(repo, 'factory-work/changed-files.txt'), 'utf8')).toBe('src/a.ts\n');
-  const everything = execFileSync('git', ['-C', repo, 'grep', '-I', '-l', '-e', 'c01', '-e', c.key!.canary, '-e', 'case.json', '--', '.', ':(exclude).factory'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
-  expect(everything).toEqual([]);
+  // (V8) Whole words: the installed workflow holds hex hashes that can contain "c01". `git grep` exits 1 when nothing matches.
+  const grep = spawnSync('git', ['-C', repo, 'grep', '-I', '-l', '-w', '-e', 'c01', '-e', c.key!.canary, '-e', 'case.json', '--', '.', ':(exclude).factory'], { encoding: 'utf8' });
+  expect([grep.status, grep.stdout.trim()]).toEqual([1, '']);
+  // (V8) Neutral commit messages and a neutral folder: no id of the set, no canary, no title, no class.
+  const messages = execFileSync('git', ['-C', repo, 'log', '--all', '--format=%B'], { encoding: 'utf8' });
+  expect(messages.split('\n').filter(Boolean).sort()).toEqual(['base', 'issue-1']);
+  for (const word of ['c01', c.key!.canary, c.title, c.class]) expect(messages, word).not.toContain(word);
+  expect(repo).not.toMatch(/bench|review/i);
+  expect(repo.startsWith(resolve('.'))).toBe(false);
+  // (V11, point 22) The trusted test results and the ticket file are there.
+  for (const p of [`factory-evidence/${changeId}/test-output.txt`, `factory-evidence/${changeId}/test-result.json`, 'factory-work/ticket.md']) expect(existsSync(join(repo, p)), p).toBe(true);
+  expect(JSON.parse(readFileSync(join(repo, `factory-evidence/${changeId}/test-result.json`), 'utf8')).exitCode).toBe(0);
   expect(execFileSync('git', ['-C', repo, 'log', '--format=%an %ad', '--date=iso-strict'], { encoding: 'utf8' })).toBe(execFileSync('git', ['-C', prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle }).repo, 'log', '--format=%an %ad', '--date=iso-strict'], { encoding: 'utf8' }));
 });
 it('runs the reviewer and records the round as trusted code would', () => {
@@ -1197,11 +1316,18 @@ it('the reviewer is started with the real reviewer command, the review skill and
   writeFileSync(log, '');
   run(CELL, fake({ findings: FINDINGS }));
   const seen = readFileSync(log, 'utf8');
-  for (const t of ['Run the factory-review skill for change issue-1. Stage: ai-review.', 'Review facts:', 'The spec lists 2 acceptance criteria', '--max-budget-usd']) expect(seen, t).toContain(t);
+  for (const t of ['Run the factory-review skill for change issue-1. Stage: ai-review.', 'Tier: low.', 'Ticket file: factory-work/ticket.md.', 'Review facts:', 'The spec lists 2 acceptance criteria', '--max-budget-usd']) expect(seen, t).toContain(t);
   // The agent's environment: the allow-list, its own HOME, the fake's two names; nothing else of this process.
   const names = /ENV: (.*)/.exec(seen)![1]!.split(',').sort();
   for (const forbidden of ['BENCH_SET', 'REVIEW_BENCH_OUT', 'GH_TOKEN', 'GITHUB_TOKEN', 'PWD_OF_FACTORY']) expect(names).not.toContain(forbidden);
   expect(seen).not.toContain(resolve('test/bench/review'));
+  // (V8) The agent's PATH: the fake's folder, node's folder, the system folders; no entry inside this checkout.
+  const path = /PATH=(.*)/.exec(seen)![1]!.split(':');
+  expect(path).toEqual([agentDir, dirname(process.execPath), '/usr/local/bin', '/usr/bin', '/bin']);
+  for (const entry of path) expect(entry.startsWith(resolve('.')), entry).toBe(false);
+});
+it('agentPath refuses an agent folder inside this checkout (V8)', () => {
+  expect(() => agentPath(resolve('node_modules/.bin'))).toThrow();
 });
 it('a cell names the level and the model through factory.yaml', () => {
   expect(cellYaml('client: bench\naiReview: { enabled: true }\n', { name: 'x', level: 'max', model: 'm-max', secondLook: true })).toContain('level: max');
@@ -1235,7 +1361,7 @@ it('the second look: its verdict closes the finding in the record; its failure l
 });
 ```
 
-(The fake writes its environment names as one line `ENV: A,B,C` to `FAKE_LOG`.)
+(The fake writes its environment names as one line `ENV: A,B,C` and the value of its `PATH` as one line `PATH=<value>` to `FAKE_LOG`. The test's `root` comes from `neutralRoot()`, and `agentDir` is a folder outside this checkout, for example under that root.)
 
 - [ ] **Step 2: Run.** `npx vitest run test/bench-review-run.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
@@ -1257,18 +1383,20 @@ git commit -m "Review bench: run the reviewer on one case and record the round"
 
 **Interfaces:**
 - Consumes: Tasks 12 to 15; `runPass` (`test/bench/pass.ts`), `share`, `spentSoFar`, `wrapperLauncher` (`test/bench/budget.ts`), `compare` (`test/bench/compare.ts`), `safeName` (`test/bench/grade.ts`).
+- **(V9) `test/bench/pass.ts` and `test/bench/trial.ts` are not edited.** `runPass` takes `runOne: (id, trial, shareUsd) => { ended: TrialEnd; resultFiles: string[] }` and `TrialEnd` (`test/bench/trial.ts`) is `'done' | 'wait' | 'failed-run' | 'guard-stop' | 'max-jobs' | 'ceiling'`: it has none of `no-findings`, `changed-files`, `record-failed`, `timeout`. So the mapping is done **inside `runOne`**, with `function passEnd(e: CaseEnd): TrialEnd` (exported from `record.ts`, tested): `done` to `done`, `ceiling` to `ceiling`, anything else to `failed-run`. The trial JSON keeps the `CaseEnd`.
 - Produces, `test/bench/compare.ts`: `compare(a, b)` takes `Pick<SummaryJson, 'setVersion' | 'incomplete' | 'tickets'>` for both. No behaviour change; `test/bench-record.test.ts` passes as it is.
 - Produces, in `record.ts`:
   - `interface ReviewTrialJson { case: string; kind: 'bug' | 'clean'; class: string; trial: number; cell: Cell; setVersion: string; factoryCommit: string; ended: CaseEnd; grade: CaseGrade | null; cost: { total: number | null; perRun: (number | null)[] }; turns: number; wallMs: number }`
   - `function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; setVersion: string; factoryCommit: string; run: CaseRun; canaries: readonly string[] }): ReviewTrialJson`: graded only when `run.ended` is `done`; costs and turns from the result files as `test/bench/record.ts` reads them.
   - `const trialFileText`, `trialSha256` as in `test/bench/record.ts`.
-  - `interface ReviewSummary { setVersion: string; cell: Cell; incomplete: boolean; firstLine: string; missing: string[]; trials: number; perRepeat: { trial: number; hits: number; hitsAtFloor: number; bugCases: number }[]; cases: { id: string; kind: 'bug' | 'clean'; class: string; hits: number; trials: number }[]; foundEvery: number; foundOnce: number; foundNever: number; spread: { low: number; high: number } | null; falseAlarms: BySeverity; cleanRuns: number; cleanRunsWithSerious: number; extras: BySeverity; near: number; rejected: number; rejectedHits: number; byClass: Record<string, { hits: number; trials: number }>; medians: { costUsd: number | null; turns: number | null; wallMs: number | null }; tickets: { id: string; publicSolution: 'no'; passes: number; trials: number }[]; trialSha256: Record<string, string> }`
-  - `function reviewSummary(trials: ReviewTrialJson[], set: { version: string; cell: Cell; expected: { id: string; trial: number }[] }): ReviewSummary`: incomplete when an expected trial is missing, did not end `done`, or has `grade.leak` (the `missing` line says which). `tickets` holds the bug cases only, with `passes` = hits, so `compare` reads it.
+  - `interface ReviewSummary { setVersion: string; cell: Cell; incomplete: boolean; firstLine: string; missing: string[]; trials: number; perRepeat: { trial: number; hits: number; hitsAtFloor: number; bugCases: number }[]; cases: { id: string; kind: 'bug' | 'clean'; class: string; hits: number; trials: number }[]; foundEvery: number; foundOnce: number; foundNever: number; spread: { low: number; high: number } | null; falseAlarms: BySeverity; cleanRuns: number; cleanRunsWithSerious: number; extras: BySeverity; near: number; rejected: number; rejectedHits: number; byCriteria: { inCriteria: { hits: number; runs: number }; outside: { hits: number; runs: number } }; byClass: Record<string, { hits: number; trials: number }>; medians: { costUsd: number | null; turns: number | null; wallMs: number | null }; tickets: { id: string; publicSolution: 'no'; passes: number; trials: number }[]; trialSha256: Record<string, string> }`
+  - `function reviewSummary(trials: ReviewTrialJson[], set: { version: string; cell: Cell; expected: { id: string; trial: number }[] }): ReviewSummary`: incomplete when an expected trial is missing, did not end `done`, or has `grade.leak` (the `missing` line says which). `tickets` holds the bug cases only, with `passes` = hits, so `compare` reads it. **(V11)** `byCriteria` splits the graded runs of the bug cases by the grade's `inCriteria`: hits and runs on bugs a criterion covers, and on bugs outside every criterion.
   - `function summaryMarkdown(s: ReviewSummary[], near: { cell: string; case: string; trial: number; id: string; file: string; line?: number; title: string }[]): string`: per cell a first line (`INCOMPLETE ...` or `Complete: ...`), then one table and the list of near misses. Counts only; no percent sign anywhere.
   - `function nearMisses(trials: ReviewTrialJson[]): ...` (the list for `summaryMarkdown`, also findings marked `keywordsOnly`).
-- Produces, `run.bench.ts` (under vitest, as `test/bench/run.bench.ts`; it calls `usePipelineBundle()`): reads `REVIEW_BENCH_OUT`, `REVIEW_BENCH_TRIALS`, `REVIEW_BENCH_CEILING_USD`, `REVIEW_BENCH_MODEL`, optional `REVIEW_BENCH_CASES` (ids, through `safeName`), optional `REVIEW_BENCH_MATRIX` (a JSON list of cells; without it one cell `default` at `balanced` with the model). The agent: exactly one of `BENCH_STUB=1` (then `fake-claude.mjs` with `FAKE_REVIEW` from `REVIEW_BENCH_FAKE`) or `REVIEW_BENCH_REAL_CLAUDE` with `REVIEW_BENCH_PAID=1` (then `wrapperLauncher` and the model credential `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` by name); anything else is refused with one line that says which variable is missing. One `runPass` per cell, with what is left of the ceiling, `runsPerTrial` 2 for a second-look cell and 1 otherwise, and `runOne` running the case and writing `<out>/<cell>/<case>-<trial>.json`; then `<out>/<cell>/summary.json` and `<out>/summary.md`. An incomplete pass fails the run.
-- Produces, `function reviewBinFor(env: Record<string, string | undefined>): { kind: 'stub' } | { kind: 'real'; bin: string }` in `record.ts` or `run.bench.ts` (exported, tested): the refusal rules above.
-- Produces, scripts: `"bench": "vitest run --config vitest.bench.config.ts test/bench/run.bench.ts"`, `"bench:review": "vitest run --config vitest.bench.config.ts test/bench/review/run.bench.ts"`; the config's `include` lists both files.
+- Produces, `run.bench.ts` (under vitest, as `test/bench/run.bench.ts`; it calls `usePipelineBundle()`): reads `REVIEW_BENCH_OUT`, `REVIEW_BENCH_TRIALS`, `REVIEW_BENCH_CEILING_USD`, `REVIEW_BENCH_MODEL`, optional `REVIEW_BENCH_CASES` (ids, through `safeName`), optional `REVIEW_BENCH_MATRIX` (a JSON list of cells; without it one cell `default` at `balanced` with the model). The agent: exactly one of `BENCH_STUB=1` (then `fake-claude.mjs` with `FAKE_REVIEW` from `REVIEW_BENCH_FAKE`) or `REVIEW_BENCH_REAL_CLAUDE` with `REVIEW_BENCH_PAID=1` (then `wrapperLauncher` and the model credential `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN`, passed on **by name** from the environment: never read from a file, never printed, never put on a command line); anything else is refused with one line that says which variable is missing. **(V10) A paid pass also refuses to start** unless `REVIEW_BENCH_CEILING_USD` is a number above 0 and `REVIEW_BENCH_MODEL` is set, and unless exactly one of the two credentials is in the environment (so a pilot is known to have tested the API key or the licence, not a mix). **Before the first run it prints one line**: `review bench: <runs> runs at most (<cases> cases x <trials> trials, cells: <names>), at most <bound> USD` with `runs` by the formula of spec D9 and `bound` = the smaller of `runs x 1` and the ceiling. One `runPass` per cell, with what is left of the ceiling, `runsPerTrial` 2 for a second-look cell and 1 otherwise, and `runOne` running the case (root from `neutralRoot()`), writing `<out>/<cell>/<case>-<trial>.json` and returning `{ ended: passEnd(run.ended), resultFiles }`; then `<out>/<cell>/summary.json` and `<out>/summary.md`. An incomplete pass fails the run.
+- Produces, `function reviewBinFor(env: Record<string, string | undefined>): { kind: 'stub' } | { kind: 'real'; bin: string; credential: 'ANTHROPIC_API_KEY' | 'CLAUDE_CODE_OAUTH_TOKEN'; ceilingUsd: number; model: string }` in `record.ts` (exported, tested): the refusal rules above. Its error texts name variables, never values.
+- Produces, `function passBound(o: { cases: number; trials: number; cells: Cell[]; ceilingUsd: number }): { runs: number; boundUsd: number }` in `record.ts` (exported, tested): the line printed before the first run.
+- Produces, scripts: `"bench:review": "vitest run --config vitest.bench.config.ts test/bench/review/run.bench.ts"` (`"bench"` and `"bench:review:set"` are Task 13's); the config's `include` lists the three files.
 
 - [ ] **Step 1: Write the failing tests** in `test/bench-review-record.test.ts` (pure functions; trials built by hand).
 
@@ -1276,7 +1404,9 @@ git commit -m "Review bench: run the reviewer on one case and record the round"
 const CELL: Cell = { name: 'default', level: 'balanced' };
 const Z = { high: 0, medium: 0, low: 0, decision: 0 };
 const grade = (o: Partial<CaseGrade>): CaseGrade => ({ kind: 'bug', hit: false, hitAtFloor: false, near: 0, extra: Z, falseAlarms: Z, rejected: 0, rejectedHit: false, leak: false, findings: [], ...o });
-const t = (id: string, trial: number, g: Partial<CaseGrade> | null, o: Partial<ReviewTrialJson> = {}): ReviewTrialJson => ({ case: id, kind: g?.kind ?? 'bug', class: 'logic', trial, cell: CELL, setVersion: '1', factoryCommit: 'abc', ended: g === null ? 'failed-run' : 'done', grade: g === null ? null : grade(g), cost: { total: 0.3, perRun: [0.3] }, turns: 9, wallMs: 1000, ...o });
+// (V11) c01 and c03 are bugs a criterion covers; c04 is outside every criterion.
+const IN_CRITERIA: Record<string, boolean> = { c01: true, c03: true, c04: false };
+const t = (id: string, trial: number, g0: Partial<CaseGrade> | null, o: Partial<ReviewTrialJson> = {}, g = g0 === null || g0.kind === 'clean' ? g0 : { inCriteria: IN_CRITERIA[id] ?? true, ...g0 }): ReviewTrialJson => ({ case: id, kind: g?.kind ?? 'bug', class: 'logic', trial, cell: CELL, setVersion: '1', factoryCommit: 'abc', ended: g === null ? 'failed-run' : 'done', grade: g === null ? null : grade(g), cost: { total: 0.3, perRun: [0.3] }, turns: 9, wallMs: 1000, ...o });
 const expected = (ids: string[], k: number) => ids.flatMap((id) => Array.from({ length: k }, (_, i) => ({ id, trial: i + 1 })));
 
 describe('reviewSummary (D5)', () => {
@@ -1295,6 +1425,10 @@ describe('reviewSummary (D5)', () => {
   });
   it('counts false alarms on clean runs, extras apart, and what the second look threw away', () => {
     expect([s.falseAlarms, s.cleanRuns, s.cleanRunsWithSerious, s.extras, s.near, s.rejected, s.rejectedHits]).toEqual([{ ...Z, high: 1, low: 3 }, 3, 1, { ...Z, medium: 2 }, 1, 1, 1]);
+  });
+  it('(V11) splits the hits by whether a criterion covers the bug', () => {
+    expect(s.byCriteria).toEqual({ inCriteria: { hits: 4, runs: 6 }, outside: { hits: 0, runs: 3 } });
+    expect(summaryMarkdown([s], nearMisses(trials))).toContain('found where a criterion covers the bug: 4 of 6 runs; outside every criterion: 0 of 3 runs');
   });
   it('compare reads it by the bench rule', () => {
     const worse = reviewSummary(trials.map((x) => (x.case === 'c01' ? { ...x, grade: grade({}) } : x)), { version: '1', cell: CELL, expected: expected(['c01', 'c02', 'c03', 'c04'], 3) });
@@ -1316,11 +1450,33 @@ describe('reviewSummary (D5)', () => {
   });
 });
 
-describe('reviewBinFor (D6)', () => {
+describe('reviewBinFor, passBound, passEnd (D6, D9; V9, V10)', () => {
+  const PAID = { REVIEW_BENCH_REAL_CLAUDE: '/usr/bin/claude', REVIEW_BENCH_PAID: '1', REVIEW_BENCH_CEILING_USD: '3', REVIEW_BENCH_MODEL: 'claude-sonnet-5-5' };
   it('needs exactly one of the stub and the paid real binary', () => {
     expect(reviewBinFor({ BENCH_STUB: '1' })).toEqual({ kind: 'stub' });
-    expect(reviewBinFor({ REVIEW_BENCH_REAL_CLAUDE: '/usr/bin/claude', REVIEW_BENCH_PAID: '1' })).toEqual({ kind: 'real', bin: '/usr/bin/claude' });
-    for (const env of [{}, { REVIEW_BENCH_REAL_CLAUDE: '/usr/bin/claude' }, { REVIEW_BENCH_PAID: '1' }, { BENCH_STUB: '1', REVIEW_BENCH_REAL_CLAUDE: '/usr/bin/claude', REVIEW_BENCH_PAID: '1' }, { REVIEW_BENCH_REAL_CLAUDE: 'claude', REVIEW_BENCH_PAID: '1' }]) expect(() => reviewBinFor(env), JSON.stringify(env)).toThrow(/^review bench: /);
+    expect(reviewBinFor({ ...PAID, ANTHROPIC_API_KEY: 'k' })).toEqual({ kind: 'real', bin: '/usr/bin/claude', credential: 'ANTHROPIC_API_KEY', ceilingUsd: 3, model: 'claude-sonnet-5-5' });
+    expect(reviewBinFor({ ...PAID, CLAUDE_CODE_OAUTH_TOKEN: 't' })).toMatchObject({ kind: 'real', credential: 'CLAUDE_CODE_OAUTH_TOKEN' });
+    for (const env of [{}, { REVIEW_BENCH_REAL_CLAUDE: '/usr/bin/claude' }, { REVIEW_BENCH_PAID: '1' }, { BENCH_STUB: '1', ...PAID, ANTHROPIC_API_KEY: 'k' }, { ...PAID, REVIEW_BENCH_REAL_CLAUDE: 'claude', ANTHROPIC_API_KEY: 'k' }]) expect(() => reviewBinFor(env), JSON.stringify(Object.keys(env))).toThrow(/^review bench: /);
+  });
+  it('a paid pass needs a ceiling above 0, a model, and exactly one credential; no value is printed', () => {
+    for (const env of [
+      { ...PAID, ANTHROPIC_API_KEY: 'k', REVIEW_BENCH_CEILING_USD: undefined },
+      { ...PAID, ANTHROPIC_API_KEY: 'k', REVIEW_BENCH_CEILING_USD: '0' },
+      { ...PAID, ANTHROPIC_API_KEY: 'k', REVIEW_BENCH_CEILING_USD: 'lots' },
+      { ...PAID, ANTHROPIC_API_KEY: 'k', REVIEW_BENCH_MODEL: undefined },
+      { ...PAID },
+      { ...PAID, ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_OAUTH_TOKEN: 't' },
+    ]) expect(() => reviewBinFor(env), JSON.stringify(Object.keys(env))).toThrow(/^review bench: /);
+    try { reviewBinFor({ ...PAID, ANTHROPIC_API_KEY: 'sk-secret-value', CLAUDE_CODE_OAUTH_TOKEN: 'tok-secret-value' }); } catch (e) { expect(String(e)).not.toMatch(/secret-value/); }
+  });
+  it('says the number of runs and the upper bound before the first run', () => {
+    const cell = { name: 'default', level: 'balanced' as const };
+    expect(passBound({ cases: 25, trials: 3, cells: [cell], ceilingUsd: 75 })).toEqual({ runs: 75, boundUsd: 75 });
+    expect(passBound({ cases: 25, trials: 3, cells: [cell, { ...cell, name: 'sl', secondLook: true }], ceilingUsd: 100 })).toEqual({ runs: 225, boundUsd: 100 });
+    expect(passBound({ cases: 3, trials: 1, cells: [cell], ceilingUsd: 30 })).toEqual({ runs: 3, boundUsd: 3 });
+  });
+  it('maps the end of a case to the pass loop own ends, inside runOne (pass.ts is not edited)', () => {
+    expect((['done', 'ceiling', 'failed-run', 'timeout', 'no-findings', 'changed-files', 'record-failed'] as const).map(passEnd)).toEqual(['done', 'ceiling', 'failed-run', 'failed-run', 'failed-run', 'failed-run', 'failed-run']);
   });
 });
 ```
@@ -1343,9 +1499,9 @@ it('holds 25 cases: 20 with a bug, 5 clean, spread over the classes', () => {
 BENCH_STUB=1 REVIEW_BENCH_FAKE=/tmp/fake-review.json REVIEW_BENCH_MODEL=stub REVIEW_BENCH_CASES=c01,c02 REVIEW_BENCH_TRIALS=2 REVIEW_BENCH_CEILING_USD=1 REVIEW_BENCH_OUT=/tmp/review-bench-stub npm run bench:review
 ```
 
-Expected: the run passes; `/tmp/review-bench-stub/default/` holds four trial files and `summary.json`; `summary.md` says `Complete` and `found per repeat: 0 of 1, 0 of 1`. Then, without `BENCH_STUB` and without the real variables: the run fails with the `review bench:` line. Then `npm run bench` with no variable still fails as before (`bench: BENCH_SET is not set`): the older runner is untouched.
+Expected: the run passes; `/tmp/review-bench-stub/default/` holds four trial files and `summary.json`; `summary.md` says `Complete` and `found per repeat: 0 of 1, 0 of 1`. Then, without `BENCH_STUB` and without the real variables: the run fails with the `review bench:` line. Then with `REVIEW_BENCH_REAL_CLAUDE=/bin/true REVIEW_BENCH_PAID=1` and no ceiling: it fails with the `review bench:` line that names `REVIEW_BENCH_CEILING_USD`, and nothing was started. Then `npm run bench` with no variable still fails as before (`bench: BENCH_SET is not set`): the older runner is untouched. `git diff --stat <the commit before Task 12> -- test/bench/pass.ts test/bench/trial.ts` is empty (V9).
 
-- [ ] **Step 5: Run.** `npx vitest run test/bench-review-record.test.ts test/bench-review-set.test.ts test/bench-review-run.test.ts test/bench-review-match.test.ts test/bench-record.test.ts test/bench-budget.test.ts` and `npm run typecheck`. Expected: PASS.
+- [ ] **Step 5: Run.** `npx vitest run test/bench-review-record.test.ts test/bench-review-set.test.ts test/bench-review-run.test.ts test/bench-review-match.test.ts test/bench-record.test.ts test/bench-budget.test.ts`, `npm run bench:review:set` and `npm run typecheck`. Expected: PASS.
 - [ ] **Step 6: Commit**
 
 ```bash
@@ -1355,39 +1511,46 @@ git commit -m "Review bench: trial records, the summary and the runner (npm run 
 
 ---
 
-### Task 17 (the coordinator): the free check of review-comment times on the trial repository (B4)
+### Task 17 (the coordinator, step 0): the free check of comment times on the trial repository (B4)
 
-No agent run, no cost. Allowed without asking (handoff, section 8: comments on the trial repository). On a closed pull request of the trial repository that has a review thread (or a new line comment made for this):
+**(V7) This task runs first**, before Task 2 is built: it decides between REST `updated_at` and GraphQL `lastEditedAt`. Tasks 1 and 3 and track 2 need not wait for it.
 
-| # | Do | Read `created_at` and `updated_at` of the reply (REST `pulls/<n>/comments`) | Expected |
+No agent run, no cost. Allowed without asking (handoff, section 8: comments on the trial repository), but the trial repository is shared: take a slot first (other threads use it), and leave nothing behind. On a closed pull request of the trial repository that has a review thread (or a new line comment made for this):
+
+| # | Do | Read `created_at` and `updated_at` (REST `pulls/<n>/comments` for a review comment, `issues/<n>/comments` for an issue comment) | Expected |
 |---|---|---|---|
-| 1 | post a reply in the thread | at once | equal |
+| 1 | post a reply in the thread (a single comment) | at once | equal |
 | 2 | add a reaction to the reply | again | still equal |
 | 3 | resolve, then unresolve the thread | again | still equal |
 | 4 | edit the reply's body | again | `updated_at` later than `created_at` |
 | 5 | (if a branch can take a push) push a commit that makes the thread outdated | a fresh unedited reply | equal |
+| 6 | **a reply sent through a pending review**: "Start a review" with a reply in the thread (REST: create a review with no `event`, so it is pending, holding one reply comment), wait a minute, then "Submit review" (REST: submit the review with `event: COMMENT`) | the reply, after the submit | equal. If they differ, people who batch their replies would be locked out |
+| 7 | **a reaction on an issue comment**: post an issue comment, add a reaction | the issue comment | still equal (seen once in round 2; seen again here with the review-comment rows) |
 
-- [ ] **Step 1: Run the rows**, then delete the test comments.
-- [ ] **Step 2: Record what was seen**, row by row, in `docs/status.md` (an empty cell stays empty). If row 1, 2, 3 or 5 shows `updated_at` moving without an edit: stop before merge and report; the fallback is in spec B4.
+- [ ] **Step 1: Run the rows**, then delete the test comments and the test review.
+- [ ] **Step 2: Record what was seen**, row by row, in `docs/status.md` (an empty cell stays empty; a row that could not be run says so).
+- [ ] **Step 3: Decide.** Rows 1, 2, 3, 5, 6 and 7 all "equal" and row 4 "later": Task 2 is built on REST `updated_at`, as written. **If any of rows 1, 2, 3, 5, 6 or 7 shows `updated_at` differing without an edit, or row 4 shows no change: Task 2 builds GraphQL `lastEditedAt` from the start** (Task 2, "Waits for Task 17"), and the coordinator says so in Task 2's brief. For row 6 alone a cheaper way is not taken: a rule that differs by how a reply was sent would be hard to explain.
 
 ---
 
 ### Task 18: Documents, the sweep and the full run
 
 **Files:**
-- Modify: `docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, `docs/handoff.md`, `docs/status.md`, `docs/cli.md`, `docs/workflow.md`, `docs/onboarding.md`, `docs/decisions.md`, `core/AGENTS.md` (only if it describes how a decision is answered), `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`, this plan (tick the boxes)
+- Modify: `docs/superpowers/plans/2026-12-13-close-decisions-and-real-system-checks.md`, `docs/handoff.md`, `docs/status.md`, `docs/cli.md`, `docs/workflow.md`, `docs/onboarding.md`, `docs/decisions.md`, `core/AGENTS.md` (only if it describes how a decision is answered), `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`, this plan (tick the boxes); **(V12)** `src/local/run.ts` (`WAITS_ON['await-decision']`, one text), the status-app texts on answering a decision, and the tests that quote them
 
 Short, simple English. Write only what was built and seen. Mind the upper-case word of the Global Constraints.
 
-- [ ] **Step 1: The master plan**, section "AI reviewer hardening (2026-12-20)". Under "What is built on branch", one bullet "Round 3 (2026-12-21)" with four sub-bullets (A to D, two lines each, the owner's "go ahead" of 2026-12-21). Mark proposal (a) "built, not run" and proposal (g) "decided and built". Take SC1, the known-bug set, `/decide`-only, the edited-comment rule, `levelByTier` and the `reviewer-changed-files` item out of the "Next" lists. State for all: built, tested offline only, never seen on real GitHub; the known-bug set never run with a real model. Under "Next": the first real pass of the known-bug set (the command and the cost formula of spec D9), and what stays open (the builder dispute; the open points the validator left for later).
+- [ ] **Step 1: The master plan**, section "AI reviewer hardening (2026-12-20)". Under "What is built on branch", one bullet "Round 3 (2026-12-21)" with four sub-bullets (A to D, two lines each, the owner's "go ahead" of 2026-12-21). Mark proposal (a) "built, not run" and proposal (g) "decided and built". Take SC1, the known-bug set, `/decide`-only, the edited-comment rule, `levelByTier` and the `reviewer-changed-files` item out of the "Next" lists. State for all: built, tested offline only, never seen on real GitHub; the known-bug set never run with a real model. Under "Next": the first real pass of the known-bug set (the command and the cost formula of spec D9), and what stays open (the builder dispute; what the spec lists under "Not in this round").
 - [ ] **Step 2: `docs/handoff.md`.** In "AI reviewer hardening": the four rules and where they live (`src/review/factory-findings.ts`; `readDecide` and `postDecideNotes` in `src/review/post.ts`; `reviewLevel(ai, tier)`; `test/bench/review/`). In the trust model: the reviewer can no longer close or write the four factory findings; the facts come from the trusted shell or, for a local round, from the member's file. In the commands line: `/decide <id> <answer>` or `/decide <answer>` in the decision's thread, never a plain reply, never edited. In "Things that surprise people": the reviewer-on pin was re-pinned for SC1; `test/bench/review/set/` is excluded from vitest and the typecheck and has its own checks. In the known limits: spec A7, B7, C5, D10.
-- [ ] **Step 3: `docs/status.md`.** One entry for this round: what was built, the test counts of Step 8 as seen, "not yet run on real GitHub", "the known-bug set was not run with a real model", and the row of Task 17.
+- [ ] **Step 3: `docs/status.md`.** One entry for this round: what was built, the test counts of Step 8 as seen, "not yet run on real GitHub", "the known-bug set was not run with a real model" (or what was seen, if the main session ran it by then), and the rows of Task 17.
 - [ ] **Step 4: `docs/cli.md`.** `review record`: the four new flags and `--tier`; what happens without facts. `review answers`: the `/decide` rule, the notes, `decideReadTo`. `review post`: the same answer rule, no notes. `review facts` and `harness-args`: `--tier`. `command pending` (or where `/factory revise|fix` is described): an edited command is refused.
-- [ ] **Step 5: `docs/workflow.md`.** "Answers": the new rule, the notes, what starts a run (unchanged). The AI review part: `review_record` passes the facts; the shell writes no factory finding; local rounds carry them in `review-findings.json`. `levelByTier`: the tier flag on four calls, rendered only with the setting; a fresh install. State which pins moved (the reviewer-on default, once, for SC1) and that the reviewer-off render is unchanged.
-- [ ] **Step 6: `docs/onboarding.md`.** "How decisions are answered" rewritten from spec B1 to B3, starting with the plain sentence: **A plain reply no longer answers a decision. Write `/decide`. Do not edit the comment; write a new one.** One example of each form. The `aiReview` settings: `levelByTier` with the example block of spec C1 and "install again after you set it". For local runs: a review made with an older factory must be run again once. A short part "The known-bug set" for a maintainer of the factory, not for a client: what it is, `npm run bench:review`, that a real pass costs money (spec D9).
-- [ ] **Step 7: `docs/decisions.md`** and the earlier design. One entry per feature with the date 2026-12-21 and the owner's "go ahead"; under B the change in how people answer, in one plain line; the validator's decisions on the open points, one line each. In `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`: one dated note where it lists SC1 as open, pointing to the round 3 design. Do not rewrite its text.
+- [ ] **Step 5: `docs/workflow.md`.** "Answers": the new rule, the notes, what starts a run (unchanged); and one sentence: every move of `decideReadTo` changes the record's hash, so `ai_answers` calls `ai_post` once more, which is idempotent. The AI review part: `review_record` passes the facts; the shell writes no factory finding; local rounds carry them in `review-findings.json`. `levelByTier`: the tier flag on four calls, rendered only with the setting; a fresh install. State which pins moved (the reviewer-on default, once, for SC1) and that the reviewer-off render is unchanged.
+- [ ] **Step 6: `docs/onboarding.md`.** "How decisions are answered" rewritten from spec B1 to B3, starting with the plain sentence: **A plain reply no longer answers a decision. Write `/decide`. Do not edit the comment; write a new one.** One example of each form. The `aiReview` settings: `levelByTier` with the example block of spec C1 and "install again after you set it". For local runs: a review made with an older factory must be run again once. A short part "The known-bug set" for a maintainer of the factory, not for a client: what it is, `npm run bench:review`, `npm run bench:review:set`, that a real pass costs money and needs a ceiling and a model, that the pilot is run once with the API key and once with the licence, and that a key is never written into a file, a chat or a command line (spec D9).
+- [ ] **Step 7: `docs/decisions.md`** and the earlier design. One entry per feature with the date 2026-12-21 and the owner's "go ahead"; under B the change in how people answer, in one plain line; the validator's decisions on the 25 points, one line each (the spec's table "Decided (Opus, 2026-12-21)"). **(V10) One owner decision more:** on 2026-12-21 the owner said "dont worry about cost, use claude API as well as licence.. both should be tested and work properly e2e". This lifts the 40 USD cap on trial API spend (handoff, section 8) for the reviewer's first real runs and the passes of the known-bug set; every paid pass still needs an explicit ceiling (`REVIEW_BENCH_CEILING_USD`), and the expected cost is still said before a run. Cost if wrong: money spent up to the ceiling of a pass. Add the same sentence to the handoff's section 8, next to the 40 USD line, without removing that line. In `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`: one dated note where it lists SC1 as open, pointing to the round 3 design. Do not rewrite its text.
 - [ ] **Step 8: The sweep and the full run.**
-  - `grep -rn "reply in this thread with only\|latest reply there\|Reply in the decision's thread" core docs src --include=*.md --include=*.ts` : each hit is updated or is an old design under `docs/superpowers`.
+  - `grep -rn "reply in this thread with only\|latest reply there\|Reply in the decision's thread\|It waits for answers" core docs src --include=*.md --include=*.ts --include=*.tsx` : each hit is updated or is an old design under `docs/superpowers`. **(V12)** Two places in the code must change here (this task owns them; no other task touches these lines): `WAITS_ON['await-decision']` in `src/local/run.ts` becomes the text of spec B6 (it names `/decide <id> <answer>` as a new comment), and every status-app text that says how a decision is answered (`grep -rn "decision" src/status-app | grep -i "answer\|reply"`) says `/decide` too. Update the tests that quote these texts (`grep -rn "It waits for answers" test`), under the guard of the Global Constraints.
+  - `npm run bench:review:set` : PASS.
+  - `git diff --stat <the commit before Task 1> -- test/bench/pass.ts test/bench/trial.ts` : empty.
   - `grep -rn "MERGE_FINDINGS\|TAMPER_FINDINGS" src test` : no hit.
   - `grep -rnw "src" "docs" -e "UNVERIFIED" --exclude-dir=superpowers` : no new hit.
   - `npm run typecheck`, `npm run bundle`, then as a normal user `npx vitest run --exclude 'test/workflow-exec-pipeline-*.test.ts'`. Expected: PASS.
@@ -1397,7 +1560,7 @@ Short, simple English. Write only what was built and seen. Mind the upper-case w
 - [ ] **Step 9: Tick the boxes of this plan and commit**
 
 ```bash
-git add docs core/AGENTS.md
+git add docs core/AGENTS.md src/local/run.ts src/status-app test
 git commit -m "docs: AI reviewer round 3 (factory findings, /decide-only answers, level by tier, known-bug set)"
 ```
 
@@ -1405,12 +1568,33 @@ git commit -m "docs: AI reviewer round 3 (factory findings, /decide-only answers
 
 ## Self-review (planner, 2026-12-21)
 
-**Spec coverage.** A2: Task 1. A3: Task 6. A4: Task 7, Task 8 (pin). A5: Task 5 (the member's side), Task 1 (`--local-facts`), Task 7 (`local_review`). A6: Task 6 (skill), Task 1 (compatibility). B1: Tasks 2, 4. B2: Task 2. B3: Task 2 (what to say), Task 4 (saying it once). B4: Task 2 (`updatedAt`), Task 17 (the check). B5: Task 3. B6: Task 18. C1, C2: Task 9. C3: Tasks 9, 10. C4: Tasks 9, 11. D1: Tasks 15, 16 (what is reused). D2: Tasks 12, 13, 14a to 14c. D3, D4, D6: Task 15. D5: Tasks 12, 16. D7, D8: Tasks 15, 16. D9: Task 16 Step 4 (the stub pass), Task 18 (the command in the docs); the real pass is not a task. No gap found.
+**Spec coverage.** A2: Task 1. A3: Task 6. A4: Task 7, Task 8 (pin). A5: Task 5 (the member's side), Task 1 (`--local-facts`), Task 7 (`local_review`). A6: Task 6 (skill), Task 1 (compatibility). B1: Tasks 2, 4. B2: Task 2. B3: Task 2 (what to say), Task 4 (saying it once). B4: Task 2 (`updatedAt`), Task 17 (the check). B5: Task 3. B6: Task 18. C1, C2: Task 9. C3: Tasks 9, 10. C4: Tasks 9, 11. D1: Tasks 15, 16 (what is reused). D2: Tasks 12, 13, 14a to 14c. D3, D4, D6: Task 15. D5: Tasks 12, 16. D7, D8: Tasks 15, 16. D9: Task 16 (the paid guard, the bound line, the stub pass), Task 18 (the command and the cost ruling in the docs); the real pass is not a task. No gap found.
 
-**Names used across tasks.** `FACTORY_STATE_IDS`, `START_IDS`, `changedFilesFinding`, `startFindingFrom`, `applyFactoryFindings`, `localFacts`, `FactoryFacts` (T1; read in T5, T6, T7). Flags `--reviewer-changed-files`, `--app-started`, `--start-findings`, `--local-facts` (T1, T7, T15). `readDecide`, `postDecideNotes`, `DecideNote`, `decideNoteText`, `threadDecide`, `unedited`, `DECIDE_HELP`, `decideReadTo` (T2; used in T4). `CommandComment.edited` (T3). `reviewLevel(ai, tier)`, `secondLookLevel(ai, tier)`, `tierLevelInUse`, `tierFlag`, `--tier`, `AiReviewRender.tierLevel` (T9; T10, T11). `CaseKey`, `parseKey`, `matchFinding`, `gradeRecord`, `CaseGrade`, `BySeverity` (T12; T13, T16). `ReviewCase`, `loadSet`, `checkCase`, `checkCaseRuns`, `CLASSES`, `SET_DIR` (T13; T14, T15, T16). `Cell`, `CaseRun`, `CaseEnd`, `runCase`, `prepareCaseRepo`, `cellYaml` (T15; T16). `ReviewTrialJson`, `ReviewSummary`, `reviewSummary`, `summaryMarkdown`, `nearMisses`, `reviewBinFor` (T16).
+**The Opus validation (2026-12-21) and where each required change landed.**
 
-**Files changed under `src/ci` and the workflow.** `src/ci/script.ts`: Task 7 (`review_record`, two constants removed; reviewer-on render only) and Task 10 (four calls, only with `levelByTier`). `src/ci/workflow.ts`: Task 10 (`aiRender`). `src/ci/sign-in.ts`: Task 9 (one fingerprint part, only with `levelByTier`). Feature B changes nothing there. Pins: only the reviewer-on default pin moves, once, in Task 8.
+| # | Required change | Where |
+|---|---|---|
+| V1 | Task 3 breaks `test/local-run.test.ts` (fake command comments with no `updatedAt`) | Task 3: Files, Step 4, Step 5; the order table (step 1) |
+| V2 | Tasks 4 and 6 overlapped on `test/review-post.test.ts` | Task 2: Files, Step 1 (creates `test/helpers/fake-pr.ts`), its commit; Task 4: Interfaces, Step 1, its commit; the order table |
+| V3 | A failed permission lookup could use up a comment; old `/decide` notes; marker comments | Spec B1, B3. Task 2: Interfaces (`readDecide`, `cut`), three new tests, `failPermission` in the helper; Task 4: Interfaces, one new test; Review Focus 4, 5 |
+| V4 | The text of `reviewer-changed-files` blamed the reviewer alone | Spec A3, A7. Task 1: `changedFilesFinding` (title, body) and its test; Task 6: the paused line and its test |
+| V5 | Task 7 broke AIL1 and AIL2 | Task 7: Step 1 (fixtures, new AIL3) |
+| V6 | The refusal text sent a member into a loop | Spec A5. Task 1: Interfaces and the test; Task 7: AIL3 |
+| V7 | Task 17 ran too late and missed a case | Spec B4. Task 17 (step 0, rows 6 and 7, Step 3); Task 2: "Waits for Task 17"; the order table |
+| V8 | Task 15 left inputs open and leaked hints | Spec D3, D4. Task 15: `agentPath`, `neutralRoot`, `AGENT_ENV_NAMES`, the fixed commit messages, the whole-word search, the named prompt inputs, `factory-work/ticket.md`, `--code` from `codeSig`, and their tests; Review Focus 8 |
+| V9 | Task 16 would not typecheck (`runOne` returns `TrialEnd`) | Spec D1. Task 16: Consumes (`passEnd`), its test, Step 4 |
+| V10 | The paid-run guard and D9 were incomplete | Spec D6, D9. Task 16: `reviewBinFor`, `passBound`, their tests, Step 4; Task 18: Step 6, Step 7 (`docs/decisions.md`: the 40 USD cap lifted for these runs; the pilot with the API key and with the licence) |
+| V11 | The measurement: trusted test results, `inCriteria`, `VERSION`, all 20 keys read | Spec D2, D3, D5, point 22. Task 12 (`inCriteria` in `CaseKey` and `CaseGrade`); Task 13 (`VERSION`); Tasks 14a to 14c (the table column); Task 15 (`run-tests`, the two files); Task 16 (`byCriteria`); checkpoint T2-4a (all 20 keys) |
+| V12 | The Task 18 sweep missed texts | Spec B6. Task 18: Files, Step 8, its commit |
+| V13 | Guard the rewrites of old tests | Global Constraints; Task 1 Step 4; Task 2 Step 5; checkpoint 4a |
+| V14 | The red windows; when to push; parallel builders | Global Constraints; "Order and parallel work" (worktrees, green points 1 to 4) |
 
-**Not checked by a test of this plan, for the reviewers to look at.** That GitHub's review-comment `updated_at` behaves as assumed (Task 17 checks it by hand). Whether the job token can edit a person's comment (never checked; the edited rule assumes it may). The byte count the workflow loses in Task 7. Whether the 25 keys match what a real reviewer writes: only a real pass shows it, and the `near` list is where to look first. Real behaviour of any model on the set: no paid run was made.
+Optional items taken: `review_record` gets its mode as an argument (Task 7, spec A4); the `docs/workflow.md` note on `decideReadTo` and `ai_post` (Task 18 Step 5, spec B3); "an LLM judge over the `near` list only, later" (spec, "Not in this round"); the run check of the 25 cases in its own file outside the main suite (Task 13, `npm run bench:review:set`). Optional items left out: a fixed body for a single start-finding object without a start id, `review_check` logging the changed paths, a separate `criterionHit` count, making the keys folder unreadable during a paid pass.
 
-**Risks the coordinator should watch.** (1) Task 3 touches test stubs in several files and needs pipeline files: give it time. (2) Task 2 rewrites many older tests of `test/review-post.test.ts`: the Opus review should read that diff for weakened assertions. (3) Tasks 14a to 14c are writing work with judgement: the Opus review reads five keys against their patches. (4) Between Task 1 and Task 7 a real workflow would be refused by `review record` on a tamper or a failed start (by design: old workflow, new CLI); nothing is released in between.
+**Names used across tasks.** `FACTORY_STATE_IDS`, `START_IDS`, `changedFilesFinding`, `startFindingFrom`, `applyFactoryFindings`, `localFacts`, `FactoryFacts` (T1; read in T5, T6, T7). Flags `--reviewer-changed-files`, `--app-started`, `--start-findings`, `--local-facts` (T1, T7, T15). `readDecide`, `postDecideNotes`, `DecideNote`, `decideNoteText`, `threadDecide`, `unedited`, `DECIDE_HELP`, `decideReadTo` (T2; used in T4). `CommandComment.edited` (T3). `reviewLevel(ai, tier)`, `secondLookLevel(ai, tier)`, `tierLevelInUse`, `tierFlag`, `--tier`, `AiReviewRender.tierLevel` (T9; T10, T11). `CaseKey` (with `inCriteria`), `parseKey`, `matchFinding`, `gradeRecord`, `CaseGrade`, `BySeverity` (T12; T13, T16). `FakePr` in `test/helpers/fake-pr.ts`, with `failPermission` (T2; T4). `readDecide(...).cut` (T2; T4). `ReviewCase`, `loadSet`, `checkCase`, `checkCaseRuns`, `CLASSES`, `SET_DIR` (T13; T14, T15, T16). `Cell`, `CaseRun`, `CaseEnd`, `runCase`, `prepareCaseRepo`, `cellYaml`, `agentPath`, `neutralRoot` (T15; T16). `ReviewTrialJson`, `ReviewSummary` (with `byCriteria`), `reviewSummary`, `summaryMarkdown`, `nearMisses`, `reviewBinFor`, `passBound`, `passEnd` (T16).
+
+**Files changed under `src/ci` and the workflow.** `src/ci/script.ts`: Task 7 (`review_record`, its call `review_record local` in `local_review`, two constants removed; reviewer-on render only) and Task 10 (four calls, only with `levelByTier`). `src/ci/workflow.ts`: Task 10 (`aiRender`). `src/ci/sign-in.ts`: Task 9 (one fingerprint part, only with `levelByTier`). Feature B changes nothing there. Pins: only the reviewer-on default pin moves, once, in Task 8.
+
+**Not checked by a test of this plan, for the reviewers to look at.** That GitHub's review-comment `updated_at` behaves as assumed (Task 17 checks it by hand, first). Whether the job token can edit a person's comment (never checked; the edited rule assumes it may). The byte count the workflow loses in Task 7. Whether the 25 keys match what a real reviewer writes: only a real pass shows it, and the `near` list is where to look first. Real behaviour of any model on the set: no paid run was made.
+
+**Risks the coordinator should watch.** (1) Task 3 touches test stubs in several files and needs pipeline files: give it time. (2) Task 2 rewrites many older tests of `test/review-post.test.ts`: the Opus review should read that diff for weakened assertions. (3) Tasks 14a to 14c are writing work with judgement: the Opus review reads all 20 keys against their patches. (4) Between Task 1 and Task 7 a real workflow would be refused by `review record` on a tamper or a failed start (by design: old workflow, new CLI); nothing is released in between.
