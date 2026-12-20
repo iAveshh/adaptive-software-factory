@@ -10,7 +10,7 @@ import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
-import { factoryConfigSchema, hasCiAgent, JIRA_SECRET, OPENCODE_REMOVED, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
+import { factoryConfigSchema, hasCiAgent, JIRA_SECRET, OPENCODE_REMOVED, REVIEWER_HARNESSES, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
 import { getAdapter, loadCoreBundle } from '../harness/index.js';
 import { checkRegistry, loadRegistry } from '../third-party/registry.js';
 import { FACTORY_VERSION } from '../version.js';
@@ -356,6 +356,11 @@ tiers:
         - "src/payments/**"
 advisor:
   enabled: true
+${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)
+    ? '# The AI reviewer reviews each change after verify (docs/workflow.md, "AI review"); more agent runs per change. false turns it off.'
+    : `# The AI reviewer (docs/workflow.md, "AI review") needs ${REVIEWER_HARNESSES.join(' or ')}; ${harness} cannot run it, so it is off.`}
+aiReview:
+  enabled: ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)}
 telemetry:
   optIn: false
 # Optional Jira: uncomment to require a Jira ticket id on every ticket, spec and pull request.

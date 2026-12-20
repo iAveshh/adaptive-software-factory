@@ -141,7 +141,7 @@ describe('format: the log text', () => {
 });
 
 describe('format: config and fingerprint', () => {
-  const base = { client: 'c', harness: 'claude-code', codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+  const base = { client: 'c', harness: 'claude-code', codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, aiReview: { enabled: false } };
   const mk = (stack: Record<string, unknown>) => factoryConfigSchema.parse({ ...base, stack: { language: 'ts', testCommand: 'npm test', ...stack } });
 
   it('stack.formatCommand is optional, non-empty and one line', () => {

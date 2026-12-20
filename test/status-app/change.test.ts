@@ -69,8 +69,13 @@ const humanRun = runs16.workflow_runs.find((r) => r.id === RUN16)!;
 const runsWith = (patch: Partial<RawRun>) => ({ ...runs16, workflow_runs: [{ ...humanRun, ...patch }] });
 const RUN_OK = runsWith({ conclusion: 'success' });
 
+/**
+ * The recorded factory.yaml, with the AI reviewer off: these cards were recorded without it. (The recording has no
+ * aiReview key and a claude-code agent, so it reads as on since 2026-12-19; see readConfig below.)
+ */
 async function config(patch: (c: FactoryConfig) => FactoryConfig = (c) => c): Promise<FactoryConfig> {
-  return patch(await readConfig(fake(), REPO, 'goshujin'));
+  const c = await readConfig(fake(), REPO, 'goshujin');
+  return patch({ ...c, aiReview: { ...c.aiReview, enabled: false } });
 }
 
 /** PR 16, still open, cut back to the commit `sha`: head moves there, so no evidence file is found at it. */
@@ -573,6 +578,12 @@ describe('readConfig', () => {
     const cfg = await readConfig(c, REPO, 'goshujin');
     expect(c.paths).toEqual([`/repos/${REPO}/contents/factory.yaml?ref=goshujin`]);
     expect(cfg).toMatchObject({ client: 'trial-pastebin', reviewers: ['iAveshh'], deploy: { approval: 'label' } });
+  });
+
+  it('sees the AI reviewer default: on for a claude-code config without the key', async () => {
+    const cfg = await readConfig(fake(), REPO, 'goshujin');
+    expect(cfg.agents.map((a) => a.harness)).toEqual(['claude-code']);
+    expect(cfg.aiReview.enabled).toBe(true);
   });
 
   it('a reply without file content is a config error', async () => {

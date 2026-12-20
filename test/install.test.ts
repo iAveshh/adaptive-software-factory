@@ -520,6 +520,29 @@ describe('installFactory: instruction files are protected', () => {
   });
 });
 
+describe('installFactory: the AI reviewer switch in a new factory.yaml (2026-12-19)', () => {
+  it('claude-code: written on, with a one-line comment; the workflow has the reviewer', async () => {
+    const { validateConfigProblems } = await import('../src/cli/stage.js');
+    const d = repo('ai-on');
+    installFactory(base(d));
+    const text = read(d, 'factory.yaml');
+    expect(text).toMatch(/\n# The AI reviewer reviews each change after verify[^\n]*false turns it off\.\naiReview:\n  enabled: true\n/);
+    expect(parse(text).aiReview).toEqual({ enabled: true });
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.aiReview.enabled).toBe(true);
+    expect(validateConfigProblems(cfg).filter((p) => p.startsWith('aiReview'))).toEqual([]);
+    expect(read(d, '.github/workflows/factory.yml')).toContain('workflow_dispatch');
+  });
+  it('copilot: written off, with a one-line comment saying why', () => {
+    const d = repo('ai-off');
+    installFactory({ ...base(d), harness: 'copilot' });
+    const text = read(d, 'factory.yaml');
+    expect(text).toMatch(/\n# The AI reviewer \(docs\/workflow\.md, "AI review"\) needs claude-code; copilot cannot run it, so it is off\.\naiReview:\n  enabled: false\n/);
+    expect(parse(text).aiReview).toEqual({ enabled: false });
+    expect(read(d, '.github/workflows/factory.yml')).not.toContain('workflow_dispatch');
+  });
+});
+
 describe('installFactory: copilot', () => {
   const cp = (d: string) => ({ ...base(d), harness: 'copilot' as const });
   it('succeeds with an unpinned placeholder that fails validation loudly, and warns', () => {

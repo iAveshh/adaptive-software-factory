@@ -46,7 +46,7 @@ One ticket is one branch (`factory/<change-id>`, for example `factory/issue-12`)
 | 5. Approve plan | person | adds `factory:plan-approved` |
 | 6. Build | agent | writes code and tests; the workflow runs the tests itself |
 | 7. Verify | agent | checks its work; the workflow tests again and records which code was verified |
-| 8. AI review (optional) | reviewer agent | comments on the pull request; the builder fixes; repeats until nothing serious is open and people have answered every decision |
+| 8. AI review (on by default with Claude Code; `aiReview.enabled`) | reviewer agent | comments on the pull request; the builder fixes; repeats until nothing serious is open and people have answered every decision |
 | 9. Review (high risk only) | named person | approves the pull request on GitHub |
 | 10. Approve deploy | person | approves the GitHub environment, or adds `factory:deploy-approved` |
 | 11. Deploy | workflow | deploys the verified code to staging or a sandbox, **before** merge |
@@ -80,7 +80,7 @@ Everything here is merged into `main`.
 | Local runs | the agent on a member's own login, no AI secret in GitHub | `docs/onboarding.md`, "Local runs" |
 | Status app and live board | read-only cards, seen in the Claude Code tab of the desktop app: what is in flight, what waits for whom, waits at each approval, extra agent runs | `docs/status-app.md` |
 | Documentation standard | fixed headings for tickets, specs and pull requests; the factory adds measured facts; optional required Jira id | `docs/onboarding.md`, spec 2026-12-15 |
-| AI reviewer | a read-only reviewer that can also run the app and take screenshots; off by default; Claude Code only | spec 2026-12-16 |
+| AI reviewer | a read-only reviewer that can also run the app and take screenshots; on by default when the harness is Claude Code, off with Copilot (owner, 2026-12-19); Claude Code only | spec 2026-12-16 |
 | Trusted format step | `stack.formatCommand` runs the client's formatter without giving the agent new rights | spec 2026-12-16 |
 | Workflow gaps 1 to 10 | features split over several pull requests, the `/factory` commands, changed tickets, automatic updates from the default branch, flaky-test and baseline records | spec 2026-12-17 |
 | CI agent trial fixes | one queue per change; `pre-deploy` recorded before the approval; retries after a lost connection; newer Playwright; clearer failure comments | top of the plan |
@@ -176,6 +176,7 @@ Do not reopen these without a new reason. Each is recorded with its cost in `doc
 | One queue per change (2026-12-19) | two runs undid each other |
 | Evidence scrubber may hide too much (T11, won't fix) | narrowing it let real credentials through |
 | Lessons parked (2026-12-19) | security risk, no proven need |
+| AI reviewer on by default where the harness can run it (owner, 2026-12-19) | the owner wants every change reviewed; Copilot cannot run it, so it stays off there |
 
 ## 8. Rules for working here
 
@@ -255,6 +256,7 @@ Run as a normal user, not root: as root, 4 file-lock tests fail because root ign
 **Things that surprise people**
 - `test/workflow.test.ts` holds sha256 hashes of the rendered workflow. A change to `src/ci/script.ts`, `src/ci/workflow.ts` or an agent adapter changes them. Check that the difference is only what you meant, then update them.
 - Changing the agent's allow or deny rules also changes pinned command lines in `test/__snapshots__/`.
+- A config without `aiReview.enabled` gets the AI reviewer on when its harnesses are Claude Code. A test about behaviour without the reviewer sets `aiReview: { enabled: false }` itself.
 - A client repository holds its own copy of the factory. After a change, install again there to see it.
 - Wide test runs at the same time on one machine can make time-based tests fail.
 
