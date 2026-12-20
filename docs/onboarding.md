@@ -172,7 +172,7 @@ Then validate: `node .factory/factory.mjs validate-config` (run in the client re
 
 ## Outside services
 
-Today the trusted tests run `stack.testCommand` with a minimal environment and no secret, on GitHub's Ubuntu runner, which has Docker. A test may therefore start its own containers. This is level 1 of the cloud-environments design, done by recipe. A later `environments` section in `factory.yaml` will make the same thing declarative; until it is installed, use these recipes. Nothing here gives the agent a secret. Local stand-ins hold no secret and no credential: their passwords are fixed test values.
+Today the trusted tests run `stack.testCommand` with a minimal environment and no secret, on GitHub's Ubuntu runner, which has Docker. A test may therefore start its own containers. This is level 1 of the cloud-environments design, done by recipe. The `environments` section of `factory.yaml` (next section) makes the same thing declarative; use these recipes where it does not fit. Nothing here gives the agent a secret. Local stand-ins hold no secret and no credential: their passwords are fixed test values.
 
 ### Recipe 1: Testcontainers
 
@@ -231,6 +231,58 @@ The factory's pushes do not start that workflow (prerequisite 5); a person re-tr
 
 - Do not put a real cloud credential in the test command, in a test or in `factory.yaml`.
 - Test passwords such as `postgres` are fixed values with no secret in them; keep it that way.
+
+## Local services (environments)
+
+`environments` in `factory.yaml` names the outside services a client's tests need (a database, a queue, a cloud emulator). The install turns them into GitHub service containers and `FACTORY_<RESOURCE>_<OUTPUT>` variables in the generated workflow; nothing reads a pack when a job runs. It is off by default: without `environments` the workflow is as before. Local stand-ins hold no secret: their passwords and keys are fixed test values that appear in `factory.yaml`, in `factory-packs/` and in the workflow text.
+
+Example: a Postgres for the tests, through the generic `container` pack. The image is pinned by digest, and `thirdParty` has the reviewed entry beside it (the owner is the reviewer; see `docs/third-party.md`, "Images"):
+
+```yaml
+environments:
+  resources:
+    db:
+      local:
+        pack: container@1
+        image: postgres:16.4@sha256:<digest>
+        port: 5432
+        env: { POSTGRES_PASSWORD: postgres }
+        health: pg_isready -U postgres
+        outputs: { url: "postgres://postgres:postgres@localhost:{port}/postgres" }
+thirdParty:
+  - name: image:postgres
+    version: sha256:<digest>
+    license: PostgreSQL
+    reviewedAt: "2026-12-20"
+    source: https://hub.docker.com/_/postgres
+```
+
+The test then reads `FACTORY_DB_URL` (also `FACTORY_DB_HOST` and `FACTORY_DB_PORT`) from its environment. The name is `FACTORY_<RESOURCE>_<OUTPUT>`: upper case, `-` becomes `_`. A resource may not be named like one of the factory's own variables (`ticket`, `state`, `config` and the like); two resources whose variables or host ports would collide are refused with both names.
+
+The packs the factory ships:
+
+| Pack | What it is | Variables, for a resource called `x` |
+| --- | --- | --- |
+| `container@1` | any image you pin (the generic pack) | `FACTORY_X_HOST`, `FACTORY_X_PORT`, and the `outputs` you give |
+| `azurite@1` | Azure Storage (Blob, Queue, Table) | `FACTORY_X_BLOB_URL`, `_QUEUE_URL`, `_TABLE_URL`, `_CONNECTION_STRING` |
+| `localstack@1` | AWS services, LocalStack 4.14.0: the last free Community release (newer releases need an account and a token), so no fixes; Moto through `container` is the alternative | `FACTORY_X_ENDPOINT`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` |
+| `gcp-emulators@1` | Google Cloud Pub/Sub and Firestore emulators, started by a trusted step before any repository code | `FACTORY_X_PUBSUB_HOST`, `_FIRESTORE_HOST`, `_PROJECT` |
+
+Each pack has a README under `core/packs/<id>/` and, once `environments` is set, a copy under `.factory/packs/<id>/`.
+
+A client's own pack lives in `factory-packs/<id>/pack.yaml` (a protected path, like `.factory/`: the agent cannot change it, and the install refuses a folder that does not match its hash). Put its hash in `environments.packs.<id>`; print it with `node .factory/factory.mjs validate-config --pack-hash factory-packs/<id>`. With a client pack in use, run the install with `--owner` so `/factory-packs/` gets a CODEOWNERS rule.
+
+**After any change to `environments`, re-run the install and commit `.github/workflows/factory.yml` together with `factory.yaml`.** The workflow carries a fingerprint of the resources; while `factory.yaml` and the workflow differ, every run stops in its first step with the "installed again with other commands" comment, and no test runs against services that are not there. A catalog pack's image needs no entry in your `thirdParty` (the factory's own `third-party.json` holds it); an image you name yourself does, and `validate-config` says which one is missing.
+
+What it costs, plainly:
+
+- The service containers start in every run job and every deploy job of the factory workflow, spec and plan runs and waiting runs included, because GitHub starts a job's services before its first step. Each image is pulled each time.
+- If an image cannot be pulled, or its health check never passes, the job fails before any step can comment on the pull request. Nothing says why except the Actions log (runbook row E1-5). A start step (`gcp-emulators`) reports `local resource <id> did not start` instead.
+- The deploy job runs the trusted tests again, so it needs the services too.
+
+Local runs: a member's machine has no GitHub service containers. Start the same containers by hand with the `docker run` lines the pack README gives (image, port, environment) and export the variables before `factory run`; the agent's prompt names the variables either way, but they are set only if the member set them.
+
+Checks of this section: `docs/workflow.md`, "Local resources"; rows E1-1 to E1-5 of `acceptance/cloud-local.md`.
 
 ## AI review (optional)
 

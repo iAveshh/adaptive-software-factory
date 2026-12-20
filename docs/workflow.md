@@ -291,8 +291,19 @@ Further residual risks:
 - With bring-your-own-key sign-ins (`openrouter-key` on either harness, `openai-compatible`) `GH_TOKEN` can reach the third-party model provider if the agent prints it: the Copilot CLI does not redact it, and for `claude-code` the factory sets up no redaction.
 - `deploy-gate` runs in `predeploy` only and checks only that a required-reviewers rule exists.
 
+## Local resources
+
+With `environments` in `factory.yaml` the install resolves each resource through its pack and renders the result as static text; no job reads a pack when it runs.
+
+- `services:` on the `run` job and on the `deploy` job (the deploy job runs the trusted tests again before it deploys), one entry per container, keyed `fx-<resource>`. No other job gets them. GitHub starts a job's services before its first step, so they also run for spec, plan and waiting runs, and a failed pull or health check fails the job before it can comment (acceptance row E1-5).
+- The variables `FACTORY_<RESOURCE>_<OUTPUT>` and `FACTORY_ENV_NAMES` (their names, space-separated) are in the `env:` of the harness step (both forms) and of the deploy job's agent and `deploy` steps, step level only. `run-tests` and the AI reviewer's app start forward exactly the listed names, and only well-formed ones whose first segment is not one of the factory's own, to the test and build commands; the tokens stay out. The agent's prompt names the variables (`envNote`).
+- Emulators that need a command (`gcp-emulators`) start in the step `env-start` (run and deploy jobs), after `config` and before `resolve`, so before any repository code. It has no secret and no token; it runs `docker run -d` with every argument quoted, then waits up to 120 seconds for the port. It runs as the runner's user, like the steps around it.
+- A fingerprint of the resources (keys sorted) joins `FACTORY_COMMANDS`, so a changed `factory.yaml` with an old workflow stops in the `config` step with the existing comment.
+- `factory-packs/` is a protected path (layer 3), like `.factory/`. Pack hashes are checked at install; the run-time check comes with the first pack that has scripts.
+
 ## Limits
 
+- Local resources: service containers start in every run and deploy job (also for spec and plan runs) and an image that cannot be pulled fails the job before any comment; LocalStack is pinned to its last free Community release. See "Local resources".
 - Item 5: `feature.md` is a path for one change's agent text (a merged part's spec and pr.md) to reach another change's agent; its header and caps are the control (S7). `FACTORY_TICKET_STOP` and `feature.md` pass through GITHUB_ENV and RUNNER_TEMP like the ticket file: repository code run earlier in the job (the dependency install) could clear the stop or change the file, with the same trust as the agent's own code. The order of the parent's sub-issues is taken as the API returns it (UNVERIFIED that it is the priority order; acceptance row WGC-3).
 - Item 8: nested `.gitattributes` files of the branch can set `merge=union` for its own files; the result is tested and verified again. The install after a merge runs repository code inside the harness step, as the trusted tests do. A merge that brings workflow files needs a person (`gh pr update-branch`), see above.
 - A forged `Factory-Ticket-Sig` line left newest because a job was killed between an agent's push and the persist would need the future signature in advance; the same residual as for `Factory-Verified-Code`.
