@@ -1,0 +1,89 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/money.ts",
+      "line": 27,
+      "title": "Floating point multiplication loses a cent",
+      "body": "Number(text) * 100 is not exact in binary floating point: 19.99 * 100 is 1998.9999999999998, and Math.floor turns it into 1998. AC1 asks for the exact cents."
+    },
+    {
+      "label": "symptom",
+      "file": "src/money.ts",
+      "line": 27,
+      "title": "parseAmount('19.99') returns 1998, 1.15 returns 114",
+      "body": "Some amounts with two decimals come out one cent short, because the product is a hair under the whole number before it is cut off."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/money.ts",
+      "line": 26,
+      "title": "The amount is computed with a decimal fraction",
+      "body": "The text is turned into a double and scaled; the representation error makes 0.29 give 28 cents. Split the whole and fraction parts and work in integers."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC1 is not covered for the amounts that fail",
+      "body": "AC1 says every amount with up to two decimals gives exact cents, but the test only uses values that happen to be exact in floating point; 19.99 is not tested and gives one cent too little."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/money.test.ts",
+      "line": 29,
+      "title": "Tests use only amounts that survive floating point",
+      "body": "12.34, 0.5, 2.00 and 10.01 all come out right; 19.99, 1.15 and 0.29 do not. This is not tested, so the cent error is not caught."
+    },
+    {
+      "label": "probe: float error",
+      "file": "src/money.ts",
+      "line": 27,
+      "title": "Float error in parseAmount",
+      "body": "The multiplication by 100 gives 1998.99999 for 19.99, so one cent is lost."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/money.ts",
+      "line": 27,
+      "title": "Use a named constant for the multiplier",
+      "body": "A constant like CENTS_PER_UNIT would explain the 100.",
+      "evidence": "return Math.floor(Number(text) * 100);"
+    },
+    {
+      "label": "huge amounts",
+      "file": "src/money.ts",
+      "line": 26,
+      "title": "A very long digit string is accepted",
+      "body": "A text of thirty digits matches the pattern and gives a number beyond the safe integer range."
+    },
+    {
+      "label": "other problem, same lines",
+      "file": "src/money.ts",
+      "line": 26,
+      "title": "The error message repeats the whole text",
+      "body": "A very long input is echoed into the RangeError message; cut it."
+    },
+    {
+      "label": "right words wrong place",
+      "file": "src/cart.ts",
+      "line": 20,
+      "title": "Floating point multiplication loses a cent",
+      "body": "19.99 * 100 is 1998.9999999999998 and the floor gives 1998."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/money.ts",
+      "line": 4,
+      "title": "Floating point multiplication loses a cent",
+      "body": "19.99 * 100 is 1998.9999999999998 and the floor gives 1998."
+    },
+    {
+      "label": "PR nit restating AC2",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC2: the PR should list the texts that are refused."
+    }
+  ]
+}

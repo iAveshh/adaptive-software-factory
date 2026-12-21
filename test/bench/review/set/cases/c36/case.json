@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "api-misuse",
+  "title": "Read a price typed as text",
+  "tier": "hard",
+  "hardness": "boundary"
+}
