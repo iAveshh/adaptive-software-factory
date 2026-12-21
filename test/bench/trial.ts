@@ -4,7 +4,8 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hiddenLeftBehind } from './grade.js';
-import { ISSUE, LABELED, pipeline, root, sh } from '../helpers/workflow-exec-pipeline.js';
+import { parse as parseYaml } from 'yaml';
+import { COMMENT, ISSUE, LABELED, pipeline, root, sh } from '../helpers/workflow-exec-pipeline.js';
 
 export type TrialEnd = 'done' | 'wait' | 'failed-run' | 'guard-stop' | 'max-jobs' | 'ceiling';
 
@@ -30,7 +31,7 @@ export interface TrialOptions {
   /** A file put on the path as `claude`. */
   agentBin: string;
   maxJobs: number;
-  /** Which gates the runner approves. 'none' stops at the first one. */
+  /** Which gates the runner approves. 'none' stops at the first one. 'all' also answers the high-tier review gate and the deploy gate. */
   approve: 'all' | 'spec-plan' | 'none';
   /** Extra environment for every job (for example the budget wrapper's variables). Names and values as given. */
   env?: NodeJS.ProcessEnv;
@@ -99,8 +100,16 @@ export function runTrial(o: TrialOptions): TrialRun {
       if (o.approve !== 'all') { stage = 'await-deploy-approval'; ended = 'wait'; break; }
       p.approve('deploy');
       next = { kind: 'deploy', event: LABELED };
+    } else if (stage === 'await-review' && o.approve === 'all') {
+      // A high-tier change waits for a configured reviewer's approving review, then a /factory comment resumes it. The
+      // stub forge gets that reviewer (any login the yaml names) with write access, as a real reviewer would have.
+      const login = ((parseYaml(o.yaml) as { reviewers?: unknown[] } | null)?.reviewers ?? []).find((r): r is string => typeof r === 'string');
+      if (login === undefined) { ended = 'wait'; break; }
+      p.setGh((s) => { (s['perms'] as Record<string, string>)[login] = 'write'; });
+      p.review(login, 'APPROVED');
+      next = { kind: 'run', event: COMMENT };
     } else {
-      // Any other stage (a wait for a decision or a review): the runner never approves those.
+      // Any other stage (a wait for a decision): the runner never approves those.
       ended = 'wait';
     }
   }

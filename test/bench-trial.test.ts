@@ -58,6 +58,17 @@ describe('runTrial (row T1)', { timeout: 600_000 }, () => {
     expect(r.ended).toBe('wait');
     expect(r.stage).toBe('await-deploy-approval');
   });
+  it('a high-tier change: approve all answers the review gate (a reviewer not known to the stub gets write access) and ends done', () => {
+    const r = runTrial({ ...base(), yaml: base().yaml.replace('reviewers: [rev1]', 'reviewers: [replace-with-reviewer-login]'), env: { AGENT_FILE: 'src/auth/login.js' } });
+    expect(r.stage).toBe('done');
+    expect(r.ended).toBe('done');
+    expect(r.refusedGh).toEqual([]);
+  });
+  it('a high-tier change: approve spec-plan still stops at await-review', () => {
+    const r = runTrial({ ...base(), approve: 'spec-plan', env: { AGENT_FILE: 'src/auth/login.js' } });
+    expect(r.ended).toBe('wait');
+    expect(r.stage).toBe('await-review');
+  });
   it('maxJobs 2 ends max-jobs', () => {
     const r = runTrial({ ...base(), maxJobs: 2 });
     expect(r.ended).toBe('max-jobs');
