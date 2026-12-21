@@ -10,6 +10,22 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-10-any-provider-any-harness-design.md` (also binding: `2026-12-09-adaptive-software-factory-design.md`).
 
+## Reminder: bring the factory docs up to date once everything works (added 2026-12-21)
+
+The owner asked for this on 2026-12-21. Do it only when all of the following hold, and not before, so the docs are rewritten once from what was seen:
+
+- every open real-GitHub row is run or written down as not testable (handoff "Not yet seen on real GitHub", `docs/status.md` "Still untested, and why", the rows in `acceptance/*.md`);
+- both paths are proven end to end: the Claude licence (local run and `CLAUDE_CODE_OAUTH_TOKEN`) and the API key (`ANTHROPIC_API_KEY`);
+- billing (API key or licence for factory runs) and the secrets each repository needs are settled with the owner;
+- the open pull requests on the factory repository are merged or closed.
+
+Steps:
+
+- [ ] **Step 1:** Read the code on `main` and the results files in `acceptance/` first; where a doc and the code disagree, the code wins.
+- [ ] **Step 2:** Update each of these to match what was built and seen: `README.md`, `docs/onboarding.md` (including "On Windows" with the steps from the licence run of 2026-12-21), `docs/status.md`, `docs/handoff.md`, `docs/cli.md`, `docs/workflow.md`, the config reference (the `factory.yaml` sections in `docs/onboarding.md`), the cloud and outside-services docs (`docs/onboarding.md` "Outside services" and "Local services", the cloud designs under `docs/superpowers/specs/`), and the AI reviewer docs (`docs/onboarding.md` "AI review", `acceptance/ai-review.md`, `acceptance/review-bench-results.md`).
+- [ ] **Step 3:** Remove or mark as done every "not yet seen", "not built" or "behind" note that is no longer true, and keep a short list of what is still untested and why.
+- [ ] **Step 4:** Have a different agent review the docs against the code, then open one docs pull request; the owner merges.
+
 ## AI reviewer hardening (2026-12-20)
 
 **What was reviewed.** A Fable 5.2 agent audited the AI reviewer's code and ran probes against it (`docs/superpowers/specs/2026-12-20-ai-reviewer-audit.md`); an Opus agent with web research wrote a study of how the industry reviews pull requests with AI (`docs/superpowers/specs/2026-12-20-ai-reviewer-industry-research.md`). The decisions made from them are in the design `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`; the plan is `docs/superpowers/plans/2026-12-20-ai-reviewer-hardening.md`.
