@@ -1,11 +1,10 @@
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { UsageError, config, parse, required } from './context.js';
-import { minimalEnv, readRedactions, runOne } from './run-tests.js';
+import { childEnv, homeFor, readRedactions, runAsFrom, runOne } from './run-tests.js';
 
 const TIMEOUT_MS = 10 * 60 * 1000;
 /** The format command's output goes to the Actions log only; its tail is kept. */
@@ -114,7 +113,9 @@ export async function runFormatCmd(argv: string[]): Promise<number> {
   const v = parse(argv, {
     'tree-file': { type: 'string' }, 'changed-file': { type: 'string' }, 'protected-file': { type: 'string' },
     'keep-out': { type: 'string' }, 'message-out': { type: 'string' }, 'timeout-ms': { type: 'string' }, 'redact-fd': { type: 'string' },
+    as: { type: 'string' }, proxy: { type: 'string' },
   });
+  const as = runAsFrom(v);
   const removed = typeof v['redact-fd'] === 'string' ? readRedactions(v['redact-fd'], 'nothing was formatted') : [];
   const [treeFile, changedFile, protectedFile, keepOut, messageOut] = ['tree-file', 'changed-file', 'protected-file', 'keep-out', 'message-out'].map((n) => required(v, n));
   const cfg = config(v);
@@ -134,12 +135,12 @@ export async function runFormatCmd(argv: string[]): Promise<number> {
     protected: parseZList(readFileSync(protectedFile!, 'utf8')),
   };
   const secrets = [...removed, ...secretValuesFrom(), ...cfg.deploy.secrets.map((n) => process.env[n] ?? '')];
-  const home = mkdtempSync(join(tmpdir(), 'factory-format-'));
+  const h = homeFor(as, 'factory-format-');
   let r: Awaited<ReturnType<typeof runOne>>;
   try {
-    r = await runOne(command, minimalEnv(home), secrets, timeoutMs);
+    r = await runOne(command, childEnv(h.home, as), secrets, timeoutMs, as);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    h.done();
   }
   const output = scrubSecrets(r.output, secrets);
   if (output.trim() !== '') process.stdout.write(`${logLines(output)}\n`);

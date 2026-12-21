@@ -309,6 +309,8 @@ function depsStep(config: FactoryConfig): Step[] {
   const cmd = config.stack.installCommand;
   if (cmd === undefined) return [];
   stackCommandPrefixes(config);
+  // The limit on: the install runs as factory-code through the trusted CLI, which needs the trusted step's env (the prelude is loaded).
+  if (netOn(config)) return [{ id: 'deps', name: 'Install dependencies (as factory-code, no secrets, isolated from later steps)', if: SKIP_GUARD, env: TRUSTED_ENV(), run: depsScript(cmd, true) }];
   return [{ id: 'deps', name: 'Install dependencies (no secrets, isolated from later steps)', if: SKIP_GUARD, run: depsScript(cmd) }];
 }
 

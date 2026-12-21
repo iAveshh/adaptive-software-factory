@@ -879,6 +879,23 @@ trusted_format() {
 `;
 
 /**
+ * TRUSTED_FORMAT with the network limit on (plan Task 12): the formatter runs as factory-code, the way the trusted tests do
+ * (net_begin sets NET_ARGS and the list, hands the tree over and checks; net_end takes it back). Only a render with the
+ * limit on has this text; the one above is unchanged.
+ */
+const trustedFormat = (net: boolean): string => {
+  if (!net) return TRUSTED_FORMAT;
+  const snap = '  rf_snap\n  # As trusted_tests: the values removed from its environment reach run-format on fd 3, to be masked in its output.\n';
+  const call = 'tcli run-format --config "$FACTORY_CONFIG" --tree-file "$d/tree"';
+  const tail = ' --redact-fd 3 3<&0 < /dev/null ) || rc=1\n  tools_dirty\n';
+  for (const x of [snap, call, tail]) if (TRUSTED_FORMAT.split(x).length !== 2) throw new Error(`trusted_format changed: ${JSON.stringify(x)} is not there exactly once`);
+  return TRUSTED_FORMAT
+    .replace(snap, () => `  rf_snap\n  net_begin format\n  # As trusted_tests: the values removed from its environment reach run-format on fd 3, to be masked in its output.\n`)
+    .replace(call, () => 'tcli run-format --config "$FACTORY_CONFIG" "${NET_ARGS[@]}" --tree-file "$d/tree"')
+    .replace(tail, () => ' --redact-fd 3 3<&0 < /dev/null ) || rc=1\n  net_end\n  tools_dirty\n');
+};
+
+/**
  * The AI reviewer's part of the workflow (aiReview on). null renders every script exactly as without the reviewer.
  * harness: the CI agent's harness (the reviewer runs on it); e2eStart / e2eCommand: aiReview.e2e.start / .command set.
  */
@@ -1730,8 +1747,8 @@ take_outputs() {
 # trusted_tests baseline: the same run, recorded as baseline.json only (run-tests --baseline); TESTS_RAN is left alone.
 # trusted_tests install: stack.installCommand again (C3, after an update merge), the same way, recording nothing.
 trusted_tests() {
-  local rc=0 outs=(test-output.txt test-result.json) flag=()
-  if [ "\${1:-}" = baseline ]; then outs=(baseline.json) flag=(--baseline); elif [ "\${1:-}" = install ]; then outs=() flag=(--install); else TESTS_RAN=""; fi
+  local rc=0 outs=(test-output.txt test-result.json) flag=() phase=tests
+  if [ "\${1:-}" = baseline ]; then outs=(baseline.json) flag=(--baseline) phase=baseline; elif [ "\${1:-}" = install ]; then outs=() flag=(--install) phase=deps; else TESTS_RAN=""; fi
   if [ -L factory-evidence ] || [ -L "$EV" ] || [ ! -d "$EV" ]; then
     echo "::error::the evidence folder is missing or a symlink; no trusted test run"
     return 1
@@ -1745,11 +1762,15 @@ trusted_tests() {
     return 1
   fi
   rf_snap
+  # With the network limit on: this kind of run's list, the tree to factory-code, the self-check (net_begin stops the step
+  # when any of them fails); NET_ARGS makes run-tests start the client's command as that account.
+  net_begin "$phase"
   # The values removed from the test run must still be masked in what it saves: run-tests reads them from a pipe on
   # fd 3 (never argv, a file or its env). The loop runs before the unset; printf is a builtin. A plain pipeline, not
   # <(...), which would leave a second descriptor on the pipe open in the test processes.
   for _factory_n in GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; do printf '%s\\0' "\${!_factory_n:-}"; done |
-    ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests "\${flag[@]}" --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" --redact-fd 3 3<&0 < /dev/null ) || rc=1
+    ( unset GH_TOKEN GITHUB_TOKEN \${UNSET_FOR_TESTS:-}; tcli run-tests "\${flag[@]}" "\${NET_ARGS[@]}" --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" --redact-fd 3 3<&0 < /dev/null ) || rc=1
+  net_end
   tools_dirty
   rf_restore || true
   # Fatal (not a test failure): the evidence folder is not the real one, so nothing may be persisted from it.
@@ -2248,7 +2269,7 @@ function prelude(command: string, head = '', projectCommands: string[] = [], for
 PROJECT_COMMANDS=${commands}
 ${head}FORMAT_NOTE=${shellQuote(format ? FORMAT_NOTE : '')}
 FX_AI=${ai === null ? '""' : '1'}
-${net ? 'FX_NET=1\n' : ''}${trustedRecords(ai !== null)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? TRUSTED_FORMAT : ''}${agent ? `# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
+${net ? 'FX_NET=1\n' : ''}${trustedRecords(ai !== null)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? trustedFormat(net) : ''}${agent ? `# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
 # exists only while the agent runs, so tests and deploy never see it.
 work_close() {
   # Unlock real directories only (find does not follow links), each before it is read.
@@ -3706,7 +3727,8 @@ export const STEP_SHELL = 'env -u BASH_ENV -u ENV bash --noprofile --norc -eo pi
  * restored (rf_restore), so nothing it writes there (BASH_ENV, LD_PRELOAD, PATH entries, outputs) reaches a later
  * step even when it found the file paths through /proc.
  */
-export function depsScript(cmd: string): string {
+export function depsScript(cmd: string, net = false): string {
+  if (net) return depsNetScript();
   return `set -euo pipefail
 ${TRUSTED_TOOLS}${RUNNER_FILES}# The evidence folder is hidden from the install scripts (I-1; see hide_evidence in the harness steps).
 # A failed move stops the step (set -e) before anything is removed: the live folder is never deleted.
@@ -3726,6 +3748,42 @@ for n in 1 2 3; do
   if ! pgrep -s "$pid" > /dev/null 2>&1; then break; fi
 done
 if pgrep -s "$pid" > /dev/null 2>&1; then echo "::error::processes of the install survived"; rc=1; fi
+rf_restore || true
+chmod 700 "$EVH"
+rm -rf -- factory-evidence 2> /dev/null || true
+if [ -e factory-evidence ] || [ -L factory-evidence ]; then
+  echo "::error::could not remove the factory-evidence/ the install created while the evidence folder was hidden; failing closed"
+  exit 1
+fi
+if [ -e "$EVH/fe" ] || [ -L "$EVH/fe" ]; then mv -T -- "$EVH/fe" factory-evidence; fi
+rmdir -- "$EVH"
+exit "$rc"
+`;
+}
+
+/**
+ * Step `deps` with the network limit on (plan Task 12): the same bracket as above (evidence folder hidden, runner files
+ * restored), but the install is `run-tests --install` as factory-code, on the deps list, with the tree handed to that
+ * account and taken back after its processes are killed. The step loads the prelude (the functions are there), so its
+ * env holds the trusted step's token; the install never sees it (the CLI's child is `sudo -u factory-code env -i`).
+ */
+function depsNetScript(): string {
+  return `${prelude('false', '', [], false, null, false, false, true)}
+# The evidence folder is hidden from the install scripts (I-1). A failed move stops the step (set -e) before anything is removed.
+EVH="$(mktemp -d "$RUNNER_TEMP/evhold.XXXXXX")"
+if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -T -- factory-evidence "$EVH/fe"; fi
+chmod 000 "$EVH"
+out_dir
+rf_snap
+net_begin deps
+set +e
+( unset GH_TOKEN GITHUB_TOKEN; tcli run-tests --install --change "$ID" --evidence-dir "$OUT_DIR" --config "$FACTORY_CONFIG" "\${NET_ARGS[@]}" < /dev/null ) &
+pid=$!
+wait "$pid"
+rc=$?
+set -e
+net_end
+tools_dirty
 rf_restore || true
 chmod 700 "$EVH"
 rm -rf -- factory-evidence 2> /dev/null || true

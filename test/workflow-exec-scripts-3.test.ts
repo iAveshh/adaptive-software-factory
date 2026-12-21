@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import { useWorkflowExecBundle, FROM_CLONE, SPEC_TO, V2, WF, WITH_SPEC, WRITE_SPEC, bad, comment, config, logOf, remoteRef, root, scenario, sh } from './helpers/workflow-exec.js';
 import { NET_FUNCTIONS, NET_STOP_COMMENT } from '../src/ci/net-shell.js';
+import { PRELUDE_CORE } from '../src/ci/script.js';
 
 useWorkflowExecBundle();
 
@@ -440,5 +441,90 @@ ${body}
     const r = b.run('mkdir -p "$NETD"; echo report > "$NETD/mode"\nexport FACTORY_NET=on\nnet_check factory-code');
     expect(r.status, r.out).toBe(0);
     expect(b.calls()).toEqual([]);
+  });
+});
+
+// Network limits (plan Task 12): the real trusted_tests of the prelude, with the trusted CLI and the evidence helpers stubbed.
+describe('network limits: trusted_tests runs the client\'s command as factory-code', { timeout: 60_000 }, () => {
+  const fn = (name: string): string => PRELUDE_CORE.slice(PRELUDE_CORE.indexOf(`\n${name}() {\n`) + 1, PRELUDE_CORE.indexOf('\n}\n', PRELUDE_CORE.indexOf(`\n${name}() {\n`)) + 3);
+  const mkBox = (name: string) => {
+    const dir = mkdtempSync(join(root, `net-tt-${name}-`));
+    const [bin, rt, work] = ['bin', 'rt', 'work'].map((d) => join(dir, d)) as [string, string, string];
+    for (const d of [bin, rt, work, join(work, 'factory-evidence/c1'), join(work, 'src')]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(work, 'src/a.ts'), 'x');
+    const log = join(dir, 'log');
+    writeFileSync(log, '');
+    writeFileSync(join(bin, 'sudo'), '#!/bin/bash\necho "sudo $*" >> "$LOG"\ncase " $* " in *" ${FAKE_FAIL:-@@@} "*) exit 1 ;; esac\nexit 0\n');
+    chmodSync(join(bin, 'sudo'), 0o755);
+    const run = (body: string, env: NodeJS.ProcessEnv = {}): { status: number | null; out: string } => {
+      const f = join(dir, 'script.sh');
+      writeFileSync(f, `set -euo pipefail
+export PATH="${bin}:$PATH" LOG="${log}" RUNNER_TEMP="${rt}" GITHUB_ENV="${dir}/ghenv" FACTORY_NODE=node
+: > "$GITHUB_ENV"
+WORKTREE="${work}"; cd "$WORKTREE"; TDIR="${dir}/tdir"; mkdir -p "$TDIR"
+PROTECTED=(.factory)
+ID=c1; EV="factory-evidence/$ID"; FACTORY_CONFIG=/x/factory.yaml; TESTS_RAN=""; UNSET_FOR_TESTS=""
+comment() { echo "COMMENT: $1" >> "$LOG"; }
+tcli() { echo "tcli $*" >> "$LOG"; }
+hide_evidence() { echo hide >> "$LOG"; }
+unhide_evidence() { echo unhide >> "$LOG"; }
+out_dir() { OUT_DIR="$(mktemp -d)"; }
+take_outputs() { :; }
+rf_snap() { :; }
+rf_restore() { :; }
+tools_dirty() { :; }
+${NET_FUNCTIONS}
+${fn('trusted_tests')}
+mkdir -p "$NETD"; echo enforce > "$NETD/mode"; echo registry.example > "$NETD/deps"; echo tests.example > "$NETD/tests"
+${body}
+`);
+      const r = spawnSync('bash', [f], { env: { ...process.env, ...env }, encoding: 'utf8' });
+      return { status: r.status, out: r.stdout + r.stderr };
+    };
+    return { dir, rt, work, run, calls: () => readFileSync(log, 'utf8').split('\n').filter((l) => l !== '') };
+  };
+  const at = (c: string[], re: RegExp, from = 0): number => c.findIndex((l, i) => i >= from && re.test(l));
+
+  it('with the limit on: phase, hand-over, self-check, the run as factory-code, the account killed, the tree back, in that order', () => {
+    const b = mkBox('on');
+    // The stub CLI writes no result, so trusted_tests answers 1 (as for a run that left none); the order is what is checked.
+    b.run('export FACTORY_NET=on\ntrusted_tests || true');
+    const c = b.calls();
+    const iHide = at(c, /^hide$/);
+    const iGive = at(c, / chown -h -- factory-code: /);
+    const iCheck = at(c, / net selfcheck /);
+    const iRun = at(c, /^tcli run-tests /);
+    const iKill = at(c, / pkill -KILL -u factory-code/, iRun);
+    const iBack = at(c, / chown -h -- [a-z_][a-z0-9_-]*: /, iKill);
+    const iUnhide = at(c, /^unhide$/, iRun);
+    for (const i of [iHide, iGive, iCheck, iRun, iKill, iBack, iUnhide]) expect(i).toBeGreaterThan(-1);
+    expect([iHide, iGive, iCheck, iRun, iKill, iBack, iUnhide]).toEqual([iHide, iGive, iCheck, iRun, iKill, iBack, iUnhide].sort((x, y) => x - y));
+    expect(c[iRun]).toContain('--as factory-code --proxy http://127.0.0.1:8899');
+    expect(c[iBack]).not.toContain('factory-code:');
+    // The list for a test run is the tests list.
+    expect(readFileSync(join(b.rt, 'factory-net/list.json'), 'utf8')).toBe('{"phase":"tests","mode":"enforce","hosts":["tests.example"]}\n');
+  });
+  it('baseline and install take their own lists: baseline the tests list, install the deps list', () => {
+    const b = mkBox('phases');
+    expect(b.run('export FACTORY_NET=on\ntrusted_tests baseline; cat "$NETD/list.json"\ntrusted_tests install; cat "$NETD/list.json"').out).toContain('{"phase":"baseline","mode":"enforce","hosts":["tests.example"]}\n{"phase":"deps","mode":"enforce","hosts":["registry.example"]}');
+    expect(b.calls().filter((l) => l.startsWith('tcli run-tests ')).map((l) => /--baseline|--install/.exec(l)?.[0])).toEqual(['--baseline', '--install']);
+  });
+  it('a failing self-check: the client\'s command is never started, the tree is given back, and the step stops with the comment (Review Focus 2)', () => {
+    const b = mkBox('fail');
+    const r = b.run('export FACTORY_NET=on\ntrusted_tests || true\necho AFTER', { FAKE_FAIL: 'selfcheck' });
+    expect(r.status).toBe(1);
+    expect(r.out).not.toContain('AFTER');
+    const c = b.calls();
+    expect(c.some((l) => l.startsWith('tcli run-tests'))).toBe(false);
+    expect(c).toContain(`COMMENT: ${NET_STOP_COMMENT}`);
+    expect(at(c, /chown -h -- [a-z_][a-z0-9_-]*: /, at(c, / chown -h -- factory-code: /) + 1)).toBeGreaterThan(-1);
+  });
+  it('with FACTORY_NET unset the run is as before: no sudo, no --as, no account', () => {
+    const b = mkBox('off');
+    const r = b.run('unset FACTORY_NET\ntrusted_tests || true\necho DONE');
+    expect(r.out).toContain('DONE');
+    const c = b.calls();
+    expect(c.filter((l) => l.startsWith('sudo'))).toEqual([]);
+    expect(c.find((l) => l.startsWith('tcli run-tests'))).toMatch(/^tcli run-tests --change c1 --evidence-dir \S+ --config \/x\/factory\.yaml --redact-fd 3$/);
   });
 });

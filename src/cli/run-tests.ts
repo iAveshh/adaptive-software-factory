@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { closeSync, fstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { joinStreams, streamCapture } from '../evidence/capture.js';
@@ -26,7 +26,57 @@ export function minimalEnv(home: string, parent: NodeJS.ProcessEnv = process.env
   };
 }
 
-export function runOne(command: string, env: Record<string, string>, secrets: string[], timeoutMs: number): Promise<{ exitCode: number | null; output: string; timedOut: boolean; cut: boolean }> {
+/**
+ * `--as <account>` (network limits): only the client's command is started as this account, `sudo -n -u <account> -- env -i
+ * <environment> sh -c <command>`. The environment is the minimal one (no secret: it is on a command line other accounts can
+ * read); `proxy` adds the proxy variables of the limit. The CLI's own reads and writes stay with the runner's user.
+ */
+export interface RunAs {
+  account: string;
+  proxy?: string | undefined;
+}
+
+/** The proxy variables of an account's environment; `NO_PROXY` keeps loopback direct. */
+export function proxyEnv(proxy: string): Record<string, string> {
+  return { HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy, NO_PROXY: 'localhost,127.0.0.1', no_proxy: 'localhost,127.0.0.1' };
+}
+
+/** `--as` and `--proxy` from the parsed options, checked (an account name, a loopback proxy URL); undefined without `--as`. */
+export function runAsFrom(v: Record<string, unknown>): RunAs | undefined {
+  const account = v['as'];
+  const proxy = v['proxy'];
+  if (account === undefined) {
+    if (proxy !== undefined) throw new UsageError('--proxy only goes with --as');
+    return undefined;
+  }
+  if (typeof account !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(account)) throw new UsageError('--as must be an account name such as factory-code');
+  if (proxy === undefined) return { account };
+  if (typeof proxy !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(proxy) || Number(proxy.slice(proxy.lastIndexOf(':') + 1)) > 65535) throw new UsageError('--proxy must be http://127.0.0.1:<port>');
+  return { account, proxy };
+}
+
+/**
+ * The home of a run: a fresh folder of our own, or with `--as` the account's home that the limit's set-up made under
+ * RUNNER_TEMP (the account owns it and the runner's user cannot enter it, so it is neither created nor removed here).
+ * Without that folder the run does not start.
+ */
+export function homeFor(as: RunAs | undefined, prefix: string): { home: string; done: () => void } {
+  if (as === undefined) {
+    const home = mkdtempSync(join(tmpdir(), prefix));
+    return { home, done: () => rmSync(home, { recursive: true, force: true }) };
+  }
+  const base = process.env['RUNNER_TEMP'];
+  const home = base === undefined || base === '' ? '' : join(base, `home-${as.account}`);
+  if (home === '' || !existsSync(home)) throw new UsageError(`--as ${as.account}: its home ${home === '' ? '(RUNNER_TEMP is not set)' : home} does not exist; the network limit's set-up makes it`);
+  return { home, done: () => undefined };
+}
+
+/** The environment the client's command gets: the minimal one, with the proxy when the limit has one. */
+export function childEnv(home: string, as: RunAs | undefined): Record<string, string> {
+  return { ...minimalEnv(home), ...(as?.proxy === undefined ? {} : proxyEnv(as.proxy)) };
+}
+
+export function runOne(command: string, env: Record<string, string>, secrets: string[], timeoutMs: number, as?: RunAs): Promise<{ exitCode: number | null; output: string; timedOut: boolean; cut: boolean }> {
   return new Promise((resolve) => {
     let timedOut = false;
     let settled = false;
@@ -43,7 +93,10 @@ export function runOne(command: string, env: Record<string, string>, secrets: st
     };
     let child;
     try {
-      child = spawn('sh', ['-c', command], { cwd: process.cwd(), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = as === undefined
+        ? spawn('sh', ['-c', command], { cwd: process.cwd(), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+        // sudo itself gets only a PATH; the child's environment is the argument list of env -i (nothing secret is in it).
+        : spawn('sudo', ['-n', '-u', as.account, '--', 'env', '-i', ...Object.entries(env).map(([k, v]) => `${k}=${v}`), 'sh', '-c', command], { cwd: process.cwd(), env: { PATH: env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin' }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       resolve({ exitCode: null, output: `spawn failed: ${(e as Error).message}`, timedOut: false, cut: false });
       return;
@@ -111,7 +164,8 @@ export const BASELINE_TAIL = 4000;
  * passed.
  */
 export async function runTestsCmd(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, 'timeout-ms': { type: 'string' }, 'redact-fd': { type: 'string' }, baseline: { type: 'boolean' }, install: { type: 'boolean' } });
+  const v = parse(argv, { ...COMMON_OPTS, 'timeout-ms': { type: 'string' }, 'redact-fd': { type: 'string' }, baseline: { type: 'boolean' }, install: { type: 'boolean' }, as: { type: 'string' }, proxy: { type: 'string' } });
+  const as = runAsFrom(v);
   const removed = typeof v['redact-fd'] === 'string' ? readRedactions(v['redact-fd'], v['install'] === true ? 'nothing was installed' : undefined) : [];
   const folder = folderFor(v);
   const cfg = config(v);
@@ -125,20 +179,20 @@ export async function runTestsCmd(argv: string[]): Promise<number> {
       process.stdout.write('no stack.installCommand: nothing to install\n');
       return 0;
     }
-    const home = mkdtempSync(join(tmpdir(), 'factory-install-'));
+    const h = homeFor(as, 'factory-install-');
     try {
-      const r = await runOne(cmd, minimalEnv(home), secrets, timeoutMs);
+      const r = await runOne(cmd, childEnv(h.home, as), secrets, timeoutMs, as);
       // r1: as the format step's output, no workflow command reaches the log (`::`, `##[`, control characters blanked).
       const shown = `$ ${cmd}\n${r.output.slice(-4000)}\n[exit ${r.exitCode ?? 'none'}${r.timedOut ? ', timed out' : ''}]`;
       process.stdout.write(`${shown.split('\n').map((l) => `install: ${l.replace(/##\[|::|[\u0000-\u0008\u000a-\u001f\u007f]/g, ' ')}`).join('\n')}\n`);
       return r.exitCode === 0 ? 0 : 1;
     } finally {
-      rmSync(home, { recursive: true, force: true });
+      h.done();
     }
   }
   requireInitialised(folder);
   const commands = [cfg.stack.testCommand, ...(cfg.stack.buildCommand ? [cfg.stack.buildCommand] : [])];
-  const home = mkdtempSync(join(tmpdir(), 'factory-tests-'));
+  const h = homeFor(as, 'factory-tests-');
   const started = Date.now();
   let output = '';
   let exitCode: number | null = 0;
@@ -148,7 +202,7 @@ export async function runTestsCmd(argv: string[]): Promise<number> {
     for (const [i, c] of commands.entries()) {
       ran = c;
       const once = async (): Promise<Awaited<ReturnType<typeof runOne>>> => {
-        const r = await runOne(c, minimalEnv(home), secrets, timeoutMs);
+        const r = await runOne(c, childEnv(h.home, as), secrets, timeoutMs, as);
         output += `$ ${c}\n${r.cut ? '[output truncated]\n' : ''}${r.output}\n[exit ${r.exitCode ?? 'none'}${r.timedOut ? ', timed out' : ''}]\n`;
         return r;
       };
@@ -165,7 +219,7 @@ export async function runTestsCmd(argv: string[]): Promise<number> {
       if (exitCode !== 0) break;
     }
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    h.done();
   }
   let text = scrubSecrets(output, secrets);
   if (text.length > MAX_OUTPUT) text = '[output truncated]\n' + text.slice(-MAX_OUTPUT);
