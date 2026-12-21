@@ -551,6 +551,8 @@ describe('installFactory: the network section of a new factory.yaml (Task 14, 20
     const text = read(d, 'factory.yaml');
     expect(parse(text).network).toEqual({ mode: 'report' });
     expect(text).toMatch(/\n# Network limits[^\n]*report[^\n]*\nnetwork:\n  mode: report\n/);
+    // report still runs the agent and the tests as other accounts: the comment must say what can break.
+    expect(text).toMatch(/\n# Network limits[^\n]*without sudo or Docker[^\n]*Docker-based tests[^\n]*\n/);
     const cfg = loadConfig(join(d, 'factory.yaml'));
     expect(cfg.network?.mode).toBe('report');
     expect(validateConfigProblems(cfg).filter((p) => p.includes('network'))).toEqual([]);

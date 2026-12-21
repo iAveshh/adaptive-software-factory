@@ -361,7 +361,7 @@ ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)
     : `# The AI reviewer (docs/workflow.md, "AI review") needs ${REVIEWER_HARNESSES.join(' or ')}; ${harness} cannot run it, so it is off.`}
 aiReview:
   enabled: ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)}
-${harness === 'claude-code' ? `# Network limits (docs/onboarding.md, "Network limits"): report logs what the limit would refuse and refuses nothing; enforce refuses; off is no limit. Claude Code only.
+${harness === 'claude-code' ? `# Network limits (docs/onboarding.md, "Network limits"): report logs the calls the limit would refuse and refuses no host, but the agent, install, tests, build and format already run as separate accounts without sudo or Docker (Docker-based tests can fail); enforce refuses; off is no limit. Claude Code only.
 network:
   mode: report
 ` : ''}telemetry:
