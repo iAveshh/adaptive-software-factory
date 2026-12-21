@@ -1396,6 +1396,7 @@ describe('AI review in the workflow', () => {
   const sha = (s: string): string => execFileSync('sha256sum', { input: s, encoding: 'utf8' }).split(' ')[0]!;
 
   it('on, default: the render is the one before round 2, byte for byte', () => {
+    // Re-pinned for stack environments (2026-12-21): the config step publishes FACTORY_STACK_HOME and FACTORY_STACK_PATH, and the builder agent's line runs with them; nothing else moved (render diff checked).
     // Taken after the /dismiss change and before AI reviewer round 2 (lows, reviewer model per level, second look).
     // With none of the round 2 settings used, a client with the reviewer on gets the same workflow as before round 2.
     // No task of round 2 may edit these values.
@@ -1405,9 +1406,9 @@ describe('AI review in the workflow', () => {
     // output, not from a file. With levelByTier unset, nothing else of round 3 may move them.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '14b71cc340bffcc09e0dffbfaf27ec7ef4fcbc601398953299040b8639caac3b'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '5e1a59ed4b7b928fba15adb4352432ad6c2eff7f4722aebea6af5f37fa307550'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'c123682a57a3ecc5811d9f2beabd6204a355d91e157836495b0b8211b093258d'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '9d36105120d1fa9cbff4d2d36083d2670ef083935fa62c48227c9a320e723908'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'c1c481f9f85866d3fb5b918f2db3f81176cfecfc92064b5bbc88dbf5a99832a9'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '5cfdff1feec1ae68817eba29d52f507971f4783474cd4c7232b40808f005e3e9'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1452,6 +1453,7 @@ describe('AI review in the workflow', () => {
     // Re-pinned for the client's CI (C1, Task 20): the shared prelude learned ci_commits and ci_rounds, so FACTORY_PRELUDE (and
     // the sha256 the loader checks) changed. The rest of each off render is byte for byte the same; checked by substituting the
     // old prelude hash for the new one in the render and comparing with the render before (cmp), for all three configs.
+    // Re-pinned for stack environments (2026-12-21): the config step publishes FACTORY_STACK_HOME and FACTORY_STACK_PATH, and the builder agent's line runs with them; nothing else moved (render diff checked).
     // Q4 (2026-12-19): resolve checks that the person who added the factory label has write access (ticket starter,
     // SENDER_LOGIN) before the re-labelled ticket guard.
     // Q2 (2026-12-19): pr_text writes the diff to "$PRT/p" in its own statement and passes --patch-file (the
@@ -1460,9 +1462,9 @@ describe('AI review in the workflow', () => {
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '6f4dae0a14a7d64207138769afbbf9e8955a3245caece78ffec122350488315c'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'aa2f5988b49d6b09b2ac60881ce2c17c887d2d98f6faec5b8bdd2c47d15e6a24'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'bd68427349f94a60c9e002047e37381e409e0bb871ba0a59ec938bf4b14f0606'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'cedd5ffe5b2cbc1b8e76c72bea45e358d19dcfde5be88414d5a8ae6e8be70fd1'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'ec13bcaa26bc1112694805a72d4762907e7fa0a359b03768c3e57bce7b7857a8'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '1679ff946d8e497d0d1604c29b2e3029304d7f9515d70627fc123c860b8b7079'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1957,10 +1959,10 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': '9c2aca74fb3c24fc15aae2370ad2bda1866b358d84ff2dd43a719b36b9ef296c',
-    'claude-licence': '90705890731ab93455c1e426a0b7c2729981f38cb05b024a402754769b777cc4',
-    'openrouter-key': '5d2422e4bb88b7d2881a3f2e4ab0e76225b722b7c1aa3949127414a9780ce788',
-    'copilot-licence': '62b19bee21b73bba22c0785fcc228c43521627718d26b46e2929b6dcf202b555',
+    'anthropic-key': '030d72d98d37760f7ead596e28a325cbc69fccc487780838205be4eeacc4c02c',
+    'claude-licence': 'a4c25ef3180b9dd0f4fdab5be864ff175ef33cbd3e462dfc669e0556ed45f31b',
+    'openrouter-key': '8c8a2abcf79745a5265fa6e60b9ceb8ed39f7b87061b6ef1f30d443fdfe351c4',
+    'copilot-licence': '4c3bf6701604b093777075b7a9ac9719f8f41c40afde190a605f389cb4c6e745',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
@@ -1969,6 +1971,7 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
   // the prelude hash replaced. copilot-licence did not move.
   // The three claude-code kinds were re-pinned in AI reviewer round 3 (2026-12-21): the reviewer is on by default for
   // claude-code, and review_record changed (the factory's facts go to `review record` by flag). copilot-licence did not move.
+  // Re-pinned for stack environments (2026-12-21): the config step publishes FACTORY_STACK_HOME and FACTORY_STACK_PATH, and the builder agent's line runs with them; nothing else moved (render diff checked).
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
@@ -2392,5 +2395,58 @@ describe('aiReview.levelByTier in the workflow (C3)', () => {
   });
   it('reviewer off: levelByTier renders nothing', () => {
     expect(runOf(render(cfg({ enabled: false, levelByTier: { high: 'max' } })))).not.toContain('${TIER:+--tier');
+  });
+});
+
+describe('project commands get the stack PATH and BUNDLE_PATH', () => {
+  const sum = (f: string) => execFileSync('sha256sum', [f], { encoding: 'utf8' }).split(' ')[0]!;
+
+  it('the config step publishes the real home and the stack PATH: declared tools, the trusted PATH, the user folders', () => {
+    const block = CONFIG_SCRIPT.slice(CONFIG_SCRIPT.indexOf('TP=/usr/local/sbin'), CONFIG_SCRIPT.indexOf('if [ -z "${FACTORY_GH:-}" ]'));
+    for (const tools of ['', '/opt/py/bin:/opt/jdk/bin']) {
+      const d = mkdtempSync(join(tmpdir(), 'stk-'));
+      const genv = join(d, 'genv');
+      const out = execFileSync('bash', ['-c', `set -euo pipefail\n${block}\nprintf '%s\\n' "$FACTORY_STACK_HOME" "$FACTORY_STACK_PATH" "$FACTORY_TRUSTED_PATH"`],
+        { env: { PATH: process.env['PATH']!, HOME: d, GITHUB_ENV: genv, ...(tools === '' ? {} : { FACTORY_TOOL_DIRS: tools }) }, encoding: 'utf8' });
+      const [home, stack, trusted] = out.split('\n');
+      expect(home).toBe(d);
+      expect(stack).toBe(`${tools === '' ? '' : `${tools}:`}${trusted}:${d}/.local/bin:${d}/.cargo/bin`);
+      expect(readFileSync(genv, 'utf8')).toContain(`FACTORY_STACK_HOME=${d}\nFACTORY_STACK_PATH=${stack}\n`);
+    }
+  });
+
+  const deps = (over: Record<string, string>): string => {
+    const d = mkdtempSync(join(tmpdir(), 'dep-'));
+    const tool = join(d, 'tool');
+    writeFileSync(tool, '#!/bin/bash\n', { mode: 0o755 });
+    const script = depsStepRun(mk({ stack: { language: 'ts', testCommand: 'npm test', installCommand: 'printenv PATH BUNDLE_PATH' } }));
+    const env = {
+      PATH: process.env['PATH']!, HOME: d, RUNNER_TEMP: d, GITHUB_ENV: join(d, 'genv'),
+      FACTORY_GH: tool, FACTORY_GIT: tool, FACTORY_NODE: tool, FACTORY_TRUSTED_PATH: '/usr/bin:/bin',
+      FACTORY_TOOL_SUMS: `${sum(tool)} ${sum(tool)} ${sum(tool)} `, ...over,
+    };
+    writeFileSync(env.GITHUB_ENV, '');
+    const r = spawnSync('bash', ['-c', script], { cwd: d, env, encoding: 'utf8' });
+    return r.stdout;
+  };
+  const depsStepRun = (c: FactoryConfig): string => (render(c)['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'deps')!['run'];
+
+  it('the install step runs with them', () => {
+    expect(deps({ FACTORY_STACK_HOME: '/home/r', FACTORY_STACK_PATH: '/s/bin:/usr/bin:/bin' })).toBe('/s/bin:/usr/bin:/bin\n/home/r/.factory-bundle\n');
+  });
+  it('the install step keeps its own PATH when the variables are unset', () => {
+    // printenv prints nothing for a variable that is not set.
+    expect(deps({})).toBe('/usr/bin:/bin\n');
+  });
+  it('the builder agent gets them, the reviewer does not', () => {
+    const on = render({ ...config, aiReview: { ...config.aiReview, enabled: true } });
+    for (const job of ['run', 'deploy']) {
+      const run = (on['jobs'][job].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string;
+      const launches = run.split('\n').filter((l) => l.includes('setsid timeout -k 30 "$HARNESS_TIMEOUT"'));
+      const builder = launches.filter((l) => !l.includes('REVIEW_CMD'));
+      expect(builder.length, job).toBeGreaterThan(0);
+      for (const l of builder) expect(l, job).toContain('env PATH="${FACTORY_STACK_PATH:-$PATH}" ${FACTORY_STACK_HOME:+"BUNDLE_PATH=$FACTORY_STACK_HOME/.factory-bundle"} claude ');
+      for (const l of launches.filter((x) => x.includes('REVIEW_CMD'))) expect(l, job).not.toContain('FACTORY_STACK');
+    }
   });
 });

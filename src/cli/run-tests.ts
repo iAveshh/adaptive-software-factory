@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { closeSync, fstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, fstatSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { joinStreams, streamCapture } from '../evidence/capture.js';
@@ -7,6 +7,8 @@ import { writeEvidence } from '../evidence/folder.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { RESERVED_RESOURCE_NAMES } from '../env/names.js';
+import { stackEnv } from '../stack/env.js';
+import { removeTree } from '../stack/remove-tree.js';
 import { Blocked, COMMON_OPTS, UsageError, config, folderFor, parse, requireInitialised } from './context.js';
 
 export const MAX_OUTPUT = 256 * 1024;
@@ -14,7 +16,7 @@ const TIMEOUT_MS = 20 * 60 * 1000;
 
 /**
  * The minimal environment for the test and build commands, built explicitly (never inherited): PATH, a fresh HOME,
- * TMPDIR, CI=1 and LANG. No tokens or keys reach the child. This keeps credentials out of test output and evidence;
+ * TMPDIR, CI=1 and LANG (in the workflow also stackEnv: the installed packages). No tokens or keys reach the child. This keeps credentials out of test output and evidence;
  * it is NOT a sandbox against the code under test, which the agent wrote and which runs with the runner's uid.
  */
 export function minimalEnv(home: string, parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
@@ -24,6 +26,7 @@ export function minimalEnv(home: string, parent: NodeJS.ProcessEnv = process.env
     TMPDIR: home,
     CI: '1',
     LANG: parent['LANG'] ?? 'C.UTF-8',
+    ...stackEnv(parent),
   };
 }
 
@@ -151,7 +154,7 @@ export async function runTestsCmd(argv: string[]): Promise<number> {
       process.stdout.write(`${shown.split('\n').map((l) => `install: ${l.replace(/##\[|::|[\u0000-\u0008\u000a-\u001f\u007f]/g, ' ')}`).join('\n')}\n`);
       return r.exitCode === 0 ? 0 : 1;
     } finally {
-      rmSync(home, { recursive: true, force: true });
+      removeTree(home);
     }
   }
   requireInitialised(folder);
@@ -183,7 +186,7 @@ export async function runTestsCmd(argv: string[]): Promise<number> {
       if (exitCode !== 0) break;
     }
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTree(home);
   }
   let text = scrubSecrets(output, secrets);
   if (text.length > MAX_OUTPUT) text = '[output truncated]\n' + text.slice(-MAX_OUTPUT);

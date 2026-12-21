@@ -273,6 +273,14 @@ SUMS="$(sha256sum -- "$FGH" "$FGT" "$FND" | cut -d' ' -f1 | tr '\\n' ' ')"
   echo "FACTORY_TOOL_SUMS=$SUMS"
 } >> "$GITHUB_ENV"
 export FACTORY_GH="$FGH" FACTORY_GIT="$FGT" FACTORY_NODE="$FND" FACTORY_TRUSTED_PATH="$TP" FACTORY_TOOL_SUMS="$SUMS"
+# For project commands only (the install step, the tests, the builder, the deploy command), never for trusted code:
+# the runner's home and the PATH with the declared tools first and the user's package programs last.
+SP="\${FACTORY_TOOL_DIRS:+$FACTORY_TOOL_DIRS:}$TP:$HOME/.local/bin:$HOME/.cargo/bin"
+{
+  echo "FACTORY_STACK_HOME=$HOME"
+  echo "FACTORY_STACK_PATH=$SP"
+} >> "$GITHUB_ENV"
+export FACTORY_STACK_HOME="$HOME" FACTORY_STACK_PATH="$SP"
 `;
 
 /** Step `config`: factory.yaml always comes from the default branch, never the PR head the agent can edit. */
@@ -2275,6 +2283,12 @@ unset FX_PRELUDE
 `;
 
 /**
+ * In front of a project command in a shell step: what the install step installed (RESOLVE_TOOLS). For that process
+ * only; with the variables unset (an older config step) the step's own PATH applies.
+ */
+const STACK_ENV = 'env PATH="${FACTORY_STACK_PATH:-$PATH}" ${FACTORY_STACK_HOME:+"BUNDLE_PATH=$FACTORY_STACK_HOME/.factory-bundle"}';
+
+/**
  * `agent`: the script runs an agent (the run job's loop, the deploy job's harness step), so it gets run_harness and the
  * functions only it uses; the deploy job's other steps run none and leave them out (the workflow size limit).
  */
@@ -2349,13 +2363,13 @@ ${rv.secondLook === true ? '    SL_FROZEN=""\n    SL_OUT=""\n    SL_RESULT=""\n'
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
   REWIND_PENDING=1
 ${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ]; then review_prompt || viol=1; fi\n'}  set +e
-${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
+${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} ${command} > "$result" &
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then
     # No GitHub token and no git credential helper reach the reviewer: it never talks to GitHub.
     setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "\${REVIEW_CMD[@]}" > "$result" &
   else
-    setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
+    setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} ${command} > "$result" &
   fi
 `}  pid=$!
   wait "$pid"
@@ -3878,7 +3892,7 @@ if [ -e factory-evidence ] || [ -L factory-evidence ]; then mv -T -- factory-evi
 chmod 000 "$EVH"
 rf_snap
 set +e
-env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE -u BASH_ENV -u ENV setsid ${cmd} < /dev/null &
+env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY -u GITHUB_STATE -u BASH_ENV -u ENV setsid ${STACK_ENV} ${cmd} < /dev/null &
 pid=$!
 wait "$pid"
 rc=$?

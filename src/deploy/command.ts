@@ -22,6 +22,8 @@ function deployEnv(environment: string): { env: NodeJS.ProcessEnv; cleanup: () =
   delete env['GIT_DIR'];
   delete env['GIT_COMMON_DIR'];
   delete env['GIT_WORK_TREE'];
+  // What the install step installed (declared tools first); HOME is already the real one here.
+  if (env['FACTORY_STACK_PATH']) env['PATH'] = env['FACTORY_STACK_PATH'];
   if (env['XDG_CONFIG_HOME'] !== '/nonexistent') return { env, cleanup: () => {} };
   const dir = mkdtempSync(join(tmpdir(), 'factory-deploy-config-'));
   env['XDG_CONFIG_HOME'] = dir;
