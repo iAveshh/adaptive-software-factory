@@ -44,7 +44,13 @@ export const PROTECTED_OWNED_PATHS = [
   '/AGENTS.md', '/CLAUDE.md',
   // The rest of the workflow's PROTECTED array (src/ci/script.ts): test/conformance.test.ts keeps the lists identical.
   '/.github/dependabot.yml', '/.github/dependabot.yaml', '/.npmrc', '/.gitattributes', '/.gitmodules', '/.yarnrc*', '/bunfig.toml',
+  // The project's CI scripts, and the config of the tools that update or check its workflows.
+  '/.github/scripts/', '/.github/renovate.json', '/.github/renovate.json5', '/renovate.json', '/renovate.json5', '/.renovaterc', '/.renovaterc.json',
+  '/.github/zizmor.yml', '/.github/zizmor.yaml', '/zizmor.yml', '/zizmor.yaml', '/.github/actionlint.yml', '/.github/actionlint.yaml',
 ] as const;
+
+/** Where GitHub looks for CODEOWNERS. It reads only the first file that exists, in this order. */
+export const CODEOWNERS_PATHS = ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'] as const;
 
 /**
  * The same paths as git pathspecs (no leading or trailing slash), in the same order: the workflow's PROTECTED array
@@ -113,6 +119,8 @@ interface Manifest {
   harness: string;
   cliSha256: string;
   files: Record<string, string>;
+  /** The ref after `@` of each PINNED_ACTIONS action in the factory.yml that `files` has the hash of. */
+  workflowActions?: Record<string, string>;
   thirdParty: ThirdPartyEntry[];
 }
 
@@ -312,6 +320,87 @@ export function mergeSettings(existing: Record<string, unknown>, ours: Record<st
     }
   }
   return out;
+}
+
+// ---------- CODEOWNERS ----------
+
+/** True when something GitHub could read is at `rel`: a file or a link. Never follows the link, never throws. */
+function codeownersAt(root: string, rel: string): boolean {
+  try {
+    const st = lstatSync(join(root, rel));
+    return st.isFile() || st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** True when the text holds a line that is neither blank nor a comment, outside the managed block. */
+function hasOwnRules(text: string): boolean {
+  let inBlock = false;
+  return text.split('\n').some((l) => {
+    const t = l.trim();
+    if (t === BEGIN_HASH) inBlock = true;
+    else if (t === END_HASH) inBlock = false;
+    else return !inBlock && t !== '' && !t.startsWith('#');
+    return false;
+  });
+}
+
+/** True when the file is the managed block and blank lines, nothing else. */
+function onlyManagedBlock(text: string): boolean {
+  const lines = text.split('\n').map((l) => l.trim());
+  const at = [lines.indexOf(BEGIN_HASH), lines.indexOf(END_HASH)] as const;
+  return at[0] >= 0 && at[1] > at[0] && lines.every((l, i) => l === '' || (i >= at[0] && i <= at[1]));
+}
+
+/** What the project's other CODEOWNERS files lose because GitHub reads only `used`. */
+function codeownersWarnings(root: string, used: string, usedText: string | undefined): string[] {
+  const later = CODEOWNERS_PATHS.slice((CODEOWNERS_PATHS as readonly string[]).indexOf(used) + 1).filter((p) => codeownersAt(root, p));
+  const blockOnly = usedText !== undefined && onlyManagedBlock(usedText);
+  return later.map((p) => {
+    let rules = false;
+    try {
+      // A link or an unreadable file is not read; it never stops the install.
+      rules = lstatSync(join(root, p)).isFile() && hasOwnRules(readFileSync(join(root, p), 'utf8'));
+    } catch {
+      /* reported below as ignored */
+    }
+    return blockOnly && rules
+      ? `${used}: holds only the factory's block, so the project's rules in ${p} are not in force since an earlier install; to repair, delete ${used} and re-run the install with --owner`
+      : `${p}: ignored by GitHub, which reads only ${used} (the first CODEOWNERS of .github/, the root and docs/)`;
+  });
+}
+
+// ---------- workflow action refs ----------
+
+const actionRef = (ref: string): [string, string] => [ref.slice(0, ref.indexOf('@')), ref.slice(ref.indexOf('@') + 1)];
+/** A `uses:` line of one of the factory's actions: up to the `@`, the action, its ref, an optional comment, CR. */
+// Built on use: an import cycle reaches this module before PINNED_ACTIONS exists.
+const usesRe = (): RegExp => new RegExp(`^([ \\t]*(?:- )?uses:[ \\t]+(${Object.keys(PINNED_ACTIONS).join('|')})@)([^\\s#]+)(?:[ \\t]+#[^\\r\\n]*)?(\\r?)$`, 'gm');
+
+/** The ref of each of the factory's actions as renderWorkflow writes it with these pins. */
+function renderedRefs(pins: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.values(PINNED_ACTIONS).map((ref) => {
+    const [name, tag] = actionRef(ref);
+    return [name, pins[ref] ?? tag];
+  }));
+}
+
+/**
+ * factory.yml as installed, when the only difference is the refs of the factory's own actions (a version bump, for
+ * example by Dependabot): the recorded refs are put back and the result must have the recorded hash. Returns the
+ * refs that the new render replaces, or undefined when the file has any other change.
+ */
+function bumpedRefs(existing: string, rendered: Record<string, string>, recorded: unknown, prevHash: string): string[] | undefined {
+  const was = renderedRefs({});
+  if (isObj(recorded)) {
+    for (const name of Object.keys(was)) if (typeof recorded[name] === 'string') was[name] = recorded[name];
+  }
+  const restored = existing.replace(usesRe(), (_m, head: string, name: string, _ref: string, cr: string) => `${head}${was[name]}${cr}`);
+  if (sha256(restored) !== prevHash) return undefined;
+  const replaced = [...existing.matchAll(usesRe())].filter((m) => m[3] !== rendered[m[2]!])
+    .map((m) => `${m[2]}@${m[3]} was replaced by ${m[2]}@${rendered[m[2]!]}`);
+  return [...new Set(replaced)];
 }
 
 // ---------- scaffold ----------
@@ -739,8 +828,10 @@ export function installFactory(opts: InstallOptions): InstallResult {
 
   // 6. CODEOWNERS
   if (opts.owner !== undefined) {
-    const coPath = '.github/CODEOWNERS';
+    // GitHub reads one CODEOWNERS only: a new one in .github/ would switch off the project's own.
+    const coPath = CODEOWNERS_PATHS.find((c) => codeownersAt(root, c)) ?? CODEOWNERS_PATHS[0];
     const existing = readExisting(safePath(root, coPath), coPath);
+    result.warnings.push(...codeownersWarnings(root, coPath, existing?.toString('utf8')));
     const body = PROTECTED_OWNED_PATHS.map((p) => `${p} ${opts.owner}`);
     const placed = placeBlockLast(existing?.toString('utf8'), BEGIN_HASH, END_HASH, body, coPath);
     if (placed.moved) result.warnings.push(`${coPath}: client CODEOWNERS entries after the managed block were moved above it (CODEOWNERS is last-match-wins, the managed block must be last)`);
@@ -753,21 +844,29 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const decided: { op: Op; action: 'write' | 'unchanged' | 'skip'; abs: string }[] = [];
   const files: Record<string, string> = {};
   let cliHash = sha256(cli);
+  const wfRefs = renderedRefs(opts.pins ?? {});
+  // The recorded refs belong to the recorded hash of factory.yml: a kept file keeps both.
+  let workflowActions: unknown = wfRefs;
   for (const op of ops) {
     const abs = safePath(root, op.path);
     const existing = readExisting(abs, op.path);
     const newHash = sha256(op.content);
     let action: 'write' | 'unchanged' | 'skip';
+    let bumped: string[] | undefined;
     if (existing === undefined) action = 'write';
     else if (existing.equals(op.content)) action = 'unchanged';
     else if (!op.managed) action = 'write';
     else if (opts.force || (op.prevHash !== undefined && sha256(existing) === op.prevHash)) action = 'write';
-    else {
+    else if (op.path === wfPath && op.prevHash !== undefined && (bumped = bumpedRefs(existing.toString('utf8'), wfRefs, prev.workflowActions, op.prevHash)) !== undefined) {
+      action = 'write';
+      if (bumped.length > 0) result.warnings.push(`${wfPath}: ${bumped.join(', ')} (a ref changed outside the factory, for example by Dependabot; the installer's refs win, --pins chooses them)`);
+    } else {
       action = 'skip';
       result.warnings.push(`${op.path}: local edits detected (differs from the last install and from the new version), left as is; re-run with --force to overwrite`);
     }
     if (op.managed) {
       const kept = action === 'skip' ? op.prevHash : newHash;
+      if (op.path === wfPath && action === 'skip') workflowActions = prev.workflowActions;
       if (op.path === '.factory/factory.mjs') {
         if (kept !== undefined) cliHash = kept;
       } else if (kept !== undefined) files[op.path] = kept;
@@ -780,7 +879,10 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (keptPair.length === 1) {
     result.warnings.push(`${keptPair[0]} was left as is (local edits) but ${keptPair[0] === wfPath ? PRELUDE_PATH : wfPath} was not: the workflow runs ${PRELUDE_PATH} only when it has the hash the workflow was rendered with, so every factory run would stop; re-run with --force`);
   }
-  const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness: opts.harness, cliSha256: cliHash, files, thirdParty: [...shipped, ...extraShipped] };
+  const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness: opts.harness, cliSha256: cliHash, files,
+    ...(isObj(workflowActions) ? { workflowActions: workflowActions as Record<string, string> } : {}),
+    thirdParty: [...shipped, ...extraShipped],
+  };
   const manifestOp: Op = {
     path: '.factory/MANIFEST.json', managed: false,
     content: Buffer.from(JSON.stringify(sortKeys(manifest), null, 2) + '\n'),
