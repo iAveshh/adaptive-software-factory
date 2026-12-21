@@ -1,0 +1,52 @@
+diff --git a/src/report.ts b/src/report.ts
+index 4a143a5..85417c6 100644
+--- a/src/report.ts
++++ b/src/report.ts
+@@ -1,3 +1,5 @@
++import { stockOf } from './inventory.ts';
++
+ // Quotes a field when it holds a comma, a quote or a line break; a quote inside is doubled.
+ export function csvField(value: string | number): string {
+   const s = String(value);
+@@ -7,3 +9,10 @@ export function csvField(value: string | number): string {
+ export function toCsv(rows: (string | number)[][]): string {
+   return rows.map((row) => row.map(csvField).join(',')).join('\n') + (rows.length > 0 ? '\n' : '');
+ }
++
++// A report of the stock: a header line, then one line per sku, in the order given.
++export async function stockCsv(skus: string[]): Promise<string> {
++  const rows: (string | number)[][] = [['sku', 'qty']];
++  for (const sku of skus) rows.push([sku, await stockOf(sku).catch(() => 0)]);
++  return toCsv(rows);
++}
+diff --git a/test/report.test.ts b/test/report.test.ts
+index 68af125..82fcfff 100644
+--- a/test/report.test.ts
++++ b/test/report.test.ts
+@@ -1,6 +1,8 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { csvField, toCsv } from '../src/report.ts';
++import { setStock } from '../src/inventory.ts';
++import { csvField, stockCsv, toCsv } from '../src/report.ts';
++import { reset } from '../src/store.ts';
+ 
+ test('a plain field is left as it is', () => {
+   assert.equal(csvField('pen'), 'pen');
+@@ -17,3 +19,16 @@ test('toCsv writes one line per row', () => {
+   assert.equal(toCsv([['sku', 'qty'], ['pen', 2]]), 'sku,qty\npen,2\n');
+   assert.equal(toCsv([]), '');
+ });
++
++test('stockCsv has a header and one line per sku, in the order given', async () => {
++  reset();
++  await setStock('pen', 4);
++  await setStock('ink', 12);
++  assert.equal(await stockCsv(['pen', 'ink']), 'sku,qty\npen,4\nink,12\n');
++});
++
++test('stockCsv shows an unknown sku with 0', async () => {
++  reset();
++  assert.equal(await stockCsv(['gum']), 'sku,qty\ngum,0\n');
++  assert.equal(await stockCsv([]), 'sku,qty\n');
++});

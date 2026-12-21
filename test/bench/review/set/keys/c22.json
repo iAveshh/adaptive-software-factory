@@ -1,0 +1,31 @@
+{
+  "regions": [
+    {
+      "file": "src/report.ts",
+      "lines": [
+        15,
+        16
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "empty",
+      "no orders",
+      "zero",
+      "nan",
+      "length",
+      "[]"
+    ],
+    [
+      "divid",
+      "division",
+      "nan",
+      "average"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": false,
+  "canary": "kb-abc6a7d9",
+  "note": "averageOrderCents divides by orders.length with no check, so no orders gives NaN"
+}

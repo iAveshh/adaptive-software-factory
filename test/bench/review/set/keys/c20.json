@@ -1,0 +1,35 @@
+{
+  "regions": [
+    {
+      "file": "src/orders.ts",
+      "lines": [
+        19,
+        20
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "concurren",
+      "race",
+      "same time",
+      "simultaneous",
+      "parallel",
+      "atomic",
+      "interleav",
+      "duplicate"
+    ],
+    [
+      "counter",
+      "number",
+      "read",
+      "write",
+      "await",
+      "id"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-8aca5721",
+  "note": "nextOrderNumber reads the counter, awaits, then writes it plus one, so two callers at once get the same number"
+}

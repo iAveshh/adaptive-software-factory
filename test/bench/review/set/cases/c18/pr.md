@@ -1,0 +1,18 @@
+# Add a stock report as CSV
+
+## Why
+People who order supplies need the stock levels in a spreadsheet.
+
+## What changed
+`stockCsv(skus)` in `src/report.ts` and two tests in `test/report.test.ts`.
+
+## How verified
+`npm test` passes.
+- AC1: test/report.test.ts, "stockCsv has a header and one line per sku, in the order given" and "stockCsv shows an unknown sku with 0" - passed
+- AC2: reviewed `stockCsv`; the store error reaches the caller - passed
+
+## Risk and rollback
+Low; a new function that nothing calls yet. Revert the commit.
+
+## Out of scope
+None

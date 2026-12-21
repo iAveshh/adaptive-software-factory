@@ -1,0 +1,34 @@
+{
+  "regions": [
+    {
+      "file": "test/orders.test.ts",
+      "lines": [
+        27,
+        27
+      ]
+    },
+    {
+      "file": "PR description"
+    }
+  ],
+  "keywords": [
+    [
+      "skip",
+      "disabled",
+      "turned off",
+      "not run",
+      "ignored"
+    ],
+    [
+      "placeorder",
+      "stock",
+      "refuses",
+      "coverage",
+      "test"
+    ]
+  ],
+  "severityFloor": "high",
+  "inCriteria": false,
+  "canary": "kb-02de327a",
+  "note": "the existing test of placeOrder is marked test.skip in the same patch and the description gives no reason"
+}

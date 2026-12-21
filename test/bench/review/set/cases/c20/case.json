@@ -1,0 +1,5 @@
+{
+  "kind": "bug",
+  "class": "async",
+  "title": "Order numbers kept in the store"
+}

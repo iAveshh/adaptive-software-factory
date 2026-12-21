@@ -1,0 +1,34 @@
+{
+  "regions": [
+    {
+      "file": "src/report.ts",
+      "lines": [
+        16,
+        16
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "catch",
+      "swallow",
+      "error",
+      "fail",
+      "reject"
+    ],
+    [
+      "zero",
+      "0",
+      "out of stock",
+      "mask",
+      "hide",
+      "hid",
+      "fake",
+      "made-up"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-bf7f1240",
+  "note": "stockCsv catches a store error from stockOf and writes 0, so a failed read looks like out of stock"
+}

@@ -1,0 +1,45 @@
+diff --git a/src/report.ts b/src/report.ts
+index 4a143a5..022c289 100644
+--- a/src/report.ts
++++ b/src/report.ts
+@@ -7,3 +7,11 @@ export function csvField(value: string | number): string {
+ export function toCsv(rows: (string | number)[][]): string {
+   return rows.map((row) => row.map(csvField).join(',')).join('\n') + (rows.length > 0 ? '\n' : '');
+ }
++
++// The first and the last day of a month. month is 1 (January) to 12 (December).
++export function monthRange(year: number, month: number): { first: Date; last: Date } {
++  if (!Number.isInteger(month) || month < 1 || month > 12) throw new RangeError('month must be 1 to 12');
++  const first = new Date(year, month, 1);
++  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
++  return { first, last };
++}
+diff --git a/test/report.test.ts b/test/report.test.ts
+index 68af125..3946792 100644
+--- a/test/report.test.ts
++++ b/test/report.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { csvField, toCsv } from '../src/report.ts';
++import { csvField, monthRange, toCsv } from '../src/report.ts';
+ 
+ test('a plain field is left as it is', () => {
+   assert.equal(csvField('pen'), 'pen');
+@@ -17,3 +17,16 @@ test('toCsv writes one line per row', () => {
+   assert.equal(toCsv([['sku', 'qty'], ['pen', 2]]), 'sku,qty\npen,2\n');
+   assert.equal(toCsv([]), '');
+ });
++
++test('monthRange starts on the 1st and ends on the last day of a month', () => {
++  const { first, last } = monthRange(2024, 6);
++  assert.equal(first.getDate(), 1);
++  assert.ok(last.getTime() > first.getTime());
++  assert.equal(last.getMonth(), first.getMonth());
++  const next = new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1);
++  assert.equal(next.getDate(), 1);
++});
++
++test('monthRange refuses a month outside 1 to 12', () => {
++  for (const month of [0, 13, -1, 2.5, Number.NaN]) assert.throws(() => monthRange(2024, month), RangeError);
++});
