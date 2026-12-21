@@ -216,3 +216,16 @@ Design `docs/superpowers/specs/2026-12-21-ai-reviewer-round3-design.md`, plan `d
 25. The cases are tier `low` with no app.
 
 Round 2's decision 5 (level by tier dropped) is replaced by C above.
+
+## 2026-12-21: network limits, the agent as `factory-agent` and the report (Tasks 13 and 14)
+
+Made by the builder where the plan did not decide; each is the most conservative choice and open for the owner to change.
+
+1. The agent gets its own proxy port (8898) and a list fixed in code: the model provider, `github.com`, `api.github.com`. There is no `agent` key in `factory.yaml` (the plan's rule), so a repository cannot widen it. Cost: a client whose agent needs another host (a package registry in an agent's own shell, a documentation site) fails that call until the owner adds a key later.
+2. Claude Code's telemetry host (`http-intake.logs.us5.datadoghq.com`, seen in row N13) is NOT on the agent's list. Refusing it is harmless (the call succeeds without it) and every refused telemetry call shows in the facts as an `agent` call. Allowing it would send usage data to a third party from the client's runner. To change it: add the host to `agentHosts` in `src/net/hosts.ts` and re-render.
+3. In enforce mode every other call of the agent is refused by the firewall (loopback is open, as for `factory-code`). The plan said "the agent's network stays open in version 1"; the task asked for model traffic through the proxy only, so this follows the task. A tool of the agent that ignores `HTTPS_PROXY` has no route and fails (Node's `fetch`, row N5).
+4. The reviewer's run (stage `ai-review`) and the second look keep running as the runner's user until Task 15.
+5. A new Claude Code install writes `network: { mode: report }` (the owner's approved default); a Copilot install writes no `network` key; a re-install never touches it.
+6. A failed network report records the run as unknown (`--unknown`), and if that fails the record is removed: never a count that is not true. The text of the unknown line changed to `Network: unknown (a run's log could not be read in full)`.
+7. The first `deps` run of a change with no evidence folder yet is not recorded in `network.json` (no folder is made for it).
+

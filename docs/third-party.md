@@ -16,6 +16,10 @@ Spec rule: every third-party skill or plugin is reviewed and version-pinned befo
 - Actions: onboarding a client MUST replace the `actions/checkout`, `actions/setup-node` and `actions/upload-artifact` tags (`@v7`) in the rendered workflow with commit SHAs. The SHAs cannot be determined offline, so they are not recorded here.
 - Bundled npm packages (zod, yaml, picomatch) are listed because they are inside `dist/factory.mjs`; `esbuild` is build-time only and is listed for completeness. The status app's packages (MCP server, client, core and ext-apps, `@opentelemetry/api`, `@standard-schema/spec`, `preact`) are listed because they are bundled into the status app server or its view; see their review below. Versions must equal `package-lock.json` (tested).
 
+## Network limits add no entry (2026-12-21)
+
+The network limit (`network`, `factory net proxy`) uses our own proxy and `iptables`, `useradd` and `sudo` of the runner image. It adds no third-party skill, plugin, action or package, so this registry has no new entry for it. (GitHub's `gh-aw-firewall` was the fallback in the design; it is not used.)
+
 ## superpowers 7.0.2 license review (2026-12-09)
 
 Status: REFERENCED, NOT INSTALLED. The skills name superpowers skills "where available" and fall back to their inline steps; the installer does not ship superpowers (it is not in `SHIPPED_ENTRIES`, the scaffolded `thirdParty` or `.factory/MANIFEST.json`). The entry stays in `third-party.json` as the review record for when a client installs it themselves.

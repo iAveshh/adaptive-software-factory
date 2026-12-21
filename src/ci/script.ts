@@ -888,11 +888,13 @@ const trustedFormat = (net: boolean): string => {
   const snap = '  rf_snap\n  # As trusted_tests: the values removed from its environment reach run-format on fd 3, to be masked in its output.\n';
   const call = 'tcli run-format --config "$FACTORY_CONFIG" --tree-file "$d/tree"';
   const tail = ' --redact-fd 3 3<&0 < /dev/null ) || rc=1\n  tools_dirty\n';
-  for (const x of [snap, call, tail]) if (TRUSTED_FORMAT.split(x).length !== 2) throw new Error(`trusted_format changed: ${JSON.stringify(x)} is not there exactly once`);
+  const back = '  rf_restore || true\n  unhide_evidence || { echo "::error::could not put the evidence folder back"; exit 1; }\n';
+  for (const x of [snap, call, tail, back]) if (TRUSTED_FORMAT.split(x).length !== 2) throw new Error(`trusted_format changed: ${JSON.stringify(x)} is not there exactly once`);
   return TRUSTED_FORMAT
     .replace(snap, () => `  rf_snap\n  net_begin format\n  # As trusted_tests: the values removed from its environment reach run-format on fd 3, to be masked in its output.\n`)
     .replace(call, () => 'tcli run-format --config "$FACTORY_CONFIG" "${NET_ARGS[@]}" --tree-file "$d/tree"')
-    .replace(tail, () => ' --redact-fd 3 3<&0 < /dev/null ) || rc=1\n  net_end\n  tools_dirty\n');
+    .replace(tail, () => ' --redact-fd 3 3<&0 < /dev/null ) || rc=1\n  net_end\n  tools_dirty\n')
+    .replace(back, () => `${back}  net_report "\${STAGE:-run}" format proxy\n`);
 };
 
 /**
@@ -907,7 +909,7 @@ export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand
  * put back as they were, so a record an agent wrote (a forged ticket, a forged green, a forged answer) is never
  * persisted; persist_evidence also removes one that is missing from the workspace (an agent's push).
  */
-const trustedRecords = (ai: boolean): string => `TRUSTED_RECORDS=(ticket.md baseline.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''})
+const trustedRecords = (ai: boolean, net = false): string => `TRUSTED_RECORDS=(ticket.md baseline.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''}${net ? ' network.json' : ''})
 `;
 const RECORD_FUNCTIONS = `REC_HOLD=""
 records_save() {
@@ -1259,7 +1261,7 @@ prot_sig() {
 # factory-evidence/<this change id>/. Everything else under factory-evidence/ (other names, subfolders, other change
 # ids, symlinks, mode changes) is part of the signature, so content verified code could reach there cannot change
 # after verification without moving the signature, while evidence-only factory commits keep it.
-RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|ai-review-posted\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-e2e-log\\.jsonl|review-replies-input\\.json|review-fix-empty\\.json|review-e2e-[0-9]+\\.png'
+RECORD_NAMES='meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json|ai-review\\.json|ai-review-replies\\.json|ai-review-decisions\\.json|ai-review-posted\\.json|review-findings\\.json|review-e2e\\.md|review-e2e\\.json|review-e2e-log\\.jsonl|review-replies-input\\.json|review-fix-empty\\.json|network\\.json|review-e2e-[0-9]+\\.png'
 code_sig() {
   local idre="\${ID//./\\\\.}"
   fgit cat-file -e "$1^{commit}" 2> /dev/null || return 1
@@ -1775,6 +1777,7 @@ trusted_tests() {
   rf_restore || true
   # Fatal (not a test failure): the evidence folder is not the real one, so nothing may be persisted from it.
   unhide_evidence || { echo "::error::could not put the evidence folder back"; exit 1; }
+  net_report "\${STAGE:-run}" "$phase" proxy
   take_outputs "\${outs[@]}" || return 1
   if [ -n "\${flag[*]}" ]; then return "$rc"; fi
   if [ -L "$EV/test-result.json" ] || [ ! -f "$EV/test-result.json" ] || [ -L "$EV/test-output.txt" ] || [ ! -f "$EV/test-output.txt" ]; then
@@ -2269,7 +2272,7 @@ function prelude(command: string, head = '', projectCommands: string[] = [], for
 PROJECT_COMMANDS=${commands}
 ${head}FORMAT_NOTE=${shellQuote(format ? FORMAT_NOTE : '')}
 FX_AI=${ai === null ? '""' : '1'}
-${net ? 'FX_NET=1\n' : ''}${trustedRecords(ai !== null)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? trustedFormat(net) : ''}${agent ? `# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
+${net ? 'FX_NET=1\n' : ''}${trustedRecords(ai !== null, net)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? trustedFormat(net) : ''}${agent ? `# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
 # exists only while the agent runs, so tests and deploy never see it.
 work_close() {
   # Unlock real directories only (find does not follow links), each before it is read.
@@ -2316,7 +2319,7 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
   fi
   export FACTORY_STAGE="$stage"
   FACTORY_PROMPT="${SHELL_PROMPT}"
-${rv === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then
+${net ? '  net_prompt\n' : ''}${rv === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then
     RD="$RUNS/review-$ITER"
     rm -rf -- "$RD"
     mkdir -p -- "$RD"
@@ -2328,7 +2331,7 @@ ${rv.secondLook === true ? '    SL_FROZEN=""\n    SL_OUT=""\n    SL_RESULT=""\n'
     FIX_REPLIES="$(cat -- "$EV/ai-review-replies.json" 2> /dev/null || true)"
   fi
 `}  # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
-${net ? '  # The network limit: the agent runs as factory-agent (no sudo, its way out is its own proxy port); the reviewer is not this one.\n  if [ "$stage" != ai-review ]; then net_agent_begin || return 1; fi\n' : ''}  rf_snap
+${net ? '  net_agent_begin "$stage" || return 1\n' : ''}  rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
   REWIND_PENDING=1
 ${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ]; then review_prompt || viol=1; fi\n'}  set +e
@@ -2344,7 +2347,7 @@ ${rv === null ? `  ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k
   wait "$pid"
   rc=$?
   set -e
-${net ? '  # Its processes are killed (by account) and the tree is the runner\'s user\'s again, before any trusted check of the run.\n  if [ "$stage" != ai-review ]; then net_agent_end || viol=1; fi\n' : ''}  kill_session "$pid" || viol=1
+${net ? '  net_agent_end "$stage" || viol=1\n' : ''}  kill_session "$pid" || viol=1
 ${rv === null || rv.secondLook !== true ? '' : `  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e '${outputCheck()}' "$result" 2> /dev/null; then second_look || viol=1; fi\n`}${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
   tools_dirty
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
@@ -2352,7 +2355,7 @@ ${rv === null || rv.secondLook !== true ? '' : `  if [ "$stage" = ai-review ] &&
   guard_after || viol=1
   extract_trusted
   records_restore || viol=1
-${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then review_check || viol=1; fi\n'}  if [ "$rc" -ne 0 ]; then bad=1; fi
+${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then review_check || viol=1; fi\n'}  if [ "$rc" -ne 0 ]; then bad=1; fi
   # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
   if ! node -e '${outputCheck()}' "$result" 2> /dev/null; then bad=1; fi
   if [ "$bad" -ne 0 ]; then
@@ -3122,13 +3125,13 @@ pr_text() {
   local n
   fetch_tip || return 1
   PRT="$(mktemp -d "$RUNNER_TEMP/prt.XXXXXX")" && mkdir "$PRT/$ID" || return 1
-  for n in ${PR_SOURCES.join(' ')}; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
+  for n in ${PR_SOURCES.join(' ')}${net ? ' network.json' : ''}; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
   fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA" && fgit diff --numstat "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > "$PRT/n" 2> /dev/null || rm -f "$PRT/n"
   # The patch for the test-integrity line, in its own statement: a failure removes only "$PRT/p" (the line says unknown).
   # --text: a file with a NUL byte or a -diff attribute shows its lines, so a skip marker in it cannot hide.
   fgit diff -M -U0 --text --no-color --no-ext-diff --no-textconv "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > "$PRT/p" 2> /dev/null || rm -f "$PRT/p"
   tcli pr-body --change "$ID" --evidence-dir "$PRT" --numstat-file "$PRT/n" --patch-file "$PRT/p" --title-out "$PRT/t" --body-out "$PRT/b" --config "$FACTORY_CONFIG" \\
-    --repo "$GITHUB_REPOSITORY" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA"
+    --repo "$GITHUB_REPOSITORY" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA"${net ? ' --network-file "$PRT/$ID/network.json"' : ''}
 }
 # Opens the pull request after intake (trusted; the agent never needs gh pr create).
 open_pr() {
@@ -3793,6 +3796,7 @@ if [ -e factory-evidence ] || [ -L factory-evidence ]; then
 fi
 if [ -e "$EVH/fe" ] || [ -L "$EVH/fe" ]; then mv -T -- "$EVH/fe" factory-evidence; fi
 rmdir -- "$EVH"
+net_report "\${STAGE:-run}" deps proxy
 exit "$rc"
 `;
 }

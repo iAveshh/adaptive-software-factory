@@ -361,7 +361,10 @@ ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)
     : `# The AI reviewer (docs/workflow.md, "AI review") needs ${REVIEWER_HARNESSES.join(' or ')}; ${harness} cannot run it, so it is off.`}
 aiReview:
   enabled: ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)}
-telemetry:
+${harness === 'claude-code' ? `# Network limits (docs/onboarding.md, "Network limits"): report logs what the limit would refuse and refuses nothing; enforce refuses; off is no limit. Claude Code only.
+network:
+  mode: report
+` : ''}telemetry:
   optIn: false
 # Optional Jira: uncomment to require a Jira ticket id on every ticket, spec and pull request.
 # jira:

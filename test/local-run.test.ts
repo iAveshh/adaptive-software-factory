@@ -199,7 +199,8 @@ describe('factory run', () => {
     const prBody = readFileSync(join(s.dir, 'pr-body'), 'utf8');
     expect(prBody.startsWith('Factory change issue-1 for #1. Tier: medium. Evidence: factory-evidence/issue-1/.\n\nThe description is not ready yet (pr.md missing or incomplete).\n')).toBe(true);
     const meta = JSON.parse(s.remoteFile(BR, `factory-evidence/${ID}/meta.json`)!);
-    expect(meta.localRun).toEqual({ harness: 'claude-code', version: '2.1.319', model: null });
+    // A local run has no network limit: the record says so, so the facts never claim one (network design, "Local runs").
+    expect(meta.localRun).toEqual({ harness: 'claude-code', version: '2.1.319', model: null, network: 'none' });
     expect(meta.tier).toBe('medium');
     expect(JSON.stringify(meta)).not.toContain('member-token');
     expect(JSON.parse(s.remoteFile(BR, `factory-evidence/${ID}/cost.json`)!)).toEqual({ costUsd: 0.25 });
@@ -213,6 +214,15 @@ describe('factory run', () => {
     expect(args).toContain('Run the factory-intake skill for change issue-1. Stage: draft-spec.');
     expect(args).toContain('Local run: never push; the factory pushes for you.');
     expect(args).toContain('Bash(git push*)');
+  }, 60_000);
+
+  it('Task 14: a network.json the agent wrote is dropped (CI owns it), and a local run says it had no network limit', async () => {
+    const s = scenario('net-owned', `${DRAFT_SPEC}
+echo '{"runs":[]}' > factory-evidence/${ID}/network.json`);
+    const r = await run(s);
+    expect(r.code, r.err).toBe(0);
+    expect(s.remoteFile(BR, `factory-evidence/${ID}/network.json`)).toBeNull();
+    expect(JSON.parse(s.remoteFile(BR, `factory-evidence/${ID}/meta.json`)!).localRun.network).toBe('none');
   }, 60_000);
 
   it('draft-spec commits the ticket snapshot (ticket.md, Factory-Ticket-Sig) written by factory run, never the agent\'s copy', async () => {

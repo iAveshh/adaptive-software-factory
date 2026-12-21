@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import { useWorkflowExecBundle, FROM_CLONE, SPEC_TO, V2, WF, WITH_SPEC, WRITE_SPEC, bad, comment, config, logOf, remoteRef, root, scenario, sh } from './helpers/workflow-exec.js';
 import { NET_FUNCTIONS, NET_LATE_COMMENT, NET_STOP_COMMENT } from '../src/ci/net-shell.js';
-import { PRELUDE_CORE } from '../src/ci/script.js';
+import { PRELUDE_CORE, runHarnessScript } from '../src/ci/script.js';
 
 useWorkflowExecBundle();
 
@@ -800,6 +800,97 @@ ${body}
     // pgrep (the real one) finds nothing; a crontab left by the account fails the take closed, and the step is told.
     expect(s.run(`${AGENT_PRE}net_agent_begin\nexport FAKE_CRON=1\nnet_agent_end && echo OK || echo "FAILED"`).out).toContain('FAILED');
   });
+  // Task 14: the record. Each limited run adds one entry to $EV/network.json through the trusted CLI (stubbed here: it prints the next line).
+  const REC_PRE = `${AGENT_PRE}EV=factory-evidence/c1; mkdir -p "$EV"; FACTORY_CONFIG=/x/factory.yaml\ntcli() { echo "tcli $*" >> "$LOG"; if [ -n "\${TCLI_FAIL:-}" ] && [[ " $* " != *" $TCLI_FAIL "* ]]; then return 1; fi; echo 7; }\nnet_kernel() { printf 'k1 FXNET a\\nk2 FXNET b\\nk3 FXNET c\\n'; }\n`;
+  it('Task 14, net_report: the run\'s new proxy lines and new kernel lines go to the trusted CLI, the record is the evidence folder\'s, and the next line is kept', () => {
+    const b = box('rep');
+    const r = b.run(`${REC_PRE}net_report build tests proxy\nnet_report build tests proxy\ncat "$NETD/proxy.from" "$NETD/kernel.from"`);
+    expect(r.status, r.out).toBe(0);
+    const t = b.calls().filter((l) => l.startsWith('tcli net report'));
+    expect(t).toHaveLength(2);
+    expect(t[0]).toBe(`tcli net report --proxy-log ${b.rt}/factory-net/proxy.log --kernel-log ${b.rt}/factory-net/kernel.new --from-line 0 --stage build --kind tests --mode enforce --record factory-evidence/c1/network.json`);
+    // The second call starts where the first stopped (the stub says 7), and sees none of the kernel lines the first one counted.
+    expect(t[1]).toContain('--from-line 7 ');
+    expect(r.out.trim().split('\n')).toEqual(['7', '3']);
+    expect(readFileSync(join(b.rt, 'factory-net/kernel.new'), 'utf8')).toBe('');
+  });
+  it('Task 14, net_report: the agent\'s proxy has its own log and counter, and a render without a stage name is named "run"', () => {
+    const b = box('repagent');
+    b.run(`${REC_PRE}net_report 'Bad Stage' agent agent-proxy\ncat "$NETD/agent-proxy.from"`);
+    const t = b.calls().find((l) => l.startsWith('tcli net report'))!;
+    expect(t).toContain(`--proxy-log ${b.rt}/factory-net/agent-proxy.log `);
+    expect(t).toContain('--stage run --kind agent ');
+    expect(existsSync(join(b.rt, 'factory-net/agent-proxy.from'))).toBe(true);
+    expect(existsSync(join(b.rt, 'factory-net/proxy.from'))).toBe(false);
+  });
+  it('Task 14, net_mark: what the self-check itself got refused is not the run\'s (its lines are marked as reported)', () => {
+    const b = box('mark');
+    const r = b.run(`${REC_PRE}printf 'l1\\nl2\\n' > "$NETD/proxy.log"\nnet_mark proxy\nprintf 'l3\\n' >> "$NETD/proxy.log"\nnet_report build tests proxy\necho "KFROM=$(cat "$NETD/kernel.from")"`);
+    expect(r.status, r.out).toBe(0);
+    expect(b.calls().find((l) => l.startsWith('tcli net report'))).toContain('--from-line 2 ');
+    // The three kernel lines of the stub were all there at the mark, so the run has none.
+    expect(readFileSync(join(b.rt, 'factory-net/kernel.new'), 'utf8')).toBe('');
+  });
+  it('Task 14, net_begin and net_agent_begin mark after the self-check, before the run', () => {
+    const b = box('markcall');
+    const r = b.run(`${REC_PRE}printf 'x\\ny\\n' > "$NETD/proxy.log"; printf 'z\\n' > "$NETD/agent-proxy.log"\nnet_begin tests\nnet_agent_begin\necho "FROM=$(cat "$NETD/proxy.from") $(cat "$NETD/agent-proxy.from")"`);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('FROM=2 1');
+  });
+  it('Task 14, net_report: no evidence folder, or one that is a link: nothing is written, and a planted link is never followed', () => {
+    const b = box('repno');
+    const r = b.run(`${REC_PRE}rm -rf factory-evidence\nnet_report build tests proxy\necho "RC=$?"\nmkdir -p "$EV"; echo keep > "$RUNNER_TEMP/target"; ln -s "$RUNNER_TEMP/target" "$EV/network.json"\nnet_report build tests proxy\necho "LINK=$(test -L "$EV/network.json" && echo still || echo gone)"; cat "$RUNNER_TEMP/target"`);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('RC=0');
+    expect(r.out).toContain('::warning::network record not written');
+    expect(r.out).toContain('LINK=gone');
+    expect(r.out.trim().endsWith('keep')).toBe(true);
+    // The CLI ran once: for the folder that is there (after the link was removed), never for the missing one.
+    expect(b.calls().filter((l) => l.startsWith('tcli net report'))).toHaveLength(1);
+  });
+  it('Task 14, net_report: when the report fails the run is recorded as unknown; when that fails too the record is removed (never a count that is not true)', () => {
+    const b = box('repfail');
+    const r = b.run(`${REC_PRE}echo old > "$EV/network.json"\nTCLI_FAIL=--unknown net_report build tests proxy\necho "RC=$?"\ntest -f "$EV/network.json" && echo present || echo removed`);
+    expect(r.status, r.out).toBe(0);
+    const t = b.calls().filter((l) => l.startsWith('tcli net report'));
+    expect(t).toHaveLength(2);
+    expect(t[1]).toBe('tcli net report --unknown --stage build --kind tests --mode enforce --record factory-evidence/c1/network.json');
+    expect(r.out).toContain('present');
+    const d = box('repfail2');
+    const r2 = d.run(`${REC_PRE}echo old > "$EV/network.json"\nTCLI_FAIL=nothing-matches net_report build tests proxy\ntest -f "$EV/network.json" && echo present || echo removed`);
+    expect(r2.out).toContain('removed');
+    expect(r2.out).toContain('::warning::');
+  });
+  it('Task 14, net_report and net_mark do nothing with FACTORY_NET unset', () => {
+    const b = box('repoff');
+    const r = b.run('unset FACTORY_NET\nEV=factory-evidence/c1; net_report build tests proxy\nnet_mark proxy\necho BODY=');
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('BODY=');
+    expect(b.calls()).toEqual([]);
+    expect(existsSync(join(b.rt, 'factory-net'))).toBe(false);
+  });
+  it('Task 14, net_prompt: one line from the record is added to the builder\'s prompt, as data; nothing is added when there is none', () => {
+    const b = box('note');
+    const r = b.run(`${REC_PRE}tcli() { echo "tcli $*" >> "$LOG"; printf 'Network: 1 call refused (tests: \`a.example\`)\\nDeploy network: reported, not enforced\\n'; }\nFACTORY_PROMPT=START\nnet_prompt\nprintf 'PROMPT=%s\\n' "$FACTORY_PROMPT"`);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toMatch(/PROMPT=START\n\nNetwork limit /);
+    expect(r.out).toContain('Network: 1 call refused (tests: `a.example`).');
+    expect(r.out).not.toContain('Deploy network');
+    expect(b.calls()).toContain('tcli net line --record factory-evidence/c1/network.json --mode enforce');
+    const e = box('note0');
+    expect(e.run(`${REC_PRE}tcli() { return 1; }\nFACTORY_PROMPT=START\nnet_prompt\necho "PROMPT=[$FACTORY_PROMPT]"`).out).toContain('PROMPT=[START]');
+  });
+  it('Task 14, the reviewer\'s stage is not the builder\'s: net_agent_begin, net_agent_end and net_agent_report leave it alone', () => {
+    const b = box('review');
+    const r = b.run(`${REC_PRE}net_agent_begin ai-review\nnet_agent_end ai-review\nnet_agent_report ai-review\necho "CMD=[\${AGENT_CMD[*]-}]"`);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('CMD=[]');
+    expect(b.calls()).toEqual([]);
+    const c = box('review2');
+    c.run(`${REC_PRE}net_agent_report build`);
+    expect(c.calls().some((l) => /^tcli net report .* --stage build --kind agent /.test(l))).toBe(true);
+  });
+
   it('Task 13: with FACTORY_NET unset net_agent_begin and net_agent_end do nothing and leave AGENT_CMD empty', () => {
     const b = box('aoff');
     const r = b.run('unset FACTORY_NET\nnet_agent_begin\nnet_agent_end\necho "CMD=[${AGENT_CMD[*]-}]"');
@@ -810,6 +901,31 @@ ${body}
 });
 
 // Network limits (plan Task 12): the real trusted_tests of the prelude, with the trusted CLI and the evidence helpers stubbed.
+describe('network limits: network.json is a CI-owned record (Task 14)', { timeout: 60_000 }, () => {
+  const text = runHarnessScript('cmd', '', null, [], 'agent', false, null, true);
+  // The two lines of the render that decide it, and the functions that save and put back the records.
+  const recLine = /\nTRUSTED_RECORDS=\([^\n]*\)\n/.exec(text)![0];
+  const funcs = text.slice(text.indexOf('REC_HOLD=""'), text.indexOf('\n}\n', text.indexOf('\nrecords_restore() {')) + 3);
+  const mk = (name: string): { dir: string; sh: (body: string) => string } => {
+    const dir = mkdtempSync(join(root, `net-rec-${name}-`));
+    mkdirSync(join(dir, 'ev/factory-evidence/c1'), { recursive: true });
+    mkdirSync(join(dir, 'rt'), { recursive: true });
+    return { dir, sh: (body) => spawnSync('bash', ['-c', `set -euo pipefail\ncd "${dir}/ev"\nRUNNER_TEMP="${dir}/rt"; EV=factory-evidence/c1${recLine}${funcs}\n${body}`], { encoding: 'utf8' }).stdout };
+  };
+  it('the render with the limit on saves and restores network.json around every agent run; the render without it does not', () => {
+    expect(recLine).toContain('network.json');
+    expect(/\nTRUSTED_RECORDS=\([^\n]*\)\n/.exec(runHarnessScript('cmd'))![0]).not.toContain('network.json');
+  });
+  it('a network.json the agent rewrote or planted is gone after the run, and the saved one is back', () => {
+    const a = mk('rewrite');
+    expect(a.sh('echo trusted > "$EV/network.json"\nrecords_save\necho forged > "$EV/network.json"\nrecords_restore\ncat "$EV/network.json"')).toBe('trusted\n');
+    const b = mk('plant');
+    expect(b.sh('records_save\necho forged > "$EV/network.json"\nrecords_restore\ntest -e "$EV/network.json" && echo present || echo gone')).toBe('gone\n');
+    const c = mk('link');
+    expect(c.sh('echo trusted > "$EV/network.json"\nrecords_save\nrm "$EV/network.json"; ln -s /etc/passwd "$EV/network.json"\nrecords_restore\ncat "$EV/network.json"; test -L "$EV/network.json" && echo link || echo file')).toBe('trusted\nfile\n');
+  });
+});
+
 describe('network limits: trusted_tests runs the client\'s command as factory-code', { timeout: 60_000 }, () => {
   const fn = (name: string): string => PRELUDE_CORE.slice(PRELUDE_CORE.indexOf(`\n${name}() {\n`) + 1, PRELUDE_CORE.indexOf('\n}\n', PRELUDE_CORE.indexOf(`\n${name}() {\n`)) + 3);
   const mkBox = (name: string) => {
@@ -829,7 +945,7 @@ WORKTREE="${work}"; cd "$WORKTREE"; TDIR="${dir}/tdir"; mkdir -p "$TDIR"
 PROTECTED=(.factory)
 ID=c1; EV="factory-evidence/$ID"; FACTORY_CONFIG=/x/factory.yaml; TESTS_RAN=""; UNSET_FOR_TESTS=""
 comment() { echo "COMMENT: $1" >> "$LOG"; }
-tcli() { echo "tcli $*" >> "$LOG"; }
+tcli() { echo "tcli $*" >> "$LOG"; if [ "$1 $2" = "net report" ]; then echo 1; fi; }
 hide_evidence() { echo hide >> "$LOG"; }
 unhide_evidence() { echo unhide >> "$LOG"; }
 out_dir() { OUT_DIR="$(mktemp -d)"; }

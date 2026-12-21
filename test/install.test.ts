@@ -543,6 +543,48 @@ describe('installFactory: the AI reviewer switch in a new factory.yaml (2026-12-
   });
 });
 
+describe('installFactory: the network section of a new factory.yaml (Task 14, 2026-12-21)', () => {
+  it('a new Claude Code install gets network: { mode: report }, with a comment that says what report does', async () => {
+    const { validateConfigProblems } = await import('../src/cli/stage.js');
+    const d = repo('net-on');
+    installFactory(base(d));
+    const text = read(d, 'factory.yaml');
+    expect(parse(text).network).toEqual({ mode: 'report' });
+    expect(text).toMatch(/\n# Network limits[^\n]*report[^\n]*\nnetwork:\n  mode: report\n/);
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.network?.mode).toBe('report');
+    expect(validateConfigProblems(cfg).filter((p) => p.includes('network'))).toEqual([]);
+    // The workflow has the set-up step: the mode is a literal of the render.
+    expect(read(d, '.github/workflows/factory.yml')).toContain('FACTORY_NET_MODE: report');
+  });
+  it('a new Copilot install has no network key (validate-config would refuse it)', () => {
+    const d = repo('net-copilot');
+    installFactory({ ...base(d), harness: 'copilot' });
+    const text = read(d, 'factory.yaml');
+    expect(parse(text).network).toBeUndefined();
+    expect(text).not.toMatch(/^network:/m);
+    expect(read(d, '.github/workflows/factory.yml')).not.toContain('net_setup');
+  });
+  it('a re-install never adds, changes or removes the key (Review Focus 1)', () => {
+    const d = repo('net-reinstall');
+    installFactory(base(d));
+    // An existing install without the section: the file is left byte for byte, and the workflow has no limit.
+    const without = read(d, 'factory.yaml').replace(/\n# Network limits[^\n]*\nnetwork:\n  mode: report\n/, '\n');
+    expect(without).not.toMatch(/^network:/m);
+    writeFileSync(join(d, 'factory.yaml'), without);
+    const r = installFactory(base(d));
+    expect(read(d, 'factory.yaml')).toBe(without);
+    expect(r.unchanged).toContain('factory.yaml');
+    expect(read(d, '.github/workflows/factory.yml')).not.toContain('net_setup');
+    // The same with mode: enforce chosen by hand: it stays.
+    const enforce = without.replace('telemetry:', 'network:\n  mode: enforce\ntelemetry:');
+    writeFileSync(join(d, 'factory.yaml'), enforce);
+    installFactory(base(d));
+    expect(read(d, 'factory.yaml')).toBe(enforce);
+    expect(read(d, '.github/workflows/factory.yml')).toContain('FACTORY_NET_MODE: enforce');
+  });
+});
+
 describe('installFactory: a re-install says when the AI reviewer default applies (2026-12-19)', () => {
   const dropKey = (d: string): string => {
     const text = read(d, 'factory.yaml').replace(/\n# The AI reviewer[^\n]*\naiReview:\n  enabled: (true|false)\n/, '\n');

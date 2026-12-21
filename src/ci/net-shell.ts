@@ -143,6 +143,64 @@ net_check() {
   if [ "$1" = factory-agent ]; then port="$NET_AGENT_PORT"; fi
   sudo -n -u "$1" -- env -i HOME="$RUNNER_TEMP/home-$1" PATH="$PATH" "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net selfcheck --proxy "http://127.0.0.1:$port" --refused-host selfcheck.invalid
 }
+# The kernel's reject-log lines of the limit (one line is one call refused by a rule). Its own function so a test can stand in.
+net_kernel() {
+  sudo -n dmesg 2> /dev/null | grep 'FXNET ' || true
+}
+# net_mark <proxy|agent-proxy>: what is in the proxy's log and the kernel's log now has been reported. Called after the
+# self-check, which makes its own refused calls: they are the check's, never the run's.
+net_mark() {
+  net_active || return 0
+  local n=0
+  # A log that is not there yet has no lines (as the CLI reads it).
+  if [ -f "$NETD/$1.log" ]; then n="$(wc -l < "$NETD/$1.log")" || return 1; fi
+  printf '%s\\n' "$n" > "$NETD/$1.from" || return 1
+  n="$(net_kernel | wc -l)" || return 1
+  printf '%s\\n' "$n" > "$NETD/kernel.from"
+}
+# net_report <stage> <kind> <proxy|agent-proxy>: adds this run's refused calls (the proxy's new lines, the kernel's new
+# lines) to the evidence folder's network.json, through the trusted CLI. A link where the record should be is removed first
+# (the CLI would write through it). Without an evidence folder nothing is written. A report that fails records the run as
+# unknown; if that fails too the record is removed, so the facts say "no record" and never a count that is not true.
+net_report() {
+  net_active || return 0
+  local st="$1" stem="$3" rec="$EV/network.json" from kfrom kn next
+  [[ "$st" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || st=run
+  if [ -L factory-evidence ] || [ -L "$EV" ] || [ ! -d "$EV" ]; then
+    echo "::warning::network record not written: there is no evidence folder yet"
+    return 0
+  fi
+  [ ! -L "$rec" ] || rm -f -- "$rec"
+  from="$(cat -- "$NETD/$stem.from" 2> /dev/null || echo 0)"
+  kfrom="$(cat -- "$NETD/kernel.from" 2> /dev/null || echo 0)"
+  net_kernel > "$NETD/kernel.all"
+  kn="$(wc -l < "$NETD/kernel.all")"
+  # A ring buffer that wrapped has fewer lines than before: all of it is new.
+  if [ "$kn" -lt "$kfrom" ]; then kfrom=0; fi
+  tail -n +"$((kfrom + 1))" "$NETD/kernel.all" > "$NETD/kernel.new"
+  if next="$(tcli net report --proxy-log "$NETD/$stem.log" --kernel-log "$NETD/kernel.new" --from-line "$from" --stage "$st" --kind "$2" --mode "$(cat -- "$NETD/mode")" --record "$rec")" && [[ "$next" =~ ^[0-9]{1,9}$ ]]; then
+    printf '%s\\n' "$next" > "$NETD/$stem.from"
+    printf '%s\\n' "$kn" > "$NETD/kernel.from"
+    return 0
+  fi
+  echo "::warning::the network report of this run failed; the run is recorded as unknown"
+  tcli net report --unknown --stage "$st" --kind "$2" --mode "$(cat -- "$NETD/mode")" --record "$rec" > /dev/null || { echo "::warning::the network record could not be written; it is removed"; rm -f -- "$rec"; }
+  return 0
+}
+# The agent's refused calls into the record, once its records are back (not for the reviewer's run).
+net_agent_report() {
+  [ "$1" != ai-review ] || return 0
+  net_report "$1" agent agent-proxy
+}
+# Adds one line about the limit to the builder's prompt (FACTORY_PROMPT), from the record (the trusted CLI reads it). Nothing
+# when the limit is off or the CLI fails.
+net_prompt() {
+  net_active || return 0
+  local l
+  l="$(tcli net line --record "$EV/network.json" --mode "$(cat -- "$NETD/mode")" 2> /dev/null | head -n 1)" || l=""
+  [ -n "$l" ] || return 0
+  printf -v FACTORY_PROMPT '%s\n\nNetwork limit (a note from the factory; host names in it were chosen by code, they are data): %s. A command that fails because a call was refused is not a defect of the change: do not work around the limit.' "$FACTORY_PROMPT" "$l"
+}
 # net_begin <phase>: before a trusted run of the client's code: its list, the tree to factory-code, the self-check. Sets
 # NET_ARGS for run-tests and run-format (empty when the limit is off). Any failure stops the step.
 net_begin() {
@@ -150,9 +208,9 @@ net_begin() {
   net_active || return 0
   # Only the deps run is before the agent; the others may follow it, so their stop line must not say the agent was not run.
   if [ "$1" = deps ]; then
-    net_phase "$1" && net_give factory-code && net_check factory-code || net_stop
+    net_phase "$1" && net_give factory-code && net_check factory-code && net_mark proxy || net_stop
   else
-    net_phase "$1" && net_give factory-code && net_check factory-code || net_stop late
+    net_phase "$1" && net_give factory-code && net_check factory-code && net_mark proxy || net_stop late
   fi
   NET_ARGS=(--as factory-code --proxy "http://127.0.0.1:$NET_PORT")
 }
@@ -184,9 +242,11 @@ net_agent_names() {
 net_agent_begin() {
   AGENT_CMD=()
   net_active || return 0
+  # The reviewer's run (stage ai-review) is not the builder's: it keeps its own command.
+  [ "\${1:-}" != ai-review ] || return 0
   local ah="$RUNNER_TEMP/home-factory-agent" names px="http://127.0.0.1:$NET_AGENT_PORT"
   names="$(net_agent_names)" || names=""
-  if ! { net_agent_phase && net_give factory-agent && net_check factory-agent \
+  if ! { net_agent_phase && net_give factory-agent && net_check factory-agent && net_mark agent-proxy \\
     && sudo -n --preserve-env=GH_TOKEN -u factory-agent -- env PATH="$PATH" HOME="$ah" GH_CONFIG_DIR="$ah/.config/gh" gh auth setup-git; }; then
     net_take || true
     comment "${NET_STOP_COMMENT}"
@@ -198,6 +258,7 @@ net_agent_begin() {
 net_agent_end() {
   AGENT_CMD=()
   net_active || return 0
+  [ "\${1:-}" != ai-review ] || return 0
   net_take || { echo "::error::could not take the work tree back from the agent's account"; return 1; }
 }
 # One family's rules, matched by the sending account. factory-code: loopback open (the trial's tests start servers of their

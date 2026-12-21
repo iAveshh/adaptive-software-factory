@@ -2,7 +2,7 @@ import net from 'node:net';
 import { z } from 'zod';
 import { isHostName } from './hosts.js';
 
-export const NETWORK_KINDS = ['deps', 'tests', 'build', 'format', 'baseline', 'review', 'deploy'] as const;
+export const NETWORK_KINDS = ['deps', 'tests', 'build', 'format', 'baseline', 'review', 'deploy', 'agent'] as const;
 export type NetworkKind = (typeof NETWORK_KINDS)[number];
 
 export const STAGE_RE = /^[a-z][a-z0-9-]{0,39}$/;
@@ -10,7 +10,7 @@ export const NETWORK_MODES = ['off', 'report', 'enforce'] as const;
 
 /**
  * `network.json`, a CI-owned record: per run, the hosts the limit refused (or would have, in report mode).
- * `truncated`: the proxy log was too long to read whole (or ended in a partial line), so the run is unknown.
+ * `truncated`: the proxy log was too long to read whole (or ended in a partial line), or the report of the run failed, so the run is unknown.
  */
 export interface NetworkRecord {
   runs: { stage: string; kind: string; mode: string; truncated?: true; refused: { host: string; count: number }[] }[];
@@ -76,7 +76,7 @@ export function runRefused(proxyText: string, kernelText: string): { host: strin
  */
 export function networkFactLine(r: NetworkRecord | null, mode: string): string | null {
   if (r === null || mode === 'off') return null;
-  if (r.runs.some((run) => run.truncated === true)) return 'Network: unknown (the log was too long)';
+  if (r.runs.some((run) => run.truncated === true)) return "Network: unknown (a run's log could not be read in full)";
   const byKind = new Map<string, Map<string, number>>();
   let total = 0;
   for (const run of r.runs) {

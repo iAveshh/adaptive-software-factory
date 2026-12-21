@@ -256,7 +256,7 @@ export function buildPrText(o: {
  * line). None when the limit is off; the unknown line when the file is absent or unreadable, so a missing or broken
  * record never reads as "nothing refused".
  */
-function networkLines(file: string, mode: string): string[] {
+export function networkLines(file: string, mode: string): string[] {
   if (mode === 'off') return [];
   const text = readText(file, true);
   if (text === null) return [existsSync(file) ? 'Network: unknown (the record could not be read)' : 'Network: unknown (no record)'];

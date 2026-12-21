@@ -1389,9 +1389,9 @@ describe('AI review in the workflow', () => {
     // output, not from a file. With levelByTier unset, nothing else of round 3 may move them.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '0632784fe1a2c18a6bac37769972a791332c628c7001b0dc6434d379995822ef'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '546fb4a6f6315de16c9aefc2c626b0221dea83f218e8e3a7c73e8873e7edc79e'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'ddd3e103e6a34a7c08a8eb9feb8ee9386fe9faf1fae1a39770ffc189b591bf33'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '95595e8a6dac1830369696e8682e6cb7ac2be7b2186c01a1092c60dfcd145cab'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '6a63f5904ca789254cb277a053724462a167a5e3fd8b1c8307bfcb981d318361'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd35bb0a25c17f544c74dc8dfed80929ad1636ed0accf82d444bcf01041d79418'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1450,13 +1450,15 @@ describe('AI review in the workflow', () => {
     // before re-pinning: the off render pin (prelude hash masked) stayed green, so the off renders differ only in the prelude's sha256.
     // Task 13 (2026-12-21): re-pinned a sixth time (the agent's proxy port and rules, net_agent_begin and net_agent_end). Checked before
     // re-pinning: the off render pin (prelude hash masked) stayed green, so the off renders differ only in the prelude's sha256.
+    // Task 14 (2026-12-21): re-pinned a seventh time (net_mark, net_report, net_agent_report, net_prompt, network.json in RECORD_NAMES). Checked
+    // before re-pinning: the off render pin (prelude hash masked) stayed green, so the off renders differ only in the prelude's sha256.
     // Review fixes (2026-12-19): the pull-request diff is made with --text; review_open counts the trusted review diff
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '13b83c95d35ac5465fcc7976fcba33e388b5cca72969a0d0c47aa4240350e5f8'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'fd3372d54a6ebc2471e72b4b11e4f0241cde4981b2889f81dd5f1643211882a6'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '88fce3bb889d9afd230f5390097d3d09157defac3f4084d42543abbb5073a8b3'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'fd459209d11f85c8f03b168d022daead89040295a0372885ffb1bd083b57750c'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '488804cabc51492dd6754dd022b5fae26285bc735cb378eb73fcee2b6fde187f'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '9a76ebb5fdfb8a90a6e7d6ca4a20b6341333683ff72248934b0c0567fe490bc0'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2235,10 +2237,10 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
       expect(launch, job).toBeGreaterThan(-1);
       // The reviewer's own command (stage ai-review) is not this task's: it keeps its line.
       if (job === 'run') expect(h).toContain('setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_CMD[@]}"');
-      const begin = h.indexOf('if [ "$stage" != ai-review ]; then net_agent_begin || return 1; fi');
+      const begin = h.indexOf('net_agent_begin "$stage" || return 1');
       expect(begin, job).toBeGreaterThan(h.indexOf('work_open || return 1'));
       expect(begin, job).toBeLessThan(launch);
-      const end = h.indexOf('net_agent_end || viol=1', launch);
+      const end = h.indexOf('net_agent_end "$stage" || viol=1', launch);
       expect(end, job).toBeGreaterThan(launch);
       // The account's processes are gone and the tree is the runner's before the trusted checks of the run begin.
       expect(end, job).toBeLessThan(h.indexOf('kill_session "$pid" || viol=1', launch));
@@ -2262,6 +2264,54 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
     expect(agentHosts(mk({ ...WIDE, network: NET, harness: undefined, agents: [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }] }))).toEqual(['openrouter.ai', 'github.com', 'api.github.com']);
     // Telemetry hosts are not on it: Claude Code answers without them (row N13).
     expect(agentHosts(mk({ ...WIDE, network: NET })).join(' ')).not.toMatch(/datadog|statsig|sentry/);
+  });
+  it('Task 14: the record. network.json is saved and put back around agent runs only with the limit on; it is reported after each limited run', () => {
+    const on = w(NET, {}, true);
+    const h = stepOf(on, 'run', 'harness')!['run'] as string;
+    expect(h).toMatch(/\nTRUSTED_RECORDS=\(ticket\.md baseline\.json ai-review\.json ai-review-replies\.json ai-review-decisions\.json ai-review-posted\.json network\.json\)\n/);
+    expect(stepOf(w(NET, { aiReview: { enabled: false } }, true), 'run', 'harness')!['run']).toContain('\nTRUSTED_RECORDS=(ticket.md baseline.json network.json)\n');
+    for (const net of [undefined, { mode: 'off' }]) expect(stepOf(w(net, { aiReview: { enabled: false } }, true), 'run', 'harness')!['run']).toContain('\nTRUSTED_RECORDS=(ticket.md baseline.json)\n');
+    // The agent's run: its proxy's lines are reported once the records are back (the agent cannot have written the saved copy).
+    for (const job of ['run', 'deploy']) {
+      const r = stepOf(on, job, 'harness')!['run'] as string;
+      const rep = r.indexOf('net_agent_report "$stage"', r.indexOf('net_agent_end "$stage" || viol=1'));
+      expect(rep, job).toBeGreaterThan(r.indexOf('records_restore || viol=1', r.indexOf('net_agent_end "$stage" || viol=1')));
+      expect(rep, job).toBeLessThan(r.indexOf('persist_evidence "$stage"'));
+    }
+    // The build prompt names the limit once, in one line, only when it is on.
+    expect(h).toContain('\n  net_prompt\n');
+    expect(h.indexOf('\n  net_prompt\n')).toBeGreaterThan(h.indexOf('  FACTORY_PROMPT="'));
+    for (const f of ['net_report', 'net_prompt', 'net_agent_report', 'network.json']) expect(renderWorkflow(mk({ ...WIDE }), adapter), f).not.toContain(f);
+  });
+  it('Task 14: trusted_tests, trusted_format and the deps step report their run (after the evidence folder is back)', () => {
+    const t = PRELUDE_CORE.slice(PRELUDE_CORE.indexOf('\ntrusted_tests() {'), PRELUDE_CORE.indexOf('\n}\n', PRELUDE_CORE.indexOf('\ntrusted_tests() {')));
+    expect(t).toContain('net_report "${STAGE:-run}" "$phase" proxy');
+    expect(t.indexOf('net_report')).toBeGreaterThan(t.indexOf('unhide_evidence ||'));
+    expect(t.indexOf('net_report')).toBeGreaterThan(t.indexOf('net_end'));
+    const on = w(NET, {}, true);
+    const h = stepOf(on, 'run', 'harness')!['run'] as string;
+    const tf = h.slice(h.indexOf('\ntrusted_format() {'), h.indexOf('\n}\n', h.indexOf('\ntrusted_format() {')));
+    expect(tf).toContain('net_report "${STAGE:-run}" format proxy');
+    expect(tf.indexOf('net_report')).toBeGreaterThan(tf.indexOf('net_end'));
+    for (const job of ['run', 'deploy']) {
+      const d = stepOf(on, job, 'deps')!['run'] as string;
+      expect(d).toContain('net_report "${STAGE:-run}" deps proxy');
+      // The evidence folder is back where it was before the record is written.
+      expect(d.indexOf('net_report')).toBeGreaterThan(d.indexOf('mv -T -- "$EVH/fe" factory-evidence'));
+    }
+    // With the limit off the deps step has none of it.
+    expect(stepOf(w({ mode: 'off' }, {}, true), 'run', 'deps')!['run']).not.toContain('net_report');
+  });
+  it('Task 14: the pull-request body gets --network-file only with the limit on (a workflow rendered before still builds the body)', () => {
+    const body = (o: Obj): string => { const h = stepOf(o, 'run', 'harness')!['run'] as string; return h.slice(h.indexOf('\npr_text() {'), h.indexOf('\n}\n', h.indexOf('\npr_text() {'))); };
+    const on = body(w(NET, {}, true));
+    expect(on).toContain('--base "$BASE_SHA" --network-file "$PRT/$ID/network.json"');
+    expect(on).toMatch(/for n in [^;\n]* network\.json; do fgit cat-file blob/);
+    for (const net of [undefined, { mode: 'off' }]) {
+      const off = body(w(net, {}, true));
+      expect(off).not.toContain('network');
+      expect(off).toMatch(/--base "\$BASE_SHA"$/);
+    }
   });
   it('size: the largest render with the limit on is at most 4,000 bytes larger than the same config with the mode off', () => {
     for (const a of [adapter]) {
