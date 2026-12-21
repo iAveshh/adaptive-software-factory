@@ -64,7 +64,7 @@ function json(text: string | null): Record<string, unknown> | null {
 }
 
 /** A Conventional Commits type at the start of a title, with its optional scope and `!`. */
-const CONVENTIONAL = /^((?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\([^()]*\))?!?):\s*(?=\S)/;
+const CONVENTIONAL = /^((?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\([^()]*\))?!?):\s*(?=\S)/i;
 
 /** One line of untrusted text: control characters out, whitespace collapsed, at most `max` characters. */
 const oneLine = (s: string, max: number): string => sliceSafe(s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim(), max);
@@ -131,6 +131,15 @@ function withoutJira(title: string, key: string): string {
     .replace(new RegExp(`,\\s*${id}\\s*$`), '')
     .trim();
   return out === '' ? title : out;
+}
+
+/**
+ * For Conventional Commits titles, where the key goes to the end: `title` also without a leading `KAN-6:` or `[KAN-6]`.
+ */
+function withoutJiraLead(title: string, key: string): string {
+  const id = `${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-[1-9][0-9]*`;
+  const out = title.replace(new RegExp(`^(?:\\[\\s*${id}\\s*\\]|${id}(?=:|\\s|$))\\s*:?\\s*`), '');
+  return out === '' ? title : withoutJira(out, key);
 }
 
 /** The heading of the factory block: pr.md text that names it is altered, so only the factory's block carries it. */
@@ -233,12 +242,16 @@ export function buildPrText(o: {
   // is `chore`, which never triggers a release by accident.
   let type = 'chore';
   if (conventional) {
+    if (jira !== null && key !== undefined) prTitle = withoutJiraLead(prTitle, key);
     const m = CONVENTIONAL.exec(prTitle);
     if (m !== null) {
-      type = m[1]!;
+      type = m[1]!.replace(/^[a-z]+/i, (w) => w.toLowerCase());
       prTitle = prTitle.slice(m[0].length);
-      // A Jira id after the type.
-      if (jira !== null && key !== undefined) prTitle = withoutJira(prTitle, key);
+      // A Jira id after the type, or as its whole scope.
+      if (jira !== null && key !== undefined) {
+        prTitle = withoutJiraLead(prTitle, key);
+        type = type.replace(new RegExp(`\\(\\s*${key}-[1-9][0-9]*\\s*\\)`), '');
+      }
     }
   }
   // The factory appends the change id: one the agent already ended the title with ("(id)" or "(id, #n)") is removed first.
@@ -246,8 +259,11 @@ export function buildPrText(o: {
   // A Jira change's id is the Jira key: it appears once, in front (plain) or at the end (conventional).
   const ids = jira === null || jira === o.id ? o.id : `${jira}, ${o.id}`;
   const lead = conventional ? `${type}: ` : jira === null ? '' : `${jira} `;
-  const suffix = !conventional && jira === o.id ? '' : ` (${conventional ? ids : o.id})`;
-  const title = sliceSafe(unlink(clean(`${lead}${prTitle}`)), TITLE_MAX - suffix.length) + suffix;
+  const suffix = !conventional && jira === o.id ? '' : ` (${conventional ? unlink(ids) : o.id})`;
+  let shown = clean(`${lead}${prTitle}`);
+  // `fix:` before a URL is a closing keyword, and altering it would lose the type: the URL is broken instead.
+  if (conventional) shown = shown.replace(/^(fix:\s+https?:)(?=\/\/)/, '$1\u200b');
+  const title = sliceSafe(unlink(shown), TITLE_MAX - suffix.length) + suffix;
   // The measured facts come first: reviewers see them before the agent's text, and nothing in it can hide them.
   const head = `${block}\n\n---\n\n`;
   let text = defang(clean(sections(pr)));

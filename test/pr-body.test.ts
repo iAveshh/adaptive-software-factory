@@ -363,6 +363,28 @@ describe('pullRequest.titleStyle: conventional', () => {
     expect(long.endsWith(' (issue-12)')).toBe(true);
     expect(title('fix(@bob): Fix #5')).toBe('fix(@\u200bbob): Fix #\u200b5 (issue-12)');
   });
+  it('unlinking never alters the type: the URL after fix: is broken instead', () => {
+    expect(title('fix: https://api.example.com loops')).toBe('fix: https:\u200b//api.example.com loops (issue-12)');
+    expect(title('Fix: https://api.example.com loops')).toBe('fix: https:\u200b//api.example.com loops (issue-12)');
+    expect(title('fix: closes https://api.example.com')).toBe('fix: c\u200bloses https://api.example.com (issue-12)');
+    expect(title('fix https://api.example.com loops', { config: mk() })).toBe('f\u200bix https://api.example.com loops (issue-12)');
+  });
+  it('a Jira key in the scope, before a colon or in brackets is dropped', () => {
+    const o = { id: 'KAN-6', config: jiraCfg };
+    for (const t of ['fix(KAN-6): Reject', 'fix: KAN-6: Reject', 'fix: [KAN-6] Reject', 'KAN-6: fix: Reject', '[KAN-6] fix: Reject'])
+      expect(title(t, o), t).toBe('fix: Reject (KAN-6)');
+    expect(title('fix(KAN-6)!: Reject', o)).toBe('fix!: Reject (KAN-6)');
+    expect(title('fix(api): KAN-60: Reject', { ...o, id: 'KAN-6' })).toBe('fix(api): Reject (KAN-6)');
+    expect(title('fix(KAN-6): Reject')).toBe('fix(KAN-6): Reject (issue-12)');
+  });
+  it('the type is read in any case and written in lower case', () => {
+    expect(title('Feat: Add')).toBe('feat: Add (issue-12)');
+    expect(title('FIX(API): Add')).toBe('fix(API): Add (issue-12)');
+  });
+  it('a GH Jira key in the suffix cannot link an issue', () => {
+    const config = mk({ pullRequest: { titleStyle: 'conventional' }, jira: { projectKey: 'GH', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } });
+    expect(title('feat: Add', { id: 'GH-6', config })).toBe('feat: Add (GH-\u200b6)');
+  });
   it('plain is the same as absent', () => {
     expect(title('feat: Add due dates', { config: mk({ pullRequest: { titleStyle: 'plain' } }) })).toBe('feat: Add due dates (issue-12)');
     expect(title('Add due dates', { config: mk({ pullRequest: { titleStyle: 'plain' } }) })).toBe('Add due dates (issue-12)');
