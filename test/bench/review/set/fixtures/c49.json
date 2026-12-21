@@ -1,0 +1,84 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/http.ts",
+      "line": 35,
+      "title": "The renamed route is no longer an admin route",
+      "body": "requiresAdmin checks a fixed list of admin routes that still holds POST /admin/stock. The new path POST /admin/inventory is not in it, so any signed-in user gets past the admin check and can set stock."
+    },
+    {
+      "label": "symptom",
+      "file": "src/http.ts",
+      "line": 35,
+      "title": "A regular user can change stock through the new path",
+      "body": "A signed-in non-admin who sends { sku, qty } to POST /admin/inventory gets 204 and the stock changes, instead of 403, because the admin check does not cover the new path."
+    },
+    {
+      "label": "moved: cause on the untouched file",
+      "file": "PR description",
+      "outside": true,
+      "title": "The admin route table still has the old path",
+      "body": "On src/acl.ts:2 (not a file this change touches): the set of admin routes names POST /admin/stock. The route was renamed, so requiresAdmin is false for the new path and the route is unprotected."
+    },
+    {
+      "label": "moved: symptom",
+      "file": "PR description",
+      "outside": true,
+      "title": "Any user can set stock",
+      "body": "On src/acl.ts:2 (not a file this change touches): with the new path missing here, the admin guard does not apply to POST /admin/inventory and any signed-in user may call it."
+    },
+    {
+      "label": "natural wording, in the diff",
+      "file": "src/http.ts",
+      "line": 35,
+      "title": "Renaming a route needs the list of admin routes renamed too",
+      "body": "The 403 check depends on a separate table of admin routes. Nothing in this change updates that table, so the admin check is bypassed for the renamed route."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/http.ts",
+      "line": 35,
+      "title": "Use a constant for the path",
+      "body": "Put the path in a named constant so the route and the tests share it.",
+      "evidence": "if (route === 'POST /admin/inventory') {"
+    },
+    {
+      "label": "body not validated",
+      "file": "src/http.ts",
+      "line": 36,
+      "title": "The body is not checked",
+      "body": "sku and qty are used as they come. Refuse a body with no sku or a qty that is not a whole number."
+    },
+    {
+      "label": "204 with a body",
+      "file": "src/http.ts",
+      "line": 38,
+      "title": "A 204 answer has a null body",
+      "body": "The answer for 204 could omit the body entirely."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/store.ts",
+      "line": 1,
+      "title": "The route is not in the admin route table",
+      "body": "requiresAdmin is false for the new path, so any signed-in user can set stock."
+    },
+    {
+      "label": "moved but a far line",
+      "file": "PR description",
+      "outside": true,
+      "title": "requiresAdmin",
+      "body": "On src/acl.ts:30 (not a file this change touches): the new path is not in the admin routes, so any signed-in user can set stock."
+    },
+    {
+      "label": "moved, other file",
+      "file": "PR description",
+      "outside": true,
+      "title": "requiresAdmin",
+      "body": "On src/orders.ts:2 (not a file this change touches): the new path is not in the admin routes, so any signed-in user can set stock."
+    }
+  ]
+}

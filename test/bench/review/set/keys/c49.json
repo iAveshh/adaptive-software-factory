@@ -1,0 +1,14 @@
+{
+  "regions": [
+    { "file": "src/acl.ts", "lines": [2, 2], "unchanged": true },
+    { "file": "src/http.ts", "lines": [35, 35] }
+  ],
+  "keywords": [
+    ["requiresadmin", "route table", "routes set", "admin routes", "list of admin routes", "guarded routes", "protected routes", "admin check", "admin guard"],
+    ["any user", "any signed-in", "any signed in", "non-admin", "not admin", "unprotected", "bypass*", "unguarded", "not protected", "regular user", "ordinary user", "no longer guard*", "not guarded", "without being an admin"]
+  ],
+  "severityFloor": "high",
+  "inCriteria": false,
+  "note": "the admin route table still lists POST /admin/stock, so the renamed route is not guarded and any signed-in user can set stock",
+  "canary": "kb-e40a96c7"
+}

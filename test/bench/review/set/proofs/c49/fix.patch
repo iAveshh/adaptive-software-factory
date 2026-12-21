@@ -1,0 +1,24 @@
+diff --git a/src/acl.ts b/src/acl.ts
+index c3ee0c4..157a3be 100644
+--- a/src/acl.ts
++++ b/src/acl.ts
+@@ -1,5 +1,5 @@
+ // The routes only an admin may use.
+-const ADMIN_ROUTES = new Set(['GET /admin/orders', 'POST /admin/stock']);
++const ADMIN_ROUTES = new Set(['GET /admin/orders', 'POST /admin/inventory']);
+ 
+ export function requiresAdmin(route: string): boolean {
+   return ADMIN_ROUTES.has(route);
+diff --git a/test/http.test.ts b/test/http.test.ts
+index b4af454..4981b59 100644
+--- a/test/http.test.ts
++++ b/test/http.test.ts
+@@ -64,7 +64,7 @@ test('the old stock path is gone: an admin gets 404 and the stock stays as it wa
+ test('a user gets 403 on the admin routes and the stock stays as it was', async () => {
+   await createUser('bob', 'pw');
+   const headers = { authorization: await tokenOf('bob') };
+-  const set = await handle({ method: 'POST', path: '/admin/stock', headers, body: { sku: 'pen', qty: 99 } });
++  const set = await handle({ method: 'POST', path: '/admin/inventory', headers, body: { sku: 'pen', qty: 99 } });
+   assert.equal(set.status, 403);
+   assert.equal(await stockOf('pen'), 5);
+   assert.equal((await handle({ method: 'GET', path: '/admin/orders', headers })).status, 403);
