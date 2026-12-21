@@ -19,6 +19,8 @@ The owner asked for this on 2026-12-21. Do it only when all of the following hol
 - billing (API key or licence for factory runs) and the secrets each repository needs are settled with the owner;
 - the open pull requests on the factory repository are merged or closed.
 
+Steps:
+
 - [ ] **Step 1:** Read the code on `main` and the results files in `acceptance/` first; where a doc and the code disagree, the code wins.
 - [ ] **Step 2:** Update each of these to match what was built and seen: `README.md`, `docs/onboarding.md` (including "On Windows" with the steps from the licence run of 2026-12-21), `docs/status.md`, `docs/handoff.md`, `docs/cli.md`, `docs/workflow.md`, the config reference (the `factory.yaml` sections in `docs/onboarding.md`), the cloud and outside-services docs (`docs/onboarding.md` "Outside services" and "Local services", the cloud designs under `docs/superpowers/specs/`), and the AI reviewer docs (`docs/onboarding.md` "AI review", `acceptance/ai-review.md`, `acceptance/review-bench-results.md`).
 - [ ] **Step 3:** Remove or mark as done every "not yet seen", "not built" or "behind" note that is no longer true, and keep a short list of what is still untested and why.

@@ -127,7 +127,7 @@ Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged
 
 ### When everything works: update the docs
 
-Once every open real-GitHub row is run (or written down as not testable), the licence and API-key paths are both proven, and billing and secrets are settled, bring all the factory docs up to date with what was actually built and seen: `README.md`, onboarding (with the Windows set-up notes), status, this handoff, the CLI and workflow pages, the config reference, and the cloud and AI reviewer docs. Asked by the owner on 2026-12-21. Steps and the full list: the master plan, "Reminder: bring the factory docs up to date once everything works".
+Once every open real-GitHub row is run (or written down as not testable), the licence and API-key paths are both proven, billing and secrets are settled, and the open factory pull requests are merged or closed, bring all the factory docs up to date with what was actually built and seen: `README.md`, onboarding (with the Windows set-up notes), status, this handoff, the CLI and workflow pages, the config reference, and the cloud and AI reviewer docs. Asked by the owner on 2026-12-21. Steps and the full list: the master plan, "Reminder: bring the factory docs up to date once everything works".
 
 ### Found in the licence run (2026-12-21, not fixed yet)
 
