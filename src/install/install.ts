@@ -388,8 +388,8 @@ function codeownersWarnings(root: string, used: string, usedText: string | undef
     : `${p}: ignored by GitHub, which reads only ${used} (the first CODEOWNERS of .github/, the root and docs/)`));
 }
 
-const linkedCodeownersWarning = (link: string, owner: string): string =>
-  `${link} is a symlink: no factory rules were added to CODEOWNERS (the install does not write through a link); replace the link with a regular file and re-run the install with --owner, or add these protected paths by hand with the owner ${owner}: ${PROTECTED_OWNED_PATHS.join(' ')}`;
+const linkedCodeownersWarning = (link: string, folder: boolean, owner: string): string =>
+  `${link} is a symlink: no factory rules were added to CODEOWNERS (the install does not write through a link); replace the ${folder ? 'linked folder with a real folder' : 'link with a regular file'} and re-run the install with --owner, or add these protected paths by hand with the owner ${owner}: ${PROTECTED_OWNED_PATHS.join(' ')}`;
 
 // ---------- workflow action refs ----------
 
@@ -426,8 +426,11 @@ function onlyRefsDiffer(existing: string, prevHash: string, recorded: unknown, p
     sha256(existing.replace(usesRe(), (_m, head: string, name: string, _ref: string, _note: string, cr: string) => `${head}${was[name]}${cr}`)) === prevHash);
 }
 
-/** Pins for the actions that `pins` does not cover and that the file pins to one and the same commit SHA. */
-function keptShaPins(existing: string, pins: Record<string, string>): Record<string, string> {
+/**
+ * The pins an existing factory.yml holds: `owner/repo@tag` to the commit SHA, for each of the factory's actions that
+ * every `uses:` of it in the file pins to one and the same SHA and that `pins` does not cover.
+ */
+export function keptShaPins(existing: string, pins: Record<string, string> = {}): Record<string, string> {
   const uses = [...existing.matchAll(usesRe())];
   return Object.fromEntries(Object.values(PINNED_ACTIONS).flatMap((ref) => {
     const [name] = actionRef(ref);
@@ -905,7 +908,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
     const coPath = CODEOWNERS_PATHS.find((c) => codeownersAt(root, c) !== undefined) ?? CODEOWNERS_PATHS[0];
     const link = codeownersAt(root, coPath)?.link;
     // A link in .github/ is refused by safePath, as for every other file the factory writes there.
-    if (link !== undefined && coPath !== CODEOWNERS_PATHS[0]) result.warnings.push(linkedCodeownersWarning(link, opts.owner));
+    if (link !== undefined && coPath !== CODEOWNERS_PATHS[0]) result.warnings.push(linkedCodeownersWarning(link, link !== coPath, opts.owner));
     else {
       const existing = readExisting(safePath(root, coPath), coPath);
       result.warnings.push(...codeownersWarnings(root, coPath, existing?.toString('utf8')));

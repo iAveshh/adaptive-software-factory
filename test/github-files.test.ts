@@ -104,7 +104,7 @@ jobs:
       ...wf('empty.yml', ''),
       ...wf('loop.yml', 'on: push\nx: &a [*a]\njobs:\n  j:\n    steps: null\n'),
       ...wf('odd.yml', 'on: 3\njobs:\n  a: 1\n  b:\n    steps: [1, null, {uses: 2}]\n    services: x\n'),
-      ...wf('big.yml', `on: push\n#${'x'.repeat(1 << 20)}\n`),
+      ...wf('big.yml', `on: push\n#${'x'.repeat(1 << 18)}\n`),
       ...wf('factory.yml', 'on: push\njobs: {}\n'),
       ...wf('notes.txt', 'x'),
       'outside.yml': 'on: push\njobs: {}\n',
@@ -116,6 +116,30 @@ jobs:
     expect(g.workflows.map((w) => w.file)).toEqual(['loop.yml', 'odd.yml']);
     expect(g.unreadable).toEqual(['bad.yml', 'big.yml', 'dir.yml', 'empty.yml', 'link.yml', 'list.yml']);
     expect(g.dependabotActions).toBe(false);
+  });
+
+  it('bounds the work: size, anchors, total size and number of files', { timeout: 60_000 }, () => {
+    const anchors = `on: push\nx:\n${Array.from({ length: 20_000 }, (_, i) => `- &a${i} 1\n`).join('')}`;
+    const aliases = `on: push\nx: &a 1\ny:\n${'- *a\n'.repeat(201)}`;
+    const keys = `on: push\n${Array.from({ length: 20_000 }, (_, i) => `k${i}: 1\n`).join('')}`;
+    // Stars and ampersands that are neither anchors nor aliases are not counted.
+    const globs = `on: push\njobs:\n  a:\n    steps:\n      - run: |\n          ${'a && b *c &d\n          '.repeat(300)}\n      - run: echo "${'*x &y '.repeat(300)}"\n`;
+    // Thousands of syntax errors: the library's pretty error positions took half a minute on this.
+    const quotes = '"'.repeat(250_000);
+    const start = Date.now();
+    const g = read({ ...wf('quotes.yml', quotes), ...wf('anchors.yml', anchors), ...wf('aliases.yml', aliases), ...wf('keys.yml', keys), ...wf('globs.yml', globs) });
+    expect(Date.now() - start).toBeLessThan(20_000);
+    expect(g.unreadable).toEqual(['aliases.yml', 'anchors.yml', 'quotes.yml']);
+    expect(g.workflows.map((w) => w.file)).toEqual(['globs.yml', 'keys.yml']);
+
+    const body = `on: push\n#${'x'.repeat(200_000)}\n`;
+    const total = read(Object.assign({}, ...Array.from({ length: 25 }, (_, i) => wf(`f${100 + i}.yml`, body))) as Record<string, string>);
+    expect(total.workflows).toHaveLength(20);
+    expect(total.unreadable).toEqual(['f120.yml', 'f121.yml', 'f122.yml', 'f123.yml', 'f124.yml']);
+
+    const many = read(Object.assign({}, ...Array.from({ length: 202 }, (_, i) => wf(`f${1000 + i}.yml`, 'on: push\n'))) as Record<string, string>);
+    expect(many.workflows).toHaveLength(200);
+    expect(many.unreadable).toEqual(['f1200.yml', 'f1201.yml']);
   });
 
   it('a linked .github folder is not read', () => {
@@ -185,6 +209,25 @@ describe('githubWarnings', () => {
     expect(githubRunWarnings(g, mk({ ci: { enabled: false, requiredChecks: ['docs'] } }))).toEqual([]);
   });
 
+  it('no warning when the workflow also runs on every push', () => {
+    const warn = (on: string) => githubRunWarnings(read(wf('ci.yml', `on: ${on}\njobs:\n  docs: {}\n`)), mk({ ci: { enabled: true, requiredChecks: ['docs'] } }));
+    expect(warn('{ pull_request: { paths: [docs/**] }, push: }')).toEqual([]);
+    expect(warn('{ pull_request: { types: [closed] }, push: {} }')).toEqual([]);
+    for (const filter of ['paths: [x]', 'paths-ignore: [x]', 'branches: [main]', 'branches-ignore: [x]', 'tags: [v1]']) {
+      expect(warn(`{ pull_request: { paths: [docs/**] }, push: { ${filter} } }`), filter).toHaveLength(1);
+    }
+  });
+
+  it('actions/stale: any-of labels limit it, and one warning per file', () => {
+    const stale = (...w: string[]) => githubRunWarnings(read(wf('stale.yml',
+      `on: push\njobs:\n  s:\n    steps:\n${w.map((x) => `      - { uses: actions/stale@v9, with: ${x} }\n`).join('')}`)), mk());
+    expect(stale('{ any-of-labels: waiting }')).toEqual([]);
+    expect(stale('{ any-of-pr-labels: waiting }')).toEqual([]);
+    const two = stale('{ days-before-stale: 30, days-before-close: 5 }', '{ days-before-stale: 3, days-before-close: 1 }', '{ only-labels: x }');
+    expect(two).toHaveLength(1);
+    expect(two[0]).toContain('after 4 days');
+  });
+
   it('actions/stale that closes unlabelled pull requests', () => {
     const stale = (w: string) => githubRunWarnings(read(wf('stale.yml', `on: { schedule: [{ cron: '0 0 * * *' }] }\njobs:\n  s:\n    steps:\n      - uses: actions/stale@v9\n${w}`)), mk());
     expect(stale('')[0]).toContain('after 67 days');
@@ -242,7 +285,7 @@ describe('githubSuggestions', () => {
     });
     const s = by(githubSuggestions(g, mk(), []), 'ci')!;
     expect(parse(s.yaml!)).toEqual({ ci: { enabled: true, requiredChecks: ['test', 'Lint code'] } });
-    for (const k of ['gate (named like a factory job)', 'nocheckout (does not check out the code)', 'sometimes (has an if)', 'matrix (check name cannot be known)', 'docs (path filter)', 'e2e (holds credentials)', 'bad.yml']) {
+    for (const k of ['named like a factory job (1: gate)', 'does not check out the code (1: nocheckout)', 'has an if (1: sometimes)', 'check name cannot be known (1: matrix)', 'path filter (1: docs)', 'holds credentials (1: e2e)', 'bad.yml']) {
       expect(s.why, k).toContain(k);
     }
     expect(s.why).not.toContain('publish');
@@ -255,8 +298,64 @@ describe('githubSuggestions', () => {
     const jobs = Array.from({ length: 300 }, (_, i) => `  j${i}:\n    steps: [{ uses: actions/checkout@v4 }]\n  k${i}: {}\n`).join('');
     const s = by(githubSuggestions(read(wf('ci.yml', `on: pull_request\njobs:\n${jobs}`)), mk(), []), 'ci')!;
     expect((parse(s.yaml!) as { ci: { requiredChecks: string[] } }).ci.requiredChecks).toHaveLength(20);
-    expect(s.why).toContain('more');
-    expect(s.why.length).toBeLessThan(1500);
+    expect(s.why).toContain('does not check out the code (250: k0, k1, k2 and 247 more)');
+    expect(s.why).toContain('over the limit of 20 (230: j20, j21, j22 and 227 more)');
+    expect(s.why.length).toBeLessThan(600);
+  });
+
+  it('ci: a job that may fail without failing the check is not suggested', () => {
+    const g = read(wf('ci.yml', `on: pull_request
+jobs:
+  a: { steps: [{ uses: actions/checkout@v4 }] }
+  b: { continue-on-error: true, steps: [{ uses: actions/checkout@v4 }] }
+  c: { continue-on-error: false, steps: [{ uses: actions/checkout@v4 }] }
+  d: { continue-on-error: '\${{ matrix.soft }}', steps: [{ uses: actions/checkout@v4 }] }
+`));
+    const s = by(githubSuggestions(g, mk(), []), 'ci')!;
+    expect((parse(s.yaml!) as { ci: { requiredChecks: string[] } }).ci.requiredChecks).toEqual(['a', 'c']);
+    expect(s.why).toContain('continue-on-error (2: b, d)');
+  });
+
+  const limited = (trigger: string, branch = 'main') => {
+    const g = read(wf('ci.yml', `on:\n  pull_request:\n${trigger}jobs:\n  t: { steps: [{ uses: actions/checkout@v4 }] }\n`));
+    const config = mk({ codeHost: { kind: 'github', defaultBranch: branch }, ci: { enabled: true, requiredChecks: ['t'] } });
+    const suggested = by(githubSuggestions(g, mk({ codeHost: { kind: 'github', defaultBranch: branch } }), []), 'ci') !== undefined;
+    return { suggested, warnings: githubRunWarnings(g, config) };
+  };
+
+  it.each([
+    ['    types: [closed]\n', 'main', 'types without synchronize'],
+    ['    types: labeled\n', 'main', 'types without synchronize'],
+    ['    types: [opened, reopened]\n', 'main', 'types without synchronize'],
+    ['    branches: [develop]\n', 'main', 'branches leaves out main'],
+    ["    branches: ['release/*']\n", 'release/1/x', 'branches leaves out release/1/x'],
+    ["    branches: ['*']\n", 'release/1', 'branches leaves out release/1'],
+    ["    branches: ['**', '!main']\n", 'main', 'branches leaves out main'],
+    ["    branches: ['ma?n']\n", 'main', 'branches leaves out main'],
+    ["    branches: ['main', 'v[0-9]']\n", 'main', 'branches leaves out main'],
+    ['    branches-ignore: [main]\n', 'main', 'branches-ignore leaves out main'],
+    ["    branches-ignore: ['ma*']\n", 'main', 'branches-ignore leaves out main'],
+    ["    branches-ignore: ['x+']\n", 'main', 'branches-ignore leaves out main'],
+    [`    branches: ['${'*a'.repeat(90)}b']\n`, 'a'.repeat(100), 'branches leaves out'],
+  ])('a pull_request filter that may not report: %j on %s', (trigger, branch, reason) => {
+    const r = limited(trigger, branch);
+    expect(r.suggested).toBe(false);
+    expect(r.warnings).toHaveLength(1);
+    expect(r.warnings[0]).toContain('"t"');
+    expect(r.warnings[0]).toContain(reason);
+  });
+
+  it.each([
+    ['    types: [opened, synchronize]\n', 'main'],
+    ['    branches: [main]\n', 'main'],
+    ['    branches: main\n', 'main'],
+    ["    branches: ['release/**']\n", 'release/1/x'],
+    ["    branches: ['release/*']\n", 'release/1'],
+    ["    branches: ['**', '!main', 'mai*']\n", 'main'],
+    ['    branches-ignore: [develop]\n', 'main'],
+    ["    branches-ignore: ['*']\n", 'release/1'],
+  ])('a pull_request filter that still reports: %j on %s', (trigger, branch) => {
+    expect(limited(trigger, branch)).toEqual({ suggested: true, warnings: [] });
   });
 
   it('pullRequest.titleStyle for the semantic pull request check', () => {
@@ -265,6 +364,16 @@ describe('githubSuggestions', () => {
     expect(parse(s.yaml!)).toEqual({ pullRequest: { titleStyle: 'conventional' } });
     expect(factoryConfigSchema.safeParse(merged(scaffold(), s)).success).toBe(true);
     expect(githubSuggestions(g, mk({ pullRequest: { titleStyle: 'plain' } }), [])).toEqual([]);
+  });
+
+  it('pullRequest.titleStyle names what else the title check asks for', () => {
+    const why = (w: string) => by(githubSuggestions(read(wf('t.yml', `on: pull_request\njobs:\n  t:\n    steps:\n      - uses: amannn/action-semantic-pull-request@v5\n${w}`)), mk(), []), 'pullRequest.titleStyle')!.why;
+    for (const w of ['', '        with: { requireScope: false }\n', '        with: { types: feat, requireScope: "false", scopes: "" }\n']) {
+      expect(why(w), w).toBe('t.yml asks for Conventional Commits titles.');
+    }
+    expect(why('        with: { requireScope: true }\n')).toContain('It also sets requireScope');
+    expect(why('        with: { scopes: "api\\nweb", subjectPattern: "^[a-z].*" }\n')).toContain('It also sets scopes, subjectPattern');
+    expect(why('        with: { subjectPattern: x }\n')).toContain("fallback title (`chore: ...`) has no scope");
   });
 
   it('environments for a database service, without yaml', () => {
@@ -303,8 +412,24 @@ describe('githubSuggestions', () => {
     expect(githubSuggestions(g, mk(), ['src/migrations', 'models/a.sql', 'templates/x', 'a\nb/c.tf'])).toEqual([]);
     const many = Array.from({ length: 500 }, (_, i) => [`c${i}/Chart.yaml`, `c${i}/templates/a.yaml`]).flat();
     const s = by(githubSuggestions(g, mk(), many), 'tiers.rules')!;
-    expect((parse(s.yaml!) as { tiers: { rules: { paths: string[] }[] } }).tiers.rules[0]!.paths).toHaveLength(20);
-    expect(s.why).toContain('480 more');
+    expect((parse(s.yaml!) as { tiers: { rules: { paths: string[] }[] } }).tiers.rules[0]!.paths).toHaveLength(10);
+    expect(s.why).toContain('490 more');
+  });
+
+  it('tiers.rules: general globs first, the why names only what is listed, test and example folders are skipped', () => {
+    const g = read({});
+    const charts = Array.from({ length: 12 }, (_, i) => [`c${i}/Chart.yaml`, `c${i}/templates/a.yaml`]).flat();
+    const s = by(githubSuggestions(g, mk(), [...charts, 'dbt_project.yml', 'models/a.sql', 'z/main.tf', 'z/a.proto']), 'tiers.rules')!;
+    const { paths } = (parse(s.yaml!) as { tiers: { rules: { paths: string[] }[] } }).tiers.rules[0]!;
+    expect(paths.slice(0, 2)).toEqual(['**/*.tf', '**/*.proto']);
+    expect(paths).toHaveLength(10);
+    expect(s.why).toContain('Terraform (z/main.tf)');
+    expect(s.why).not.toContain('dbt models');
+    expect(s.why).toContain('5 more paths are not listed');
+    const skipped = ['test', 'tests', 'testdata', 'fixtures', 'examples', '__tests__']
+      .flatMap((d) => [`${d}/migrations/1.sql`, `a/${d}/main.tf`, `${d}/chart/Chart.yaml`, `${d}/chart/templates/x.yaml`]);
+    expect(githubSuggestions(g, mk(), skipped)).toEqual([]);
+    expect(by(githubSuggestions(g, mk(), ['latest/migrations/1.sql']), 'tiers.rules')).toBeDefined();
   });
 
   it('dependabot: exclude the factory workflow', () => {

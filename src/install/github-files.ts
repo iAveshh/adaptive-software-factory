@@ -6,23 +6,31 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import picomatch from 'picomatch';
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { Lexer, parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import { FACTORY_JOB_NAMES, FACTORY_WORKFLOW_FILES } from '../ci/workflow.js';
 import type { FactoryConfig } from '../config/schema.js';
 
-export interface ClientJob { id: string; checkName: string | null; usesCheckout: boolean; conditional: boolean }
-export interface ClientWorkflow { file: string; pullRequest: boolean; pathFiltered: boolean; credentials: boolean; jobs: ClientJob[]; actions: { name: string; with: Record<string, unknown> }[]; images: string[] }
+export interface ClientJob { id: string; checkName: string | null; usesCheckout: boolean; conditional: boolean; continueOnError?: boolean }
+/** The `pull_request` filters besides paths. null: an entry that is not a string. */
+export interface Limits { types?: (string | null)[]; branches?: (string | null)[]; branchesIgnore?: (string | null)[] }
+/** `everyPush`: also runs on a `push` without any filter, so its checks report on every commit of every branch. */
+export interface ClientWorkflow { file: string; pullRequest: boolean; pathFiltered: boolean; limits?: Limits; everyPush?: boolean; credentials: boolean; jobs: ClientJob[]; actions: { name: string; with: Record<string, unknown> }[]; images: string[] }
 /** `dependabotActions`: Dependabot updates github-actions and does not exclude the factory's workflow. */
 export interface GithubFiles { workflows: ClientWorkflow[]; unreadable: string[]; issueForms: string[]; dependabotActions: boolean }
 export interface Suggestion { setting: string; why: string; yaml?: string }
 
-const FILE_MAX = 1 << 20;
+/** Bounds on the parsing work: per file, over all workflows, and anchors plus aliases in one file. */
+const FILE_MAX = 256 << 10;
+const TOTAL_MAX = 4 << 20;
 const FILES_MAX = 200;
+const ANCHORS_MAX = 200;
 /** Jobs, actions and images read from one workflow. */
 const ITEMS_MAX = 500;
-/** Checks and globs in one suggestion, and names in one sentence. */
+/** Checks and tier globs in one suggestion, and names in one sentence or for one reason. */
 const SUGGEST_MAX = 20;
+const TIER_PATHS_MAX = 10;
 const NAMES_MAX = 5;
+const REASON_NAMES_MAX = 3;
 const FACTORY_WORKFLOW = '.github/workflows/factory.yml';
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
@@ -55,13 +63,40 @@ function names(root: string, rel: string): string[] {
   }
 }
 
-/** The YAML map in a regular file of at most 1 MiB, or null. Never throws. */
+/**
+ * True for more anchors and aliases than any real file has: resolving them takes seconds. Counted from the tokens, so
+ * `*` and `&` inside text do not count.
+ */
+function tooManyAnchors(text: string): boolean {
+  let n = 0;
+  let scalar = false;
+  for (const token of new Lexer().lex(text)) {
+    if (!scalar && (token[0] === '&' || token[0] === '*') && ++n > ANCHORS_MAX) return true;
+    scalar = token === '\x1f'; // the lexer's mark: the next token is the text of a plain or block scalar
+  }
+  return false;
+}
+
+/** The size of a regular file that is not behind a link and not too large, or null. */
+function sizeOf(root: string, rel: string): number | null {
+  if (!plain(root, rel)) return null;
+  try {
+    const st = lstatSync(join(root, rel));
+    return st.isFile() && st.size <= FILE_MAX ? st.size : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The YAML map in a regular file of at most FILE_MAX bytes, or null. Never throws. */
 function yamlMap(root: string, rel: string): Record<string, unknown> | null {
   try {
-    if (!plain(root, rel)) return null;
-    const st = lstatSync(join(root, rel));
-    if (!st.isFile() || st.size > FILE_MAX) return null;
-    const v: unknown = parseYaml(readFileSync(join(root, rel), 'utf8'), { logLevel: 'error' });
+    if (sizeOf(root, rel) === null) return null;
+    const text = readFileSync(join(root, rel), 'utf8');
+    if (tooManyAnchors(text)) return null;
+    // Both options bound the time: uniqueKeys checks each key against all earlier ones, and prettyErrors finds the line
+    // of each syntax error. A broken or repeated key is GitHub's to report, not ours.
+    const v: unknown = parseYaml(text, { logLevel: 'error', uniqueKeys: false, prettyErrors: false });
     return isMap(v) ? v : null;
   } catch {
     return null;
@@ -98,6 +133,26 @@ function checkName(id: string, job: Record<string, unknown>): string | null {
   return name !== '' && name.length <= 100 && clean(name) === name ? name : null;
 }
 
+/** A filter value: one string or a list of them. */
+const strings = (v: unknown): (string | null)[] => (typeof v === 'string' ? [v] : Array.isArray(v) ? list(v).map((x) => (typeof x === 'string' ? x : null)) : [null]);
+
+/** A `push` trigger that no filter narrows. */
+function runsOnEveryPush(on: unknown): boolean {
+  if (on === 'push' || (Array.isArray(on) && on.includes('push'))) return true;
+  if (!isMap(on) || !('push' in on)) return false;
+  const push = on['push'];
+  return !isMap(push) || ['paths', 'paths-ignore', 'branches', 'branches-ignore', 'tags', 'tags-ignore'].every((k) => !(k in push));
+}
+
+function readLimits(trigger: unknown): Limits {
+  const out: Limits = {};
+  if (!isMap(trigger)) return out;
+  for (const [key, to] of [['types', 'types'], ['branches', 'branches'], ['branches-ignore', 'branchesIgnore']] as const) {
+    if (trigger[key] !== undefined && trigger[key] !== null) out[to] = strings(trigger[key]);
+  }
+  return out;
+}
+
 function readWorkflow(file: string, doc: Record<string, unknown>): ClientWorkflow {
   const on = doc['on'];
   const pullRequest = on === 'pull_request' || (Array.isArray(on) && on.includes('pull_request')) || (isMap(on) && 'pull_request' in on);
@@ -106,6 +161,9 @@ function readWorkflow(file: string, doc: Record<string, unknown>): ClientWorkflo
     file: clean(file), pullRequest, pathFiltered: isMap(trigger) && ('paths' in trigger || 'paths-ignore' in trigger),
     credentials: holdsCredentials(doc), jobs: [], actions: [], images: [],
   };
+  const limits = readLimits(trigger);
+  if (Object.keys(limits).length > 0) w.limits = limits;
+  if (runsOnEveryPush(on)) w.everyPush = true;
   const action = (uses: unknown, args: unknown): void => {
     if (typeof uses !== 'string' || w.actions.length >= ITEMS_MAX) return;
     w.actions.push({ name: clean(uses.split('@')[0]!, 200), with: isMap(args) ? args : {} });
@@ -120,6 +178,8 @@ function readWorkflow(file: string, doc: Record<string, unknown>): ClientWorkflo
     w.jobs.push({
       id: clean(id), checkName: checkName(id, job), conditional: job['if'] !== undefined,
       usesCheckout: steps.some((s) => typeof s['uses'] === 'string' && s['uses'].toLowerCase().startsWith('actions/checkout@')),
+      // An expression may say true, so only an absent or false value counts as "a failure fails the check".
+      ...(job['continue-on-error'] === undefined || job['continue-on-error'] === false ? {} : { continueOnError: true }),
     });
     action(job['uses'], job['with']);
     for (const s of steps) action(s['uses'], s['with']);
@@ -145,8 +205,16 @@ function updatesFactoryWorkflow(doc: Record<string, unknown> | null): boolean {
 export function readGithubFiles(root: string): GithubFiles {
   const out: GithubFiles = { workflows: [], unreadable: [], issueForms: [], dependabotActions: false };
   const files = names(root, '.github/workflows').filter((n) => /\.ya?ml$/.test(n) && !FACTORY_WORKFLOW_FILES.includes(n));
-  for (const file of files.slice(0, FILES_MAX)) {
-    const doc = yamlMap(root, `.github/workflows/${file}`);
+  let total = 0;
+  for (const [i, file] of files.entries()) {
+    const rel = `.github/workflows/${file}`;
+    const size = i < FILES_MAX ? sizeOf(root, rel) : null;
+    if (size === null || total + size > TOTAL_MAX) {
+      out.unreadable.push(clean(file));
+      continue;
+    }
+    total += size;
+    const doc = yamlMap(root, rel);
     let w: ClientWorkflow | null = null;
     try {
       w = doc === null ? null : readWorkflow(file, doc);
@@ -163,6 +231,48 @@ export function readGithubFiles(root: string): GithubFiles {
 
 // ---------- warnings ----------
 
+/** Whether GitHub's branch pattern matches: `*` is any run without `/`, `**` any run. null: syntax not supported here. */
+function branchMatches(pattern: string, branch: string): boolean | null {
+  if (pattern.length > 200 || /[?+[\]\\]/.test(pattern)) return null;
+  // at[i]: the pattern read so far can match the first i characters of the branch.
+  let at = Array.from({ length: branch.length + 1 }, (_, i) => i === 0);
+  for (const part of pattern.match(/\*\*|\*|[^*]/g) ?? []) {
+    const next = at.map(() => false);
+    for (let i = 0; i <= branch.length; i++) {
+      if (part === '**' || part === '*') next[i] = at[i]! || (i > 0 && next[i - 1]! && (part === '**' || branch[i - 1] !== '/'));
+      else next[i] = i > 0 && at[i - 1]! && branch[i - 1] === part;
+    }
+    at = next;
+  }
+  return at[branch.length]!;
+}
+
+/** The last pattern that matches decides; `!` takes the branch out again. null: a pattern that cannot be judged. */
+function lastMatch(patterns: readonly (string | null)[], branch: string): boolean | null {
+  let hit = false;
+  for (const p of patterns) {
+    if (p === null) return null;
+    const not = p.startsWith('!');
+    const m = branchMatches(not ? p.slice(1) : p, branch);
+    if (m === null) return null;
+    if (m) hit = !not;
+  }
+  return hit;
+}
+
+/** Why the workflow's `pull_request` trigger may not report on a factory pull request, or null when it does. */
+function mayNotReport(w: ClientWorkflow, branch: string): string | null {
+  if (w.pathFiltered) return 'path filter';
+  const { types, branches, branchesIgnore } = w.limits ?? {};
+  if (types !== undefined && !types.includes('synchronize')) return 'types without synchronize';
+  if (branches !== undefined && lastMatch(branches, branch) !== true) return `branches leaves out ${clean(branch)}`;
+  if (branchesIgnore !== undefined && lastMatch(branchesIgnore, branch) !== false) return `branches-ignore leaves out ${clean(branch)}`;
+  return null;
+}
+
+/** An action input that is given. */
+const isSet = (v: unknown): boolean => v !== undefined && v !== null && (typeof v !== 'string' || v.trim() !== '');
+
 const requiredName = (r: string | { name: string }): string => (typeof r === 'string' ? r : r.name);
 
 /** A number input of actions/stale; `fallback` when unset, NaN when it cannot be known. */
@@ -172,17 +282,16 @@ function days(v: unknown, fallback: number): number {
 }
 
 function staleWarnings(g: GithubFiles): string[] {
-  return g.workflows.flatMap((w) => w.actions.filter((a) => a.name.toLowerCase() === 'actions/stale').flatMap((a) => {
-    const set = (k: string): boolean => {
-      const v = a.with[k];
-      return v !== undefined && v !== null && (typeof v !== 'string' || v.trim() !== '');
-    };
-    if (set('only-labels') || set('only-pr-labels')) return [];
-    const stale = days(a.with['days-before-pr-stale'], days(a.with['days-before-stale'], 60));
-    const close = days(a.with['days-before-pr-close'], days(a.with['days-before-close'], 7));
-    if (!(stale >= 0 && close >= 0)) return [];
-    return [`${w.file}: actions/stale closes a pull request after ${stale + close} days without activity, so a factory pull request that waits for approval can be closed. Raise the days, or exempt the factory's pull requests.`];
-  })).slice(0, NAMES_MAX);
+  return g.workflows.flatMap((w) => {
+    const closing = w.actions.filter((a) => a.name.toLowerCase() === 'actions/stale').flatMap((a) => {
+      if (['only-labels', 'only-pr-labels', 'any-of-labels', 'any-of-pr-labels'].some((k) => isSet(a.with[k]))) return [];
+      const stale = days(a.with['days-before-pr-stale'], days(a.with['days-before-stale'], 60));
+      const close = days(a.with['days-before-pr-close'], days(a.with['days-before-close'], 7));
+      return stale >= 0 && close >= 0 ? [stale + close] : [];
+    });
+    if (closing.length === 0) return [];
+    return [`${w.file}: actions/stale closes a pull request after ${Math.min(...closing)} days without activity, so a factory pull request that waits for approval can be closed. Raise the days, or exempt the factory's pull requests.`];
+  }).slice(0, NAMES_MAX);
 }
 
 /** The warnings that matter on every run: validate-config prints these. */
@@ -190,9 +299,10 @@ export function githubRunWarnings(g: GithubFiles, config: FactoryConfig): string
   const out: string[] = [];
   if (config.ci.enabled) {
     for (const name of (config.ci.requiredChecks ?? []).map(requiredName)) {
-      const owners = g.workflows.filter((w) => w.pullRequest && w.jobs.some((j) => j.checkName === name));
-      if (owners.length > 0 && owners.every((w) => w.pathFiltered)) {
-        out.push(`ci.requiredChecks: ${JSON.stringify(name)} comes only from workflows with a path filter (${some(owners.map((w) => w.file))}). It never reports when a change touches none of their paths, so leave it out.`);
+      const owners = g.workflows.filter((w) => (w.pullRequest || w.everyPush) && w.jobs.some((j) => j.checkName === name))
+        .map((w) => ({ file: w.file, reason: w.everyPush ? null : mayNotReport(w, config.codeHost.defaultBranch) }));
+      if (owners.length > 0 && owners.every((o) => o.reason !== null)) {
+        out.push(`ci.requiredChecks: ${JSON.stringify(name)} may never report on a factory pull request: ${some(owners.map((o) => `${o.file} (${o.reason})`))}. Leave it out.`);
       }
     }
   }
@@ -219,13 +329,15 @@ function ciSuggestion(g: GithubFiles, config: FactoryConfig): Suggestion[] {
     left.set(reason, (left.get(reason) ?? new Set()).add(name));
   };
   for (const w of g.workflows.filter((x) => x.pullRequest)) {
+    const silent = mayNotReport(w, config.codeHost.defaultBranch);
     for (const j of w.jobs) {
       const name = j.checkName;
       if (name === null) leave('check name cannot be known', j.id);
       else if (FACTORY_JOB_NAMES.includes(name)) leave('named like a factory job', name);
       else if (!j.usesCheckout) leave('does not check out the code', name);
       else if (j.conditional) leave('has an if', name);
-      else if (w.pathFiltered) leave('path filter', name);
+      else if (j.continueOnError) leave('continue-on-error', name);
+      else if (silent !== null) leave(silent, name);
       else if (w.credentials) leave('holds credentials', name);
       else checks.add(name);
     }
@@ -234,7 +346,7 @@ function ciSuggestion(g: GithubFiles, config: FactoryConfig): Suggestion[] {
   for (const name of [...checks].slice(SUGGEST_MAX)) leave(`over the limit of ${SUGGEST_MAX}`, name);
   const skipped = [...left].flatMap(([reason, set]) => {
     const only = [...set].filter((n) => !checks.has(n) || reason.startsWith('over'));
-    return only.length === 0 ? [] : [`${only.slice(0, NAMES_MAX).map((n) => `${n} (${reason})`).join(', ')}${only.length > NAMES_MAX ? ` and ${only.length - NAMES_MAX} more (${reason})` : ''}`];
+    return only.length === 0 ? [] : [`${reason} (${only.length}: ${some(only, REASON_NAMES_MAX)})`];
   });
   return [{
     setting: 'ci',
@@ -244,9 +356,17 @@ function ciSuggestion(g: GithubFiles, config: FactoryConfig): Suggestion[] {
 }
 
 function titleSuggestion(g: GithubFiles, config: FactoryConfig): Suggestion[] {
-  const w = g.workflows.find((x) => x.actions.some((a) => a.name.toLowerCase() === 'amannn/action-semantic-pull-request'));
+  const semantic = (w: ClientWorkflow) => w.actions.filter((a) => a.name.toLowerCase() === 'amannn/action-semantic-pull-request');
+  const w = g.workflows.find((x) => semantic(x).length > 0);
   if (w === undefined || config.pullRequest !== undefined) return [];
-  return [{ setting: 'pullRequest.titleStyle', why: `${w.file} asks for Conventional Commits titles.`, yaml: toYaml({ pullRequest: { titleStyle: 'conventional' } }) }];
+  const inputs = g.workflows.flatMap(semantic).map((a) => a.with);
+  const more = ['requireScope', 'scopes', 'subjectPattern'].filter((k) =>
+    inputs.some((i) => (k === 'requireScope' ? String(i[k]) === 'true' : isSet(i[k]))));
+  return [{
+    setting: 'pullRequest.titleStyle',
+    why: `${w.file} asks for Conventional Commits titles.${more.length > 0 ? ` It also sets ${more.join(', ')}: the factory's fallback title (\`chore: ...\`) has no scope.` : ''}`,
+    yaml: toYaml({ pullRequest: { titleStyle: 'conventional' } }),
+  }];
 }
 
 const SERVICES = [['postgres', /postgres|postgis|pgvector/], ['mysql', /mysql/], ['mariadb', /mariadb/], ['redis', /redis/], ['valkey', /valkey/], ['mongo', /mongo/]] as const;
@@ -304,18 +424,22 @@ function tierSuggestion(config: FactoryConfig, trackedFiles: readonly string[]):
   if (config.tiers.default === 'high') return [];
   const high = config.tiers.rules.filter((r) => r.tier === 'high').flatMap((r) => r.paths ?? []).filter((p) => p !== '');
   const covered = high.length > 0 ? picomatch(high, { dot: true }) : (): boolean => false;
-  const files = trackedFiles.filter((f) => clean(f, f.length) === f && !/(^|\/)(node_modules|vendor)\//.test(f));
+  const files = trackedFiles.filter((f) =>
+    clean(f, f.length) === f && !/(^|\/)(node_modules|vendor|test|tests|testdata|fixtures|examples|__tests__)\//.test(f));
   const open = [...riskyGlobs(files)].flatMap(([glob, e]) => {
     const file = e.files.find((f) => !covered(f));
     return file === undefined ? [] : [{ glob, kind: e.kind, file }];
   });
   if (open.length === 0) return [];
-  const kinds = [...new Set(open.map((o) => o.kind))].map((k) => `${k} (${clean(open.find((o) => o.kind === k)!.file, 80)})`);
-  const more = open.length - SUGGEST_MAX;
+  // The general globs first, so the cap cuts the folder-by-folder ones.
+  const general = (glob: string): number => (glob.startsWith('**/') ? 0 : 1);
+  const listed = open.sort((a, b) => general(a.glob) - general(b.glob)).slice(0, TIER_PATHS_MAX);
+  const kinds = [...new Set(listed.map((o) => o.kind))].map((k) => `${k} (${clean(listed.find((o) => o.kind === k)!.file, 80)})`);
+  const more = open.length - listed.length;
   return [{
     setting: 'tiers.rules',
-    why: `no high rule covers these: ${kinds.join(', ')}.${more > 0 ? ` ${more} more paths of these kinds are not listed.` : ''} Add the rule to the ones you have; the high tier needs reviewers.`,
-    yaml: toYaml({ tiers: { rules: [{ tier: 'high', paths: open.slice(0, SUGGEST_MAX).map((o) => o.glob) }] } }),
+    why: `no high rule covers these: ${kinds.join(', ')}.${more > 0 ? ` ${more} more paths are not listed.` : ''} Add the rule to the ones you have; the high tier needs reviewers.`,
+    yaml: toYaml({ tiers: { rules: [{ tier: 'high', paths: listed.map((o) => o.glob) }] } }),
   }];
 }
 

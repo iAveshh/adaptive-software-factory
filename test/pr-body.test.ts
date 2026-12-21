@@ -377,6 +377,16 @@ describe('pullRequest.titleStyle: conventional', () => {
     expect(title('fix(api): KAN-60: Reject', { ...o, id: 'KAN-6' })).toBe('fix(api): Reject (KAN-6)');
     expect(title('fix(KAN-6): Reject')).toBe('fix(KAN-6): Reject (issue-12)');
   });
+  it('the subject is never empty', () => {
+    expect(title('fix: (issue-12)')).toBe('fix: Factory change (issue-12)');
+    expect(title('fix: KAN-6', { id: 'KAN-6', config: jiraCfg })).toBe('fix: Factory change (KAN-6)');
+  });
+  it('a dash after the Jira key goes with it', () => {
+    const o = { id: 'KAN-6', config: jiraCfg };
+    for (const t of ['fix: KAN-6 - Reject', 'fix: KAN-6 \u2013 Reject', 'fix: [KAN-6] - Reject', 'KAN-6 - fix: Reject'])
+      expect(title(t, o), t).toBe('fix: Reject (KAN-6)');
+    expect(title('fix: KAN-6 -1 is refused', o)).toBe('fix: -1 is refused (KAN-6)');
+  });
   it('the type is read in any case and written in lower case', () => {
     expect(title('Feat: Add')).toBe('feat: Add (issue-12)');
     expect(title('FIX(API): Add')).toBe('fix(API): Add (issue-12)');

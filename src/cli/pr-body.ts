@@ -138,7 +138,8 @@ function withoutJira(title: string, key: string): string {
  */
 function withoutJiraLead(title: string, key: string): string {
   const id = `${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-[1-9][0-9]*`;
-  const out = title.replace(new RegExp(`^(?:\\[\\s*${id}\\s*\\]|${id}(?=:|\\s|$))\\s*:?\\s*`), '');
+  // The key, then what joins it to the rest: a colon, or a dash that stands alone.
+  const out = title.replace(new RegExp(`^(?:\\[\\s*${id}\\s*\\]|${id}(?=:|\\s|$))\\s*(?:(?::|[-\u2013\u2014](?=\\s|$))\\s*)?`), '');
   return out === '' ? title : withoutJira(out, key);
 }
 
@@ -237,12 +238,11 @@ export function buildPrText(o: {
   let prTitle = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
   // The title carries the Jira id once: one the agent put in pr.md (leading, or in a trailing part) is removed first.
   const key = o.config.jira?.projectKey;
-  if (jira !== null && key !== undefined) prTitle = withoutJira(prTitle, key);
+  if (jira !== null && key !== undefined) prTitle = conventional ? withoutJiraLead(prTitle, key) : withoutJira(prTitle, key);
   // Conventional titles: the type stays in front, so the Jira id moves to the end with the change id. Without a type it
   // is `chore`, which never triggers a release by accident.
   let type = 'chore';
   if (conventional) {
-    if (jira !== null && key !== undefined) prTitle = withoutJiraLead(prTitle, key);
     const m = CONVENTIONAL.exec(prTitle);
     if (m !== null) {
       type = m[1]!.replace(/^[a-z]+/i, (w) => w.toLowerCase());
@@ -256,6 +256,8 @@ export function buildPrText(o: {
   }
   // The factory appends the change id: one the agent already ended the title with ("(id)" or "(id, #n)") is removed first.
   prTitle = prTitle.replace(new RegExp(`\\s*\\(${o.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:,\\s*#\\d+)?\\)\\s*$`), '');
+  // A title that was only the ids leaves no subject, which title checks refuse.
+  if (conventional && (prTitle === '' || prTitle === jira)) prTitle = 'Factory change';
   // A Jira change's id is the Jira key: it appears once, in front (plain) or at the end (conventional).
   const ids = jira === null || jira === o.id ? o.id : `${jira}, ${o.id}`;
   const lead = conventional ? `${type}: ` : jira === null ? '' : `${jira} `;

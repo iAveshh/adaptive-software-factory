@@ -10,7 +10,7 @@ import { PRELUDE_CORE, PRELUDE_SHA256 } from '../src/ci/script.js';
 import { createHash } from 'node:crypto';
 import { ConfigError, loadConfig } from '../src/config/load.js';
 import { getAdapter } from '../src/harness/index.js';
-import { addProfile, installFactory } from '../src/install/install.js';
+import { addProfile, installFactory, keptShaPins } from '../src/install/install.js';
 import { freshRegistry } from './helpers/fresh-fixture.js';
 
 const CORE = resolve('core');
@@ -1068,12 +1068,12 @@ describe('installFactory: the project keeps its own CODEOWNERS', () => {
     ['a symlinked root CODEOWNERS', (d: string) => {
       put(d, 'docs/CODEOWNERS', '* @a\n');
       symlinkSync('docs/CODEOWNERS', join(d, 'CODEOWNERS'));
-    }, 'CODEOWNERS', 'docs/CODEOWNERS'],
+    }, 'CODEOWNERS', 'docs/CODEOWNERS', 'replace the link with a regular file'],
     ['a symlinked docs folder', (d: string) => {
       put(d, 'site/CODEOWNERS', '* @a\n');
       symlinkSync('site', join(d, 'docs'));
-    }, 'docs', 'site/CODEOWNERS'],
-  ])('%s: installs, writes no CODEOWNERS through it and says what to do', (_name, setup, link, real) => {
+    }, 'docs', 'site/CODEOWNERS', 'replace the linked folder with a real folder'],
+  ])('%s: installs, writes no CODEOWNERS through it and says what to do', (_name, setup, link, real, repair) => {
     const d = repo('co-link');
     setup(d);
     const r = installFactory({ ...base(d), owner });
@@ -1082,7 +1082,7 @@ describe('installFactory: the project keeps its own CODEOWNERS', () => {
     expect(existsSync(join(d, '.github/CODEOWNERS'))).toBe(false);
     const w = r.warnings.find((x) => x.startsWith(`${link} is a symlink`));
     expect(w).toContain('no factory rules were added');
-    expect(w).toContain('replace the link with a regular file and re-run the install with --owner');
+    expect(w).toContain(`${repair} and re-run the install with --owner`);
     expect(w).toContain('/.factory/');
   });
 
@@ -1305,5 +1305,13 @@ describe('installFactory: action version bumps in factory.yml', () => {
     expect(manifest(d).workflowActions!['actions/checkout']).toBe(sha('a'));
     writeFileSync(join(d, WF), rendered.replaceAll(sha('a'), sha('e')));
     expect(installFactory(base(d)).skipped).toEqual([]);
+  });
+});
+
+describe('keptShaPins', () => {
+  it('reads the commit SHAs an existing workflow pins the factory actions to', () => {
+    const sha = 'a'.repeat(40);
+    const text = `jobs:\n  a:\n    steps:\n      - uses: actions/checkout@${sha} # v7\n      - uses: actions/setup-node@v7\n      - uses: other/action@${sha}\n`;
+    expect(keptShaPins(text)).toEqual({ 'actions/checkout@v7': sha });
   });
 });
