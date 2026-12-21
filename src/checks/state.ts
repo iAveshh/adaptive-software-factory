@@ -33,30 +33,40 @@ export function fromStatus(s: { context: string; state: string; updated_at?: str
 
 const RANK: Record<CheckResult, number> = { fail: 2, pending: 1, pass: 0 };
 
+/** How far ahead of the reading clock a report's date may be (clock skew between GitHub and the runner). */
+export const CLOCK_SKEW_MS = 60_000;
+
 /**
  * One name on one commit: the latest check run and the latest status; the worst of the two counts, so a status cannot
- * hide a failed check run (a forged success). Reports from an app other than the required one are dropped.
+ * hide a failed check run (a forged success). Reports from an app other than the required one are dropped, and so is any
+ * report dated after the time of reading: whoever creates a check run sets its dates, so a later date is no proof of a
+ * later run. Among check runs the latest is the highest id (GitHub assigns ids in increasing order; they cannot be set).
  */
-function worstOnCommit(reports: readonly CheckReport[], app: number | undefined): CheckReport | undefined {
-  const usable = reports.filter((r) => app === undefined || (r.source === 'check-run' && r.appId === app));
-  const latest = (src: 'check-run' | 'status'): CheckReport | undefined =>
-    usable.filter((r) => (r.source ?? 'check-run') === src).reduce<CheckReport | undefined>((best, r) => {
-      if (best === undefined) return r;
+function worstOnCommit(reports: readonly CheckReport[], app: number | undefined, now: Date): CheckReport | undefined {
+  const limit = now.getTime() + CLOCK_SKEW_MS;
+  const usable = reports.filter((r) => (app === undefined || (r.source === 'check-run' && r.appId === app)) && !(Date.parse(r.at) > limit));
+  const newer = (r: CheckReport, best: CheckReport): boolean => {
+    if (r.source === 'status' || r.checkRunId === undefined || best.checkRunId === undefined) {
+      // A status has no id; a report with no id (not from GitHub) falls back to its date.
       const t = Date.parse(r.at) - Date.parse(best.at);
-      return t > 0 || (Number.isNaN(t) && RANK[r.result] > RANK[best.result]) ? r : best;
-    }, undefined);
+      return t > 0 || (Number.isNaN(t) && RANK[r.result] > RANK[best.result]);
+    }
+    return r.checkRunId > best.checkRunId;
+  };
+  const latest = (src: 'check-run' | 'status'): CheckReport | undefined =>
+    usable.filter((r) => (r.source ?? 'check-run') === src).reduce<CheckReport | undefined>((best, r) => (best === undefined || newer(r, best) ? r : best), undefined);
   const cands = [latest('check-run'), latest('status')].filter((r): r is CheckReport => r !== undefined);
   return cands.reduce<CheckReport | undefined>((w, r) => (w === undefined || RANK[r.result] > RANK[w.result] ? r : w), undefined);
 }
 
 /** `commits` newest first. Per required name the newest commit that has a report for it decides. */
-export function ciReport(required: readonly RequiredCheck[] | null, commits: readonly { sha: string; reports: readonly CheckReport[] }[]): CiReport {
+export function ciReport(required: readonly RequiredCheck[] | null, commits: readonly { sha: string; reports: readonly CheckReport[] }[], now: Date = new Date()): CiReport {
   if (required === null || required.length === 0) return { state: 'unknown', checks: [] };
   const checks: CiCheck[] = required.map((req) => {
     const name = typeof req === 'string' ? req : req.name;
     const app = typeof req === 'string' ? undefined : req.app;
     for (const c of commits) {
-      const w = worstOnCommit(c.reports.filter((r) => r.name === name), app);
+      const w = worstOnCommit(c.reports.filter((r) => r.name === name), app, now);
       if (w !== undefined) return { name, result: w.result, conclusion: w.conclusion, commit: c.sha, ...(w.checkRunId !== undefined ? { checkRunId: w.checkRunId } : {}) };
     }
     return { name, result: 'missing', conclusion: 'missing' };

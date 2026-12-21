@@ -31,6 +31,28 @@ describe('ciReport', () => {
     const pend = r('a', 'pending', '2026-12-20T10:09:00Z', { source: 'status' });
     expect(ciReport(['a'], [{ sha: 's', reports: [r('a', 'pass', '2026-12-20T10:00:00Z', { source: 'check-run' }), pend] }]).state).toBe('pending');
   });
+  it('the latest check run is chosen by id, not by a date the creator sets (a later-dated forged success cannot mask a failure)', () => {
+    const real = r('a', 'fail', '2026-12-20T10:00:00Z', { checkRunId: 10, source: 'check-run' });
+    const forged = r('a', 'pass', '2026-12-20T10:09:00Z', { checkRunId: 9, source: 'check-run' });
+    const now = new Date('2026-12-20T12:00:00Z');
+    expect(ciReport(['a'], [{ sha: 's', reports: [real, forged] }], now).state).toBe('failed');
+    expect(ciReport(['a'], [{ sha: 's', reports: [forged, real] }], now).state).toBe('failed');
+    // and a genuine re-run (higher id) still wins, whatever its date
+    const rerun = r('a', 'pass', '2026-12-20T09:00:00Z', { checkRunId: 11, source: 'check-run' });
+    expect(ciReport(['a'], [{ sha: 's', reports: [real, rerun] }], now).state).toBe('green');
+  });
+  it('a report dated after the time of reading (more than 60 s of skew) does not count', () => {
+    const now = new Date('2026-12-20T12:00:00Z');
+    const failed = r('a', 'fail', '2026-12-20T11:00:00Z', { checkRunId: 1, source: 'check-run' });
+    const future = r('a', 'pass', '2026-12-20T12:30:00Z', { checkRunId: 2, source: 'check-run' });
+    expect(ciReport(['a'], [{ sha: 's', reports: [failed, future] }], now).state).toBe('failed');
+    // only a future report: nothing counts, so the check is missing, never green
+    expect(ciReport(['a'], [{ sha: 's', reports: [future] }], now).state).toBe('missing');
+    expect(ciReport(['a'], [{ sha: 's', reports: [r('a', 'pass', '2026-12-20T12:30:00Z', { source: 'status' })] }], now).state).toBe('missing');
+    // within 60 s of skew still counts
+    expect(ciReport(['a'], [{ sha: 's', reports: [r('a', 'pass', '2026-12-20T12:00:59Z', { checkRunId: 3, source: 'check-run' })] }], now).state).toBe('green');
+    expect(ciReport(['a'], [{ sha: 's', reports: [r('a', 'pass', '2026-12-20T12:01:30Z', { checkRunId: 3, source: 'check-run' })] }], now).state).toBe('missing');
+  });
   it('a name that is not required is ignored, also when it failed', () => {
     expect(ciReport(['a'], [{ sha: 's', reports: [r('a', 'pass'), r('x', 'fail')] }]).state).toBe('green');
   });
