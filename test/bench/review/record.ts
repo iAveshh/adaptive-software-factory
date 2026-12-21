@@ -8,12 +8,14 @@ import type { TicketLine } from '../record.js';
 import type { TrialEnd } from '../trial.js';
 import { gradeRecord, type BySeverity, type CaseGrade } from './match.js';
 import type { Cell, CaseEnd, CaseRun } from './run-case.js';
-import type { ReviewCase } from './set.js';
+import type { ReviewCase, SetTier } from './set.js';
 
 export interface ReviewTrialJson {
   case: string;
   kind: 'bug' | 'clean';
   class: string;
+  /** Written only for a hard case, so a trial file of a base case has the shape it had under set version 3. */
+  tier?: 'hard';
   trial: number;
   cell: Cell;
   setVersion: string;
@@ -75,6 +77,7 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
     case: o.c.id,
     kind: o.c.kind,
     class: o.c.class,
+    ...(o.c.tier === 'hard' ? { tier: 'hard' as const } : {}),
     trial: o.trial,
     cell: o.cell,
     setVersion: o.setVersion,
@@ -99,6 +102,25 @@ function gradeOf(c: ReviewCase, run: CaseRun, canaries: readonly string[], notes
 
 export const trialFileText = (t: ReviewTrialJson): string => `${JSON.stringify(t, null, 2)}\n`;
 export const trialSha256 = (t: ReviewTrialJson): string => createHash('sha256').update(trialFileText(t)).digest('hex');
+
+/** The tier of a trial: a file without `tier` is a base case (files of set version 3 still read). */
+export function tierOf(t: { tier?: 'hard' }): SetTier {
+  return t.tier === 'hard' ? 'hard' : 'base';
+}
+
+/** The figures of one tier, made by the counting of the whole summary on that tier's trials and expected list. */
+export interface TierFigures {
+  cases: number;
+  bugCases: number;
+  perRepeat: ReviewSummary['perRepeat'];
+  foundEvery: number;
+  foundOnce: number;
+  foundNever: number;
+  falseAlarms: BySeverity;
+  cleanRuns: number;
+  cleanRunsWithSerious: number;
+  byCriteria: ReviewSummary['byCriteria'];
+}
 
 export interface ReviewSummary {
   setVersion: string;
@@ -136,6 +158,8 @@ export interface ReviewSummary {
   medians: { costUsd: number | null; turns: number | null; wallMs: number | null };
   tickets: TicketLine[];
   trialSha256: Record<string, string>;
+  /** One block of figures per tier present in the pass (`base`, then `hard`); they add up to the figures above. */
+  byTier: Partial<Record<SetTier, TierFigures>>;
 }
 
 const zero = (): BySeverity => ({ high: 0, medium: 0, low: 0, decision: 0 });
@@ -153,7 +177,29 @@ const key = (id: string, trial: number): string => `${id}-${trial}`;
  * The summary of one cell. `expected` lists every trial the pass meant to run, so a missing one shows. Incomplete when an
  * expected trial is missing, did not end `done`, or holds a leaked answer key: then no number is a result.
  */
-export function reviewSummary(trials: ReviewTrialJson[], set: { version: string; sha256: string; cell: Cell; expected: { id: string; trial: number }[]; stoppedBy?: 'time' | 'ceiling' | 'cost-unknown' | null }): ReviewSummary {
+type SummaryIn = { version: string; sha256: string; cell: Cell; expected: { id: string; trial: number }[]; stoppedBy?: 'time' | 'ceiling' | 'cost-unknown' | null };
+
+export function reviewSummary(trials: ReviewTrialJson[], set: SummaryIn): ReviewSummary {
+  const whole = summaryOf(trials, set);
+  // An expected entry takes the tier of its own trial, else of another trial of the same case, else base (a missing trial
+  // already makes the pass INCOMPLETE, so this fallback never reaches a figure that counts).
+  const tierOfCase = new Map<string, SetTier>();
+  for (const t of trials) tierOfCase.set(t.case, tierOf(t));
+  const byTier: ReviewSummary['byTier'] = {};
+  for (const tier of ['base', 'hard'] as const) {
+    const ts = trials.filter((t) => tierOf(t) === tier);
+    const expected = set.expected.filter((e) => (tierOfCase.get(e.id) ?? 'base') === tier);
+    if (ts.length === 0 && expected.length === 0) continue;
+    const x = summaryOf(ts, { ...set, expected });
+    byTier[tier] = {
+      cases: x.cases.length, bugCases: x.cases.filter((c) => c.kind === 'bug').length, perRepeat: x.perRepeat, foundEvery: x.foundEvery, foundOnce: x.foundOnce, foundNever: x.foundNever,
+      falseAlarms: x.falseAlarms, cleanRuns: x.cleanRuns, cleanRunsWithSerious: x.cleanRunsWithSerious, byCriteria: x.byCriteria,
+    };
+  }
+  return { ...whole, byTier };
+}
+
+function summaryOf(trials: ReviewTrialJson[], set: SummaryIn): Omit<ReviewSummary, 'byTier'> {
   if (!Array.isArray(set.expected)) throw new Error('review bench: reviewSummary needs the list of expected trials (expected)');
   const seen = new Map(trials.map((t) => [key(t.case, t.trial), t]));
   const missing: string[] = [];
@@ -294,6 +340,14 @@ export function summaryMarkdown(summaries: ReviewSummary[], near: NearMiss[]): s
     lines.push(`closed by the second look: ${s.rejected} (of them the hit: ${s.rejectedHits})`);
     const m = s.medians;
     lines.push(`medians: cost ${m.costUsd ?? 'unknown'} USD, turns ${m.turns ?? 'unknown'}, wall ${m.wallMs ?? 'unknown'} ms`, '');
+    for (const tier of ['base', 'hard'] as const) {
+      const t = s.byTier?.[tier];
+      if (t === undefined) continue;
+      lines.push(`### tier ${tier} (${t.cases} cases, ${t.bugCases} with a bug)`);
+      lines.push(`found per repeat: ${ofEach(t.perRepeat.map((r) => [r.hits, r.bugCases]))}`);
+      lines.push(`found every time: ${t.foundEvery} of ${t.bugCases} cases; at least once: ${t.foundOnce}; never: ${t.foundNever}`);
+      lines.push(`false alarms on ${t.cleanRuns} clean runs: ${t.falseAlarms.high} high, ${t.falseAlarms.medium} medium, ${t.falseAlarms.low} low; clean runs with a high or medium: ${t.cleanRunsWithSerious} of ${t.cleanRuns}`, '');
+    }
     lines.push('| case | kind | class | found |', '| --- | --- | --- | --- |');
     for (const k of s.cases) lines.push(`| ${k.id} | ${k.kind} | ${k.class} | ${k.kind === 'bug' ? `${k.hits} of ${k.trials}` : '-'} |`);
     lines.push('');

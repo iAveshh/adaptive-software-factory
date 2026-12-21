@@ -7,7 +7,7 @@ import { copiedWrapperLauncher } from './bench/budget.js';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compare } from './bench/compare.js';
 import type { CaseGrade } from './bench/review/match.js';
-import { cellsNeedModel, nearMisses, passBound, passEnd, reasonLine, reviewBinFor, reviewSummary, reviewTrialJson, summaryMarkdown, type ReviewTrialJson } from './bench/review/record.js';
+import { cellsNeedModel, nearMisses, passBound, passEnd, reasonLine, reviewBinFor, reviewSummary, reviewTrialJson, summaryMarkdown, tierOf, type ReviewTrialJson } from './bench/review/record.js';
 import { refuseOutInTemp, type Cell } from './bench/review/run-case.js';
 import { CREDENTIAL_REFUSED, credentialValues, redactCredential } from './bench/review/out.js';
 
@@ -478,4 +478,53 @@ describe('the runner (npm run bench:review) with the fake reviewer', () => {
     for (const f of [...files(out), log]) expect(readFileSync(f, 'utf8'), f).not.toContain(secret);
     expect(JSON.parse(readFileSync(join(out, 'default', 'c02-1.json'), 'utf8'))).toMatchObject({ case: 'c02', ended: 'done', cell: { model: 'claude-sonnet-5-5' } });
   }, 300_000);
+});
+
+describe('figures per tier', () => {
+  const hard = { tier: 'hard' as const };
+  const IN = (id: string, n: number, g: Partial<CaseGrade>, o: Partial<ReviewTrialJson> = {}): ReviewTrialJson => t(id, n, g, o);
+  const mixed = (): ReviewTrialJson[] => [
+    IN('c01', 1, { hit: true, hitAtFloor: true }), IN('c01', 2, {}), IN('c03', 1, { hit: true }), IN('c03', 2, { hit: true }),
+    IN('c02', 1, { kind: 'clean' }), IN('c02', 2, { kind: 'clean', falseAlarms: { ...Z, high: 1 } }),
+    IN('c26', 1, { hit: true }, hard), IN('c26', 2, {}, hard), IN('c27', 1, {}, hard), IN('c27', 2, {}, hard),
+    IN('c38', 1, { kind: 'clean', falseAlarms: { ...Z, medium: 1 } }, hard), IN('c38', 2, { kind: 'clean' }, hard),
+  ];
+  const exp = expected(['c01', 'c02', 'c03', 'c26', 'c27', 'c38'], 2);
+  it('a trial of a hard case carries tier hard; a base trial has no tier field', () => {
+    const run = { ended: 'failed-run' as const, record: null, resultFiles: [], wallMs: 5, repo: '/x', raw: [] };
+    const base = { id: 'c02', n: 2, tier: 'base' as const, kind: 'clean' as const, class: 'clean', title: 'x', spec: '', plan: '', pr: '', patch: '' };
+    const hardCase = { ...base, id: 'c38', n: 38, tier: 'hard' as const, hardness: 'clean-trap' };
+    const o = { trial: 1, cell: CELL, setVersion: '4', setSha256: 'h', factoryCommit: 'abc', run, canaries: [] };
+    expect(reviewTrialJson({ ...o, c: hardCase }).tier).toBe('hard');
+    expect(reviewTrialJson({ ...o, c: base })).not.toHaveProperty('tier');
+  });
+  it('a trial file without a tier counts as base (files of set version 3 still read)', () => {
+    expect(tierOf({})).toBe('base');
+    expect(tierOf({ tier: 'hard' })).toBe('hard');
+  });
+  it('per-tier figures of a pass of both tiers add up to the whole', () => {
+    const s = reviewSummary(mixed(), { version: '4', sha256: 'h1', cell: CELL, expected: exp });
+    const b = s.byTier.base!;
+    const h = s.byTier.hard!;
+    expect([b.cases, b.bugCases, h.cases, h.bugCases]).toEqual([3, 2, 3, 2]);
+    for (let i = 0; i < s.perRepeat.length; i++) expect(b.perRepeat[i]!.hits + h.perRepeat[i]!.hits).toBe(s.perRepeat[i]!.hits);
+    expect(b.cleanRuns + h.cleanRuns).toBe(s.cleanRuns);
+    expect(b.falseAlarms.high + h.falseAlarms.high).toBe(s.falseAlarms.high);
+    expect(b.falseAlarms.medium + h.falseAlarms.medium).toBe(s.falseAlarms.medium);
+    expect(b.cleanRunsWithSerious + h.cleanRunsWithSerious).toBe(s.cleanRunsWithSerious);
+    expect(b.foundEvery + h.foundEvery).toBe(s.foundEvery);
+    expect([h.foundOnce, h.foundNever]).toEqual([1, 1]);
+  });
+  it('a pass of one tier shows one tier block', () => {
+    const only = mixed().filter((x) => x.tier === 'hard');
+    const s = reviewSummary(only, { version: '4', sha256: 'h1', cell: CELL, expected: expected(['c26', 'c27', 'c38'], 2) });
+    expect(Object.keys(s.byTier)).toEqual(['hard']);
+    const md = summaryMarkdown([s], []);
+    expect(md).toContain('### tier hard (3 cases, 2 with a bug)');
+    expect(md).not.toContain('### tier base');
+    expect(md).not.toContain('%');
+    const both = summaryMarkdown([reviewSummary(mixed(), { version: '4', sha256: 'h1', cell: CELL, expected: exp })], []);
+    expect(both.indexOf('### tier base')).toBeGreaterThan(-1);
+    expect(both.indexOf('### tier hard')).toBeGreaterThan(both.indexOf('### tier base'));
+  });
 });

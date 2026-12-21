@@ -14,7 +14,8 @@ import { writeOut } from './out.js';
 import { join } from 'node:path';
 import { RANK, type Severity } from '../../../src/review/findings.js';
 import type { CaseKey, KeyRegion } from './match.js';
-import type { ReviewSummary, ReviewTrialJson } from './record.js';
+import { tierOf, type ReviewSummary, type ReviewTrialJson } from './record.js';
+import type { SetTier } from './set.js';
 
 export type Verdict = 'bug' | 'other-real' | 'not';
 export const VERDICTS: readonly Verdict[] = ['bug', 'other-real', 'not'];
@@ -119,6 +120,8 @@ export interface ConfirmedCell {
   leftOut: string[];
   /** (H1) Trials with a finding close to an answer key's note: graded and counted, listed for a person. */
   suspectedLeak: string[];
+  /** The confirmed figures of each tier present in the pass (`base`, then `hard`); they add up to the cell's figures. */
+  byTier: Partial<Record<SetTier, { bugCases: number; perRepeat: ConfirmedCell['perRepeat']; every: number; once: number; falseAlarms: ConfirmedCell['falseAlarms'] }>>;
 }
 /** Who judged and what they judged (L1): the hashes tie the figures to the two files. */
 export interface JudgeInfo { judge: string; toConfirmSha256: string; verdictsSha256: string; candidates: number; verdictCounts: Record<Verdict, number> }
@@ -179,6 +182,20 @@ export function confirmSummary(passDir: string, verdicts: VerdictEntry[], opts: 
 }
 
 function cellFigures(name: string, trials: ReviewTrialJson[], summary: ReviewSummary, map: Record<string, MapEntry>, verdictOf: Map<string, Verdict>): ConfirmedCell {
+  const byTier: ConfirmedCell['byTier'] = {};
+  for (const tier of ['base', 'hard'] as const) {
+    const ts = trials.filter((t) => tierOf(t) === tier);
+    if (ts.length === 0) continue;
+    const x = figuresOf(name, ts, summary, map, verdictOf);
+    byTier[tier] = {
+      bugCases: x.cases.filter((k) => k.kind === 'bug' && k.trials > 0).length, perRepeat: x.perRepeat,
+      every: x.cases.filter((k) => k.kind === 'bug' && k.trials > 0 && k.found === k.trials).length, once: x.cases.filter((k) => k.kind === 'bug' && k.found > 0).length, falseAlarms: x.falseAlarms,
+    };
+  }
+  return { ...figuresOf(name, trials, summary, map, verdictOf), byTier };
+}
+
+function figuresOf(name: string, trials: ReviewTrialJson[], summary: ReviewSummary, map: Record<string, MapEntry>, verdictOf: Map<string, Verdict>): Omit<ConfirmedCell, 'byTier'> {
   // ref of each finding of this cell, by case-trial-id
   const byFinding = new Map<string, { ref: string; floor: MapEntry['floor'] }>();
   for (const [ref, m] of Object.entries(map)) if (m.cell === name) byFinding.set(`${m.case}-${m.trial}-${m.id}`, { ref, floor: m.floor });
@@ -292,6 +309,15 @@ export function confirmedMarkdown(p: ConfirmedPass): string {
     lines.push(`where a criterion covers the bug, confirmed: ${c.byCriteria.inCriteria.found} of ${c.byCriteria.inCriteria.runs} runs (by words: ${c.byCriteria.inCriteria.keywordFound}); outside every criterion: ${c.byCriteria.outside.found} of ${c.byCriteria.outside.runs} runs (by words: ${c.byCriteria.outside.keywordFound})`);
     const f = c.falseAlarms;
     lines.push(`false alarms on ${f.cleanRuns} clean runs, confirmed: ${f.confirmedHigh} high, ${f.confirmedMedium} medium; clean runs with one: ${f.confirmedRunsWithSerious} of ${f.cleanRuns} (by words: ${f.keywordHigh} high, ${f.keywordMedium} medium; ${f.keywordRunsWithSerious} runs)`);
+    for (const tier of ['base', 'hard'] as const) {
+      const t = c.byTier?.[tier];
+      if (t === undefined) continue;
+      const w = t.falseAlarms;
+      lines.push('', `### tier ${tier}`);
+      lines.push(`found per repeat, confirmed: ${ofEach(t.perRepeat.map((r) => [r.found, r.bugCases]))}; by words: ${ofEach(t.perRepeat.map((r) => [r.keywordFound, r.bugCases]))}`);
+      lines.push(`confirmed found every time: ${t.every} of ${t.bugCases} cases; at least once: ${t.once}`);
+      lines.push(`false alarms on ${w.cleanRuns} clean runs, confirmed: ${w.confirmedHigh} high, ${w.confirmedMedium} medium; clean runs with one: ${w.confirmedRunsWithSerious} of ${w.cleanRuns}`);
+    }
     lines.push('', '| class | found, confirmed | found, by words |', '| --- | --- | --- |');
     for (const [k, v] of Object.entries(c.byClass)) lines.push(`| ${k} | ${v.found} of ${v.trials} | ${v.keywordFound} of ${v.trials} |`);
     lines.push('', '| case | class | found, confirmed | found, by words |', '| --- | --- | --- | --- |');
