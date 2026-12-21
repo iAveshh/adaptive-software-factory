@@ -222,13 +222,14 @@ net_end() {
 }
 # The names (never the values) of the variables the agent's step holds, for sudo --preserve-env: its model credential and
 # GH_TOKEN among them (the values reach the account through sudo, not through a command line, N10). Left out: what sudo or the
-# next line sets (the path, the home), the step's own command files and startup files, and the loader's variables.
+# next line sets (the path, the home), the runner user's XDG folders (closed to the account: git warns), the step's own command
+# files and startup files, and the loader's variables.
 net_agent_names() {
   local n out=""
   while IFS= read -r n; do
     [[ "$n" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
     case "$n" in
-      PATH | HOME | USER | LOGNAME | SHELL | MAIL | PWD | OLDPWD | SHLVL | _ | TMPDIR | IFS | BASHOPTS | SHELLOPTS | GH_CONFIG_DIR) continue ;;
+      PATH | HOME | USER | LOGNAME | SHELL | MAIL | PWD | OLDPWD | SHLVL | _ | TMPDIR | IFS | BASHOPTS | SHELLOPTS | GH_CONFIG_DIR | XDG_CONFIG_HOME | XDG_RUNTIME_DIR) continue ;;
       GITHUB_ENV | GITHUB_PATH | GITHUB_OUTPUT | GITHUB_STATE | GITHUB_STEP_SUMMARY | BASH_ENV | ENV | LD_* | BASH_FUNC_* | ACTIONS_*) continue ;;
     esac
     out="$out\${out:+,}$n"
@@ -270,8 +271,10 @@ net_rules() {
   [ "$2" = enforce ] || rej=""
   # Our own chain, entered first (-I) once it is complete: runner rules that came before are not reordered, and nothing of ours is appended after a catch-all.
   sudo -n "$ipt" -N FXNET_OUT || return 1
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -o lo -p tcp --dport "$NET_PORT" -j LOG --log-prefix "FXNET " || return 1
   sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -o lo -p tcp --dport "$NET_PORT" -j REJECT || return 1
   # The agent's proxy is the agent's: the code account may not borrow its list (it reaches GitHub and the model provider).
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -o lo -p tcp --dport "$NET_AGENT_PORT" -j LOG --log-prefix "FXNET " || return 1
   sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -o lo -p tcp --dport "$NET_AGENT_PORT" -j REJECT || return 1
   if [ "$ipt" = iptables ]; then
     for a in 127.0.0.53 127.0.0.54; do

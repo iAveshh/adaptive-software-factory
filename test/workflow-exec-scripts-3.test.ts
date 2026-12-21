@@ -412,6 +412,24 @@ ${body}
     expect(readFileSync(join(b.rt, 'factory-net/mode'), 'utf8')).toBe('report\n');
   });
 
+  it('net_setup (N15): each port rule has a LOG rule just before it, so a refused port call is in the kernel log, in both modes', () => {
+    for (const mode of ['enforce', 'report']) {
+      const b = box(`portlog-${mode}`);
+      const r = b.run('net_setup', { ...SETUP_ENV, FACTORY_NET_MODE: mode });
+      stopProxy(b);
+      expect(r.status, r.out).toBe(0);
+      for (const ipt of ['iptables', 'ip6tables']) {
+        const rules = b.calls().filter((l) => new RegExp(` -n ${ipt} -A `).test(l)).map((l) => l.slice(l.indexOf('-A FXNET_OUT ')));
+        for (const [who, port] of [['factory-agent', '8899'], ['factory-code', '8898']]) {
+          const match = `-A FXNET_OUT -m owner --uid-owner ${who} -o lo -p tcp --dport ${port} -j `;
+          const i = rules.indexOf(`${match}REJECT`);
+          expect(i, `${mode} ${ipt} ${who}`).toBeGreaterThan(0);
+          expect(rules[i - 1], `${mode} ${ipt} ${who}`).toBe(`${match}LOG --log-prefix FXNET `);
+        }
+      }
+    }
+  });
+
   it('net_setup: a failing iptables stops the step with the comment, and nothing runs after it (Review Focus 2)', () => {
     const b = box('ipt');
     const r = b.run('net_setup\necho AFTER', { ...SETUP_ENV, FAKE_FAIL: 'iptables' });
@@ -688,7 +706,8 @@ ${body}
     for (const ipt of ['iptables', 'ip6tables']) {
       const mine = c.filter((l) => new RegExp(` -n ${ipt} .*--uid-owner factory-agent`).test(l)).map((l) => l.replace(/^.* -A FXNET_OUT /, ''));
       // The code port stays shut to the agent; loopback is open (its own tools start servers), everything else is logged and refused.
-      expect(mine[0], ipt).toMatch(/--dport 8899 -j REJECT$/);
+      expect(mine[0], ipt).toMatch(/--dport 8899 -j LOG --log-prefix FXNET $/);
+      expect(mine[1], ipt).toMatch(/--dport 8899 -j REJECT$/);
       expect(mine.some((l) => /^-m owner --uid-owner factory-agent -o lo -j ACCEPT$/.test(l)), ipt).toBe(true);
       expect(mine.some((l) => /^-m owner --uid-owner factory-agent -j LOG --log-prefix FXNET $/.test(l) || /-j LOG --log-prefix FXNET$/.test(l)), ipt).toBe(true);
       expect(mine.at(-1), ipt).toMatch(/--uid-owner factory-agent -j REJECT$/);
@@ -737,7 +756,7 @@ ${body}
   const SECRETS = { GH_TOKEN: 'canary-gh-token-5555', ANTHROPIC_API_KEY: 'canary-model-key-6666', CLAUDE_CODE_DISABLE_CRON: '1' };
   it('Task 13, net_agent_begin: the agent list, the tree to factory-agent, a self-check as that account, then a sudo prefix with NAMES only', () => {
     const b = box('abegin');
-    const r = b.run(`${AGENT_PRE}net_agent_begin\nprintf '%s\\n' "\${AGENT_CMD[*]}" > "$RUNNER_TEMP/agent-cmd"\n"\${AGENT_CMD[@]}" setsid -w timeout -k 30 600 claude -p hi`, { ...SECRETS, BASH_ENV: '/tmp/evil', GITHUB_ENV: '/tmp/ghenv' });
+    const r = b.run(`${AGENT_PRE}net_agent_begin\nprintf '%s\\n' "\${AGENT_CMD[*]}" > "$RUNNER_TEMP/agent-cmd"\n"\${AGENT_CMD[@]}" setsid -w timeout -k 30 600 claude -p hi`, { ...SECRETS, BASH_ENV: '/tmp/evil', GITHUB_ENV: '/tmp/ghenv', XDG_CONFIG_HOME: '/home/runner/.config', XDG_RUNTIME_DIR: '/run/user/1001' });
     expect(r.status, r.out).toBe(0);
     expect(readFileSync(join(b.rt, 'factory-net/agent-list.json'), 'utf8')).toBe('{"phase":"agent","mode":"enforce","hosts":["api.anthropic.com","github.com"]}\n');
     const c = b.calls();
@@ -753,7 +772,7 @@ ${body}
     const names = /--preserve-env=(\S+) /.exec(run)![1]!.split(',');
     expect(names).toEqual(expect.arrayContaining(['GH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_DISABLE_CRON']));
     // The step's own command files and startup files never go to the agent; nor the variables sudo sets or the path.
-    for (const n of ['GITHUB_ENV', 'BASH_ENV', 'HOME', 'PATH', 'GH_CONFIG_DIR', 'LD_PRELOAD']) expect(names, n).not.toContain(n);
+    for (const n of ['GITHUB_ENV', 'BASH_ENV', 'HOME', 'PATH', 'GH_CONFIG_DIR', 'LD_PRELOAD', 'XDG_CONFIG_HOME', 'XDG_RUNTIME_DIR']) expect(names, n).not.toContain(n);
     expect(names.every((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n))).toBe(true);
     expect(run).toContain(` HOME=${b.rt}/home-factory-agent `);
     expect(run).toContain(' HTTPS_PROXY=http://127.0.0.1:8898 ');

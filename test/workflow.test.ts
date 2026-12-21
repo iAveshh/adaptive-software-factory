@@ -1409,9 +1409,9 @@ describe('AI review in the workflow', () => {
     // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'b79289c7c26c78c4fb85dc5be25007e13b18e2a59bf08bfbf60b1f9dc108eae0'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'dfacc76acfaaeb99199b159e321fac57ab8db8fa9e14444bcca9568770e166cb'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'a93fb8809946ce36048911211d2651049f36ba71199e7b5684195f0ab9f510f8'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'e89f479ab0b4a08ed82e9c4ea5a92f24048b66415a008b6b9008365e1e971226'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '0536327a1c4221b6c0fdcd24e77bc36ea66150e987fde7610a251fe7e696a2cf'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd85c8458b25e304136c12ea6f9d9401c196937e81b2abdef3dc9c5d8c6830fe2'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1482,9 +1482,9 @@ describe('AI review in the workflow', () => {
     // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'e005f80b0d0e4f6b738162566c72167942784bfa41833192a99dafdeae97b932'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '7c525ceef8890bc8943b1b96b04ac70543c3c954eaf25e4e47a712abe83979d5'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '8e22d18a413cc4d53f96944f3cd94aa29e9fb0cd5135c6b8dbaa301749e32603'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '40df33b7dba9e482584e31e387efc5c555ed73f411de1197f26ab6bde4d46a9d'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '992efa2d0916b22ac0e12cb71610b7f6c77584eb99d2ebc0e224ec7e243bb952'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'e96a3d8eb248d4d09b68db151d1580e525e2526eff3942dcef37b99179a06130'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
