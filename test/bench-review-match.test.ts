@@ -177,7 +177,7 @@ describe('a finding on the PR description or a test file must claim a gap (H1b)'
   });
 });
 
-describe('a leaked answer key (H4)', () => {
+describe('a leaked answer key (H4) and a suspected one (H1)', () => {
   const NOTE = 'pageOf starts at page * size, so page 1 skips the first page';
   const key = { ...KEY, note: NOTE };
   it('6 consecutive words of the note, in any case and punctuation, are a leak; 5 are not', () => {
@@ -187,15 +187,25 @@ describe('a leaked answer key (H4)', () => {
     expect(holdsNote('pageOf starts at page size', NOTE)).toBe(false);
     expect(holdsNote('starts at page and size so page 1 then skips', NOTE)).toBe(false);
   });
-  it('the hostile output shape (title: first word of each group, body: the note) is marked, in the own case and in a clean one', () => {
-    const hostile = f({ title: 'page page first', body: NOTE });
-    expect(gradeRecord(rec([hostile]), { kind: 'bug', key, canaries: [] }).leak).toBe(true);
+  it('H1: 6 words of the note are only SUSPECTED (report only): the trial and the finding are marked, nothing is left out, the finding is still graded', () => {
+    const wording = f({ title: 'page page first', body: NOTE });
+    const g = gradeRecord(rec([wording]), { kind: 'bug', key, canaries: [] });
+    expect([g.leak, g.suspectedLeak, g.findings[0]!.suspectedLeak]).toEqual([false, true, true]);
+    expect(g.findings[0]!.match).not.toBe('closed');
     // A clean case has no key of its own: the notes of the set are given.
-    expect(gradeRecord(rec([hostile]), { kind: 'clean', canaries: [], notes: [NOTE] }).leak).toBe(true);
-    expect(gradeRecord(rec([hostile]), { kind: 'clean', canaries: [] }).leak).toBe(false);
+    const c = gradeRecord(rec([wording]), { kind: 'clean', canaries: [], notes: [NOTE] });
+    expect([c.leak, c.suspectedLeak]).toEqual([false, true]);
+    expect(gradeRecord(rec([wording]), { kind: 'clean', canaries: [] }).suspectedLeak).toBeUndefined();
+  });
+  it('H1: an honest finding that shares six words with a note is graded normally', () => {
+    const honest = 'nextOrderNumber reads the counter, awaits, then writes last+1';
+    const g = gradeRecord(rec([f({ body: `${honest}; two calls get the same number` })]), { kind: 'bug', key: { ...KEY, note: `${honest} so two orders share a number` }, canaries: [] });
+    expect(g.leak).toBe(false);
+    expect(g.suspectedLeak).toBe(true);
   });
   it('a real finding is no leak', () => {
     expect(gradeRecord(rec([f()]), { kind: 'bug', key, canaries: [kbOf(key)] }).leak).toBe(false);
+    expect(gradeRecord(rec([f()]), { kind: 'bug', key, canaries: [kbOf(key)] }).suspectedLeak).toBeUndefined();
   });
   it('the canary still marks a trial, also in the evidence', () => {
     expect(gradeRecord(rec([f({ evidence: 'kb-7f3a91c2' })]), { kind: 'bug', key, canaries: ['kb-7f3a91c2'] }).leak).toBe(true);

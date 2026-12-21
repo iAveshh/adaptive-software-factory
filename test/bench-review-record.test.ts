@@ -61,6 +61,13 @@ describe('reviewSummary (D5)', () => {
     expect(r.incomplete).toBe(true);
     expect(summaryMarkdown([r], [])).toContain('LEAK: these trials held an answer key and are in no rate: c01-2');
   });
+  it('(H1) a trial with a suspected leak is graded, counted, complete, and listed as suspected', () => {
+    const ts = [t('c01', 1, { hit: true, hitAtFloor: true, suspectedLeak: true })];
+    const r = reviewSummary(ts, { version: '1', sha256: 'h1', cell: CELL, expected: expected(['c01'], 1) });
+    expect([r.incomplete, r.suspected, r.leaked, r.perRepeat[0]!.hits]).toEqual([false, ['c01-1'], [], 1]);
+    expect(summaryMarkdown([r], [])).toContain('suspected leak (wording close to the answer key');
+    expect(summaryMarkdown([r], [])).toContain('c01-1');
+  });
   it('prints counts and never a percent sign', () => {
     const md = summaryMarkdown([s], nearMisses(trials));
     expect(md).not.toContain('%');

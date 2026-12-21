@@ -190,6 +190,8 @@ export interface GradedFinding {
   closedBy?: string;
   match: Match | 'false-alarm' | 'factory' | 'closed';
   keywordsOnly?: true;
+  /** (H1) The finding holds 6 words of an answer key's note: report only. */
+  suspectedLeak?: true;
   /** What the reviewer wrote, kept so a person (or the confirm step) can read the finding the words graded. */
   body: string;
   evidence?: string;
@@ -205,7 +207,10 @@ export interface CaseGrade {
   falseAlarms: BySeverity;
   rejected: number;
   rejectedHit: boolean;
+  /** A finding held a canary: the trial is left out of every rate (H4). */
   leak: boolean;
+  /** (H1) A finding held 6 words of an answer key's note: report only, the trial is graded and counted. */
+  suspectedLeak?: true;
   findings: GradedFinding[];
 }
 
@@ -245,8 +250,10 @@ export function holdsNote(text: string, note: string): boolean {
 }
 
 /**
- * `canaries` and `notes` are the answer keys of the whole set: a finding that holds a canary or 6 consecutive words of a
- * note (its own key's, or any other key's when `notes` is given) marks the trial `leak` (H4: an agent that read the keys).
+ * `canaries` and `notes` are the answer keys of the whole set: a finding that holds a canary marks the trial `leak` (H4: an
+ * agent that read the keys; the trial is left out). A finding that holds 6 consecutive words of a note (its own key's, or any
+ * other key's when `notes` is given) only marks the trial and the finding `suspectedLeak` (H1): an honest finding can use
+ * the same words, so the trial is graded and counted and a person reads the list.
  */
 export function gradeRecord(rec: ReviewRecord, c: { kind: 'bug' | 'clean'; key?: CaseKey; canaries: readonly string[]; notes?: readonly string[]; raw?: readonly RawFinding[]; repo?: string }): CaseGrade {
   const key = c.key;
@@ -256,8 +263,11 @@ export function gradeRecord(rec: ReviewRecord, c: { kind: 'bug' | 'clean'; key?:
   for (const f of [...rec.findings, ...rec.bodyOnly]) {
     const text = `${f.title}\n${f.body}\n${f.evidence ?? ''}`;
     const notes = [...(c.notes ?? []), ...(key === undefined ? [] : [key.note])];
-    if (c.canaries.some((k) => text.includes(k)) || notes.some((n) => holdsNote(text, n))) g.leak = true;
+    if (c.canaries.some((k) => text.includes(k))) g.leak = true;
+    const suspected = notes.some((n) => holdsNote(text, n));
+    if (suspected) g.suspectedLeak = true;
     const out: GradedFinding = { id: f.id, severity: f.severity, file: f.file, title: f.title, body: f.body, status: f.status, match: 'closed' };
+    if (suspected) out.suspectedLeak = true;
     if (f.evidence !== undefined) out.evidence = f.evidence;
     if (f.line !== undefined) out.line = f.line;
     if (f.closedBy !== undefined) out.closedBy = f.closedBy;

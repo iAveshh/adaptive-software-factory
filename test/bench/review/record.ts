@@ -85,6 +85,8 @@ export interface ReviewSummary {
   /** Runs that did not end `done` (or hold no grade, or leaked an answer key): in no rate below. */
   /** The trials that held an answer key, `case-trial`: left out of every rate, listed here. */
   leaked: string[];
+  /** (H1) The trials with a finding close to an answer key's note, `case-trial`: graded and counted, listed for a person. */
+  suspected: string[];
   leftOut: number;
   perRepeat: { trial: number; hits: number; hitsAtFloor: number; bugCases: number }[];
   cases: { id: string; kind: 'bug' | 'clean'; class: string; hits: number; trials: number }[];
@@ -176,6 +178,7 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
     missing,
     trials: trials.length,
     leaked: trials.filter((t) => t.grade?.leak === true).map((t) => key(t.case, t.trial)).sort(),
+    suspected: trials.filter((t) => t.grade?.suspectedLeak === true).map((t) => key(t.case, t.trial)).sort(),
     leftOut: trials.length - graded.length + set.expected.filter((e) => !seen.has(key(e.id, e.trial))).length,
     perRepeat,
     cases,
@@ -226,8 +229,8 @@ const plain = (s: string): string => s.replace(/%/g, ' percent');
 /** The first lines of summary.md: the hit figures are keyword figures until a person or a judge confirms the candidates. */
 export const CONFIRM_NOTE: readonly string[] = [
   'The hit, near and false-alarm figures below are by words, not confirmed: a keyword match is a pre-filter, not a verdict.',
-  'To confirm: read to-confirm.json in this folder (one entry per candidate finding, the cells mixed), write verdicts.json as [{ "ref": "...", "verdict": "bug" | "other-real" | "not" }] for every ref, then run',
-  '`npm run bench:review:confirm -- <this folder> verdicts.json`; it writes summary-confirmed.md and summary-confirmed.json (confirmed figures, each next to its keyword figure).',
+  'To confirm: give the judge the folder judge/ of this pass (it holds to-confirm.json alone: every open finding of a bug case, and every open high or medium finding of a clean case, the cells mixed), who writes verdicts.json as [{ "ref": "...", "verdict": "bug" | "other-real" | "not" }] for every ref, then run',
+  '`npm run bench:review:confirm -- <this folder> verdicts.json --judge "<who judged>"`; it writes summary-confirmed.md and summary-confirmed.json (confirmed figures, each next to its keyword figure). See docs/onboarding.md, "How a pass is judged".',
 ];
 
 
@@ -240,6 +243,7 @@ export function summaryMarkdown(summaries: ReviewSummary[], near: NearMiss[]): s
     lines.push(`## ${c.name}`, '', s.firstLine, '', `set version ${s.setVersion} (files ${s.setSha256.slice(0, 12)}); level ${c.level}; model ${c.model ?? 'default'}; second look ${c.secondLook === true ? 'on' : 'off'}`, '');
     for (const m of s.missing) lines.push(`missing: ${m}`);
     if (s.leaked.length > 0) lines.push(`LEAK: these trials held an answer key and are in no rate: ${s.leaked.join(', ')}`, '');
+    if (s.suspected.length > 0) lines.push(`suspected leak (wording close to the answer key; these trials ARE graded and counted, a person reads them): ${s.suspected.join(', ')}`, '');
     if (s.missing.length > 0) lines.push('');
     lines.push(`runs left out of every rate below (not ended done): ${s.leftOut}${s.leftOut > 0 ? '; a pass with any such run is INCOMPLETE' : ''}`);
     lines.push(`found per repeat: ${ofEach(s.perRepeat.map((r) => [r.hits, r.bugCases]))}`);

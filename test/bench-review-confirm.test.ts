@@ -1,11 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { confirmSummary, CONFIRM_MAP_FILE, parseVerdicts, refOf, TO_CONFIRM_FILE, toConfirmFiles, writeToConfirm, type MapEntry, type ToConfirm, type VerdictEntry } from './bench/review/confirm.js';
+import { confirmSummary as confirmRaw, CONFIRM_MAP_FILE, JUDGE_DIR, parseVerdicts, refOf, toConfirmFiles, toConfirmPath, writeToConfirm, type MapEntry, type ToConfirm, type VerdictEntry } from './bench/review/confirm.js';
 import type { CaseGrade, CaseKey, GradedFinding } from './bench/review/match.js';
 import { reviewSummary, summaryMarkdown, trialFileText, type ReviewTrialJson } from './bench/review/record.js';
 import type { Cell } from './bench/review/run-case.js';
+
+/** The confirm call with the judge and the verdicts hash the CLI would add. */
+const confirmSummary = (dir: string, v: VerdictEntry[], o: { allowIncomplete?: boolean; judge?: string } = {}): ReturnType<typeof confirmRaw> =>
+  confirmRaw(dir, v, { judge: o.judge ?? 'a person', verdictsSha256: createHash('sha256').update(JSON.stringify(v)).digest('hex'), ...(o.allowIncomplete === undefined ? {} : { allowIncomplete: o.allowIncomplete }) });
 
 const work = mkdtempSync(join(tmpdir(), 'review-confirm-test-'));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -62,16 +67,16 @@ const refFor = (dir: string, cell: string, id: string, n: number, f: string): st
   return hit[0];
 };
 const all = (dir: string, verdict: VerdictEntry['verdict'], except: VerdictEntry[] = []): VerdictEntry[] => {
-  const list = JSON.parse(readFileSync(join(dir, TO_CONFIRM_FILE), 'utf8')) as ToConfirm[];
+  const list = JSON.parse(readFileSync(toConfirmPath(dir), 'utf8')) as ToConfirm[];
   return list.map((e) => except.find((x) => x.ref === e.ref) ?? { ref: e.ref, verdict });
 };
 
 describe('the candidates (to-confirm.json and confirm-map.json)', () => {
-  it('one entry per hit or near finding of a bug case and per high or medium finding of a clean case, with its key', () => {
+  it('one entry per open finding of a bug case and per high or medium finding of a clean case, with its key', () => {
     const dir = makePass(['opus-high']);
-    const list = JSON.parse(readFileSync(join(dir, TO_CONFIRM_FILE), 'utf8')) as ToConfirm[];
-    // c01: f1 hit, f1 near; c04: f1 hit; c02: f1 high, f1 medium (the low one is no candidate; the extra is none)
-    expect(list).toHaveLength(5);
+    const list = JSON.parse(readFileSync(toConfirmPath(dir), 'utf8')) as ToConfirm[];
+    // c01: f1 hit, f2 extra, f1 near; c04: f1 hit; c02: f1 high, f1 medium (the low one is no candidate)
+    expect(list).toHaveLength(6);
     const clean = list.filter((e) => e.case === 'c02');
     expect(clean.map((e) => e.severity).sort()).toEqual(['high', 'medium']);
     for (const e of clean) expect(e.key).toBeNull();
@@ -85,12 +90,12 @@ describe('the candidates (to-confirm.json and confirm-map.json)', () => {
   });
   it('refs do not reveal the cell: the same finding in two cells has two refs, and no cell name is in to-confirm.json; the cells are mixed', () => {
     const dir = makePass(['opus-high', 'haiku-low']);
-    const text = readFileSync(join(dir, TO_CONFIRM_FILE), 'utf8');
+    const text = readFileSync(toConfirmPath(dir), 'utf8');
     expect(text).not.toMatch(/opus|haiku|high-|low-/);
     expect(text).not.toContain('"cell"');
     expect(refFor(dir, 'opus-high', 'c04', 1, 'f1')).not.toBe(refFor(dir, 'haiku-low', 'c04', 1, 'f1'));
     const list = JSON.parse(text) as ToConfirm[];
-    expect(list).toHaveLength(10);
+    expect(list).toHaveLength(12);
     const cellsInOrder = list.map((e) => (JSON.parse(readFileSync(join(dir, CONFIRM_MAP_FILE), 'utf8')) as Record<string, MapEntry>)[e.ref]!.cell);
     expect(cellsInOrder.join(',')).not.toBe([...cellsInOrder].sort().join(','));
     expect(refOf('s', 'a', 'c01', 1, 'f1')).toMatch(/^[0-9a-f]{12}$/);
@@ -99,7 +104,7 @@ describe('the candidates (to-confirm.json and confirm-map.json)', () => {
     const ts = cellTrials('opus-high');
     const a = toConfirmFiles(ts, KEYS).toConfirm.map((e) => e.ref);
     const b = toConfirmFiles(ts, KEYS).toConfirm.map((e) => e.ref);
-    expect(a).toHaveLength(5);
+    expect(a).toHaveLength(6);
     expect(a.filter((r) => b.includes(r))).toEqual([]);
     expect(toConfirmFiles(ts, KEYS, 'same').toConfirm.map((e) => e.ref)).toEqual(toConfirmFiles(ts, KEYS, 'same').toConfirm.map((e) => e.ref));
   });
@@ -108,6 +113,26 @@ describe('the candidates (to-confirm.json and confirm-map.json)', () => {
     ts[0] = { ...ts[0]!, grade: { ...ts[0]!.grade!, leak: true } };
     ts[2] = { ...ts[2]!, ended: 'failed-run', grade: null };
     expect(toConfirmFiles(ts, KEYS, 's').toConfirm).toHaveLength(3);
+  });
+  it('H2: every open finding of a graded bug case is a candidate, any severity and file; a closed one and a factory one are not', () => {
+    const ts = [trial('x', 'c01', 1, grade('bug', [
+      fin('e1', 'extra', { severity: 'low', file: 'test/pagination.test.ts' }), fin('e2', 'extra', { file: 'src/caller.ts' }), fin('d', 'extra', { severity: 'decision' }),
+      fin('c', 'closed', { status: 'closed' }), fin('fa', 'factory'),
+    ])), trial('x', 'c02', 1, grade('clean', [fin('e3', 'extra' as 'false-alarm', { severity: 'low' })]))];
+    expect(toConfirmFiles(ts, KEYS, 's').toConfirm.map((e) => e.title).sort()).toEqual(['title of d', 'title of e1', 'title of e2']);
+  });
+  it('H1: a suspected finding is a candidate marked only in confirm-map.json, never in to-confirm.json', () => {
+    const ts = [trial('x', 'c01', 1, grade('bug', [fin('s1', 'hit', { suspectedLeak: true }), fin('s2', 'extra')], { suspectedLeak: true }))];
+    const r = toConfirmFiles(ts, KEYS, 's');
+    expect(r.toConfirm).toHaveLength(2);
+    expect(JSON.stringify(r.toConfirm)).not.toMatch(/suspect|leak/i);
+    expect(Object.values(r.map).filter((m) => m.suspected === true).map((m) => m.id)).toEqual(['s1']);
+  });
+  it('M6: to-confirm.json is alone in judge/, and confirm-map.json is outside it', () => {
+    const dir = makePass(['opus-high']);
+    expect(readdirSync(join(dir, JUDGE_DIR))).toEqual(['to-confirm.json']);
+    expect(existsSync(join(dir, 'to-confirm.json'))).toBe(false);
+    expect(existsSync(join(dir, CONFIRM_MAP_FILE))).toBe(true);
   });
 });
 
@@ -126,6 +151,7 @@ describe('confirmSummary', () => {
     expect(c.cases.filter((k) => k.kind === 'bug').map((k) => [k.id, k.found, k.keywordFound, k.trials])).toEqual([['c01', 1, 1, 2], ['c04', 1, 1, 2]]);
     expect(c.keywordHitJudgedNot.map((d) => [d.case, d.trial, d.id])).toEqual([['c01', 1, 'f1']]);
     expect(c.keywordNearJudgedBug.map((d) => [d.case, d.trial, d.id])).toEqual([['c01', 2, 'f1']]);
+    expect(c.keywordExtraJudgedBug).toEqual([]);
     // c04 has floor high and its confirmed hit is high; c01's confirmed find is medium (floor medium)
     expect(c.perRepeat.map((x) => x.foundAtFloor)).toEqual([1, 1]);
     expect(c.byCriteria.inCriteria).toEqual({ found: 2, runs: 4, keywordFound: 2 });
@@ -139,7 +165,7 @@ describe('confirmSummary', () => {
   });
   it('writes summary-confirmed.json and .md per cell and for the pass; each confirmed figure has its keyword figure; no percent sign', () => {
     const dir = makePass(['opus-high', 'haiku-low']);
-    confirmSummary(dir, all(dir, 'bug', []).map((v) => ((JSON.parse(readFileSync(join(dir, TO_CONFIRM_FILE), 'utf8')) as ToConfirm[]).find((e) => e.ref === v.ref)!.key === null ? { ...v, verdict: 'not' as const } : v)));
+    confirmSummary(dir, all(dir, 'bug', []).map((v) => ((JSON.parse(readFileSync(toConfirmPath(dir), 'utf8')) as ToConfirm[]).find((e) => e.ref === v.ref)!.key === null ? { ...v, verdict: 'not' as const } : v)));
     for (const where of ['', 'opus-high', 'haiku-low']) {
       expect(existsSync(join(dir, where, 'summary-confirmed.json')), where).toBe(true);
       expect(existsSync(join(dir, where, 'summary-confirmed.md')), where).toBe(true);
@@ -176,13 +202,56 @@ describe('confirmSummary', () => {
   });
 });
 
+describe('what summary-confirmed says (L1, H1, H2)', () => {
+  it('the judge, both hashes, the counts, the trials left out by name, the suspected list, and the extra judged bug', () => {
+    const dir = makePass(['opus-high'], { dropTrial: true });
+    const ref = refFor(dir, 'opus-high', 'c01', 1, 'f2'); // the extra finding of c01 trial 1
+    const v = all(dir, 'not', [{ ref, verdict: 'bug' }]);
+    const r = confirmSummary(dir, v, { allowIncomplete: true, judge: 'a model: judge-x' });
+    expect(r.judge).toBe('a model: judge-x');
+    expect(r.toConfirmSha256).toBe(createHash('sha256').update(readFileSync(toConfirmPath(dir))).digest('hex'));
+    expect(r.verdictsSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(r.candidates).toBe(v.length);
+    expect(r.verdictCounts).toEqual({ bug: 1, 'other-real': 0, not: v.length - 1 });
+    const c = r.cells[0]!;
+    expect(c.keywordExtraJudgedBug.map((d) => [d.case, d.id])).toEqual([['c01', 'f2']]);
+    expect(c.leftOut).toEqual(['c04 trial 2: not run']);
+    const md = readFileSync(join(dir, 'summary-confirmed.md'), 'utf8');
+    expect(md).toContain('judged by: a model: judge-x');
+    expect(md).toContain(r.toConfirmSha256);
+    expect(md).toContain('- c04 trial 2: not run');
+    expect(md).toContain('suspected leak (wording close to the answer key');
+    expect(JSON.parse(readFileSync(join(dir, 'summary-confirmed.json'), 'utf8')).judge).toBe('a model: judge-x');
+  });
+  it('the judge text is required', () => {
+    const dir = makePass(['opus-high']);
+    expect(() => confirmSummary(dir, all(dir, 'not'), { judge: ' ' })).toThrow(/who judged/);
+  });
+  it('the found-every-time denominator counts only the cases with a graded trial', () => {
+    const dir = makePass(['opus-high'], { dropTrial: true });
+    // c04 trial 1 is graded, trial 2 is not run: c04 still has a graded trial. Drop both of c04 to see the denominator.
+    const ts = cellTrials('opus-high').filter((t) => t.case !== 'c04');
+    const d2 = mkdtempSync(join(work, 'pass-'));
+    mkdirSync(join(d2, 'opus-high'));
+    for (const t of ts) writeFileSync(join(d2, 'opus-high', `${t.case}-${t.trial}.json`), trialFileText(t));
+    const keep = KEYS.c04!;
+    writeFileSync(join(d2, 'opus-high', 'summary.json'), `${JSON.stringify(reviewSummary(ts, { version: '3', sha256: 'h1', cell: cellOf('opus-high'), expected }), null, 2)}\n`);
+    writeToConfirm(d2, ts, { c01: KEYS.c01!, c04: keep }, 's');
+    confirmSummary(d2, all(d2, 'not'), { allowIncomplete: true });
+    expect(readFileSync(join(d2, 'summary-confirmed.md'), 'utf8')).toContain('confirmed found every time: 0 of 1 cases; at least once: 0');
+    expect(dir).not.toBe(d2);
+  });
+});
+
 describe('summary.md says that its hit figures are by words', () => {
   it('the first lines say the figures are not confirmed and how to confirm', () => {
     const s = reviewSummary(cellTrials('opus-high'), { version: '3', sha256: 'h1', cell: cellOf('opus-high'), expected });
     const md = summaryMarkdown([s], []);
-    const top = md.split('\n').slice(0, 6).join('\n');
+    const top = md.split('\n').slice(0, 8).join('\n');
     expect(top).toMatch(/by words, not confirmed/);
-    expect(top).toContain('to-confirm.json');
+    expect(top).toContain('judge/');
+    expect(top).toContain('every open finding of a bug case');
     expect(top).toContain('npm run bench:review:confirm');
+    expect(top).toContain('--judge');
   });
 });

@@ -2,14 +2,14 @@
 // come from findings a person or a judge has confirmed. Test support, never bundled. Counts only; no percent sign.
 //
 // After a pass the runner writes, in the pass folder:
-//  - to-confirm.json: one entry per candidate, sorted by `ref`, so the cells are mixed and the judge cannot tell which
-//    cell, model or repeat produced a finding;
-//  - confirm-map.json: ref -> { cell, case, trial, id, floor }, kept apart from the judge.
+//  - judge/to-confirm.json (alone in its folder, M6): one entry per candidate, sorted by `ref`, so the cells are mixed and
+//    the judge cannot tell which cell, model or repeat produced a finding. The judge gets that folder and nothing else;
+//  - confirm-map.json: ref -> { cell, case, trial, id, floor, suspected? }, kept apart from the judge.
 // The judge writes verdicts.json: a list of { ref, verdict } with verdict `bug`, `other-real` or `not`, and
-// `confirmSummary(passDir, verdicts)` (npm run bench:review:confirm -- <passDir> <verdicts.json>) writes
-// summary-confirmed.json and summary-confirmed.md next to each cell's own summary, and the same two files for the pass.
+// `confirmSummary(passDir, verdicts, { judge, ... })` (npm run bench:review:confirm -- <passDir> <verdicts.json> --judge "<who>")
+// writes summary-confirmed.json and summary-confirmed.md next to each cell's own summary, and the same two files for the pass.
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RANK, type Severity } from '../../../src/review/findings.js';
 import type { CaseKey, KeyRegion } from './match.js';
@@ -32,10 +32,13 @@ export interface ToConfirm {
   key: { note: string; regions: KeyRegion[] } | null;
 }
 /** Where a ref comes from: for the person who reads the result, never for the judge. */
-export interface MapEntry { cell: string; case: string; trial: number; id: string; floor: 'low' | 'medium' | 'high' | null }
+export interface MapEntry { cell: string; case: string; trial: number; id: string; floor: 'low' | 'medium' | 'high' | null; /** (H1) the finding holds words of an answer key's note; only here, never in to-confirm.json (it would bias the judge) */ suspected?: true }
 
 export const TO_CONFIRM_FILE = 'to-confirm.json';
 export const CONFIRM_MAP_FILE = 'confirm-map.json';
+/** (M6) The only folder the judge is given: it holds to-confirm.json and nothing else. */
+export const JUDGE_DIR = 'judge';
+export const toConfirmPath = (passDir: string): string => join(passDir, JUDGE_DIR, TO_CONFIRM_FILE);
 
 /** An opaque id: a hash of the cell, case, trial and finding id with a salt that is new for each pass. */
 export const refOf = (salt: string, cell: string, c: string, trial: number, id: string): string =>
@@ -45,9 +48,10 @@ const gradedTrials = (trials: ReviewTrialJson[]): (ReviewTrialJson & { grade: No
   trials.filter((t): t is ReviewTrialJson & { grade: NonNullable<ReviewTrialJson['grade']> } => t.ended === 'done' && t.grade !== null && !t.grade.leak);
 
 /**
- * The candidates of a pass: every finding graded `hit` or `near` in a graded bug-case trial, and every open high or
- * medium finding of a clean case (to confirm it is a false alarm and not a real defect). A trial that leaked an answer
- * key is in no rate and gives no candidate. `keys` holds the key of each bug case (id -> key).
+ * The candidates of a pass: every open finding of a graded bug-case trial (H2: any severity, any file, graded `hit`, `near`
+ * or `extra`: a correct finding the words call extra must be judged too), and every open high or medium finding of a clean
+ * case (to confirm it is a false alarm and not a real defect). A trial that leaked a canary is in no rate and gives no
+ * candidate; a trial only suspected of a leak (H1) is graded and gives its candidates. `keys` holds the key of each bug case (id -> key).
  */
 export function toConfirmFiles(trials: ReviewTrialJson[], keys: Record<string, CaseKey>, salt: string = randomBytes(16).toString('hex')): { toConfirm: ToConfirm[]; map: Record<string, MapEntry> } {
   const entries: ToConfirm[] = [];
@@ -56,11 +60,11 @@ export function toConfirmFiles(trials: ReviewTrialJson[], keys: Record<string, C
     const key = t.kind === 'bug' ? keys[t.case] : undefined;
     if (t.kind === 'bug' && key === undefined) throw new Error(`confirm: no key for the bug case ${t.case}`);
     for (const f of t.grade.findings) {
-      const candidate = t.kind === 'bug' ? f.match === 'hit' || f.match === 'near' : f.match === 'false-alarm' && (f.severity === 'high' || f.severity === 'medium');
+      const candidate = t.kind === 'bug' ? f.status === 'open' && (f.match === 'hit' || f.match === 'near' || f.match === 'extra') : f.match === 'false-alarm' && (f.severity === 'high' || f.severity === 'medium');
       if (!candidate) continue;
       const ref = refOf(salt, t.cell.name, t.case, t.trial, f.id);
       if (map[ref] !== undefined) throw new Error(`confirm: the ref ${ref} is used twice`);
-      map[ref] = { cell: t.cell.name, case: t.case, trial: t.trial, id: f.id, floor: key?.severityFloor ?? null };
+      map[ref] = { cell: t.cell.name, case: t.case, trial: t.trial, id: f.id, floor: key?.severityFloor ?? null, ...(f.suspectedLeak === true ? { suspected: true as const } : {}) };
       entries.push({
         ref, case: t.case, title: f.title, body: f.body, evidence: f.evidence ?? null, file: f.file, line: f.line ?? null, severity: f.severity,
         key: key === undefined ? null : { note: key.note, regions: key.regions },
@@ -71,10 +75,11 @@ export function toConfirmFiles(trials: ReviewTrialJson[], keys: Record<string, C
   return { toConfirm: entries, map };
 }
 
-/** Writes to-confirm.json and confirm-map.json into the pass folder. Returns how many candidates there are. */
+/** Writes judge/to-confirm.json (alone in its folder) and confirm-map.json into the pass folder. Returns how many candidates there are. */
 export function writeToConfirm(passDir: string, trials: ReviewTrialJson[], keys: Record<string, CaseKey>, salt?: string): number {
   const { toConfirm, map } = toConfirmFiles(trials, keys, salt);
-  writeFileSync(join(passDir, TO_CONFIRM_FILE), `${JSON.stringify(toConfirm, null, 2)}\n`);
+  mkdirSync(join(passDir, JUDGE_DIR), { recursive: true });
+  writeFileSync(toConfirmPath(passDir), `${JSON.stringify(toConfirm, null, 2)}\n`);
   writeFileSync(join(passDir, CONFIRM_MAP_FILE), `${JSON.stringify(map, null, 2)}\n`);
   return toConfirm.length;
 }
@@ -107,8 +112,16 @@ export interface ConfirmedCell {
   otherReal: Disagreement[];
   keywordHitJudgedNot: Disagreement[];
   keywordNearJudgedBug: Disagreement[];
+  /** (H2) A finding the words graded `extra` (not a hit, not near) that the judge calls the seeded bug. */
+  keywordExtraJudgedBug: Disagreement[];
+  /** The trials left out of every figure, by name and why (not run, failed, canary leak). */
+  leftOut: string[];
+  /** (H1) Trials with a finding close to an answer key's note: graded and counted, listed for a person. */
+  suspectedLeak: string[];
 }
-export interface ConfirmedPass { passDir: string; allowedIncomplete: boolean; incompleteReasons: string[]; cells: ConfirmedCell[] }
+/** Who judged and what they judged (L1): the hashes tie the figures to the two files. */
+export interface JudgeInfo { judge: string; toConfirmSha256: string; verdictsSha256: string; candidates: number; verdictCounts: Record<Verdict, number> }
+export interface ConfirmedPass extends JudgeInfo { passDir: string; allowedIncomplete: boolean; incompleteReasons: string[]; cells: ConfirmedCell[] }
 
 const readJson = <T>(f: string): T => JSON.parse(readFileSync(f, 'utf8')) as T;
 
@@ -124,8 +137,10 @@ const dis = (t: ReviewTrialJson, f: { id: string; title: string; severity: Sever
  * not a candidate, a ref has two verdicts, a verdict says `bug` for a clean case, or the pass is INCOMPLETE (unless
  * `allowIncomplete`: then the first line of every file says so).
  */
-export function confirmSummary(passDir: string, verdicts: VerdictEntry[], opts: { allowIncomplete?: boolean } = {}): ConfirmedPass {
-  const toConfirm = readJson<ToConfirm[]>(join(passDir, TO_CONFIRM_FILE));
+export function confirmSummary(passDir: string, verdicts: VerdictEntry[], opts: { judge: string; verdictsSha256: string; allowIncomplete?: boolean }): ConfirmedPass {
+  if (typeof opts.judge !== 'string' || opts.judge.trim() === '') throw new Error('confirm: say who judged (--judge "<text>")');
+  const toConfirmText = readFileSync(toConfirmPath(passDir), 'utf8');
+  const toConfirm = JSON.parse(toConfirmText) as ToConfirm[];
   const map = readJson<Record<string, MapEntry>>(join(passDir, CONFIRM_MAP_FILE));
   const verdictOf = new Map<string, Verdict>();
   for (const v of parseVerdicts(verdicts)) {
@@ -143,11 +158,16 @@ export function confirmSummary(passDir: string, verdicts: VerdictEntry[], opts: 
     const passFile = join(passDir, name, 'pass.json');
     if (existsSync(passFile) && readJson<{ incomplete?: boolean }>(passFile).incomplete === true) reasons.push(`${name}: the pass loop was stopped`);
     const trials: ReviewTrialJson[] = readdirSync(join(passDir, name)).filter((f) => /^c\d{2}-\d+\.json$/.test(f)).sort().map((f) => readJson<ReviewTrialJson>(join(passDir, name, f)));
-    cells.push(cellFigures(name, trials, summary.incomplete, map, verdictOf));
+    cells.push(cellFigures(name, trials, summary, map, verdictOf));
   }
   if (reasons.length > 0 && opts.allowIncomplete !== true) throw new Error(`confirm: the pass is INCOMPLETE, so no figure is a result (pass allowIncomplete to see them anyway): ${reasons.join('; ')}`);
   for (const [ref, v] of verdictOf) if (map[ref]!.floor === null && v === 'bug') throw new Error(`confirm: ${ref} is a finding of a clean case; it cannot be the seeded bug`);
-  const result: ConfirmedPass = { passDir, allowedIncomplete: reasons.length > 0, incompleteReasons: reasons, cells };
+  const verdictCounts: Record<Verdict, number> = { bug: 0, 'other-real': 0, not: 0 };
+  for (const v of verdictOf.values()) verdictCounts[v]++;
+  const result: ConfirmedPass = {
+    judge: opts.judge.trim(), toConfirmSha256: createHash('sha256').update(toConfirmText).digest('hex'), verdictsSha256: opts.verdictsSha256,
+    candidates: toConfirm.length, verdictCounts, passDir, allowedIncomplete: reasons.length > 0, incompleteReasons: reasons, cells,
+  };
   for (const c of cells) {
     writeFileSync(join(passDir, c.cell, 'summary-confirmed.json'), `${JSON.stringify({ ...c, incompleteReasons: reasons }, null, 2)}\n`);
     writeFileSync(join(passDir, c.cell, 'summary-confirmed.md'), confirmedMarkdown({ ...result, cells: [c] }));
@@ -157,7 +177,7 @@ export function confirmSummary(passDir: string, verdicts: VerdictEntry[], opts: 
   return result;
 }
 
-function cellFigures(name: string, trials: ReviewTrialJson[], incomplete: boolean, map: Record<string, MapEntry>, verdictOf: Map<string, Verdict>): ConfirmedCell {
+function cellFigures(name: string, trials: ReviewTrialJson[], summary: ReviewSummary, map: Record<string, MapEntry>, verdictOf: Map<string, Verdict>): ConfirmedCell {
   // ref of each finding of this cell, by case-trial-id
   const byFinding = new Map<string, { ref: string; floor: MapEntry['floor'] }>();
   for (const [ref, m] of Object.entries(map)) if (m.cell === name) byFinding.set(`${m.case}-${m.trial}-${m.id}`, { ref, floor: m.floor });
@@ -196,6 +216,7 @@ function cellFigures(name: string, trials: ReviewTrialJson[], incomplete: boolea
   const otherReal: Disagreement[] = [];
   const hitNot: Disagreement[] = [];
   const nearBug: Disagreement[] = [];
+  const extraBug: Disagreement[] = [];
   let confHigh = 0;
   let confMedium = 0;
   let confRuns = 0;
@@ -219,11 +240,12 @@ function cellFigures(name: string, trials: ReviewTrialJson[], incomplete: boolea
       if (x.v === 'other-real') otherReal.push(dis(t, f));
       if (f.match === 'hit' && x.v === 'not') hitNot.push(dis(t, f));
       if (f.match === 'near' && x.v === 'bug') nearBug.push(dis(t, f));
+      if (f.match === 'extra' && x.v === 'bug') extraBug.push(dis(t, f));
     }
   }
   return {
     cell: name,
-    incomplete,
+    incomplete: summary.incomplete,
     perRepeat,
     cases,
     byCriteria: { inCriteria: part(bugs.filter((t) => t.grade.inCriteria === true)), outside: part(bugs.filter((t) => t.grade.inCriteria !== true)) },
@@ -241,6 +263,9 @@ function cellFigures(name: string, trials: ReviewTrialJson[], incomplete: boolea
     otherReal,
     keywordHitJudgedNot: hitNot,
     keywordNearJudgedBug: nearBug,
+    keywordExtraJudgedBug: extraBug,
+    leftOut: summary.missing,
+    suspectedLeak: trials.filter((t) => t.grade?.suspectedLeak === true).map((t) => `${t.case}-${t.trial}`).sort(),
   };
 }
 
@@ -252,9 +277,11 @@ const list = (xs: Disagreement[]): string[] => (xs.length === 0 ? ['none'] : xs.
 export function confirmedMarkdown(p: ConfirmedPass): string {
   const lines: string[] = [];
   if (p.allowedIncomplete) lines.push(`INCOMPLETE (shown because allowIncomplete was passed; no figure is a result): ${p.incompleteReasons.join('; ')}`, '');
-  lines.push('# Review bench, confirmed', '', 'Each confirmed figure is from findings judged `bug` (the seeded bug), and has the keyword figure it replaces after "by words".', '');
+  lines.push('# Review bench, confirmed', '', 'Each confirmed figure is from findings judged `bug` (the seeded bug), and has the keyword figure it replaces after "by words". Every open finding of a bug case was judged, whatever the words graded it.', '');
+  lines.push(`judged by: ${plain(p.judge)}`, `judge/to-confirm.json sha256 ${p.toConfirmSha256}; verdicts.json sha256 ${p.verdictsSha256}`, `candidates: ${p.candidates}; verdicts: ${p.verdictCounts.bug} bug, ${p.verdictCounts['other-real']} other-real, ${p.verdictCounts.not} not`, '');
   for (const c of p.cells) {
-    const bugCases = c.cases.filter((k) => k.kind === 'bug').length;
+    // A case with no graded trial is not a case that was found or missed: it is not in the denominator.
+    const bugCases = c.cases.filter((k) => k.kind === 'bug' && k.trials > 0).length;
     lines.push(`## ${c.cell}`, '');
     lines.push(`found per repeat, confirmed: ${ofEach(c.perRepeat.map((r) => [r.found, r.bugCases]))}; by words: ${ofEach(c.perRepeat.map((r) => [r.keywordFound, r.bugCases]))}`);
     lines.push(`found at or above the severity floor per repeat, confirmed: ${ofEach(c.perRepeat.map((r) => [r.foundAtFloor, r.bugCases]))}; by words: ${ofEach(c.perRepeat.map((r) => [r.keywordFoundAtFloor, r.bugCases]))}`);
@@ -271,7 +298,10 @@ export function confirmedMarkdown(p: ConfirmedPass): string {
     lines.push('', `set problem: a clean case has a real defect (${c.setProblems.length}):`, ...list(c.setProblems));
     lines.push('', `other real defects on bug cases (${c.otherReal.length}):`, ...list(c.otherReal));
     lines.push('', `keyword hit judged not the bug (${c.keywordHitJudgedNot.length}):`, ...list(c.keywordHitJudgedNot));
-    lines.push('', `keyword near judged the bug (${c.keywordNearJudgedBug.length}):`, ...list(c.keywordNearJudgedBug), '');
+    lines.push('', `keyword near judged the bug (${c.keywordNearJudgedBug.length}):`, ...list(c.keywordNearJudgedBug));
+    lines.push('', `keyword extra judged the bug (${c.keywordExtraJudgedBug.length}):`, ...list(c.keywordExtraJudgedBug));
+    lines.push('', `trials left out of every figure (${c.leftOut.length}):`, ...(c.leftOut.length === 0 ? ['none'] : c.leftOut.map((m) => `- ${plain(m)}`)));
+    lines.push('', `suspected leak (wording close to the answer key; graded and counted, a person reads them) (${c.suspectedLeak.length}): ${c.suspectedLeak.length === 0 ? 'none' : c.suspectedLeak.join(', ')}`, '');
   }
   return `${lines.join('\n')}\n`;
 }
