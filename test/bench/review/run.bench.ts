@@ -1,6 +1,9 @@
 // The review bench runner: `npm run bench:review` (vitest with vitest.bench.config.ts). It is not part of `npm test`.
 // Inputs come from the environment (names only are printed; a credential is passed on by name and never written):
-//   REVIEW_BENCH_OUT          folder for the results (not under the temp folder; written once, when the whole pass has ended)
+//   REVIEW_BENCH_OUT          folder for the results (not under the temp folder; it must be empty or new: a pass never resumes). With
+//                             an agent account each trial file is written when its run ends, else all of it when the pass has ended
+//   REVIEW_BENCH_WALL_MINUTES optional: no new run is started after this many minutes; the pass is then INCOMPLETE
+//                             ("stopped by the time limit") and the summaries and to-confirm are still written
 //   REVIEW_BENCH_TRIALS       repeats per case
 //   REVIEW_BENCH_CEILING_USD  spend ceiling of the whole pass (above 0)
 //   REVIEW_BENCH_MODEL        model name (required for a paid pass)
@@ -9,11 +12,14 @@
 //   the agent: BENCH_STUB=1 with REVIEW_BENCH_FAKE (the fake reviewer's JSON file), or
 //              REVIEW_BENCH_REAL_CLAUDE=<path> with REVIEW_BENCH_PAID=1 and exactly one of
 //              ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN
-//   REVIEW_BENCH_AGENT_USER   an OS account the agent runs as; before the first run a probe proves it cannot read the keys
+//   REVIEW_BENCH_AGENT_USER   an OS account the agent runs as; before the first run a probe proves it cannot read the keys, the
+//                             checkout (root, .git, docs, test) or the results folder
+//   REVIEW_BENCH_AGENT_USER_DEDICATED=1  that account is the bench's alone: every process of it is killed after each run (a paid
+//                             pass with an account needs this switch)
 //   REVIEW_BENCH_SAME_USER_OK=1  a paid pass without that account (every result then says the keys were readable)
 //   REVIEW_BENCH_PROBE_ONLY=1 only the isolation probe and the guard checks (`npm run bench:review:probe`); nothing is run
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +31,7 @@ import { runPass } from '../pass.js';
 import { cellsNeedModel, nearMisses, passBound, passEnd, reviewSummary, reviewTrialJson, summaryMarkdown, trialFileText, type ReviewTrialJson } from './record.js';
 import { checkRealClaude, dryCheck, establishIsolation, reviewBinFor } from './guard.js';
 import { flagJsonText, ISOLATION_FILE, isolationText, openForAgent, probePaths, SAME_USER_NOTE } from './isolation.js';
-import { keepResult, neutralRoot, refuseOutInTemp, runCase, type Cell } from './run-case.js';
+import { keepResult, neutralRoot, refuseOutInTemp, removeTrustedHome, runCase, type Cell } from './run-case.js';
 import { loadSet, SET_DIR } from './set.js';
 import { writeToConfirm } from './confirm.js';
 
@@ -34,6 +40,17 @@ usePipelineBundle();
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FAKE = join(HERE, 'fake-claude.mjs');
 const LEVELS = ['low', 'balanced', 'max'];
+/** The checkout the keys are in (the set is test/bench/review/set). */
+const CHECKOUT = resolve(SET_DIR, '..', '..', '..', '..');
+
+/** (M1) REVIEW_BENCH_WALL_MINUTES: a number above 0, or null when it is not set. */
+function wallMinutes(env: Record<string, string | undefined>): number | null {
+  const text = env['REVIEW_BENCH_WALL_MINUTES'] ?? '';
+  if (text === '') return null;
+  const n = Number(text);
+  if (!Number.isFinite(n) || !(n > 0)) throw new Error('review bench: REVIEW_BENCH_WALL_MINUTES must be a number above 0');
+  return n;
+}
 
 const need = (name: string): string => {
   const v = process.env[name];
@@ -69,6 +86,9 @@ describe('review bench pass', () => {
     const agent = reviewBinFor(process.env); // refuses first, naming the variable that is missing
     const out = resolve(need('REVIEW_BENCH_OUT'));
     refuseOutInTemp(out);
+    // (M1) A pass never resumes: an old folder would mix two passes.
+    if (existsSync(out) && readdirSync(out).length > 0) throw new Error(`review bench: REVIEW_BENCH_OUT ${out} is not empty; a pass does not resume, use a new or empty folder`);
+    const wall = wallMinutes(process.env);
     const trials = Number(need('REVIEW_BENCH_TRIALS'));
     const ceiling = Number(need('REVIEW_BENCH_CEILING_USD'));
     expect(Number.isInteger(trials) && trials > 0, 'REVIEW_BENCH_TRIALS must be a whole number above 0').toBe(true);
@@ -104,8 +124,27 @@ describe('review bench pass', () => {
     }
     const effectiveCeiling = agent.kind === 'real' ? agent.ceilingUsd : ceiling;
 
-    // (H4) The agent's account, and the proof that it cannot read the keys, the fixtures, the cases, the marks or the results.
-    const iso = establishIsolation(process.env, agent, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, out]), control: join(agentDir, 'probe-agent.mjs') });
+    // (H4, M1) The results folder exists before the probe, with a file in it, so the probe really tries it.
+    mkdirSync(out, { recursive: true, mode: 0o700 });
+    chmodSync(out, 0o700);
+    const sentinel = join(out, '.probe');
+    writeFileSync(sentinel, 'probe\n', { mode: 0o600 });
+    // (H4, M5) The agent's account, and the proof that it cannot read the keys, the fixtures, the cases, the checkout, the marks or the results.
+    let iso: ReturnType<typeof establishIsolation>;
+    try {
+      iso = establishIsolation(process.env, agent, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, out], CHECKOUT), control: join(agentDir, 'probe-agent.mjs') });
+    } finally {
+      rmSync(sentinel, { force: true });
+    }
+    // With an account whose probe found the results folder unreadable, each trial file is written when its run ends; without
+    // one the agent could read it, so everything stays in memory until the pass has ended.
+    const incremental = iso.account !== null;
+    const flag0 = (text: string): string => (iso.sameUser ? flagJsonText(text, SAME_USER_NOTE) : text);
+    const writeTrial = (cell: Cell, t: ReviewTrialJson): void => {
+      const cellDir = join(out, cell.name);
+      mkdirSync(cellDir, { recursive: true });
+      writeFileSync(join(cellDir, `${t.case}-${t.trial}.json`), flag0(trialFileText(t)));
+    };
     if (agent.kind === 'real') agent.bin = checkRealClaude(agent.bin, iso.account); // (L4)
     if (iso.account !== null) openForAgent(agentDir);
     const isolationNote = iso.sameUser ? SAME_USER_NOTE : null;
@@ -115,7 +154,8 @@ describe('review bench pass', () => {
     const bound = passBound({ cases: cases.length, trials, cells, ceilingUsd: effectiveCeiling });
     process.stderr.write(`review bench: ${bound.runs} runs at most (${cases.length} cases x ${trials} trials, cells: ${cells.map((c) => c.name).join(', ')}), at most ${bound.boundUsd} USD\n`);
 
-    // Every result stays in memory until the whole pass has ended: the agents read files freely, so nothing graded may be on disk meanwhile.
+    const started = Date.now();
+    const timeUp = (): boolean => wall !== null && Date.now() - started >= wall * 60_000;
     const summaries = [];
     const allTrials: ReviewTrialJson[] = [];
     const perCell: { cell: Cell; trials: ReviewTrialJson[]; pass: ReturnType<typeof runPass> }[] = [];
@@ -130,13 +170,16 @@ describe('review bench pass', () => {
           ceilingUsd: Math.max(0, effectiveCeiling - spent),
           runsPerTrial: cell.secondLook === true ? 2 : 1,
           order: 'trial', // all cases of repeat 1, then repeat 2, and so on
+          stop: timeUp,
           runOne: (id, trial, shareUsd) => {
             const c = cases.find((x) => x.id === id)!;
             rmSync(mark, { force: true });
             const root = neutralRoot();
             try {
-              const run = runCase({ c, appDir: set.appDir, cell, root, cli: bundle, agentDir, env: agentEnv(shareUsd), agentUser: iso.account });
-              done.push(reviewTrialJson({ c, trial, cell, setVersion: set.version, setSha256: set.sha256, factoryCommit, run, canaries: set.canaries, notes: set.cases.flatMap((x) => (x.key ? [x.key.note] : [])) }));
+              const run = runCase({ c, appDir: set.appDir, cell, root, cli: bundle, agentDir, env: agentEnv(shareUsd), agentUser: iso.account, agentUserDedicated: iso.dedicated });
+              const t = reviewTrialJson({ c, trial, cell, setVersion: set.version, setSha256: set.sha256, factoryCommit, run, canaries: set.canaries, notes: set.cases.flatMap((x) => (x.key ? [x.key.note] : [])) });
+              done.push(t);
+              if (incremental) writeTrial(cell, t);
               return { ended: passEnd(run.ended), resultFiles: run.resultFiles.map((f) => keepResult(f, markDir)) };
             } finally {
               rmSync(root, { recursive: true, force: true });
@@ -145,7 +188,7 @@ describe('review bench pass', () => {
         });
         spent += pass.spentUsd;
         const expected = cases.flatMap((c) => Array.from({ length: trials }, (_, i) => ({ id: c.id, trial: i + 1 })));
-        const summary = reviewSummary(done, { version: set.version, sha256: set.sha256, cell, expected });
+        const summary = reviewSummary(done, { version: set.version, sha256: set.sha256, cell, expected, stoppedBy: pass.stoppedBy });
         perCell.push({ cell, trials: done, pass });
         summaries.push(summary);
         allTrials.push(...done);
@@ -154,13 +197,13 @@ describe('review bench pass', () => {
     } finally {
       rmSync(agentDir, { recursive: true, force: true });
       rmSync(markDir, { recursive: true, force: true });
+      removeTrustedHome(); // (L6)
     }
-    mkdirSync(out, { recursive: true, mode: 0o700 }); // written once, when the whole pass has ended (an old folder is probed too, if there is one)
     const flag = (text: string): string => (isolationNote === null ? text : flagJsonText(text, isolationNote));
     for (const [i, { cell, trials: done, pass }] of perCell.entries()) {
       const cellDir = join(out, cell.name);
       mkdirSync(cellDir, { recursive: true });
-      for (const t of done) writeFileSync(join(cellDir, `${t.case}-${t.trial}.json`), flag(trialFileText(t)));
+      if (!incremental) for (const t of done) writeTrial(cell, t);
       writeFileSync(join(cellDir, 'summary.json'), flag(`${JSON.stringify(summaries[i], null, 2)}\n`));
       writeFileSync(join(cellDir, 'pass.json'), `${JSON.stringify({ incomplete: pass.incomplete, stoppedBy: pass.stoppedBy, spentUsd: pass.spentUsd, notRun: pass.notRun }, null, 2)}\n`);
     }
@@ -185,7 +228,7 @@ function probeOnly(): void {
       refuseOutInTemp(out);
       mkdirSync(out, { recursive: true, mode: 0o700 });
     }
-    const lines = dryCheck(process.env, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, ...(out === null ? [] : [out])]), control: join(agentDir, 'probe-agent.mjs') });
+    const lines = dryCheck(process.env, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, ...(out === null ? [] : [out])], CHECKOUT), control: join(agentDir, 'probe-agent.mjs') });
     process.stdout.write(`${lines.join('\n')}\n`);
     if (lines.some((l) => l.includes('FAILED'))) throw new Error('review bench: the isolation probe failed');
   } finally {

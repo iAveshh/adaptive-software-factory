@@ -218,6 +218,13 @@ describe('runPass', () => {
     expect(r.spentUsd).toBeCloseTo(0.99, 10);
     expect(r.spentUsd).toBeLessThanOrEqual(1);
   });
+  it('(M1) a time limit stops the pass before the next trial: the rest is not run, the pass is incomplete and says it was the time', () => {
+    let calls = 0;
+    const r = runPass({ ids: ['1', '2', '3'], trials: 1, ceilingUsd: 8, runsPerTrial: 1, stop: () => calls >= 2, runOne: (id, t, s) => { calls += 1; return trialOf(0.1)(id, t, s); } });
+    expect(calls).toBe(2);
+    expect([r.stoppedBy, r.incomplete, r.notRun]).toEqual(['time', true, [{ id: '3', trial: 1 }]]);
+    expect(runPass({ ids: ['1'], trials: 1, ceilingUsd: 8, runsPerTrial: 1, stop: () => false, runOne: trialOf(0.1) }).stoppedBy).toBeNull();
+  });
   it('a trial that ended at the ceiling (the wrapper refused) makes the pass incomplete and stops it', () => {
     let calls = 0;
     const r = runPass({ ids: ['1', '2'], trials: 3, ceilingUsd: 8, runsPerTrial: 5, runOne: (id, t, s) => { calls += 1; return trialOf(0, calls === 2 ? 'ceiling' : 'done')(id, t, s); } });

@@ -17,7 +17,7 @@ export interface PassResult {
   /** Trials that were never started because the pass was stopped. */
   notRun: { id: string; trial: number }[];
   spentUsd: number;
-  stoppedBy: 'ceiling' | null;
+  stoppedBy: 'ceiling' | 'time' | null;
   /** True when a trial was not run or ended at the ceiling: no number of this pass is a result. */
   incomplete: boolean;
 }
@@ -31,6 +31,8 @@ export function runPass(o: {
   runOne: (id: string, trial: number, shareUsd: number) => { ended: TrialEnd; resultFiles: string[] };
   /** `case` (default): every trial of one case, then the next case. `trial`: all cases of repeat 1, then repeat 2, and so on. */
   order?: 'case' | 'trial';
+  /** Asked before each trial is started: true stops the pass there (a time limit). The trial that is running is never cut. */
+  stop?: () => boolean;
 }): PassResult {
   const all = o.order === 'trial'
     ? Array.from({ length: o.trials }, (_, i) => o.ids.map((id) => ({ id, trial: i + 1 }))).flat()
@@ -39,8 +41,10 @@ export function runPass(o: {
   let spent = 0;
   // The index of the first trial that was not started, when the pass was stopped.
   let stoppedAt = -1;
+  let timeStop = false;
   for (let i = 0; i < all.length; i++) {
     const { id, trial } = all[i]!;
+    if (o.stop?.() === true) { stoppedAt = i; timeStop = true; break; }
     const s = share(o.ceilingUsd, spent, (all.length - i) * o.runsPerTrial);
     if (s === 0) { stoppedAt = i; break; }
     const r = o.runOne(id, trial, s);
@@ -51,5 +55,5 @@ export function runPass(o: {
   }
   const notRun = stoppedAt >= 0 ? all.slice(stoppedAt) : [];
   const atCeiling = done.some((d) => d.ended === 'ceiling');
-  return { done, notRun, spentUsd: spent, stoppedBy: notRun.length > 0 || atCeiling ? 'ceiling' : null, incomplete: notRun.length > 0 || atCeiling };
+  return { done, notRun, spentUsd: spent, stoppedBy: timeStop ? 'time' : notRun.length > 0 || atCeiling ? 'ceiling' : null, incomplete: notRun.length > 0 || atCeiling };
 }

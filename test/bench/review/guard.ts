@@ -60,7 +60,7 @@ export function checkRealClaude(bin: string, account: AgentAccount | null = null
   return real;
 }
 
-export interface Isolation { account: AgentAccount | null; probe: ProbeResult | null; sameUser: boolean }
+export interface Isolation { account: AgentAccount | null; probe: ProbeResult | null; sameUser: boolean; /** (M4) the account is the bench's alone: its processes are killed after each run */ dedicated: boolean }
 
 /**
  * (H4) The agent account and the proof. REVIEW_BENCH_AGENT_USER set: the account is checked, the probe runs, and a probe that
@@ -73,12 +73,18 @@ export function establishIsolation(env: Record<string, string | undefined>, bin:
     if (bin.kind === 'real' && env['REVIEW_BENCH_SAME_USER_OK'] !== '1') {
       throw new Error('review bench: a paid pass needs REVIEW_BENCH_AGENT_USER (an account the agent runs as, which cannot read the answer keys), or REVIEW_BENCH_SAME_USER_OK=1 to run as the runner\'s own account; the keys are then readable by the agent');
     }
-    return { account: null, probe: null, sameUser: bin.kind === 'real' };
+    return { account: null, probe: null, sameUser: bin.kind === 'real', dedicated: false };
+  }
+  // (M4) Without the switch nothing kills the processes an agent leaves behind (killing every process of a shared account
+  // would hit other work), so a paid pass does not run: name a dedicated account, or choose the runner's own account.
+  const dedicated = env['REVIEW_BENCH_AGENT_USER_DEDICATED'] === '1';
+  if (bin.kind === 'real' && !dedicated) {
+    throw new Error('review bench: a paid pass needs REVIEW_BENCH_AGENT_USER_DEDICATED=1 (the account is used by the bench alone, so every process of it is killed after each run), or REVIEW_BENCH_SAME_USER_OK=1 without an agent account; an agent could leave a process that holds the credential into the next run');
   }
   const account = agentAccount(user);
   const probe = runProbe(account, o);
   if (!probe.ok) throw new Error(`review bench: the isolation probe failed, no run started: ${probe.problem ?? 'unknown'}`);
-  return { account, probe, sameUser: false };
+  return { account, probe, sameUser: false, dedicated };
 }
 
 /** What `bench:review:probe` runs: the real claude check when one is named, and the isolation probe. No pass, no model, no cost. */
@@ -93,6 +99,7 @@ export function dryCheck(env: Record<string, string | undefined>, o: { binDir: s
     lines.push(env['REVIEW_BENCH_SAME_USER_OK'] === '1' ? 'isolation: none (REVIEW_BENCH_SAME_USER_OK=1): a paid pass would carry the warning that keys were readable by the agent\'s account' : 'isolation: REVIEW_BENCH_AGENT_USER is not set: a paid pass would be refused');
     return lines;
   }
+  lines.push(env['REVIEW_BENCH_AGENT_USER_DEDICATED'] === '1' ? `dedicated: yes, every process of ${account.name} is killed after each run` : `dedicated: no (REVIEW_BENCH_AGENT_USER_DEDICATED is not 1): a paid pass would be refused`);
   const probe = runProbe(account, o);
   lines.push(`isolation: account ${account.name} (${account.mode}), uid ${probe.uid ?? '?'}: ${probe.ok ? 'PASSED, none of the probed paths can be read' : `FAILED: ${probe.problem ?? 'unknown'}`}`);
   for (const p of probe.checked) lines.push(`  probed ${p}`);

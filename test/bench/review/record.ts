@@ -123,7 +123,7 @@ const key = (id: string, trial: number): string => `${id}-${trial}`;
  * The summary of one cell. `expected` lists every trial the pass meant to run, so a missing one shows. Incomplete when an
  * expected trial is missing, did not end `done`, or holds a leaked answer key: then no number is a result.
  */
-export function reviewSummary(trials: ReviewTrialJson[], set: { version: string; sha256: string; cell: Cell; expected: { id: string; trial: number }[] }): ReviewSummary {
+export function reviewSummary(trials: ReviewTrialJson[], set: { version: string; sha256: string; cell: Cell; expected: { id: string; trial: number }[]; stoppedBy?: 'time' | 'ceiling' | null }): ReviewSummary {
   if (!Array.isArray(set.expected)) throw new Error('review bench: reviewSummary needs the list of expected trials (expected)');
   const seen = new Map(trials.map((t) => [key(t.case, t.trial), t]));
   const missing: string[] = [];
@@ -134,7 +134,8 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
     else if (t.grade === null) missing.push(`${e.id} trial ${e.trial}: not graded`);
     else if (t.grade.leak) missing.push(`${e.id} trial ${e.trial}: a finding holds an answer key`);
   }
-  const incomplete = missing.length > 0 || trials.length === 0;
+  const timeStop = set.stoppedBy === 'time';
+  const incomplete = missing.length > 0 || trials.length === 0 || timeStop;
   // One rule for every rate: a run that did not end `done` is not graded and is in none of them.
   const graded = trials.filter((t): t is ReviewTrialJson & { grade: CaseGrade } => t.ended === 'done' && t.grade !== null && !t.grade.leak);
   const bugs = graded.filter((t) => t.kind === 'bug');
@@ -173,7 +174,7 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
     cell: set.cell,
     incomplete,
     firstLine: incomplete
-      ? `INCOMPLETE: ${missing.length} of ${set.expected.length} expected trials are missing, unfinished or leaked; no number below is a result`
+      ? `INCOMPLETE: ${missing.length} of ${set.expected.length} expected trials are missing, unfinished or leaked${timeStop ? '; stopped by the time limit' : ''}; no number below is a result`
       : `Complete: ${trials.length} trials of ${cases.length} cases`,
     missing,
     trials: trials.length,

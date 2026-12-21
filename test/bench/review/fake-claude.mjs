@@ -33,6 +33,8 @@ if (secondLook) {
   if (spec.findings !== undefined && spec.findings !== null) {
     mkdirSync('factory-work/review', { recursive: true });
     writeFileSync('factory-work/review/findings.json', JSON.stringify(spec.findings));
+    // `padBytes`: trailing spaces after the JSON (a findings file of any size; still valid JSON).
+    if (typeof spec.padBytes === 'number') appendFileSync('factory-work/review/findings.json', ' '.repeat(spec.padBytes));
   }
   if (spec.staleVerdicts !== undefined && spec.staleVerdicts !== null) {
     mkdirSync('factory-work/review/data', { recursive: true });

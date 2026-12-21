@@ -3,7 +3,7 @@
 // (`sudo -n -u <user> --preserve-env=<names> -- env PATH=.. HOME=.. command`). Files the agent works in are handed over by
 // `chown -hR` before a run and taken back after it, so the runner can read, check and delete them.
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +47,35 @@ const asRoot = (a: AgentAccount, command: string, args: string[]): { status: num
   const r = a.mode === 'root' ? spawnSync(command, args, { encoding: 'utf8' }) : spawnSync('sudo', ['-n', command, ...args], { encoding: 'utf8' });
   return { status: r.status, stderr: r.stderr ?? '' };
 };
+
+/** The processes of the account that are alive (a zombie, which is dead and waits for its parent, is not). */
+export function liveProcesses(a: AgentAccount): number[] {
+  const r = spawnSync('pgrep', ['-u', String(a.uid)], { encoding: 'utf8' });
+  const pids = (r.stdout ?? '').split('\n').map((l) => Number(l.trim())).filter((n) => Number.isInteger(n) && n > 0);
+  return pids.filter((pid) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3) !== 'Z';
+    } catch {
+      return false; // gone while we looked
+    }
+  });
+}
+
+/**
+ * (M4) Kills every process of the account (`pkill -KILL -u`) and checks with `pgrep -u` that none is left; throws when one is.
+ * Only for an account that is DEDICATED to the bench (REVIEW_BENCH_AGENT_USER_DEDICATED=1): on a shared account this would
+ * kill the person's other work. A process the agent started and left (setsid, nohup, a detached child) dies here, so it
+ * cannot hold the credential into the next run or write into the next repository.
+ */
+export function killAccountProcesses(a: AgentAccount): void {
+  for (let i = 0; i < 20; i++) {
+    asRoot(a, 'pkill', ['-KILL', '-u', String(a.uid)]);
+    if (liveProcesses(a).length === 0) return;
+    spawnSync('sleep', ['0.1']);
+  }
+  throw new Error(`review bench: ${liveProcesses(a).length} process(es) of ${a.name} are still alive after kill -9; no later run may start`);
+}
 
 /** Gives the account the folders (and all they hold). Throws when it cannot: the run must not start half-prepared. */
 export function handOver(a: AgentAccount, paths: string[]): void {
@@ -101,9 +130,12 @@ export function runProbe(a: AgentAccount, o: { binDir: string; paths: string[]; 
   return { ok: readable.length === 0, uid: parsed.uid ?? null, readable, checked: o.paths, ...(readable.length > 0 ? { problem: `${a.name} can read ${readable.join(', ')}` } : {}) };
 }
 
-/** The folders and files the probe tries, from the set's folder and the pass's own folders. Each one that exists. */
-export function probePaths(setDir: string, extra: string[]): string[] {
-  const out = [join(setDir, 'keys'), join(setDir, 'fixtures'), join(setDir, 'cases')];
+/**
+ * The folders and files the probe tries, from the set's folder, the checkout (M5: the keys are also readable through other
+ * copies: the checkout root, `.git`, `docs`, `test`) and the pass's own folders. Each one that exists.
+ */
+export function probePaths(setDir: string, extra: string[], checkout?: string): string[] {
+  const out = [...(checkout === undefined ? [] : [checkout, join(checkout, '.git'), join(checkout, 'docs'), join(checkout, 'test')]), join(setDir, 'keys'), join(setDir, 'fixtures'), join(setDir, 'cases')];
   try {
     const first = readdirSync(join(setDir, 'cases')).sort()[0];
     if (first !== undefined) out.push(join(setDir, 'cases', first, 'case.json'));

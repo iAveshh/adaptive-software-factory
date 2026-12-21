@@ -7,8 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { codeSig } from '../src/local/trusted-facts.js';
 import { bundle as pipelineBundle, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 import { gradeRecord } from './bench/review/match.js';
-import { agentAccount, openForAgent } from './bench/review/isolation.js';
-import { agentPath, cellYaml, neutralRoot, prepareCaseRepo, runCase, type Cell } from './bench/review/run-case.js';
+import { agentAccount, liveProcesses, openForAgent } from './bench/review/isolation.js';
+import { agentPath, cellYaml, MAX_FINDINGS_BYTES, neutralRoot, prepareCaseRepo, removeTrustedHome, runCase, trustedEnv, type Cell } from './bench/review/run-case.js';
 import { SET_DIR, type ReviewCase } from './bench/review/set.js';
 
 usePipelineBundle();
@@ -232,6 +232,27 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     const r = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir, env: { ...fake({ findings: FINDINGS, exit: 4 }), BENCH_CEILING_MARK: mark } });
     expect(r.ended).toBe('ceiling');
   }, 120_000);
+  it('(L3) a findings.json larger than the cap ends the trial as no-findings and is not read; one under it is read', () => {
+    expect(MAX_FINDINGS_BYTES).toBe(2 * 1024 * 1024);
+    const big = run(CELL, fake({ findings: FINDINGS, padBytes: MAX_FINDINGS_BYTES }));
+    expect([big.ended, big.record]).toEqual(['no-findings', null]);
+    expect(run(CELL, fake({ findings: FINDINGS, padBytes: 100_000 })).ended).toBe('done');
+  }, 120_000);
+  it('(L4) a changed factory.yaml ends the trial as changed-files BEFORE the second look reads it', () => {
+    const cell: Cell = { name: 'sl', level: 'balanced', secondLook: true };
+    const runs = (): number => (readFileSync(log, 'utf8').match(/^ARGV:/gm) ?? []).length;
+    const before = runs();
+    const r = run(cell, fake({ findings: FINDINGS, touch: 'factory.yaml', verdicts: { verdicts: [] } }));
+    expect([r.ended, runs() - before]).toEqual(['changed-files', 1]); // one agent run: the second look never started
+  }, 120_000);
+  it('(L6) the runner\'s trusted home folder is removed at the end of a pass', () => {
+    const home = trustedEnv()['HOME']!;
+    expect(existsSync(home)).toBe(true);
+    removeTrustedHome();
+    expect(existsSync(home)).toBe(false);
+    expect(trustedEnv()['HOME']).not.toBe(home); // a new one is made when needed again
+    removeTrustedHome();
+  });
   it('a reviewer entry under a factory id is put aside, not a failed record', () => {
     const r = run(CELL, fake({ findings: { ...FINDINGS, findings: [...FINDINGS.findings, { id: 'reviewer-changed-files', severity: 'high', file: 'PR description', title: 't', body: 'b' }] } }));
     expect(r.ended).toBe('done');
@@ -351,9 +372,43 @@ describe('runCase with the agent as another account (H4)', () => {
       expect(r.record!.findings.concat(r.record!.bodyOnly).map((f) => f.id), mode).toEqual(['f1']);
     }
   });
-  rootIt('the wrapper\'s ceiling mark is written where the account can write, and ends the case as ceiling', () => {
+  rootIt('(L3) a ceiling mark made by the agent\'s account proves nothing: the trial is failed-run, not a stop of the pass', () => {
     const r = asAccount(agentBin('touch "$BENCH_CEILING_MARK"; exit 4'));
-    expect(r.ended).toBe('ceiling');
+    expect(r.ended).toBe('failed-run');
+  });
+  // M4: a throwaway account (made here, removed at the end of the test).
+  const canUseradd = process.getuid?.() === 0 && spawnSync('sh', ['-c', 'command -v useradd && command -v userdel']).status === 0;
+  const userIt = (title: string, fn: () => void | Promise<void>): void => {
+    it(canUseradd ? `(root only) ${title}` : `(root only: NOT RUN, this process is not root or useradd is missing) ${title}`, async () => {
+      if (!canUseradd) return;
+      await fn();
+    }, 240_000);
+  };
+  userIt('(M4) a dedicated account: a process the agent leaves (setsid) is killed after the run and none is left; a shared one is not killed', () => {
+    const name = `benchtest-${Math.random().toString(36).slice(2, 8)}`;
+    expect(spawnSync('useradd', ['-m', '-s', '/usr/sbin/nologin', name]).status).toBe(0);
+    try {
+      const acct = agentAccount(name, 'root');
+      const left = (): string => liveProcesses(acct).join(',');
+      const leave = 'setsid nohup sleep 300 >/dev/null 2>&1 &';
+      const dir = agentBin(leave);
+      const r = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir, env: { FAKE_REVIEW: join(dir, 'fake.json') }, agentUser: acct, agentUserDedicated: true });
+      expect(r.ended).toBe('done');
+      expect(left(), 'a process of the dedicated account survived').toBe('');
+      // Without the switch nothing is killed (the account may be shared with other work).
+      const dir2 = agentBin(leave);
+      const r2 = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir2, env: { FAKE_REVIEW: join(dir2, 'fake.json') }, agentUser: acct });
+      expect(r2.ended).toBe('done');
+      try {
+        expect(left(), 'without the switch the process is left alone').not.toBe('');
+      } finally {
+        spawnSync('pkill', ['-KILL', '-u', String(acct.uid)]);
+      }
+    } finally {
+      spawnSync('pkill', ['-KILL', '-u', name]);
+      spawnSync('userdel', ['-r', '-f', name]);
+      expect(spawnSync('getent', ['passwd', name]).status, 'the throwaway account is gone').not.toBe(0);
+    }
   });
   rootIt('the tamper check still works: a changed file, and a change hidden with update-index or the exclude file, end as changed-files', () => {
     const edit = 'echo "// edit" >> src/a.ts';

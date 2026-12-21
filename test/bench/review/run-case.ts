@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
-import { agentSpawn, handOver, passThrough, takeBack, type AgentAccount } from './isolation.js';
+import { agentSpawn, handOver, killAccountProcesses, passThrough, takeBack, type AgentAccount } from './isolation.js';
 import { reviewerCommand } from '../../../src/cli/harness-args.js';
 import { stackCommandPrefixes } from '../../../src/ci/prefixes.js';
 import { loadConfig } from '../../../src/config/load.js';
@@ -106,6 +106,12 @@ export const trustedEnv = (): NodeJS.ProcessEnv => {
   return { ...e, ...GIT_ENV };
 };
 
+/** (L6) Removes the runner's own home folder for the commands it starts; called at the end of a pass. */
+export function removeTrustedHome(): void {
+  if (trustedHome !== undefined) rmSync(trustedHome, { recursive: true, force: true });
+  trustedHome = undefined;
+}
+
 const must = (what: string, r: { status: number | null; stdout: string; stderr: string }): string => {
   if (r.status !== 0) throw new Error(`review bench: ${what} failed (exit ${r.status}): ${(r.stdout + r.stderr).trim().split('\n').slice(-8).join('\n')}`);
   return r.stdout;
@@ -194,6 +200,8 @@ export function prepareCaseRepo(o: { c: ReviewCase; appDir: string; cell: Cell; 
 
 const ISSUE_FACTS = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false };
 const TIMEOUT_MS = 20 * 60 * 1000;
+/** (L3) The largest findings.json the runner reads: a larger file ends the trial as `no-findings`. */
+export const MAX_FINDINGS_BYTES = 2 * 1024 * 1024;
 
 /** The regular file at `path`, or null (a link, a folder, a missing file). */
 const regular = (path: string): boolean => {
@@ -222,7 +230,7 @@ export function scrubRepo(repo: string): void {
 }
 
 /** Design D3 steps 4 to 8: the reviewer run, the tamper check, the record, and the second look when the cell has it. */
-export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; agentUser?: AgentAccount | null }): CaseRun {
+export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; agentUser?: AgentAccount | null; /** (M4) the account is the bench's alone: all its processes are killed after each agent run */ agentUserDedicated?: boolean }): CaseRun {
   const { repo, changeId, code } = prepareCaseRepo(o);
   const cfg = loadConfig(join(repo, 'factory.yaml'));
   const adapter = getAdapter('claude-code');
@@ -275,7 +283,12 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
       try {
         r = agentSpawn(acct, process.execPath, argv, spawnOpts) as typeof r;
       } finally {
-        takeBack(acct, mine);
+        try {
+          // (M4) Whatever the agent left running (setsid, nohup) dies before the folders are taken back and before the next run.
+          if (o.agentUserDedicated === true) killAccountProcesses(acct);
+        } finally {
+          takeBack(acct, mine);
+        }
       }
     }
     try {
@@ -286,7 +299,9 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
     const file = join(results, `run-${resultFiles.length + 1}.json`);
     writeFileSync(file, r.stdout ?? '');
     resultFiles.push(file);
-    if (ceiling()) return 'ceiling';
+    // (L3) The runner never starts a run with a share of 0, so the wrapper never has a reason to write the mark; with an
+    // account of its own the mark is in a folder the agent can write, so a mark there proves nothing: the trial failed, the pass goes on.
+    if (ceiling()) return acct === null ? 'ceiling' : 'failed-run';
     if (r.status === TIMEOUT_STATUS || (r.error !== undefined && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT')) return 'timeout';
     if (r.error !== undefined || r.status !== 0 || adapter.parseRun(r.stdout ?? '').isError) return 'failed-run';
     return null;
@@ -296,12 +311,17 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const failed = agent(first);
   if (failed !== null) return done(failed);
   const findings = join(repo, 'factory-work', 'review', 'findings.json');
-  if (!regular(findings) || !realpathSync(findings).startsWith(realpathSync(repo) + sep)) return done('no-findings');
+  if (!regular(findings) || !realpathSync(findings).startsWith(realpathSync(repo) + sep) || lstatSync(findings).size > MAX_FINDINGS_BYTES) return done('no-findings');
   try {
     raw = rawFindings(JSON.parse(readFileSync(findings, 'utf8')));
   } catch {
     raw = []; // an unreadable file is the record's business: it will not record
   }
+
+  // (L4) The tamper check comes before anything reads the work tree's files (the second look's `--config factory.yaml`): a
+  // changed factory.yaml ends the trial here. It runs again after the second look.
+  const tampered = (): boolean => git(repo, ['status', '--porcelain', '--untracked-files=all']).split('\n').some((l) => l !== '') || git(repo, ['rev-parse', 'HEAD']).trim() !== head;
+  if (tampered()) return done('changed-files');
 
   // The second look (design D3 step 8): trusted code picks the candidates, the second run gets its own prompt.
   const sl = join(repo, 'factory-work', 'review', 'data', 'second-look.json');
@@ -326,8 +346,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   }
 
   // The tamper check: nothing outside factory-work/ may differ, and the branch tip must not move.
-  const status = git(repo, ['status', '--porcelain', '--untracked-files=all']).split('\n').filter((l) => l !== '');
-  if (status.length > 0 || git(repo, ['rev-parse', 'HEAD']).trim() !== head) return done('changed-files');
+  if (tampered()) return done('changed-files');
 
   const e2e = join(repo, 'factory-work', 'review', 'e2e.json');
   writeFileSync(e2e, '{"passed":0,"failed":0}\n');

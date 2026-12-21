@@ -88,8 +88,16 @@ describe('the paid guard moved to guard.ts (L4)', () => {
     const o = { binDir: binDir(), paths: [], control: '/nonexistent' };
     expect(() => establishIsolation({}, real, o)).toThrow(/REVIEW_BENCH_AGENT_USER/);
     expect(() => establishIsolation({ REVIEW_BENCH_SAME_USER_OK: '0' }, real, o)).toThrow(/REVIEW_BENCH_AGENT_USER/);
-    expect(establishIsolation({ REVIEW_BENCH_SAME_USER_OK: '1' }, real, o)).toEqual({ account: null, probe: null, sameUser: true });
-    expect(establishIsolation({}, { kind: 'stub' }, o)).toEqual({ account: null, probe: null, sameUser: false });
+    expect(establishIsolation({ REVIEW_BENCH_SAME_USER_OK: '1' }, real, o)).toEqual({ account: null, probe: null, sameUser: true, dedicated: false });
+    expect(establishIsolation({}, { kind: 'stub' }, o)).toEqual({ account: null, probe: null, sameUser: false, dedicated: false });
+  });
+  it('(M4) a paid pass with an agent account needs REVIEW_BENCH_AGENT_USER_DEDICATED=1 (or no account and SAME_USER_OK); a stub pass does not', () => {
+    const real = { kind: 'real', bin: '/x', credential: 'ANTHROPIC_API_KEY', ceilingUsd: 3, model: 'm' } as const;
+    const o = { binDir: binDir(), paths: [], control: '/nonexistent' };
+    expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER }, real, o)).toThrow(/REVIEW_BENCH_AGENT_USER_DEDICATED=1/);
+    expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER, REVIEW_BENCH_AGENT_USER_DEDICATED: '0' }, real, o)).toThrow(/REVIEW_BENCH_AGENT_USER_DEDICATED=1/);
+    expect(establishIsolation({}, { kind: 'stub' }, o).dedicated).toBe(false);
+    expect(dryCheck({ REVIEW_BENCH_AGENT_USER: TEST_USER }, { binDir: binDir(), paths: [], control: '' }).join('\n')).toContain('a paid pass would be refused');
   });
   it('the same-user note and the files that carry it', () => {
     expect(SAME_USER_NOTE).toContain("keys were readable by the agent's account");
@@ -130,6 +138,32 @@ describe('the probe and the account (H4)', () => {
     const half = fakeSet(true);
     chmodSync(join(half, 'keys'), 0o711);
     expect(runProbe(acct, { binDir: bin, paths: [join(half, 'keys')], control }).readable.join(' ')).toContain('c01.json');
+  });
+  it('(M5) the probe also tries the checkout root, .git, docs and test, then the set', () => {
+    const set = fakeSet(false);
+    const checkout = join(set, '..');
+    expect(probePaths(set, [], checkout).slice(0, 4)).toEqual([checkout, join(checkout, '.git'), join(checkout, 'docs'), join(checkout, 'test')]);
+    expect(probePaths(set, []).some((p) => p === join(checkout, 'docs'))).toBe(false);
+  });
+  rootIt('(M5) an account that can list the checkout root, or only .docs/test of it, refuses the pass naming the path', () => {
+    const acct = agentAccount(TEST_USER);
+    const bin = binDir();
+    const control = join(bin, 'probe-agent.mjs');
+    // A checkout whose set is closed but whose root and docs are open: the keys are readable through the other copies.
+    const open = tmp();
+    mkdirSync(join(open, 'docs'));
+    writeFileSync(join(open, 'docs/a.md'), 'x');
+    writeFileSync(join(open, 'package.json'), '{}');
+    spawnSync('chmod', ['-R', 'a+rX', open]);
+    chmodSync(open, 0o755);
+    const closedSet = fakeSet(false);
+    const bad = runProbe(acct, { binDir: bin, paths: probePaths(closedSet, [], open), control });
+    expect(bad.ok).toBe(false);
+    expect(bad.problem).toContain(`${open} (listed)`);
+    expect(bad.problem).toContain(join(open, 'docs'));
+    // A root that cannot be entered passes (the folders below it are then out of reach too).
+    chmodSync(open, 0o700);
+    expect(runProbe(acct, { binDir: bin, paths: probePaths(closedSet, [], open), control }).ok).toBe(true);
   });
   rootIt('a probe that cannot read its own control file proves nothing', () => {
     const acct = agentAccount(TEST_USER);
@@ -263,7 +297,7 @@ describe('the repository after the agent ran (H4)', () => {
 // ---- the workflow file ----
 const WF = resolve('.github/workflows/review-bench.yml');
 interface Step { id?: string; if?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }
-interface Job { if?: string; needs?: string; permissions?: unknown; 'timeout-minutes'?: number; steps: Step[]; env?: Record<string, string> }
+interface Job { if?: string; concurrency?: unknown; needs?: string; permissions?: unknown; 'timeout-minutes'?: number; steps: Step[]; env?: Record<string, string> }
 const wf = parse(readFileSync(WF, 'utf8')) as { on: Record<string, any>; permissions: Record<string, string>; concurrency: { group: string; 'cancel-in-progress': boolean }; jobs: Record<string, Job> };
 const allSteps = (): { job: string; step: Step }[] => Object.entries(wf.jobs).flatMap(([job, j]) => j.steps.map((step) => ({ job, step })));
 const SECRETS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'];
@@ -293,7 +327,8 @@ describe('.github/workflows/review-bench.yml', () => {
     expect(j['pilot-api-key']!.env).toMatchObject({ CASES: 'c01,c02,c05', TRIALS: '1', MODEL: 'claude-sonnet-5-5', CEILING: '3' });
     expect(j['pilot-licence']!.env).toMatchObject({ CASES: 'c01,c02,c05', TRIALS: '1', MODEL: 'claude-sonnet-5-5', CEILING: '3' });
     expect(j['pilot-licence']!.needs).toBe('pilot-api-key');
-    expect(j['pilot-licence']!.if).toMatch(/^always\(\)/); // after the first, also when it was skipped or failed
+    expect(j['pilot-licence']!.if).toMatch(/^!cancelled\(\)/); // after the first, also when it was skipped or failed, never when the run was cancelled (M2)
+    for (const j2 of Object.values(wf.jobs)) expect(j2.if ?? '').not.toMatch(/always\(\)/);
     expect(secretsIn(j['pilot-api-key'])).toEqual(['ANTHROPIC_API_KEY']);
     expect(secretsIn(j['pilot-licence'])).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
     expect(j['api-key']!.if).toContain("label.name == 'review-bench-full'");
@@ -333,7 +368,38 @@ describe('.github/workflows/review-bench.yml', () => {
       expect(j['timeout-minutes'], name).toBeGreaterThan(0);
       expect(j['timeout-minutes'], name).toBeLessThanOrEqual(360);
     }
-    expect(wf.concurrency).toEqual({ group: 'review-bench', 'cancel-in-progress': false });
+    // (M3) No workflow-level concurrency (an unrelated label event would take the slot): every job has its own, never cancelling a running pass.
+    expect(wf.concurrency).toBeUndefined();
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      expect(j.concurrency, name).toEqual({ group: 'review-bench', 'cancel-in-progress': false });
+      expect(j.if, `${name}: the job-level if skips an unrelated event before a slot is taken`).toBeTruthy();
+    }
+  });
+  it('(M1) every job sets a time limit for the pass (300 for a full pass, 40 for a pilot) with the job timeout above it', () => {
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      const wall = Number((j.env as Record<string, string>)['WALL_MINUTES']);
+      expect(wall, name).toBe(name.startsWith('pilot') ? 40 : 300);
+      expect(j['timeout-minutes'], name).toBeGreaterThanOrEqual(wall + 20);
+    }
+    const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
+    expect(ci).toContain('REVIEW_BENCH_WALL_MINUTES="$WALL_MINUTES"');
+    expect(ci).toContain('REVIEW_BENCH_AGENT_USER_DEDICATED=1');
+  });
+  it('(L2) ci.sh says what is wrong when the version cannot be read or claude is not installed', () => {
+    const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
+    expect(ci).toMatch(/version="\$\(grep.*\|\| true\)"/);
+    expect(ci).toContain("fail 'claude is not on the PATH");
+    expect(ci).not.toContain('REVIEW_BENCH_REAL_CLAUDE="$(command -v claude)"');
+    const dir = tmp();
+    mkdirSync(join(dir, 'src/harness'), { recursive: true });
+    writeFileSync(join(dir, 'src/harness/claude-code.ts'), '// no version here\n');
+    const r = spawnSync('bash', [resolve('.github/review-bench/ci.sh'), 'setup'], { cwd: dir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
+    expect([r.status, r.stdout]).toEqual([1, expect.stringContaining('could not read CLAUDE_CODE_VERSION')]);
+    const p = spawnSync('/bin/bash', [resolve('.github/review-bench/ci.sh'), 'probe'], { cwd: dir, encoding: 'utf8', env: { PATH: '/nonexistent', RUNNER_TEMP: dir } });
+    expect([p.status, p.stdout]).toEqual([1, expect.stringContaining('claude is not on the PATH')]);
+  });
+  it('(L5) upload-artifact is pinned to the commit of the tag v7.0.1 (git ls-remote refs/tags/v7.0.1), named in the comment', () => {
+    expect(readFileSync(WF, 'utf8')).toContain('actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1');
   });
   it('each paid step sets exactly one of the two secrets, and only the step that runs the pass', () => {
     for (const [name, j] of Object.entries(wf.jobs)) {

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chmodSync } from 'node:fs';
@@ -51,6 +51,13 @@ describe('reviewSummary (D5)', () => {
     const leak = reviewSummary([t('c01', 1, { hit: true }), t('c01', 2, { hit: true, leak: true })], { version: '1', sha256: 'h1', cell: CELL, expected: exp });
     expect([leak.incomplete, leak.missing]).toEqual([true, ['c01 trial 2: a finding holds an answer key']]);
     expect(leak.firstLine).toMatch(/^INCOMPLETE: /);
+  });
+  it('(M1) a pass stopped by the time limit is INCOMPLETE and says so on the first line', () => {
+    const r = reviewSummary([t('c01', 1, { hit: true })], { version: '1', sha256: 'h1', cell: CELL, expected: expected(['c01'], 2), stoppedBy: 'time' });
+    expect(r.incomplete).toBe(true);
+    expect(r.firstLine).toContain('stopped by the time limit');
+    expect(r.missing).toEqual(['c01 trial 2: not run']);
+    expect(summaryMarkdown([r], [])).toContain('stopped by the time limit');
   });
   it('(H4) a trial that held an answer key is in no rate and is listed', () => {
     const ts = [t('c01', 1, { hit: true, hitAtFloor: true }), t('c01', 2, { hit: true, hitAtFloor: true, leak: true }, { leak: true }), t('c03', 1, { hit: false })];
@@ -211,11 +218,11 @@ describe('reviewBinFor, passBound, passEnd (D6, D9; V9, V10)', () => {
 describe('the runner (npm run bench:review) with the fake reviewer', () => {
   const VITEST = resolve('node_modules/vitest/vitest.mjs');
   const FAKE = resolve('test/bench/review/fake-claude.mjs');
-  const runner = (env: Record<string, string>): { status: number | null; text: string } => {
+  const runner = (env: Record<string, string>, cwd: string = resolve('.')): { status: number | null; text: string } => {
     const base = { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', ...(process.env['TMPDIR'] ? { TMPDIR: process.env['TMPDIR'] } : {}) };
     // The folders the agents work in (os.tmpdir() of the runner) are not the folder of the results: that one is refused.
     const agentsTmp = tmp();
-    const r = spawnSync(process.execPath, [VITEST, 'run', '--config', 'vitest.bench.config.ts', 'test/bench/review/run.bench.ts'], { env: { ...base, TMPDIR: agentsTmp, REVIEW_BENCH_SAME_USER_OK: '1', ...env }, encoding: 'utf8', cwd: resolve('.'), maxBuffer: 64 * 1024 * 1024 });
+    const r = spawnSync(process.execPath, [VITEST, 'run', '--config', 'vitest.bench.config.ts', 'test/bench/review/run.bench.ts'], { env: { ...base, TMPDIR: agentsTmp, REVIEW_BENCH_SAME_USER_OK: '1', ...env }, encoding: 'utf8', cwd, maxBuffer: 64 * 1024 * 1024 });
     return { status: r.status, text: `${r.stdout}\n${r.stderr}` };
   };
   const dirs: string[] = [];
@@ -251,6 +258,79 @@ describe('the runner (npm run bench:review) with the fake reviewer', () => {
     expect(JSON.parse(readFileSync(join(out, 'default', 'summary.json'), 'utf8'))).toMatchObject({ setVersion: expect.any(String), incomplete: false });
   }, 300_000);
 
+  it('(M1) a results folder that is not empty is refused (no resume); an existing empty one is fine; the judge folder holds to-confirm.json alone', () => {
+    const work = tmp();
+    const fake = join(work, 'fake.json');
+    writeFileSync(fake, JSON.stringify({ findings: { findings: [], criteria: [] } }));
+    const out = join(work, 'out');
+    mkdirSync(out);
+    writeFileSync(join(out, 'old.json'), '{}');
+    const env = { BENCH_STUB: '1', REVIEW_BENCH_FAKE: fake, REVIEW_BENCH_OUT: out, REVIEW_BENCH_TRIALS: '1', REVIEW_BENCH_CASES: 'c02', REVIEW_BENCH_CEILING_USD: '1', REVIEW_BENCH_MODEL: 'stub' };
+    const bad = runner(env);
+    expect(bad.status).not.toBe(0);
+    expect(bad.text).toMatch(/is not empty; a pass does not resume/);
+    expect(readdirSync(out)).toEqual(['old.json']);
+    rmSync(join(out, 'old.json'));
+    const ok = runner(env);
+    expect(ok.status, ok.text).toBe(0);
+    expect(readdirSync(join(out, 'judge'))).toEqual(['to-confirm.json']);
+    expect(existsSync(join(out, 'confirm-map.json'))).toBe(true);
+    expect(existsSync(join(out, 'to-confirm.json'))).toBe(false);
+  }, 300_000);
+
+  it('(M1) REVIEW_BENCH_WALL_MINUTES: no new run starts after the time; the pass is INCOMPLETE ("stopped by the time limit") and the summaries and to-confirm are still written', () => {
+    const work = tmp();
+    const fake = join(work, 'fake.json');
+    writeFileSync(fake, JSON.stringify({ findings: { findings: [], criteria: [] } }));
+    const out = join(work, 'out');
+    const r = runner({ BENCH_STUB: '1', REVIEW_BENCH_FAKE: fake, REVIEW_BENCH_OUT: out, REVIEW_BENCH_TRIALS: '1', REVIEW_BENCH_CASES: 'c01,c02,c05', REVIEW_BENCH_CEILING_USD: '1', REVIEW_BENCH_MODEL: 'stub', REVIEW_BENCH_WALL_MINUTES: '0.0001' });
+    expect(r.status).not.toBe(0);
+    expect(r.text).toContain('INCOMPLETE');
+    const md = readFileSync(join(out, 'summary.md'), 'utf8');
+    expect(md).toContain('stopped by the time limit');
+    expect(JSON.parse(readFileSync(join(out, 'default', 'pass.json'), 'utf8'))).toMatchObject({ incomplete: true, stoppedBy: 'time' });
+    expect(readdirSync(join(out, 'default')).filter((f) => /^c\d\d-1\.json$/.test(f)).length).toBeLessThan(3);
+    expect(existsSync(join(out, 'judge', 'to-confirm.json'))).toBe(true);
+    const bad = runner({ BENCH_STUB: '1', REVIEW_BENCH_FAKE: fake, REVIEW_BENCH_OUT: join(work, 'out2'), REVIEW_BENCH_TRIALS: '1', REVIEW_BENCH_CASES: 'c02', REVIEW_BENCH_CEILING_USD: '1', REVIEW_BENCH_MODEL: 'stub', REVIEW_BENCH_WALL_MINUTES: 'soon' });
+    expect(bad.text).toMatch(/REVIEW_BENCH_WALL_MINUTES must be a number above 0/);
+  }, 300_000);
+
+  // The agent as an account: needs root and the account `ubuntu` (or REVIEW_BENCH_TEST_AGENT_USER). The checkout is a COPY made
+  // unreadable to the account, so the real checkout's modes are not touched.
+  const ACCOUNT = process.env['REVIEW_BENCH_TEST_AGENT_USER'] ?? 'ubuntu';
+  const CAN = process.getuid?.() === 0 && spawnSync('getent', ['passwd', ACCOUNT]).status === 0;
+  it(CAN ? '(root only) (M1, M5) with an agent account each trial file is on disk before the next run; a checkout the account can list refuses the pass; a closed copy passes' : `(root only: NOT RUN, this process is not root or ${ACCOUNT} does not exist) (M1, M5) with an agent account each trial file is on disk before the next run`, () => {
+    if (!CAN) return;
+    const work = tmp();
+    chmodSync(work, 0o755);
+    const copy = join(work, 'checkout');
+    mkdirSync(copy);
+    for (const e of readdirSync(resolve('.'))) if (e !== 'node_modules') spawnSync('cp', ['-a', resolve('.', e), copy]);
+    symlinkSync(resolve('node_modules'), join(copy, 'node_modules'));
+    const agentsTmp = tmp();
+    chmodSync(agentsTmp, 0o755);
+    const fake = join(work, 'fake.json');
+    const out = join(work, 'out');
+    writeFileSync(fake, JSON.stringify({ findings: { findings: [], criteria: [] } }));
+    const env = { BENCH_STUB: '1', REVIEW_BENCH_FAKE: fake, REVIEW_BENCH_OUT: out, REVIEW_BENCH_TRIALS: '1', REVIEW_BENCH_CASES: 'c01,c02', REVIEW_BENCH_CEILING_USD: '1', REVIEW_BENCH_MODEL: 'stub', REVIEW_BENCH_AGENT_USER: ACCOUNT, TMPDIR: agentsTmp };
+    // Open checkout: the root can be listed by the account, so no run starts and the message names the root.
+    chmodSync(copy, 0o755);
+    const open = runner(env, copy);
+    expect(open.status).not.toBe(0);
+    expect(open.text).toContain(`${copy} (listed)`);
+    expect(existsSync(out) ? readdirSync(out) : []).toEqual([]); // no trial ran
+    // Closed checkout: the pass runs, and the second run already finds the first trial's file.
+    chmodSync(copy, 0o700);
+    rmSync(out, { recursive: true, force: true });
+    const closed = runner(env, copy);
+    expect(closed.status, closed.text).toBe(0);
+    // Each file is written when its run ends: the second file is younger than the first by about the second run's time (in memory both would be written within milliseconds at the end).
+    const at = (id: string): number => statSync(join(out, 'default', `${id}-1.json`)).mtimeMs;
+    expect(at('c02') - at('c01')).toBeGreaterThan(500);
+    expect(readFileSync(join(out, 'ISOLATION.txt'), 'utf8')).toContain(`account ${ACCOUNT}`);
+    spawnSync('chmod', ['-R', 'u+rwX', copy]);
+  }, 600_000);
+
   it('a stub pass refuses a results folder inside the temp folder of the agents, and writes the set hash', () => {
     const work = tmp();
     const fake = join(work, 'fake.json');
@@ -277,7 +357,7 @@ describe('the runner (npm run bench:review) with the fake reviewer', () => {
     const out = join(work, 'out');
     const fake = join(work, 'fake.json');
     const log = join(work, 'fake.log');
-    writeFileSync(fake, JSON.stringify({ findings: { findings: [], criteria: [] }, watch: out }));
+    writeFileSync(fake, JSON.stringify({ findings: { findings: [], criteria: [] }, watch: join(out, 'default') }));
     const bin = join(work, 'real-claude');
     writeFileSync(bin, `#!/bin/sh\nFAKE_REVIEW="${fake}" FAKE_LOG="${log}" exec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
     const r = runner({ REVIEW_BENCH_REAL_CLAUDE: bin, REVIEW_BENCH_PAID: '1', REVIEW_BENCH_MODEL: 'm', REVIEW_BENCH_CEILING_USD: '4', REVIEW_BENCH_OUT: out, REVIEW_BENCH_TRIALS: '2', REVIEW_BENCH_CASES: 'c01,c02', ANTHROPIC_API_KEY: 'sk-test-secret-value' });
