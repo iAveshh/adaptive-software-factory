@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PR_HEADINGS, SPEC_HEADINGS } from '../src/evidence/document.js';
 import { hasKeywords, matchFinding, type CaseKey } from './bench/review/match.js';
-import { addedLines, checkCase, checkCaseProof, checkCaseRuns, CLASSES, keyLeaks, loadFixtures, loadSet, patchedTexts, hashDecision, recordedSet, recordedSha256, selectCases, SET_DIR, setSha256, type ReviewCase } from './bench/review/set.js';
+import { addedLines, checkCase, checkCaseProof, checkCaseRuns, CLASSES, HARDNESS, keyLeaks, loadFixtures, loadSet, patchedTexts, hashDecision, recordedSet, recordedSha256, selectCases, SET_DIR, setSha256, type ReviewCase } from './bench/review/set.js';
 
 const set = loadSet();
 // Under the system temp folder: Node does not strip types from files below a node_modules folder.
@@ -23,10 +23,19 @@ describe('the known-bug set', () => {
     expect(new Set(set.canaries).size).toBe(set.canaries.length);
     for (const c of set.cases) expect(CLASSES, c.id).toContain(c.class);
   });
-  it('holds 25 cases: 20 with a bug, 5 clean, spread over the classes', () => {
-    const of = (cls: string): number => set.cases.filter((c) => c.class === cls).length;
-    expect(set.cases.map((c) => c.id)).toEqual(Array.from({ length: 25 }, (_, i) => `c${String(i + 1).padStart(2, '0')}`));
-    expect(Object.fromEntries(CLASSES.map((c) => [c, of(c)]))).toEqual({ 'off-by-one': 3, logic: 3, 'missing-check': 3, security: 3, 'error-handling': 2, async: 2, 'api-misuse': 2, 'test-gap': 2, clean: 5 });
+  it('holds 25 base cases as before and 16 hard cases', () => {
+    const ids = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, i) => `c${String(from + i).padStart(2, '0')}`);
+    const of = (cases: ReviewCase[], cls: string): number => cases.filter((c) => c.class === cls).length;
+    const base = set.cases.filter((c) => c.tier === 'base');
+    const hard = set.cases.filter((c) => c.tier === 'hard');
+    expect(set.cases).toHaveLength(41);
+    expect(base.map((c) => c.id)).toEqual(ids(1, 25));
+    expect(hard.map((c) => c.id)).toEqual(ids(26, 41));
+    expect(Object.fromEntries(CLASSES.map((c) => [c, of(base, c)]))).toEqual({ 'off-by-one': 3, logic: 3, 'missing-check': 3, security: 3, 'error-handling': 2, async: 2, 'api-misuse': 2, 'test-gap': 2, clean: 5 });
+    expect(Object.fromEntries(CLASSES.map((c) => [c, of(hard, c)]).filter(([, n]) => n !== 0))).toEqual({ logic: 2, security: 4, async: 1, 'error-handling': 2, 'test-gap': 1, 'missing-check': 1, 'api-misuse': 1, clean: 4 });
+    expect(set.cases.filter((c) => c.kind === 'bug')).toHaveLength(32);
+    expect(set.cases.filter((c) => c.kind === 'clean')).toHaveLength(9);
+    for (const h of HARDNESS) expect(hard.some((c) => c.hardness === h), h).toBe(true);
   });
 });
 
@@ -135,7 +144,7 @@ describe('the set\'s own checks in the main suite (M7)', () => {
     expect(set.sha256).toBe(setSha256());
     // (L2) SET_SHA256 holds the VERSION it was made under, so a changed set under an old VERSION cannot pass.
     expect(recordedSet(), 'set/SET_SHA256 must read `<version> <sha256>` of the current VERSION and files').toEqual({ version: set.version, sha256: setSha256() });
-    expect(set.version).toBe('3');
+    expect(set.version).toBe('4');
   });
   it('the hash command writes a new hash only under a new VERSION, or with --same-version, and says so', () => {
     const rec = { version: '3', sha256: 'a'.repeat(64) };
@@ -186,8 +195,8 @@ describe('every key against its fixtures (H1, M1, M2)', () => {
   const fixtures = loadFixtures();
   const bugs = set.cases.filter((c) => c.kind === 'bug');
   const finding = (e: { file: string; line?: number; title: string; body: string; evidence?: string }) => ({ id: 'x', severity: 'medium' as const, status: 'open' as const, ...e });
-  it('there are 20 keys and each has at least 3 findings that must hit and 3 that must not', () => {
-    expect(bugs).toHaveLength(20);
+  it('there are 32 keys and each has at least 3 findings that must hit and 3 that must not', () => {
+    expect(bugs).toHaveLength(32);
     for (const c of bugs) {
       const fx = fixtures[c.id];
       expect(fx, c.id).toBeDefined();
