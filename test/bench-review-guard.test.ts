@@ -10,6 +10,7 @@ import { parse } from 'yaml';
 import { checkRealClaude, dryCheck, establishIsolation, nodeFor, reviewBinFor } from './bench/review/guard.js';
 import { agentAccount, agentSpawn, flagJsonText, handOver, isolationText, openForAgent, ptraceScope, probePaths, runProbe, SAME_USER_NOTE, takeBack } from './bench/review/isolation.js';
 import { reviewBinFor as reviewBinForViaRecord } from './bench/review/record.js';
+import { readRunResult } from './bench/budget.js';
 import { agentPath, keepResult, scrubRepo, trustedEnv } from './bench/review/run-case.js';
 
 const TEST_USER = process.env['REVIEW_BENCH_TEST_AGENT_USER'] ?? 'ubuntu';
@@ -331,6 +332,17 @@ describe('the results kept for the ceiling (L1)', () => {
     // The run's stdout of a local run is stream-json: the last result line counts, the rest of the stream is not kept.
     writeFileSync(file, [{ type: 'system', subtype: 'init' }, { type: 'assistant', message: { content: [{ type: 'text', text: 'secret text' }] } }, { type: 'result', subtype: 'success', is_error: false, num_turns: 4, total_cost_usd: 0.17, result: 'final words' }].map((o) => JSON.stringify(o)).join('\n') + '\n');
     expect(readFileSync(keepResult(file, kept), 'utf8')).toBe(JSON.stringify({ total_cost_usd: 0.17, num_turns: 4 }));
+    // The models that answered and their token counts are kept; nothing else of the run is.
+    const usage = { 'claude-haiku-5-5': { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 100, cacheCreationInputTokens: 7, costUSD: 0.01, contextWindow: 200000, webSearchRequests: 3 }, 'a b': { inputTokens: 1 } };
+    writeFileSync(file, JSON.stringify({ type: 'result', result: 'the reviewer wrote: final text', total_cost_usd: 0.42, num_turns: 7, modelUsage: usage }));
+    const withModels = keepResult(file, kept);
+    expect(JSON.parse(readFileSync(withModels, 'utf8'))).toEqual({
+      total_cost_usd: 0.42,
+      num_turns: 7,
+      modelUsage: { 'claude-haiku-5-5': { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 100, cacheCreationInputTokens: 7, costUSD: 0.01 } },
+    });
+    expect(readFileSync(withModels, 'utf8')).not.toMatch(/reviewer wrote|contextWindow|webSearch|a b/);
+    expect(readRunResult(readFileSync(withModels, 'utf8')).models).toEqual(readRunResult(readFileSync(file, 'utf8')).models?.filter((m) => m.model === 'claude-haiku-5-5'));
     // An unreadable result keeps nothing, and the pass loop then counts the run's whole share (spentSoFar).
     writeFileSync(file, 'not json at all: the final text');
     expect(readFileSync(keepResult(file, kept), 'utf8')).toBe('{}');
@@ -430,27 +442,27 @@ describe('.github/workflows/review-bench.yml', () => {
   });
   it('the pilot runs 3 cases once, with the API key and then with the licence token; the full pass runs all cases 3 times', () => {
     const j = wf.jobs;
-    expect(j['pilot-api-key']!.env).toMatchObject({ CASES: 'c01,c02,c05', TRIALS: '1', MODEL: 'claude-sonnet-5-5', CEILING: '3' });
-    expect(j['pilot-licence']!.env).toMatchObject({ CASES: 'c01,c02,c05', TRIALS: '1', MODEL: 'claude-sonnet-5-5', CEILING: '3' });
+    expect(j['pilot-api-key']!.env).toMatchObject({ CASES: 'c01,c02,c05', TRIALS: '1', MODEL: 'claude-sonnet-5-6', CEILING: '3' });
+    expect(j['pilot-licence']!.env).toMatchObject({ CASES: 'c01,c02,c05', TRIALS: '1', MODEL: 'claude-sonnet-5-6', CEILING: '3' });
     expect(j['pilot-licence']!.needs).toBe('pilot-api-key');
     expect(j['pilot-licence']!.if).toMatch(/^!cancelled\(\)/); // after the first, also when it was skipped or failed, never when the run was cancelled (M2)
     for (const j2 of Object.values(wf.jobs)) expect(j2.if ?? '').not.toMatch(/always\(\)/);
     expect(secretsIn(j['pilot-api-key'])).toEqual(['ANTHROPIC_API_KEY']);
     expect(secretsIn(j['pilot-licence'])).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
     expect(j['api-key']!.if).toContain("label.name == 'review-bench-full'");
-    expect(j['api-key']!.env).toMatchObject({ CASES: expect.stringContaining("'hard'"), CEILING: expect.stringContaining("'48'") });
-    expect(j['api-key']!.env).toMatchObject({ CASES: expect.stringContaining("'all'"), TRIALS: expect.stringContaining("'3'"), CEILING: expect.stringContaining("'125'"), MODEL: expect.stringContaining("'claude-sonnet-5-5'") });
+    expect(j['api-key']!.env).toMatchObject({ CASES: expect.stringContaining("'hard'"), CEILING: expect.stringContaining("'78'") });
+    expect(j['api-key']!.env).toMatchObject({ CASES: expect.stringContaining("'all'"), TRIALS: expect.stringContaining("'3'"), CEILING: expect.stringContaining("'155'"), MODEL: expect.stringContaining("'claude-sonnet-5-6'") });
     expect(secretsIn(j['api-key'])).toEqual(['ANTHROPIC_API_KEY']);
     expect(secretsIn(j['licence'])).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
     expect(j['licence']!.if).toContain("inputs.credential == 'licence'");
   });
-  it('the hard label runs only the hard tier with the API key and a ceiling of 48', () => {
+  it('the hard label runs only the hard tier with the API key and a ceiling of 78', () => {
     const j = wf.jobs;
     const guard = 'github.event.pull_request.head.repo.full_name == github.repository';
     expect(j['api-key']!.if).toContain("label.name == 'review-bench-hard'");
     expect(j['api-key']!.if).toContain(guard);
     expect(String(j['api-key']!.env?.['CASES'])).toContain("github.event.label.name == 'review-bench-hard' && 'hard'");
-    expect(String(j['api-key']!.env?.['CEILING'])).toContain("github.event.label.name == 'review-bench-hard' && '48'");
+    expect(String(j['api-key']!.env?.['CEILING'])).toContain("github.event.label.name == 'review-bench-hard' && '78'");
     for (const [name, job] of Object.entries(j)) if (name !== 'api-key') expect(job.if ?? '', name).not.toContain('review-bench-hard');
     expect(secretsIn(j['api-key'])).toEqual(['ANTHROPIC_API_KEY']);
   });

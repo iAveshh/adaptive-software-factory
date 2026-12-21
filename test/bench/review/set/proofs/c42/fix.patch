@@ -1,0 +1,14 @@
+diff --git a/src/search.ts b/src/search.ts
+index 7f3ba27..187d46f 100644
+--- a/src/search.ts
++++ b/src/search.ts
+@@ -3,7 +3,8 @@ import { clampSize } from './pagination.ts';
+ 
+ // One page of an owner's orders: the first `size` of them. The size comes from the query string of the request.
+ export async function ordersPage(owner: string, query: Record<string, string | undefined>): Promise<Order[]> {
+-  const size = clampSize(Number(query['size']));
++  const raw = query['size'];
++  const size = clampSize(raw === undefined ? undefined : Number(raw));
+   const mine = (await listOrders()).filter((o) => o.owner === owner);
+   return mine.slice(0, size);
+ }

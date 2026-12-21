@@ -145,6 +145,38 @@ describe('answered decisions in the posts (H4)', () => {
     expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA).body).toContain('(fixed) · **◆ DECISION NEEDED** · Hash the IP?');
   });
 
+  it('an OPEN decision a person answered reads ANSWERED and is not counted in the header; unanswered or wrongly bound ones stay NEEDED and counted', () => {
+    const d = dec();
+    const other = dec({ id: 'd2', title: 'Unanswered?' });
+    const wrong = dec({ id: 'd3', title: 'Wrong fingerprint?' });
+    const decisions: Decisions = { ...answeredBy(d), d3: { login: 'bob', at: 't', text: 'x', fingerprint: 'other' } };
+    const p = reviewPayload(record({ findings: [], bodyOnly: [d, other, wrong] }), SHA, new Set(), true, decisions);
+    expect(p.body).toContain('**◆ DECISION ANSWERED by `alice`** · Hash the IP?');
+    expect(p.body).toContain('**◆ DECISION NEEDED** · Unanswered?');
+    expect(p.body).toContain('**◆ DECISION NEEDED** · Wrong fingerprint?');
+    expect(p.body).toContain('2 decision ·');
+    const only = reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, answeredBy(d));
+    expect(only.body).toContain('**◆ DECISION ANSWERED by `alice`**');
+    expect(only.body).not.toContain('DECISION NEEDED');
+    expect(only.body).toContain('0 decision ·');
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA).body).toContain('1 decision ·');
+  });
+
+  it('inline=false: an answered open decision with a line keeps its full text and marker in the body (only bodyOnly entries get the one-liner)', () => {
+    const d = dec({ line: 5 });
+    const p = reviewPayload(record({ findings: [d], bodyOnly: [] }), SHA, new Set(), false, answeredBy(d));
+    expect(p.body).toContain('<!-- factory:finding d1 -->');
+    expect(p.body).toContain('Hash the IP?');
+    expect(p.body).not.toContain('DECISION ANSWERED');
+    expect(p.comments).toEqual([]);
+  });
+
+  it('the header counts every decision not answered, closed or open', () => {
+    const d = dec({ status: 'fixed' });
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA).body).toContain('1 decision ·');
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, answeredBy(d)).body).toContain('0 decision ·');
+  });
+
   it('ignores an answer whose login is not a plain login, or bound to another decision', () => {
     const d = dec({ status: 'fixed' });
     expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, answeredBy(d, 'x y@evil')).body).toContain('(fixed) · **◆ DECISION NEEDED**');

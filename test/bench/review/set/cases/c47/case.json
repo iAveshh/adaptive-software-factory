@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "logic",
+  "title": "A user may have more than one role",
+  "tier": "hard",
+  "hardness": "cross-file"
+}

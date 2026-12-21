@@ -1,0 +1,19 @@
+diff --git a/src/alerts.ts b/src/alerts.ts
+new file mode 100644
+index 0000000..6006aab
+--- /dev/null
++++ b/src/alerts.ts
+@@ -0,0 +1,13 @@
++import { get, keys } from './store.ts';
++
++// Who gets the low-stock alert: the names of the admins, in order.
++export async function alertRecipients(): Promise<string[]> {
++  const names: string[] = [];
++  for (const k of await keys('user:')) {
++    const raw = await get(k);
++    if (raw === undefined) continue;
++    const user = JSON.parse(raw) as { name: string; role: string };
++    if (user.role === 'admin') names.push(user.name);
++  }
++  return names.sort();
++}

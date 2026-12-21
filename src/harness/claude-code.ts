@@ -11,11 +11,12 @@ export const FACTORY_CLI = 'node .factory/factory.mjs';
 export const AGENT_CLI_SUBCOMMANDS = ['evidence write', 'evidence verify', 'checkpoint record', 'checkpoint check'] as const;
 
 /**
- * UNVERIFIED(cc-npm-pkg): the npm package name `@anthropic-ai/claude-code` and this version are NOT confirmed from official
- * docs in this repo; 2.1.319 is only the version observed locally on 2026-12-09 (see docs/harness-research/claude-code.md).
- * Confirm before relying on the install line.
+ * UNVERIFIED(cc-npm-pkg): the npm package `@anthropic-ai/claude-code` and this version were confirmed with `npm view` on
+ * 2026-12-21. The review bench installed and ran it on a GitHub runner (run 50905271348); the rendered factory workflow
+ * has not been seen to do so yet (runbook row 0.ii).
+ * Why this version: 2.1.354 is the first release whose changelog and binary list Sonnet 5.6 (`claude-sonnet-5-6`).
  */
-export const CLAUDE_CODE_VERSION = '2.1.319';
+export const CLAUDE_CODE_VERSION = '2.1.354';
 const MIN_VERSION = '2.1.300';
 
 /**

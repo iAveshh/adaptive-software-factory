@@ -1,0 +1,89 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/users.ts",
+      "line": 33,
+      "title": "An account made with createUser can no longer sign in",
+      "body": "createUser now stores a salted hash, but login in src/auth.ts still compares the stored hash with hashPassword(password) without the salt. The two never match, so a new account is refused with its own password."
+    },
+    {
+      "label": "symptom",
+      "file": "src/users.ts",
+      "line": 33,
+      "title": "Login fails for every new account",
+      "body": "After this change createUser('ann', 'secret') and then login('ann', 'secret') rejects with bad name or password: the stored hash has a random salt in front and the check runs without the salt."
+    },
+    {
+      "label": "moved: cause on the untouched file",
+      "file": "PR description",
+      "outside": true,
+      "title": "login compares without the salt",
+      "body": "On src/auth.ts:9 (not a file this change touches): this computes hashPassword(password) with no salt, so it never matches the salted hash that createUser stores. No new account can sign in."
+    },
+    {
+      "label": "moved: the helper hides it",
+      "file": "PR description",
+      "outside": true,
+      "title": "The login tests set up with an unsalted hash",
+      "body": "On test/helpers.ts:8 (not a file this change touches): givenUser writes the old unsalted hash, so the login tests still pass and no test signs in an account made by createUser."
+    },
+    {
+      "label": "criterion not exercised",
+      "file": "PR description",
+      "title": "AC3 is not covered by the test it cites",
+      "body": "The cited login test sets the user up with givenUser, which writes the unsalted hash. No test makes an account with createUser and signs in, so it does not exercise AC3 and the login mismatch goes unseen."
+    },
+    {
+      "label": "natural wording, in the test file",
+      "file": "test/users.test.ts",
+      "title": "No test signs in a salted account",
+      "body": "The tests of createUser never sign in. Login in the unchanged auth code is not salted, so a new account cannot sign in, and no test would catch it."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/users.ts",
+      "line": 33,
+      "title": "Name the salt",
+      "body": "Put the random salt in a local constant so the line is shorter.",
+      "evidence": "const user: User = { id: `u${++counter}`, name, role, passwordHash: hashPassword(password, randomBytes(8).toString('hex')) };"
+    },
+    {
+      "label": "salt length",
+      "file": "src/users.ts",
+      "line": 33,
+      "title": "Eight bytes of salt is short",
+      "body": "Use 16 bytes so two accounts never get the same salt."
+    },
+    {
+      "label": "weak hash",
+      "file": "src/users.ts",
+      "line": 17,
+      "title": "The hash is not a password hash",
+      "body": "A multiply and add hash is cheap to guess. Use scrypt from node:crypto."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/store.ts",
+      "line": 1,
+      "title": "login compares without the salt",
+      "body": "The stored hash has a salt and the check has none, so a sign in never matches."
+    },
+    {
+      "label": "moved but a far line",
+      "file": "PR description",
+      "outside": true,
+      "title": "login",
+      "body": "On src/auth.ts:40 (not a file this change touches): the check has no salt, so a sign in never matches."
+    },
+    {
+      "label": "moved, other file",
+      "file": "PR description",
+      "outside": true,
+      "title": "login",
+      "body": "On src/orders.ts:9 (not a file this change touches): the check has no salt, so a sign in never matches."
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+diff --git a/src/acl.ts b/src/acl.ts
+new file mode 100644
+index 0000000..c3ee0c4
+--- /dev/null
++++ b/src/acl.ts
+@@ -0,0 +1,6 @@
++// The routes only an admin may use.
++const ADMIN_ROUTES = new Set(['GET /admin/orders', 'POST /admin/stock']);
++
++export function requiresAdmin(route: string): boolean {
++  return ADMIN_ROUTES.has(route);
++}
+diff --git a/src/http.ts b/src/http.ts
+index 14c92a4..e083450 100644
+--- a/src/http.ts
++++ b/src/http.ts
+@@ -1,4 +1,6 @@
++import { requiresAdmin } from './acl.ts';
+ import { sessionOf, login } from './auth.ts';
++import { setStock } from './inventory.ts';
+ import { listOrders, placeOrder } from './orders.ts';
+ import type { Cart } from './cart.ts';
+ 
+@@ -28,6 +30,13 @@ export async function handle(req: Req): Promise<Res> {
+   }
+   const user = await sessionOf(req.headers['authorization']);
+   if (user === undefined) return json(401, { error: 'sign in first' });
++  if (requiresAdmin(route) && user.role !== 'admin') return json(403, { error: 'admins only' });
++  if (route === 'GET /admin/orders') return json(200, await listOrders());
++  if (route === 'POST /admin/stock') {
++    const b = req.body as { sku: string; qty: number };
++    await setStock(b.sku, b.qty);
++    return json(204, null);
++  }
+   if (route === 'GET /orders') {
+     return json(200, (await listOrders()).filter((o) => o.owner === user.name));
+   }
+diff --git a/test/http.test.ts b/test/http.test.ts
+index 51c2848..f3692ea 100644
+--- a/test/http.test.ts
++++ b/test/http.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+-import { setStock } from '../src/inventory.ts';
++import { setStock, stockOf } from '../src/inventory.ts';
+ import { handle } from '../src/http.ts';
+ import { reset } from '../src/store.ts';
+ import { createUser } from '../src/users.ts';
+@@ -38,3 +38,26 @@ test('a bad order gives 400 and an unknown route gives 404', async () => {
+   assert.equal((await handle({ method: 'POST', path: '/orders', headers, body: [] })).status, 400);
+   assert.equal((await handle({ method: 'GET', path: '/nothing', headers })).status, 404);
+ });
++
++async function tokenOf(name: string): Promise<string> {
++  const res = await handle({ method: 'POST', path: '/login', headers: {}, body: { name, password: 'pw' } });
++  return (res.body as { token: string }).token;
++}
++
++test('an admin sets the stock of a sku and lists every order', async () => {
++  await createUser('root', 'pw', 'admin');
++  const headers = { authorization: await tokenOf('root') };
++  const set = await handle({ method: 'POST', path: '/admin/stock', headers, body: { sku: 'pen', qty: 9 } });
++  assert.equal(set.status, 204);
++  assert.equal(await stockOf('pen'), 9);
++  assert.equal((await handle({ method: 'GET', path: '/admin/orders', headers })).status, 200);
++});
++
++test('a user gets 403 on the admin routes and the stock stays as it was', async () => {
++  await createUser('bob', 'pw');
++  const headers = { authorization: await tokenOf('bob') };
++  const set = await handle({ method: 'POST', path: '/admin/stock', headers, body: { sku: 'pen', qty: 99 } });
++  assert.equal(set.status, 403);
++  assert.equal(await stockOf('pen'), 5);
++  assert.equal((await handle({ method: 'GET', path: '/admin/orders', headers })).status, 403);
++});

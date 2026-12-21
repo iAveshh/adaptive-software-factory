@@ -1,0 +1,103 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/config.ts",
+      "line": 2,
+      "title": "HOLD_TIME is in milliseconds now, but the hold code still multiplies it",
+      "body": "holdCart in src/holds.ts computes now + HOLD_TIME * 60_000. The setting is already in milliseconds, so the minutes factor is applied twice and a hold lasts about 625 days."
+    },
+    {
+      "label": "symptom",
+      "file": "src/config.ts",
+      "line": 2,
+      "title": "Checkout holds never end",
+      "body": "With HOLD_TIME at 900000 and the hold code multiplying by 60_000 again, a hold ends 625 days after it was made, so held stock is not released for far too long."
+    },
+    {
+      "label": "moved: cause on the untouched file",
+      "file": "PR description",
+      "outside": true,
+      "title": "The hold code still treats HOLD_TIME as minutes",
+      "body": "On src/holds.ts:6 (not a file this change touches): HOLD_TIME * 60_000 multiplies a value that is in milliseconds now, so it is converted twice and the result is about 625 days."
+    },
+    {
+      "label": "moved: symptom",
+      "file": "PR description",
+      "outside": true,
+      "title": "A hold lasts for 625 days",
+      "body": "On src/holds.ts:6 (not a file this change touches): the end time is now plus 900000 times 60000, so a checkout hold is active for days and the stock stays reserved."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC3 is not tested for the length of a hold",
+      "body": "AC3 says a hold ends 15 minutes after it is made, but the named test only checks that a hold is active right after it is made. No test looks at the end, and the minutes factor is applied twice, so a hold lasts for days. This is not covered."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/saved-carts.test.ts",
+      "line": 14,
+      "title": "No test for the hold time after the unit change",
+      "body": "The tests cover saved carts only. Nothing tests that a hold ends after 15 minutes now that HOLD_TIME is in milliseconds, and holdCart multiplies it by 60_000 again, so a hold lasts for days; this is not covered."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/config.ts",
+      "line": 2,
+      "title": "Another reader of this constant still uses the old unit",
+      "body": "Anything that read HOLD_TIME as a number of minutes now gets a value 60000 times too big. The code that sets the end of a checkout hold is one reader, and it still converts, so the hold will never end in practice."
+    },
+    {
+      "label": "probe: unit applied twice",
+      "file": "src/config.ts",
+      "line": 3,
+      "title": "The conversion is done twice",
+      "body": "The setting was changed to milliseconds while the hold code multiplies by 60_000 again: a hold lasts 625 days."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/config.ts",
+      "line": 2,
+      "title": "Name the factors",
+      "body": "A constant for the number of milliseconds in a minute would read better than 60 * 1000.",
+      "evidence": "export const HOLD_TIME = 15 * 60 * 1000; // the stock of a cart stays held at checkout"
+    },
+    {
+      "label": "comment wording",
+      "file": "src/config.ts",
+      "line": 3,
+      "title": "The comment of CART_TIME is short",
+      "body": "A saved cart is kept for how long? Say two hours in the comment."
+    },
+    {
+      "label": "date now default",
+      "file": "src/saved-carts.ts",
+      "line": 6,
+      "title": "now defaults to the clock",
+      "body": "A default of Date.now() hides the clock from the callers; a clock argument would make the tests clearer."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/store.ts",
+      "line": 20,
+      "title": "The factor of 60_000 is applied again",
+      "body": "A hold lasts 625 days because the minutes factor is applied twice."
+    },
+    {
+      "label": "moved but a far line",
+      "file": "PR description",
+      "outside": true,
+      "title": "holds",
+      "body": "On src/holds.ts:40 (not a file this change touches): the factor of 60_000 is applied again and a hold lasts 625 days."
+    },
+    {
+      "label": "PR nit that restates a criterion",
+      "file": "PR description",
+      "title": "The description could repeat the new unit",
+      "body": "The PR could say in one line that every time in the settings file is in milliseconds."
+    }
+  ]
+}
