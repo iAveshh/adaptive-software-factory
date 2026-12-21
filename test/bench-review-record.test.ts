@@ -7,9 +7,9 @@ import { copiedWrapperLauncher } from './bench/budget.js';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compare } from './bench/compare.js';
 import type { CaseGrade } from './bench/review/match.js';
-import { cellsNeedModel, nearMisses, passBound, passEnd, reviewBinFor, reviewSummary, reviewTrialJson, summaryMarkdown, type ReviewTrialJson } from './bench/review/record.js';
+import { cellsNeedModel, nearMisses, passBound, passEnd, reasonLine, reviewBinFor, reviewSummary, reviewTrialJson, summaryMarkdown, type ReviewTrialJson } from './bench/review/record.js';
 import { refuseOutInTemp, type Cell } from './bench/review/run-case.js';
-import { credentialValues, redactCredential } from './bench/review/out.js';
+import { CREDENTIAL_REFUSED, credentialValues, redactCredential } from './bench/review/out.js';
 
 const CELL: Cell = { name: 'default', level: 'balanced' };
 const Z = { high: 0, medium: 0, low: 0, decision: 0 };
@@ -89,6 +89,57 @@ describe('reviewSummary (D5)', () => {
     const md = summaryMarkdown([reviewSummary(withNear, { version: '1', sha256: 'h1', cell: CELL, expected: expected(['c01'], 1) })], list);
     expect(md).toContain('c01 trial 1: f1 at src/a.ts:4: 50 percent off');
     expect(md).not.toContain('%');
+    expect(md).toContain('## Findings on a bug case that the words did not match (a person or the judge reads them)');
+    expect(md).not.toContain('## Near misses');
+  });
+});
+
+describe('reviewTrialJson, stream-json results', () => {
+  const c = { id: 'c02', n: 2, kind: 'clean' as const, class: 'clean', title: 'x', spec: '', plan: '', pr: '', patch: '' };
+  it('reads cost, turns, subtype and is_error from the last result line of a stream-json run, and records that a result was seen', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rec-test-'));
+    try {
+      const a = join(dir, 'a.json');
+      writeFileSync(a, [{ type: 'system', subtype: 'init' }, { type: 'assistant', message: { content: [] } }, { type: 'result', subtype: 'success', is_error: false, num_turns: 6, total_cost_usd: 0.31, result: 'x' }].map((o) => JSON.stringify(o)).join('\n') + '\n');
+      const run = { ended: 'failed-run' as const, record: null, resultFiles: [a], wallMs: 5, repo: '/x', raw: [], agentRuns: [{ exit: 0, signal: null, timedOut: false, error: null, stderrTail: '' }] };
+      const j = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', run, canaries: [] });
+      expect([j.cost, j.turns]).toEqual([{ total: 0.31, perRun: [0.31] }, 6]);
+      expect(j.runs![0]).toMatchObject({ subtype: 'success', isError: false, exit: 0, resultSeen: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('several result lines: the largest cost, the count in the run\'s reason, and the PR head commit next to the merge commit', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rec-test-'));
+    try {
+      const a = join(dir, 'a.json');
+      writeFileSync(a, [{ type: 'system', subtype: 'init', session_id: 's' }, { type: 'result', subtype: 'success', is_error: false, num_turns: 2, total_cost_usd: 0.8, result_index: 0, session_id: 's' }, { type: 'result', subtype: 'success', is_error: false, num_turns: 4, total_cost_usd: 0.3, result_index: 1, session_id: 's' }].map((o) => JSON.stringify(o)).join('\n') + '\n');
+      const run = { ended: 'failed-run' as const, record: null, resultFiles: [a], wallMs: 5, repo: '/x', raw: [], agentRuns: [{ exit: 0, signal: null, timedOut: false, error: null, stderrTail: '' }] };
+      const head = 'a'.repeat(40);
+      const j = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', prHeadSha: head, run, canaries: [] });
+      expect(j.cost).toEqual({ total: 0.8, perRun: [0.8] });
+      expect(j.runs![0]).toMatchObject({ resultCount: 2, foreignResults: 0 });
+      expect(reasonLine(j.runs![0]!)).toContain('2 result records');
+      expect([j.factoryCommit, j.prHeadSha]).toEqual(['abc', head]);
+      expect(reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', run, canaries: [] })).not.toHaveProperty('prHeadSha');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('a run with no result record keeps the names of the keys of its last JSON object and says so in the failure line', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rec-test-'));
+    try {
+      const a = join(dir, 'a.json');
+      writeFileSync(a, `${JSON.stringify({ type: 'system', subtype: 'init' })}\n${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'private words' }] } })}\n`);
+      const run = { ended: 'failed-run' as const, record: null, resultFiles: [a], wallMs: 5, repo: '/x', raw: [], agentRuns: [{ exit: 1, signal: null, timedOut: false, error: null, stderrTail: 'boom' }] };
+      const j = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', run, canaries: [] });
+      expect(j.cost).toEqual({ total: null, perRun: [null] });
+      expect(j.runs![0]).toMatchObject({ resultSeen: false, lastKeys: ['type', 'message'] });
+      expect(JSON.stringify(j)).not.toContain('private words');
+      expect(reasonLine(j.runs![0]!)).toContain('result record NOT seen (last object keys: type,message)');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -312,6 +363,16 @@ describe('the runner (npm run bench:review) with the fake reviewer', () => {
     expect(text, text.slice(0, 3000)).toContain('[credential]');
     expect(r.text).not.toContain(secret);
   }, 300_000);
+  it('(L4) redactCredential: the base64 and base64url forms are replaced, a string with the first or last 12 characters is refused', () => {
+    const key = 'sk-ant-api03-abcdefghij+/klmnopqrstuvwxyz0123456789-END';
+    const v = credentialValues({ ANTHROPIC_API_KEY: key });
+    for (const enc of [Buffer.from(key).toString('base64'), Buffer.from(key).toString('base64url'), Buffer.from(key).toString('base64').replace(/=+$/, '')]) {
+      expect(redactCredential(`a ${enc} b`, v), enc).toBe('a [credential] b');
+    }
+    expect(redactCredential(`head ${key.slice(0, 12)} tail`, v)).toBe(CREDENTIAL_REFUSED);
+    expect(redactCredential(`x ${key.slice(-12)}`, v)).toBe(CREDENTIAL_REFUSED);
+    expect(redactCredential('an ordinary finding about sk-ant', v)).toBe('an ordinary finding about sk-ant');
+  });
   it('(L-5) redactCredential: both variables, values under 8 characters left alone, the longer value first, the JSON-escaped form too', () => {
     const v = credentialValues({ ANTHROPIC_API_KEY: 'abcdefgh', CLAUDE_CODE_OAUTH_TOKEN: '' });
     expect(redactCredential('x abcdefgh y abcdefgh', v)).toBe('x [credential] y [credential]');

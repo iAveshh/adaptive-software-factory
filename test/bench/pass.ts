@@ -1,6 +1,6 @@
 // The loop of a pass: trials in order, each with its share of the money left, and a stop of the whole pass when the
 // ceiling is reached. Kept apart from run.bench.ts so that it can be tested without a model or a pipeline.
-import { share, spentSoFar } from './budget.js';
+import { costUnknown, share, spentSoFar } from './budget.js';
 import type { TrialEnd } from './trial.js';
 
 export interface PassTrial {
@@ -17,7 +17,7 @@ export interface PassResult {
   /** Trials that were never started because the pass was stopped. */
   notRun: { id: string; trial: number }[];
   spentUsd: number;
-  stoppedBy: 'ceiling' | 'time' | null;
+  stoppedBy: 'ceiling' | 'time' | 'cost-unknown' | null;
   /** True when a trial was not run or ended at the ceiling: no number of this pass is a result. */
   incomplete: boolean;
 }
@@ -42,6 +42,7 @@ export function runPass(o: {
   // The index of the first trial that was not started, when the pass was stopped.
   let stoppedAt = -1;
   let timeStop = false;
+  let costStop = false;
   for (let i = 0; i < all.length; i++) {
     const { id, trial } = all[i]!;
     if (o.stop?.() === true) { stoppedAt = i; timeStop = true; break; }
@@ -52,8 +53,12 @@ export function runPass(o: {
     spent += spentSoFar(r.resultFiles, s);
     // The wrapper refused to start an agent: the money is gone for the rest of the pass too.
     if (r.ended === 'ceiling') { stoppedAt = i + 1; break; }
+    // A run whose cost is unknown (no result record, no number): what it spent is not known, and the wrapper's cap of 1 USD is
+    // not a proof (the real binary checks its budget between turns and a killed run prints no result), so the pass stops here
+    // instead of going on with a guess. The share was still counted above.
+    if (r.resultFiles.some(costUnknown)) { stoppedAt = i + 1; costStop = true; break; }
   }
   const notRun = stoppedAt >= 0 ? all.slice(stoppedAt) : [];
   const atCeiling = done.some((d) => d.ended === 'ceiling');
-  return { done, notRun, spentUsd: spent, stoppedBy: timeStop ? 'time' : notRun.length > 0 || atCeiling ? 'ceiling' : null, incomplete: notRun.length > 0 || atCeiling };
+  return { done, notRun, spentUsd: spent, stoppedBy: timeStop ? 'time' : costStop ? 'cost-unknown' : notRun.length > 0 || atCeiling ? 'ceiling' : null, incomplete: notRun.length > 0 || atCeiling || costStop };
 }

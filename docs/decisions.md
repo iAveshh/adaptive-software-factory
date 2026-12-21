@@ -216,3 +216,11 @@ Design `docs/superpowers/specs/2026-12-21-ai-reviewer-round3-design.md`, plan `d
 25. The cases are tier `low` with no app.
 
 Round 2's decision 5 (level by tier dropped) is replaced by C above.
+
+## 2026-12-21: first real figures of the known-bug set; the builder dispute is not built now
+
+Claude decided this on 2026-12-21 under the owner's "you decide". Figures: `acceptance/review-bench-results.md`.
+
+- **The builder disputing a high or medium finding is not built now.** The first full pass (API key, `claude-sonnet-5-5`, `balanced`, 75 runs) showed no false alarm to dispute: 0 high and 0 medium on 15 clean runs, and the judge found 0 "not" among 109 findings. A person's `/dismiss` already closes a wrong finding. A dispute would give the builder agent more rights. Revisit when a harder set or real trial runs show false alarms. Cost if wrong: a wrong high or medium waits for a person's `/dismiss`, and until then the change is held; if false alarms are common on real changes, that wait repeats on each of them.
+- **Only confirmed figures count.** Keyword grading ran well below the judged figure (14 of 20 against 20 of 20). Cost if wrong: none for the product; a figure quoted by words would understate the reviewer.
+- **Next for the set:** harder cases (multi-file, subtle, larger diffs), a pass for each level and with second look on, and the licence pass. Cost if wrong: until then the set cannot tell levels or models apart (a ceiling).

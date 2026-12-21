@@ -5,6 +5,11 @@
 // Output and the exit status of the command pass through; a timeout writes `bench: timeout` on stderr and exits 124.
 import { spawn } from 'node:child_process';
 
+// sudo's `use_pty` would give the agent a terminal on stdout; the runner's stdout is a pipe or a file, never a terminal. Refuse otherwise.
+if (process.stdout.isTTY) {
+  process.stderr.write('bench: stdout is a terminal; the agent must not run with one\n');
+  process.exit(1);
+}
 const [ms, command, ...args] = process.argv.slice(2);
 const child = spawn(command, args, { stdio: ['ignore', 'inherit', 'inherit'], detached: true });
 const killGroup = (sig) => {

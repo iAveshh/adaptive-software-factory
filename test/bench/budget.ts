@@ -22,20 +22,99 @@ export function share(ceilingUsd: number, spentUsd: number, runsLeft: number): n
 }
 
 /**
- * The summed `total_cost_usd` of the runs' result JSON files. A result with no readable cost (a missing or broken
- * file, no number) counts as the run's whole share: `wholeShareUsd`, by default the largest share there is.
+ * What is read of one agent run's stdout. `seen`: a `result` record was found. `keys`: the names of the keys of the last JSON object of the output (a diagnostic when `seen` is false).
+ * `resultCount`: how many `result` records of this run were read (a run can print more than one); `foreignResults`: how many more
+ * had a `session_id` other than the init line's and were ignored.
+ */
+export interface RunResult { seen: boolean; cost: number | null; turns: number | null; subtype: string | null; isError: boolean | null; keys: string[] | null; resultCount: number; foreignResults: number }
+
+const MAX_SCAN_CHARS = 8 * 1024 * 1024;
+const MAX_KEYS = 40;
+const KEY_NAME = /^[A-Za-z0-9_]{1,40}$/;
+const SUBTYPE_NAME = /^[a-z_]{1,40}$/;
+const asObject = (text: string): Record<string, unknown> | null => {
+  try {
+    const v: unknown = JSON.parse(text);
+    return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+};
+const finiteCost = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+
+/**
+ * The outcome of one agent run from its stdout. `--output-format json` prints ONE object; `stream-json` (what the factory's
+ * local runs use: `--output-format stream-json --verbose`) prints one JSON object per line. A reader that parses the whole text
+ * as one JSON value reads the first form only (the bug the first paid pilot showed: cost null, turns 0). A run can print more than
+ * one `"type":"result"` line (the real record then has `result_index` and `model_usage_since_last_result`): every one is read,
+ * the cost is the LARGEST `total_cost_usd` of them (a lower later number can never hide a higher one), and turns, subtype and
+ * is_error are the last one's. When the stream has an init line with a `session_id`, a result line with another `session_id` is
+ * ignored and counted in `foreignResults`. Only the numbers, the `subtype` enum, `is_error` and the key NAMES (a name that is
+ * not 1 to 40 letters, digits or underscores is dropped; at most 40) are returned, never the run's text.
+ */
+export function readRunResult(text: string): RunResult {
+  const none: RunResult = { seen: false, cost: null, turns: null, subtype: null, isError: null, keys: null, resultCount: 0, foreignResults: 0 };
+  const whole = asObject(text.trim());
+  let last: Record<string, unknown> | null = whole;
+  const results: Record<string, unknown>[] = whole !== null && (whole['type'] === 'result' || 'total_cost_usd' in whole) ? [whole] : [];
+  let foreign = 0;
+  if (whole === null) {
+    const tail = text.length > MAX_SCAN_CHARS ? text.slice(text.length - MAX_SCAN_CHARS) : text;
+    const lines = tail.split('\n');
+    if (tail !== text) lines.shift(); // the first line may be cut
+    let session: string | null = null;
+    const found: Record<string, unknown>[] = [];
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (line === '') continue;
+      const o = asObject(line);
+      if (o === null) continue;
+      last = o;
+      if (session === null && o['type'] === 'system' && o['subtype'] === 'init' && typeof o['session_id'] === 'string' && o['session_id'] !== '') session = o['session_id'];
+      if (o['type'] === 'result') found.push(o);
+    }
+    for (const o of found) {
+      if (session !== null && typeof o['session_id'] === 'string' && o['session_id'] !== session) foreign++;
+      else results.push(o);
+    }
+  }
+  const keys = last === null ? null : Object.keys(last).filter((k) => KEY_NAME.test(k)).slice(0, MAX_KEYS);
+  const result = results.length === 0 ? null : results[results.length - 1]!;
+  if (result === null) return { ...none, keys, foreignResults: foreign };
+  const costs = results.map((r) => finiteCost(r['total_cost_usd'])).filter((c): c is number => c !== null);
+  const turns = result['num_turns'];
+  return {
+    seen: true,
+    cost: costs.length === 0 ? null : Math.max(...costs),
+    turns: typeof turns === 'number' && Number.isFinite(turns) && turns >= 0 ? turns : null,
+    subtype: typeof result['subtype'] === 'string' && SUBTYPE_NAME.test(result['subtype']) ? result['subtype'] : null,
+    isError: typeof result['is_error'] === 'boolean' ? result['is_error'] : null,
+    keys,
+    resultCount: results.length,
+    foreignResults: foreign,
+  };
+}
+
+const costOf = (file: string): number | null => {
+  try {
+    return readRunResult(readFileSync(file, 'utf8')).cost;
+  } catch {
+    return null;
+  }
+};
+
+/** True when a run's result file holds no readable cost (a missing or broken file, no result record, no number). */
+export const costUnknown = (file: string): boolean => costOf(file) === null;
+
+/**
+ * The summed `total_cost_usd` of the runs' result files (one JSON object, or stream-json lines). A result with no readable
+ * cost counts as the run's whole share: `wholeShareUsd`, by default the largest share there is. The pass loop (pass.ts) does
+ * not rely on that alone: it stops at the first run with an unknown cost, because the share is a ceiling the real binary only
+ * checks between turns (an overshoot is possible) and a run that printed no result may have spent anything.
  */
 export function spentSoFar(resultFiles: string[], wholeShareUsd: number = MAX_SHARE_USD): number {
   let sum = 0;
-  for (const f of resultFiles) {
-    let cost: unknown;
-    try {
-      cost = (JSON.parse(readFileSync(f, 'utf8')) as { total_cost_usd?: unknown }).total_cost_usd;
-    } catch {
-      cost = undefined;
-    }
-    sum += typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : wholeShareUsd;
-  }
+  for (const f of resultFiles) sum += costOf(f) ?? wholeShareUsd;
   return sum;
 }
 

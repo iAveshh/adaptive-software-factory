@@ -2,13 +2,13 @@
 // the result files, the workflow file. Tests marked "(root only ...)" run when this process is root and the account
 // `ubuntu` (or REVIEW_BENCH_TEST_AGENT_USER) exists; otherwise their title says they did not run and they pass without a check.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { checkRealClaude, dryCheck, establishIsolation, nodeFor, reviewBinFor } from './bench/review/guard.js';
-import { agentAccount, agentSpawn, flagJsonText, handOver, isolationText, openForAgent, probePaths, runProbe, SAME_USER_NOTE, takeBack } from './bench/review/isolation.js';
+import { agentAccount, agentSpawn, flagJsonText, handOver, isolationText, openForAgent, ptraceScope, probePaths, runProbe, SAME_USER_NOTE, takeBack } from './bench/review/isolation.js';
 import { reviewBinFor as reviewBinForViaRecord } from './bench/review/record.js';
 import { agentPath, keepResult, scrubRepo, trustedEnv } from './bench/review/run-case.js';
 
@@ -97,10 +97,13 @@ describe('the paid guard moved to guard.ts (L4)', () => {
     expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER }, real, o)).toThrow(/REVIEW_BENCH_AGENT_USER_DEDICATED=1/);
     expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER, REVIEW_BENCH_AGENT_USER_DEDICATED: '0' }, real, o)).toThrow(/REVIEW_BENCH_AGENT_USER_DEDICATED=1/);
     expect(establishIsolation({}, { kind: 'stub' }, o).dedicated).toBe(false);
-    // The dry check needs an account the runner can really switch to: as root any account will do; a runner that is
-    // not root and has no passwordless sudo is refused earlier (its own message), so this line is checked as root only.
-    if (process.getuid?.() === 0) expect(dryCheck({ REVIEW_BENCH_AGENT_USER: 'nobody' }, { binDir: binDir(), paths: [], control: '' }).join('\n')).toContain('a paid pass would be refused');
-    else expect(() => dryCheck({ REVIEW_BENCH_AGENT_USER: 'nobody' }, { binDir: binDir(), paths: [], control: '' })).toThrow(/sudo -n -u nobody|a paid pass would be refused/);
+    // The dry check reports instead of refusing: with an account it can switch to (root, or a runner with passwordless sudo,
+    // such as a hosted runner) it prints "a paid pass would be refused"; a runner that is not root and has no passwordless
+    // sudo is refused earlier by agentAccount (its own message). Either is right, so the test accepts exactly these two.
+    const dry = (): string => dryCheck({ REVIEW_BENCH_AGENT_USER: 'nobody' }, { binDir: binDir(), paths: [], control: '' }).join('\n');
+    let text: string;
+    try { text = dry(); } catch (e) { text = (e as Error).message; }
+    expect(text).toMatch(/a paid pass would be refused|sudo -n -u nobody/);
   });
   it('the same-user note and the files that carry it', () => {
     expect(SAME_USER_NOTE).toContain("keys were readable by the agent's account");
@@ -152,46 +155,52 @@ describe('the probe and the account (H4)', () => {
     const tool = (dir: string, name: string): string => { const f = join(dir, name); writeFileSync(f, '#!/bin/sh\n', { mode: 0o755 }); return f; };
     const set = fakeSet(false);
     const paths = probePaths(set, []);
+    // The probe also tries this process's own node. A pass starts the runner with the safe copy (ci.sh), but this test runs
+    // wherever its node lives (on a hosted runner: the tool cache under the world-writable /opt), so the safe case would
+    // fail there for a reason that has nothing to do with the probe. Its own safe copy stands in for it (`node: self`).
+    const self = join(mk('safe/self'), 'node');
+    copyFileSync(process.execPath, self);
+    chmodSync(self, 0o755);
     // Closed: root-owned, 755 all the way up (the sticky /tmp above does not let the account replace what root owns).
     const nodeDir = mk('safe/node');
     const node = tool(nodeDir, 'node');
     const cli = tool(mk('safe/lib'), 'claude');
-    const ok = runProbe(acct, { binDir: bin, paths, control, tools: [node, cli] });
+    const ok = runProbe(acct, { binDir: bin, paths, control, node: self, tools: [node, cli] });
     expect(ok, JSON.stringify(ok)).toMatchObject({ ok: true, writable: [] });
-    expect(ok.tools).toEqual(expect.arrayContaining([process.execPath, node, cli]));
+    expect(ok.tools).toEqual(expect.arrayContaining([self, node, cli]));
     // A writable parent of the node.
     chmodSync(nodeDir, 0o777);
-    const bad = runProbe(acct, { binDir: bin, paths, control, tools: [node, cli] });
+    const bad = runProbe(acct, { binDir: bin, paths, control, node: self, tools: [node, cli] });
     expect(bad.ok).toBe(false);
     expect(bad.writable).toEqual([nodeDir]);
     expect(bad.problem).toContain(`can write ${nodeDir}`);
     chmodSync(nodeDir, 0o755);
     // The tool file itself writable.
     chmodSync(cli, 0o666);
-    expect(runProbe(acct, { binDir: bin, paths, control, tools: [node, cli] }).writable).toEqual([cli]);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self, tools: [node, cli] }).writable).toEqual([cli]);
     chmodSync(cli, 0o755);
     // A link: the target's folder counts (the link path is resolved), and so does the folder the link is in.
     const elsewhere = mk('elsewhere');
     const target = tool(elsewhere, 'claude-real');
     const linkDir = mk('links');
     symlinkSync(target, join(linkDir, 'claude'));
-    expect(runProbe(acct, { binDir: bin, paths, control, tools: [join(linkDir, 'claude')] }).ok).toBe(true);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self, tools: [join(linkDir, 'claude')] }).ok).toBe(true);
     chmodSync(elsewhere, 0o777);
-    expect(runProbe(acct, { binDir: bin, paths, control, tools: [join(linkDir, 'claude')] }).writable).toEqual([elsewhere]);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self, tools: [join(linkDir, 'claude')] }).writable).toEqual([elsewhere]);
     chmodSync(elsewhere, 0o755);
     chmodSync(linkDir, 0o777);
-    expect(runProbe(acct, { binDir: bin, paths, control, tools: [join(linkDir, 'claude')] }).writable).toEqual([linkDir]);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self, tools: [join(linkDir, 'claude')] }).writable).toEqual([linkDir]);
     chmodSync(linkDir, 0o755);
     // A folder many levels up.
     chmodSync(base, 0o777);
-    expect(runProbe(acct, { binDir: bin, paths, control, tools: [node] }).writable).toEqual([base]);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self, tools: [node] }).writable).toEqual([base]);
     chmodSync(base, 0o755);
     // Without `tools` nothing is tried (the older callers).
-    expect(runProbe(acct, { binDir: bin, paths, control }).tools).toEqual([]);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self }).tools).toEqual([]);
     // The refusal of a pass: before any run, naming the path; the dry check says the same.
     chmodSync(nodeDir, 0o777);
-    expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER, BENCH_STUB: '1' }, { kind: 'stub' }, { binDir: bin, paths, control, tools: [node] })).toThrow(new RegExp(`no run started.*can write ${nodeDir.replace(/[/.]/g, '.')}`));
-    const dry = dryCheck({ REVIEW_BENCH_AGENT_USER: TEST_USER, REVIEW_BENCH_AGENT_USER_DEDICATED: '1' }, { binDir: bin, paths, control, tools: [node] }).join('\n');
+    expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER, BENCH_STUB: '1' }, { kind: 'stub' }, { binDir: bin, paths, control, tools: [node], node: self })).toThrow(new RegExp(`no run started.*can write ${nodeDir.replace(/[/.]/g, '.')}`));
+    const dry = dryCheck({ REVIEW_BENCH_AGENT_USER: TEST_USER, REVIEW_BENCH_AGENT_USER_DEDICATED: '1' }, { binDir: bin, paths, control, tools: [node], node: self }).join('\n');
     expect(dry).toMatch(new RegExp(`FAILED: .*can write ${nodeDir.replace(/[/.]/g, '.')}`));
   });
   rootIt('(M-A) in the sudo way the account changes into the working folder itself: a folder handed over to it (which a runner that is not root cannot enter) works, and so does one with a space', () => {
@@ -319,6 +328,9 @@ describe('the results kept for the ceiling (L1)', () => {
     const out = keepResult(file, kept);
     expect(JSON.parse(readFileSync(out, 'utf8'))).toEqual({ total_cost_usd: 0.42, num_turns: 7 });
     expect(readFileSync(out, 'utf8')).not.toMatch(/reviewer wrote|src\/a\.ts|session/);
+    // The run's stdout of a local run is stream-json: the last result line counts, the rest of the stream is not kept.
+    writeFileSync(file, [{ type: 'system', subtype: 'init' }, { type: 'assistant', message: { content: [{ type: 'text', text: 'secret text' }] } }, { type: 'result', subtype: 'success', is_error: false, num_turns: 4, total_cost_usd: 0.17, result: 'final words' }].map((o) => JSON.stringify(o)).join('\n') + '\n');
+    expect(readFileSync(keepResult(file, kept), 'utf8')).toBe(JSON.stringify({ total_cost_usd: 0.17, num_turns: 4 }));
     // An unreadable result keeps nothing, and the pass loop then counts the run's whole share (spentSoFar).
     writeFileSync(file, 'not json at all: the final text');
     expect(readFileSync(keepResult(file, kept), 'utf8')).toBe('{}');
@@ -374,12 +386,28 @@ describe('the repository after the agent ran (H4)', () => {
 
 // ---- the workflow file ----
 const WF = resolve('.github/workflows/review-bench.yml');
-interface Step { id?: string; if?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }
+interface Step { id?: string; name?: string; if?: string; uses?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, string> }
 interface Job { if?: string; concurrency?: unknown; needs?: string; permissions?: unknown; 'timeout-minutes'?: number; steps: Step[]; env?: Record<string, string> }
 const wf = parse(readFileSync(WF, 'utf8')) as { on: Record<string, any>; permissions: Record<string, string>; concurrency: { group: string; 'cancel-in-progress': boolean }; jobs: Record<string, Job> };
 const allSteps = (): { job: string; step: Step }[] => Object.entries(wf.jobs).flatMap(([job, j]) => j.steps.map((step) => ({ job, step })));
 const SECRETS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'];
 const secretsIn = (v: unknown): string[] => SECRETS.filter((s) => JSON.stringify(v).includes(`secrets.${s}`));
+
+describe('review-bench CI hardening', () => {
+  const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
+  it('the world-writable find uses sudo -n, ptrace_scope is set to 2 only on CI, and the PR head SHA reaches the runner', () => {
+    expect(ci).not.toMatch(/\bsudo find /);
+    expect(ci).toContain('sudo -n find "$root"');
+    expect(ci).toMatch(/GITHUB_ACTIONS:-\}" = true \]; then\n\s+sudo -n sysctl -w kernel\.yama\.ptrace_scope=2/);
+    expect(ci).toContain('REVIEW_BENCH_HEAD_SHA');
+    for (const j of Object.values(wf.jobs)) expect(j.env?.['HEAD_SHA']).toBe('${{ github.event.pull_request.head.sha }}');
+  });
+  it('ISOLATION.txt names the ptrace_scope value, and run-group refuses a terminal', () => {
+    expect(ptraceScope('/nonexistent/x')).toBe('not readable');
+    expect(isolationText({ account: { name: 'a', mode: 'root' } as never, probe: { uid: 5, checked: [], tools: [], unreachable: [], pathDirs: [] } as never, ptrace: '2' })).toContain('kernel.yama.ptrace_scope: 2');
+    expect(readFileSync('test/bench/review/run-group.mjs', 'utf8')).toMatch(/if \(process\.stdout\.isTTY\)[\s\S]*process\.exit\(1\)/);
+  });
+});
 
 describe('.github/workflows/review-bench.yml', () => {
   it('starts only by hand or by one of two labels on a pull request of this repository', () => {
@@ -414,6 +442,35 @@ describe('.github/workflows/review-bench.yml', () => {
     expect(secretsIn(j['api-key'])).toEqual(['ANTHROPIC_API_KEY']);
     expect(secretsIn(j['licence'])).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
     expect(j['licence']!.if).toContain("inputs.credential == 'licence'");
+  });
+  it('every run step after the pass step uses the absolute shell (no PATH lookup of what the agent may have written to)', () => {
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      const at = j.steps.findIndex((s) => s.id === 'pass');
+      expect(at, name).toBeGreaterThan(-1);
+      const later = j.steps.slice(at + 1).filter((s) => s.run !== undefined);
+      expect(later.length, name).toBeGreaterThan(0);
+      for (const s of later) expect(s.shell, `${name}: ${s.run}`).toBe('/usr/bin/bash -e {0}');
+      // (L3) and every command in them is an absolute path, never looked up on PATH.
+      for (const s of later) expect(s.run, `${name}: ${s.run}`).not.toMatch(/(^|[;|&(]\s*|\$\(|\bthen\s+)(cat|tar|base64|wc|head|tail|grep|sed|awk|ls)\s/m);
+    }
+  });
+  it('every job prints the results folder into the log after the summary step and before the upload, with the size cap', () => {
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      const at = j.steps.findIndex((s) => s.name === 'results in the log');
+      const summary = j.steps.findIndex((s) => s.run?.includes('GITHUB_STEP_SUMMARY') && s.run.includes('summary.md'));
+      const upload = j.steps.findIndex((s) => s.uses?.startsWith('actions/upload-artifact'));
+      expect(at, name).toBe(summary + 1);
+      expect(at, name).toBeLessThan(upload);
+      const s = j.steps[at]!;
+      expect(s.if, name).toBe(j.steps[summary]!.if);
+      expect(s.shell, name).toBe('/usr/bin/bash -e {0}');
+      expect(s.run, name).toContain('echo "-----BEGIN BENCH-OUT TAR.GZ BASE64-----"; /usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/base64 -w 100; echo "-----END BENCH-OUT TAR.GZ BASE64-----"');
+      expect(s.run, name).toContain('3145728');
+      expect(s.run, name).toContain('set -o pipefail');
+      expect(s.run, name).toContain('[ -d "$RUNNER_TEMP/bench-out" ]');
+      // Every command is an absolute path, never looked up on PATH.
+      expect(s.run, name).not.toMatch(/(^|[;|&(]\s*|\$\()(cat|tar|base64|wc)\s/m);
+    }
   });
   it('a job whose secret is empty says "secret <name> is not set" and every later step is skipped', () => {
     for (const [name, j] of Object.entries(wf.jobs)) {
@@ -472,7 +529,7 @@ describe('.github/workflows/review-bench.yml', () => {
     const dir = tmp();
     mkdirSync(join(dir, 'src/harness'), { recursive: true });
     writeFileSync(join(dir, 'src/harness/claude-code.ts'), '// no version here\n');
-    const r = spawnSync('bash', [resolve('.github/review-bench/ci.sh'), 'setup'], { cwd: dir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
+    const r = spawnSync('bash', [resolve('.github/review-bench/ci.sh'), 'setup'], { cwd: dir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', BENCH_SWEEP_ROOT: dir } }); // setup sweeps the disk before it reads the version: a hosted runner's disk takes over a minute, so the sweep is pointed at the throwaway folder
     expect([r.status, r.stdout]).toEqual([1, expect.stringContaining('could not read CLAUDE_CODE_VERSION')]);
     const tools = tmp();
     mkdirSync(join(tools, 'node'));
@@ -497,10 +554,20 @@ describe('.github/workflows/review-bench.yml', () => {
       expect((stub as Record<string, unknown>)['continue-on-error'], name).toBeUndefined();
     }
   });
+  it('ci.sh setup and stubsetup both check that the tools folder and every folder above it are not writable by others, before copying anything', () => {
+    const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
+    expect(ci).toContain('TOOLS="${BENCH_TOOLS:-/usr/local/bench-tools}"');
+    for (const name of ['setup', 'stubsetup']) {
+      const part = ci.slice(ci.indexOf(`  ${name})`));
+      const body = part.slice(0, part.indexOf(';;'));
+      expect(body.indexOf('check_tools_path'), name).toBeGreaterThanOrEqual(0);
+      expect(body.indexOf('check_tools_path'), name).toBeLessThan(body.indexOf('install_node'));
+    }
+  });
   it('(M-A, M-C) ci.sh stubpass: the fake reviewer, c01, one trial, the dedicated account, the node copy, no credential, an own folder deleted afterwards, and a check of the result', () => {
     const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
     const stub = ci.slice(ci.indexOf('  stubpass)'), ci.indexOf('  pass)'));
-    for (const want of ['BENCH_STUB=1', 'REVIEW_BENCH_AGENT_USER="$AGENT_USER"', 'REVIEW_BENCH_AGENT_USER_DEDICATED=1', 'REVIEW_BENCH_CASES=c01', 'REVIEW_BENCH_TRIALS=1', 'unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN', "install -d -m 700 \"$out\"", "trap 'rm -rf \"$out\" \"$fake\"' EXIT", 'cases/c01/change.patch', 'summary.incomplete', 'trial.grade === null', 'the paid step is skipped']) expect(stub, want).toContain(want);
+    for (const want of ['BENCH_STUB=1', 'REVIEW_BENCH_AGENT_USER="$AGENT_USER"', 'REVIEW_BENCH_AGENT_USER_DEDICATED=1', 'REVIEW_BENCH_CASES=c01', 'REVIEW_BENCH_TRIALS=1', 'unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN', "install -d -m 700 \"$out\"", "trap 'rm -rf \"$out\" \"$fake\"; final_account_sweep' EXIT", 'cases/c01/change.patch', 'summary.incomplete', 'trial.grade === null', 'the paid step is skipped']) expect(stub, want).toContain(want);
     expect(stub).not.toMatch(/REVIEW_BENCH_PAID=|REVIEW_BENCH_REAL_CLAUDE=/);
     // The pass and the probe run the safe node's vitest directly (not npm), and the tools are copied into a root-owned folder.
     expect(ci).toContain('"$REVIEW_BENCH_NODE" node_modules/vitest/vitest.mjs run --config vitest.bench.config.ts test/bench/review/run.bench.ts');
@@ -553,7 +620,7 @@ describe('.github/workflows/ci.yml: the bench job (M-A)', () => {
     const account = readFileSync('.github/review-bench/ci.sh', 'utf8').match(/BENCH_AGENT_USER:-([a-z]+)\}/)![1]!;
     expect(runs.findIndex((r) => r === 'bash .github/review-bench/ci.sh stubsetup')).toBeGreaterThan(-1);
     const rootStep = runs.findIndex((r) => r.includes('sudo -E env "PATH=$PATH"'));
-    expect(runs[rootStep]).toContain(`REVIEW_BENCH_TEST_AGENT_USER=${account} npx vitest run test/bench-review-guard.test.ts test/bench-review-run.test.ts`);
+    expect(runs[rootStep]).toContain(`REVIEW_BENCH_TEST_AGENT_USER=${account} npx vitest run test/bench-review-guard.test.ts test/bench-review-run.test.ts test/bench-review-path.test.ts`);
     expect(runs[rootStep]).toContain('sudo chown -R'); // root's files in the checkout go back to the runner
     expect(runs.indexOf('bash .github/review-bench/ci.sh stubsetup')).toBeLessThan(rootStep);
     expect(runs.indexOf('bash .github/review-bench/ci.sh stubpass')).toBeGreaterThan(rootStep);

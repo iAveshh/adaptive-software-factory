@@ -45,5 +45,13 @@ if (secondLook) {
 
 // `stderr`: text written on stderr (an auth error, say); `subtype` and `isError` override the result's fields.
 if (typeof spec.stderr === 'string') process.stderr.write(spec.stderr);
-process.stdout.write(`${JSON.stringify({ type: 'result', subtype: spec.subtype ?? 'success', is_error: spec.isError ?? false, total_cost_usd: typeof spec.cost === 'number' ? spec.cost : 0.01, num_turns: 1, result: 'done' })}\n`);
+// As the real CLI does for `--output-format stream-json --verbose` (the factory's local runs): one JSON object per line, an
+// init line and an assistant line before the result line. `--output-format json` prints the result object alone.
+// `noResult` leaves the result line out (a run that was killed, or a stream that ends early).
+const streamed = args.includes('stream-json');
+if (streamed) {
+  process.stdout.write(`${JSON.stringify({ type: 'system', subtype: 'init', session_id: 'fake', tools: [], model: 'fake' })}\n`);
+  process.stdout.write(`${JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'working' }] }, session_id: 'fake' })}\n`);
+}
+if (spec.noResult !== true) process.stdout.write(`${JSON.stringify({ type: 'result', subtype: spec.subtype ?? 'success', is_error: spec.isError ?? false, total_cost_usd: typeof spec.cost === 'number' ? spec.cost : 0.01, num_turns: 1, result: 'done' })}\n`);
 process.exit(typeof spec.exit === 'number' ? spec.exit : 0);
