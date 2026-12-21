@@ -1385,6 +1385,38 @@ exit \${SL_EXIT:-0} ;; esac
       expect(args).toContain('Review level: max.');
     }, 60_000);
 
+    // levelByTier (C4): the change's tier is medium (the branch's meta.json).
+    const LEVELS = '  levels:\n    max:\n      model: m-max\n    balanced:\n      model: m-bal\n';
+    const TIER_YAML = (y: string): string => `${AI_YAML(y)}  levelByTier:\n    medium: max\n${LEVELS}`;
+    it('ai-review: levelByTier names the level of the change\'s tier, for the model and the prompt', async () => {
+      const s = scenario('ai-tier-level', REVIEWER, { yaml: TIER_YAML });
+      await verifiedBranch(s);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toMatch(/--model\nm-max/);
+      expect(args).toContain('Review level: max.');
+    }, 60_000);
+    it('ai-review: without levelByTier the model is the default level\'s and the prompt names no level max', async () => {
+      const s = scenario('ai-tier-off', REVIEWER, { yaml: (y) => `${AI_YAML(y)}${LEVELS}` });
+      await verifiedBranch(s);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toMatch(/--model\nm-bal/);
+      expect(args).not.toContain('Review level: max.');
+    }, 60_000);
+    it('ai-review, second look on: the second run takes the tier\'s level model too', async () => {
+      const s = scenario('ai-tier-second', SECOND_LOCAL + REVIEWER, { yaml: (y) => `${TIER_YAML(y)}  secondLook:\n    enabled: true\n` });
+      await verifiedBranch(s);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      // The args file holds the last run: the second look's.
+      expect(args).toContain('Run the factory-second-look skill for change issue-1.');
+      expect(args).toMatch(/--model\nm-max/);
+    }, 60_000);
+
     it('readSecondLook gives the verdicts list of a regular file only; restoreReviewOutputs puts the reviewer\'s outputs back', async () => {
       const { readSecondLook, snapshotReviewOutputs, restoreReviewOutputs } = await import('../src/local/run-steps.js');
       const wt = mkdtempSync(join(root, 'sl-unit-'));

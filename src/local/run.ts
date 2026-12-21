@@ -891,13 +891,13 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     // 9. The agent.
     // The reviewer's model as CI orders it: the level's model (else aiReview.model), then localModel, then the agent entry's.
     const entryModel = config.agents.find((a) => a.harness === adapter.id)?.model;
-    const model = o.model ?? (reviewing ? levelModel(config.aiReview, reviewLevel(config.aiReview)) : undefined) ?? config.localModel ?? entryModel;
-    const secondModel = o.model ?? (reviewing ? levelModel(config.aiReview, secondLookLevel(config.aiReview)) : undefined) ?? config.localModel ?? entryModel;
+    const model = o.model ?? (reviewing ? levelModel(config.aiReview, reviewLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
+    const secondModel = o.model ?? (reviewing ? levelModel(config.aiReview, secondLookLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
     const prefixes = stackCommandPrefixes(config);
     const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, ...(command === null ? {} : { command: command.kind }) });
     // The reviewer's command comes from the same builder as CI's (harness-args), never from the builder's allowance.
     const buildCommand = (p: string, second = false): ReturnType<typeof adapter.headless> => reviewing
-      ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(second ? { secondLook: true } : {}), ...(second ? (secondModel === undefined ? {} : { model: secondModel }) : (model === undefined ? {} : { model })) })
+      ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, tier: st.tier, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(second ? { secondLook: true } : {}), ...(second ? (secondModel === undefined ? {} : { model: secondModel }) : (model === undefined ? {} : { model })) })
       : adapter.headless(p, {
         cwd: path, local: true, advisorEnabled: config.advisor.enabled && adapter.advisor === 'native',
         allowedBashPrefixes: prefixes, allowedShellPrefixes: prefixes, ...(model === undefined ? {} : { model }),
@@ -990,7 +990,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         const facts = reviewFactsText({
           e2e, appStarted: startFinding === null, previous: readReviewRecord(evidence.folder.root), spec: readSpecText(evidence.folder.root),
           integrity: integrityCounts(testIntegrity(reviewPatch !== null && Buffer.byteLength(reviewPatch) < READ_MAX ? reviewPatch : null)),
-          level: reviewLevel(config.aiReview),
+          level: reviewLevel(config.aiReview, st.tier),
         });
         if (facts !== '') h = buildCommand(`${prompt} ${facts}`);
       }
