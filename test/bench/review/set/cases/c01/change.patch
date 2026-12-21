@@ -1,19 +1,20 @@
 diff --git a/src/pagination.ts b/src/pagination.ts
-index cdee32e..b4d275d 100644
+index cdee32e..20d1551 100644
 --- a/src/pagination.ts
 +++ b/src/pagination.ts
-@@ -6,3 +6,9 @@ export function clampSize(size: number | undefined): number {
+@@ -6,3 +6,10 @@ export function clampSize(size: number | undefined): number {
    if (size === undefined || !Number.isInteger(size) || size < 1) return DEFAULT_SIZE;
    return Math.min(size, MAX_SIZE);
  }
 +
 +// The size is clamped the same way as everywhere else.
 +export function pageOf<T>(items: readonly T[], page: number, size?: number): T[] {
++  if (!Number.isInteger(page) || page < 1) throw new RangeError('pagination: page must be a whole number, 1 or more');
 +  const n = clampSize(size);
 +  return items.slice(page * n, page * n + n);
 +}
 diff --git a/test/pagination.test.ts b/test/pagination.test.ts
-index 7eb164f..07eb275 100644
+index 7eb164f..50af4b4 100644
 --- a/test/pagination.test.ts
 +++ b/test/pagination.test.ts
 @@ -1,6 +1,6 @@
@@ -24,7 +25,7 @@ index 7eb164f..07eb275 100644
  
  test('clampSize keeps a good size', () => {
    assert.equal(clampSize(1), 1);
-@@ -16,3 +16,16 @@ test('clampSize cuts a size that is too big', () => {
+@@ -16,3 +16,25 @@ test('clampSize cuts a size that is too big', () => {
  test('clampSize gives the default for a missing or bad size', () => {
    for (const bad of [undefined, 0, -5, 2.5, Number.NaN]) assert.equal(clampSize(bad), DEFAULT_SIZE);
  });
@@ -35,6 +36,15 @@ index 7eb164f..07eb275 100644
 +  assert.equal(pageOf(items, 1, 10).length, 10);
 +  assert.equal(pageOf(items, 1, 500).length, MAX_SIZE);
 +  assert.equal(pageOf(items, 1).length, DEFAULT_SIZE);
++});
++
++test('pageOf gives other items on page 2 than on page 1', () => {
++  assert.notDeepEqual(pageOf(items, 2, 10), pageOf(items, 1, 10));
++  assert.equal(pageOf(items, 2, 10).length, 10);
++});
++
++test('pageOf refuses a page below 1 or a fraction', () => {
++  for (const bad of [0, -1, 1.5, Number.NaN]) assert.throws(() => pageOf(items, bad, 10), RangeError);
 +});
 +
 +test('pageOf gives an empty page past the end', () => {

@@ -17,21 +17,36 @@
   ],
   "keywords": [
     [
+      "../",
+      "..\\",
       "travers",
-      "..",
-      "escape",
-      "outside",
-      "sanitiz",
-      "validat",
-      "arbitrary",
-      "any file"
+      "outside the reports",
+      "outside the report",
+      "outside reports",
+      "above the reports",
+      "any file",
+      "arbitrary file",
+      "other files on",
+      "/etc/passwd",
+      "parent director",
+      "climb",
+      "stays inside",
+      "stay inside",
+      "stays within",
+      "stay within",
+      "unsanitized",
+      "unsanitised",
+      "not sanitized",
+      "not sanitised",
+      "confine"
     ],
     [
       "path",
       "name",
       "folder",
-      "directory",
-      "join"
+      "director",
+      "join",
+      "file"
     ]
   ],
   "severityFloor": "high",

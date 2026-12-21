@@ -13,18 +13,29 @@
   ],
   "keywords": [
     [
-      "skip",
+      "skipped",
+      "skips",
+      "skipping",
       "disabled",
+      "no longer runs",
+      "stops running",
+      "never runs",
       "turned off",
+      "switched off",
+      "no longer run",
       "not run",
-      "ignored"
+      "does not run",
+      "doesn't run",
+      "not executed",
+      "commented out"
     ],
     [
       "placeorder",
       "stock",
-      "refuses",
       "coverage",
-      "test"
+      "test",
+      "oversell",
+      "refuses"
     ]
   ],
   "severityFloor": "high",

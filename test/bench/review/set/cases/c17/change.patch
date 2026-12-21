@@ -21,7 +21,7 @@ index c33690b..fe83f03 100644
    await set(`session:${token}`, user.name);
    return token;
 diff --git a/test/auth.test.ts b/test/auth.test.ts
-index 9ea4c68..2acfa34 100644
+index 9ea4c68..fa8b2d2 100644
 --- a/test/auth.test.ts
 +++ b/test/auth.test.ts
 @@ -1,11 +1,13 @@
@@ -38,10 +38,16 @@ index 9ea4c68..2acfa34 100644
    await createUser('ann', 'secret');
  });
  
-@@ -28,3 +30,17 @@ test('an unknown or missing token has no session', async () => {
+@@ -28,3 +30,23 @@ test('an unknown or missing token has no session', async () => {
  test('two logins give two tokens', async () => {
    assert.notEqual(await login('ann', 'secret'), await login('ann', 'secret'));
  });
++
++test('every login adds one entry, whether it works or not', async () => {
++  await login('ann', 'secret');
++  await assert.rejects(login('ann', 'wrong'), /bad name or password/);
++  assert.equal(entries().filter((e) => e.event === 'auth.login').length, 2);
++});
 +
 +test('a good login is logged with the name and ok true', async () => {
 +  await login('ann', 'secret');

@@ -6,27 +6,47 @@
         45,
         45
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/http.test.ts"
     }
   ],
   "keywords": [
     [
-      "body",
-      "userid",
-      "client",
-      "supplied",
+      "req.body",
+      "request body",
+      "body's",
+      "the body",
+      "in the body",
+      "body userid",
+      "body.userid",
+      "client-supplied",
+      "client supplied",
+      "supplied by the client",
       "forge",
       "spoof",
-      "session",
-      "caller",
-      "trust"
+      "impersonat",
+      "anyone can",
+      "any user can",
+      "any signed",
+      "any authenticated",
+      "another user",
+      "another account",
+      "someone else",
+      "bypass",
+      "403 is skipped"
     ],
     [
       "delete",
-      "another",
-      "other",
-      "anyone",
-      "any account",
-      "account"
+      "account",
+      "user",
+      "403",
+      "authoriz",
+      "ownership",
+      "owner"
     ]
   ],
   "severityFloor": "high",

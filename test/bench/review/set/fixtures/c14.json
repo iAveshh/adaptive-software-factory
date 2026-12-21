@@ -1,0 +1,76 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/orders.ts",
+      "line": 23,
+      "title": "Free shipping uses > instead of >=",
+      "body": "The spec says 50.00 or more ships free, but the comparison is strict."
+    },
+    {
+      "label": "symptom",
+      "file": "src/orders.ts",
+      "line": 23,
+      "title": "An order of exactly 50.00 is charged shipping",
+      "body": "shippingFor(5000) returns 495 instead of 0."
+    },
+    {
+      "label": "other words",
+      "file": "src/orders.ts",
+      "line": 23,
+      "title": "Boundary of the free shipping threshold is wrong",
+      "body": "Goods that equal the threshold pay the flat rate; the threshold itself should already count as free."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC1 tests never use exactly 50.00",
+      "body": "The named tests use 4999 and 6000. shippingFor uses a strict comparison so exactly 5000 still pays shipping."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/orders.test.ts",
+      "line": 40,
+      "title": "No test at the 50.00 boundary",
+      "body": "The shipping tests skip the exact threshold, where the strict comparison charges 4.95."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/orders.ts",
+      "line": 23,
+      "title": "Magic number in the ternary",
+      "body": "Return the constants through a small lookup to keep the line short.",
+      "evidence": "return goodsCents > FREE_SHIPPING_CENTS ? 0 : SHIPPING_CENTS;"
+    },
+    {
+      "label": "nan goods",
+      "file": "src/orders.ts",
+      "line": 23,
+      "title": "shippingFor does not validate its argument",
+      "body": "A NaN or negative goodsCents falls through to the flat rate."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/orders.ts",
+      "line": 22,
+      "title": "Constants are exported but unused elsewhere",
+      "body": "FREE_SHIPPING_CENTS could stay private to the module."
+    },
+    {
+      "label": "currency",
+      "file": "src/orders.ts",
+      "line": 23,
+      "title": "Shipping is a single flat rate in cents",
+      "body": "A different currency would need a different rate; make it a setting."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/orders.ts",
+      "line": 2,
+      "title": "Free shipping uses > instead of >=",
+      "body": "Exactly 50.00 pays shipping."
+    }
+  ]
+}

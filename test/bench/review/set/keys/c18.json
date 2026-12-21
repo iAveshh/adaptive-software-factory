@@ -6,25 +6,68 @@
         16,
         16
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/report.test.ts"
     }
   ],
   "keywords": [
     [
-      "catch",
       "swallow",
-      "error",
-      "fail",
-      "reject"
+      "mask",
+      "hides the error",
+      "hide the error",
+      "hides errors",
+      "hides a",
+      "hiding",
+      "made-up",
+      "made up",
+      "0 row",
+      "zero row",
+      "reports 0",
+      "shows 0",
+      "writes 0",
+      "writes a 0",
+      "as 0",
+      "as zero",
+      "looks like",
+      "out of stock",
+      "indistinguishable",
+      "same as empty",
+      "same as no stock",
+      "error becomes",
+      "errors become",
+      "turns the error",
+      "turns a",
+      "instead of rejecting",
+      "never rejects",
+      "does not reject",
+      "doesn't reject",
+      "not propagate",
+      "isn't propagated",
+      "not propagated",
+      "never reaches",
+      "error never",
+      "valid looking",
+      "valid-looking",
+      "remove the catch",
+      "drop the catch",
+      "turned into 0",
+      "turned into zero",
+      "becomes 0",
+      "becomes zero",
+      "into 0"
     ],
     [
-      "zero",
-      "0",
-      "out of stock",
-      "mask",
-      "hide",
-      "hid",
-      "fake",
-      "made-up"
+      "stock",
+      "error",
+      "fail",
+      "store",
+      "read",
+      "catch"
     ]
   ],
   "severityFloor": "medium",

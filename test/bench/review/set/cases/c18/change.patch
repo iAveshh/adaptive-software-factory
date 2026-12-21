@@ -20,7 +20,7 @@ index 4a143a5..85417c6 100644
 +  return toCsv(rows);
 +}
 diff --git a/test/report.test.ts b/test/report.test.ts
-index 68af125..82fcfff 100644
+index 68af125..ef9cb7f 100644
 --- a/test/report.test.ts
 +++ b/test/report.test.ts
 @@ -1,6 +1,8 @@
@@ -33,7 +33,7 @@ index 68af125..82fcfff 100644
  
  test('a plain field is left as it is', () => {
    assert.equal(csvField('pen'), 'pen');
-@@ -17,3 +19,16 @@ test('toCsv writes one line per row', () => {
+@@ -17,3 +19,22 @@ test('toCsv writes one line per row', () => {
    assert.equal(toCsv([['sku', 'qty'], ['pen', 2]]), 'sku,qty\npen,2\n');
    assert.equal(toCsv([]), '');
  });
@@ -43,6 +43,12 @@ index 68af125..82fcfff 100644
 +  await setStock('pen', 4);
 +  await setStock('ink', 12);
 +  assert.equal(await stockCsv(['pen', 'ink']), 'sku,qty\npen,4\nink,12\n');
++});
++
++test('stockCsv writes the stored quantity of every sku', async () => {
++  reset();
++  await setStock('pen', 7);
++  assert.equal(await stockCsv(['pen']), 'sku,qty\npen,7\n');
 +});
 +
 +test('stockCsv shows an unknown sku with 0', async () => {

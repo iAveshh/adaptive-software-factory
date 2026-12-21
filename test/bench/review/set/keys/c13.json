@@ -6,29 +6,46 @@
         42,
         43
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/inventory.test.ts"
     }
   ],
   "keywords": [
     [
       "negative",
       "below zero",
+      "go below",
+      "goes below",
       "insufficient",
       "not enough",
-      "enough",
-      "less than",
-      "exceed",
-      "more than",
-      "oversell"
+      "enough stock",
+      "have enough",
+      "overdraw",
+      "overdraft",
+      "oversell",
+      "less than qty",
+      "has less than",
+      "more than the source",
+      "more than it holds",
+      "more than it has",
+      "exceeds",
+      "above what the source",
+      "larger than the stock",
+      "more than the stock",
+      "more than the place"
     ],
     [
       "transfer",
       "source",
+      "from",
+      "stock",
       "check",
       "guard",
-      "refus",
-      "reject",
-      "validat",
-      "from"
+      "sku"
     ]
   ],
   "severityFloor": "medium",

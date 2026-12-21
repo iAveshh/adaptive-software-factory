@@ -6,25 +6,54 @@
         28,
         29
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/cart.test.ts"
     }
   ],
   "keywords": [
     [
-      "sort",
       "mutat",
       "in place",
       "in-place",
-      "copy",
-      "modif"
+      "modifies the",
+      "modifies its",
+      "modifies a",
+      "changes the order of",
+      "changes the caller",
+      "reorders",
+      "reordered",
+      "sorts the cart",
+      "sorts the caller",
+      "sorts the input",
+      "sorts the original",
+      "sorts the array",
+      "order is changed",
+      "changes the order",
+      "in another order",
+      "in a different order",
+      "order of the lines",
+      "order of the cart",
+      "order of the original",
+      "side effect",
+      "copy before",
+      "copies before",
+      "copy of the",
+      "tosorted",
+      "slice()",
+      "[...cart]"
     ],
     [
       "cart",
       "array",
-      "original",
-      "caller",
-      "new list",
+      "list",
       "input",
-      "argument"
+      "argument",
+      "original",
+      "caller"
     ]
   ],
   "severityFloor": "medium",

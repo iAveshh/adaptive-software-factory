@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PR_HEADINGS, SPEC_HEADINGS } from '../src/evidence/document.js';
-import { checkCase, checkCaseRuns, CLASSES, loadSet, SET_DIR, type ReviewCase } from './bench/review/set.js';
+import { hasKeywords, matchFinding } from './bench/review/match.js';
+import { addedLines, checkCase, checkCaseRuns, CLASSES, loadFixtures, loadSet, patchedTexts, recordedSha256, SET_DIR, setSha256, type ReviewCase } from './bench/review/set.js';
 
 const set = loadSet();
 // Under the system temp folder: Node does not strip types from files below a node_modules folder.
@@ -114,5 +115,91 @@ describe('loadSet and checkCase', () => {
     expect(() => loadSet(build((f) => { f['cases/x1/case.json'] = '{}'; }))).toThrow(/x1/);
     expect(() => loadSet(build((f) => { delete f['cases/c01/pr.md']; }))).toThrow(/pr\.md/);
     expect(() => loadSet(build((f) => { f.VERSION = 'one\n'; }))).toThrow(/VERSION/);
+  });
+});
+
+describe('the set\'s own checks in the main suite (M7)', () => {
+  it('SET_SHA256 is the hash of the files of the set; a change to a key, a case, the app or a fixture needs a new VERSION and hash', () => {
+    expect(setSha256(), 'the files of the known-bug set changed: bump set/VERSION and update the hash with `npm run bench:review:hash`').toBe(recordedSha256());
+    expect(set.sha256).toBe(setSha256());
+    expect(set.version).toBe('2');
+  });
+  it('the hash changes with a byte of a key, a case, the app or a fixture, and not with VERSION', () => {
+    const dir = build();
+    mkdirSync(join(dir, 'fixtures'), { recursive: true });
+    writeFileSync(join(dir, 'fixtures', 'c01.json'), '{}');
+    const base = setSha256(dir);
+    expect(setSha256(dir)).toBe(base);
+    for (const f of ['keys/c01.json', 'cases/c01/pr.md', 'fixtures/c01.json']) {
+      const was = readFileSync(join(dir, f), 'utf8');
+      writeFileSync(join(dir, f), `${was} `);
+      expect(setSha256(dir), f).not.toBe(base);
+      writeFileSync(join(dir, f), was);
+    }
+    writeFileSync(join(dir, 'app', 'x.txt'), 'x');
+    expect(setSha256(dir)).not.toBe(base);
+    writeFileSync(join(dir, 'VERSION'), '9\n');
+    writeFileSync(join(dir, 'app', 'x.txt'), '');
+    rmSync(join(dir, 'app', 'x.txt'));
+    expect(setSha256(dir)).toBe(base);
+  });
+  it.each(set.cases.map((c) => [c.id, c] as const))('%s applies, typechecks and its tests pass', (_id, c) => {
+    expect(checkCaseRuns(c, set.appDir, work)).toEqual([]);
+  }, 120_000);
+  it('a key line region covers a line the patch adds, not only context', () => {
+    const c = set.cases.find((x) => x.id === 'c01')!;
+    const added = addedLines(c.patch)['src/pagination.ts']!;
+    expect([...added].length).toBeGreaterThan(0);
+    const onlyContext = { ...c, key: { ...c.key!, regions: [{ file: 'src/pagination.ts', lines: [6, 7] as [number, number] }] } };
+    expect(checkCase(onlyContext, set.appDir).join('\n')).toMatch(/no line the patch adds/);
+    expect(checkCase(c, set.appDir)).toEqual([]);
+  });
+});
+
+describe('every key against its fixtures (H1, M1, M2)', () => {
+  const fixtures = loadFixtures();
+  const bugs = set.cases.filter((c) => c.kind === 'bug');
+  const finding = (e: { file: string; line?: number; title: string; body: string; evidence?: string }) => ({ id: 'x', severity: 'medium' as const, status: 'open' as const, ...e });
+  it('there are 20 keys and each has at least 3 findings that must hit and 3 that must not', () => {
+    expect(bugs).toHaveLength(20);
+    for (const c of bugs) {
+      const fx = fixtures[c.id];
+      expect(fx, c.id).toBeDefined();
+      expect(fx!.hit.length, `${c.id} hits`).toBeGreaterThanOrEqual(3);
+      expect(fx!.miss.length, `${c.id} misses`).toBeGreaterThanOrEqual(3);
+      const labels = fx!.hit.map((h) => h.label);
+      expect(labels, c.id).toEqual(expect.arrayContaining(['cause', 'symptom']));
+      expect(fx!.miss.some((m) => m.label.startsWith('nit quoting') && (m.evidence ?? '') !== ''), `${c.id}: a neutral nit that quotes the code`).toBe(true);
+      if (c.key!.inCriteria) expect(fx!.hit.some((h) => h.file === 'PR description' || h.file.startsWith('test/')), `${c.id}: a hit on the PR description or the test file`).toBe(true);
+    }
+    expect(Object.keys(fixtures).sort()).toEqual(bugs.map((c) => c.id).sort());
+  });
+  it.each(bugs.map((c) => [c.id, c] as const))('%s: its fixtures hit and miss as written', (id, c) => {
+    const fx = fixtures[id]!;
+    for (const h of fx.hit) expect(matchFinding(finding(h), c.key!), `${id} must hit: ${h.label}`).toBe('hit');
+    for (const m of fx.miss) expect(matchFinding(finding(m), c.key!), `${id} must not hit: ${m.label}`).not.toBe('hit');
+  });
+  it('a neutral finding that quotes the code of each line region in its evidence never hits; nor does the code in its body', () => {
+    for (const c of bugs) {
+      const texts = patchedTexts(c, set.appDir, work);
+      for (const r of c.key!.regions) {
+        if (r.lines === undefined) continue;
+        const code = texts[r.file]!.split('\n').slice(r.lines[0] - 1, r.lines[1]).join('\n');
+        const nit = finding({ file: r.file, line: r.lines[0], title: 'Rename a local for clarity', body: 'A longer name would read better here.', evidence: code });
+        expect(matchFinding(nit, c.key!), `${c.id} ${r.file}:${r.lines.join('-')}`).not.toBe('hit');
+        expect(hasKeywords({ title: 'Rename a local', body: code }, c.key!), `${c.id}: the region's own code satisfies every keyword group`).toBe(false);
+      }
+    }
+  });
+  it('a correct finding at no line of a key region with lines, or at a far line, is not a hit', () => {
+    for (const c of bugs) {
+      const fx = fixtures[c.id]!;
+      const cause = fx.hit.find((h) => h.label === 'cause')!;
+      const region = c.key!.regions.find((r) => r.lines !== undefined && r.file === cause.file);
+      if (region === undefined) continue; // the cause is filed where a region has no lines
+      const { line: _line, ...noLine } = cause;
+      expect(matchFinding(finding(noLine), c.key!), `${c.id} without a line`).toBe('near');
+      expect(matchFinding(finding({ ...cause, line: region.lines![1] + 4 }), c.key!), `${c.id} four lines after the region`).toBe('extra');
+    }
   });
 });

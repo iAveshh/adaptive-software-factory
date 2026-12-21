@@ -1,0 +1,76 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/orders.ts",
+      "line": 40,
+      "title": "Points use the pre-discount amount",
+      "body": "pointsFor is given the goods, not the total after the discount, so points are earned on money the customer did not pay."
+    },
+    {
+      "label": "symptom",
+      "file": "src/orders.ts",
+      "line": 40,
+      "title": "Discounted orders earn too many points",
+      "body": "A 10.00 order with 10 percent off costs 9.00 yet earns 1 point; AC2 says points on the total after the discount."
+    },
+    {
+      "label": "other words",
+      "file": "src/orders.ts",
+      "line": 40,
+      "title": "Loyalty points ignore the discount",
+      "body": "The points are worked out on the gross goods. It should use goods minus discountCents."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 test does not combine a discount with points",
+      "body": "The named test has no discount, so it passes. The code computes points on the goods before the discount."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/orders.test.ts",
+      "line": 55,
+      "title": "The discount test cannot show the points error",
+      "body": "With 4500 cents and 10 percent the points are 4 either way; use an amount where the discount crosses a 10.00 step."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/orders.ts",
+      "line": 40,
+      "title": "Inline the points variable",
+      "body": "The local only holds one value and is used once.",
+      "evidence": "const points = pointsFor(goods);"
+    },
+    {
+      "label": "discount above 100",
+      "file": "src/orders.ts",
+      "line": 39,
+      "title": "discountPct is not range-checked",
+      "body": "A discount above 100 makes the total negative, and a negative one raises the price."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/orders.ts",
+      "line": 41,
+      "title": "The order id is built from a counter",
+      "body": "ids restart at o1 after a restart of the process."
+    },
+    {
+      "label": "fraction of point",
+      "file": "src/loyalty.ts",
+      "line": 5,
+      "title": "pointsFor does not accept NaN",
+      "body": "A NaN total returns NaN points."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/orders.ts",
+      "line": 2,
+      "title": "Points use the pre-discount amount",
+      "body": "Too many points are earned."
+    }
+  ]
+}

@@ -6,31 +6,41 @@
         23,
         23
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/orders.test.ts"
     }
   ],
   "keywords": [
     [
-      "50",
-      "5000",
-      "threshold",
-      "free shipping",
-      "boundary",
-      "exactly",
-      "equal",
-      "free"
-    ],
-    [
       ">=",
-      "exactly",
-      "equal",
       "at least",
       "or more",
+      "exactly 50",
+      "exactly 5000",
+      "exactly the threshold",
       "boundary",
-      "off-by-one",
       "off by one",
+      "off-by-one",
       "inclusive",
       "strict",
-      "greater than"
+      "greater than or equal",
+      "at the threshold",
+      "equal to the threshold",
+      "equals the threshold",
+      "exactly equal",
+      "exactly at"
+    ],
+    [
+      "50",
+      "5000",
+      "free",
+      "shipping",
+      "threshold",
+      "order"
     ]
   ],
   "severityFloor": "medium",

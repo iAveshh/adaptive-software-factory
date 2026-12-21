@@ -1,0 +1,83 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Array.prototype.sort mutates the input",
+      "body": "cheapestFirst reorders the caller cart in place; copy it before sorting."
+    },
+    {
+      "label": "symptom",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "The cart passed in comes back reordered",
+      "body": "After cheapestFirst(cart), the cart itself is in a different order, which breaks AC2 (a new list, the cart keeps its order)."
+    },
+    {
+      "label": "other words",
+      "file": "src/cart.ts",
+      "line": 28,
+      "title": "cheapestFirst has a side effect on its argument",
+      "body": "The function returns the same array it was given, sorted. Callers who keep their own list see it changed."
+    },
+    {
+      "label": "symptom, plain words",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Passed-in cart order is changed",
+      "body": "After cheapestFirst the lines of the cart that was passed in are in another order; AC2 wants it kept."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 is not covered by the named test",
+      "body": "The test never looks at the cart after the call. cheapestFirst sorts the array in place, so the cart passed in is modified."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/cart.test.ts",
+      "line": 40,
+      "title": "No test that the input cart keeps its order",
+      "body": "None of the tests compares the cart before and after; sort mutates the input."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Comparator could use a helper",
+      "body": "The subtraction is fine for cents but a named comparator would document the intent.",
+      "evidence": "return cart.sort((a, b) => a.unitCents - b.unitCents);"
+    },
+    {
+      "label": "ties",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Ties are not ordered by sku",
+      "body": "Equal unit prices keep their insertion order; a secondary key would make the output deterministic."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/cart.ts",
+      "line": 28,
+      "title": "Return type is wider than needed",
+      "body": "CartItem[] could be Cart so the result can be passed to the other cart helpers."
+    },
+    {
+      "label": "nan price",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "A NaN unit price breaks the order",
+      "body": "The comparator returns NaN for a NaN price and the result is unspecified."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/cart.ts",
+      "line": 3,
+      "title": "Array.prototype.sort mutates the input",
+      "body": "cheapestFirst reorders the caller cart in place."
+    }
+  ]
+}

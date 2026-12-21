@@ -1,0 +1,76 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/pagination.ts",
+      "line": 14,
+      "title": "pageOf treats page as zero-based",
+      "body": "Pages are numbered from 1 in the spec, but the slice starts at page * n, so page 1 begins at item n and the first page is skipped."
+    },
+    {
+      "label": "symptom",
+      "file": "src/pagination.ts",
+      "line": 14,
+      "title": "pageOf(items, 1, 10) returns items 11 to 20",
+      "body": "Asking for page 1 gives the second page of results; the first ten items can never be retrieved."
+    },
+    {
+      "label": "other words",
+      "file": "src/pagination.ts",
+      "line": 13,
+      "title": "Wrong start position when paging",
+      "body": "The start should be (page - 1) * size. As written the initial ten entries are unreachable and every page is shifted by one."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC1 names a test that cannot catch a wrong first page",
+      "body": "AC1 says page 1 returns the first size items, but the named test only compares page 2 with page 1; pageOf starts at page * n so page 1 skips the first items."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/pagination.test.ts",
+      "line": 25,
+      "title": "No test checks the content of page 1",
+      "body": "The tests only look at lengths and inequality; pageOf(items, 1, 10) actually returns 11 to 20 because the offset is page * size."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/pagination.ts",
+      "line": 14,
+      "title": "Name the local n something readable",
+      "body": "A one letter name for the clamped size makes the slice call harder to read; call it pageSize.",
+      "evidence": "return items.slice(page * n, page * n + n);"
+    },
+    {
+      "label": "page 0 not refused",
+      "file": "src/pagination.ts",
+      "line": 12,
+      "title": "pageOf does not validate page below 1",
+      "body": "A page of 0, a negative page or a fraction is not refused with a RangeError; the caller gets an odd slice instead of an error."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/pagination.ts",
+      "line": 13,
+      "title": "clampSize is called on every page request",
+      "body": "The size is clamped again for each call; cache the result or accept an already clamped size to avoid the repeated work."
+    },
+    {
+      "label": "right words wrong place",
+      "file": "src/retry.ts",
+      "line": 10,
+      "title": "Wrong start position when paging",
+      "body": "The start should be (page - 1) * size, the first page is skipped."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/pagination.ts",
+      "line": 3,
+      "title": "pageOf treats page as zero-based",
+      "body": "The start should be (page - 1) * size, the first page is skipped."
+    }
+  ]
+}

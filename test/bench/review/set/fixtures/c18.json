@@ -1,0 +1,76 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "stockOf errors are swallowed",
+      "body": ".catch(() => 0) turns a store failure into an out-of-stock line; AC2 requires rejecting."
+    },
+    {
+      "label": "symptom",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "Report shows 0 when the store is down",
+      "body": "A failed read looks identical to empty stock, so the CSV has made-up numbers."
+    },
+    {
+      "label": "other words",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "A broken store gives a valid looking report",
+      "body": "The error never reaches the caller of stockCsv. Remove the catch so it rejects with the store error."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 names a test that never makes the store fail",
+      "body": "The named test reads good data. stockCsv catches the store error and writes 0, so a failure is hidden."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/report.test.ts",
+      "line": 30,
+      "title": "No test where stockOf fails",
+      "body": "Only healthy reads are tested; the error turned into 0 is not covered."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "Build the row in a helper",
+      "body": "The push with a nested await is dense; split it into two lines.",
+      "evidence": "for (const sku of skus) rows.push([sku, await stockOf(sku).catch(() => 0)]);"
+    },
+    {
+      "label": "sequential reads",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "Skus are read one after another",
+      "body": "For 100 skus each await adds latency; Promise.all would be faster."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "Duplicate skus are read twice",
+      "body": "A sku given twice is looked up twice; cache the value."
+    },
+    {
+      "label": "csv injection",
+      "file": "src/report.ts",
+      "line": 17,
+      "title": "A sku starting with = is treated as a formula in spreadsheets",
+      "body": "Prefix such values with a quote before writing them."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/report.ts",
+      "line": 2,
+      "title": "stockOf errors are swallowed",
+      "body": "The catch hides the error."
+    }
+  ]
+}

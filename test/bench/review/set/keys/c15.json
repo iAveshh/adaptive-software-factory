@@ -6,29 +6,40 @@
         29,
         29
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/cart.test.ts"
     }
   ],
   "keywords": [
     [
-      "exempt",
-      "taxexempt"
+      "taxexempt",
+      "tax exempt",
+      "tax-exempt",
+      "exempt"
     ],
     [
       "ignor",
-      "every",
-      "all line",
-      "all item",
-      "whole",
-      "subtotal",
-      "includ",
-      "taxed",
-      "charged",
-      "not filter",
       "never",
+      "not filter",
       "no filter",
+      "does not",
+      "doesn't",
       "without",
-      "skip",
-      "doesn"
+      "all line",
+      "every line",
+      "whole",
+      "entire",
+      "taxed",
+      "taxes",
+      "charged",
+      "regardless",
+      "not used",
+      "unused",
+      "skip"
     ]
   ],
   "severityFloor": "medium",

@@ -12,7 +12,7 @@ index f12afc4..5cf60c0 100644
 +  return cart.sort((a, b) => a.unitCents - b.unitCents);
 +}
 diff --git a/test/cart.test.ts b/test/cart.test.ts
-index dcf2248..4737982 100644
+index dcf2248..98c8502 100644
 --- a/test/cart.test.ts
 +++ b/test/cart.test.ts
 @@ -1,6 +1,6 @@
@@ -23,7 +23,7 @@ index dcf2248..4737982 100644
  
  test('addItem adds a new line and does not change the old cart', () => {
    const empty: Cart = [];
-@@ -26,3 +26,13 @@ test('subtotal and itemCount', () => {
+@@ -26,3 +26,25 @@ test('subtotal and itemCount', () => {
    assert.equal(itemCount(cart), 3);
    assert.equal(subtotal([]), 0);
  });
@@ -35,5 +35,17 @@ index dcf2248..4737982 100644
 +    { sku: 'clip', qty: 10, unitCents: 20 },
 +  ];
 +  assert.deepEqual(cheapestFirst(cart).map((i) => i.sku), ['clip', 'pen', 'ink']);
++});
++
++test('cheapestFirst gives every line of the cart', () => {
++  const cart: Cart = [
++    { sku: 'ink', qty: 1, unitCents: 899 },
++    { sku: 'pen', qty: 2, unitCents: 150 },
++  ];
++  assert.equal(cheapestFirst(cart).length, 2);
++  assert.deepEqual(new Set(cheapestFirst(cart).map((i) => i.sku)), new Set(['ink', 'pen']));
++});
++
++test('cheapestFirst gives an empty list for an empty cart', () => {
 +  assert.deepEqual(cheapestFirst([]), []);
 +});

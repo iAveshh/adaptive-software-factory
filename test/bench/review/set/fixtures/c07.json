@@ -1,0 +1,76 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/inventory.ts",
+      "line": 30,
+      "title": "forEach with an async callback is not awaited",
+      "body": "reserveAll returns before any reservation completes."
+    },
+    {
+      "label": "symptom",
+      "file": "src/inventory.ts",
+      "line": 29,
+      "title": "reserveAll resolves before stock is taken",
+      "body": "Right after reserveAll returns, the stock is unchanged; failures become unhandled rejections."
+    },
+    {
+      "label": "other words",
+      "file": "src/inventory.ts",
+      "line": 29,
+      "title": "The reservations run unattended",
+      "body": "Nothing waits for the promises the callbacks create, so the function is done before the stock changes. Use Promise.all or a for loop."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC1 names a test that does not prove the stock is taken on return",
+      "body": "The named test passes only because of timing. reserveAll uses forEach with an async callback, so it returns before the reservations finish."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/inventory.test.ts",
+      "line": 60,
+      "title": "reserveAll test checks the stock too early to be sure",
+      "body": "The test passes by luck: reserveAll does not wait for the reserve calls, so the assertion races with them."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/inventory.ts",
+      "line": 29,
+      "title": "Parameter type could be a named interface",
+      "body": "The inline shape of a line is repeated in the file; name it.",
+      "evidence": "lines.forEach(async (line) => {"
+    },
+    {
+      "label": "no rollback",
+      "file": "src/inventory.ts",
+      "line": 29,
+      "title": "reserveAll does not roll back when one line fails",
+      "body": "Earlier lines stay taken out when a later one throws."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/inventory.ts",
+      "line": 30,
+      "title": "reserve is called with the raw qty",
+      "body": "qty is not checked to be a whole number before it is passed on."
+    },
+    {
+      "label": "order of lines",
+      "file": "src/inventory.ts",
+      "line": 28,
+      "title": "Lines are reserved in the given order",
+      "body": "Two orders with the same skus in a different order can deadlock if this ever runs in parallel."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/inventory.ts",
+      "line": 2,
+      "title": "forEach with an async callback is not awaited",
+      "body": "reserveAll returns before the reservations complete."
+    }
+  ]
+}

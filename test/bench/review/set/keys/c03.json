@@ -6,18 +6,38 @@
         30,
         32
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/cart.test.ts"
     }
   ],
   "keywords": [
     [
-      "floor",
-      "round",
+      "floors",
+      "floored",
+      "flooring",
+      "rounds down",
+      "round down",
+      "rounded down",
       "truncat",
-      "half"
+      "half up",
+      "half-up",
+      "round half",
+      "rounds half",
+      "not rounded",
+      "959",
+      "960",
+      "50.5",
+      "51 cents"
     ],
     [
       "discount",
-      "cent"
+      "cent",
+      "percent",
+      "pct"
     ]
   ],
   "severityFloor": "medium",

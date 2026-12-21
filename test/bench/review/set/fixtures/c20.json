@@ -1,0 +1,76 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/orders.ts",
+      "line": 19,
+      "title": "Race in nextOrderNumber",
+      "body": "Read then write is not atomic; two concurrent callers read the same value."
+    },
+    {
+      "label": "symptom",
+      "file": "src/orders.ts",
+      "line": 20,
+      "title": "Two simultaneous orders get the same id and one overwrites the other",
+      "body": "AC2 is broken: both read the same last number before either writes."
+    },
+    {
+      "label": "other words",
+      "file": "src/orders.ts",
+      "line": 19,
+      "title": "The order counter can hand out a number twice",
+      "body": "Between get and set there is an await, so calls that interleave see an old counter and return the same value."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 names tests that run one order after the other",
+      "body": "The named tests are sequential. nextOrderNumber reads and writes the counter in two steps, so two orders at once get the same number."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/orders.test.ts",
+      "line": 40,
+      "title": "No test places two orders at the same time",
+      "body": "Nothing runs two placeOrder calls with Promise.all, which is where the counter race shows."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/orders.ts",
+      "line": 19,
+      "title": "Extract the key",
+      "body": "The string order-number appears twice; make it a constant.",
+      "evidence": "const last = Number((await get('order-number')) ?? '0');"
+    },
+    {
+      "label": "nan value",
+      "file": "src/orders.ts",
+      "line": 19,
+      "title": "A corrupt stored value gives NaN",
+      "body": "Number(\"abc\") is NaN, and every later order gets NaN as the next number."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/orders.ts",
+      "line": 20,
+      "title": "Counter is written as a string",
+      "body": "Store the number as JSON so the type is kept."
+    },
+    {
+      "label": "starting value",
+      "file": "src/orders.ts",
+      "line": 19,
+      "title": "The default of 0 is repeated",
+      "body": "Put the starting number into a constant."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/orders.ts",
+      "line": 2,
+      "title": "Race in nextOrderNumber",
+      "body": "Two callers at once read the same value."
+    }
+  ]
+}

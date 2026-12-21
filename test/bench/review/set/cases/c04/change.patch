@@ -14,7 +14,7 @@ index f12afc4..b6f04d5 100644
 +  return cart.map((i) => (i.sku === sku ? { ...i, qty: i.qty - qty } : i));
 +}
 diff --git a/test/cart.test.ts b/test/cart.test.ts
-index dcf2248..c41e8ad 100644
+index dcf2248..93a4919 100644
 --- a/test/cart.test.ts
 +++ b/test/cart.test.ts
 @@ -1,6 +1,6 @@
@@ -25,7 +25,7 @@ index dcf2248..c41e8ad 100644
  
  test('addItem adds a new line and does not change the old cart', () => {
    const empty: Cart = [];
-@@ -26,3 +26,17 @@ test('subtotal and itemCount', () => {
+@@ -26,3 +26,24 @@ test('subtotal and itemCount', () => {
    assert.equal(itemCount(cart), 3);
    assert.equal(subtotal([]), 0);
  });
@@ -36,6 +36,13 @@ index dcf2248..c41e8ad 100644
 +  assert.equal(less[0]!.qty, 3);
 +  assert.equal(less[1]!.qty, 1);
 +  assert.equal(cart[0]!.qty, 5);
++});
++
++test('removeItem keeps the lines it does not touch', () => {
++  const cart: Cart = [{ sku: 'pen', qty: 5, unitCents: 150 }, { sku: 'ink', qty: 2, unitCents: 899 }];
++  const less = removeItem(cart, 'pen', 1);
++  assert.equal(less.length, 2);
++  assert.deepEqual(less[1], { sku: 'ink', qty: 2, unitCents: 899 });
 +});
 +
 +test('removeItem refuses a quantity of 0 or less and a sku that is not there', () => {

@@ -1,0 +1,76 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/orders.ts",
+      "line": 36,
+      "title": "Charge failure is swallowed",
+      "body": "The catch releases the stock but does not rethrow, so the order is saved without payment."
+    },
+    {
+      "label": "symptom",
+      "file": "src/orders.ts",
+      "line": 37,
+      "title": "A declined card still places the order",
+      "body": "When charge rejects, placeOrder still saves and returns an unpaid order; AC2 is broken."
+    },
+    {
+      "label": "other words",
+      "file": "src/orders.ts",
+      "line": 35,
+      "title": "placeOrder carries on after the payment error",
+      "body": "After the catch block the code falls through to saveOrder and logs order.placed even though the customer was never charged."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 names a test of charge, not of placeOrder",
+      "body": "The named test only covers charge itself. placeOrder swallows the declined charge and still places the order, which AC2 rules out."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/orders.test.ts",
+      "line": 52,
+      "title": "No test of placeOrder with a failing charge",
+      "body": "Nothing checks that a declined charge makes placeOrder reject; today the error is swallowed and the order is saved."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/orders.ts",
+      "line": 35,
+      "title": "Move the charge into its own helper",
+      "body": "The try block mixes three steps; extracting the payment would read better.",
+      "evidence": "await charge(owner, totalCents);"
+    },
+    {
+      "label": "no refund",
+      "file": "src/orders.ts",
+      "line": 40,
+      "title": "Charge is not refunded if saveOrder throws",
+      "body": "If saving fails after a successful charge, the customer pays for an order that does not exist."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/orders.ts",
+      "line": 37,
+      "title": "Release runs one line at a time",
+      "body": "The release loop awaits each sku in turn; Promise.all would shorten the time the stock stays locked."
+    },
+    {
+      "label": "id counter",
+      "file": "src/orders.ts",
+      "line": 39,
+      "title": "The order id comes from a module counter",
+      "body": "The counter resets with the process, so ids repeat after a restart."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/orders.ts",
+      "line": 5,
+      "title": "Charge failure is swallowed",
+      "body": "The catch does not rethrow."
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "Division by zero for an empty list",
+      "body": "orders.length can be 0, and then the result is NaN."
+    },
+    {
+      "label": "symptom",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "averageOrderCents([]) returns NaN",
+      "body": "The report would print NaN when there are no orders."
+    },
+    {
+      "label": "other words",
+      "file": "src/report.ts",
+      "line": 15,
+      "title": "The mean of no orders is not defined",
+      "body": "With an empty orders array the total is 0 and the divisor is 0; the function needs a guard before dividing."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "Extract the rounding",
+      "body": "Math.round on half cents could be shared with percentOf.",
+      "evidence": "return Math.round(total / orders.length);"
+    },
+    {
+      "label": "negative totals",
+      "file": "src/report.ts",
+      "line": 15,
+      "title": "Refunds make totalCents negative",
+      "body": "A negative total is summed without notice and lowers the mean."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "Math.round rounds -0.5 down",
+      "body": "For a negative mean a half cent rounds toward zero, not up."
+    },
+    {
+      "label": "reduce",
+      "file": "src/report.ts",
+      "line": 15,
+      "title": "Large lists are summed in floating point",
+      "body": "Sums above 2^53 lose precision; use BigInt for huge reports."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/report.ts",
+      "line": 2,
+      "title": "Division by zero for an empty list",
+      "body": "NaN comes out."
+    }
+  ]
+}

@@ -6,25 +6,51 @@
         28,
         31
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/cart.test.ts"
     }
   ],
   "keywords": [
     [
-      "zero",
-      "negative",
-      "remov",
-      "delete",
-      "filter",
-      "drop",
-      "<= 0",
-      "below",
-      "left"
+      "qty 0",
+      "quantity 0",
+      "zero quantity",
+      "zero qty",
+      "qty of 0",
+      "quantity of 0",
+      "negative qty",
+      "negative quantit",
+      "negative stock",
+      "goes negative",
+      "go negative",
+      "below zero",
+      "not removed",
+      "never removed",
+      "is not removed",
+      "isn't removed",
+      "left in the cart",
+      "stays in the cart",
+      "remains in the cart",
+      "still in the cart",
+      "empty line",
+      "0 left",
+      "line is kept",
+      "keeps the line",
+      "kept in the cart",
+      "not dropped",
+      "never dropped",
+      "not taken out"
     ],
     [
       "line",
-      "qty",
-      "quantity",
-      "item"
+      "sku",
+      "item",
+      "cart",
+      "remov"
     ]
   ],
   "severityFloor": "medium",

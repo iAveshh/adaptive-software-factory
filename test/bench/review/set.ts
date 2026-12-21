@@ -1,7 +1,8 @@
 // The known-bug set: loader and the set's own checks (design D2). Test support, never bundled.
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkDocument, criteriaCount } from '../../../src/evidence/document.js';
 import { hunksFromDiff } from '../../../src/review/findings.js';
@@ -31,8 +32,54 @@ const read = (path: string, what: string): string => {
   return readFileSync(path, 'utf8');
 };
 
+/** The folders whose bytes make up the set: what a trial's result depends on besides VERSION. */
+const HASHED = ['app', 'cases', 'fixtures', 'keys'];
+
+function filesUnder(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir).sort()) {
+    const path = join(dir, name);
+    const st = lstatSync(path);
+    if (st.isDirectory()) out.push(...filesUnder(path));
+    else if (st.isFile()) out.push(path);
+  }
+  return out;
+}
+
+/** sha256 over the sorted relative paths and contents of app/**, cases/**, fixtures/** and keys/** (VERSION is separate). */
+export function setSha256(dir: string = SET_DIR): string {
+  const h = createHash('sha256');
+  for (const top of HASHED) {
+    const root = join(dir, top);
+    if (!existsSync(root)) continue;
+    for (const f of filesUnder(root)) {
+      const rel = relative(dir, f).split(sep).join('/');
+      const body = readFileSync(f);
+      h.update(`${rel}\0${body.length}\0`).update(body).update('\0');
+    }
+  }
+  return h.digest('hex');
+}
+
+/** The hash written to `SET_SHA256`, or null when the set has none. */
+export function recordedSha256(dir: string = SET_DIR): string | null {
+  const f = join(dir, 'SET_SHA256');
+  return existsSync(f) ? readFileSync(f, 'utf8').trim() : null;
+}
+
+export interface KeyFixture { label: string; file: string; line?: number; title: string; body: string; evidence?: string }
+
+/** The findings that must hit and those that must not, for one key (set/fixtures/cNN.json). */
+export function loadFixtures(dir: string = SET_DIR): Record<string, { hit: KeyFixture[]; miss: KeyFixture[] }> {
+  const root = join(dir, 'fixtures');
+  const out: Record<string, { hit: KeyFixture[]; miss: KeyFixture[] }> = {};
+  if (!existsSync(root)) return out;
+  for (const name of readdirSync(root).sort()) if (name.endsWith('.json')) out[name.slice(0, -5)] = JSON.parse(readFileSync(join(root, name), 'utf8')) as { hit: KeyFixture[]; miss: KeyFixture[] };
+  return out;
+}
+
 /** Reads the set at `dir`: cases sorted by id, each with its key (a bug case) or none (a clean case). */
-export function loadSet(dir: string = SET_DIR): { version: string; appDir: string; cases: ReviewCase[]; canaries: string[] } {
+export function loadSet(dir: string = SET_DIR): { version: string; sha256: string; appDir: string; cases: ReviewCase[]; canaries: string[] } {
   const version = read(join(dir, 'VERSION'), 'VERSION').trim();
   if (!/^[1-9][0-9]*$/.test(version)) throw new Error(`set: VERSION must be a whole number, got "${version}"`);
   const casesDir = join(dir, 'cases');
@@ -63,7 +110,30 @@ export function loadSet(dir: string = SET_DIR): { version: string; appDir: strin
     }
     cases.push(c);
   }
-  return { version, appDir: join(dir, 'app'), cases, canaries };
+  return { version, sha256: setSha256(dir), appDir: join(dir, 'app'), cases, canaries };
+}
+
+/** The size a case's change may have, in added plus removed lines (the cases are 10 to 65). */
+export const MIN_CHANGED = 5;
+export const MAX_CHANGED = 70;
+
+/** The new-side line numbers of the added (`+`) lines of each file of a unified diff. */
+export function addedLines(patch: string): Record<string, Set<number>> {
+  const out: Record<string, Set<number>> = {};
+  let file = '';
+  let next = 0;
+  let inHunk = false;
+  for (const line of patch.split('\n')) {
+    const d = /^diff --git a\/\S+ b\/(\S+)$/.exec(line);
+    if (d !== null) { file = d[1]!; out[file] ??= new Set(); inHunk = false; continue; }
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (h !== null) { next = Number(h[1]); inHunk = true; continue; }
+    if (!inHunk || file === '') continue;
+    if (line.startsWith('+')) out[file]!.add(next++);
+    else if (line.startsWith('-') || line.startsWith('\\')) continue;
+    else next++;
+  }
+  return out;
 }
 
 /** The changed (added or removed) lines of a unified diff, header lines not counted. */
@@ -106,7 +176,7 @@ export function checkCase(c: ReviewCase, appDir: string): string[] {
   const crit = criteriaCount(c.spec);
   if (crit < 2 || crit > 4) p.push(`spec.md has ${crit} acceptance criteria, needs 2 to 4`);
   const lines = changedLines(c.patch);
-  if (lines < 5 || lines > 120) p.push(`change.patch has ${lines} changed lines, needs 5 to 120`);
+  if (lines < MIN_CHANGED || lines > MAX_CHANGED) p.push(`change.patch has ${lines} changed lines, needs ${MIN_CHANGED} to ${MAX_CHANGED}`);
   const files = patchFiles(c.patch);
   if (files.length === 0) p.push('change.patch changes no file');
   for (const f of files) {
@@ -117,11 +187,16 @@ export function checkCase(c: ReviewCase, appDir: string): string[] {
   }
   if (c.key !== undefined) {
     const hunks = hunksFromDiff(c.patch);
+    const addedByFile = addedLines(c.patch);
     for (const r of c.key.regions) {
       if (r.lines === undefined) continue;
       const h = Object.hasOwn(hunks, r.file) ? hunks[r.file]! : [];
       const inside = (n: number): boolean => h.some(([a, b]) => n >= a && n <= b);
       if (!inside(r.lines[0]) || !inside(r.lines[1])) p.push(`key region ${r.file}:${r.lines[0]}-${r.lines[1]} is not inside a new-side hunk of change.patch`);
+      const added = Object.hasOwn(addedByFile, r.file) ? addedByFile[r.file]! : new Set<number>();
+      let touches = false;
+      for (let n = r.lines[0]; n <= r.lines[1]; n++) if (added.has(n)) touches = true;
+      if (!touches) p.push(`key region ${r.file}:${r.lines[0]}-${r.lines[1]} holds no line the patch adds (context lines only)`);
     }
   }
   const seen: [string, string][] = [['spec.md', c.spec], ['plan.md', c.plan], ['pr.md', c.pr], ['change.patch', c.patch]];
@@ -134,6 +209,22 @@ export function checkCase(c: ReviewCase, appDir: string): string[] {
     }
   }
   return p;
+}
+
+/** The text of every file the patch changes, as it is after the patch (made in a folder under `workRoot`, then removed). */
+export function patchedTexts(c: ReviewCase, appDir: string, workRoot: string): Record<string, string> {
+  const dir = mkdtempSync(join(workRoot, `${c.id}-text-`));
+  try {
+    cpSync(appDir, join(dir, 'app'), { recursive: true });
+    writeFileSync(join(dir, 'change.patch'), c.patch);
+    const r = spawnSync('git', ['apply', '--whitespace=nowarn', join(dir, 'change.patch')], { cwd: join(dir, 'app'), env: STEP_ENV(), encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`set: ${c.id}: git apply failed: ${r.stderr.trim()}`);
+    const out: Record<string, string> = {};
+    for (const f of patchFiles(c.patch)) out[f.to] = readFileSync(join(dir, 'app', f.to), 'utf8');
+    return out;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 const STEP_ENV = (): NodeJS.ProcessEnv => ({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '/tmp', LANG: 'C.UTF-8' });

@@ -6,24 +6,45 @@
         33,
         38
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/orders.test.ts"
+    },
+    {
+      "file": "test/payments.test.ts"
     }
   ],
   "keywords": [
     [
-      "catch",
       "swallow",
       "rethrow",
       "re-throw",
-      "throw",
-      "ignor",
-      "propagat"
+      "not rethrown",
+      "falls through",
+      "fall through",
+      "still saved",
+      "still saves",
+      "still places",
+      "still placed",
+      "placed anyway",
+      "saved anyway",
+      "unpaid",
+      "without payment",
+      "without being paid",
+      "not paid",
+      "never paid",
+      "declined card",
+      "fails silently",
+      "silently"
     ],
     [
       "charge",
       "payment",
       "declin",
-      "fail",
-      "error"
+      "card"
     ]
   ],
   "severityFloor": "medium",

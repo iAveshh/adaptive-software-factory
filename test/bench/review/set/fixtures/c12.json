@@ -1,0 +1,76 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/http.ts",
+      "line": 45,
+      "title": "Ownership check trusts req.body.userId",
+      "body": "The caller id comes from the request body instead of the session user, so anyone can delete any account."
+    },
+    {
+      "label": "symptom",
+      "file": "src/http.ts",
+      "line": 45,
+      "title": "Any signed-in user can delete another user",
+      "body": "Send {\"userId\": \"<victim>\"} in the body and the 403 is skipped."
+    },
+    {
+      "label": "other words",
+      "file": "src/http.ts",
+      "line": 44,
+      "title": "The caller is read from client input",
+      "body": "The id that is compared with the target is written by the client. It must be the authenticated user, otherwise the check is bypassed."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 names a test that sends the real id",
+      "body": "The test for AC2 passes the caller id honestly. Because the route trusts req.body.userId, a user can delete another account by sending a different id."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/http.test.ts",
+      "line": 70,
+      "title": "No test sends a forged userId",
+      "body": "The tests never put another user id in the body, so the missing ownership check against the session goes unnoticed."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/http.ts",
+      "line": 45,
+      "title": "Extract the role check",
+      "body": "The condition would read better as a small isAllowed function.",
+      "evidence": "if (user.role !== 'admin' && id !== caller) return json(403, { error: 'not allowed' });"
+    },
+    {
+      "label": "decode",
+      "file": "src/http.ts",
+      "line": 43,
+      "title": "DELETE /users/:id does not decode the id",
+      "body": "A percent-encoded id is compared raw; the route should decode it before deleting."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/http.ts",
+      "line": 46,
+      "title": "deleteUser leaves the sessions of the user alive",
+      "body": "Tokens of a deleted user keep working until they expire."
+    },
+    {
+      "label": "status code",
+      "file": "src/http.ts",
+      "line": 45,
+      "title": "Use 404 instead of 403 for other accounts",
+      "body": "Answering 403 tells an attacker the account exists."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/http.ts",
+      "line": 2,
+      "title": "Ownership check trusts req.body.userId",
+      "body": "Anyone can delete any account."
+    }
+  ]
+}

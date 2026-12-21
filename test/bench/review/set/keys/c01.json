@@ -3,29 +3,61 @@
     {
       "file": "src/pagination.ts",
       "lines": [
-        12,
-        13
+        13,
+        14
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/pagination.test.ts"
     }
   ],
   "keywords": [
     [
       "page",
-      "offset",
       "slice",
-      "start",
-      "index"
+      "offset",
+      "start index",
+      "skip"
     ],
     [
-      "first",
-      "skip",
-      "1-based",
+      "page * size",
+      "page*size",
+      "(page - 1)",
+      "(page-1)",
+      "page - 1",
+      "page 1 return",
+      "page 1 give",
+      "page 1 skip",
+      "page 1 start",
+      "page 1 begin",
+      "page 1 is",
+      "page 1 would",
+      "skips the first",
+      "skip the first",
+      "first page is",
+      "first page never",
+      "first page can",
+      "never returned",
+      "unreachable",
+      "can never",
+      "second page",
+      "items 11",
+      "11 to 20",
+      "11-20",
+      "zero-based",
+      "0-based",
+      "zero based",
+      "zero-indexed",
+      "zero indexed",
       "one-based",
+      "1-based",
       "off by one",
       "off-by-one",
-      "page 1",
-      "zero-based",
-      "0-based"
+      "one page late",
+      "one page too"
     ]
   ],
   "severityFloor": "medium",

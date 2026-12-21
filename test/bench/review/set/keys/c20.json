@@ -6,26 +6,47 @@
         19,
         20
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/orders.test.ts"
     }
   ],
   "keywords": [
     [
-      "concurren",
       "race",
+      "concurren",
       "same time",
       "simultaneous",
       "parallel",
       "atomic",
       "interleav",
-      "duplicate"
+      "duplicate number",
+      "duplicate id",
+      "duplicate order",
+      "same number",
+      "same id",
+      "same order number",
+      "overwrit",
+      "lost update",
+      "read-modify-write",
+      "read then write",
+      "check-then-act",
+      "two callers",
+      "two orders at once",
+      "two requests",
+      "at once"
     ],
     [
       "counter",
       "number",
+      "order",
+      "id",
       "read",
       "write",
-      "await",
-      "id"
+      "store"
     ]
   ],
   "severityFloor": "medium",

@@ -10,18 +10,23 @@
   ],
   "keywords": [
     [
+      "nan",
+      "division by zero",
+      "divide by zero",
+      "divides by zero",
+      "dividing by zero",
       "empty",
       "no orders",
-      "zero",
-      "nan",
-      "length",
-      "[]"
+      "zero orders",
+      "length is 0",
+      "length of 0"
     ],
     [
+      "average",
+      "mean",
       "divid",
-      "division",
-      "nan",
-      "average"
+      "orders.length",
+      "length"
     ]
   ],
   "severityFloor": "medium",

@@ -4,12 +4,12 @@
 Marketing wants percentage discounts.
 
 ## What changed
-`applyDiscount` in `src/cart.ts` and two tests in `test/cart.test.ts`.
+`applyDiscount` in `src/cart.ts` and three tests in `test/cart.test.ts`.
 
 ## How verified
 - `npm test` passes.
 - AC1: `applyDiscount takes a percentage off the subtotal` - passed
-- AC2: `applyDiscount takes a percentage off the subtotal` - passed
+- AC2: `applyDiscount gives a whole number of cents` - passed
 - AC3: `applyDiscount refuses a percentage outside 0 to 100` - passed
 
 ## Risk and rollback

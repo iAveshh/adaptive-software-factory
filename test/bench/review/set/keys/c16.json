@@ -3,25 +3,48 @@
     {
       "file": "src/orders.ts",
       "lines": [
-        38,
-        40
+        39,
+        41
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/loyalty.test.ts"
+    },
+    {
+      "file": "test/orders.test.ts"
     }
   ],
   "keywords": [
     [
-      "discount"
-    ],
-    [
-      "before",
-      "subtotal",
+      "before the discount",
+      "before discount",
       "pre-discount",
+      "pre discount",
       "undiscounted",
       "gross",
-      "instead",
-      "goods",
       "full price",
-      "not the total"
+      "after the discount",
+      "after discount",
+      "not the total",
+      "not on the total",
+      "instead of the total",
+      "instead of what",
+      "too many points",
+      "more points",
+      "extra points",
+      "over-award",
+      "overaward",
+      "earns too",
+      "earn too",
+      "either way",
+      "the discount crosses"
+    ],
+    [
+      "point",
+      "loyalty"
     ]
   ],
   "severityFloor": "medium",

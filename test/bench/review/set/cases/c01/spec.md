@@ -10,7 +10,7 @@ A helper that gives one page of a list, using the page size rules we already hav
 A cursor or a total page count. No change to `clampSize`.
 
 ## Design
-`pageOf(items, page, size?)` in `src/pagination.ts`. Pages are numbered from 1. The size goes through `clampSize`, so a missing or bad size gives the default of 20 and a size over 100 gives 100.
+`pageOf(items, page, size?)` in `src/pagination.ts`. Pages are numbered from 1. The size goes through `clampSize`, so a missing or bad size gives the default of 20 and a size over 100 gives 100. A page below 1 or one that is not a whole number is refused with a `RangeError`.
 
 ## Alternatives
 Paging in each caller. It would repeat the size rules.

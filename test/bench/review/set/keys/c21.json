@@ -6,23 +6,37 @@
         14,
         15
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/report.test.ts"
     }
   ],
   "keywords": [
     [
-      "month"
-    ],
-    [
-      "zero",
-      "0-based",
-      "index",
       "next month",
+      "zero-based",
+      "0-based",
+      "zero based",
+      "zero-indexed",
+      "zero indexed",
       "one-based",
       "1-based",
-      "off-by-one",
       "off by one",
+      "off-by-one",
       "january",
-      "shift"
+      "shift",
+      "wrong month",
+      "one month",
+      "a month late",
+      "month ahead",
+      "march"
+    ],
+    [
+      "month",
+      "date"
     ]
   ],
   "severityFloor": "medium",

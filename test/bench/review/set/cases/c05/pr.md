@@ -8,9 +8,9 @@ Staff cannot get saved reports without logging in to the machine.
 
 ## How verified
 - `npm test` passes.
-- AC1: `GET /export gives a saved report, 400 for no name and 404 for an unknown one` - passed
-- AC2: `GET /export gives a saved report, 400 for no name and 404 for an unknown one` - passed
-- AC3: `GET /export gives a saved report, 400 for no name and 404 for an unknown one` - passed
+- AC1: `GET /export gives the text of a saved report` - passed
+- AC2: `GET /export gives 400 for no name and 404 for an unknown report` - passed
+- AC3: `GET /export needs a session` - passed
 
 ## Risk and rollback
 Low. New route. Revert the commit.

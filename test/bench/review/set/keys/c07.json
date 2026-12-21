@@ -6,27 +6,44 @@
         28,
         32
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/inventory.test.ts"
     }
   ],
   "keywords": [
     [
-      "foreach",
-      "await",
-      "promise.all",
-      "async",
+      "async callback",
       "not awaited",
+      "isn't awaited",
       "unawaited",
+      "never awaited",
+      "not await",
       "fire-and-forget",
-      "floating"
+      "fire and forget",
+      "floating",
+      "promise.all",
+      "does not wait",
+      "doesn't wait",
+      "without waiting",
+      "before any",
+      "before the reserv",
+      "before stock",
+      "resolves before",
+      "returns before",
+      "returns immediately",
+      "unhandled rejection"
     ],
     [
       "reserve",
-      "return",
-      "before",
-      "finish",
-      "complete",
-      "resolve",
-      "done"
+      "stock",
+      "async",
+      "promise",
+      "await",
+      "line"
     ]
   ],
   "severityFloor": "medium",

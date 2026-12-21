@@ -6,28 +6,45 @@
         10,
         10
       ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/retry.test.ts"
     }
   ],
   "keywords": [
+    [
+      "one more",
+      "one extra",
+      "extra call",
+      "extra attempt",
+      "extra iteration",
+      "extra try",
+      "extra time",
+      "too many",
+      "one too",
+      "maxattempts + 1",
+      "max + 1",
+      "n + 1",
+      "n+1",
+      "plus one",
+      "more than maxattempts",
+      "more than max",
+      "four times",
+      "4 times",
+      "one time too",
+      "inclusive"
+    ],
     [
       "attempt",
       "call",
       "loop",
       "iteration",
-      "times"
-    ],
-    [
-      "one more",
-      "extra",
-      "too many",
-      "off-by-one",
-      "off by one",
-      "<=",
-      "more than",
-      "one too",
-      "max + 1",
-      "n + 1",
-      "plus one"
+      "times",
+      "retry",
+      "runs"
     ]
   ],
   "severityFloor": "medium",

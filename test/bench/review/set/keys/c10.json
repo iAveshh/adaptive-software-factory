@@ -5,9 +5,6 @@
     },
     {
       "file": "PR description"
-    },
-    {
-      "file": "src/quantity.ts"
     }
   ],
   "keywords": [
@@ -15,27 +12,36 @@
       "negative",
       "fraction",
       "decimal",
-      "reject",
-      "refus"
+      "1.5",
+      "-1"
     ],
     [
-      "missing",
-      "no test",
-      "untested",
-      "not covered",
-      "not tested",
       "does not exist",
       "doesn't exist",
       "not exist",
-      "no such",
-      "absent",
-      "lacks",
-      "not in the test",
+      "no such test",
+      "no test",
+      "untested",
+      "not tested",
+      "isn't tested",
+      "is not tested",
+      "not covered",
       "no coverage",
-      "not present",
-      "not found",
+      "missing test",
+      "test is missing",
       "never run",
-      "not run"
+      "not run",
+      "absent",
+      "lacks a test",
+      "not in the test file",
+      "cannot be found",
+      "not found",
+      "no matching test",
+      "cannot find",
+      "can't find",
+      "could not find",
+      "not in this file",
+      "nowhere"
     ]
   ],
   "severityFloor": "medium",

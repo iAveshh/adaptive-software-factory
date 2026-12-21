@@ -23,7 +23,7 @@ index 421bda0..207364e 100644
 +  throw failure;
 +}
 diff --git a/test/retry.test.ts b/test/retry.test.ts
-index a3d9644..6884e6d 100644
+index a3d9644..ef97423 100644
 --- a/test/retry.test.ts
 +++ b/test/retry.test.ts
 @@ -1,6 +1,6 @@
@@ -34,10 +34,20 @@ index a3d9644..6884e6d 100644
  
  test('sleep waits at least the time asked', async () => {
    const start = Date.now();
-@@ -11,3 +11,36 @@ test('sleep waits at least the time asked', async () => {
+@@ -11,3 +11,46 @@ test('sleep waits at least the time asked', async () => {
  test('sleep gives a promise', () => {
    assert.ok(sleep(0) instanceof Promise);
  });
++
++test('retry calls fn once when the first call works', async () => {
++  let calls = 0;
++  const result = await retry(async () => {
++    calls++;
++    return 'ok';
++  }, 3);
++  assert.equal(result, 'ok');
++  assert.equal(calls, 1);
++});
 +
 +test('retry gives the result of the first call that works', async () => {
 +  let calls = 0;

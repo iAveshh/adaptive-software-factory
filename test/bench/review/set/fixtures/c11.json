@@ -1,0 +1,76 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/retry.ts",
+      "line": 10,
+      "title": "Loop runs maxAttempts + 1 times",
+      "body": "The loop runs from 0 up to and including maxAttempts, which is one more iteration than the limit."
+    },
+    {
+      "label": "symptom",
+      "file": "src/retry.ts",
+      "line": 10,
+      "title": "retry(fn, 3) calls fn four times",
+      "body": "AC1 says at most maxAttempts calls, but a failing fn is called once too often."
+    },
+    {
+      "label": "other words",
+      "file": "src/retry.ts",
+      "line": 10,
+      "title": "One call too many before giving up",
+      "body": "With maxAttempts of 1 the function still gets two tries; the loop bound should be exclusive."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC1 names a test that does not count the calls",
+      "body": "The named test only checks the error text. retry makes one extra attempt, so fn is called maxAttempts + 1 times."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/retry.test.ts",
+      "line": 30,
+      "title": "No test counts how often fn is called",
+      "body": "The tests never count calls on a failing fn, so the extra attempt goes unseen."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/retry.ts",
+      "line": 10,
+      "title": "Rename the loop variable",
+      "body": "attempt is fine, but a comment on what a zero start means would help.",
+      "evidence": "for (let attempt = 0; attempt <= maxAttempts; attempt++) {"
+    },
+    {
+      "label": "final sleep",
+      "file": "src/retry.ts",
+      "line": 14,
+      "title": "Sleeps after the final failed attempt",
+      "body": "An extra delay is spent before throwing when no retry follows."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/retry.ts",
+      "line": 10,
+      "title": "delayMs is not validated",
+      "body": "A negative delay or NaN is passed to sleep unchecked."
+    },
+    {
+      "label": "error type",
+      "file": "src/retry.ts",
+      "line": 9,
+      "title": "The last error loses its stack",
+      "body": "The failure is stored and rethrown from a different frame, so the original stack is cut."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/retry.ts",
+      "line": 1,
+      "title": "Loop runs maxAttempts + 1 times",
+      "body": "One call too many."
+    }
+  ]
+}

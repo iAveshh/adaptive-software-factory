@@ -13,7 +13,7 @@ index 0000000..ced7192
 +  return Math.floor(totalCents / CENTS_PER_POINT);
 +}
 diff --git a/src/orders.ts b/src/orders.ts
-index 5820fbb..395d00b 100644
+index 5820fbb..2703ad6 100644
 --- a/src/orders.ts
 +++ b/src/orders.ts
 @@ -2,6 +2,8 @@ import type { Cart } from './cart.ts';
@@ -35,7 +35,7 @@ index 5820fbb..395d00b 100644
    status: OrderStatus;
  }
  
-@@ -26,12 +30,16 @@ export async function getOrder(id: string): Promise<Order | undefined> {
+@@ -26,12 +30,17 @@ export async function getOrder(id: string): Promise<Order | undefined> {
  }
  
  // Reserves the stock of every line, then saves the order as placed.
@@ -45,6 +45,7 @@ index 5820fbb..395d00b 100644
    if (cart.length === 0) throw new Error('orders: the cart is empty');
    for (const line of cart) await reserve(line.sku, line.qty);
 -  const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents: subtotal(cart), status: 'placed' };
++  if (!(discountPct >= 0 && discountPct <= 100)) throw new RangeError('orders: the discount must be from 0 to 100');
 +  const goods = subtotal(cart);
 +  const discountCents = percentOf(goods, discountPct);
 +  const points = pointsFor(goods);
@@ -72,10 +73,10 @@ index 0000000..2007b79
 +  assert.equal(pointsFor(2599), 2);
 +});
 diff --git a/test/orders.test.ts b/test/orders.test.ts
-index d7274be..3fd0cb0 100644
+index d7274be..0af9e05 100644
 --- a/test/orders.test.ts
 +++ b/test/orders.test.ts
-@@ -34,3 +34,19 @@ test('listOrders lists every saved order', async () => {
+@@ -34,3 +34,25 @@ test('listOrders lists every saved order', async () => {
    await placeOrder('bob', [{ sku: 'pen', qty: 2, unitCents: 150 }]);
    assert.deepEqual((await listOrders()).map((o) => o.owner).sort(), ['ann', 'bob']);
  });
@@ -94,4 +95,10 @@ index d7274be..3fd0cb0 100644
 +  assert.equal(order.discountCents, 450);
 +  assert.equal(order.totalCents, 4050);
 +  assert.equal(order.points, 4);
++});
++
++test('a discount below 0 or above 100 is refused', async () => {
++  const cart = [{ sku: 'pen', qty: 1, unitCents: 150 }];
++  await assert.rejects(placeOrder('ann', cart, 101), RangeError);
++  await assert.rejects(placeOrder('ann', cart, -5), RangeError);
 +});
