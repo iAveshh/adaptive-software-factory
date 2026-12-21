@@ -39,8 +39,12 @@ export function agentSpawn(a: AgentAccount, command: string, args: string[], o: 
   if (a.mode === 'root') return spawnSync(command, args, { ...o, uid: a.uid, gid: a.gid });
   const { PATH, HOME, ...rest } = o.env;
   const names = Object.keys(rest).filter((k) => rest[k] !== undefined);
-  const wrapped = ['-n', '-u', a.name, ...(names.length > 0 ? [`--preserve-env=${names.join(',')}`] : []), '--', '/usr/bin/env', `PATH=${PATH ?? '/usr/bin:/bin'}`, `HOME=${HOME ?? a.home}`, command, ...args];
-  return spawnSync('sudo', wrapped, { ...o, env: { ...rest, PATH: '/usr/bin:/bin' } });
+  // The working folder is the agent's (handed over: a runner that is not root cannot enter it), so `sudo` starts in `/` and the
+  // account changes into the folder itself.
+  const cwd = o.cwd === undefined ? undefined : String(o.cwd);
+  const launch = cwd === undefined ? [command, ...args] : ['/bin/sh', '-c', 'cd "$0" && exec "$@"', cwd, command, ...args];
+  const wrapped = ['-n', '-u', a.name, ...(names.length > 0 ? [`--preserve-env=${names.join(',')}`] : []), '--', '/usr/bin/env', `PATH=${PATH ?? '/usr/bin:/bin'}`, `HOME=${HOME ?? a.home}`, ...launch];
+  return spawnSync('sudo', wrapped, { ...o, cwd: cwd === undefined ? undefined : '/', env: { ...rest, PATH: '/usr/bin:/bin' } });
 }
 
 const asRoot = (a: AgentAccount, command: string, args: string[]): { status: number | null; stderr: string } => {

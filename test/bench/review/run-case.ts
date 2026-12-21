@@ -87,8 +87,14 @@ export interface CaseRun {
 }
 
 /** (M-B) Why an agent run ended as it did: the exit status, the signal, whether the runner's timeout killed it, and the last words on its stderr. */
-export interface AgentRunInfo { exit: number | null; signal: string | null; timedOut: boolean; stderrTail: string }
+export interface AgentRunInfo { exit: number | null; signal: string | null; timedOut: boolean; /** the code of the error that kept the process from running or ending (ENOENT, EACCES, ENOBUFS), when there is one */ error: string | null; stderrTail: string }
 const STDERR_TAIL_CHARS = 300;
+
+/** Only an error code (`ENOENT`) is kept of a spawn error, never its message. */
+const errorCode = (e: Error | undefined): string | null => {
+  const code = (e as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === 'string' && /^[A-Z0-9_]{1,24}$/.test(code) ? code : e === undefined ? null : 'ERROR';
+};
 
 /**
  * (M-B) The last 300 printable characters of the agent's stderr with every credential value replaced by `[credential]`:
@@ -331,7 +337,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
     writeFileSync(file, r.stdout ?? '');
     resultFiles.push(file);
     const timedOut = r.status === TIMEOUT_STATUS || (r.error !== undefined && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT');
-    agentRuns.push({ exit: r.status ?? null, signal: r.signal ?? null, timedOut, stderrTail: stderrTail(r.stderr, secrets) });
+    agentRuns.push({ exit: r.status ?? null, signal: r.signal ?? null, timedOut, error: errorCode(r.error), stderrTail: stderrTail(r.stderr, secrets) });
     try {
       scrubRepo(repo);
     } catch {

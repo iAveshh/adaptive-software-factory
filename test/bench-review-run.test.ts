@@ -246,7 +246,7 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     expect(tail).toMatch(/please log in$/);
     // The summary lists the failed run with that reason.
     const md = summaryMarkdown([reviewSummary([t], { version: 'v', sha256: 's', cell: CELL, expected: [{ id: 'c01', trial: 1 }] })], []);
-    expect(md).toMatch(/failed: c01-1 ended failed-run; run 1: subtype error_during_execution, is_error true, exit 1, signal none, not a timeout, stderr: `.*please log in`/);
+    expect(md).toMatch(/failed: c01-1 ended failed-run; run 1: subtype error_during_execution, is_error true, exit 1, signal none, error none, not a timeout, stderr: `.*please log in`/);
     expect(md).not.toContain(secret);
     // Only enums are kept of the result: anything else is null.
     const odd = run(CELL, fake({ findings: FINDINGS, subtype: 'Not An Enum! with the text of a finding', isError: 'yes' }));

@@ -36,7 +36,7 @@ export interface ReviewTrialJson {
  * only: a value that is not `[a-z_]{1,40}` or a boolean is null), the agent's exit status and signal, whether the runner's
  * timeout killed it, and the last 300 printable characters of its stderr with the credential replaced by `[credential]`.
  */
-export interface RunReason { subtype: string | null; isError: boolean | null; exit: number | null; signal: string | null; timedOut: boolean; stderrTail: string }
+export interface RunReason { subtype: string | null; isError: boolean | null; exit: number | null; signal: string | null; timedOut: boolean; error: string | null; stderrTail: string }
 
 /** (V9) pass.ts is not edited: the case's own, finer end is mapped to the pass loop's end here. */
 export function passEnd(e: CaseEnd): TrialEnd {
@@ -56,7 +56,7 @@ const readResult = (f: string): { cost: number | null; turns: number; subtype: s
 /** One line for a person: why a run failed. */
 export function reasonLine(r: RunReason): string {
   const stderr = r.stderrTail.replace(/`/g, "'").replace(/%/g, ' percent');
-  return `subtype ${r.subtype ?? 'none'}, is_error ${r.isError ?? 'unknown'}, exit ${r.exit ?? 'none'}, signal ${r.signal ?? 'none'}, ${r.timedOut ? 'killed by the time limit of the run' : 'not a timeout'}, stderr: \`${stderr}\``;
+  return `subtype ${r.subtype ?? 'none'}, is_error ${r.isError ?? 'unknown'}, exit ${r.exit ?? 'none'}, signal ${r.signal ?? 'none'}, error ${r.error ?? 'none'}, ${r.timedOut ? 'killed by the time limit of the run' : 'not a timeout'}, stderr: \`${stderr}\``;
 }
 
 export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; setVersion: string; setSha256: string; factoryCommit: string; run: CaseRun; canaries: readonly string[]; notes?: readonly string[] }): ReviewTrialJson {
@@ -79,7 +79,7 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
     cost: { total, perRun },
     turns: results.reduce((a, r) => a + r.turns, 0),
     wallMs: o.run.wallMs,
-    runs: results.map((r, i): RunReason => ({ subtype: r.subtype, isError: r.isError, exit: o.run.agentRuns?.[i]?.exit ?? null, signal: o.run.agentRuns?.[i]?.signal ?? null, timedOut: o.run.agentRuns?.[i]?.timedOut ?? false, stderrTail: o.run.agentRuns?.[i]?.stderrTail ?? '' })),
+    runs: results.map((r, i): RunReason => ({ subtype: r.subtype, isError: r.isError, exit: o.run.agentRuns?.[i]?.exit ?? null, signal: o.run.agentRuns?.[i]?.signal ?? null, timedOut: o.run.agentRuns?.[i]?.timedOut ?? false, error: o.run.agentRuns?.[i]?.error ?? null, stderrTail: o.run.agentRuns?.[i]?.stderrTail ?? '' })),
   };
 }
 
