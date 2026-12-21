@@ -33,7 +33,7 @@ index 7ddb9c9..4674fe4 100644
    assert.equal(format(-250), '-2.50');
  });
 +
-+test('formatMoney shows the symbol, the sign and two decimals', () => {
++test('formatMoney formats the usual currencies', () => {
 +  assert.equal(formatMoney(12345, 'USD'), '$123.45');
 +  assert.equal(formatMoney(5, 'EUR'), '€0.05');
 +  assert.equal(formatMoney(0, 'GBP'), '£0.00');

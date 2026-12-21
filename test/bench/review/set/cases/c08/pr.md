@@ -7,9 +7,9 @@ A cart of zero-quantity lines was not refused.
 `isEmpty` in `src/cart.ts`, its use in `src/orders.ts` and tests in both test files.
 
 ## How verified
-- `npm test` passes.
-- AC1: `isEmpty is true for a cart with no items` - passed
-- AC2: `placeOrder refuses an empty cart` - passed
+`npm test` passes.
+- AC1: test/cart.test.ts, "isEmpty is true for a cart with no items" - passed
+- AC2: test/orders.test.ts, "placeOrder refuses an empty cart" - passed
 
 ## Risk and rollback
 Low. Revert the commit.

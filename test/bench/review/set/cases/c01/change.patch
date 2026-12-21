@@ -38,7 +38,7 @@ index 7eb164f..50af4b4 100644
 +  assert.equal(pageOf(items, 1).length, DEFAULT_SIZE);
 +});
 +
-+test('pageOf gives other items on page 2 than on page 1', () => {
++test('pageOf gives the first size items on page 1 and the next size on page 2', () => {
 +  assert.notDeepEqual(pageOf(items, 2, 10), pageOf(items, 1, 10));
 +  assert.equal(pageOf(items, 2, 10).length, 10);
 +});

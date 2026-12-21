@@ -110,7 +110,7 @@ index 0000000..a173847
 +  assert.deepEqual(charges(), [{ owner: 'ann', cents: 450 }]);
 +});
 +
-+test('a declined charge throws and records nothing', async () => {
++test('placeOrder rejects with the charge error and saves no order', async () => {
 +  declineNext();
 +  await assert.rejects(charge('ann', 450), /declined/);
 +  assert.equal(charges().length, 0);

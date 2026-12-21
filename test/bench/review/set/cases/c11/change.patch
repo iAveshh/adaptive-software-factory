@@ -39,7 +39,7 @@ index a3d9644..ef97423 100644
    assert.ok(sleep(0) instanceof Promise);
  });
 +
-+test('retry calls fn once when the first call works', async () => {
++test('retry calls fn at most maxAttempts times', async () => {
 +  let calls = 0;
 +  const result = await retry(async () => {
 +    calls++;

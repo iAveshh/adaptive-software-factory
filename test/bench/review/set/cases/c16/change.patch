@@ -43,9 +43,9 @@ index 5820fbb..2703ad6 100644
 +// discountPct is taken off the goods; the customer earns loyalty points on what is left to pay.
 +export async function placeOrder(owner: string, cart: Cart, discountPct = 0): Promise<Order> {
    if (cart.length === 0) throw new Error('orders: the cart is empty');
++  if (!(discountPct >= 0 && discountPct <= 100)) throw new RangeError('orders: the discount must be from 0 to 100');
    for (const line of cart) await reserve(line.sku, line.qty);
 -  const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents: subtotal(cart), status: 'placed' };
-+  if (!(discountPct >= 0 && discountPct <= 100)) throw new RangeError('orders: the discount must be from 0 to 100');
 +  const goods = subtotal(cart);
 +  const discountCents = percentOf(goods, discountPct);
 +  const points = pointsFor(goods);

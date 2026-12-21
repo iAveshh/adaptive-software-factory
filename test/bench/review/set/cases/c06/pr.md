@@ -7,10 +7,10 @@ Orders were placed without a charge.
 `src/payments.ts` with its tests, and a charge step in `placeOrder` with a test in `test/orders.test.ts`.
 
 ## How verified
-- `npm test` passes.
-- AC1: `placeOrder charges the total of the order to its owner` - passed
-- AC2: `a declined charge throws and records nothing` (test/payments.test.ts) - passed
-- AC3: the existing `placeOrder` tests - passed
+`npm test` passes.
+- AC1: test/orders.test.ts, "placeOrder charges the total of the order to its owner" - passed
+- AC2: test/payments.test.ts, "placeOrder rejects with the charge error and saves no order" - passed
+- AC3: test/orders.test.ts, "the existing placeOrder tests" - passed
 
 ## Risk and rollback
 Medium. Orders depend on the charge. Revert the commit.

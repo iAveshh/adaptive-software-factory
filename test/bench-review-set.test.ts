@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PR_HEADINGS, SPEC_HEADINGS } from '../src/evidence/document.js';
 import { hasKeywords, matchFinding } from './bench/review/match.js';
-import { addedLines, checkCase, checkCaseRuns, CLASSES, keyLeaks, loadFixtures, loadSet, patchedTexts, recordedSha256, SET_DIR, setSha256, type ReviewCase } from './bench/review/set.js';
+import { addedLines, checkCase, checkCaseRuns, CLASSES, keyLeaks, loadFixtures, loadSet, patchedTexts, hashDecision, recordedSet, recordedSha256, SET_DIR, setSha256, type ReviewCase } from './bench/review/set.js';
 
 const set = loadSet();
 // Under the system temp folder: Node does not strip types from files below a node_modules folder.
@@ -122,7 +122,22 @@ describe('the set\'s own checks in the main suite (M7)', () => {
   it('SET_SHA256 is the hash of the files of the set; a change to a key, a case, the app or a fixture needs a new VERSION and hash', () => {
     expect(setSha256(), 'the files of the known-bug set changed: bump set/VERSION and update the hash with `npm run bench:review:hash`').toBe(recordedSha256());
     expect(set.sha256).toBe(setSha256());
-    expect(set.version).toBe('2');
+    // (L2) SET_SHA256 holds the VERSION it was made under, so a changed set under an old VERSION cannot pass.
+    expect(recordedSet(), 'set/SET_SHA256 must read `<version> <sha256>` of the current VERSION and files').toEqual({ version: set.version, sha256: setSha256() });
+    expect(set.version).toBe('3');
+  });
+  it('the hash command writes a new hash only under a new VERSION, or with --same-version, and says so', () => {
+    const rec = { version: '3', sha256: 'a'.repeat(64) };
+    const now = { version: '3', sha256: 'b'.repeat(64) };
+    const refused = hashDecision({ ...now, recorded: rec, sameVersion: false });
+    expect(refused.write).toBe(false);
+    expect(refused.message).toMatch(/VERSION is still 3.*--same-version/);
+    const same = hashDecision({ ...now, recorded: rec, sameVersion: true });
+    expect(same.write).toBe(true);
+    expect(same.message).toMatch(/SAME version 3.*before any real pass/);
+    expect(hashDecision({ version: '4', sha256: now.sha256, recorded: rec, sameVersion: false }).write).toBe(true);
+    expect(hashDecision({ ...rec, recorded: rec, sameVersion: false }).write).toBe(true);
+    expect(hashDecision({ ...now, recorded: null, sameVersion: false }).write).toBe(true);
   });
   it('the hash changes with a byte of a key, a case, the app or a fixture, and not with VERSION', () => {
     const dir = build();
@@ -187,7 +202,8 @@ describe('every key against its fixtures (H1, M1, M2)', () => {
         const code = texts[r.file]!.split('\n').slice(r.lines[0] - 1, r.lines[1]).join('\n');
         const nit = finding({ file: r.file, line: r.lines[0], title: 'Rename a local for clarity', body: 'A longer name would read better here.', evidence: code });
         expect(matchFinding(nit, c.key!), `${c.id} ${r.file}:${r.lines.join('-')}`).not.toBe('hit');
-        expect(hasKeywords({ title: 'Rename a local', body: code }, c.key!), `${c.id}: the region's own code satisfies every keyword group`).toBe(false);
+        // c19's seeded bug is the switched-off test: the line itself holds its words (see keyLeaks codeIsTheBug).
+        if (c.id !== 'c19') expect(hasKeywords({ title: 'Rename a local', body: code }, c.key!), `${c.id}: the region's own code satisfies every keyword group`).toBe(false);
       }
     }
   });

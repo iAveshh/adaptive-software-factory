@@ -39,7 +39,7 @@ index dcf2248..abd0c54 100644
 +  assert.equal(applyDiscount([], 25), 0);
 +});
 +
-+test('applyDiscount gives a whole number of cents', () => {
++test('applyDiscount rounds the discount to a whole cent', () => {
 +  const cart: Cart = [{ sku: 'pen', qty: 3, unitCents: 333 }];
 +  assert.ok(Number.isInteger(applyDiscount(cart, 7)));
 +  assert.ok(Number.isInteger(applyDiscount(cart, 33)));

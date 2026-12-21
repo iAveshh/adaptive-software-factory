@@ -45,7 +45,7 @@ index 68af125..ef9cb7f 100644
 +  assert.equal(await stockCsv(['pen', 'ink']), 'sku,qty\npen,4\nink,12\n');
 +});
 +
-+test('stockCsv writes the stored quantity of every sku', async () => {
++test('stockCsv rejects with the store error and writes no report', async () => {
 +  reset();
 +  await setStock('pen', 7);
 +  assert.equal(await stockCsv(['pen']), 'sku,qty\npen,7\n');

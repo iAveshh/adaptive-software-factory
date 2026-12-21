@@ -38,7 +38,7 @@ index dcf2248..93a4919 100644
 +  assert.equal(cart[0]!.qty, 5);
 +});
 +
-+test('removeItem keeps the lines it does not touch', () => {
++test('removeItem takes a used-up line out of the cart', () => {
 +  const cart: Cart = [{ sku: 'pen', qty: 5, unitCents: 150 }, { sku: 'ink', qty: 2, unitCents: 899 }];
 +  const less = removeItem(cart, 'pen', 1);
 +  assert.equal(less.length, 2);

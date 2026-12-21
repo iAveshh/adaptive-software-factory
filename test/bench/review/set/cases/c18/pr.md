@@ -9,7 +9,7 @@ People who order supplies need the stock levels in a spreadsheet.
 ## How verified
 `npm test` passes.
 - AC1: test/report.test.ts, "stockCsv has a header and one line per sku, in the order given" and "stockCsv shows an unknown sku with 0" - passed
-- AC2: test/report.test.ts, "stockCsv writes the stored quantity of every sku" - passed
+- AC2: test/report.test.ts, "stockCsv rejects with the store error and writes no report" - passed
 
 ## Risk and rollback
 Low; a new function that nothing calls yet. Revert the commit.

@@ -8,7 +8,7 @@ The quantity check in `addItem` (`src/cart.ts`) and tests in `test/cart.test.ts`
 
 ## How verified
 `npm test` passes.
-- AC1: test/cart.test.ts, "addItem refuses a quantity that is not a whole number" - passed
+- AC1: test/cart.test.ts, "addItem is strict about the quantity" - passed
 - AC2: test/cart.test.ts, "addItem refuses a quantity of 0 or less" and "addItem adds a new line and does not change the old cart" - passed
 
 ## Risk and rollback

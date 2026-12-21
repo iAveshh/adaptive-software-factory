@@ -57,13 +57,13 @@ index d7274be..0b1995e 100644
 +  assert.equal(await get('order-number'), '2');
 +});
 +
-+test('orders placed one after the other get ids o1, o2', async () => {
++test('two orders placed at the same time get different numbers', async () => {
 +  const a = await placeOrder('ann', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
 +  const b = await placeOrder('bob', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
 +  assert.deepEqual([a.id, b.id], ['o1', 'o2']);
 +});
 +
-+test('two orders placed one after the other are both saved', async () => {
++test('two orders both get saved under their own id', async () => {
 +  await placeOrder('ann', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
 +  await placeOrder('bob', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
 +  assert.equal((await listOrders()).length, 2);

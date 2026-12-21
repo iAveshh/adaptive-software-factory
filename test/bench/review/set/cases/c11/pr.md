@@ -7,8 +7,8 @@ Callers retry by hand and some have no limit.
 `retry` in `src/retry.ts` and five tests in `test/retry.test.ts`.
 
 ## How verified
-`npm test` passes. Per criterion:
-- AC1: test/retry.test.ts, "retry calls fn once when the first call works" - passed
+`npm test` passes.
+- AC1: test/retry.test.ts, "retry calls fn at most maxAttempts times" - passed
 - AC2: test/retry.test.ts, "retry gives the result of the first call that works" - passed
 - AC3: test/retry.test.ts, "retry throws the last error when every call fails" - passed
 

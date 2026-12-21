@@ -9,7 +9,7 @@ Numbers started again at 1 after a restart.
 ## How verified
 `npm test` passes.
 - AC1: test/orders.test.ts, "nextOrderNumber counts 1, 2, 3" and "nextOrderNumber keeps the last number in the store" - passed
-- AC2: test/orders.test.ts, "orders placed one after the other get ids o1, o2" and "two orders placed one after the other are both saved" - passed
+- AC2: test/orders.test.ts, "two orders placed at the same time get different numbers" and "two orders both get saved under their own id" - passed
 
 ## Risk and rollback
 Low; the id format `o<number>` is unchanged. Revert the commit.

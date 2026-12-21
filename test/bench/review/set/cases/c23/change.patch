@@ -39,7 +39,7 @@ index 858f2a1..c23b3c9 100644
    assert.equal(await stockOf('pen'), 5);
  });
 +
-+test('listLowStock lists the skus at or below the threshold, in sku order', async () => {
++test('listLowStock picks the low skus', async () => {
 +  await setStock('pen', 5);
 +  await setStock('ink', 4);
 +  await setStock('gum', 6);

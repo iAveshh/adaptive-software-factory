@@ -51,7 +51,7 @@ index 858f2a1..b42ade3 100644
 +  assert.equal(await stockAt('pen', 'depot'), 6);
 +});
 +
-+test('transfer can take everything a place has', async () => {
++test('transfer throws when the source has too little and changes nothing', async () => {
 +  await setStockAt('pen', 'shop', 3);
 +  await transfer('pen', 'shop', 'depot', 3);
 +  assert.equal(await stockAt('pen', 'shop'), 0);

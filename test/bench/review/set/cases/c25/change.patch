@@ -22,7 +22,7 @@ index dcf2248..2e42f02 100644
 +  assert.throws(() => addItem([], { sku: 'pen', qty: -2, unitCents: 150 }), RangeError);
 +});
 +
-+test('addItem refuses a quantity that is not a whole number', () => {
++test('addItem is strict about the quantity', () => {
 +  for (const qty of [1.5, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
 +    assert.throws(() => addItem([], { sku: 'pen', qty, unitCents: 150 }), /whole number above 0/);
 +  }

@@ -37,7 +37,7 @@ index dcf2248..98c8502 100644
 +  assert.deepEqual(cheapestFirst(cart).map((i) => i.sku), ['clip', 'pen', 'ink']);
 +});
 +
-+test('cheapestFirst gives every line of the cart', () => {
++test('cheapestFirst gives a new list and the cart keeps its order', () => {
 +  const cart: Cart = [
 +    { sku: 'ink', qty: 1, unitCents: 899 },
 +    { sku: 'pen', qty: 2, unitCents: 150 },

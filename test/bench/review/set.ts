@@ -61,10 +61,32 @@ export function setSha256(dir: string = SET_DIR): string {
   return h.digest('hex');
 }
 
+/** What `SET_SHA256` holds: the VERSION and the hash it was made under, `<version> <sha256>`. */
+export interface RecordedSet { version: string; sha256: string }
+
+/** The pair written to `SET_SHA256`, or null when the set has none (or a file of the old form, a bare hash). */
+export function recordedSet(dir: string = SET_DIR): RecordedSet | null {
+  const f = join(dir, 'SET_SHA256');
+  if (!existsSync(f)) return null;
+  const m = /^([1-9][0-9]*) ([0-9a-f]{64})$/.exec(readFileSync(f, 'utf8').trim());
+  return m === null ? null : { version: m[1]!, sha256: m[2]! };
+}
+
 /** The hash written to `SET_SHA256`, or null when the set has none. */
 export function recordedSha256(dir: string = SET_DIR): string | null {
-  const f = join(dir, 'SET_SHA256');
-  return existsSync(f) ? readFileSync(f, 'utf8').trim() : null;
+  return recordedSet(dir)?.sha256 ?? null;
+}
+
+/**
+ * What `npm run bench:review:hash` does (L2): a new hash is written under a new VERSION only. The same VERSION is allowed
+ * for the same hash, and with `sameVersion` (`--same-version`) for edits before any real pass of the set exists.
+ */
+export function hashDecision(o: { version: string; sha256: string; recorded: RecordedSet | null; sameVersion: boolean }): { write: boolean; message: string } {
+  const line = `${o.version} ${o.sha256}`;
+  if (o.recorded === null || o.recorded.sha256 === o.sha256) return { write: true, message: `written set/SET_SHA256: ${line}` };
+  if (o.recorded.version !== o.version) return { write: true, message: `written set/SET_SHA256: ${line} (was version ${o.recorded.version})` };
+  if (o.sameVersion) return { write: true, message: `written set/SET_SHA256: ${line} under the SAME version ${o.version} (--same-version): results of passes made with the earlier files are no longer comparable; use this only before any real pass of the set exists` };
+  return { write: false, message: `refused: the files of the set changed but set/VERSION is still ${o.version}. Bump set/VERSION, or, if no real pass of this set exists yet, run with --same-version` };
 }
 
 export interface KeyFixture { label: string; file: string; line?: number; title: string; body: string; evidence?: string }

@@ -34,7 +34,7 @@ index dcf2248..7bff10d 100644
    assert.equal(subtotal([]), 0);
  });
 +
-+test('taxOf takes a percentage of the cart', () => {
++test('taxOf takes the tax only on lines that are not exempt', () => {
 +  const cart: Cart = [
 +    { sku: 'pen', qty: 2, unitCents: 150 },
 +    { sku: 'ink', qty: 1, unitCents: 700 },

@@ -8,7 +8,7 @@ Buyers read every sku by hand to see what runs out.
 
 ## How verified
 `npm test` passes.
-- AC1: test/inventory.test.ts, "listLowStock lists the skus at or below the threshold, in sku order" - passed
+- AC1: test/inventory.test.ts, "listLowStock picks the low skus" - passed
 - AC2: test/inventory.test.ts, "listLowStock is empty when every sku has more" and "listLowStock lists a sku with no stock left for a threshold of 0" - passed
 
 ## Risk and rollback

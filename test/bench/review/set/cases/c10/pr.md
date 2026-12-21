@@ -7,7 +7,7 @@ Callers check typed quantities in different ways. This gives them one function.
 New `src/quantity.ts` with `parseQuantity`, and `test/quantity.test.ts`.
 
 ## How verified
-`npm test` passes. Per criterion:
+`npm test` passes.
 - AC1: test/quantity.test.ts, "parseQuantity reads whole numbers from 1 to 999" and "parseQuantity ignores spaces around the number" - passed
 - AC2: test/quantity.test.ts, "parseQuantity refuses a negative number and a fraction" - passed
 

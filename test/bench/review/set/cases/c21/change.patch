@@ -31,7 +31,7 @@ index 68af125..3946792 100644
    assert.equal(toCsv([]), '');
  });
 +
-+test('monthRange starts on the 1st and ends on the last day of a month', () => {
++test('monthRange gives the first and last day of February 2024', () => {
 +  const { first, last } = monthRange(2024, 6);
 +  assert.equal(first.getDate(), 1);
 +  assert.ok(last.getTime() > first.getTime());
