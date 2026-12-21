@@ -158,7 +158,7 @@ A real reviewer run, a second look and a `/dismiss` with a paid agent or on GitH
 
 The status app has not been tried in Claude Desktop chat or VS Code. The full list is in the plan, "Pending: not yet tested on a real system", and in `docs/status.md`, "Still untested, and why".
 
-Cloud integrations at the local level and the client's CI (`ci.enabled`) ran on the trial repository on 2026-12-21 (`acceptance/cloud-local.md`). Still not seen: a local (licence) run with services or at `await-ci` (E1-2 local, C1-4), a deploy refused after a check turns red (C1-7), required checks from a ruleset or on a private repository (C1-6).
+Cloud integrations at the local level and the client's CI (`ci.enabled`) ran on the trial repository on 2026-12-21 (`acceptance/cloud-local.md`). A licence (local) run with services passed end to end the same day (E1-2 local, PR 99). Still not seen: a local run stopped at `await-ci` (C1-4), a deploy refused after a check turns red (C1-7), required checks from a ruleset or on a private repository (C1-6).
 
 ### Later, not designed
 
