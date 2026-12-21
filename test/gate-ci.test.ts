@@ -67,6 +67,7 @@ describe('gate --kind ci: the await-ci comments', () => {
       expect(f.posted[0]).toContain(`factory:await-ci ${code} failed -->`);
       expect(f.posted[0]).toContain('/factory fix');
       expect(f.posted[0]).toContain('does not try again by itself');
+      expect(f.posted[0]).toContain('Factory-*');
     }
   });
 

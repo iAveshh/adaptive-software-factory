@@ -110,7 +110,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     const j = p.job('run', COMMENT, {}, FAST);
     expect(j.rc, j.out).toBe(0);
     expect(j.stage, j.out).toBe('');
-    expect(j.out).toContain('the fix round changed no code');
+    expect(j.out).toContain('stage await-ci');
     expect(ciComments(p).at(-1)).toContain('build: failure');
     expect(deployed(p)).toBe(false);
     // A person's empty commit with a green run clears it.
@@ -198,8 +198,22 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(fixRuns(p)).toBe(1);
     expect(ciComments(p).map(caseOf)).toEqual(['fix-1', 'failed']);
     expect(ciComments(p)[1]).toContain('does not try again by itself');
-    expect(j.out).toContain('the fix round changed no code');
+    expect(j.out).toContain('stage await-ci');
     expect(deployed(p)).toBe(false);
+  });
+
+  it('after a no-op round the next run on the same code makes no claim, starts no agent and posts nothing more', () => {
+    const p = pipeline('ci-noop-next', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
+    const j = toCi(p);
+    expect(j.rc, j.out).toBe(0);
+    expect(ciComments(p).map(caseOf)).toEqual(['fix-1', 'failed']);
+    const again = p.job('run', COMMENT, {}, FAST);
+    expect(again.rc, again.out).toBe(0);
+    expect(again.out).toContain('stage await-ci');
+    expect(claimCommits(p)).toHaveLength(1);
+    expect(fixRuns(p)).toBe(1);
+    expect(ciComments(p).map(caseOf)).toEqual(['fix-1', 'failed']);
   });
 
   it('the required list cannot be read: await-ci, "unreadable" comment, never green', () => {
@@ -274,6 +288,20 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(ciComments(p)[0]).toContain('/factory fix');
     expect(claimCommits(p)).toEqual([]);
     expect(readFileSync(p.log, 'utf8')).not.toContain('claude stage=');
+  });
+
+  it('a round that was claimed but crashed before the builder ran is retried by the next run', () => {
+    const p = pipeline('ci-crash-retry', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
+    // The run ends right after the claim is pushed (stands for a crash there): the claim is the tip, no builder ran.
+    const j = toCi(p, {}, (r) => FAST(r).replace('if ! ci_claim; then', 'if ! { ci_claim; false; }; then'));
+    expect(j.out).toContain('claimed by another run');
+    expect(claimCommits(p)).toHaveLength(1);
+    expect(fixRuns(p)).toBe(0);
+    const next = p.job('run', COMMENT, {}, FAST);
+    expect(next.out).toContain('stage ci-fix');
+    expect(claimCommits(p)).toHaveLength(2);
+    expect(fixRuns(p)).toBe(1);
   });
 
   it('ci-fix whose re-read of the results never says failed (rate limit) still ends at await-ci with a comment', () => {

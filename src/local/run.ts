@@ -892,6 +892,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     }
     // A person's /factory fix on verified code with the client's CI on: the failed checks of that code as ci-results.md, as CI's
     // cmd_pending writes it at await-ci. Trusted part, before the agent runs; a read that fails runs without the file.
+    // Wider than CI (which writes it only at stage await-ci): a local run deletes facts.ci, so its stage is never await-ci.
     let ciResults = false;
     if (command?.kind === 'fix' && config.ci.enabled && pr !== null && st.facts.verified === true) {
       try {
@@ -901,7 +902,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         const commits = await ciCommits(wt, start, baseSha, id);
         const report = commits.length === 0 ? null : await readCi(checks, config, commits, err);
         if (report?.state === 'failed') {
-          await writeCiResults(checks, report, join(path, 'factory-work'), secretValuesFrom());
+          await writeCiResults(checks, report, join(path, 'factory-work'), secretValuesFrom(env));
           ciResults = true;
         } else if (report?.state === 'unknown') {
           err('warning: the CI checks could not be read; /factory fix runs without ci-results.md');

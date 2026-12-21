@@ -1413,7 +1413,8 @@ evidence_times() {
 # carry the tip's CODE SIG, up to the first commit with other code. So an evidence-only factory commit, or a person's empty
 # commit that starts the client's CI, keeps the checks of the code they were made for. A commit the factory made (a Factory-*
 # trailer, or a subject starting "factory: " or "format: ") is listed as <sha>:f: its green run never clears a failure, only
-# a report on a person's commit does (src/checks/state.ts).
+# a report on a commit without that marker does (src/checks/state.ts). The marker is read from the message, so a commit
+# the builder agent pushes itself (no trailer) counts as ordinary.
 ci_commits() {
   local c s m first list=""
   CI_COMMITS=""
@@ -1428,12 +1429,21 @@ ci_commits() {
   done < <(fgit rev-list --first-parent --max-count=50 refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
   CI_COMMITS="\${list#,}"
 }
-# CI_ROUNDS: the Factory-Ci-Fix claims on this change's own commits (every claim counts, also two for one code). In local
-# mode no round is automatic: 2 means the rounds are used up, so the stage is await-ci and /factory fix runs the round.
+# CI_ROUNDS: the Factory-Ci-Fix claims on this change's own commits (every claim counts, also two for one code; a round that
+# already ran on the current code makes it 2, see below). In local mode no round is automatic: 2 means the rounds are used up, so the stage is await-ci and /factory fix runs the round.
 ci_rounds() {
   CI_ROUNDS="$(fgit log --format=%B refs/remotes/tip --not "$BASE_SHA" 2> /dev/null | grep -Ec '^Factory-Ci-Fix: [0-9a-f]{64}$' || true)"
   [[ "$CI_ROUNDS" =~ ^[0-9]{1,6}$ ]] || CI_ROUNDS=2
   if [ "$CI_ROUNDS" -gt 99 ]; then CI_ROUNDS=99; fi
+  # A round that ran on this very code (its claim is on the branch, and the tip is a later commit) fixed nothing: it is not
+  # repeated by the next event. A claim that is still the tip never got its builder run or its evidence: that round is retried.
+  local hit rtip
+  rtip="$(fgit rev-parse -q --verify 'refs/remotes/tip^{commit}' 2> /dev/null || true)"
+  if [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then
+    while IFS= read -r hit; do
+      if [ -n "$hit" ] && [ "$hit" != "$rtip" ]; then CI_ROUNDS=2; break; fi
+    done < <(fgit log --format=%H --grep="^Factory-Ci-Fix: $TIP_CODE\\$" refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
+  fi
   if [ -n "\${LOCAL_MODE:-}" ]; then CI_ROUNDS=2; fi
 }
 # High tier: the commits PR reviews were made on (REST commit_id) whose CODE SIG equals TIP_CODE, comma-separated in
@@ -3748,8 +3758,9 @@ fi
 if [ "$STAGE" != deploy ]; then
   echo "::error::next-stage is $STAGE, not deploy; refusing"
 ${ci ? `  # The client's CI is the reason: say so on the pull request (this job starts no fix round, so the comment is the "failed"
-  # one: a person decides; once per code, as in the run job).
-  case "$STAGE" in ci | ci-fix | await-ci) tcli gate --repo "$GITHUB_REPOSITORY" --pr "$PR" --requesters "" --id "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" --kind ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited yes \${LOCAL_MODE:+--local} || echo "::warning::the CI comment could not be posted" ;; esac
+  # one: a person decides; once per code, as in the run job). Not at stage ci: this job never waited (CI_WAITED=yes), so a
+  # check that is running or missing would read as "still running after N minutes" and be false.
+  case "$STAGE" in ci-fix | await-ci) tcli gate --repo "$GITHUB_REPOSITORY" --pr "$PR" --requesters "" --id "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" --kind ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited yes \${LOCAL_MODE:+--local} || echo "::warning::the CI comment could not be posted" ;; esac
 ` : ''}  exit 1
 fi
 tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CONFIG"

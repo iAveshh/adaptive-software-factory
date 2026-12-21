@@ -1780,6 +1780,17 @@ exit \${SL_EXIT:-0} ;; esac
         expect(statSync(join(s.dir, 'ci-copy')).size).toBeGreaterThan(0);
       }, 60_000);
 
+      it('a secret that is only in the run\'s own env is scrubbed from ci-results.md', async () => {
+        const s = await setup('fix-ci-env-secret');
+        const secret = 'envonly-s3cr3t-value';
+        const gh = fakeGh({ pr: 7, events: approved, prComments: [fixComment], ...review, ci: { ...run1('fail').ci, annotations: [{ path: 'src/a.ts', line: 3, level: 'failure', message: `leaked ${secret} here` }] } });
+        const r = await run(s, { env: { ...s.env, FACTORY_TEST_TOKEN: secret } }, gh);
+        expect(r.code, r.err).toBe(0);
+        const file = readFileSync(join(s.dir, 'ci-copy'), 'utf8');
+        expect(file).toContain('leaked');
+        expect(file).not.toContain(secret);
+      }, 60_000);
+
       it('a green check writes no file and adds no note', async () => {
         const s = await setup('fix-ci-green');
         const gh = fakeGh({ pr: 7, events: approved, prComments: [fixComment], ...review, ci: run1('pass').ci });
