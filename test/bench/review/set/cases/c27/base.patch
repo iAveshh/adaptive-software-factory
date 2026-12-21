@@ -1,0 +1,19 @@
+diff --git a/src/sessions.ts b/src/sessions.ts
+new file mode 100644
+index 0000000..1b38c3f
+--- /dev/null
++++ b/src/sessions.ts
+@@ -0,0 +1,13 @@
++import { del, get, keys } from './store.ts';
++
++// Ends every session of one account. Used when an account is closed.
++// Gives the number of sessions that were ended.
++export async function signOutEverywhere(name: string): Promise<number> {
++  let ended = 0;
++  for (const k of await keys('session:')) {
++    if ((await get(k)) !== name) continue;
++    await del(k);
++    ended++;
++  }
++  return ended;
++}

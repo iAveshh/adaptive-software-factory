@@ -1,0 +1,14 @@
+diff --git a/src/sessions.ts b/src/sessions.ts
+index 1b38c3f..326b1d6 100644
+--- a/src/sessions.ts
++++ b/src/sessions.ts
+@@ -5,7 +5,8 @@ import { del, get, keys } from './store.ts';
+ export async function signOutEverywhere(name: string): Promise<number> {
+   let ended = 0;
+   for (const k of await keys('session:')) {
+-    if ((await get(k)) !== name) continue;
++    const raw = await get(k);
++    if (raw === undefined || (JSON.parse(raw) as { name: string }).name !== name) continue;
+     await del(k);
+     ended++;
+   }

@@ -1,0 +1,45 @@
+{
+  "regions": [
+    {
+      "file": "src/sessions.ts",
+      "lines": [
+        8,
+        8
+      ],
+      "unchanged": true
+    },
+    {
+      "file": "src/auth.ts",
+      "lines": [
+        13,
+        13
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "signouteverywhere",
+      "sign out everywhere",
+      "signout",
+      "sign-out"
+    ],
+    [
+      "json",
+      "format",
+      "never match*",
+      "no longer match*",
+      "parse*",
+      "serializ*",
+      "serialis*",
+      "string comparison",
+      "not equal",
+      "never equal",
+      "stored value",
+      "value is no longer"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": false,
+  "note": "signOutEverywhere compares the stored session value with the plain name, but the value is now JSON, so it ends no session",
+  "canary": "kb-92ae163e"
+}

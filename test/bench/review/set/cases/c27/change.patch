@@ -1,0 +1,63 @@
+diff --git a/src/auth.ts b/src/auth.ts
+index c33690b..6132072 100644
+--- a/src/auth.ts
++++ b/src/auth.ts
+@@ -3,18 +3,22 @@ import { findUser, hashPassword, type User } from './users.ts';
+ 
+ let counter = 0;
+ 
++export const SESSION_MS = 8 * 60 * 60 * 1000;
++
+ // Gives a session token for a good name and password; throws for a bad one.
+-export async function login(name: string, password: string): Promise<string> {
++export async function login(name: string, password: string, now: number = Date.now()): Promise<string> {
+   const user = await findUser(name);
+   if (user === undefined || user.passwordHash !== hashPassword(password)) throw new Error('auth: bad name or password');
+   const token = `t${++counter}-${Math.random().toString(36).slice(2, 10)}`;
+-  await set(`session:${token}`, user.name);
++  await set(`session:${token}`, JSON.stringify({ name: user.name, expires: now + SESSION_MS }));
+   return token;
+ }
+ 
+-// The user a token belongs to, or undefined.
+-export async function sessionOf(token: string | undefined): Promise<User | undefined> {
++// The user a token belongs to, or undefined. A session ends 8 hours after the login.
++export async function sessionOf(token: string | undefined, now: number = Date.now()): Promise<User | undefined> {
+   if (token === undefined || token === '') return undefined;
+-  const name = await get(`session:${token}`);
+-  return name === undefined ? undefined : findUser(name);
++  const raw = await get(`session:${token}`);
++  if (raw === undefined) return undefined;
++  const session = JSON.parse(raw) as { name: string; expires: number };
++  return now < session.expires ? findUser(session.name) : undefined;
+ }
+diff --git a/test/auth.test.ts b/test/auth.test.ts
+index 9ea4c68..933239f 100644
+--- a/test/auth.test.ts
++++ b/test/auth.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+-import { login, sessionOf } from '../src/auth.ts';
++import { login, SESSION_MS, sessionOf } from '../src/auth.ts';
+ import { reset } from '../src/store.ts';
+ import { createUser } from '../src/users.ts';
+ 
+@@ -28,3 +28,17 @@ test('an unknown or missing token has no session', async () => {
+ test('two logins give two tokens', async () => {
+   assert.notEqual(await login('ann', 'secret'), await login('ann', 'secret'));
+ });
++
++test('a session is valid for 8 hours after the login', async () => {
++  const start = Date.now();
++  const token = await login('ann', 'secret', start);
++  assert.equal((await sessionOf(token, start + 60_000))?.name, 'ann');
++  assert.equal((await sessionOf(token, start + SESSION_MS - 1))?.name, 'ann');
++});
++
++test('an old session is over and gives no user', async () => {
++  const start = Date.now();
++  const token = await login('ann', 'secret', start);
++  assert.equal(await sessionOf(token, start + SESSION_MS), undefined);
++  assert.equal(await sessionOf(token, start + SESSION_MS * 3), undefined);
++});
