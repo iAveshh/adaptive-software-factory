@@ -35,7 +35,7 @@ import { cellsNeedModel, nearMisses, passBound, passEnd, reviewSummary, reviewTr
 import { checkRealClaude, dryCheck, establishIsolation, nodeFor, reviewBinFor } from './guard.js';
 import { agentWritableFolders, cleanAccountFiles, flagJsonText, ISOLATION_FILE, isolationText, openForAgent, probePaths, SAME_USER_NOTE } from './isolation.js';
 import { keepResult, neutralRoot, refuseOutInTemp, removeTrustedHome, runCase, trustedBinDir, type Cell } from './run-case.js';
-import { loadSet, SET_DIR } from './set.js';
+import { loadSet, selectCases, SET_DIR } from './set.js';
 import { writeToConfirm } from './confirm.js';
 import { writeOut } from './out.js';
 import { resolveTools, RUNNER_COMMANDS, TRUSTED_PATH, TRUSTED_PATH_ENTRIES } from './trusted-path.js';
@@ -113,8 +113,7 @@ describe('review bench pass', () => {
     expect(ceiling > 0, 'REVIEW_BENCH_CEILING_USD must be above 0').toBe(true);
     const set = loadSet();
     const wanted = (process.env['REVIEW_BENCH_CASES'] ?? '').split(',').map((s) => s.trim()).filter(Boolean).map((id) => safeName('case id', id));
-    for (const id of wanted) expect(set.cases.some((c) => c.id === id), `no case ${id}`).toBe(true);
-    const cases = set.cases.filter((c) => wanted.length === 0 || wanted.includes(c.id));
+    const cases = selectCases(set.cases, wanted);
     const cells = cellsOf(process.env);
     cellsNeedModel(cells, agent);
     const factoryCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', env: { PATH: TRUSTED_PATH, HOME: tmpdir(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).trim();

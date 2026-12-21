@@ -305,7 +305,7 @@ export function runProbe(a: AgentAccount, o: { binDir: string; paths: string[]; 
  * copies: the checkout root, `.git`, `docs`, `test`) and the pass's own folders. Each one that exists.
  */
 export function probePaths(setDir: string, extra: string[], checkout?: string): string[] {
-  const out = [...(checkout === undefined ? [] : [checkout, join(checkout, '.git'), join(checkout, 'docs'), join(checkout, 'test')]), join(setDir, 'keys'), join(setDir, 'fixtures'), join(setDir, 'cases')];
+  const out = [...(checkout === undefined ? [] : [checkout, join(checkout, '.git'), join(checkout, 'docs'), join(checkout, 'test')]), join(setDir, 'keys'), join(setDir, 'fixtures'), join(setDir, 'cases'), join(setDir, 'proofs')];
   try {
     const first = readdirSync(join(setDir, 'cases')).sort()[0];
     if (first !== undefined) out.push(join(setDir, 'cases', first, 'case.json'));
