@@ -55,7 +55,7 @@ export interface GateInput {
   /** Values to scrub from quoted document text. */
   secrets?: string[];
   /** ci: what the trusted shell read again just now (`readCi`), the fix rounds used, the config's wait, and local mode. */
-  ci?: { state: CiState; checks: CiCheck[]; rounds: number; waitMinutes: number; local: boolean; /** The run has too little job time left to start a fix round: the next run fixes. */ noTime?: boolean };
+  ci?: { state: CiState; checks: CiCheck[]; rounds: number; waitMinutes: number; local: boolean; /** The run has too little job time left to start a fix round: the next run fixes. */ noTime?: boolean; /** No commit of the pull request carries the verified code: no check can count. */ noCommits?: boolean };
 }
 
 /**
@@ -200,7 +200,10 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
       const names = (list: readonly CiCheck[]): string => list.map((c) => inert(c.name, g.secrets ?? [], 120)).join(', ');
       let kind: string;
       let text: string;
-      if (ci.state === 'unknown') {
+      if (ci.noCommits === true) {
+        kind = 'no-commits';
+        text = 'Verified, but no commit of this pull request carries the verified code, so no check can count; comment `/factory` and the factory looks at the commits again.';
+      } else if (ci.state === 'unknown') {
         kind = 'unreadable';
         text = '`ci.enabled` is on, but the required checks could not be read. Set `ci.requiredChecks` in `factory.yaml` to the names your branch requires (the job token may not be allowed to read the branch rules). Then comment `/factory`.';
       } else if (ci.state === 'failed') {

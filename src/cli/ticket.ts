@@ -328,7 +328,7 @@ export async function gateCmd(argv: string[]): Promise<number> {
     if (!Number.isInteger(rounds) || rounds < 0 || rounds > 99) throw new UsageError('--rounds must be a whole number from 0 to 99');
     if (commits.length > 50 || commits.some((x) => !/^[0-9a-f]{40}$/.test(x))) throw new UsageError('--commits must be up to 50 comma-separated 40-hex commit SHAs');
     const report = await readCi(gh, cfg, commits);
-    g.ci = { state: report.state, checks: report.checks, rounds, waitMinutes: cfg.ci.waitMinutes, local: v['local'] === true, ...(v['no-time'] === true ? { noTime: true } : {}) };
+    g.ci = { state: report.state, checks: report.checks, rounds, waitMinutes: cfg.ci.waitMinutes, local: v['local'] === true, ...(commits.length === 0 ? { noCommits: true } : {}), ...(v['no-time'] === true ? { noTime: true } : {}) };
     g.secrets = secretValuesFrom();
   }
   if (kind === 'deploy-approval' || kind === 'review-ready') {

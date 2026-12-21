@@ -78,6 +78,16 @@ describe('gate --kind ci: the await-ci comments', () => {
     expect(f.posted[0]).not.toMatch(/install/i);
   });
 
+  it('no-commits: no commit carries the verified code, so no check can count; not the "set ci.requiredChecks" text', async () => {
+    const f = fake();
+    await postGate(f.gh, input('unknown', [], { noCommits: true }));
+    expect(f.posted[0]).toContain(`factory:await-ci ${code} no-commits -->`);
+    expect(f.posted[0]).toContain('no commit of this pull request carries the verified code');
+    expect(f.posted[0]).toContain('comment `/factory`');
+    expect(f.posted[0]).not.toContain('requiredChecks');
+    expect(f.posted[0]).not.toContain('could not be read');
+  });
+
   it('fix-later: too little job time, the next run fixes, no round is spent', async () => {
     const f = fake();
     await postGate(f.gh, input('failed', [check('build', 'fail', 'failure')], { rounds: 0, noTime: true }));
@@ -138,6 +148,32 @@ process.exit(0);
     const g = gate(green.PATH, ['--rounds', '0', '--waited', 'yes']);
     expect(g.stdout).toContain('ci: skipped');
     expect(readFileSync(green.log, 'utf8')).not.toContain('--body');
+  });
+});
+
+describe('factory gate --kind ci with no commits (CLI)', () => {
+  it('posts the no-commits case, not unreadable', () => {
+    const d = mkdtempSync(join(tmpdir(), 'gate-ci-nc-'));
+    try {
+      const log = join(d, 'log');
+      writeFileSync(join(d, 'gh'), `#!/usr/bin/env node
+const fs = require('fs'); const k = process.argv.slice(2).join(' ');
+fs.appendFileSync(${JSON.stringify(log)}, k + '\\n');
+if (k.includes('/issues/4/comments') && !k.includes('--body')) { process.stdout.write('[[]]'); process.exit(0); }
+process.exit(0);
+`);
+      chmodSync(join(d, 'gh'), 0o755);
+      const cfg = join(d, 'factory.yaml');
+      const raw = parse(readFileSync(resolve('test/fixtures/factory.valid.yaml'), 'utf8')) as Record<string, unknown>;
+      writeFileSync(cfg, stringify({ ...raw, ci: { enabled: true, requiredChecks: ['build'] } }));
+      const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), resolve('src/cli.ts'), 'gate', '--kind', 'ci', '--repo', 'o/r', '--pr', '4', '--code', code, '--config', cfg], { cwd: d, encoding: 'utf8', env: { ...process.env, PATH: `${d}:${process.env['PATH']}` } });
+      expect(r.status, r.stderr).toBe(0);
+      const posted = readFileSync(log, 'utf8');
+      expect(posted).toContain(`factory:await-ci ${code} no-commits -->`);
+      expect(posted).not.toContain('unreadable');
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });
 
