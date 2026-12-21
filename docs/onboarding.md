@@ -480,6 +480,19 @@ The command runs the next agent stage of the change (spec, plan, build or verify
 
 The command refuses to start when your `.factory/factory.mjs` or `factory.yaml` differs from the default branch's. Pull and re-bundle first.
 
+### On Windows
+
+A licence run of a Jira ticket on Windows 11 with Git for Windows worked end to end on 2026-12-21 (`acceptance/jira.md`), with these set-up steps. The factory does not do them for you yet (handoff, "Windows local runs").
+
+- **Line endings.** Clone with `core.autocrlf` false (`git config core.autocrlf false` in that clone, then check the files out again). With `true`, `.factory/factory.mjs` and `factory.yaml` get CRLF line endings, and the command refuses to start with "update your checkout: the factory on <default branch> changed".
+- **Stay on the default branch.** Keep your checkout on the default branch. The command makes its own worktree on `factory/<id>`, and git refuses when your checkout already has that branch ("is already used by worktree").
+- **`sh` on the PATH.** The install command and the app start run through `sh`. Git for Windows puts only `Git\cmd` on the PATH, so add `C:\Program Files\Git\bin` for the factory process. Without it the install fails with "spawn sh ENOENT", which the review records as a high finding against the change.
+- **No path conversion.** Set `MSYS_NO_PATHCONV=1` for the factory process. Without it Git Bash rewrites the reviewer's request paths (`/version` becomes `C:/Program Files/Git/version`) and no request reaches the app.
+- **Stop the app after an AI review.** The app the review started (for example `wrangler dev` and `workerd`) keeps running after the command ends. Stop it before the next review, or that review finds "The app's port was already in use".
+- **Browser checks.** As above: install Playwright outside the repository, set `FACTORY_PLAYWRIGHT_DIR`, and set `PLAYWRIGHT_BROWSERS_PATH` if you installed the browsers in another folder.
+
+A finding caused by these set-up steps stays open in later rounds even after a round installs, starts the app and passes (being fixed, handoff). Until then, a person with write access adds `factory:ai-review-override` once a clean round shows the change is fine.
+
 ### Labels and CI
 
 The command adds the label `factory:local` to the issue and the pull request. CI sees the label, starts no agent and uses an empty credential in its agent step. It does the trusted part after your push: it runs the tests after a build, records the verified code after a verify, and stamps the spec and plan. When a stage still waits for a local run, CI posts one comment per branch tip with the command to run (it starts with `<!-- factory:local-ready -->`).
