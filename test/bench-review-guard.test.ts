@@ -442,8 +442,8 @@ describe('.github/workflows/review-bench.yml', () => {
   });
   it('the pilot runs 3 cases once, with the API key and then with the licence token; the full pass runs all cases 3 times', () => {
     const j = wf.jobs;
-    expect(j['pilot-api-key']!.env).toMatchObject({ CASES: 'c01,c02,c05', TRIALS: '1', MODEL: 'claude-sonnet-5-5', CEILING: '3' });
-    expect(j['pilot-licence']!.env).toMatchObject({ CASES: 'c01,c02,c05', TRIALS: '1', MODEL: 'claude-sonnet-5-5', CEILING: '3' });
+    expect(j['pilot-api-key']!.env).toMatchObject({ CASES: 'c01,c02,c05', TRIALS: '1', MODEL: 'claude-sonnet-5-6', CEILING: '3' });
+    expect(j['pilot-licence']!.env).toMatchObject({ CASES: 'c01,c02,c05', TRIALS: '1', MODEL: 'claude-sonnet-5-6', CEILING: '3' });
     expect(j['pilot-licence']!.needs).toBe('pilot-api-key');
     expect(j['pilot-licence']!.if).toMatch(/^!cancelled\(\)/); // after the first, also when it was skipped or failed, never when the run was cancelled (M2)
     for (const j2 of Object.values(wf.jobs)) expect(j2.if ?? '').not.toMatch(/always\(\)/);
@@ -451,7 +451,7 @@ describe('.github/workflows/review-bench.yml', () => {
     expect(secretsIn(j['pilot-licence'])).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
     expect(j['api-key']!.if).toContain("label.name == 'review-bench-full'");
     expect(j['api-key']!.env).toMatchObject({ CASES: expect.stringContaining("'hard'"), CEILING: expect.stringContaining("'78'") });
-    expect(j['api-key']!.env).toMatchObject({ CASES: expect.stringContaining("'all'"), TRIALS: expect.stringContaining("'3'"), CEILING: expect.stringContaining("'155'"), MODEL: expect.stringContaining("'claude-sonnet-5-5'") });
+    expect(j['api-key']!.env).toMatchObject({ CASES: expect.stringContaining("'all'"), TRIALS: expect.stringContaining("'3'"), CEILING: expect.stringContaining("'155'"), MODEL: expect.stringContaining("'claude-sonnet-5-6'") });
     expect(secretsIn(j['api-key'])).toEqual(['ANTHROPIC_API_KEY']);
     expect(secretsIn(j['licence'])).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
     expect(j['licence']!.if).toContain("inputs.credential == 'licence'");

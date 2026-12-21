@@ -189,7 +189,7 @@ Recorded 2026-12-09 (controller rulings for Task 10).
 - `hook stop` honours `stop_hook_active` when present (UNVERIFIED in the docs: the field is not confirmed there) AND allows the stop after 2 blocks per change, using a counter file in the evidence dir, so it can never loop.
 - `hook pre-deploy` is scoped by the hook `if` field to `Bash(node .factory/factory.mjs deploy *)`, so it does not run on other Bash calls.
 - Hook `timeout`: the config shape shows `"timeout": 30` but the units are not documented (UNVERIFIED); it is omitted from the emitted settings.
-- CI install line `npm install -g @anthropic-ai/claude-code@2.1.319` (used by the workflow renderer's `ciSetup`): the npm package name and the version are **UNVERIFIED** against official docs in this repo; 2.1.319 is only the version observed locally on 2026-12-09. Confirm before shipping.
+- CI install line `npm install -g @anthropic-ai/claude-code@2.1.354` (used by the workflow renderer's `ciSetup`): the npm package name and the version are **UNVERIFIED** against official docs in this repo; 2.1.319 is only the version observed locally on 2026-12-09. Confirm before shipping.
 
 ## Verified 2026-12-09: permission-rule path syntax (deny rules)
 

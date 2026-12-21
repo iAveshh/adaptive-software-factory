@@ -251,6 +251,6 @@ Per distance grade (confirmed runs of all its cases), Sonnet: near 30 of 30, str
 
 ## Next
 
-Next: move the bench to `claude-sonnet-5-6` after the newer Claude Code pin is on main (factory PR 22) and run the same pass with it; the results above stay labelled with the models that ran.
+Next: the same pass with `claude-sonnet-5-6`, now the bench's default model; the results above stay labelled with the models that ran.
 
 Also open: a matcher that reads the evidence's file and line; a third tier (no single obvious defect); a pass for each level and with second look on; a full pass with the licence. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).

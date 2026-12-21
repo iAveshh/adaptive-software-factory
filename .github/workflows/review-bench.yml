@@ -64,7 +64,7 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: ${{ github.event_name == 'workflow_dispatch' && inputs.cases || github.event.label.name == 'review-bench-hard' && 'hard' || 'all' }}
       TRIALS: ${{ github.event_name == 'workflow_dispatch' && inputs.trials || '3' }}
-      MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || 'claude-sonnet-5-5' }}
+      MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || 'claude-sonnet-5-6' }}
       CEILING: ${{ github.event_name == 'workflow_dispatch' && inputs.ceiling_usd || github.event.label.name == 'review-bench-hard' && '78' || '155' }}
       LEVEL: ${{ github.event_name == 'workflow_dispatch' && inputs.level || 'balanced' }}
     steps:
@@ -232,7 +232,7 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: c01,c02,c05
       TRIALS: '1'
-      MODEL: claude-sonnet-5-5
+      MODEL: claude-sonnet-5-6
       CEILING: '3'
       LEVEL: balanced
     steps:
@@ -317,7 +317,7 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: c01,c02,c05
       TRIALS: '1'
-      MODEL: claude-sonnet-5-5
+      MODEL: claude-sonnet-5-6
       CEILING: '3'
       LEVEL: balanced
     steps:
