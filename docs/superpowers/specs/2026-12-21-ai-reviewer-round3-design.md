@@ -391,7 +391,7 @@ The validator's ruling on every choice the owner's words do not settle. "Keep" m
 | 16 | C: a local run's tier | Keep: the tier `factory run` computes; CI records with its own | accepted in C5 |
 | 17 | D: where the set lives | Keep: this repository, `test/bench/review/set/`, synthetic | versioned, no third-party code |
 | 18 | D: how a case runs | Keep: the reviewer step built from the trusted functions, no GitHub | the same skill, facts, allowance and record step |
-| 19 | D: matching | Keep: file, line region and keywords; no LLM judge; near misses listed. Later: a judge over the `near` list only | cost, and a judge needs its own check |
+| 19 | D: matching | Keep: file, line region and keywords as a pre-filter; near misses listed. **Changed: a confirm step with a judge** (see the last section) | cost, and a judge needs its own check |
 | 20 | D: hiding the key | Keep, **with the leak fixes**: a `PATH` with no entry inside the checkout, a neutral temp folder and commit messages, a whole-word search in the test (D3, D4) | the same-user limit is accepted |
 | 21 | D: where a paid pass may run | Keep: any machine, with `REVIEW_BENCH_PAID=1`; a cloud container is preferred to the owner's laptop | nothing agent-written is executed |
 | 22 | D: trusted test results in a case | **Changed: the runner gives them** (`test-output.txt`, `test-result.json` from its own test run, D3 step 2) | a real round always has them; it removes a source of false alarms, and c10 needs them |
@@ -411,3 +411,12 @@ An Opus review proved all 20 seeded bugs and found the scoring too easy to hit b
 - A run that did not end `done` is in no rate; every rate prints its own count; a pass with such a run is INCOMPLETE.
 - `set/SET_SHA256` holds a hash of the app, cases, keys and fixtures; a main-suite test fails when it does not match; passes with different hashes are not compared. All 25 cases are applied, compiled and tested in the main suite.
 - Results are kept in memory until the pass ends, the order is repeat by repeat, and `REVIEW_BENCH_OUT` may not be under the temp folder. The agent's folder holds no path into the checkout; the real claude sees no `BENCH_*` name; a timeout kills the whole process group.
+
+## Changes after the third review of the known-bug runner (2026-12-21)
+
+- A confirm step with a judge replaces "no LLM judge": the keywords are a pre-filter, `judge/to-confirm.json` (alone in its folder, cells mixed, refs salted) goes to a person or a model that is not the model under test, and `npm run bench:review:confirm ... --judge "<who>"` writes the confirmed figures with the judge, the hashes of both files and the verdict counts.
+- The 6-word note rule is report-only ("suspected leak"): honest findings can share words with a note, so the trial is graded and counted and listed for a person; only a canary leaves a trial out.
+- Every open finding of a graded bug-case trial is judged, whatever its severity, file or keyword grade (a correct finding graded `extra` was never judged before).
+- The agent runs as its own account; the probe covers the checkout root, `.git`, `docs`, `test`, the set and the output folder; a paid pass needs a dedicated account (all its processes are killed after each run) or the explicit same-user choice; a ceiling mark made by that account is a failed trial, and a findings file over 2 MB is `no-findings`.
+- Each trial file is written when its run ends (account mode), `REVIEW_BENCH_WALL_MINUTES` stops new runs, and an output folder that is not empty is refused (no resume).
+- CI: `.github/workflows/review-bench.yml` with concurrency per job (one pass at a time, never cancelling a running one), a pass limit of 300 minutes (pilot 40) inside the job timeout.

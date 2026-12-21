@@ -41,18 +41,21 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: review-bench
-  cancel-in-progress: false
+# No workflow-level concurrency: any unrelated label event would take the slot (and cancel a pending pass). Each job that
+# really runs a pass has its own, taken only after its `if` let it start; one pass at a time, a running one is never cancelled.
 
 jobs:
   api-key:
     # By hand with the API key, or the full pass (label review-bench-full).
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.credential == 'api-key') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'review-bench-full')
+    concurrency:
+      group: review-bench
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 345
     env:
+      WALL_MINUTES: '300'
       CASES: ${{ github.event_name == 'workflow_dispatch' && inputs.cases || 'all' }}
       TRIALS: ${{ github.event_name == 'workflow_dispatch' && inputs.trials || '3' }}
       MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || 'claude-sonnet-5-5' }}
@@ -106,9 +109,13 @@ jobs:
     # By hand with the licence token.
     if: >-
       github.event_name == 'workflow_dispatch' && inputs.credential == 'licence'
+    concurrency:
+      group: review-bench
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 345
     env:
+      WALL_MINUTES: '300'
       CASES: ${{ inputs.cases }}
       TRIALS: ${{ inputs.trials }}
       MODEL: ${{ inputs.model }}
@@ -162,9 +169,13 @@ jobs:
     # Pilot, first half: 3 cases, 1 repeat, only the API key.
     if: >-
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'review-bench-pilot')
+    concurrency:
+      group: review-bench
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 65
     env:
+      WALL_MINUTES: '40'
       CASES: c01,c02,c05
       TRIALS: '1'
       MODEL: claude-sonnet-5-5
@@ -217,11 +228,15 @@ jobs:
   pilot-licence:
     # Pilot, second half, after the first (also when the first was skipped or failed): only the licence token.
     if: >-
-      always() && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'review-bench-pilot')
+      !cancelled() && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'review-bench-pilot')
+    concurrency:
+      group: review-bench
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 65
     needs: pilot-api-key
     env:
+      WALL_MINUTES: '40'
       CASES: c01,c02,c05
       TRIALS: '1'
       MODEL: claude-sonnet-5-5
