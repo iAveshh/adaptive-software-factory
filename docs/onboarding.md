@@ -473,7 +473,7 @@ A fixed set of 41 small changes for a toy app, in two tiers: 25 base cases (20 w
 
 The keyword figures in `summary.md` are a pre-filter, and they run low: the reviewer often quotes a line number of `diff.patch` (for example `src/report.ts:53`, where the file's own line is about 21) or gives no `line`, so a correct finding can be graded "extra" by words. Do not read the keyword figures as the result. The figures to read are the confirmed ones, from a judge who reads every open finding of a bug case (any severity, any file) and every open high or medium finding of a clean case.
 
-1. The judge is a person, or a model that is **not the model under test**. Give the judge the folder `<pass folder>/judge/` (it holds `to-confirm.json` alone; `confirm-map.json`, the cell names and every other file stay outside it) and read access to the set's cases (`patch`, `spec`) and nothing else of the pass. Each entry already carries the key's note and regions for a bug case.
+1. The judge is a person, or a model that is **not the model under test**. Give the judge the folder `<pass folder>/judge/` (it holds `to-confirm.json` alone; `confirm-map.json`, the cell names and every other file stay outside it) and read access to the set's cases (`patch`, `base.patch`, `spec`) and nothing else of the pass. Each entry already carries the key's note and regions for a bug case.
 2. For each entry the judge writes one verdict:
    - `bug`: the finding describes the seeded bug, whatever its wording, file or line;
    - `other-real`: a different, real defect of the change (on a clean case: the set is wrong);

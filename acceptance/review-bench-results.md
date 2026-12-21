@@ -78,7 +78,9 @@ Not run yet. Fill each field only from what was seen.
 - Judge:
 - Not yet run.
 
-The free stub pass of the hard tier (fake reviewer, no model) ended `Complete: 16 trials of 16 cases` on 2026-12-21; its numbers are no result.
+The free stub pass of the hard tier (fake reviewer, no model) ended `Complete: 16 trials of 16 cases` on 2026-12-21; its numbers are no result. It was a local stub run without the separate account (same-user mode), seen by the builder agent on 2026-12-21.
+
+Opus proof 2026-12-21: all 12 hard bugs shown real (proof fails with the bug, passes after fix.patch, own tests pass with the bug in), all 4 clean traps found clean; old 25 cases byte-identical.
 
 ## What this shows, and what it does not
 
