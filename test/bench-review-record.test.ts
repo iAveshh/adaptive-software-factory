@@ -52,13 +52,22 @@ describe('reviewSummary (D5)', () => {
     expect([leak.incomplete, leak.missing]).toEqual([true, ['c01 trial 2: a finding holds an answer key']]);
     expect(leak.firstLine).toMatch(/^INCOMPLETE: /);
   });
+  it('(H4) a trial that held an answer key is in no rate and is listed', () => {
+    const ts = [t('c01', 1, { hit: true, hitAtFloor: true }), t('c01', 2, { hit: true, hitAtFloor: true, leak: true }, { leak: true }), t('c03', 1, { hit: false })];
+    const r = reviewSummary(ts, { version: '1', sha256: 'h1', cell: CELL, expected: expected(['c01', 'c03'], 2).filter((e) => !(e.id === 'c03' && e.trial === 2)) });
+    expect(r.leaked).toEqual(['c01-2']);
+    expect(r.perRepeat.map((x) => [x.trial, x.hits, x.bugCases])).toEqual([[1, 1, 2], [2, 0, 0]]);
+    expect(r.cases.find((c) => c.id === 'c01')).toMatchObject({ hits: 1, trials: 1 });
+    expect(r.incomplete).toBe(true);
+    expect(summaryMarkdown([r], [])).toContain('LEAK: these trials held an answer key and are in no rate: c01-2');
+  });
   it('prints counts and never a percent sign', () => {
     const md = summaryMarkdown([s], nearMisses(trials));
     expect(md).not.toContain('%');
     for (const line of ['found per repeat: 2 of 3, 1 of 3, 1 of 3', 'found every time: 1 of 3 cases; at least once: 2; never: 1', 'false alarms on 3 clean runs: 1 high, 0 medium, 3 low; clean runs with a high or medium: 1 of 3']) expect(md, line).toContain(line);
   });
   it('lists near misses and keyword-only extras, and strips a percent sign from a title', () => {
-    const f = { id: 'f1', severity: 'low' as const, file: 'src/a.ts', line: 4, title: '50% off', status: 'open' as const };
+    const f = { id: 'f1', severity: 'low' as const, file: 'src/a.ts', line: 4, title: '50% off', body: 'b', status: 'open' as const };
     const withNear = [t('c01', 1, { near: 1, findings: [{ ...f, match: 'near' }, { ...f, id: 'f2', match: 'extra', keywordsOnly: true }, { ...f, id: 'f3', match: 'extra' }] })];
     const list = nearMisses(withNear);
     expect(list.map((n) => n.id)).toEqual(['f1', 'f2']);
@@ -116,7 +125,7 @@ describe('one rule for a run that did not end done (M6)', () => {
 });
 
 describe('near is counted only in a trial with no hit (L5)', () => {
-  const data = [t('c01', 1, { hit: true, hitAtFloor: true, near: 2, findings: [{ id: 'n1', severity: 'low', file: 'src/a.ts', title: 'near next to the hit', status: 'open', match: 'near' }] }), t('c01', 2, { near: 1, findings: [{ id: 'n2', severity: 'low', file: 'src/a.ts', title: 'near, no hit', status: 'open', match: 'near' }] })];
+  const data = [t('c01', 1, { hit: true, hitAtFloor: true, near: 2, findings: [{ id: 'n1', severity: 'low', file: 'src/a.ts', title: 'near next to the hit', body: 'b', status: 'open', match: 'near' }] }), t('c01', 2, { near: 1, findings: [{ id: 'n2', severity: 'low', file: 'src/a.ts', title: 'near, no hit', body: 'b', status: 'open', match: 'near' }] })];
   it('the summary count and the list leave out the near findings of a trial that hit', () => {
     const s = reviewSummary(data, { version: '1', sha256: 'h1', cell: CELL, expected: expected(['c01'], 2) });
     expect(s.near).toBe(1);

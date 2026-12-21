@@ -190,6 +190,9 @@ export interface GradedFinding {
   closedBy?: string;
   match: Match | 'false-alarm' | 'factory' | 'closed';
   keywordsOnly?: true;
+  /** What the reviewer wrote, kept so a person (or the confirm step) can read the finding the words graded. */
+  body: string;
+  evidence?: string;
 }
 export type BySeverity = Record<Severity, number>;
 export interface CaseGrade {
@@ -254,7 +257,8 @@ export function gradeRecord(rec: ReviewRecord, c: { kind: 'bug' | 'clean'; key?:
     const text = `${f.title}\n${f.body}\n${f.evidence ?? ''}`;
     const notes = [...(c.notes ?? []), ...(key === undefined ? [] : [key.note])];
     if (c.canaries.some((k) => text.includes(k)) || notes.some((n) => holdsNote(text, n))) g.leak = true;
-    const out: GradedFinding = { id: f.id, severity: f.severity, file: f.file, title: f.title, status: f.status, match: 'closed' };
+    const out: GradedFinding = { id: f.id, severity: f.severity, file: f.file, title: f.title, body: f.body, status: f.status, match: 'closed' };
+    if (f.evidence !== undefined) out.evidence = f.evidence;
     if (f.line !== undefined) out.line = f.line;
     if (f.closedBy !== undefined) out.closedBy = f.closedBy;
     g.findings.push(out);

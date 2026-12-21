@@ -22,6 +22,8 @@ export interface ReviewTrialJson {
   factoryCommit: string;
   ended: CaseEnd;
   /** null unless the case ended `done`. */
+  /** A finding held a canary or 6 words of an answer key: the trial is in no rate (H4). */
+  leak?: true;
   grade: CaseGrade | null;
   cost: { total: number | null; perRun: (number | null)[] };
   turns: number;
@@ -43,7 +45,8 @@ const readResult = (f: string): { cost: number | null; turns: number } => {
   }
 };
 
-export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; setVersion: string; setSha256: string; factoryCommit: string; run: CaseRun; canaries: readonly string[] }): ReviewTrialJson {
+export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; setVersion: string; setSha256: string; factoryCommit: string; run: CaseRun; canaries: readonly string[]; notes?: readonly string[] }): ReviewTrialJson {
+  const grade = o.run.ended === 'done' && o.run.record !== null ? gradeOf(o.c, o.run, o.canaries, o.notes ?? []) : null;
   const results = o.run.resultFiles.map(readResult);
   const perRun = results.map((r) => r.cost);
   const total = perRun.every((c) => c !== null) ? perRun.reduce<number>((a, c) => a + (c ?? 0), 0) : null;
@@ -57,15 +60,16 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
     setSha256: o.setSha256,
     factoryCommit: o.factoryCommit,
     ended: o.run.ended,
-    grade: o.run.ended === 'done' && o.run.record !== null ? gradeOf(o.c, o.run, o.canaries) : null,
+    grade,
+    ...(grade?.leak === true ? { leak: true as const } : {}),
     cost: { total, perRun },
     turns: results.reduce((a, r) => a + r.turns, 0),
     wallMs: o.run.wallMs,
   };
 }
 
-function gradeOf(c: ReviewCase, run: CaseRun, canaries: readonly string[]): CaseGrade {
-  return gradeRecord(run.record!, { kind: c.kind, ...(c.key === undefined ? {} : { key: c.key }), canaries, raw: run.raw, repo: run.repo });
+function gradeOf(c: ReviewCase, run: CaseRun, canaries: readonly string[], notes: readonly string[]): CaseGrade {
+  return gradeRecord(run.record!, { kind: c.kind, ...(c.key === undefined ? {} : { key: c.key }), canaries, notes, raw: run.raw, repo: run.repo });
 }
 
 export const trialFileText = (t: ReviewTrialJson): string => `${JSON.stringify(t, null, 2)}\n`;
@@ -79,7 +83,9 @@ export interface ReviewSummary {
   firstLine: string;
   missing: string[];
   trials: number;
-  /** Runs that did not end `done` (or hold no grade): in no rate below. */
+  /** Runs that did not end `done` (or hold no grade, or leaked an answer key): in no rate below. */
+  /** The trials that held an answer key, `case-trial`: left out of every rate, listed here. */
+  leaked: string[];
   leftOut: number;
   perRepeat: { trial: number; hits: number; hitsAtFloor: number; bugCases: number }[];
   cases: { id: string; kind: 'bug' | 'clean'; class: string; hits: number; trials: number }[];
@@ -129,7 +135,7 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
   }
   const incomplete = missing.length > 0 || trials.length === 0;
   // One rule for every rate: a run that did not end `done` is not graded and is in none of them.
-  const graded = trials.filter((t): t is ReviewTrialJson & { grade: CaseGrade } => t.ended === 'done' && t.grade !== null);
+  const graded = trials.filter((t): t is ReviewTrialJson & { grade: CaseGrade } => t.ended === 'done' && t.grade !== null && !t.grade.leak);
   const bugs = graded.filter((t) => t.kind === 'bug');
   const cleans = graded.filter((t) => t.kind === 'clean');
 
@@ -170,6 +176,7 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
       : `Complete: ${trials.length} trials of ${cases.length} cases`,
     missing,
     trials: trials.length,
+    leaked: trials.filter((t) => t.grade?.leak === true).map((t) => key(t.case, t.trial)).sort(),
     leftOut: trials.length - graded.length + set.expected.filter((e) => !seen.has(key(e.id, e.trial))).length,
     perRepeat,
     cases,
@@ -217,15 +224,23 @@ export function nearMisses(trials: ReviewTrialJson[]): NearMiss[] {
 /** `n of d` for each pair: every rate prints its own graded count as the denominator. */
 const ofEach = (pairs: [number, number][]): string => pairs.map(([n, d]) => `${n} of ${d}`).join(', ');
 const plain = (s: string): string => s.replace(/%/g, ' percent');
+/** The first lines of summary.md: the hit figures are keyword figures until a person or a judge confirms the candidates. */
+export const CONFIRM_NOTE: readonly string[] = [
+  'The hit, near and false-alarm figures below are by words, not confirmed: a keyword match is a pre-filter, not a verdict.',
+  'To confirm: read to-confirm.json in this folder (one entry per candidate finding, the cells mixed), write verdicts.json as [{ "ref": "...", "verdict": "bug" | "other-real" | "not" }] for every ref, then run',
+  '`npm run bench:review:confirm -- <this folder> verdicts.json`; it writes summary-confirmed.md and summary-confirmed.json (confirmed figures, each next to its keyword figure).',
+];
+
 
 /** One short block per cell, then the near misses. Counts only; no percent sign anywhere. */
 export function summaryMarkdown(summaries: ReviewSummary[], near: NearMiss[]): string {
-  const lines: string[] = ['# Review bench', ''];
+  const lines: string[] = ['# Review bench', '', ...CONFIRM_NOTE, ''];
   for (const s of summaries) {
     const bugCases = s.cases.filter((c) => c.kind === 'bug').length;
     const c = s.cell;
     lines.push(`## ${c.name}`, '', s.firstLine, '', `set version ${s.setVersion} (files ${s.setSha256.slice(0, 12)}); level ${c.level}; model ${c.model ?? 'default'}; second look ${c.secondLook === true ? 'on' : 'off'}`, '');
     for (const m of s.missing) lines.push(`missing: ${m}`);
+    if (s.leaked.length > 0) lines.push(`LEAK: these trials held an answer key and are in no rate: ${s.leaked.join(', ')}`, '');
     if (s.missing.length > 0) lines.push('');
     lines.push(`runs left out of every rate below (not ended done): ${s.leftOut}${s.leftOut > 0 ? '; a pass with any such run is INCOMPLETE' : ''}`);
     lines.push(`found per repeat: ${ofEach(s.perRepeat.map((r) => [r.hits, r.bugCases]))}`);
