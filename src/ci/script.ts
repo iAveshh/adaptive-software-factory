@@ -881,7 +881,7 @@ trusted_format() {
  * The AI reviewer's part of the workflow (aiReview on). null renders every script exactly as without the reviewer.
  * harness: the CI agent's harness (the reviewer runs on it); e2eStart / e2eCommand: aiReview.e2e.start / .command set.
  */
-export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand: boolean; /** jira.tickets: a dispatch may start a Jira change. */ jiraStart?: boolean; /** aiReview.secondLook.enabled: the second look runs in the reviewer's bracket. */ secondLook?: boolean }
+export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand: boolean; /** jira.tickets: a dispatch may start a Jira change. */ jiraStart?: boolean; /** aiReview.secondLook.enabled: the second look runs in the reviewer's bracket. */ secondLook?: boolean; /** aiReview.levelByTier: the review commands get --tier "$TIER" (C3). */ tierLevel?: boolean }
 
 /**
  * Records only trusted steps write: the ticket snapshot (ticket.md) and the baseline (baseline.json), and with the AI
@@ -927,6 +927,8 @@ const REVIEW_ARGV = `const j=JSON.parse(require("fs").readFileSync(0,"utf8"));co
  */
 function reviewFunctions(ai: AiReviewRender): string {
   if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
+  // aiReview.levelByTier: the trusted tier reaches the commands that pick the level; unset, the text is as before.
+  const tier = ai.tierLevel === true ? ' ${TIER:+--tier "$TIER"}' : '';
   return `REVIEW_TREE=""
 REVIEW_TAMPER=""
 REVIEW_SUM=""
@@ -995,7 +997,7 @@ review_open() {
   # The test-integrity counts of the factory's own diff, made now, before the app starts (d,r,s,b or unknown).
   REVIEW_INTEGRITY="$(tcli review integrity --patch-file "$RD/diff.patch")" || REVIEW_INTEGRITY=unknown
   [[ "$REVIEW_INTEGRITY" =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || REVIEW_INTEGRITY=unknown
-  j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG" \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1
+  j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG"${tier} \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1
   REVIEW_HARNESS="$j"
   REVIEW_APP_STARTED=yes
   printf '%s' "$j" | FACTORY_PROMPT="$FACTORY_PROMPT" node -e '${REVIEW_ARGV}' > "$RD/argv" || { echo "::error::harness-args gave no usable reviewer command"; return 1; }
@@ -1008,7 +1010,7 @@ review_open() {
 # by review_open from the factory's own diff, before the app started.
 review_prompt() {
   local facts argv
-  facts="$(tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" --integrity "$REVIEW_INTEGRITY")" || return 1
+  facts="$(tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG"${tier} --integrity "$REVIEW_INTEGRITY")" || return 1
   [ -n "$facts" ] || return 0
   argv="$(mktemp "$RUNNER_TEMP/argv.XXXXXX")" || return 1
   printf '%s' "$REVIEW_HARNESS" | FACTORY_PROMPT="$FACTORY_PROMPT $facts" node -e '${REVIEW_ARGV}' > "$argv" || { rm -f -- "$argv"; echo "::error::harness-args gave no usable reviewer command"; return 1; }
@@ -1062,7 +1064,7 @@ second_look() {
   [[ "$n" =~ ^[1-9][0-9]?$ ]] || return 0
   rm -rf -- "$w/data" "$w/second-look-input.json" || return 1
   cp -- "$RD/second-look-input.json" "$w/second-look-input.json" || return 1
-  j="$(tcli harness-args --stage second-look --harness ${ai.harness} --config "$FACTORY_CONFIG" \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || { echo "::warning::the second look was not run: harness-args gave no command"; return 0; }
+  j="$(tcli harness-args --stage second-look --harness ${ai.harness} --config "$FACTORY_CONFIG"${tier} \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || { echo "::warning::the second look was not run: harness-args gave no command"; return 0; }
   p="${SHELL_PROMPT}${SECOND_LOOK_NOTE}"
   printf '%s' "$j" | FACTORY_PROMPT="$p" node -e '${REVIEW_ARGV}' > "$RD/second-look-argv" || { echo "::warning::the second look was not run: harness-args gave no usable command"; return 0; }
   mapfile -d '' -t cmd < "$RD/second-look-argv" || return 0
@@ -1119,7 +1121,7 @@ ${ai.secondLook === true ? '    SL_OUT=""\n' : ''}    printf '%s\\n' '{"findings
   if [ "\${1:-}" = local ]; then facts=(--local-facts); else facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json"); fi
   [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no CODE SIG of the reviewed code"; return 1; }
   # The e2e that ran, from the trusted log (a local run's, taken from its commit; none when absent): never the agent's counts.
-  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG" --e2e-log "$RD/review-log.jsonl" "\${facts[@]}"${ai.secondLook === true ? ' \${SL_OUT:+--second-look "$SL_OUT"}' : ''}
+  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG"${tier} --e2e-log "$RD/review-log.jsonl" "\${facts[@]}"${ai.secondLook === true ? ' \${SL_OUT:+--second-look "$SL_OUT"}' : ''}
 }
 # An ai-fix run that left the pushed code as it was ($1: the CODE SIG before the run) and recorded no replies ($2: the
 # replies record before it) is marked with review fix-noop: the next stage is await-ai-review-help, never another ai-fix.

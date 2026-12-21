@@ -2080,3 +2080,34 @@ describe('jira.tickets', () => {
     expect(Buffer.byteLength(renderWorkflow(full, adapter))).toBeLessThanOrEqual(460_000);
   });
 });
+
+describe('aiReview.levelByTier in the workflow (C3)', () => {
+  const T = '${TIER:+--tier "$TIER"}';
+  const count = (s: string): number => s.split(T).length - 1;
+  const cfg = (aiReview: Record<string, unknown>): FactoryConfig => mk({ aiReview });
+  const runOf = (w: Obj): string => (w['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string;
+  const on = render(cfg({ enabled: true }));
+  const byTier = render(cfg({ enabled: true, levelByTier: { high: 'max' } }));
+  const both = render(cfg({ enabled: true, levelByTier: { high: 'max' }, secondLook: { enabled: true } }));
+
+  it('absent: the tier flag is rendered nowhere', () => {
+    // The run script holds --tier in other commands (next-stage, gate): assert on this exact text only.
+    expect(runOf(on)).not.toContain('${TIER:+--tier');
+  });
+  it('set: three calls carry it, four with the second look', () => {
+    const run = runOf(byTier);
+    expect(count(run)).toBe(3);
+    expect(run).toContain(`tcli harness-args --stage ai-review --harness claude-code --config "$FACTORY_CONFIG" ${T}`);
+    expect(run).toContain(`tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" ${T}`);
+    expect(run).toContain(`--code "$TIP_CODE" --config "$FACTORY_CONFIG" ${T} --e2e-log`);
+    const sl = runOf(both);
+    expect(count(sl)).toBe(4);
+    expect(sl).toContain(`tcli harness-args --stage second-look --harness claude-code --config "$FACTORY_CONFIG" ${T}`);
+  });
+  it('set: the run script differs from the default render only by that text', () => {
+    expect(runOf(byTier).split(` ${T}`).join('')).toBe(runOf(on));
+  });
+  it('reviewer off: levelByTier renders nothing', () => {
+    expect(runOf(render(cfg({ enabled: false, levelByTier: { high: 'max' } })))).not.toContain('${TIER:+--tier');
+  });
+});

@@ -83,6 +83,23 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       expect(recOf(s)).toContain('--reviewer-changed-files no --app-started yes --start-findings ');
     });
 
+    const wfTier = parse(renderWorkflow(factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, levelByTier: { medium: 'max' } } }), getAdapter('claude-code'))) as Obj;
+    const callsOf = (s: Scn): string[] => logOf(s).split('\n').filter((l) => /^cli (harness-args --stage ai-review|review facts|review record) /.test(l));
+    it('(TL1) levelByTier set: harness-args, review facts and review record each get --tier of the change', () => {
+      const s = scenario('ai-review', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfTier });
+      expect(s.run('run')).toBe(0);
+      const calls = callsOf(s);
+      expect(calls.length).toBeGreaterThanOrEqual(3);
+      for (const l of calls) expect(l).toContain('--tier medium');
+    });
+    it('(TL2) levelByTier unset: none of the three calls gets --tier', () => {
+      const s = scenario('ai-review', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      const calls = callsOf(s);
+      expect(calls.length).toBeGreaterThanOrEqual(3);
+      for (const l of calls) expect(l).not.toContain('--tier');
+    });
+
     it('(AI3) the builder replies of an ai-fix run reach review replies; an agent-written review record is not persisted', () => {
       const FIXER = 'mkdir -p factory-work/review; echo \'{"l1":"kept"}\' > factory-work/review/replies.json; ' +
         'echo \'{"green":true}\' > factory-evidence/issue-1/ai-review.json; cat "$FIXTURE"';
