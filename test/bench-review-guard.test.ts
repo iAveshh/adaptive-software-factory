@@ -450,19 +450,19 @@ describe('.github/workflows/review-bench.yml', () => {
     expect(secretsIn(j['pilot-api-key'])).toEqual(['ANTHROPIC_API_KEY']);
     expect(secretsIn(j['pilot-licence'])).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
     expect(j['api-key']!.if).toContain("label.name == 'review-bench-full'");
-    expect(j['api-key']!.env).toMatchObject({ CASES: expect.stringContaining("'hard'"), CEILING: expect.stringContaining("'48'") });
-    expect(j['api-key']!.env).toMatchObject({ CASES: expect.stringContaining("'all'"), TRIALS: expect.stringContaining("'3'"), CEILING: expect.stringContaining("'125'"), MODEL: expect.stringContaining("'claude-sonnet-5-5'") });
+    expect(j['api-key']!.env).toMatchObject({ CASES: expect.stringContaining("'hard'"), CEILING: expect.stringContaining("'78'") });
+    expect(j['api-key']!.env).toMatchObject({ CASES: expect.stringContaining("'all'"), TRIALS: expect.stringContaining("'3'"), CEILING: expect.stringContaining("'155'"), MODEL: expect.stringContaining("'claude-sonnet-5-5'") });
     expect(secretsIn(j['api-key'])).toEqual(['ANTHROPIC_API_KEY']);
     expect(secretsIn(j['licence'])).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
     expect(j['licence']!.if).toContain("inputs.credential == 'licence'");
   });
-  it('the hard label runs only the hard tier with the API key and a ceiling of 48', () => {
+  it('the hard label runs only the hard tier with the API key and a ceiling of 78', () => {
     const j = wf.jobs;
     const guard = 'github.event.pull_request.head.repo.full_name == github.repository';
     expect(j['api-key']!.if).toContain("label.name == 'review-bench-hard'");
     expect(j['api-key']!.if).toContain(guard);
     expect(String(j['api-key']!.env?.['CASES'])).toContain("github.event.label.name == 'review-bench-hard' && 'hard'");
-    expect(String(j['api-key']!.env?.['CEILING'])).toContain("github.event.label.name == 'review-bench-hard' && '48'");
+    expect(String(j['api-key']!.env?.['CEILING'])).toContain("github.event.label.name == 'review-bench-hard' && '78'");
     for (const [name, job] of Object.entries(j)) if (name !== 'api-key') expect(job.if ?? '', name).not.toContain('review-bench-hard');
     expect(secretsIn(j['api-key'])).toEqual(['ANTHROPIC_API_KEY']);
   });
