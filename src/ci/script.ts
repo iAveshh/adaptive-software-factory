@@ -9,6 +9,7 @@ import { COMMAND_NOTES, FORMAT_NOTE, projectCommandsText, promptText } from '../
 import { PR_SOURCES } from '../cli/pr-body.js';
 import { SECOND_LOOK_NOTE } from '../review/second-look.js';
 import { createHash } from 'node:crypto';
+import { NET_FUNCTIONS } from './net-shell.js';
 
 /**
  * Every workflow-level CLI call uses this copy, extracted from the DEFAULT branch by the config step. The in-tree
@@ -2215,7 +2216,7 @@ compute_stage() {
     STAGE="$(tcli next-stage --tier "$TIER" --facts "$FACTS" --approvals '[]' --config "$FACTORY_CONFIG")"
   fi
 }
-`;
+${NET_FUNCTIONS}`;
 
 /** Where the config step puts .factory/prelude.sh, and the file the installer writes. */
 export const PRELUDE_PATH = '.factory/prelude.sh';
@@ -2239,7 +2240,7 @@ unset FX_PRELUDE
  * `agent`: the script runs an agent (the run job's loop, the deploy job's harness step), so it gets run_harness and the
  * functions only it uses; the deploy job's other steps run none and leave them out (the workflow size limit).
  */
-function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false): string {
+function prelude(command: string, head = '', projectCommands: string[] = [], format = false, ai: AiReviewRender | null = null, loop = false, agent = false, net = false): string {
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   const rv = ai !== null && loop ? ai : null;
@@ -2247,7 +2248,7 @@ function prelude(command: string, head = '', projectCommands: string[] = [], for
 PROJECT_COMMANDS=${commands}
 ${head}FORMAT_NOTE=${shellQuote(format ? FORMAT_NOTE : '')}
 FX_AI=${ai === null ? '""' : '1'}
-${trustedRecords(ai !== null)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? TRUSTED_FORMAT : ''}${agent ? `# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
+${net ? 'FX_NET=1\n' : ''}${trustedRecords(ai !== null)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? TRUSTED_FORMAT : ''}${agent ? `# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
 # exists only while the agent runs, so tests and deploy never see it.
 work_close() {
   # Unlock real directories only (find does not follow links), each before it is read.
@@ -2992,10 +2993,10 @@ if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]${jiraStart ? ' && [ -z "${F
 fi
 `;
 
-export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null): string {
+export function runHarnessScript(command: string, head = '', credential: string | null = null, projectCommands: string[] = [], mode: LoopMode = 'agent', format = false, ai: AiReviewRender | null = null, net = false): string {
   if (credential !== null && !ENV_NAME.test(credential)) throw new Error(`invalid credential env name ${JSON.stringify(credential)}`);
   if (mode === 'local' && credential !== null) throw new Error('the local-mode loop holds no credential');
-  return `${prelude(command, head, projectCommands, format, ai, true, true)}
+  return `${prelude(command, head, projectCommands, format, ai, true, true, net)}
 # LOCAL_MODE: the loop of a locally run change (factory:local) or of a factory with no CI agent; no agent runs.
 ${loopModeHead(mode, credential)}${mode === 'agent' ? '' : localFunctions(format, ai)}${SIGN_IN_CHECK}# The trusted tests run in this step: the agent credential is removed from the process that runs them.
 UNSET_FOR_TESTS="${credential ?? ''}"
@@ -3577,8 +3578,8 @@ tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CON
  * Step `predeploy` of the deploy job (trusted, no secrets): stage and evidence checks first; sets the step output
  * need_agent=1 when the pre-deploy checkpoint is missing, so the agent step runs only to record it.
  */
-export function predeployScript(noCiAgent = false, ai: AiReviewRender | null = null): string {
-  return `${prelude('false', '', [], false, ai)}
+export function predeployScript(noCiAgent = false, ai: AiReviewRender | null = null, net = false): string {
+  return `${prelude('false', '', [], false, ai, false, false, net)}
 NO_CI_AGENT=${noCiAgent ? '1' : '""'}
 # FIRST: with deploy.approval: environment, an environment without required reviewers approves nothing, so refuse.
 if ! tcli deploy-gate --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG" --environment="\${FACTORY_JOB_ENVIRONMENT:-}"; then
@@ -3613,7 +3614,7 @@ elif [ -n "$NO_CI_AGENT" ] || [ "\${FACTORY_LOCAL:-0}" = 1 ]; then
 else
   echo "need_agent=1" >> "$GITHUB_OUTPUT"
 fi
-`;
+${net ? '# The network limit (render with the limit on): accounts, rules and proxy, before the agent, the install, the tests and the deploy.\nnet_setup\n' : ''}`;
 }
 
 /**
@@ -3622,8 +3623,8 @@ fi
  * from the authenticated remote tip and must then hold NO untracked or ignored file and equal the verified commit
  * (plus evidence-only commits), independent of what persist_evidence did.
  */
-export function restoreStepScript(): string {
-  return `${prelude('false')}
+export function restoreStepScript(net = false): string {
+  return `${prelude('false', '', [], false, null, false, false, net)}
 restore_tree || { echo "::error::could not restore the work tree to the remote tip"; exit 1; }
 if ! deploy_tree_ok strict; then
   [ -n "$COMMENTED" ] || comment "Factory stopped: the work tree could not be restored to the verified commit; nothing was deployed."
@@ -3633,8 +3634,8 @@ fi
 }
 
 /** Step `harness` of the deploy job: one factory-deploy run that only records the pre-deploy checkpoint. */
-export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], _mode: LoopMode = 'agent', _format = false, ai: AiReviewRender | null = null): string {
-  return `${prelude(command, head, projectCommands, false, ai, false, true)}
+export function deployHarnessScript(command: string, head = '', _credential: string | null = null, projectCommands: string[] = [], _mode: LoopMode = 'agent', _format = false, ai: AiReviewRender | null = null, net = false): string {
+  return `${prelude(command, head, projectCommands, false, ai, false, true, net)}
 ${SIGN_IN_CHECK}[ -n "$PR" ] || { echo "::error::no pull request for $ID; refusing to deploy"; exit 1; }
 effective_tier
 evidence_times
@@ -3653,9 +3654,9 @@ fi
  * Step \`deploy\` of the deploy job (trusted): re-checks, then runs the trusted \`deploy\` with FACTORY_DEPLOY_ALLOWED=1
  * and without GH_TOKEN (the deploy command sees only the deploy.secrets environment secrets), then persists deploy.json.
  */
-export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null): string {
+export function deployStepScript(secretNames: string[] = [], ai: AiReviewRender | null = null, net = false): string {
   const unset = secretNames.filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n)).join(' ');
-  return `${prelude('false', '', [], false, ai)}
+  return `${prelude('false', '', [], false, ai, false, false, net)}
 ${DEPLOY_CHECKS}tcli checkpoint check --change "$ID" --before deploy --config "$FACTORY_CONFIG"
 if ! deploy_tree_ok; then
   [ -n "$COMMENTED" ] || comment "Factory stopped: the code to deploy differs from the verified commit (a change after verification, or a dirty work tree); nothing was deployed."
@@ -3735,5 +3736,16 @@ fi
 if [ -e "$EVH/fe" ] || [ -L "$EVH/fe" ]; then mv -T -- "$EVH/fe" factory-evidence; fi
 rmdir -- "$EVH"
 exit "$rc"
+`;
+}
+
+/**
+ * The network limit's set-up step (plan Task 11): accounts, rules and the proxy, before any repository code. It carries
+ * the prelude, which holds the functions, so the lists and the mode arrive in its env (rendered from the protected config;
+ * the config step compares the fingerprint that covers them).
+ */
+export function netSetupScript(): string {
+  return `${prelude('false', '', [], false, null, false, false, true)}
+net_setup
 `;
 }

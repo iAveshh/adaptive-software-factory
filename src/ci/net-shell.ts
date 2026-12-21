@@ -1,0 +1,171 @@
+/**
+ * The network limit's shell (docs/superpowers/specs/2026-12-20-network-limits-design.md, "Two accounts", "Network
+ * rules"; plan Task 11). It is part of the shared prelude (PRELUDE_CORE), so every function here does nothing unless the
+ * set-up step switched the limit on (FACTORY_NET=on, written to GITHUB_ENV). A render with the limit on also gives each
+ * trusted step FX_NET=1: then a step that finds FACTORY_NET missing stops, so a lost variable never means "no limit".
+ *
+ * Seen on the trial repository (acceptance/network-limits.md, 2026-12-20): N1 the accounts, N2 the owner-matched rules,
+ * N3 what the accounts cannot do, N4 `chmod o+x /home/runner` is the only grant they need, N5 the proxy, N7 the hand-over
+ * (a planted link's target stays untouched), N8 the loopback fallback, N10 `sudo --preserve-env`.
+ */
+
+/** The proxy's code port on 127.0.0.1 (version 1 has one port). */
+export const NET_PORT = 8899;
+
+/** The text only the failure paths say. The plan fixes it word for word. */
+export const NET_STOP_COMMENT = 'Factory stopped: could not set the network limit. The agent was not run.';
+
+export const NET_FUNCTIONS = `# Network limits. Needs the prelude's comment(), PROTECTED, WORKTREE, TDIR and the trusted tool paths.
+NETD="$RUNNER_TEMP/factory-net"
+NET_PORT=${NET_PORT}
+NET_HELD=""
+NET_ARGS=()
+# 0 when the limit is on. Off (FACTORY_NET unset) and not rendered for this step: 1, and the caller does nothing. Rendered
+# for this step (FX_NET) but FACTORY_NET lost: stop, before any repository code.
+net_active() {
+  if [ "\${FACTORY_NET:-}" = on ]; then return 0; fi
+  if [ -n "\${FX_NET:-}" ]; then
+    echo "::error::the network limit is switched on for this workflow but is not set up in this job; stopping before any repository code runs"
+    exit 1
+  fi
+  return 1
+}
+# Gives the work tree back (best effort), says why, and stops the step.
+net_stop() {
+  NET_ARGS=()
+  if [ "\${FACTORY_NET:-}" = on ]; then net_take || true; fi
+  comment "${NET_STOP_COMMENT}"
+  exit 1
+}
+# Kills every process of an account (by user, so one that left its session goes too).
+net_kill() {
+  net_active || return 0
+  local n
+  for n in 1 2 3; do
+    sudo -n pkill -KILL -u "$1" 2> /dev/null || true
+    sleep 0.2
+    if ! pgrep -u "$1" > /dev/null 2>&1; then return 0; fi
+  done
+  echo "::error::processes of the account $1 survived"
+  return 1
+}
+# Hands the work tree (and only it) to $1. give: not the protected paths, which stay with the runner's user; take: all of it,
+# so a protected path the account swapped is not left to it. Names come from find -P -print0 and are changed one by one with
+# chown -h: no link is followed, and nothing outside the work tree is named.
+net_chown() {
+  local own="$1" prune=() p
+  if [ "$2" = give ]; then
+    for p in "\${PROTECTED[@]}"; do prune+=(-path "./$p" -o); done
+  fi
+  ( cd "$WORKTREE" && find -P . \\( "\${prune[@]}" -false \\) -prune -o -print0 ) | xargs -0 -r -n 500 sudo -n chown -h -- "$own:"
+}
+# net_give <account>: nothing of the account runs, then the tree is its.
+net_give() {
+  net_active || return 0
+  case "$1" in factory-agent | factory-code) ;; *) return 1 ;; esac
+  net_kill "$1" || return 1
+  net_chown "$1" give || return 1
+  NET_HELD="$1"
+}
+# net_take: the account that holds the tree is killed first, then the tree is the runner's user's again.
+net_take() {
+  net_active || return 0
+  [ -n "$NET_HELD" ] || return 0
+  net_kill "$NET_HELD" || return 1
+  net_chown "$(id -un)" take || return 1
+  NET_HELD=""
+}
+# net_phase <deps|tests|build|format|baseline|review>: the proxy's list for this kind of run, replaced as a whole.
+net_phase() {
+  net_active || return 0
+  local list="" h f
+  case "$1" in
+    deps) f="$NETD/deps" ;;
+    tests | build | format | baseline) f="$NETD/tests" ;;
+    review | none) f="" ;;
+    *) return 1 ;;
+  esac
+  if [ -n "$f" ]; then
+    while IFS= read -r h; do list="$list\${list:+,}\\"$h\\""; done < "$f"
+  fi
+  printf '{"phase":"%s","mode":"%s","hosts":[%s]}\\n' "$1" "$(cat -- "$NETD/mode")" "$list" > "$NETD/list.tmp" || return 1
+  mv -f -- "$NETD/list.tmp" "$NETD/list.json"
+}
+# net_check <account>: the account's own view: a direct call is refused, and the proxy refuses a host that is not listed.
+# In report mode nothing is refused by design, so there is nothing to check.
+net_check() {
+  net_active || return 0
+  [ "$(cat -- "$NETD/mode")" = enforce ] || return 0
+  sudo -n -u "$1" -- env -i HOME="$RUNNER_TEMP/home-$1" PATH="$PATH" "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net selfcheck --proxy "http://127.0.0.1:$NET_PORT" --refused-host selfcheck.invalid
+}
+# net_begin <phase>: before a trusted run of the client's code: its list, the tree to factory-code, the self-check. Sets
+# NET_ARGS for run-tests and run-format (empty when the limit is off). Any failure stops the step.
+net_begin() {
+  NET_ARGS=()
+  net_active || return 0
+  net_phase "$1" && net_give factory-code && net_check factory-code || net_stop
+  NET_ARGS=(--as factory-code --proxy "http://127.0.0.1:$NET_PORT")
+}
+# net_end: after the run: its processes are killed and the tree is the runner's user's again.
+net_end() {
+  NET_ARGS=()
+  net_active || return 0
+  net_take || { echo "::error::could not take the work tree back from the network account; stopping"; exit 1; }
+}
+# One family's rules, matched by the sending account. factory-code: loopback open (the trial's tests start servers of their
+# own, N8) except the two resolver addresses; everything else logged (FXNET) and, in enforce mode, refused. factory-agent
+# never reaches the proxy's code port. Report mode logs and refuses nothing for factory-code.
+net_rules() {
+  local ipt="$1" a rej=1
+  [ "$2" = enforce ] || rej=""
+  sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-agent -o lo -p tcp --dport "$NET_PORT" -j REJECT || return 1
+  if [ "$ipt" = iptables ]; then
+    for a in 127.0.0.53 127.0.0.54; do
+      sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-code -d "$a" -j LOG --log-prefix "FXNET " || return 1
+      if [ -n "$rej" ]; then sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-code -d "$a" -j REJECT || return 1; fi
+    done
+  fi
+  sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-code -o lo -j ACCEPT || return 1
+  sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-code -j LOG --log-prefix "FXNET " || return 1
+  if [ -n "$rej" ]; then sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-code -j REJECT || return 1; fi
+}
+# The proxy: the default branch's CLI, run by the runner's user in its own session and with no secret in its environment.
+net_proxy_start() {
+  local i
+  : > "$NETD/proxy.log" && : > "$NETD/proxy.out" || return 1
+  env -i PATH="$PATH" HOME="$HOME" setsid "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net proxy --port "$NET_PORT" --list "$NETD/list.json" --log "$NETD/proxy.log" > "$NETD/proxy.out" 2>&1 < /dev/null &
+  echo "$!" > "$NETD/proxy.pid"
+  for i in $(seq 1 50); do
+    if grep -q '^listening ' "$NETD/proxy.out" 2> /dev/null; then return 0; fi
+    sleep 0.2
+  done
+  return 1
+}
+net_setup_run() {
+  local m="$1" u h hosts
+  mkdir -p -- "$NETD" && chmod 755 "$NETD" || return 1
+  printf '%s\\n' "$m" > "$NETD/mode" || return 1
+  : > "$NETD/deps" && : > "$NETD/tests" || return 1
+  read -r -a hosts <<< "\${FACTORY_NET_DEPS:-}"
+  for h in "\${hosts[@]}"; do [[ "$h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || return 1; printf '%s\\n' "$h" >> "$NETD/deps"; done
+  read -r -a hosts <<< "\${FACTORY_NET_TESTS:-}"
+  for h in "\${hosts[@]}"; do [[ "$h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || return 1; printf '%s\\n' "$h" >> "$NETD/tests"; done
+  for u in factory-agent factory-code; do
+    sudo -n useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u" || return 1
+    sudo -n chmod 700 "$RUNNER_TEMP/home-$u" || return 1
+  done
+  # The one grant the accounts need to reach the work tree and the tools (N4); execute only, nothing readable.
+  sudo -n chmod o+x /home/runner || return 1
+  net_rules iptables "$m" || return 1
+  net_rules ip6tables "$m" || return 1
+  net_phase none || return 1
+  net_proxy_start || return 1
+}
+# The set-up step: accounts, rules, proxy. Any failure stops before repository code, and says so.
+net_setup() {
+  export FACTORY_NET=on
+  case "\${FACTORY_NET_MODE:-}" in report | enforce) ;; *) echo "::error::FACTORY_NET_MODE is not report or enforce"; net_stop ;; esac
+  net_setup_run "$FACTORY_NET_MODE" || net_stop
+  { echo "FACTORY_NET=on"; echo "FACTORY_NET_MODE=$FACTORY_NET_MODE"; } >> "$GITHUB_ENV" || net_stop
+}
+`;
