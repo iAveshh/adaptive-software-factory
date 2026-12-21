@@ -123,7 +123,7 @@ Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged
 2. **The trial repository's CI agent** is on again (trial PR 72, 2026-12-20: claude-code with `ANTHROPIC_API_KEY`, Sonnet 5.5) for the Jira agent rows and the threads that follow. Turn it off when the trial runs are over.
 3. **The trial repository:** keep it or not. It is public.
 4. **A Copilot licence,** needed for every Copilot test (`acceptance/phase1b.md`).
-5. **Batch B, still to do (2026-12-20):** your private repository `factory-bench` and a low-limit key (Tasks 9 and 10); your "Approve workflows" clicks for the client CI rows C1 to C14; merge of PR 8 and PR 9 before Phases 3 and 4. Copilot parts of batch B wait until Claude works.
+5. **Batch B, still to do (2026-12-20):** your private repository `factory-bench` and a low-limit key (Tasks 9 and 10); the `clientCi` rows C1 to C14 (no "Approve workflows" click turned out to be needed for the `ci` rows: job-token runs expire with no check run); merge of PR 8 and PR 9 before Phases 3 and 4. Copilot parts of batch B wait until Claude works.
 
 ### Found in the licence run (2026-12-21, not fixed yet)
 
@@ -158,7 +158,7 @@ A real reviewer run, a second look and a `/dismiss` with a paid agent or on GitH
 
 The status app has not been tried in Claude Desktop chat or VS Code. The full list is in the plan, "Pending: not yet tested on a real system", and in `docs/status.md`, "Still untested, and why".
 
-Outside services recipes (`docs/onboarding.md`, "Outside services") are written and not tried; `acceptance/cloud-local.md` row E0-1 waits for a session on the trial repository.
+Cloud integrations at the local level and the client's CI (`ci.enabled`) ran on the trial repository on 2026-12-21 (`acceptance/cloud-local.md`). Still not seen: a local (licence) run with services or at `await-ci` (E1-2 local, C1-4), a deploy refused after a check turns red (C1-7), required checks from a ruleset or on a private repository (C1-6).
 
 ### Later, not designed
 
