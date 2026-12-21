@@ -1388,9 +1388,9 @@ describe('AI review in the workflow', () => {
     // output, not from a file. With levelByTier unset, nothing else of round 3 may move them.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '439f433835affa2a8603b3a4abcb2451bf6c3133835d2e2d998bca707224b38f'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'e26efc47fd0f7daf28b9f0b0062a442239a39d79cc9b58ed3f43943bc619c011'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '1d5a0505f2d38b63134cb8092e9e992cec4f0a942dd943c4fe3711d2dc769d20'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '107396725834cfd144ac75e3e6b30253ca0577efa2be2da65a1e286f3f584327'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '0e01830cd475804a505156488d1f6694e22964513c560d0f78be6645ce4f14c0'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'db967a94e974478328eee070b5011b102be8965465d1e5de487d6b1fad546df3'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1442,13 +1442,16 @@ describe('AI review in the workflow', () => {
     // Task 12 (2026-12-21): re-pinned again, because trusted_tests (in the prelude) now sets its phase and starts run-tests with NET_ARGS.
     // Checked the same way: with the prelude hash masked, the six renders are still the ones before Batch B. (Re-pinned a third time for
     // net_give holding the tree before it changes owners.)
+    // Security review of Tasks 11 and 12 (2026-12-21): re-pinned a fourth time (the prelude's text moved: one find by handle for
+    // the hand-over, cron and at, -U, the FXNET_OUT chain, a late stop line). Checked before re-pinning: with the prelude hash
+    // masked, these six renders are byte for byte (same bytes, same size) the ones of the commit before.
     // Review fixes (2026-12-19): the pull-request diff is made with --text; review_open counts the trusted review diff
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'a46fadb09d8f0f7317104a2cdb5f1bb017d81ec1604332941ff1eb7fa0f486d4'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '6821e1419648a93c09c4f3d0c315f72ace0fb4cefd68b53f2e5929b2fac3dd19'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '0c8f446ace5dd6476cc49e204198bfb4e4dae3df20ffbbd2f54858635aecb571'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '1c167d0d6a050b9015a91f272fe50553f042a145b03eb20b08189c69573a1a9b'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'e912b52b812cc0ad3687a946a0d4a8295ac31c113e105e7cd17e87400d259f21'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'a7bb6f32eb35320b28703185e170f06ac04fe1e9da31c7a92d7dadca67a5ab5a'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2194,6 +2197,10 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
       expect(r).not.toContain('setsid npm ci');
       // The step now loads the prelude, so it holds the token the prelude needs; the account never gets it.
       expect(d['env']).toMatchObject({ GH_TOKEN: '${{ github.token }}' });
+      // The name says so: it must not claim "no secrets" for a step that holds the job token (the prelude signs in gh, and a
+      // stop comment needs it; a token-less prelude was not feasible, see docs/onboarding.md "Network limits").
+      expect(d['name']).not.toContain('no secrets');
+      expect(d['name']).toContain('holds the job token');
     }
     const h = stepOf(o, 'run', 'harness')!['run'] as string;
     const tf = h.slice(h.indexOf('\ntrusted_format() {'), h.indexOf('\n}\n', h.indexOf('\ntrusted_format() {')));

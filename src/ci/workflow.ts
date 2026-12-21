@@ -309,8 +309,11 @@ function depsStep(config: FactoryConfig): Step[] {
   const cmd = config.stack.installCommand;
   if (cmd === undefined) return [];
   stackCommandPrefixes(config);
-  // The limit on: the install runs as factory-code through the trusted CLI, which needs the trusted step's env (the prelude is loaded).
-  if (netOn(config)) return [{ id: 'deps', name: 'Install dependencies (as factory-code, no secrets, isolated from later steps)', if: SKIP_GUARD, env: TRUSTED_ENV(), run: depsScript(cmd, true) }];
+  // The limit on: the install runs as factory-code through the trusted CLI, which needs the trusted step's env (the prelude is
+  // loaded). So the step holds GH_TOKEN: the prelude signs gh in, and the stop comment needs it. The install never gets it
+  // (run-tests starts the account's command with `env -i`, after `unset GH_TOKEN GITHUB_TOKEN`). A prelude without the
+  // token was not feasible: the failure comment of net_stop could not be posted.
+  if (netOn(config)) return [{ id: 'deps', name: 'Install dependencies (as factory-code; this step holds the job token, the install never gets it; isolated from later steps)', if: SKIP_GUARD, env: TRUSTED_ENV(), run: depsScript(cmd, true) }];
   return [{ id: 'deps', name: 'Install dependencies (no secrets, isolated from later steps)', if: SKIP_GUARD, run: depsScript(cmd) }];
 }
 

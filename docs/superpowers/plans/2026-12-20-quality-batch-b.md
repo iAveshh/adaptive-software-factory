@@ -467,6 +467,8 @@ Starts only when N1 to N5, N7, N8 and N10 are seen (or their fallback is chosen 
 
 ### Task 11: Accounts, rules and the hand-over in the prelude
 
+**Scope note (2026-12-21, after the Opus security review of Tasks 11 and 12):** until Task 13 and Task 15 land, `enforce` limits only the trusted install, test, build and format runs, NOT the agent and NOT the AI-review app (they still run as the runner's user, with `sudo`). The late-failure comment is `Factory stopped: could not set the network limit for a trusted run. Nothing was verified.`; the exact comment below is used for the set-up step and the `deps` run only.
+
 **Files:**
 - Modify: `src/ci/script.ts` (`PRELUDE_CORE`: new functions, each a no-op unless `FACTORY_NET` is `on`), `src/ci/workflow.ts` (one set-up step at the start of each job that runs repository code, rendered only when the mode is not `off`)
 - Test: `test/workflow-exec-scripts-3.test.ts` (new cases), `test/workflow.test.ts` (the pin of Task 2, size, hashes)
@@ -476,7 +478,7 @@ Why the prelude, checked in the code: `PRELUDE_CORE` is one constant with no ren
 **Interfaces (shell functions, all in the prelude):**
 - `net_setup`: makes `factory-agent` and `factory-code` (not in `sudo`, not in `docker`), a fresh home for each under `$RUNNER_TEMP`, the IPv4 and IPv6 rules (reject and log for `factory-code` except loopback to the proxy's port; 127.0.0.53 blocked; `factory-agent` kept off the proxy's code port), starts `factory net proxy` from the default-branch CLI, and writes `FACTORY_NET=on` for later steps. In `report` mode the rules log and do not reject.
 - `net_phase <deps|tests|build|format|baseline|review>`: replaces the proxy's list file.
-- `net_give <account>` and `net_take`: `sudo pkill -KILL -u <account>` first, then `sudo chown -hR -P` over the work tree except the protected paths; never a path outside the work tree.
+- `net_give <account>` and `net_take`: `sudo pkill -KILL -u <account>` first, then one `sudo find -P . -xdev ... -execdir chown -h -- <owner>: {} +` over the work tree (links are not followed; on give the protected paths and links are skipped; a file with more than one hard link is skipped and named); on take also `chmod go-w` and `setfacl -b`. Never a path outside the work tree, and no path is looked up twice from the root (no `xargs`). `net_kill` kills by `-u` and `-U` and fails closed if the account has a crontab or an at job; both accounts are in `/etc/cron.deny` and `/etc/at.deny`. The rules live in their own chain `FXNET_OUT`, entered with `-I OUTPUT 1`. The accounts' shell is `/usr/sbin/nologin`.
 - `net_kill <account>`: kills by user.
 - `net_check <account>`: runs `factory net selfcheck` as the account.
 

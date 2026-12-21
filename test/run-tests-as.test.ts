@@ -67,6 +67,38 @@ describe('runOne with an account', () => {
       delete process.env['CANARY_SECRET'];
     }
   });
+  it('a timeout of the account\'s command also kills it by user through sudo, and says "timed out", never "spawn failed"', async () => {
+    // The command runs as another user in the real run: the runner\'s user may not signal it (EPERM), so the kill by group
+    // can fail. The fake sudo records every call; for `pkill` it stops the sleeper, as the real one would.
+    writeFileSync(join(bin, 'sudo'), `#!/bin/bash\nfor a in "$@"; do printf '%s\\n' "ARG:$a" >> "${log}"; done\nprintf 'END\\n' >> "${log}"\nif [ "$3" = pkill ] || [ "$4" = pkill ]; then exit 0; fi\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n`);
+    const oldPath = process.env['PATH'];
+    process.env['PATH'] = `${bin}:${oldPath}`;
+    try {
+      const as = { account: 'factory-code', proxy: undefined };
+      const r = await runOne('sleep 30', childEnv(join(rt, 'home-factory-code'), as), [], 300, as);
+      expect(r.timedOut).toBe(true);
+      expect(r.output).toContain('timed out');
+      expect(r.output).not.toContain('spawn failed');
+      const calls = readFileSync(log, 'utf8').split('END\n').filter((c) => c !== '').map((c) => c.split('\n').filter((l) => l !== '').map((l) => l.slice(4)));
+      expect(calls.some((a) => a.join(' ') === '-n pkill -KILL -u factory-code')).toBe(true);
+    } finally {
+      process.env['PATH'] = oldPath;
+    }
+  });
+  it('a kill that fails with EPERM after the timeout is not reported as a failed spawn', async () => {
+    // An `error` event on the child after the timeout (what a refused kill raises) must not turn the result into "spawn failed".
+    const as = { account: 'factory-code', proxy: undefined };
+    const oldPath = process.env['PATH'];
+    writeFileSync(join(bin, 'sudo'), `#!/bin/bash\nif [ "$3" = pkill ] || [ "$4" = pkill ]; then exit 0; fi\nexec sleep 30\n`);
+    process.env['PATH'] = `${bin}:${oldPath}`;
+    try {
+      const r = await runOne('sleep 30', childEnv(join(rt, 'home-factory-code'), as), [], 300, as);
+      expect(r.output).not.toContain('spawn failed');
+      expect(r.output).toContain('timed out');
+    } finally {
+      process.env['PATH'] = oldPath;
+    }
+  });
   it('without an account the spawn is as before: sudo is never called', async () => {
     const oldPath = process.env['PATH'];
     process.env['PATH'] = `${bin}:${oldPath}`;

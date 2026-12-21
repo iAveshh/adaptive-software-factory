@@ -1,14 +1,40 @@
 // Part of the former workflow-exec.test.ts, split so vitest can run the parts in parallel. Shared set-up: helpers/workflow-exec.ts.
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { useWorkflowExecBundle, FROM_CLONE, SPEC_TO, V2, WF, WITH_SPEC, WRITE_SPEC, bad, comment, config, logOf, remoteRef, root, scenario, sh } from './helpers/workflow-exec.js';
-import { NET_FUNCTIONS, NET_STOP_COMMENT } from '../src/ci/net-shell.js';
+import { NET_FUNCTIONS, NET_LATE_COMMENT, NET_STOP_COMMENT } from '../src/ci/net-shell.js';
 import { PRELUDE_CORE } from '../src/ci/script.js';
 
 useWorkflowExecBundle();
+
+/**
+ * The fakes of the network limit's tests. `sudo` records its arguments and does nothing, except for `find` (it runs the
+ * real find, as root would) and `crontab`/`atq` (they print a job when FAKE_CRON / FAKE_AT is set). The tools `find` starts
+ * with -execdir are fakes on the PATH: they record the names they were given, as paths from the work tree, and change nothing.
+ */
+function fakeNetTools(bin: string, work: string, withCwd: boolean): void {
+  const rec = withCwd ? 'echo "sudo cwd=$PWD $*" >> "$LOG"' : 'echo "sudo $*" >> "$LOG"';
+  writeFileSync(join(bin, 'sudo'), `#!/bin/bash\n${rec}\ncase " $* " in *" \${FAKE_FAIL:-@@@} "*) exit 1 ;; esac\nif [ "$1 $2" = "-n find" ]; then shift 2; PATH="$(dirname "$0")/x:$PATH" exec find "$@"; fi\nif [ "$1 $2" = "-n crontab" ] && [ -n "\${FAKE_CRON:-}" ]; then echo "* * * * * job"; fi\nif [ "$1 $2" = "-n atq" ] && [ -n "\${FAKE_AT:-}" ]; then printf '3\\tMon Dec 21 10:00:00 2026 a factory-code\\n'; fi\nexit 0\n`);
+  const tool = `#!/bin/bash
+n="$(basename "$0")"; pre=(); own=""
+while [ $# -gt 0 ] && [ "$1" != -- ]; do pre+=("$1"); shift; done
+shift
+if [ "$n" = chown ]; then own="$1 "; shift; fi
+rel="\${PWD#${work}}"; rel=".\${rel}"
+names=()
+for a in "$@"; do if [ "$a" = . ] || [ "$a" = ./. ]; then names+=("$rel"); else names+=("$rel/\${a#./}"); fi; done
+echo "exec $n \${pre[*]} -- \${own}\${names[*]}" >> "$LOG"
+`;
+  // Only the find that sudo runs sees them: the script's own chmod stays the real one.
+  mkdirSync(join(bin, 'x'), { recursive: true });
+  for (const f of ['chown', 'chmod', 'setfacl']) { writeFileSync(join(bin, 'x', f), tool); chmodSync(join(bin, 'x', f), 0o755); }
+  // The script's own `command -v setfacl` must find one (the fake that records is the one find runs).
+  writeFileSync(join(bin, 'setfacl'), '#!/bin/bash\nexit 0\n');
+  for (const f of ['sudo', 'setfacl']) chmodSync(join(bin, f), 0o755);
+}
 
 describe('executed workflow scripts', { timeout: 120_000 }, () => {
   it('(WGF2) I2: an agent commit carrying Factory-Command-Handled or Factory-Ticket-Sig fails the run and is rewound; a CLI refusal is recorded by a trusted commit', () => {
@@ -216,10 +242,10 @@ describe('network limits: the shell functions of the prelude', { timeout: 60_000
     const log = join(dir, 'log');
     writeFileSync(log, '');
     // sudo records its arguments and its folder, and does nothing. FAKE_FAIL: a word; a call whose arguments hold it fails.
-    writeFileSync(join(bin, 'sudo'), '#!/bin/bash\necho "sudo cwd=$PWD $*" >> "$LOG"\ncase " $* " in *" ${FAKE_FAIL:-@@@} "*) exit 1 ;; esac\nexit 0\n');
+    fakeNetTools(bin, work, true);
     // The proxy stand-in: says it listens, as the real one does, and waits.
     writeFileSync(join(bin, 'node'), '#!/bin/bash\necho "node $*" >> "$(dirname "$0")/../log"\necho "listening 127.0.0.1:8899"\nexec sleep 20\n');
-    for (const f of ['sudo', 'node']) chmodSync(join(bin, f), 0o755);
+    chmodSync(join(bin, 'node'), 0o755);
     const script = (body: string): string => `set -euo pipefail
 export PATH="${bin}:$PATH" LOG="${log}" RUNNER_TEMP="${rt}" GITHUB_ENV="${dir}/ghenv" FACTORY_NODE="${bin}/node"
 : > "$GITHUB_ENV"
@@ -252,7 +278,7 @@ ${body}
     expect(r.status, r.out).toBe(0);
     const c = b.calls();
     for (const u of ['factory-agent', 'factory-code']) {
-      expect(c, u).toContain(`sudo cwd=${b.work} -n useradd -m -d ${b.rt}/home-${u} -s /bin/bash ${u}`);
+      expect(c, u).toContain(`sudo cwd=${b.work} -n useradd -m -d ${b.rt}/home-${u} -s /usr/sbin/nologin ${u}`);
       expect(c, u).toContain(`sudo cwd=${b.work} -n chmod 700 ${b.rt}/home-${u}`);
     }
     expect(c.filter((l) => / useradd /.test(l))).toHaveLength(2);
@@ -262,7 +288,7 @@ ${body}
       const mine = c.filter((l) => new RegExp(` -n ${ipt} `).test(l));
       expect(mine.some((l) => / --uid-owner factory-code -o lo -j ACCEPT/.test(l)), ipt).toBe(true);
       expect(mine.some((l) => / --uid-owner factory-code -j LOG --log-prefix FXNET /.test(l)), ipt).toBe(true);
-      expect(mine.some((l) => /-A OUTPUT -m owner --uid-owner factory-code -j REJECT$/.test(l)), ipt).toBe(true);
+      expect(mine.some((l) => /-A FXNET_OUT -m owner --uid-owner factory-code -j REJECT$/.test(l)), ipt).toBe(true);
       expect(mine.some((l) => / --uid-owner factory-agent -o lo -p tcp --dport 8899 -j REJECT$/.test(l)), ipt).toBe(true);
       expect(mine.some((l) => /-F|-D|-X/.test(l.split(' ').slice(3).join(' ').replace(/FXNET/g, ''))), ipt).toBe(false);
     }
@@ -337,7 +363,7 @@ ${body}
     expect(r.out).not.toContain('AFTER');
     const c = b.calls();
     expect(c.some((l) => / net selfcheck --proxy http:\/\/127\.0\.0\.1:8899 --refused-host selfcheck\.invalid$/.test(l) && / -n -u factory-code -- env -i /.test(l))).toBe(true);
-    expect(c).toContain(`COMMENT: ${NET_STOP_COMMENT}`);
+    expect(c).toContain(`COMMENT: ${NET_LATE_COMMENT}`);
     // The tree was handed over before the check and taken back after it failed.
     const iGive = c.findIndex((l) => / chown -h -- factory-code: /.test(l));
     const owner = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim();
@@ -373,7 +399,7 @@ ${body}
     ]);
   });
 
-  it('net_give: kills the account first, and passes only names inside the work tree: not a protected path, not what a planted link points at', () => {
+  it('net_give: kills the account first, and one find by handle names only what is inside the work tree: no protected path, no link, nothing a link points at', () => {
     const b = box('give');
     const r = b.run('export FACTORY_NET=on\nnet_give factory-code\necho "HELD=$NET_HELD"');
     expect(r.status, r.out).toBe(0);
@@ -383,14 +409,49 @@ ${body}
     const chown = c.findIndex((l) => / chown -h -- factory-code: /.test(l));
     expect(kill).toBeGreaterThan(-1);
     expect(chown).toBeGreaterThan(kill);
-    const named = c.filter((l) => / chown -h -- factory-code: /.test(l)).flatMap((l) => l.split(' chown -h -- factory-code: ')[1]!.split(' '));
+    const named = c.filter((l) => /^exec chown -h -- factory-code: /.test(l)).flatMap((l) => l.split(' chown -h -- factory-code: ')[1]!.split(' '));
     expect(named.every((n) => n === '.' || n.startsWith('./'))).toBe(true);
     expect(named.some((n) => n.includes('..'))).toBe(false);
-    expect(named).toEqual(expect.arrayContaining(['.', './src', './src/a.ts', './etc-link', './.github']));
+    expect(named).toEqual(expect.arrayContaining(['.', './src', './src/a.ts', './.github']));
     for (const p of ['./.factory', './.factory/prelude.sh', './.github/workflows', './.github/workflows/factory.yml', './.github/CODEOWNERS', './.yarnrc.yml']) expect(named, p).not.toContain(p);
-    // find does not look inside the link: nothing of /etc is named, and sudo runs in the work tree.
+    // A planted link is not handed over, and find does not look inside it.
+    expect(named).not.toContain('./etc-link');
     expect(named.some((n) => n.startsWith('./etc-link/'))).toBe(false);
-    expect(c.filter((l) => / chown /.test(l)).every((l) => l.startsWith(`sudo cwd=${b.work} `))).toBe(true);
+    // One find, run by sudo in the work tree, never following links and staying on one file system.
+    const finds = c.filter((l) => / -n find /.test(l));
+    expect(finds).toHaveLength(1);
+    expect(finds[0]!.startsWith(`sudo cwd=${b.work} -n find -P . -xdev `)).toBe(true);
+    expect(finds[0]).toContain('-execdir chown -h -- factory-code: {} +');
+  });
+  it('net_chown never names files one by one: no xargs, no path chown, only a find that changes the owner in the folder it is in (-execdir)', () => {
+    expect(NET_FUNCTIONS).not.toMatch(/xargs/);
+    const chown = NET_FUNCTIONS.slice(NET_FUNCTIONS.indexOf('\nnet_chown() {'), NET_FUNCTIONS.indexOf('\n}\n', NET_FUNCTIONS.indexOf('\nnet_chown() {')));
+    expect(chown).not.toMatch(/-print0|\| *sudo|\| *xargs/);
+    expect(chown).toContain('-execdir');
+    expect(chown).toContain('find -P . -xdev');
+  });
+  it('net_give: a file with more than one hard link is not handed over and is reported (its inode may be shared with a file outside the tree)', () => {
+    const b = box('hard');
+    linkSync(join(b.work, 'src/a.ts'), join(b.work, 'src/hard.ts'));
+    const r = b.run('export FACTORY_NET=on\nnet_give factory-code');
+    expect(r.status, r.out).toBe(0);
+    const named = b.calls().filter((l) => /^exec chown -h -- factory-code: /.test(l)).flatMap((l) => l.split(' chown -h -- factory-code: ')[1]!.split(' '));
+    expect(named).not.toContain('./src/a.ts');
+    expect(named).not.toContain('./src/hard.ts');
+    expect(named).toContain('./src');
+    expect(r.out).toMatch(/::warning::not changed, more than one hard link: \.\/src\/a\.ts \.\/src\/hard\.ts/);
+  });
+  it('net_give: a planted link to a folder outside is never entered, so what is in it is never named', () => {
+    const b = box('plant');
+    const outside = join(b.dir, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'secret'), 'x');
+    symlinkSync(outside, join(b.work, 'src/out-link'));
+    const r = b.run('export FACTORY_NET=on\nnet_give factory-code\nnet_take');
+    expect(r.status, r.out).toBe(0);
+    const names = b.calls().filter((l) => /^exec chown -h -- /.test(l)).flatMap((l) => l.split(/ chown -h -- \S+ /)[1]!.split(' '));
+    expect(names.some((n) => n.includes('secret'))).toBe(false);
+    expect(names).toContain('./src/out-link'); // on the way back the link itself is the runner's (chown -h), not what it points at
   });
   it('net_take: everything comes back, protected paths included, after the account is killed', () => {
     const b = box('take');
@@ -399,7 +460,11 @@ ${body}
     expect(r.out).toContain('HELD=[]');
     const c = b.calls();
     const owner = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim();
-    const back = c.filter((l) => new RegExp(` chown -h -- ${owner}: `).test(l)).flatMap((l) => l.split(`${owner}: `)[1]!.split(' '));
+    const back = c.filter((l) => new RegExp(`^exec chown -h -- ${owner}: `).test(l)).flatMap((l) => l.split(`${owner}: `)[1]!.split(' '));
+    // Group and other lose write, and ACLs go, only on the way back (a chmod 777 by the account must not outlive the run).
+    const iChown = c.findIndex((l) => new RegExp(` chown -h -- ${owner}: `).test(l));
+    expect(c.findIndex((l) => /^exec chmod go-w -- /.test(l))).toBeGreaterThan(iChown);
+    expect(c.findIndex((l) => /^exec setfacl -b -- /.test(l))).toBeGreaterThan(iChown);
     expect(back).toEqual(expect.arrayContaining(['./.factory', './.github/workflows/factory.yml', './.yarnrc.yml', './etc-link']));
     expect(back.some((n) => n.startsWith('./etc-link/') || n.includes('..'))).toBe(false);
     const kills = c.map((l, i) => [l, i] as const).filter(([l]) => / pkill -KILL -u factory-code/.test(l)).map(([, i]) => i);
@@ -417,6 +482,69 @@ ${body}
     const r = s.run('sleep() { :; }\nexport FACTORY_NET=on\nnet_give factory-code && echo BAD || echo refused');
     expect(r.out).toContain('refused');
     expect(s.calls().filter((l) => / chown /.test(l))).toEqual([]);
+  });
+
+  it('give changes only owners: no chmod and no setfacl on the way out', () => {
+    const b = box('giveonly');
+    b.run('export FACTORY_NET=on\nnet_give factory-code');
+    expect(b.calls().filter((l) => /^exec (chmod|setfacl) /.test(l))).toEqual([]);
+  });
+  it('net_kill kills and looks by real user as well as by effective user (-u and -U)', () => {
+    const b = box('killu');
+    expect(b.run('export FACTORY_NET=on\nnet_kill factory-code').status).toBe(0);
+    const c = b.calls();
+    expect(c.some((l) => / -n pkill -KILL -u factory-code$/.test(l))).toBe(true);
+    expect(c.some((l) => / -n pkill -KILL -U factory-code$/.test(l))).toBe(true);
+    // pgrep for the real user too: a process that survives as -U only is a survivor.
+    const s = box('survU');
+    writeFileSync(join(s.dir, 'bin/pgrep'), '#!/bin/bash\n[ "$1" = -U ] && exit 0\nexit 1\n');
+    chmodSync(join(s.dir, 'bin/pgrep'), 0o755);
+    expect(s.run('sleep() { :; }\nexport FACTORY_NET=on\nnet_kill factory-code && echo BAD || echo survived').out).toContain('survived');
+  });
+  it('a crontab or an at job of the account survives the kill: nothing is handed over and the step fails closed', () => {
+    for (const [name, env] of [['cron', { FAKE_CRON: '1' }], ['at', { FAKE_AT: '1' }]] as const) {
+      const b = box(`job-${name}`);
+      const r = b.run('export FACTORY_NET=on\nnet_give factory-code && echo BAD || echo refused', env);
+      expect(r.out, name).toContain('refused');
+      expect(r.out, name).toMatch(/crontab|at job/);
+      expect(b.calls().filter((l) => / chown /.test(l)), name).toEqual([]);
+    }
+    const ok = box('job-none');
+    expect(ok.run('export FACTORY_NET=on\nnet_give factory-code && echo fine').out).toContain('fine');
+    expect(ok.calls().some((l) => / -n crontab -l -u factory-code$/.test(l))).toBe(true);
+  });
+  it('net_begin: a failure with a crontab is the exact stop comment (the deps run is before the agent)', () => {
+    const b = box('job-stop');
+    const r = b.run('mkdir -p "$NETD"; echo enforce > "$NETD/mode"; : > "$NETD/deps"; : > "$NETD/tests"\nexport FACTORY_NET=on\nnet_begin deps\necho AFTER', { FAKE_CRON: '1' });
+    expect(r.status).toBe(1);
+    expect(b.calls()).toContain(`COMMENT: ${NET_STOP_COMMENT}`);
+  });
+  it('net_setup: both accounts are in cron.deny and at.deny (files made if missing), and the rules sit in their own chain, entered first', () => {
+    const b = box('deny');
+    const r = b.run('net_setup', SETUP_ENV);
+    stopProxy(b);
+    expect(r.status, r.out).toBe(0);
+    const c = b.calls();
+    for (const f of ['/etc/cron.deny', '/etc/at.deny']) expect(c.filter((l) => l.endsWith(` -n tee -a ${f}`)), f).toHaveLength(2);
+    for (const ipt of ['iptables', 'ip6tables']) {
+      const mine = c.filter((l) => new RegExp(` -n ${ipt} `).test(l));
+      expect(mine.some((l) => / -A OUTPUT /.test(l)), ipt).toBe(false);
+      expect(mine[0], ipt).toMatch(/ -n \S+ -N FXNET_OUT$/);
+      expect(mine.at(-1), ipt).toMatch(/ -I OUTPUT 1 -j FXNET_OUT$/);
+      expect(mine.filter((l) => / -A /.test(l)).every((l) => / -A FXNET_OUT /.test(l)), ipt).toBe(true);
+    }
+  });
+  it('net_stop says "The agent was not run" only for set-up and the deps run; a failure of a later trusted run says what is true', () => {
+    expect(NET_LATE_COMMENT).not.toContain('The agent was not run');
+    expect(NET_LATE_COMMENT).toMatch(/^Factory stopped: /);
+    const b = box('late');
+    const r = b.run('mkdir -p "$NETD"; echo enforce > "$NETD/mode"; : > "$NETD/deps"; : > "$NETD/tests"\nexport FACTORY_NET=on\nnet_begin tests\necho AFTER', { FAKE_FAIL: 'selfcheck' });
+    expect(r.status).toBe(1);
+    expect(b.calls()).toContain(`COMMENT: ${NET_LATE_COMMENT}`);
+    expect(b.calls()).not.toContain(`COMMENT: ${NET_STOP_COMMENT}`);
+    const d = box('early');
+    d.run('mkdir -p "$NETD"; echo enforce > "$NETD/mode"; : > "$NETD/deps"; : > "$NETD/tests"\nexport FACTORY_NET=on\nnet_begin deps\necho AFTER', { FAKE_FAIL: 'selfcheck' });
+    expect(d.calls()).toContain(`COMMENT: ${NET_STOP_COMMENT}`);
   });
 
   it('a hand-over that stops half way is still held, so net_stop takes the tree back', () => {
@@ -460,8 +588,7 @@ describe('network limits: trusted_tests runs the client\'s command as factory-co
     writeFileSync(join(work, 'src/a.ts'), 'x');
     const log = join(dir, 'log');
     writeFileSync(log, '');
-    writeFileSync(join(bin, 'sudo'), '#!/bin/bash\necho "sudo $*" >> "$LOG"\ncase " $* " in *" ${FAKE_FAIL:-@@@} "*) exit 1 ;; esac\nexit 0\n');
-    chmodSync(join(bin, 'sudo'), 0o755);
+    fakeNetTools(bin, work, false);
     const run = (body: string, env: NodeJS.ProcessEnv = {}): { status: number | null; out: string } => {
       const f = join(dir, 'script.sh');
       writeFileSync(f, `set -euo pipefail
@@ -522,7 +649,7 @@ ${body}
     expect(r.out).not.toContain('AFTER');
     const c = b.calls();
     expect(c.some((l) => l.startsWith('tcli run-tests'))).toBe(false);
-    expect(c).toContain(`COMMENT: ${NET_STOP_COMMENT}`);
+    expect(c).toContain(`COMMENT: ${NET_LATE_COMMENT}`);
     expect(at(c, /chown -h -- [a-z_][a-z0-9_-]*: /, at(c, / chown -h -- factory-code: /) + 1)).toBeGreaterThan(-1);
   });
   it('with FACTORY_NET unset the run is as before: no sudo, no --as, no account', () => {

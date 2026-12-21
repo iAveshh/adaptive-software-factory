@@ -327,9 +327,13 @@ The keyword figures in `summary.md` are a pre-filter. The figures to read are th
 4. Run `npm run bench:review:confirm -- <pass folder> verdicts.json --judge "<who judged, and the model if any>"` (add `--allow-incomplete` to see an INCOMPLETE pass anyway). It writes `summary-confirmed.md` and `summary-confirmed.json` (also per cell) with the judge, the sha256 of `judge/to-confirm.json` and of `verdicts.json`, the number of candidates and of each verdict, the trials left out by name and the suspected-leak list.
 - No real-model pass has been run yet.
 
-## Network limits (`network`, Claude Code only, not yet in the workflow)
+## Network limits (`network`, Claude Code only, built, not yet seen on a real runner)
 
-Design: `docs/superpowers/specs/2026-12-20-network-limits-design.md`. This part of the config is read and checked now; the workflow does not use it yet, so setting `mode` to `report` or `enforce` changes nothing at run time today.
+Design: `docs/superpowers/specs/2026-12-20-network-limits-design.md`. With `mode` `report` or `enforce` the workflow now sets up two accounts, firewall rules and a proxy, and runs the trusted install, test, build and format commands as the account `factory-code`. With `mode: off` (the default) nothing changes.
+
+**What `enforce` limits today, and what it does not.** Until Task 13 and Task 15 are done, `enforce` limits only the trusted install, test, build and format runs. It does NOT limit the agent, and it does NOT limit the AI review app. They still run as the runner's user, which has `sudo`. Do not rely on `enforce` to keep the agent or the reviewer off the network yet.
+
+Known holes, to be checked on a real runner (rows AN1 to AN8 in `acceptance/network-limits.md`): a name lookup over a Unix socket (systemd-resolved over D-Bus or varlink) cannot be seen from offline tests, so the DNS limit may have a hole (AN3; it is NOT claimed to be blocked); `chmod o+x /home/runner` lets the two accounts pass through the runner's home, and what they can then read there is not yet listed (AN4); the `deps` step loads the shared prelude, so it holds the job token (`GH_TOKEN`) while the install runs; the install itself never gets it. A prelude without the token was not feasible: the comment that says the limit failed needs it.
 
 ```yaml
 network:

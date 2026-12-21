@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -103,7 +103,8 @@ export function runOne(command: string, env: Record<string, string>, secrets: st
     }
     child.stdout.on('data', out.push);
     child.stderr.on('data', err.push);
-    child.on('error', (e) => finish(null, `spawn failed: ${e.message}`));
+    // After the timeout an `error` is a kill that was refused (EPERM on a process of another account): still a timeout.
+    child.on('error', (e) => finish(null, timedOut ? '\ntimed out' : `spawn failed: ${e.message}`));
     child.on('close', (code) => {
       // Kill anything the command left running in its process group.
       try {
@@ -111,10 +112,12 @@ export function runOne(command: string, env: Record<string, string>, secrets: st
       } catch {
         /* group already gone */
       }
-      finish(code);
+      finish(code, timedOut ? '\ntimed out' : '');
     });
     const timer = setTimeout(() => {
       timedOut = true;
+      // An account's process may not be signalled by the runner's user (EPERM): kill it by user through sudo as well.
+      if (as !== undefined) spawnSync('sudo', ['-n', 'pkill', '-KILL', '-u', as.account], { stdio: 'ignore', env: { PATH: env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin' }, timeout: 10_000 });
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL');
       } catch {

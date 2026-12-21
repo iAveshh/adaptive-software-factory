@@ -15,6 +15,9 @@ export const NET_PORT = 8899;
 /** The text only the failure paths say. The plan fixes it word for word. */
 export const NET_STOP_COMMENT = 'Factory stopped: could not set the network limit. The agent was not run.';
 
+/** A failure of a trusted run's network step after the agent may have run (tests, build, format, baseline): the line above would be untrue. */
+export const NET_LATE_COMMENT = 'Factory stopped: could not set the network limit for a trusted run. Nothing was verified.';
+
 export const NET_FUNCTIONS = `# Network limits. Needs the prelude's comment(), PROTECTED, WORKTREE, TDIR and the trusted tool paths.
 NETD="$RUNNER_TEMP/factory-net"
 NET_PORT=${NET_PORT}
@@ -30,34 +33,54 @@ net_active() {
   fi
   return 1
 }
-# Gives the work tree back (best effort), says why, and stops the step.
+# Gives the work tree back (best effort), says why, and stops the step. net_stop late: after the agent may have run, so the
+# line that says it was not run is not used.
 net_stop() {
   NET_ARGS=()
   if [ "\${FACTORY_NET:-}" = on ]; then net_take || true; fi
-  comment "${NET_STOP_COMMENT}"
+  if [ "\${1:-}" = late ]; then comment "${NET_LATE_COMMENT}"; else comment "${NET_STOP_COMMENT}"; fi
   exit 1
 }
-# Kills every process of an account (by user, so one that left its session goes too).
+# Kills every process of an account (by effective and by real user, so one that left its session goes too), then checks that
+# it left no crontab and no at job behind (they would run later, outside this step). Fails closed.
 net_kill() {
   net_active || return 0
-  local n
+  local n at
   for n in 1 2 3; do
     sudo -n pkill -KILL -u "$1" 2> /dev/null || true
+    sudo -n pkill -KILL -U "$1" 2> /dev/null || true
     sleep 0.2
-    if ! pgrep -u "$1" > /dev/null 2>&1; then return 0; fi
+    if ! pgrep -u "$1" > /dev/null 2>&1 && ! pgrep -U "$1" > /dev/null 2>&1; then
+      if [ -n "$(sudo -n crontab -l -u "$1" 2> /dev/null)" ]; then echo "::error::the account $1 has a crontab"; return 1; fi
+      at="$(sudo -n atq 2> /dev/null || true)"
+      if [ "$(grep -cE "[[:space:]]$1\$" <<< "$at" || true)" != 0 ]; then echo "::error::the account $1 has an at job"; return 1; fi
+      return 0
+    fi
   done
   echo "::error::processes of the account $1 survived"
   return 1
 }
-# Hands the work tree (and only it) to $1. give: not the protected paths, which stay with the runner's user; take: all of it,
-# so a protected path the account swapped is not left to it. Names come from find -P -print0 and are changed one by one with
-# chown -h: no link is followed, and nothing outside the work tree is named.
+# Hands the work tree (and only it) to $1. give: not the protected paths, which stay with the runner's user, and no link;
+# take: all of it, so a protected path the account swapped is not left to it. One find by handle (-P: no link is followed,
+# -xdev: one file system) changes the owner in the folder it is in (-execdir, chown -h on a bare name), so no path is
+# resolved a second time from the root. A file with more than one hard link is skipped and named: its inode may be shared
+# with a file outside the tree. The account is already killed (net_kill), so nothing races this.
 net_chown() {
-  local own="$1" prune=() p
+  local own="$1" prune=() only=(-true) p
   if [ "$2" = give ]; then
     for p in "\${PROTECTED[@]}"; do prune+=(-path "./$p" -o); done
+    only=(! -type l)
   fi
-  ( cd "$WORKTREE" && find -P . \\( "\${prune[@]}" -false \\) -prune -o -print0 ) | xargs -0 -r -n 500 sudo -n chown -h -- "$own:"
+  mkdir -p -- "$NETD" && rm -f -- "$NETD/skipped" || return 1
+  ( cd "$WORKTREE" && sudo -n find -P . -xdev \\( "\${prune[@]}" -false \\) -prune -o \\( ! -type d -links +1 -fprintf "$NETD/skipped" '%p\\0' \\) -o \\( "\${only[@]}" -execdir chown -h -- "$own:" {} + \\) ) || return 1
+  if [ -s "$NETD/skipped" ]; then echo "::warning::not changed, more than one hard link: $(tr '\\0\\n\\r' '   ' < "$NETD/skipped" | head -c 2000)"; fi
+}
+# Take only: group and other may not write (a chmod 777 by the account must not outlive its run) and ACLs go. Same walk.
+net_harden() {
+  ( cd "$WORKTREE" && sudo -n find -P . -xdev \\( -type d -o -links 1 \\) ! -type l -execdir chmod go-w -- {} + ) || return 1
+  if command -v setfacl > /dev/null 2>&1; then
+    ( cd "$WORKTREE" && sudo -n find -P . -xdev \\( -type d -o -links 1 \\) ! -type l -execdir setfacl -b -- {} + ) || return 1
+  fi
 }
 # net_give <account>: nothing of the account runs, then the tree is its.
 net_give() {
@@ -74,6 +97,7 @@ net_take() {
   [ -n "$NET_HELD" ] || return 0
   net_kill "$NET_HELD" || return 1
   net_chown "$(id -un)" take || return 1
+  net_harden || return 1
   NET_HELD=""
 }
 # net_phase <deps|tests|build|format|baseline|review>: the proxy's list for this kind of run, replaced as a whole.
@@ -104,7 +128,12 @@ net_check() {
 net_begin() {
   NET_ARGS=()
   net_active || return 0
-  net_phase "$1" && net_give factory-code && net_check factory-code || net_stop
+  # Only the deps run is before the agent; the others may follow it, so their stop line must not say the agent was not run.
+  if [ "$1" = deps ]; then
+    net_phase "$1" && net_give factory-code && net_check factory-code || net_stop
+  else
+    net_phase "$1" && net_give factory-code && net_check factory-code || net_stop late
+  fi
   NET_ARGS=(--as factory-code --proxy "http://127.0.0.1:$NET_PORT")
 }
 # net_end: after the run: its processes are killed and the tree is the runner's user's again.
@@ -119,16 +148,19 @@ net_end() {
 net_rules() {
   local ipt="$1" a rej=1
   [ "$2" = enforce ] || rej=""
-  sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-agent -o lo -p tcp --dport "$NET_PORT" -j REJECT || return 1
+  # Our own chain, entered first (-I) once it is complete: runner rules that came before are not reordered, and nothing of ours is appended after a catch-all.
+  sudo -n "$ipt" -N FXNET_OUT || return 1
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -o lo -p tcp --dport "$NET_PORT" -j REJECT || return 1
   if [ "$ipt" = iptables ]; then
     for a in 127.0.0.53 127.0.0.54; do
-      sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-code -d "$a" -j LOG --log-prefix "FXNET " || return 1
-      if [ -n "$rej" ]; then sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-code -d "$a" -j REJECT || return 1; fi
+      sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -d "$a" -j LOG --log-prefix "FXNET " || return 1
+      if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -d "$a" -j REJECT || return 1; fi
     done
   fi
-  sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-code -o lo -j ACCEPT || return 1
-  sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-code -j LOG --log-prefix "FXNET " || return 1
-  if [ -n "$rej" ]; then sudo -n "$ipt" -A OUTPUT -m owner --uid-owner factory-code -j REJECT || return 1; fi
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -o lo -j ACCEPT || return 1
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -j LOG --log-prefix "FXNET " || return 1
+  if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -j REJECT || return 1; fi
+  sudo -n "$ipt" -I OUTPUT 1 -j FXNET_OUT || return 1
 }
 # The proxy: the default branch's CLI, run by the runner's user in its own session and with no secret in its environment.
 net_proxy_start() {
@@ -152,8 +184,11 @@ net_setup_run() {
   read -r -a hosts <<< "\${FACTORY_NET_TESTS:-}"
   for h in "\${hosts[@]}"; do [[ "$h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || return 1; printf '%s\\n' "$h" >> "$NETD/tests"; done
   for u in factory-agent factory-code; do
-    sudo -n useradd -m -d "$RUNNER_TEMP/home-$u" -s /bin/bash "$u" || return 1
+    sudo -n useradd -m -d "$RUNNER_TEMP/home-$u" -s /usr/sbin/nologin "$u" || return 1
     sudo -n chmod 700 "$RUNNER_TEMP/home-$u" || return 1
+    # No cron or at job for the accounts (one would outlive the step that started it).
+    sudo -n tee -a /etc/cron.deny <<< "$u" > /dev/null || return 1
+    sudo -n tee -a /etc/at.deny <<< "$u" > /dev/null || return 1
   done
   # The one grant the accounts need to reach the work tree and the tools (N4); execute only, nothing readable.
   sudo -n chmod o+x /home/runner || return 1
