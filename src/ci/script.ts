@@ -423,9 +423,19 @@ fi
 # A re-labelled ticket (item 10): delivered (its evidence is on the default branch, or a pull request of this repository
 # from factory/<id> was merged) or its pull request was closed, with no open one: one comment, and no agent runs.
 if [ "$EVENT_NAME" = issues ]; then
+  G="$(mktemp -d "$RUNNER_TEMP/guard.XXXXXX")"
+  # Q4: only a person with write access starts a run with the label. Anything but go (a failed lookup, the CLI
+  # failing) stops here, before any branch or agent; the login is never put in this shell's text.
+  ST="$(${CLI} ticket starter --repo "$GITHUB_REPOSITORY" --login "\${SENDER_LOGIN:-}" --out "$G/s")" || ST=failed
+  if [ "$ST" != go ]; then
+    if [ "$ST" != stop ] || [ ! -s "$G/s" ]; then
+      printf '%s\n' '<!-- factory:stopped -->' 'Factory stopped: the \`factory\` label was added by someone, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.' > "$G/s"
+    fi
+    gh issue comment "$ISSUE_NUMBER" --body-file "$G/s" > /dev/null || echo "::warning::could not post the comment"
+    skip "the factory label on #$ISSUE_NUMBER was not added by a person with write access"
+  fi
   EVD=no
   if [ -n "$(git ls-tree -d --name-only "origin/$DEFAULT_BRANCH" -- "factory-evidence/$ID")" ]; then EVD=yes; fi
-  G="$(mktemp -d "$RUNNER_TEMP/guard.XXXXXX")"
   GR="$(${CLI} ticket guard --repo "$GITHUB_REPOSITORY" --issue "$ISSUE_NUMBER" --default-branch "$DEFAULT_BRANCH" --evidence-on-default "$EVD" --out "$G/c")" || GR=failed
   # The CLI failing does not let a ticket with evidence on the default branch run again (m7).
   if [ "$GR" = failed ] && [ "$EVD" = yes ]; then
@@ -932,9 +942,10 @@ REVIEW_SUM=""
 FIX_CODE=""
 FIX_REPLIES=""
 REVIEW_CMD=()
-# The reviewer's harness-args JSON and whether the app started, kept in memory: review_prompt reads nothing from disk
-# after the app (PR code, same uid) has started.
+# The reviewer's harness-args JSON, the test-integrity counts and whether the app started, kept in memory: review_prompt
+# reads nothing from disk after the app (PR code, same uid) has started.
 REVIEW_HARNESS=""
+REVIEW_INTEGRITY=unknown
 REVIEW_APP_STARTED=yes
 RD=""
 # Content signature of the work tree outside factory-work/ (tracked and untracked files; ignored files are not seen).
@@ -986,6 +997,9 @@ review_open() {
   [ "$rc" -eq 0 ] || return 1
   cp -- "$RD/diff.patch" factory-work/review/diff.patch || return 1
   cp -- "$RD/changed-files.txt" factory-work/changed-files.txt || return 1
+  # The test-integrity counts of the factory's own diff, made now, before the app starts (d,r,s,b or unknown).
+  REVIEW_INTEGRITY="$(tcli review integrity --patch-file "$RD/diff.patch")" || REVIEW_INTEGRITY=unknown
+  [[ "$REVIEW_INTEGRITY" =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || REVIEW_INTEGRITY=unknown
   j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG" \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1
   REVIEW_HARNESS="$j"
   REVIEW_APP_STARTED=yes
@@ -995,10 +1009,11 @@ review_open() {
 }
 # After the app start (and the e2e command): the reviewer's prompt gets the factory-computed Review facts (whether the app
 # is up, the previous round's open finding ids), built by the trusted CLI from the config and the last record; none of
-# the agent's own text goes into it. The same text a local run gives (review facts).
+# the agent's own text goes into it. The same text a local run gives (review facts). The test-integrity counts were made
+# by review_open from the factory's own diff, before the app started.
 review_prompt() {
   local facts argv
-  facts="$(tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG")" || return 1
+  facts="$(tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" --integrity "$REVIEW_INTEGRITY")" || return 1
   [ -n "$facts" ] || return 0
   argv="$(mktemp "$RUNNER_TEMP/argv.XXXXXX")" || return 1
   printf '%s' "$REVIEW_HARNESS" | FACTORY_PROMPT="$FACTORY_PROMPT $facts" node -e '${REVIEW_ARGV}' > "$argv" || { rm -f -- "$argv"; echo "::error::harness-args gave no usable reviewer command"; return 1; }
@@ -3032,14 +3047,18 @@ baseline() {
 }
 # The pull request title and body (PRT/t, PRT/b), built by the trusted CLI from pr.md, spec.md, meta.json,
 # test-result.json and baseline.json on the authenticated remote tip, the measured size (no size when it cannot be
-# measured), the ticket's relations (item 5, read from the API) and the base (item 8, measured in the fresh repository).
+# measured), the test-integrity facts of the diff, the ticket's relations (item 5, read from the API) and the base
+# (item 8, measured in the fresh repository).
 pr_text() {
   local n
   fetch_tip || return 1
   PRT="$(mktemp -d "$RUNNER_TEMP/prt.XXXXXX")" && mkdir "$PRT/$ID" || return 1
   for n in ${PR_SOURCES.join(' ')}; do fgit cat-file blob "refs/remotes/tip:$EV/$n" > "$PRT/$ID/$n" 2> /dev/null || rm -f "$PRT/$ID/$n"; done
   fgit fetch -q --no-tags "$ORIGIN_URL" "$BASE_SHA" && fgit diff --numstat "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > "$PRT/n" 2> /dev/null || rm -f "$PRT/n"
-  tcli pr-body --change "$ID" --evidence-dir "$PRT" --numstat-file "$PRT/n" --title-out "$PRT/t" --body-out "$PRT/b" --config "$FACTORY_CONFIG" \\
+  # The patch for the test-integrity line, in its own statement: a failure removes only "$PRT/p" (the line says unknown).
+  # --text: a file with a NUL byte or a -diff attribute shows its lines, so a skip marker in it cannot hide.
+  fgit diff -M -U0 --text --no-color --no-ext-diff --no-textconv "$BASE_SHA...$RTIP" -- . ':(exclude)factory-evidence' > "$PRT/p" 2> /dev/null || rm -f "$PRT/p"
+  tcli pr-body --change "$ID" --evidence-dir "$PRT" --numstat-file "$PRT/n" --patch-file "$PRT/p" --title-out "$PRT/t" --body-out "$PRT/b" --config "$FACTORY_CONFIG" \\
     --repo "$GITHUB_REPOSITORY" --git-dir "$FR" --tip "$RTIP" --base "$BASE_SHA"
 }
 # Opens the pull request after intake (trusted; the agent never needs gh pr create).

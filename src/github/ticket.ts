@@ -357,6 +357,19 @@ export async function requesters(gh: Pick<TicketClient, 'labelEvents' | 'permiss
 }
 
 /**
+ * Who may start a run with the label (Q4): only a person with write, maintain or admin access (approverCheck; a bot or
+ * a failed lookup is "no"). A login that does not match LOGIN_RE is "no", and the stop comment then says "someone"; a
+ * login is written without @.
+ */
+export async function starterCheck(permission: (login: string) => Promise<string | null>, login: string): Promise<{ ok: boolean; comment: string }> {
+  const valid = LOGIN_RE.test(login);
+  const ok = valid && (await approverCheck(permission)(login));
+  const who = valid ? login : 'someone';
+  const comment = `<!-- factory:stopped -->\nFactory stopped: the \`factory\` label was added by ${who}, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.`;
+  return { ok, comment };
+}
+
+/**
  * Item 10: a re-labelled ticket that was delivered or whose pull request was closed. `evidenceOnDefault`: the default
  * branch holds factory-evidence/issue-<n>/. Only pull requests whose head repository is this one count (M8). Returns the
  * comment that stops the run, or null (go on): also null when an open pull request of this repository exists (A9).

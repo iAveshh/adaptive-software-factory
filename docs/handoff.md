@@ -46,7 +46,7 @@ One ticket is one branch (`factory/<change-id>`, for example `factory/issue-12`)
 | 5. Approve plan | person | adds `factory:plan-approved` |
 | 6. Build | agent | writes code and tests; the workflow runs the tests itself |
 | 7. Verify | agent | checks its work; the workflow tests again and records which code was verified |
-| 8. AI review (optional) | reviewer agent | comments on the pull request; the builder fixes; repeats until nothing serious is open and people have answered every decision |
+| 8. AI review (on by default with Claude Code; `aiReview.enabled`) | reviewer agent | comments on the pull request; the builder fixes; repeats until nothing serious is open and people have answered every decision |
 | 9. Review (high risk only) | named person | approves the pull request on GitHub |
 | 10. Approve deploy | person | approves the GitHub environment, or adds `factory:deploy-approved` |
 | 11. Deploy | workflow | deploys the verified code to staging or a sandbox, **before** merge |
@@ -80,7 +80,7 @@ Everything here is merged into `main`.
 | Local runs | the agent on a member's own login, no AI secret in GitHub | `docs/onboarding.md`, "Local runs" |
 | Status app and live board | read-only cards, seen in the Claude Code tab of the desktop app: what is in flight, what waits for whom, waits at each approval, extra agent runs | `docs/status-app.md` |
 | Documentation standard | fixed headings for tickets, specs and pull requests; the factory adds measured facts; optional required Jira id | `docs/onboarding.md`, spec 2026-12-15 |
-| AI reviewer | a read-only reviewer that can also run the app and take screenshots; off by default; Claude Code only | spec 2026-12-16 |
+| AI reviewer | a read-only reviewer that can also run the app and take screenshots; on by default when the harness is Claude Code, off with Copilot (owner, 2026-12-19); Claude Code only | spec 2026-12-16 |
 | Trusted format step | `stack.formatCommand` runs the client's formatter without giving the agent new rights | spec 2026-12-16 |
 | Workflow gaps 1 to 10 | features split over several pull requests, the `/factory` commands, changed tickets, automatic updates from the default branch, flaky-test and baseline records | spec 2026-12-17 |
 | CI agent trial fixes | one queue per change; `pre-deploy` recorded before the approval; retries after a lost connection; newer Playwright; clearer failure comments | top of the plan |
@@ -116,6 +116,7 @@ Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged
 2. **The trial repository's CI agent** is on again (trial PR 72, 2026-12-20: claude-code with `ANTHROPIC_API_KEY`, Sonnet 5.5) for the Jira agent rows and the threads that follow. Turn it off when the trial runs are over.
 3. **The trial repository:** keep it or not. It is public.
 4. **A Copilot licence,** needed for every Copilot test (`acceptance/phase1b.md`).
+5. **Batch B, still to do (2026-12-20):** your private repository `factory-bench` and a low-limit key (Tasks 9 and 10); your "Approve workflows" clicks for the client CI rows C1 to C14; merge of PR 8 and PR 9 before Phases 3 and 4. Copilot parts of batch B wait until Claude works.
 
 ### Before a first client
 
@@ -148,9 +149,16 @@ The status app has not been tried in Claude Desktop chat or VS Code. The full li
 
 A production alert that opens a ticket; deploys after merge behind feature flags; Phases 2 and 3.
 
-### Proposed, not yet approved
+### Proof of quality
 
-A benchmark against comparable systems (2026-12-19) found the factory strong on control and weak on proof of quality. Three of its recommendations and two smaller points found in the code are in the plan under "Next: proof of quality" (Q1 to Q5): a fixed set of test tickets with hidden checks, test-integrity facts, the client's CI inside the loop, a permission check on the label that starts a run, and the missing Copilot run limits. None is designed or approved. The full write-up is linked there.
+A benchmark against comparable systems (2026-12-19) found the factory strong on control and weak on proof of quality. Its items are in the plan under "Next: proof of quality" (Q1 to Q5); the full write-up is linked there. On 2026-12-19 the owner asked for the must-haves to be planned and built: `docs/superpowers/plans/2026-12-20-quality-must-haves.md`. Batch A is on branch `claude/project-thread-lqex47`, not merged, built and tested offline only, not yet seen on real GitHub: a write-access check on the label that starts a run (Q4), test-integrity facts and a line per acceptance criterion checked by `evidence verify` (Q2), and a scope check in the AI reviewer. Batch B (test tickets with hidden checks (Q1), network limits, the client's CI inside the loop (Q3)): the owner approved the designs as recommended on 2026-12-20; Copilot work is later ("first build Claude, then other harnesses"). Plan: `docs/superpowers/plans/2026-12-20-quality-batch-b.md`.
+
+- Seen on the trial repository 2026-12-20: network rows N1 to N11 of `acceptance/network-limits.md` (Opus checked each against its log). N3 (IPv6) was not tested: the runner has no IPv6 route. N8 fails as written; the working rule set is loopback open except 127.0.0.53 and 127.0.0.54. The account needs execute on `/home/runner` only. Node `fetch` ignores `HTTPS_PROXY`. N12 (real proxy) and N13 (paid) were not run. Client CI rows C1 to C14 were not run: they need the owner's "Approve workflows" clicks, and trial-repository pushes are paused while the Jira thread runs paid rows.
+- Built and tested offline, not merged, not seen on real GitHub: Phase 1 (Tasks 2 to 4: a `network` section of `factory.yaml`, `factory net proxy|selfcheck|report`, `network.json` as a CI-owned record; nothing in the workflow uses it yet) and Phase 2 (Tasks 5 to 8: an offline bench runner under `test/bench` with a budget wrapper, hidden-check grading, records and compare; real-model trials run only in the CI split, stub-only locally). Each part had an Opus review and fixes.
+- Not built: Tasks 9 and 10 (they need the owner's private repository `factory-bench` and a low-limit key), Phases 3 and 4 (they touch `src/ci` and overlap PR 9; to be done after PR 8 and PR 9 merge), and the remainder of Task 23.
+- Paid runs planned: at most 19.05 USD (all Haiku). None spent for batch B so far.
+
+Q5 is unchanged.
 
 ### Suggested order
 
@@ -176,6 +184,7 @@ Do not reopen these without a new reason. Each is recorded with its cost in `doc
 | One queue per change (2026-12-19) | two runs undid each other |
 | Evidence scrubber may hide too much (T11, won't fix) | narrowing it let real credentials through |
 | Lessons parked (2026-12-19) | security risk, no proven need |
+| AI reviewer on by default where the harness can run it (owner, 2026-12-19) | the owner wants every change reviewed; Copilot cannot run it, so it stays off there |
 
 ## 8. Rules for working here
 
@@ -255,6 +264,7 @@ Run as a normal user, not root: as root, 4 file-lock tests fail because root ign
 **Things that surprise people**
 - `test/workflow.test.ts` holds sha256 hashes of the rendered workflow. A change to `src/ci/script.ts`, `src/ci/workflow.ts` or an agent adapter changes them. Check that the difference is only what you meant, then update them.
 - Changing the agent's allow or deny rules also changes pinned command lines in `test/__snapshots__/`.
+- A config without `aiReview.enabled` gets the AI reviewer on when its harnesses are Claude Code. A test about behaviour without the reviewer sets `aiReview: { enabled: false }` itself.
 - A client repository holds its own copy of the factory. After a change, install again there to see it.
 - Wide test runs at the same time on one machine can make time-based tests fail.
 

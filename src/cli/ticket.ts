@@ -14,6 +14,8 @@
  *   must match --sig, as for `snapshot`).
  * - `guard --repo R --issue n --default-branch b --evidence-on-default yes|no --out <file>`: item 10; prints stop (the
  *   comment is in --out) or go. A read error prints go with a warning: the guard is a convenience, not a gate.
+ * - `starter --repo R --login L --out <file>`: Q4; prints go when L (the labeller) has write access, else stop (the
+ *   comment is in --out). A failed lookup is stop: this check is a gate.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,7 +23,7 @@ import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { GhCliClient } from '../github/client.js';
 import { blockedStop, featureContext, postOnce, relationLines } from '../github/relations.js';
-import { changedComment, changeSummary, deliveredStop, LOGIN_RE, recordStartedBy, parseSnapshot, PEOPLE_MAX, readTicket, requesters, snapshotRecord, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
+import { changedComment, changeSummary, deliveredStop, LOGIN_RE, recordStartedBy, parseSnapshot, PEOPLE_MAX, readTicket, requesters, snapshotRecord, starterCheck, ticketFile, TICKET_HEADER, type TicketParts } from '../github/ticket.js';
 import { approverCheck } from '../github/client.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
 import { GATE_KINDS, gateInputProblems, postGate, type GateInput, type GateKind } from '../github/gate.js';
@@ -272,6 +274,22 @@ export async function ticketGuard(argv: string[]): Promise<number> {
     return 0;
   }
   writeFileSync(out, stop);
+  process.stdout.write('stop\n');
+  return 0;
+}
+
+export async function ticketStarter(argv: string[]): Promise<number> {
+  const v = parse(argv, { repo: { type: 'string' }, login: { type: 'string' }, out: { type: 'string' } });
+  const gh = client(required(v, 'repo'));
+  const out = required(v, 'out');
+  // No login (an old or odd event): the check says stop.
+  const login = typeof v['login'] === 'string' ? v['login'] : '';
+  const r = await starterCheck((l) => gh.permission(l), login);
+  if (r.ok) {
+    process.stdout.write('go\n');
+    return 0;
+  }
+  writeFileSync(out, r.comment);
   process.stdout.write('stop\n');
   return 0;
 }

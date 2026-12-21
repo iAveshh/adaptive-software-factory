@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openQuestionCount } from '../evidence/document.js';
 import type { ReviewRecord } from './records.js';
+import type { IntegrityCounts } from '../evidence/test-integrity.js';
 
 /** Ids of findings the factory computes itself: the reviewer cannot act on them, so the prompt does not list them. */
 export const TRUSTED_FINDING_IDS: readonly string[] = ['e2e-none-ran', 'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files'];
@@ -16,6 +17,8 @@ export function reviewFactsText(o: {
   /** The change's spec.md text, when it can be read. */
   spec?: string | undefined;
   e2e: { start?: string | undefined; ready?: string | undefined; use: readonly string[] } | undefined; appStarted: boolean; previous: ReviewRecord | null;
+  /** The test-integrity counts of the trusted review diff (null: unknown; absent: no sentence). Counts only, never a path. */
+  integrity?: IntegrityCounts | null | undefined;
 }): string {
   const parts: string[] = [];
   // Only when the factory starts an app (e2e.start): without a start command it never ran one.
@@ -34,6 +37,12 @@ export function reviewFactsText(o: {
     }
   }
   const n = o.spec === undefined ? 0 : openQuestionCount(o.spec);
+  const t = o.integrity;
+  if (t === null) {
+    parts.push('Trusted check: the test-integrity check could not be made for this change; check the test files yourself for removed or skipped tests.');
+  } else if (t !== undefined && t.deleted + t.renamed + t.skips + t.binary > 0) {
+    parts.push(`Trusted check: this change deletes ${t.deleted} test files, renames ${t.renamed}, adds ${t.skips} skip or focus markers and changes ${t.binary} test files as binary; find them in changed-files.txt and diff.patch and judge each: a test removed or skipped without a reason given in pr.md is a finding.`);
+  }
   if (n > 0) parts.push(`The spec lists ${n} open question${n === 1 ? '' : 's'}; each is a decision unless answered in ai-review-decisions.json.`);
   return parts.length === 0 ? '' : `Review facts: ${parts.join(' ')}`;
 }

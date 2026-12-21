@@ -4,6 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
 import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
+import { countsText, integrityCounts, parseCounts, testIntegrity } from '../evidence/test-integrity.js';
+import { readPatch } from './pr-body.js';
 import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
 import { minimalEnv } from './run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
@@ -288,16 +290,34 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
 }
 
 /**
- * `factory review facts --change id --app-started yes|no`: prints the "Review facts" sentence of the reviewer's run
- * prompt (see reviewFactsText) from the config and the change's last ai-review.json. Trusted data only.
+ * `factory review integrity --patch-file f`: prints the test-integrity counts of the diff file as `d,r,s,b` (test files
+ * deleted, renamed, skip or focus markers added, test files changed as binary), or `unknown` when the file cannot be
+ * read or has READ_MAX bytes or more. The workflow runs it before the app (PR code) starts and keeps the answer in memory.
+ */
+export async function reviewIntegrity(argv: string[]): Promise<number> {
+  const v = parse(argv, { 'patch-file': { type: 'string' } });
+  process.stdout.write(`${countsText(integrityCounts(testIntegrity(readPatch(required(v, 'patch-file')))))}\n`);
+  return 0;
+}
+
+/**
+ * `factory review facts --change id --app-started yes|no [--integrity d,r,s,b|unknown]`: prints the "Review facts"
+ * sentence of the reviewer's run prompt (see reviewFactsText) from the config, the change's last ai-review.json and the
+ * test-integrity counts `--integrity` (as `review integrity` printed them; absent: no sentence). Trusted data only.
  */
 export async function reviewFacts(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, 'app-started': { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, 'app-started': { type: 'string' }, integrity: { type: 'string' } });
   const folder = folderFor(v);
   const started = required(v, 'app-started');
   if (started !== 'yes' && started !== 'no') throw new UsageError('--app-started must be yes or no');
+  const given = v['integrity'];
+  const counts = typeof given === 'string' ? parseCounts(given) : undefined;
+  if (typeof given === 'string' && counts === undefined) throw new UsageError('--integrity must be four non-negative integers d,r,s,b or unknown');
   const e2e = config(v).aiReview.e2e;
-  const text = reviewFactsText({ e2e, appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root) });
+  const text = reviewFactsText({
+    e2e, appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root),
+    ...(typeof given === 'string' ? { integrity: counts ?? null } : {}),
+  });
   if (text !== '') process.stdout.write(`${text}\n`);
   return 0;
 }

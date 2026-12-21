@@ -18,6 +18,7 @@ Consultant-side procedure. `factory install` runs from the factory repo against 
    gh label create factory:deploy-approved --repo <owner>/<repo>   # only needed with deploy.approval: label
    gh label create factory:local --repo <owner>/<repo>   # only needed with localHarnesses
    ```
+   Who may add `factory`: a member with the triage role can file the ticket, but a person with write, maintain or admin access adds the `factory` label. A label added by anyone else stops the run with one comment and no agent runs (see "Who may start a run" in `docs/workflow.md`). A custom organisation role based on write is refused too, and so is a login the factory's login pattern refuses (for example an Enterprise Managed User login with `_`), the same limit `/factory` commands and decision answers have.
 8. **Factory repo ready.** `npm ci && npm run bundle` (writes `dist/factory.mjs`), and `npm run check:third-party` passes. Registry entries older than 180 days fail the check and make `factory install` refuse: re-review the entries, then bump `reviewedAt` in `third-party.json` (see `docs/third-party.md`). With Claude Code, read "Claude Code terms" below first.
 
 ## Sign-in options
@@ -170,15 +171,15 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 
 Then validate: `node .factory/factory.mjs validate-config` (run in the client repo; prints `ok`).
 
-## AI review (optional)
+## AI review (on by default with Claude Code; switch off with `aiReview.enabled: false`)
 
-The AI reviewer reads each change against its spec and plan, checks it end to end, comments on the pull request and loops with the builder until it is green. A person then reviews once. It is off by default. Turn it on in `factory.yaml`, then re-run the install: the workflow changes.
+The AI reviewer reads each change against its spec and plan, checks it end to end, comments on the pull request and loops with the builder until it is green. A person then reviews once. It is on by default when every harness it would run on (the CI agent and each local harness) is Claude Code, and off otherwise. A new install writes `aiReview.enabled` into `factory.yaml` (`true` for Claude Code, `false` for Copilot). To change it, set `aiReview.enabled` in `factory.yaml`, then re-run the install: the workflow changes.
 
-It runs only on Claude Code. `validate-config` refuses `aiReview.enabled: true` when the CI agent or a local harness is Copilot (it cannot deny reads of `/proc`). OpenCode support was removed (2026-12-16).
+It runs only on Claude Code. `validate-config` refuses `aiReview.enabled: true` when the CI agent or a local harness is Copilot (it cannot deny reads of `/proc`). Without the key, a Copilot config gets `false`, so it passes. Without the key, adding `copilot` to `localHarnesses` of a Claude Code config also turns the reviewer off (the install warns and names the harness); a change in the middle of an AI review then goes on without it. Set `aiReview.enabled` to make the choice yourself. OpenCode support was removed (2026-12-16).
 
 Fields:
 
-- `enabled`: `true` to turn it on.
+- `enabled`: `true` or `false`. Absent: `true` when every harness the reviewer would run on is Claude Code, else `false`.
 - `depth`: `balanced` (one reviewer pass per round, the default) or `thorough` (two passes, merged).
 - `model`: the reviewer's model; default is the agent entry's.
 - `e2e.start`: the command that starts the app. The app must stay in the foreground; a command that backgrounds the app and exits is not supported.
@@ -242,6 +243,45 @@ Pause and override. When the same open findings stand on unchanged code, the sam
 
 The records `ai-review.json`, `ai-review-replies.json` and `ai-review-decisions.json` are written by CI only. See `docs/workflow.md`, "AI review".
 
+## Network limits (`network`, Claude Code only, not yet in the workflow)
+
+Design: `docs/superpowers/specs/2026-12-20-network-limits-design.md`. This part of the config is read and checked now; the workflow does not use it yet, so setting `mode` to `report` or `enforce` changes nothing at run time today.
+
+```yaml
+network:
+  mode: report        # off (default) | report | enforce
+  deps: [registry.npmjs.org]   # the install; registry.npmjs.org is added for typescript and javascript
+  tests: []           # the trusted test, build, format and baseline runs: empty means no network
+  deploy: []          # report only, never enforced
+```
+
+- Entries are exact host names: lower-case, with a dot. A wildcard, port, path, IP address or `localhost` is refused, and the message names the entry. There is no `agent` list in version 1.
+- `validate-config` refuses `report` or `enforce` when the CI agent or a local harness is not `claude-code`. For any other language than typescript or javascript, name the registry under `network.deps`.
+- Changing the mode or a list changes the commands fingerprint, so the workflow must be installed again.
+- The proxy (`factory net proxy`) decides on the host name the client asks for. Tools that ignore `HTTPS_PROXY` get no route. Node's own `fetch` ignores `HTTPS_PROXY` (seen on a real runner, row N5), so a test that calls `fetch` goes direct and is refused under `enforce`.
+
+- A `CONNECT` tunnel opened in one phase stays open after the list file changes: the proxy decides when the tunnel opens, not while it runs. The trusted step must kill every process of the limited account between phases (before it replaces the list file), or a later phase keeps a tunnel from an earlier one.
+- The proxy log and the kernel log are read up to 8 MB each. A larger log, or one that ends in a partial line, makes that run unknown: the PR says `Network: unknown (the log was too long)` instead of a count.
+- `factory net selfcheck` blocks only on a refusal-type error or no route (a timeout is not a block and fails the check), and also tries IPv6. The host it asks the proxy to refuse must be refused by the list in force, so for report mode the trusted step runs it against a proxy that reads a list file in `enforce` mode.
+- The proxy decides on the host in the request line (`CONNECT` target or absolute URL), never the `Host` header. Domain fronting (a listed host that is only a front for another site on the same address) and Host-header folding by an upstream are a known limit of a host-name list, as the design says.
+- Known and unbuilt: the proxy waits at most 15 seconds for each read of the request head, not for the head as a whole (a client that sends one byte at a time can hold a connection open), and there is no cap on the number of connections.
+
+## The client's CI (`clientCi`, Claude Code only, not yet in the workflow)
+
+Design: `docs/superpowers/specs/2026-12-20-client-ci-in-the-loop-design.md`. The config is read and checked now, and `factory client-ci read` exists; the workflow does not use either yet, so setting `clientCi` changes nothing at run time today.
+
+```yaml
+clientCi:
+  checks:                          # 1 to 20 jobs of your own workflows that must pass
+    - { workflow: pr.yml, job: test }
+  reenter: false                   # true adds the workflow_run trigger (later)
+```
+
+- A check is a workflow file under `.github/workflows/` and a job name (exact, 100 characters at most, no control character).
+- `validate-config` refuses `factory.yml` and every job name of the factory's own workflow (`gate`, `run`, `deploy`, `restart`, `jira-report`, `jira-report-deploy`, `health`, `client-ci`), and refuses `clientCi` when the CI agent or a local harness is not `claude-code`.
+- It warns when a named workflow file uses a secret other than `GITHUB_TOKEN`. Once a person approves the client's CI, agent-written code runs there with those secrets. It also warns, each as its own line, for `secrets['X']`, `toJSON(secrets)`, `secrets: inherit`, `id-token: write` and a self-hosted runner. The warning is a text search: it cannot tell where a secret is defined (repository, environment or organisation level), or what a reusable workflow from another repository uses. With `--remote` it also warns about a name with no result on the default branch's tip (run `git fetch` first).
+- Adding or changing `clientCi` changes the commands fingerprint, so re-run the install.
+
 ## The documentation standard
 
 Every spec (`spec.md`) and pull-request description (`pr.md`) has a title line and the same `##` headings, in this order. A section needs real content: empty, `N/A`, `None`, `-` or `TBD` count as missing, except the optional ones below. `###` and deeper headings are free inside a section; any other `##` heading is refused.
@@ -253,9 +293,9 @@ Every spec (`spec.md`) and pull-request description (`pr.md`) has a title line a
 
 - **Ticket form.** The installer writes `.github/ISSUE_TEMPLATE/factory-change.yml` (Problem, Desired outcome, Acceptance criteria, Links and context, Out of scope). It is a managed file, not a protected path: it shapes input and is not part of the trust model. A form of that name that you already have is kept and the install warns; `--force` replaces it. The form has no `labels:` key: add the `factory` label to start the run. GitHub renders each field as `### <label>`, and `_No response_` means empty. Free-text tickets still work.
 - **Jira.** Optional: add `jira: { projectKey: ABC }` to `factory.yaml` (the scaffold has a commented example) and re-run the install. The form then has a required "Jira ticket" field (validated only as text), the spec title line must contain an id `ABC-<number>` (`evidence write spec.md` reads `factory.yaml` for the key and refuses a spec without it), and the factory builds the pull-request title as `<JIRA-ID> <title> (<id>)` (the `pr.md` title has no Jira id; one found there is removed). A ticket without a valid id stops at `draft-spec` with the problem named.
-- **Pull-request text.** The agent writes `pr.md` with `evidence write --name pr.md` at `draft-spec` (what is planned; "How verified" says not built yet) and rewrites it at verify. Verify needs a well-formed `pr.md`. The factory builds the pull-request body: first a "Factory facts (measured by the factory)" block (`Closes #n`, Jira, size with a warning above 400 changed lines, tests, tier, evidence), which the agent cannot write or change, then `pr.md`. HTML in `pr.md` shows as plain text, and issue references and closing keywords in it are neutralised.
+- **Pull-request text.** The agent writes `pr.md` with `evidence write --name pr.md` at `draft-spec` (what is planned; "How verified" says not built yet) and rewrites it at verify. Verify needs a well-formed `pr.md`. Write the acceptance criteria as a list: they are numbered AC1, AC2, ... in order, and at verify "How verified" needs one line per criterion (`- AC1: <test or manual check> - <passed | failed | not verified>`); `evidence verify` refuses a `pr.md` with a line missing. Criteria written as prose ask for nothing. Each line is the agent's claim, not proof: the reviewer checks it. The factory builds the pull-request body: first a "Factory facts (measured by the factory)" block (`Closes #n`, Jira, size with a warning above 400 changed lines, tests, tier, evidence), which the agent cannot write or change, then `pr.md`. HTML in `pr.md` shows as plain text, and issue references and closing keywords in it are neutralised.
 - **Repository type.** The skills tell the agent what the sections should cover (front-end: screenshots, accessibility, browser support; back-end/API: contract changes, backward-compatible migrations, feature flags, monitoring; data pipeline: schema changes, backfill, data checks, downstream consumers). This is guidance, not checked; reviewers check it.
-- **Older changes.** `evidence init` marks new changes `docStandard: 1` in `meta.json`. A change started before the update keeps the old format and is not checked. The marker is a record, not a security gate: in CI the agent could delete it, like the other evidence files (see docs/workflow.md, "Evidence records versus security gates").
+- **Older changes.** `evidence init` marks new changes `docStandard: 2` in `meta.json` (changes marked `1` are checked as before, without the `AC` lines). A change started before the update keeps the old format and is not checked. The marker is a record, not a security gate: in CI the agent could delete it, like the other evidence files (see docs/workflow.md, "Evidence records versus security gates").
 
 ## Pin the actions to commit SHAs
 
@@ -398,6 +438,7 @@ CI never rewinds a local change, because every commit on its branch is a person'
 
 ### Limits
 
+- Network limits (`network`), known and unbuilt: the proxy has no total time limit for the request head (`HEAD_WAIT_MS` is an idle wait), and no cap on connections. See "Network limits" above.
 - Local records (spec, plan, review, checkpoints) are only as trustworthy as the member's machine. CI re-checks the tests and the code, not what the agent said.
 - There is no operating-system sandbox. The agent has your access. A process it detaches can act after the factory's checks. Run `factory run` inside a container or a virtual machine; that limits what else on your machine it can reach, not what it can do on GitHub (next point).
 - The "no `gh`, no push" rules bind only the agent's own tool calls (its harness permission rules). The project commands it may run (`stack.testCommand` and the others) run code the agent wrote, as you, with your git credentials and your `gh` login. That code can push, and it can call `gh` to add `factory:spec-approved`, `factory:plan-approved` or `factory:deploy-approved` as you, and CI counts those labels because you have write access. A container does not help: `factory run` itself needs `gh` and git credentials inside it. For the low and medium tiers the gates of a locally run change then rest on you alone. Teams using local runs should set `deploy.approval: environment` (the protected environment's required reviewers approve the deploy, not a label) and keep a second reviewer for the high tier (required already).
@@ -413,6 +454,14 @@ CI never rewinds a local change, because every commit on its branch is a person'
 The deploy job deploys the PR branch to the environment named in `deploy.environment` (staging or sandbox semantics). A post-merge production deployment flow is out of scope for Phase 1; do not point `deploy.environment` at production.
 
 ## Updating
+
+**Updating across 2026-12-19 (AI reviewer on by default):** after updating, the AI reviewer is on for a Claude Code install unless `factory.yaml` sets `aiReview.enabled: false`. The re-install then renders it into the workflow. It adds agent runs (cost) per change, a `workflow_dispatch` trigger and the restart job. A config with Copilot as the CI agent or a local harness stays off.
+
+Changes in flight when you update a Claude Code install whose `factory.yaml` has no `aiReview.enabled`:
+
+- The commands fingerprint changes even though you did not edit `factory.yaml`. A run that still uses the old workflow with the new CLI stops at the commands check (it fails closed). A change stopped this way goes on after the re-install when its branch is updated or a person comments `/factory`, as the stop comment says. So before you update: let runs finish, approve or cancel waiting deploys, then re-install (as in the "one queue per change" note below).
+- With the new workflow, a change that is verified but not yet deployed gets `ai-review` next. A high-tier review approval or a `factory:deploy-approved` label given before then counts only after the green AI review record, so people may need to approve again.
+- To keep the reviewer off, set `aiReview.enabled: false` in `factory.yaml` before you re-install.
 
 **Updating across 2026-12-19 (one queue per change):** before you merge the new workflow, let the factory runs that are going finish, and approve or cancel deploys that wait for an environment approval. A run of the old workflow and one of the new do not wait for each other.
 

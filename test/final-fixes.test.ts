@@ -272,7 +272,7 @@ describe('run-tests retries a failing test command once and measures a baseline'
   });
   it('baseline.json is reserved for evidence write', () => {
     run(['evidence', 'init', '--change', 'k6', '--tier', 'low']);
-    for (const n of ['baseline.json', 'ticket.md']) expect(run(['evidence', 'write', '--change', 'k6', '--name', n], { input: '{}' }).code, n).toBe(1);
+    for (const n of ['baseline.json', 'ticket.md', 'network.json']) expect(run(['evidence', 'write', '--change', 'k6', '--name', n], { input: '{}' }).code, n).toBe(1);
   });
 });
 

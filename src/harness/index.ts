@@ -1,4 +1,4 @@
-import { OPENCODE_REMOVED, type Harness } from '../config/schema.js';
+import { OPENCODE_REMOVED, REVIEWER_HARNESSES, type Harness } from '../config/schema.js';
 import { claudeCodeAdapter } from './claude-code.js';
 import { copilotAdapter } from './copilot.js';
 import type { CommandRunner } from '../github/client.js';
@@ -14,12 +14,7 @@ export { loadCoreBundle } from './bundle.js';
  */
 export const IMPLEMENTED_HARNESSES = ['claude-code', 'copilot'] as const satisfies readonly Harness[];
 
-/**
- * Harnesses whose adapter has the reviewer allowance (`HeadlessOpts.reviewer`). OpenCode support was removed
- * (2026-12-16), so it has no adapter at all. Copilot has none: it documents no path-scoped read deny, so its reviewer
- * could read /proc/self/environ (the credential).
- */
-export const REVIEWER_HARNESSES = ['claude-code'] as const satisfies readonly Harness[];
+export { REVIEWER_HARNESSES } from '../config/schema.js';
 
 /** Whether the reviewer's HTTP tool use can be limited to the `ready` host (needed for `aiReview.e2e.use: [api]`). */
 export function reviewerCanLimitHttp(h: Harness): boolean {

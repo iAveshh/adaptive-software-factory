@@ -65,8 +65,53 @@ export function sectionOf(text: string, name: string): { body: string; empty: bo
 export function openQuestionCount(text: string): number {
   const s = parse(text).sections.find((x) => x.name === 'Open questions');
   if (s === undefined || isFiller(s.body)) return 0;
-  const items = s.body.split('\n').filter((l) => /^ ?(?:[-*+]|\d+[.)])\s+\S/.test(l)).length;
+  const items = s.body.split('\n').filter((l) => LIST_ITEM.test(l)).length;
   return Math.max(1, items);
+}
+
+/** A top-level list item (as `openQuestionCount` counts them); `- [ ] x` is one too. */
+const LIST_ITEM = /^ ?(?:[-*+]|\d+[.)])\s+\S/;
+
+/** A thematic break (`* * *`, `- - -`, `***`): not a list item. */
+const THEMATIC_BREAK = /^ {0,3}([-*_] *){3,}$/;
+
+/** The lines of a section body that are not inside a code fence (fence lines themselves left out). */
+function unfenced(body: string): string[] {
+  const out: string[] = [];
+  let open: string | null = null;
+  for (const line of body.split('\n')) {
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (open === null) {
+      if (f !== null && !(f[1]![0] === '`' && f[2]!.includes('`'))) open = f[1]!;
+      else out.push(line);
+    } else if (f !== null && f[1]![0] === open[0] && f[1]!.length >= open.length && f[2]!.trim() === '') open = null;
+  }
+  return out;
+}
+
+/**
+ * How many acceptance criteria the spec lists: the top-level list items of its "## Acceptance criteria" section,
+ * outside code fences. 0 when the section is missing or is prose (then no `AC<n>` line is asked for).
+ */
+export function criteriaCount(spec: string): number {
+  const s = parse(spec).sections.find((x) => x.name === 'Acceptance criteria');
+  return s === undefined ? 0 : unfenced(s.body).filter((l) => LIST_ITEM.test(l) && !THEMATIC_BREAK.test(l)).length;
+}
+
+/**
+ * The criterion numbers (1 to `criteriaCount(spec)`) for which the "## How verified" section of pr.md has no line
+ * `AC<n>` or `**AC<n>**` (optionally as a list item), outside code fences. `AC10` does not count as `AC1`.
+ */
+export function missingCriteria(spec: string, pr: string): number[] {
+  const n = criteriaCount(spec);
+  const s = parse(pr).sections.find((x) => x.name === 'How verified');
+  const lines = s === undefined ? [] : unfenced(s.body);
+  const missing: number[] = [];
+  for (let i = 1; i <= n; i++) {
+    const re = new RegExp(`^\\s*(?:[-*+]\\s+)?(?:\\*\\*AC${i}\\*\\*|AC${i}\\b)`);
+    if (!lines.some((l) => re.test(l))) missing.push(i);
+  }
+  return missing;
 }
 
 const JIRA_ANY = /(?:^|[\s(,])([A-Z][A-Z0-9_]{1,9}-[1-9][0-9]*)(?=$|[\s),])/;

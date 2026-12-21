@@ -10,7 +10,7 @@ import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
-import { factoryConfigSchema, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, OPENCODE_REMOVED, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
+import { factoryConfigSchema, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, OPENCODE_REMOVED, REVIEWER_HARNESSES, reviewerHarnesses, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
 import { getAdapter, loadCoreBundle } from '../harness/index.js';
 import { checkRegistry, loadRegistry } from '../third-party/registry.js';
 import { FACTORY_VERSION } from '../version.js';
@@ -356,6 +356,11 @@ tiers:
         - "src/payments/**"
 advisor:
   enabled: true
+${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)
+    ? '# The AI reviewer reviews each change after verify (docs/workflow.md, "AI review"); more agent runs per change. false turns it off.'
+    : `# The AI reviewer (docs/workflow.md, "AI review") needs ${REVIEWER_HARNESSES.join(' or ')}; ${harness} cannot run it, so it is off.`}
+aiReview:
+  enabled: ${(REVIEWER_HARNESSES as readonly Harness[]).includes(harness)}
 telemetry:
   optIn: false
 # Optional Jira: uncomment to require a Jira ticket id on every ticket, spec and pull request.
@@ -523,6 +528,18 @@ export function installFactory(opts: InstallOptions): InstallResult {
       }
     }
     ops.push({ path: 'factory.yaml', content: cfgExisting, managed: false }); // never modified; reported as unchanged
+    // aiReview.enabled absent: the default (aiReviewDefault) decides, and it changed on 2026-12-19; say what it is now.
+    const raw = parseYaml(cfgExisting.toString('utf8')) as { aiReview?: { enabled?: unknown } } | null;
+    if (raw?.aiReview?.enabled === undefined) {
+      const ci = hasCiAgent(config) ? config.harness : undefined;
+      const can = (h: Harness): boolean => (REVIEWER_HARNESSES as readonly Harness[]).includes(h);
+      if (config.aiReview.enabled) {
+        result.warnings.push(`factory.yaml: the AI reviewer is now on by default for ${reviewerHarnesses(config).join(', ')} (aiReview.enabled is not set); it adds agent runs for every change, a workflow_dispatch trigger and the restart job; set aiReview.enabled: false in factory.yaml to keep it off`);
+      } else if (ci !== undefined && can(ci)) {
+        const blockers = reviewerHarnesses(config).filter((h) => !can(h));
+        result.warnings.push(`factory.yaml: the AI reviewer is off by default although the CI agent (${ci}) could run it: ${blockers.join(', ')} in localHarnesses cannot (aiReview.enabled is not set); a change in the middle of an AI review goes on without it; set aiReview.enabled in factory.yaml to choose`);
+      }
+    }
   }
 
   // Files an earlier OpenCode install wrote are neither updated nor deleted (a member's own OpenCode may still read

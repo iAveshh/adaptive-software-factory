@@ -1,6 +1,6 @@
 // Part of the former workflow-exec.test.ts, split so vitest can run the parts in parallel. Shared set-up: helpers/workflow-exec.ts.
 import { describe, expect, it } from 'vitest';
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { factoryConfigSchema } from '../src/config/schema.js';
@@ -87,6 +87,59 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(go.run('run')).toBe(0);
     expect(logOf(go)).toContain('--evidence-on-default no');
     expect(readFileSync(join(go.dir, 'ghenv'), 'utf8')).not.toContain('FACTORY_SKIP=1');
+  });
+  it('(Q4) a label added by someone without write access stops in resolve with one comment; no branch, no agent', () => {
+    /** The comment the resolve step posted (its body file in RUNNER_TEMP). */
+    const posted = (x: Scn): string => {
+      const d = readdirSync(x.rt).find((n) => n.startsWith('guard.'))!;
+      return readFileSync(join(x.rt, d, 's'), 'utf8');
+    };
+    const stopped = (x: Scn): void => {
+      expect(x.run('run')).toBe(0);
+      expect(logOf(x)).toMatch(/gh issue comment 1 --body-file \S+\/guard\.\w+\/s/);
+      expect(readFileSync(join(x.dir, 'ghenv'), 'utf8')).toContain('FACTORY_SKIP=1');
+      expect(logOf(x)).not.toContain('AGENT');
+      expect(remoteRef(x)).toBe('');
+      // The check comes first: the re-label guard is not asked.
+      expect(logOf(x)).not.toContain('ticket guard');
+    };
+    // The real CLI asks GitHub for the labeller's role: triage, or a lookup that fails.
+    for (const PERM of ['triage', 'fail']) {
+      const s = scenario(`q4-${PERM}`, 'real', 'echo AGENT >> "$LOG"', { PERM });
+      stopped(s);
+      expect(logOf(s)).toContain('gh api repos/o/r/collaborators/amy/permission');
+      expect(posted(s)).toBe('<!-- factory:stopped -->\nFactory stopped: the `factory` label was added by amy, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.');
+    }
+    // The CLI itself fails: the shell posts the same text, with "someone".
+    const failed = scenario('q4-cli-fail', 'fake', 'echo AGENT >> "$LOG"', { STARTER: 'fail' });
+    stopped(failed);
+    expect(logOf(failed)).toContain('cli ticket starter --repo o/r --login amy --out ');
+    expect(posted(failed)).toBe('<!-- factory:stopped -->\nFactory stopped: the `factory` label was added by someone, who does not have write access to this repository, or the check could not be made. The agent was not run. A person with write access removes the label and adds it again.\n');
+    const stop = scenario('q4-stop', 'fake', 'echo AGENT >> "$LOG"', { STARTER: 'stop' });
+    stopped(stop);
+    expect(posted(stop)).toContain('no write access');
+    // Write access: the run goes on as today.
+    const go = scenario('q4-write', 'real', 'echo AGENT >> "$LOG"; cat "$FIXTURE"', { PERM: 'write' });
+    go.run('run');
+    expect(readFileSync(join(go.dir, 'ghenv'), 'utf8')).not.toContain('FACTORY_SKIP=1');
+    expect(logOf(go)).toContain('AGENT');
+  });
+  it('(Q2) the pull-request diff for the test-integrity line is made with --text; when it fails the body warns unknown and keeps the size', () => {
+    const body = (x: Scn): string => {
+      const d = readdirSync(x.rt).find((n) => n.startsWith('prt.'))!;
+      return readFileSync(join(x.rt, d, 'b'), 'utf8');
+    };
+    const ok = scenario('q2-diff-ok', 'fake', WRITE_SPEC, { STAGES: 'draft-spec,await-spec-approval', REAL_CLI: bundle });
+    expect(ok.run('run')).toBe(0);
+    expect(body(ok)).toContain('Test integrity: no test file deleted or renamed, no skip marker added\n');
+    const failed = scenario('q2-diff-fail', 'fake', WRITE_SPEC, { STAGES: 'draft-spec,await-spec-approval', REAL_CLI: bundle });
+    const diff = 'fgit diff -M -U0 --text --no-color --no-ext-diff --no-textconv';
+    expect(failed.run('run', {}, (x) => { expect(x).toContain(diff); return x.replace(diff, 'false && fgit diff'); })).toBe(0);
+    const b = body(failed);
+    expect(b).toContain('Warning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.\n');
+    // The size line comes from "$PRT/n", which the failed patch leaves alone.
+    expect(b).toMatch(/Size: \+\d+ −\d+ in \d+ files \(against/);
+    expect(b).not.toContain('Size: unknown');
   });
   it('(WGB1) /factory revise at the spec wait: the intake runs again with the feedback file and the note, the persist commit records the command (M6), once', () => {
     const redraft = `${SHOW_INPUT}echo "spec v2" > factory-evidence/issue-1/spec.md; cat "$FIXTURE"`;

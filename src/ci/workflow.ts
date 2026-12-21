@@ -1,5 +1,5 @@
 import { stringify } from 'yaml';
-import { hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type FactoryConfig } from '../config/schema.js';
+import { ciReviewerHarness, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type FactoryConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
@@ -85,7 +85,7 @@ const hasDispatch = (config: FactoryConfig): boolean => config.aiReview.enabled 
 function aiRender(config: FactoryConfig): AiReviewRender | null {
   const r = config.aiReview;
   if (!r.enabled) return null;
-  const harness = config.agents[0]?.harness ?? config.localHarnesses[0] ?? 'claude-code';
+  const harness = ciReviewerHarness(config) ?? 'claude-code';
   return { harness, e2eStart: r.e2e?.start !== undefined, e2eCommand: r.e2e?.command !== undefined, ...(jiraTicketsKey(config) === undefined ? {} : { jiraStart: true }) };
 }
 const aiBrowser = (config: FactoryConfig): boolean => config.aiReview.enabled && config.aiReview.e2e?.use.includes('browser') === true;
@@ -158,6 +158,8 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
         GH_TOKEN: '${{ github.token }}',
         ...(dispatch ? { DISPATCH_CHANGE: '${{ github.event.inputs.change }}' } : {}),
         GATE_CHANGE: '${{ needs.gate.outputs.change }}',
+        // Q4: the person who added the label; the CLI checks their role (never used in the shell's text).
+        SENDER_LOGIN: '${{ github.event.sender.login }}',
       },
       run: resolveScript(dispatch, jiraKey),
     },
@@ -389,6 +391,16 @@ function jiraReportJob(config: FactoryConfig, after: 'run' | 'deploy'): Record<s
     ],
   };
 }
+
+/**
+ * Every job key the render can produce. `clientCi.checks` may not name one of these (a job of any workflow with the same
+ * name would otherwise count as the client's check). `client-ci` is the read job of a later task. A test renders the
+ * widest config and checks each key is here.
+ */
+export const FACTORY_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy', 'restart', 'jira-report', 'jira-report-deploy', 'health', 'client-ci'];
+
+/** The factory's own workflow file names (a client check may not read them). */
+export const FACTORY_WORKFLOW_FILES: readonly string[] = ['factory.yml', 'factory.yaml'];
 
 /** Render .github/workflows/factory.yml. Throws if the adapter cannot run headless. */
 export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, opts: RenderOptions = {}): string {

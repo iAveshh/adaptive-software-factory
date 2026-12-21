@@ -12,7 +12,7 @@ import { factoryConfigSchema } from '../src/config/schema.js';
 import { codeSig } from '../src/local/trusted-facts.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
 import { loadConfig } from '../src/config/load.js';
-import { freshFixture } from './helpers/fresh-fixture.js';
+import { freshFixture, withoutAiOff } from './helpers/fresh-fixture.js';
 import { alive } from './helpers/process.js';
 import { jiraClient } from '../src/jira/client.js';
 import { fakeJira, jiraIssueBody } from './helpers/fake-jira.js';
@@ -733,6 +733,19 @@ echo fixed > app.txt && git add app.txt && git commit -qm fix`;
     expect(again.calls.filter((c) => c.startsWith('openPr'))).toEqual([]);
   }, 60_000);
 
+  it('factory run: the test-integrity line is measured with --text, so a test file git calls binary still shows its skip marker', async () => {
+    // A NUL byte makes git print "Binary files ... differ" without --text (.gitattributes is a protected file).
+    const hidden = `${DRAFT_SPEC}
+printf '%s' "$PR_MD" | node .factory/factory.mjs evidence write --change ${ID} --name pr.md > /dev/null
+mkdir -p test && printf '// \\000 nul\\nit.skip("x", f);\\n' > test/a.test.ts && git add -A && git commit -qm feat`;
+    const s = scenario('pr-integrity', hidden);
+    s.env['PR_MD'] = GOOD_PR;
+    const gh = fakeGh();
+    const r = await run(s, {}, gh);
+    expect(r.code, r.err).toBe(0);
+    expect(gh.bodies[0]).toContain('\nWarning: test integrity: 1 skip or focus marker added (test/a.test.ts:2). Check each before approving.\n');
+  }, 60_000);
+
   it('factory run opens the PR with the built title and body, and updates an open one', async () => {
     const withPr = `${DRAFT_SPEC}
 printf '%s' "$PR_MD" | node .factory/factory.mjs evidence write --change ${ID} --name pr.md > /dev/null
@@ -747,6 +760,7 @@ echo 'x' > feature.txt && git add feature.txt && git commit -qm feat`;
     expect(body).toContain('## Why\nUsers asked for it, @\u200balice.');
     expect(body).toContain('Closes #1');
     expect(body).toContain('Size: +1 −0 in 1 files');
+    expect(body).toContain('\nTest integrity: no test file deleted or renamed, no skip marker added\n');
     expect(body).toContain('Tier: medium');
     expect(body).toContain('Evidence: factory-evidence/issue-1/');
     // A run with the pull request already open updates its title and body after the push.
@@ -1169,16 +1183,16 @@ echo '* -text' > "$c/info/attributes"`);
   }, 60_000);
 
   describe('AI review', () => {
-    const AI_YAML = (y: string): string => `${y}aiReview:\n  enabled: true\n  e2e:\n    start: ./serve.sh\n    ready: http://localhost:8787\n`;
+    const AI_YAML = (y: string): string => `${withoutAiOff(y)}aiReview:\n  enabled: true\n  e2e:\n    start: ./serve.sh\n    ready: http://localhost:8787\n`;
     const EV = `factory-evidence/${ID}`;
     /**
      * A medium change whose code passed a trusted verify (CI's persist commit records its CODE SIG), every record in
      * place: the next stage is ai-review. `more(sig)` runs on the branch after that commit, before the push.
      */
-    const verifiedBranch = async (s: Scn, more: (sig: string) => string = () => ''): Promise<void> => {
+    const verifiedBranch = async (s: Scn, more: (sig: string) => string = () => '', code = ''): Promise<void> => {
       sh(s.work, `git switch -q -c ${BR} && mkdir -p ${EV} && echo ${META} > ${EV}/meta.json && cd ${EV} && echo '# Spec' > spec.md && echo '# Plan' > plan.md && echo ok > test-output.txt && echo '{"exitCode":0}' > test-result.json && echo '# Review' > review.md && echo '# Security' > security.md && echo '{"costUsd":0.5}' > cost.json && cd ../..
 for c in pre-design post-plan pre-done; do node .factory/factory.mjs checkpoint record --change ${ID} --id $c --source advisor --summary ok > /dev/null; done
-echo code > code.txt && git add -A && git commit -qm built`, s.env);
+echo code > code.txt ${code}&& git add -A && git commit -qm built`, s.env);
       const sig = await codeSig(gitRunner(s.work, s.env), 'HEAD', ID);
       sh(s.work, `git commit -q --allow-empty -m "factory: evidence for ${ID} (verify)" -m "Factory-Verified-Code: ${sig}"
 ${more(sig)}
@@ -1278,6 +1292,16 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       expect(args).not.toContain('SECRETQUESTION');
     }, 60_000);
 
+    it('ai-review: the prompt carries the test-integrity counts of the review diff, never a path', async () => {
+      const s = scenario('ai-integrity', REVIEWER, { yaml: AI_YAML });
+      await verifiedBranch(s, () => '', '&& mkdir -p test && printf \'it.skip("SECRETNAME", f);\\n\' > test/a.test.ts ');
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      const args = readFileSync(join(s.dir, 'args'), 'utf8');
+      expect(args).toContain('Trusted check: this change deletes 0 test files, renames 0, adds 1 skip or focus markers and changes 0 test files as binary;');
+      expect(args).not.toContain('test/a.test.ts');
+    }, 60_000);
+
     const withInstall = (cmd: string) => (y: string): string => AI_YAML(y).replace('testCommand: npm test', `testCommand: npm test\n  installCommand: ${JSON.stringify(cmd)}`);
 
     it('ai-review: stack.installCommand runs in the worktree before the app starts', async () => {
@@ -1357,7 +1381,7 @@ printf png > factory-work/e2e/review-e2e-1.png`;
     }, 60_000);
 
     it('ai-review: the e2e command runs without an app (its folder is created) and its output reaches the reviewer', async () => {
-      const s = scenario('ai-cmd', `cp factory-work/e2e/command.txt "$DIR/cmd-copy"\n${REVIEWER}`, { yaml: (y) => `${y}aiReview:\n  enabled: true\n  e2e:\n    command: echo checked\n` });
+      const s = scenario('ai-cmd', `cp factory-work/e2e/command.txt "$DIR/cmd-copy"\n${REVIEWER}`, { yaml: (y) => `${withoutAiOff(y)}aiReview:\n  enabled: true\n  e2e:\n    command: echo checked\n` });
       await verifiedBranch(s);
       const calls: string[] = [];
       const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls));
@@ -1457,12 +1481,12 @@ describe('docStandard in the local run', () => {
     const wt = mkdtempSync(join(root, 'mark-'));
     const metaOf = () => JSON.parse(readFileSync(join(wt, 'factory-evidence', ID, 'meta.json'), 'utf8')) as Record<string, unknown>;
     const e1 = prepareEvidence(wt, ID, cfg, 'low');
-    expect(metaOf()['docStandard']).toBe(1);
+    expect(metaOf()['docStandard']).toBe(2);
     const e2 = prepareEvidence(wt, ID, cfg, 'high'); // the raise path rewrites meta.json
-    expect(metaOf()).toMatchObject({ tier: 'high', docStandard: 1 });
+    expect(metaOf()).toMatchObject({ tier: 'high', docStandard: 2 });
     recordRun(e2, { harness: 'claude-code', version: '2.1.319', model: null }, 0.1);
-    expect(metaOf()).toMatchObject({ tier: 'high', docStandard: 1, localRun: { harness: 'claude-code' } });
-    expect(e1.meta['docStandard']).toBe(1);
+    expect(metaOf()).toMatchObject({ tier: 'high', docStandard: 2, localRun: { harness: 'claude-code' } });
+    expect(e1.meta['docStandard']).toBe(2);
     // An older change (no marker) stays unmarked.
     const old = mkdtempSync(join(root, 'old-'));
     mkdirSync(join(old, 'factory-evidence', ID), { recursive: true });
@@ -1476,7 +1500,7 @@ describe('nextStep', () => {
   const cfg = (ai: boolean) => factoryConfigSchema.parse({
     client: 'c', harness: 'claude-code', stack: { language: 'ts', testCommand: 'npm test' },
     codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'prod' },
-    ...(ai ? { aiReview: { enabled: true } } : {}),
+    aiReview: { enabled: ai },
   });
   it('after verify with aiReview on, the AI review runs next, whatever the tier', () => {
     for (const tier of ['low', 'medium', 'high'] as const) expect(nextStep('verify', cfg(true), tier)).toBe('the AI review (run again; it runs the reviewer)');

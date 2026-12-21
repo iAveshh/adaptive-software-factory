@@ -15,6 +15,14 @@ export function freshFixture(dir: string, name = 'factory.yaml'): string {
   return p;
 }
 
+/** The fixture's explicit "AI reviewer off" (absent, it would be on for claude-code since 2026-12-19). */
+export const AI_OFF = 'aiReview:\n  enabled: false\n';
+/** Fixture text without its AI_OFF block, so a test can append its own aiReview. Fails loudly when the block is not there. */
+export function withoutAiOff(yaml: string): string {
+  if (!yaml.includes(AI_OFF)) throw new Error('withoutAiOff: the fixture has no aiReview: enabled: false block');
+  return yaml.replace(AI_OFF, '');
+}
+
 /** Copies third-party.json into `dir` with every reviewedAt set to today (UTC). Returns the path. */
 export function freshRegistry(dir: string, name = 'third-party.json'): string {
   const list = JSON.parse(readFileSync(resolve('third-party.json'), 'utf8')) as { reviewedAt: string }[];

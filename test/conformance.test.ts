@@ -30,6 +30,8 @@ const configFor = (harness: Harness): FactoryConfig =>
     stack: { language: 'ts', testCommand: 'npm test' },
     codeHost: { kind: 'github', defaultBranch: 'main' },
     deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
+    // The shared guarantees are checked on the render without the AI reviewer, the same for every harness.
+    aiReview: { enabled: false },
   });
 
 /** How each adapter spells its flags and rules. A new adapter must add a row here (the test fails loudly otherwise). */

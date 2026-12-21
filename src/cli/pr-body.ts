@@ -3,7 +3,7 @@
  * then a block of facts the factory measures itself (issue, Jira id, size, tests, tier, evidence folder). pr.md is
  * agent-written text: it is used only when it meets the standard, and is scrubbed, de-mentioned and capped.
  */
-import { closeSync, openSync, readSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FactoryConfig } from '../config/schema.js';
 import { checkDocument, specTitle } from '../evidence/document.js';
@@ -17,6 +17,8 @@ import { bareGit, baseLine, measure } from '../git/branch-update.js';
 import { PROTECTED_PATHS } from '../install/install.js';
 import { spawnRunner } from './runner.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
+import { networkFactLine, networkRecordSchema } from '../net/report.js';
+import { INTEGRITY_LINE_MAX, integrityLines, testIntegrity, type TestIntegrity } from '../evidence/test-integrity.js';
 
 /** GitHub's limit on a pull request body, in characters. */
 export const PR_BODY_MAX = 65_536;
@@ -24,23 +26,33 @@ const TITLE_MAX = 256;
 /** Changed lines above which the body carries a warning (owner-accepted; Google gives no hard limit). */
 const LARGE = 400;
 /** No evidence file read here is larger (spec.md and pr.md are refused above 5 MiB on the branch anyway). */
-const READ_MAX = 5 << 20;
+export const READ_MAX = 5 << 20;
 
 /** The file's text (at most READ_MAX bytes), or null when it cannot be read. Never throws. */
-function readText(path: string): string | null {
+function readText(path: string, whole = false): string | null {
   let fd: number | null = null;
   try {
     fd = openSync(path, 'r');
     const buf = Buffer.alloc(READ_MAX);
     let n = 0;
     for (let r = 1; r > 0 && n < READ_MAX; n += r) r = readSync(fd, buf, n, READ_MAX - n, null);
-    return buf.subarray(0, n).toString('utf8');
+    return whole && n >= READ_MAX ? null : buf.subarray(0, n).toString('utf8');
   } catch {
     return null;
   } finally {
     if (fd !== null) closeSync(fd);
   }
 }
+
+/** A diff file's whole text, or null when it cannot be read or has READ_MAX bytes or more (a cut patch is unknown). */
+export const readPatch = (path: string): string | null => readText(path, true);
+
+/**
+ * A path from the diff in the facts block (the builder's text): one short line where every character but a letter,
+ * digit, `.`, `_`, `/`, space or `-` is `?`, so no link, bold, image, HTML, mention, issue reference, bidi control or
+ * parenthesis can render.
+ */
+const safePath = (p: string): string => oneLine(p, 120).replace(/[^A-Za-z0-9._/ -]/g, '?');
 
 function json(text: string | null): Record<string, unknown> | null {
   try {
@@ -160,6 +172,10 @@ export function buildPrText(o: {
   relations?: string[];
   /** Item 8: the measured "Base:" line (baseLine). */
   baseLine?: string;
+  /** The test-integrity facts of the diff (null: unknown). Absent (an older workflow): no line. */
+  integrity?: TestIntegrity | null;
+  /** The network lines (networkFactLine, or the unknown line). Absent (an older workflow, or the limit off): none. */
+  network?: string[];
 }): { title: string; body: string; ready: boolean } {
   const read = (n: (typeof PR_SOURCES)[number]): string | null => (o.files ? (o.files[n] ?? null)?.slice(0, READ_MAX) ?? null : readText(join(o.evidenceDir, n)));
   const clean = (s: string): string => unmention(scrubSecrets(s, o.secrets));
@@ -179,7 +195,10 @@ export function buildPrText(o: {
   const sz = size(o.numstat);
   const evidence = `factory-evidence/${o.id}/`;
 
-  const block = [
+  // The integrity line is cleaned on its own and cut after the cleaning, so the line in the body is at most
+  // INTEGRITY_LINE_MAX characters; the rest of the block is cleaned as a whole, as before.
+  const integrity = o.integrity === undefined ? [] : integrityLines(o.integrity, safePath).map((l) => sliceSafe(clean(l), INTEGRITY_LINE_MAX));
+  const before = [
     `### ${BLOCK_HEADING}`,
     ...(issue === null ? [] : [`Closes #${issue}`]),
     ...(o.relations ?? []),
@@ -188,14 +207,18 @@ export function buildPrText(o: {
     ...(sz.lines > LARGE ? [`Warning: ${sz.lines} changed lines; more than ${LARGE} is hard to review well. Split the feature into sub-issues of one parent issue (one pull request each).`] : []),
     ...(o.baseLine === undefined ? [] : [o.baseLine]),
     `Tests: ${tests}`,
+  ];
+  const after = [
+    ...(o.network ?? []),
     ...(baseRed ? [`Base: the tests failed on the branch before this change (exit ${String(base['exitCode'])}), so not every failure is the change's`] : []),
     `Tier: ${tier}`,
     `Evidence: ${evidence}`,
-  ].join('\n');
+  ];
+  const block = [clean(before.join('\n')), ...integrity, clean(after.join('\n'))].join('\n');
 
   if (!ready) {
     const line = `Factory change ${o.id}${issue === null ? '' : ` for #${issue}`}. Tier: ${tier}. Evidence: ${evidence}.`;
-    return { title: `Factory change ${o.id}`, body: clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n${block}\n`), ready: false };
+    return { title: `Factory change ${o.id}`, body: `${clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n`)}${block}\n`, ready: false };
   }
 
   let prTitle = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
@@ -208,7 +231,7 @@ export function buildPrText(o: {
   const suffix = jira === o.id ? '' : ` (${o.id})`;
   const title = sliceSafe(unlink(clean(`${jira === null ? '' : `${jira} `}${prTitle}`)), TITLE_MAX - suffix.length) + suffix;
   // The measured facts come first: reviewers see them before the agent's text, and nothing in it can hide them.
-  const head = `${clean(block)}\n\n---\n\n`;
+  const head = `${block}\n\n---\n\n`;
   let text = defang(clean(sections(pr)));
   // An open code block is closed with its own fence (tidy rendering; the facts are above it anyway).
   let close = closer(text);
@@ -229,14 +252,30 @@ export function buildPrText(o: {
 }
 
 /**
+ * The network lines from the record file (only called when --network-file is given; without it an older workflow gets no
+ * line). None when the limit is off; the unknown line when the file is absent or unreadable, so a missing or broken
+ * record never reads as "nothing refused".
+ */
+function networkLines(file: string, mode: string): string[] {
+  if (mode === 'off') return [];
+  const text = readText(file, true);
+  if (text === null) return [existsSync(file) ? 'Network: unknown (the record could not be read)' : 'Network: unknown (no record)'];
+  const parsed = networkRecordSchema.safeParse(json(text));
+  const line = parsed.success ? networkFactLine(parsed.data, mode) : 'Network: unknown (the record could not be read)';
+  return line === null ? [] : line.split('\n');
+}
+
+/**
  * `factory pr-body --change <id> [--evidence-dir d] --numstat-file f --title-out f --body-out f [--repo R] [--git-dir <fresh
- * repo> --tip <sha> --base <sha>]`: writes both files. --repo: the relation lines of an issue's change are read from the
- * API (item 5); --git-dir: the "Base:" line is measured there (item 8). A read that fails says so in the line.
+ * repo> --tip <sha> --base <sha>] [--patch-file f]`: writes both files. --repo: the relation lines of an issue's change
+ * are read from the API (item 5); --git-dir: the "Base:" line is measured there (item 8); --patch-file: the
+ * test-integrity line is measured from that diff (absent: no line, as an older workflow calls it). A read that fails
+ * says so in the line.
  */
 export async function prBodyCmd(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, 'numstat-file': { type: 'string' }, 'title-out': { type: 'string' }, 'body-out': { type: 'string' }, repo: { type: 'string' },
-    'git-dir': { type: 'string' }, tip: { type: 'string' }, base: { type: 'string' },
+    'git-dir': { type: 'string' }, tip: { type: 'string' }, base: { type: 'string' }, 'patch-file': { type: 'string' }, 'network-file': { type: 'string' },
   });
   const folder = folderFor(v);
   const [numstatFile, titleOut, bodyOut] = [required(v, 'numstat-file'), required(v, 'title-out'), required(v, 'body-out')];
@@ -258,9 +297,12 @@ export async function prBodyCmd(argv: string[]): Promise<number> {
   if (typeof gitDir === 'string' && gitDir.startsWith('/') && typeof tip === 'string' && typeof base === 'string' && /^[0-9a-f]{40}$/.test(tip) && /^[0-9a-f]{40}$/.test(base)) {
     line = baseLine(await measure(bareGit(gitDir), tip, base, PROTECTED_PATHS).catch(() => null), cfg.codeHost.defaultBranch);
   }
+  const network = typeof v['network-file'] === 'string' ? networkLines(v['network-file'], cfg.network?.mode ?? 'off') : [];
   const r = buildPrText({
     id: folder.changeId, evidenceDir: folder.root, numstat: readText(numstatFile), config: cfg, secrets: secretValuesFrom(),
     ...(relations === undefined ? {} : { relations }), ...(line === undefined ? {} : { baseLine: line }),
+    ...(typeof v['patch-file'] === 'string' ? { integrity: testIntegrity(readPatch(v['patch-file'])) } : {}),
+    ...(network.length > 0 ? { network } : {}),
   });
   writeFileSync(titleOut, r.title);
   writeFileSync(bodyOut, r.body);

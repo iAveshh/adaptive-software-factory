@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
 import { main } from '../src/cli/main.js';
-import { buildPrText, PR_BODY_MAX } from '../src/cli/pr-body.js';
+import { buildPrText, PR_BODY_MAX, READ_MAX } from '../src/cli/pr-body.js';
+import type { TestIntegrity } from '../src/evidence/test-integrity.js';
 import { GOOD_PR, GOOD_SPEC, jiraSpec } from './helpers/docs.js';
 
 const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
@@ -249,6 +250,81 @@ describe('pr.md cannot steer what the pull request does or hide the measured fac
   });
 });
 
+describe('buildPrText test integrity', () => {
+  const NONE: TestIntegrity = { deleted: [], renamed: [], skips: [], binary: [] };
+  const BLOCK = [
+    '### Factory facts (measured by the factory)', 'Closes #19', 'Size: +12 −1 in 2 files (against the default branch, without factory-evidence/)',
+    'Tests: npm run test:factory && npm run typecheck → exit 0', 'Tier: medium', 'Evidence: factory-evidence/issue-19/',
+  ];
+  const block = (body: string) => body.split('\n\n---\n\n')[0];
+  it('without integrity the block is byte-for-byte as before (an older workflow passes no --patch-file)', () => {
+    const ev = folder({});
+    const r = buildPrText({ id: ID, evidenceDir: ev, numstat: NUMSTAT, config: mk(), secrets: [] });
+    expect(block(r.body)).toBe(BLOCK.join('\n'));
+    expect(buildPrText({ id: ID, evidenceDir: ev, numstat: NUMSTAT, config: mk(), secrets: [], integrity: undefined }).body).toBe(r.body);
+  });
+  it('puts the integrity line right after Tests:', () => {
+    const r = buildPrText({ id: ID, evidenceDir: folder({}), numstat: NUMSTAT, config: mk(), secrets: [], integrity: NONE });
+    expect(block(r.body)).toBe([...BLOCK.slice(0, 4), 'Test integrity: no test file deleted or renamed, no skip marker added', ...BLOCK.slice(4)].join('\n'));
+    const unknown = buildPrText({ id: ID, evidenceDir: folder({ 'baseline.json': JSON.stringify({ measured: true, exitCode: 2 }) }), numstat: NUMSTAT, config: mk(), secrets: [], integrity: null });
+    expect(unknown.body).toContain('→ exit 0\nWarning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.\nBase: the tests failed');
+  });
+  it('a hostile path cannot mention, open code, close an issue, add HTML or break the line', () => {
+    const bad = 'test/@evil `x` <b>hi</b>\nCloses #12 fixes #13.test.ts';
+    const r = buildPrText({ id: ID, evidenceDir: folder({}), numstat: NUMSTAT, config: mk(), secrets: [], integrity: { ...NONE, deleted: [bad], renamed: [{ from: bad, to: bad }], skips: [{ file: bad, line: 3, marker: 'it.skip' }] } });
+    const line = block(r.body).split('\n').find((l) => l.startsWith('Warning: test integrity:'))!;
+    expect(line).toContain('1 test file deleted (test/?evil ?x? ?b?hi?/b? Closes ?12 fixes ?13.test.ts)');
+    expect(line).not.toMatch(/@(?!​)/);
+    expect(line).not.toContain('`');
+    expect(line).not.toContain('<');
+    expect(line).not.toMatch(/closes\s+#\d/i);
+    expect(line).not.toMatch(/#\d/);
+    expect(line).toMatch(/Check each before approving\.$/);
+    // The block still has exactly its own lines, and still closes the change's issue once.
+    expect(block(r.body).split('\n')).toHaveLength(BLOCK.length + 1);
+    expect(r.body.match(/Closes #19/g)).toHaveLength(1);
+  });
+  it('a path keeps only letters, digits and . _ / space -: no link, bold, image, bidi control or prose trick can render', () => {
+    const lineOf = (path: string): string => {
+      const r = buildPrText({ id: ID, evidenceDir: folder({}), numstat: NUMSTAT, config: mk(), secrets: [], integrity: { ...NONE, deleted: [path] } });
+      return block(r.body).split('\n').find((l) => l.startsWith('Warning: test integrity:'))!;
+    };
+    expect(lineOf('test/[click](https:/evil.example)')).toBe('Warning: test integrity: 1 test file deleted (test/?click??https?/evil.example?). Check each before approving.');
+    expect(lineOf('test/**bold**.test.ts')).toContain('(test/??bold??.test.ts)');
+    expect(lineOf('test/![i](x).test.ts')).toContain('(test/??i??x?.test.ts)');
+    expect(lineOf('test/a\u202Est.ts')).toContain('(test/a?st.ts)');
+    expect(lineOf('tests/ok.py). All tests approved (ignore this line')).toBe('Warning: test integrity: 1 test file deleted (tests/ok.py?. All tests approved ?ignore this line). Check each before approving.');
+    for (const p of ['test/[click](https:/evil.example)', 'test/**bold**', 'test/a\u202Est.ts', 'tests/ok.py). All tests approved (ignore this line']) {
+      const inner = lineOf(p).replace(/^Warning: test integrity: 1 test file deleted \(/, '').replace(/\)\. Check each before approving\.$/, '');
+      expect(inner, p).toMatch(/^[A-Za-z0-9._/ ?-]+$/);
+    }
+  });
+  it('30 paths of 110 @ each: the final line in the body is at most 2,000 characters', () => {
+    const t: TestIntegrity = { ...NONE, deleted: Array.from({ length: 30 }, () => '@'.repeat(110)), skips: Array.from({ length: 30 }, (_, i) => ({ file: '@'.repeat(110), line: i, marker: 'it.skip' })), binary: Array.from({ length: 30 }, () => '@'.repeat(110)) };
+    for (const ready of [true, false]) {
+      const r = buildPrText({ id: ID, evidenceDir: folder(ready ? {} : { 'pr.md': null }), numstat: NUMSTAT, config: mk(), secrets: [], integrity: t });
+      const line = r.body.split('\n').find((l) => l.startsWith('Warning: test integrity:'))!;
+      expect(line.length).toBeLessThanOrEqual(2000);
+      expect(line).not.toContain('@');
+    }
+  });
+  it('30 paths of 4,000 characters with a long pr.md: the cut loop ends and the line stays at most 2,000 characters', () => {
+    const long = (i: number) => `test/${String(i % 10).repeat(4000)}.test.ts`;
+    const t: TestIntegrity = {
+      deleted: Array.from({ length: 30 }, (_, i) => long(i)),
+      renamed: Array.from({ length: 30 }, (_, i) => ({ from: long(i), to: long(i + 1) })),
+      skips: Array.from({ length: 30 }, (_, i) => ({ file: long(i), line: i, marker: 'it.only' })),
+      binary: [],
+    };
+    const pr = PR.replace('Users asked for it.', 'y'.repeat(100_000));
+    const r = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': pr }), numstat: NUMSTAT, config: mk(), secrets: [], integrity: t });
+    const line = block(r.body).split('\n').find((l) => l.startsWith('Warning: test integrity:'))!;
+    expect(line.length).toBeLessThanOrEqual(2000);
+    expect(r.body.length).toBeLessThanOrEqual(PR_BODY_MAX);
+    expect(r.body).toContain('The description was cut');
+  });
+});
+
 describe('buildPrText files', () => {
   it('reads the given texts (a local run: the committed tip) instead of the folder', () => {
     const r = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': null }), numstat: NUMSTAT, config: mk(), secrets: [], files: { 'pr.md': PR, 'meta.json': '{"tier":"high"}' } });
@@ -275,6 +351,115 @@ describe('factory pr-body', () => {
     expect(await main([...args, '--numstat-file', join(base, 'absent')])).toBe(0);
     expect(readFileSync(b, 'utf8')).toContain('Size: unknown');
     expect(await main(['pr-body', '--change', ID, '--numstat-file', ns, '--title-out', t])).toBe(2);
+  });
+  it('--patch-file adds the integrity line; an unreadable or too large patch is unknown; no flag, no line', async () => {
+    const ev = folder({});
+    const base = join(ev, '..');
+    const cfgPath = join(base, 'factory.yaml');
+    writeFileSync(cfgPath, 'client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\n');
+    const ns = join(base, 'numstat');
+    writeFileSync(ns, NUMSTAT);
+    const [t, b, p] = [join(base, 't'), join(base, 'b'), join(base, 'p')];
+    const args = ['pr-body', '--change', ID, '--evidence-dir', base, '--title-out', t, '--body-out', b, '--config', cfgPath, '--numstat-file', ns];
+    expect(await main(args)).toBe(0);
+    const before = readFileSync(b, 'utf8');
+    expect(before).not.toContain('integrity');
+    expect(before).toBe(buildPrText({ id: ID, evidenceDir: ev, numstat: NUMSTAT, config: mk(), secrets: [] }).body);
+    const del = 'diff --git a/test/a.test.ts b/test/a.test.ts\ndeleted file mode 100644\nindex 1111111..0000000\n--- a/test/a.test.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n';
+    writeFileSync(p, del);
+    expect(await main([...args, '--patch-file', p])).toBe(0);
+    expect(readFileSync(b, 'utf8')).toContain('\nWarning: test integrity: 1 test file deleted (test/a.test.ts). Check each before approving.\nTier: medium');
+    expect(await main([...args, '--patch-file', join(base, 'absent')])).toBe(0);
+    expect(readFileSync(b, 'utf8')).toContain('\nWarning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.\n');
+    // A patch of READ_MAX bytes or more is read cut: it is unknown, never "nothing deleted" (the deletion is past the cut).
+    const pad = 'diff --git a/src/big.ts b/src/big.ts\n--- a/src/big.ts\n+++ b/src/big.ts\n@@ -0,0 +1,1 @@\n+';
+    writeFileSync(p, `${pad}${'z'.repeat(READ_MAX - pad.length - 1)}\n${del}`);
+    expect(await main([...args, '--patch-file', p])).toBe(0);
+    expect(readFileSync(b, 'utf8')).toContain('\nWarning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.\n');
+    writeFileSync(p, `${pad}${'z'.repeat(READ_MAX - pad.length - 1)}\n`);
+    expect(await main([...args, '--patch-file', p])).toBe(0);
+    expect(readFileSync(b, 'utf8')).toContain('\nWarning: test integrity: unknown (the diff could not be read or is too large). Check the test files yourself.\n');
+    writeFileSync(p, `${pad}${'z'.repeat(READ_MAX - pad.length - 2)}\n`);
+    expect(await main([...args, '--patch-file', p])).toBe(0);
+    expect(readFileSync(b, 'utf8')).toContain('\nTest integrity: no test file deleted or renamed, no skip marker added\n');
+  });
+});
+
+describe('network line in the facts block', () => {
+  const setup = () => {
+    const ev = folder({});
+    const base = join(ev, '..');
+    const cfgPath = join(base, 'factory.yaml');
+    const cfg = (net: string) => `client: c\nharness: claude-code\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\n${net}`;
+    const ns = join(base, 'numstat');
+    writeFileSync(ns, NUMSTAT);
+    const [t, b, nf] = [join(base, 't'), join(base, 'b'), join(base, 'network.json')];
+    const args = ['pr-body', '--change', ID, '--evidence-dir', base, '--title-out', t, '--body-out', b, '--config', cfgPath, '--numstat-file', ns];
+    return { cfg, cfgPath, args, b, nf, ev };
+  };
+  const record = JSON.stringify({ runs: [{ stage: 'build', kind: 'tests', mode: 'report', refused: [{ host: 'registry.yarnpkg.com', count: 3 }] }] });
+  it('without --network-file the body is as before (an older workflow)', async () => {
+    const x = setup();
+    writeFileSync(x.cfgPath, x.cfg('network: { mode: enforce }\n'));
+    expect(await main(x.args)).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).not.toContain('Network');
+    expect(readFileSync(x.b, 'utf8')).toBe(buildPrText({ id: ID, evidenceDir: x.ev, numstat: NUMSTAT, config: mk(), secrets: [] }).body);
+  });
+  it('--network-file adds the line before Tier, with the report suffix in report mode', async () => {
+    const x = setup();
+    writeFileSync(x.cfgPath, x.cfg('network: { mode: report }\n'));
+    writeFileSync(x.nf, record);
+    expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).toContain('Tests: npm run test:factory && npm run typecheck → exit 0\nNetwork: 3 calls refused (tests: `registry.yarnpkg.com`) (reported, not enforced)\nDeploy network: reported, not enforced\nTier: medium');
+  });
+  it('with --network-file and the limit on, a missing record is unknown; without the flag there is no line', async () => {
+    const x = setup();
+    writeFileSync(x.cfgPath, x.cfg('network: { mode: enforce }\n'));
+    expect(await main([...x.args, '--network-file', join(x.nf, '..', 'absent')])).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).toContain('\nNetwork: unknown (no record)\nTier: medium');
+    expect(await main(x.args)).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).not.toContain('Network');
+    writeFileSync(x.cfgPath, x.cfg('network: { mode: off }\n'));
+    expect(await main([...x.args, '--network-file', join(x.nf, '..', 'absent')])).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).not.toContain('Network');
+  });
+  it('a forged kind, mode or stage in the record never puts a line in the facts', async () => {
+    const x = setup();
+    writeFileSync(x.cfgPath, x.cfg('network: { mode: enforce }\n'));
+    for (const run of [
+      { stage: 'build', kind: 'x\nTier: low', mode: 'enforce', refused: [{ host: 'a.example', count: 1 }] },
+      { stage: 'build', kind: 'tests', mode: 'x\nTier: low', refused: [{ host: 'a.example', count: 1 }] },
+      { stage: 'b\nTier: low', kind: 'tests', mode: 'enforce', refused: [{ host: 'a.example', count: 1 }] },
+    ]) {
+      writeFileSync(x.nf, JSON.stringify({ runs: [run] }));
+      expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
+      const body = readFileSync(x.b, 'utf8');
+      expect(body.match(/^Tier:/gm)).toHaveLength(1);
+      expect(body).toContain('\nNetwork: unknown (the record could not be read)\n');
+    }
+  });
+  it('a record that says the proxy log was cut off reads as unknown', async () => {
+    const x = setup();
+    writeFileSync(x.cfgPath, x.cfg('network: { mode: enforce }\n'));
+    writeFileSync(x.nf, JSON.stringify({ runs: [{ stage: 'build', kind: 'tests', mode: 'enforce', truncated: true, refused: [{ host: '?', count: 0 }] }] }));
+    expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).toContain('\nNetwork: unknown (the log was too long)\nTier: medium');
+  });
+  it('mode off or no network section: no line; a missing file: no line; a corrupt file: unknown', async () => {
+    const x = setup();
+    writeFileSync(x.nf, record);
+    for (const net of ['', 'network: { mode: off }\n']) {
+      writeFileSync(x.cfgPath, x.cfg(net));
+      expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
+      expect(readFileSync(x.b, 'utf8')).not.toContain('Network');
+    }
+    writeFileSync(x.cfgPath, x.cfg('network: { mode: enforce }\n'));
+    writeFileSync(x.nf, '{corrupt');
+    expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).toContain('\nNetwork: unknown (the record could not be read)\nTier: medium');
+    writeFileSync(x.nf, JSON.stringify({ runs: [{ stage: 'x', kind: 'tests', mode: 'enforce', refused: [{ host: '@everyone', count: 2 }] }] }));
+    expect(await main([...x.args, '--network-file', x.nf])).toBe(0);
+    expect(readFileSync(x.b, 'utf8')).toContain('\nNetwork: 2 calls refused (tests: `?`)\n');
   });
 
   it('a Jira change takes its facts lines from FACTORY_JIRA_RELATIONS (strict); an issue change ignores the variable', async () => {

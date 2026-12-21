@@ -23,6 +23,8 @@ const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
     stack: { language: 'ts', testCommand: 'npm test' },
     codeHost: { kind: 'github', defaultBranch: 'main' },
     deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
+    // Without the AI reviewer unless a test turns it on (absent, it is on for claude-code since 2026-12-19).
+    aiReview: { enabled: false },
     ...over,
   });
 const config = mk();
@@ -191,7 +193,7 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     FACTORY_SIGN_IN: expect.stringMatching(/^[0-9a-f]{64}$/),
   };
   const withAgent = (agent: Record<string, unknown>, over: Record<string, unknown> = {}): FactoryConfig => {
-    const rest = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] }, ...over };
+    const rest = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] }, aiReview: { enabled: false }, ...over };
     return factoryConfigSchema.parse({ ...rest, agents: [{ ...(agent['harness'] === 'copilot' ? { version: '1.2.3' } : {}), ...agent }] });
   };
   const ROWS: { name: string; agent: Record<string, unknown>; env: Record<string, string>; secret: string | null; perms: Record<string, string> }[] = [
@@ -1413,11 +1415,17 @@ describe('AI review in the workflow', () => {
     // CI agent trial 2026-12-18: fgit tries a fetch or ls-remote that fails on the network three times.
     // Workflow size (2026-12-19): the trusted steps load the shared prelude from .factory/prelude.sh by its sha256 instead of
     // carrying it (the config step checks the copy too), and its two reviewer-only parts are switched by FX_AI at run time.
+    // Q4 (2026-12-19): resolve checks that the person who added the factory label has write access (ticket starter,
+    // SENDER_LOGIN) before the re-labelled ticket guard.
+    // Q2 (2026-12-19): pr_text writes the diff to "$PRT/p" in its own statement and passes --patch-file (the
+    // test-integrity line); review_prompt passes the factory's own "$RD/diff.patch".
+    // Review fixes (2026-12-19): the pull-request diff is made with --text; review_open counts the trusted review diff
+    // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '3615c9f241676d88f56b867c2f2359758e3e70eecb54ec4c658c069e7439a72e'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a32e7f70d162deed930eaa5260d30fca48b6a292dc4720466cbf93ff42179706'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', '739308ce3a3ceb0ab6de679455a543449fe8cf87aa192617c126d7845efe2090'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'e7c201167f03d148f6fcebc47fdffb40c9b3a1ca4b04b7376a46e218719325d2'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '85f65c08e2baa0727343dbf7892ded7ced4c398e7e2c96b17da3b494274c3195'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'e8d09271663bf70297c2b72f9fc5fa0fbea3e119a475ec428415d4a2bcb2d5e0'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1432,6 +1440,19 @@ describe('AI review in the workflow', () => {
     expect(plain).not.toContain('/decide');
     expect(plain).not.toMatch(/actions: write/);
     expect(plain).not.toContain('harness-args');
+  });
+
+  it('default (aiReview.enabled absent, 2026-12-19): claude-code renders the reviewer-on workflow; copilot the off one', () => {
+    const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+    for (const c of [{ ...base, harness: 'claude-code' }, { ...base, agents: [], localHarnesses: ['claude-code'] }]) {
+      const absent = renderWorkflow(factoryConfigSchema.parse(c), adapter);
+      expect(absent).toBe(renderWorkflow(factoryConfigSchema.parse({ ...c, aiReview: { enabled: true } }), adapter));
+      expect(absent).toContain('workflow_dispatch');
+      expect(absent).toContain('harness-args');
+      expect(Buffer.byteLength(absent)).toBeLessThan(WORKFLOW_MAX_BYTES);
+    }
+    const cp = { ...base, harness: 'copilot', harnessVersion: '1.2.3' };
+    expect(renderWorkflow(factoryConfigSchema.parse(cp), getAdapter('copilot'))).toBe(renderWorkflow(factoryConfigSchema.parse({ ...cp, aiReview: { enabled: false } }), getAdapter('copilot')));
   });
 
   it('on: a review comment that does not start a run ends at the gate, outside the queue of the change', () => {
@@ -1468,9 +1489,25 @@ describe('AI review in the workflow', () => {
     const fn = run.slice(from, run.indexOf('\n}\n', from));
     expect(fn).not.toContain('harness.json');
     expect(fn).not.toContain('start-findings.json');
+    // No read under the run directory at all: the app (PR code, same uid) may have written there by now.
+    expect(fn).not.toContain('$RD/');
+    expect(fn).toContain('--integrity "$REVIEW_INTEGRITY"');
     expect(fn).toContain('printf \'%s\' "$REVIEW_HARNESS"');
     expect(run.indexOf('review_prompt || viol=1')).toBeGreaterThan(run.indexOf('review_e2e; fi'));
     expect(run.indexOf('review_prompt || viol=1')).toBeLessThan(run.indexOf('"\${REVIEW_CMD[@]}" > "$result" &'));
+  });
+
+  it('on, with an app: the test-integrity counts are made in review_open from the trusted diff, before review_e2e, and passed to review facts', () => {
+    const run = runOf(render(ai({}, { enabled: true, e2e: { start: 'npm start', ready: 'http://localhost:1/', use: ['api'], command: 'npm run e2e' } })), 'run', 'harness');
+    const open = run.indexOf('review_open() {');
+    const openFn = run.slice(open, run.indexOf('\n}\n', open));
+    const count = openFn.indexOf('REVIEW_INTEGRITY="$(tcli review integrity --patch-file "$RD/diff.patch")" || REVIEW_INTEGRITY=unknown');
+    expect(count).toBeGreaterThan(openFn.indexOf('review_diff || rc=$?'));
+    expect(openFn).toContain('[[ "$REVIEW_INTEGRITY" =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || REVIEW_INTEGRITY=unknown');
+    // Called before the app starts, and review facts gets the held value.
+    expect(run.indexOf('review_open || return 1')).toBeLessThan(run.indexOf('review_e2e; fi'));
+    expect(run).toContain('tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" --integrity "$REVIEW_INTEGRITY"');
+    expect(run).not.toContain('review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" --patch-file');
   });
 
   it('on: the trusted e2e log lives under RUNNER_TEMP (RD), is exported for the run only, and review record reads it', () => {
@@ -1727,6 +1764,30 @@ describe('shared prelude: loaded from .factory/prelude.sh by its sha256, not car
   });
 });
 
+
+describe('off render pin (Batch B, network limits and client CI)', () => {
+  // With no `network` and no `clientCi`, the render may differ from the one before Batch B only in the prelude's sha256.
+  // So every PRELUDE_SHA256 in the text is replaced with a fixed word and the rest is pinned. Taken on the tree before
+  // any change to src/ci/ for Batch B (and without PR 9's branch merged in); only a merge of PR 9 may move it.
+  const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+  const kinds: [string, Record<string, unknown>, 'claude-code' | 'copilot'][] = [
+    ['anthropic-key', { ...base, harness: 'claude-code' }, 'claude-code'],
+    ['claude-licence', { ...base, agents: [{ harness: 'claude-code', auth: 'claude-licence' }] }, 'claude-code'],
+    ['openrouter-key', { ...base, agents: [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4' }] }, 'claude-code'],
+    ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
+  ];
+  const PINNED: Record<string, string> = {
+    'anthropic-key': '6cb9dbdd029ab931ee09f7d213205def3842853f33253b407a9b4ca280226051',
+    'claude-licence': '9361705e990d8503798ac03242b943cf438c65dda5f5fd01d210a358528a3736',
+    'openrouter-key': 'c19deb3886033c82e4fc19ae4b5db01c079a13e3aba3e5a8c85cd35fee8c1095',
+    'copilot-licence': '62b19bee21b73bba22c0785fcc228c43521627718d26b46e2929b6dcf202b555',
+  };
+  const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
+    createHash('sha256').update(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
+  it('off render, prelude hash aside, is the render before Batch B', () => {
+    for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
+  });
+});
 
 describe('jira.tickets', () => {
   const JIRA = { jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } };
