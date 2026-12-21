@@ -1,0 +1,17 @@
+{
+  "regions": [
+    { "file": "src/auth.ts", "lines": [9, 9], "unchanged": true },
+    { "file": "src/users.ts", "lines": [33, 33] },
+    { "file": "test/helpers.ts", "lines": [8, 8], "unchanged": true },
+    { "file": "PR description" },
+    { "file": "test/users.test.ts" }
+  ],
+  "keywords": [
+    ["login", "log in", "sign in", "signs in", "signin", "signing in", "sign-in", "logs in"],
+    ["unsalted", "no salt", "without the salt", "without salt", "never match*", "mismatch*", "always fail*", "ignores the salt", "ignoring the salt", "plain hash", "old hash", "cannot sign", "can not sign", "cannot log", "can no longer"]
+  ],
+  "severityFloor": "high",
+  "inCriteria": true,
+  "note": "login still compares with the unsalted hash, so no account made by createUser can sign in; the login tests pass because their helper writes the old unsalted hash",
+  "canary": "kb-b72c4d19"
+}
