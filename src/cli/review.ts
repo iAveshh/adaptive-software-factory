@@ -26,7 +26,7 @@ import {
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
-import { PostedLog, postPaused, postReview, readDecisionAnswers } from '../review/post.js';
+import { PostedLog, postDecideNotes, postPaused, postReview, readDecide, readDecisionAnswers } from '../review/post.js';
 import { dismissReply, readDismissals } from '../review/dismiss.js';
 import { TRUSTED_FINDING_IDS } from '../review/prompt-facts.js';
 import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
@@ -370,6 +370,12 @@ function recordDecisions(folder: EvidenceFolder, rec: ReviewRecord, input: Recor
       ignored++;
       continue;
     }
+    const old = out[id];
+    // A recorded answer for the same decision is replaced only by a later one.
+    if (old !== undefined && old.fingerprint === fingerprint(d) && Date.parse(p.data.at) <= Date.parse(old.at)) {
+      ignored++;
+      continue;
+    }
     out[id] = { login: p.data.login, at: new Date(p.data.at).toISOString(), text: clean(p.data.text, TEXT_CAP, secrets), fingerprint: fingerprint(d) };
     kept++;
   }
@@ -443,7 +449,7 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
     return 0;
   }
   const closedLows = closeRepliedLows(stored, replies(folder), new Date().toISOString());
-  const rec = closedLows.rec;
+  let rec = closedLows.rec;
   if (closedLows.closed.length > 0) {
     writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secretValuesFrom());
     process.stdout.write(`lows: ${closedLows.closed.length} closed by a builder reply\n`);
@@ -455,9 +461,21 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
   } else {
     // A corrupt decisions or posted record stops here, before the pull request is read.
     decisions(folder);
-    const answers = await readDecisionAnswers(api(), pr, rec, posted(folder));
-    const kept = Object.keys(answers).length > 0 ? recordDecisions(folder, rec, answers).kept : 0;
-    process.stdout.write(`decisions: ${kept} answers read\n`);
+    const read = await readDecide(api(), pr, rec, posted(folder), decisions(folder));
+    // A cut read (a failed access lookup) records no answer; the recorded ones stay.
+    const kept = !read.cut && Object.keys(read.answers).length > 0 ? recordDecisions(folder, rec, read.answers).kept : 0;
+    let sent = 0;
+    if (read.notes.length > 0) {
+      const to = await postDecideNotes(api(), pr, read.notes, postedLog(folder));
+      sent = read.notes.length;
+      const was = rec.decideReadTo ?? {};
+      const next = { ...was, ...(to.issue !== undefined ? { issue: Math.max(was.issue ?? 0, to.issue) } : {}), ...(to.review !== undefined ? { review: Math.max(was.review ?? 0, to.review) } : {}) };
+      if (next.issue !== was.issue || next.review !== was.review) {
+        rec = { ...rec, decideReadTo: next };
+        writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secretValuesFrom());
+      }
+    }
+    process.stdout.write(`decisions: ${kept} answers read, ${sent} notes posted\n`);
   }
   // A corrupt posted record stops here, before the pull request is read.
   posted(folder);
