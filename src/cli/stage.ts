@@ -47,7 +47,7 @@ export function aiReviewProblems(cfg: FactoryConfig): string[] {
   for (const h of reviewerHarnesses(cfg)) {
     if (!reviewerCanLimitHttp(h)) out.push(`aiReview.enabled: the AI reviewer needs a harness that can hold it to its allowance (${REVIEWER_HARNESSES.join(', ')}); ${h} cannot`);
   }
-  if (r.depth === 'thorough' && r.level !== undefined) out.push('aiReview.depth: thorough is the old name of level max; remove depth and set aiReview.level: max');
+  if (r.depth === 'thorough' && (r.level !== undefined || r.levelByTier !== undefined)) out.push('aiReview.depth: thorough is the old name of level max; remove depth and set aiReview.level: max');
   const first = cfg.agents[0];
   if (first?.harness === 'claude-code' && first.auth === 'openrouter-key') {
     for (const l of REVIEW_LEVELS) {

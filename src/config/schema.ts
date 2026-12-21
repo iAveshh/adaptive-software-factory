@@ -272,6 +272,8 @@ export const factoryConfigSchema = z.strictObject({
       levels: z
         .strictObject({ low: levelEntry.optional(), balanced: levelEntry.optional(), max: levelEntry.optional() })
         .optional(),
+      // The review level by risk tier; each tier optional. A tier without an entry gets `level` (else depth).
+      levelByTier: z.strictObject({ low: reviewLevelSchema.optional(), medium: reviewLevelSchema.optional(), high: reviewLevelSchema.optional() }).optional(),
       // The second look: one more short agent run that checks each new high and medium finding. Default off.
       secondLook: z.strictObject({ enabled: z.boolean().default(false), level: reviewLevelSchema.optional() }).optional(),
       e2e: z

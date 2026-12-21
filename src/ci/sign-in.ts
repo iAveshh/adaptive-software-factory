@@ -31,7 +31,7 @@ export function commandsFingerprint(config: FactoryConfig): string {
   const r = config.aiReview;
   if (r.enabled) {
     // The second look adds a shell function and a step to the reviewer's run, so it needs a fresh install; a level setting does not.
-    parts.push({ aiReview: [r.e2e?.start !== undefined, r.e2e?.command !== undefined, r.e2e?.use.includes('browser') === true, ...(r.secondLook?.enabled === true ? ['second-look'] : [])] });
+    parts.push({ aiReview: [r.e2e?.start !== undefined, r.e2e?.command !== undefined, r.e2e?.use.includes('browser') === true, ...(r.secondLook?.enabled === true ? ['second-look'] : []), ...(r.levelByTier !== undefined ? ['tier-level'] : [])] });
   }
   // With a network section the render fixes the limit's set-up, so its mode and lists (with the default registry) are
   // covered. Absent adds nothing, so an install without it keeps its fingerprint.

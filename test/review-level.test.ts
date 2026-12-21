@@ -3,7 +3,7 @@ import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js
 import { commandsFingerprint } from '../src/ci/sign-in.js';
 import { reviewerCommand } from '../src/cli/harness-args.js';
 import { aiReviewProblems } from '../src/cli/stage.js';
-import { depthOf, levelModel, levelsInUse, reviewLevel, secondLookLevel, SECOND_LOOK_BUDGET_USD } from '../src/review/level.js';
+import { depthOf, levelModel, levelsInUse, reviewLevel, secondLookLevel, tierLevelInUse, SECOND_LOOK_BUDGET_USD } from '../src/review/level.js';
 
 const cfg = (aiReview: Record<string, unknown> = {}, agent: Record<string, unknown> = { harness: 'claude-code', auth: 'anthropic-key' }): FactoryConfig => factoryConfigSchema.parse({
   client: 'c', agents: [agent], stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' },
@@ -35,7 +35,7 @@ describe('the aiReview level settings (B2, B3, C1)', () => {
   it('refuses an unknown level or key (also levelByTier), an entry without a model and a model id with other characters', () => {
     for (const bad of [
       { level: 'thorough' }, { level: 'medium' }, { levels: { medium: { model: 'x' } } }, { levels: { low: {} } }, { levels: { low: { model: 'bad id!' } } },
-      { levels: { low: { model: 'x', effort: 'high' } } }, { levelByTier: { high: 'max' } },
+      { levels: { low: { model: 'x', effort: 'high' } } }, { levelByTier: { urgent: 'max' } }, { levelByTier: { high: 'thorough' } }, { levelByTier: 'max' },
       { secondLook: { enabled: 'yes' } }, { secondLook: { on: true } }, { secondLook: true }, { secondLook: { enabled: true, level: 'fast' } },
     ]) expect(() => cfg(bad), JSON.stringify(bad)).toThrow();
   });
@@ -48,7 +48,7 @@ describe('reviewLevel, levelModel, secondLookLevel (B2, C1)', () => {
     expect(reviewLevel(cfg({ level: 'low' }).aiReview)).toBe('low');
     expect(reviewLevel(cfg({ level: 'balanced', depth: 'thorough' }).aiReview)).toBe('balanced');
     expect(reviewLevel(cfg({ level: 'max' }).aiReview)).toBe('max');
-    expect(reviewLevel.length).toBe(1);
+    expect(reviewLevel(cfg({ level: 'max' }).aiReview, 'low')).toBe('max');
     expect([depthOf('low'), depthOf('balanced'), depthOf('max')]).toEqual(['balanced', 'balanced', 'thorough']);
   });
   it('names the model of the level, else aiReview.model, else none', () => {
@@ -110,5 +110,40 @@ describe('validate-config and the install fingerprint (B3, B4, C8)', () => {
     const second = commandsFingerprint(cfg({ secondLook: { enabled: true } }));
     expect(second).not.toBe(base);
     expect(commandsFingerprint(cfg({ secondLook: { enabled: true, level: 'max' }, ...LEVELS }))).toBe(second);
+  });
+});
+
+describe('the level of a change by its risk tier (C1)', () => {
+  const BY = { level: 'balanced', levelByTier: { low: 'low', high: 'max' } };
+  it('takes levelByTier for the tier, else level, else depth', () => {
+    const ai = cfg(BY).aiReview;
+    expect([reviewLevel(ai, 'low'), reviewLevel(ai, 'medium'), reviewLevel(ai, 'high'), reviewLevel(ai)]).toEqual(['low', 'balanced', 'max', 'balanced']);
+    expect(reviewLevel(cfg({ depth: 'thorough', levelByTier: { low: 'low' } }).aiReview, 'medium')).toBe('max');
+    expect(reviewLevel(cfg({ levelByTier: {} }).aiReview, 'high')).toBe('balanced');
+  });
+  it('the second look follows the tier unless it has its own level', () => {
+    expect(secondLookLevel(cfg({ ...BY, secondLook: { enabled: true } }).aiReview, 'high')).toBe('max');
+    expect(secondLookLevel(cfg({ ...BY, secondLook: { enabled: true, level: 'low' } }).aiReview, 'high')).toBe('low');
+  });
+  it('counts as a level setting, and as a tier setting only when set', () => {
+    expect([levelsInUse(cfg(BY).aiReview), tierLevelInUse(cfg(BY).aiReview), tierLevelInUse(cfg({ levelByTier: {} }).aiReview)]).toEqual([true, true, true]);
+    expect([levelsInUse(cfg({ levelByTier: {} }).aiReview), tierLevelInUse(cfg({ level: 'max' }).aiReview), tierLevelInUse(cfg().aiReview)]).toEqual([true, false, false]);
+  });
+  it('the reviewer command gets the model of the tier level', () => {
+    const c = cfg({ ...BY, ...LEVELS, levels: { low: { model: 'm-low' }, balanced: { model: 'm-bal' }, max: { model: 'm-max' } } });
+    expect([model(c, { tier: 'low' }), model(c, { tier: 'medium' }), model(c, { tier: 'high' }), model(c)]).toEqual(['m-low', 'm-bal', 'm-max', 'm-bal']);
+    expect(model(c, { tier: 'low', secondLook: true })).toBe('m-low');
+    expect(model(cfg({ ...LEVELS }), { tier: 'high' })).toBe('m-bal');
+  });
+  it('the fingerprint gains tier-level only with levelByTier', () => {
+    const base = commandsFingerprint(cfg());
+    expect(commandsFingerprint(cfg({ level: 'max', ...LEVELS }))).toBe(base);
+    expect(commandsFingerprint(cfg(BY))).not.toBe(base);
+    expect(commandsFingerprint(cfg({ levelByTier: {} }))).toBe(commandsFingerprint(cfg(BY)));
+    expect(commandsFingerprint(cfg({ ...BY, secondLook: { enabled: true } }))).not.toBe(commandsFingerprint(cfg(BY)));
+  });
+  it('validate-config: depth thorough with levelByTier is the old name', () => {
+    expect(aiReviewProblems(cfg({ depth: 'thorough', levelByTier: { high: 'max' } }))).toContain('aiReview.depth: thorough is the old name of level max; remove depth and set aiReview.level: max');
+    expect(aiReviewProblems(cfg(BY))).toEqual([]);
   });
 });

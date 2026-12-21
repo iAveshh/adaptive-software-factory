@@ -1,9 +1,9 @@
-import type { FactoryConfig, Harness } from '../config/schema.js';
+import type { FactoryConfig, Harness, Tier } from '../config/schema.js';
 import { PROMPT_PLACEHOLDER } from '../ci/script.js';
 import { getAdapter, REVIEWER_HARNESSES } from '../harness/index.js';
 import { parseArgs } from 'node:util';
 import { reviewLevel, levelModel, secondLookLevel, SECOND_LOOK_BUDGET_USD } from '../review/level.js';
-import { config, required, UsageError } from './context.js';
+import { config, required, tierFlag, UsageError } from './context.js';
 
 /**
  * The reviewer's harness command, from the adapter's reviewer allowance: what `harness-args` prints for CI and what a
@@ -12,11 +12,11 @@ import { config, required, UsageError } from './context.js';
  * entry's. `secondLook` builds the second look's command: the same allowance, the model of its level, a lower budget.
  */
 export function reviewerCommand(cfg: FactoryConfig, h: string, o: {
-  prompt: string; cwd: string; browser: boolean; local?: boolean; model?: string; secondLook?: boolean; host?: string; secretEnvVars?: string[];
+  prompt: string; cwd: string; browser: boolean; local?: boolean; model?: string; secondLook?: boolean; host?: string; secretEnvVars?: string[]; tier?: Tier;
 }): { command: string; args: string[]; env: Record<string, string> } {
   if (!(REVIEWER_HARNESSES as readonly string[]).includes(h)) throw new Error(`harness ${h} has no reviewer allowance`);
   const adapter = getAdapter(h as Harness);
-  const level = o.secondLook === true ? secondLookLevel(cfg.aiReview) : reviewLevel(cfg.aiReview);
+  const level = o.secondLook === true ? secondLookLevel(cfg.aiReview, o.tier) : reviewLevel(cfg.aiReview, o.tier);
   const model = o.model ?? levelModel(cfg.aiReview, level) ?? cfg.agents?.find((a) => a.harness === h)?.model;
   return adapter.headless(o.prompt, {
     cwd: o.cwd,
@@ -44,7 +44,7 @@ export async function harnessArgsCmd(argv: string[]): Promise<number> {
       args: argv, strict: true, allowPositionals: false,
       options: {
         config: { type: 'string' }, stage: { type: 'string' }, harness: { type: 'string' }, host: { type: 'string' },
-        browser: { type: 'boolean' }, prompt: { type: 'string' }, 'secret-env': { type: 'string', multiple: true },
+        browser: { type: 'boolean' }, prompt: { type: 'string' }, 'secret-env': { type: 'string', multiple: true }, tier: { type: 'string' },
       },
     });
     v = p.values;
@@ -57,9 +57,11 @@ export async function harnessArgsCmd(argv: string[]): Promise<number> {
   if (!(REVIEWER_HARNESSES as readonly string[]).includes(h)) throw new Error(`harness ${h} has no reviewer allowance`);
   const secretEnvVars = (v['secret-env'] as string[] | undefined) ?? [];
   for (const n of secretEnvVars) if (!/^[A-Z][A-Z0-9_]*$/.test(n)) throw new UsageError(`invalid --secret-env ${JSON.stringify(n)}`);
+  const tier = tierFlag(v['tier']);
   const out = reviewerCommand(config(v), h, {
     prompt: typeof v['prompt'] === 'string' ? v['prompt'] : PROMPT_PLACEHOLDER, cwd: '.', browser: v['browser'] === true, secretEnvVars, ...(stage === 'second-look' ? { secondLook: true } : {}),
     ...(typeof v['host'] === 'string' ? { host: v['host'] } : {}),
+    ...(tier === undefined ? {} : { tier }),
   });
   process.stdout.write(JSON.stringify(out) + '\n');
   return 0;

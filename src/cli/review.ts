@@ -23,7 +23,7 @@ import {
   answeredIds, closeRepliedLows, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
   roundFindings, type Decisions, type PostedIds, type Replies, type ReviewRecord,
 } from '../review/records.js';
-import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
+import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, tierFlag, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
 import { PostedLog, postDecideNotes, postPaused, postReview, readDecide, readDecisionAnswers } from '../review/post.js';
@@ -180,7 +180,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, findings: { type: 'string' }, e2e: { type: 'string' }, diff: { type: 'string' },
     'changed-files': { type: 'string' }, code: { type: 'string' }, 'e2e-log': { type: 'string' }, 'second-look': { type: 'string' },
-    'reviewer-changed-files': { type: 'string' }, 'app-started': { type: 'string' }, 'start-findings': { type: 'string' }, 'local-facts': { type: 'boolean' },
+    tier: { type: 'string' }, 'reviewer-changed-files': { type: 'string' }, 'app-started': { type: 'string' }, 'start-findings': { type: 'string' }, 'local-facts': { type: 'boolean' },
   });
   const yesNo = (name: string): boolean | undefined => {
     const x = v[name];
@@ -202,7 +202,8 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const changedPath = required(v, 'changed-files');
   requireInitialised(folder);
   const cfgAll = config(v);
-  const level = reviewLevel(cfgAll.aiReview);
+  const tier = tierFlag(v['tier']);
+  const level = reviewLevel(cfgAll.aiReview, tier);
   const depth = depthOf(level);
 
   const rawFile = readFindingsFile(findingsPath, folder);
@@ -284,7 +285,7 @@ export async function reviewRecord(argv: string[]): Promise<number> {
     }
     const applied = applySecondLook(v00, secondLookCandidates(v00, previous), verdicts);
     v0 = applied.validated;
-    const model = applied.summary.state === 'skipped' || localRound(cfgAll) ? undefined : recordedModel(cfgAll, secondLookLevel(aiCfg), folder.root);
+    const model = applied.summary.state === 'skipped' || localRound(cfgAll) ? undefined : recordedModel(cfgAll, secondLookLevel(aiCfg, tier), folder.root);
     secondLook = { ...applied.summary, ...(model !== undefined ? { model } : {}) };
   }
   // Only validateFindings' own drops count: an entry the reviewer copied forward with a factory-computed id is not one.
@@ -522,16 +523,17 @@ export async function reviewIntegrity(argv: string[]): Promise<number> {
  * test-integrity counts `--integrity` (as `review integrity` printed them; absent: no sentence). Trusted data only.
  */
 export async function reviewFacts(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, 'app-started': { type: 'string' }, integrity: { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, 'app-started': { type: 'string' }, integrity: { type: 'string' }, tier: { type: 'string' } });
   const folder = folderFor(v);
   const started = required(v, 'app-started');
   if (started !== 'yes' && started !== 'no') throw new UsageError('--app-started must be yes or no');
   const given = v['integrity'];
   const counts = typeof given === 'string' ? parseCounts(given) : undefined;
   if (typeof given === 'string' && counts === undefined) throw new UsageError('--integrity must be four non-negative integers d,r,s,b or unknown');
+  const tier = tierFlag(v['tier']);
   const e2e = config(v).aiReview.e2e;
   const text = reviewFactsText({
-    e2e, level: reviewLevel(config(v).aiReview), appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root),
+    e2e, level: reviewLevel(config(v).aiReview, tier), appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root),
     ...(typeof given === 'string' ? { integrity: counts ?? null } : {}),
   });
   if (text !== '') process.stdout.write(`${text}\n`);
