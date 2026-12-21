@@ -162,8 +162,10 @@ describe('validate-config: levelByTier.low that can never apply', () => {
   it('warns when levelByTier.low is set, the default is medium and the only low rule has paths', () => {
     const w = tierLevelWarnings(mk({ aiReview: { levelByTier: { low: 'low' } }, tiers: { rules: [{ tier: 'low', paths: ['docs/**'] }] } }));
     expect(w).toHaveLength(1);
-    expect(w[0]).toContain('no change can get the low tier');
-    expect(w[0]).toContain('a path rule never lowers it');
+    expect(w[0]).toContain('a change normally cannot get the low tier');
+    expect(w[0]).toContain('later only raised');
+    expect(w[0]).toContain('a path rule for low counts only if a pull request already exists then');
+    expect(w[0]).not.toContain('never');
   });
   it('says nothing when tiers.default is low', () => {
     expect(tierLevelWarnings(mk({ aiReview: { levelByTier: { low: 'low' } }, tiers: { default: 'low' } }))).toEqual([]);

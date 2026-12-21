@@ -121,7 +121,7 @@ export function tierLevelWarnings(cfg: FactoryConfig): string[] {
   if (cfg.aiReview.levelByTier?.low === undefined) return [];
   if (cfg.tiers.default === 'low') return [];
   if (cfg.tiers.rules.some((r) => r.tier === 'low' && (r.labels?.length ?? 0) > 0)) return [];
-  return ["aiReview.levelByTier.low is set, but no change can get the low tier: tiers.default is not low and no tier rule for low has labels. The tier is set from the issue's labels when the spec is drafted, before any file changes, and later only raised, so a path rule never lowers it. Set tiers.default: low, add a label rule for low, or remove levelByTier.low"];
+  return ["aiReview.levelByTier.low is set, but a change normally cannot get the low tier: tiers.default is not low and no tier rule for low has labels. The tier is set from the issue's labels (or tiers.default) when the spec is drafted, before any file changes, and later only raised; a path rule for low counts only if a pull request already exists then. Set tiers.default: low, add a label rule for low, or remove levelByTier.low"];
 }
 
 /**
