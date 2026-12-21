@@ -91,7 +91,8 @@ check_tools_path() {
 # tens of thousands of them); only the count and the first 50 paths are printed. The list goes to a temp file first, the exit status
 # of find is checked (a find that failed halfway must not pass as "nothing found"), and a second find must then find none, else the
 # step fails. Only on a CI runner (GITHUB_ACTIONS=true), so that running the script on a person's machine changes nothing: there it
-# only prints what it would change. BENCH_SWEEP_ROOT (a test hook) replaces `/` with a throwaway folder and then applies the change.
+# only prints what it would change. BENCH_SWEEP_ROOT (a test hook) replaces `/` with a throwaway folder and then applies the change;
+# with BENCH_SWEEP_DRY=1 as well (a test hook too) the throwaway folder is only searched and printed, nothing is changed.
 # /proc, /sys, /dev, /run and the container stores are not searched; -xdev keeps it on the root filesystem.
 close_world_writable() {
   local root="${BENCH_SWEEP_ROOT:-/}" apply=0 list rc=0 n
@@ -99,6 +100,7 @@ close_world_writable() {
   if [ "$root" = / ]; then prune=( \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /var/lib/docker -o -path /var/lib/containerd \) -prune -o ); fi
   local match=( \( \( -type d -perm -0002 ! -perm -1000 \) -o \( -type f -perm -0002 \) \) )
   if [ "${GITHUB_ACTIONS:-}" = true ] || [ -n "${BENCH_SWEEP_ROOT:-}" ]; then apply=1; fi
+  if [ -n "${BENCH_SWEEP_ROOT:-}" ] && [ "${BENCH_SWEEP_DRY:-}" = 1 ]; then apply=0; fi
   list="$(mktemp)"
   if [ "$apply" = 1 ]; then
     sudo -n find "$root" -xdev "${prune[@]}" "${match[@]}" -print0 -exec chmod o-w -- {} + > "$list" || rc=$?
@@ -143,6 +145,7 @@ final_account_sweep() {
     case "$t" in /proc|/proc/*|/sys|/sys/*|/var/lib/docker|/var/lib/docker/*|/var/lib/containerd|/var/lib/containerd/*) ;; /*) roots+=("$t") ;; esac
   done < <(/usr/bin/findmnt -rn -o TARGET -t ext4,xfs,tmpfs,btrfs,overlay,mqueue 2>/dev/null || true)
   roots+=(/ /tmp /var/tmp /dev/shm /run)
+  if [ -n "${BENCH_SWEEP_ROOT:-}" ]; then roots=("$BENCH_SWEEP_ROOT"); fi # a test hook: only the throwaway folder is searched, never the disk
   local prune=( \( -path /proc -o -path /sys -o -path /var/lib/docker -o -path /var/lib/containerd )
   if [ -n "$home" ] && [ "$home" != / ]; then prune+=( -o -path "$home" ); fi
   prune+=( \) -prune -o )

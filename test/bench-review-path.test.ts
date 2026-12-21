@@ -131,7 +131,7 @@ describe('the runner\'s own npm (the sample app\'s `npm test`, run by the runner
 
 describe('ci.sh check_tools_path (owner, links)', () => {
   const setupWith = (tools: string): { status: number | null; stdout: string } =>
-    spawnSync('/bin/bash', [resolve('.github/review-bench/ci.sh'), 'setup'], { cwd: tmp(), encoding: 'utf8', env: { PATH: '/usr/bin:/bin', BENCH_TOOLS: tools, RUNNER_TEMP: tmpdir() } });
+    spawnSync('/bin/bash', [resolve('.github/review-bench/ci.sh'), 'setup'], { cwd: tmp(), encoding: 'utf8', env: { PATH: '/usr/bin:/bin', BENCH_TOOLS: tools, RUNNER_TEMP: tmpdir(), BENCH_SWEEP_ROOT: tmp(), BENCH_SWEEP_DRY: '1' } }); // a refusal comes before the sweep; if one did not, the sweep still looks only at a throwaway folder
   it('(3) refuses a tools path that holds a link, or is not plain', () => {
     const real = tmp();
     const link = join(tmp(), 'tools-link');
@@ -448,7 +448,8 @@ describe('ci.sh final_account_sweep (EXIT trap of pass and stubpass)', () => {
   (canAdd ? it : it.skip)('(root only) kills the account\'s processes and deletes its files outside its home; the home and other owners\' files stay (a throwaway account, never a real one)', () => {
     const name = `benchtest-${Math.random().toString(36).slice(2, 8)}`;
     expect(spawnSync('useradd', ['-m', '-s', '/usr/sbin/nologin', name]).status).toBe(0);
-    const stray = `/tmp/final-sweep-${name}`;
+    const sweepRoot = tmp();
+    const stray = join(sweepRoot, `final-sweep-${name}`);
     try {
       const uid = Number(spawnSync('id', ['-u', name], { encoding: 'utf8' }).stdout.trim());
       const home = spawnSync('getent', ['passwd', name], { encoding: 'utf8' }).stdout.trim().split(':')[5]!;
@@ -460,7 +461,7 @@ describe('ci.sh final_account_sweep (EXIT trap of pass and stubpass)', () => {
       const sleeper = spawn('setsid', ['-f', '/usr/bin/sudo', '-n', '-u', name, '/bin/sleep', '300'], { stdio: 'ignore' });
       sleeper.unref();
       spawnSync('sleep', ['0.5']);
-      const r = spawnSync('/bin/bash', ['-c', `set -euo pipefail; source <(sed -n '/^final_account_sweep()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); AGENT_USER=${name}; final_account_sweep`], { encoding: 'utf8' });
+      const r = spawnSync('/bin/bash', ['-c', `set -euo pipefail; source <(sed -n '/^final_account_sweep()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); AGENT_USER=${name}; final_account_sweep`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', BENCH_SWEEP_ROOT: sweepRoot } }); // the sweep looks only at the throwaway folder, never the disk
       expect(r.status, r.stderr).toBe(0);
       expect(existsSync(stray)).toBe(false);
       expect(existsSync(join(home, 'mine'))).toBe(true);
@@ -484,7 +485,7 @@ describe('ci.sh closes world-writable folders without the sticky bit (setup, stu
     expect(text).not.toContain('mapfile -d');
   });
   const sweep = (root: string, env: Record<string, string> = {}): { status: number | null; stdout: string } =>
-    spawnSync('/bin/bash', ['-c', `fail() { echo "FAIL: $1"; exit 1; }; source <(sed -n '/^close_world_writable()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); close_world_writable`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', ...env, ...(root === '' ? {} : { BENCH_SWEEP_ROOT: root }) } });
+    spawnSync('/bin/bash', ['-c', `fail() { echo "FAIL: $1"; exit 1; }; source <(sed -n '/^close_world_writable()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); close_world_writable`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', ...env, BENCH_SWEEP_ROOT: root } });
   it('on a throwaway root: world-writable folders lose o-w (and are printed), sticky ones and others stay; a second run finds none', () => {
     const root = tmp();
     for (const d of ['a/b', 'st', 'ok']) mkdirSync(join(root, d), { recursive: true });
@@ -524,9 +525,25 @@ describe('ci.sh closes world-writable folders without the sticky bit (setup, stu
     expect(r.status).toBe(1);
     expect(r.stdout).toMatch(/FAIL: find exited with status/);
   });
-  it('outside CI (no GITHUB_ACTIONS, no test root) it only prints what it would change', () => {
-    const r = spawnSync('/bin/bash', ['-c', `fail() { exit 1; }; source <(sed -n '/^close_world_writable()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); BENCH_SWEEP_ROOT=; unset BENCH_SWEEP_ROOT; close_world_writable`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
-    expect(r.status).toBe(0);
-    expect(r.stdout).toMatch(/nothing is changed|no world-writable folder/);
+  it('outside CI (no GITHUB_ACTIONS) it only prints what it would change: a dry sweep of a throwaway root changes nothing', () => {
+    const root = tmp();
+    mkdirSync(join(root, 'open'));
+    chmodSync(join(root, 'open'), 0o777);
+    writeFileSync(join(root, 'f-open'), 'x');
+    chmodSync(join(root, 'f-open'), 0o666);
+    chmodSync(root, 0o755);
+    // GITHUB_ACTIONS is unset on purpose (the tests may themselves run in GitHub Actions); the sweep root is the throwaway folder, never `/`
+    const r = sweep(root, { BENCH_SWEEP_DRY: '1' });
+    expect(r.status, r.stdout).toBe(0);
+    expect(r.stdout).toContain('not on a CI runner, nothing is changed');
+    expect(r.stdout).toContain('these 2 folder(s) and file(s) would get chmod o-w');
+    expect(r.stdout).toContain(`  ${join(root, 'open')}\n`);
+    expect(statSync(join(root, 'open')).mode & 0o7777).toBe(0o777);
+    expect(statSync(join(root, 'f-open')).mode & 0o7777).toBe(0o666);
+  });
+  it('static: the real apply branch (GITHUB_ACTIONS=true, or a test root without the dry flag) is unchanged, and no test sweeps `/`', () => {
+    const fn = /\nclose_world_writable\(\) \{[\s\S]*?\n\}\n/.exec(ci())![0];
+    expect(fn).toContain('if [ "${GITHUB_ACTIONS:-}" = true ] || [ -n "${BENCH_SWEEP_ROOT:-}" ]; then apply=1; fi');
+    expect(fn).toContain('if [ -n "${BENCH_SWEEP_ROOT:-}" ] && [ "${BENCH_SWEEP_DRY:-}" = 1 ]; then apply=0; fi');
   });
 });
