@@ -59,6 +59,27 @@ By words, 3 cases were never found (c05, c06, c17) and 11 of 20 were found every
 
 The 48 "other-real" findings are mostly test gaps next to the code bug (a test that does not exercise the criterion). None of the 109 was judged "not". Suspected leak (wording close to the answer key; graded and counted): c01-1, c16-3, c21-1, c21-2, c21-3.
 
+## Hard tier (set version 4)
+
+Not run yet. Fill each field only from what was seen.
+
+- Date:
+- Credential:
+- Model:
+- Level:
+- Cases x repeats: (16 hard cases x 3 = 48 runs; the full pass of 41 cases x 3 = 123 runs)
+- Result line:
+- Cost:
+- Median per run:
+- Confirmed found, base tier:
+- Confirmed found, hard tier:
+- False alarms on clean runs, confirmed, base tier:
+- False alarms on clean runs, confirmed, hard tier:
+- Judge:
+- Not yet run.
+
+The free stub pass of the hard tier (fake reviewer, no model) ended `Complete: 16 trials of 16 cases` on 2026-12-21; its numbers are no result.
+
 ## What this shows, and what it does not
 
 - On Sonnet at the balanced level, the reviewer finds every seeded bug of this set (confirmed, in all three repeats) and raises no false alarm (no high or medium) on its clean cases.

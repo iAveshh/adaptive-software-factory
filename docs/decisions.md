@@ -224,3 +224,14 @@ Claude decided this on 2026-12-21 under the owner's "you decide". Figures: `acce
 - **The builder disputing a high or medium finding is not built now.** The first full pass (API key, `claude-sonnet-5-5`, `balanced`, 75 runs) showed no false alarm to dispute: 0 high and 0 medium on 15 clean runs, and the judge found 0 "not" among 109 findings. A person's `/dismiss` already closes a wrong finding. A dispute would give the builder agent more rights. Revisit when a harder set or real trial runs show false alarms. Cost if wrong: a wrong high or medium waits for a person's `/dismiss`, and until then the change is held; if false alarms are common on real changes, that wait repeats on each of them.
 - **Only confirmed figures count.** Keyword grading ran well below the judged figure (14 of 20 against 20 of 20). Cost if wrong: none for the product; a figure quoted by words would understate the reviewer.
 - **Next for the set:** harder cases (multi-file, subtle, larger diffs), a pass for each level and with second look on, and the licence pass. Cost if wrong: until then the set cannot tell levels or models apart (a ceiling).
+
+## 2026-12-21: harder cases join the set as a tier
+
+Claude decided this on 2026-12-21 under the owner's "go ahead" (option A). Plan: `docs/superpowers/plans/2026-12-21-ai-reviewer-harder-cases.md`. The same set, version 4, with a hard tier; figures per tier. The full pass ceiling is 125 USD (123 runs), the hard pass 48 USD (48 runs).
+
+1. **Same set, version 4, field `tier`.** Cost if wrong: the old figures could not be compared with new ones; the old 25 cases are byte for byte the same, so this is low.
+2. **Per-case `base.patch`, not a bigger app.** Cost if wrong: a few cases carry more patch text; a bigger app would have changed every old run.
+3. **Proofs are files of the set.** Cost if wrong: a wrong proof wastes a paid pass; an Opus agent checks each one first.
+4. **Hard limits** (260 changed lines, `base.patch` at most 150). Cost if wrong: a case may be too large for a fair read; the proof step would show it.
+5. **Workflow labels and ceilings** (`review-bench-hard` 48 USD; `review-bench-full` 125 USD). Cost if wrong: a pass can cost up to its ceiling; the expected cost is much lower (5 to 10 USD for the hard pass).
+6. **The low-tier warning is a warning only.** Cost if wrong: an owner who sets `levelByTier.low` may not see it apply; the tier rules are not changed.
