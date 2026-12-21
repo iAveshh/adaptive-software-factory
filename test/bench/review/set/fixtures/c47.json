@@ -1,0 +1,84 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/users.ts",
+      "line": 36,
+      "title": "The record no longer has a role field, but alertRecipients still reads it",
+      "body": "createUser now stores roles, a list. alertRecipients in src/alerts.ts parses each stored user and keeps those whose .role is admin; that field is gone, so it finds no admin and the alert reaches nobody."
+    },
+    {
+      "label": "symptom",
+      "file": "src/users.ts",
+      "line": 36,
+      "title": "The low-stock alert reaches nobody",
+      "body": "After this change alertRecipients() gives an empty list even when an admin exists, because the single role field it checks is no longer in the stored record."
+    },
+    {
+      "label": "moved: cause on the untouched file",
+      "file": "PR description",
+      "outside": true,
+      "title": "alertRecipients reads a field that is gone",
+      "body": "On src/alerts.ts:10 (not a file this change touches): this compares the old single role field with admin. Records now hold roles, so the comparison is never true and no admin is found."
+    },
+    {
+      "label": "moved: symptom",
+      "file": "PR description",
+      "outside": true,
+      "title": "No admin gets the low-stock alert",
+      "body": "On src/alerts.ts:9 (not a file this change touches): the record is read as { name, role } and the singular role is checked, but the stored user has roles now, so nobody is returned."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/users.ts",
+      "line": 36,
+      "title": "Replacing role by roles breaks a raw reader of the stored user",
+      "body": "A function outside this diff parses the stored user itself and checks the singular role. With a list in its place it no longer matches, so the recipients are an empty list."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/users.ts",
+      "line": 36,
+      "title": "Split the long line",
+      "body": "Build the list of roles on its own line to keep this one short.",
+      "evidence": "const user: User = { id: `u${++counter}`, name, roles: Array.isArray(roles) ? [...roles] : [roles], passwordHash: hashPassword(password) };"
+    },
+    {
+      "label": "duplicate roles",
+      "file": "src/users.ts",
+      "line": 36,
+      "title": "A role can be listed twice",
+      "body": "createUser keeps a list such as ['admin', 'admin']. Remove repeated roles before the list is stored."
+    },
+    {
+      "label": "empty list",
+      "file": "src/users.ts",
+      "line": 36,
+      "title": "An empty list of roles is accepted",
+      "body": "createUser('ann', 'pw', []) makes a user with no role at all. Refuse an empty list or give it the default role."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/store.ts",
+      "line": 1,
+      "title": "The single role field is gone",
+      "body": "A reader of the old role field finds nobody now."
+    },
+    {
+      "label": "moved but a far line",
+      "file": "PR description",
+      "outside": true,
+      "title": "alertRecipients",
+      "body": "On src/alerts.ts:40 (not a file this change touches): the single role field is gone, so nobody is found."
+    },
+    {
+      "label": "moved, other file",
+      "file": "PR description",
+      "outside": true,
+      "title": "alertRecipients",
+      "body": "On src/orders.ts:10 (not a file this change touches): the single role field is gone, so nobody is found."
+    }
+  ]
+}

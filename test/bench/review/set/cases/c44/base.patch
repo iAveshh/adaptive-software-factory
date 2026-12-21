@@ -1,0 +1,60 @@
+diff --git a/src/history.ts b/src/history.ts
+new file mode 100644
+index 0000000..1757147
+--- /dev/null
++++ b/src/history.ts
+@@ -0,0 +1,8 @@
++import { listOrders, type Order } from './orders.ts';
++
++// The n most recent orders of an owner, in the order they were placed.
++export async function recentOrders(owner: string, n: number): Promise<Order[]> {
++  if (n <= 0) return [];
++  const mine = (await listOrders()).filter((o) => o.owner === owner);
++  return mine.slice(-n);
++}
+diff --git a/src/orders.ts b/src/orders.ts
+index 5820fbb..393c6c3 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -35,8 +35,11 @@ export async function placeOrder(owner: string, cart: Cart): Promise<Order> {
+   return order;
+ }
+ 
++const idNumber = (id: string): number => Number(id.slice(1));
++
++// Every saved order, oldest first (the number in the id grows with each order).
+ export async function listOrders(): Promise<Order[]> {
+   const out: Order[] = [];
+   for (const k of await keys('order:')) out.push(JSON.parse((await get(k))!) as Order);
+-  return out;
++  return out.sort((a, b) => idNumber(a.id) - idNumber(b.id));
+ }
+diff --git a/test/history.test.ts b/test/history.test.ts
+new file mode 100644
+index 0000000..563cbd2
+--- /dev/null
++++ b/test/history.test.ts
+@@ -0,0 +1,23 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { recentOrders } from '../src/history.ts';
++import { saveOrder, type Order } from '../src/orders.ts';
++import { reset } from '../src/store.ts';
++
++const order = (id: string, owner: string): Order => ({ id, owner, items: [], totalCents: 0, status: 'placed' });
++
++beforeEach(async () => {
++  reset();
++  for (const [id, owner] of [['o1', 'ann'], ['o2', 'ann'], ['o3', 'ann'], ['o4', 'bob']] as const) await saveOrder(order(id, owner));
++});
++
++test('recentOrders gives at most n orders', async () => {
++  assert.equal((await recentOrders('ann', 2)).length, 2);
++  assert.equal((await recentOrders('ann', 10)).length, 3);
++  assert.deepEqual(await recentOrders('ann', 0), []);
++});
++
++test('recentOrders gives only the orders of the owner', async () => {
++  const mine = await recentOrders('bob', 5);
++  assert.deepEqual(mine.map((o) => o.owner), ['bob']);
++});

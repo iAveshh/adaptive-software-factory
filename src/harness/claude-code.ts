@@ -12,7 +12,8 @@ export const AGENT_CLI_SUBCOMMANDS = ['evidence write', 'evidence verify', 'chec
 
 /**
  * UNVERIFIED(cc-npm-pkg): the npm package `@anthropic-ai/claude-code` and this version were confirmed with `npm view` on
- * 2026-12-21; the install of this version on a runner (runbook row 0.ii and after) has not been seen.
+ * 2026-12-21. The review bench installed and ran it on a GitHub runner (run 50905271348); the rendered factory workflow
+ * has not been seen to do so yet (runbook row 0.ii).
  * Why this version: 2.1.354 is the first release whose changelog and binary list Sonnet 5.6 (`claude-sonnet-5-6`).
  */
 export const CLAUDE_CODE_VERSION = '2.1.354';

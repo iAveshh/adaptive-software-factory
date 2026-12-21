@@ -1,0 +1,13 @@
+diff --git a/src/auth.ts b/src/auth.ts
+index c33690b..fd1dc7a 100644
+--- a/src/auth.ts
++++ b/src/auth.ts
+@@ -6,7 +6,7 @@ let counter = 0;
+ // Gives a session token for a good name and password; throws for a bad one.
+ export async function login(name: string, password: string): Promise<string> {
+   const user = await findUser(name);
+-  if (user === undefined || user.passwordHash !== hashPassword(password)) throw new Error('auth: bad name or password');
++  if (user === undefined || user.passwordHash !== hashPassword(password, user.passwordHash.split(':', 1)[0])) throw new Error('auth: bad name or password');
+   const token = `t${++counter}-${Math.random().toString(36).slice(2, 10)}`;
+   await set(`session:${token}`, user.name);
+   return token;

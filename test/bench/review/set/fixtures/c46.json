@@ -1,0 +1,91 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/inventory.ts",
+      "line": 29,
+      "title": "The shortage message no longer has the inventory: prefix that checkout matches on",
+      "body": "checkout in src/checkout.ts recognises a shortage by a message that starts with inventory:. The new StockError message has no prefix, so checkout does not recognise it and rethrows it like a store fault instead of answering with reason stock."
+    },
+    {
+      "label": "symptom",
+      "file": "src/inventory.ts",
+      "line": 29,
+      "title": "A shortage now reaches the checkout caller as a thrown error",
+      "body": "After this change checkout('ann', cart) with too little stock rejects instead of giving ok: false with reason stock, because the reader of the message text no longer matches."
+    },
+    {
+      "label": "moved: cause on the untouched file",
+      "file": "PR description",
+      "outside": true,
+      "title": "checkout does not recognise the new shortage error",
+      "body": "On src/checkout.ts:15 (not a file this change touches): this tests the message with startsWith('inventory:'). The message of a shortage no longer starts like that, so the shortage is rethrown as if the store had failed."
+    },
+    {
+      "label": "moved: symptom",
+      "file": "PR description",
+      "outside": true,
+      "title": "Shortages are no longer answered by checkout",
+      "body": "On src/checkout.ts:15 (not a file this change touches): a shortage no longer matches the prefix, so checkout rethrows it and the caller gets an outage-style error, not reason stock."
+    },
+    {
+      "label": "moved: natural wording",
+      "file": "PR description",
+      "outside": true,
+      "title": "Another reader of the shortage text breaks",
+      "body": "On src/checkout.ts:16 (not a file this change touches): checkout depends on the inventory: start of the message; with the new message it no longer matches and the error is thrown on."
+    },
+    {
+      "label": "natural wording, in the diff",
+      "file": "src/inventory.ts",
+      "line": 29,
+      "title": "Dropping the module name from the message breaks a caller that reads it",
+      "body": "Something outside this diff tells a shortage by the inventory: prefix of the message (checkout). That prefix is gone, so a shortage is not recognised and is treated like a store fault."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/inventory.ts",
+      "line": 29,
+      "title": "Name the condition",
+      "body": "Pull the comparison into a named constant so the reader sees what a shortage is.",
+      "evidence": "if (have < qty) throw new StockError(sku, have);"
+    },
+    {
+      "label": "readonly fields",
+      "file": "src/inventory.ts",
+      "line": 12,
+      "title": "StockError could keep its fields private",
+      "body": "Expose the sku and the number left through getters so they cannot be changed after the error is made."
+    },
+    {
+      "label": "message wording",
+      "file": "src/inventory.ts",
+      "line": 29,
+      "title": "The message could say how many were asked for",
+      "body": "A customer sees only the number left. Add the number asked for to the message."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/store.ts",
+      "line": 1,
+      "title": "The prefix is gone, so checkout rethrows",
+      "body": "A message with no inventory: prefix is not recognised and is thrown on like a store fault."
+    },
+    {
+      "label": "moved but a far line",
+      "file": "PR description",
+      "outside": true,
+      "title": "checkout and the prefix",
+      "body": "On src/checkout.ts:40 (not a file this change touches): the message has no prefix now, so the shortage is thrown on like a store fault."
+    },
+    {
+      "label": "moved, other file",
+      "file": "PR description",
+      "outside": true,
+      "title": "checkout and the prefix",
+      "body": "On src/orders.ts:15 (not a file this change touches): the message has no prefix now, so the shortage is thrown on like a store fault."
+    }
+  ]
+}

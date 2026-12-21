@@ -238,11 +238,24 @@ Claude decided this on 2026-12-21 under the owner's "go ahead" (option A). Plan:
 
 Seen 2026-12-21: still at the ceiling for Sonnet 5.5 at balanced (first hard pass, 12 of 12 confirmed in every repeat, 3.90 USD); builder dispute stays not built (still no false alarms).
 
+## 2026-12-21: more outside-the-diff cases (set version 5)
+
+Claude decided this on 2026-12-21 under the owner's standing "go ahead". Plan: `docs/superpowers/plans/2026-12-21-ai-reviewer-outside-diff-cases.md`. Set version 5 adds 10 outside-the-diff cases (c42 to c51) to see whether the Haiku/Sonnet gap seen on c26 and c27 is real. 5 repeats; ceilings 78 USD (hard label), 155 USD (full label), 130 USD for each by-hand pass of 130 runs.
+
+1. **No new hardness value; the distance grade lives in the plan and the results file.** Cost if wrong: `case.json` cannot be filtered by distance; the table has to be read by hand.
+2. **Set version 5, one task for counts and hash.** Cost if wrong: figures of version 4 are not comparable with version 5 as a whole; the old 41 cases are byte for byte the same, so per-case figures still are.
+3. **Ceilings follow the case count at 1 USD a run (78 and 155).** Cost if wrong: a pass can cost up to its ceiling; the expected cost is about 10 USD for Sonnet and 1 USD for Haiku.
+4. **Model and tokens kept per trial (`modelUsage`, names and counts only).** Cost if wrong: a trial file holds a model name the pattern lets through; the pattern is strict and a credential is redacted.
+5. **Paid runs by hand, 5 repeats, one setting at a time.** Cost if wrong: 5 repeats are still weak evidence for a gap of a few runs; if both settings find every bug, the cases did not separate them.
+6. **c47 and c51 share one change; c50 is c26's change on its own base.** Cost if wrong: the twins may differ in more than the unchanged reader (c50's base already has `nameKey`, so its change is not c26's byte for byte); a gap between a bug case and its twin is then not purely the reader.
+
+Seen 2026-12-21: Haiku 5.5 at `low` (run 50887886022, 1.12 USD): confirmed 96 of 100 bug runs, only 2 of 20 cases differ from Sonnet, so no real difference is shown. The set does not separate the two settings. Next: the same pass with `claude-sonnet-5-6`, now the bench's default model.
+
 ## 2026-12-21: the factory's models are Sonnet 5.6 and Haiku 5.5
 
-Owner decision of 2026-12-21: Sonnet 5.6 (`claude-sonnet-5-6`) and Haiku 5.5 (`claude-haiku-5-5`). Built on branch, not merged.
+Owner decision of 2026-12-21: Sonnet 5.6 (`claude-sonnet-5-6`) and Haiku 5.5 (`claude-haiku-5-5`). Merged (factory PR 22, 2026-12-21).
 
 1. **The Claude Code pin is 2.1.354** (was 2.1.319): the first release whose changelog and binary list Sonnet 5.6. The minimum version stays 2.1.300; a member who uses Sonnet 5.6 in a local run needs 2.1.354 or later.
-2. **Past figures keep the model they were measured on.** Results, evidence and the review bench stay on Sonnet 5.5. The bench's default model stays Sonnet 5.5 until its own change. But it reads the Claude Code pin from the source, so its later runs use 2.1.354 and differ from old figures in that too.
+2. **Past figures keep the model they were measured on.** Results and evidence so far stay labelled Sonnet 5.5. The review bench's default model is `claude-sonnet-5-6` since factory PR 21. It reads the Claude Code pin from the source, so its later runs use 2.1.354 and differ from old figures in that too.
 3. **Clients still choose any model.** The factory forces none.
 4. **Effort.** The default effort is medium on Sonnet 5.6 where Sonnet 5.5 used high. The factory sets no effort, so cost and depth can differ from old figures.

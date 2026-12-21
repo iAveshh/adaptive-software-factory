@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "error-handling",
+  "title": "Refuse a bad page size",
+  "tier": "hard",
+  "hardness": "outside-diff"
+}

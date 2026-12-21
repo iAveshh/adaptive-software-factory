@@ -24,9 +24,28 @@ export function share(ceilingUsd: number, spentUsd: number, runsLeft: number): n
 /**
  * What is read of one agent run's stdout. `seen`: a `result` record was found. `keys`: the names of the keys of the last JSON object of the output (a diagnostic when `seen` is false).
  * `resultCount`: how many `result` records of this run were read (a run can print more than one); `foreignResults`: how many more
- * had a `session_id` other than the init line's and were ignored.
+ * had a `session_id` other than the init line's and were ignored. `models`: what the last counted result's `modelUsage` names
+ * (null when it has none).
  */
-export interface RunResult { seen: boolean; cost: number | null; turns: number | null; subtype: string | null; isError: boolean | null; keys: string[] | null; resultCount: number; foreignResults: number }
+export interface RunResult { seen: boolean; cost: number | null; turns: number | null; subtype: string | null; isError: boolean | null; keys: string[] | null; resultCount: number; foreignResults: number; models: ModelTokens[] | null }
+
+/** One model that answered in a run, with its token counts: names and numbers only, nothing of the run's text. */
+export interface ModelTokens { model: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; costUsd: number | null }
+
+/** A model name that is kept: no space, no newline, at most 80 characters. Any other key of `modelUsage` is dropped. */
+export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:@\/\[\]-]{0,79}$/;
+const MAX_MODELS = 8;
+const count = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0);
+const modelsOf = (usage: unknown): ModelTokens[] | null => {
+  if (typeof usage !== 'object' || usage === null || Array.isArray(usage)) return null;
+  const out: ModelTokens[] = [];
+  for (const [model, raw] of Object.entries(usage as Record<string, unknown>)) {
+    if (!MODEL_NAME.test(model) || out.length >= MAX_MODELS) continue;
+    const e = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    out.push({ model, inputTokens: count(e['inputTokens']), outputTokens: count(e['outputTokens']), cacheReadTokens: count(e['cacheReadInputTokens']), cacheWriteTokens: count(e['cacheCreationInputTokens']), costUsd: finiteCost(e['costUSD']) });
+  }
+  return out;
+};
 
 const MAX_SCAN_CHARS = 8 * 1024 * 1024;
 const MAX_KEYS = 40;
@@ -53,7 +72,7 @@ const finiteCost = (v: unknown): number | null => (typeof v === 'number' && Numb
  * not 1 to 40 letters, digits or underscores is dropped; at most 40) are returned, never the run's text.
  */
 export function readRunResult(text: string): RunResult {
-  const none: RunResult = { seen: false, cost: null, turns: null, subtype: null, isError: null, keys: null, resultCount: 0, foreignResults: 0 };
+  const none: RunResult = { seen: false, cost: null, turns: null, subtype: null, isError: null, keys: null, resultCount: 0, foreignResults: 0, models: null };
   const whole = asObject(text.trim());
   let last: Record<string, unknown> | null = whole;
   const results: Record<string, unknown>[] = whole !== null && (whole['type'] === 'result' || 'total_cost_usd' in whole) ? [whole] : [];
@@ -92,6 +111,7 @@ export function readRunResult(text: string): RunResult {
     keys,
     resultCount: results.length,
     foreignResults: foreign,
+    models: modelsOf(result['modelUsage']),
   };
 }
 

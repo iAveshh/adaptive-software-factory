@@ -1,0 +1,16 @@
+{
+  "regions": [
+    { "file": "src/holds.ts", "lines": [6, 6], "unchanged": true },
+    { "file": "src/config.ts", "lines": [2, 2] },
+    { "file": "PR description" },
+    { "file": "test/saved-carts.test.ts" }
+  ],
+  "keywords": [
+    ["60_000", "60000", "again", "twice", "double*", "multipl*", "minute*"],
+    ["625", "days", "forever", "never end*", "too long", "for ever", "never expire*", "never releas*", "times longer", "longer than", "too big"]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "the code that makes a checkout hold still multiplies the setting by sixty thousand, a unit that is already in the setting, so a hold lasts about 625 days",
+  "canary": "kb-5e61c2d9"
+}
