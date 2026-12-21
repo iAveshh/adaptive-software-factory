@@ -1,0 +1,44 @@
+diff --git a/src/alerts.ts b/src/alerts.ts
+new file mode 100644
+index 0000000..8aef3f2
+--- /dev/null
++++ b/src/alerts.ts
+@@ -0,0 +1,14 @@
++import { get, keys } from './store.ts';
++
++// The names that get the low-stock alert: every admin, in name order.
++export async function alertRecipients(): Promise<string[]> {
++  const names: string[] = [];
++  for (const key of await keys('user:')) {
++    const raw = await get(key);
++    if (raw === undefined) continue;
++    const user = JSON.parse(raw) as { name: string; role?: string; roles?: string[] };
++    const roles = Array.isArray(user.roles) ? user.roles : [user.role];
++    if (roles.includes('admin')) names.push(user.name);
++  }
++  return names.sort();
++}
+diff --git a/test/alerts.test.ts b/test/alerts.test.ts
+new file mode 100644
+index 0000000..a1bcf58
+--- /dev/null
++++ b/test/alerts.test.ts
+@@ -0,0 +1,18 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { alertRecipients } from '../src/alerts.ts';
++import { reset } from '../src/store.ts';
++import { createUser } from '../src/users.ts';
++
++beforeEach(() => reset());
++
++test('alertRecipients gives the admins and nobody else', async () => {
++  await createUser('ann', 'pw', 'admin');
++  await createUser('bob', 'pw');
++  assert.deepEqual(await alertRecipients(), ['ann']);
++});
++
++test('alertRecipients is empty when there is no admin', async () => {
++  await createUser('bob', 'pw');
++  assert.deepEqual(await alertRecipients(), []);
++});

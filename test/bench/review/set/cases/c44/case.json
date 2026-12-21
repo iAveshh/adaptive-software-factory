@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "logic",
+  "title": "Newest order first",
+  "tier": "hard",
+  "hardness": "outside-diff"
+}

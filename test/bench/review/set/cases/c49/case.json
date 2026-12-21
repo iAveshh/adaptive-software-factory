@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "security",
+  "title": "Call the stock route /admin/inventory",
+  "tier": "hard",
+  "hardness": "cross-file"
+}

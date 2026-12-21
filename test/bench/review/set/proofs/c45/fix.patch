@@ -1,0 +1,13 @@
+diff --git a/src/holds.ts b/src/holds.ts
+index dde69e2..9f51037 100644
+--- a/src/holds.ts
++++ b/src/holds.ts
+@@ -3,7 +3,7 @@ import { get, set } from './store.ts';
+ 
+ // Holds the stock of an owner's cart at checkout. Gives the time the hold ends.
+ export async function holdCart(owner: string, now = Date.now()): Promise<number> {
+-  const ends = now + HOLD_TIME * 60_000;
++  const ends = now + HOLD_TIME;
+   await set(`hold:${owner}`, String(ends));
+   return ends;
+ }

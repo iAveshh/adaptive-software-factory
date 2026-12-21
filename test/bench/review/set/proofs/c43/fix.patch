@@ -1,0 +1,14 @@
+diff --git a/src/metrics.ts b/src/metrics.ts
+index 7774e09..18eb001 100644
+--- a/src/metrics.ts
++++ b/src/metrics.ts
+@@ -6,7 +6,8 @@ export function takings(): number {
+   for (const e of entries()) {
+     if (e.event !== 'order.placed') continue;
+     const total = e.fields['total'];
+-    if (typeof total === 'number') sum += total;
++    const n = Number(total);
++    if (Number.isFinite(n)) sum += n;
+   }
+   return sum;
+ }

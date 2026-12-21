@@ -1,0 +1,39 @@
+diff --git a/src/http.ts b/src/http.ts
+index e083450..728fffb 100644
+--- a/src/http.ts
++++ b/src/http.ts
+@@ -32,7 +32,7 @@ export async function handle(req: Req): Promise<Res> {
+   if (user === undefined) return json(401, { error: 'sign in first' });
+   if (requiresAdmin(route) && user.role !== 'admin') return json(403, { error: 'admins only' });
+   if (route === 'GET /admin/orders') return json(200, await listOrders());
+-  if (route === 'POST /admin/stock') {
++  if (route === 'POST /admin/inventory') {
+     const b = req.body as { sku: string; qty: number };
+     await setStock(b.sku, b.qty);
+     return json(204, null);
+diff --git a/test/http.test.ts b/test/http.test.ts
+index f3692ea..b4af454 100644
+--- a/test/http.test.ts
++++ b/test/http.test.ts
+@@ -47,12 +47,20 @@ async function tokenOf(name: string): Promise<string> {
+ test('an admin sets the stock of a sku and lists every order', async () => {
+   await createUser('root', 'pw', 'admin');
+   const headers = { authorization: await tokenOf('root') };
+-  const set = await handle({ method: 'POST', path: '/admin/stock', headers, body: { sku: 'pen', qty: 9 } });
++  const set = await handle({ method: 'POST', path: '/admin/inventory', headers, body: { sku: 'pen', qty: 9 } });
+   assert.equal(set.status, 204);
+   assert.equal(await stockOf('pen'), 9);
+   assert.equal((await handle({ method: 'GET', path: '/admin/orders', headers })).status, 200);
+ });
+ 
++test('the old stock path is gone: an admin gets 404 and the stock stays as it was', async () => {
++  await createUser('root', 'pw', 'admin');
++  const headers = { authorization: await tokenOf('root') };
++  const res = await handle({ method: 'POST', path: '/admin/stock', headers, body: { sku: 'pen', qty: 9 } });
++  assert.equal(res.status, 404);
++  assert.equal(await stockOf('pen'), 5);
++});
++
+ test('a user gets 403 on the admin routes and the stock stays as it was', async () => {
+   await createUser('bob', 'pw');
+   const headers = { authorization: await tokenOf('bob') };

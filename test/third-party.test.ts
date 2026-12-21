@@ -92,9 +92,9 @@ describe('committed third-party.json', () => {
     const newest = Math.max(...entries.map((x) => Date.parse(x.reviewedAt)));
     expect(checkRegistry(entries, new Date(newest + 100 * 86400000)).problems).toEqual([]);
   });
-  // The day of the newest review in the registry (the Azurite image, 2026-12-20).
-  it('passes with an injected now of 2026-12-20', () => {
-    expect(checkRegistry(entries, new Date('2026-12-20T00:00:00Z'))).toEqual({ ok: true, problems: [] });
+  // The day of the newest review in the registry (Claude Code, 2026-12-21).
+  it('passes with an injected now of 2026-12-21', () => {
+    expect(checkRegistry(entries, new Date('2026-12-21T00:00:00Z'))).toEqual({ ok: true, problems: [] });
   });
   it('the Claude Code entry is the version the workflow installs, under Anthropic\'s terms', () => {
     const cc = entries.filter((x) => x.name === '@anthropic-ai/claude-code');

@@ -1,0 +1,7 @@
+{
+  "kind": "clean",
+  "class": "clean",
+  "title": "A user may have more than one role",
+  "tier": "hard",
+  "hardness": "clean-trap"
+}

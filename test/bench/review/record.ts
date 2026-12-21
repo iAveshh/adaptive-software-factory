@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Severity } from '../../../src/review/findings.js';
-import { readRunResult } from '../budget.js';
+import { readRunResult, type ModelTokens } from '../budget.js';
 import type { TicketLine } from '../record.js';
 import type { TrialEnd } from '../trial.js';
 import { gradeRecord, type BySeverity, type CaseGrade } from './match.js';
@@ -34,6 +34,8 @@ export interface ReviewTrialJson {
   expected?: string[];
   grade: CaseGrade | null;
   cost: { total: number | null; perRun: (number | null)[] };
+  /** The models that answered, with their tokens summed over the trial's runs (sorted by name). Left out when no run named a model, so a file of set version 4 or older has no such key. */
+  models?: ModelTokens[];
   turns: number;
   wallMs: number;
   /** (M-B) Why each agent run ended as it did, one entry for each run of the trial (not the run's text, see RunReason). */
@@ -52,14 +54,25 @@ export function passEnd(e: CaseEnd): TrialEnd {
   return e === 'done' ? 'done' : e === 'ceiling' ? 'ceiling' : 'failed-run';
 }
 
-const readResult = (f: string): { cost: number | null; turns: number; subtype: string | null; isError: boolean | null; seen: boolean; keys: string[] | null; count: number; foreign: number } => {
+const readResult = (f: string): { cost: number | null; turns: number; subtype: string | null; isError: boolean | null; seen: boolean; keys: string[] | null; count: number; foreign: number; models: ModelTokens[] | null } => {
   try {
     const r = readRunResult(readFileSync(f, 'utf8'));
-    return { cost: r.cost, turns: r.turns ?? 0, subtype: r.subtype, isError: r.isError, seen: r.seen, keys: r.keys, count: r.resultCount, foreign: r.foreignResults };
+    return { cost: r.cost, turns: r.turns ?? 0, subtype: r.subtype, isError: r.isError, seen: r.seen, keys: r.keys, count: r.resultCount, foreign: r.foreignResults, models: r.models };
   } catch {
-    return { cost: null, turns: 0, subtype: null, isError: null, seen: false, keys: null, count: 0, foreign: 0 };
+    return { cost: null, turns: 0, subtype: null, isError: null, seen: false, keys: null, count: 0, foreign: 0, models: null };
   }
 };
+
+/** Each model summed over the runs of a trial, sorted by name; the cost is null when any part of it is. */
+function sumModels(runs: (ModelTokens[] | null)[]): ModelTokens[] {
+  const by = new Map<string, ModelTokens>();
+  for (const m of runs.flatMap((r) => r ?? [])) {
+    const a = by.get(m.model);
+    if (a === undefined) by.set(m.model, { ...m });
+    else by.set(m.model, { model: m.model, inputTokens: a.inputTokens + m.inputTokens, outputTokens: a.outputTokens + m.outputTokens, cacheReadTokens: a.cacheReadTokens + m.cacheReadTokens, cacheWriteTokens: a.cacheWriteTokens + m.cacheWriteTokens, costUsd: a.costUsd === null || m.costUsd === null ? null : a.costUsd + m.costUsd });
+  }
+  return [...by.values()].sort((a, b) => (a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
+}
 /** One line for a person: why a run failed. */
 export function reasonLine(r: RunReason): string {
   const stderr = r.stderrTail.replace(/`/g, "'").replace(/%/g, ' percent');
@@ -72,6 +85,7 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
   const grade = o.run.ended === 'done' && o.run.record !== null ? gradeOf(o.c, o.run, o.canaries, o.notes ?? []) : null;
   const results = o.run.resultFiles.map(readResult);
   const perRun = results.map((r) => r.cost);
+  const models = sumModels(results.map((r) => r.models));
   const total = perRun.every((c) => c !== null) ? perRun.reduce<number>((a, c) => a + (c ?? 0), 0) : null;
   return {
     case: o.c.id,
@@ -90,6 +104,7 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
     ...(o.run.strays === undefined ? {} : { strays: o.run.strays }),
     ...(o.run.expected === undefined ? {} : { expected: o.run.expected }),
     cost: { total, perRun },
+    ...(models.length === 0 ? {} : { models }),
     turns: results.reduce((a, r) => a + r.turns, 0),
     wallMs: o.run.wallMs,
     runs: results.map((r, i): RunReason => ({ subtype: r.subtype, isError: r.isError, resultSeen: r.seen, resultCount: r.count, foreignResults: r.foreign, lastKeys: r.keys, exit: o.run.agentRuns?.[i]?.exit ?? null, signal: o.run.agentRuns?.[i]?.signal ?? null, timedOut: o.run.agentRuns?.[i]?.timedOut ?? false, error: o.run.agentRuns?.[i]?.error ?? null, stderrTail: o.run.agentRuns?.[i]?.stderrTail ?? '' })),
@@ -158,6 +173,10 @@ export interface ReviewSummary {
   medians: { costUsd: number | null; turns: number | null; wallMs: number | null };
   tickets: TicketLine[];
   trialSha256: Record<string, string>;
+  /** The models that answered in the cell's trials: in how many trials, and their tokens summed. Empty for trial files that did not record them. */
+  models: { model: string; trials: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }[];
+  /** How many trials name at least one model. */
+  trialsNamingModel: number;
   /** One block of figures per tier present in the pass (`base`, then `hard`); they add up to the figures above. */
   byTier: Partial<Record<SetTier, TierFigures>>;
 }
@@ -288,7 +307,24 @@ function summaryOf(trials: ReviewTrialJson[], set: SummaryIn): Omit<ReviewSummar
     },
     tickets: bugCases.map((c) => ({ id: c.id, publicSolution: 'no' as const, passes: c.hits, trials: c.trials })),
     trialSha256: sha,
+    ...modelFigures(trials),
   };
+}
+
+function modelFigures(trials: ReviewTrialJson[]): Pick<ReviewSummary, 'models' | 'trialsNamingModel'> {
+  const by = new Map<string, ReviewSummary['models'][number]>();
+  for (const t of trials) {
+    for (const m of t.models ?? []) {
+      const e = by.get(m.model) ?? { model: m.model, trials: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+      e.trials++;
+      e.inputTokens += m.inputTokens;
+      e.outputTokens += m.outputTokens;
+      e.cacheReadTokens += m.cacheReadTokens;
+      e.cacheWriteTokens += m.cacheWriteTokens;
+      by.set(m.model, e);
+    }
+  }
+  return { models: [...by.values()].sort((a, b) => (a.model < b.model ? -1 : a.model > b.model ? 1 : 0)), trialsNamingModel: trials.filter((t) => (t.models ?? []).length > 0).length };
 }
 
 export interface NearMiss { cell: string; case: string; trial: number; id: string; file: string; line?: number; title: string }
@@ -339,7 +375,12 @@ export function summaryMarkdown(summaries: ReviewSummary[], near: NearMiss[]): s
     lines.push(`extra findings on bug cases: ${s.extras.high} high, ${s.extras.medium} medium, ${s.extras.low} low; near misses: ${s.near} (the list below also holds the extras that matched by words only)`);
     lines.push(`closed by the second look: ${s.rejected} (of them the hit: ${s.rejectedHits})`);
     const m = s.medians;
-    lines.push(`medians: cost ${m.costUsd ?? 'unknown'} USD, turns ${m.turns ?? 'unknown'}, wall ${m.wallMs ?? 'unknown'} ms`, '');
+    lines.push(`medians: cost ${m.costUsd ?? 'unknown'} USD, turns ${m.turns ?? 'unknown'}, wall ${m.wallMs ?? 'unknown'} ms`);
+    lines.push(s.models.length === 0
+      ? `models that answered: not recorded in any of ${s.trials} trials`
+      : `models that answered: ${s.models.map((x) => `${x.model} in ${x.trials} of ${s.trials} trials (tokens: ${x.inputTokens} input, ${x.outputTokens} output, ${x.cacheReadTokens} cache read, ${x.cacheWriteTokens} cache write)`).join('; ')}`);
+    if (s.models.length > 0 && c.model !== undefined && c.model !== '' && !s.models.some((x) => x.model.startsWith(c.model!))) lines.push(`MODEL NOT SEEN: no trial names ${c.model} among the models that answered`);
+    lines.push('');
     for (const tier of ['base', 'hard'] as const) {
       const t = s.byTier?.[tier];
       if (t === undefined) continue;

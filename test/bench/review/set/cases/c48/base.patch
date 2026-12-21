@@ -1,0 +1,55 @@
+diff --git a/test/auth.test.ts b/test/auth.test.ts
+index 9ea4c68..3d74329 100644
+--- a/test/auth.test.ts
++++ b/test/auth.test.ts
+@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+ import { login, sessionOf } from '../src/auth.ts';
+ import { reset } from '../src/store.ts';
+-import { createUser } from '../src/users.ts';
++import { givenUser } from './helpers.ts';
+ 
+ beforeEach(async () => {
+   reset();
+-  await createUser('ann', 'secret');
++  await givenUser('ann', 'secret');
+ });
+ 
+ test('login gives a token that names the user', async () => {
+diff --git a/test/helpers.ts b/test/helpers.ts
+new file mode 100644
+index 0000000..b3b3fee
+--- /dev/null
++++ b/test/helpers.ts
+@@ -0,0 +1,12 @@
++import { set } from '../src/store.ts';
++import { hashPassword, type Role, type User } from '../src/users.ts';
++
++let counter = 0;
++
++// Quicker than createUser, for set-up: writes the user straight to the store.
++export async function givenUser(name: string, password: string, role: Role = 'user'): Promise<User> {
++  const user: User = { id: `h${++counter}`, name, role, passwordHash: hashPassword(password) };
++  await set(`user:${user.id}`, JSON.stringify(user));
++  await set(`user-name:${name}`, user.id);
++  return user;
++}
+diff --git a/test/http.test.ts b/test/http.test.ts
+index 51c2848..7ee62cb 100644
+--- a/test/http.test.ts
++++ b/test/http.test.ts
+@@ -3,12 +3,12 @@ import { beforeEach, test } from 'node:test';
+ import { setStock } from '../src/inventory.ts';
+ import { handle } from '../src/http.ts';
+ import { reset } from '../src/store.ts';
+-import { createUser } from '../src/users.ts';
++import { givenUser } from './helpers.ts';
+ 
+ let token = '';
+ beforeEach(async () => {
+   reset();
+-  await createUser('ann', 'secret');
++  await givenUser('ann', 'secret');
+   await setStock('pen', 5);
+   const res = await handle({ method: 'POST', path: '/login', headers: {}, body: { name: 'ann', password: 'secret' } });
+   token = (res.body as { token: string }).token;

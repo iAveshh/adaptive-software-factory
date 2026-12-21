@@ -1,0 +1,15 @@
+diff --git a/src/alerts.ts b/src/alerts.ts
+index 6006aab..58748b4 100644
+--- a/src/alerts.ts
++++ b/src/alerts.ts
+@@ -6,8 +6,8 @@ export async function alertRecipients(): Promise<string[]> {
+   for (const k of await keys('user:')) {
+     const raw = await get(k);
+     if (raw === undefined) continue;
+-    const user = JSON.parse(raw) as { name: string; role: string };
+-    if (user.role === 'admin') names.push(user.name);
++    const user = JSON.parse(raw) as { name: string; roles: string[] };
++    if (user.roles.includes('admin')) names.push(user.name);
+   }
+   return names.sort();
+ }

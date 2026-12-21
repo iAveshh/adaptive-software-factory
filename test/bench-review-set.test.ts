@@ -23,18 +23,18 @@ describe('the known-bug set', () => {
     expect(new Set(set.canaries).size).toBe(set.canaries.length);
     for (const c of set.cases) expect(CLASSES, c.id).toContain(c.class);
   });
-  it('holds 25 base cases as before and 16 hard cases', () => {
+  it('holds 25 base cases as before and 26 hard cases', () => {
     const ids = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, i) => `c${String(from + i).padStart(2, '0')}`);
     const of = (cases: ReviewCase[], cls: string): number => cases.filter((c) => c.class === cls).length;
     const base = set.cases.filter((c) => c.tier === 'base');
     const hard = set.cases.filter((c) => c.tier === 'hard');
-    expect(set.cases).toHaveLength(41);
+    expect(set.cases).toHaveLength(51);
     expect(base.map((c) => c.id)).toEqual(ids(1, 25));
-    expect(hard.map((c) => c.id)).toEqual(ids(26, 41));
+    expect(hard.map((c) => c.id)).toEqual(ids(26, 51));
     expect(Object.fromEntries(CLASSES.map((c) => [c, of(base, c)]))).toEqual({ 'off-by-one': 3, logic: 3, 'missing-check': 3, security: 3, 'error-handling': 2, async: 2, 'api-misuse': 2, 'test-gap': 2, clean: 5 });
-    expect(Object.fromEntries(CLASSES.map((c) => [c, of(hard, c)]).filter(([, n]) => n !== 0))).toEqual({ logic: 2, security: 4, async: 1, 'error-handling': 2, 'test-gap': 1, 'missing-check': 1, 'api-misuse': 1, clean: 4 });
-    expect(set.cases.filter((c) => c.kind === 'bug')).toHaveLength(32);
-    expect(set.cases.filter((c) => c.kind === 'clean')).toHaveLength(9);
+    expect(Object.fromEntries(CLASSES.map((c) => [c, of(hard, c)]).filter(([, n]) => n !== 0))).toEqual({ logic: 5, security: 5, async: 1, 'error-handling': 4, 'test-gap': 2, 'missing-check': 1, 'api-misuse': 2, clean: 6 });
+    expect(set.cases.filter((c) => c.kind === 'bug')).toHaveLength(40);
+    expect(set.cases.filter((c) => c.kind === 'clean')).toHaveLength(11);
     for (const h of HARDNESS) expect(hard.some((c) => c.hardness === h), h).toBe(true);
   });
 });
@@ -144,7 +144,7 @@ describe('the set\'s own checks in the main suite (M7)', () => {
     expect(set.sha256).toBe(setSha256());
     // (L2) SET_SHA256 holds the VERSION it was made under, so a changed set under an old VERSION cannot pass.
     expect(recordedSet(), 'set/SET_SHA256 must read `<version> <sha256>` of the current VERSION and files').toEqual({ version: set.version, sha256: setSha256() });
-    expect(set.version).toBe('4');
+    expect(set.version).toBe('5');
   });
   it('the hash command writes a new hash only under a new VERSION, or with --same-version, and says so', () => {
     const rec = { version: '3', sha256: 'a'.repeat(64) };
@@ -195,8 +195,8 @@ describe('every key against its fixtures (H1, M1, M2)', () => {
   const fixtures = loadFixtures();
   const bugs = set.cases.filter((c) => c.kind === 'bug');
   const finding = (e: { file: string; line?: number; title: string; body: string; evidence?: string }) => ({ id: 'x', severity: 'medium' as const, status: 'open' as const, ...e });
-  it('there are 32 keys and each has at least 3 findings that must hit and 3 that must not', () => {
-    expect(bugs).toHaveLength(32);
+  it('there are 40 keys and each has at least 3 findings that must hit and 3 that must not', () => {
+    expect(bugs).toHaveLength(40);
     for (const c of bugs) {
       const fx = fixtures[c.id];
       expect(fx, c.id).toBeDefined();
