@@ -55,6 +55,19 @@ describe('levelByTier on the trusted commands (C3)', () => {
     await record([], SIG1, { passed: 0, failed: 0 });
     expect(rec().level).toBe('balanced');
   });
+  it('review record names the second look\'s model by the tier of the change, not by the default level', async () => {
+    writeFileSync(cfg, 'client: c\nagents: [{ harness: claude-code, auth: anthropic-key, model: m-agent }]\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\n' +
+      'deploy: { adapter: command, command: echo, environment: staging }\naiReview: { enabled: true, level: balanced, levelByTier: { high: max }, levels: { max: { model: m-max }, balanced: { model: m-bal } }, secondLook: { enabled: true } }\n');
+    const finding = { findings: [{ id: 'f1', severity: 'medium', file: 'src/a.ts', line: 11, title: 'A problem', body: 'It breaks.', status: 'open' }], criteria: [] };
+    const verdicts = file('verdicts.json', { verdicts: [{ id: 'f1', verdict: 'confirmed' }] });
+    await record(finding, SIG1, { passed: 0, failed: 0 }, { flags: ['--tier', 'high', '--second-look', verdicts] });
+    expect(rec().secondLook).toMatchObject({ state: 'done', checked: 1, confirmed: 1 });
+    expect([rec().model, rec().secondLook?.model]).toEqual(['m-max', 'm-max']);
+    // A tier with no entry in levelByTier: the level of the review, balanced.
+    const again = { ...finding, findings: [{ ...finding.findings[0]!, id: 'f2' }] };
+    await record(again, 'b'.repeat(64), { passed: 0, failed: 0 }, { flags: ['--tier', 'low', '--second-look', file('verdicts2.json', { verdicts: [{ id: 'f2', verdict: 'confirmed' }] })] });
+    expect([rec().model, rec().secondLook?.model]).toEqual(['m-bal', 'm-bal']);
+  });
   it('review facts names the max level only for the tier that gets it', async () => {
     const out = async (flags: string[]): Promise<string> => { const w = vi.mocked(process.stdout.write); w.mockClear(); await main(['review', 'facts', ...common(), '--app-started', 'yes', ...flags]); return w.mock.calls.map((c) => String(c[0])).join(''); };
     expect(await out(['--tier', 'high'])).toContain('Review level: max.');
