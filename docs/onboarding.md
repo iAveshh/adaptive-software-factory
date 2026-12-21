@@ -354,7 +354,7 @@ aiReview:
   level: balanced
   levels:
     low:      { model: claude-haiku-5-5 }
-    balanced: { model: claude-sonnet-5-5 }
+    balanced: { model: claude-sonnet-5-6 }
     max:      { model: claude-opus-5-5 }
 ```
 
@@ -623,6 +623,8 @@ Allowed values: `claude-code`, `copilot`. The first one is the default for `fact
 
 `localModel` sets the model local runs use, for example `localModel: claude-haiku-5-5`. Without it (and without a `model` on an `agents` entry for the same harness) the harness runs with your own default model, which may be an expensive one for every stage. Set a small model to save licence usage. `factory run --model <id>` overrides it for one run. Order: `--model`, then `localModel`, then the `model` of the `agents` entry for the same harness, then the harness's default. The model is recorded in `meta.json` (`localRun.model`). Create the label once: `gh label create factory:local --repo <owner>/<repo>`. Run `node .factory/factory.mjs validate-config` to check the file.
 
+Sonnet 5.6 (`claude-sonnet-5-6`) needs Claude Code 2.1.354 or later on the member's machine. Check with `claude --version` and update with `claude update`. CI installs the pinned version. The factory does not stop an older version: it only checks for 2.1.300 or later. So update first. In a mock run, 2.1.319 did not know the model, used high effort and recorded about twice the real cost. On a Claude Enterprise plan, an admin must turn Sonnet 5.6 on. With Sonnet 5.6 as the main model, `advisor.model` must be Sonnet 5.6, Opus 5 or later, or Fable 5 or later. Haiku and Sonnet 5.5 are refused, and Claude Code then runs on without an advisor.
+
 ### Run a change
 
 In a checkout of the repository, on a current copy of the default branch:
@@ -698,7 +700,7 @@ CI never rewinds a local change, because every commit on its branch is a person'
 - Local records (spec, plan, review, checkpoints) are only as trustworthy as the member's machine. CI re-checks the tests and the code, not what the agent said.
 - There is no operating-system sandbox. The agent has your access. A process it detaches can act after the factory's checks. Run `factory run` inside a container or a virtual machine; that limits what else on your machine it can reach, not what it can do on GitHub (next point).
 - The "no `gh`, no push" rules bind only the agent's own tool calls (its harness permission rules). The project commands it may run (`stack.testCommand` and the others) run code the agent wrote, as you, with your git credentials and your `gh` login. That code can push, and it can call `gh` to add `factory:spec-approved`, `factory:plan-approved` or `factory:deploy-approved` as you, and CI counts those labels because you have write access. A container does not help: `factory run` itself needs `gh` and git credentials inside it. For the low and medium tiers the gates of a locally run change then rest on you alone. Teams using local runs should set `deploy.approval: environment` (the protected environment's required reviewers approve the deploy, not a label) and keep a second reviewer for the high tier (required already).
-- Claude Code local runs load only the repository's project settings (`--setting-sources project`) and no MCP server (`--strict-mcp-config`), so your user-level allow rules, hooks and MCP servers do not apply. Both flags are in `claude --help` of 2.1.319, the pinned version. Before a run, `factory run` reads `claude --help` and stops with a clear message if either flag is not listed (update Claude Code); nothing is pushed. An `apiKeyHelper` in your user settings is not loaded either: sign in with `claude` itself.
+- Claude Code local runs load only the repository's project settings (`--setting-sources project`) and no MCP server (`--strict-mcp-config`), so your user-level allow rules, hooks and MCP servers do not apply. Both flags are in `claude --help` of 2.1.354, the pinned version. Before a run, `factory run` reads `claude --help` and stops with a clear message if either flag is not listed (update Claude Code); nothing is pushed. An `apiKeyHelper` in your user settings is not loaded either: sign in with `claude` itself.
 - The factory compares your git directory's `hooks/` and `info/` before and after the run and refuses when they changed. It cannot see what code the agent ran changed elsewhere on your machine (your shell profile, other repositories).
 - With `auth: copilot-org`, the job-level `copilot-requests` permission still applies to local changes.
 - A person with write access can still forge records that look like CI's. This limit existed before local runs.
