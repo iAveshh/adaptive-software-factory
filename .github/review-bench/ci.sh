@@ -5,13 +5,15 @@
 # command line as text. The model credential is in the environment of the `pass` step only, and is never printed.
 #
 # The tools (node and the Claude Code package) are copied into a folder of their own, root-owned and not writable by any
-# other account (BENCH_TOOLS, /opt/bench-tools): a hosted runner's tool cache may be world-writable, and an agent that can
+# other account (BENCH_TOOLS, /usr/local/bench-tools): a hosted runner's tool cache may be world-writable, and an agent that can
 # replace `node` (which the runner executes with the credential in its environment) or `claude` owns the credential. The
 # pass runs with that node, and the probe proves, as the agent's account, that nothing of it can be written.
+# The folder is under /usr/local, not /opt: /opt is world-writable on hosted runners (seen 2026-12-21), while /usr and
+# /usr/local are root-owned, mode 755. `setup` checks this early.
 set -euo pipefail
 
 AGENT_USER="${BENCH_AGENT_USER:-benchagent}"
-TOOLS="${BENCH_TOOLS:-/opt/bench-tools}"
+TOOLS="${BENCH_TOOLS:-/usr/local/bench-tools}"
 
 fail() { echo "::error title=review-bench::$1"; exit 1; }
 
@@ -54,6 +56,23 @@ make_account() {
   install -d -m 700 "$RUNNER_TEMP/bench-out"
 }
 
+# The tools folder, and every folder above it, must not be writable by group or others (mode bits 022): else the agent could
+# replace a tool. A folder that does not exist yet is skipped; its parent decides who can create it.
+check_tools_path() {
+  local dir mode
+  dir="$(readlink -m "$TOOLS")"
+  while true; do
+    if [ -e "$dir" ]; then
+      mode="$(stat -c %a "$dir")" || fail "cannot read the mode of $dir"
+      if (( (8#$mode & 8#022) != 0 )); then
+        fail "$dir is writable by group or others (mode $mode), so the tools folder $TOOLS is not safe: set BENCH_TOOLS to a folder under a root-owned folder with mode 755 (on a hosted runner /usr/local, not /opt)"
+      fi
+    fi
+    [ "$dir" = / ] && break
+    dir="$(dirname "$dir")"
+  done
+}
+
 # A copy of the node binary in a folder that holds nothing else (it is the agent's PATH entry) and that only root can write.
 install_node() {
   local node
@@ -66,6 +85,7 @@ install_node() {
 
 case "${1:-}" in
   setup)
+    check_tools_path
     # The Claude Code CLI at the version the factory pins (src/harness/claude-code.ts, the same package as its ciSetup).
     version="$(grep -oE "CLAUDE_CODE_VERSION = '[0-9]+\.[0-9]+\.[0-9]+'" src/harness/claude-code.ts | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)"
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'could not read CLAUDE_CODE_VERSION from src/harness/claude-code.ts'
