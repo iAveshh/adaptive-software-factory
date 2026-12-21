@@ -7,9 +7,9 @@ import { copiedWrapperLauncher } from './bench/budget.js';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compare } from './bench/compare.js';
 import type { CaseGrade } from './bench/review/match.js';
-import { cellsNeedModel, nearMisses, passBound, passEnd, reasonLine, reviewBinFor, reviewSummary, reviewTrialJson, summaryMarkdown, tierOf, type ReviewTrialJson } from './bench/review/record.js';
+import { cellsNeedModel, nearMisses, passBound, passEnd, reasonLine, reviewBinFor, reviewSummary, reviewTrialJson, summaryMarkdown, tierOf, trialFileText, type ReviewTrialJson } from './bench/review/record.js';
 import { refuseOutInTemp, type Cell } from './bench/review/run-case.js';
-import { CREDENTIAL_REFUSED, credentialValues, redactCredential } from './bench/review/out.js';
+import { CREDENTIAL_REFUSED, credentialValues, redactCredential, writeOut } from './bench/review/out.js';
 
 const CELL: Cell = { name: 'default', level: 'balanced' };
 const Z = { high: 0, medium: 0, low: 0, decision: 0 };
@@ -526,5 +526,98 @@ describe('figures per tier', () => {
     const both = summaryMarkdown([reviewSummary(mixed(), { version: '4', sha256: 'h1', cell: CELL, expected: exp })], []);
     expect(both.indexOf('### tier base')).toBeGreaterThan(-1);
     expect(both.indexOf('### tier hard')).toBeGreaterThan(both.indexOf('### tier base'));
+  });
+});
+
+describe('which model answered, and its tokens', () => {
+  const c = { id: 'c02', n: 2, tier: 'base' as const, kind: 'clean' as const, class: 'clean', title: 'x', spec: '', plan: '', pr: '', patch: '' };
+  const usage = (m: Record<string, [number, number, number, number, number | null]>): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(m).map(([k, [i, o, cr, cw, cost]]) => [k, { inputTokens: i, outputTokens: o, cacheReadInputTokens: cr, cacheCreationInputTokens: cw, ...(cost === null ? {} : { costUSD: cost }) }]));
+  const trialOf = (runs: Record<string, unknown>[], cell: Cell = CELL): ReviewTrialJson => {
+    const dir = mkdtempSync(join(tmpdir(), 'rec-models-'));
+    try {
+      const files = runs.map((r, i) => {
+        const f = join(dir, `run-${i + 1}.json`);
+        writeFileSync(f, JSON.stringify({ type: 'result', subtype: 'success', is_error: false, num_turns: 2, total_cost_usd: 0.1, ...r }));
+        return f;
+      });
+      const run = { ended: 'failed-run' as const, record: null, resultFiles: files, wallMs: 5, repo: '/x', raw: [] };
+      return reviewTrialJson({ c, trial: 1, cell, setVersion: '5', setSha256: 'h', factoryCommit: 'abc', run, canaries: [] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const withModels = (models: NonNullable<ReviewTrialJson['models']>, n = 1, cell: Cell = CELL): ReviewTrialJson => ({ ...t('c01', n, { hit: true }), cell, models });
+  const tok = (model: string, i = 1): NonNullable<ReviewTrialJson['models']>[number] => ({ model, inputTokens: i, outputTokens: 2 * i, cacheReadTokens: 3 * i, cacheWriteTokens: 4 * i, costUsd: 0.01 * i });
+  const sum = (ts: ReviewTrialJson[], cell: Cell = CELL) => reviewSummary(ts, { version: '5', sha256: 'h1', cell, expected: ts.map((x) => ({ id: x.case, trial: x.trial })) });
+
+  it('a trial names the models that answered, with tokens summed over its runs', () => {
+    const one = trialOf([{ modelUsage: usage({ 'claude-haiku-5-5': [10, 5, 100, 7, 0.25] }) }, { modelUsage: usage({ 'claude-haiku-5-5': [1, 2, 3, 4, 0.5] }) }]);
+    expect(one.models).toEqual([{ model: 'claude-haiku-5-5', inputTokens: 11, outputTokens: 7, cacheReadTokens: 103, cacheWriteTokens: 11, costUsd: 0.75 }]);
+    const two = trialOf([{ modelUsage: usage({ 'claude-sonnet-5-5': [10, 5, 0, 0, 0.2], 'claude-haiku-5-5': [1, 1, 1, 1, 0.01] }) }, { modelUsage: usage({ 'claude-sonnet-5-5': [5, 5, 0, 0, null] }) }]);
+    expect(two.models!.map((m) => m.model)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5']);
+    expect(two.models![1]).toEqual({ model: 'claude-sonnet-5-5', inputTokens: 15, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: null });
+    expect(two.models![0]!.costUsd).toBe(0.01);
+    // No run named a model: no `models` key at all, the file has the shape it had before.
+    expect(trialOf([{}])).not.toHaveProperty('models');
+  });
+  it('a trial file without models counts as not recorded', () => {
+    const old = [t('c01', 1, { hit: true }), t('c01', 2, { hit: true })];
+    expect(old[0]).not.toHaveProperty('models');
+    const s = sum(old);
+    expect([s.models, s.trialsNamingModel]).toEqual([[], 0]);
+    const md = summaryMarkdown([s], []);
+    expect(md).toContain('models that answered: not recorded in any of 2 trials');
+    expect(md).not.toContain('MODEL NOT SEEN');
+    // The line comes after the medians line.
+    expect(md.indexOf('models that answered')).toBeGreaterThan(md.indexOf('medians:'));
+    expect(md).not.toContain('%');
+  });
+  it('the summary says which models answered, in how many trials, with tokens', () => {
+    const cell: Cell = { name: 'sonnet', level: 'balanced', model: 'claude-sonnet-5-5' };
+    const ts = [
+      withModels([tok('claude-haiku-5-5', 1), tok('claude-sonnet-5-5', 10)], 1, cell),
+      withModels([tok('claude-sonnet-5-5', 20)], 2, cell),
+      { ...t('c01', 3, { hit: true }), cell },
+    ];
+    const s = sum(ts, cell);
+    expect(s.trialsNamingModel).toBe(2);
+    expect(s.models).toEqual([
+      { model: 'claude-haiku-5-5', trials: 1, inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 },
+      { model: 'claude-sonnet-5-5', trials: 2, inputTokens: 30, outputTokens: 60, cacheReadTokens: 90, cacheWriteTokens: 120 },
+    ]);
+    const md = summaryMarkdown([s], []);
+    expect(md).toContain('models that answered: claude-haiku-5-5 in 1 of 3 trials (tokens: 1 input, 2 output, 3 cache read, 4 cache write); claude-sonnet-5-5 in 2 of 3 trials (tokens: 30 input, 60 output, 90 cache read, 120 cache write)');
+    // A second, smaller model next to the cell's own is no warning.
+    expect(md).not.toContain('MODEL NOT SEEN');
+  });
+  it('the summary flags a cell whose model answered in no trial', () => {
+    const cell: Cell = { name: 'sonnet', level: 'balanced', model: 'claude-sonnet-5-5' };
+    const onlyHaiku = sum([withModels([tok('claude-haiku-5-5')], 1, cell), withModels([tok('claude-haiku-5-5')], 2, cell)], cell);
+    const md = summaryMarkdown([onlyHaiku], []);
+    expect(md).toContain('MODEL NOT SEEN: no trial names claude-sonnet-5-5 among the models that answered');
+    expect(md.indexOf('MODEL NOT SEEN')).toBeGreaterThan(md.indexOf('models that answered:'));
+    const both = summaryMarkdown([sum([withModels([tok('claude-haiku-5-5'), tok('claude-sonnet-5-5')], 1, cell)], cell)], []);
+    expect(both).not.toContain('MODEL NOT SEEN');
+    // A name with a suffix of the cell's model counts as seen; a cell with no model is never flagged.
+    expect(summaryMarkdown([sum([withModels([tok('claude-sonnet-5-5[1m]')], 1, cell)], cell)], [])).not.toContain('MODEL NOT SEEN');
+    expect(summaryMarkdown([sum([withModels([tok('claude-haiku-5-5')])])], [])).not.toContain('MODEL NOT SEEN');
+  });
+  it('a credential inside a model name is written as [credential]', () => {
+    const secret = 'oat_Zq7Lm2Xp9Vd4Rk8Tn3Wy';
+    const dir = mkdtempSync(join(tmpdir(), 'rec-models-'));
+    try {
+      const trial = withModels([tok(`claude-${secret}`)]);
+      const file = join(dir, 'trial.json');
+      writeOut(file, trialFileText(trial), [secret]);
+      const text = readFileSync(file, 'utf8');
+      expect(text).not.toContain(secret);
+      expect(text).toContain('claude-[credential]');
+      const md = join(dir, 'summary.md');
+      writeOut(md, summaryMarkdown([sum([trial])], []), [secret]);
+      expect(readFileSync(md, 'utf8')).not.toContain(secret);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

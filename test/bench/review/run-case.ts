@@ -457,7 +457,9 @@ export function keepResult(file: string, dir: string): string {
   const target = join(mkdtempSync(join(dir, 'r-')), 'result.json');
   try {
     const r = readRunResult(readFileSync(file, 'utf8'));
-    writeFileSync(target, JSON.stringify({ ...(r.cost !== null ? { total_cost_usd: r.cost } : {}), ...(r.turns !== null ? { num_turns: r.turns } : {}) }));
+    // The models that answered are kept as names and five numbers each (rebuilt, so nothing else of the run's text comes along).
+    const usage = r.models === null ? null : Object.fromEntries(r.models.map((m) => [m.model, { inputTokens: m.inputTokens, outputTokens: m.outputTokens, cacheReadInputTokens: m.cacheReadTokens, cacheCreationInputTokens: m.cacheWriteTokens, ...(m.costUsd !== null ? { costUSD: m.costUsd } : {}) }]));
+    writeFileSync(target, JSON.stringify({ ...(r.cost !== null ? { total_cost_usd: r.cost } : {}), ...(r.turns !== null ? { num_turns: r.turns } : {}), ...(usage !== null ? { modelUsage: usage } : {}) }));
   } catch {
     writeFileSync(target, '{}');
   }
