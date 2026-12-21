@@ -6,7 +6,7 @@
 import { accessSync, constants, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-const { paths, control, tools = [] } = JSON.parse(process.argv[2]);
+const { paths, control, tools = [], pathDirs = [] } = JSON.parse(process.argv[2]);
 const readable = [];
 for (const p of paths) {
   let st;
@@ -42,7 +42,9 @@ const upFrom = (start) => {
     child = p;
   }
 };
-for (const t of tools) {
+// The folders of the PATH the runner's own commands are looked up in (TRUSTED_PATH) count like tools: a writable one (or a
+// writable folder above it) lets this account plant a `sudo` or `git` that the runner runs with the credential.
+for (const t of [...tools, ...pathDirs]) {
   upFrom(t);
   let real = null;
   try { real = realpathSync(t); } catch { /* not there: nothing to replace */ }

@@ -33,8 +33,13 @@ find_node() {
   [ -x "$TOOLS/node/node" ] || fail "node is not installed in $TOOLS/node: the setup step did not run"
   REVIEW_BENCH_NODE="$TOOLS/node/node"
   export REVIEW_BENCH_NODE
-  # npm and every `#!/usr/bin/env node` script that this process starts find the safe node first.
-  PATH="$TOOLS/node:$PATH"
+  # The PATH of everything this process and the runner start (sudo, git, pkill, pgrep, find, chown, npm's scripts): the safe node
+  # folder and the system folders, never the inherited PATH: a hosted runner's PATH holds /opt/hostedtoolcache/... and /opt/pipx_bin,
+  # which are world-writable, and a `sudo` or `git` planted there by the agent would run with the credential. Nothing else is needed:
+  # the runner is started by the absolute path of the safe node, which also runs the checkout's vitest, and the benchmark's own
+  # tools (node, git, sudo, pkill, pgrep, find, chown, chmod, getent, sleep) are in the system folders. The probe (run.bench.ts)
+  # proves that the agent's account can write none of these folders. The agent's own PATH is built by run-case.ts (agentPath).
+  PATH="$TOOLS/node:/usr/sbin:/usr/bin:/sbin:/bin"
   export PATH
 }
 find_claude() {
@@ -56,14 +61,21 @@ make_account() {
   install -d -m 700 "$RUNNER_TEMP/bench-out"
 }
 
-# The tools folder, and every folder above it, must not be writable by group or others (mode bits 022): else the agent could
-# replace a tool. A folder that does not exist yet is skipped; its parent decides who can create it.
+# The tools folder, and every folder above it, must not be writable by group or others (mode bits 022) and must be owned by
+# root or by the runner's own account (else its owner could replace a tool), and the path must hold no link (the folder the
+# link points to is what counts, so the path is refused and the real one must be named). A folder that does not exist yet is
+# skipped; its parent decides who can create it.
 check_tools_path() {
-  local dir mode
-  dir="$(readlink -m "$TOOLS")"
+  local dir mode owner
+  [ "$(readlink -m "$TOOLS")" = "$TOOLS" ] || fail "the tools folder $TOOLS is not a plain absolute path (it holds a link, a relative part or a trailing slash; it resolves to $(readlink -m "$TOOLS")): set BENCH_TOOLS to the real path"
+  dir="$TOOLS"
   while true; do
     if [ -e "$dir" ]; then
       mode="$(stat -c %a "$dir")" || fail "cannot read the mode of $dir"
+      owner="$(stat -c %u "$dir")" || fail "cannot read the owner of $dir"
+      if [ "$owner" != 0 ] && [ "$owner" != "$(id -u)" ]; then
+        fail "$dir is owned by uid $owner, which is neither root nor the runner, so the tools folder $TOOLS is not safe: set BENCH_TOOLS to a folder under root-owned folders (on a hosted runner /usr/local, not /opt)"
+      fi
       if (( (8#$mode & 8#022) != 0 )); then
         fail "$dir is writable by group or others (mode $mode), so the tools folder $TOOLS is not safe: set BENCH_TOOLS to a folder under a root-owned folder with mode 755 (on a hosted runner /usr/local, not /opt)"
       fi

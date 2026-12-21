@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import { agentSpawn, cleanAccountFiles, handOver, killAccountProcesses, passThrough, takeBack, type AgentAccount } from './isolation.js';
 import { credentialValues, redactCredential } from './out.js';
+import { TRUSTED_PATH } from './trusted-path.js';
 import { reviewerCommand } from '../../../src/cli/harness-args.js';
 import { stackCommandPrefixes } from '../../../src/ci/prefixes.js';
 import { loadConfig } from '../../../src/config/load.js';
@@ -129,9 +130,28 @@ const GIT_ENV: NodeJS.ProcessEnv = {
  * process: the app's test output is committed into the repository the agent reads.
  */
 let trustedHome: string | undefined;
+/**
+ * The runner's own `npm`: the sample app's test command is `npm test` (set/app/factory.yaml), run by the runner (`run-tests`), and
+ * the only npm a hosted runner has lives in the world-writable tool cache, which the runner's PATH must not hold. This folder is
+ * made by the runner inside its private home (mode 700), holds only an `npm` that runs the app's `test` script with this
+ * process's node by its absolute path, and is the first entry of the PATH of the commands the runner starts. The probe
+ * checks, as the agent's account, that it cannot be written (run.bench.ts gives it as a tool).
+ */
+export const APP_TEST_ARGS = ['--test', 'test/*.test.ts'] as const;
+export function trustedBinDir(): string {
+  trustedHome ??= mkdtempSync(join(tmpdir(), 'trusted-home-'));
+  const dir = join(trustedHome, 'bin');
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { mode: 0o755 });
+    const q = (t: string): string => `'${t.replace(/'/g, `'\\''`)}'`;
+    writeFileSync(join(dir, 'npm'), `#!/bin/sh\n[ "$1" = test ] || { echo "npm: the review bench's npm runs \`npm test\` only" >&2; exit 127; }\nexec ${q(process.execPath)} ${APP_TEST_ARGS.map(q).join(' ')}\n`, { mode: 0o755 });
+    chmodSync(join(dir, 'npm'), 0o755);
+  }
+  return dir;
+}
 export const trustedEnv = (): NodeJS.ProcessEnv => {
   trustedHome ??= mkdtempSync(join(tmpdir(), 'trusted-home-'));
-  const e: NodeJS.ProcessEnv = { PATH: process.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin', HOME: trustedHome };
+  const e: NodeJS.ProcessEnv = { PATH: `${trustedBinDir()}:${TRUSTED_PATH}`, HOME: trustedHome };
   for (const k of ['LANG', 'LC_ALL']) if (process.env[k] !== undefined) e[k] = process.env[k];
   return { ...e, ...GIT_ENV };
 };

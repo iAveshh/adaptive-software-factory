@@ -34,10 +34,11 @@ import { runPass } from '../pass.js';
 import { cellsNeedModel, nearMisses, passBound, passEnd, reviewSummary, reviewTrialJson, summaryMarkdown, trialFileText, type ReviewTrialJson } from './record.js';
 import { checkRealClaude, dryCheck, establishIsolation, nodeFor, reviewBinFor } from './guard.js';
 import { flagJsonText, ISOLATION_FILE, isolationText, openForAgent, probePaths, SAME_USER_NOTE } from './isolation.js';
-import { keepResult, neutralRoot, refuseOutInTemp, removeTrustedHome, runCase, type Cell } from './run-case.js';
+import { keepResult, neutralRoot, refuseOutInTemp, removeTrustedHome, runCase, trustedBinDir, type Cell } from './run-case.js';
 import { loadSet, SET_DIR } from './set.js';
 import { writeToConfirm } from './confirm.js';
 import { writeOut } from './out.js';
+import { TRUSTED_PATH } from './trusted-path.js';
 
 usePipelineBundle();
 
@@ -103,11 +104,11 @@ describe('review bench pass', () => {
     const cases = set.cases.filter((c) => wanted.length === 0 || wanted.includes(c.id));
     const cells = cellsOf(process.env);
     cellsNeedModel(cells, agent);
-    const factoryCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const factoryCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', env: { PATH: TRUSTED_PATH, HOME: tmpdir() } }).trim();
 
     // (M-C) The node the agent runs, and the tools the probe tries to write: it, this process's node and the real claude.
     const nodeBin = nodeFor(process.env, null);
-    const tools = [nodeBin, ...(agent.kind === 'real' ? [agent.bin] : [])];
+    const tools = [nodeBin, trustedBinDir(), ...(agent.kind === 'real' ? [agent.bin] : [])];
     // The agent's folder (outside this checkout) holds the file `claude`: the fake, or the budget wrapper.
     const agentDir = mkdtempSync(join(tmpdir(), 'agent-'));
     const markDir = mkdtempSync(join(tmpdir(), 'mark-'));
@@ -236,7 +237,7 @@ function probeOnly(): void {
       refuseOutInTemp(out);
       mkdirSync(out, { recursive: true, mode: 0o700 });
     }
-    const lines = dryCheck(process.env, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, ...(out === null ? [] : [out])], CHECKOUT), control: join(agentDir, 'probe-agent.mjs'), tools: [nodeFor(process.env, null)] });
+    const lines = dryCheck(process.env, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, ...(out === null ? [] : [out])], CHECKOUT), control: join(agentDir, 'probe-agent.mjs'), tools: [nodeFor(process.env, null), trustedBinDir()] });
     process.stdout.write(`${lines.join('\n')}\n`);
     if (lines.some((l) => l.includes('FAILED'))) throw new Error('review bench: the isolation probe failed');
   } finally {

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { checkDocument, criteriaCount } from '../../../src/evidence/document.js';
 import { hunksFromDiff } from '../../../src/review/findings.js';
 import { safeName } from '../grade.js';
+import { TRUSTED_PATH } from './trusted-path.js';
 import { hasKeywords, LINE_SLACK, matchFinding, parseKey, type CaseKey } from './match.js';
 
 export const SET_DIR = join(dirname(fileURLToPath(import.meta.url)), 'set');
@@ -249,7 +250,7 @@ export function patchedTexts(c: ReviewCase, appDir: string, workRoot: string): R
   }
 }
 
-const STEP_ENV = (): NodeJS.ProcessEnv => ({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '/tmp', LANG: 'C.UTF-8' });
+const STEP_ENV = (): NodeJS.ProcessEnv => ({ PATH: TRUSTED_PATH, HOME: process.env.HOME ?? '/tmp', LANG: 'C.UTF-8' });
 
 /**
  * Copies the app to a new folder under `workRoot`, applies the patch, typechecks and runs the app's tests. A problem per
