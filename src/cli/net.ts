@@ -1,6 +1,8 @@
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { Blocked, UsageError, parse, required } from './context.js';
 import { isHostName } from '../net/hosts.js';
+import { ownTree } from '../net/own.js';
 import { networkLines } from './pr-body.js';
 import { startProxy } from '../net/proxy.js';
 import { NETWORK_KINDS, NETWORK_MODES, STAGE_RE, networkRecordSchema, runRefused, selfcheckReport, type NetworkRecord } from '../net/report.js';
@@ -39,6 +41,22 @@ export async function netSelfcheck(argv: string[]): Promise<number> {
   process.stderr.write(lines.map((l) => `${l}\n`).join(''));
   process.stderr.write(code === 0 ? '' : 'network self-check failed: a direct call was not refused, or the proxy did not refuse the test host\n');
   return code;
+}
+
+/**
+ * `factory net own --tree <abs>` (trusted, the runner's user): no file of the work tree stays writable to another account
+ * (see src/net/own.ts). Exit 1 when something is left that is not ours, writable by group or others, or unreadable.
+ */
+export async function netOwn(argv: string[]): Promise<number> {
+  const tree = required(parse(argv, { tree: { type: 'string' } }), 'tree');
+  if (!isAbsolute(tree)) throw new UsageError('--tree must be an absolute path');
+  const { replaced, bad } = ownTree(tree);
+  process.stdout.write(`net own: ${replaced} hard-linked files got a copy of their own\n`);
+  if (bad.length === 0) return 0;
+  // File names are the change's: no control character and no workflow command reaches the log.
+  const shown = bad.slice(0, 20).map((n) => n.replace(/[^\x20-\x7e]/g, '?').replace(/::/g, ': :').slice(0, 200));
+  process.stderr.write(`net own: ${bad.length} entries of the work tree are not ours, writable by group or others, or unreadable: ${shown.join(', ')}\n`);
+  return 1;
 }
 
 const MAX_LOG = 8 << 20;
