@@ -1529,6 +1529,28 @@ describe('AI review in the workflow', () => {
     expect(run.slice(stop, stop + 200)).toContain('exit 0');
   });
 
+  it('on: review_record gives review record the facts and merges nothing into the reviewer findings (SC1)', () => {
+    const run = runOf(on, 'run', 'harness');
+    const from = run.indexOf('review_record() {');
+    const fn = run.slice(from, run.indexOf('\n}\n', from));
+    expect(fn).toContain('facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json")');
+    expect(fn).toContain('if [ "${1:-}" = local ]; then facts=(--local-facts); else');
+    expect(fn).not.toContain('LOCAL_MODE');
+    expect(run).toContain('if ! review_record local; then');
+    expect(run.split('review_record local').length).toBe(2);
+    expect(fn).toContain(`printf '%s\\n' '{"findings":[]}' > "$f"`);
+    expect(fn).toContain('--e2e-log "$RD/review-log.jsonl" "${facts[@]}"');
+    expect(fn).not.toContain('merged.json');
+    // The tamper finding's text is no longer in the workflow, and no node one-liner merges findings.
+    expect(run).not.toContain('The AI reviewer changed files outside factory-work/');
+    expect(run).not.toContain('Files outside factory-work/ changed during the review run');
+    expect(run).not.toContain('const s=list(rd(process.argv[1]))');
+  });
+
+  it('off: no review_record', () => {
+    expect(runOf(render(ai({}, { enabled: false })), 'run', 'harness')).not.toContain('review_record');
+  });
+
   it('on: the reviewer prompt gets the Review facts from the trusted CLI after the app start, before the launch', () => {
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('review_prompt() {');

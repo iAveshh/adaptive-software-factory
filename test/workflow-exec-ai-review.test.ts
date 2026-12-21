@@ -50,8 +50,37 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       expect(s.run('run')).toBe(0);
       expect(readFileSync(join(s.work, 'legit.txt'), 'utf8')).toBe('legit\n');
       const findings = readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8');
-      expect(findings).toContain('the reviewer changed files outside factory-work/');
+      // The shell writes no factory finding any more: the list is empty and review record gets the fact as a flag (SC1a).
+      expect(findings).toBe('{"findings":[]}\n');
       expect(findings).not.toContain('"f1"');
+      expect(logOf(s)).toContain('--reviewer-changed-files yes');
+    });
+
+    const recOf = (s: Scn): string => logOf(s).split('\n').find((l) => l.startsWith('cli review record --change issue-1'))!;
+    it('(SC1a) a reviewer that changes a file outside factory-work/: review record gets --reviewer-changed-files yes, and the findings file is empty', () => {
+      const s = scenario('sc1a', 'fake', 'echo evil >> legit.txt; ' + REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      expect(recOf(s)).toContain('--reviewer-changed-files yes --app-started yes --start-findings ');
+      expect(recOf(s)).not.toContain('--local-facts');
+      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8').trim()).toBe('{"findings":[]}');
+    });
+    it('(SC1b) an app that did not start: review record gets --app-started no and the start-findings path; the reviewer\'s findings reach it unchanged', () => {
+      const e2eConfig = factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api'] } } });
+      const wfE2e = parse(renderWorkflow(e2eConfig, getAdapter('claude-code'))) as Obj;
+      const s = scenario('sc1b', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision', E2E_START_FAIL: '1' }, { preBranch: true, wf: wfE2e, yaml: (y) => withoutAiOff(y) + "aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: [api] } }\n" });
+      expect(s.run('run')).toBe(0);
+      expect(recOf(s)).toMatch(/--reviewer-changed-files no --app-started no --start-findings \S+\/start-findings\.json/);
+      const f = recOf(s).match(/--findings (\S+)/)![1]!;
+      expect(f).toMatch(/\/findings\.json$/);
+      expect(f).not.toContain('merged');
+      expect(readFileSync(f, 'utf8')).toContain('"f1"');
+      expect(readFileSync(f, 'utf8')).not.toContain('e2e-app-start');
+      expect(existsSync(join(s.rt, 'factory-runs/review-1/merged.json'))).toBe(false);
+    });
+    it('(SC1c) a clean round: --reviewer-changed-files no --app-started yes', () => {
+      const s = scenario('sc1c', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
+      expect(s.run('run')).toBe(0);
+      expect(recOf(s)).toContain('--reviewer-changed-files no --app-started yes --start-findings ');
     });
 
     it('(AI3) the builder replies of an ai-fix run reach review replies; an agent-written review record is not persisted', () => {
@@ -353,7 +382,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       });
 
       it('(AIL1) local_stage ai-review records the committed findings with the trusted CLI, persists, then posts; no agent runs', () => {
-        const findings = JSON.stringify({ findings: [{ id: 'f1', severity: 'medium', file: 'legit.txt', title: 't', body: 'b' }] });
+        const findings = JSON.stringify({ findings: [{ id: 'f1', severity: 'medium', file: 'legit.txt', title: 't', body: 'b' }], factory: { reviewerChangedFiles: false, startFinding: null } });
         const s = scenario('ail-review', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' },
           { wf: wfAi, setup: localCommit('ai-review', { 'review-findings.json': findings, 'review-e2e.json': '{"passed":2,"failed":1}' }) });
         labelLocal(s);
@@ -407,7 +436,7 @@ exec "${join(bin, 'gh-stub')}" "$@"
       });
 
       it('(AIL2) a committed findings file that claims green with an open high is recorded not green', () => {
-        const findings = JSON.stringify({ green: true, findings: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'Broken', body: 'b', status: 'fixed' }] });
+        const findings = JSON.stringify({ green: true, findings: [{ id: 'h1', severity: 'high', file: 'legit.txt', title: 'Broken', body: 'b', status: 'fixed' }], factory: { reviewerChangedFiles: false, startFinding: null } });
         const s = scenario('ail-green', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' },
           { wf: wfAi, setup: localCommit('ai-review', { 'review-findings.json': findings }) });
         labelLocal(s);
@@ -415,6 +444,34 @@ exec "${join(bin, 'gh-stub')}" "$@"
         const r = recordOf(s);
         expect(r['green']).toBe(false);
         expect(r['history'].at(-1)['counts']['high']).toBe(1);
+      });
+
+      it('(SC1d) a round a member ran: review record gets --local-facts and none of the three other flags', () => {
+        const findings = JSON.stringify({ findings: [{ id: 'f1', severity: 'medium', file: 'legit.txt', title: 't', body: 'b' }], factory: { reviewerChangedFiles: false, startFinding: null } });
+        const s = scenario('sc1d', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', ANTHROPIC_API_KEY: '' },
+          { wf: wfAi, setup: localCommit('ai-review', { 'review-findings.json': findings }) });
+        labelLocal(s);
+        expect(s.run('run')).toBe(0);
+        const line = logOf(s).split('\n').find((l) => l.startsWith('cli review record --change issue-1'))!;
+        expect(line).toContain('--local-facts');
+        expect(line).not.toContain('--reviewer-changed-files');
+        expect(line).not.toContain('--app-started');
+        expect(line).not.toContain('--start-findings');
+      });
+
+      it('(AIL3a) a committed findings file with no factory object (an older factory) is not recorded: the job stops with the pull hint', () => {
+        const findings = JSON.stringify({ findings: [{ id: 'f1', severity: 'medium', file: 'legit.txt', title: 't', body: 'b' }] });
+        const s = scenario('ail-nofacts', 'fake', 'echo AGENT >> "$LOG"', { STUB_PR: '42', STAGES: 'ai-review,await-decision', REAL_CLI: bundle, REAL_REVIEW: 'record', ANTHROPIC_API_KEY: '' },
+          { wf: wfAi, setup: localCommit('ai-review', { 'review-findings.json': findings, 'review-e2e.json': '{"passed":2,"failed":1}' }) });
+        labelLocal(s);
+        s.run('run');
+        const log = logOf(s);
+        expect(log).not.toContain('AGENT');
+        expect(log).toContain('cli review record --change issue-1');
+        expect(readFileSync(join(s.dir, 'harness.out'), 'utf8')).toContain('review-findings.json carries no factory facts (it was written by an older factory): pull the default branch so .factory/ is current');
+        expect(log).toContain('could not be recorded');
+        expect(log).toContain('Run the stage locally again: node .factory/factory.mjs run');
+        expect(sh(s.work, `git --git-dir="${s.origin}" ls-tree --name-only -r factory/issue-1`)).not.toContain('ai-review.json');
       });
 
       it('(AIL3) a local ai-review of code that changed since is not recorded', () => {
@@ -652,7 +709,8 @@ exec "${join(bin, 'gh-stub')}" "$@"
       const s = slScenario('sl-tamper', SECOND('echo evil >> legit.txt; ') + REVIEWER, { SL_COUNT: '1' });
       expect(s.run('run')).toBe(0);
       expect(readFileSync(join(s.work, 'legit.txt'), 'utf8')).toBe('legit\n');
-      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toContain('the reviewer changed files outside factory-work/');
+      expect(readFileSync(join(s.rt, 'factory-runs/review-1/findings.json'), 'utf8')).toBe('{"findings":[]}\n');
+      expect(recordLine(logOf(s))).toContain('--reviewer-changed-files yes');
       expect(recordLine(logOf(s))).not.toContain('--second-look');
     });
     it('(SL5) an ai-fix run after a review in the same job still has its replies taken, and the second look\'s cost is not recorded again', () => {

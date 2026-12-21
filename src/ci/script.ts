@@ -911,21 +911,11 @@ records_restore() {
 }
 `;
 
-/** Merges the trusted app-start finding (first) into the reviewer's findings; exit 1 when the reviewer's are unreadable. */
-const MERGE_FINDINGS = 'const fs=require("fs");const rd=(p)=>{try{return JSON.parse(fs.readFileSync(p,"utf8"))}catch{return null}};const list=(x)=>Array.isArray(x)?x:x&&Array.isArray(x.findings)?x.findings:null;const s=list(rd(process.argv[1]))||[];const r=list(rd(process.argv[2]));if(r===null)process.exit(1);const ids=new Set(s.map((f)=>f&&f.id));process.stdout.write(JSON.stringify({findings:[...s,...r.filter((f)=>!(f&&ids.has(f.id)))]}))';
-
 /**
  * The reviewer's argv from harness-args JSON ({command, args, env}), NUL-separated for `env`: the env pairs, then the
  * command (a bare name) and its arguments, with the prompt placeholder replaced by FACTORY_PROMPT. Exit 1 on any other shape.
  */
 const REVIEW_ARGV = `const j=JSON.parse(require("fs").readFileSync(0,"utf8"));const ok=(s)=>typeof s==="string"&&!s.includes("\\0");const e=j&&j.env&&typeof j.env==="object"?Object.entries(j.env):[];if(!j||!/^[A-Za-z0-9._-]+$/.test(j.command)||!Array.isArray(j.args)||!j.args.every(ok)||!e.every(([k,v])=>/^[A-Z_][A-Z0-9_]*$/.test(k)&&ok(v)))process.exit(1);const out=[...e.map(([k,v])=>k+"="+v),j.command,...j.args.map((a)=>a===${JSON.stringify(PROMPT_PLACEHOLDER)}?process.env.FACTORY_PROMPT:a)];process.stdout.write(out.map((x)=>x+"\\0").join(""))`;
-
-/** The high finding that replaces the reviewer's findings when it changed files outside factory-work/. */
-export const TAMPER_FINDINGS = JSON.stringify({ findings: [{
-  id: 'reviewer-changed-files', severity: 'high', file: 'PR description', title: 'the reviewer changed files outside factory-work/',
-  body: 'The AI reviewer changed files outside factory-work/. The factory discarded the changes and did not record its findings, so this round is not green; the next round reviews again.',
-  status: 'open',
-}] });
 
 /**
  * Shell functions of the AI review stage (run job only). The trusted step writes the reviewer's inputs (the diff and
@@ -1111,9 +1101,11 @@ review_check() {
   tree_restore "$REVIEW_TREE"
 }
 review_record() {
-  local f="$RD/findings.json"
+  local f="$RD/findings.json" changed=no
+  local -a facts=()
   if [ -n "$REVIEW_TAMPER" ]; then
-${ai.secondLook === true ? '    SL_OUT=""\n' : ''}    printf '%s\\n' '${TAMPER_FINDINGS}' > "$f"
+    changed=yes
+${ai.secondLook === true ? '    SL_OUT=""\n' : ''}    printf '%s\\n' '{"findings":[]}' > "$f"
     printf '{"passed":0,"failed":0}\\n' > "$RD/e2e.json"
   fi
   if [ ! -f "$f" ]; then
@@ -1121,13 +1113,13 @@ ${ai.secondLook === true ? '    SL_OUT=""\n' : ''}    printf '%s\\n' '${TAMPER_F
     return 1
   fi
   [ -f "$RD/e2e.json" ] || printf '{"passed":0,"failed":0}\\n' > "$RD/e2e.json"
-  if [ -f "$RD/start-findings.json" ]; then
-    node -e '${MERGE_FINDINGS}' "$RD/start-findings.json" "$f" > "$RD/merged.json" || { echo "::error::the reviewer's findings are unreadable"; return 1; }
-    f="$RD/merged.json"
-  fi
+  # The factory's own findings (the app start, the reviewer's changes outside factory-work/) are opened and closed by
+  # review record from these facts, never from the reviewer's file. A round a member ran carries them in its findings file.
+  # $1 = local: a round a member ran (local_review). Else: the agent run of this job.
+  if [ "\${1:-}" = local ]; then facts=(--local-facts); else facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json"); fi
   [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no CODE SIG of the reviewed code"; return 1; }
   # The e2e that ran, from the trusted log (a local run's, taken from its commit; none when absent): never the agent's counts.
-  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG" --e2e-log "$RD/review-log.jsonl"${ai.secondLook === true ? ' \${SL_OUT:+--second-look "$SL_OUT"}' : ''}
+  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG" --e2e-log "$RD/review-log.jsonl" "\${facts[@]}"${ai.secondLook === true ? ' \${SL_OUT:+--second-look "$SL_OUT"}' : ''}
 }
 # An ai-fix run that left the pushed code as it was ($1: the CODE SIG before the run) and recorded no replies ($2: the
 # replies record before it) is marked with review fix-noop: the next stage is await-ai-review-help, never another ai-fix.
@@ -2541,7 +2533,7 @@ local_review() {
     return 1
   fi
   REVIEW_TAMPER=""
-${ai.secondLook === true ? '  SL_OUT="$RD/findings.json"\n' : ''}  if ! review_record; then
+${ai.secondLook === true ? '  SL_OUT="$RD/findings.json"\n' : ''}  if ! review_record local; then
     comment "Factory stopped: the findings of the local ai-review run could not be recorded (see the workflow logs). Run the stage locally again: node .factory/factory.mjs run $ID"
     return 1
   fi

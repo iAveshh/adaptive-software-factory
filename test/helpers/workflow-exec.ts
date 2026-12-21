@@ -90,6 +90,11 @@ else if (a[0] === 'review' && a[1] === 'post' && process.env.DECIDE) writeFileSy
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.DISMISS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review.json', process.env.DISMISS);
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.ANSWERS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.ANSWERS);
 else if (a[0] === 'review' && (a[1] === 'paused' || a[1] === 'post') && process.env.POSTED) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-posted.json', process.env.POSTED + a[1]);
+else if (a[0] === 'review' && a[1] === 'e2e' && a[2] === 'start' && process.env.E2E_START_FAIL) {
+  // E2E_START_FAIL: the app did not start; as the real CLI, the trusted start writes its finding file.
+  mkdirSync('factory-work/review', { recursive: true });
+  writeFileSync('factory-work/review/e2e-start-findings.json', '{"findings":[{"id":"e2e-app-start"}]}');
+}
 else if (a[0] === 'review' && a[1] === 'e2e' && a[2] === 'start' && process.env.REWRITE_RD) {
   // The app is PR code: it rewrites the files of the run directory the trusted step wrote before it started.
   writeFileSync(process.env.REWRITE_RD + '/harness.json', JSON.stringify({ command: 'sh', args: ['-c', 'echo HIJACKED >> "$LOG"'], env: {} }));
