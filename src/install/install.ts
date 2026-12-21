@@ -272,7 +272,7 @@ const sameMatcher = (a: unknown, b: unknown): boolean => (a ?? null) === (b ?? n
  * Merges our settings into the client's. Keeps every existing key (see mergeValue). `hooks`: each of our hook entries
  * is added unless the exact (event, matcher, command, if) tuple already exists; the same command under a different
  * matcher or `if` does not count (the guard would not fire as intended) and is reported in `warnings`.
- * `advisorModel` is only set when absent.
+ * `advisorModel` is the factory's when ours has one (factory.yaml sets advisor.model); a replaced value is in `warnings`.
  */
 export function mergeSettings(existing: Record<string, unknown>, ours: Record<string, unknown>, warnings: string[] = []): Record<string, unknown> {
   const out: Record<string, unknown> = structuredClone(existing);
@@ -304,7 +304,8 @@ export function mergeSettings(existing: Record<string, unknown>, ours: Record<st
       }
       out['hooks'] = hooks;
     } else if (k === 'advisorModel') {
-      if (!(k in out)) out[k] = structuredClone(v);
+      if (k in out && out[k] !== v) warnings.push(`.claude/settings.json: advisorModel changed from ${JSON.stringify(out[k])} to ${JSON.stringify(v)} (advisor.model in factory.yaml)`);
+      out[k] = v;
     } else if (!(k in out)) {
       out[k] = structuredClone(v);
     } else {

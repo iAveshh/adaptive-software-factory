@@ -154,6 +154,28 @@ describe('installFactory: existing client files', () => {
     expect(s.hooks.PreToolUse).toHaveLength(1);
   });
 
+  it('advisor.model in factory.yaml replaces the one in settings.json, and the change is listed', () => {
+    const d = repo('advisor-model');
+    installFactory(base(d));
+    const setModel = (model: string): void => {
+      const cfg = read(d, 'factory.yaml').replace(/^advisor:\n  enabled: true\n(  model: .*\n)?/m, `advisor:\n  enabled: true\n  model: ${model}\n`);
+      writeFileSync(join(d, 'factory.yaml'), cfg);
+    };
+    const settings = () => JSON.parse(read(d, '.claude/settings.json'));
+    const warning = '.claude/settings.json: advisorModel changed from "opus" to "sonnet" (advisor.model in factory.yaml)';
+    setModel('opus');
+    installFactory(base(d));
+    expect(settings().advisorModel).toBe('opus');
+    setModel('sonnet');
+    const changed = installFactory(base(d));
+    expect(settings().advisorModel).toBe('sonnet');
+    expect(changed.warnings).toContain(warning);
+    expect(changed.written).toContain('.claude/settings.json');
+    const again = installFactory(base(d));
+    expect(again.unchanged).toContain('.claude/settings.json');
+    expect(again.warnings.join('\n')).not.toContain('advisorModel');
+  });
+
   it('refuses corrupt settings.json and touches nothing', () => {
     const d = repo('corrupt');
     mkdirSync(join(d, '.claude'));
