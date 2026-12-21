@@ -246,6 +246,22 @@ The owner asked how the factory handles client apps that depend on outside servi
 
 Open: the twenty-five owner decisions at the end of the general design (they absorb PR 10's eleven). Decision 14 makes the sandbox stage wait for the network-limits work; decision 16 is Q3's open question. Owner asked on 2026-12-20 when the build starts: proposed first build E0, E1, E1b and C1 (no cloud account needed), waiting on the owner's yes.
 
+## Next: the front door (design approved 2026-12-21)
+
+Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the factory's parts from the teams that use it. The owner chose this shape on 2026-12-21. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`. Not built; the plan for batch 1 is `docs/superpowers/plans/2026-12-21-front-door-foundation.md`; building starts when the portability and `.github` work is merged.
+
+- [x] Owner: approve the design (2026-12-21)
+- [x] Owner, before batch 2: may this repository publish releases? Yes (2026-12-21)
+- [ ] Batch 1, foundation: CI model read at run time, advisor model applied, a package that carries everything, an install that remembers its answers
+- [ ] Batch 2: releases and `factory check`
+- [ ] Short test before batch 3: one shared reusable workflow
+- [ ] Batch 3: `factory update` and `factory settings set`
+- [ ] Batch 4: `factory setup`
+- [ ] Batch 5: the assistant
+- [ ] Real GitHub rows with the API key and the licence, and a set-up by someone new to the factory
+
+It starts after the portability work and the `.github` install fixes are merged.
+
 ## Next: ideas adopted from a software-factory one-pager
 
 Source: https://www.ai-native-founder.com/one-pager (read 2026-12-14). Its step-by-step subpage is behind a signup and was not read. Items 1 to 5 and 8 are done, 6 is parked, 7 is not designed. Each gets its own design and plan; it is not a task of this plan.
