@@ -97,7 +97,10 @@ describe('the paid guard moved to guard.ts (L4)', () => {
     expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER }, real, o)).toThrow(/REVIEW_BENCH_AGENT_USER_DEDICATED=1/);
     expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER, REVIEW_BENCH_AGENT_USER_DEDICATED: '0' }, real, o)).toThrow(/REVIEW_BENCH_AGENT_USER_DEDICATED=1/);
     expect(establishIsolation({}, { kind: 'stub' }, o).dedicated).toBe(false);
-    expect(dryCheck({ REVIEW_BENCH_AGENT_USER: TEST_USER }, { binDir: binDir(), paths: [], control: '' }).join('\n')).toContain('a paid pass would be refused');
+    // The dry check needs an account the runner can really switch to: as root any account will do; a runner that is
+    // not root and has no passwordless sudo is refused earlier (its own message), so this line is checked as root only.
+    if (process.getuid?.() === 0) expect(dryCheck({ REVIEW_BENCH_AGENT_USER: 'nobody' }, { binDir: binDir(), paths: [], control: '' }).join('\n')).toContain('a paid pass would be refused');
+    else expect(() => dryCheck({ REVIEW_BENCH_AGENT_USER: 'nobody' }, { binDir: binDir(), paths: [], control: '' })).toThrow(/sudo -n -u nobody|a paid pass would be refused/);
   });
   it('the same-user note and the files that carry it', () => {
     expect(SAME_USER_NOTE).toContain("keys were readable by the agent's account");
