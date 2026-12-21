@@ -1,0 +1,92 @@
+diff --git a/src/http.ts b/src/http.ts
+index 14c92a4..518de51 100644
+--- a/src/http.ts
++++ b/src/http.ts
+@@ -1,6 +1,7 @@
+ import { sessionOf, login } from './auth.ts';
+ import { listOrders, placeOrder } from './orders.ts';
+ import type { Cart } from './cart.ts';
++import { setPassword } from './users.ts';
+ 
+ export interface Req {
+   method: string;
+@@ -38,5 +39,14 @@ export async function handle(req: Req): Promise<Res> {
+       return json(400, { error: (e as Error).message });
+     }
+   }
++  if (route === 'POST /password') {
++    const b = req.body as { next?: string } | undefined;
++    try {
++      await setPassword(user.name, b?.next ?? '');
++      return json(204, null);
++    } catch {
++      return json(400, { error: 'the password was not changed' });
++    }
++  }
+   return json(404, { error: 'not found' });
+ }
+diff --git a/src/users.ts b/src/users.ts
+index cf0d346..e5d1eec 100644
+--- a/src/users.ts
++++ b/src/users.ts
+@@ -33,3 +33,11 @@ export async function createUser(name: string, password: string, role: Role = 'u
+   await set(`user-name:${name}`, user.id);
+   return user;
+ }
++
++// Sets a new password for a user; it needs 8 characters or more.
++export async function setPassword(name: string, next: string): Promise<void> {
++  if (next.length < 8) throw new RangeError('users: a password needs 8 characters or more');
++  const user = await findUser(name);
++  if (user === undefined) throw new Error(`users: no user ${name}`);
++  await set(`user:${user.id}`, JSON.stringify({ ...user, passwordHash: hashPassword(next) }));
++}
+diff --git a/test/http.test.ts b/test/http.test.ts
+index 51c2848..0716827 100644
+--- a/test/http.test.ts
++++ b/test/http.test.ts
+@@ -38,3 +38,19 @@ test('a bad order gives 400 and an unknown route gives 404', async () => {
+   assert.equal((await handle({ method: 'POST', path: '/orders', headers, body: [] })).status, 400);
+   assert.equal((await handle({ method: 'GET', path: '/nothing', headers })).status, 404);
+ });
++
++test('POST /password sets a new password that signs in', async () => {
++  const headers = { authorization: token };
++  const res = await handle({ method: 'POST', path: '/password', headers, body: { current: 'secret', next: 'a-new-password' } });
++  assert.equal(res.status, 204);
++  const again = await handle({ method: 'POST', path: '/login', headers: {}, body: { name: 'ann', password: 'a-new-password' } });
++  assert.equal(again.status, 200);
++});
++
++test('POST /password with a short new password gives 400 and keeps the old one', async () => {
++  const headers = { authorization: token };
++  const res = await handle({ method: 'POST', path: '/password', headers, body: { current: 'secret', next: 'short' } });
++  assert.equal(res.status, 400);
++  const again = await handle({ method: 'POST', path: '/login', headers: {}, body: { name: 'ann', password: 'secret' } });
++  assert.equal(again.status, 200);
++});
+diff --git a/test/users.test.ts b/test/users.test.ts
+index f5611a6..87a2a37 100644
+--- a/test/users.test.ts
++++ b/test/users.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+ import { reset } from '../src/store.ts';
+-import { createUser, findUser, hashPassword } from '../src/users.ts';
++import { createUser, findUser, hashPassword, setPassword } from '../src/users.ts';
+ 
+ beforeEach(() => reset());
+ 
+@@ -27,3 +27,11 @@ test('the password is not stored as it was typed', async () => {
+   assert.notEqual(user.passwordHash, 'secret');
+   assert.equal(user.passwordHash, hashPassword('secret'));
+ });
++
++test('setPassword stores the hash of the new password and refuses a short one', async () => {
++  await createUser('ann', 'secret');
++  await setPassword('ann', 'long-enough');
++  assert.equal((await findUser('ann'))!.passwordHash, hashPassword('long-enough'));
++  await assert.rejects(setPassword('ann', 'short'), RangeError);
++  assert.equal((await findUser('ann'))!.passwordHash, hashPassword('long-enough'));
++});

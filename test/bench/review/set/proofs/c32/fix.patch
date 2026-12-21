@@ -1,0 +1,13 @@
+diff --git a/src/export.ts b/src/export.ts
+index 7d78bf9..907cdf8 100644
+--- a/src/export.ts
++++ b/src/export.ts
+@@ -4,7 +4,7 @@ import { csvField, safeCell } from './report.ts';
+ 
+ // The owner's name, quoted, so a spreadsheet shows it as text.
+ export function ownerCell(name: string): string {
+-  return `"${name.replaceAll('"', '""')}"`;
++  return `"${safeCell(name).replaceAll('"', '""')}"`;
+ }
+ 
+ export function ordersCsv(orders: Order[]): string {

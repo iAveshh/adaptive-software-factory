@@ -1,0 +1,31 @@
+diff --git a/src/orders.ts b/src/orders.ts
+index 849ce75..9f17013 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -1,4 +1,4 @@
+-import type { Cart, CartItem } from './cart.ts';
++import type { Cart } from './cart.ts';
+ import { subtotal } from './cart.ts';
+ import { release, reserve } from './inventory.ts';
+ import { log } from './log.ts';
+@@ -29,15 +29,11 @@ export async function getOrder(id: string): Promise<Order | undefined> {
+ // that were reserved are put back and the error is thrown.
+ export async function placeOrder(owner: string, cart: Cart): Promise<Order> {
+   if (cart.length === 0) throw new Error('orders: the cart is empty');
+-  const taken: CartItem[] = [];
+-  try {
+-    await Promise.all(cart.map(async (line) => {
+-      await reserve(line.sku, line.qty);
+-      taken.push(line);
+-    }));
+-  } catch (e) {
+-    for (const line of taken) await release(line.sku, line.qty);
+-    throw e;
++  const results = await Promise.allSettled(cart.map((line) => reserve(line.sku, line.qty)));
++  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
++  if (failed !== undefined) {
++    for (const [i, line] of cart.entries()) if (results[i]!.status === 'fulfilled') await release(line.sku, line.qty);
++    throw failed.reason;
+   }
+   const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents: subtotal(cart), status: 'placed' };
+   await saveOrder(order);

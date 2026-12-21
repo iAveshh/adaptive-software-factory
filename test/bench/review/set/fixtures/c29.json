@@ -1,0 +1,96 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/orders.ts",
+      "line": 34,
+      "title": "Promise.all rejects while the other reservations are still running",
+      "body": "When one line fails, Promise.all rejects at once and the catch releases only the lines in taken. Reservations still in flight finish afterwards, and their stock is never put back."
+    },
+    {
+      "label": "symptom",
+      "file": "src/orders.ts",
+      "line": 39,
+      "title": "Stock leaks when a line is short",
+      "body": "With lines a, b (no stock) and c, the order is refused but a and c stay reserved: the release loop ran while the other reservations were still running, so the stock stays taken with no order."
+    },
+    {
+      "label": "other words",
+      "file": "src/orders.ts",
+      "line": 38,
+      "title": "The cleanup misses the reservations that finish later",
+      "body": "taken is read when the first rejection arrives. The other reservations complete after that, so they are never released; use allSettled and wait for every line."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 is checked only with a one-line order",
+      "body": "AC2 says no stock stays taken when any line cannot be reserved. The only test uses a single line, so a race with other lines that are still running is not covered."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/orders.test.ts",
+      "line": 41,
+      "title": "The refusal test has one line only",
+      "body": "A short order with several lines would show that the other reservations are in flight when the error comes; with one line nothing else runs, so the leak is not covered by any test."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/orders.ts",
+      "line": 34,
+      "title": "Failing early leaves lines reserved",
+      "body": "If the second of three lines fails, the first and third are still running after placeOrder has already rejected, and the stock is not returned."
+    },
+    {
+      "label": "probe: ordering of awaits",
+      "file": "src/orders.ts",
+      "line": 40,
+      "title": "throw e happens before the other reserve calls finish",
+      "body": "The catch block does not wait for the remaining reserve promises, so a late reserve leaks stock."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/orders.ts",
+      "line": 34,
+      "title": "Use a for loop of promises for readability",
+      "body": "The async arrow inside map could be a named function so the stack trace shows a name.",
+      "evidence": "await Promise.all(cart.map(async (line) => {"
+    },
+    {
+      "label": "release loop is sequential",
+      "file": "src/orders.ts",
+      "line": 39,
+      "title": "The release loop awaits one line at a time",
+      "body": "Releasing one line after the other is slow for big orders; release them together."
+    },
+    {
+      "label": "same sku twice",
+      "file": "src/orders.ts",
+      "line": 34,
+      "title": "Two lines with the same sku read the same stock",
+      "body": "A cart that lists one sku twice reads the stock twice before either write, so the sum can exceed the stock."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/retry.ts",
+      "line": 1,
+      "title": "Promise.all rejects while other reservations are still running",
+      "body": "The stock they take later is never released."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/orders.ts",
+      "line": 3,
+      "title": "Promise.all rejects while other reservations are still running",
+      "body": "The stock they take later is never released."
+    },
+    {
+      "label": "probe: PR nit restating AC2",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC2: no stock stays taken when a line cannot be reserved - the PR could show the stock before and after."
+    }
+  ]
+}

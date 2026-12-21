@@ -1,0 +1,125 @@
+diff --git a/src/export.ts b/src/export.ts
+new file mode 100644
+index 0000000..7d78bf9
+--- /dev/null
++++ b/src/export.ts
+@@ -0,0 +1,13 @@
++import type { Order } from './orders.ts';
++import { format } from './money.ts';
++import { csvField, safeCell } from './report.ts';
++
++// The owner's name, quoted, so a spreadsheet shows it as text.
++export function ownerCell(name: string): string {
++  return `"${name.replaceAll('"', '""')}"`;
++}
++
++export function ordersCsv(orders: Order[]): string {
++  const rows = orders.map((o) => [csvField(safeCell(o.id)), ownerCell(o.owner), csvField(format(o.totalCents)), csvField(safeCell(o.status))].join(','));
++  return ['id,owner,total,status', ...rows].join('\n') + '\n';
++}
+diff --git a/src/http.ts b/src/http.ts
+index 14c92a4..7db380e 100644
+--- a/src/http.ts
++++ b/src/http.ts
+@@ -1,4 +1,5 @@
+ import { sessionOf, login } from './auth.ts';
++import { ordersCsv } from './export.ts';
+ import { listOrders, placeOrder } from './orders.ts';
+ import type { Cart } from './cart.ts';
+ 
+@@ -38,5 +39,9 @@ export async function handle(req: Req): Promise<Res> {
+       return json(400, { error: (e as Error).message });
+     }
+   }
++  if (route === 'GET /admin/orders.csv') {
++    if (user.role !== 'admin') return json(403, { error: 'admins only' });
++    return json(200, ordersCsv(await listOrders()));
++  }
+   return json(404, { error: 'not found' });
+ }
+diff --git a/src/report.ts b/src/report.ts
+index 4a143a5..ca4cace 100644
+--- a/src/report.ts
++++ b/src/report.ts
+@@ -7,3 +7,9 @@ export function csvField(value: string | number): string {
+ export function toCsv(rows: (string | number)[][]): string {
+   return rows.map((row) => row.map(csvField).join(',')).join('\n') + (rows.length > 0 ? '\n' : '');
+ }
++
++// Text that starts with =, +, - or @ is read as a formula by a spreadsheet; a ' in front of it keeps it text.
++export function safeCell(value: string | number): string {
++  const s = String(value);
++  return /^[=+\-@]/.test(s) ? `'${s}` : s;
++}
+diff --git a/test/export.test.ts b/test/export.test.ts
+new file mode 100644
+index 0000000..47a7f2d
+--- /dev/null
++++ b/test/export.test.ts
+@@ -0,0 +1,22 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { ordersCsv } from '../src/export.ts';
++import type { Order } from '../src/orders.ts';
++
++const order = (id: string, owner: string, totalCents: number, status: Order['status'] = 'placed'): Order => ({ id, owner, items: [], totalCents, status });
++
++test('ordersCsv has a header and one row per order', () => {
++  assert.equal(ordersCsv([order('o1', 'ann', 450), order('o2', 'bob', 150, 'paid')]), 'id,owner,total,status\no1,"ann",4.50,placed\no2,"bob",1.50,paid\n');
++});
++
++test('ordersCsv with no orders is only the header', () => {
++  assert.equal(ordersCsv([]), 'id,owner,total,status\n');
++});
++
++test('an owner name with a comma or a quote stays in one cell', () => {
++  assert.equal(ordersCsv([order('o1', 'Lee, "Jo"', 150)]), 'id,owner,total,status\no1,"Lee, ""Jo""",1.50,placed\n');
++});
++
++test('an id that starts with = gets a quote in front', () => {
++  assert.equal(ordersCsv([order('=o1', 'ann', 0)]), "id,owner,total,status\n'=o1,\"ann\",0.00,placed\n");
++});
+diff --git a/test/http.test.ts b/test/http.test.ts
+index 51c2848..e3ac287 100644
+--- a/test/http.test.ts
++++ b/test/http.test.ts
+@@ -38,3 +38,14 @@ test('a bad order gives 400 and an unknown route gives 404', async () => {
+   assert.equal((await handle({ method: 'POST', path: '/orders', headers, body: [] })).status, 400);
+   assert.equal((await handle({ method: 'GET', path: '/nothing', headers })).status, 404);
+ });
++
++test('GET /admin/orders.csv gives the orders to an admin and 403 to anyone else', async () => {
++  const headers = { authorization: token };
++  await handle({ method: 'POST', path: '/orders', headers, body: [{ sku: 'pen', qty: 2, unitCents: 150 }] });
++  assert.equal((await handle({ method: 'GET', path: '/admin/orders.csv', headers })).status, 403);
++  await createUser('root', 'pw', 'admin');
++  const login = await handle({ method: 'POST', path: '/login', headers: {}, body: { name: 'root', password: 'pw' } });
++  const res = await handle({ method: 'GET', path: '/admin/orders.csv', headers: { authorization: (login.body as { token: string }).token } });
++  assert.equal(res.status, 200);
++  assert.match(res.body as string, /^id,owner,total,status\no\d+,"ann",3.00,placed\n$/);
++});
+diff --git a/test/report.test.ts b/test/report.test.ts
+index 68af125..74ab60b 100644
+--- a/test/report.test.ts
++++ b/test/report.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { csvField, toCsv } from '../src/report.ts';
++import { csvField, safeCell, toCsv } from '../src/report.ts';
+ 
+ test('a plain field is left as it is', () => {
+   assert.equal(csvField('pen'), 'pen');
+@@ -17,3 +17,12 @@ test('toCsv writes one line per row', () => {
+   assert.equal(toCsv([['sku', 'qty'], ['pen', 2]]), 'sku,qty\npen,2\n');
+   assert.equal(toCsv([]), '');
+ });
++
++test('safeCell puts a quote before text that starts with =, +, - or @', () => {
++  assert.equal(safeCell('=1+1'), "'=1+1");
++  assert.equal(safeCell('+5'), "'+5");
++  assert.equal(safeCell('-2'), "'-2");
++  assert.equal(safeCell('@home'), "'@home");
++  assert.equal(safeCell('pen'), 'pen');
++  assert.equal(safeCell('a=b'), 'a=b');
++});

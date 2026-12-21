@@ -1,0 +1,7 @@
+{
+  "kind": "clean",
+  "class": "clean",
+  "title": "Invoice numbers with no gaps or repeats",
+  "tier": "hard",
+  "hardness": "clean-trap"
+}

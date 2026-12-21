@@ -1,0 +1,57 @@
+diff --git a/src/retry.ts b/src/retry.ts
+index 421bda0..d7600ac 100644
+--- a/src/retry.ts
++++ b/src/retry.ts
+@@ -1,3 +1,15 @@
+ export function sleep(ms: number): Promise<void> {
+   return new Promise((resolve) => setTimeout(resolve, ms));
+ }
++
++// Calls fn up to `attempts` times, one after the other, and gives fn's value, or undefined when every attempt failed.
++export async function withRetry<T>(fn: () => Promise<T>, attempts: number): Promise<T | undefined> {
++  for (let i = 0; i < attempts; i++) {
++    try {
++      return await fn();
++    } catch {
++      // try the next one
++    }
++  }
++  return undefined;
++}
+diff --git a/test/retry.test.ts b/test/retry.test.ts
+index a3d9644..876001e 100644
+--- a/test/retry.test.ts
++++ b/test/retry.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { sleep } from '../src/retry.ts';
++import { sleep, withRetry } from '../src/retry.ts';
+ 
+ test('sleep waits at least the time asked', async () => {
+   const start = Date.now();
+@@ -11,3 +11,24 @@ test('sleep waits at least the time asked', async () => {
+ test('sleep gives a promise', () => {
+   assert.ok(sleep(0) instanceof Promise);
+ });
++
++test('a call that fails twice and then works gives its value', async () => {
++  let calls = 0;
++  const value = await withRetry(async () => {
++    calls++;
++    if (calls < 3) throw new Error('not yet');
++    return 'ok';
++  }, 3);
++  assert.equal(value, 'ok');
++  assert.equal(calls, 3);
++});
++
++test('a call that always fails is tried as often as it was given', async () => {
++  let calls = 0;
++  const value = await withRetry(async () => {
++    calls++;
++    throw new Error('always');
++  }, 2);
++  assert.equal(value, undefined);
++  assert.equal(calls, 2);
++});

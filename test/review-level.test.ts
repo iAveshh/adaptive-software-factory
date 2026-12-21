@@ -1,8 +1,13 @@
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { AI_OFF, freshFixture } from './helpers/fresh-fixture.js';
 import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js';
 import { commandsFingerprint } from '../src/ci/sign-in.js';
 import { reviewerCommand } from '../src/cli/harness-args.js';
-import { aiReviewProblems } from '../src/cli/stage.js';
+import { aiReviewProblems, tierLevelWarnings } from '../src/cli/stage.js';
 import { depthOf, levelModel, levelsInUse, reviewLevel, secondLookLevel, tierLevelInUse, SECOND_LOOK_BUDGET_USD } from '../src/review/level.js';
 
 const cfg = (aiReview: Record<string, unknown> = {}, agent: Record<string, unknown> = { harness: 'claude-code', auth: 'anthropic-key' }): FactoryConfig => factoryConfigSchema.parse({
@@ -145,5 +150,46 @@ describe('the level of a change by its risk tier (C1)', () => {
   it('validate-config: depth thorough with levelByTier is the old name', () => {
     expect(aiReviewProblems(cfg({ depth: 'thorough', levelByTier: { high: 'max' } }))).toContain('aiReview.depth: thorough is the old name of level max; remove depth and set aiReview.level: max');
     expect(aiReviewProblems(cfg(BY))).toEqual([]);
+  });
+});
+
+const mk = (o: { aiReview?: Record<string, unknown>; tiers?: Record<string, unknown> }): FactoryConfig => factoryConfigSchema.parse({
+  client: 'c', agents: [{ harness: 'claude-code', auth: 'anthropic-key' }], stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' },
+  deploy: { adapter: 'command', command: 'echo', environment: 'staging' }, aiReview: { enabled: true, ...o.aiReview }, tiers: o.tiers,
+});
+
+describe('validate-config: levelByTier.low that can never apply', () => {
+  it('warns when levelByTier.low is set, the default is medium and the only low rule has paths', () => {
+    const w = tierLevelWarnings(mk({ aiReview: { levelByTier: { low: 'low' } }, tiers: { rules: [{ tier: 'low', paths: ['docs/**'] }] } }));
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('a change normally cannot get the low tier');
+    expect(w[0]).toContain('later only raised');
+    expect(w[0]).toContain('a path rule for low counts only if a pull request already exists then');
+    expect(w[0]).not.toContain('never');
+  });
+  it('says nothing when tiers.default is low', () => {
+    expect(tierLevelWarnings(mk({ aiReview: { levelByTier: { low: 'low' } }, tiers: { default: 'low' } }))).toEqual([]);
+  });
+  it('says nothing when a low rule has a label (also with paths)', () => {
+    for (const rule of [{ tier: 'low', labels: ['docs'] }, { tier: 'low', paths: ['x'], labels: ['docs'] }]) {
+      expect(tierLevelWarnings(mk({ aiReview: { levelByTier: { low: 'low' } }, tiers: { rules: [rule] } }))).toEqual([]);
+    }
+  });
+  it('says nothing without levelByTier.low', () => {
+    for (const ai of [{ levelByTier: { high: 'max' } }, { levelByTier: {} }, {}]) expect(tierLevelWarnings(mk({ aiReview: ai })), JSON.stringify(ai)).toEqual([]);
+  });
+  it('is never an error: validate-config prints it on stderr and exits 0', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'factory-lvl-'));
+    try {
+      freshFixture(dir);
+      const f = join(dir, 'factory.yaml');
+      let y = readFileSync(f, 'utf8').replace(AI_OFF, 'aiReview:\n  enabled: true\n  levelByTier:\n    low: low\n');
+      y = y.replace('tiers:\n  rules:\n', 'tiers:\n  rules:\n    - tier: low\n      paths:\n        - "docs/**"\n');
+      writeFileSync(f, y);
+      const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), resolve('src/cli.ts'), 'validate-config'], { cwd: dir, encoding: 'utf8', input: '' });
+      expect(r.status).toBe(0);
+      expect(r.stdout.trim()).toBe('ok');
+      expect(r.stderr).toContain('warning: aiReview.levelByTier.low is set');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

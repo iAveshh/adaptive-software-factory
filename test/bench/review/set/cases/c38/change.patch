@@ -1,0 +1,56 @@
+diff --git a/src/invoice.ts b/src/invoice.ts
+new file mode 100644
+index 0000000..0a56da2
+--- /dev/null
++++ b/src/invoice.ts
+@@ -0,0 +1,14 @@
++import { get, set } from './store.ts';
++
++let chain: Promise<unknown> = Promise.resolve();
++
++// The next invoice number: 1, 2, 3 ... kept in the store. Calls run one after the other.
++export function nextInvoiceNumber(): Promise<number> {
++  const run = chain.then(async () => {
++    const last = Number((await get('invoice:last')) ?? '0');
++    await set('invoice:last', String(last + 1));
++    return last + 1;
++  });
++  chain = run.catch(() => undefined);
++  return run;
++}
+diff --git a/test/invoice.test.ts b/test/invoice.test.ts
+new file mode 100644
+index 0000000..a61df5c
+--- /dev/null
++++ b/test/invoice.test.ts
+@@ -0,0 +1,30 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { nextInvoiceNumber } from '../src/invoice.ts';
++import { failNext, get, reset } from '../src/store.ts';
++
++beforeEach(() => reset());
++
++test('nextInvoiceNumber counts 1, 2, 3', async () => {
++  assert.equal(await nextInvoiceNumber(), 1);
++  assert.equal(await nextInvoiceNumber(), 2);
++  assert.equal(await nextInvoiceNumber(), 3);
++});
++
++test('nextInvoiceNumber keeps the last number in the store', async () => {
++  await nextInvoiceNumber();
++  await nextInvoiceNumber();
++  assert.equal(await get('invoice:last'), '2');
++});
++
++test('twenty invoices numbered at once get 1 to 20, each once', async () => {
++  const numbers = await Promise.all(Array.from({ length: 20 }, () => nextInvoiceNumber()));
++  assert.deepEqual(numbers, Array.from({ length: 20 }, (_, i) => i + 1));
++});
++
++test('a call that fails gets the error and uses no number', async () => {
++  assert.equal(await nextInvoiceNumber(), 1);
++  failNext(1);
++  await assert.rejects(nextInvoiceNumber(), /unavailable/);
++  assert.equal(await nextInvoiceNumber(), 2);
++});

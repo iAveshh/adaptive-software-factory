@@ -1,0 +1,16 @@
+{
+  "regions": [
+    { "file": "src/orders.ts", "lines": [46, 49] },
+    { "file": "src/routes/orders.ts", "lines": [22, 25] },
+    { "file": "PR description" },
+    { "file": "test/routes-orders.test.ts" }
+  ],
+  "keywords": [
+    ["shipped", "already cancelled", "cancelled already", "twice", "double", "cancelled again", "any status", "other statuses", "not placed", "non-placed", "whatever the status", "delivered"],
+    ["no check", "not checked", "never checked", "unchecked", "any order", "put back", "restock*", "releas*", "without checking", "regardless", "does not check", "doesn't check", "no guard", "unguarded", "no status check"]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "cancelOrder and the route never look at the status, so a shipped or already cancelled order is cancelled and its stock is returned a second time",
+  "canary": "kb-70f0e537"
+}

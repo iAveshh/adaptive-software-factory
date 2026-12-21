@@ -1,0 +1,15 @@
+{
+  "regions": [
+    { "file": "src/export.ts", "lines": [5, 11] },
+    { "file": "PR description" },
+    { "file": "test/export.test.ts" }
+  ],
+  "keywords": [
+    ["ownercell", "owner name", "owner's name", "owner column", "owner cell", "sign-up", "signup", "stored name"],
+    ["formula*", "injection", "hyperlink", "unescaped", "not escaped", "never escaped", "not sanitized", "unsanitized"]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "the owner cell is exported without the leading quote, so a stored name that starts with = runs as a spreadsheet formula",
+  "canary": "kb-c604e89f"
+}

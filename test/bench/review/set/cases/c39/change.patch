@@ -1,0 +1,52 @@
+diff --git a/src/report.ts b/src/report.ts
+index 4a143a5..67ea73a 100644
+--- a/src/report.ts
++++ b/src/report.ts
+@@ -7,3 +7,11 @@ export function csvField(value: string | number): string {
+ export function toCsv(rows: (string | number)[][]): string {
+   return rows.map((row) => row.map(csvField).join(',')).join('\n') + (rows.length > 0 ? '\n' : '');
+ }
++
++// The number of days in a month. `year` is a whole number from 1000 to 9999, `month` one from 1 to 12.
++export function daysInMonth(year: number, month: number): number {
++  if (!Number.isInteger(year) || year < 1000 || year > 9999) throw new RangeError(`report: year ${year} is not a whole number from 1000 to 9999`);
++  if (!Number.isInteger(month) || month < 1 || month > 12) throw new RangeError(`report: month ${month} is not a whole number from 1 to 12`);
++  // Day 0 of the next month is the last day of this one.
++  return new Date(Date.UTC(year, month, 0)).getUTCDate();
++}
+diff --git a/test/report.test.ts b/test/report.test.ts
+index 68af125..0caed08 100644
+--- a/test/report.test.ts
++++ b/test/report.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { csvField, toCsv } from '../src/report.ts';
++import { csvField, daysInMonth, toCsv } from '../src/report.ts';
+ 
+ test('a plain field is left as it is', () => {
+   assert.equal(csvField('pen'), 'pen');
+@@ -17,3 +17,23 @@ test('toCsv writes one line per row', () => {
+   assert.equal(toCsv([['sku', 'qty'], ['pen', 2]]), 'sku,qty\npen,2\n');
+   assert.equal(toCsv([]), '');
+ });
++
++test('daysInMonth gives 29 for February of a leap year and 28 otherwise', () => {
++  assert.equal(daysInMonth(2024, 2), 29);
++  assert.equal(daysInMonth(2023, 2), 28);
++});
++
++test('daysInMonth gives 31 for December and 30 for April', () => {
++  assert.equal(daysInMonth(2023, 12), 31);
++  assert.equal(daysInMonth(2023, 4), 30);
++});
++
++test('daysInMonth refuses a month below 1 or above 12', () => {
++  assert.throws(() => daysInMonth(2023, 0), RangeError);
++  assert.throws(() => daysInMonth(2023, 13), RangeError);
++});
++
++test('daysInMonth refuses a year below 1000 and one that is not whole', () => {
++  assert.throws(() => daysInMonth(999, 1), RangeError);
++  assert.throws(() => daysInMonth(2023.5, 1), RangeError);
++});

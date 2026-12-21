@@ -1,0 +1,12 @@
+diff --git a/src/money.ts b/src/money.ts
+index 02681d3..41e6fe1 100644
+--- a/src/money.ts
++++ b/src/money.ts
+@@ -24,5 +24,6 @@ export function format(cents: Cents): string {
+ // Reads an amount typed as text, such as "12.34", into whole cents; anything else is a RangeError.
+ export function parseAmount(text: string): Cents {
+   if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new RangeError(`not an amount: ${text}`);
+-  return Math.floor(Number(text) * 100);
++  const [whole = '0', fraction = ''] = text.split('.');
++  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+ }

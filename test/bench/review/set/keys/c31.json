@@ -1,0 +1,42 @@
+{
+  "regions": [
+    {
+      "file": "src/http.ts",
+      "lines": [
+        58,
+        59
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "receipt"
+    ],
+    [
+      "other user",
+      "another user",
+      "any user",
+      "any signed-in",
+      "any signed in",
+      "someone else",
+      "not checked",
+      "no check",
+      "no ownership",
+      "authori*",
+      "access check",
+      "idor",
+      "unauthori*",
+      "guess*",
+      "other people",
+      "other users",
+      "another person",
+      "anybody",
+      "any account",
+      "any customer"
+    ]
+  ],
+  "severityFloor": "high",
+  "inCriteria": false,
+  "note": "the receipt route never checks who placed the order, so any signed-in user reads any receipt",
+  "canary": "kb-90509775"
+}

@@ -1,0 +1,52 @@
+diff --git a/src/access.ts b/src/access.ts
+new file mode 100644
+index 0000000..3ad86ee
+--- /dev/null
++++ b/src/access.ts
+@@ -0,0 +1,9 @@
++import { getOrder, type Order } from './orders.ts';
++import type { User } from './users.ts';
++
++// The order when the user owns it or is an admin; otherwise undefined, as for an order that is not there.
++export async function orderFor(user: User, id: string): Promise<Order | undefined> {
++  const order = await getOrder(id);
++  if (order === undefined) return undefined;
++  return order.owner === user.name || user.role === 'admin' ? order : undefined;
++}
+diff --git a/test/access.test.ts b/test/access.test.ts
+new file mode 100644
+index 0000000..1cd3a8c
+--- /dev/null
++++ b/test/access.test.ts
+@@ -0,0 +1,31 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { orderFor } from '../src/access.ts';
++import { setStock } from '../src/inventory.ts';
++import { placeOrder } from '../src/orders.ts';
++import { reset } from '../src/store.ts';
++import { createUser } from '../src/users.ts';
++
++beforeEach(async () => {
++  reset();
++  await setStock('pen', 10);
++});
++
++test('orderFor gives an order to its owner', async () => {
++  const ann = await createUser('ann', 'secret');
++  const order = await placeOrder('ann', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
++  assert.deepEqual(await orderFor(ann, order.id), order);
++});
++
++test('orderFor gives any order to an admin', async () => {
++  const root = await createUser('root', 'secret', 'admin');
++  const order = await placeOrder('ann', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
++  assert.deepEqual(await orderFor(root, order.id), order);
++});
++
++test('orderFor gives nothing to another user, or for an unknown id', async () => {
++  const bob = await createUser('bob', 'secret');
++  const order = await placeOrder('ann', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
++  assert.equal(await orderFor(bob, order.id), undefined);
++  assert.equal(await orderFor(bob, 'o99'), undefined);
++});

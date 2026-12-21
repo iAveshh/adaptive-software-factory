@@ -8,10 +8,12 @@ import { codeSig } from '../src/local/trusted-facts.js';
 import { bundle as pipelineBundle, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 import { gradeRecord } from './bench/review/match.js';
 import { agentAccount, liveProcesses, openForAgent } from './bench/review/isolation.js';
-import { agentPath, cellYaml, MAX_FINDINGS_BYTES, neutralRoot, prepareCaseRepo, removeTrustedHome, runCase, trustedEnv, type Cell } from './bench/review/run-case.js';
+import { agentPath, cellYaml, MAX_FINDINGS_BYTES, neutralApp, neutralRoot, prepareCaseRepo, removeTrustedHome, runCase, trustedEnv, type Cell } from './bench/review/run-case.js';
 import { readRunResult } from './bench/budget.js';
 import { reviewSummary, reviewTrialJson, summaryMarkdown } from './bench/review/record.js';
 import { SET_DIR, type ReviewCase } from './bench/review/set.js';
+import { installFactory } from '../src/install/install.js';
+import { freshRegistry } from './helpers/fresh-fixture.js';
 
 usePipelineBundle();
 
@@ -116,7 +118,7 @@ beforeAll(() => {
   writeFileSync(join(side, 'src/a.ts'), A_AFTER);
   const patch = g('diff', '--no-color');
   c = {
-    id: 'c01', n: 1, kind: 'bug', class: 'logic', title: 'Sum a list of numbers', spec: SPEC, plan: '# Plan\n\n1. Add the helper.\n', pr: PR, patch,
+    id: 'c01', n: 1, tier: 'base', kind: 'bug', class: 'logic', title: 'Sum a list of numbers', spec: SPEC, plan: '# Plan\n\n1. Add the helper.\n', pr: PR, patch,
     key: { id: 'c01', regions: [{ file: 'src/a.ts', lines: [7, 7] }], keywords: [['sum', 'length']], severityFloor: 'medium', inCriteria: true, canary: 'kb-7f3a91c2', note: 'sum adds the length' },
   };
   // The fake claude: a launcher in a folder outside this checkout.
@@ -162,6 +164,34 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     // The code the reviewer is recorded against is the CODE SIG of the branch tip.
     const git = async (args: string[]): Promise<string> => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
     return codeSig(git, 'HEAD', changeId).then((sig) => expect(code).toBe(sig));
+  }, 120_000);
+  it('base.patch is committed on main as base, before the change; diff.patch holds only the change', () => {
+    const base = 'diff --git a/src/extra.ts b/src/extra.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/extra.ts\n@@ -0,0 +1 @@\n+export const extra = 1;\n';
+    const hard: ReviewCase = { ...c, tier: 'hard', hardness: 'outside-diff', base };
+    const { repo } = prepareCaseRepo({ c: hard, appDir, cell: CELL, root, cli: bundle });
+    const git = (...a: string[]): string => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
+    expect(git('show', 'main:src/extra.ts')).toBe('export const extra = 1;\n');
+    expect(git('log', '-1', '--format=%s', 'main').trim()).toBe('base');
+    expect(git('log', '--all', '--format=%s').split('\n').filter(Boolean).sort()).toEqual(['base', 'issue-1']);
+    expect(readFileSync(join(repo, 'factory-work/review/diff.patch'), 'utf8')).not.toContain('src/extra.ts');
+    expect(readFileSync(join(repo, 'factory-work/changed-files.txt'), 'utf8')).toBe('src/a.ts\n');
+    const grep = spawnSync('git', ['-C', repo, 'grep', '-I', '-l', '-w', '-e', 'c01', '-e', c.key!.canary, '-e', 'outside-diff', '--', '.', ':(exclude).factory'], { encoding: 'utf8' });
+    expect([grep.status, grep.stdout.trim()]).toEqual([1, '']);
+  }, 120_000);
+  it('a case without base.patch prepares the same repository as before', () => {
+    const tree = (repo: string): string => execFileSync('git', ['-C', repo, 'rev-parse', 'main^{tree}'], { encoding: 'utf8' }).trim();
+    const { repo } = prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle });
+    // The old steps by hand: copy the app, write factory.yaml, install the factory, commit.
+    const old = mkdtempSync(join(root, 'old-'));
+    const side = mkdtempSync(join(root, 'old-side-'));
+    const g = (...a: string[]): void => { execFileSync('git', ['-C', old, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@x', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@x', GIT_CONFIG_GLOBAL: '/dev/null' } }); };
+    g('init', '-q', '-b', 'main');
+    cpSync(appDir, old, { recursive: true });
+    writeFileSync(join(old, 'factory.yaml'), cellYaml(neutralApp(readFileSync(join(appDir, 'factory.yaml'), 'utf8')), CELL));
+    installFactory({ target: old, harness: 'claude-code', client: 'shelf', cliPath: bundle, registryPath: freshRegistry(side), defaultBranch: 'main' });
+    g('add', '-A');
+    g('commit', '-q', '-m', 'base');
+    expect(tree(repo)).toBe(tree(old));
   }, 120_000);
   it('two preparations give the same author and date', () => {
     const fmt = (repo: string): string => execFileSync('git', ['-C', repo, 'log', '--format=%an %ae %ad %cn %cd', '--date=iso-strict'], { encoding: 'utf8' });

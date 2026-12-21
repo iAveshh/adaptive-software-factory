@@ -1,0 +1,26 @@
+diff --git a/src/inventory.ts b/src/inventory.ts
+index 517205f..1f14c36 100644
+--- a/src/inventory.ts
++++ b/src/inventory.ts
+@@ -1,11 +1,18 @@
+-import { withRetry } from './retry.ts';
+ import { get, set } from './store.ts';
+ 
+ const key = (sku: string): string => `stock:${sku}`;
+ 
+ export async function stockOf(sku: string): Promise<number> {
+-  const v = await withRetry(() => get(key(sku)), 3);
+-  return v === undefined ? 0 : Number(v);
++  let last: unknown;
++  for (let attempt = 0; attempt < 3; attempt++) {
++    try {
++      const v = await get(key(sku));
++      return v === undefined ? 0 : Number(v);
++    } catch (e) {
++      last = e;
++    }
++  }
++  throw last;
+ }
+ 
+ export async function setStock(sku: string, qty: number): Promise<void> {

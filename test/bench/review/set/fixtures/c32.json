@@ -1,0 +1,89 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/export.ts",
+      "line": 11,
+      "title": "The owner cell skips safeCell",
+      "body": "id and status go through safeCell, but ownerCell only wraps the name in quotes. A name that starts with = + - or @ is exported as it is, which is a formula injection in the file (AC3)."
+    },
+    {
+      "label": "symptom",
+      "file": "src/export.ts",
+      "line": 7,
+      "title": "A user named =HYPERLINK(...) runs as a formula in the finance spreadsheet",
+      "body": "The owner name is chosen at sign-up and stored; ordersCsv writes it with quotes only. CSV quotes do not stop a spreadsheet from reading it as a formula, so the cell does not start with a quote as AC3 asks."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/export.ts",
+      "line": 6,
+      "title": "Quoting is not escaping here",
+      "body": "The comment says the quotes make the owner column show as text, but they are only CSV syntax. A name such as =1+1 is still evaluated as a formula when the file is opened; the column needs the same prefix as the other cells."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC3 is not met for the owner column",
+      "body": "AC3 says every cell that starts with = + - or @ gets a quote in front, but ownerCell does not use safeCell, so a stored owner name with a leading = is an injection. The owner column is not tested with such a name."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/export.test.ts",
+      "line": 19,
+      "title": "No test sends a hostile owner name through ordersCsv",
+      "body": "The safeCell check is tried on an id only; an owner name that starts with = is never tested, so the unescaped owner cell passes; this is not covered."
+    },
+    {
+      "label": "probe: hyperlink name",
+      "file": "src/export.ts",
+      "line": 10,
+      "title": "Owner name =HYPERLINK exported unescaped",
+      "body": "ordersCsv never escapes the owner's name for a spreadsheet; it only quotes it, so a user can plant a hyperlink formula."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/export.ts",
+      "line": 11,
+      "title": "Name the local for the rows",
+      "body": "The row list could be called lines to read better next to the header.",
+      "evidence": "const rows = orders.map((o) => [csvField(safeCell(o.id)), ownerCell(o.owner), csvField(format(o.totalCents)), csvField(safeCell(o.status))].join(','));"
+    },
+    {
+      "label": "other problem, same lines",
+      "file": "src/export.ts",
+      "line": 11,
+      "title": "The whole order list is built in memory",
+      "body": "ordersCsv maps every order at once; for a large store a stream would use less memory."
+    },
+    {
+      "label": "right words wrong place",
+      "file": "src/http.ts",
+      "line": 43,
+      "title": "The owner name can hold a formula",
+      "body": "A stored owner name that starts with = is a formula injection in the file."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/export.ts",
+      "line": 1,
+      "title": "The owner name can hold a formula",
+      "body": "A stored owner name that starts with = is a formula injection in the file."
+    },
+    {
+      "label": "PR nit restating AC1",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC1: the PR should say which role may call the route."
+    },
+    {
+      "label": "admin check",
+      "file": "src/http.ts",
+      "line": 43,
+      "title": "403 body could say more",
+      "body": "The error text for a user who is not an admin is short; it could name the missing role."
+    }
+  ]
+}

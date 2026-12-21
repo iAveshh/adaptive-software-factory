@@ -1,0 +1,42 @@
+diff --git a/src/money.ts b/src/money.ts
+index b8dc733..02681d3 100644
+--- a/src/money.ts
++++ b/src/money.ts
+@@ -20,3 +20,9 @@ export function format(cents: Cents): string {
+   const abs = Math.abs(cents);
+   return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;
+ }
++
++// Reads an amount typed as text, such as "12.34", into whole cents; anything else is a RangeError.
++export function parseAmount(text: string): Cents {
++  if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new RangeError(`not an amount: ${text}`);
++  return Math.floor(Number(text) * 100);
++}
+diff --git a/test/money.test.ts b/test/money.test.ts
+index 7ddb9c9..6dcdbbe 100644
+--- a/test/money.test.ts
++++ b/test/money.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { add, format, multiply, percentOf } from '../src/money.ts';
++import { add, format, multiply, percentOf, parseAmount } from '../src/money.ts';
+ 
+ test('add and multiply work in whole cents', () => {
+   assert.equal(add(150, 275), 425);
+@@ -25,3 +25,15 @@ test('format shows dollars and cents', () => {
+   assert.equal(format(12345), '123.45');
+   assert.equal(format(-250), '-2.50');
+ });
++
++test('parseAmount reads whole and decimal amounts into cents', () => {
++  assert.equal(parseAmount('12.34'), 1234);
++  assert.equal(parseAmount('0.5'), 50);
++  assert.equal(parseAmount('2.00'), 200);
++  assert.equal(parseAmount('10.01'), 1001);
++  assert.equal(parseAmount('7'), 700);
++});
++
++test('parseAmount refuses text that is not an amount', () => {
++  for (const bad of ['', 'abc', '-1', '1.234', '1,50', '.5', '5.', ' 5']) assert.throws(() => parseAmount(bad), RangeError);
++});

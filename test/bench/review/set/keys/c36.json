@@ -1,0 +1,15 @@
+{
+  "regions": [
+    { "file": "src/money.ts", "lines": [27, 27] },
+    { "file": "PR description" },
+    { "file": "test/money.test.ts" }
+  ],
+  "keywords": [
+    ["float*", "binary", "precision", "19.99", "1.15", "inexact", "representation", "0.29", "double"],
+    ["cent*", "wrong amount", "one cent", "round*", "short", "off by"]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "parseAmount multiplies a decimal number by 100 and floors it, so amounts such as 19.99 lose one cent",
+  "canary": "kb-d0f12fd2"
+}

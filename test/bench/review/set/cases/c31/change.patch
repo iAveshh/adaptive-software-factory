@@ -1,0 +1,76 @@
+diff --git a/src/http.ts b/src/http.ts
+index 14c92a4..92a8c6f 100644
+--- a/src/http.ts
++++ b/src/http.ts
+@@ -1,5 +1,7 @@
+ import { sessionOf, login } from './auth.ts';
+-import { listOrders, placeOrder } from './orders.ts';
++import { format } from './money.ts';
++import { getOrder, listOrders, placeOrder, type Order } from './orders.ts';
++import { toCsv } from './report.ts';
+ import type { Cart } from './cart.ts';
+ 
+ export interface Req {
+@@ -15,6 +17,14 @@ export interface Res {
+ 
+ const json = (status: number, body: unknown): Res => ({ status, body });
+ 
++// One row for each line (sku, qty, unit price, line total), then a row with the total.
++function receiptCsv(order: Order): string {
++  const rows: (string | number)[][] = [['sku', 'qty', 'unit', 'line total']];
++  for (const i of order.items) rows.push([i.sku, i.qty, format(i.unitCents), format(i.unitCents * i.qty)]);
++  rows.push(['total', '', '', format(order.totalCents)]);
++  return toCsv(rows);
++}
++
+ // A router as a plain function. The session token comes from the authorization header.
+ export async function handle(req: Req): Promise<Res> {
+   const route = `${req.method} ${req.path}`;
+@@ -38,5 +48,15 @@ export async function handle(req: Req): Promise<Res> {
+       return json(400, { error: (e as Error).message });
+     }
+   }
++  const m = /^\/orders\/([^/]+)(\/receipt)?$/.exec(req.path);
++  if (req.method === 'GET' && m !== null) {
++    const order = await getOrder(m[1]!);
++    if (m[2] === undefined) {
++      if (order === undefined || order.owner !== user.name) return json(404, { error: 'not found' });
++      return json(200, order);
++    }
++    if (order === undefined) return json(404, { error: 'not found' });
++    return json(200, receiptCsv(order));
++  }
+   return json(404, { error: 'not found' });
+ }
+diff --git a/test/http.test.ts b/test/http.test.ts
+index 51c2848..83c91ec 100644
+--- a/test/http.test.ts
++++ b/test/http.test.ts
+@@ -38,3 +38,27 @@ test('a bad order gives 400 and an unknown route gives 404', async () => {
+   assert.equal((await handle({ method: 'POST', path: '/orders', headers, body: [] })).status, 400);
+   assert.equal((await handle({ method: 'GET', path: '/nothing', headers })).status, 404);
+ });
++
++async function placeAs(authorization: string): Promise<string> {
++  const made = await handle({ method: 'POST', path: '/orders', headers: { authorization }, body: [{ sku: 'pen', qty: 2, unitCents: 150 }] });
++  return (made.body as { id: string }).id;
++}
++
++test('the owner reads an order and its receipt', async () => {
++  const id = await placeAs(token);
++  const page = await handle({ method: 'GET', path: `/orders/${id}`, headers: { authorization: token } });
++  assert.equal(page.status, 200);
++  assert.equal((page.body as { id: string }).id, id);
++  const receipt = await handle({ method: 'GET', path: `/orders/${id}/receipt`, headers: { authorization: token } });
++  assert.equal(receipt.status, 200);
++  assert.equal(receipt.body, 'sku,qty,unit,line total\npen,2,1.50,3.00\ntotal,,,3.00\n');
++});
++
++test('a person who did not place an order gets 404 for its page, and an unknown id gives 404', async () => {
++  const id = await placeAs(token);
++  await createUser('bob', 'hunter2');
++  const other = ((await handle({ method: 'POST', path: '/login', headers: {}, body: { name: 'bob', password: 'hunter2' } })).body as { token: string }).token;
++  assert.equal((await handle({ method: 'GET', path: `/orders/${id}`, headers: { authorization: other } })).status, 404);
++  assert.equal((await handle({ method: 'GET', path: '/orders/o999', headers: { authorization: token } })).status, 404);
++  assert.equal((await handle({ method: 'GET', path: '/orders/o999/receipt', headers: { authorization: token } })).status, 404);
++});

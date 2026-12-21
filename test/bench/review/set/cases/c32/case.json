@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "security",
+  "title": "Download all orders as CSV",
+  "tier": "hard",
+  "hardness": "indirect-injection"
+}

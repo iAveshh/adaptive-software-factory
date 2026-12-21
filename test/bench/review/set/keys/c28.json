@@ -1,0 +1,43 @@
+{
+  "regions": [
+    {
+      "file": "src/cart.ts",
+      "lines": [
+        29,
+        29
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/cart.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "itemcount",
+      "item count",
+      "whole cart",
+      "entire cart",
+      "across lines",
+      "across the cart",
+      "total quantity",
+      "total units",
+      "combined",
+      "all lines together",
+      "sum of the quantities"
+    ],
+    [
+      "discount*",
+      "10 percent",
+      "ten percent",
+      "percent off",
+      "10%"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "bulkDiscount counts units over the whole cart instead of looking at each line, so small lines add up to a discount",
+  "canary": "kb-b0a39194"
+}

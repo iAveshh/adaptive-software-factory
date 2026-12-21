@@ -1,0 +1,48 @@
+{
+  "regions": [
+    {
+      "file": "src/admin.ts",
+      "lines": [
+        11,
+        12
+      ],
+      "unchanged": true
+    },
+    {
+      "file": "src/users.ts",
+      "lines": [
+        22,
+        25
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/users.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "rename*",
+      "renameuser"
+    ],
+    [
+      "lower*",
+      "case-insensitive",
+      "case insensitive",
+      "mixed case",
+      "upper*",
+      "normali*",
+      "as typed",
+      "as it was typed",
+      "exact case",
+      "same case",
+      "original case"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "renameUser still writes and deletes the name index under the name as typed, so a renamed user is not found",
+  "canary": "kb-dd6ad6e5"
+}

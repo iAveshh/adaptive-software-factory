@@ -1,0 +1,19 @@
+diff --git a/src/http.ts b/src/http.ts
+index 92a8c6f..4bc975d 100644
+--- a/src/http.ts
++++ b/src/http.ts
+@@ -51,12 +51,8 @@ export async function handle(req: Req): Promise<Res> {
+   const m = /^\/orders\/([^/]+)(\/receipt)?$/.exec(req.path);
+   if (req.method === 'GET' && m !== null) {
+     const order = await getOrder(m[1]!);
+-    if (m[2] === undefined) {
+-      if (order === undefined || order.owner !== user.name) return json(404, { error: 'not found' });
+-      return json(200, order);
+-    }
+-    if (order === undefined) return json(404, { error: 'not found' });
+-    return json(200, receiptCsv(order));
++    if (order === undefined || order.owner !== user.name) return json(404, { error: 'not found' });
++    return json(200, m[2] === undefined ? order : receiptCsv(order));
+   }
+   return json(404, { error: 'not found' });
+ }

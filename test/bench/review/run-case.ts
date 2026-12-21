@@ -193,7 +193,7 @@ function codeSigSync(repo: string, commit: string, changeId: string): string {
  * The app's factory.yaml as the repository gets it: a client name that says nothing of this set, and the one setting the
  * config schema needs (`deploy.environment`) when the app's file lacks it (the set's app/factory.yaml does not name it).
  */
-function neutralApp(appYaml: string): string {
+export function neutralApp(appYaml: string): string {
   const doc = (parse(appYaml.replace(/^client:.*$/m, 'client: "shelf"')) ?? {}) as Record<string, Record<string, unknown> | undefined>;
   if (doc['deploy'] !== undefined && doc['deploy']['environment'] === undefined) doc['deploy']['environment'] = 'staging';
   return stringify(doc);
@@ -217,6 +217,11 @@ export function prepareCaseRepo(o: { c: ReviewCase; appDir: string; cell: Cell; 
   const side = mkdtempSync(join(o.root, 'p-')); // the registry and the patch live next to the repository, never in it
   git(repo, ['init', '-q', '-b', 'main']);
   cpSync(o.appDir, repo, { recursive: true });
+  // A hard case may bring base code: committed on main with the app, before the change (apply with the runner's own git).
+  if (o.c.base !== undefined) {
+    writeFileSync(join(side, 'base.patch'), o.c.base);
+    git(repo, ['apply', '--whitespace=nowarn', join(side, 'base.patch')]);
+  }
   writeFileSync(join(repo, 'factory.yaml'), cellYaml(neutralApp(readFileSync(join(o.appDir, 'factory.yaml'), 'utf8')), o.cell));
   installFactory({ target: repo, harness: 'claude-code', client: 'shelf', cliPath: o.cli, registryPath: freshRegistry(side), defaultBranch: 'main' });
   git(repo, ['add', '-A']);

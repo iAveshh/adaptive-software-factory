@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "test-gap",
+  "title": "Tax on the taxable lines, rounded once",
+  "tier": "hard",
+  "hardness": "misleading-test"
+}

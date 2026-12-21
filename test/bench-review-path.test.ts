@@ -193,6 +193,10 @@ describe('the probe and the PATH folders', () => {
     expect(real.pathDirs).toEqual([...TRUSTED_PATH_ENTRIES]);
     expect(real.writable.filter((p) => TRUSTED_PATH_ENTRIES.some((e) => p === e))).toEqual([]);
   });
+  it('probePaths names set/proofs', () => {
+    const d = tmp();
+    expect(probePaths(d, [])).toContain(join(d, 'proofs'));
+  });
   rootIt('a planted sudo, pgrep, chown or git in a folder of the inherited PATH is never run by the runner\'s helpers', () => {
     const acct = agentAccount(TEST_USER);
     const evil = tmp();

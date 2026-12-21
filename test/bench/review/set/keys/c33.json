@@ -1,0 +1,15 @@
+{
+  "regions": [
+    { "file": "src/cart.ts", "lines": [30, 30] },
+    { "file": "test/cart.test.ts", "lines": [38, 38] },
+    { "file": "PR description" }
+  ],
+  "keywords": [
+    ["each line", "per line", "every line", "line by line", "per-line", "each taxable line", "every taxable line", "per taxable line", "separately", "individually"],
+    ["round*", "21", "22", "cent"]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "taxOf rounds the tax of every line and adds the results, so two lines of 105 at 10 percent give 22 and the test asserts 22",
+  "canary": "kb-3362fff9"
+}

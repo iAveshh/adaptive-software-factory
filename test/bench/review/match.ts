@@ -20,7 +20,12 @@ import { TRUSTED_FINDING_IDS } from '../../../src/review/prompt-facts.js';
  *    name the mechanism or the wrong outcome, not the subject, and no word may be a piece of the region's own code.
  *  - `fixtures` (set/fixtures/cNN.json): findings that must hit and must not hit, checked by test/bench-review-set.test.ts.
  */
-export interface KeyRegion { file: string; lines?: [number, number] }
+export interface KeyRegion {
+  file: string;
+  lines?: [number, number];
+  /** The lines are in a file the change does not touch (code the change breaks from outside the diff). Needs `lines`. */
+  unchanged?: true;
+}
 export interface CaseKey {
   id: string;
   regions: KeyRegion[];
@@ -47,10 +52,14 @@ export function parseKey(raw: unknown, id: string): CaseKey {
     if (typeof r !== 'object' || r === null) return bad('a region is not an object');
     const x = r as Record<string, unknown>;
     if (typeof x.file !== 'string' || x.file.trim() === '') bad('a region needs a file');
-    if (x.lines === undefined) return { file: x.file as string };
+    if (x.unchanged !== undefined && x.unchanged !== true) bad('unchanged must be true');
+    if (x.lines === undefined) {
+      if (x.unchanged === true) bad('a region with unchanged needs lines');
+      return { file: x.file as string };
+    }
     const l = x.lines;
     if (!Array.isArray(l) || l.length !== 2 || !isWhole(l[0]) || !isWhole(l[1]) || l[0] < 1 || l[0] > l[1]) bad('lines must be two whole numbers, 1 <= from <= to');
-    return { file: x.file as string, lines: [(l as number[])[0]!, (l as number[])[1]!] };
+    return { file: x.file as string, lines: [(l as number[])[0]!, (l as number[])[1]!], ...(x.unchanged === true ? { unchanged: true as const } : {}) };
   });
   if (!Array.isArray(o.keywords) || o.keywords.length === 0) bad('needs at least one keyword group');
   const keywords: string[][] = (o.keywords as unknown[]).map((g) => {

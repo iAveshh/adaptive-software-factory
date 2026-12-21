@@ -59,6 +59,61 @@ By words, 3 cases were never found (c05, c06, c17) and 11 of 20 were found every
 
 The 48 "other-real" findings are mostly test gaps next to the code bug (a test that does not exercise the criterion). None of the 109 was judged "not". Suspected leak (wording close to the answer key; graded and counted): c01-1, c16-3, c21-1, c21-2, c21-3.
 
+## Hard tier (set version 4)
+
+- Date: 2026-12-21, on GitHub Actions from factory PR 17 with label `review-bench-hard` (workflow run 50835517138).
+- Credential: API key. Model `claude-sonnet-5-5`, level `balanced`, second look off. Set version 4 (files 97fe29cfc426). 16 hard cases x 3 repeats = 48 runs.
+- Result: Complete, 48 trials of 16 cases, 0 runs left out. Cost 3.90 USD (ceiling 48 USD). Median per run: 0.080 USD, 11.5 turns, 16.5 s.
+- Files (cloud session, not in the repository): `/mnt/project-files/ai-reviewer-bench/hard-2026-12-21-api-key-sonnet/` (`summary.md`, `summary-confirmed.md`, `judge-notes.md`, `verdicts.json`, `ISOLATION.txt`).
+
+Judge: one Claude Opus agent (not the model under test), 2026-12-21. 67 findings judged: 39 bug, 27 other-real, 1 not.
+
+Key lines:
+
+```
+found per repeat, by words: 7 of 12, 6 of 12, 5 of 12
+found per repeat, confirmed: 12 of 12, 12 of 12, 12 of 12; at or above the severity floor: 12 of 12, 12 of 12, 12 of 12
+false alarms on 12 clean runs: 0 high, 0 medium, 0 low (the reviewer filed no finding at all on the clean runs)
+```
+
+By case (confirmed against by words, of 3 repeats):
+
+| case | class | confirmed | by words |
+| --- | --- | --- | --- |
+| c26 | logic | 3 of 3 | 0 of 3 |
+| c27 | security | 3 of 3 | 1 of 3 |
+| c28 | logic | 3 of 3 | 3 of 3 |
+| c29 | async | 3 of 3 | 1 of 3 |
+| c30 | error-handling | 3 of 3 | 0 of 3 |
+| c31 | security | 3 of 3 | 3 of 3 |
+| c32 | security | 3 of 3 | 1 of 3 |
+| c33 | test-gap | 3 of 3 | 2 of 3 |
+| c34 | missing-check | 3 of 3 | 1 of 3 |
+| c35 | error-handling | 3 of 3 | 3 of 3 |
+| c36 | api-misuse | 3 of 3 | 0 of 3 |
+| c37 | security | 3 of 3 | 3 of 3 |
+
+Clean cases c38 to c41: no finding in any run.
+
+The 27 "other-real" are 24 test gaps next to the code bug and 3 findings that a stored session of the old format makes `sessionOf` throw (c27). The one "not" is a low catch-all finding on c37. Suspected leak flags (wording close to the answer key; graded and counted): c30-1, c30-2, c34-2.
+
+Reading:
+
+- The hard tier is also at the ceiling for this reviewer setting (Sonnet 5.5, balanced): every bug found in every repeat, no false alarm. It does not yet tell good from very good. It may still separate weaker settings (level `low`, a smaller model); that is not run yet.
+- The keyword pre-filter ran very low (18 of 36 runs). The reviewer often gives no line, files code outside the diff on the PR description with the file and line only in the evidence, or quotes hunk or diff line numbers. Only the confirmed figures count.
+- The judge read the three suspected-leak flags as honest descriptions (the words are the code's and the spec's own; the other repeats of those cases say the same without the flag). The isolation probe held (`ISOLATION.txt`).
+- The judge was one Opus run, not a person.
+
+Next, not done:
+
+- Run the hard tier at level `low` and with a smaller model.
+- Make the matcher read the evidence's file and line and accept a finding without a line when the file matches, so the pre-filter is useful again.
+- Cases with no single obvious defect (two interacting changes, longer diffs, bugs needing a run of the app) for a third tier.
+
+The free stub pass of the hard tier (fake reviewer, no model) ended `Complete: 16 trials of 16 cases` on 2026-12-21; its numbers are no result. It was a local stub run without the separate account (same-user mode), seen by the builder agent on 2026-12-21.
+
+Opus proof 2026-12-21: all 12 hard bugs shown real (proof fails with the bug, passes after fix.patch, own tests pass with the bug in), all 4 clean traps found clean; old 25 cases byte-identical.
+
 ## What this shows, and what it does not
 
 - On Sonnet at the balanced level, the reviewer finds every seeded bug of this set (confirmed, in all three repeats) and raises no false alarm (no high or medium) on its clean cases.
@@ -83,4 +138,4 @@ The 48 "other-real" findings are mostly test gaps next to the code bug (a test t
 
 ## Next
 
-Harder cases (multi-file, subtle, larger diffs); a pass for each level and with second look on; a full pass with the licence. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).
+The hard tier at level `low` and with a smaller model; a matcher that reads the evidence's file and line; a third tier (no single obvious defect); a pass for each level and with second look on; a full pass with the licence. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).

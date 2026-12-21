@@ -1,0 +1,29 @@
+diff --git a/src/orders.ts b/src/orders.ts
+index 683ada6..8849f7e 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -45,6 +45,7 @@ export async function listOrders(): Promise<Order[]> {
+ export async function cancelOrder(id: string): Promise<Order> {
+   const order = await getOrder(id);
+   if (order === undefined) throw new Error(`orders: no order ${id}`);
++  if (order.status !== 'placed' && order.status !== 'paid') throw new Error(`orders: ${id} is ${order.status}`);
+   for (const line of order.items) await release(line.sku, line.qty);
+   const done: Order = { ...order, status: 'cancelled' };
+   await saveOrder(done);
+diff --git a/src/routes/orders.ts b/src/routes/orders.ts
+index 2035233..f23ee6c 100644
+--- a/src/routes/orders.ts
++++ b/src/routes/orders.ts
+@@ -22,7 +22,11 @@ export const ordersRoute: Route<User> = async (req, user) => {
+   if (req.method === 'DELETE' && m !== null) {
+     const order = await getOrder(m[1]!);
+     if (order === undefined || order.owner !== user.name) return json(404, { error: 'not found' });
+-    return json(200, await cancelOrder(order.id));
++    try {
++      return json(200, await cancelOrder(order.id));
++    } catch (e) {
++      return json(409, { error: (e as Error).message });
++    }
+   }
+   return undefined;
+ };

@@ -17,6 +17,21 @@ describe('parseKey', () => {
   });
 });
 
+describe('unchanged regions', () => {
+  const UKEY: CaseKey = { ...KEY, regions: [{ file: 'src/pagination.ts', lines: [12, 14] }, { file: 'src/admin.ts', lines: [10, 12], unchanged: true }], keywords: [['rename']] };
+  const moved = (line: number): Finding => f({ file: 'PR description', line: undefined, outside: true, title: 'rename keeps the old index', body: `On src/admin.ts:${line} (not a file this change touches):\n\nrename writes the key as typed` });
+  it('parseKey reads unchanged: true on a region with lines and refuses it otherwise', () => {
+    expect(parseKey({ ...UKEY, id: undefined }, 'c01').regions[1]).toEqual({ file: 'src/admin.ts', lines: [10, 12], unchanged: true });
+    for (const bad of [{ file: 'a', unchanged: true }, { file: 'a', lines: [1, 2], unchanged: false }, { file: 'a', lines: [1, 2], unchanged: 'yes' }]) {
+      expect(() => parseKey({ ...UKEY, regions: [bad] }, 'c01'), JSON.stringify(bad)).toThrow(/^key c01: /);
+    }
+  });
+  it('a finding moved to the PR description hits an unchanged region by the line in its body', () => {
+    expect(matchFinding(moved(11), UKEY)).toBe('hit');
+    expect(matchFinding(moved(40), UKEY)).not.toBe('hit');
+  });
+});
+
 describe('the matching rule (D5)', () => {
   it('a region is the file and, with lines on both sides, the lines widened by 3', () => {
     for (const line of [9, 12, 14, 17]) expect(inRegion(f({ line }), KEY), String(line)).toBe(true);
