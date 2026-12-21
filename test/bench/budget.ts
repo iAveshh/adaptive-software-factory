@@ -21,8 +21,12 @@ export function share(ceilingUsd: number, spentUsd: number, runsLeft: number): n
   return Math.floor(each * 100 + 1e-9) / 100;
 }
 
-/** What is read of one agent run's stdout. `seen`: a `result` record was found. `keys`: the names of the keys of the last JSON object of the output (a diagnostic when `seen` is false). */
-export interface RunResult { seen: boolean; cost: number | null; turns: number | null; subtype: string | null; isError: boolean | null; keys: string[] | null }
+/**
+ * What is read of one agent run's stdout. `seen`: a `result` record was found. `keys`: the names of the keys of the last JSON object of the output (a diagnostic when `seen` is false).
+ * `resultCount`: how many `result` records of this run were read (a run can print more than one); `foreignResults`: how many more
+ * had a `session_id` other than the init line's and were ignored.
+ */
+export interface RunResult { seen: boolean; cost: number | null; turns: number | null; subtype: string | null; isError: boolean | null; keys: string[] | null; resultCount: number; foreignResults: number }
 
 const MAX_SCAN_CHARS = 8 * 1024 * 1024;
 const MAX_KEYS = 40;
@@ -40,42 +44,54 @@ const finiteCost = (v: unknown): number | null => (typeof v === 'number' && Numb
 
 /**
  * The outcome of one agent run from its stdout. `--output-format json` prints ONE object; `stream-json` (what the factory's
- * local runs use: `--output-format stream-json --verbose`) prints one JSON object per line and the run's outcome is the last
- * line with `"type":"result"`. A reader that parses the whole text as one JSON value reads the first form only (the bug the
- * first paid pilot showed: cost null, turns 0). Only the numbers, the `subtype` enum, `is_error` and the key NAMES (a name that is
+ * local runs use: `--output-format stream-json --verbose`) prints one JSON object per line. A reader that parses the whole text
+ * as one JSON value reads the first form only (the bug the first paid pilot showed: cost null, turns 0). A run can print more than
+ * one `"type":"result"` line (the real record then has `result_index` and `model_usage_since_last_result`): every one is read,
+ * the cost is the LARGEST `total_cost_usd` of them (a lower later number can never hide a higher one), and turns, subtype and
+ * is_error are the last one's. When the stream has an init line with a `session_id`, a result line with another `session_id` is
+ * ignored and counted in `foreignResults`. Only the numbers, the `subtype` enum, `is_error` and the key NAMES (a name that is
  * not 1 to 40 letters, digits or underscores is dropped; at most 40) are returned, never the run's text.
  */
 export function readRunResult(text: string): RunResult {
-  const none: RunResult = { seen: false, cost: null, turns: null, subtype: null, isError: null, keys: null };
+  const none: RunResult = { seen: false, cost: null, turns: null, subtype: null, isError: null, keys: null, resultCount: 0, foreignResults: 0 };
   const whole = asObject(text.trim());
   let last: Record<string, unknown> | null = whole;
-  let result: Record<string, unknown> | null = whole !== null && (whole['type'] === 'result' || 'total_cost_usd' in whole) ? whole : null;
+  const results: Record<string, unknown>[] = whole !== null && (whole['type'] === 'result' || 'total_cost_usd' in whole) ? [whole] : [];
+  let foreign = 0;
   if (whole === null) {
     const tail = text.length > MAX_SCAN_CHARS ? text.slice(text.length - MAX_SCAN_CHARS) : text;
     const lines = tail.split('\n');
     if (tail !== text) lines.shift(); // the first line may be cut
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = lines[i]!.trim();
+    let session: string | null = null;
+    const found: Record<string, unknown>[] = [];
+    for (const raw of lines) {
+      const line = raw.trim();
       if (line === '') continue;
       const o = asObject(line);
       if (o === null) continue;
-      last ??= o;
-      if (o['type'] === 'result') {
-        result = o;
-        break;
-      }
+      last = o;
+      if (session === null && o['type'] === 'system' && o['subtype'] === 'init' && typeof o['session_id'] === 'string' && o['session_id'] !== '') session = o['session_id'];
+      if (o['type'] === 'result') found.push(o);
+    }
+    for (const o of found) {
+      if (session !== null && typeof o['session_id'] === 'string' && o['session_id'] !== session) foreign++;
+      else results.push(o);
     }
   }
   const keys = last === null ? null : Object.keys(last).filter((k) => KEY_NAME.test(k)).slice(0, MAX_KEYS);
-  if (result === null) return { ...none, keys };
+  const result = results.length === 0 ? null : results[results.length - 1]!;
+  if (result === null) return { ...none, keys, foreignResults: foreign };
+  const costs = results.map((r) => finiteCost(r['total_cost_usd'])).filter((c): c is number => c !== null);
   const turns = result['num_turns'];
   return {
     seen: true,
-    cost: finiteCost(result['total_cost_usd']),
+    cost: costs.length === 0 ? null : Math.max(...costs),
     turns: typeof turns === 'number' && Number.isFinite(turns) && turns >= 0 ? turns : null,
     subtype: typeof result['subtype'] === 'string' && SUBTYPE_NAME.test(result['subtype']) ? result['subtype'] : null,
     isError: typeof result['is_error'] === 'boolean' ? result['is_error'] : null,
     keys,
+    resultCount: results.length,
+    foreignResults: foreign,
   };
 }
 

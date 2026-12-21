@@ -89,6 +89,8 @@ describe('reviewSummary (D5)', () => {
     const md = summaryMarkdown([reviewSummary(withNear, { version: '1', sha256: 'h1', cell: CELL, expected: expected(['c01'], 1) })], list);
     expect(md).toContain('c01 trial 1: f1 at src/a.ts:4: 50 percent off');
     expect(md).not.toContain('%');
+    expect(md).toContain('## Findings on a bug case that the words did not match (a person or the judge reads them)');
+    expect(md).not.toContain('## Near misses');
   });
 });
 
@@ -103,6 +105,23 @@ describe('reviewTrialJson, stream-json results', () => {
       const j = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', run, canaries: [] });
       expect([j.cost, j.turns]).toEqual([{ total: 0.31, perRun: [0.31] }, 6]);
       expect(j.runs![0]).toMatchObject({ subtype: 'success', isError: false, exit: 0, resultSeen: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('several result lines: the largest cost, the count in the run\'s reason, and the PR head commit next to the merge commit', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rec-test-'));
+    try {
+      const a = join(dir, 'a.json');
+      writeFileSync(a, [{ type: 'system', subtype: 'init', session_id: 's' }, { type: 'result', subtype: 'success', is_error: false, num_turns: 2, total_cost_usd: 0.8, result_index: 0, session_id: 's' }, { type: 'result', subtype: 'success', is_error: false, num_turns: 4, total_cost_usd: 0.3, result_index: 1, session_id: 's' }].map((o) => JSON.stringify(o)).join('\n') + '\n');
+      const run = { ended: 'failed-run' as const, record: null, resultFiles: [a], wallMs: 5, repo: '/x', raw: [], agentRuns: [{ exit: 0, signal: null, timedOut: false, error: null, stderrTail: '' }] };
+      const head = 'a'.repeat(40);
+      const j = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', prHeadSha: head, run, canaries: [] });
+      expect(j.cost).toEqual({ total: 0.8, perRun: [0.8] });
+      expect(j.runs![0]).toMatchObject({ resultCount: 2, foreignResults: 0 });
+      expect(reasonLine(j.runs![0]!)).toContain('2 result records');
+      expect([j.factoryCommit, j.prHeadSha]).toEqual(['abc', head]);
+      expect(reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', run, canaries: [] })).not.toHaveProperty('prHeadSha');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

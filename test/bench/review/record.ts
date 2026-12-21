@@ -20,6 +20,8 @@ export interface ReviewTrialJson {
   /** sha256 of the set's files (set/SET_SHA256): results of different sets are not compared. */
   setSha256: string;
   factoryCommit: string;
+  /** On a pull_request run `factoryCommit` is the merge commit; this is the PR's head commit, when the workflow passed it (REVIEW_BENCH_HEAD_SHA). */
+  prHeadSha?: string;
   ended: CaseEnd;
   /** null unless the case ended `done`. */
   /** A finding held a canary or 6 words of an answer key: the trial is in no rate (H4). */
@@ -41,29 +43,30 @@ export interface ReviewTrialJson {
  * only: a value that is not `[a-z_]{1,40}` or a boolean is null), the agent's exit status and signal, whether the runner's
  * timeout killed it, and the last 300 printable characters of its stderr with the credential replaced by `[credential]`.
  */
-export interface RunReason { subtype: string | null; isError: boolean | null; /** whether a `type: result` record was found in the run's stdout (one JSON object, or the last stream-json line of that type) */ resultSeen?: boolean; /** the NAMES (1 to 40 letters, digits, underscores; at most 40) of the keys of the last JSON object of the stdout: shows what a run printed when no result record was found */ lastKeys?: string[] | null; exit: number | null; signal: string | null; timedOut: boolean; error: string | null; stderrTail: string }
+export interface RunReason { subtype: string | null; isError: boolean | null; /** whether a `type: result` record was found in the run's stdout (one JSON object, or the last stream-json line of that type) */ resultSeen?: boolean; /** how many `type: result` records the run printed (more than one is possible; the cost is the largest) and how many more were ignored for another session_id */ resultCount?: number; foreignResults?: number; /** the NAMES (1 to 40 letters, digits, underscores; at most 40) of the keys of the last JSON object of the stdout: shows what a run printed when no result record was found */ lastKeys?: string[] | null; exit: number | null; signal: string | null; timedOut: boolean; error: string | null; stderrTail: string }
 
 /** (V9) pass.ts is not edited: the case's own, finer end is mapped to the pass loop's end here. */
 export function passEnd(e: CaseEnd): TrialEnd {
   return e === 'done' ? 'done' : e === 'ceiling' ? 'ceiling' : 'failed-run';
 }
 
-const readResult = (f: string): { cost: number | null; turns: number; subtype: string | null; isError: boolean | null; seen: boolean; keys: string[] | null } => {
+const readResult = (f: string): { cost: number | null; turns: number; subtype: string | null; isError: boolean | null; seen: boolean; keys: string[] | null; count: number; foreign: number } => {
   try {
     const r = readRunResult(readFileSync(f, 'utf8'));
-    return { cost: r.cost, turns: r.turns ?? 0, subtype: r.subtype, isError: r.isError, seen: r.seen, keys: r.keys };
+    return { cost: r.cost, turns: r.turns ?? 0, subtype: r.subtype, isError: r.isError, seen: r.seen, keys: r.keys, count: r.resultCount, foreign: r.foreignResults };
   } catch {
-    return { cost: null, turns: 0, subtype: null, isError: null, seen: false, keys: null };
+    return { cost: null, turns: 0, subtype: null, isError: null, seen: false, keys: null, count: 0, foreign: 0 };
   }
 };
 /** One line for a person: why a run failed. */
 export function reasonLine(r: RunReason): string {
   const stderr = r.stderrTail.replace(/`/g, "'").replace(/%/g, ' percent');
   const seen = r.resultSeen === false ? `result record NOT seen (last object keys: ${r.lastKeys === null || r.lastKeys === undefined ? 'no JSON object' : r.lastKeys.join(',') || 'none'}), ` : '';
-  return `${seen}subtype ${r.subtype ?? 'none'}, is_error ${r.isError ?? 'unknown'}, exit ${r.exit ?? 'none'}, signal ${r.signal ?? 'none'}, error ${r.error ?? 'none'}, ${r.timedOut ? 'killed by the time limit of the run' : 'not a timeout'}, stderr: \`${stderr}\``;
+  const many = (r.resultCount ?? 0) > 1 || (r.foreignResults ?? 0) > 0 ? `${r.resultCount ?? 0} result records (${r.foreignResults ?? 0} of another session ignored), ` : '';
+  return `${seen}${many}subtype ${r.subtype ?? 'none'}, is_error ${r.isError ?? 'unknown'}, exit ${r.exit ?? 'none'}, signal ${r.signal ?? 'none'}, error ${r.error ?? 'none'}, ${r.timedOut ? 'killed by the time limit of the run' : 'not a timeout'}, stderr: \`${stderr}\``;
 }
 
-export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; setVersion: string; setSha256: string; factoryCommit: string; run: CaseRun; canaries: readonly string[]; notes?: readonly string[] }): ReviewTrialJson {
+export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; setVersion: string; setSha256: string; factoryCommit: string; prHeadSha?: string; run: CaseRun; canaries: readonly string[]; notes?: readonly string[] }): ReviewTrialJson {
   const grade = o.run.ended === 'done' && o.run.record !== null ? gradeOf(o.c, o.run, o.canaries, o.notes ?? []) : null;
   const results = o.run.resultFiles.map(readResult);
   const perRun = results.map((r) => r.cost);
@@ -77,6 +80,7 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
     setVersion: o.setVersion,
     setSha256: o.setSha256,
     factoryCommit: o.factoryCommit,
+    ...(o.prHeadSha === undefined ? {} : { prHeadSha: o.prHeadSha }),
     ended: o.run.ended,
     grade,
     ...(grade?.leak === true ? { leak: true as const } : {}),
@@ -85,7 +89,7 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
     cost: { total, perRun },
     turns: results.reduce((a, r) => a + r.turns, 0),
     wallMs: o.run.wallMs,
-    runs: results.map((r, i): RunReason => ({ subtype: r.subtype, isError: r.isError, resultSeen: r.seen, lastKeys: r.keys, exit: o.run.agentRuns?.[i]?.exit ?? null, signal: o.run.agentRuns?.[i]?.signal ?? null, timedOut: o.run.agentRuns?.[i]?.timedOut ?? false, error: o.run.agentRuns?.[i]?.error ?? null, stderrTail: o.run.agentRuns?.[i]?.stderrTail ?? '' })),
+    runs: results.map((r, i): RunReason => ({ subtype: r.subtype, isError: r.isError, resultSeen: r.seen, resultCount: r.count, foreignResults: r.foreign, lastKeys: r.keys, exit: o.run.agentRuns?.[i]?.exit ?? null, signal: o.run.agentRuns?.[i]?.signal ?? null, timedOut: o.run.agentRuns?.[i]?.timedOut ?? false, error: o.run.agentRuns?.[i]?.error ?? null, stderrTail: o.run.agentRuns?.[i]?.stderrTail ?? '' })),
   };
 }
 
@@ -286,7 +290,7 @@ export function summaryMarkdown(summaries: ReviewSummary[], near: NearMiss[]): s
     lines.push(`found every time: ${s.foundEvery} of ${bugCases} cases; at least once: ${s.foundOnce}; never: ${s.foundNever}`);
     lines.push(`found where a criterion covers the bug: ${s.byCriteria.inCriteria.hits} of ${s.byCriteria.inCriteria.runs} runs; outside every criterion: ${s.byCriteria.outside.hits} of ${s.byCriteria.outside.runs} runs`);
     lines.push(`false alarms on ${s.cleanRuns} clean runs: ${s.falseAlarms.high} high, ${s.falseAlarms.medium} medium, ${s.falseAlarms.low} low; clean runs with a high or medium: ${s.cleanRunsWithSerious} of ${s.cleanRuns}`);
-    lines.push(`extra findings on bug cases: ${s.extras.high} high, ${s.extras.medium} medium, ${s.extras.low} low; near misses: ${s.near}`);
+    lines.push(`extra findings on bug cases: ${s.extras.high} high, ${s.extras.medium} medium, ${s.extras.low} low; near misses: ${s.near} (the list below also holds the extras that matched by words only)`);
     lines.push(`closed by the second look: ${s.rejected} (of them the hit: ${s.rejectedHits})`);
     const m = s.medians;
     lines.push(`medians: cost ${m.costUsd ?? 'unknown'} USD, turns ${m.turns ?? 'unknown'}, wall ${m.wallMs ?? 'unknown'} ms`, '');
@@ -294,7 +298,7 @@ export function summaryMarkdown(summaries: ReviewSummary[], near: NearMiss[]): s
     for (const k of s.cases) lines.push(`| ${k.id} | ${k.kind} | ${k.class} | ${k.kind === 'bug' ? `${k.hits} of ${k.trials}` : '-'} |`);
     lines.push('');
   }
-  lines.push('## Near misses', '');
+  lines.push('## Findings on a bug case that the words did not match (a person or the judge reads them)', '');
   if (near.length === 0) lines.push('none');
   for (const n of near) lines.push(`- ${n.cell} ${n.case} trial ${n.trial}: ${n.id} at ${n.file}${n.line === undefined ? '' : `:${n.line}`}: ${plain(n.title)}`);
   return `${lines.join('\n')}\n`;

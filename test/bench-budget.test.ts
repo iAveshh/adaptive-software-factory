@@ -41,7 +41,7 @@ const STREAM = [
 
 describe('readRunResult (a stream-json run, the first paid pilot: cost null, turns 0)', () => {
   it('reads the last result line of stream-json output, and the one object of json output', () => {
-    expect(readRunResult(STREAM)).toEqual({ seen: true, cost: 0.4321, turns: 9, subtype: 'success', isError: false, keys: expect.arrayContaining(['type', 'subtype', 'total_cost_usd', 'num_turns']) });
+    expect(readRunResult(STREAM)).toEqual({ seen: true, cost: 0.4321, turns: 9, subtype: 'success', isError: false, keys: expect.arrayContaining(['type', 'subtype', 'total_cost_usd', 'num_turns']), resultCount: 1, foreignResults: 0 });
     expect(readRunResult(JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, num_turns: 3, total_cost_usd: 0.5 }))).toMatchObject({ seen: true, cost: 0.5, turns: 3, subtype: 'error_max_turns', isError: true });
     // The old test shape: an object with a cost and no type.
     expect(readRunResult('{"total_cost_usd":0.25,"num_turns":4}')).toMatchObject({ seen: true, cost: 0.25, turns: 4 });
@@ -58,8 +58,26 @@ describe('readRunResult (a stream-json run, the first paid pilot: cost null, tur
     expect(keys[0]).toBe('ok_name');
     expect(keys).toHaveLength(40);
     expect(keys.join(',')).not.toMatch(/sk-ant|a b/);
-    expect(readRunResult('')).toEqual({ seen: false, cost: null, turns: null, subtype: null, isError: null, keys: null });
+    expect(readRunResult('')).toEqual({ seen: false, cost: null, turns: null, subtype: null, isError: null, keys: null, resultCount: 0, foreignResults: 0 });
     expect(readRunResult('not json\nat all').keys).toBeNull();
+  });
+  it('several result lines: the cost is the largest (a lower later one never hides a higher), turns and subtype are the last one\'s', () => {
+    const lines = [
+      { type: 'system', subtype: 'init', session_id: 'a' },
+      { type: 'result', subtype: 'success', is_error: false, num_turns: 3, total_cost_usd: 0.9, result_index: 0, session_id: 'a' },
+      { type: 'result', subtype: 'error_max_turns', is_error: true, num_turns: 7, total_cost_usd: 0.4, result_index: 1, model_usage_since_last_result: {}, session_id: 'a' },
+    ].map((o) => JSON.stringify(o)).join('\n');
+    expect(readRunResult(lines)).toMatchObject({ seen: true, cost: 0.9, turns: 7, subtype: 'error_max_turns', isError: true, resultCount: 2, foreignResults: 0 });
+  });
+  it('a result line of another session than the init line\'s is ignored and counted', () => {
+    const lines = [
+      { type: 'system', subtype: 'init', session_id: 'a' },
+      { type: 'result', subtype: 'success', is_error: false, num_turns: 3, total_cost_usd: 0.2, session_id: 'a' },
+      { type: 'result', subtype: 'success', is_error: false, num_turns: 1, total_cost_usd: 5, session_id: 'other' },
+    ].map((o) => JSON.stringify(o)).join('\n');
+    expect(readRunResult(lines)).toMatchObject({ cost: 0.2, turns: 3, resultCount: 1, foreignResults: 1 });
+    // No init line: nothing can be foreign.
+    expect(readRunResult(lines.split('\n').slice(1).join('\n'))).toMatchObject({ cost: 5, resultCount: 2, foreignResults: 0 });
   });
   it('a result whose cost is not a number is seen but costs unknown; spentSoFar reads stream files and still counts the share for an unknown one', () => {
     const d = tmp();

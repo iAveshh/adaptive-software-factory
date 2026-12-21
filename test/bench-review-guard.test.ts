@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { checkRealClaude, dryCheck, establishIsolation, nodeFor, reviewBinFor } from './bench/review/guard.js';
-import { agentAccount, agentSpawn, flagJsonText, handOver, isolationText, openForAgent, probePaths, runProbe, SAME_USER_NOTE, takeBack } from './bench/review/isolation.js';
+import { agentAccount, agentSpawn, flagJsonText, handOver, isolationText, openForAgent, ptraceScope, probePaths, runProbe, SAME_USER_NOTE, takeBack } from './bench/review/isolation.js';
 import { reviewBinFor as reviewBinForViaRecord } from './bench/review/record.js';
 import { agentPath, keepResult, scrubRepo, trustedEnv } from './bench/review/run-case.js';
 
@@ -392,6 +392,22 @@ const wf = parse(readFileSync(WF, 'utf8')) as { on: Record<string, any>; permiss
 const allSteps = (): { job: string; step: Step }[] => Object.entries(wf.jobs).flatMap(([job, j]) => j.steps.map((step) => ({ job, step })));
 const SECRETS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'];
 const secretsIn = (v: unknown): string[] => SECRETS.filter((s) => JSON.stringify(v).includes(`secrets.${s}`));
+
+describe('review-bench CI hardening', () => {
+  const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
+  it('the world-writable find uses sudo -n, ptrace_scope is set to 2 only on CI, and the PR head SHA reaches the runner', () => {
+    expect(ci).not.toMatch(/\bsudo find /);
+    expect(ci).toContain('sudo -n find "$root"');
+    expect(ci).toMatch(/GITHUB_ACTIONS:-\}" = true \]; then\n\s+sudo -n sysctl -w kernel\.yama\.ptrace_scope=2/);
+    expect(ci).toContain('REVIEW_BENCH_HEAD_SHA');
+    for (const j of Object.values(wf.jobs)) expect(j.env?.['HEAD_SHA']).toBe('${{ github.event.pull_request.head.sha }}');
+  });
+  it('ISOLATION.txt names the ptrace_scope value, and run-group refuses a terminal', () => {
+    expect(ptraceScope('/nonexistent/x')).toBe('not readable');
+    expect(isolationText({ account: { name: 'a', mode: 'root' } as never, probe: { uid: 5, checked: [], tools: [], unreachable: [], pathDirs: [] } as never, ptrace: '2' })).toContain('kernel.yama.ptrace_scope: 2');
+    expect(readFileSync('test/bench/review/run-group.mjs', 'utf8')).toMatch(/if \(process\.stdout\.isTTY\)[\s\S]*process\.exit\(1\)/);
+  });
+});
 
 describe('.github/workflows/review-bench.yml', () => {
   it('starts only by hand or by one of two labels on a pull request of this repository', () => {

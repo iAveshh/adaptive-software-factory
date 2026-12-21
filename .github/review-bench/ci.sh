@@ -101,11 +101,11 @@ close_world_writable() {
   if [ "${GITHUB_ACTIONS:-}" = true ] || [ -n "${BENCH_SWEEP_ROOT:-}" ]; then apply=1; fi
   list="$(mktemp)"
   if [ "$apply" = 1 ]; then
-    sudo find "$root" -xdev "${prune[@]}" "${match[@]}" -print0 -exec chmod o-w -- {} + > "$list" || rc=$?
+    sudo -n find "$root" -xdev "${prune[@]}" "${match[@]}" -print0 -exec chmod o-w -- {} + > "$list" || rc=$?
   else
-    sudo find "$root" -xdev "${prune[@]}" "${match[@]}" -print0 > "$list" || rc=$?
+    sudo -n find "$root" -xdev "${prune[@]}" "${match[@]}" -print0 > "$list" || rc=$?
   fi
-  if [ "$rc" -ne 0 ]; then rm -f "$list"; fail "find exited with status $rc while closing world-writable folders and files (some may be left open)"; fi
+  if [ "$rc" -ne 0 ]; then rm -f "$list"; fail "find exited with status $rc while closing world-writable folders and files (some may be left open); this step needs passwordless sudo (sudo -n)"; fi
   n="$(tr -cd '\0' < "$list" | wc -c)"
   if [ "$n" -eq 0 ]; then rm -f "$list"; echo 'review-bench: no world-writable folder without the sticky bit, no world-writable file'; return 0; fi
   if [ "$apply" = 1 ]; then
@@ -116,7 +116,7 @@ close_world_writable() {
   head -z -n 50 -- "$list" | tr '\0' '\n' | sed 's/^/  /'
   if [ "$apply" = 0 ]; then rm -f "$list"; return 0; fi
   : > "$list"
-  sudo find "$root" -xdev "${prune[@]}" "${match[@]}" -print0 > "$list" || rc=$?
+  sudo -n find "$root" -xdev "${prune[@]}" "${match[@]}" -print0 > "$list" || rc=$?
   if [ "$rc" -ne 0 ]; then rm -f "$list"; fail "the second find exited with status $rc while checking for world-writable folders and files"; fi
   n="$(tr -cd '\0' < "$list" | wc -c)"
   if [ "$n" -ne 0 ]; then
@@ -154,6 +154,16 @@ final_account_sweep() {
   return 0
 }
 
+# Scope 2: only a process with CAP_SYS_PTRACE may attach to another. Only on a CI runner (GITHUB_ACTIONS=true), so that running
+# the script on a person's machine changes nothing. The value in force is read from /proc by the runner and named in ISOLATION.txt.
+set_ptrace_scope() {
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    sudo -n sysctl -w kernel.yama.ptrace_scope=2 || fail 'could not set kernel.yama.ptrace_scope=2 (this step needs passwordless sudo, sudo -n)'
+  else
+    echo 'review-bench: not on a CI runner, kernel.yama.ptrace_scope is left as it is'
+  fi
+}
+
 # A copy of the node binary in a folder that holds nothing else (it is the agent's PATH entry) and that only root can write.
 install_node() {
   local node
@@ -168,6 +178,7 @@ case "${1:-}" in
   setup)
     check_tools_path
     close_world_writable
+    set_ptrace_scope
     # The Claude Code CLI at the version the factory pins (src/harness/claude-code.ts, the same package as its ciSetup).
     version="$(grep -oE "CLAUDE_CODE_VERSION = '[0-9]+\.[0-9]+\.[0-9]+'" src/harness/claude-code.ts | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)"
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'could not read CLAUDE_CODE_VERSION from src/harness/claude-code.ts'
@@ -187,6 +198,7 @@ case "${1:-}" in
     # What the stub pass needs, without the Claude Code package: the node copy, the account, the closed checkout.
     check_tools_path
     close_world_writable
+    set_ptrace_scope
     install_node
     make_account
     ;;
@@ -240,6 +252,8 @@ case "${1:-}" in
     export REVIEW_BENCH_AGENT_USER="$AGENT_USER" REVIEW_BENCH_AGENT_USER_DEDICATED=1 REVIEW_BENCH_OUT="$RUNNER_TEMP/bench-out" REVIEW_BENCH_PAID=1
     find_claude
     export REVIEW_BENCH_WALL_MINUTES="$WALL_MINUTES"
+    # The PR head commit (the workflow passes it as HEAD_SHA; empty on a manual start); only a full hex SHA is taken.
+    if [[ "${HEAD_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then export REVIEW_BENCH_HEAD_SHA="$HEAD_SHA"; fi
     export REVIEW_BENCH_TRIALS="$TRIALS" REVIEW_BENCH_CEILING_USD="$CEILING" REVIEW_BENCH_MODEL="$MODEL"
     if [ "$CASES" != all ]; then export REVIEW_BENCH_CASES="$CASES"; fi
     REVIEW_BENCH_MATRIX="$(printf '[{"name":"default","level":"%s","model":"%s"}]' "$LEVEL" "$MODEL")"

@@ -59,6 +59,8 @@ jobs:
     timeout-minutes: 345
     env:
       WALL_MINUTES: '300'
+      # The head commit of the pull request (empty on a manual start); GITHUB_SHA is the merge commit there.
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: ${{ github.event_name == 'workflow_dispatch' && inputs.cases || 'all' }}
       TRIALS: ${{ github.event_name == 'workflow_dispatch' && inputs.trials || '3' }}
       MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || 'claude-sonnet-5-5' }}
@@ -141,6 +143,8 @@ jobs:
     timeout-minutes: 345
     env:
       WALL_MINUTES: '300'
+      # The head commit of the pull request (empty on a manual start); GITHUB_SHA is the merge commit there.
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: ${{ inputs.cases }}
       TRIALS: ${{ inputs.trials }}
       MODEL: ${{ inputs.model }}
@@ -223,6 +227,8 @@ jobs:
     timeout-minutes: 75
     env:
       WALL_MINUTES: '35'
+      # The head commit of the pull request (empty on a manual start); GITHUB_SHA is the merge commit there.
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: c01,c02,c05
       TRIALS: '1'
       MODEL: claude-sonnet-5-5
@@ -306,6 +312,8 @@ jobs:
     needs: pilot-api-key
     env:
       WALL_MINUTES: '35'
+      # The head commit of the pull request (empty on a manual start); GITHUB_SHA is the merge commit there.
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: c01,c02,c05
       TRIALS: '1'
       MODEL: claude-sonnet-5-5

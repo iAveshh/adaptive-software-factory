@@ -338,6 +338,12 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
     const spawnOpts = { cwd: repo, env: agentEnv(command), encoding: 'utf8' as const, timeout: timeoutMs + 30_000, maxBuffer: 256 * 1024 * 1024 };
     const argv = [runner, String(timeoutMs), command.command, ...command.args];
     let r: { status: number | null; signal?: string | null; stdout?: string | null; stderr?: string | null; error?: Error };
+    // (L-2) The result is kept before anything else can throw (the per-run sweep below included): the run's spend counts even when the sweep fails or the repository is then refused.
+    const keepResult = (): void => {
+      const file = join(results, `run-${resultFiles.length + 1}.json`);
+      writeFileSync(file, r.stdout ?? '');
+      resultFiles.push(file);
+    };
     if (acct === null) r = spawnSync(nodeBin, argv, spawnOpts);
     else {
       // The agent runs as its own account on the repository and its home; afterwards the runner owns them again, then trusts nothing in .git.
@@ -345,6 +351,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
       handOver(acct, mine);
       try {
         r = agentSpawn(acct, nodeBin, argv, spawnOpts) as typeof r;
+        keepResult();
       } finally {
         try {
           // (M4) Whatever the agent left running (setsid, nohup) dies before the folders are taken back and before the next run.
@@ -366,10 +373,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
         }
       }
     }
-    // (L-2) The result is kept before anything else can throw: the run's spend counts even when the repository is then refused.
-    const file = join(results, `run-${resultFiles.length + 1}.json`);
-    writeFileSync(file, r.stdout ?? '');
-    resultFiles.push(file);
+    if (acct === null) keepResult();
     const timedOut = r.status === TIMEOUT_STATUS || (r.error !== undefined && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT');
     agentRuns.push({ exit: r.status ?? null, signal: r.signal ?? null, timedOut, error: errorCode(r.error), stderrTail: stderrTail(r.stderr, secrets) });
     try {

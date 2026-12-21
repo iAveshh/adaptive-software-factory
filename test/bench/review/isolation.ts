@@ -174,7 +174,10 @@ function takeExpectedSockets(a: AgentAccount, parent: string): string[] {
   }
   if (!st.isDirectory() || st.uid !== a.uid) return [];
   // As root (the folder is the account's, mode 700): anything under it that is not a socket makes it a stray.
-  if (findList(a, [dir, '-mindepth', '1', '!', '-type', 's', '-print0']).length > 0) return [];
+  // Only a complete look (status 0) accepts the folder: status 1 (an entry vanished or could not be read) means it is not accepted and falls to the normal stray path.
+  const look = asRootOut(a, 'find', [dir, '-mindepth', '1', '!', '-type', 's', '-print0']);
+  if (look.error !== undefined) throw new Error(`review bench: the search of ${dir} failed (${look.error.message})`);
+  if (look.status !== 0 || look.stdout.split('\0').some((p) => p !== '')) return [];
   asRoot(a, 'find', [dir, '-depth', '-uid', String(a.uid), '-delete']);
   return existsSync(dir) ? [] : [dir];
 }
@@ -323,9 +326,18 @@ export const ISOLATION_FILE = 'ISOLATION.txt';
 export const SAME_USER_NOTE = 'WARNING: keys were readable by the agent\'s account (REVIEW_BENCH_SAME_USER_OK=1); the agent could have read the answer keys. These numbers are no result.';
 
 /** The note a pass carries: the isolation proof, or the same-user warning. */
-export function isolationText(o: { account: AgentAccount | null; probe: ProbeResult | null }): string {
+/** The value of kernel.yama.ptrace_scope in force, read from /proc (`not readable` where the file is missing). */
+export function ptraceScope(file = '/proc/sys/kernel/yama/ptrace_scope'): string {
+  try {
+    return readFileSync(file, 'utf8').trim() || 'not readable';
+  } catch {
+    return 'not readable';
+  }
+}
+
+export function isolationText(o: { account: AgentAccount | null; probe: ProbeResult | null; ptrace?: string }): string {
   if (o.account === null || o.probe === null) return `${SAME_USER_NOTE}\n`;
-  return `The agent ran as the account ${o.account.name} (uid ${o.probe.uid}, started by ${o.account.mode === 'root' ? 'uid/gid' : 'sudo'}).\nBefore the first run that account was probed and could read none of these paths:\n${o.probe.checked.map((p) => `- ${p}`).join('\n')}\n${o.probe.tools.length === 0 ? '' : `It could write none of these tools, nor any folder above them:\n${o.probe.tools.map((p) => `- ${p}`).join('\n')}\n`}${o.probe.unreachable.length === 0 ? '' : `Not reachable by the account (checked from the runner's side: every folder from it up to / is owned by the runner or root and is not writable by group or others):\n${o.probe.unreachable.map((p) => `- ${p}`).join('\n')}\n`}${o.probe.tools.length === 0 ? '' : `The PATH of the commands the runner starts is ${o.probe.pathDirs.join(':')} (with its own npm folder); the account could write none of those folders either.\n`}`;
+  return `kernel.yama.ptrace_scope: ${o.ptrace ?? ptraceScope()} (read from /proc/sys/kernel/yama/ptrace_scope)\n`+`The agent ran as the account ${o.account.name} (uid ${o.probe.uid}, started by ${o.account.mode === 'root' ? 'uid/gid' : 'sudo'}).\nBefore the first run that account was probed and could read none of these paths:\n${o.probe.checked.map((p) => `- ${p}`).join('\n')}\n${o.probe.tools.length === 0 ? '' : `It could write none of these tools, nor any folder above them:\n${o.probe.tools.map((p) => `- ${p}`).join('\n')}\n`}${o.probe.unreachable.length === 0 ? '' : `Not reachable by the account (checked from the runner's side: every folder from it up to / is owned by the runner or root and is not writable by group or others):\n${o.probe.unreachable.map((p) => `- ${p}`).join('\n')}\n`}${o.probe.tools.length === 0 ? '' : `The PATH of the commands the runner starts is ${o.probe.pathDirs.join(':')} (with its own npm folder); the account could write none of those folders either.\n`}`;
 }
 
 /** Puts a warning field first in a JSON file's text. */
