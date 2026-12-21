@@ -945,7 +945,7 @@ const REVIEW_ARGV = `const j=JSON.parse(require("fs").readFileSync(0,"utf8"));co
  * instead) and records the round. The protected paths (.factory/, factory.yaml, ...) are read-only during the run, as
  * for every agent run (guard_before).
  */
-function reviewFunctions(ai: AiReviewRender): string {
+function reviewFunctions(ai: AiReviewRender, net = false): string {
   if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
   // aiReview.levelByTier: the trusted tier reaches the commands that pick the level; unset, the text is as before.
   const tier = ai.tierLevel === true ? ' ${TIER:+--tier "$TIER"}' : '';
@@ -1042,7 +1042,7 @@ review_prompt() {
 ${ai.e2eStart || ai.e2eCommand ? `# The app (PR code) and the e2e command start inside the runner-file bracket, before the reviewer; a failure is data.
 review_e2e() {
 ${ai.e2eStart ? `  local so rc=0
-  so="$(tcli review e2e start)" || rc=$?
+  so="$(tcli review e2e start${net ? ' "\${REVIEW_AS[@]}"' : ''})" || rc=$?
   [ -z "$so" ] || printf '%s\\n' "$so"
   if [ "$rc" -ne 0 ]; then echo "::warning::the app could not be started"
   # The fact comes from the trusted command's own stdout (its fixed last line), held in memory: the app is PR code and can
@@ -1053,7 +1053,7 @@ ${ai.e2eStart ? `  local so rc=0
   fi
   # Kept where the reviewer cannot change it: the app's pid.
   if [ -f factory-work/e2e/app.pid ] && [ ! -L factory-work/e2e/app.pid ]; then cp -- factory-work/e2e/app.pid "$RD/app.pid"; fi
-` : ''}${ai.e2eCommand ? '  tcli review e2e command || echo "::warning::the e2e command could not be run"\n' : ''}  tools_dirty
+` : ''}${ai.e2eCommand ? '  tcli review e2e command' + (net ? ' "${REVIEW_AS[@]}"' : '') + ' || echo "::warning::the e2e command could not be run"\n' : ''}  tools_dirty
 }
 ` : ''}# After the run, before factory-work/ goes: stop the app, keep the outputs (regular files only) under RUNNER_TEMP.
 review_take() {
@@ -2297,7 +2297,7 @@ work_open() {
     return 1
   fi
 }
-${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
+${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, net)}run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced
   result="$RUNS/run-$ITER-$stage.json"
   LAST_RESULT="$result"
@@ -2339,7 +2339,7 @@ ${rv === null ? `  ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then
     # No GitHub token and no git credential helper reach the reviewer: it never talks to GitHub.
-    setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "\${REVIEW_CMD[@]}" > "$result" &
+    setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null${net && (rv.e2eStart || rv.e2eCommand) ? ' "\${REVIEW_GIT[@]}"' : ''} "\${REVIEW_CMD[@]}" > "$result" &
   else
     ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
   fi

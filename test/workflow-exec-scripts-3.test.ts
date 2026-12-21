@@ -800,6 +800,53 @@ ${body}
     // pgrep (the real one) finds nothing; a crontab left by the account fails the take closed, and the step is told.
     expect(s.run(`${AGENT_PRE}net_agent_begin\nexport FAKE_CRON=1\nnet_agent_end && echo OK || echo "FAILED"`).out).toContain('FAILED');
   });
+  // Task 15: the app under AI review (and the e2e command) as factory-code with an empty list: loopback only.
+  it('Task 15, net_agent_begin ai-review (net_review_begin): an empty list, the tree to factory-code, the self-check as that account, factory-work back to the runner, then the words for review e2e', () => {
+    const b = box('rbegin');
+    mkdirSync(join(b.work, 'factory-work'));
+    const r = b.run(`${AGENT_PRE}review_e2e() { :; }\nnet_agent_begin ai-review\nprintf '%s\\n' "\${REVIEW_AS[*]}" > "$RUNNER_TEMP/review-as"`);
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(join(b.rt, 'factory-net/list.json'), 'utf8')).toBe('{"phase":"review","mode":"enforce","hosts":[]}\n');
+    expect(readFileSync(join(b.rt, 'review-as'), 'utf8').trim()).toBe('--as factory-code --proxy http://127.0.0.1:8899');
+    const c = b.calls();
+    const iGive = c.findIndex((l) => / chown -h -- factory-code: /.test(l));
+    const iCheck = c.findIndex((l) => / net selfcheck --proxy http:\/\/127\.0\.0\.1:8899 /.test(l) && / -n -u factory-code -- env -i /.test(l));
+    const owner = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim();
+    const iWork = c.findIndex((l) => / chown -R -h -- \S+: \S+\/factory-work$/.test(l) && l.includes(` -- ${owner}: `));
+    expect(iGive).toBeGreaterThan(-1);
+    expect(iCheck).toBeGreaterThan(iGive);
+    expect(iWork).toBeGreaterThan(iCheck);
+  });
+  it('Task 15, net_agent_begin ai-review (net_review_begin): a failure gives the tree back, says so with the set-up comment and returns 1 with no words for the app', () => {
+    const b = box('rfail');
+    mkdirSync(join(b.work, 'factory-work'));
+    const r = b.run(`${AGENT_PRE}review_e2e() { :; }\nnet_agent_begin ai-review && echo STARTED || echo STOPPED\necho "AS=[\${REVIEW_AS[*]-}]"`, { FAKE_FAIL: 'selfcheck' });
+    expect(r.out).toContain('STOPPED');
+    expect(r.out).toContain('AS=[]');
+    expect(b.calls()).toContain(`COMMENT: ${NET_STOP_COMMENT}`);
+    const owner = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim();
+    const c = b.calls();
+    expect(c.findIndex((l) => new RegExp(` chown -h -- ${owner}: `).test(l))).toBeGreaterThan(c.findIndex((l) => / chown -h -- factory-code: /.test(l)));
+  });
+  it('Task 15, net_agent_end ai-review (net_review_end): the account is killed, then the tree is the runner\'s again; with the limit off both are no-ops', () => {
+    const b = box('rend');
+    mkdirSync(join(b.work, 'factory-work'));
+    const r = b.run(`${AGENT_PRE}review_e2e() { :; }\nnet_agent_begin ai-review\nnet_agent_end ai-review\necho "AS=[\${REVIEW_AS[*]-}]"`);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('AS=[]');
+    const c = b.calls();
+    const iGive = c.findIndex((l) => / chown -h -- factory-code: /.test(l));
+    const iKill = c.findIndex((l, i) => i > iGive && / pkill -KILL -u factory-code/.test(l));
+    const owner = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim();
+    expect(c.findIndex((l, i) => i > iKill && new RegExp(` chown -h -- ${owner}: `).test(l))).toBeGreaterThan(iKill);
+    const off = box('roff');
+    expect(off.run('review_e2e() { :; }\nnet_agent_begin ai-review\nnet_agent_end ai-review\necho "AS=[${REVIEW_AS[*]-}]"').out).toContain('AS=[]');
+    expect(off.calls()).toEqual([]);
+    // An ai-review run that starts no app (no review_e2e in the render): nothing is done, no hand-over.
+    const other = box('rother');
+    expect(other.run(`${AGENT_PRE}net_agent_begin ai-review\nnet_agent_end ai-review\necho "AS=[\${REVIEW_AS[*]-}]"`).out).toContain('AS=[]');
+    expect(other.calls().filter((l) => / chown /.test(l))).toEqual([]);
+  });
   // Task 14: the record. Each limited run adds one entry to $EV/network.json through the trusted CLI (stubbed here: it prints the next line).
   const REC_PRE = `${AGENT_PRE}EV=factory-evidence/c1; mkdir -p "$EV"; FACTORY_CONFIG=/x/factory.yaml\ntcli() { echo "tcli $*" >> "$LOG"; if [ -n "\${TCLI_FAIL:-}" ] && [[ " $* " != *" $TCLI_FAIL "* ]]; then return 1; fi; echo 7; }\nnet_kernel() { printf 'k1 FXNET a\\nk2 FXNET b\\nk3 FXNET c\\n'; }\n`;
   it('Task 14, net_report: the run\'s new proxy lines and new kernel lines go to the trusted CLI, the record is the evidence folder\'s, and the next line is kept', () => {

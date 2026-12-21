@@ -224,8 +224,17 @@ Made by the builder where the plan did not decide; each is the most conservative
 1. The agent gets its own proxy port (8898) and a list fixed in code: the model provider, `github.com`, `api.github.com`. There is no `agent` key in `factory.yaml` (the plan's rule), so a repository cannot widen it. Cost: a client whose agent needs another host (a package registry in an agent's own shell, a documentation site) fails that call until the owner adds a key later.
 2. Claude Code's telemetry host (`http-intake.logs.us5.datadoghq.com`, seen in row N13) is NOT on the agent's list. Refusing it is harmless (the call succeeds without it) and every refused telemetry call shows in the facts as an `agent` call. Allowing it would send usage data to a third party from the client's runner. To change it: add the host to `agentHosts` in `src/net/hosts.ts` and re-render.
 3. In enforce mode every other call of the agent is refused by the firewall (loopback is open, as for `factory-code`). The plan said "the agent's network stays open in version 1"; the task asked for model traffic through the proxy only, so this follows the task. A tool of the agent that ignores `HTTPS_PROXY` has no route and fails (Node's `fetch`, row N5).
-4. The reviewer's run (stage `ai-review`) and the second look keep running as the runner's user until Task 15.
+4. The reviewer's run (stage `ai-review`) and the second look keep running as the runner's user. Task 15 limits the app and `e2e.command` only (as `factory-code`, empty list), because the tree has one owner at a time: the reviewer as `factory-agent` would need `factory-work` and the tree shared with the app's account, which cannot be seen offline. See 2026-12-21 Task 15 below.
 5. A new Claude Code install writes `network: { mode: report }` (the owner's approved default); a Copilot install writes no `network` key; a re-install never touches it.
 6. A failed network report records the run as unknown (`--unknown`), and if that fails the record is removed: never a count that is not true. The text of the unknown line changed to `Network: unknown (a run's log could not be read in full)`.
 7. The first `deps` run of a change with no evidence folder yet is not recorded in `network.json` (no folder is made for it).
+
+## 2026-12-21: Task 15, the app under AI review has no network
+
+Built offline by the builder agent; not seen on a real runner (row N20).
+
+1. `factory review e2e start|stop|command` take `--as <account> [--proxy <url>]` (the same checks as `run-tests`). The app and `aiReview.e2e.command` start as `sudo -n -u factory-code -- env -i <minimal env + proxy> sh -c <cmd>` in the account's own home. The proxy list for that phase is empty, so only loopback works (the account's loopback rule is open; the app's port needs no extra rule).
+2. `net_agent_begin ai-review` and `net_agent_end ai-review` do this (no new rendered lines): they give the tree to `factory-code`, hand `factory-work/` back to the runner's user at once (the reviewer writes its notes there; the app's log is a handle the CLI opened), and after the reviewer kill the account and take the tree back. Only a render that has `review_e2e` (an app or e2e command configured) does it.
+3. The reviewer (and the second look) stay the runner's user. Conservative: running it as `factory-agent` needs the tree shared between two accounts. For its own process only, the reviewer gets git's `safe.directory=*` through `GIT_CONFIG_COUNT` (the tree is another account's while it runs); unverified on a real runner.
+4. The app is stopped by user (`sudo -n pkill -u factory-code`) because the runner's user cannot signal another account's processes; the `e2e.command` is killed by user only on a timeout, so it cannot take the running app with it.
 
