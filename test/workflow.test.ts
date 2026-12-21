@@ -439,6 +439,7 @@ describe('jobs', () => {
       expect(await run(commandsFingerprint(loadConfig(join(dir, 'factory.yaml'))))).toBe(0);
       expect(await run(commandsFingerprint(mk({ stack: { language: 'ts', testCommand: 'npm run other' } })))).toBe(1);
       expect(out).toContain('re-run the factory install');
+      expect(out).toContain('stack.tools');
       expect(await run('')).toBe(1);
     } finally {
       for (const x of spies) x.mockRestore();
@@ -2447,6 +2448,90 @@ describe('project commands get the stack PATH and BUNDLE_PATH', () => {
       expect(builder.length, job).toBeGreaterThan(0);
       for (const l of builder) expect(l, job).toContain('env PATH="${FACTORY_STACK_PATH:-$PATH}" ${FACTORY_STACK_HOME:+"BUNDLE_PATH=$FACTORY_STACK_HOME/.factory-bundle"} claude ');
       for (const l of launches.filter((x) => x.includes('REVIEW_CMD'))) expect(l, job).not.toContain('FACTORY_STACK');
+    }
+  });
+});
+
+describe('stack.tools in the workflow', () => {
+  const TOOLS = { node: '24', python: '3.12', java: '21', go: '1.24', dotnet: '9.0.x' };
+  const withTools = (tools: Record<string, string> = TOOLS): FactoryConfig => mk({ stack: { language: 'ts', testCommand: 'npm test', tools } });
+  const on = render(withTools());
+  const jobSteps = (w: Obj, job: string): Obj[] => w['jobs'][job].steps as Obj[];
+  const label = (s: Obj): string => String(s['id'] ?? String(s['uses']).split('@')[0]);
+  const IF = "github.event_name != 'pull_request' || startsWith(github.event.pull_request.head.ref, 'factory/')";
+
+  it('without tools there is no new step and the fingerprint is the one from before tools existed', () => {
+    for (const job of ['run', 'deploy']) expect(jobSteps(wf, job).map(label).filter((l) => /tool/.test(l))).toEqual([]);
+    expect(commandsFingerprint(config)).toBe('09865f638fba0c937e8a144fb823cb624f8de9f951051405194d7da943258908');
+  });
+  it('the fingerprint changes when a version changes', () => {
+    const a = commandsFingerprint(withTools({ python: '3.12' }));
+    expect(a).not.toBe(commandsFingerprint(config));
+    expect(commandsFingerprint(withTools({ python: '3.13' }))).not.toBe(a);
+    expect(commandsFingerprint(withTools({ go: '3.12' }))).not.toBe(a);
+  });
+  it('run and deploy: checkout, the tool steps, stack-tools, the factory node 22, config; then the rest as before', () => {
+    for (const job of ['run', 'deploy']) {
+      const l = jobSteps(on, job).map(label);
+      expect(l.slice(0, 11), job).toEqual(['actions/checkout', 'tool-node', 'tool-python', 'tool-java', 'tool-go', 'tool-dotnet', 'stack-tools', 'actions/setup-node', 'config', 'harness-setup', 'resolve']);
+      expect(l.slice(8), job).toEqual(jobSteps(wf, job).map(label).slice(2));
+    }
+  });
+  it('no other job has tool steps', () => {
+    const w = render(mk({ stack: { language: 'ts', testCommand: 'npm test', tools: TOOLS }, aiReview: { enabled: true }, jira: { projectKey: 'ABC', tickets: true, site: 'a.atlassian.net' } }));
+    const others = Object.entries(w['jobs'] as Obj).filter(([n]) => n !== 'run' && n !== 'deploy');
+    expect(others.length).toBeGreaterThan(3);
+    for (const [name, j] of others) expect((j.steps as Obj[]).map(label).filter((l) => /tool/.test(l)), name).toEqual([]);
+  });
+  it('each tool is the official action with its version and every cache off', () => {
+    const by = (id: string): Obj => jobSteps(on, 'run').find((s) => s['id'] === id)!;
+    expect(by('tool-node')).toMatchObject({ uses: 'actions/setup-node@v7', with: { 'node-version': '24', 'package-manager-cache': false }, if: IF });
+    expect(by('tool-python')).toMatchObject({ uses: 'actions/setup-python@v7', with: { 'python-version': '3.12', 'update-environment': false }, if: IF });
+    expect(by('tool-java')).toMatchObject({ uses: 'actions/setup-java@v6', with: { distribution: 'temurin', 'java-version': '21' }, if: IF });
+    expect(by('tool-go')).toMatchObject({ uses: 'actions/setup-go@v7', with: { 'go-version': '1.24', cache: false }, if: IF });
+    expect(by('tool-dotnet')).toMatchObject({ uses: 'actions/setup-dotnet@v6', with: { 'dotnet-version': '9.0.x', cache: false }, if: IF });
+    expect(by('stack-tools')['if']).toBe(IF);
+    expect(by('stack-tools')['env']).toEqual({ PYTHON_PATH: '${{ steps.tool-python.outputs.python-path }}' });
+    expect(renderWorkflow(withTools(), adapter)).not.toMatch(/actions\/cache@/);
+  });
+  it('every uses: is in PINNED_ACTIONS and can be pinned', () => {
+    const uses = (w: Obj): string[] => Object.values(w['jobs'] as Obj).flatMap((j: Obj) => (j.steps as Obj[]).filter((s) => s['uses']).map((s) => s['uses'] as string));
+    for (const u of uses(on)) expect(Object.values(PINNED_ACTIONS)).toContain(u);
+    const pins = Object.fromEntries(Object.values(PINNED_ACTIONS).map((r) => [r, 'd'.repeat(40)]));
+    for (const u of uses(parse(renderWorkflow(withTools(), adapter, { pins })) as Obj)) expect(u).toMatch(/@d{40}$/);
+    expect(Object.values(PINNED_ACTIONS)).toEqual(['actions/checkout@v7', 'actions/setup-node@v7', 'actions/upload-artifact@v7', 'actions/setup-python@v7', 'actions/setup-java@v6', 'actions/setup-go@v7', 'actions/setup-dotnet@v6']);
+  });
+
+  /** Runs the stack-tools script with fake programs; returns the exit status, the output and GITHUB_ENV. */
+  const stackTools = (tools: Record<string, string>, present: string[]): { status: number | null; out: string; genv: string; d: string } => {
+    const d = mkdtempSync(join(tmpdir(), 'st-'));
+    for (const p of present) {
+      mkdirSync(join(d, p, 'bin'), { recursive: true });
+      writeFileSync(join(d, p, 'bin', p), '#!/bin/sh\n', { mode: 0o755 });
+    }
+    const script = jobSteps(render(withTools(tools)), 'run').find((s) => s['id'] === 'stack-tools')!['run'] as string;
+    const env = {
+      PATH: present.map((p) => join(d, p, 'bin')).join(':'), GITHUB_ENV: join(d, 'genv'),
+      PYTHON_PATH: present.includes('python') ? join(d, 'python/bin/python') : '',
+      ...(present.includes('java') ? { JAVA_HOME: join(d, 'java') } : {}),
+    };
+    writeFileSync(env.GITHUB_ENV, '');
+    const r = spawnSync('/bin/bash', ['-c', script], { env, encoding: 'utf8' });
+    return { status: r.status, out: r.stdout + r.stderr, genv: readFileSync(env.GITHUB_ENV, 'utf8'), d };
+  };
+  it('stack-tools publishes the folders of the declared tools only, with no trailing colon', () => {
+    const all = stackTools(TOOLS, ['python', 'java', 'go', 'dotnet', 'node']);
+    expect(all.status, all.out).toBe(0);
+    expect(all.genv).toBe(`FACTORY_TOOL_DIRS=${['python', 'java', 'go', 'dotnet', 'node'].map((p) => `${all.d}/${p}/bin`).join(':')}\n`);
+    const one = stackTools({ go: '1.24' }, ['go', 'node', 'python']);
+    expect(one.genv).toBe(`FACTORY_TOOL_DIRS=${one.d}/go/bin\n`);
+  });
+  it('stack-tools fails when a declared tool is not found', () => {
+    for (const k of Object.keys(TOOLS)) {
+      const r = stackTools({ [k]: TOOLS[k as keyof typeof TOOLS] }, []);
+      expect(r.status, k).toBe(1);
+      expect(r.out, k).toContain(`::error::stack.tools: ${k} was not found`);
+      expect(r.genv, k).toBe('');
     }
   });
 });

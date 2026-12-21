@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { usePipelineBundle, EV, ISSUE, LABELED, comments, formatCommits, git, mode, pipeline, sh, tested, toVerified } from './helpers/workflow-exec-pipeline.js';
+import { usePipelineBundle, STACK_KEYS, EV, ISSUE, LABELED, comments, formatCommits, git, mode, pipeline, sh, tested, toVerified } from './helpers/workflow-exec-pipeline.js';
 
 usePipelineBundle();
 
@@ -26,7 +26,7 @@ describe('trusted format step (stack.formatCommand)', { timeout: 600_000 }, () =
     // It ran like the trusted tests: a minimal env and no evidence folder; its output only in the log.
     for (const l of readFileSync(join(p.dir, 'FMT_RAN'), 'utf8').trim().split('\n')) {
       expect(l).toMatch(/^plain \[.*\] false$/);
-      for (const k of JSON.parse(l.slice(6, l.lastIndexOf(' '))) as string[]) expect(['CI', 'HOME', 'LANG', 'PATH', 'TMPDIR', 'PWD', 'SHLVL', '_']).toContain(k);
+      for (const k of JSON.parse(l.slice(6, l.lastIndexOf(' '))) as string[]) expect(['CI', 'HOME', 'LANG', 'PATH', 'TMPDIR', 'PWD', 'SHLVL', '_', ...STACK_KEYS]).toContain(k);
     }
     expect(j3.out).toContain('format: fmt: formatted');
     expect(JSON.stringify(p.gh())).not.toContain('fmt:');

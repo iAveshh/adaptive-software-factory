@@ -728,7 +728,8 @@ export function installFactory(opts: InstallOptions): InstallResult {
   // 4. workflow
   const wfPath = '.github/workflows/factory.yml';
   safePath(root, wfPath);
-  ops.push({ path: wfPath, content: Buffer.from(renderWorkflow(config, adapter, { pins: opts.pins, ...(resolvedEnv === undefined ? {} : { env: resolvedEnv }) })), managed: true, prevHash: prevFiles[wfPath] });
+  const workflow = renderWorkflow(config, adapter, { pins: opts.pins, ...(resolvedEnv === undefined ? {} : { env: resolvedEnv }) });
+  ops.push({ path: wfPath, content: Buffer.from(workflow), managed: true, prevHash: prevFiles[wfPath] });
   managedPaths.push(wfPath);
 
   // 5. CLI bundle
@@ -788,7 +789,8 @@ export function installFactory(opts: InstallOptions): InstallResult {
   const mExisting = readExisting(manAbs, manifestOp.path);
   decided.push({ op: manifestOp, action: mExisting?.equals(manifestOp.content) ? 'unchanged' : 'write', abs: manAbs });
 
-  const stillTags = Object.values(PINNED_ACTIONS).filter((ref) => opts.pins?.[ref] === undefined);
+  // The actions of this workflow (the tool actions are there only with stack.tools).
+  const stillTags = Object.values(PINNED_ACTIONS).filter((ref) => opts.pins?.[ref] === undefined && workflow.includes(`uses: ${ref}`));
   if (stillTags.length > 0) {
     result.warnings.push(`workflow actions are pinned by tag, not commit SHA: ${stillTags.join(', ')}; supply --pins <file.json> (docs/onboarding.md) before production use`);
   }

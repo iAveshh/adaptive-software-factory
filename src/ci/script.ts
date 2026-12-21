@@ -5,6 +5,7 @@
  * reaches a script through the step's `env:` and is used only as a quoted shell variable, so ticket titles,
  * branch names and comment text can never become shell code.
  */
+import type { FactoryConfig } from '../config/schema.js';
 import { CI_RESULTS_NOTE, COMMAND_NOTES, envNote, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
 import { PR_SOURCES } from '../cli/pr-body.js';
 import { SECOND_LOOK_NOTE } from '../review/second-look.js';
@@ -282,6 +283,28 @@ SP="\${FACTORY_TOOL_DIRS:+$FACTORY_TOOL_DIRS:}$TP:$HOME/.local/bin:$HOME/.cargo/
 } >> "$GITHUB_ENV"
 export FACTORY_STACK_HOME="$HOME" FACTORY_STACK_PATH="$SP"
 `;
+
+/**
+ * Step `stack-tools` (stack.tools, after the setup actions and before the config step): writes the folders of the
+ * declared tools to FACTORY_TOOL_DIRS, which the config step puts first on the stack PATH. env: PYTHON_PATH (python).
+ */
+export function stackToolsScript(tools: NonNullable<FactoryConfig['stack']['tools']>): string {
+  const found: [keyof typeof tools, string][] = [
+    ['python', '"${PYTHON_PATH:-}"'],
+    ['java', '"${JAVA_HOME:+$JAVA_HOME/bin/java}"'],
+    ['go', '"$(command -v go || true)"'],
+    ['dotnet', '"$(command -v dotnet || true)"'],
+    ['node', '"$(command -v node || true)"'],
+  ];
+  return `set -euo pipefail
+DIRS=""
+add() {
+  if [ -z "$2" ] || [ ! -x "$2" ]; then echo "::error::stack.tools: $1 was not found after its setup step"; exit 1; fi
+  DIRS="\${DIRS:+$DIRS:}\${2%/*}"
+}
+${found.filter(([name]) => tools[name] !== undefined).map(([name, program]) => `add ${name} ${program}\n`).join('')}echo "FACTORY_TOOL_DIRS=$DIRS" >> "$GITHUB_ENV"
+`;
+}
 
 /** Step `config`: factory.yaml always comes from the default branch, never the PR head the agent can edit. */
 export const CONFIG_SCRIPT = `set -euo pipefail

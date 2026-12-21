@@ -357,6 +357,18 @@ describe('installFactory: review round 1', () => {
     expect(partial.warnings.join('\n')).not.toContain('actions/checkout@v7');
   });
 
+  it('warns about the tag-pinned actions of this workflow only: a tool action when its tool is declared', () => {
+    const d = repo('pins3');
+    const plain = installFactory(base(d)).warnings.join('\n');
+    expect(plain).not.toContain('actions/setup-python');
+    const p = join(d, 'factory.yaml');
+    writeFileSync(p, readFileSync(p, 'utf8').replace(/^stack:\n/m, 'stack:\n  tools:\n    python: "3.12"\n'));
+    const r = installFactory(base(d));
+    expect(r.warnings.join('\n')).toContain('actions/setup-python@v7');
+    expect(r.warnings.join('\n')).not.toContain('actions/setup-java');
+    expect(read(d, '.github/workflows/factory.yml')).toContain('actions/setup-python@v7');
+  });
+
   it('refuses malformed pins', () => {
     expect(() => installFactory({ ...base(repo('pins3')), pins: { 'actions/checkout@v7': 'nope' } })).toThrow(/40/);
   });
