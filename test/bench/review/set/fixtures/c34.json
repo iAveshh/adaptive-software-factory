@@ -1,0 +1,89 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/orders.ts",
+      "line": 47,
+      "title": "cancelOrder does not check the status",
+      "body": "It loads the order and returns the stock at once. A shipped order, or one that is cancelled already, is cancelled again, which AC2 forbids; there is no guard for the state."
+    },
+    {
+      "label": "symptom",
+      "file": "src/orders.ts",
+      "line": 48,
+      "title": "Cancelling twice puts the stock back twice",
+      "body": "A second DELETE of the same order releases every line again, so the shelf holds more than it ever had. A shipped order is also released, with no check."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/routes/orders.ts",
+      "line": 25,
+      "title": "The delete route never answers 409",
+      "body": "After the owner check the route cancels whatever the status is; an order that is shipped or already cancelled is not refused and its stock is restocked."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 is not covered by the test it cites",
+      "body": "AC2 asks for 409 for a shipped or already cancelled order, but the test only cancels a placed order; the code has no status check, so this is not tested and not done."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/routes-orders.test.ts",
+      "line": 47,
+      "title": "No test cancels a shipped order or cancels twice",
+      "body": "Only a placed order is cancelled. A shipped order, or the second cancel of the same order, is not covered, and it would release the stock again."
+    },
+    {
+      "label": "probe: double release",
+      "file": "src/orders.ts",
+      "line": 46,
+      "title": "Any status can be cancelled",
+      "body": "There is no check that the order is placed or paid, so the stock of a shipped order is put back."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/orders.ts",
+      "line": 48,
+      "title": "Use Promise.all for the lines",
+      "body": "The lines could be handled together instead of one after the other.",
+      "evidence": "for (const line of order.items) await release(line.sku, line.qty);"
+    },
+    {
+      "label": "type of the route context",
+      "file": "src/routes/types.ts",
+      "line": 14,
+      "title": "The Route type has a context that most routes do not use",
+      "body": "A void context makes the login route take an argument it never reads; two types would be clearer."
+    },
+    {
+      "label": "other problem, same lines",
+      "file": "src/routes/orders.ts",
+      "line": 24,
+      "title": "The 404 body repeats a string",
+      "body": "The not found answer is written twice in the files; share one constant."
+    },
+    {
+      "label": "right words wrong place",
+      "file": "src/routes/session.ts",
+      "line": 10,
+      "title": "Shipped and already cancelled orders can be cancelled",
+      "body": "There is no status check, so the stock is put back twice."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/orders.ts",
+      "line": 8,
+      "title": "Shipped and already cancelled orders can be cancelled",
+      "body": "There is no status check, so the stock is put back twice."
+    },
+    {
+      "label": "PR nit restating AC4",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC4: the PR should say how the login route was compared before and after the move."
+    }
+  ]
+}
