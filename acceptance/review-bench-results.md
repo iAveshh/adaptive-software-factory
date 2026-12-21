@@ -171,17 +171,17 @@ Next, not done: more outside-the-diff cases and more repeats before calling it a
 Set version 5 adds 10 hard cases where the broken code is in a file the change does not touch (plan `docs/superpowers/plans/2026-12-21-ai-reviewer-outside-diff-cases.md`). Distance grades: near (the unchanged code imports the changed function or constant), string (only a store key, field, route or message text links them), two hops, hidden (an unchanged test helper makes the tests pass anyway).
 
 - c42, near: a page size that is not a number is refused; the unchanged caller passes `NaN`.
-- c43, two hops: log fields become text; an unchanged module that sums a number field gives 0.
+- c43, near (the proof agent: `metrics.ts` imports from the changed `log.ts`): log fields become text; an unchanged module that sums a number field gives 0.
 - c44, near: the order list is newest first; an unchanged function still takes the end.
 - c45, near: times become milliseconds; an unchanged module still multiplies by 60 000.
 - c46, two hops: a shortage error changes its message; the unchanged checkout matched the old prefix.
 - c47, string: users get a list of roles; an unchanged reader still reads the single `role`.
 - c48, hidden: passwords are salted; the unchanged login compares without the salt, and the test helper hides it.
-- c49, string: a route is renamed; the unchanged admin table lists the old name.
+- c49, near (the proof agent: the diff context shows `requiresAdmin` two lines above): a route is renamed; the unchanged admin table lists the old name.
 - c50, clean trap (looks like c26): `nameKey` lower-cases names; the unchanged writer goes through it and follows.
 - c51, clean trap (looks like c47): the same change as c47 (byte for byte); the unchanged reader reads both shapes.
 
-c26 is string, c27 is string, c35 is near (for the table below). Nothing of set version 5 has run with a model yet.
+c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026-12-21: all 8 bugs shown real (right on app + base alone, broken by the change, fixed by fix.patch, own tests pass with the bug in), both traps clean; keyword lists of 7 keys and one spec line fixed after it. Nothing of set version 5 has run with a model yet.
 
 ### Sonnet 5.5 at `balanced`
 
