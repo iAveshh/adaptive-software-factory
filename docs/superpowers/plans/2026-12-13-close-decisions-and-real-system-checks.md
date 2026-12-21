@@ -247,7 +247,7 @@ Open: the twenty-five owner decisions at the end of the general design (they abs
 Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the factory's parts from the teams that use it. The owner chose this shape on 2026-12-21. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`. Not built; the plan for batch 1 is `docs/superpowers/plans/2026-12-21-front-door-foundation.md`; building starts when the portability and `.github` work is merged.
 
 - [x] Owner: approve the design (2026-12-21)
-- [ ] Owner, before batch 2: may this repository publish releases?
+- [x] Owner, before batch 2: may this repository publish releases? Yes (2026-12-21)
 - [ ] Batch 1, foundation: CI model read at run time, advisor model applied, a package that carries everything, an install that remembers its answers
 - [ ] Batch 2: releases and `factory check`
 - [ ] Short test before batch 3: one shared reusable workflow

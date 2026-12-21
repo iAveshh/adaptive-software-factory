@@ -205,4 +205,4 @@ The exact wording of messages, the names of internal modules, the YAML editing m
 ## 10. For the owner
 
 1. Approve this design. **Approved 2026-12-21.**
-2. Before batch 2: may the factory repository publish releases? It is public and its package says `UNLICENSED`, so anyone could download a release, as they can the code today, but nobody else has the right to use it. A client would need written permission or a licence.
+2. Before batch 2: may the factory repository publish releases? **Yes, decided 2026-12-21.** It is public and its package says `UNLICENSED`, so anyone could download a release, as they can the code today, but nobody else has the right to use it. A client would need written permission or a licence.
