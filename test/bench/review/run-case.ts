@@ -85,6 +85,8 @@ export interface CaseRun {
   raw: RawFinding[];
   /** (M-B) How each agent run ended, one entry for each file of `resultFiles`. */
   agentRuns?: AgentRunInfo[];
+  /** (M-stray) Files the agent's account left outside the case's own folders (deleted by the runner): the paths (the first ones) and how many there were. Absent when none. */
+  strays?: { paths: string[]; count: number };
 }
 
 /** (M-B) Why an agent run ended as it did: the exit status, the signal, whether the runner's timeout killed it, and the last words on its stderr. */
@@ -302,7 +304,8 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const started = Date.now();
   const timeoutMs = o.timeoutMs ?? TIMEOUT_MS;
   let raw: RawFinding[] = [];
-  const done = (ended: CaseEnd, record: ReviewRecord | null = null): CaseRun => ({ ended, record, resultFiles, wallMs: Date.now() - started, repo, raw, agentRuns });
+  const strays = { paths: [] as string[], count: 0 };
+  const done = (ended: CaseEnd, record: ReviewRecord | null = null): CaseRun => ({ ended, record, resultFiles, wallMs: Date.now() - started, repo, raw, agentRuns, ...(strays.count > 0 ? { strays } : {}) });
 
   // The prompt, every input named (V8): the real stage prompt of the reviewer, then the Review facts.
   const projectCommands = projectCommandsText(stackCommandPrefixes(cfg));
@@ -346,8 +349,12 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
           try {
             takeBack(acct, mine);
           } finally {
-            // (L-3) What the account left in /tmp and in its real home (after the take-back, so the case's folders are the runner's again and stay).
-            if (o.agentUserDedicated === true) cleanAccountFiles(acct);
+            // (L-3, M-stray) What the account left anywhere outside the case's folders (after the take-back, so they are the runner's again and stay): deleted and recorded.
+            if (o.agentUserDedicated === true) {
+              const swept = cleanAccountFiles(acct, [o.root]);
+              strays.paths.push(...swept.strays.filter((p) => !strays.paths.includes(p)));
+              strays.count += swept.count;
+            }
           }
         }
       }

@@ -380,7 +380,7 @@ describe('the repository after the agent ran (H4)', () => {
 
 // ---- the workflow file ----
 const WF = resolve('.github/workflows/review-bench.yml');
-interface Step { id?: string; if?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> }
+interface Step { id?: string; if?: string; uses?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, string> }
 interface Job { if?: string; concurrency?: unknown; needs?: string; permissions?: unknown; 'timeout-minutes'?: number; steps: Step[]; env?: Record<string, string> }
 const wf = parse(readFileSync(WF, 'utf8')) as { on: Record<string, any>; permissions: Record<string, string>; concurrency: { group: string; 'cancel-in-progress': boolean }; jobs: Record<string, Job> };
 const allSteps = (): { job: string; step: Step }[] => Object.entries(wf.jobs).flatMap(([job, j]) => j.steps.map((step) => ({ job, step })));
@@ -420,6 +420,15 @@ describe('.github/workflows/review-bench.yml', () => {
     expect(secretsIn(j['api-key'])).toEqual(['ANTHROPIC_API_KEY']);
     expect(secretsIn(j['licence'])).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
     expect(j['licence']!.if).toContain("inputs.credential == 'licence'");
+  });
+  it('every run step after the pass step uses the absolute shell (no PATH lookup of what the agent may have written to)', () => {
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      const at = j.steps.findIndex((s) => s.id === 'pass');
+      expect(at, name).toBeGreaterThan(-1);
+      const later = j.steps.slice(at + 1).filter((s) => s.run !== undefined);
+      expect(later.length, name).toBeGreaterThan(0);
+      for (const s of later) expect(s.shell, `${name}: ${s.run}`).toBe('/usr/bin/bash -e {0}');
+    }
   });
   it('a job whose secret is empty says "secret <name> is not set" and every later step is skipped', () => {
     for (const [name, j] of Object.entries(wf.jobs)) {
@@ -569,7 +578,7 @@ describe('.github/workflows/ci.yml: the bench job (M-A)', () => {
     const account = readFileSync('.github/review-bench/ci.sh', 'utf8').match(/BENCH_AGENT_USER:-([a-z]+)\}/)![1]!;
     expect(runs.findIndex((r) => r === 'bash .github/review-bench/ci.sh stubsetup')).toBeGreaterThan(-1);
     const rootStep = runs.findIndex((r) => r.includes('sudo -E env "PATH=$PATH"'));
-    expect(runs[rootStep]).toContain(`REVIEW_BENCH_TEST_AGENT_USER=${account} npx vitest run test/bench-review-guard.test.ts test/bench-review-run.test.ts`);
+    expect(runs[rootStep]).toContain(`REVIEW_BENCH_TEST_AGENT_USER=${account} npx vitest run test/bench-review-guard.test.ts test/bench-review-run.test.ts test/bench-review-path.test.ts`);
     expect(runs[rootStep]).toContain('sudo chown -R'); // root's files in the checkout go back to the runner
     expect(runs.indexOf('bash .github/review-bench/ci.sh stubsetup')).toBeLessThan(rootStep);
     expect(runs.indexOf('bash .github/review-bench/ci.sh stubpass')).toBeGreaterThan(rootStep);

@@ -99,6 +99,8 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: bash .github/review-bench/ci.sh pass
       - if: always() && steps.secret.outputs.have == 'true'
+        # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
+        shell: /usr/bin/bash -e {0}
         run: |
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
@@ -162,6 +164,8 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: bash .github/review-bench/ci.sh pass
       - if: always() && steps.secret.outputs.have == 'true'
+        # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
+        shell: /usr/bin/bash -e {0}
         run: |
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
@@ -225,6 +229,8 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: bash .github/review-bench/ci.sh pass
       - if: always() && steps.secret.outputs.have == 'true'
+        # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
+        shell: /usr/bin/bash -e {0}
         run: |
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
@@ -289,6 +295,8 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: bash .github/review-bench/ci.sh pass
       - if: always() && steps.secret.outputs.have == 'true'
+        # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
+        shell: /usr/bin/bash -e {0}
         run: |
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi

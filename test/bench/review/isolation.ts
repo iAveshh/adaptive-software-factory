@@ -3,7 +3,7 @@
 // (`sudo -n -u <user> --preserve-env=<names> -- env PATH=.. HOME=.. command`). Files the agent works in are handed over by
 // `chown -hR` before a run and taken back after it, so the runner can read, check and delete them.
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,15 +85,37 @@ export function killAccountProcesses(a: AgentAccount): void {
   throw new Error(`review bench: ${liveProcesses(a).length} process(es) of ${a.name} are still alive after kill -9; no later run may start`);
 }
 
+/** Runs a command as root (or through `sudo -n`) and returns its stdout too. */
+const asRootOut = (a: AgentAccount, command: string, args: string[]): { status: number | null; stdout: string; stderr: string } => {
+  const r = a.mode === 'root' ? spawnSync(command, args, { encoding: 'utf8', env: TRUSTED_ENV, maxBuffer: 64 * 1024 * 1024 }) : spawnSync('sudo', ['-n', command, ...args], { encoding: 'utf8', env: TRUSTED_ENV, maxBuffer: 64 * 1024 * 1024 });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+};
+
+/** The most strays a record names; the count is always the real one. */
+export const MAX_STRAY_PATHS = 200;
+
 /**
- * (L-3) Deletes the files the account owns in the shared temp folders and in its real home (the folders themselves stay):
- * `/tmp/claude-<uid>` and the like would otherwise let one repeat see what another left. Only for an account DEDICATED to
- * the bench, and only after the case's own folders were taken back (they are the runner's again, so `-uid` does not match them).
- * Best effort: a file that cannot be deleted is left, the next run still has its own TMPDIR and home.
+ * (L-3, M-stray) Deletes every file the account owns outside the case's own folders, and returns the paths it found (the
+ * folders themselves stay). Only for an account DEDICATED to the bench, and only after the case's own folders were taken back
+ * (they are the runner's again, so `-uid` does not match them; `skip` names any further folder to leave alone).
+ * Two parts: what the account left in its real home is deleted without a word (a fresh account owns its skeleton files there,
+ * and the agent's HOME is the case's own folder); everything else on the machine (`find / -xdev -uid`, and the separate mounts
+ * /tmp, /var/tmp, /dev/shm and /run, but not /proc or /sys) is a STRAY: a file the agent planted outside its folders (a `sudo`
+ * in a folder of PATH, a script in /usr/local/bin) outlives the run, and a later step of the workflow could run it as the runner.
+ * The caller records the paths and marks the trial left out. Best effort on the deleting (the paths are returned either way).
  */
-export function cleanAccountFiles(a: AgentAccount): void {
-  const roots = ['/tmp', '/var/tmp', '/dev/shm', ...(a.home.startsWith('/') && a.home !== '/' ? [a.home] : [])].filter((p) => existsSync(p));
-  asRoot(a, 'find', [...roots, '-xdev', '-mindepth', '1', '-uid', String(a.uid), '-delete']);
+export function cleanAccountFiles(a: AgentAccount, skip: readonly string[] = [], searchRoots?: readonly string[]): { strays: string[]; count: number } {
+  const uid = String(a.uid);
+  const home = a.home.startsWith('/') && a.home !== '/' && existsSync(a.home) ? a.home : null;
+  if (home !== null) asRoot(a, 'find', [home, '-xdev', '-mindepth', '1', '-uid', uid, '-delete']);
+  // `searchRoots` is for the tests only (a throwaway folder, so a test never sweeps the machine it runs on).
+  const roots = (searchRoots ?? ['/', '/tmp', '/var/tmp', '/dev/shm', '/run']).filter((p) => existsSync(p));
+  const pruned = ['/proc', '/sys', ...(home === null ? [] : [home]), ...skip];
+  const prune = ['(', ...pruned.flatMap((p, i) => (i === 0 ? ['-path', p] : ['-o', '-path', p])), ')', '-prune', '-o'];
+  const listed = asRootOut(a, 'find', [...roots, '-xdev', ...prune, '-uid', uid, '-print0']);
+  const found = [...new Set(listed.stdout.split('\0').filter((p) => p !== ''))].sort();
+  for (let i = 0; i < found.length; i += 500) asRoot(a, 'find', [...found.slice(i, i + 500), '-xdev', '-depth', '-uid', uid, '-delete']);
+  return { strays: found.slice(0, MAX_STRAY_PATHS), count: found.length };
 }
 
 /** Gives the account the folders (and all they hold). Throws when it cannot: the run must not start half-prepared. */
@@ -110,6 +132,30 @@ export function takeBack(a: AgentAccount, paths: string[]): void {
   spawnSync('chmod', ['-R', 'u+rwX', '--', ...paths], { encoding: 'utf8', env: TRUSTED_ENV });
 }
 
+/**
+ * (L-hidden) For a folder the account cannot reach (the runner's npm shim folder, in a mode 700 home): every folder from it
+ * up to `/` must be owned by root or by the runner and not writable by group or others (a sticky folder such as /tmp is
+ * allowed, as in the probe). The path is resolved first, so a link cannot hide a writable folder. Returns the problems.
+ */
+export function unreachableProblems(dir: string): string[] {
+  const out: string[] = [];
+  let real: string;
+  try {
+    real = realpathSync(dir);
+  } catch {
+    return [`${dir} does not exist`];
+  }
+  const me = process.getuid!();
+  for (let p = real; ; p = dirname(p)) {
+    const st = lstatSync(p);
+    if (st.uid !== 0 && st.uid !== me) out.push(`${p} is owned by uid ${st.uid}, which is neither root nor the runner`);
+    const sticky = st.isDirectory() && (st.mode & 0o1000) !== 0;
+    if ((st.mode & 0o022) !== 0 && !sticky) out.push(`${p} is writable by group or others (mode ${(st.mode & 0o7777).toString(8)})`);
+    if (p === '/' || dirname(p) === p) break;
+  }
+  return out;
+}
+
 /** A folder the account can enter and read (the agent's own bin folder): the runner stays the owner, so the agent cannot change it. */
 export function openForAgent(dir: string): void {
   chmodSync(dir, 0o755);
@@ -123,7 +169,7 @@ export function openForAgent(dir: string): void {
 /** A folder the account can pass through but not list (the temp root that holds the case folders). */
 export const passThrough = (dir: string): void => chmodSync(dir, 0o711);
 
-export interface ProbeResult { ok: boolean; uid: number | null; readable: string[]; /** (M-C) tools, or folders above them, the account can write */ writable: string[]; checked: string[]; /** (M-C) the tools whose writability was tried */ tools: string[]; /** the folders of the PATH the trusted side uses (TRUSTED_PATH) that were tried the same way */ pathDirs: string[]; problem?: string }
+export interface ProbeResult { ok: boolean; uid: number | null; readable: string[]; /** (M-C) tools, or folders above them, the account can write */ writable: string[]; checked: string[]; /** (M-C) the tools whose writability was tried */ tools: string[]; /** folders the account cannot reach, checked from the runner's side (owners and modes of the chain up to /) */ unreachable: string[]; /** the folders of the PATH the trusted side uses (TRUSTED_PATH) that were tried the same way */ pathDirs: string[]; problem?: string }
 
 /**
  * Proves, as the account, that the runner's private paths cannot be read. For each path: a folder is listed and its first
@@ -133,27 +179,29 @@ export interface ProbeResult { ok: boolean; uid: number | null; readable: string
  * tool and every folder above it, links resolved, and each folder of TRUSTED_PATH (the PATH of every command the runner starts) the same way: the runner executes its node with the credential in its environment and
  * the agent runs node and claude, so a tool the account can replace hands it the credential. Any writable one refuses the pass.
  */
-export function runProbe(a: AgentAccount, o: { binDir: string; paths: string[]; control: string; tools?: string[]; /** the node that runs this process and the probe; always this process's own in a pass (ci.sh starts the runner with the safe copy). Only the tests give another, so their safe case does not depend on where the test's node lives. */ node?: string; /** the folders of the runner's command PATH to try; only the tests give others */ trustedPath?: readonly string[] }): ProbeResult {
+export function runProbe(a: AgentAccount, o: { binDir: string; paths: string[]; control: string; tools?: string[]; /** the node that runs this process and the probe; always this process's own in a pass (ci.sh starts the runner with the safe copy). Only the tests give another, so their safe case does not depend on where the test's node lives. */ node?: string; /** the folders of the runner's command PATH to try; only the tests give others */ trustedPath?: readonly string[]; /** folders the account must not reach at all (the npm shim folder): the probe shows it cannot look at them, and the runner checks the owner and mode of each folder above them */ hidden?: string[] }): ProbeResult {
   const script = join(o.binDir, 'probe-agent.mjs');
   copyFileSync(PROBE_SCRIPT, script);
   openForAgent(o.binDir);
   const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin', HOME: o.binDir };
   const self = o.node ?? process.execPath;
-  const tools = o.tools === undefined ? [] : [...new Set([self, ...o.tools])];
-  const r = agentSpawn(a, self, [script, JSON.stringify({ paths: o.paths, control: o.control, tools, pathDirs: o.trustedPath ?? TRUSTED_PATH_ENTRIES })], { cwd: o.binDir, env, encoding: 'utf8', timeout: 60_000 });
+  const hidden = o.hidden ?? [];
+  const tools = o.tools === undefined ? [] : [...new Set([self, ...o.tools])].filter((t) => !hidden.includes(t));
+  const r = agentSpawn(a, self, [script, JSON.stringify({ paths: o.paths, control: o.control, tools, pathDirs: o.trustedPath ?? TRUSTED_PATH_ENTRIES, hidden })], { cwd: o.binDir, env, encoding: 'utf8', timeout: 60_000 });
   const out = String(r.stdout ?? '');
-  let parsed: { uid?: number; readable?: string[]; writable?: string[]; controlOk?: boolean } = {};
+  let parsed: { uid?: number; readable?: string[]; writable?: string[]; reachable?: string[]; controlOk?: boolean } = {};
   try {
     parsed = JSON.parse(out.trim().split('\n').pop() ?? '') as typeof parsed;
   } catch {
-    return { ok: false, uid: null, readable: [], writable: [], tools, pathDirs: [...(o.trustedPath ?? TRUSTED_PATH_ENTRIES)], checked: o.paths, problem: `the probe did not run as ${a.name}: ${String(r.stderr ?? '').trim().split('\n').pop() ?? 'no output'}` };
+    return { ok: false, uid: null, readable: [], writable: [], tools, unreachable: hidden, pathDirs: [...(o.trustedPath ?? TRUSTED_PATH_ENTRIES)], checked: o.paths, problem: `the probe did not run as ${a.name}: ${String(r.stderr ?? '').trim().split('\n').pop() ?? 'no output'}` };
   }
   const readable = parsed.readable ?? [];
   const writable = parsed.writable ?? [];
-  if (parsed.controlOk !== true) return { ok: false, uid: parsed.uid ?? null, readable, writable, tools, pathDirs: [...(o.trustedPath ?? TRUSTED_PATH_ENTRIES)], checked: o.paths, problem: `${a.name} cannot read its own bin folder ${o.control}, so the probe proves nothing` };
-  if (parsed.uid === process.getuid?.()) return { ok: false, uid: parsed.uid ?? null, readable, writable, tools, pathDirs: [...(o.trustedPath ?? TRUSTED_PATH_ENTRIES)], checked: o.paths, problem: 'the probe ran as the runner\'s own account' };
-  const problems = [...(readable.length > 0 ? [`${a.name} can read ${readable.join(', ')}`] : []), ...(writable.length > 0 ? [`${a.name} can write ${writable.join(', ')}, which a tool the runner or the agent executes (${tools.join(', ')}) or a folder of the runner's command PATH (${TRUSTED_PATH}) stands in or under: it could be replaced and would then run with the credential`] : [])];
-  return { ok: problems.length === 0, uid: parsed.uid ?? null, readable, writable, tools, pathDirs: [...(o.trustedPath ?? TRUSTED_PATH_ENTRIES)], checked: o.paths, ...(problems.length > 0 ? { problem: problems.join('; ') } : {}) };
+  if (parsed.controlOk !== true) return { ok: false, uid: parsed.uid ?? null, readable, writable, tools, unreachable: hidden, pathDirs: [...(o.trustedPath ?? TRUSTED_PATH_ENTRIES)], checked: o.paths, problem: `${a.name} cannot read its own bin folder ${o.control}, so the probe proves nothing` };
+  if (parsed.uid === process.getuid?.()) return { ok: false, uid: parsed.uid ?? null, readable, writable, tools, unreachable: hidden, pathDirs: [...(o.trustedPath ?? TRUSTED_PATH_ENTRIES)], checked: o.paths, problem: 'the probe ran as the runner\'s own account' };
+  const chain = hidden.flatMap((h) => unreachableProblems(h));
+  const problems = [...(parsed.reachable ?? []).map((p) => `${a.name} can reach ${p}, which must be out of its reach`), ...chain,...(readable.length > 0 ? [`${a.name} can read ${readable.join(', ')}`] : []), ...(writable.length > 0 ? [`${a.name} can write ${writable.join(', ')}, which a tool the runner or the agent executes (${tools.join(', ')}) or a folder of the runner's command PATH (${TRUSTED_PATH}) stands in or under: it could be replaced and would then run with the credential`] : [])];
+  return { ok: problems.length === 0, uid: parsed.uid ?? null, readable, writable, tools, unreachable: hidden, pathDirs: [...(o.trustedPath ?? TRUSTED_PATH_ENTRIES)], checked: o.paths, ...(problems.length > 0 ? { problem: problems.join('; ') } : {}) };
 }
 
 /**
@@ -184,7 +232,7 @@ export const SAME_USER_NOTE = 'WARNING: keys were readable by the agent\'s accou
 /** The note a pass carries: the isolation proof, or the same-user warning. */
 export function isolationText(o: { account: AgentAccount | null; probe: ProbeResult | null }): string {
   if (o.account === null || o.probe === null) return `${SAME_USER_NOTE}\n`;
-  return `The agent ran as the account ${o.account.name} (uid ${o.probe.uid}, started by ${o.account.mode === 'root' ? 'uid/gid' : 'sudo'}).\nBefore the first run that account was probed and could read none of these paths:\n${o.probe.checked.map((p) => `- ${p}`).join('\n')}\n${o.probe.tools.length === 0 ? '' : `It could write none of these tools, nor any folder above them:\n${o.probe.tools.map((p) => `- ${p}`).join('\n')}\n`}${o.probe.tools.length === 0 ? '' : `The PATH of the commands the runner starts is ${o.probe.pathDirs.join(':')} (with its own npm folder); the account could write none of those folders either.\n`}`;
+  return `The agent ran as the account ${o.account.name} (uid ${o.probe.uid}, started by ${o.account.mode === 'root' ? 'uid/gid' : 'sudo'}).\nBefore the first run that account was probed and could read none of these paths:\n${o.probe.checked.map((p) => `- ${p}`).join('\n')}\n${o.probe.tools.length === 0 ? '' : `It could write none of these tools, nor any folder above them:\n${o.probe.tools.map((p) => `- ${p}`).join('\n')}\n`}${o.probe.unreachable.length === 0 ? '' : `Not reachable by the account (checked from the runner's side: every folder from it up to / is owned by the runner or root and is not writable by group or others):\n${o.probe.unreachable.map((p) => `- ${p}`).join('\n')}\n`}${o.probe.tools.length === 0 ? '' : `The PATH of the commands the runner starts is ${o.probe.pathDirs.join(':')} (with its own npm folder); the account could write none of those folders either.\n`}`;
 }
 
 /** Puts a warning field first in a JSON file's text. */

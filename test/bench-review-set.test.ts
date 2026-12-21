@@ -91,7 +91,7 @@ describe('loadSet and checkCase', () => {
     expect(problems((f) => { f['cases/c01/pr.md'] = '# Title\n'; }).join('\n')).toMatch(/pr\.md/);
   });
   it('a patch outside src and test, or too small, is a problem', () => {
-    expect(problems((f) => { f['cases/c01/change.patch'] = patch('', 'package.json'); }).join('\n')).toMatch(/package\.json/);
+    expect(problems((f) => { f['cases/c01/change.patch'] = patch('', 'tools/run.sh'); }).join('\n')).toMatch(/outside src/);
     expect(problems((f) => { f['cases/c01/change.patch'] = 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,1 +1,2 @@\n x\n+y\n'; }).join('\n')).toMatch(/changed lines/);
   });
   it('the case id, the canary, the word seeded or the note in a text the reviewer sees is a problem', () => {
@@ -115,6 +115,11 @@ describe('loadSet and checkCase', () => {
     expect(() => loadSet(build((f) => { f['cases/x1/case.json'] = '{}'; }))).toThrow(/x1/);
     expect(() => loadSet(build((f) => { delete f['cases/c01/pr.md']; }))).toThrow(/pr\.md/);
     expect(() => loadSet(build((f) => { f.VERSION = 'one\n'; }))).toThrow(/VERSION/);
+  });
+  it('the loader refuses a case whose patch touches package.json (the runner runs the app\'s npm test)', () => {
+    expect(() => loadSet(build((f) => { f['cases/c01/change.patch'] = patch('', 'package.json'); }))).toThrow(/c01.*package\.json/);
+    expect(() => loadSet(build((f) => { f['cases/c02/change.patch'] = patch('', 'src/package.json'); }))).toThrow(/c02.*package\.json/);
+    expect(() => loadSet(build())).not.toThrow();
   });
 });
 

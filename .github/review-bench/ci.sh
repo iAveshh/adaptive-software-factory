@@ -85,6 +85,36 @@ check_tools_path() {
   done
 }
 
+# World-writable folders without the sticky bit (/opt on a hosted runner, its tool cache, /opt/pipx_bin): any account can plant
+# a file in them, and every later step of the workflow runs as the runner through the inherited PATH, which lists them first. Each
+# one found is closed with `chmod o-w` (and printed); if any is left, the step fails. Only on a CI runner (GITHUB_ACTIONS=true),
+# so that running the script on a person's machine changes nothing: there it only prints what it would change. BENCH_SWEEP_ROOT
+# (a test hook) replaces `/` with a throwaway folder and then applies the change. /proc, /sys, /dev, /run and the container
+# stores are not searched; -xdev keeps it on the root filesystem.
+world_writable_dirs() {
+  local root="${BENCH_SWEEP_ROOT:-/}"
+  local prune=()
+  if [ "$root" = / ]; then prune=( \( -path /proc -o -path /sys -o -path /dev -o -path /run -o -path /var/lib/docker -o -path /var/lib/containerd \) -prune -o ); fi
+  sudo find "$root" -xdev "${prune[@]}" -type d -perm -0002 ! -perm -1000 -print0
+}
+close_world_writable() {
+  local dirs=() d mode
+  mapfile -d '' dirs < <(world_writable_dirs)
+  if [ "${#dirs[@]}" -eq 0 ]; then echo 'review-bench: no world-writable folder without the sticky bit'; return 0; fi
+  if [ "${GITHUB_ACTIONS:-}" != true ] && [ -z "${BENCH_SWEEP_ROOT:-}" ]; then
+    echo "review-bench: not on a CI runner, nothing is changed; on one these ${#dirs[@]} folder(s) would get chmod o-w:"
+    printf '  %s\n' "${dirs[@]}"
+    return 0
+  fi
+  for d in "${dirs[@]}"; do
+    mode="$(stat -c %a -- "$d")" || mode='?'
+    sudo chmod o-w -- "$d" || fail "could not remove the world-write bit of $d"
+    echo "review-bench: chmod o-w $d (mode was $mode)"
+  done
+  mapfile -d '' dirs < <(world_writable_dirs)
+  [ "${#dirs[@]}" -eq 0 ] || fail "world-writable folders without the sticky bit remain: $(printf '%s ' "${dirs[@]}")"
+}
+
 # A copy of the node binary in a folder that holds nothing else (it is the agent's PATH entry) and that only root can write.
 install_node() {
   local node
@@ -98,6 +128,7 @@ install_node() {
 case "${1:-}" in
   setup)
     check_tools_path
+    close_world_writable
     # The Claude Code CLI at the version the factory pins (src/harness/claude-code.ts, the same package as its ciSetup).
     version="$(grep -oE "CLAUDE_CODE_VERSION = '[0-9]+\.[0-9]+\.[0-9]+'" src/harness/claude-code.ts | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)"
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'could not read CLAUDE_CODE_VERSION from src/harness/claude-code.ts'
@@ -116,6 +147,7 @@ case "${1:-}" in
   stubsetup)
     # What the stub pass needs, without the Claude Code package: the node copy, the account, the closed checkout.
     check_tools_path
+    close_world_writable
     install_node
     make_account
     ;;

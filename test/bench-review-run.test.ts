@@ -477,6 +477,9 @@ describe('runCase with the agent as another account (H4)', () => {
       expect(home.every((d) => d.startsWith(root + '/h-')), home.join(' ')).toBe(true);
       expect(home[0]!.endsWith('/tmp')).toBe(true);
       for (const p of leftovers) expect(existsSync(p), `${p} is deleted`).toBe(false);
+      // (M-stray) what it left outside its own folders (not its real home) is named in the run's record; the case's folders and the home are not strays
+      expect(r.strays?.paths, 'the strays are recorded').toEqual(expect.arrayContaining([`/tmp/claude-${acct.uid}`, `/tmp/claude-${acct.uid}/session`, `/tmp/leftover-${name}`]));
+      expect(r.strays?.paths.some((p) => p.startsWith(acct.home) || p.startsWith(root))).toBe(false);
       expect(existsSync(acct.home), 'the home folder itself stays').toBe(true);
       expect([lstatSync(r.repo).uid, lstatSync(join(r.repo, 'factory-work/review/findings.json')).uid]).toEqual([0, 0]); // the case's folders are still the runner's and there
       // A shared account (no switch): nothing is deleted.
@@ -484,6 +487,7 @@ describe('runCase with the agent as another account (H4)', () => {
       const r2 = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir2, env: { FAKE_REVIEW: join(dir2, 'fake.json') }, agentUser: acct });
       expect(r2.ended).toBe('done');
       for (const p of leftovers) expect(existsSync(p), `${p} is left alone on a shared account`).toBe(true);
+      expect(r2.strays).toBeUndefined();
     } finally {
       spawnSync('pkill', ['-KILL', '-u', name]);
       spawnSync('userdel', ['-r', '-f', name]);

@@ -123,6 +123,8 @@ export function loadSet(dir: string = SET_DIR): { version: string; sha256: strin
       id, n: Number(id.slice(1)), kind: meta.kind, class: meta.class, title: meta.title,
       spec: read(at('spec.md'), `${id}/spec.md`), plan: read(at('plan.md'), `${id}/plan.md`), pr: read(at('pr.md'), `${id}/pr.md`), patch: read(at('change.patch'), `${id}/change.patch`),
     };
+    // The runner runs the app's `npm test`, which reads package.json (scripts, config): a case may not change it.
+    for (const f of patchFiles(c.patch)) if ([f.from, f.to].some((x) => x !== null && /(^|\/)package\.json$/.test(x))) throw new Error(`set: ${id}: change.patch touches package.json (${f.to}); a case may not change the app's scripts`);
     const hasKey = keyFiles.includes(id);
     if (c.kind === 'clean' && hasKey) throw new Error(`set: ${id}: a clean case must have no key`);
     if (c.kind === 'bug') {

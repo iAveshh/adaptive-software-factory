@@ -23,6 +23,8 @@ export interface ReviewTrialJson {
   /** null unless the case ended `done`. */
   /** A finding held a canary or 6 words of an answer key: the trial is in no rate (H4). */
   leak?: true;
+  /** (M-stray) Files the agent's account left outside the case's own folders (deleted afterwards): the trial is left out of every rate and the pass is INCOMPLETE. */
+  strays?: { paths: string[]; count: number };
   grade: CaseGrade | null;
   cost: { total: number | null; perRun: (number | null)[] };
   turns: number;
@@ -76,6 +78,7 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
     ended: o.run.ended,
     grade,
     ...(grade?.leak === true ? { leak: true as const } : {}),
+    ...(o.run.strays === undefined ? {} : { strays: o.run.strays }),
     cost: { total, perRun },
     turns: results.reduce((a, r) => a + r.turns, 0),
     wallMs: o.run.wallMs,
@@ -103,6 +106,8 @@ export interface ReviewSummary {
   /** Runs that did not end `done` (or hold no grade, or leaked an answer key): in no rate below. */
   /** The trials that held an answer key, `case-trial`: left out of every rate, listed here. */
   leaked: string[];
+  /** (M-stray) The trials whose account left files outside its folders, `case-trial`: left out of every rate. */
+  strayed: string[];
   /** (H1) The trials with a finding close to an answer key's note, `case-trial`: graded and counted, listed for a person. */
   suspected: string[];
   leftOut: number;
@@ -151,11 +156,12 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
     else if (t.ended !== 'done') missing.push(`${e.id} trial ${e.trial}: ended ${t.ended}`);
     else if (t.grade === null) missing.push(`${e.id} trial ${e.trial}: not graded`);
     else if (t.grade.leak) missing.push(`${e.id} trial ${e.trial}: a finding holds an answer key`);
+    else if (t.strays !== undefined) missing.push(`${e.id} trial ${e.trial}: the agent's account left ${t.strays.count} file(s) outside its folders`);
   }
   const timeStop = set.stoppedBy === 'time';
   const incomplete = missing.length > 0 || trials.length === 0 || timeStop;
   // One rule for every rate: a run that did not end `done` is not graded and is in none of them.
-  const graded = trials.filter((t): t is ReviewTrialJson & { grade: CaseGrade } => t.ended === 'done' && t.grade !== null && !t.grade.leak);
+  const graded = trials.filter((t): t is ReviewTrialJson & { grade: CaseGrade } => t.ended === 'done' && t.grade !== null && !t.grade.leak && t.strays === undefined);
   const bugs = graded.filter((t) => t.kind === 'bug');
   const cleans = graded.filter((t) => t.kind === 'clean');
 
@@ -198,6 +204,7 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
     failedRuns: trials.filter((t) => t.ended !== 'done').sort((a, b) => key(a.case, a.trial).localeCompare(key(b.case, b.trial))).map((t) => `${key(t.case, t.trial)} ended ${t.ended}${(t.runs ?? []).map((r, i) => `; run ${i + 1}: ${reasonLine(r)}`).join('')}`),
     trials: trials.length,
     leaked: trials.filter((t) => t.grade?.leak === true).map((t) => key(t.case, t.trial)).sort(),
+    strayed: trials.filter((t) => t.strays !== undefined).map((t) => key(t.case, t.trial)).sort(),
     suspected: trials.filter((t) => t.grade?.suspectedLeak === true).map((t) => key(t.case, t.trial)).sort(),
     leftOut: trials.length - graded.length + set.expected.filter((e) => !seen.has(key(e.id, e.trial))).length,
     perRepeat,
@@ -265,6 +272,7 @@ export function summaryMarkdown(summaries: ReviewSummary[], near: NearMiss[]): s
     for (const f of s.failedRuns) lines.push(`failed: ${f}`);
     if (s.failedRuns.length > 0) lines.push('');
     if (s.leaked.length > 0) lines.push(`LEAK: these trials held an answer key and are in no rate: ${s.leaked.join(', ')}`, '');
+    if (s.strayed.length > 0) lines.push(`STRAY FILES: the agent's account left files outside its own folders in these trials (the paths are in their files); they are in no rate: ${s.strayed.join(', ')}`, '');
     if (s.suspected.length > 0) lines.push(`suspected leak (wording close to the answer key; these trials ARE graded and counted, a person reads them): ${s.suspected.join(', ')}`, '');
     if (s.missing.length > 0) lines.push('');
     lines.push(`runs left out of every rate below (not ended done): ${s.leftOut}${s.leftOut > 0 ? '; a pass with any such run is INCOMPLETE' : ''}`);

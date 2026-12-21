@@ -1,13 +1,14 @@
 // The PATH rules of the review bench: the runner (which holds the model credential) never resolves a command through a folder
 // the agent's account can write. Tests marked "(root only ...)" need root and the account `ubuntu` (or REVIEW_BENCH_TEST_AGENT_USER).
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, copyFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { agentAccount, handOver, killAccountProcesses, liveProcesses, probePaths, runProbe, takeBack } from './bench/review/isolation.js';
+import { agentAccount, cleanAccountFiles, handOver, ISOLATION_FILE, isolationText, killAccountProcesses, liveProcesses, probePaths, runProbe, takeBack, unreachableProblems } from './bench/review/isolation.js';
 import { APP_TEST_ARGS, removeTrustedHome, trustedBinDir, trustedEnv } from './bench/review/run-case.js';
-import { TRUSTED_PATH, TRUSTED_PATH_ENTRIES } from './bench/review/trusted-path.js';
+import { resolveTools, RUNNER_COMMANDS, TRUSTED_PATH, TRUSTED_PATH_ENTRIES } from './bench/review/trusted-path.js';
+import { reviewSummary, type ReviewTrialJson } from './bench/review/record.js';
 
 const TEST_USER = process.env['REVIEW_BENCH_TEST_AGENT_USER'] ?? 'ubuntu';
 const CAN = process.getuid?.() === 0 && spawnSync('getent', ['passwd', TEST_USER]).status === 0;
@@ -49,16 +50,32 @@ describe('the PATH of the trusted side (the runner)', () => {
     }
   });
   it('static: no file of the trusted side reads the inherited PATH for a command it starts', () => {
-    for (const f of ['isolation.ts', 'run-case.ts', 'run.bench.ts', 'set.ts', 'guard.ts']) {
+    for (const f of ['isolation.ts', 'run-case.ts', 'set.ts', 'guard.ts']) {
       const text = src(f);
       expect(text, f).not.toMatch(/process\.env\.PATH|process\.env\[['"]PATH['"]\]/);
     }
+    // run.bench.ts never reads it either; it only SETS it (pinPath), to this process's node folder and TRUSTED_PATH
+    const bench = src('run.bench.ts');
+    expect(bench).not.toMatch(/process\.env\.PATH|=\s*process\.env\[['"]PATH['"]\]|process\.env\[['"]PATH['"]\][^=\n]*[+,]|\$\{process\.env\[['"]PATH/);
+    expect([...bench.matchAll(/process\.env\[['"]PATH['"]\]\s*=[^=]/g)].length).toBe(1);
+    expect(bench).toContain("process.env['PATH'] = `${probePath()[0]}:${TRUSTED_PATH}`");
+    expect(bench).toContain('[dirname(process.execPath), ...TRUSTED_PATH_ENTRIES]');
+    // it is the first thing a pass does, and before the probe-only branch spawns anything
+    const body = bench.slice(bench.indexOf("it('runs the chosen cases in every cell'"));
+    expect(body.indexOf('pinPath();')).toBeGreaterThan(-1);
+    expect(body.indexOf('pinPath();')).toBeLessThan(body.indexOf('probeOnly();'));
+    expect(body.indexOf('pinPath();')).toBeLessThan(body.indexOf('execFileSync'));
+    expect(bench.slice(bench.indexOf('function probeOnly')).indexOf('pinPath();')).toBeLessThan(bench.slice(bench.indexOf('function probeOnly')).indexOf('dryCheck('));
+    // the probe tries the PATH folders it pins, the runner's commands, and the npm shim folder as `hidden`
+    expect(bench.match(/trustedPath: probePath\(\)/g)?.length).toBe(2);
+    expect(bench.match(/resolveTools\(RUNNER_COMMANDS\)/g)?.length).toBe(2);
+    expect(bench.match(/hidden/g)!.length).toBeGreaterThanOrEqual(3);
     // the runner's own commands are started with an environment that names TRUSTED_PATH, never with none
     const iso = src('isolation.ts');
     for (const cmd of ['getent', 'pgrep', 'sleep', 'chmod']) expect(iso, cmd).toMatch(new RegExp(`spawnSync\\('${cmd}'.*env: TRUSTED_ENV`));
     expect(iso).toMatch(/\['-n', command, \.\.\.args\], \{ encoding: 'utf8', env: TRUSTED_ENV \}/);
     expect(src('set.ts')).toContain('PATH: TRUSTED_PATH');
-    expect(src('run.bench.ts')).toMatch(/execFileSync\('git'.*PATH: TRUSTED_PATH/);
+    expect(src('run.bench.ts')).toMatch(/execFileSync\('git'.*PATH: TRUSTED_PATH.*GIT_CONFIG_GLOBAL: '\/dev\/null', GIT_CONFIG_NOSYSTEM: '1'/);
   });
   it('(4) run.bench.ts never passes `node:` to establishIsolation or dryCheck (the probe then uses this process\'s own node)', () => {
     const text = src('run.bench.ts');
@@ -197,5 +214,149 @@ describe('the probe and the PATH folders', () => {
       process.env['PATH'] = before;
     }
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe('the runner\'s commands as probe tools (resolveTools)', () => {
+  it('finds the first match in the given folders only, never the inherited PATH', () => {
+    const a = tmp();
+    const b = tmp();
+    for (const d of [a, b]) writeFileSync(join(d, 'sudo'), '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(join(b, 'git'), '#!/bin/sh\n', { mode: 0o755 });
+    writeFileSync(join(a, 'notexec'), 'x', { mode: 0o644 });
+    expect(resolveTools(['sudo', 'git', 'notexec', 'nothing'], `${a}:${b}`)).toEqual([join(a, 'sudo'), join(b, 'git')]);
+    const before = process.env['PATH'];
+    process.env['PATH'] = `${a}:${before}`;
+    try {
+      expect(resolveTools(['sudo']).every((p) => TRUSTED_PATH_ENTRIES.some((e) => p.startsWith(`${e}/`)))).toBe(true);
+    } finally {
+      process.env['PATH'] = before;
+    }
+    expect(RUNNER_COMMANDS).toEqual(['sudo', 'git', 'pgrep', 'pkill', 'find', 'chown', 'chmod', 'getent', 'sleep', 'sh']);
+  });
+});
+
+describe('the folder the account cannot reach (unreachableProblems, the probe\'s `hidden`)', () => {
+  it('a chain owned by the runner or root, not group/other-writable, has no problem; a writable folder above it is named', () => {
+    const base = tmp();
+    const inner = join(base, 'home', 'bin');
+    mkdirSync(inner, { recursive: true });
+    chmodSync(join(base, 'home'), 0o700);
+    expect(unreachableProblems(inner)).toEqual([]);
+    chmodSync(base, 0o775);
+    expect(unreachableProblems(inner).join('\n')).toContain(`${base} is writable by group or others (mode 775)`);
+    chmodSync(base, 0o755);
+    chmodSync(join(base, 'home'), 0o770);
+    expect(unreachableProblems(inner).join('\n')).toContain(`${join(base, 'home')} is writable`);
+    expect(unreachableProblems(join(base, 'missing'))[0]).toContain('does not exist');
+  });
+  rootIt('the probe reports the shim folder as not reachable, no tool, and ISOLATION.txt says so; a reachable one fails the probe', () => {
+    const acct = agentAccount(TEST_USER);
+    const bin = tmp();
+    const control = join(bin, 'probe-agent.mjs');
+    const home = join(tmp(), 'home');
+    mkdirSync(join(home, 'bin'), { recursive: true });
+    chmodSync(home, 0o700);
+    const ok = runProbe(acct, { binDir: bin, paths: [], control, tools: [join(home, 'bin')].slice(0, 0), hidden: [join(home, 'bin')] });
+    expect(ok, JSON.stringify(ok)).toMatchObject({ ok: true, unreachable: [join(home, 'bin')] });
+    const text = isolationText({ account: acct, probe: ok });
+    expect(text).toContain('Not reachable by the account');
+    expect(text).toContain(`- ${join(home, 'bin')}`);
+    expect(text.split('Not reachable by the account')[0]).not.toContain(join(home, 'bin')); // it is not among the tools the account was tried to write
+    chmodSync(home, 0o755);
+    chmodSync(join(home, 'bin'), 0o755);
+    const bad = runProbe(acct, { binDir: bin, paths: [], control, hidden: [join(home, 'bin')] });
+    expect(bad.ok).toBe(false);
+    expect(bad.problem).toContain(`can reach ${join(home, 'bin')}`);
+    expect(ISOLATION_FILE).toBe('ISOLATION.txt');
+  });
+  rootIt('a tool that does not exist yet is judged by the first folder above it that does (ENOENT keeps walking up)', () => {
+    const acct = agentAccount(TEST_USER);
+    const bin = tmp();
+    const control = join(bin, 'probe-agent.mjs');
+    const base = tmp();
+    chmodSync(base, 0o777);
+    const missing = join(base, 'not', 'there', 'node');
+    const r = runProbe(acct, { binDir: bin, paths: [], control, tools: [missing], trustedPath: [] });
+    expect(r.writable).toContain(base);
+    chmodSync(base, 0o755);
+    expect(runProbe(acct, { binDir: bin, paths: [], control, tools: [missing], trustedPath: [] }).writable).not.toContain(base);
+  });
+});
+
+describe('files the account leaves outside its folders (cleanAccountFiles, the summary)', () => {
+  rootIt('every file the account owns outside the skipped folder is found, deleted and named; a file of another owner stays', () => {
+    // A throwaway search root and a throwaway home: the sweep of a real pass looks at the whole machine, a test never does.
+    const acct = { ...agentAccount(TEST_USER, 'root'), home: tmp() };
+    const mine = tmp();
+    const planted = join(mine, 'planted');
+    mkdirSync(planted);
+    writeFileSync(join(planted, 'sudo'), 'x');
+    writeFileSync(join(mine, 'kept'), 'y');
+    const skipped = tmp();
+    writeFileSync(join(skipped, 'inside'), 'z');
+    spawnSync('chown', ['-R', `${acct.uid}:${acct.gid}`, planted, skipped]);
+    spawnSync('chown', [`${acct.uid}`, join(mine, 'planted')]);
+    const r = cleanAccountFiles(acct, [skipped], [mine, skipped]);
+    expect(r.strays).toEqual(expect.arrayContaining([planted, join(planted, 'sudo')]));
+    expect(r.strays.join('\n')).not.toContain(skipped);
+    expect(existsSync(planted)).toBe(false);
+    expect(existsSync(join(mine, 'kept'))).toBe(true);
+    expect(existsSync(join(skipped, 'inside'))).toBe(true);
+    expect(cleanAccountFiles(acct, [skipped], [mine, skipped]).count).toBe(0);
+  });
+  const Z = (): { high: number; medium: number; low: number; decision: number } => ({ high: 0, medium: 0, low: 0, decision: 0 });
+  const trial = (strays?: { paths: string[]; count: number }): ReviewTrialJson => ({
+    case: 'c01', kind: 'bug', class: 'logic', trial: 1, cell: { name: 'default', level: 'balanced' }, setVersion: '1', setSha256: 'x', factoryCommit: 'y', ended: 'done',
+    grade: { kind: 'bug', hit: true, hitAtFloor: true, near: 0, extra: Z(), falseAlarms: Z(), rejected: 0, rejectedHit: false, leak: false, findings: [] }, cost: { total: 0, perRun: [0] }, turns: 1, wallMs: 1, ...(strays === undefined ? {} : { strays }),
+  });
+  it('a trial with strays is left out of every rate and makes the pass INCOMPLETE; one without does not', () => {
+    const opts = { version: '1', sha256: 'x', cell: { name: 'default', level: 'balanced' as const }, expected: [{ id: 'c01', trial: 1 }] };
+    const ok = reviewSummary([trial()], opts);
+    expect([ok.incomplete, ok.strayed]).toEqual([false, []]);
+    const bad = reviewSummary([trial({ paths: ['/usr/local/bin/sudo'], count: 1 })], opts);
+    expect(bad.incomplete).toBe(true);
+    expect(bad.strayed).toEqual(['c01-1']);
+    expect(bad.missing.join()).toContain('left 1 file(s) outside its folders');
+    expect(bad.firstLine).toMatch(/^INCOMPLETE/);
+  });
+  it('static: run-case records the sweep of every run, run.bench.ts sweeps once more at the end of the pass', () => {
+    expect(src('run-case.ts')).toContain('cleanAccountFiles(acct, [o.root])');
+    expect(src('run-case.ts')).toContain('strays.count > 0');
+    expect(src('run.bench.ts')).toContain('endStrays = cleanAccountFiles(iso.account)');
+    expect(src('run.bench.ts')).toContain("'strays.json'");
+  });
+});
+
+describe('ci.sh closes world-writable folders without the sticky bit (setup, stubsetup)', () => {
+  it('both setup and stubsetup call close_world_writable; the find is the one the finding asked for', () => {
+    const text = ci();
+    for (const step of ['setup', 'stubsetup']) expect(new RegExp(`\\n  ${step}\\)([\\s\\S]*?)\\n    ;;`).exec(text)![1]!, step).toContain('close_world_writable');
+    expect(text).toContain('-type d -perm -0002 ! -perm -1000 -print0');
+    expect(text).toContain('sudo chmod o-w');
+  });
+  const sweep = (root: string, env: Record<string, string> = {}): { status: number | null; stdout: string } =>
+    spawnSync('/bin/bash', ['-c', `fail() { echo "FAIL: $1"; exit 1; }; source <(sed -n '/^world_writable_dirs()/,/^}/p;/^close_world_writable()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); close_world_writable`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', ...env, ...(root === '' ? {} : { BENCH_SWEEP_ROOT: root }) } });
+  it('on a throwaway root: world-writable folders lose o-w (and are printed), sticky ones and others stay; a second run finds none', () => {
+    const root = tmp();
+    for (const d of ['a/b', 'st', 'ok']) mkdirSync(join(root, d), { recursive: true });
+    chmodSync(join(root, 'a'), 0o777);
+    chmodSync(join(root, 'a/b'), 0o777);
+    chmodSync(join(root, 'st'), 0o1777);
+    chmodSync(join(root, 'ok'), 0o755);
+    chmodSync(root, 0o755);
+    const r = sweep(root);
+    expect(r.status, r.stdout).toBe(0);
+    expect(r.stdout).toContain(`chmod o-w ${join(root, 'a')} (mode was 777)`);
+    expect(r.stdout).toContain(`chmod o-w ${join(root, 'a/b')} (mode was 777)`);
+    expect(r.stdout).not.toContain(join(root, 'st'));
+    expect(statSync(join(root, 'a')).mode & 0o7777).toBe(0o775);
+    expect(statSync(join(root, 'st')).mode & 0o7777).toBe(0o1777);
+    expect(sweep(root).stdout).toContain('no world-writable folder');
+  });
+  it('outside CI (no GITHUB_ACTIONS, no test root) it only prints what it would change', () => {
+    const r = spawnSync('/bin/bash', ['-c', `fail() { exit 1; }; source <(sed -n '/^world_writable_dirs()/,/^}/p;/^close_world_writable()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); BENCH_SWEEP_ROOT=; unset BENCH_SWEEP_ROOT; close_world_writable`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/nothing is changed|no world-writable folder/);
   });
 });

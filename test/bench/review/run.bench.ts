@@ -33,12 +33,12 @@ import { safeName } from '../grade.js';
 import { runPass } from '../pass.js';
 import { cellsNeedModel, nearMisses, passBound, passEnd, reviewSummary, reviewTrialJson, summaryMarkdown, trialFileText, type ReviewTrialJson } from './record.js';
 import { checkRealClaude, dryCheck, establishIsolation, nodeFor, reviewBinFor } from './guard.js';
-import { flagJsonText, ISOLATION_FILE, isolationText, openForAgent, probePaths, SAME_USER_NOTE } from './isolation.js';
+import { cleanAccountFiles, flagJsonText, ISOLATION_FILE, isolationText, openForAgent, probePaths, SAME_USER_NOTE } from './isolation.js';
 import { keepResult, neutralRoot, refuseOutInTemp, removeTrustedHome, runCase, trustedBinDir, type Cell } from './run-case.js';
 import { loadSet, SET_DIR } from './set.js';
 import { writeToConfirm } from './confirm.js';
 import { writeOut } from './out.js';
-import { TRUSTED_PATH } from './trusted-path.js';
+import { resolveTools, RUNNER_COMMANDS, TRUSTED_PATH, TRUSTED_PATH_ENTRIES } from './trusted-path.js';
 
 usePipelineBundle();
 
@@ -47,6 +47,18 @@ const FAKE = join(HERE, 'fake-claude.mjs');
 const LEVELS = ['low', 'balanced', 'max'];
 /** The checkout the keys are in (the set is test/bench/review/set). */
 const CHECKOUT = resolve(SET_DIR, '..', '..', '..', '..');
+
+/**
+ * (L-env) The PATH of this process for everything it starts without an environment of its own (the runner-side git of
+ * src/install/install.ts and of the workflow pipeline helper): this process's own node folder and the system folders, never
+ * the inherited PATH (a hosted runner's lists world-writable /opt folders first). Called before anything is spawned. The
+ * probe checks as the agent's account that none of these folders can be written (`probePath`).
+ */
+function pinPath(): void {
+  process.env['PATH'] = `${probePath()[0]}:${TRUSTED_PATH}`;
+}
+/** The folders of the PATH pinned above, for the probe. */
+const probePath = (): string[] => [dirname(process.execPath), ...TRUSTED_PATH_ENTRIES];
 
 /** (M1) REVIEW_BENCH_WALL_MINUTES: a number above 0, or null when it is not set. */
 function wallMinutes(env: Record<string, string | undefined>): number | null {
@@ -84,6 +96,7 @@ function cellsOf(env: Record<string, string | undefined>): Cell[] {
 
 describe('review bench pass', () => {
   it('runs the chosen cases in every cell', () => {
+    pinPath();
     if (process.env['REVIEW_BENCH_PROBE_ONLY'] === '1') {
       probeOnly();
       return;
@@ -104,11 +117,13 @@ describe('review bench pass', () => {
     const cases = set.cases.filter((c) => wanted.length === 0 || wanted.includes(c.id));
     const cells = cellsOf(process.env);
     cellsNeedModel(cells, agent);
-    const factoryCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', env: { PATH: TRUSTED_PATH, HOME: tmpdir() } }).trim();
+    const factoryCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', env: { PATH: TRUSTED_PATH, HOME: tmpdir(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).trim();
 
     // (M-C) The node the agent runs, and the tools the probe tries to write: it, this process's node and the real claude.
     const nodeBin = nodeFor(process.env, null);
-    const tools = [nodeBin, trustedBinDir(), ...(agent.kind === 'real' ? [agent.bin] : [])];
+    // The npm shim folder is in a mode 700 home the account cannot enter: it is `hidden` (the runner checks the chain above it), not a tool the account is tried to write.
+    const hidden = [trustedBinDir()];
+    const tools = [nodeBin, ...resolveTools(RUNNER_COMMANDS), ...(agent.kind === 'real' ? [agent.bin] : [])];
     // The agent's folder (outside this checkout) holds the file `claude`: the fake, or the budget wrapper.
     const agentDir = mkdtempSync(join(tmpdir(), 'agent-'));
     const markDir = mkdtempSync(join(tmpdir(), 'mark-'));
@@ -140,7 +155,7 @@ describe('review bench pass', () => {
     // (H4, M5) The agent's account, and the proof that it cannot read the keys, the fixtures, the cases, the checkout, the marks or the results.
     let iso: ReturnType<typeof establishIsolation>;
     try {
-      iso = establishIsolation(process.env, agent, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, out], CHECKOUT), control: join(agentDir, 'probe-agent.mjs'), tools });
+      iso = establishIsolation(process.env, agent, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, out], CHECKOUT), control: join(agentDir, 'probe-agent.mjs'), tools, hidden, trustedPath: probePath() });
     } finally {
       rmSync(sentinel, { force: true });
     }
@@ -170,6 +185,7 @@ describe('review bench pass', () => {
     const perCell: { cell: Cell; trials: ReviewTrialJson[]; pass: ReturnType<typeof runPass> }[] = [];
     let spent = 0;
     let anyIncomplete = false;
+    let endStrays: { strays: string[]; count: number } = { strays: [], count: 0 };
     try {
       for (const cell of cells) {
         const done: ReviewTrialJson[] = [];
@@ -207,6 +223,12 @@ describe('review bench pass', () => {
       rmSync(agentDir, { recursive: true, force: true });
       rmSync(markDir, { recursive: true, force: true });
       removeTrustedHome(); // (L6)
+      // (M-stray) The last sweep of the pass: whatever the account still owns outside its folders is deleted and named.
+      if (iso.account !== null && iso.dedicated) endStrays = cleanAccountFiles(iso.account);
+    }
+    if (endStrays.count > 0) {
+      anyIncomplete = true;
+      writeOut(join(out, 'strays.json'), `${JSON.stringify({ note: 'Files the agent account owned outside its own folders at the end of the pass; they were deleted.', ...endStrays }, null, 2)}\n`);
     }
     const flag = (text: string): string => (isolationNote === null ? text : flagJsonText(text, isolationNote));
     for (const [i, { cell, trials: done, pass }] of perCell.entries()) {
@@ -216,18 +238,19 @@ describe('review bench pass', () => {
       writeOut(join(cellDir, 'summary.json'), flag(`${JSON.stringify(summaries[i], null, 2)}\n`));
       writeOut(join(cellDir, 'pass.json'), `${JSON.stringify({ incomplete: pass.incomplete, stoppedBy: pass.stoppedBy, spentUsd: pass.spentUsd, notRun: pass.notRun }, null, 2)}\n`);
     }
-    writeOut(join(out, 'summary.md'), `${isolationNote === null ? '' : `${isolationNote}\n\n`}${summaryMarkdown(summaries, nearMisses(allTrials))}`);
+    writeOut(join(out, 'summary.md'), `${isolationNote === null ? '' : `${isolationNote}\n\n`}${endStrays.count === 0 ? '' : `STRAY FILES: at the end of the pass the agent's account owned ${endStrays.count} file(s) outside its own folders (deleted; see strays.json): INCOMPLETE.\n\n`}${summaryMarkdown(summaries, nearMisses(allTrials))}`);
     // The candidates a judge confirms (confirm.ts): keywords are only a pre-filter, the owner's figures are the confirmed ones.
     writeToConfirm(out, allTrials, Object.fromEntries(set.cases.flatMap((x) => (x.key ? [[x.id, x.key] as const] : []))));
     writeOut(join(out, ISOLATION_FILE), isolationText({ account: iso.account, probe: iso.probe }));
     process.stderr.write(isolationText({ account: iso.account, probe: iso.probe }));
     // An incomplete pass is a failed run of the runner: its numbers are no result.
-    expect(anyIncomplete, 'INCOMPLETE: a pass was stopped, a trial did not finish, or a finding held an answer key').toBe(false);
+    expect(anyIncomplete, 'INCOMPLETE: a pass was stopped, a trial did not finish, a finding held an answer key, or the agent\'s account left files outside its folders').toBe(false);
   });
 });
 
 /** `npm run bench:review:probe`: the guard checks and the isolation probe, nothing else. */
 function probeOnly(): void {
+  pinPath();
   const agentDir = mkdtempSync(join(tmpdir(), 'agent-'));
   const markDir = mkdtempSync(join(tmpdir(), 'mark-'));
   try {
@@ -237,7 +260,7 @@ function probeOnly(): void {
       refuseOutInTemp(out);
       mkdirSync(out, { recursive: true, mode: 0o700 });
     }
-    const lines = dryCheck(process.env, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, ...(out === null ? [] : [out])], CHECKOUT), control: join(agentDir, 'probe-agent.mjs'), tools: [nodeFor(process.env, null), trustedBinDir()] });
+    const lines = dryCheck(process.env, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, ...(out === null ? [] : [out])], CHECKOUT), control: join(agentDir, 'probe-agent.mjs'), tools: [nodeFor(process.env, null), ...resolveTools(RUNNER_COMMANDS)], hidden: [trustedBinDir()], trustedPath: probePath() });
     process.stdout.write(`${lines.join('\n')}\n`);
     if (lines.some((l) => l.includes('FAILED'))) throw new Error('review bench: the isolation probe failed');
   } finally {
