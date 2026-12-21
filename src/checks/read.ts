@@ -1,3 +1,4 @@
+import { FACTORY_JOB_NAMES } from '../ci/workflow.js';
 import type { FactoryConfig } from '../config/schema.js';
 import type { ChecksClient } from '../github/client.js';
 import { ciReport, type CheckReport, type CiReport, type RequiredCheck } from './state.js';
@@ -36,6 +37,9 @@ export class CiReader {
       const required = this.required;
       if (required === null || required.length === 0) return UNKNOWN;
       const names = required.map(nameOf);
+      // A required name that is a job of the factory's own workflow is never counted: that check run is the factory's own
+      // (the `gate` job's finishes with success), so it would say nothing about the client's CI.
+      if (names.some((n) => FACTORY_JOB_NAMES.includes(n))) return UNKNOWN;
       await Promise.all(
         this.commits.filter((sha) => !this.settled(sha, names)).map(async (sha) => {
           this.seen.set(sha, await this.gh.checkReports(sha));

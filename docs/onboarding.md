@@ -322,6 +322,8 @@ ci:
 
 See "Client CI (ci.enabled)" in `docs/workflow.md` for the exact rules.
 
+`ci` (this section) is the one the workflow uses today; `clientCi` (further down) is not wired into the workflow yet. Do not name a job of the factory's own workflow (`gate`, `run`, `deploy`, ...) in `ci.requiredChecks`: `validate-config` refuses it.
+
 ## AI review (on by default with Claude Code; switch off with `aiReview.enabled: false`)
 
 The AI reviewer reads each change against its spec and plan, checks it end to end, comments on the pull request and loops with the builder until it is green. A person then reviews once. It is on by default when every harness it would run on (the CI agent and each local harness) is Claude Code, and off otherwise. A new install writes `aiReview.enabled` into `factory.yaml` (`true` for Claude Code, `false` for Copilot). To change it, set `aiReview.enabled` in `factory.yaml`, then re-run the install: the workflow changes.
@@ -502,6 +504,8 @@ network:
 - Known and unbuilt: the proxy waits at most 15 seconds for each read of the request head, not for the head as a whole (a client that sends one byte at a time can hold a connection open), and there is no cap on the number of connections.
 
 ## The client's CI (`clientCi`, Claude Code only, not yet in the workflow)
+
+`ci` ("Your CI in the loop", above) is the one the workflow uses today; `clientCi` is not wired yet.
 
 Design: `docs/superpowers/specs/2026-12-20-client-ci-in-the-loop-design.md`. The config is read and checked now, and `factory client-ci read` exists; the workflow does not use either yet, so setting `clientCi` changes nothing at run time today.
 

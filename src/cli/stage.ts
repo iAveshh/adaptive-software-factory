@@ -26,7 +26,7 @@ export function configProblems(cfg: FactoryConfig): string[] {
 
 /** Everything validate-config checks beyond the schema; `now` is injectable so tests never depend on the wall clock. */
 export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date()): string[] {
-  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg), ...environmentsProblems(cfg), ...networkProblems(cfg), ...clientCiProblems(cfg)];
+  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg), ...environmentsProblems(cfg), ...networkProblems(cfg), ...clientCiProblems(cfg), ...ciProblems(cfg)];
 }
 
 /** An image written in `environments` needs a thirdParty entry of its name and digest (its age is checked with the registry). */
@@ -48,6 +48,16 @@ export function networkProblems(cfg: FactoryConfig): string[] {
   if (!hasDefaultRegistry(cfg) && n.deps.length === 0) {
     out.push(`network.deps: stack.language ${JSON.stringify(cfg.stack.language)} has no default package registry; name it under network.deps (for example registry.npmjs.org) or set network.mode to off`);
   }
+  return out;
+}
+
+/** ci checks beyond the schema: a required check must not share the name of a job of the factory's own workflow. */
+export function ciProblems(cfg: FactoryConfig): string[] {
+  const out: string[] = [];
+  (cfg.ci.requiredChecks ?? []).forEach((r, i) => {
+    const name = typeof r === 'string' ? r : r.name;
+    if (FACTORY_JOB_NAMES.includes(name)) out.push(`ci.requiredChecks[${i}]: ${JSON.stringify(name)} is a job name of the factory's own workflow; its check run says nothing about your CI, so name one of your own checks`);
+  });
   return out;
 }
 

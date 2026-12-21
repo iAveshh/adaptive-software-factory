@@ -69,6 +69,17 @@ describe('readCi', () => {
   });
 });
 
+describe('readCi: a required name that is a job of the factory\'s own workflow', () => {
+  it.each(['gate', 'run', 'deploy'])('%s from the branch rules is unknown, never green, even when a check run of that name passed', async (name) => {
+    const a = fakeGh({ [S1]: [[rep(name, 'pass'), rep('build', 'pass')]] }, ['build', name]);
+    expect((await readCi(a.gh, cfgOf({ enabled: true }), [S1])).state).toBe('unknown');
+  });
+  it('the same from ci.requiredChecks (object form too)', async () => {
+    const a = fakeGh({ [S1]: [[rep('gate', 'pass')]] });
+    expect((await readCi(a.gh, cfgOf({ enabled: true, requiredChecks: [{ name: 'gate' }] }), [S1])).state).toBe('unknown');
+  });
+});
+
 describe('ciFacts', () => {
   const on = cfgOf({ enabled: true });
   it('no ci key at all with ci off', async () => {

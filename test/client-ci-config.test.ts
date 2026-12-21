@@ -182,3 +182,16 @@ describe('validate-config: report permissions of the client\'s workflows (ci.ena
     expect(ciWorkflowPermissionWarnings(on(), files({ 'factory.yml': 'permissions:\n  checks: write\n', 'factory.yaml': 'on: push\n' }))).toEqual([]);
   });
 });
+
+describe('validate-config: ci.requiredChecks and the factory\'s own job names', () => {
+  it.each(FACTORY_JOB_NAMES)('refuses %s', (j) => {
+    const p = validateConfigProblems(mk({ ci: { enabled: true, requiredChecks: ['build', j] } }));
+    expect(p).toHaveLength(1);
+    expect(p[0]).toContain('ci.requiredChecks[1]');
+    expect(p[0]).toContain(JSON.stringify(j));
+  });
+  it('refuses the object form, and accepts other names', () => {
+    expect(validateConfigProblems(mk({ ci: { enabled: true, requiredChecks: [{ name: 'gate', app: 1 }] } }))[0]).toContain('ci.requiredChecks[0]');
+    expect(validateConfigProblems(mk({ ci: { enabled: true, requiredChecks: ['build', { name: 'test' }] } }))).toEqual([]);
+  });
+});
