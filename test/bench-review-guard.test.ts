@@ -2,7 +2,7 @@
 // the result files, the workflow file. Tests marked "(root only ...)" run when this process is root and the account
 // `ubuntu` (or REVIEW_BENCH_TEST_AGENT_USER) exists; otherwise their title says they did not run and they pass without a check.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -152,46 +152,52 @@ describe('the probe and the account (H4)', () => {
     const tool = (dir: string, name: string): string => { const f = join(dir, name); writeFileSync(f, '#!/bin/sh\n', { mode: 0o755 }); return f; };
     const set = fakeSet(false);
     const paths = probePaths(set, []);
+    // The probe also tries this process's own node. A pass starts the runner with the safe copy (ci.sh), but this test runs
+    // wherever its node lives (on a hosted runner: the tool cache under the world-writable /opt), so the safe case would
+    // fail there for a reason that has nothing to do with the probe. Its own safe copy stands in for it (`node: self`).
+    const self = join(mk('safe/self'), 'node');
+    copyFileSync(process.execPath, self);
+    chmodSync(self, 0o755);
     // Closed: root-owned, 755 all the way up (the sticky /tmp above does not let the account replace what root owns).
     const nodeDir = mk('safe/node');
     const node = tool(nodeDir, 'node');
     const cli = tool(mk('safe/lib'), 'claude');
-    const ok = runProbe(acct, { binDir: bin, paths, control, tools: [node, cli] });
+    const ok = runProbe(acct, { binDir: bin, paths, control, node: self, tools: [node, cli] });
     expect(ok, JSON.stringify(ok)).toMatchObject({ ok: true, writable: [] });
-    expect(ok.tools).toEqual(expect.arrayContaining([process.execPath, node, cli]));
+    expect(ok.tools).toEqual(expect.arrayContaining([self, node, cli]));
     // A writable parent of the node.
     chmodSync(nodeDir, 0o777);
-    const bad = runProbe(acct, { binDir: bin, paths, control, tools: [node, cli] });
+    const bad = runProbe(acct, { binDir: bin, paths, control, node: self, tools: [node, cli] });
     expect(bad.ok).toBe(false);
     expect(bad.writable).toEqual([nodeDir]);
     expect(bad.problem).toContain(`can write ${nodeDir}`);
     chmodSync(nodeDir, 0o755);
     // The tool file itself writable.
     chmodSync(cli, 0o666);
-    expect(runProbe(acct, { binDir: bin, paths, control, tools: [node, cli] }).writable).toEqual([cli]);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self, tools: [node, cli] }).writable).toEqual([cli]);
     chmodSync(cli, 0o755);
     // A link: the target's folder counts (the link path is resolved), and so does the folder the link is in.
     const elsewhere = mk('elsewhere');
     const target = tool(elsewhere, 'claude-real');
     const linkDir = mk('links');
     symlinkSync(target, join(linkDir, 'claude'));
-    expect(runProbe(acct, { binDir: bin, paths, control, tools: [join(linkDir, 'claude')] }).ok).toBe(true);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self, tools: [join(linkDir, 'claude')] }).ok).toBe(true);
     chmodSync(elsewhere, 0o777);
-    expect(runProbe(acct, { binDir: bin, paths, control, tools: [join(linkDir, 'claude')] }).writable).toEqual([elsewhere]);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self, tools: [join(linkDir, 'claude')] }).writable).toEqual([elsewhere]);
     chmodSync(elsewhere, 0o755);
     chmodSync(linkDir, 0o777);
-    expect(runProbe(acct, { binDir: bin, paths, control, tools: [join(linkDir, 'claude')] }).writable).toEqual([linkDir]);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self, tools: [join(linkDir, 'claude')] }).writable).toEqual([linkDir]);
     chmodSync(linkDir, 0o755);
     // A folder many levels up.
     chmodSync(base, 0o777);
-    expect(runProbe(acct, { binDir: bin, paths, control, tools: [node] }).writable).toEqual([base]);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self, tools: [node] }).writable).toEqual([base]);
     chmodSync(base, 0o755);
     // Without `tools` nothing is tried (the older callers).
-    expect(runProbe(acct, { binDir: bin, paths, control }).tools).toEqual([]);
+    expect(runProbe(acct, { binDir: bin, paths, control, node: self }).tools).toEqual([]);
     // The refusal of a pass: before any run, naming the path; the dry check says the same.
     chmodSync(nodeDir, 0o777);
-    expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER, BENCH_STUB: '1' }, { kind: 'stub' }, { binDir: bin, paths, control, tools: [node] })).toThrow(new RegExp(`no run started.*can write ${nodeDir.replace(/[/.]/g, '.')}`));
-    const dry = dryCheck({ REVIEW_BENCH_AGENT_USER: TEST_USER, REVIEW_BENCH_AGENT_USER_DEDICATED: '1' }, { binDir: bin, paths, control, tools: [node] }).join('\n');
+    expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER, BENCH_STUB: '1' }, { kind: 'stub' }, { binDir: bin, paths, control, tools: [node], node: self })).toThrow(new RegExp(`no run started.*can write ${nodeDir.replace(/[/.]/g, '.')}`));
+    const dry = dryCheck({ REVIEW_BENCH_AGENT_USER: TEST_USER, REVIEW_BENCH_AGENT_USER_DEDICATED: '1' }, { binDir: bin, paths, control, tools: [node], node: self }).join('\n');
     expect(dry).toMatch(new RegExp(`FAILED: .*can write ${nodeDir.replace(/[/.]/g, '.')}`));
   });
   rootIt('(M-A) in the sudo way the account changes into the working folder itself: a folder handed over to it (which a runner that is not root cannot enter) works, and so does one with a space', () => {
@@ -495,6 +501,16 @@ describe('.github/workflows/review-bench.yml', () => {
       expect(secretsIn(stub), name).toEqual([]);
       expect(stub.id, name).toBeUndefined(); // the paid step is skipped by a failure of this one: no `continue-on-error`
       expect((stub as Record<string, unknown>)['continue-on-error'], name).toBeUndefined();
+    }
+  });
+  it('ci.sh setup and stubsetup both check that the tools folder and every folder above it are not writable by others, before copying anything', () => {
+    const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
+    expect(ci).toContain('TOOLS="${BENCH_TOOLS:-/usr/local/bench-tools}"');
+    for (const name of ['setup', 'stubsetup']) {
+      const part = ci.slice(ci.indexOf(`  ${name})`));
+      const body = part.slice(0, part.indexOf(';;'));
+      expect(body.indexOf('check_tools_path'), name).toBeGreaterThanOrEqual(0);
+      expect(body.indexOf('check_tools_path'), name).toBeLessThan(body.indexOf('install_node'));
     }
   });
   it('(M-A, M-C) ci.sh stubpass: the fake reviewer, c01, one trial, the dedicated account, the node copy, no credential, an own folder deleted afterwards, and a check of the result', () => {

@@ -129,13 +129,14 @@ export interface ProbeResult { ok: boolean; uid: number | null; readable: string
  * tool and every folder above it, links resolved: the runner executes its node with the credential in its environment and
  * the agent runs node and claude, so a tool the account can replace hands it the credential. Any writable one refuses the pass.
  */
-export function runProbe(a: AgentAccount, o: { binDir: string; paths: string[]; control: string; tools?: string[] }): ProbeResult {
+export function runProbe(a: AgentAccount, o: { binDir: string; paths: string[]; control: string; tools?: string[]; /** the node that runs this process and the probe; always this process's own in a pass (ci.sh starts the runner with the safe copy). Only the tests give another, so their safe case does not depend on where the test's node lives. */ node?: string }): ProbeResult {
   const script = join(o.binDir, 'probe-agent.mjs');
   copyFileSync(PROBE_SCRIPT, script);
   openForAgent(o.binDir);
   const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin', HOME: o.binDir };
-  const tools = o.tools === undefined ? [] : [...new Set([process.execPath, ...o.tools])];
-  const r = agentSpawn(a, process.execPath, [script, JSON.stringify({ paths: o.paths, control: o.control, tools })], { cwd: o.binDir, env, encoding: 'utf8', timeout: 60_000 });
+  const self = o.node ?? process.execPath;
+  const tools = o.tools === undefined ? [] : [...new Set([self, ...o.tools])];
+  const r = agentSpawn(a, self, [script, JSON.stringify({ paths: o.paths, control: o.control, tools })], { cwd: o.binDir, env, encoding: 'utf8', timeout: 60_000 });
   const out = String(r.stdout ?? '');
   let parsed: { uid?: number; readable?: string[]; writable?: string[]; controlOk?: boolean } = {};
   try {

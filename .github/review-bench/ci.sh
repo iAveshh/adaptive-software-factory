@@ -103,6 +103,7 @@ case "${1:-}" in
     ;;
   stubsetup)
     # What the stub pass needs, without the Claude Code package: the node copy, the account, the closed checkout.
+    check_tools_path
     install_node
     make_account
     ;;
