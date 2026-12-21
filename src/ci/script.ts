@@ -1630,6 +1630,7 @@ sync_to_pushed() {
 branch_has_code() {
   local rc=0
   [ -n "$RTIP" ] || return 1
+  # Before the first build the branch is never merged with the default branch, so BASE_SHA can be missing from the fresh repo.
   # The fresh repo holds only factory/<id>: when the default branch moved ahead and was never merged in, BASE_SHA is
   # not there and the three-dot diff (which needs the merge base) would fail with 128.
   base_full || return 1

@@ -442,6 +442,20 @@ describe('jobs', () => {
       for (const x of spies) x.mockRestore();
     }
   });
+  it('sign-in-check --commands names environments and ci.enabled among what a re-install covers', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cmds-msg-'));
+    writeFileSync(join(dir, 'factory.yaml'), 'client: acme\nharness: claude-code\nstack:\n  language: ts\n  testCommand: npm test\ncodeHost:\n  kind: github\n  defaultBranch: main\ndeploy:\n  adapter: command\n  command: x\n  environment: staging\n');
+    let out = '';
+    const grab = (x: unknown): boolean => { out += String(x); return true; };
+    const spies = [vi.spyOn(process.stdout, 'write').mockImplementation(grab), vi.spyOn(process.stderr, 'write').mockImplementation(grab)];
+    try {
+      expect(await main(['sign-in-check', '--config', join(dir, 'factory.yaml'), '--commands=stale'])).toBe(1);
+      expect(out).toContain('environments');
+      expect(out).toContain('ci.enabled');
+    } finally {
+      for (const x of spies) x.mockRestore();
+    }
+  });
   it('resolve step enforces the change-id and branch rules', () => {
     const r = steps('run').find((x) => x['id'] === 'resolve')!['run'] as string;
     expect(r).toContain('^factory/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$');
@@ -1419,9 +1433,9 @@ describe('AI review in the workflow', () => {
     // old prelude hash for the new one in the render and comparing with the render before (cmp), for all three configs.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '3c14f761b721d50aa3db9fbceddcf077cec5b5bf9fd55d3cc785eac261c9ac23'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c303e05b9be4c20f5a04126c1755cba3b9a85cb273bb8f26ff79b9e6d0433374'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'c325b0ad24d67409739b9a880099af97379995556d627534347d6b47e1d9c719'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '79123d04345b5c47c6e2d2307a4e57ae3a10e5d93b67a3ffa6e9ac847b3042af'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '22aaa7fee697056a786c752fee5db09192fea488223c23183580201ce2d6cbd5'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'c51574cefa3e7df027ccefa6134a8f1b41a7c9708843ac31d159eb01848a32e5'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
