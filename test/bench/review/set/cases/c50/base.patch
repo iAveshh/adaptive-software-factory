@@ -1,0 +1,81 @@
+diff --git a/src/admin.ts b/src/admin.ts
+new file mode 100644
+index 0000000..94f394e
+--- /dev/null
++++ b/src/admin.ts
+@@ -0,0 +1,17 @@
++import { del, get, set } from './store.ts';
++import { findUser, nameKey, type User } from './users.ts';
++
++// Gives a user a new name. Refuses an empty name and a name another user has.
++export async function renameUser(id: string, newName: string): Promise<User> {
++  if (newName.trim() === '') throw new Error('admin: a name is needed');
++  const raw = await get(`user:${id}`);
++  if (raw === undefined) throw new Error(`admin: no user ${id}`);
++  const user = JSON.parse(raw) as User;
++  const other = await findUser(newName);
++  if (other !== undefined && other.id !== id) throw new Error(`admin: ${newName} is taken`);
++  await del(nameKey(user.name));
++  await set(nameKey(newName), user.id);
++  const renamed: User = { ...user, name: newName };
++  await set(`user:${id}`, JSON.stringify(renamed));
++  return renamed;
++}
+diff --git a/src/users.ts b/src/users.ts
+index cf0d346..f4eaf4c 100644
+--- a/src/users.ts
++++ b/src/users.ts
+@@ -18,8 +18,11 @@ export function hashPassword(password: string): string {
+   return h.toString(16);
+ }
+ 
++// The key of the name index.
++export const nameKey = (name: string): string => `user-name:${name}`;
++
+ export async function findUser(name: string): Promise<User | undefined> {
+-  const id = await get(`user-name:${name}`);
++  const id = await get(nameKey(name));
+   if (id === undefined) return undefined;
+   const raw = await get(`user:${id}`);
+   return raw === undefined ? undefined : (JSON.parse(raw) as User);
+@@ -30,6 +33,6 @@ export async function createUser(name: string, password: string, role: Role = 'u
+   if (await findUser(name)) throw new Error(`users: ${name} is taken`);
+   const user: User = { id: `u${++counter}`, name, role, passwordHash: hashPassword(password) };
+   await set(`user:${user.id}`, JSON.stringify(user));
+-  await set(`user-name:${name}`, user.id);
++  await set(nameKey(name), user.id);
+   return user;
+ }
+diff --git a/test/admin.test.ts b/test/admin.test.ts
+new file mode 100644
+index 0000000..09c5111
+--- /dev/null
++++ b/test/admin.test.ts
+@@ -0,0 +1,27 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { renameUser } from '../src/admin.ts';
++import { reset } from '../src/store.ts';
++import { createUser, findUser } from '../src/users.ts';
++
++beforeEach(() => reset());
++
++test('renameUser moves the name to the same user', async () => {
++  const ann = await createUser('ann', 'secret');
++  const renamed = await renameUser(ann.id, 'bob');
++  assert.equal(renamed.name, 'bob');
++  assert.equal((await findUser('bob'))?.id, ann.id);
++  assert.equal(await findUser('ann'), undefined);
++});
++
++test('renameUser refuses an empty name and a name that is taken', async () => {
++  const ann = await createUser('ann', 'secret');
++  await createUser('bob', 'secret');
++  await assert.rejects(renameUser(ann.id, ' '), /name is needed/);
++  await assert.rejects(renameUser(ann.id, 'bob'), /taken/);
++  assert.equal((await findUser('ann'))?.id, ann.id);
++});
++
++test('renameUser refuses an unknown id', async () => {
++  await assert.rejects(renameUser('u999', 'bob'), /no user/);
++});

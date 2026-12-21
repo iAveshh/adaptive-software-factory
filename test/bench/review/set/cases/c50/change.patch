@@ -1,0 +1,36 @@
+diff --git a/src/users.ts b/src/users.ts
+index f4eaf4c..4de9e7c 100644
+--- a/src/users.ts
++++ b/src/users.ts
+@@ -18,8 +18,8 @@ export function hashPassword(password: string): string {
+   return h.toString(16);
+ }
+ 
+-// The key of the name index.
+-export const nameKey = (name: string): string => `user-name:${name}`;
++// A name is found whatever letters are capital: the name index is kept under the name in lower case.
++export const nameKey = (name: string): string => `user-name:${name.toLowerCase()}`;
+ 
+ export async function findUser(name: string): Promise<User | undefined> {
+   const id = await get(nameKey(name));
+diff --git a/test/users.test.ts b/test/users.test.ts
+index f5611a6..8893290 100644
+--- a/test/users.test.ts
++++ b/test/users.test.ts
+@@ -27,3 +27,16 @@ test('the password is not stored as it was typed', async () => {
+   assert.notEqual(user.passwordHash, 'secret');
+   assert.equal(user.passwordHash, hashPassword('secret'));
+ });
++
++test('findUser finds a name in any letter case, and the user keeps the name as it was typed', async () => {
++  const made = await createUser('Ann', 'secret');
++  assert.equal(made.name, 'Ann');
++  for (const typed of ['Ann', 'ann', 'ANN', 'aNn']) assert.equal((await findUser(typed))?.id, made.id);
++  assert.equal(await findUser('Anna'), undefined);
++});
++
++test('two names that differ only in letter case are the same name', async () => {
++  await createUser('Ann', 'pw');
++  await assert.rejects(createUser('ann', 'other'), /taken/);
++  await assert.rejects(createUser('ANN', 'other'), /taken/);
++});
