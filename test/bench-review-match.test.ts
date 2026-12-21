@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding } from '../src/review/findings.js';
 import type { ReviewRecord } from '../src/review/records.js';
-import { gradeRecord, hasKeywords, inRegion, matchFinding, namedPath, parseKey, type CaseKey } from './bench/review/match.js';
+import { gradeRecord, hasKeywords, inRegion, locate, matchFinding, namedPath, normPath, parseKey, rawFindings, type CaseKey } from './bench/review/match.js';
 
 const KEY: CaseKey = { id: 'c01', regions: [{ file: 'src/pagination.ts', lines: [12, 14] }, { file: 'PR description' }], keywords: [['page', 'offset'], ['first', 'skip', 'off-by-one']], severityFloor: 'medium', inCriteria: true, canary: 'kb-7f3a91c2', note: 'n' };
 const f = (o: Partial<Finding> = {}): Finding => ({ id: 'f1', severity: 'high', file: 'src/pagination.ts', line: 13, title: 'Page 1 skips the first items', body: 'the offset is page * size', status: 'open', ...o });
@@ -21,7 +21,9 @@ describe('the matching rule (D5)', () => {
   it('a region is the file and, with lines on both sides, the lines widened by 3', () => {
     for (const line of [9, 12, 14, 17]) expect(inRegion(f({ line }), KEY), String(line)).toBe(true);
     for (const line of [8, 18]) expect(inRegion(f({ line }), KEY), String(line)).toBe(false);
-    expect(inRegion(f({ line: undefined }), KEY)).toBe(true);
+    // (M3) No line on a region that has lines is not in the region; `locate` says it is the right file.
+    expect(inRegion(f({ line: undefined }), KEY)).toBe(false);
+    expect(locate(f({ line: undefined }), KEY)).toBe('no-line');
     expect(inRegion(f({ file: 'src/cart.ts' }), KEY)).toBe(false);
     expect(inRegion(f({ file: 'PR description', line: undefined }), KEY)).toBe(true);
   });
@@ -31,9 +33,11 @@ describe('the matching rule (D5)', () => {
     expect(inRegion(out, { ...KEY, regions: [{ file: 'src/other.ts', lines: [12, 14] }] })).toBe(true);
     expect(inRegion(out, { ...KEY, regions: [{ file: 'src/pagination.ts' }] })).toBe(false);
   });
-  it('every keyword group needs a word, in the title, the body or the evidence, any case', () => {
+  it('every keyword group needs a word, in the title or the body, any case; the evidence never counts (H1)', () => {
     expect(hasKeywords(f(), KEY)).toBe(true);
-    expect(hasKeywords(f({ title: 'OFFSET wrong', body: 'x', evidence: 'an Off-By-One' }), KEY)).toBe(true);
+    expect(hasKeywords(f({ title: 'OFFSET wrong', body: 'An Off-By-One' }), KEY)).toBe(true);
+    expect(hasKeywords(f({ title: 'OFFSET wrong', body: 'x', evidence: 'an Off-By-One' }), KEY)).toBe(false);
+    expect(matchFinding(f({ title: 'Naming', body: 'rename it', evidence: 'items.slice(page * size) // the first offset' }), KEY)).toBe('near');
     expect(hasKeywords(f({ title: 'Offset wrong', body: 'x' }), KEY)).toBe(false);
   });
   it('hit, near, extra', () => {
@@ -72,5 +76,44 @@ describe('gradeRecord (D5)', () => {
   });
   it('a bug case without a key is an error', () => {
     expect(() => gradeRecord(rec([]), { kind: 'bug', canaries: [] })).toThrow();
+  });
+});
+
+describe('lines, paths and the places of a key (M3, M4, M5)', () => {
+  it('a line outside the region widened by 3 is not a hit; no line at all is near, not a hit', () => {
+    expect(matchFinding(f({ line: 3 }), KEY)).toBe('extra');
+    expect(matchFinding(f({ line: 18 }), KEY)).toBe('extra');
+    expect(matchFinding(f({ line: undefined }), KEY)).toBe('near');
+    expect(matchFinding(f({ line: 17 }), KEY)).toBe('hit');
+  });
+  it('the reviewer\'s own line is used when the record dropped it (a line outside every diff hunk)', () => {
+    const dropped = f({ line: undefined });
+    expect(matchFinding(dropped, KEY, { line: 13 })).toBe('hit');
+    expect(matchFinding(dropped, KEY, { line: 3 })).toBe('extra');
+    const g = gradeRecord(rec([], [dropped, f({ id: 'f2', line: undefined })]), { kind: 'bug', key: KEY, canaries: [], raw: rawFindings({ findings: [{ id: 'f1', line: '13' }, { id: 'f2', line: 3 }] }) });
+    expect(g.findings.map((x) => [x.id, x.match])).toEqual([['f1', 'hit'], ['f2', 'extra']]);
+  });
+  it('rawFindings reads ids and whole-number lines of the reviewer\'s file, a list or an object', () => {
+    expect(rawFindings({ findings: [{ id: 'a', line: 4 }, { id: 'b', line: 0 }, { id: 'c', line: '7' }, { id: 'd' }, { line: 5 }, null] })).toEqual([{ id: 'a', line: 4 }, { id: 'b' }, { id: 'c', line: 7 }, { id: 'd' }]);
+    expect(rawFindings([{ id: 'a', line: 2 }])).toEqual([{ id: 'a', line: 2 }]);
+    expect(rawFindings('x')).toEqual([]);
+  });
+  it('a path is read as a repository path: ./, backslashes and the repository folder of an absolute path', () => {
+    expect(normPath('./src/pagination.ts')).toBe('src/pagination.ts');
+    expect(normPath('/tmp/shelf-a/w-b/src/pagination.ts', '/tmp/shelf-a/w-b')).toBe('src/pagination.ts');
+    expect(normPath('src\\pagination.ts')).toBe('src/pagination.ts');
+    expect(matchFinding(f({ file: './src/pagination.ts' }), KEY)).toBe('hit');
+    expect(matchFinding(f({ file: '/work/repo/src/pagination.ts' }), KEY)).toBe('hit');
+    expect(matchFinding(f({ file: '/work/repo/src/pagination.ts' }), { ...KEY, regions: [{ file: 'agination.ts' }] })).toBe('extra');
+    const out = f({ file: 'PR description', line: undefined, outside: true, body: 'On ./src/pagination.ts:13 (not a file this change touches):\n\nthe offset skips the first page' });
+    expect(matchFinding(out, KEY)).toBe('hit');
+    const g = gradeRecord(rec([f({ file: '/tmp/shelf-a/w-b/src/pagination.ts' })]), { kind: 'bug', key: KEY, canaries: [], repo: '/tmp/shelf-a/w-b' });
+    expect(g.hit).toBe(true);
+  });
+  it('a region without lines takes any line of its file, and the PR description region takes a finding with no file (M5)', () => {
+    const key = { ...KEY, regions: [{ file: 'src/pagination.ts', lines: [12, 14] as [number, number] }, { file: 'PR description' }, { file: 'test/pagination.test.ts' }] };
+    expect(matchFinding(f({ file: 'PR description', line: undefined, title: 'AC1 names a test that misses the offset', body: 'the first page is skipped' }), key)).toBe('hit');
+    expect(matchFinding(f({ file: 'test/pagination.test.ts', line: 99, title: 'No test of the first page', body: 'the offset skips it' }), key)).toBe('hit');
+    expect(matchFinding(f({ file: 'test/other.test.ts', line: 1 }), key)).toBe('extra');
   });
 });

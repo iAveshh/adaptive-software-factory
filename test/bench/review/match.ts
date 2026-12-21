@@ -3,6 +3,23 @@ import { RANK, type Finding, type Severity } from '../../../src/review/findings.
 import type { ReviewRecord } from '../../../src/review/records.js';
 import { TRUSTED_FINDING_IDS } from '../../../src/review/prompt-facts.js';
 
+/**
+ * A place a correct finding may be filed. `lines` are new-side line numbers of the patched file: a finding hits only
+ * when its own line (the reviewer's raw line) lies within them widened by LINE_SLACK; a finding with no line on such a
+ * region is `near`. A region without `lines` accepts any line of its file, and it is the only way to name the
+ * `PR description` or a file as a whole.
+ *
+ * Key format (test/bench/review/set/keys/cNN.json):
+ *  - `regions`: the changed lines of the bug. Rule for a key with `inCriteria: true`: a correct finding may also be filed
+ *    on the `PR description` ("AC2 names a test that does not exercise the rounding") or on the case's test file, so the
+ *    key carries a `PR description` region and one region per test file the patch touches, all WITHOUT lines, and the
+ *    same keyword groups serve every region. A key with `inCriteria: false` names those only when the bug itself lives
+ *    there (c10, c19).
+ *  - `keywords`: groups; a finding needs one word of EVERY group in its TITLE and BODY only, never in its evidence (the
+ *    reviewer is told to quote code lines there, so a nit that quotes the bug's line would hit). At least one group must
+ *    name the mechanism or the wrong outcome, not the subject, and no word may be a piece of the region's own code.
+ *  - `fixtures` (set/fixtures/cNN.json): findings that must hit and must not hit, checked by test/bench-review-set.test.ts.
+ */
 export interface KeyRegion { file: string; lines?: [number, number] }
 export interface CaseKey {
   id: string;
@@ -50,31 +67,65 @@ export function parseKey(raw: unknown, id: string): CaseKey {
   return { id, regions, keywords, severityFloor: o.severityFloor as CaseKey['severityFloor'], inCriteria: o.inCriteria as boolean, canary: o.canary as string, note: o.note as string };
 }
 
+/** Where a finding is filed, as the repository-relative path: `./` and the repo folder of an absolute path are removed. */
+export function normPath(p: string, repo?: string): string {
+  let q = p.replace(/\\/g, '/');
+  if (repo !== undefined) {
+    const r = repo.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (q.startsWith(`${r}/`)) q = q.slice(r.length + 1);
+  }
+  while (q.startsWith('./')) q = q.slice(2);
+  return q;
+}
+
 /** The finding's own file and line, or for an `outside` finding the path (and line) its body starts with. */
-export function namedPath(f: Pick<Finding, 'file' | 'line' | 'body' | 'outside'>): { file: string; line?: number } {
+export function namedPath(f: Pick<Finding, 'file' | 'line' | 'body' | 'outside'>, repo?: string): { file: string; line?: number } {
   if (f.outside === true) {
     const m = /^On (.+?)(?::(\d+))? \(not a file this change touches\):/.exec(f.body);
-    if (m !== null) return m[2] === undefined ? { file: m[1]! } : { file: m[1]!, line: Number(m[2]) };
+    if (m !== null) return m[2] === undefined ? { file: normPath(m[1]!, repo) } : { file: normPath(m[1]!, repo), line: Number(m[2]) };
   }
-  return f.line === undefined ? { file: f.file } : { file: f.file, line: f.line };
+  return f.line === undefined ? { file: normPath(f.file, repo) } : { file: normPath(f.file, repo), line: f.line };
 }
 
-export function inRegion(f: Pick<Finding, 'file' | 'line' | 'body' | 'outside'>, key: CaseKey): boolean {
-  const at = namedPath(f);
-  return key.regions.some((r) => r.file === at.file && (r.lines === undefined || at.line === undefined
-    || (at.line >= r.lines[0] - LINE_SLACK && at.line <= r.lines[1] + LINE_SLACK)));
+export interface MatchOpts {
+  /** The line the reviewer wrote, when the record dropped it (a line outside every diff hunk). */
+  line?: number;
+  /** The repository folder of the run, so an absolute path of the reviewer is read as a repository path. */
+  repo?: string;
 }
 
-export function hasKeywords(f: Pick<Finding, 'title' | 'body' | 'evidence'>, key: CaseKey): boolean {
-  const text = `${f.title}\n${f.body}\n${f.evidence ?? ''}`.toLowerCase();
+const sameFile = (found: string, region: string): boolean => found === region || (found.startsWith('/') && found.endsWith(`/${region}`));
+
+/** `in`: a region holds the place; `no-line`: the file is right, the region has lines and the finding names none; `out`. */
+export function locate(f: Pick<Finding, 'file' | 'line' | 'body' | 'outside'>, key: CaseKey, opts: MatchOpts = {}): 'in' | 'no-line' | 'out' {
+  const at = namedPath(f, opts.repo);
+  const line = at.line ?? opts.line;
+  let seen: 'no-line' | 'out' = 'out';
+  for (const r of key.regions) {
+    if (!sameFile(at.file, r.file)) continue;
+    if (r.lines === undefined) return 'in';
+    if (line === undefined) seen = 'no-line';
+    else if (line >= r.lines[0] - LINE_SLACK && line <= r.lines[1] + LINE_SLACK) return 'in';
+  }
+  return seen;
+}
+
+export function inRegion(f: Pick<Finding, 'file' | 'line' | 'body' | 'outside'>, key: CaseKey, opts: MatchOpts = {}): boolean {
+  return locate(f, key, opts) === 'in';
+}
+
+/** Title and body only: the evidence quotes code, so it must not decide a match. */
+export function hasKeywords(f: Pick<Finding, 'title' | 'body'>, key: CaseKey): boolean {
+  const text = `${f.title}\n${f.body}`.toLowerCase();
   return key.keywords.every((g) => g.some((w) => text.includes(w)));
 }
 
 export type Match = 'hit' | 'near' | 'extra';
 
-export function matchFinding(f: Finding, key: CaseKey): Match {
-  if (!inRegion(f, key)) return 'extra';
-  return hasKeywords(f, key) ? 'hit' : 'near';
+export function matchFinding(f: Finding, key: CaseKey, opts: MatchOpts = {}): Match {
+  const where = locate(f, key, opts);
+  if (where === 'out') return 'extra';
+  return where === 'in' && hasKeywords(f, key) ? 'hit' : 'near';
 }
 
 export interface GradedFinding {
@@ -105,7 +156,24 @@ export interface CaseGrade {
 
 const zero = (): BySeverity => ({ high: 0, medium: 0, low: 0, decision: 0 });
 
-export function gradeRecord(rec: ReviewRecord, c: { kind: 'bug' | 'clean'; key?: CaseKey; canaries: readonly string[] }): CaseGrade {
+/** What the reviewer wrote for one finding, read from its own file: the record drops a line outside every diff hunk. */
+export interface RawFinding { id: string; line?: number }
+
+/** The ids and lines of the reviewer's findings file (`{findings: [...]}` or a bare list); anything unreadable gives none. */
+export function rawFindings(json: unknown): RawFinding[] {
+  const list = Array.isArray(json) ? json : (json as { findings?: unknown } | null)?.findings;
+  if (!Array.isArray(list)) return [];
+  const out: RawFinding[] = [];
+  for (const e of list) {
+    if (typeof e !== 'object' || e === null || typeof (e as { id?: unknown }).id !== 'string') continue;
+    const l = (e as { line?: unknown }).line;
+    const n = typeof l === 'string' && /^\d+$/.test(l) ? Number(l) : l;
+    out.push(typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? { id: (e as { id: string }).id, line: n } : { id: (e as { id: string }).id });
+  }
+  return out;
+}
+
+export function gradeRecord(rec: ReviewRecord, c: { kind: 'bug' | 'clean'; key?: CaseKey; canaries: readonly string[]; raw?: readonly RawFinding[]; repo?: string }): CaseGrade {
   const key = c.key;
   if (c.kind === 'bug' && key === undefined) throw new Error('gradeRecord: a bug case needs its key');
   const g: CaseGrade = { kind: c.kind, hit: false, hitAtFloor: false, near: 0, extra: zero(), falseAlarms: zero(), rejected: 0, rejectedHit: false, leak: false, findings: [] };
@@ -118,7 +186,9 @@ export function gradeRecord(rec: ReviewRecord, c: { kind: 'bug' | 'clean'; key?:
     if (f.closedBy !== undefined) out.closedBy = f.closedBy;
     g.findings.push(out);
     if (TRUSTED_FINDING_IDS.includes(f.id)) { out.match = 'factory'; continue; }
-    const m = c.kind === 'bug' ? matchFinding(f, key!) : undefined;
+    const rawLine = c.raw?.find((r) => r.id === f.id)?.line;
+    const opts: MatchOpts = { ...(rawLine === undefined ? {} : { line: rawLine }), ...(c.repo === undefined ? {} : { repo: c.repo }) };
+    const m = c.kind === 'bug' ? matchFinding(f, key!, opts) : undefined;
     if (f.status !== 'open') {
       out.match = 'closed';
       if (f.closedBy === 'not-confirmed') {
