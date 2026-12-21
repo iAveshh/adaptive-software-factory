@@ -454,6 +454,8 @@ describe('jobs', () => {
       expect(await main(['sign-in-check', '--config', join(dir, 'factory.yaml'), '--commands=stale'])).toBe(1);
       expect(out).toContain('environments');
       expect(out).toContain('ci.enabled');
+      expect(out).toContain('network');
+      expect(out).toContain('clientCi');
     } finally {
       for (const x of spies) x.mockRestore();
     }

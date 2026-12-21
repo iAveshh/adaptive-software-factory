@@ -102,7 +102,6 @@ export interface RunDeps {
 export const SKILLS: Partial<Record<Stage, string>> = {
   'draft-spec': 'factory-intake', 'draft-plan': 'factory-plan', build: 'factory-build', verify: 'factory-verify', 'ai-review': 'factory-review', 'ai-fix': 'factory-build',
 };
-/** What a local AI review may never change (read-only for the reviewer run, as the workflow's guard_before). */
 /**
  * The names of the local resources' variables, for the agent's prompt (as the workflow's prompt has them). Resolved from
  * the installed packs in the worktree; names only, never values. A config that does not resolve gives no note: the CI run
@@ -119,6 +118,7 @@ function localEnvNames(config: FactoryConfig, dir: string): string[] {
   }
 }
 
+/** What a local AI review may never change (read-only for the reviewer run, as the workflow's guard_before). */
 const REVIEW_READ_ONLY = ['.factory', 'factory.yaml'];
 
 const CI_WAIT = "It waits for your own CI's required checks. CI reads them: push an empty commit or comment /factory on the pull request when they have finished.";
