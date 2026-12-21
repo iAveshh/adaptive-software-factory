@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { LabelEvent, RestReview } from '../../src/github/client.js';
 import type { RawComment, RawRun } from '../../src/status-app/change.js';
-import { buildTimeline, rowOfRun, type Row } from '../../src/status-app/timeline.js';
+import { buildTimeline, MARKERS, rowOfRun, type Row } from '../../src/status-app/timeline.js';
 import { commitsListing, type EvidenceCommit } from '../../src/status-app/trailers.js';
 
 const T = (hhmm: string) => `2026-12-15T${hhmm}:00Z`;
@@ -316,5 +316,11 @@ describe('buildTimeline', () => {
 
   it('a run that committed the review record goes on the review row', () => {
     expect(rowOfRun({ from: T('10:00'), to: T('10:10') }, [commit('10:04', 'review.md'), commit('10:09', 'ai-review.json')])).toBe('review');
+  });
+});
+
+describe('the client CI in the timeline', () => {
+  it('await-ci has a marker (the factory comment the wait starts at) and belongs to the verify row', () => {
+    expect(MARKERS['await-ci']).toBe('<!-- factory:await-ci');
   });
 });

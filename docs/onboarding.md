@@ -8,7 +8,7 @@ Consultant-side procedure. `factory install` runs from the factory repo against 
 2. **Branch protection on the default branch.** Require pull request reviews including code-owner review, require status checks, and block direct pushes (including for admins). This is mandatory: the agent allow list contains `git push origin HEAD`, and the workflow relies on branch protection for the default branch. Turning on **dismiss stale pull request approvals when new commits are pushed** (classic protection), or in a ruleset "Dismiss stale pull request approvals when new commits are pushed" or "Require approval of the most recent reviewable push", is recommended: otherwise a review approval given early (for example on the spec) also covers code pushed later. **Caution (unconfirmed, acceptance row WGF-1):** on the high tier, whose approval is a pull request review, the deploy job pushes its own evidence commit before it deploys; with this setting on, GitHub may dismiss the reviewer's approval on that push, and the deploy then stops at await-review again. This has not been seen on GitHub yet: run WGF-1 on the trial repository (a high-tier change with the setting on) before relying on the setting for high-tier repositories. After the install, `node .factory/factory.mjs validate-config --remote --repo <owner>/<repo>` checks it with your `gh` and only warns (classic protection needs admin to read; without it the command says it could not check).
 3. **Deploy approval.** See "Deploy approval" below. Default (`deploy.approval: environment`): create a GitHub environment named exactly as `deploy.environment` in `factory.yaml` (default `staging`) with required reviewers. If your plan does not offer required reviewers (see "Deploy approval" for what is known), you must set `deploy.approval: label`, or every deploy is refused.
 4. **Allow GitHub Actions to create pull requests.** Repository (or organisation) Settings, Actions, General, Workflow permissions: enable "Allow GitHub Actions to create and approve pull requests". Without it the workflow's `gh pr create` after intake fails.
-5. **Your own CI and the factory's pushes.** Pushes and pull requests made with `GITHUB_TOKEN` (the agent's commits, the evidence persistence commits and the PR the workflow opens) do NOT trigger the client's own CI workflows, so required status checks are never satisfied on `factory/*` PRs by themselves. Options: (a) a human re-triggers CI once the change is ready (push an empty commit to the PR branch, or close and reopen the PR); (b) the consultant configures a dedicated GitHub App or PAT for the factory's pushes and PR creation; (c) do not require CI checks for `factory/*` branches. RECOMMENDED: (a). It keeps the factory on the least-privilege job token (no extra long-lived credential an agent could reach), the human who merges looks at the PR anyway, and the factory already runs the configured tests itself (trusted `run-tests`). Note that a human push to the branch also removes approval labels when it touches the spec or plan evidence.
+5. **Your own CI and the factory's pushes.** Pushes and pull requests made with `GITHUB_TOKEN` (the agent's commits, the evidence persistence commits and the PR the workflow opens) do NOT trigger the client's own CI workflows, so required status checks are never satisfied on `factory/*` PRs by themselves. Options: (a) a human re-triggers CI once the change is ready (push an empty commit to the PR branch, or close and reopen the PR); (b) the consultant configures a dedicated GitHub App or PAT for the factory's pushes and PR creation; (c) do not require CI checks for `factory/*` branches. RECOMMENDED: (a). It keeps the factory on the least-privilege job token (no extra long-lived credential an agent could reach), the human who merges looks at the PR anyway, and the factory already runs the configured tests itself (trusted `run-tests`). Note that a human push to the branch also removes approval labels when it touches the spec or plan evidence. With `ci.enabled` the factory reads your checks before review and deploy: see "Your CI in the loop" below.
 6. **Ephemeral runners only.** GitHub-hosted runners are fine. Self-hosted runners must be ephemeral or just-in-time; non-ephemeral self-hosted runners are NOT sufficient (see "Runner isolation" in `docs/workflow.md`).
 7. **Labels.**
    ```
@@ -170,6 +170,160 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 - Leave `thirdParty` as installed; it records the bill of materials shipped.
 
 Then validate: `node .factory/factory.mjs validate-config` (run in the client repo; prints `ok`).
+
+## Outside services
+
+Today the trusted tests run `stack.testCommand` with a minimal environment and no secret, on GitHub's Ubuntu runner, which has Docker. A test may therefore start its own containers. This is level 1 of the cloud-environments design, done by recipe. The `environments` section of `factory.yaml` (next section) makes the same thing declarative; use these recipes where it does not fit. Nothing here gives the agent a secret. Local stand-ins hold no secret and no credential: their passwords are fixed test values.
+
+### Recipe 1: Testcontainers
+
+The test starts Postgres (or any image) itself and removes it when it ends. Example with `@testcontainers/postgresql` (Node, vitest):
+
+```ts
+import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { Client } from 'pg';
+import { expect, it } from 'vitest';
+
+it('talks to a real Postgres', async () => {
+  const pg = await new PostgreSqlContainer('postgres:16.4@sha256:<digest>').start();
+  const db = new Client({ connectionString: pg.getConnectionUri() });
+  await db.connect();
+  expect((await db.query('select 1 as one')).rows[0].one).toBe(1);
+  await db.end();
+  await pg.stop();
+}, 120_000);
+```
+
+Notes:
+
+- Pin the image by digest (`name:tag@sha256:<64 hex>`), as the factory does for its own images.
+- The package is the client's own dependency. Give it a `thirdParty` entry in `factory.yaml` (see `docs/third-party.md`).
+- The agent's own test runs need Docker too. A CI agent has it; a local run has it only if the member's machine does.
+- The image pull adds time to every trusted test run (`stack.testCommand` runs in the run job and again in the deploy job).
+- Put the test command in `stack.testCommand` as usual (for example a package script); the workflow refuses shell metacharacters in it.
+
+### Recipe 2: service containers in your own CI
+
+For checks the factory does not run, add a `services:` block to the client's own CI workflow file:
+
+```yaml
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16.4@sha256:<digest>
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@<sha>
+      - run: npm ci && npm test
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+```
+
+The factory's pushes do not start that workflow (prerequisite 5); a person re-triggers it when the change is ready.
+
+### What not to do
+
+- Do not put a real cloud credential in the test command, in a test or in `factory.yaml`.
+- Test passwords such as `postgres` are fixed values with no secret in them; keep it that way.
+
+## Local services (environments)
+
+`environments` in `factory.yaml` names the outside services a client's tests need (a database, a queue, a cloud emulator). The install turns them into GitHub service containers and `FACTORY_<RESOURCE>_<OUTPUT>` variables in the generated workflow; nothing reads a pack when a job runs. It is off by default: without `environments` the workflow is as before. Local stand-ins hold no secret: their passwords and keys are fixed test values that appear in `factory.yaml`, in `factory-packs/` and in the workflow text.
+
+Example: a Postgres for the tests, through the generic `container` pack. The image is pinned by digest, and `thirdParty` has the reviewed entry beside it (the owner is the reviewer; see `docs/third-party.md`, "Images"):
+
+```yaml
+environments:
+  resources:
+    db:
+      local:
+        pack: container@1
+        image: postgres:16.4@sha256:<digest>
+        port: 5432
+        env: { POSTGRES_PASSWORD: postgres }
+        health: pg_isready -U postgres
+        outputs: { url: "postgres://postgres:postgres@localhost:{port}/postgres" }
+thirdParty:
+  - name: image:postgres
+    version: sha256:<digest>
+    license: PostgreSQL
+    reviewedAt: "2026-12-20"
+    source: https://hub.docker.com/_/postgres
+```
+
+The test then reads `FACTORY_DB_URL` (also `FACTORY_DB_HOST` and `FACTORY_DB_PORT`) from its environment. The name is `FACTORY_<RESOURCE>_<OUTPUT>`: upper case, `-` becomes `_`. A resource may not be named like one of the factory's own variables (`ticket`, `state`, `config` and the like); two resources whose variables or host ports would collide are refused with both names.
+
+The packs the factory ships:
+
+| Pack | What it is | Variables, for a resource called `x` |
+| --- | --- | --- |
+| `container@1` | any image you pin (the generic pack) | `FACTORY_X_HOST`, `FACTORY_X_PORT`, and the `outputs` you give |
+| `azurite@1` | Azure Storage (Blob, Queue, Table) | `FACTORY_X_BLOB_URL`, `_QUEUE_URL`, `_TABLE_URL`, `_CONNECTION_STRING` |
+| `localstack@1` | AWS services, LocalStack 4.14.0: the last free Community release (newer releases need an account and a token), so no fixes; Moto through `container` is the alternative | `FACTORY_X_ENDPOINT`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` |
+| `gcp-emulators@1` | Google Cloud Pub/Sub and Firestore emulators, started by a trusted step before any repository code | `FACTORY_X_PUBSUB_HOST`, `_FIRESTORE_HOST`, `_PROJECT` |
+
+Each pack has a README under `core/packs/<id>/` and, once `environments` is set, a copy under `.factory/packs/<id>/`.
+
+A client's own pack lives in `factory-packs/<id>/pack.yaml` (a protected path, like `.factory/`: the agent cannot change it, and the install refuses a folder that does not match its hash). Put its hash in `environments.packs.<id>`; print it with `node .factory/factory.mjs validate-config --pack-hash factory-packs/<id>`. With a client pack in use, run the install with `--owner` so `/factory-packs/` gets a CODEOWNERS rule.
+
+**After any change to `environments`, re-run the install and commit `.github/workflows/factory.yml` together with `factory.yaml`.** The workflow carries a fingerprint of the resources; while `factory.yaml` and the workflow differ, every run stops in its `config` step (the log says to re-run the install and commit the workflow), no agent starts and no test runs against services that are not there. A pull request run of a `factory/` branch posts the "installed again with other commands" comment; an issue, label or dispatched run posts the general "Factory stopped before it reached this change" comment with a link to the log (seen on the trial repository, runbook row E1-3). A catalog pack's image needs no entry in your `thirdParty` (the factory's own `third-party.json` holds it); an image you name yourself does, and `validate-config` says which one is missing.
+
+What it costs, plainly:
+
+- The service containers start in every run job and every deploy job of the factory workflow, spec and plan runs and waiting runs included, because GitHub starts a job's services before its first step. Each image is pulled each time.
+- If an image cannot be pulled, or its health check never passes, the job fails at "Initialize containers", before any step of the factory runs. The factory's early-stop step still posts the general "Factory stopped before it reached this change" comment with a link; the pull error itself is only in the Actions log (seen on the trial repository, runbook row E1-5). A start step (`gcp-emulators`) reports `local resource <id> did not start` instead.
+- The deploy job runs the trusted tests again, so it needs the services too.
+
+Local runs: a member's machine has no GitHub service containers. Start the same containers by hand with the `docker run` lines the pack README gives (image, port, environment) and export the variables before `factory run`; the agent's prompt names the variables either way, but they are set only if the member set them.
+
+### Needs and profiles
+
+Two audiences. The project says what it needs (`a postgres`); the factory owner decides how a test machine provides it, in a profile. Changing the profile changes what the needs become, and the project does not change. The agent can change neither: `factory.yaml` and `factory-packs/` are protected paths. Two profiles ship, local level only: `local-only` (`postgres`, `redis` through Valkey, `azure-blob`, `s3`, `pubsub`) and `aws-standard` (`postgres`, `redis`, `s3`, `sqs`, the AWS ones through LocalStack). Every password and key in them is a fixed test value, not a secret.
+
+```yaml
+environments:
+  profile: local-only
+  profileSha256: <the sha256 that factory profile add prints>
+  needs:
+    db: { type: postgres }
+```
+
+Steps: run `node .factory/factory.mjs profile add local-only --target .` (or `factory profile add` from the factory repository), paste the two lines it prints (`profile: local-only` and `profileSha256: ...`) under `environments:`, write the needs, re-run the install, and commit `factory-packs/profiles/local-only.yaml`, `factory.yaml` and the workflow together in a reviewed pull request. The variables are the same as for a resource of that name (`FACTORY_DB_URL` for the `db` need). The install checks the profile file against `profileSha256`; an edited profile needs a new hash. The images of a shipped profile, unchanged, are reviewed in the factory's `third-party.json`; an edited or self-written profile needs the client's own `thirdParty` entries.
+
+Rules: a need has only `type` (`size` and `runtime` belong to levels that are not built and are refused); `needs` without a profile is refused; a name in both `needs` and `resources` is refused, not merged; a type the profile does not have is refused with the types it has. Because the profile decides what every project's needs become, add a CODEOWNERS rule naming the factory owner for `/factory-packs/` and `/factory.yaml` (the install does it with `--owner`) and require code-owner review. Later the profile will also own identities, clean-up and the sandbox level; none of that is built.
+
+Checks of this section: `docs/workflow.md`, "Local resources"; rows E1-1 to E1-5 of `acceptance/cloud-local.md`.
+
+## Your CI in the loop
+
+Turn this on when your repository has its own CI (GitHub Actions or any system that reports checks to GitHub) and you want the factory to look at it before a change goes to review and deploy. Without it the factory never reads your checks.
+
+```yaml
+ci:
+  enabled: true
+  requiredChecks: [build, test]   # the check names that must pass
+  waitMinutes: 10                 # how long a run waits for a check that is already running (0 to 30)
+```
+
+- **Set `requiredChecks`.** The default is the branch's required status checks, but the job token often cannot read them (classic branch protection needs admin rights). A list that cannot be read is never treated as green: the change stops at `await-ci` and the comment says so. A name can be `{ name: build, app: 15368 }` to accept only a check run from that GitHub App. `requiredChecks` and `waitMinutes` are read from `factory.yaml` on the default branch when a job runs, so changing them needs no new install; turning `ci.enabled` on needs one (the workflow gets two read permissions: `checks: read` and `statuses: read` on the run and deploy jobs).
+- **How your CI gets started.** The factory pushes with the job token, and GitHub starts no workflow for such a push (it records a run that waits for approval and expires). Today a person starts it: push an empty commit to the `factory/*` branch, or close and reopen the pull request, or use your CI system's own GitHub app. Checks on an empty commit count (it carries the same verified code). The factory's run waits up to `waitMinutes` for checks that are already running, then stops at `await-ci` with a comment that tells you what is missing.
+- **Treat `factory/*` branches like pull requests from a fork** in your own CI: the code on them was written by an agent. Run their jobs with no secrets, `persist-credentials: false` on the checkout, and a read-only token (`permissions: contents: read`). A check that deploys, or that holds a credential, must not run for them.
+- **What the builder sees on a failure.** With a CI agent, one failed required check starts a fix round (at most two): the builder gets a file `factory-work/ci-results.md` with the names, conclusions and annotations of the failed checks (never raw logs), fixes, and the change is verified and checked again. A local run (`factory:local`) does not run the round by itself: it stops at `await-ci` and a person comments `/factory fix`.
+- **What a person does at `await-ci`.** Read the comment (cases `not-started`, `running`, `failed`, `unreadable`, and the fix round that is left). Start your CI (empty commit) for `not-started`; wait and comment `/factory` for `running`; comment `/factory fix` for `failed` (this also gives the builder the failed checks); fix `ci.requiredChecks` for `unreadable`. A green re-read posts nothing. Re-running a failed check in your CI does NOT clear it: the factory counts the worst of all runs of a name on one commit, so push a commit (an empty commit is enough) or use `/factory fix`.
+- **Service containers and image pulls.** If you also use `environments`, service containers start before any step: an image that cannot be pulled fails the job before it can comment (runbook row E1-5).
+- **Outside services in your CI.** If `environments` has local resources and `ci.enabled` is on, your own CI must provide the same services (Recipe 2), or tests that need them fail there; `validate-config` warns. A CI fix round does not fix that by skipping or mocking tests: the builder is told to say so in its output instead, and a person adds the service to the CI workflow.
+- **Prerequisite 5.** After a deploy the factory's evidence commit moves the tip, so your branch protection's required checks need one more run before the merge.
+
+See "Client CI (ci.enabled)" in `docs/workflow.md` for the exact rules.
+
+`ci` (this section) is the one the workflow uses today; `clientCi` (further down) is not wired into the workflow yet. Do not name a job of the factory's own workflow (`gate`, `run`, `deploy`, ...) in `ci.requiredChecks`: `validate-config` refuses it.
 
 ## AI review (on by default with Claude Code; switch off with `aiReview.enabled: false`)
 
@@ -351,6 +505,8 @@ network:
 - Known and unbuilt: the proxy waits at most 15 seconds for each read of the request head, not for the head as a whole (a client that sends one byte at a time can hold a connection open), and there is no cap on the number of connections.
 
 ## The client's CI (`clientCi`, Claude Code only, not yet in the workflow)
+
+`ci` ("Your CI in the loop", above) is the one the workflow uses today; `clientCi` is not wired yet.
 
 Design: `docs/superpowers/specs/2026-12-20-client-ci-in-the-loop-design.md`. The config is read and checked now, and `factory client-ci read` exists; the workflow does not use either yet, so setting `clientCi` changes nothing at run time today.
 

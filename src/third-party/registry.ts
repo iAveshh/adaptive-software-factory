@@ -6,6 +6,7 @@ export const MAX_AGE_DAYS = 180;
 const DAY_MS = 86_400_000;
 const ACTIONS_SOURCE = 'https://github.com/actions/';
 
+const IMAGE_DIGEST = /^sha256:[0-9a-f]{64}$/;
 const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
 
 /** Parses a strict YYYY-MM-DD date to UTC midnight ms, or undefined if malformed/impossible. */
@@ -22,7 +23,9 @@ export function checkRegistry(entries: ThirdPartyEntry[], now: Date = new Date()
   for (const e of entries) {
     const id = `${e.name}@${e.version}`;
     const actionsTag = e.source.startsWith(ACTIONS_SOURCE) && /^v\d+(\.\d+)*$/.test(e.version);
-    if (!actionsTag && !SEMVER.test(e.version)) {
+    if (e.name.startsWith('image:')) {
+      if (!IMAGE_DIGEST.test(e.version)) problems.push(`${id}: image entries are pinned by digest (sha256:<64 hex>)`);
+    } else if (!actionsTag && !SEMVER.test(e.version)) {
       problems.push(`${id}: version must be an exact semver pin (X.Y.Z), not a range or tag`);
     }
     const lic = e.license.trim();

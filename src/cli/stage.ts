@@ -1,15 +1,18 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
 import { reviewerHarnesses, type FactoryConfig } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
 import { REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
+import { hasLocalResources } from '../env/schema.js';
 import { hasDefaultRegistry } from '../net/hosts.js';
 import { missingOnDefaultWarnings } from '../client-ci/read.js';
 import { FACTORY_JOB_NAMES, FACTORY_WORKFLOW_FILES } from '../ci/workflow.js';
 import { spawnRunner } from './runner.js';
 import { checkRegistry } from '../third-party/registry.js';
+import { folderHash } from '../env/packs.js';
+import { configImages, imageEntryKey } from '../env/resolve.js';
 import { REVIEW_LEVELS } from '../review/level.js';
 import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
 
@@ -24,7 +27,15 @@ export function configProblems(cfg: FactoryConfig): string[] {
 
 /** Everything validate-config checks beyond the schema; `now` is injectable so tests never depend on the wall clock. */
 export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date()): string[] {
-  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg), ...networkProblems(cfg), ...clientCiProblems(cfg)];
+  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg), ...environmentsProblems(cfg), ...networkProblems(cfg), ...clientCiProblems(cfg), ...ciProblems(cfg)];
+}
+
+/** An image written in `environments` needs a thirdParty entry of its name and digest (its age is checked with the registry). */
+export function environmentsProblems(cfg: FactoryConfig): string[] {
+  return configImages(cfg.environments).filter((image) => {
+    const key = imageEntryKey(image);
+    return !cfg.thirdParty.some((e) => e.name === key.name && e.version === key.version);
+  }).map((image) => `environments: image ${image} has no thirdParty entry`);
 }
 
 /** network checks beyond the schema: Claude Code only for now, and a registry for a language with no default. */
@@ -38,6 +49,16 @@ export function networkProblems(cfg: FactoryConfig): string[] {
   if (!hasDefaultRegistry(cfg) && n.deps.length === 0) {
     out.push(`network.deps: stack.language ${JSON.stringify(cfg.stack.language)} has no default package registry; name it under network.deps (for example registry.npmjs.org) or set network.mode to off`);
   }
+  return out;
+}
+
+/** ci checks beyond the schema: a required check must not share the name of a job of the factory's own workflow. */
+export function ciProblems(cfg: FactoryConfig): string[] {
+  const out: string[] = [];
+  (cfg.ci.requiredChecks ?? []).forEach((r, i) => {
+    const name = typeof r === 'string' ? r : r.name;
+    if (FACTORY_JOB_NAMES.includes(name)) out.push(`ci.requiredChecks[${i}]: ${JSON.stringify(name)} is a job name of the factory's own workflow; its check run says nothing about your CI, so name one of your own checks`);
+  });
   return out;
 }
 
@@ -85,6 +106,36 @@ export function clientCiSecretWarnings(cfg: FactoryConfig, read: (workflow: stri
     if (/^[^#\n]*\bsecrets\s*:\s*inherit\b/m.test(text)) out.push(`clientCi: ${w} has \`secrets: inherit\`, which hands every secret to a called workflow; ${runs} with them. ${limit}`);
     if (/^[^#\n]*\bid-token\s*:\s*write\b/m.test(text)) out.push(`clientCi: ${w} has \`id-token: write\` (cloud access with no stored secret); ${runs} with that access.`);
     if (/^[^#\n]*\bruns-on\s*:.*self-hosted/m.test(text) || /^[^#\n]*\bruns-on\s*:\s*\n(?:\s*-.*\n)*?\s*-\s*self-hosted/m.test(text)) out.push(`clientCi: ${w} runs on a self-hosted runner; ${runs} on a machine of the client's, with whatever it can reach.`);
+  }
+  return out;
+}
+
+/** Warning (never an error) when `ci.enabled` and `environments` asks for local resources: the client's CI does not start them. */
+export function ciEnvironmentWarnings(cfg: FactoryConfig): string[] {
+  if (!cfg.ci.enabled || !hasLocalResources(cfg.environments)) return [];
+  return ['ci.enabled with environments: your own CI must provide the same services (onboarding, Recipe 2), or tests that need them fail there'];
+}
+
+/**
+ * Warnings (never errors) when `ci.enabled`: a workflow of the client's (not the factory's own) that can post check runs
+ * or commit statuses (`checks: write`, `statuses: write`, `write-all`) or sets no top-level `permissions:` (a `permissions:` on a job only does not count; the repository
+ * default may be write). Agent-written code runs in the client's CI once a person approves it, so it could post a
+ * report under a required name. `workflows` are the files under .github/workflows with their text.
+ */
+export function ciWorkflowPermissionWarnings(cfg: FactoryConfig, workflows: readonly { name: string; text: string }[]): string[] {
+  if (!cfg.ci.enabled) return [];
+  const out: string[] = [];
+  const fix = 'give the workflow `permissions: contents: read`; agent-written code that runs there could post a report under a required check name';
+  for (const { name, text } of workflows) {
+    if (FACTORY_WORKFLOW_FILES.includes(name)) continue;
+    const has = (re: RegExp): boolean => re.test(text);
+    const found = [
+      has(/^[^#\n]*\bchecks\s*:\s*write\b/m) ? 'checks: write' : null,
+      has(/^[^#\n]*\bstatuses\s*:\s*write\b/m) ? 'statuses: write' : null,
+      has(/^[^#\n]*\bpermissions\s*:\s*write-all\b/m) ? 'write-all' : null,
+    ].filter((x): x is string => x !== null);
+    if (found.length > 0) out.push(`ci.enabled: ${name} grants ${found.join(', ')}; ${fix}.`);
+    else if (!has(/^permissions\s*:/m)) out.push(`ci.enabled: ${name} has no top-level \`permissions:\` key, so it gets the repository default (possibly write); ${fix}.`);
   }
   return out;
 }
@@ -144,13 +195,32 @@ function readWorkflowFile(name: string): string | null {
   }
 }
 
+/** Every .yml/.yaml file under .github/workflows of the checked-out repository (none when the folder is missing). */
+function readWorkflowFiles(): { name: string; text: string }[] {
+  try {
+    return readdirSync(join('.github', 'workflows')).filter((n) => /\.ya?ml$/.test(n)).sort().flatMap((name) => {
+      const text = readWorkflowFile(name);
+      return text === null ? [] : [{ name, text }];
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function validateConfig(argv: string[]): Promise<number> {
-  const v = parse(argv, { reviewers: { type: 'boolean' }, 'deploy-approval': { type: 'boolean' }, 'baseline-tests': { type: 'boolean' }, remote: { type: 'boolean' }, repo: { type: 'string' } });
+  const v = parse(argv, { reviewers: { type: 'boolean' }, 'deploy-approval': { type: 'boolean' }, 'baseline-tests': { type: 'boolean' }, 'ci-wait-minutes': { type: 'boolean' }, remote: { type: 'boolean' }, repo: { type: 'string' }, 'pack-hash': { type: 'string' } });
+  // --pack-hash <dir>: the folder hash a person writes into environments.packs.<id>; needs no config.
+  if (typeof v['pack-hash'] === 'string') {
+    process.stdout.write(`${folderHash(v['pack-hash'])}\n`);
+    return 0;
+  }
   const cfg = config(v);
   const problems = validateConfigProblems(cfg);
   if (problems.length > 0) throw new Blocked('invalid config', problems);
   // clientCi: a named workflow file that holds secrets (warning only; the file is read from the checked-out default branch).
   for (const w of clientCiSecretWarnings(cfg, readWorkflowFile)) process.stderr.write(`warning: ${w}\n`);
+  for (const w of ciEnvironmentWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
+  for (const w of ciWorkflowPermissionWarnings(cfg, readWorkflowFiles())) process.stderr.write(`warning: ${w}\n`);
   // --remote [--repo o/r]: the repository settings the factory relies on, read with the caller's gh (warnings only).
   if (v['remote'] === true) {
     const branch = cfg.codeHost.defaultBranch;
@@ -175,8 +245,9 @@ export async function validateConfig(argv: string[]): Promise<number> {
   // --reviewers: print the configured reviewer logins (comma-separated) for the trusted workflow.
   // --deploy-approval: print deploy.approval, so the workflow's comments name the right human step.
   // --baseline-tests: print stack.baselineTests (true or false), so the workflow measures the baseline or not.
+  // --ci-wait-minutes: print ci.waitMinutes (read at run time, not rendered), the longest wait for the client's checks.
   const out = v['reviewers'] === true ? cfg.reviewers.join(',') : v['deploy-approval'] === true ? cfg.deploy.approval
-    : v['baseline-tests'] === true ? String(cfg.stack.baselineTests) : 'ok';
+    : v['baseline-tests'] === true ? String(cfg.stack.baselineTests) : v['ci-wait-minutes'] === true ? String(cfg.ci.waitMinutes) : 'ok';
   process.stdout.write(`${out}\n`);
   return 0;
 }
@@ -244,7 +315,18 @@ export function parseFacts(text: string): RunFacts {
     }
   }
   if (r['aiReview'] !== undefined) parseAiReview(r['aiReview']);
+  if (r['ci'] !== undefined) parseCi(r['ci']);
   return r as unknown as RunFacts;
+}
+
+const CI_STATES = ['green', 'pending', 'missing', 'failed', 'unknown'];
+
+function parseCi(x: unknown): void {
+  if (typeof x !== 'object' || x === null || Array.isArray(x)) throw new UsageError('--facts.ci must be an object');
+  const c = x as Record<string, unknown>;
+  for (const k of ['enabled', 'waited']) if (typeof c[k] !== 'boolean') throw new UsageError(`--facts.ci.${k} must be a boolean`);
+  if (typeof c['state'] !== 'string' || !CI_STATES.includes(c['state'])) throw new UsageError(`--facts.ci.state must be one of ${CI_STATES.join(', ')}`);
+  if (typeof c['fixRounds'] !== 'number' || !Number.isInteger(c['fixRounds']) || c['fixRounds'] < 0) throw new UsageError('--facts.ci.fixRounds must be a whole number');
 }
 
 const AI_BOOLS = ['enabled', 'reviewedCode', 'green', 'repliesNewer', 'onlyDecisionsOpen', 'onlyAnsweredDecisions', 'fixNoop', 'resumeRequested', 'paused', 'overridden'] as const;

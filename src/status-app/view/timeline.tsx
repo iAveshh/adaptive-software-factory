@@ -25,6 +25,9 @@ export const ROW_OF_STAGE: Record<ChangeView['stage'], Row | null> = {
   'await-decision': 'review',
   'await-ai-review-help': 'review',
   'await-review': 'verify',
+  ci: 'verify',
+  'ci-fix': 'verify',
+  'await-ci': 'verify',
   'await-deploy-approval': 'deploy',
   deploy: 'deploy',
   'pending-deployment': 'deploy',
@@ -47,6 +50,8 @@ const WAITING_ON: Partial<Record<ChangeView['stage'], string>> = {
   'await-ai-review-help': 'AI review paused · waiting on a person',
   'await-review': 'waiting on review',
   'await-deploy-approval': 'waiting on deploy approval',
+  ci: 'waiting on your CI',
+  'await-ci': 'waiting on your CI',
   'pending-deployment': 'waiting on deploy approval',
 };
 

@@ -5,6 +5,7 @@ import { costRecord, factsCmd } from './facts.js';
 import { deployCmd } from './deploy.js';
 import { deployGateCmd } from './deploy-gate.js';
 import { installCmd } from './install.js';
+import { profileAddCmd } from './profile.js';
 import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
 import { prBodyCmd } from './pr-body.js';
@@ -21,6 +22,7 @@ import { SUBCOMMANDS } from './subcommands.js';
 import { commandClassify, commandDoneCmd, commandPending } from './command.js';
 import { updateDone, updatePlan } from './update.js';
 import { jiraCheck, jiraReport } from './jira.js';
+import { ciResultsCmd, ciWaitCmd } from './ci.js';
 import { netProxy, netReport, netSelfcheck } from './net.js';
 import { clientCiRead } from './client-ci.js';
 
@@ -44,6 +46,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'cost record': costRecord,
   'third-party check': thirdPartyCheck,
   install: installCmd,
+  'profile add': profileAddCmd,
   'run-tests': runTestsCmd,
   'run-format': runFormatCmd,
   'deploy-gate': deployGateCmd,
@@ -78,6 +81,8 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'update done': updateDone,
   'jira report': (argv: string[]) => jiraReport(argv),
   'jira check': (argv: string[]) => jiraCheck(argv),
+  'ci wait': (argv: string[]) => ciWaitCmd(argv),
+  'ci results': (argv: string[]) => ciResultsCmd(argv),
   'net proxy': netProxy,
   'net selfcheck': netSelfcheck,
   'net report': netReport,

@@ -158,6 +158,8 @@ A real reviewer run, a second look and a `/dismiss` with a paid agent or on GitH
 
 The status app has not been tried in Claude Desktop chat or VS Code. The full list is in the plan, "Pending: not yet tested on a real system", and in `docs/status.md`, "Still untested, and why".
 
+Outside services recipes (`docs/onboarding.md`, "Outside services") are written and not tried; `acceptance/cloud-local.md` row E0-1 waits for a session on the trial repository.
+
 ### Later, not designed
 
 A production alert that opens a ticket; deploys after merge behind feature flags; Phases 2 and 3.
@@ -197,6 +199,8 @@ A benchmark against comparable systems (2026-12-19) found the factory strong on 
 - Paid runs planned: at most 19.05 USD (all Haiku). None spent for batch B so far.
 
 Q5 is unchanged.
+
+Outside services (2026-12-20): a draft design answers how the agents can build and test client apps that depend on Postgres, Databricks (Lakebase, bundles) or cloud resources: `docs/superpowers/specs/2026-12-20-outside-services-design.md`. It recommends recipes now, declared local services next, and later a guarded sandbox stage with one database branch and bundle deployment per change; the agent never holds a client credential. Reviewed by Opus. Not approved, not planned, not built; it lists eleven owner decisions. The owner then asked for a general answer for any cloud service, managed database, data platform or VM: `docs/superpowers/specs/2026-12-20-cloud-environments-design.md` (2026-12-20, written and reviewed by Opus) proposes a catalog of packs with a fixed contract, an OpenTofu pack for anything else, split identities per GitHub environment, a clean-up ledger and a bootstrap module per cloud. It supersedes the first draft's scope. Widened the same day to deploy targets (App Service, Lambda, Cloud Run and others), needs by type with owner profiles per cloud, and working beside the client's own CI and CD. Then dev → QA → prod promotion (factory up to dev after merge, build once and promote by digest, client CD for QA and production). Not approved, not built; twenty-five owner decisions.
 
 ### Suggested order
 
@@ -291,7 +295,7 @@ npm test
 `npm test` runs everything. The two slowest files were split on 2026-12-19 so vitest runs the parts in parallel; shared set-up is in `test/helpers/workflow-exec.ts` and `test/helpers/workflow-exec-pipeline.ts`. To split the run:
 
 - **Main suite:** `npx vitest run --exclude 'test/workflow-exec-pipeline-*.test.ts'`
-- **Pipeline tests** (the whole pipeline against local repositories; 8 files, about 10 CPU-minutes each): `npx vitest run test/workflow-exec-pipeline-`
+- **Pipeline tests** (the whole pipeline against local repositories; 10 files, about 10 CPU-minutes each): `npx vitest run test/workflow-exec-pipeline-`
 
 Run as a normal user, not root: as root, 4 file-lock tests fail because root ignores the locks.
 
@@ -337,3 +341,4 @@ When needed: `docs/onboarding.md` (installing for a client), `docs/cli.md` (ever
 ### A first message for the new session
 
 > Read `docs/handoff.md`, then the top of the plan it names and `docs/status.md`. Tell me in short what is done and what waits for me. Do not change, merge or push anything yet. Then tell me where the Jira plan stands.
+- Local services (`environments`, step E1) are built and tested against stand-ins; the real tries are rows E1-1 to E1-5 of `acceptance/cloud-local.md`. A change to `environments` needs a re-install and a committed workflow. The pipeline tests are now 10 files (`test/workflow-exec-pipeline-env.test.ts` and `test/workflow-exec-pipeline-ci.test.ts` are new). The client's CI in the loop (C1, `ci.enabled`) is built the same way: `src/checks/`, `src/ci/script.ts` (`ci`, `ci-fix`, `await-ci`), `gate --kind ci`, `docs/workflow.md` "Client CI"; the real tries are rows C1-1 to C1-7 of the runbook. Needs and profiles (E1b) are built the same way: `core/profiles/`, `factory profile add`, row E1b-1 of the runbook.

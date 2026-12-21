@@ -139,7 +139,7 @@ export type { Login, RawComment, RawRun } from './timeline.js';
 /** Runs looked at to find the latest one a person started (each factory bot push adds an empty run). */
 const RUNS_PAGE = 20;
 
-const WAITING_STAGES: ReadonlySet<string> = new Set(['await-spec-approval', 'await-plan-approval', 'await-decision', 'await-ai-review-help', 'await-review', 'await-deploy-approval']);
+const WAITING_STAGES: ReadonlySet<string> = new Set(['await-spec-approval', 'await-plan-approval', 'await-decision', 'await-ai-review-help', 'await-review', 'await-deploy-approval', 'ci', 'await-ci']);
 const TIERS: readonly string[] = ['low', 'medium', 'high'];
 
 /** A JSON evidence file at `ref`: undefined when it is missing (404) or not valid JSON. */
@@ -304,7 +304,7 @@ export async function readChangeAndText(c: ReadClient, repo: string, pr: PullSum
   if (status !== 'waiting') waitingSince = null;
   else if (stage === 'await-spec-approval') waitingSince = facts.specUpdatedAt ?? null;
   else if (stage === 'await-plan-approval') waitingSince = facts.planUpdatedAt ?? null;
-  else if (stage === 'await-review' || stage === 'await-deploy-approval') waitingSince = newestMarked(comments, MARKERS[stage]!);
+  else if (stage === 'await-review' || stage === 'await-deploy-approval' || stage === 'await-ci') waitingSince = newestMarked(comments, MARKERS[stage]!);
   else if (stage === 'await-decision' || stage === 'await-ai-review-help') waitingSince = ai?.rec?.at ?? null;
 
   const issueInfo = issueData?.data;

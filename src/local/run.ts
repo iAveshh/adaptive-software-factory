@@ -39,6 +39,9 @@ import {
   readSecondLook, restoreOutsideWork, restoreReviewOutputs, snapshotReviewOutputs, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles,
 } from './run-steps.js';
 import { reviewerCommand } from '../cli/harness-args.js';
+import { loadProfile } from '../env/profile.js';
+import { resolveEnvironments } from '../env/resolve.js';
+import { hasLocalResources } from '../env/schema.js';
 import { minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import type { Finding } from '../review/findings.js';
@@ -96,12 +99,29 @@ export interface RunDeps {
   jira?: (o: JiraClientOptions) => JiraClient;
 }
 
-const SKILLS: Partial<Record<Stage, string>> = {
+export const SKILLS: Partial<Record<Stage, string>> = {
   'draft-spec': 'factory-intake', 'draft-plan': 'factory-plan', build: 'factory-build', verify: 'factory-verify', 'ai-review': 'factory-review', 'ai-fix': 'factory-build',
 };
+/**
+ * The names of the local resources' variables, for the agent's prompt (as the workflow's prompt has them). Resolved from
+ * the installed packs in the worktree; names only, never values. A config that does not resolve gives no note: the CI run
+ * (and the install) refuse it with the reasons.
+ */
+function localEnvNames(config: FactoryConfig, dir: string): string[] {
+  const env = config.environments;
+  if (!hasLocalResources(env) || env === undefined) return [];
+  try {
+    const profile = env.profile === undefined ? null : loadProfile(join(dir, 'factory-packs', 'profiles', `${env.profile}.yaml`), env.profileSha256 ?? '');
+    return Object.keys(resolveEnvironments(env, { catalogDir: join(dir, '.factory', 'packs'), clientDir: join(dir, 'factory-packs') }, profile).vars).sort();
+  } catch {
+    return [];
+  }
+}
+
 /** What a local AI review may never change (read-only for the reviewer run, as the workflow's guard_before). */
 const REVIEW_READ_ONLY = ['.factory', 'factory.yaml'];
 
+const CI_WAIT = "It waits for your own CI's required checks. CI reads them: push an empty commit or comment /factory on the pull request when they have finished.";
 /** What each waiting stage waits on, as `factory run` prints it. */
 export const WAITS_ON: Readonly<Record<string, string>> = {
   'await-spec-approval': 'It waits for a person with write access to add the label factory:spec-approved.',
@@ -110,6 +130,9 @@ export const WAITS_ON: Readonly<Record<string, string>> = {
   'await-deploy-approval': 'It waits for the deploy approval (a person with write access adds the label factory:deploy-approved).',
   'await-decision': 'It waits for answers to the AI reviewer\'s decision questions on the pull request: a person with write access writes /decide <id> <answer> as a new comment; then comment /factory.',
   'await-ai-review-help': 'The AI review is paused (no progress, or the reviewer\'s output was incomplete): a person with write access comments /factory to resume it, closes one finding with /dismiss <id> <reason>, or adds the label factory:ai-review-override.',
+  // The client's CI (ci.enabled). The CI fix round never reaches a local run: a failure waits here, and /factory fix runs the round.
+  ci: CI_WAIT,
+  'await-ci': CI_WAIT,
   deploy: 'It waits for CI to deploy it after the deploy approval.',
   done: 'It is done.',
 };
@@ -894,7 +917,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const model = o.model ?? (reviewing ? levelModel(config.aiReview, reviewLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
     const secondModel = o.model ?? (reviewing ? levelModel(config.aiReview, secondLookLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
     const prefixes = stackCommandPrefixes(config);
-    const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, ...(command === null ? {} : { command: command.kind }) });
+    const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, envNames: localEnvNames(config, path), ...(command === null ? {} : { command: command.kind }) });
     // The reviewer's command comes from the same builder as CI's (harness-args), never from the builder's allowance.
     const buildCommand = (p: string, second = false): ReturnType<typeof adapter.headless> => reviewing
       ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, tier: st.tier, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(second ? { secondLook: true } : {}), ...(second ? (secondModel === undefined ? {} : { model: secondModel }) : (model === undefined ? {} : { model })) })

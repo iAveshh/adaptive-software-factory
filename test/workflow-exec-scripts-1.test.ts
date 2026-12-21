@@ -124,6 +124,14 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     expect(remoteRef(s)).toBe('');
     expect(existsSync(join(s.work, '.github/skills/x'))).toBe(false);
   });
+  it('(i-packs) an agent change under factory-packs/ is rewound as a protected-path change', () => {
+    const s = scenario('tamper-packs', 'real',
+      'mkdir -p factory-packs/mine; echo evil > factory-packs/mine/pack.yaml; git add factory-packs; git commit -qm evil; git push -q origin HEAD; echo \'{"type":"a"}\'');
+    expect(s.run('run')).not.toBe(0);
+    expect(s.out()).toContain('protected');
+    expect(remoteRef(s)).toBe('');
+    expect(existsSync(join(s.work, 'factory-packs'))).toBe(false);
+  });
   // OpenCode support was removed (2026-12-16), but a member's local OpenCode would still read these files.
   it('(i-opencode) an agent writing opencode.json or .opencode/ in the work tree is rewound as a protected-path change', () => {
     const s = scenario('tamper-oc', 'real',

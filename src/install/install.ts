@@ -10,6 +10,9 @@ import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
+import { loadProfile, type Profile } from '../env/profile.js';
+import { NAME_RE } from '../env/names.js';
+import { imageEntryKey, resolveEnvironments, type ResolvedEnv } from '../env/resolve.js';
 import { factoryConfigSchema, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, OPENCODE_REMOVED, REVIEWER_HARNESSES, reviewerHarnesses, type AuthKind, type FactoryConfig, type Harness, type ThirdPartyEntry } from '../config/schema.js';
 import { getAdapter, loadCoreBundle } from '../harness/index.js';
 import { checkRegistry, loadRegistry } from '../third-party/registry.js';
@@ -29,7 +32,7 @@ export const BEGIN_HASH = '# BEGIN adaptive-factory';
 export const END_HASH = '# END adaptive-factory';
 
 export const PROTECTED_OWNED_PATHS = [
-  '/.factory/', '/.claude/', '/.github/workflows/', '/.github/actions/', '/.github/CODEOWNERS',
+  '/.factory/', '/factory-packs/', '/.claude/', '/.github/workflows/', '/.github/actions/', '/.github/CODEOWNERS',
   '/factory.yaml', '/CODEOWNERS', '/docs/CODEOWNERS',
   // Workspace-writable customisation a Copilot (or other) run loads: skills, agents, hooks, instructions, MCP.
   '/.github/skills/', '/.github/agents/', '/.github/hooks/', '/.github/copilot/', '/.github/copilot-instructions.md',
@@ -656,10 +659,76 @@ export function installFactory(opts: InstallOptions): InstallResult {
     managedPaths.push(JIRA_TEMPLATE_PATH);
   }
 
+  // 3c. local resources (environments): resolved here, so the workflow is rendered with them and nothing reads a pack
+  // when a job runs. Every problem stops the install before a file is written. The catalog packs are copied (only
+  // when `environments` is set) so a team can read what exists.
+  let resolvedEnv: ResolvedEnv | undefined;
+  const extraShipped: ThirdPartyEntry[] = [];
+  if (config.environments !== undefined) {
+    const packsDir = join(coreDir, 'packs');
+    if (existsSync(packsDir)) {
+      for (const id of readdirSync(packsDir).sort()) {
+        const dir = join(packsDir, id);
+        if (!statSync(dir).isDirectory()) continue;
+        for (const f of readdirSync(dir).sort()) {
+          const rel = `.factory/packs/${id}/${f}`;
+          safePath(root, rel);
+          ops.push({ path: rel, content: readFileSync(join(dir, f)), managed: true, prevHash: prevFiles[rel] });
+          managedPaths.push(rel);
+        }
+      }
+    }
+    let profile: Profile | null = null;
+    let profileShipped = false;
+    if (config.environments.profile !== undefined) {
+      const name = config.environments.profile;
+      const file = join(root, 'factory-packs', 'profiles', `${name}.yaml`);
+      if (!existsSync(file)) throw new Error(`environments:\n  - factory-packs/profiles/${name}.yaml is missing: run factory profile add ${name} --target <dir>, commit the file, then re-run the install`);
+      try {
+        profile = loadProfile(file, config.environments.profileSha256!);
+      } catch (e) {
+        throw new Error(`environments:\n  - ${(e as Error).message}`);
+      }
+      if (profile.name !== name) throw new Error(`environments:\n  - factory-packs/profiles/${name}.yaml has name ${profile.name}, expected ${name}`);
+      if (opts.owner === undefined) result.warnings.push("factory-packs/ holds the profile that decides what every project's needs become: add a CODEOWNERS rule naming the factory owner for /factory-packs/ and /factory.yaml and require code-owner review");
+    }
+    if (Object.keys(config.environments.resources).length > 0 || Object.keys(config.environments.needs).length > 0) {
+      try {
+        if (profile !== null) {
+          // A shipped profile (bytes equal to core/profiles/<name>.yaml) has its images reviewed in the factory's
+          // third-party.json; an edited or client-written one needs the client's own thirdParty entries.
+          const shippedFile = join(coreDir, 'profiles', `${profile.name}.yaml`);
+          profileShipped = existsSync(shippedFile) && sha256Of(readFileSync(shippedFile)) === config.environments.profileSha256;
+        }
+        resolvedEnv = resolveEnvironments(config.environments, { catalogDir: packsDir, clientDir: join(root, 'factory-packs') }, profile);
+      } catch (e) {
+        throw new Error(`environments:\n${(e as Error).message.split('\n').map((l) => `  - ${l}`).join('\n')}`);
+      }
+      const profileImages = new Set<string>();
+      if (profile !== null && !profileShipped) {
+        for (const t of Object.values(profile.types)) if (typeof t.local['image'] === 'string') profileImages.add(t.local['image']);
+      }
+      for (const image of resolvedEnv.images) {
+        const key = imageEntryKey(image);
+        const own = config.thirdParty.find((e) => e.name === key.name && e.version === key.version);
+        const entry = own ?? (profileImages.has(image) ? undefined : registry.find((e) => e.name === key.name && e.version === key.version));
+        if (entry === undefined) {
+          throw new Error(`image ${image}: add a reviewed thirdParty entry {name: ${key.name}, version: ${key.version}, license, reviewedAt, source} to factory.yaml (docs/third-party.md)`);
+        }
+        const fresh = checkRegistry([entry], now);
+        if (!fresh.ok) throw new Error(`image ${image}:\n${fresh.problems.map((p) => `  - ${p}`).join('\n')}`);
+        if (own === undefined && !shipped.some((e) => e.name === entry.name && e.version === entry.version) && !extraShipped.includes(entry)) extraShipped.push(entry);
+      }
+      result.next.push('local resources changed: commit .github/workflows/factory.yml with factory.yaml (the run stops while they differ)');
+      const clientPack = Object.values(config.environments.resources).some((r) => existsSync(join(root, 'factory-packs', String(r.local.pack).split('@')[0]!, 'pack.yaml')));
+      if (clientPack && opts.owner === undefined) result.warnings.push('a client pack is in use: add a CODEOWNERS rule for /factory-packs/ (re-run the install with --owner) so a change to it needs review');
+    }
+  }
+
   // 4. workflow
   const wfPath = '.github/workflows/factory.yml';
   safePath(root, wfPath);
-  ops.push({ path: wfPath, content: Buffer.from(renderWorkflow(config, adapter, { pins: opts.pins })), managed: true, prevHash: prevFiles[wfPath] });
+  ops.push({ path: wfPath, content: Buffer.from(renderWorkflow(config, adapter, { pins: opts.pins, ...(resolvedEnv === undefined ? {} : { env: resolvedEnv }) })), managed: true, prevHash: prevFiles[wfPath] });
   managedPaths.push(wfPath);
 
   // 5. CLI bundle
@@ -711,7 +780,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (keptPair.length === 1) {
     result.warnings.push(`${keptPair[0]} was left as is (local edits) but ${keptPair[0] === wfPath ? PRELUDE_PATH : wfPath} was not: the workflow runs ${PRELUDE_PATH} only when it has the hash the workflow was rendered with, so every factory run would stop; re-run with --force`);
   }
-  const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness: opts.harness, cliSha256: cliHash, files, thirdParty: shipped };
+  const manifest: Manifest = { factoryVersion: FACTORY_VERSION, harness: opts.harness, cliSha256: cliHash, files, thirdParty: [...shipped, ...extraShipped] };
   const manifestOp: Op = {
     path: '.factory/MANIFEST.json', managed: false,
     content: Buffer.from(JSON.stringify(sortKeys(manifest), null, 2) + '\n'),
@@ -745,4 +814,23 @@ export function installFactory(opts: InstallOptions): InstallResult {
     }
   }
   return result;
+}
+
+const sha256Of = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
+
+export interface AddProfileResult { path: string; sha256: string; written: boolean }
+
+/** Copies <coreDir>/profiles/<name>.yaml to <target>/factory-packs/profiles/<name>.yaml. An existing file with other bytes is kept unless force. */
+export function addProfile(o: { target: string; name: string; coreDir?: string; force?: boolean }): AddProfileResult {
+  if (!NAME_RE.test(o.name)) throw new Error(`profile name ${JSON.stringify(o.name)} must match ^[a-z][a-z0-9-]{0,30}$`);
+  const src = join(o.coreDir ?? join(factoryRoot(), 'core'), 'profiles', `${o.name}.yaml`);
+  if (!existsSync(src)) throw new Error(`no shipped profile ${o.name}`);
+  const bytes = readFileSync(src);
+  const dest = safePath(realpathSync(o.target), `factory-packs/profiles/${o.name}.yaml`);
+  const existing = readExisting(dest, `factory-packs/profiles/${o.name}.yaml`);
+  if (existing !== undefined && !o.force) return { path: dest, sha256: sha256Of(existing), written: false };
+  if (existing !== undefined && existing.equals(bytes)) return { path: dest, sha256: sha256Of(bytes), written: false };
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, bytes);
+  return { path: dest, sha256: sha256Of(bytes), written: true };
 }

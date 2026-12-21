@@ -16,6 +16,8 @@ const WAITING_ON: Record<string, string> = {
   'await-ai-review-help': 'AI review paused',
   'await-review': 'review',
   'await-deploy-approval': 'deploy approval',
+  ci: 'your CI',
+  'await-ci': 'your CI',
   'pending-deployment': 'deploy approval',
 };
 

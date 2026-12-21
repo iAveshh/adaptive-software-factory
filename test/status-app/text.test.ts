@@ -34,6 +34,8 @@ describe('text answers', () => {
     expect(changeText(view({ stage: 'await-plan-approval' }), NOW)).toContain('waiting on plan approval for');
     expect(changeText(view({ stage: 'await-review' }), NOW)).toContain('waiting on the high-risk review for');
     expect(changeText(view({ stage: 'pending-deployment' }), NOW)).toContain('waiting on deploy approval for');
+    expect(changeText(view({ stage: 'await-ci' }), NOW)).toContain('waiting on your CI for 12m');
+    expect(changeText(view({ stage: 'ci' }), NOW)).toContain('waiting on your CI for 12m');
   });
   it('non-waiting states and missing cost', () => {
     expect(changeText(view({ status: 'agent', stage: 'implement' as never, costUsd: null, tests: 'unknown' }), NOW)).toBe(

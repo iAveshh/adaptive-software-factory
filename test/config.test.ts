@@ -432,4 +432,41 @@ describe('aiReview config', () => {
     expect(['claude-code', 'copilot', 'opencode'].map((h) => reviewerCanLimitHttp(h as never))).toEqual([true, false, false]);
     expect(reviewerCanLimitHttp('cursor')).toBe(false);
   });
+
+  it('a config without environments parses to an object without that key', () => {
+    const parsed = factoryConfigSchema.parse(parse(readFileSync(FIXTURE, 'utf8')));
+    expect('environments' in parsed).toBe(false);
+  });
+});
+
+describe('ci config', () => {
+  const load = (ci?: unknown) => loadConfig(writeVariant((o) => { if (ci !== undefined) o.ci = ci; }));
+  it('defaults: off, ten minutes, no required list', () => {
+    const c = load();
+    expect(c.ci).toEqual({ enabled: false, waitMinutes: 10 });
+  });
+  it('accepts names and names with an app', () => {
+    const c = load({ enabled: true, requiredChecks: ['build', { name: 'lint', app: 15368 }], waitMinutes: 30 });
+    expect(c.ci.requiredChecks).toEqual(['build', { name: 'lint', app: 15368 }]);
+  });
+  it.each([
+    ['an empty list', { requiredChecks: [] }],
+    ['an Actions expression', { requiredChecks: ['${{ secrets.X }}'] }],
+    ['a newline', { requiredChecks: ['a\nb'] }],
+    ['a double name', { requiredChecks: ['a', ' a '] }],
+    ['21 names', { requiredChecks: Array.from({ length: 21 }, (_, i) => `c${i}`) }],
+    ['waitMinutes 31', { waitMinutes: 31 }],
+    ['an unknown key', { enable: true }],
+  ])('refuses %s', (_n, ci) => expect(() => load(ci)).toThrow(ConfigError));
+});
+
+describe('parseFacts ci', () => {
+  const base = { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false };
+  it('accepts a ci fact and refuses a weird state', async () => {
+    const { parseFacts } = await import('../src/cli/stage.js');
+    const ok = { enabled: true, state: 'green', fixRounds: 0, waited: false };
+    expect(parseFacts(JSON.stringify({ ...base, ci: ok })).ci).toEqual(ok);
+    expect(() => parseFacts(JSON.stringify({ ...base, ci: { ...ok, state: 'weird' } }))).toThrow(/ci\.state/);
+    expect(() => parseFacts(JSON.stringify({ ...base, ci: { ...ok, fixRounds: 'x' } }))).toThrow(/ci\.fixRounds/);
+  });
 });
