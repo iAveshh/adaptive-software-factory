@@ -122,6 +122,27 @@ describe('what the agent can see (finding: the hold-out must not be reachable)',
   });
 });
 
+describe('a licence trial (real run 50877917175: "Invalid API key" because the helper\'s fake key stayed in the agent\'s environment)', { timeout: 600_000 }, () => {
+  it('has the OAuth token and no ANTHROPIC_API_KEY at all', () => {
+    const d = mkdtempSync(join(root, 'dump-'));
+    const dump = join(d, 'env.txt');
+    const f = join(d, 'claude');
+    writeFileSync(f, `#!/bin/sh\nenv > "${dump}"\nexit 1\n`, { mode: 0o755 });
+    runTrial({ ...base(), yaml: base().yaml.replace('harness: claude-code', 'agents:\n  - harness: claude-code\n    auth: claude-licence'), agentBin: f, env: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-canary' } });
+    const names = readFileSync(dump, 'utf8').split('\n').filter((l) => l.includes('=')).map((l) => l.slice(0, l.indexOf('=')));
+    expect(names).toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(readFileSync(dump, 'utf8').split('\n').filter((l) => l.startsWith('ANTHROPIC_API_KEY=') && l.length > 'ANTHROPIC_API_KEY='.length)).toEqual([]);
+  });
+  it('an API-key trial keeps its key', () => {
+    const d = mkdtempSync(join(root, 'dump-'));
+    const dump = join(d, 'env.txt');
+    const f = join(d, 'claude');
+    writeFileSync(f, `#!/bin/sh\nenv > "${dump}"\nexit 1\n`, { mode: 0o755 });
+    runTrial({ ...base(), agentBin: f, env: { ANTHROPIC_API_KEY: 'sk-ant-api03-real-canary' } });
+    expect(readFileSync(dump, 'utf8')).toContain('ANTHROPIC_API_KEY=sk-ant-api03-real-canary');
+  });
+});
+
 describe('splitTicket', () => {
   it('drops front matter and takes the first line as the title', () => {
     expect(splitTicket('---\nid: 1\n---\n# Due dates\n\nBody line.\n')).toEqual({ title: 'Due dates', body: 'Body line.' });

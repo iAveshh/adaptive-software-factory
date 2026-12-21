@@ -67,7 +67,10 @@ export function runTrial(o: TrialOptions): TrialRun {
   const p = pipeline(`trial${counter}`, { seedDir: o.seedDir, yaml: o.yaml, agentBin: o.agentBin, isolateEnv: AGENT_ENV_NAMES });
   // Only the wrapper and this runner know this file; the wrapper writes it when it refuses to start at share 0.
   const ceilingMark = join(mkdtempSync(join(root, 'mark-')), 'ceiling');
-  const jobEnv = { ...(o.env ?? {}), BENCH_CEILING_MARK: ceilingMark };
+  // A licence trial (OAuth token, no API key) must not see the helper's stand-in ANTHROPIC_API_KEY: Claude Code prefers an
+  // API key and answers "Invalid API key" (real run 50877917175). An undefined value removes the name from the job's environment.
+  const licence = Boolean(o.env?.['CLAUDE_CODE_OAUTH_TOKEN']) && !o.env?.['ANTHROPIC_API_KEY'];
+  const jobEnv = { ...(licence ? { ANTHROPIC_API_KEY: undefined } : {}), ...(o.env ?? {}), BENCH_CEILING_MARK: ceilingMark };
   const { title, body } = splitTicket(o.ticket);
   p.setGh((s) => { s['ticketTitle'] = title; s['ticketBody'] = body; });
   let jobs = 0;
