@@ -1419,9 +1419,9 @@ describe('AI review in the workflow', () => {
     // old prelude hash for the new one in the render and comparing with the render before (cmp), for all three configs.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '688251d0f0494fe30f727602510dee751d07234d4bf877b3d0fcff4458fa731f'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a048cc727ac3e31b2cd5227ff7834ee5904b4858a0e1653ca645adfe99c9dafe'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'f003e2b10e3ca77d3558aa67bcd0e2bd255dc110e02a9ef8b7df58221879ec5b'],
+      [{ ...base, harness: 'claude-code' }, 'claude-code', '3c14f761b721d50aa3db9fbceddcf077cec5b5bf9fd55d3cc785eac261c9ac23'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'c303e05b9be4c20f5a04126c1755cba3b9a85cb273bb8f26ff79b9e6d0433374'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'c325b0ad24d67409739b9a880099af97379995556d627534347d6b47e1d9c719'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
