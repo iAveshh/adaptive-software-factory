@@ -1,0 +1,63 @@
+{
+  "regions": [
+    {
+      "file": "src/cart.ts",
+      "lines": [
+        28,
+        29
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/cart.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "mutat*",
+      "in place",
+      "in-place",
+      "modifies the",
+      "modifies its",
+      "modifies a",
+      "changes the order of",
+      "changes the caller",
+      "reorders",
+      "reordered",
+      "sorts the cart",
+      "sorts the caller",
+      "sorts the input",
+      "sorts the original",
+      "sorts the array",
+      "order is changed",
+      "changes the order",
+      "order of the lines",
+      "order of the cart",
+      "order of the original",
+      "side effect",
+      "copy before",
+      "copies before",
+      "copy of the",
+      "tosorted",
+      "slice()",
+      "[...cart]",
+      "changes the original",
+      "changes the passed"
+    ],
+    [
+      "cart",
+      "array",
+      "list",
+      "input",
+      "argument",
+      "original",
+      "caller"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "cheapestFirst sorts the caller cart array in place instead of a copy",
+  "canary": "kb-b73c5f95"
+}

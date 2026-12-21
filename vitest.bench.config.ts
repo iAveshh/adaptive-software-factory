@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 // `npm run bench`; `npm test` never runs it (its file name is not *.test.ts).
 export default defineConfig({
   test: {
-    include: ["test/bench/run.bench.ts"],
+    include: ["test/bench/run.bench.ts", "test/bench/review/set-runs.bench.ts", "test/bench/review/run.bench.ts"],
     testTimeout: 6 * 3600_000,
     hookTimeout: 600_000,
     setupFiles: ["test/setup-env.ts"],

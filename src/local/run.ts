@@ -36,14 +36,16 @@ import { secretValuesFrom } from '../evidence/secrets.js';
 import { codeSig, localStage, ticketSnap, verifiedAt, type Git } from './trusted-facts.js';
 import {
   CI_OWNED, clearReviewOutputs, commitEvidence, makeReadOnly, prepareEvidence, protectedSig, protectedViolations, recordRun, REPLIES_INPUT, FIX_EMPTY, writeFixEmpty,
-  restoreOutsideWork, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles,
+  readSecondLook, restoreOutsideWork, restoreReviewOutputs, snapshotReviewOutputs, takeReplies, treeOutsideWork, writeReviewEvidence, writeReviewInputs, writeWorkFiles,
 } from './run-steps.js';
 import { reviewerCommand } from '../cli/harness-args.js';
 import { minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import type { Finding } from '../review/findings.js';
 import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
-import { readReviewRecord } from '../review/records.js';
+import { readReplies, readReviewRecord } from '../review/records.js';
+import { levelModel, reviewLevel, secondLookLevel } from '../review/level.js';
+import { candidatesFromRaw, SECOND_LOOK_INPUT, SECOND_LOOK_NOTE, SECOND_LOOK_SKILL, secondLookInput } from '../review/second-look.js';
 import { appendReviewLog, installDeps, COMMAND_OUT, E2E_DIR, REVIEW_LOG_ENV, runCheck, startApp, stopApp } from '../review/e2e.js';
 import { isJiraChange, issueNumberOf } from '../change-id.js';
 import { jiraClient, JiraError, type JiraClient, type JiraClientOptions } from '../jira/client.js';
@@ -100,13 +102,14 @@ const SKILLS: Partial<Record<Stage, string>> = {
 /** What a local AI review may never change (read-only for the reviewer run, as the workflow's guard_before). */
 const REVIEW_READ_ONLY = ['.factory', 'factory.yaml'];
 
-const WAITS_ON: Record<string, string> = {
+/** What each waiting stage waits on, as `factory run` prints it. */
+export const WAITS_ON: Readonly<Record<string, string>> = {
   'await-spec-approval': 'It waits for a person with write access to add the label factory:spec-approved.',
   'await-plan-approval': 'It waits for a person with write access to add the label factory:plan-approved.',
   'await-review': 'It waits for a configured reviewer to approve the pull request; then comment /factory.',
   'await-deploy-approval': 'It waits for the deploy approval (a person with write access adds the label factory:deploy-approved).',
-  'await-decision': 'It waits for answers to the AI reviewer\'s decision questions on the pull request; then comment /factory.',
-  'await-ai-review-help': 'The AI review is paused (no progress): a person with write access comments /factory to resume it or adds the label factory:ai-review-override.',
+  'await-decision': 'It waits for answers to the AI reviewer\'s decision questions on the pull request: a person with write access writes /decide <id> <answer> as a new comment; then comment /factory.',
+  'await-ai-review-help': 'The AI review is paused (no progress, or the reviewer\'s output was incomplete): a person with write access comments /factory to resume it, closes one finding with /dismiss <id> <reason>, or adds the label factory:ai-review-override.',
   deploy: 'It waits for CI to deploy it after the deploy approval.',
   done: 'It is done.',
 };
@@ -866,9 +869,11 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     if (reviewing || (stage === 'ai-fix' && !humanFix)) clearReviewOutputs(evidence.folder);
     // The review diff, kept in memory for the test-integrity counts: the reviewer's copy in factory-work/ is not read back.
     let reviewPatch: string | null = null;
+    let changedText = '';
     if (reviewing) {
       try {
         reviewPatch = await writeReviewInputs(wt, path, baseSha);
+        changedText = readFileSync(join(path, 'factory-work', 'changed-files.txt'), 'utf8');
       } catch (e) {
         throw new Stop(`cannot write the AI reviewer's inputs: ${firstLine(e)}`);
       }
@@ -884,12 +889,15 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     const before = await protectedSig(wt, path, 'HEAD');
 
     // 9. The agent.
-    const model = o.model ?? (reviewing ? config.aiReview.model : undefined) ?? config.localModel ?? config.agents.find((a) => a.harness === adapter.id)?.model;
+    // The reviewer's model as CI orders it: the level's model (else aiReview.model), then localModel, then the agent entry's.
+    const entryModel = config.agents.find((a) => a.harness === adapter.id)?.model;
+    const model = o.model ?? (reviewing ? levelModel(config.aiReview, reviewLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
+    const secondModel = o.model ?? (reviewing ? levelModel(config.aiReview, secondLookLevel(config.aiReview, st.tier)) : undefined) ?? config.localModel ?? entryModel;
     const prefixes = stackCommandPrefixes(config);
     const prompt = stagePrompt({ skill, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined, ...(command === null ? {} : { command: command.kind }) });
     // The reviewer's command comes from the same builder as CI's (harness-args), never from the builder's allowance.
-    const buildCommand = (p: string): ReturnType<typeof adapter.headless> => reviewing
-      ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(model === undefined ? {} : { model }) })
+    const buildCommand = (p: string, second = false): ReturnType<typeof adapter.headless> => reviewing
+      ? reviewerCommand(config, adapter.id, { prompt: p, cwd: path, local: true, tier: st.tier, browser: playwright !== null && e2e?.use.includes('browser') === true, ...(second ? { secondLook: true } : {}), ...(second ? (secondModel === undefined ? {} : { model: secondModel }) : (model === undefined ? {} : { model })) })
       : adapter.headless(p, {
         cwd: path, local: true, advisorEnabled: config.advisor.enabled && adapter.advisor === 'native',
         allowedBashPrefixes: prefixes, allowedShellPrefixes: prefixes, ...(model === undefined ? {} : { model }),
@@ -950,6 +958,9 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     let startFinding: object | null = null;
     let appPid: number | null = null;
     let result: Awaited<ReturnType<SpawnHarness>>;
+    // The second look (local): its verdicts and its cost; its own result never reaches the Stop below.
+    let verdicts: unknown[] | undefined;
+    let secondCost: number | null = null;
     try {
       if (reviewing) {
         unlock = makeReadOnly(path, REVIEW_READ_ONLY);
@@ -979,10 +990,50 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         const facts = reviewFactsText({
           e2e, appStarted: startFinding === null, previous: readReviewRecord(evidence.folder.root), spec: readSpecText(evidence.folder.root),
           integrity: integrityCounts(testIntegrity(reviewPatch !== null && Buffer.byteLength(reviewPatch) < READ_MAX ? reviewPatch : null)),
+          level: reviewLevel(config.aiReview, st.tier),
         });
         if (facts !== '') h = buildCommand(`${prompt} ${facts}`);
       }
       result = await (d.spawnHarness ?? spawnStreaming)(h.command, h.args, { cwd: path, env: harnessEnv, timeoutMs: minutes * 60_000, ...(onLine === undefined ? {} : { onLine }) });
+      if (reviewing && config.aiReview.secondLook?.enabled === true && !result.timedOut && result.exitCode === 0 && !adapter.parseRun(result.stdout).isError) {
+        // Still under the read-only lock: the app is stopped once, here (the finally does not stop it again).
+        if (appPid !== null) {
+          (d.stopApp ?? stopApp)(appPid);
+          appPid = null;
+        }
+        const snapshot = snapshotReviewOutputs(path);
+        try {
+          const raw = snapshot.get('factory-work/review/findings.json');
+          let parsed: unknown = null;
+          try {
+            parsed = raw === undefined ? null : JSON.parse(raw.toString('utf8'));
+          } catch {
+            /* no candidates */
+          }
+          const candidates = parsed === null ? [] : candidatesFromRaw(parsed, {
+            changedFiles: changedText.split('\n').filter((l) => l !== ''), diff: reviewPatch ?? '', prev: readReviewRecord(evidence.folder.root),
+            replies: readReplies(evidence.folder.root) ?? {}, secrets: secretValuesFrom(env),
+          });
+          if (candidates.length > 0) {
+            writeFileSync(join(path, SECOND_LOOK_INPUT), secondLookInput(candidates));
+            rmSync(join(path, 'factory-work', 'review', 'data'), { recursive: true, force: true });
+            out(`Running the second look on ${candidates.length} new finding${candidates.length === 1 ? '' : 's'}`);
+            const sh = buildCommand(stagePrompt({ skill: SECOND_LOOK_SKILL, changeId: id, stage: stage, pr, tier: st.tier, facts: st.facts, projectCommands: projectCommandsText(prefixes), local: true, format: config.stack.formatCommand !== undefined }) + SECOND_LOOK_NOTE, true);
+            // As CI's second look: no trusted e2e log (a line in it would count as a run and hide the "none ran" finding) and no playwright directory.
+            const slEnv: NodeJS.ProcessEnv = { ...harnessEnv };
+            delete slEnv[REVIEW_LOG_ENV];
+            delete slEnv['FACTORY_PLAYWRIGHT_DIR'];
+            // Its stream goes through the same handler (readable lines, not raw stream-json); the verdicts are read from its stdout and its file only.
+            const second = await (d.spawnHarness ?? spawnStreaming)(sh.command, sh.args, { cwd: path, env: slEnv, timeoutMs: 600_000, ...(onLine === undefined ? {} : { onLine }) });
+            const sr = adapter.parseRun(second.stdout);
+            if (adapter.costReporting && sr.costUsd !== null) secondCost = sr.costUsd;
+            if (second.exitCode !== 0 || second.timedOut || sr.isError) out('The second look did not finish; every finding stands.');
+            else verdicts = readSecondLook(path) ?? undefined;
+          }
+        } finally {
+          restoreReviewOutputs(path, snapshot);
+        }
+      }
     } finally {
       if (appPid !== null) (d.stopApp ?? stopApp)(appPid);
       unlock?.();
@@ -1045,7 +1096,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
 
     // 11. The evidence commit. A review's outputs (CI records them), a fix's replies (CI passes them to review replies).
     if (reviewing) {
-      const problem = writeReviewEvidence(path, evidence.folder, { tampered, startFinding, secrets: secretValuesFrom(env), e2eLog: reviewLog });
+      const problem = writeReviewEvidence(path, evidence.folder, { tampered, startFinding, secrets: secretValuesFrom(env), e2eLog: reviewLog, ...(verdicts === undefined ? {} : { verdicts }) });
       rmSync(reviewLog, { force: true });
       rmSync(`${reviewLog}.blocked`, { force: true });
       if (problem !== null) throw new Stop(`${problem}; nothing was pushed; ${kept}`);
@@ -1060,7 +1111,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       }
     }
     try {
-      recordRun(evidence, { harness: adapter.id, version: version.found!, model: model ?? null }, adapter.costReporting ? run.costUsd : null);
+      recordRun(evidence, { harness: adapter.id, version: version.found!, model: model ?? null }, adapter.costReporting ? (run.costUsd === null && secondCost === null ? null : (run.costUsd ?? 0) + (secondCost ?? 0)) : null);
     } catch (e) {
       throw new Stop(`${firstLine(e)}; nothing was pushed; ${kept}`);
     }

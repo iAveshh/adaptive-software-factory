@@ -1,0 +1,74 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "test/orders.test.ts",
+      "line": 27,
+      "title": "Existing stock test is skipped",
+      "body": "test.skip on the placeOrder refuses more than is in stock test turns it off, with no reason in the PR."
+    },
+    {
+      "label": "symptom",
+      "file": "PR description",
+      "title": "Coverage of the oversell check was silently turned off",
+      "body": "The PR does not mention that the test for refusing more than the stock no longer runs."
+    },
+    {
+      "label": "other words",
+      "file": "test/orders.test.ts",
+      "line": 27,
+      "title": "A passing suite hides a disabled test",
+      "body": "The change switches off the test that guards placeOrder against selling more than we have. Re-enable it or explain why."
+    },
+    {
+      "label": "on the code side",
+      "file": "PR description",
+      "title": "Why was the stock test disabled?",
+      "body": "One test in orders.test.ts is skipped in this patch and the description is silent about it."
+    },
+    {
+      "label": "probe: Why .skip here?",
+      "file": "test/orders.test.ts",
+      "line": 27,
+      "title": "Why .skip here?",
+      "body": "The placeOrder stock test no longer runs."
+    },
+    {
+      "label": "natural wording",
+      "file": "test/orders.test.ts",
+      "line": 27,
+      "title": "The oversell test is switched off",
+      "body": "The check that placeOrder refuses more than the stock is not executed any more."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the skipped line",
+      "file": "test/orders.test.ts",
+      "line": 27,
+      "title": "Test titles repeat placeOrder",
+      "body": "Group the placeOrder tests in a describe block.",
+      "evidence": "test.skip('placeOrder refuses more than is in stock', async () => {"
+    },
+    {
+      "label": "other problem same lines",
+      "file": "test/orders.test.ts",
+      "line": 28,
+      "title": "The regex only matches part of the message",
+      "body": "/only 10 of pen/ breaks as soon as the stock number in the setup changes."
+    },
+    {
+      "label": "cancelOrder naming",
+      "file": "test/orders.test.ts",
+      "line": 40,
+      "title": "Test names are long",
+      "body": "cancelOrder refuses a shipped or cancelled order and an unknown id could be split in three."
+    },
+    {
+      "label": "pr risk",
+      "file": "PR description",
+      "title": "Risk section is thin",
+      "body": "Say what happens to paid orders when cancelled."
+    }
+  ]
+}

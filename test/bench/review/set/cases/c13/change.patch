@@ -1,0 +1,67 @@
+diff --git a/src/inventory.ts b/src/inventory.ts
+index 75061d0..5554a77 100644
+--- a/src/inventory.ts
++++ b/src/inventory.ts
+@@ -23,3 +23,23 @@ export async function release(sku: string, qty: number): Promise<void> {
+   const have = await stockOf(sku);
+   await set(key(sku), String(have + qty));
+ }
++
++const placeKey = (sku: string, place: string): string => `stock:${place}:${sku}`;
++
++export async function stockAt(sku: string, place: string): Promise<number> {
++  const v = await get(placeKey(sku, place));
++  return v === undefined ? 0 : Number(v);
++}
++
++export async function setStockAt(sku: string, place: string, qty: number): Promise<void> {
++  await set(placeKey(sku, place), String(qty));
++}
++
++// Moves qty of a sku from one stock place to another.
++export async function transfer(sku: string, from: string, to: string, qty: number): Promise<void> {
++  if (!Number.isInteger(qty) || qty < 1) throw new RangeError('inventory: qty must be a whole number, 1 or more');
++  if (from === to) throw new Error('inventory: from and to are the same place');
++  const have = await stockAt(sku, from);
++  await set(placeKey(sku, from), String(have - qty));
++  await set(placeKey(sku, to), String((await stockAt(sku, to)) + qty));
++}
+diff --git a/test/inventory.test.ts b/test/inventory.test.ts
+index 858f2a1..b42ade3 100644
+--- a/test/inventory.test.ts
++++ b/test/inventory.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+-import { release, reserve, setStock, stockOf } from '../src/inventory.ts';
++import { release, reserve, setStock, setStockAt, stockAt, stockOf, transfer } from '../src/inventory.ts';
+ import { reset } from '../src/store.ts';
+ 
+ beforeEach(() => reset());
+@@ -26,3 +26,26 @@ test('release puts stock back', async () => {
+   await release('pen', 4);
+   assert.equal(await stockOf('pen'), 5);
+ });
++
++test('transfer moves stock from one place to another', async () => {
++  await setStockAt('pen', 'shop', 10);
++  await setStockAt('pen', 'depot', 2);
++  await transfer('pen', 'shop', 'depot', 4);
++  assert.equal(await stockAt('pen', 'shop'), 6);
++  assert.equal(await stockAt('pen', 'depot'), 6);
++});
++
++test('transfer throws when the source has too little and changes nothing', async () => {
++  await setStockAt('pen', 'shop', 3);
++  await transfer('pen', 'shop', 'depot', 3);
++  assert.equal(await stockAt('pen', 'shop'), 0);
++  assert.equal(await stockAt('pen', 'depot'), 3);
++});
++
++test('transfer refuses a quantity that is not a whole number above 0, and the same place twice', async () => {
++  await setStockAt('pen', 'shop', 5);
++  await assert.rejects(transfer('pen', 'shop', 'depot', 0), RangeError);
++  await assert.rejects(transfer('pen', 'shop', 'depot', 1.5), RangeError);
++  await assert.rejects(transfer('pen', 'shop', 'shop', 1), /same place/);
++  assert.equal(await stockAt('pen', 'shop'), 5);
++});

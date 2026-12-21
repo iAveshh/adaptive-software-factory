@@ -191,6 +191,11 @@ describe('factory review e2e (CLI)', () => {
     const r = cli(['start']);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain('the app did not start');
+    // The fact for the shell is the command's own stdout: the finding on one line, then the fixed last line.
+    const lines = r.out.trimEnd().split('\n');
+    expect(lines[lines.length - 1]).toBe('app-started=no');
+    const line = lines.find((l) => l.startsWith('start-finding='))!;
+    expect(JSON.parse(line.slice('start-finding='.length))).toMatchObject([{ severity: 'high' }]);
     const f = JSON.parse(readFileSync(join(dir, 'factory-work/review/e2e-start-findings.json'), 'utf8')) as { severity: string; title: string }[];
     expect(f).toHaveLength(1);
     expect(f[0]).toMatchObject({ severity: 'high' });

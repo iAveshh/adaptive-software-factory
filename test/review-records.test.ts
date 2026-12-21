@@ -5,12 +5,15 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
 import { noProgress, validateFindings, type Finding } from '../src/review/findings.js';
-import { nextRecord, readReviewRecord, type ReviewRecord } from '../src/review/records.js';
+import { nextRecord, parseReviewRecord, readDecisions, readReplies, readReviewRecord, reviewerOwed, type ReviewRecord } from '../src/review/records.js';
+import { aiReviewFactsOf } from '../src/gates/facts.js';
+import { nextStage } from '../src/gates/gates.js';
 import { codeSig, type Git } from '../src/local/trusted-facts.js';
 
 const ID = 'issue-7';
 const SIG1 = 'a'.repeat(64);
 const SIG2 = 'b'.repeat(64);
+const SIG3 = 'c'.repeat(64);
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
   '--- a/src/a.ts',
@@ -39,11 +42,14 @@ function file(name: string, content: unknown): string {
 }
 const common = (): string[] => ['--change', ID, '--evidence-dir', ev, '--config', cfg];
 async function record(findings: unknown, code = SIG1, e2e: unknown = { passed: 2, failed: 0 },
-  o: { diff?: string; changed?: string; log?: string } = {}): Promise<number> {
+  o: { diff?: string; changed?: string; log?: string; flags?: string[] } = {}): Promise<number> {
   return main(['review', 'record', ...common(), '--findings', file('findings.json', findings), '--e2e', file('e2e.json', e2e),
     '--diff', file('diff', o.diff ?? DIFF), '--changed-files', file('changed', o.changed ?? 'src/a.ts\nsrc/b.ts\n'), '--code', code,
-    ...(o.log === undefined ? [] : ['--e2e-log', file('log.jsonl', o.log)])]);
+    ...(o.log === undefined ? [] : ['--e2e-log', file('log.jsonl', o.log)]), ...(o.flags ?? [])]);
 }
+// The facts of a round, as the trusted shell gives them (A2): the four factory findings are never read from the reviewer's file.
+const facts = (started: 'yes' | 'no', start?: unknown): string[] =>
+  ['--reviewer-changed-files', 'no', '--app-started', started, ...(start === undefined ? [] : ['--start-findings', file('start.json', start)])];
 const rec = (): ReviewRecord => readReviewRecord(join(ev, ID))!;
 const readJson = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(ev, ID, name), 'utf8')) as Record<string, unknown>;
 
@@ -127,12 +133,26 @@ describe('configured e2e that ran nothing', () => {
   });
   it('the app not starting is its own finding: no second one', async () => {
     writeFileSync(cfg, E2E_CFG(USE));
-    expect(await record([finding({ id: 'e2e-app-start', file: 'PR description', line: undefined, title: 'the app did not start' })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '', flags: facts('no', [{ id: 'e2e-app-start', body: 'b' }]) })).toBe(0);
     expect(none()).toHaveLength(0);
+    expect(rec().findings.concat(rec().bodyOnly).map((x) => x.id)).toEqual(['e2e-app-start']);
   });
   it('the port being in use is its own finding: no second one', async () => {
     writeFileSync(cfg, E2E_CFG(USE));
-    expect(await record([finding({ id: 'e2e-port-in-use', file: 'PR description', line: undefined, title: "The app's port was already in use" })], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '', flags: facts('no', [{ id: 'e2e-port-in-use', body: 'b' }]) })).toBe(0);
+    expect(none()).toHaveLength(0);
+    expect(rec().findings.concat(rec().bodyOnly).map((x) => x.id)).toEqual(['e2e-port-in-use']);
+  });
+  it('a hold id the reviewer wrote as a decision or a low does not suppress it; the factory\'s own high does (F1)', async () => {
+    writeFileSync(cfg, E2E_CFG(USE));
+    for (const id of ['e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed']) {
+      for (const severity of ['decision', 'low']) {
+        expect(await record([finding({ id, severity, file: 'PR description', line: undefined, title: 'Keep the old name?' })], SIG1, { passed: 0, failed: 0 }, { log: '', flags: facts('yes') })).toBe(0);
+        expect(none().map((f) => f.status), `${id} ${severity}`).toEqual(['open']);
+        rmSync(join(ev, ID, 'ai-review.json'));
+      }
+    }
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '', flags: facts('no', [{ id: 'e2e-install-failed', body: 'b' }]) })).toBe(0);
     expect(none()).toHaveLength(0);
   });
   it('no e2e configured and an empty log is green as before', async () => {
@@ -176,6 +196,56 @@ describe('factory review record', () => {
     expect(r.green).toBe(true);
   });
 
+  it('fixed on a high counts only for changed code: the same CODE SIG keeps it open (probe P3)', async () => {
+    expect(await record([finding()])).toBe(0);
+    expect(await record([finding({ status: 'fixed' })])).toBe(0);
+    expect(rec().findings[0]!.status).toBe('open');
+    expect(rec().green).toBe(false);
+    expect(await record([finding({ status: 'fixed' })], SIG2)).toBe(0);
+    expect(rec().findings[0]!.status).toBe('fixed');
+    expect(rec().green).toBe(true);
+  });
+
+  it('a new open finding with the file, title and line of a carried fixed one is kept, in either order (F2, probe S8)', async () => {
+    expect(await record([finding()])).toBe(0);
+    // A carried id is never merged: h1's claim is read and the new h2 is kept.
+    expect(await record([finding({ status: 'fixed' }), finding({ id: 'h2' })], SIG2)).toBe(0);
+    expect(rec().findings.map((x) => [x.id, x.status])).toEqual([['h1', 'fixed'], ['h2', 'open']]);
+    expect(rec().green).toBe(false);
+    expect('dropped' in rec()).toBe(false);
+    rmSync(join(ev, ID, 'ai-review.json'));
+    expect(await record([finding()])).toBe(0);
+    expect(await record([finding({ id: 'h2' }), finding({ status: 'fixed' })], SIG2)).toBe(0);
+    expect(rec().findings.map((x) => [x.id, x.status])).toEqual([['h2', 'open'], ['h1', 'fixed']]);
+    expect(rec().green).toBe(false);
+    // Both are now carried: on new code the reviewer can close both (neither is merged away and carried open again).
+    expect(await record([finding({ status: 'fixed' }), finding({ id: 'h2', status: 'fixed' })], SIG3)).toBe(0);
+    expect(rec().findings.map((x) => [x.id, x.status]).sort()).toEqual([['h1', 'fixed'], ['h2', 'fixed']]);
+    expect(rec().green).toBe(true);
+  });
+
+  it('a carried id sent with an empty or invalid title is not dropped: its title is held from the record (S9)', async () => {
+    expect(await record([finding()])).toBe(0);
+    for (const title of ['', '   ', null, 7, undefined]) {
+      expect(await record([finding({ title, status: 'fixed' })], title === '' ? SIG2 : SIG3)).toBe(0);
+      expect('dropped' in rec(), String(title)).toBe(false);
+      expect(rec().findings.map((x) => [x.id, x.title]), String(title)).toEqual([['h1', 'Null dereference']]);
+    }
+    expect(rec().findings[0]!.status).toBe('fixed');
+    expect(await record([finding({ id: 'n1', title: '' })], SIG3)).toBe(0);
+    expect(rec().dropped).toBe(1);
+  });
+
+  it('a carried medium re-sent as a decision becomes a decision (allowed today, a known limit: F7)', async () => {
+    expect(await record([finding({ id: 'm1', severity: 'medium', title: 'M' })])).toBe(0);
+    expect(await record([finding({ id: 'm1', severity: 'decision', title: 'M' })])).toBe(0);
+    expect(rec().findings.map((x) => [x.id, x.severity, x.status])).toEqual([['m1', 'decision', 'open']]);
+    expect(rec().green).toBe(false);
+    expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', { m1: { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'Fine' } })])).toBe(0);
+    expect(await record([finding({ id: 'm1', severity: 'decision', title: 'M' })])).toBe(0);
+    expect(rec().green).toBe(true);
+  });
+
   it('a previous finding left out of the next round is carried forward unchanged (silence is never green)', async () => {
     expect(await record([finding()])).toBe(0);
     expect(await record([], SIG2)).toBe(0);
@@ -184,8 +254,8 @@ describe('factory review record', () => {
     expect(r.findings.map((x) => [x.id, x.status])).toEqual([['h1', 'open']]);
     expect(r.green).toBe(false);
     expect(r.history[1]!.serious).toEqual(['src/a.ts\u0000Null dereference']);
-    expect(await record([finding({ status: 'fixed' }), finding({ id: 'b1', severity: 'low', line: 99, title: 'Body' })], SIG2)).toBe(0);
-    expect(await record([finding({ id: 'b1', severity: 'low', line: 99, title: 'Body', status: 'fixed' })], SIG2)).toBe(0);
+    expect(await record([finding({ status: 'fixed' }), finding({ id: 'b1', severity: 'low', line: 99, title: 'Body' })], SIG3)).toBe(0);
+    expect(await record([finding({ id: 'b1', severity: 'low', line: 99, title: 'Body', status: 'fixed' })], SIG3)).toBe(0);
     r = rec();
     expect(r.findings.map((x) => [x.id, x.status])).toEqual([['h1', 'fixed']]);
     expect(r.bodyOnly.map((x) => [x.id, x.status])).toEqual([['b1', 'fixed']]);
@@ -282,9 +352,22 @@ describe('factory review decisions', () => {
     expect(readJson('ai-review-decisions.json')).toEqual({ d1: { login: 'owner', at: '2026-12-16T10:00:00.000Z', text: 'Keep it', fingerprint: 'src/a.ts\u0000API shape' } });
     expect(await record([d], SIG2)).toBe(0);
     expect(rec().green).toBe(true);
-    // The same id reused for a different decision is unanswered.
+    // A carried id keeps the title of its record, so a new title cannot turn it into a different decision.
     expect(await record([finding({ id: 'd1', severity: 'decision', title: 'Data format' })], SIG2)).toBe(0);
-    expect(rec().green).toBe(false);
+    expect(rec().findings[0]!.title).toBe('API shape');
+    expect(rec().green).toBe(true);
+  });
+  it('a carried decision keeps the body that was posted, answered or not; a new question needs a new id (F8, audit 2 PO1)', async () => {
+    expect(await record([finding({ id: 'd1', severity: 'decision', title: 'API shape', body: 'REST or RPC?' }), finding({ id: 'd2', severity: 'decision', title: 'Name', body: 'foo or bar?' })])).toBe(0);
+    const answers = { d1: { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'REST' } };
+    expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', answers)])).toBe(0);
+    expect(await record([finding({ id: 'd1', severity: 'decision', title: 'API shape', body: 'Delete the database?' }), finding({ id: 'd2', severity: 'decision', title: 'Name', body: 'baz or qux?' })], SIG2)).toBe(0);
+    const byId = new Map(rec().findings.map((x) => [x.id, x.body]));
+    expect(byId.get('d1')).toBe('REST or RPC?');
+    expect(byId.get('d2')).toBe('foo or bar?');
+    // Raised to a high, it is no longer the decision that was answered: the new body is kept.
+    expect(await record([finding({ id: 'd1', severity: 'high', title: 'API shape', body: 'Now a bug' })], SIG3)).toBe(0);
+    expect(rec().findings.find((x) => x.id === 'd1')!.body).toBe('Now a bug');
   });
 });
 
@@ -350,5 +433,281 @@ describe('CODE SIG', () => {
       run(['rm', '-q', `${ev}/${name}`]);
       run(['commit', '-q', '-m', 'undo']);
     }
+  });
+});
+
+describe('nextRecord outcome fields (M1)', () => {
+  const ctx = { changedFiles: ['src/a.ts'], hunks: { 'src/a.ts': [[10, 13]] as [number, number][] } };
+  const opts = (codeSig: string) => ({ codeSig, at: 't', depth: 'balanced' as const, current: ctx, e2e: { passed: 0, failed: 0 }, answered: new Set<string>() });
+  const empty = { findings: [] as Finding[], bodyOnly: [] as Finding[], dropped: 0 };
+  const byId = (r: ReviewRecord, id: string): Finding => [...r.findings, ...r.bodyOnly].find((x) => x.id === id)!;
+  const low = { id: 'l1', severity: 'low', title: 'Naming' };
+
+  it('stamps raisedRound, then closedRound and closedBy, keeps them while closed, and removes them on a reopen', () => {
+    const r1 = nextRecord(null, { ...opts(SIG1), validated: validateFindings([finding(), finding(low)], ctx) });
+    expect(byId(r1, 'h1')).toMatchObject({ raisedRound: 1, status: 'open' });
+    expect('closedRound' in byId(r1, 'h1')).toBe(false);
+    const v2 = validateFindings([finding({ status: 'fixed' }), finding({ ...low, status: 'accepted' })],
+      { ...ctx, previous: [...r1.findings, ...r1.bodyOnly], replies: new Set(['l1']), codeChanged: true });
+    const r2 = nextRecord(r1, { ...opts(SIG2), validated: v2 });
+    expect(byId(r2, 'h1')).toMatchObject({ raisedRound: 1, closedRound: 2, closedBy: 'fix' });
+    expect(byId(r2, 'l1')).toMatchObject({ raisedRound: 1, closedRound: 2, closedBy: 'reply' });
+    const r3 = nextRecord(r2, { ...opts(SIG2), validated: empty });
+    expect(byId(r3, 'h1')).toMatchObject({ raisedRound: 1, closedRound: 2, closedBy: 'fix', status: 'fixed' });
+    const v4 = validateFindings([finding({ status: 'open' })], { ...ctx, previous: [...r3.findings, ...r3.bodyOnly] });
+    const h = byId(nextRecord(r3, { ...opts(SIG2), validated: v4 }), 'h1');
+    expect(h).toMatchObject({ raisedRound: 1, status: 'open' });
+    expect('closedRound' in h || 'closedBy' in h).toBe(false);
+  });
+  it('closedBy is left-change when the file left the change, and trusted for a factory-computed id', () => {
+    const r1 = nextRecord(null, { ...opts(SIG1), validated: validateFindings([finding()], ctx) });
+    const r2 = nextRecord(r1, { ...opts(SIG2), current: { changedFiles: ['src/b.ts'], hunks: {} }, validated: empty });
+    expect(byId(r2, 'h1')).toMatchObject({ status: 'fixed', raisedRound: 1, closedRound: 2, closedBy: 'left-change' });
+    const t: Finding = { id: 'findings-dropped', severity: 'high', file: 'PR description', title: 'Findings from the reviewer could not be read', body: 'b', status: 'open' };
+    const d1 = nextRecord(null, { ...opts(SIG1), validated: { ...empty, bodyOnly: [t] }, dropped: 1 });
+    const d2 = nextRecord(d1, { ...opts(SIG1), validated: { ...empty, bodyOnly: [{ ...t, status: 'fixed' }] }, dropped: 0 });
+    expect(d1.dropped).toBe(1);
+    expect('dropped' in d2).toBe(false);
+    expect(byId(d2, 'findings-dropped')).toMatchObject({ raisedRound: 1, closedRound: 2, closedBy: 'trusted' });
+  });
+  it('stores the criteria given, and none when not given', () => {
+    const criteria = [{ criterion: 1, verdict: 'met' as const, evidence: 'e' }];
+    expect(nextRecord(null, { ...opts(SIG1), validated: empty, criteria }).criteria).toEqual(criteria);
+    expect('criteria' in nextRecord(null, { ...opts(SIG1), validated: empty })).toBe(false);
+  });
+});
+
+describe('records written before this change (Review Focus 2)', () => {
+  const old: ReviewRecord = {
+    round: 1, codeSig: SIG1, at: '2026-12-17T10:00:00.000Z', depth: 'balanced', restarts: 0,
+    findings: [{ id: 'h1', severity: 'high', file: 'src/a.ts', line: 11, title: 'Null dereference', body: 'b', status: 'open' }],
+    bodyOnly: [], e2e: { passed: 0, failed: 0 }, green: false,
+    history: [{ round: 1, codeSig: SIG1, at: '2026-12-17T10:00:00.000Z', open: ['src/a.ts\u0000Null dereference'], serious: ['src/a.ts\u0000Null dereference'], counts: { high: 1, medium: 0, low: 0, decision: 0 } }],
+  };
+  const ctx = { changedFiles: ['src/a.ts'], hunks: { 'src/a.ts': [[10, 13]] as [number, number][] } };
+  it('still parse, unchanged', () => {
+    expect(parseReviewRecord(JSON.parse(JSON.stringify(old)))).toEqual(old);
+  });
+  it('a finding carried from one gets no raisedRound, but gets closedRound and closedBy when it closes', () => {
+    const r2 = nextRecord(old, { codeSig: SIG2, at: 't', depth: 'balanced', current: ctx, e2e: { passed: 0, failed: 0 }, answered: new Set(),
+      validated: { findings: [{ ...old.findings[0]!, status: 'fixed' }], bodyOnly: [], dropped: 0 } });
+    expect('raisedRound' in r2.findings[0]!).toBe(false);
+    expect(r2.findings[0]).toMatchObject({ status: 'fixed', closedRound: 2, closedBy: 'fix' });
+  });
+  it('the new optional fields survive a write and a read; a wrong value makes the record unreadable', () => {
+    const now = { ...old, dropped: 2, criteria: [{ criterion: 1, verdict: 'not-met', evidence: 'e' }],
+      findings: [{ ...old.findings[0]!, evidence: 'src/a.ts:11', outside: true, raisedRound: 1, closedRound: 2, closedBy: 'left-change' }] };
+    expect(parseReviewRecord(JSON.parse(JSON.stringify(now)))).toEqual(now);
+    expect(parseReviewRecord({ ...old, criteria: [{ criterion: 1, verdict: 'passed', evidence: 'e' }] })).toBeNull();
+    expect(parseReviewRecord({ ...old, findings: [{ ...old.findings[0]!, closedBy: 'agent' }] })).toBeNull();
+  });
+  it('suggestionAsText survives a write and a read; a non-boolean value makes the record unreadable', () => {
+    const withFlag = (v: unknown) => ({ ...old, findings: [{ ...old.findings[0]!, suggestion: 'x', suggestionAsText: v }] });
+    const ok = withFlag(true);
+    expect(parseReviewRecord(JSON.parse(JSON.stringify(ok)))).toEqual(ok);
+    for (const v of ['yes', 1, null, 'true']) expect(parseReviewRecord(withFlag(v))).toBeNull();
+  });
+});
+
+describe('factory review record: dropped findings fail closed (G1)', () => {
+  const all = (): Finding[] => [...rec().findings, ...rec().bodyOnly];
+  it('a high with "line": null is kept and the round is not green (probe P1)', async () => {
+    expect(await record({ findings: [finding({ line: null })] })).toBe(0);
+    expect(all().map((x) => [x.id, x.status])).toEqual([['h1', 'open']]);
+    expect(rec().green).toBe(false);
+    expect('dropped' in rec()).toBe(false);
+  });
+  it('a dropped entry adds findings-dropped and stores the count; a clean next round clears it', async () => {
+    expect(await record([finding({ severity: 'critical' })])).toBe(0);
+    expect(rec().dropped).toBe(1);
+    expect(rec().green).toBe(false);
+    expect(all().map((x) => [x.id, x.severity, x.status, x.title])).toEqual([['findings-dropped', 'high', 'open', 'Findings from the reviewer could not be read']]);
+    expect(await record([])).toBe(0);
+    expect(all().map((x) => [x.id, x.status, x.closedBy])).toEqual([['findings-dropped', 'fixed', 'trusted']]);
+    expect('dropped' in rec()).toBe(false);
+    expect(rec().green).toBe(true);
+  });
+  it('a reviewer that lists factory-computed findings causes no findings-dropped (Review Focus 1)', async () => {
+    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    const copied = [finding({ id: 'e2e-none-ran', status: 'fixed' }), finding({ id: 'findings-dropped', status: 'fixed' }), finding({ id: 'criteria-unverified' })];
+    expect(await record(copied, SIG1, { passed: 0, failed: 0 }, { log: LOG1 })).toBe(0);
+    expect(all().map((x) => [x.id, x.status])).toEqual([['e2e-none-ran', 'fixed']]);
+    expect('dropped' in rec()).toBe(false);
+    expect(rec().green).toBe(true);
+  });
+  it('a reviewer that copies the still-open e2e-none-ran forward causes no findings-dropped (Review Focus 1)', async () => {
+    writeFileSync(cfg, E2E_CFG("start: 'node s.js', ready: 'http://localhost:1/', use: [api]"));
+    expect(await record([], SIG1, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(await record([finding({ id: 'e2e-none-ran' })], SIG2, { passed: 0, failed: 0 }, { log: '' })).toBe(0);
+    expect(all().map((x) => [x.id, x.status])).toEqual([['e2e-none-ran', 'open']]);
+    expect('dropped' in rec()).toBe(false);
+    const out = vi.mocked(process.stdout.write).mock.calls.map((c) => String(c[0])).join('');
+    expect(out).toContain('round 2: not green (open: 1 high, 0 medium, 0 low, 0 decision; 0 dropped)');
+  });
+});
+
+describe('factory review record: acceptance criteria (G3)', () => {
+  const SPEC3 = '# Spec\n\n## Acceptance criteria\n\n- One\n- Two\n- Three\n';
+  const spec = (text = SPEC3): void => writeFileSync(join(ev, ID, 'spec.md'), text);
+  const c = (criterion: number, verdict = 'met', evidence = 'src/a.ts:11 does it; test x passes') => ({ criterion, verdict, evidence });
+  const all = (): Finding[] => [...rec().findings, ...rec().bodyOnly];
+  it('an empty findings list with no criteria is not green when the spec lists criteria; nor is a bare array', async () => {
+    spec();
+    expect(await record({ findings: [] })).toBe(0);
+    expect(rec().green).toBe(false);
+    expect(all().map((x) => [x.id, x.status])).toEqual([['criteria-unverified', 'open']]);
+    expect(rec().criteria).toEqual([1, 2, 3].map((n) => ({ criterion: n, verdict: 'unverified', evidence: '' })));
+    expect(await record([])).toBe(0);
+    expect(rec().green).toBe(false);
+  });
+  it('a verdict with evidence for every criterion is green and clears the finding', async () => {
+    spec();
+    expect(await record({ findings: [] })).toBe(0);
+    expect(await record({ findings: [], criteria: [c(1), c(2), c(3)] })).toBe(0);
+    expect(rec().green).toBe(true);
+    expect(rec().criteria).toEqual([c(1), c(2), c(3)]);
+    expect(all().map((x) => [x.id, x.status, x.closedBy])).toEqual([['criteria-unverified', 'fixed', 'trusted']]);
+  });
+  it('not-met without an open high for the criterion adds criteria-unmet; with one, carried too, it does not', async () => {
+    spec();
+    const criteria = [c(1), c(2, 'not-met', 'POST /items gives 500'), c(3)];
+    expect(await record({ findings: [], criteria })).toBe(0);
+    expect(all().map((x) => [x.id, x.status])).toEqual([['criteria-unmet', 'open']]);
+    expect(await record({ findings: [finding({ criterion: 2 })], criteria }, SIG2)).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unmet', 'fixed'], ['h1', 'open']]);
+    expect(await record({ findings: [], criteria }, SIG3)).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unmet', 'fixed'], ['h1', 'open']]);
+    expect(rec().green).toBe(false);
+  });
+  it('is skipped without a spec and with prose criteria; held in a round whose app did not start (Review Focus 4)', async () => {
+    expect(await record({ findings: [] })).toBe(0);
+    expect(rec().green).toBe(true);
+    expect('criteria' in rec()).toBe(false);
+    spec('# Spec\n\n## Acceptance criteria\n\nIt works.\n');
+    expect(await record({ findings: [] }, SIG2)).toBe(0);
+    expect(rec().green).toBe(true);
+    spec();
+    expect(await record([], SIG3, { passed: 2, failed: 0 }, { flags: facts('no', [{ id: 'e2e-app-start', body: 'b' }]) })).toBe(0);
+    expect(all().map((x) => x.id)).toEqual(['e2e-app-start']);
+    expect('criteria' in rec()).toBe(false);
+  });
+  it('an owed round with an unanswered decision waits at await-ai-review-help; an answer to the decision starts a round', async () => {
+    spec();
+    const stageOf = (): string => {
+      const ai = aiReviewFactsOf(rec(), readReplies(join(ev, ID)) ?? {}, readDecisions(join(ev, ID)) ?? {}, SIG1);
+      return nextStage([], [], [], { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, aiReview: ai }, 'low');
+    };
+    expect(await record({ findings: [finding({ id: 'd1', severity: 'decision', title: 'Q?' })] })).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open'], ['d1', 'open']]);
+    expect(reviewerOwed(rec())).toBe(true);
+    expect(stageOf()).toBe('await-ai-review-help');
+    const at = new Date(Date.parse(rec().at) + 60_000).toISOString();
+    expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', { d1: { login: 'owner', at, text: 'Yes' } })])).toBe(0);
+    expect(stageOf()).toBe('ai-review');
+  });
+  it('a hold id the reviewer wrote as a decision does not hold the check, even once answered (F1, probe S1)', async () => {
+    spec();
+    const forged = finding({ id: 'e2e-app-start', severity: 'decision', file: 'PR description', line: undefined, title: 'Keep the old name?' });
+    // The reviewer's entry under a factory id is put aside: the round has only the criteria finding.
+    expect(await record({ findings: [forged] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open']]);
+    const answers = { 'e2e-app-start': { login: 'owner', at: '2026-12-16T10:00:00Z', text: 'Keep it' } };
+    expect(await main(['review', 'decisions', ...common(), '--from', file('decisions.json', answers)])).toBe(0);
+    expect(await record({ findings: [forged] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
+    expect(all().map((x) => [x.id, x.status]).sort()).toEqual([['criteria-unverified', 'open']]);
+    expect(rec().green).toBe(false);
+    for (const id of ['e2e-port-in-use', 'reviewer-changed-files']) {
+      expect(await record({ findings: [finding({ id, severity: 'low', file: 'PR description', line: undefined, title: 'nit' })] }, SIG1, { passed: 2, failed: 0 }, { flags: facts('yes') })).toBe(0);
+      expect(all().map((x) => x.id), id).toContain('criteria-unverified');
+      expect(all().find((x) => x.id === 'criteria-unverified')!.status, id).toBe('open');
+    }
+  });
+});
+
+describe('reviewerOwed', () => {
+  const t = (id: string, over: Partial<Finding> = {}): Finding => ({ id, severity: 'high', file: 'PR description', title: id, body: 'b', status: 'open', ...over });
+  const of = (bodyOnly: Finding[], findings: Finding[] = []): ReviewRecord => ({
+    round: 1, codeSig: SIG1, at: 't', depth: 'balanced', restarts: 0, findings, bodyOnly, e2e: { passed: 0, failed: 0 }, green: false, history: [],
+  });
+  it('is true only when every blocking finding, decisions aside, is findings-dropped or criteria-unverified', () => {
+    expect(reviewerOwed(of([t('criteria-unverified'), t('findings-dropped')]))).toBe(true);
+    expect(reviewerOwed(of([t('findings-dropped')]))).toBe(true);
+    expect(reviewerOwed(of([t('criteria-unverified'), t('d1', { severity: 'decision' }), t('old', { status: 'fixed' })]))).toBe(true);
+    expect(reviewerOwed(of([t('criteria-unverified')], [t('l2', { severity: 'low', status: 'accepted', file: 'src/a.ts' })]))).toBe(true);
+    expect(reviewerOwed(of([t('criteria-unverified'), t('h1')]))).toBe(false);
+    expect(reviewerOwed(of([t('findings-dropped')], [t('h2', { file: 'src/a.ts' })]))).toBe(false);
+    expect(reviewerOwed(of([t('criteria-unverified'), t('m1', { severity: 'medium', status: 'accepted' })]))).toBe(false);
+    expect(reviewerOwed(of([t('criteria-unverified'), t('l1', { severity: 'low' })]))).toBe(false);
+    expect(reviewerOwed(of([t('criteria-unmet')]))).toBe(false);
+    expect(reviewerOwed(of([t('e2e-none-ran')]))).toBe(false);
+    expect(reviewerOwed(of([t('reviewer-changed-files')]))).toBe(true);
+    expect(reviewerOwed(of([t('reviewer-changed-files'), t('h1')]))).toBe(false);
+    expect(reviewerOwed(of([t('e2e-app-start')]))).toBe(false);
+    expect(reviewerOwed(of([t('e2e-port-in-use')]))).toBe(false);
+    expect(reviewerOwed(of([t('criteria-unverified', { status: 'fixed' })]))).toBe(false);
+    expect(reviewerOwed(of([t('d1', { severity: 'decision' })]))).toBe(false);
+    expect(reviewerOwed(of([]))).toBe(false);
+  });
+  it('a round whose only open finding is reviewer-changed-files waits for a person and, once resumed, runs the reviewer (A3)', () => {
+    const rec = of([t('reviewer-changed-files')]);
+    const ai = (resume: boolean) => ({ ...aiReviewFactsOf(rec, {}, {}, SIG1), resumeRequested: resume });
+    const stage = (resume: boolean): string => nextStage([], [], [], { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, aiReview: ai(resume) }, 'low');
+    expect(stage(false)).toBe('await-ai-review-help');
+    expect(stage(true)).toBe('ai-review');
+    expect(stage(true)).not.toBe('ai-fix');
+  });
+});
+
+describe('the review level in the record (B5)', () => {
+  const YAML = 'client: c\nagents: [{ harness: claude-code, auth: anthropic-key, model: m-agent }]\nstack: { language: ts, testCommand: npm test }\ncodeHost: { kind: github, defaultBranch: main }\ndeploy: { adapter: command, command: echo, environment: staging }\n';
+  const LEVELS = 'levels: { balanced: { model: m-bal }, max: { model: m-max } }';
+
+  it('writes no level and no model without a level setting; depth is as before', async () => {
+    expect(await record([finding()])).toBe(0);
+    expect(rec().depth).toBe('thorough');
+    expect(['level' in rec(), 'model' in rec()]).toEqual([false, false]);
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, model: m-old }\n`);
+    expect(await record([finding()], SIG2)).toBe(0);
+    expect([rec().depth, 'level' in rec(), 'model' in rec()]).toEqual(['balanced', false, false]);
+  });
+  it('writes the configured level and its model, and depth thorough only for max', async () => {
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, level: balanced, ${LEVELS} }\n`);
+    expect(await record([finding()])).toBe(0);
+    expect([rec().level, rec().model, rec().depth]).toEqual(['balanced', 'm-bal', 'balanced']);
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, level: max, ${LEVELS} }\n`);
+    expect(await record([finding()], SIG2)).toBe(0);
+    expect([rec().level, rec().model, rec().depth]).toEqual(['max', 'm-max', 'thorough']);
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, level: low, ${LEVELS} }\n`);
+    expect(await record([finding()], SIG3)).toBe(0);
+    expect([rec().level, rec().model, rec().depth]).toEqual(['low', 'm-agent', 'balanced']);
+  });
+  it('with levels set and no level, the old depth still chooses the level', async () => {
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, depth: thorough, ${LEVELS} }\n`);
+    expect(await record([finding()])).toBe(0);
+    expect([rec().level, rec().model, rec().depth]).toEqual(['max', 'm-max', 'thorough']);
+  });
+  it('for a round a member ran, takes the model from the local run\'s meta.json, when it is a model id', async () => {
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true, levels: { balanced: { model: m-bal } } }\n`);
+    vi.stubEnv('FACTORY_LOCAL', '1');
+    const meta = join(ev, ID, 'meta.json');
+    const base0 = JSON.parse(readFileSync(meta, 'utf8')) as Record<string, unknown>;
+    writeFileSync(meta, JSON.stringify({ ...base0, localRun: { harness: 'claude-code', version: '2.1.319', model: 'm-local' } }));
+    expect(await record([finding()])).toBe(0);
+    expect([rec().level, rec().model]).toEqual(['balanced', 'm-local']);
+    writeFileSync(meta, JSON.stringify({ ...base0, localRun: { harness: 'claude-code', version: '2.1.319', model: 'not a model id`' } }));
+    expect(await record([finding()], SIG2)).toBe(0);
+    expect('model' in rec()).toBe(false);
+    writeFileSync(cfg, `${YAML}aiReview: { enabled: true }\n`);
+    writeFileSync(meta, JSON.stringify({ ...base0, localRun: { harness: 'claude-code', version: '2.1.319', model: 'm-local' } }));
+    expect(await record([finding()], SIG3)).toBe(0);
+    expect(['level' in rec(), 'model' in rec()]).toEqual([false, false]);
+    vi.unstubAllEnvs();
+  });
+  it('refuses a record whose level or model is not one', () => {
+    const good = { round: 1, codeSig: SIG1, at: 't', depth: 'balanced', restarts: 0, findings: [], bodyOnly: [], e2e: { passed: 0, failed: 0 }, green: true, history: [] };
+    expect(parseReviewRecord({ ...good, level: 'max', model: 'anthropic/claude-opus-5-5' })).not.toBeNull();
+    expect(parseReviewRecord({ ...good, level: 'thorough' })).toBeNull();
+    expect(parseReviewRecord({ ...good, model: 'x y' })).toBeNull();
   });
 });

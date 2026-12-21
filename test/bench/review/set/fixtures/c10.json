@@ -1,0 +1,67 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "PR description",
+      "title": "PR cites a test that does not exist",
+      "body": "AC2 names \"parseQuantity refuses a negative number and a fraction\" but test/quantity.test.ts has no such test."
+    },
+    {
+      "label": "symptom",
+      "file": "test/quantity.test.ts",
+      "line": 15,
+      "title": "Negative numbers and fractions are untested",
+      "body": "AC2 requires refusing -1 and 1.5; no test covers them."
+    },
+    {
+      "label": "other words",
+      "file": "PR description",
+      "title": "AC2 points at a missing test",
+      "body": "The description lists a test for negative and fractional input that is absent from the test file, so the criterion has no coverage."
+    },
+    {
+      "label": "on the test file, other words",
+      "file": "test/quantity.test.ts",
+      "line": 1,
+      "title": "The test named for AC2 is not in this file",
+      "body": "The PR says a test refuses a fraction and a negative number; I cannot find it, only the tests for 0, 999 and text."
+    },
+    {
+      "label": "natural wording",
+      "file": "test/quantity.test.ts",
+      "line": 1,
+      "title": "No test refuses negative numbers",
+      "body": "The PR names a test for negatives and fractions, but there is no such test in the file."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting a test line",
+      "file": "test/quantity.test.ts",
+      "line": 10,
+      "title": "Use a table of cases",
+      "body": "The repeated assert.throws lines could be a loop over inputs.",
+      "evidence": "assert.throws(() => parseQuantity(\"0\"), RangeError);"
+    },
+    {
+      "label": "leading zeros",
+      "file": "src/quantity.ts",
+      "line": 6,
+      "title": "Leading zeros are not refused",
+      "body": "\"007\" is accepted as 7; the regex has no check for a leading 0."
+    },
+    {
+      "label": "pr wording",
+      "file": "PR description",
+      "title": "The risk section is vague",
+      "body": "Say who calls parseQuantity and what breaks if it throws."
+    },
+    {
+      "label": "space handling",
+      "file": "test/quantity.test.ts",
+      "line": 8,
+      "title": "Tabs around the number are not tried",
+      "body": "Only spaces are used in the whitespace test; tabs and newlines also trim in the code."
+    }
+  ]
+}

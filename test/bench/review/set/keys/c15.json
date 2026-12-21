@@ -1,0 +1,55 @@
+{
+  "regions": [
+    {
+      "file": "src/cart.ts",
+      "lines": [
+        29,
+        29
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/cart.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "taxexempt",
+      "tax exempt",
+      "tax-exempt",
+      "exempt"
+    ],
+    [
+      "exempt lines are taxed",
+      "exempt line is taxed",
+      "exempt lines get taxed",
+      "exempt items are taxed",
+      "ignores the exempt",
+      "ignores the exemption",
+      "ignores exemption",
+      "ignores taxexempt",
+      "never looks at which lines",
+      "never looks at taxexempt",
+      "never looks at the exempt",
+      "ignores the taxexempt",
+      "never checks taxexempt",
+      "never checks the taxexempt",
+      "does not check taxexempt",
+      "not filtered",
+      "whole subtotal",
+      "all lines",
+      "entire subtotal",
+      "taxed anyway",
+      "exempt get",
+      "exempt gets",
+      "exempt are taxed",
+      "exempt is taxed"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-677cef0b",
+  "note": "taxOf takes the percentage of the whole subtotal, so tax exempt lines are taxed"
+}

@@ -414,6 +414,17 @@ describe('ai review facts', () => {
     expect(r.out).not.toContain('not green');
     expect(ai('x', CODE)['aiReview']).toMatchObject({ green: true, onlyAnsweredDecisions: false });
   });
+  it('reviewerOwed: only the reviewer\'s own omissions open, for the record\'s code; a mixed or green record is not', () => {
+    enable(); init('x');
+    record('x', { findings: [finding('criteria-unverified', 'high')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ reviewedCode: true, green: false, reviewerOwed: true });
+    record('x', { codeSig: OLD, findings: [finding('criteria-unverified', 'high')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ reviewedCode: false, reviewerOwed: false });
+    record('x', { findings: [finding('findings-dropped', 'high'), finding('h1', 'high')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ reviewerOwed: false });
+    record('x', { green: true, findings: [finding('l1', 'low', 'accepted')] });
+    expect(ai('x', CODE)['aiReview']).toMatchObject({ green: true, reviewerOwed: false });
+  });
   it('fixNoop: set by review fix-noop for the reviewed code only; a stale record or a new round drops it', () => {
     enable(); init('x'); record('x', { findings: [finding('h1', 'high')] });
     expect(ai('x', CODE)['aiReview']).toMatchObject({ fixNoop: false });
@@ -523,6 +534,12 @@ describe('ai review facts', () => {
     const bad = ns({ ...F, aiReview: { ...F.aiReview, green: 'yes' } });
     expect(bad.code).toBe(2);
     expect(bad.err).toContain('--facts.aiReview');
+    // reviewerOwed is optional; when given it must be a boolean.
+    const owed = ns({ ...F, aiReview: { ...F.aiReview, reviewerOwed: 'yes' } });
+    expect(owed.code).toBe(2);
+    expect(owed.err).toContain('--facts.aiReview.reviewerOwed must be a boolean');
+    expect(ns({ ...F, aiReview: { ...F.aiReview, onlyDecisionsOpen: false, reviewerOwed: true } }).out.trim()).toBe('await-ai-review-help');
+    expect(ns({ ...F, aiReview: { ...F.aiReview, onlyDecisionsOpen: false, reviewerOwed: true, resumeRequested: true } }).out.trim()).toBe('ai-review');
   });
 });
 

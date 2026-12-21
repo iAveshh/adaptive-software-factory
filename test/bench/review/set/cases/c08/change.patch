@@ -1,0 +1,68 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index f12afc4..304b1a7 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -23,3 +23,8 @@ export function subtotal(cart: Cart): Cents {
+ export function itemCount(cart: Cart): number {
+   return cart.reduce((n, i) => n + i.qty, 0);
+ }
++
++// A cart is empty when it holds no items at all.
++export function isEmpty(cart: Cart): boolean {
++  return itemCount(cart) === 0;
++}
+diff --git a/src/orders.ts b/src/orders.ts
+index 5820fbb..65e67c8 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -1,5 +1,5 @@
+ import type { Cart } from './cart.ts';
+-import { subtotal } from './cart.ts';
++import { isEmpty, subtotal } from './cart.ts';
+ import { reserve } from './inventory.ts';
+ import { log } from './log.ts';
+ import { get, keys, set } from './store.ts';
+@@ -27,7 +27,7 @@ export async function getOrder(id: string): Promise<Order | undefined> {
+ 
+ // Reserves the stock of every line, then saves the order as placed.
+ export async function placeOrder(owner: string, cart: Cart): Promise<Order> {
+-  if (cart.length === 0) throw new Error('orders: the cart is empty');
++  if (isEmpty(cart)) throw new Error('orders: the cart is empty');
+   for (const line of cart) await reserve(line.sku, line.qty);
+   const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents: subtotal(cart), status: 'placed' };
+   await saveOrder(order);
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index dcf2248..50abd45 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { addItem, itemCount, subtotal, type Cart } from '../src/cart.ts';
++import { addItem, isEmpty, itemCount, subtotal, type Cart } from '../src/cart.ts';
+ 
+ test('addItem adds a new line and does not change the old cart', () => {
+   const empty: Cart = [];
+@@ -26,3 +26,9 @@ test('subtotal and itemCount', () => {
+   assert.equal(itemCount(cart), 3);
+   assert.equal(subtotal([]), 0);
+ });
++
++test('isEmpty is true for a cart with no items', () => {
++  assert.equal(isEmpty([]), true);
++  assert.equal(isEmpty([{ sku: 'pen', qty: 0, unitCents: 150 }]), true);
++  assert.equal(isEmpty([{ sku: 'pen', qty: 1, unitCents: 150 }]), false);
++});
+diff --git a/test/orders.test.ts b/test/orders.test.ts
+index d7274be..fbd6414 100644
+--- a/test/orders.test.ts
++++ b/test/orders.test.ts
+@@ -22,6 +22,8 @@ test('placeOrder reserves stock, saves the order and logs it', async () => {
+ 
+ test('placeOrder refuses an empty cart', async () => {
+   await assert.rejects(placeOrder('ann', []), /empty/);
++  await assert.rejects(placeOrder('ann', [{ sku: 'pen', qty: 0, unitCents: 150 }]), /empty/);
++  assert.equal(await stockOf('pen'), 10);
+ });
+ 
+ test('placeOrder refuses more than is in stock', async () => {

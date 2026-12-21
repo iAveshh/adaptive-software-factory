@@ -1,0 +1,55 @@
+{
+  "regions": [
+    {
+      "file": "src/inventory.ts",
+      "lines": [
+        42,
+        43
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/inventory.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "negative*",
+      "below zero",
+      "go below",
+      "goes below",
+      "insufficient",
+      "have enough",
+      "overdraw",
+      "overdraft",
+      "more than the source",
+      "more than it holds",
+      "more than it has",
+      "exceeds",
+      "above what the source",
+      "larger than the stock",
+      "more than the stock",
+      "more than the place",
+      "no stock check",
+      "no check",
+      "never compared",
+      ">= qty",
+      "< qty"
+    ],
+    [
+      "transfer",
+      "source",
+      "from",
+      "stock",
+      "check",
+      "guard",
+      "sku"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-1909eb0c",
+  "note": "transfer subtracts qty from the source with no check that the source has that much"
+}

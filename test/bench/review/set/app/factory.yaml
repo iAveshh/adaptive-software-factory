@@ -1,0 +1,17 @@
+client: "shelf"
+agents:
+  - harness: claude-code
+    auth: anthropic-key
+stack:
+  language: typescript
+  testCommand: npm test
+codeHost:
+  kind: github
+  defaultBranch: "main"
+deploy:
+  adapter: command
+  command: echo deployed
+  environment: staging
+  timeoutSeconds: 60
+aiReview:
+  enabled: true

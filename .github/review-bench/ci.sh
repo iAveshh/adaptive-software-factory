@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# Steps of .github/workflows/review-bench.yml and of the `bench` job of ci.yml.
+# Usage: ci.sh setup | stubsetup | probe | stubpass | pass
+# Settings come from the environment (CASES, TRIALS, MODEL, CEILING, LEVEL); they are checked here and never put into a
+# command line as text. The model credential is in the environment of the `pass` step only, and is never printed.
+#
+# The tools (node and the Claude Code package) are copied into a folder of their own, root-owned and not writable by any
+# other account (BENCH_TOOLS, /opt/bench-tools): a hosted runner's tool cache may be world-writable, and an agent that can
+# replace `node` (which the runner executes with the credential in its environment) or `claude` owns the credential. The
+# pass runs with that node, and the probe proves, as the agent's account, that nothing of it can be written.
+set -euo pipefail
+
+AGENT_USER="${BENCH_AGENT_USER:-benchagent}"
+TOOLS="${BENCH_TOOLS:-/opt/bench-tools}"
+
+fail() { echo "::error title=review-bench::$1"; exit 1; }
+
+check_settings() {
+  local re='^[A-Za-z0-9.,_-]+$' v
+  for v in CASES MODEL TRIALS CEILING LEVEL WALL_MINUTES; do
+    [[ "${!v:-}" =~ $re ]] || fail "$v is empty or has a character other than a letter, a digit or . , _ -"
+  done
+  [[ "$TRIALS" =~ ^[1-9][0-9]?$ ]] || fail 'TRIALS must be a whole number from 1 to 99'
+  [[ "$CEILING" =~ ^[0-9]+(\.[0-9]{1,2})?$ ]] || fail 'CEILING must be an amount in dollars'
+  [[ "$WALL_MINUTES" =~ ^[1-9][0-9]{0,2}$ ]] || fail 'WALL_MINUTES must be a whole number of minutes from 1 to 999'
+  [[ "$LEVEL" =~ ^(low|balanced|max)$ ]] || fail 'LEVEL must be low, balanced or max'
+}
+
+# The safe node, and (with claude) the safe claude: or a clear message (a failing command would end the script under set -e first).
+find_node() {
+  [ -x "$TOOLS/node/node" ] || fail "node is not installed in $TOOLS/node: the setup step did not run"
+  REVIEW_BENCH_NODE="$TOOLS/node/node"
+  export REVIEW_BENCH_NODE
+  # npm and every `#!/usr/bin/env node` script that this process starts find the safe node first.
+  PATH="$TOOLS/node:$PATH"
+  export PATH
+}
+find_claude() {
+  find_node
+  [ -x "$TOOLS/bin/claude" ] || fail "claude is not on the PATH: it is not installed in $TOOLS/bin (the setup step did not run)"
+  REVIEW_BENCH_REAL_CLAUDE="$TOOLS/bin/claude"
+  export REVIEW_BENCH_REAL_CLAUDE
+}
+
+# The runner's own process is the safe node running vitest from the checkout (not npm, whose files may be writable by others).
+run_bench() {
+  "$REVIEW_BENCH_NODE" node_modules/vitest/vitest.mjs run --config vitest.bench.config.ts test/bench/review/run.bench.ts
+}
+
+# The account the agent runs as, and a checkout it cannot enter (the probe of a later step decides whether that is enough).
+make_account() {
+  id "$AGENT_USER" >/dev/null 2>&1 || sudo useradd --create-home --shell /usr/sbin/nologin "$AGENT_USER"
+  chmod go-rwx "${GITHUB_WORKSPACE:-$PWD}"
+  install -d -m 700 "$RUNNER_TEMP/bench-out"
+}
+
+# A copy of the node binary in a folder that holds nothing else (it is the agent's PATH entry) and that only root can write.
+install_node() {
+  local node
+  node="$(command -v node)" || fail 'node is not on the PATH'
+  sudo install -d -m 755 "$TOOLS" "$TOOLS/node"
+  sudo install -m 755 "$(readlink -f "$node")" "$TOOLS/node/node"
+  sudo chown -R root:root "$TOOLS"
+  sudo chmod -R go-w,a+rX "$TOOLS"
+}
+
+case "${1:-}" in
+  setup)
+    # The Claude Code CLI at the version the factory pins (src/harness/claude-code.ts, the same package as its ciSetup).
+    version="$(grep -oE "CLAUDE_CODE_VERSION = '[0-9]+\.[0-9]+\.[0-9]+'" src/harness/claude-code.ts | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)"
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'could not read CLAUDE_CODE_VERSION from src/harness/claude-code.ts'
+    install_node
+    # Installed as the runner, then copied: the tools folder is root-owned, go-w, and holds the package and its links.
+    stage="$(mktemp -d "$RUNNER_TEMP/bench-claude.XXXXXX")"
+    npm install -g --prefix "$stage" "@anthropic-ai/claude-code@${version}"
+    sudo cp -a "$stage/." "$TOOLS/"
+    sudo chown -R root:root "$TOOLS"
+    sudo chmod -R go-w,a+rX "$TOOLS"
+    rm -rf "$stage"
+    find_claude
+    [ "$("$REVIEW_BENCH_REAL_CLAUDE" --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)" = "$version" ] || fail 'the installed claude is not the pinned version'
+    make_account
+    ;;
+  stubsetup)
+    # What the stub pass needs, without the Claude Code package: the node copy, the account, the closed checkout.
+    install_node
+    make_account
+    ;;
+  probe)
+    export REVIEW_BENCH_PROBE_ONLY=1 REVIEW_BENCH_AGENT_USER="$AGENT_USER" REVIEW_BENCH_AGENT_USER_DEDICATED=1 REVIEW_BENCH_OUT="$RUNNER_TEMP/bench-out"
+    find_claude
+    unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+    run_bench
+    ;;
+  stubpass)
+    # The paid path with the fake reviewer, before any money is spent: the same account, the same `sudo -n`, the same node
+    # copy, the same probe; one case, one trial. No credential is in this step's environment (and none is passed on).
+    find_node
+    unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN REVIEW_BENCH_REAL_CLAUDE REVIEW_BENCH_PAID REVIEW_BENCH_MATRIX REVIEW_BENCH_PROBE_ONLY
+    out="$RUNNER_TEMP/bench-stub-out"
+    fake="$RUNNER_TEMP/bench-stub-fake.json"
+    trap 'rm -rf "$out" "$fake"' EXIT
+    rm -rf "$out" "$fake"
+    install -d -m 700 "$out"
+    # One finding on the file c01's change touches, at the first line of its first hunk.
+    "$REVIEW_BENCH_NODE" -e '
+      const fs = require("node:fs");
+      const patch = fs.readFileSync(process.argv[1], "utf8");
+      const file = /^\+\+\+ b\/(.+)$/m.exec(patch)[1];
+      const line = Number(/^@@ -\d+(?:,\d+)? \+(\d+)/m.exec(patch)[1]);
+      const finding = { id: "f1", severity: "low", file, line, title: "stub finding", body: "A finding of the dry run, made without a model.", status: "open" };
+      fs.writeFileSync(process.argv[2], JSON.stringify({ findings: { findings: [finding], criteria: [] } }), { mode: 0o600 });
+    ' test/bench/review/set/cases/c01/change.patch "$fake"
+    (
+      export BENCH_STUB=1 REVIEW_BENCH_FAKE="$fake" REVIEW_BENCH_AGENT_USER="$AGENT_USER" REVIEW_BENCH_AGENT_USER_DEDICATED=1 REVIEW_BENCH_OUT="$out"
+      export REVIEW_BENCH_CASES=c01 REVIEW_BENCH_TRIALS=1 REVIEW_BENCH_CEILING_USD=1 REVIEW_BENCH_MODEL=stub REVIEW_BENCH_WALL_MINUTES=10
+      run_bench
+    ) || fail 'the stub pass failed: the paid step is skipped (see the log above for the reason)'
+    "$REVIEW_BENCH_NODE" -e '
+      const fs = require("node:fs");
+      const out = process.argv[1];
+      const summary = JSON.parse(fs.readFileSync(`${out}/default/summary.json`, "utf8"));
+      const trial = JSON.parse(fs.readFileSync(`${out}/default/c01-1.json`, "utf8"));
+      const problems = [];
+      if (summary.incomplete !== false || !/^Complete:/.test(summary.firstLine)) problems.push(`the pass is not Complete: ${summary.firstLine}`);
+      if (trial.ended !== "done" || trial.grade === null) problems.push(`the trial c01-1 ended ${trial.ended} and has ${trial.grade === null ? "no" : "a"} grade`);
+      if (problems.length > 0) { console.log(`::error title=review-bench::the stub pass is wrong: ${problems.join("; ")}; the paid step is skipped`); process.exit(1); }
+    ' "$out"
+    ;;
+  pass)
+    check_settings
+    [ -n "${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || fail 'no model credential in the environment of this step'
+    [ -z "${ANTHROPIC_API_KEY:-}" ] || [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || fail 'both model credentials are set; a pass uses exactly one'
+    # benchagent is made for this job and used by nothing else: every process of it is killed after each run.
+    export REVIEW_BENCH_AGENT_USER="$AGENT_USER" REVIEW_BENCH_AGENT_USER_DEDICATED=1 REVIEW_BENCH_OUT="$RUNNER_TEMP/bench-out" REVIEW_BENCH_PAID=1
+    find_claude
+    export REVIEW_BENCH_WALL_MINUTES="$WALL_MINUTES"
+    export REVIEW_BENCH_TRIALS="$TRIALS" REVIEW_BENCH_CEILING_USD="$CEILING" REVIEW_BENCH_MODEL="$MODEL"
+    if [ "$CASES" != all ]; then export REVIEW_BENCH_CASES="$CASES"; fi
+    REVIEW_BENCH_MATRIX="$(printf '[{"name":"default","level":"%s","model":"%s"}]' "$LEVEL" "$MODEL")"
+    export REVIEW_BENCH_MATRIX
+    run_bench
+    ;;
+  *)
+    fail 'usage: ci.sh setup | stubsetup | probe | stubpass | pass'
+    ;;
+esac

@@ -1,0 +1,5 @@
+{
+  "kind": "bug",
+  "class": "off-by-one",
+  "title": "Page through a list of items"
+}

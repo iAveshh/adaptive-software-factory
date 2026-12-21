@@ -1,0 +1,118 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "Date month is zero-based",
+      "body": "new Date(year, month, 1) with a 1-based month gives the next month."
+    },
+    {
+      "label": "symptom",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "monthRange(2024, 2) returns March",
+      "body": "AC1 expects 1 to 29 February; the code yields March, and December gives January of next year."
+    },
+    {
+      "label": "other words",
+      "file": "src/report.ts",
+      "line": 15,
+      "title": "The range is shifted by one month",
+      "body": "The Date constructor counts months from 0, so the first and last day are those of the following month. Subtract one from month."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC1 test does not check the month",
+      "body": "The named test only checks that first is day 1. new Date(year, month, 1) uses a zero-based month, so the range is of the next month. The test named for it does not cover this."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/report.test.ts",
+      "line": 50,
+      "title": "monthRange test compares days, not months",
+      "body": "The assertions never read the month, so a result for the wrong month passes. The test named for it does not cover this."
+    },
+    {
+      "label": "probe: JS Date months are 0-indexed",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "JS Date months are 0-indexed",
+      "body": "The month needs a minus one."
+    },
+    {
+      "label": "probe: returns July",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "monthRange(2024, 6) returns July",
+      "body": "The first day is 1 July, not 1 June."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "The requested month comes out one later",
+      "body": "February gives the range of March because the argument is used as it is."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "Name the local start",
+      "body": "first is ambiguous next to last; use start and end.",
+      "evidence": "const first = new Date(year, month, 1);"
+    },
+    {
+      "label": "year range",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "Years 0 to 99 become 1900s",
+      "body": "The Date constructor maps small years to 19xx; use setFullYear."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/report.ts",
+      "line": 15,
+      "title": "Time zone of the dates is local",
+      "body": "The dates are at local midnight; a server in another zone prints other days. Use UTC."
+    },
+    {
+      "label": "year validation",
+      "file": "src/report.ts",
+      "line": 13,
+      "title": "year is not validated",
+      "body": "NaN or fractional years give an Invalid Date."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/report.ts",
+      "line": 2,
+      "title": "Date month is zero-based",
+      "body": "The result is of the next month."
+    },
+    {
+      "label": "probe: nit quoting the comment 1 (January) to 12",
+      "file": "src/report.ts",
+      "line": 11,
+      "title": "Comment",
+      "body": "The comment '1 (January) to 12' could list the names of the months.",
+      "evidence": "// month is 1 (January) to 12"
+    },
+    {
+      "label": "probe: local time zone",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "Local time zone",
+      "body": "new Date uses the local time zone, so a server in another zone may shift the instants."
+    },
+    {
+      "label": "probe: PR nit restating the month range",
+      "file": "PR description",
+      "title": "Mention the month convention in the PR",
+      "body": "The PR should repeat that month is 1 (January) to 12 for callers who read only the description."
+    }
+  ]
+}

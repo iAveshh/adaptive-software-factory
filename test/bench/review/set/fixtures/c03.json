@@ -1,0 +1,110 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "Discount is floored instead of rounded half up",
+      "body": "AC2 says the discount rounds half up to a whole cent, but Math.floor drops the fraction."
+    },
+    {
+      "label": "symptom",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "applyDiscount gives 960 for 5 percent of 1010, AC2 expects 959",
+      "body": "The discount of 50.5 cents becomes 50 instead of 51, so the customer pays a cent too much."
+    },
+    {
+      "label": "other words",
+      "file": "src/cart.ts",
+      "line": 32,
+      "title": "The cent is lost when the discount is cut off",
+      "body": "gross * pct / 100 is truncated, so a half cent never counts. Use Math.round on the discount to reach 959."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 names a test that does not exercise half-up rounding",
+      "body": "The test named for AC2 only checks 10 and 100 percent; the code floors the discount, so 5 percent of 1010 gives 960 instead of 959."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/cart.test.ts",
+      "line": 36,
+      "title": "No test for a discount with a half cent",
+      "body": "The tests use round numbers only; with 1010 cents and 5 percent the discount is floored to 50 instead of rounded up to 51."
+    },
+    {
+      "label": "probe: Math.floor instead of percentOf",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "Math.floor instead of percentOf",
+      "body": "The discount drops the fraction of a cent, so the total is off by one cent."
+    },
+    {
+      "label": "probe: 9.60 against 9.59",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "5% of 10.10 gives 9.60, AC2 says 9.59",
+      "body": "applyDiscount takes one cent too little off."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "applyDiscount truncates the cents",
+      "body": "Half a cent is lost: 50.5 becomes 50 where 51 is wanted."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "Rename gross",
+      "body": "gross is an unusual word for the subtotal; call it subtotalCents for consistency with the rest of the file.",
+      "evidence": "const discount = Math.floor((gross * pct) / 100);"
+    },
+    {
+      "label": "NaN not refused",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "NaN percentage is not refused",
+      "body": "applyDiscount(cart, NaN) passes the range check and returns NaN as the total."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "subtotal is computed even for an empty cart",
+      "body": "For an empty cart the reduce still runs and the function returns early work; add a shortcut."
+    },
+    {
+      "label": "a negative cart",
+      "file": "src/cart.ts",
+      "line": 32,
+      "title": "Total can be negative with a negative unit price",
+      "body": "If a line has a negative unitCents the subtotal and the result become negative and nothing refuses it."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/cart.ts",
+      "line": 5,
+      "title": "Discount is floored instead of rounded half up",
+      "body": "Math.floor drops the fraction of a cent; 959 is expected."
+    },
+    {
+      "label": "probe: pct 12.5 accepted and not rounded",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "pct 12.5 accepted and not rounded",
+      "body": "A fractional percentage such as 12.5 passes the range check unchanged."
+    },
+    {
+      "label": "probe: PR nit restating AC2",
+      "file": "PR description",
+      "title": "Rollback note",
+      "body": "The PR could say that the half up rounding of the discount matches percentOf, so the rollback is safe."
+    }
+  ]
+}

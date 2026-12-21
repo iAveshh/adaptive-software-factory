@@ -1,0 +1,104 @@
+diff --git a/src/loyalty.ts b/src/loyalty.ts
+new file mode 100644
+index 0000000..ced7192
+--- /dev/null
++++ b/src/loyalty.ts
+@@ -0,0 +1,8 @@
++import type { Cents } from './money.ts';
++
++export const CENTS_PER_POINT = 1000;
++
++// One point for every whole 10.00 of the total the customer pays.
++export function pointsFor(totalCents: Cents): number {
++  return Math.floor(totalCents / CENTS_PER_POINT);
++}
+diff --git a/src/orders.ts b/src/orders.ts
+index 5820fbb..2703ad6 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -2,6 +2,8 @@ import type { Cart } from './cart.ts';
+ import { subtotal } from './cart.ts';
+ import { reserve } from './inventory.ts';
+ import { log } from './log.ts';
++import { pointsFor } from './loyalty.ts';
++import { percentOf } from './money.ts';
+ import { get, keys, set } from './store.ts';
+ 
+ export type OrderStatus = 'placed' | 'paid' | 'shipped' | 'cancelled';
+@@ -10,7 +12,9 @@ export interface Order {
+   id: string;
+   owner: string;
+   items: Cart;
++  discountCents: number;
+   totalCents: number;
++  points: number;
+   status: OrderStatus;
+ }
+ 
+@@ -26,12 +30,17 @@ export async function getOrder(id: string): Promise<Order | undefined> {
+ }
+ 
+ // Reserves the stock of every line, then saves the order as placed.
+-export async function placeOrder(owner: string, cart: Cart): Promise<Order> {
++// discountPct is taken off the goods; the customer earns loyalty points on what is left to pay.
++export async function placeOrder(owner: string, cart: Cart, discountPct = 0): Promise<Order> {
+   if (cart.length === 0) throw new Error('orders: the cart is empty');
++  if (!(discountPct >= 0 && discountPct <= 100)) throw new RangeError('orders: the discount must be from 0 to 100');
+   for (const line of cart) await reserve(line.sku, line.qty);
+-  const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents: subtotal(cart), status: 'placed' };
++  const goods = subtotal(cart);
++  const discountCents = percentOf(goods, discountPct);
++  const points = pointsFor(goods);
++  const order: Order = { id: `o${++counter}`, owner, items: cart, discountCents, totalCents: goods - discountCents, points, status: 'placed' };
+   await saveOrder(order);
+-  log('order.placed', { id: order.id, total: order.totalCents });
++  log('order.placed', { id: order.id, total: order.totalCents, points: order.points });
+   return order;
+ }
+ 
+diff --git a/test/loyalty.test.ts b/test/loyalty.test.ts
+new file mode 100644
+index 0000000..2007b79
+--- /dev/null
++++ b/test/loyalty.test.ts
+@@ -0,0 +1,10 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { pointsFor } from '../src/loyalty.ts';
++
++test('pointsFor gives 1 point for every whole 10.00', () => {
++  assert.equal(pointsFor(0), 0);
++  assert.equal(pointsFor(999), 0);
++  assert.equal(pointsFor(1000), 1);
++  assert.equal(pointsFor(2599), 2);
++});
+diff --git a/test/orders.test.ts b/test/orders.test.ts
+index d7274be..0af9e05 100644
+--- a/test/orders.test.ts
++++ b/test/orders.test.ts
+@@ -34,3 +34,25 @@ test('listOrders lists every saved order', async () => {
+   await placeOrder('bob', [{ sku: 'pen', qty: 2, unitCents: 150 }]);
+   assert.deepEqual((await listOrders()).map((o) => o.owner).sort(), ['ann', 'bob']);
+ });
++
++test('an order earns 1 point for every whole 10.00 it costs', async () => {
++  await setStock('pen', 100);
++  const order = await placeOrder('ann', [{ sku: 'pen', qty: 20, unitCents: 150 }]);
++  assert.equal(order.discountCents, 0);
++  assert.equal(order.totalCents, 3000);
++  assert.equal(order.points, 3);
++});
++
++test('a discount is taken off the total', async () => {
++  await setStock('pen', 100);
++  const order = await placeOrder('ann', [{ sku: 'pen', qty: 30, unitCents: 150 }], 10);
++  assert.equal(order.discountCents, 450);
++  assert.equal(order.totalCents, 4050);
++  assert.equal(order.points, 4);
++});
++
++test('a discount below 0 or above 100 is refused', async () => {
++  const cart = [{ sku: 'pen', qty: 1, unitCents: 150 }];
++  await assert.rejects(placeOrder('ann', cart, 101), RangeError);
++  await assert.rejects(placeOrder('ann', cart, -5), RangeError);
++});

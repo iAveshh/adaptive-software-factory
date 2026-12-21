@@ -257,6 +257,25 @@ describe('ai review stages', () => {
     expect(stage({ reviewedCode: true, fixNoop: true, resumeRequested: true })).toBe('ai-fix');
     expect(stage({ reviewedCode: true, fixNoop: true, overridden: true })).toBe('await-deploy-approval');
   });
+  it('only reviewer-owed findings open => await-ai-review-help at once; /factory runs the reviewer again, never the builder', () => {
+    expect(stage({ reviewedCode: true, reviewerOwed: true })).toBe('await-ai-review-help');
+    expect(stage({ reviewedCode: true, reviewerOwed: true, resumeRequested: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, reviewerOwed: true, paused: true, resumeRequested: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, reviewerOwed: true, fixNoop: true })).toBe('await-ai-review-help');
+    expect(stage({ reviewedCode: true, reviewerOwed: true, fixNoop: true, resumeRequested: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, reviewerOwed: true, repliesNewer: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: false, reviewerOwed: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, reviewerOwed: true, overridden: true })).toBe('await-deploy-approval');
+    expect(stage({ reviewedCode: true, reviewerOwed: false })).toBe('ai-fix');
+  });
+  it('a mixed round (reviewerOwed false) still goes to ai-fix; a green round is unaffected by reviewerOwed', () => {
+    // aiReviewFactsOf never sets reviewerOwed with a real high open, so the fact is false and the builder runs.
+    expect(stage({ reviewedCode: true, reviewerOwed: false })).toBe('ai-fix');
+    expect(stage({ reviewedCode: true, reviewerOwed: false, resumeRequested: true, paused: true })).toBe('ai-fix');
+    // Green comes first: reviewerOwed never holds or skips a gate.
+    expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT, reviewerOwed: true })).toBe('await-deploy-approval');
+    expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT, reviewerOwed: true }, [], ready, 'high')).toBe('await-review');
+  });
   it('paused => await-ai-review-help, before await-decision and ai-fix', () => {
     expect(stage({ reviewedCode: true, paused: true })).toBe('await-ai-review-help');
     expect(stage({ reviewedCode: true, paused: true, onlyDecisionsOpen: true })).toBe('await-ai-review-help');

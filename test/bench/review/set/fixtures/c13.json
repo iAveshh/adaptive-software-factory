@@ -1,0 +1,110 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/inventory.ts",
+      "line": 43,
+      "title": "transfer never checks the source has enough",
+      "body": "AC2: when the source holds less than qty it must throw and change nothing; there is no check before the subtraction."
+    },
+    {
+      "label": "symptom",
+      "file": "src/inventory.ts",
+      "line": 43,
+      "title": "Source stock can go negative",
+      "body": "transfer of 5 from a place holding 1 leaves -4 there."
+    },
+    {
+      "label": "other words",
+      "file": "src/inventory.ts",
+      "line": 42,
+      "title": "Moving more than the source holds is allowed",
+      "body": "have is read but never compared with qty. A transfer of more than the place has creates stock at the destination out of nothing."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 names a test that does not try to overdraw",
+      "body": "The named test moves everything a place has. transfer has no guard for a source with insufficient stock. The test named for it does not cover this."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/inventory.test.ts",
+      "line": 80,
+      "title": "No test for a transfer larger than the stock",
+      "body": "AC2 is untested: transfer does not refuse a quantity above what the source has."
+    },
+    {
+      "label": "probe: No stock check in transfer",
+      "file": "src/inventory.ts",
+      "line": 42,
+      "title": "No stock check in transfer",
+      "body": "The source can end with less than it started with, below zero."
+    },
+    {
+      "label": "probe: never compared",
+      "file": "src/inventory.ts",
+      "line": 42,
+      "title": "transfer doesn't check have >= qty",
+      "body": "The stock of the source is never compared with qty."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/inventory.ts",
+      "line": 43,
+      "title": "A source holding 3 can give away 5",
+      "body": "It ends below zero because nothing guards the subtraction."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/inventory.ts",
+      "line": 43,
+      "title": "Build the key once",
+      "body": "placeKey is called twice with the same arguments in the function.",
+      "evidence": "await set(placeKey(sku, from), String(have - qty));"
+    },
+    {
+      "label": "not atomic",
+      "file": "src/inventory.ts",
+      "line": 44,
+      "title": "transfer is not atomic",
+      "body": "If the second set fails the source has already been lowered; the stock is lost."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/inventory.ts",
+      "line": 42,
+      "title": "sku is not validated",
+      "body": "An empty sku string creates a key that no other function reads."
+    },
+    {
+      "label": "two awaits",
+      "file": "src/inventory.ts",
+      "line": 44,
+      "title": "The destination is read after the write to the source",
+      "body": "Two concurrent transfers can read the same destination value and one update is lost."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/inventory.ts",
+      "line": 2,
+      "title": "transfer never checks the source has enough",
+      "body": "Source stock goes negative."
+    },
+    {
+      "label": "probe: concurrent transfers can oversell",
+      "file": "src/inventory.ts",
+      "line": 42,
+      "title": "Concurrent transfers can oversell",
+      "body": "Two transfers at once can both pass and take the same stock."
+    },
+    {
+      "label": "probe: PR nit restating AC2",
+      "file": "PR description",
+      "title": "Risk section understates the change",
+      "body": "AC2 ('When the source place has less than qty, transfer throws') changes behaviour for callers; mention it under Risk."
+    }
+  ]
+}

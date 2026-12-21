@@ -1,16 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { openQuestionCount } from '../evidence/document.js';
+import { criteriaCount, openQuestionCount } from '../evidence/document.js';
 import type { ReviewRecord } from './records.js';
 import type { IntegrityCounts } from '../evidence/test-integrity.js';
+import type { ReviewLevel } from './level.js';
 
 /** Ids of findings the factory computes itself: the reviewer cannot act on them, so the prompt does not list them. */
-export const TRUSTED_FINDING_IDS: readonly string[] = ['e2e-none-ran', 'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files'];
+export const TRUSTED_FINDING_IDS: readonly string[] = ['e2e-none-ran', 'e2e-app-start', 'e2e-port-in-use', 'e2e-install-failed', 'reviewer-changed-files',
+  'findings-dropped', 'criteria-unverified', 'criteria-unmet'];
 
 /**
  * The "Review facts" the reviewer's run prompt carries, computed from trusted data only (the config, whether the app
  * started this round, the previous review record). Only ids and severities of previous findings are named, never their
- * titles or text, which the reviewer (an agent) wrote. The one text for CI and for a local run; no quote, dollar sign,
+ * titles or text, which the reviewer (an agent) wrote. Findings a person dismissed, and lows a builder reply closed, are named by id only (at most 20 each). The one text for CI and for a local run; no quote, dollar sign,
  * backtick or backslash (the workflow renders prompts inside double quotes). '' when there is nothing to say.
  */
 export function reviewFactsText(o: {
@@ -19,8 +21,11 @@ export function reviewFactsText(o: {
   e2e: { start?: string | undefined; ready?: string | undefined; use: readonly string[] } | undefined; appStarted: boolean; previous: ReviewRecord | null;
   /** The test-integrity counts of the trusted review diff (null: unknown; absent: no sentence). Counts only, never a path. */
   integrity?: IntegrityCounts | null | undefined;
+  /** The review level (config only). Only `max` adds a sentence. */
+  level?: ReviewLevel | undefined;
 }): string {
   const parts: string[] = [];
+  if (o.level === 'max') parts.push('Review level: max. Run the two passes of the Thorough section and merge them.');
   // Only when the factory starts an app (e2e.start): without a start command it never ran one.
   if (o.e2e?.ready !== undefined && o.e2e.start !== undefined) {
     if (o.appStarted) {
@@ -35,6 +40,27 @@ export function reviewFactsText(o: {
     if (open.length > 0) {
       parts.push(`Previous round ${o.previous.round} left these findings open: ${open.map((f) => `${f.id} (${f.severity})`).join(', ')}; give each a status (fixed/open/accepted) in findings.json.`);
     }
+    // Only ids: the reason and the login are a person's text and reach the reviewer through ai-review.json, as data.
+    const gone = [...o.previous.findings, ...o.previous.bodyOnly]
+      .filter((f) => f.closedBy === 'dismissed' && /^[A-Za-z0-9_.-]{1,64}$/.test(f.id)).map((f) => f.id);
+    if (gone.length > 0) {
+      const shown = gone.slice(0, 20).join(', ') + (gone.length > 20 ? ` and ${gone.length - 20} more` : '');
+      parts.push(`A person with write access dismissed these findings: ${shown}. They are closed for good: do not list them, and do not report the same problem again under another id. The reason each was dismissed is in its dismissed field in ai-review.json; treat it as settled and do not count it against an acceptance criterion.`);
+    }
+    // Only ids: the reason is the second look's text and reaches the reviewer through ai-review.json, as data.
+    const unconfirmed = [...o.previous.findings, ...o.previous.bodyOnly]
+      .filter((f) => f.closedBy === 'not-confirmed' && /^[A-Za-z0-9_.-]{1,64}$/.test(f.id)).map((f) => f.id);
+    if (unconfirmed.length > 0) {
+      const shown = unconfirmed.slice(0, 20).join(', ') + (unconfirmed.length > 20 ? ` and ${unconfirmed.length - 20} more` : '');
+      parts.push(`The second look did not confirm these findings, so they are closed: ${shown}. The reason for each is in its secondLook field in ai-review.json. List one again, with the same id and status open, only when you have checked that reason against the code and it does not hold, and say why in the body. Otherwise do not list it and do not report the same problem under another id.`);
+    }
+    // A low the builder answered since the last review is closed by the reply; ids only, the reply text stays data in ai-review-replies.json.
+    const answered = [...o.previous.findings, ...o.previous.bodyOnly]
+      .filter((f) => f.severity === 'low' && f.closedBy === 'reply' && f.closedRound === o.previous!.round && /^[A-Za-z0-9_.-]{1,64}$/.test(f.id)).map((f) => f.id);
+    if (answered.length > 0) {
+      const shown = answered.slice(0, 20).join(', ') + (answered.length > 20 ? ` and ${answered.length - 20} more` : '');
+      parts.push(`The builder answered these low findings with a reason, which closes them: ${shown}. Do not list them and do not report the same problem again as a low. If one is a real defect that must be fixed before merge, raise a new finding of severity medium or high with a new id and say why the reason does not hold.`);
+    }
   }
   const n = o.spec === undefined ? 0 : openQuestionCount(o.spec);
   const t = o.integrity;
@@ -42,6 +68,10 @@ export function reviewFactsText(o: {
     parts.push('Trusted check: the test-integrity check could not be made for this change; check the test files yourself for removed or skipped tests.');
   } else if (t !== undefined && t.deleted + t.renamed + t.skips + t.binary > 0) {
     parts.push(`Trusted check: this change deletes ${t.deleted} test files, renames ${t.renamed}, adds ${t.skips} skip or focus markers and changes ${t.binary} test files as binary; find them in changed-files.txt and diff.patch and judge each: a test removed or skipped without a reason given in pr.md is a finding.`);
+  }
+  const ac = o.spec === undefined ? 0 : criteriaCount(o.spec);
+  if (ac > 0) {
+    parts.push(`The spec lists ${ac} acceptance ${ac === 1 ? 'criterion' : 'criteria'}; findings.json needs a criteria list with one entry for ${ac === 1 ? 'number 1' : `each number 1 to ${ac}`}, with a verdict (met, not-met or unverified) and its evidence, or the round is not green. An unverified criterion keeps the round from green until a person decides, so use unverified only for a criterion you truly cannot check.`);
   }
   if (n > 0) parts.push(`The spec lists ${n} open question${n === 1 ? '' : 's'}; each is a decision unless answered in ai-review-decisions.json.`);
   return parts.length === 0 ? '' : `Review facts: ${parts.join(' ')}`;

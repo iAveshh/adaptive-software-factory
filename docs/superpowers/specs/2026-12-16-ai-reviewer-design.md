@@ -2,6 +2,8 @@
 
 Status: approved; built on branch ai-review-design. First real runs on 2026-12-17 (trial repository, PRs 36 and 39): the review loop went to green and the deploy gate; decisions, the override, restarts and browser checks not yet seen (`acceptance/ai-review.md`).
 
+> Note (2026-12-20): round 2 changes what this design says about lows, `depth` and the reviewer's single run: a low the builder replied to is closed by the reply (the reviewer no longer decides), `depth: thorough` is the old name of `aiReview.level: max` (with a reviewer model for each level), and an optional second look can follow the reviewer's run. See `2026-12-20-ai-reviewer-round2-design.md`. The text below is as it was written.
+
 Builds on the factory's existing stages (`src/gates/gates.ts`), the documentation standard (`2026-12-15-documentation-standard-design.md`) and the live board (`2026-12-15-live-board-design.md`).
 
 ## Intent
@@ -310,3 +312,16 @@ Each reviewer run's cost is added to `cost.json` like any agent run. The board's
 - The headless browser tool, chosen per harness (for example the Playwright CLI), within the allowance above.
 - The GraphQL thread-resolution details, and how existing comments are matched to findings.
 - File layout under `src/review/` (suggested) and the CLI subcommand names.
+
+## Amendments 2026-12-20
+
+The hardening batch changed these points. Exact rules: `2026-12-20-ai-reviewer-hardening-design.md`; the reasons: the audit (`2026-12-20-ai-reviewer-audit.md`) and the industry study (`2026-12-20-ai-reviewer-industry-research.md`).
+
+- D1. A finding the factory cannot read is no longer thrown away in silence. `review record` reads findings leniently (a `null` or odd `line` is read as absent), takes at most 50 by severity, and counts what it still drops; any dropped entry opens the high finding `findings-dropped`, so the round is not green.
+- D2. A carried finding is held to its record: file, title and severity cannot be changed by the reviewer (severity can be raised). On a high or medium about a file, `fixed` counts only when the CODE SIG changed.
+- D3. The reviewer writes a verdict for every numbered acceptance criterion (`criteria` in `findings.json`) and trusted code checks that each has one: `criteria-unverified` and `criteria-unmet` are factory-computed high findings.
+- D4. A finding may carry `evidence`; an open high or medium of the reviewer without it is posted with "No evidence given."
+- D5. Each finding in the record has `raisedRound`, `closedRound` and `closedBy`, set by trusted code.
+- D6. The skill `factory-review` gains rules to check before reporting, to read the code around the diff, and to compare each criterion before giving a verdict.
+- A person's `/dismiss <id> <reason>` closes one finding of the reviewer: trusted code reads the comment, checks the author's write access and records the dismissal on the finding. Design `2026-12-20-ai-reviewer-dismiss-design.md`, plan `../plans/2026-12-20-ai-reviewer-dismiss.md`.
+- The way out (plan Task 8). A round whose only blocking findings are `findings-dropped` or `criteria-unverified` goes to `await-ai-review-help`, not to `ai-fix`, and a person's `/factory` there runs the reviewer again on the same code.

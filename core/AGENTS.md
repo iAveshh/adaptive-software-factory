@@ -22,6 +22,7 @@ Order: `draft-spec`, `await-spec-approval`, `draft-plan`, `await-plan-approval`,
 - `factory-plan`: approved spec to plan evidence.
 - `factory-build`: implement the approved plan, tests first.
 - `factory-verify`: review, security review, evidence.
+- `factory-second-look`: check the AI reviewer's new findings against the code (only when `aiReview.secondLook` is on).
 - `factory-checkpoint`: record a checkpoint via advisor or reviewer.
 - `factory-deploy`: record the pre-deploy checkpoint in the protected environment.
 

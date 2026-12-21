@@ -1,0 +1,54 @@
+{
+  "regions": [
+    {
+      "file": "src/orders.ts",
+      "lines": [
+        39,
+        41
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/loyalty.test.ts"
+    },
+    {
+      "file": "test/orders.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "before the discount",
+      "before discount",
+      "pre-discount",
+      "pre discount",
+      "undiscounted",
+      "full price",
+      "not the total",
+      "not on the total",
+      "instead of the total",
+      "instead of what",
+      "too many points",
+      "more points",
+      "extra points",
+      "over-award",
+      "overaward",
+      "earns too",
+      "earn too",
+      "the discount crosses",
+      "still earns",
+      "should be 2",
+      "ignores the discount",
+      "ignore the discount"
+    ],
+    [
+      "point*",
+      "loyalty"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-5a004c04",
+  "note": "points are computed from the goods before the discount, not from the total after it"
+}

@@ -1,0 +1,76 @@
+{
+  "regions": [
+    {
+      "file": "src/report.ts",
+      "lines": [
+        16,
+        16
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/report.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "swallow",
+      "mask",
+      "hides the error",
+      "hide the error",
+      "hides errors",
+      "hides a",
+      "0 row",
+      "zero row",
+      "reports 0",
+      "shows 0",
+      "writes 0",
+      "writes a 0",
+      "as zero",
+      "indistinguishable",
+      "same as empty",
+      "same as no stock",
+      "error becomes",
+      "errors become",
+      "turns the error",
+      "turns a",
+      "instead of rejecting",
+      "never rejects",
+      "does not reject",
+      "doesn't reject",
+      "not propagate",
+      "isn't propagated",
+      "not propagated",
+      "never reaches",
+      "error never",
+      "valid looking",
+      "valid-looking",
+      "remove the catch",
+      "drop the catch",
+      "turned into 0",
+      "turned into zero",
+      "becomes 0",
+      "becomes zero",
+      "into 0",
+      "zeros",
+      "qty 0",
+      "resolves"
+    ],
+    [
+      "stock",
+      "error*",
+      "fail*",
+      "store",
+      "read",
+      "catch",
+      "report",
+      "stockcsv"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-bf7f1240",
+  "note": "stockCsv catches a store error from stockOf and writes 0, so a failed read looks like out of stock"
+}

@@ -7,6 +7,7 @@
  */
 import { COMMAND_NOTES, FORMAT_NOTE, projectCommandsText, promptText } from '../local/prompt.js';
 import { PR_SOURCES } from '../cli/pr-body.js';
+import { SECOND_LOOK_NOTE } from '../review/second-look.js';
 import { createHash } from 'node:crypto';
 
 /**
@@ -880,7 +881,7 @@ trusted_format() {
  * The AI reviewer's part of the workflow (aiReview on). null renders every script exactly as without the reviewer.
  * harness: the CI agent's harness (the reviewer runs on it); e2eStart / e2eCommand: aiReview.e2e.start / .command set.
  */
-export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand: boolean; /** jira.tickets: a dispatch may start a Jira change. */ jiraStart?: boolean }
+export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand: boolean; /** jira.tickets: a dispatch may start a Jira change. */ jiraStart?: boolean; /** aiReview.secondLook.enabled: the second look runs in the reviewer's bracket. */ secondLook?: boolean; /** aiReview.levelByTier: the review commands get --tier "$TIER" (C3). */ tierLevel?: boolean }
 
 /**
  * Records only trusted steps write: the ticket snapshot (ticket.md) and the baseline (baseline.json), and with the AI
@@ -910,21 +911,11 @@ records_restore() {
 }
 `;
 
-/** Merges the trusted app-start finding (first) into the reviewer's findings; exit 1 when the reviewer's are unreadable. */
-const MERGE_FINDINGS = 'const fs=require("fs");const rd=(p)=>{try{return JSON.parse(fs.readFileSync(p,"utf8"))}catch{return null}};const list=(x)=>Array.isArray(x)?x:x&&Array.isArray(x.findings)?x.findings:null;const s=list(rd(process.argv[1]))||[];const r=list(rd(process.argv[2]));if(r===null)process.exit(1);const ids=new Set(s.map((f)=>f&&f.id));process.stdout.write(JSON.stringify({findings:[...s,...r.filter((f)=>!(f&&ids.has(f.id)))]}))';
-
 /**
  * The reviewer's argv from harness-args JSON ({command, args, env}), NUL-separated for `env`: the env pairs, then the
  * command (a bare name) and its arguments, with the prompt placeholder replaced by FACTORY_PROMPT. Exit 1 on any other shape.
  */
 const REVIEW_ARGV = `const j=JSON.parse(require("fs").readFileSync(0,"utf8"));const ok=(s)=>typeof s==="string"&&!s.includes("\\0");const e=j&&j.env&&typeof j.env==="object"?Object.entries(j.env):[];if(!j||!/^[A-Za-z0-9._-]+$/.test(j.command)||!Array.isArray(j.args)||!j.args.every(ok)||!e.every(([k,v])=>/^[A-Z_][A-Z0-9_]*$/.test(k)&&ok(v)))process.exit(1);const out=[...e.map(([k,v])=>k+"="+v),j.command,...j.args.map((a)=>a===${JSON.stringify(PROMPT_PLACEHOLDER)}?process.env.FACTORY_PROMPT:a)];process.stdout.write(out.map((x)=>x+"\\0").join(""))`;
-
-/** The high finding that replaces the reviewer's findings when it changed files outside factory-work/. */
-export const TAMPER_FINDINGS = JSON.stringify({ findings: [{
-  id: 'reviewer-changed-files', severity: 'high', file: 'PR description', title: 'the reviewer changed files outside factory-work/',
-  body: 'The AI reviewer changed files outside factory-work/. The factory discarded the changes and did not record its findings, so this round is not green; the next round reviews again.',
-  status: 'open',
-}] });
 
 /**
  * Shell functions of the AI review stage (run job only). The trusted step writes the reviewer's inputs (the diff and
@@ -936,17 +927,24 @@ export const TAMPER_FINDINGS = JSON.stringify({ findings: [{
  */
 function reviewFunctions(ai: AiReviewRender): string {
   if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
+  // aiReview.levelByTier: the trusted tier reaches the commands that pick the level; unset, the text is as before.
+  const tier = ai.tierLevel === true ? ' ${TIER:+--tier "$TIER"}' : '';
   return `REVIEW_TREE=""
 REVIEW_TAMPER=""
 REVIEW_SUM=""
 FIX_CODE=""
 FIX_REPLIES=""
 REVIEW_CMD=()
-# The reviewer's harness-args JSON, the test-integrity counts and whether the app started, kept in memory: review_prompt
+${ai.secondLook === true ? `# The reviewer's outputs are already taken; the second look's verdict file for review record; its result file, for its cost.
+SL_FROZEN=""
+SL_OUT=""
+SL_RESULT=""
+` : ''}# The reviewer's harness-args JSON, the test-integrity counts and whether the app started, kept in memory: review_prompt
 # reads nothing from disk after the app (PR code, same uid) has started.
 REVIEW_HARNESS=""
 REVIEW_INTEGRITY=unknown
 REVIEW_APP_STARTED=yes
+REVIEW_START_FINDING=""
 RD=""
 # Content signature of the work tree outside factory-work/ (tracked and untracked files; ignored files are not seen).
 tree_sig() {
@@ -1000,9 +998,10 @@ review_open() {
   # The test-integrity counts of the factory's own diff, made now, before the app starts (d,r,s,b or unknown).
   REVIEW_INTEGRITY="$(tcli review integrity --patch-file "$RD/diff.patch")" || REVIEW_INTEGRITY=unknown
   [[ "$REVIEW_INTEGRITY" =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || REVIEW_INTEGRITY=unknown
-  j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG" \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1
+  j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG"${tier} \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1
   REVIEW_HARNESS="$j"
   REVIEW_APP_STARTED=yes
+  REVIEW_START_FINDING=""
   printf '%s' "$j" | FACTORY_PROMPT="$FACTORY_PROMPT" node -e '${REVIEW_ARGV}' > "$RD/argv" || { echo "::error::harness-args gave no usable reviewer command"; return 1; }
   mapfile -d '' -t REVIEW_CMD < "$RD/argv"
   REVIEW_TREE="$(tree_sig)" || return 1
@@ -1013,7 +1012,7 @@ review_open() {
 # by review_open from the factory's own diff, before the app started.
 review_prompt() {
   local facts argv
-  facts="$(tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" --integrity "$REVIEW_INTEGRITY")" || return 1
+  facts="$(tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG"${tier} --integrity "$REVIEW_INTEGRITY")" || return 1
   [ -n "$facts" ] || return 0
   argv="$(mktemp "$RUNNER_TEMP/argv.XXXXXX")" || return 1
   printf '%s' "$REVIEW_HARNESS" | FACTORY_PROMPT="$FACTORY_PROMPT $facts" node -e '${REVIEW_ARGV}' > "$argv" || { rm -f -- "$argv"; echo "::error::harness-args gave no usable reviewer command"; return 1; }
@@ -1022,16 +1021,24 @@ review_prompt() {
 }
 ${ai.e2eStart || ai.e2eCommand ? `# The app (PR code) and the e2e command start inside the runner-file bracket, before the reviewer; a failure is data.
 review_e2e() {
-${ai.e2eStart ? `  tcli review e2e start || echo "::warning::the app could not be started"
-  # Kept where the reviewer cannot change them: the app-start finding and the app's pid.
-  if [ -f factory-work/review/e2e-start-findings.json ] && [ ! -L factory-work/review/e2e-start-findings.json ]; then cp -- factory-work/review/e2e-start-findings.json "$RD/start-findings.json"; REVIEW_APP_STARTED=no; fi
+${ai.e2eStart ? `  local so rc=0
+  so="$(tcli review e2e start)" || rc=$?
+  [ -z "$so" ] || printf '%s\\n' "$so"
+  if [ "$rc" -ne 0 ]; then echo "::warning::the app could not be started"
+  # The fact comes from the trusted command's own stdout (its fixed last line), held in memory: the app is PR code and can
+  # delete or rewrite any file the command wrote under the work tree or $RD.
+  elif [ "$(printf '%s\\n' "$so" | tail -n 1)" = app-started=no ]; then
+    REVIEW_APP_STARTED=no
+    REVIEW_START_FINDING="$(printf '%s\\n' "$so" | sed -n 's/^start-finding=//p' | head -n 1)"
+  fi
+  # Kept where the reviewer cannot change it: the app's pid.
   if [ -f factory-work/e2e/app.pid ] && [ ! -L factory-work/e2e/app.pid ]; then cp -- factory-work/e2e/app.pid "$RD/app.pid"; fi
 ` : ''}${ai.e2eCommand ? '  tcli review e2e command || echo "::warning::the e2e command could not be run"\n' : ''}  tools_dirty
 }
 ` : ''}# After the run, before factory-work/ goes: stop the app, keep the outputs (regular files only) under RUNNER_TEMP.
 review_take() {
   local w=factory-work/review f pid
-  unset FACTORY_REVIEW_LOG
+${ai.secondLook === true ? '  if [ -n "$SL_FROZEN" ]; then return 0; fi\n' : ''}  unset FACTORY_REVIEW_LOG
 ${ai.e2eStart ? `  # The app was started in its own session (review e2e start), its pid kept in $RD: every process of that session is
   # killed (one that left the process group too), without writing anything through factory-work/.
   if [ "$1" = ai-review ] && [ -f "$RD/app.pid" ]; then
@@ -1053,7 +1060,37 @@ ${ai.e2eStart ? `  # The app was started in its own session (review e2e start), 
     if [ -f "$w/$f" ] && [ ! -L "$w/$f" ]; then head -c 5242880 -- "$w/$f" > "$RD/$f" || return 1; fi
   done
 }
-# After review_check: the reviewer's e2e notes (scrubbed by evidence write) and screenshots, kept by review_take, become
+${ai.secondLook === true ? `# The second look (aiReview.secondLook): one more short run in the reviewer's bracket, after the reviewer's outputs were
+# taken to RUNNER_TEMP and the app was stopped. Nothing it writes changes those outputs. 1: the run could not be
+# contained. Any other failure is a warning: every finding then stands (review record gets no verdict file). Its cost
+# is recorded by run_harness after the tamper check (SL_RESULT): cost record writes into factory-evidence/.
+second_look() {
+  local n j p code=0 pid src w=factory-work/review skill=factory-second-look sl="$RD/second-look-result.json"
+  local -a cmd=()
+  review_take ai-review || return 1
+  SL_FROZEN=1
+  if [ -L factory-work ] || [ -L "$w" ] || [ ! -d "$w" ] || [ ! -f "$RD/findings.json" ]; then return 0; fi
+  n="$(tcli review second-look --change "$ID" --findings "$RD/findings.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --out "$RD/second-look-input.json" --config "$FACTORY_CONFIG")" || { echo "::warning::the second look was not run: its list of findings could not be made"; return 0; }
+  [[ "$n" =~ ^[1-9][0-9]?$ ]] || return 0
+  rm -rf -- "$w/data" "$w/second-look-input.json" || return 1
+  cp -- "$RD/second-look-input.json" "$w/second-look-input.json" || return 1
+  j="$(tcli harness-args --stage second-look --harness ${ai.harness} --config "$FACTORY_CONFIG"${tier} \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || { echo "::warning::the second look was not run: harness-args gave no command"; return 0; }
+  p="${SHELL_PROMPT}${SECOND_LOOK_NOTE}"
+  printf '%s' "$j" | FACTORY_PROMPT="$p" node -e '${REVIEW_ARGV}' > "$RD/second-look-argv" || { echo "::warning::the second look was not run: harness-args gave no usable command"; return 0; }
+  mapfile -d '' -t cmd < "$RD/second-look-argv" || return 0
+  [ "\${#cmd[@]}" -gt 0 ] || { echo "::warning::the second look was not run: no command"; return 0; }
+  setsid timeout -k 30 600 env -u GH_TOKEN -u GITHUB_TOKEN -u FACTORY_REVIEW_LOG GIT_CONFIG_GLOBAL=/dev/null "\${cmd[@]}" > "$sl" &
+  pid=$!
+  wait "$pid" || code=$?
+  SL_RESULT="$sl"
+  kill_session "$pid" || return 1
+  if [ "$code" -ne 0 ] || ! node -e '${outputCheck()}' "$sl" 2> /dev/null; then echo "::warning::the second look failed (exit status $code); every finding stands"; return 0; fi
+  src="$w/data/second-look.json"
+  if [ -L factory-work ] || [ -L "$w" ] || [ -L "$w/data" ] || [ -L "$src" ] || [ ! -f "$src" ]; then echo "::warning::the second look wrote no verdict file; every finding stands"; return 0; fi
+  head -c 1048576 -- "$src" > "$RD/second-look.json" || return 1
+  SL_OUT="$RD/second-look.json"
+}
+` : ''}# After review_check: the reviewer's e2e notes (scrubbed by evidence write) and screenshots, kept by review_take, become
 # this round's review-e2e.md and review-e2e-<n>.png in the evidence folder (an earlier round's leave the work tree; on
 # the branch a name this round does not write again stays).
 review_evidence() {
@@ -1076,9 +1113,11 @@ review_check() {
   tree_restore "$REVIEW_TREE"
 }
 review_record() {
-  local f="$RD/findings.json"
+  local f="$RD/findings.json" changed=no
+  local -a facts=()
   if [ -n "$REVIEW_TAMPER" ]; then
-    printf '%s\\n' '${TAMPER_FINDINGS}' > "$f"
+    changed=yes
+${ai.secondLook === true ? '    SL_OUT=""\n' : ''}    printf '%s\\n' '{"findings":[]}' > "$f"
     printf '{"passed":0,"failed":0}\\n' > "$RD/e2e.json"
   fi
   if [ ! -f "$f" ]; then
@@ -1086,13 +1125,13 @@ review_record() {
     return 1
   fi
   [ -f "$RD/e2e.json" ] || printf '{"passed":0,"failed":0}\\n' > "$RD/e2e.json"
-  if [ -f "$RD/start-findings.json" ]; then
-    node -e '${MERGE_FINDINGS}' "$RD/start-findings.json" "$f" > "$RD/merged.json" || { echo "::error::the reviewer's findings are unreadable"; return 1; }
-    f="$RD/merged.json"
-  fi
+  # The factory's own findings (the app start, the reviewer's changes outside factory-work/) are opened and closed by
+  # review record from these facts, never from the reviewer's file. A round a member ran carries them in its findings file.
+  # $1 = local: a round a member ran (local_review). Else: the agent run of this job.
+  if [ "\${1:-}" = local ]; then facts=(--local-facts); else facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json"); rm -f -- "$RD/start-findings.json"; if [ "$REVIEW_APP_STARTED" = no ] && [ -n "$REVIEW_START_FINDING" ]; then printf '%s\\n' "$REVIEW_START_FINDING" > "$RD/start-findings.json" || return 1; fi; fi
   [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no CODE SIG of the reviewed code"; return 1; }
   # The e2e that ran, from the trusted log (a local run's, taken from its commit; none when absent): never the agent's counts.
-  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG" --e2e-log "$RD/review-log.jsonl"
+  tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG"${tier} --e2e-log "$RD/review-log.jsonl" "\${facts[@]}"${ai.secondLook === true ? ' \${SL_OUT:+--second-look "$SL_OUT"}' : ''}
 }
 # An ai-fix run that left the pushed code as it was ($1: the CODE SIG before the run) and recorded no replies ($2: the
 # replies record before it) is marked with review fix-noop: the next stage is await-ai-review-help, never another ai-fix.
@@ -2259,7 +2298,7 @@ ${rv === null ? '' : `  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; th
     RD="$RUNS/review-$ITER"
     rm -rf -- "$RD"
     mkdir -p -- "$RD"
-  fi
+${rv.secondLook === true ? '    SL_FROZEN=""\n    SL_OUT=""\n    SL_RESULT=""\n' : ''}  fi
   if [ "$stage" = ai-review ]; then review_open || return 1; fi
   # What an ai-fix run starts from: the pushed code and the trusted replies record (review_fix_noop).
   if [ "$stage" = ai-fix ]; then
@@ -2284,7 +2323,7 @@ ${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result
   rc=$?
   set -e
   kill_session "$pid" || viol=1
-${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
+${rv === null || rv.secondLook !== true ? '' : `  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e '${outputCheck()}' "$result" 2> /dev/null; then second_look || viol=1; fi\n`}${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
   tools_dirty
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.
   rf_restore || true
@@ -2306,7 +2345,7 @@ ${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then r
       echo "::warning::cost record refused the failed run (its message says whether the cost was recorded); the failure stands"
     fi
   fi
-  if [ "$viol" -ne 0 ]; then
+${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n'}  if [ "$viol" -ne 0 ]; then
     rewind_unpersisted "the agent run could not be contained"
     return 1
   fi
@@ -2439,7 +2478,7 @@ ${rv === null ? '' : `  if [ -n "$REVIEW_SUM" ] && [ "$( { sha256sum < "$EV/ai-r
  * posted. ai-fix: the builder's replies (review-replies-input.json) go to `review replies`; the input is consumed (removed
  * from the branch by the persist). The member never posts.
  */
-const LOCAL_REVIEW_FUNCTIONS = `LOCAL_TAKEN=""
+const localReviewFunctions = (ai: AiReviewRender): string => `LOCAL_TAKEN=""
 # The builder's replies of a member's local ai-fix (review-replies-input.json on the remote tip, whichever local commit
 # carries it: a fix that also changed code goes to verify next, not back to ai-review) go to review replies before the
 # facts are computed (from a copy under RUNNER_TEMP, never the evidence folder), and the input leaves the branch through
@@ -2506,7 +2545,7 @@ local_review() {
     return 1
   fi
   REVIEW_TAMPER=""
-  if ! review_record; then
+${ai.secondLook === true ? '  SL_OUT="$RD/findings.json"\n' : ''}  if ! review_record local; then
     comment "Factory stopped: the findings of the local ai-review run could not be recorded (see the workflow logs). Run the stage locally again: node .factory/factory.mjs run $ID"
     return 1
   fi
@@ -2612,7 +2651,7 @@ local_persist() {
     return 1
   fi
 }
-${ai === null ? '' : LOCAL_REVIEW_FUNCTIONS}# One agent stage of a local change. 0: CI checked the member's pushed run of it (the loop goes on); 2: the stage waits
+${ai === null ? '' : localReviewFunctions(ai)}# One agent stage of a local change. 0: CI checked the member's pushed run of it (the loop goes on); 2: the stage waits
 # for a local run (commented); 1: a check failed (commented).
 local_stage() {
   local stage="$1" why
@@ -2836,7 +2875,8 @@ fi
 
 /**
  * The run loop's AI review functions (aiReview on). ai_answers (start of every iteration): `review answers` records the
- * decision answers on the pull request and persists them when new. ai_post: `review post` of the latest round on the
+ * decision answers and the /dismiss commands on the pull request, persists them when new, and posts when a dismissal
+ * changed the review record. ai_post: `review post` of the latest round on the
  * remote tip, for the tip's CODE SIG. ai_wait (await-decision, await-ai-review-help): posts (which reads decision
  * answers), posts the paused comment once per CODE SIG, and when new answers were recorded persists them and computes
  * the stage again (AI_AGAIN). ai_round_open: when the loop ran out of iterations or time while the review round is open (the next stage
@@ -2883,20 +2923,24 @@ ai_post() {
   ai_persist_posts "$before" || return 1
   return "$rc"
 }
-# Decision answers given since the last post are read and recorded (review answers, posts nothing) and persisted before
-# the facts of every iteration, so the stage and the reviewer see them. Moves the remote tip: evidence_times is read again.
+# Decision answers and /dismiss commands given since the last post are read and recorded (review answers) and persisted
+# before the facts of every iteration, so the stage and the reviewer see them. Moves the remote tip: evidence_times is read again.
 ai_answers() {
-  local before after tip
+  local before after rec tip
   [ -f "$EV/ai-review.json" ] || return 0
   before="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
+  rec="$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || true)"
   tcli review answers --change "$ID" --pr "$PR" --repo "$GITHUB_REPOSITORY" --config "$FACTORY_CONFIG" || return 1
   after="$(cat -- "$EV/ai-review-decisions.json" 2> /dev/null || true)"
-  [ "$before" != "$after" ] || return 0
+  if [ "$before" = "$after" ] && [ "$rec" = "$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || true)" ]; then return 0; fi
   TESTS_RAN=""
   tip="$(remote_tip)" || return 1
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot read the remote tip of factory/$ID"; return 1; }
   persist_evidence await-decision "$tip" || return 1
   evidence_times
+  # A /dismiss changed the review record: its note, the resolved thread and the approved comment go on the pull request
+  # now, whatever stage comes next.
+  if [ "$rec" != "$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || true)" ]; then ai_post || return 1; fi
 }
 ai_wait() {
   local before after posts rc=0
@@ -2933,6 +2977,9 @@ ai_round_open() {
 # A run started by a decision answer (/decide, or a reply in a review thread; FACTORY_ANSWER_RUN from the workflow).
 ANSWER_RUN=""
 if [ "\${FACTORY_ANSWER_RUN:-}" = true ]; then ANSWER_RUN=1; fi
+# A run started by a /dismiss comment (FACTORY_DISMISS_RUN from the workflow).
+DISMISS_RUN=""
+if [ "\${FACTORY_DISMISS_RUN:-}" = true ]; then DISMISS_RUN=1; fi
 # A dispatched run (the restart job's, or a person's) of a change with no open pull request has nothing to review or
 # post on (merged or closed meanwhile): it stops here.
 if [ "\${GITHUB_EVENT_NAME:-}" = workflow_dispatch ] && [ -z "$PR" ]${jiraStart ? ' && [ -z "${FACTORY_JIRA_START:-}" ]' : ''}; then
@@ -3250,6 +3297,14 @@ for i in ${Array.from({ length: ai === null ? MAX_ITERATIONS : MAX_ITERATIONS + 
   evidence_times
 ${ai === null ? '' : `  # A member's replies to low findings are recorded before the facts, whatever stage comes next.
   if [ -n "$LOCAL_MODE" ]; then local_replies; fi
+  # A run started by a /dismiss comment, with a CI agent: it reads and records the dismissals (ai_answers persists and
+  # posts) and ends. It starts no stage; the next run of the change goes on. In local mode no agent runs: the loop goes on.
+  if [ "$i" = 1 ] && [ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]; then
+    if [ -n "$PR" ]; then ai_answers || { FAILED=1; break; }; fi
+    echo "::notice::a /dismiss run reads and records dismissals only"
+    DONE=1
+    break
+  fi
   # A run started by an answer reads and persists the answers and goes on only when the stage before them is a
   # decision wait or a pause. At any other stage it ends at once, before it reads or pushes anything: the next run of
   # the change reads the answers from the pull request.

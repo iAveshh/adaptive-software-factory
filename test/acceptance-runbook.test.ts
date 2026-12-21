@@ -16,7 +16,7 @@ describe('acceptance runbook coverage', () => {
   const tables = [mappingTable('acceptance/phase1.md'), mappingTable('acceptance/phase1b.md'), mappingTable('acceptance/phase1c.md')];
 
   it('every file with an UNVERIFIED marker in docs/ or src/ is in the mapping table of phase1.md, phase1b.md or phase1c.md', () => {
-    const r = spawnSync('grep', ['-rln', 'UNVERIFIED', 'docs', 'src', '--include=*.md', '--include=*.ts'], { encoding: 'utf8' });
+    const r = spawnSync('grep', ['-rlnw', 'UNVERIFIED', 'docs', 'src', '--include=*.md', '--include=*.ts'], { encoding: 'utf8' });
     const files = r.stdout.split('\n').filter((f) => f && !f.startsWith('docs/superpowers'));
     expect(files.filter((f) => !tables.some((t) => t.includes(f)))).toEqual([]);
   });
@@ -39,13 +39,13 @@ describe('acceptance runbook coverage', () => {
   });
 
   /**
-   * Tag convention: every UNVERIFIED in src/**\/*.ts is `UNVERIFIED(<id>[, <id>])`, ids `cc-*` (Claude, phase1.md),
+   * Tag convention: every UNVERIFIED in src/**\/*.ts is `UNVERIFIED(<id>[, <id>])` (grep -w: a constant such as CRITERIA_UNVERIFIED_ID is not a marker), ids `cc-*` (Claude, phase1.md),
    * `cp-*` (Copilot, phase1b.md); `oc-*` (OpenCode, phase1c.md) went with OpenCode support (2026-12-16). A per-line id was chosen over matching the free text after UNVERIFIED: that text is
    * prose that gets reworded, so a phrase match is either noisy or brittle, while an id is stable, greppable and forces
    * a runbook row to exist for each new assumption.
    */
   const srcLines = (): { file: string; n: number; line: string }[] => {
-    const r = spawnSync('grep', ['-rn', 'UNVERIFIED', 'src', '--include=*.ts'], { encoding: 'utf8' });
+    const r = spawnSync('grep', ['-rnw', 'UNVERIFIED', 'src', '--include=*.ts'], { encoding: 'utf8' });
     return r.stdout.split('\n').filter(Boolean).map((l) => {
       const m = /^([^:]+):(\d+):(.*)$/.exec(l)!;
       return { file: m[1]!, n: Number(m[2]), line: m[3]! };
