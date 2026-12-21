@@ -28,7 +28,7 @@ describe('local services (environments): guide, workflow page, runbook, skills',
   const guide = section(readFileSync('docs/onboarding.md', 'utf8'), '## Local services (environments)');
   it('the guide has the example, the naming rule, the re-install rule, client packs and the costs', () => {
     for (const word of ['environments:', 'FACTORY_DB_URL', 're-run the install', 'factory-packs/', 'thirdParty', 'image:postgres', 'localstack@1', 'gcp-emulators@1', 'azurite@1', 'container@1']) expect(guide, word).toContain(word);
-    expect(guide).toMatch(/before any step can comment/);
+    expect(guide).toMatch(/before any step of the factory runs/);
     expect(guide).toMatch(/last free Community release/);
     expect(guide).toMatch(/no secret|hold no secret/);
   });
