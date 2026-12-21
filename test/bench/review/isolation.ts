@@ -3,7 +3,7 @@
 // (`sudo -n -u <user> --preserve-env=<names> -- env PATH=.. HOME=.. command`). Files the agent works in are handed over by
 // `chown -hR` before a run and taken back after it, so the runner can read, check and delete them.
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +75,17 @@ export function killAccountProcesses(a: AgentAccount): void {
     spawnSync('sleep', ['0.1']);
   }
   throw new Error(`review bench: ${liveProcesses(a).length} process(es) of ${a.name} are still alive after kill -9; no later run may start`);
+}
+
+/**
+ * (L-3) Deletes the files the account owns in the shared temp folders and in its real home (the folders themselves stay):
+ * `/tmp/claude-<uid>` and the like would otherwise let one repeat see what another left. Only for an account DEDICATED to
+ * the bench, and only after the case's own folders were taken back (they are the runner's again, so `-uid` does not match them).
+ * Best effort: a file that cannot be deleted is left, the next run still has its own TMPDIR and home.
+ */
+export function cleanAccountFiles(a: AgentAccount): void {
+  const roots = ['/tmp', '/var/tmp', '/dev/shm', ...(a.home.startsWith('/') && a.home !== '/' ? [a.home] : [])].filter((p) => existsSync(p));
+  asRoot(a, 'find', [...roots, '-xdev', '-mindepth', '1', '-uid', String(a.uid), '-delete']);
 }
 
 /** Gives the account the folders (and all they hold). Throws when it cannot: the run must not start half-prepared. */

@@ -9,6 +9,7 @@ import { bundle as pipelineBundle, usePipelineBundle } from './helpers/workflow-
 import { gradeRecord } from './bench/review/match.js';
 import { agentAccount, liveProcesses, openForAgent } from './bench/review/isolation.js';
 import { agentPath, cellYaml, MAX_FINDINGS_BYTES, neutralRoot, prepareCaseRepo, removeTrustedHome, runCase, trustedEnv, type Cell } from './bench/review/run-case.js';
+import { reviewSummary, reviewTrialJson, summaryMarkdown } from './bench/review/record.js';
 import { SET_DIR, type ReviewCase } from './bench/review/set.js';
 
 usePipelineBundle();
@@ -226,6 +227,45 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     const t = run(CELL, fake({ findings: FINDINGS, touch: 'src/a.ts' }));
     expect([t.ended, t.record]).toEqual(['changed-files', null]);
   }, 180_000);
+  it('(M-B) a failed run keeps its reason in the trial: subtype, is_error, exit, signal, the last 300 printable characters of stderr without the credential', () => {
+    const secret = 'oat_Zq7Lm2Xp9Vd4Rk8Tn3Wy';
+    const split = `${secret.slice(0, 6)}\u0007${secret.slice(6)}`; // a value cut by a control character is found too
+    const stderr = `${'x'.repeat(500)}\u001b[31mError: 401 invalid credential ${secret} and ${split}\u0000\nplease log in`;
+    const r = run(CELL, { ...fake({ findings: FINDINGS, exit: 1, stderr, subtype: 'error_during_execution', isError: true }), ANTHROPIC_API_KEY: secret });
+    expect(r.ended).toBe('failed-run');
+    const t = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: 'v', setSha256: 's', factoryCommit: 'f', run: r, canaries: [] });
+    const text = JSON.stringify(t);
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(split);
+    expect(text).not.toMatch(/\\u001b|\\u0007|\\u0000/);
+    expect(t.runs).toHaveLength(1);
+    expect(t.runs![0]).toMatchObject({ subtype: 'error_during_execution', isError: true, exit: 1, signal: null, timedOut: false });
+    const tail = t.runs![0]!.stderrTail;
+    expect(tail.length).toBeLessThanOrEqual(300);
+    expect(tail).toContain('[credential] and [credential]');
+    expect(tail).toMatch(/please log in$/);
+    // The summary lists the failed run with that reason.
+    const md = summaryMarkdown([reviewSummary([t], { version: 'v', sha256: 's', cell: CELL, expected: [{ id: 'c01', trial: 1 }] })], []);
+    expect(md).toMatch(/failed: c01-1 ended failed-run; run 1: subtype error_during_execution, is_error true, exit 1, signal none, not a timeout, stderr: `.*please log in`/);
+    expect(md).not.toContain(secret);
+    // Only enums are kept of the result: anything else is null.
+    const odd = run(CELL, fake({ findings: FINDINGS, subtype: 'Not An Enum! with the text of a finding', isError: 'yes' }));
+    const o = reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: 'v', setSha256: 's', factoryCommit: 'f', run: odd, canaries: [] });
+    expect(o.runs![0]).toMatchObject({ subtype: null, isError: null, exit: 0 });
+  }, 180_000);
+  it('(L-2) when the repository cannot be read after the run the result is kept anyway: its spend counts', () => {
+    const d = mkdtempSync(join(tmpdir(), 'agent-'));
+    copyFileSync(resolve('test/bench/review/fake-claude.mjs'), join(d, 'fake-claude.mjs'));
+    writeFileSync(join(d, 'claude'), `#!/bin/sh\nrm -rf .git; echo "gitdir: elsewhere" > .git\nexec "${process.execPath}" "${join(d, 'fake-claude.mjs')}" "$@"\n`, { mode: 0o755 });
+    try {
+      const r = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: d, env: fake({ findings: FINDINGS, cost: 0.37 }) });
+      expect(r.ended).toBe('changed-files');
+      expect(r.resultFiles).toHaveLength(1);
+      expect(JSON.parse(readFileSync(r.resultFiles[0]!, 'utf8')).total_cost_usd).toBe(0.37);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  }, 120_000);
   it('ends as ceiling when the wrapper left its mark', () => {
     const mark = join(tmp, 'ceiling-mark');
     writeFileSync(mark, '');
@@ -408,6 +448,36 @@ describe('runCase with the agent as another account (H4)', () => {
       spawnSync('pkill', ['-KILL', '-u', name]);
       spawnSync('userdel', ['-r', '-f', name]);
       expect(spawnSync('getent', ['passwd', name]).status, 'the throwaway account is gone').not.toBe(0);
+    }
+  });
+  userIt('(L-3) the agent gets TMPDIR and XDG folders in the case home; a dedicated account\'s files in /tmp and its real home are deleted after each run, the case\'s folders stay; a shared account\'s are not', () => {
+    const name = `benchtest-${Math.random().toString(36).slice(2, 8)}`;
+    expect(spawnSync('useradd', ['-m', '-s', '/usr/sbin/nologin', name]).status).toBe(0);
+    let uid = -1;
+    try {
+      const acct = agentAccount(name, 'root');
+      uid = acct.uid;
+      const leftovers = [`/tmp/claude-${acct.uid}`, `/tmp/leftover-${name}`, join(acct.home, 'leftover'), join(acct.home, '.cache-x')];
+      const body = `id -u > factory-work/uid.txt; echo "$TMPDIR|$XDG_CONFIG_HOME|$XDG_CACHE_HOME|$XDG_DATA_HOME|$XDG_STATE_HOME" > factory-work/dirs.txt; mkdir -p /tmp/claude-$(id -u); echo s > /tmp/claude-$(id -u)/session; echo x > /tmp/leftover-${name}; echo y > "${acct.home}/leftover"; mkdir -p "${acct.home}/.cache-x"; echo z > "${acct.home}/.cache-x/f"`;
+      const dir = agentBin(body);
+      const r = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir, env: { FAKE_REVIEW: join(dir, 'fake.json') }, agentUser: acct, agentUserDedicated: true });
+      expect(r.ended).toBe('done');
+      const home = readFileSync(join(r.repo, 'factory-work/dirs.txt'), 'utf8').trim().split('|');
+      expect(home.every((d) => d.startsWith(root + '/h-')), home.join(' ')).toBe(true);
+      expect(home[0]!.endsWith('/tmp')).toBe(true);
+      for (const p of leftovers) expect(existsSync(p), `${p} is deleted`).toBe(false);
+      expect(existsSync(acct.home), 'the home folder itself stays').toBe(true);
+      expect([lstatSync(r.repo).uid, lstatSync(join(r.repo, 'factory-work/review/findings.json')).uid]).toEqual([0, 0]); // the case's folders are still the runner's and there
+      // A shared account (no switch): nothing is deleted.
+      const dir2 = agentBin(body);
+      const r2 = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir2, env: { FAKE_REVIEW: join(dir2, 'fake.json') }, agentUser: acct });
+      expect(r2.ended).toBe('done');
+      for (const p of leftovers) expect(existsSync(p), `${p} is left alone on a shared account`).toBe(true);
+    } finally {
+      spawnSync('pkill', ['-KILL', '-u', name]);
+      spawnSync('userdel', ['-r', '-f', name]);
+      rmSync(`/tmp/leftover-${name}`, { force: true });
+      rmSync(`/tmp/claude-${uid}`, { recursive: true, force: true });
     }
   });
   rootIt('the tamper check still works: a changed file, and a change hidden with update-index or the exclude file, end as changed-files', () => {

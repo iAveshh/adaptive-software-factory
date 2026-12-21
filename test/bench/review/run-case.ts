@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
-import { agentSpawn, handOver, killAccountProcesses, passThrough, takeBack, type AgentAccount } from './isolation.js';
+import { agentSpawn, cleanAccountFiles, handOver, killAccountProcesses, passThrough, takeBack, type AgentAccount } from './isolation.js';
+import { credentialValues, redactCredential } from './out.js';
 import { reviewerCommand } from '../../../src/cli/harness-args.js';
 import { stackCommandPrefixes } from '../../../src/ci/prefixes.js';
 import { loadConfig } from '../../../src/config/load.js';
@@ -75,6 +76,23 @@ export interface CaseRun {
   repo: string;
   /** The ids and lines the reviewer wrote, from its own file: the record drops a line outside every diff hunk. */
   raw: RawFinding[];
+  /** (M-B) How each agent run ended, one entry for each file of `resultFiles`. */
+  agentRuns?: AgentRunInfo[];
+}
+
+/** (M-B) Why an agent run ended as it did: the exit status, the signal, whether the runner's timeout killed it, and the last words on its stderr. */
+export interface AgentRunInfo { exit: number | null; signal: string | null; timedOut: boolean; stderrTail: string }
+const STDERR_TAIL_CHARS = 300;
+
+/**
+ * (M-B) The last 300 printable characters of the agent's stderr with every credential value replaced by `[credential]`:
+ * replaced before the cut (a value cut in two would not match) and again after the non-printable characters are removed
+ * (so a value an agent split with a control character is still found).
+ */
+export function stderrTail(text: string | null | undefined, values: string[]): string {
+  const t = redactCredential((text ?? '').slice(-65_536), values);
+  const printable = t.replace(/\s/g, ' ').replace(/\p{C}/gu, '');
+  return redactCredential(printable, values).slice(-STDERR_TAIL_CHARS);
 }
 
 /** The runner that starts the agent in its own process group (copied next to the agent's `claude`, so no path into this checkout is on a command line). */
@@ -236,6 +254,11 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const adapter = getAdapter('claude-code');
   const results = mkdtempSync(join(o.root, 'o-'));
   const home = mkdtempSync(join(o.root, 'h-'));
+  // (L-3) The agent's temp and XDG folders are in the case's own home: a repeat cannot see what another one left in /tmp or in the account's home.
+  const agentDirs = { TMPDIR: join(home, 'tmp'), XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state') };
+  for (const d of Object.values(agentDirs)) mkdirSync(d, { recursive: true });
+  const secrets = credentialValues(o.env, process.env);
+  const agentRuns: AgentRunInfo[] = [];
   const acct = o.agentUser ?? null;
   // With an account of its own the agent gets the repository and its home folder (handed over for each run) and a folder for
   // the wrapper's ceiling mark; everything else under the root stays the runner's, and the root can only be passed through.
@@ -246,7 +269,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const started = Date.now();
   const timeoutMs = o.timeoutMs ?? TIMEOUT_MS;
   let raw: RawFinding[] = [];
-  const done = (ended: CaseEnd, record: ReviewRecord | null = null): CaseRun => ({ ended, record, resultFiles, wallMs: Date.now() - started, repo, raw });
+  const done = (ended: CaseEnd, record: ReviewRecord | null = null): CaseRun => ({ ended, record, resultFiles, wallMs: Date.now() - started, repo, raw, agentRuns });
 
   // The prompt, every input named (V8): the real stage prompt of the reviewer, then the Review facts.
   const projectCommands = projectCommandsText(stackCommandPrefixes(cfg));
@@ -261,7 +284,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const agentEnv = (command: { env: Record<string, string> }): NodeJS.ProcessEnv => {
     const e: NodeJS.ProcessEnv = {};
     for (const k of AGENT_ENV_NAMES) if (process.env[k] !== undefined) e[k] = process.env[k];
-    return { ...e, PATH: agentPath(o.agentDir), HOME: home, ...command.env, ...(o.env ?? {}), ...(markFile === undefined ? {} : { BENCH_CEILING_MARK: markFile }) };
+    return { ...e, PATH: agentPath(o.agentDir), HOME: home, ...agentDirs, ...command.env, ...(o.env ?? {}), ...(markFile === undefined ? {} : { BENCH_CEILING_MARK: markFile }) };
   };
   const ceiling = (): boolean => typeof markFile === 'string' && existsSync(markFile);
   // One agent run: stdout to a result file under the root. Null when it ended well, else the end.
@@ -274,7 +297,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
     }
     const spawnOpts = { cwd: repo, env: agentEnv(command), encoding: 'utf8' as const, timeout: timeoutMs + 30_000, maxBuffer: 256 * 1024 * 1024 };
     const argv = [runner, String(timeoutMs), command.command, ...command.args];
-    let r: { status: number | null; stdout?: string | null; error?: Error };
+    let r: { status: number | null; signal?: string | null; stdout?: string | null; stderr?: string | null; error?: Error };
     if (acct === null) r = spawnSync(process.execPath, argv, spawnOpts);
     else {
       // The agent runs as its own account on the repository and its home; afterwards the runner owns them again, then trusts nothing in .git.
@@ -287,22 +310,30 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
           // (M4) Whatever the agent left running (setsid, nohup) dies before the folders are taken back and before the next run.
           if (o.agentUserDedicated === true) killAccountProcesses(acct);
         } finally {
-          takeBack(acct, mine);
+          try {
+            takeBack(acct, mine);
+          } finally {
+            // (L-3) What the account left in /tmp and in its real home (after the take-back, so the case's folders are the runner's again and stay).
+            if (o.agentUserDedicated === true) cleanAccountFiles(acct);
+          }
         }
       }
     }
+    // (L-2) The result is kept before anything else can throw: the run's spend counts even when the repository is then refused.
+    const file = join(results, `run-${resultFiles.length + 1}.json`);
+    writeFileSync(file, r.stdout ?? '');
+    resultFiles.push(file);
+    const timedOut = r.status === TIMEOUT_STATUS || (r.error !== undefined && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT');
+    agentRuns.push({ exit: r.status ?? null, signal: r.signal ?? null, timedOut, stderrTail: stderrTail(r.stderr, secrets) });
     try {
       scrubRepo(repo);
     } catch {
       return 'changed-files'; // a repository the agent left in a state git cannot read is a changed repository
     }
-    const file = join(results, `run-${resultFiles.length + 1}.json`);
-    writeFileSync(file, r.stdout ?? '');
-    resultFiles.push(file);
     // (L3) The runner never starts a run with a share of 0, so the wrapper never has a reason to write the mark; with an
     // account of its own the mark is in a folder the agent can write, so a mark there proves nothing: the trial failed, the pass goes on.
     if (ceiling()) return acct === null ? 'ceiling' : 'failed-run';
-    if (r.status === TIMEOUT_STATUS || (r.error !== undefined && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT')) return 'timeout';
+    if (timedOut) return 'timeout';
     if (r.error !== undefined || r.status !== 0 || adapter.parseRun(r.stdout ?? '').isError) return 'failed-run';
     return null;
   };

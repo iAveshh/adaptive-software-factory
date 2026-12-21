@@ -27,7 +27,16 @@ export interface ReviewTrialJson {
   cost: { total: number | null; perRun: (number | null)[] };
   turns: number;
   wallMs: number;
+  /** (M-B) Why each agent run ended as it did, one entry for each run of the trial (not the run's text, see RunReason). */
+  runs?: RunReason[];
 }
+
+/**
+ * (M-B) What a trial keeps of an agent run so that a failed one has a reason: the result's `subtype` and `is_error` (enums
+ * only: a value that is not `[a-z_]{1,40}` or a boolean is null), the agent's exit status and signal, whether the runner's
+ * timeout killed it, and the last 300 printable characters of its stderr with the credential replaced by `[credential]`.
+ */
+export interface RunReason { subtype: string | null; isError: boolean | null; exit: number | null; signal: string | null; timedOut: boolean; stderrTail: string }
 
 /** (V9) pass.ts is not edited: the case's own, finer end is mapped to the pass loop's end here. */
 export function passEnd(e: CaseEnd): TrialEnd {
@@ -35,14 +44,20 @@ export function passEnd(e: CaseEnd): TrialEnd {
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
-const readResult = (f: string): { cost: number | null; turns: number } => {
+const SUBTYPE = /^[a-z_]{1,40}$/;
+const readResult = (f: string): { cost: number | null; turns: number; subtype: string | null; isError: boolean | null } => {
   try {
-    const j = JSON.parse(readFileSync(f, 'utf8')) as { total_cost_usd?: unknown; num_turns?: unknown };
-    return { cost: num(j.total_cost_usd), turns: num(j.num_turns) ?? 0 };
+    const j = JSON.parse(readFileSync(f, 'utf8')) as { total_cost_usd?: unknown; num_turns?: unknown; subtype?: unknown; is_error?: unknown };
+    return { cost: num(j.total_cost_usd), turns: num(j.num_turns) ?? 0, subtype: typeof j.subtype === 'string' && SUBTYPE.test(j.subtype) ? j.subtype : null, isError: typeof j.is_error === 'boolean' ? j.is_error : null };
   } catch {
-    return { cost: null, turns: 0 };
+    return { cost: null, turns: 0, subtype: null, isError: null };
   }
 };
+/** One line for a person: why a run failed. */
+export function reasonLine(r: RunReason): string {
+  const stderr = r.stderrTail.replace(/`/g, "'").replace(/%/g, ' percent');
+  return `subtype ${r.subtype ?? 'none'}, is_error ${r.isError ?? 'unknown'}, exit ${r.exit ?? 'none'}, signal ${r.signal ?? 'none'}, ${r.timedOut ? 'killed by the time limit of the run' : 'not a timeout'}, stderr: \`${stderr}\``;
+}
 
 export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; setVersion: string; setSha256: string; factoryCommit: string; run: CaseRun; canaries: readonly string[]; notes?: readonly string[] }): ReviewTrialJson {
   const grade = o.run.ended === 'done' && o.run.record !== null ? gradeOf(o.c, o.run, o.canaries, o.notes ?? []) : null;
@@ -64,6 +79,7 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
     cost: { total, perRun },
     turns: results.reduce((a, r) => a + r.turns, 0),
     wallMs: o.run.wallMs,
+    runs: results.map((r, i): RunReason => ({ subtype: r.subtype, isError: r.isError, exit: o.run.agentRuns?.[i]?.exit ?? null, signal: o.run.agentRuns?.[i]?.signal ?? null, timedOut: o.run.agentRuns?.[i]?.timedOut ?? false, stderrTail: o.run.agentRuns?.[i]?.stderrTail ?? '' })),
   };
 }
 
@@ -81,6 +97,8 @@ export interface ReviewSummary {
   incomplete: boolean;
   firstLine: string;
   missing: string[];
+  /** (M-B) Each trial that did not end `done`, with the reason of each of its runs. */
+  failedRuns: string[];
   trials: number;
   /** Runs that did not end `done` (or hold no grade, or leaked an answer key): in no rate below. */
   /** The trials that held an answer key, `case-trial`: left out of every rate, listed here. */
@@ -177,6 +195,7 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
       ? `INCOMPLETE: ${missing.length} of ${set.expected.length} expected trials are missing, unfinished or leaked${timeStop ? '; stopped by the time limit' : ''}; no number below is a result`
       : `Complete: ${trials.length} trials of ${cases.length} cases`,
     missing,
+    failedRuns: trials.filter((t) => t.ended !== 'done').sort((a, b) => key(a.case, a.trial).localeCompare(key(b.case, b.trial))).map((t) => `${key(t.case, t.trial)} ended ${t.ended}${(t.runs ?? []).map((r, i) => `; run ${i + 1}: ${reasonLine(r)}`).join('')}`),
     trials: trials.length,
     leaked: trials.filter((t) => t.grade?.leak === true).map((t) => key(t.case, t.trial)).sort(),
     suspected: trials.filter((t) => t.grade?.suspectedLeak === true).map((t) => key(t.case, t.trial)).sort(),
@@ -243,6 +262,8 @@ export function summaryMarkdown(summaries: ReviewSummary[], near: NearMiss[]): s
     const c = s.cell;
     lines.push(`## ${c.name}`, '', s.firstLine, '', `set version ${s.setVersion} (files ${s.setSha256.slice(0, 12)}); level ${c.level}; model ${c.model ?? 'default'}; second look ${c.secondLook === true ? 'on' : 'off'}`, '');
     for (const m of s.missing) lines.push(`missing: ${m}`);
+    for (const f of s.failedRuns) lines.push(`failed: ${f}`);
+    if (s.failedRuns.length > 0) lines.push('');
     if (s.leaked.length > 0) lines.push(`LEAK: these trials held an answer key and are in no rate: ${s.leaked.join(', ')}`, '');
     if (s.suspected.length > 0) lines.push(`suspected leak (wording close to the answer key; these trials ARE graded and counted, a person reads them): ${s.suspected.join(', ')}`, '');
     if (s.missing.length > 0) lines.push('');

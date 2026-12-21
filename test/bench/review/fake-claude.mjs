@@ -43,5 +43,7 @@ if (secondLook) {
   if (typeof spec.touch === 'string') appendFileSync(spec.touch, '\n// touched\n');
 }
 
-process.stdout.write(`${JSON.stringify({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: typeof spec.cost === 'number' ? spec.cost : 0.01, num_turns: 1, result: 'done' })}\n`);
+// `stderr`: text written on stderr (an auth error, say); `subtype` and `isError` override the result's fields.
+if (typeof spec.stderr === 'string') process.stderr.write(spec.stderr);
+process.stdout.write(`${JSON.stringify({ type: 'result', subtype: spec.subtype ?? 'success', is_error: spec.isError ?? false, total_cost_usd: typeof spec.cost === 'number' ? spec.cost : 0.01, num_turns: 1, result: 'done' })}\n`);
 process.exit(typeof spec.exit === 'number' ? spec.exit : 0);
