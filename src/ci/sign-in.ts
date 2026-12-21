@@ -36,5 +36,7 @@ export function commandsFingerprint(config: FactoryConfig): string {
   // With a network section the render fixes the limit's set-up, so its mode and lists (with the default registry) are
   // covered. Absent adds nothing, so an install without it keeps its fingerprint.
   if (config.network !== undefined) parts.push({ network: [config.network.mode, networkLists(config)] });
+  // With a clientCi section the render fixes the read job, so the checks and `reenter` are covered. Absent adds nothing.
+  if (config.clientCi !== undefined) parts.push({ clientCi: [config.clientCi.checks.map((c) => [c.workflow, c.job]), config.clientCi.reenter === true] });
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
