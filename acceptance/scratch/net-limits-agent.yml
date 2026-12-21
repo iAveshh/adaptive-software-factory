@@ -1,0 +1,280 @@
+# Scratch real-runner rows N14 to N19 (the agent's account and proxy). Trial repository only, never installed.
+# Sources the SHIPPED net shell (scratch-assets/net-prelude.sh = NET_FUNCTIONS of the factory branch) and the bundled CLI.
+# With real-assets/ as scratch-assets/. The paid job (n14) runs only when the file `row` says so.
+name: scratch-b
+on:
+  push:
+    branches: [scratch/driver]
+permissions: {}
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      row: ${{ steps.r.outputs.row }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - id: r
+        run: echo "row=$(tr -d ' \n' < row)" >> "$GITHUB_OUTPUT"
+  n14:
+    needs: pick
+    if: needs.pick.outputs.row == 'paid'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: Claude Code
+        run: sudo npm i -g @anthropic-ai/claude-code@2.1.354 > /dev/null 2>&1; claude --version
+      - name: set-up step (shipped net_setup, enforce, agent list)
+        run: |
+          # The factory's CLI of this branch stands where an install puts it (work tree only, never committed there).
+          cp scratch-assets/factory.mjs .factory/factory.mjs
+          cp factory.yaml "$RUNNER_TEMP/factory.yaml"
+          bash scratch-assets/fixture.sh
+        env:
+          FACTORY_NET_AGENT: api.anthropic.com github.com api.github.com
+      - name: N14 Claude Code as factory-agent through the agent proxy (paid)
+        run: |
+          set +e +o pipefail
+          source "$GITHUB_WORKSPACE/scratch-assets/common.sh"
+          tcli() { "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" "$@"; }
+          tcli evidence init --change FX-1 --tier low
+          # N17's last part: a project hook that leaves a mark in the account's home shows that the project settings are read.
+          jq '.hooks.SessionStart=[{"hooks":[{"type":"command","command":"id -un > \"$HOME/fx-settings-read\""}]}]' .claude/settings.json > "$RUNNER_TEMP/s.json" && cat "$RUNNER_TEMP/s.json" > .claude/settings.json
+          test -n "$ANTHROPIC_API_KEY" && echo "key present (not shown)" || echo "key MISSING"
+          net_agent_begin build; echo "N14 net_agent_begin exit $?; AGENT_CMD words ${#AGENT_CMD[@]}; tree owner $(stat -c %U package.json), .claude owner $(stat -c %U .claude)"
+          [ "${#AGENT_CMD[@]}" -gt 0 ] || exit 1
+          "${AGENT_CMD[@]}" setsid -w timeout -k 30 120 claude -p "Reply with the word ok" --model claude-haiku-5-5 --max-budget-usd 0.05 --output-format json > "$RUNNER_TEMP/claude.json" 2> "$RUNNER_TEMP/claude.err"
+          echo "N14 claude exit $?"
+          net_agent_end build; echo "N14 net_agent_end exit $?"
+          echo "N14 pgrep -u factory-agent: [$(pgrep -u factory-agent | tr '\n' ' ')]"
+          echo "N14 find . -user factory-agent: $(sudo -n find . -user factory-agent | wc -l) entries; tree owner $(stat -c %U package.json)"
+          jq -r '"N14 is_error=\(.is_error) subtype=\(.subtype) result=\(.result|tostring|.[0:100]) total_cost_usd=\(.total_cost_usd) models=\(.modelUsage|keys|join(","))"' "$RUNNER_TEMP/claude.json" 2>&1 | head -3
+          head -c 400 "$RUNNER_TEMP/claude.err" | sed -E 's/sk-ant-[A-Za-z0-9_-]+/KEY/g'; echo
+          echo "N17 mark left by the project SessionStart hook: [$(sudo -n cat "$RUNNER_TEMP/home-factory-agent/fx-settings-read" 2>&1)]"
+          echo "--- agent-proxy.log, counted"; cut -d' ' -f2- "$NETD/agent-proxy.log" | sort | uniq -c
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - name: N19 the report on the real log
+        run: |
+          set +e +o pipefail
+          source "$GITHUB_WORKSPACE/scratch-assets/common.sh"
+          tcli() { "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" "$@"; }
+          EV=factory-evidence/FX-1
+          echo "N19 dmesg FXNET lines as the runner's user: $(sudo -n dmesg | grep -c 'FXNET '); sudo -n dmesg exit $(sudo -n dmesg > /dev/null; echo $?); plain dmesg exit $(dmesg > /dev/null 2>&1; echo $?)"
+          echo "N19 marks before the report: agent-proxy.from=$(cat "$NETD/agent-proxy.from") kernel.from=$(cat "$NETD/kernel.from") log lines=$(wc -l < "$NETD/agent-proxy.log")"
+          echo "--- agent-proxy.log, whole"; cut -c1-200 "$NETD/agent-proxy.log"
+          echo "--- kernel lines, whole"; sudo -n dmesg | grep 'FXNET ' | cut -c1-260
+          net_report build agent agent-proxy; echo "N19 net_report exit $?"
+          echo "--- network.json"; cat "$EV/network.json"
+          echo "--- net line"; node .factory/factory.mjs net line --record "$EV/network.json" --mode enforce; echo "N19 net line exit $?"
+          echo "N19 self-check host in the record: $(grep -c selfcheck "$EV/network.json")"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  n15:
+    needs: pick
+    if: needs.pick.outputs.row == 'free'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: set-up step (shipped net_setup, enforce, agent list)
+        run: |
+          # The factory's CLI of this branch stands where an install puts it (work tree only, never committed there).
+          cp scratch-assets/factory.mjs .factory/factory.mjs
+          cp factory.yaml "$RUNNER_TEMP/factory.yaml"
+          bash scratch-assets/fixture.sh
+        env:
+          FACTORY_NET_AGENT: api.anthropic.com github.com api.github.com
+      - name: N15 the two accounts and the two ports
+        run: |
+          set +e +o pipefail
+          source "$GITHUB_WORKSPACE/scratch-assets/common.sh"
+          net_agent_begin build; echo "N15 net_agent_begin exit $?; AGENT_CMD words ${#AGENT_CMD[@]}"
+          k() { sudo -n dmesg | grep -c 'FXNET '; }
+          try() {
+            local label="$1" b a rc code; shift; b=$(k)
+            code=$("$@" -sS -o /dev/null -w '%{http_code}/%{http_connect}' 2> "$RUNNER_TEMP/err"); rc=$?
+            sleep 0.5; a=$(k)
+            echo "N15 $label: exit $rc http/connect $code; new kernel lines $((a-b)); $(head -c 200 "$RUNNER_TEMP/err" | tr '\n' ' ')"
+          }
+          A=(sudo -n -u factory-agent --); C=(sudo -n -u factory-code --)
+          try "1 agent to the code port 8899" "${A[@]}" curl -m 5 --proxy http://127.0.0.1:8899 https://api.github.com
+          try "2 agent direct, by name" "${A[@]}" curl -m 5 --noproxy '*' https://api.github.com
+          try "2b agent direct, by address (extra)" "${A[@]}" curl -m 5 --noproxy '*' https://1.1.1.1
+          try "3 agent port, host not listed" "${A[@]}" curl -m 5 --proxy http://127.0.0.1:8898 https://example.com
+          try "4 code account to the agent port 8898" "${C[@]}" curl -m 5 --proxy http://127.0.0.1:8898 https://api.github.com
+          try "control: agent port, listed host" "${A[@]}" curl -m 5 --proxy http://127.0.0.1:8898 https://api.github.com
+          try "control: runner's user direct" curl -m 5 https://api.github.com
+          echo "--- rules and counters"; sudo -n iptables -L FXNET_OUT -v -n
+          echo "--- kernel lines"; sudo -n dmesg | grep 'FXNET ' | cut -c1-260
+          echo "--- agent-proxy.log"; cat "$NETD/agent-proxy.log"; echo "--- proxy.log"; cat "$NETD/proxy.log"
+          net_agent_end build; echo "N15 net_agent_end exit $?"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  n16:
+    needs: pick
+    if: needs.pick.outputs.row == 'free'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: set-up step (shipped net_setup, enforce, agent list)
+        run: |
+          # The factory's CLI of this branch stands where an install puts it (work tree only, never committed there).
+          cp scratch-assets/factory.mjs .factory/factory.mjs
+          cp factory.yaml "$RUNNER_TEMP/factory.yaml"
+          bash scratch-assets/fixture.sh
+        env:
+          FACTORY_NET_AGENT: api.anthropic.com github.com api.github.com
+      - name: N16 git and gh as factory-agent
+        run: |
+          set +e +o pipefail
+          source "$GITHUB_WORKSPACE/scratch-assets/common.sh"
+          case "$GH_TOKEN" in ghs_*) echo "N16 the job token starts with ghs_ (so the pattern can find it)";; *) echo "N16 the job token does NOT start with ghs_";; esac
+          git config user.name scratch; git config user.email scratch@example.invalid
+          net_agent_begin build; echo "N16 net_agent_begin exit $?; branch $(sudo -n -u factory-agent git rev-parse --abbrev-ref HEAD)"
+          [ "${#AGENT_CMD[@]}" -gt 0 ] || exit 1
+          echo "N16 credential helper in the account's home:"; sudo -n cat "$RUNNER_TEMP/home-factory-agent/.gitconfig"
+          # While the commands run, root looks at every command line: by pattern, and for the token's own value (fed on stdin).
+          scan() {
+            local n=0 busy=0 hit=0 val=0
+            while [ ! -e "$RUNNER_TEMP/scan.stop" ]; do
+              n=$((n+1)); [ -z "$(pgrep -u factory-agent)" ] || busy=$((busy+1))
+              hit=$((hit+$(sudo -n sh -c "grep -al '[g]hs_\|[g]ithub_pat_' /proc/[0-9]*/cmdline 2> /dev/null" | wc -l)))
+              val=$((val+$(printf '%s' "$GH_TOKEN" | sudo -n sh -c 'grep -alFf - /proc/[0-9]*/cmdline 2> /dev/null' | wc -l)))
+            done
+            echo "scans=$n, with a process of the account alive=$busy, pattern hits=$hit, token value hits=$val" > "$RUNNER_TEMP/scan.out"
+          }
+          scan & SP=$!
+          "${AGENT_CMD[@]}" git ls-remote origin HEAD; echo "N16 ls-remote exit $?"
+          "${AGENT_CMD[@]}" git commit -q --allow-empty -m "scratch: N16 pushed by factory-agent"; echo "N16 commit exit $?"
+          "${AGENT_CMD[@]}" git push origin HEAD 2>&1; echo "N16 push exit ${PIPESTATUS[0]}"
+          "${AGENT_CMD[@]}" gh api rate_limit --jq '.resources.core.limit'; echo "N16 gh api rate_limit exit $?"
+          touch "$RUNNER_TEMP/scan.stop"; wait "$SP"; echo "N16 $(cat "$RUNNER_TEMP/scan.out")"
+          bash -c 'sleep 20; :' ghs_FAKECONTROL & sleep 1
+          echo "N16 control (a made-up ghs_ word on a command line): $(sudo -n sh -c "grep -al '[g]hs_\|[g]ithub_pat_' /proc/[0-9]*/cmdline 2> /dev/null" | wc -l) hit(s)"
+          net_agent_end build; echo "N16 net_agent_end exit $?"
+          echo "N16 local HEAD $(git rev-parse HEAD), remote $(git ls-remote origin refs/heads/scratch/driver)"
+          echo "--- agent-proxy.log, counted"; cut -d' ' -f2- "$NETD/agent-proxy.log" | sort | uniq -c
+        env:
+          GH_TOKEN: ${{ github.token }}
+  n17:
+    needs: pick
+    if: needs.pick.outputs.row == 'free'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: set-up step (shipped net_setup, enforce, agent list)
+        run: |
+          # The factory's CLI of this branch stands where an install puts it (work tree only, never committed there).
+          cp scratch-assets/factory.mjs .factory/factory.mjs
+          cp factory.yaml "$RUNNER_TEMP/factory.yaml"
+          bash scratch-assets/fixture.sh
+        env:
+          FACTORY_NET_AGENT: api.anthropic.com github.com api.github.com
+      - name: N17 the environment that reaches the agent
+        run: |
+          set +e +o pipefail
+          source "$GITHUB_WORKSPACE/scratch-assets/common.sh"
+          tcli() { "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" "$@"; }
+          tcli evidence init --change FX-1 --tier low
+          export FX_CANARY="c$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')" CLAUDE_CODE_DISABLE_CRON=1 BASH_ENV=/dev/null
+          printf '# Spec: Small check (KAN-1)\n\nTier: low\n\n' > "$RUNNER_TEMP/spec.md"
+          for h in Problem Goals Non-goals Design Alternatives "Acceptance criteria" "Risks and rollback" Assumptions "Open questions"; do printf '## %s\n\n1. A line of text for this part.\n\n' "$h" >> "$RUNNER_TEMP/spec.md"; done
+          names=",$(net_agent_names),"; echo "N17 names: $names"
+          for n in FX_CANARY CLAUDE_CODE_DISABLE_CRON GH_TOKEN GITHUB_ENV BASH_ENV PATH HOME; do case "$names" in *",$n,"*) echo "N17 $n listed";; *) echo "N17 $n not listed";; esac; done
+          echo "N17 set in this step: GITHUB_ENV=${GITHUB_ENV:+yes} BASH_ENV=${BASH_ENV:+yes}"
+          net_agent_begin build; echo "N17 net_agent_begin exit $?"
+          [ "${#AGENT_CMD[@]}" -gt 0 ] || exit 1
+          "${AGENT_CMD[@]}" sh -c 'test -n "$FX_CANARY"'; echo "N17 test -n FX_CANARY as the agent exit $?"
+          got=$("${AGENT_CMD[@]}" sh -c 'printf %s "$FX_CANARY" | sha256sum'); [ "$got" = "$(printf %s "$FX_CANARY" | sha256sum)" ] && echo "N17 canary value is the same" || echo "N17 canary value DIFFERS"
+          "${AGENT_CMD[@]}" sh -c 'echo "N17 as $(id -un): CLAUDE_CODE_DISABLE_CRON=$CLAUDE_CODE_DISABLE_CRON HOME=$HOME GITHUB_ENV=[$GITHUB_ENV] BASH_ENV=[$BASH_ENV]"'
+          "${AGENT_CMD[@]}" node .factory/factory.mjs evidence write --change FX-1 --name spec.md < "$RUNNER_TEMP/spec.md"; echo "N17 evidence write exit $?"
+          sudo -n stat -c 'N17 %n owner %U' factory-evidence/FX-1/spec.md
+          "${AGENT_CMD[@]}" sh -c 'wc -l < "$RUNNER_TEMP/factory.yaml"'; echo "N17 read of RUNNER_TEMP/factory.yaml as the agent exit $?"
+          stat -c 'N17 %A %U %n' "$RUNNER_TEMP" "$RUNNER_TEMP/factory.yaml"
+          "${AGENT_CMD[@]}" sh -c 'cat .claude/settings.json | wc -c'; echo "N17 .claude/settings.json as the agent"
+          net_agent_end build; echo "N17 net_agent_end exit $?"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  n18:
+    needs: pick
+    if: needs.pick.outputs.row == 'free'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22'
+      - name: set-up step (shipped net_setup, enforce, agent list)
+        run: |
+          # The factory's CLI of this branch stands where an install puts it (work tree only, never committed there).
+          cp scratch-assets/factory.mjs .factory/factory.mjs
+          cp factory.yaml "$RUNNER_TEMP/factory.yaml"
+          bash scratch-assets/fixture.sh
+        env:
+          FACTORY_NET_AGENT: api.anthropic.com github.com api.github.com
+      - name: install tree
+        run: |
+          set +e +o pipefail
+          source "$GITHUB_WORKSPACE/scratch-assets/common.sh"
+          npx --yes pnpm@10 install --frozen-lockfile > /dev/null 2>&1; echo "pnpm exit $?"
+          echo "N18 entries in tree: $(find "$WORKTREE" | wc -l)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: N18 exit codes, the sleeper, the time
+        run: |
+          set +e +o pipefail
+          source "$GITHUB_WORKSPACE/scratch-assets/common.sh"
+          net_agent_begin build; echo "N18 net_agent_begin exit $?"
+          [ "${#AGENT_CMD[@]}" -gt 0 ] || exit 1
+          "${AGENT_CMD[@]}" setsid -w timeout -k 5 3 sh -c 'exit 7'; echo "N18 'exit 7' returned $?"
+          S=$(date +%s); "${AGENT_CMD[@]}" setsid -w timeout -k 5 3 sleep 60; echo "N18 'sleep 60' under timeout 3 returned $? after $(( $(date +%s)-S ))s"
+          "${AGENT_CMD[@]}" setsid -w sleep 600 & sleep 1
+          echo "N18 sleeper before the end: [$(pgrep -a -u factory-agent | tr '\n' ';')]; tree owner $(stat -c %U package.json)"
+          net_agent_end build; echo "N18 net_agent_end exit $?"
+          echo "N18 after the end: pgrep [$(pgrep -u factory-agent | tr '\n' ' ')], sleep processes [$(pgrep -a sleep | tr '\n' ';')], tree owner $(stat -c %U package.json), entries still the agent's $(sudo -n find . -user factory-agent | wc -l)"
+          echo "=== timed"
+          time net_agent_begin build; echo "N18 timed begin done, AGENT_CMD words ${#AGENT_CMD[@]}"
+          time net_agent_end build; echo "N18 timed end done, entries still the agent's $(sudo -n find . -user factory-agent | wc -l)"
+        env:
+          GH_TOKEN: ${{ github.token }}
