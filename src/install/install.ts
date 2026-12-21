@@ -10,6 +10,7 @@ import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
+import { githubSuggestions, githubWarnings, readGithubFiles, type Suggestion } from './github-files.js';
 import { loadProfile, type Profile } from '../env/profile.js';
 import { NAME_RE } from '../env/names.js';
 import { imageEntryKey, resolveEnvironments, type ResolvedEnv } from '../env/resolve.js';
@@ -87,6 +88,8 @@ export interface InstallResult {
   warnings: string[];
   /** What the person does next (the secret to set); printed by the CLI. */
   next: string[];
+  /** Settings the project's own files suggest; printed by the CLI, never written into factory.yaml. */
+  suggestions: Suggestion[];
 }
 
 /** Sign-in scaffolded when `--auth` is not given. */
@@ -510,6 +513,16 @@ ${tp}
 `;
 }
 
+/** The files git tracks in `root`; none when git fails. */
+function trackedFiles(root: string): string[] {
+  try {
+    return execFileSync('git', ['-C', root, 'ls-files', '-z'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000, maxBuffer: 256 << 20 })
+      .toString().split('\0').filter((f) => f !== '');
+  } catch {
+    return [];
+  }
+}
+
 /** The remote's default branch as git knows it locally, else as the remote says; undefined when neither does. */
 function detectDefaultBranch(target: string): string | undefined {
   const git = (args: string[]): string => {
@@ -567,7 +580,7 @@ function ticketForm(jiraKey: string | undefined): string {
 
 export function installFactory(opts: InstallOptions): InstallResult {
   const now = opts.now ?? new Date();
-  const result: InstallResult = { written: [], unchanged: [], skipped: [], warnings: [], next: [] };
+  const result: InstallResult = { written: [], unchanged: [], skipped: [], warnings: [], next: [], suggestions: [] };
   const found = opts.defaultBranch ?? detectDefaultBranch(opts.target);
   const branch = found ?? 'main';
   if (opts.client.length < 1 || opts.client.length > 100 || !opts.client.trim() || /[\x00-\x1f\x7f]/.test(opts.client)) {
@@ -726,6 +739,11 @@ export function installFactory(opts: InstallOptions): InstallResult {
     }
   }
   const prevFiles = isObj(prev.files) ? (prev.files as Record<string, string>) : {};
+
+  // The project's own .github files, read before anything is written (the first issue form is the install's own).
+  const github = readGithubFiles(root);
+  result.warnings.push(...githubWarnings(github, config));
+  result.suggestions = githubSuggestions(github, config, trackedFiles(root));
 
   // 3. adapter files: for every harness in agents and localHarnesses (the --harness one first). A path two harnesses
   // share (AGENTS.md) is written once, from the first.
