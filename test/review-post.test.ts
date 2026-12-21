@@ -447,7 +447,7 @@ describe('readDecisionAnswers', () => {
     const gh = new FakePr();
     const rec = record({ findings: [decision] });
     const fake = gh.addRoot('bob', 'src/a.ts', 11, '**◆ DECISION NEEDED** · Which API?\n\nx\n\n<!-- factory:finding d1 -->');
-    gh.reply(fake, 'alice', 'use v2');
+    gh.reply(fake, 'alice', '/decide use v2');
     expect(await answers(gh, 7, rec)).toEqual({});
   });
 });
@@ -502,7 +502,7 @@ describe('a finding that becomes a decision, or a decision raised to high, gets 
     const m = f({ id: 'm1', severity: 'medium', title: 'SQL built by string concat', body: 'injection in query()' });
     await post(gh, 7, record({ findings: [m] }), {});
     const old = roots(gh)[0]!;
-    gh.reply(old, 'alice', 'looking into it', '2026-12-16T11:00:00Z');
+    gh.reply(old, 'alice', '/decide looking into it', '2026-12-16T11:00:00Z');
     const d: Finding = { ...m, severity: 'decision', body: 'Is it fine to leave this as is? (yes/no)' };
     const r2 = await post(gh, 7, record({ round: 2, findings: [d] }), {});
     expect(r2.answers).toEqual({});
@@ -568,7 +568,7 @@ describe('a finding that becomes a decision, or a decision raised to high, gets 
     const m = f({ id: 'm1', severity: 'medium', title: 'Retry policy', line: undefined });
     const root = gh.addRoot(BOT, 'src/a.ts', 11, '**MEDIUM** · Retry policy\n\nthe body\n\n<!-- factory:finding m1 -->');
     gh.log.comment(root.id, root.body);
-    gh.reply(root, 'alice', 'noted');
+    gh.reply(root, 'alice', '/decide noted');
     const r = await post(gh, 7, record({ findings: [], bodyOnly: [{ ...m, severity: 'decision', body: '3 or 5?' }] }), {});
     expect(r.answers).toEqual({});
     expect(gh.fileComments).toHaveLength(1);
@@ -580,7 +580,7 @@ describe('a finding that becomes a decision, or a decision raised to high, gets 
     const d = f({ id: 'd1', severity: 'decision', title: 'Store the IP address?', body: 'yes or no?' });
     await post(gh, 7, record({ findings: [d] }), {});
     const old = roots(gh)[0]!;
-    gh.reply(old, 'alice', 'yes');
+    gh.reply(old, 'alice', '/decide yes');
     const high: Finding = { ...d, severity: 'high', body: 'Storing it breaks the privacy rule.' };
     const r = await post(gh, 7, record({ round: 2, findings: [high] }), {});
     expect(r.answers).toEqual({});
@@ -689,7 +689,7 @@ describe('only the factory\'s own posts count (recorded ids, unedited bodies)', 
     // Before the factory's own post: no answer (the builder's earlier copy does not anchor one).
     expect(await answers(gh, 7, rec)).toEqual({});
     const thread = gh.addRoot(BOT, 'src/a.ts', 11, '**◆ DECISION NEEDED** · Which API?\n\nx\n\n<!-- factory:finding d2 -->');
-    gh.reply(thread, 'alice', 'v2');
+    gh.reply(thread, 'alice', '/decide v2');
     const rec2 = record({ findings: [f({ id: 'd2', severity: 'decision', title: 'Which API?', body: 'x' })] });
     expect(await answers(gh, 7, rec2)).toEqual({});
   });

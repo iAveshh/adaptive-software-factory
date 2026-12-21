@@ -9,7 +9,7 @@
  * against LOGIN_RE), commit ids and fixed sentences. Authority is a permission lookup (write, maintain, admin), never
  * the author association alone (M4).
  */
-import { approverCheck, isBotLogin, WORKFLOW_BOT, type IssueComment, type ReviewComment, type ReviewThread } from './client.js';
+import { approverCheck, isBotLogin, unedited, WORKFLOW_BOT, type IssueComment, type ReviewComment, type ReviewThread } from './client.js';
 import { LOGIN_RE } from './ticket.js';
 import type { RunFacts, Stage } from '../gates/gates.js';
 
@@ -117,7 +117,7 @@ export async function newestCommand(comments: IssueComment[], isPerson: IsPerson
       if (seen.size >= COMMAND_LOOKUPS) continue;
       seen.add(key);
     }
-    if (await isPerson(c.login)) return { id: c.id, login: c.login, at: c.at, kind: p.kind, text: p.text, edited: c.updatedAt === undefined || c.updatedAt !== c.at };
+    if (await isPerson(c.login)) return { id: c.id, login: c.login, at: c.at, kind: p.kind, text: p.text, edited: !unedited(c) };
   }
   return null;
 }

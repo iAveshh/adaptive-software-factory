@@ -124,6 +124,10 @@ function client(o: { comments?: IssueComment[]; issueComments?: IssueComment[]; 
 
 describe('pendingCommand (M6)', () => {
   const ctx = { pr: 7, issue: 1, changeId: 'issue-1', log: '' };
+  it('a command whose updated_at is the same instant as its created_at in another spelling is not edited', async () => {
+    const person = async () => true;
+    expect((await newestCommand([ic(1, 'alice', '/factory fix x', '2026-12-17T10:00:00Z', { updatedAt: '2026-12-17T10:00:00.000Z' })], person))?.edited).toBe(false);
+  });
   it('an edited revise or fix is refused once and claimed; update and an unedited command are not', async () => {
     for (const kind of ['revise', 'fix'] as const) {
       const edited = ic(14, 'alice', `/factory ${kind} do it my way`, '2026-12-17T10:00:00Z', { updatedAt: '2026-12-17T10:05:00Z' });

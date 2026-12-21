@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { sliceSafe, unmention } from '../cli/pr-body.js';
-import { APPROVER_ROLES, isBotLogin, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
+import { APPROVER_ROLES, isBotLogin, unedited, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
 import { CHANGED_FILES_ID } from './factory-findings.js';
@@ -467,13 +467,6 @@ export function decideAnswer(body: string, id: string): string | null {
   return body.slice(prefix.length).trim();
 }
 
-/** A REST updated_at that equals created_at: the comment was never edited (issue comments, spec B4). */
-export function unedited(c: { at: string; updatedAt?: string }): boolean {
-  if (c.updatedAt === undefined) return false;
-  const a = Date.parse(c.at);
-  return !Number.isNaN(a) && Date.parse(c.updatedAt) === a;
-}
-
 /**
  * Whether a review comment is unedited. A reply sent through a pending review gets an `updated_at` equal to the
  * submit time of its review (seen on the trial repository), so a review comment also counts as unedited when its
@@ -488,6 +481,8 @@ export function reviewCommentUnedited(c: { at: string; updatedAt?: string; revie
   const t = Date.parse(sub);
   return !Number.isNaN(t) && Date.parse(c.updatedAt) === t;
 }
+
+export { unedited };
 
 export const DECIDE_HELP = 'To answer a decision of the AI reviewer, a person with write access writes `/decide <id> <answer>` as a new comment on the pull request, or `/decide <answer>` as a reply in the decision\'s thread. An edited comment is not accepted.';
 export const DECIDE_NOTES_MAX = 20;

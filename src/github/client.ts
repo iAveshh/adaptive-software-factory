@@ -812,3 +812,10 @@ export function reviewApproved(reviews: Review[], reviewers: string[], currentCo
   const states = [...last.values()];
   return states.includes('APPROVED') && !states.includes('CHANGES_REQUESTED');
 }
+
+/** A REST updated_at that equals created_at: the comment was never edited (issue comments, spec B4). */
+export function unedited(c: { at: string; updatedAt?: string }): boolean {
+  if (c.updatedAt === undefined) return false;
+  const a = Date.parse(c.at);
+  return !Number.isNaN(a) && Date.parse(c.updatedAt) === a;
+}
