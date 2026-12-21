@@ -115,30 +115,36 @@ export function openForAgent(dir: string): void {
 /** A folder the account can pass through but not list (the temp root that holds the case folders). */
 export const passThrough = (dir: string): void => chmodSync(dir, 0o711);
 
-export interface ProbeResult { ok: boolean; uid: number | null; readable: string[]; checked: string[]; problem?: string }
+export interface ProbeResult { ok: boolean; uid: number | null; readable: string[]; /** (M-C) tools, or folders above them, the account can write */ writable: string[]; checked: string[]; /** (M-C) the tools whose writability was tried */ tools: string[]; problem?: string }
 
 /**
  * Proves, as the account, that the runner's private paths cannot be read. For each path: a folder is listed and its first
  * file read; a file is read. Any success is named. The control is a file the account must be able to read (the probe
  * would otherwise "pass" by failing to run at all), and the account's uid must differ from the runner's.
+ * (M-C) With `tools` (the agent's node and the real claude; this process's own node is added) it also tries to WRITE each
+ * tool and every folder above it, links resolved: the runner executes its node with the credential in its environment and
+ * the agent runs node and claude, so a tool the account can replace hands it the credential. Any writable one refuses the pass.
  */
-export function runProbe(a: AgentAccount, o: { binDir: string; paths: string[]; control: string }): ProbeResult {
+export function runProbe(a: AgentAccount, o: { binDir: string; paths: string[]; control: string; tools?: string[] }): ProbeResult {
   const script = join(o.binDir, 'probe-agent.mjs');
   copyFileSync(PROBE_SCRIPT, script);
   openForAgent(o.binDir);
   const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin', HOME: o.binDir };
-  const r = agentSpawn(a, process.execPath, [script, JSON.stringify({ paths: o.paths, control: o.control })], { cwd: o.binDir, env, encoding: 'utf8', timeout: 60_000 });
+  const tools = o.tools === undefined ? [] : [...new Set([process.execPath, ...o.tools])];
+  const r = agentSpawn(a, process.execPath, [script, JSON.stringify({ paths: o.paths, control: o.control, tools })], { cwd: o.binDir, env, encoding: 'utf8', timeout: 60_000 });
   const out = String(r.stdout ?? '');
-  let parsed: { uid?: number; readable?: string[]; controlOk?: boolean } = {};
+  let parsed: { uid?: number; readable?: string[]; writable?: string[]; controlOk?: boolean } = {};
   try {
     parsed = JSON.parse(out.trim().split('\n').pop() ?? '') as typeof parsed;
   } catch {
-    return { ok: false, uid: null, readable: [], checked: o.paths, problem: `the probe did not run as ${a.name}: ${String(r.stderr ?? '').trim().split('\n').pop() ?? 'no output'}` };
+    return { ok: false, uid: null, readable: [], writable: [], tools, checked: o.paths, problem: `the probe did not run as ${a.name}: ${String(r.stderr ?? '').trim().split('\n').pop() ?? 'no output'}` };
   }
   const readable = parsed.readable ?? [];
-  if (parsed.controlOk !== true) return { ok: false, uid: parsed.uid ?? null, readable, checked: o.paths, problem: `${a.name} cannot read its own bin folder ${o.control}, so the probe proves nothing` };
-  if (parsed.uid === process.getuid?.()) return { ok: false, uid: parsed.uid ?? null, readable, checked: o.paths, problem: 'the probe ran as the runner\'s own account' };
-  return { ok: readable.length === 0, uid: parsed.uid ?? null, readable, checked: o.paths, ...(readable.length > 0 ? { problem: `${a.name} can read ${readable.join(', ')}` } : {}) };
+  const writable = parsed.writable ?? [];
+  if (parsed.controlOk !== true) return { ok: false, uid: parsed.uid ?? null, readable, writable, tools, checked: o.paths, problem: `${a.name} cannot read its own bin folder ${o.control}, so the probe proves nothing` };
+  if (parsed.uid === process.getuid?.()) return { ok: false, uid: parsed.uid ?? null, readable, writable, tools, checked: o.paths, problem: 'the probe ran as the runner\'s own account' };
+  const problems = [...(readable.length > 0 ? [`${a.name} can read ${readable.join(', ')}`] : []), ...(writable.length > 0 ? [`${a.name} can write ${writable.join(', ')}, which a tool the runner or the agent executes (${tools.join(', ')}) stands in or under: it could be replaced and would then run with the credential`] : [])];
+  return { ok: problems.length === 0, uid: parsed.uid ?? null, readable, writable, tools, checked: o.paths, ...(problems.length > 0 ? { problem: problems.join('; ') } : {}) };
 }
 
 /**
@@ -169,7 +175,7 @@ export const SAME_USER_NOTE = 'WARNING: keys were readable by the agent\'s accou
 /** The note a pass carries: the isolation proof, or the same-user warning. */
 export function isolationText(o: { account: AgentAccount | null; probe: ProbeResult | null }): string {
   if (o.account === null || o.probe === null) return `${SAME_USER_NOTE}\n`;
-  return `The agent ran as the account ${o.account.name} (uid ${o.probe.uid}, started by ${o.account.mode === 'root' ? 'uid/gid' : 'sudo'}).\nBefore the first run that account was probed and could read none of these paths:\n${o.probe.checked.map((p) => `- ${p}`).join('\n')}\n`;
+  return `The agent ran as the account ${o.account.name} (uid ${o.probe.uid}, started by ${o.account.mode === 'root' ? 'uid/gid' : 'sudo'}).\nBefore the first run that account was probed and could read none of these paths:\n${o.probe.checked.map((p) => `- ${p}`).join('\n')}\n${o.probe.tools.length === 0 ? '' : `It could write none of these tools, nor any folder above them:\n${o.probe.tools.map((p) => `- ${p}`).join('\n')}\n`}`;
 }
 
 /** Puts a warning field first in a JSON file's text. */

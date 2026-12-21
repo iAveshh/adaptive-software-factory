@@ -16,6 +16,9 @@
 //                             checkout (root, .git, docs, test) or the results folder
 //   REVIEW_BENCH_AGENT_USER_DEDICATED=1  that account is the bench's alone: every process of it is killed after each run (a paid
 //                             pass with an account needs this switch)
+//   REVIEW_BENCH_NODE         optional: the node binary the agent runs (its PATH folder, the wrapper's and run-group's `node`); ci.sh
+//                             gives a copy in a folder no other account can write. The probe refuses a pass when the agent's account
+//                             can write that node, this process's node, the real claude or a folder above any of them
 //   REVIEW_BENCH_SAME_USER_OK=1  a paid pass without that account (every result then says the keys were readable)
 //   REVIEW_BENCH_PROBE_ONLY=1 only the isolation probe and the guard checks (`npm run bench:review:probe`); nothing is run
 import { execFileSync } from 'node:child_process';
@@ -29,7 +32,7 @@ import { copiedWrapperLauncher } from '../budget.js';
 import { safeName } from '../grade.js';
 import { runPass } from '../pass.js';
 import { cellsNeedModel, nearMisses, passBound, passEnd, reviewSummary, reviewTrialJson, summaryMarkdown, trialFileText, type ReviewTrialJson } from './record.js';
-import { checkRealClaude, dryCheck, establishIsolation, reviewBinFor } from './guard.js';
+import { checkRealClaude, dryCheck, establishIsolation, nodeFor, reviewBinFor } from './guard.js';
 import { flagJsonText, ISOLATION_FILE, isolationText, openForAgent, probePaths, SAME_USER_NOTE } from './isolation.js';
 import { keepResult, neutralRoot, refuseOutInTemp, removeTrustedHome, runCase, type Cell } from './run-case.js';
 import { loadSet, SET_DIR } from './set.js';
@@ -102,6 +105,9 @@ describe('review bench pass', () => {
     cellsNeedModel(cells, agent);
     const factoryCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
+    // (M-C) The node the agent runs, and the tools the probe tries to write: it, this process's node and the real claude.
+    const nodeBin = nodeFor(process.env, null);
+    const tools = [nodeBin, ...(agent.kind === 'real' ? [agent.bin] : [])];
     // The agent's folder (outside this checkout) holds the file `claude`: the fake, or the budget wrapper.
     const agentDir = mkdtempSync(join(tmpdir(), 'agent-'));
     const markDir = mkdtempSync(join(tmpdir(), 'mark-'));
@@ -114,11 +120,11 @@ describe('review bench pass', () => {
       copyFileSync(given, fakeFile);
       const f = join(agentDir, 'claude');
       copyFileSync(FAKE, join(agentDir, 'fake-claude.mjs'));
-      writeFileSync(f, `#!/bin/sh\nexec "${process.execPath}" "${join(agentDir, 'fake-claude.mjs')}" "$@"\n`);
+      writeFileSync(f, `#!/bin/sh\nexec "${nodeBin}" "${join(agentDir, 'fake-claude.mjs')}" "$@"\n`);
       chmodSync(f, 0o755);
       agentEnv = () => ({ FAKE_REVIEW: fakeFile, BENCH_CEILING_MARK: mark });
     } else {
-      copiedWrapperLauncher(agentDir); // a copy of the wrapper: no path into this checkout in any file the agent can read
+      copiedWrapperLauncher(agentDir, nodeBin); // a copy of the wrapper: no path into this checkout in any file the agent can read
       // The credential is passed on by its name from this environment: never read from a file, printed or logged.
       const credential: NodeJS.ProcessEnv = { [agent.credential]: process.env[agent.credential] };
       agentEnv = (shareUsd) => ({ ...credential, BENCH_REAL_CLAUDE: agent.bin, BENCH_SHARE_USD: shareUsd.toFixed(2), BENCH_CEILING_MARK: mark });
@@ -133,7 +139,7 @@ describe('review bench pass', () => {
     // (H4, M5) The agent's account, and the proof that it cannot read the keys, the fixtures, the cases, the checkout, the marks or the results.
     let iso: ReturnType<typeof establishIsolation>;
     try {
-      iso = establishIsolation(process.env, agent, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, out], CHECKOUT), control: join(agentDir, 'probe-agent.mjs') });
+      iso = establishIsolation(process.env, agent, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, out], CHECKOUT), control: join(agentDir, 'probe-agent.mjs'), tools });
     } finally {
       rmSync(sentinel, { force: true });
     }
@@ -147,6 +153,7 @@ describe('review bench pass', () => {
       writeOut(join(cellDir, `${t.case}-${t.trial}.json`), flag0(trialFileText(t)));
     };
     if (agent.kind === 'real') agent.bin = checkRealClaude(agent.bin, iso.account); // (L4)
+    nodeFor(process.env, iso.account); // (M-C) the agent's account can run it
     if (iso.account !== null) openForAgent(agentDir);
     const isolationNote = iso.sameUser ? SAME_USER_NOTE : null;
     if (isolationNote !== null) process.stderr.write(`review bench: ${isolationNote}\n`);
@@ -177,7 +184,7 @@ describe('review bench pass', () => {
             rmSync(mark, { force: true });
             const root = neutralRoot();
             try {
-              const run = runCase({ c, appDir: set.appDir, cell, root, cli: bundle, agentDir, env: agentEnv(shareUsd), agentUser: iso.account, agentUserDedicated: iso.dedicated });
+              const run = runCase({ c, appDir: set.appDir, cell, root, cli: bundle, agentDir, nodeBin, env: agentEnv(shareUsd), agentUser: iso.account, agentUserDedicated: iso.dedicated });
               const t = reviewTrialJson({ c, trial, cell, setVersion: set.version, setSha256: set.sha256, factoryCommit, run, canaries: set.canaries, notes: set.cases.flatMap((x) => (x.key ? [x.key.note] : [])) });
               done.push(t);
               if (incremental) writeTrial(cell, t);
@@ -229,7 +236,7 @@ function probeOnly(): void {
       refuseOutInTemp(out);
       mkdirSync(out, { recursive: true, mode: 0o700 });
     }
-    const lines = dryCheck(process.env, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, ...(out === null ? [] : [out])], CHECKOUT), control: join(agentDir, 'probe-agent.mjs') });
+    const lines = dryCheck(process.env, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, ...(out === null ? [] : [out])], CHECKOUT), control: join(agentDir, 'probe-agent.mjs'), tools: [nodeFor(process.env, null)] });
     process.stdout.write(`${lines.join('\n')}\n`);
     if (lines.some((l) => l.includes('FAILED'))) throw new Error('review bench: the isolation probe failed');
   } finally {

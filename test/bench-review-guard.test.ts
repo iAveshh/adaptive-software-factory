@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { checkRealClaude, dryCheck, establishIsolation, reviewBinFor } from './bench/review/guard.js';
+import { checkRealClaude, dryCheck, establishIsolation, nodeFor, reviewBinFor } from './bench/review/guard.js';
 import { agentAccount, agentSpawn, flagJsonText, handOver, isolationText, openForAgent, probePaths, runProbe, SAME_USER_NOTE, takeBack } from './bench/review/isolation.js';
 import { reviewBinFor as reviewBinForViaRecord } from './bench/review/record.js';
-import { keepResult, scrubRepo, trustedEnv } from './bench/review/run-case.js';
+import { agentPath, keepResult, scrubRepo, trustedEnv } from './bench/review/run-case.js';
 
 const TEST_USER = process.env['REVIEW_BENCH_TEST_AGENT_USER'] ?? 'ubuntu';
 const accountThere = spawnSync('getent', ['passwd', TEST_USER]).status === 0;
@@ -139,6 +139,67 @@ describe('the probe and the account (H4)', () => {
     chmodSync(join(half, 'keys'), 0o711);
     expect(runProbe(acct, { binDir: bin, paths: [join(half, 'keys')], control }).readable.join(' ')).toContain('c01.json');
   });
+  rootIt('(M-C) the probe tries to write the tools: node, the real claude and every folder above them; a writable parent (or file, or link target) refuses the pass and names the path; /tmp itself (sticky) does not count', () => {
+    const acct = agentAccount(TEST_USER);
+    const bin = binDir();
+    const control = join(bin, 'probe-agent.mjs');
+    const base = tmp();
+    chmodSync(base, 0o755);
+    const mk = (rel: string): string => { const p = join(base, rel); mkdirSync(p, { recursive: true }); chmodSync(p, 0o755); return p; };
+    const tool = (dir: string, name: string): string => { const f = join(dir, name); writeFileSync(f, '#!/bin/sh\n', { mode: 0o755 }); return f; };
+    const set = fakeSet(false);
+    const paths = probePaths(set, []);
+    // Closed: root-owned, 755 all the way up (the sticky /tmp above does not let the account replace what root owns).
+    const nodeDir = mk('safe/node');
+    const node = tool(nodeDir, 'node');
+    const cli = tool(mk('safe/lib'), 'claude');
+    const ok = runProbe(acct, { binDir: bin, paths, control, tools: [node, cli] });
+    expect(ok, JSON.stringify(ok)).toMatchObject({ ok: true, writable: [] });
+    expect(ok.tools).toEqual(expect.arrayContaining([process.execPath, node, cli]));
+    // A writable parent of the node.
+    chmodSync(nodeDir, 0o777);
+    const bad = runProbe(acct, { binDir: bin, paths, control, tools: [node, cli] });
+    expect(bad.ok).toBe(false);
+    expect(bad.writable).toEqual([nodeDir]);
+    expect(bad.problem).toContain(`can write ${nodeDir}`);
+    chmodSync(nodeDir, 0o755);
+    // The tool file itself writable.
+    chmodSync(cli, 0o666);
+    expect(runProbe(acct, { binDir: bin, paths, control, tools: [node, cli] }).writable).toEqual([cli]);
+    chmodSync(cli, 0o755);
+    // A link: the target's folder counts (the link path is resolved), and so does the folder the link is in.
+    const elsewhere = mk('elsewhere');
+    const target = tool(elsewhere, 'claude-real');
+    const linkDir = mk('links');
+    symlinkSync(target, join(linkDir, 'claude'));
+    expect(runProbe(acct, { binDir: bin, paths, control, tools: [join(linkDir, 'claude')] }).ok).toBe(true);
+    chmodSync(elsewhere, 0o777);
+    expect(runProbe(acct, { binDir: bin, paths, control, tools: [join(linkDir, 'claude')] }).writable).toEqual([elsewhere]);
+    chmodSync(elsewhere, 0o755);
+    chmodSync(linkDir, 0o777);
+    expect(runProbe(acct, { binDir: bin, paths, control, tools: [join(linkDir, 'claude')] }).writable).toEqual([linkDir]);
+    chmodSync(linkDir, 0o755);
+    // A folder many levels up.
+    chmodSync(base, 0o777);
+    expect(runProbe(acct, { binDir: bin, paths, control, tools: [node] }).writable).toEqual([base]);
+    chmodSync(base, 0o755);
+    // Without `tools` nothing is tried (the older callers).
+    expect(runProbe(acct, { binDir: bin, paths, control }).tools).toEqual([]);
+    // The refusal of a pass: before any run, naming the path; the dry check says the same.
+    chmodSync(nodeDir, 0o777);
+    expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER, BENCH_STUB: '1' }, { kind: 'stub' }, { binDir: bin, paths, control, tools: [node] })).toThrow(new RegExp(`no run started.*can write ${nodeDir.replace(/[/.]/g, '.')}`));
+    const dry = dryCheck({ REVIEW_BENCH_AGENT_USER: TEST_USER, REVIEW_BENCH_AGENT_USER_DEDICATED: '1' }, { binDir: bin, paths, control, tools: [node] }).join('\n');
+    expect(dry).toMatch(new RegExp(`FAILED: .*can write ${nodeDir.replace(/[/.]/g, '.')}`));
+  });
+  it('(M-C) REVIEW_BENCH_NODE: not set is this process\'s node; a relative path, a missing file or a folder is refused', () => {
+    expect(nodeFor({})).toBe(process.execPath);
+    expect(nodeFor({ REVIEW_BENCH_NODE: process.execPath })).toBe(process.execPath);
+    expect(() => nodeFor({ REVIEW_BENCH_NODE: 'node' })).toThrow(/absolute/);
+    expect(() => nodeFor({ REVIEW_BENCH_NODE: '/nonexistent/node' })).toThrow(/does not exist/);
+    expect(() => nodeFor({ REVIEW_BENCH_NODE: tmp() })).toThrow(/not a regular file/);
+    expect(agentPath('/var/agent', '/opt/tools/node/node').split(':').slice(0, 2)).toEqual(['/var/agent', '/opt/tools/node']);
+  });
+
   it('(M5) the probe also tries the checkout root, .git, docs and test, then the set', () => {
     const set = fakeSet(false);
     const checkout = join(set, '..');

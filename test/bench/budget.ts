@@ -54,11 +54,11 @@ export function wrapperLauncher(dir: string): string {
  * Like `wrapperLauncher`, but the wrapper is copied into `dir` and the launcher names the copy: no file the agent can read
  * holds a path into this checkout (review bench, L4). The caller sets BENCH_SHARE_USD and BENCH_REAL_CLAUDE.
  */
-export function copiedWrapperLauncher(dir: string): string {
+export function copiedWrapperLauncher(dir: string, node: string = process.execPath): string {
   const copy = join(dir, 'claude-wrapper.mjs');
   copyFileSync(WRAPPER, copy);
   const f = join(dir, 'claude');
-  writeFileSync(f, `#!/bin/sh\nexec "${process.execPath}" "${copy}" "$@"\n`);
+  writeFileSync(f, `#!/bin/sh\nexec "${node}" "${copy}" "$@"\n`);
   chmodSync(f, 0o755);
   return f;
 }

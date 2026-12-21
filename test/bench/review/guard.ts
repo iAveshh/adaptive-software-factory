@@ -60,6 +60,35 @@ export function checkRealClaude(bin: string, account: AgentAccount | null = null
   return real;
 }
 
+/**
+ * (M-C) REVIEW_BENCH_NODE: the node binary the agent runs (its PATH folder, the wrapper's and the run-group's `node`). Not set: the
+ * runner's own. An existing regular executable file with an absolute path, which the agent's account can execute too.
+ * The folder holds only `node` when ci.sh made it: the real claude is not on the agent's PATH (L-1: it can still be called by its
+ * absolute path, which the 20-minute kill, the kill of the account's processes and the credential's own spend limit bound).
+ */
+export function nodeFor(env: Record<string, string | undefined>, account: AgentAccount | null = null): string {
+  const given = env['REVIEW_BENCH_NODE'] ?? '';
+  if (given === '') return process.execPath;
+  if (!isAbsolute(given)) throw new Error('review bench: REVIEW_BENCH_NODE must be an absolute path');
+  let real: string;
+  try {
+    real = realpathSync(given);
+  } catch {
+    throw new Error(`review bench: REVIEW_BENCH_NODE ${given} does not exist`);
+  }
+  if (!statSync(real).isFile()) throw new Error(`review bench: REVIEW_BENCH_NODE ${given} is not a regular file`);
+  try {
+    accessSync(real, constants.X_OK);
+  } catch {
+    throw new Error(`review bench: REVIEW_BENCH_NODE ${real} is not executable`);
+  }
+  if (account !== null) {
+    const r = agentSpawn(account, '/usr/bin/test', ['-f', real, '-a', '-x', real], { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`review bench: the agent account ${account.name} cannot execute REVIEW_BENCH_NODE ${real}`);
+  }
+  return given; // the path as given: its folder is the agent's PATH entry; the probe resolves links itself
+}
+
 export interface Isolation { account: AgentAccount | null; probe: ProbeResult | null; sameUser: boolean; /** (M4) the account is the bench's alone: its processes are killed after each run */ dedicated: boolean }
 
 /**
@@ -67,7 +96,7 @@ export interface Isolation { account: AgentAccount | null; probe: ProbeResult | 
  * reads any of the paths refuses the pass (in every mode). Not set: a paid pass is refused unless REVIEW_BENCH_SAME_USER_OK=1;
  * a stub pass runs as before. `bin` is the result of reviewBinFor.
  */
-export function establishIsolation(env: Record<string, string | undefined>, bin: ReviewBin, o: { binDir: string; paths: string[]; control: string }): Isolation {
+export function establishIsolation(env: Record<string, string | undefined>, bin: ReviewBin, o: { binDir: string; paths: string[]; control: string; tools?: string[] }): Isolation {
   const user = env['REVIEW_BENCH_AGENT_USER'] ?? '';
   if (user === '') {
     if (bin.kind === 'real' && env['REVIEW_BENCH_SAME_USER_OK'] !== '1') {
@@ -88,7 +117,7 @@ export function establishIsolation(env: Record<string, string | undefined>, bin:
 }
 
 /** What `bench:review:probe` runs: the real claude check when one is named, and the isolation probe. No pass, no model, no cost. */
-export function dryCheck(env: Record<string, string | undefined>, o: { binDir: string; paths: string[]; control: string }): string[] {
+export function dryCheck(env: Record<string, string | undefined>, o: { binDir: string; paths: string[]; control: string; tools?: string[] }): string[] {
   const lines: string[] = [];
   const user = env['REVIEW_BENCH_AGENT_USER'] ?? '';
   const account = user === '' ? null : agentAccount(user);
@@ -100,9 +129,10 @@ export function dryCheck(env: Record<string, string | undefined>, o: { binDir: s
     return lines;
   }
   lines.push(env['REVIEW_BENCH_AGENT_USER_DEDICATED'] === '1' ? `dedicated: yes, every process of ${account.name} is killed after each run` : `dedicated: no (REVIEW_BENCH_AGENT_USER_DEDICATED is not 1): a paid pass would be refused`);
-  const probe = runProbe(account, o);
-  lines.push(`isolation: account ${account.name} (${account.mode}), uid ${probe.uid ?? '?'}: ${probe.ok ? 'PASSED, none of the probed paths can be read' : `FAILED: ${probe.problem ?? 'unknown'}`}`);
+  const probe = runProbe(account, { ...o, tools: [...(o.tools ?? []), ...(real === '' ? [] : [real])] });
+  lines.push(`isolation: account ${account.name} (${account.mode}), uid ${probe.uid ?? '?'}: ${probe.ok ? 'PASSED, none of the probed paths can be read and none of the tools can be written' : `FAILED: ${probe.problem ?? 'unknown'}`}`);
   for (const p of probe.checked) lines.push(`  probed ${p}`);
+  for (const p of probe.tools) lines.push(`  tool (it and every folder above it must not be writable) ${p}`);
   return lines;
 }
 

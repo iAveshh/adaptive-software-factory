@@ -1,6 +1,6 @@
 // Task 15 of the round 3 plan: one case of the known-bug set, run with a fake reviewer. No model, no network.
 import { spawnSync, execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -265,6 +265,17 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
+  }, 120_000);
+  it('(M-C, L-1) REVIEW_BENCH_NODE: the agent\'s PATH holds the wrapper folder and the folder of that node, and the run-group is started by it', () => {
+    const nodeDir = mkdtempSync(join(root, 'node-'));
+    const nodeBin = join(nodeDir, 'node');
+    symlinkSync(process.execPath, nodeBin);
+    const before = readFileSync(log, 'utf8').length;
+    const r = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir, nodeBin, env: fake({ findings: FINDINGS }) });
+    expect(r.ended).toBe('done');
+    const seen = readFileSync(log, 'utf8').slice(before);
+    expect(seen).toContain(`PATH=${agentDir}:${nodeDir}:`);
+    expect(seen).not.toContain(dirname(process.execPath) + ':');
   }, 120_000);
   it('ends as ceiling when the wrapper left its mark', () => {
     const mark = join(tmp, 'ceiling-mark');

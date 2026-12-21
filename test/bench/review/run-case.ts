@@ -53,9 +53,15 @@ const inside = (dir: string, path: string): boolean => {
   return r === dir || r.startsWith(dir + sep);
 };
 
-/** The agent's PATH: its own folder (the claude), node's folder, the system folders. Throws for an entry inside this checkout. */
-export function agentPath(agentDir: string): string {
-  const entries = [agentDir, dirname(process.execPath), '/usr/local/bin', '/usr/bin', '/bin'];
+/**
+ * The agent's PATH: its own folder (the claude: the budget wrapper), the folder of the agent's node, the system folders. Throws for
+ * an entry inside this checkout. (L-1) With REVIEW_BENCH_NODE ci.sh gives a folder that holds only `node`, so the real claude is not
+ * on the PATH. The agent can still start it by its absolute path, without the wrapper's budget: that is a limit we accept. It is
+ * bounded by the 20-minute kill of every run, by the kill of all of the dedicated account's processes after each run, and, last,
+ * by the spend limit of the model credential itself.
+ */
+export function agentPath(agentDir: string, node: string = process.execPath): string {
+  const entries = [agentDir, dirname(node), '/usr/local/bin', '/usr/bin', '/bin'];
   for (const e of entries) if (inside(REPO, e)) throw new Error(`review bench: the agent PATH would hold ${e}, which is inside this checkout`);
   return entries.join(':');
 }
@@ -248,7 +254,7 @@ export function scrubRepo(repo: string): void {
 }
 
 /** Design D3 steps 4 to 8: the reviewer run, the tamper check, the record, and the second look when the cell has it. */
-export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; agentUser?: AgentAccount | null; /** (M4) the account is the bench's alone: all its processes are killed after each agent run */ agentUserDedicated?: boolean }): CaseRun {
+export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; agentUser?: AgentAccount | null; /** (M-C) the node binary the agent runs (REVIEW_BENCH_NODE); the runner's own when not given */ nodeBin?: string; /** (M4) the account is the bench's alone: all its processes are killed after each agent run */ agentUserDedicated?: boolean }): CaseRun {
   const { repo, changeId, code } = prepareCaseRepo(o);
   const cfg = loadConfig(join(repo, 'factory.yaml'));
   const adapter = getAdapter('claude-code');
@@ -260,6 +266,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const secrets = credentialValues(o.env, process.env);
   const agentRuns: AgentRunInfo[] = [];
   const acct = o.agentUser ?? null;
+  const nodeBin = o.nodeBin ?? process.execPath;
   // With an account of its own the agent gets the repository and its home folder (handed over for each run) and a folder for
   // the wrapper's ceiling mark; everything else under the root stays the runner's, and the root can only be passed through.
   const markDir = acct === null ? null : mkdtempSync(join(o.root, 'm-'));
@@ -284,7 +291,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const agentEnv = (command: { env: Record<string, string> }): NodeJS.ProcessEnv => {
     const e: NodeJS.ProcessEnv = {};
     for (const k of AGENT_ENV_NAMES) if (process.env[k] !== undefined) e[k] = process.env[k];
-    return { ...e, PATH: agentPath(o.agentDir), HOME: home, ...agentDirs, ...command.env, ...(o.env ?? {}), ...(markFile === undefined ? {} : { BENCH_CEILING_MARK: markFile }) };
+    return { ...e, PATH: agentPath(o.agentDir, nodeBin), HOME: home, ...agentDirs, ...command.env, ...(o.env ?? {}), ...(markFile === undefined ? {} : { BENCH_CEILING_MARK: markFile }) };
   };
   const ceiling = (): boolean => typeof markFile === 'string' && existsSync(markFile);
   // One agent run: stdout to a result file under the root. Null when it ended well, else the end.
@@ -298,13 +305,13 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
     const spawnOpts = { cwd: repo, env: agentEnv(command), encoding: 'utf8' as const, timeout: timeoutMs + 30_000, maxBuffer: 256 * 1024 * 1024 };
     const argv = [runner, String(timeoutMs), command.command, ...command.args];
     let r: { status: number | null; signal?: string | null; stdout?: string | null; stderr?: string | null; error?: Error };
-    if (acct === null) r = spawnSync(process.execPath, argv, spawnOpts);
+    if (acct === null) r = spawnSync(nodeBin, argv, spawnOpts);
     else {
       // The agent runs as its own account on the repository and its home; afterwards the runner owns them again, then trusts nothing in .git.
       const mine = [repo, home, ...(markDir === null ? [] : [markDir])];
       handOver(acct, mine);
       try {
-        r = agentSpawn(acct, process.execPath, argv, spawnOpts) as typeof r;
+        r = agentSpawn(acct, nodeBin, argv, spawnOpts) as typeof r;
       } finally {
         try {
           // (M4) Whatever the agent left running (setsid, nohup) dies before the folders are taken back and before the next run.
