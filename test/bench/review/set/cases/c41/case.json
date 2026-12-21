@@ -1,0 +1,7 @@
+{
+  "kind": "clean",
+  "class": "clean",
+  "title": "Clearer names for the store functions",
+  "tier": "hard",
+  "hardness": "clean-trap"
+}
