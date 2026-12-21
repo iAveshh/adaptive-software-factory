@@ -3,6 +3,7 @@ import { sliceSafe, unmention } from '../cli/pr-body.js';
 import { APPROVER_ROLES, isBotLogin, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
+import { CHANGED_FILES_ID } from './factory-findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 import { answeredIds, emptyPosted, reviewerOwed, type Decisions, type PostedIds, type Replies, type ReviewRecord } from './records.js';
 
@@ -891,8 +892,11 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
     ...shown.map((c) => `- Criterion ${c.criterion}: "${oneLine(clean(c.evidence, PAUSED_REASON_CAP, [])).replace(/"/g, '\'')}"`),
     ...(more > 0 ? [`- and ${more} more (see the table in the review)`] : []),
   ];
+  const changedFiles = open.some((f) => f.id === CHANGED_FILES_ID);
   const first = owed && !noop
-    ? couldNot.length > 0
+    ? changedFiles && couldNot.length === 0 && !incomplete
+      ? `AI review paused after round ${rec.round}: files outside factory-work/ changed during the review run, so the reviewer's findings were not recorded; a person decides.`
+      : couldNot.length > 0
       ? `AI review paused after round ${rec.round}: the reviewer could not check acceptance ${couldNot.length === 1 ? 'criterion' : 'criteria'} ${nums}${incomplete ? ' and its other output was incomplete' : ''}, which the builder cannot fix; a person decides.`
       : `AI review paused after round ${rec.round}: the reviewer's own output was incomplete, which the builder cannot fix.`
     : `AI review paused after round ${rec.round}: ${why}, so the factory stopped asking the builder to fix them.`;

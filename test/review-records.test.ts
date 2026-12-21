@@ -641,10 +641,21 @@ describe('reviewerOwed', () => {
     expect(reviewerOwed(of([t('criteria-unverified'), t('l1', { severity: 'low' })]))).toBe(false);
     expect(reviewerOwed(of([t('criteria-unmet')]))).toBe(false);
     expect(reviewerOwed(of([t('e2e-none-ran')]))).toBe(false);
-    expect(reviewerOwed(of([t('reviewer-changed-files')]))).toBe(false);
+    expect(reviewerOwed(of([t('reviewer-changed-files')]))).toBe(true);
+    expect(reviewerOwed(of([t('reviewer-changed-files'), t('h1')]))).toBe(false);
+    expect(reviewerOwed(of([t('e2e-app-start')]))).toBe(false);
+    expect(reviewerOwed(of([t('e2e-port-in-use')]))).toBe(false);
     expect(reviewerOwed(of([t('criteria-unverified', { status: 'fixed' })]))).toBe(false);
     expect(reviewerOwed(of([t('d1', { severity: 'decision' })]))).toBe(false);
     expect(reviewerOwed(of([]))).toBe(false);
+  });
+  it('a round whose only open finding is reviewer-changed-files waits for a person and, once resumed, runs the reviewer (A3)', () => {
+    const rec = of([t('reviewer-changed-files')]);
+    const ai = (resume: boolean) => ({ ...aiReviewFactsOf(rec, {}, {}, SIG1), resumeRequested: resume });
+    const stage = (resume: boolean): string => nextStage([], [], [], { specDrafted: true, planDrafted: true, built: true, verified: true, deployed: false, aiReview: ai(resume) }, 'low');
+    expect(stage(false)).toBe('await-ai-review-help');
+    expect(stage(true)).toBe('ai-review');
+    expect(stage(true)).not.toBe('ai-fix');
   });
 });
 

@@ -529,7 +529,6 @@ describe('factory-review and fix mode', () => {
       'Never write `met` without having checked it',
       'At most 50 findings. When there would be more, leave out previous findings that are still open first (the factory carries them open); never leave out a new finding or one you close.',
       'every one of them must appear in `findings.json` with a status (`fixed`, `open` or `accepted`), except the ones the factory computes itself and when the limit of 50 findings forces it',
-      'The factory adds `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files` but only your `fixed` closes them',
       'Do not start from the verdict',
       '{ "criterion": 1, "verdict": "met", "evidence": "..." }',
       'confirm it on the current code',
@@ -541,6 +540,8 @@ describe('factory-review and fix mode', () => {
       'Report a problem in an unchanged file only when the change causes or exposes the problem',
       '- Never post a comment: where guardrail 4 below says to note an attempt in a PR comment, raise a `high` finding instead.',
     ]) expect(c, k).toContain(k);
+    expect(c).not.toContain('only your `fixed` closes them');
+    expect(c).toContain('Leave out the findings the factory computes itself (`e2e-none-ran`, `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed`, `reviewer-changed-files`, `findings-dropped`, `criteria-unverified`, `criteria-unmet`)');
     expect(c).not.toContain('carry each previous finding forward');
     expect(c).not.toContain('for a problem in an unchanged file, use `PR description` and name the file in the body');
     expect(c).not.toContain('Report real problems only, each once.');

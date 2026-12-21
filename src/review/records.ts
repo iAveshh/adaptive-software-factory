@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { CRITERIA_UNVERIFIED_ID, type CriterionVerdict } from './criteria.js';
 import { counts, DROPPED_ID, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
+import { CHANGED_FILES_ID } from './factory-findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 import { modelId } from '../config/schema.js';
 import type { ReviewLevel } from './level.js';
@@ -228,8 +229,11 @@ export function closeRepliedLows(rec: ReviewRecord, replies: Replies, now?: stri
   return { rec: { ...rec, findings, bodyOnly, green: isGreen([...findings, ...bodyOnly], new Set()) }, closed };
 }
 
-/** The factory's findings that only the reviewer can clear (its own omissions): the builder cannot fix them. */
-export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID];
+/**
+ * The factory's findings that only another reviewer round clears: the reviewer's own omissions, and a round spoiled by
+ * files that changed during the review run. The start findings are not here: the builder can fix a failed start.
+ */
+export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID, CHANGED_FILES_ID];
 
 /**
  * At least one finding blocks green and every blocking one, decisions aside, is in REVIEWER_OWED_IDS: only another

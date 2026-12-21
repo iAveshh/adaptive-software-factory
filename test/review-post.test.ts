@@ -797,6 +797,14 @@ describe('review body size', () => {
     expect(p.body).not.toContain('Finding 2');
   });
 
+  it('says that files changed during the review run when that is all that blocks (A3)', () => {
+    const rec = record({ round: 2, bodyOnly: [f({ id: 'reviewer-changed-files', file: 'PR description', line: undefined, title: 'files outside factory-work/ changed during the review run' })], findings: [] });
+    const body = pausedComment(rec, {}, 'a'.repeat(64));
+    // Neutral: the app or the e2e command may have changed the files, so the text does not say the builder cannot fix it.
+    expect(body.split('\n')[0]).toBe("AI review paused after round 2: files outside factory-work/ changed during the review run, so the reviewer's findings were not recorded; a person decides.");
+    expect(body).not.toContain('the builder cannot fix that');
+    expect(body).toContain('comment `/factory` to run the reviewer again');
+  });
   it('caps the paused comment, cutting builder replies first', () => {
     const open = Array.from({ length: 40 }, (_, i) => f({ id: `l${i}`, severity: 'low', title: `Low ${i}`, line: undefined }));
     const replies = Object.fromEntries(open.map((x) => [x.id, { text: 'r'.repeat(2000), at: '2026-12-16T11:00:00.000Z' }]));
