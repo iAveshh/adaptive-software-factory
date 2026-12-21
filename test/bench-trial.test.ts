@@ -133,6 +133,17 @@ describe('a licence trial (real run 50877917175: "Invalid API key" because the h
     expect(names).toContain('CLAUDE_CODE_OAUTH_TOKEN');
     expect(readFileSync(dump, 'utf8').split('\n').filter((l) => l.startsWith('ANTHROPIC_API_KEY=') && l.length > 'ANTHROPIC_API_KEY='.length)).toEqual([]);
   });
+  it('a seed that names anthropic-key auth (the bench seed does) is switched to licence auth, so the agent starts and sees the OAuth token', () => {
+    const d = mkdtempSync(join(root, 'dump-'));
+    const dump = join(d, 'env.txt');
+    const f = join(d, 'claude');
+    writeFileSync(f, `#!/bin/sh\nenv > "${dump}"\nexit 1\n`, { mode: 0o755 });
+    const seedLike = base().yaml.replace('harness: claude-code', 'agents:\n  - harness: claude-code\n    auth: anthropic-key');
+    expect(seedLike).toContain('auth: anthropic-key');
+    runTrial({ ...base(), yaml: seedLike, agentBin: f, env: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-canary' } });
+    expect(existsSync(dump)).toBe(true);
+    expect(readFileSync(dump, 'utf8')).toContain('CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-canary');
+  });
   it('an API-key trial keeps its key', () => {
     const d = mkdtempSync(join(root, 'dump-'));
     const dump = join(d, 'env.txt');
