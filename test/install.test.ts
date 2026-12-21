@@ -472,11 +472,12 @@ describe('installFactory: sign-in (--auth, --model)', () => {
     expect(read(d, '.github/workflows/factory.yml')).toBe(renderWorkflow(cfg, getAdapter('claude-code')));
     expect(read(d, '.github/workflows/factory.yml')).toContain('CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}');
   });
-  it('--model reaches the agents entry and the workflow', () => {
+  it('--model reaches the agents entry; the workflow reads it when a run starts (claude-code)', () => {
     const d = repo('auth-model');
     const r = installFactory({ ...base(d), auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' });
     expect(loadConfig(join(d, 'factory.yaml')).agents).toEqual([{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }]);
-    expect(read(d, '.github/workflows/factory.yml')).toContain('--model anthropic/claude-sonnet-4.5');
+    expect(read(d, '.github/workflows/factory.yml')).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
+    expect(read(d, '.github/workflows/factory.yml')).not.toContain('anthropic/claude-sonnet-4.5');
     expect(r.next.join('\n')).toContain('gh secret set OPENROUTER_API_KEY');
   });
   it('copilot-org needs no secret: the next step names none', () => {

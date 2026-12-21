@@ -42,6 +42,13 @@ const a = process.argv.slice(2);
 appendFileSync(process.env.LOG, 'cli ' + a.join(' ') + '\\n');
 const flag = (n) => a[a.indexOf(n) + 1];
 if (a[0] === 'classify') console.log('medium');
+// MODEL_OUT=none: the CLI prints nothing and exits 0.
+else if (a[0] === 'agent-model' && process.env.MODEL_OUT === 'none') process.exit(0);
+else if (a[0] === 'agent-model' && process.env.REAL_CLI) {
+  const { spawnSync } = await import('node:child_process');
+  process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
+}
+else if (a[0] === 'agent-model') console.log('model=');
 else if (a[0] === 'command' && a[1] === 'classify') console.log(process.env.CLASSIFY ?? 'resume');
 else if (a[0] === 'command' && a[1] === 'pending' && process.env.CMD_PENDING && !a.includes('--local')
   && !readFileSync(flag('--log'), 'utf8').includes('Factory-Command-Handled: ' + process.env.CMD_PENDING)) {
@@ -66,7 +73,9 @@ else if (a[0] === 'ticket' && a[1] === 'guard' && process.env.GUARD === 'fail') 
 else if (a[0] === 'ticket' && a[1] === 'guard') { if (process.env.GUARD === 'stop') { writeFileSync(flag('--out'), '<!-- factory:stopped -->\\nalready delivered'); console.log('stop'); } else console.log('go'); }
 else if (a[0] === 'run-tests' && a.includes('--install')) process.exit(Number(process.env.INSTALL_EXIT ?? 0));
 else if (a[0] === 'run-tests' && a.includes('--baseline') && process.env.BASE_EXIT === 'none') process.exit(1);
-else if (a[0] === 'run-tests' && a.includes('--baseline')) { if (process.env.BASE_LEFT) writeFileSync('left.txt', 'x'); writeFileSync(flag('--evidence-dir') + '/' + flag('--change') + '/baseline.json', JSON.stringify({ measured: true, exitCode: Number(process.env.BASE_EXIT ?? 0) })); process.exit(Number(process.env.BASE_EXIT ?? 0) === 0 ? 0 : 1); }
+else if (a[0] === 'run-tests' && a.includes('--baseline')) { if (process.env.BASE_LEFT) writeFileSync('left.txt', 'x');
+  // BASE_REWRITE: the test run (repository code, same user) rewrites the extracted factory.yaml.
+  if (process.env.BASE_REWRITE) { const f = flag('--config'); const t = readFileSync(f, 'utf8').replace('claude-new', 'claude-other'); rmSync(f, { force: true }); writeFileSync(f, t); appendFileSync(process.env.LOG, 'REWRITTEN ' + f + '\\n'); } writeFileSync(flag('--evidence-dir') + '/' + flag('--change') + '/baseline.json', JSON.stringify({ measured: true, exitCode: Number(process.env.BASE_EXIT ?? 0) })); process.exit(Number(process.env.BASE_EXIT ?? 0) === 0 ? 0 : 1); }
 else if (a[0] === 'evidence' && a[1] === 'write') writeFileSync('factory-evidence/' + flag('--change') + '/' + flag('--name'), readFileSync(0));
 else if (a[0] === 'evidence') { mkdirSync('factory-evidence/' + flag('--change'), { recursive: true }); writeFileSync('factory-evidence/' + flag('--change') + '/meta.json', '{"tier":"medium"}'); }
 else if (a[0] === 'facts') {

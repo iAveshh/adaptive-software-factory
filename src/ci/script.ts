@@ -669,9 +669,38 @@ export function shellQuote(arg: string): string {
 /** Marker the adapter is called with; rendered as the shell variable holding the assembled prompt. */
 export const PROMPT_PLACEHOLDER = '__FACTORY_PROMPT__';
 
+/** Marker given as the adapter's model: the builder's model is read from factory.yaml when a run starts. */
+export const MODEL_PLACEHOLDER = '__FACTORY_MODEL__';
+/** `--model` only when factory.yaml sets one: run_harness's AGENT_MODEL is one quoted argument, or no argument at all. */
+const MODEL_ARGS = '${AGENT_MODEL:+--model "$AGENT_MODEL"}';
+
 export function harnessCommand(h: { command: string; args: string[] }): string {
-  return [h.command, ...h.args.map((a) => (a === PROMPT_PLACEHOLDER ? '"$FACTORY_PROMPT"' : shellQuote(a)))].join(' ');
+  const words = [h.command];
+  for (let i = 0; i < h.args.length; i++) {
+    const a = h.args[i]!;
+    if (a === '--model' && h.args[i + 1] === MODEL_PLACEHOLDER) {
+      words.push(MODEL_ARGS);
+      i++;
+    } else if (a.includes(MODEL_PLACEHOLDER)) {
+      throw new Error('the model placeholder may only stand as the value of --model');
+    } else words.push(a === PROMPT_PLACEHOLDER ? '"$FACTORY_PROMPT"' : shellQuote(a));
+  }
+  return words.join(' ');
 }
+
+/**
+ * In run_harness, only when the command takes the model: a new trusted copy first, because repository code (the baseline
+ * tests, an install) ran as the same user since the loop's own extract. Every step is checked here: run_harness is called
+ * under `if !`, where errexit is off. Anything but a `model=` line stops before the agent starts.
+ */
+const READ_MODEL = `  local AGENT_MODEL=""
+  if ! { extract_trusted && [ -s "$TDIR/factory-trusted.mjs" ] && [ -s "$TDIR/factory.yaml" ] \\
+    && AGENT_MODEL="$(tcli agent-model --config "$FACTORY_CONFIG")" && case "$AGENT_MODEL" in model=*) ;; *) false ;; esac; }; then
+    echo "::error::the agent's model could not be read from factory.yaml on the default branch"
+    return 1
+  fi
+  AGENT_MODEL="\${AGENT_MODEL#model=}"
+`;
 
 /**
  * Shared bash functions of both harness steps. env: FACTORY_CHANGE_ID, FACTORY_PR, FACTORY_CONFIG,
@@ -1223,7 +1252,7 @@ SNAP_CFG="$(cat "$GITDIR/config"; echo x)"
 # New bare repo; everything in it arrives through git fetch, which verifies every object's hash.
 fresh_repo() {
   if [ -n "$FR" ]; then rm -rf "\${FR:?}"; fi
-  FR="$(mktemp -d "$RUNNER_TEMP/fresh.XXXXXX")"
+  FR="$(mktemp -d "$RUNNER_TEMP/fresh.XXXXXX")" || return 1
   fgit init -q --bare "$FR"
 }
 fetch_base() {
@@ -1296,13 +1325,14 @@ BASE_LS="$(prot_sig "$BASE_SHA")"
 # Fresh read-only copy of the trusted CLI and config, authenticated by BASE_SHA; called at the start of every
 # iteration and again right after each run.
 extract_trusted() {
-  fresh_repo
-  fetch_base
-  TDIR="$(mktemp -d "$RUNNER_TEMP/factory-trusted.XXXXXX")"
-  fgit cat-file blob "$BASE_SHA:.factory/factory.mjs" > "$TDIR/factory-trusted.mjs"
-  fgit cat-file blob "$BASE_SHA:factory.yaml" > "$TDIR/factory.yaml"
-  chmod 0444 "$TDIR/factory-trusted.mjs" "$TDIR/factory.yaml"
-  chmod 0555 "$TDIR"
+  # Each step returns on failure: a caller under \`if !\` has errexit off.
+  fresh_repo || return 1
+  fetch_base || return 1
+  TDIR="$(mktemp -d "$RUNNER_TEMP/factory-trusted.XXXXXX")" || return 1
+  fgit cat-file blob "$BASE_SHA:.factory/factory.mjs" > "$TDIR/factory-trusted.mjs" || return 1
+  fgit cat-file blob "$BASE_SHA:factory.yaml" > "$TDIR/factory.yaml" || return 1
+  chmod 0444 "$TDIR/factory-trusted.mjs" "$TDIR/factory.yaml" || return 1
+  chmod 0555 "$TDIR" || return 1
   export FACTORY_CONFIG="$TDIR/factory.yaml"
 }
 extract_trusted
@@ -2319,7 +2349,7 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
     echo "::error::no agent runs for a locally run change"
     return 1
   fi
-  # Verify runs for code that is not verified yet: an earlier pre-deploy record was about other code (checkpoint drop).
+${command.includes(MODEL_ARGS) ? READ_MODEL : ''}  # Verify runs for code that is not verified yet: an earlier pre-deploy record was about other code (checkpoint drop).
   if [ "$stage" = verify ] && [ -e "$EV/checkpoints.json" ] && ! tcli checkpoint drop --change "$ID" --id pre-deploy --config "$FACTORY_CONFIG" > /dev/null; then
     comment "Factory stopped: $EV/checkpoints.json on factory/$ID cannot be read as a list of checkpoints (it was changed by hand or by the agent). The agent was not run. Restore the file from an earlier commit of the branch, or delete it, and comment /factory."
     return 1

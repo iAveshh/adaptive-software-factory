@@ -21,6 +21,7 @@ export const SUBCOMMANDS = [
   'run-format',
   'deploy-gate',
   'sign-in-check',
+  'agent-model',
   'run',
   'pr-body',
   'review record',

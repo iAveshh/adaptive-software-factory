@@ -232,7 +232,9 @@ No `${{ ... }}` appears inside any `run:` block. Event data enters only through 
 
 `GH_TOKEN` (the job token) is in the harness step for every sign-in. `meta.json` records `harness`, `auth` and `model`, never a credential. Only `anthropic-key` and `openrouter-key` (claude-code) have run against a real provider.
 
-Sign-in drift: all of the above (and `--model`, the base URL and the version pin) is fixed when the workflow is rendered, while `factory.yaml` is read from the default branch at run time. So every harness step (run and deploy jobs; `health` runs no agent) carries `FACTORY_SIGN_IN`, a sha256 of `agents[0]`'s harness, `auth`, `model`, `version`, `baseUrl` and secret name (no secret value), and first runs the trusted `sign-in-check`. A different or missing fingerprint fails the step before the agent starts: re-run the install and commit the workflow. The legacy `harness` form has the fingerprint of the equivalent `agents` entry.
+Sign-in drift: all of the above (and the base URL, the version pin and Copilot's `--model`) is fixed when the workflow is rendered, while `factory.yaml` is read from the default branch at run time. So every harness step (run and deploy jobs; `health` runs no agent) carries `FACTORY_SIGN_IN`, a sha256 of `agents[0]`'s harness, `auth`, `version`, `baseUrl`, secret name and, for Copilot only, `model` (no secret value), and first runs the trusted `sign-in-check`. A different or missing fingerprint fails the step before the agent starts: re-run the install and commit the workflow. The legacy `harness` form has the fingerprint of the equivalent `agents` entry.
+
+The Claude Code model is not fixed at install. Right before each agent run, `run_harness` takes a new copy of the trusted CLI and `factory.yaml` from the default branch's commit (repository code ran as the same user since the last copy) and asks `agent-model` for the model. The answer is one line, `model=<id>` or `model=` (no `--model` argument). Any other result stops the step before the agent starts.
 
 ## Deploy approval
 

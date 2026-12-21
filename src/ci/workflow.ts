@@ -3,7 +3,7 @@ import { ciReviewerHarness, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type Fac
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
-  STEP_SHELL, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, gateScript,
+  STEP_SHELL, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, MODEL_PLACEHOLDER, predeployScript, gateScript,
   resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256, envStartScript,
 } from './script.js';
 import type { ResolvedEnv } from '../env/resolve.js';
@@ -275,7 +275,8 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
   const cred = credentialEnv(auth);
   const h = adapter.headless(PROMPT_PLACEHOLDER, {
     cwd: '.', advisorEnabled: config.advisor.enabled && auth.advisor, allowedBashPrefixes: prefixes, allowedShellPrefixes: prefixes,
-    ...(entry.model === undefined ? {} : { model: entry.model }),
+    // Claude Code: the model is read when a run starts (harnessCommand). Copilot's stays fixed at install.
+    ...(entry.harness === 'claude-code' ? { model: MODEL_PLACEHOLDER } : entry.model === undefined ? {} : { model: entry.model }),
     secretEnvVars: cred === null ? [] : [cred],
   });
   const fixed = harnessFixedEnv(config, cred);

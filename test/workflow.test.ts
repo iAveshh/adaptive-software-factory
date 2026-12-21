@@ -13,7 +13,7 @@ import { claudeCodeAdapter, CLAUDE_CODE_VERSION } from '../src/harness/claude-co
 import type { HarnessAdapter } from '../src/harness/types.js';
 import { PINNED_ACTIONS, renderWorkflow, stackCommandPrefixes, WORKFLOW_MAX_BYTES } from '../src/ci/workflow.js';
 import { commandsFingerprint, signInFingerprint } from '../src/ci/sign-in.js';
-import { CONFIG_SCRIPT, MAX_ITERATIONS, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256 } from '../src/ci/script.js';
+import { CONFIG_SCRIPT, harnessCommand, MAX_ITERATIONS, MODEL_PLACEHOLDER, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256 } from '../src/ci/script.js';
 import { createHash } from 'node:crypto';
 import { main } from '../src/cli/main.js';
 import type { ResolvedEnv } from '../src/env/resolve.js';
@@ -58,6 +58,12 @@ const allKeys = (o: unknown): string[] => {
 const runBodies = (): { job: string; name: string; run: string }[] =>
   Object.entries(wf['jobs'] as Obj).flatMap(([job, j]) =>
     (j.steps as Obj[]).filter((s) => typeof s['run'] === 'string').map((s) => ({ job, name: String(s['name']), run: s['run'] as string })));
+
+const withAgent = (agent: Record<string, unknown>, over: Record<string, unknown> = {}): FactoryConfig => {
+  const rest = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] }, aiReview: { enabled: false }, ...over };
+  return factoryConfigSchema.parse({ ...rest, agents: [{ ...(agent['harness'] === 'copilot' ? { version: '1.2.3' } : {}), ...agent }] });
+};
+const runOf = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
 
 describe('triggers', () => {
   it('are exactly issues, pull_request, issue_comment, schedule', () => {
@@ -193,10 +199,6 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     FACTORY_TICKET: '${{ runner.temp }}/ticket.md',
     FACTORY_SIGN_IN: expect.stringMatching(/^[0-9a-f]{64}$/),
   };
-  const withAgent = (agent: Record<string, unknown>, over: Record<string, unknown> = {}): FactoryConfig => {
-    const rest = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] }, aiReview: { enabled: false }, ...over };
-    return factoryConfigSchema.parse({ ...rest, agents: [{ ...(agent['harness'] === 'copilot' ? { version: '1.2.3' } : {}), ...agent }] });
-  };
   const ROWS: { name: string; agent: Record<string, unknown>; env: Record<string, string>; secret: string | null; perms: Record<string, string> }[] = [
     { name: 'claude / anthropic-key', agent: { harness: 'claude-code', auth: 'anthropic-key' }, env: { ANTHROPIC_API_KEY: S('ANTHROPIC_API_KEY') }, secret: 'ANTHROPIC_API_KEY', perms: {} },
     { name: 'claude / claude-licence', agent: { harness: 'claude-code', auth: 'claude-licence' }, env: { CLAUDE_CODE_OAUTH_TOKEN: S('CLAUDE_CODE_OAUTH_TOKEN') }, secret: 'CLAUDE_CODE_OAUTH_TOKEN', perms: {} },
@@ -265,12 +267,42 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     });
   });
 
-  it('model reaches the command as --model', () => {
+  it('model reaches the command as --model: read at run time for claude-code, rendered for copilot', () => {
     const c = withAgent({ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' });
-    expect(render(c)['jobs']['run'].steps.find((s: Obj) => s['id'] === 'harness')['run']).toContain('--model anthropic/claude-sonnet-4.5');
+    const run = runOf(render(c), 'run', 'harness');
+    expect(run).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
+    expect(run).not.toContain('anthropic/claude-sonnet-4.5');
     const cp = withAgent({ harness: 'copilot', auth: 'copilot-licence', model: 'gpt-5' });
     expect(render(cp, getAdapter('copilot'))['jobs']['deploy'].steps.find((s: Obj) => s['id'] === 'harness')['run']).toContain('--model gpt-5');
-    expect(harnessStep('run')['run']).not.toContain('--model');
+  });
+  const cc = (model?: string): FactoryConfig => withAgent({ harness: 'claude-code', auth: 'anthropic-key', ...(model ? { model } : {}) });
+  it('the CI model is not in the rendered workflow or its fingerprint (claude-code)', () => {
+    expect(signInFingerprint(cc('claude-a'))).toBe(signInFingerprint(cc('claude-b')));
+    expect(signInFingerprint(cc('claude-a'))).toBe(signInFingerprint(cc()));
+    expect(render(cc('claude-a'))).toEqual(render(cc('claude-b')));
+    for (const job of ['run', 'deploy']) {
+      const run = runOf(render(cc('claude-a')), job, 'harness');
+      expect(run).toContain('${AGENT_MODEL:+--model "$AGENT_MODEL"}');
+      expect(run).toContain('tcli agent-model --config "$FACTORY_CONFIG"');
+      expect(run).not.toContain('claude-a');
+    }
+  });
+  it('copilot keeps its model in the fingerprint and the rendered command', () => {
+    const co = (model: string): FactoryConfig => withAgent({ harness: 'copilot', auth: 'copilot-licence', model });
+    expect(signInFingerprint(co('m-a'))).not.toBe(signInFingerprint(co('m-b')));
+    const run = runOf(render(co('m-a'), getAdapter('copilot')), 'run', 'harness');
+    expect(run).toContain('--model m-a');
+    expect(run).not.toContain('agent-model');
+  });
+  it('the model placeholder may only stand as the value of --model', () => {
+    for (const args of [[MODEL_PLACEHOLDER], [`--model=${MODEL_PLACEHOLDER}`], ['--other', MODEL_PLACEHOLDER]]) {
+      expect(() => harnessCommand({ command: 'claude', args }), args.join(' ')).toThrow('model placeholder');
+    }
+    expect(harnessCommand({ command: 'claude', args: ['--model', MODEL_PLACEHOLDER] })).toBe('claude ${AGENT_MODEL:+--model "$AGENT_MODEL"}');
+  });
+  it('a harness step that starts no claude agent does not read a model', () => {
+    const none = mk({ harness: undefined, agents: [], localHarnesses: ['claude-code'] });
+    expect(runOf(render(none), 'run', 'harness')).not.toContain('agent-model');
   });
   it('a sign-in without the advisor sets CLAUDE_CODE_DISABLE_ADVISOR_TOOL even when the config enables it', () => {
     const c = withAgent({ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }, { advisor: { enabled: true } });
@@ -293,7 +325,7 @@ describe('sign-in drift: the workflow carries a fingerprint of agents[0] that fa
   const BASE = { harness: 'copilot', auth: 'openai-compatible', model: 'gpt-x', version: '1.2.3', baseUrl: 'https://llm.example.com/v1', secret: 'LLM_API_KEY' };
   const print = (a: Record<string, unknown>): string => signInFingerprint(agents(a));
 
-  it('changes with harness, auth, model, version, baseUrl and secret name', () => {
+  it('changes with harness, auth, version, baseUrl and secret name, and with the copilot model', () => {
     const changed = [
       { ...BASE, model: 'gpt-y' }, { ...BASE, version: '1.2.4' }, { ...BASE, baseUrl: 'https://other.example.com/v1' }, { ...BASE, secret: 'OTHER_KEY' },
       { harness: 'copilot', auth: 'openrouter-key', model: 'gpt-x', version: '1.2.3' }, { harness: 'copilot', auth: 'copilot-org', model: 'gpt-x', version: '1.2.3' },
@@ -347,7 +379,8 @@ describe('sign-in drift: the workflow carries a fingerprint of agents[0] that fa
     expect((await check('harness: claude-code', signInFingerprint(config))).rc).toBe(0);
     for (const [yaml, fp] of [
       ['agents:\n  - harness: claude-code\n    auth: claude-licence', signInFingerprint(config)],
-      ['agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: claude-x', signInFingerprint(config)],
+      ['agents:\n  - harness: claude-code\n    auth: anthropic-key\n    version: 9.9.9', signInFingerprint(config)],
+      ['agents:\n  - harness: claude-code\n    auth: openrouter-key\n    model: anthropic/x', signInFingerprint(config)],
       ['harness: claude-code', null],
       ['harness: claude-code', ''],
     ] as const) {
@@ -356,6 +389,9 @@ describe('sign-in drift: the workflow carries a fingerprint of agents[0] that fa
       expect(r.out).toContain('"ok":false');
       expect(r.out).toContain('re-run the factory install and commit the workflow');
     }
+    // Only the model added: it is read when a run starts, so no re-install is needed.
+    const model = await check('agents:\n  - harness: claude-code\n    auth: anthropic-key\n    model: claude-x', signInFingerprint(config));
+    expect(model.rc, model.out).toBe(0);
   });
 });
 
@@ -1392,7 +1428,6 @@ describe('AI review in the workflow', () => {
   const ai = (over: Record<string, unknown> = {}, aiReview: Record<string, unknown> = { enabled: true }): FactoryConfig => mk({ ...over, aiReview });
   const on = render(ai());
   const text = renderWorkflow(ai(), adapter);
-  const runOf = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
   const sha = (s: string): string => execFileSync('sha256sum', { input: s, encoding: 'utf8' }).split(' ')[0]!;
 
   it('on, default: the render is the one before round 2, byte for byte', () => {
@@ -1404,11 +1439,13 @@ describe('AI review in the workflow', () => {
     // start and tamper findings into the reviewer's list; review_e2e takes "the app did not start" from the trusted command's own
     // output, not from a file. With levelByTier unset, nothing else of round 3 may move them.
     // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
+    // Re-pinned 2026-12-21 for the CI model read at run time: run_harness reads it (claude-code only) and extract_trusted
+    // returns on a failed step, so the prelude hash moved all three.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '9b73365a580a8b54788421fefed5a4bb050ac92640728bbeca85b54dc4655e57'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '5e1a59ed4b7b928fba15adb4352432ad6c2eff7f4722aebea6af5f37fa307550'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'c123682a57a3ecc5811d9f2beabd6204a355d91e157836495b0b8211b093258d'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '0971983e2e3eac6a0d7ed1a8e2b1ec30d6ebd60b00785cb5dededfb2538eb4e4'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '13e38d2dd7b91cfb38ce115e32186f364d0e4223bb0f2c2c984502b84633ea93'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '7078d5b522f50310b33a863ff4d057f2db7ca3daeb13bca10fe6260051884c2d'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1460,11 +1497,13 @@ describe('AI review in the workflow', () => {
     // test-integrity line); review_prompt passes the factory's own "$RD/diff.patch".
     // Review fixes (2026-12-19): the pull-request diff is made with --text; review_open counts the trusted review diff
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
+    // Re-pinned 2026-12-21 for the CI model read at run time (as above); with the prelude hash replaced, only the
+    // claude-code render differs (the model read, --model and the sign-in fingerprint).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '4c3467c1a3999a238877cec3874e24bc77476abe2b4b077a15f2a871ba60022c'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'aa2f5988b49d6b09b2ac60881ce2c17c887d2d98f6faec5b8bdd2c47d15e6a24'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'bd68427349f94a60c9e002047e37381e409e0bb871ba0a59ec938bf4b14f0606'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '81c9318e22cb16ab11b46f366914bf8af18dcdfe180e4aa04ca833cdcd322937'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '685114c0f2c1d29fde867ca4e0fee1fa2f91642829b7aefe509bd9f9248c063a'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'ff957ff9a201c0052a91cbb9ee2656862646e517e266081bacdc6cf9d3958e19'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1959,9 +1998,9 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': '8b444ae7c4bbc19cd837dc5424755931189fa04433d9c981fe4a48ac1f358de2',
-    'claude-licence': 'd97c6ca1fcc20bd22186525aee2b69b46a756f814967bc5f3a7a7523f20b697c',
-    'openrouter-key': '004010400f47c2c8e5a791612c821e0b3508c56e549e8c6212d5ef1109fbc763',
+    'anthropic-key': 'c4360ca7e9589752ef4f95b9b0053d6649d93c8f6ecdedfece9958ed5a67cdbd',
+    'claude-licence': 'a4cece4825809a86e3ac17633eb9adef27e5c45a029aae99c41206446e0db48f',
+    'openrouter-key': '62c972fe99db4e6d166b5ad293064107b108351a5d9de10930ecdde939092c69',
     'copilot-licence': '62b19bee21b73bba22c0785fcc228c43521627718d26b46e2929b6dcf202b555',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
@@ -2184,7 +2223,9 @@ describe('local resources (environments)', () => {
   });
 
   it('commandsFingerprint: unchanged without environments, different with, and different again when a value changes', () => {
-    const base = commandsFingerprint(config);
+    // Re-pinned 2026-12-21: the CI model is read when a run starts (the three claude-code kinds only: the model read,
+  // the --model expansion and the sign-in fingerprint). copilot-licence did not move.
+  const base = commandsFingerprint(config);
     expect(commandsFingerprint(mk({ environments: { resources: {} } }))).toBe(base);
     const a = commandsFingerprint(withEnv());
     expect(a).not.toBe(base);
