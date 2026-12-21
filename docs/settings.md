@@ -1,0 +1,256 @@
+<!-- Generated from src/settings/catalog.ts. Do not edit: npm run bundle && node dist/factory.mjs settings --markdown > docs/settings.md -->
+# Settings
+
+Every setting of the factory, and where it lives. To see the settings of one project and what it still needs, run this in the project:
+
+```
+node .factory/factory.mjs settings --remote --repo <owner>/<repo>
+```
+
+Add `--all` to see the settings you did not set too.
+
+## Where settings live
+
+| Place | What is there | How you change it |
+|---|---|---|
+| `factory.yaml` | everything in the tables below | edit it and merge it into the default branch, which is the only copy the workflow reads |
+| Repository secrets | the sign-in of the agent, the Jira token | `gh secret set` |
+| Environment secrets | the secrets of your deploy command | `gh secret set --env` |
+| Labels | how people start and approve changes | `gh label create` |
+| GitHub repository settings | the deploy environment, pull request rights, branch protection | the Settings pages of the repository |
+
+When the last column of a setting says **yes**, run the factory install again after you change it, and commit what it writes.
+
+## Commands for your language
+
+Each command is a plain command line, without `;`, `|`, `&`, `$` or redirects. Put the `stack:` block of your language in `factory.yaml`.
+
+### Node
+
+```yaml
+stack:
+  language: typescript
+  installCommand: npm ci
+  testCommand: npm test
+  buildCommand: npm run build
+```
+
+### Python
+
+```yaml
+stack:
+  language: python
+  installCommand: python3 -m pip install -r requirements.txt
+  testCommand: python3 -m pytest
+```
+
+### Go
+
+```yaml
+stack:
+  language: go
+  installCommand: go mod download
+  testCommand: go test ./...
+  buildCommand: go build ./...
+```
+
+### Rust
+
+```yaml
+stack:
+  language: rust
+  installCommand: cargo fetch
+  testCommand: cargo test
+  buildCommand: cargo build
+```
+
+### Java
+
+```yaml
+stack:
+  language: java
+  testCommand: mvn -B test
+```
+
+### .NET
+
+```yaml
+stack:
+  language: csharp
+  installCommand: dotnet restore
+  testCommand: dotnet test
+```
+
+## Project
+
+| Setting | What it does | Default | Install again |
+|---|---|---|---|
+| `client` | A name for the project or customer, kept in factory.yaml; no step of the factory reads it today. Example: `acme-shop`. | none (required) | no |
+| `codeHost.kind` | Where the code lives; `github` is the only value. | none (required) | no |
+| `codeHost.defaultBranch` | The branch that local runs, the pull request facts, the CI check reader and `validate-config --remote` treat as the default (the workflow takes it from GitHub itself). Example: `main`. | none (required) | no |
+
+## Agent and sign-in
+
+| Setting | What it does | Default | Install again |
+|---|---|---|---|
+| `agents[].harness` | The agent program that runs in CI: `claude-code` or `copilot` (`agents` takes one entry, or none for a team that runs agents on its own machines). | not set | yes |
+| `agents[].auth` | How the agent signs in (`anthropic-key`, `claude-licence`, `openrouter-key`, `openai-compatible`, `copilot-licence` or `copilot-org`), which decides the repository secret you need. | not set | yes |
+| `agents[].model` | The model the CI agent runs on; `openrouter-key` and `openai-compatible` require it. Example: `claude-haiku-5-5`. | not set (the harness picks) | yes |
+| `agents[].version` | The exact Copilot CLI version CI installs; required for `copilot` and not used to install `claude-code`. Example: `1.2.3`. | not set | yes |
+| `agents[].baseUrl` | The https address of your own model endpoint, for `openai-compatible` only. Example: `https://llm.example.com/v1`. | not set | yes |
+| `agents[].secret` | The name of the repository secret that holds your endpoint key, for `openai-compatible` only. Example: `LLM_API_KEY`. | not set | yes |
+| `localHarnesses` | The agent programs members may run on their own machine with `factory run`, whose files the install also writes. Example: `["claude-code"]`. | [] | yes |
+| `localModel` | The model local runs use, unless `factory run --model` names another. Example: `claude-haiku-5-5`. | not set | no |
+| `harness` | The older way to name the agent: give this or `agents`, not both. | not set | yes |
+| `harnessVersion` | The older way to pin the Copilot CLI version, used together with `harness`. | not set | yes |
+| `advisor.enabled` | Lets the agent ask a second model for advice at checkpoints, when the sign-in supports it. | true | yes |
+| `advisor.model` | The model of that advisor, written to `.claude/settings.json` by the install only when the file has no `advisorModel` yet, so change it there afterwards. | not set | yes |
+
+## Commands
+
+| Setting | What it does | Default | Install again |
+|---|---|---|---|
+| `stack.language` | The main language of the project, which for now only decides the default package registry of `network`. Example: `python`. | none (required) | yes |
+| `stack.testCommand` | The command that runs your tests, which the factory runs itself after each build. Example: `npm test`. | none (required) | yes |
+| `stack.installCommand` | The command that installs dependencies before the agent starts, run without any secret. Example: `npm ci`. | not set | yes |
+| `stack.buildCommand` | A build command the factory runs after the tests. Example: `npm run build`. | not set | yes |
+| `stack.formatCommand` | Your formatter, which the factory runs on the files a change touches (the agent never runs it). Example: `npm run format`. | not set | yes |
+| `stack.testRetries` | How often a failing test command is run again (0 or 1). | 1 | no |
+| `stack.baselineTests` | Runs your tests once before the first build, so failures that were already there are not blamed on the change. | true | no |
+
+## Risk and approvals
+
+| Setting | What it does | Default | Install again |
+|---|---|---|---|
+| `tiers.default` | The risk tier of a change that no rule matches (`low`, `medium` or `high`). | medium | no |
+| `tiers.rules[].tier` | The risk tier this rule gives a change that matches it. Example: `high`. | not set | no |
+| `tiers.rules[].paths` | File patterns that make a change match the rule. Example: `["src/payments/**"]`. | not set | no |
+| `tiers.rules[].labels` | Issue or pull request labels that make a change match the rule. Example: `["security"]`. | not set | no |
+| `gates.low` | The approvals a low-risk change waits for, and without `deploy` in the list it is not deployed. | ["spec"] | no |
+| `gates.medium` | The approvals a medium-risk change waits for, and without `deploy` in the list it is not deployed. | ["spec","plan","deploy"] | no |
+| `gates.high` | The approvals a high-risk change waits for, and without `deploy` in the list it is not deployed. | ["spec","plan","deploy"] | no |
+| `reviewers` | The GitHub logins who can approve a high-risk change, which waits for one of them; at least one is needed when anything can be high risk. Example: `["octocat"]`. | [] | no |
+
+## Deploy
+
+| Setting | What it does | Default | Install again |
+|---|---|---|---|
+| `deploy.adapter` | How a deploy runs; `command` is the only value. | none (required) | no |
+| `deploy.command` | The command that deploys a verified change. Example: `node scripts/deploy.mjs`. | none (required) | no |
+| `deploy.environment` | The GitHub environment the deploy job runs in. Example: `staging`. | none (required) | yes |
+| `deploy.approval` | Who approves a deploy: the required reviewers of the environment (`environment`), or a person who adds a label (`label`, weaker). | environment | no |
+| `deploy.secrets` | Names of environment secrets given to the deploy command and never to the agent. Example: `["DEPLOY_TOKEN"]`. | [] | yes |
+| `deploy.timeoutSeconds` | How long the deploy command may run. | 600 | no |
+
+## AI review
+
+| Setting | What it does | Default | Install again |
+|---|---|---|---|
+| `aiReview.enabled` | A second agent reviews each change after it is verified, which costs more agent runs. | true when every agent that would review is claude-code, else false | yes |
+| `aiReview.depth` | The older name of the review level, where `thorough` means `max`. | balanced | no |
+| `aiReview.level` | How hard the reviewer looks: `low`, `balanced` or `max` (`max` runs two passes). | not set (balanced) | no |
+| `aiReview.model` | The model of the reviewer. Example: `claude-haiku-5-5`. | not set (the model of the agent) | no |
+| `aiReview.levels.low.model` | The reviewer model for reviews at level `low`. Example: `claude-haiku-5-5`. | not set | no |
+| `aiReview.levels.balanced.model` | The reviewer model for reviews at level `balanced`. Example: `claude-sonnet-5-5`. | not set | no |
+| `aiReview.levels.max.model` | The reviewer model for reviews at level `max`. Example: `claude-opus-5-5`. | not set | no |
+| `aiReview.levelByTier.low` | The review level of low-risk changes. Example: `low`. | not set | yes |
+| `aiReview.levelByTier.medium` | The review level of medium-risk changes. Example: `balanced`. | not set | yes |
+| `aiReview.levelByTier.high` | The review level of high-risk changes. Example: `max`. | not set | yes |
+| `aiReview.secondLook.enabled` | One more short run checks each new high or medium finding and closes those it does not confirm. | not set (false) | yes |
+| `aiReview.secondLook.level` | The level whose model the second look uses. | not set (the level of the review) | no |
+| `aiReview.e2e.start` | The command that starts your app, so the reviewer can try it. Example: `npm start`. | not set | yes |
+| `aiReview.e2e.ready` | The localhost address that answers once the app has started. Example: `http://localhost:3000/health`. | not set | no |
+| `aiReview.e2e.readyTimeoutSeconds` | How long to wait for the app to answer. | not set (120) | no |
+| `aiReview.e2e.use` | What the reviewer may do with the running app: send requests (`api`), take screenshots (`browser`) or both. Example: `["api"]`. | not set | yes |
+| `aiReview.e2e.command` | Your end-to-end test command, run before the review and shown to the reviewer. Example: `npm run e2e`. | not set | yes |
+| `aiReview.rules[].paths` | File patterns an extra review check applies to. Example: `["src/api/**"]`. | not set | no |
+| `aiReview.rules[].check` | What the reviewer must check in those files. Example: `every route checks the login`. | not set | no |
+
+## Your CI
+
+| Setting | What it does | Default | Install again |
+|---|---|---|---|
+| `ci.enabled` | The factory waits for your own CI checks after it verifies a change, and tries to fix a failing one. | false | yes |
+| `ci.requiredChecks` | The names of the checks that must pass. Example: `["test"]`. | not set (the branch's required checks) | no |
+| `ci.waitMinutes` | How long one run waits for those checks (0 to 30). | 10 | no |
+| `clientCi.checks[].workflow` | A workflow file of yours that holds a check (read and validated, but the factory workflow does not use it yet). Example: `pr.yml`. | not set | yes |
+| `clientCi.checks[].job` | The job in that file that must pass (read and validated, but the factory workflow does not use it yet). Example: `test`. | not set | yes |
+| `clientCi.reenter` | Meant to start the factory again when your CI finishes (read and validated, but the factory workflow does not use it yet). | not set | yes |
+
+## Jira
+
+| Setting | What it does | Default | Install again |
+|---|---|---|---|
+| `jira.projectKey` | Specs, pull requests and tickets must carry a ticket id of this Jira project. Example: `ABC`. | not set | yes |
+| `jira.tickets` | Jira tickets of that project can start changes by their key. | not set | yes |
+| `jira.site` | Your Jira Cloud host; with `jira.tickets`, set this or `jira.cloudId`. Example: `acme.atlassian.net`. | not set | no |
+| `jira.cloudId` | Your Jira Cloud id, instead of `jira.site`. | not set | no |
+| `jira.email` | The e-mail of the Jira account the factory uses. Example: `factory-bot@example.com`. | not set (the secret JIRA_EMAIL) | yes |
+| `jira.people.<name>` | Maps a Jira account id to a GitHub login, so that the comments of that person count when the login has write access. | not set | no |
+| `jira.blocksLinkType` | The name of the Jira link type that means one ticket blocks another. | not set (Blocks) | no |
+
+## Services
+
+| Setting | What it does | Default | Install again |
+|---|---|---|---|
+| `environments.resources.<name>.local.pack` | Starts a local stand-in for a service your tests need, from this pack. Example: `container@1`. | not set | yes |
+| `environments.resources.<name>.local.<input>` | A setting of that pack, such as its image or port. Example: `port: 5432`. | not set | yes |
+| `environments.needs.<name>.type` | Asks the profile for a service of this type. Example: `postgres`. | not set | yes |
+| `environments.profile` | The profile that decides how each need is provided. Example: `local-only`. | not set | yes |
+| `environments.profileSha256` | The sha256 of the profile file, so a changed profile is noticed. | not set | yes |
+| `environments.packs.<name>` | The folder hash of a pack of your own in `factory-packs/`. | not set | yes |
+
+## Network
+
+| Setting | What it does | Default | Install again |
+|---|---|---|---|
+| `network.mode` | Meant to limit which hosts the code of a change can reach (`off`, `report` or `enforce`; read and validated, but the factory workflow does not use it yet). | not set (off) | yes |
+| `network.deps` | Hosts the dependency install may reach (read and validated, but the factory workflow does not use it yet). | not set (none) | yes |
+| `network.tests` | Hosts the tests and the build may reach (read and validated, but the factory workflow does not use it yet). | not set (none) | yes |
+| `network.deploy` | Hosts a deploy is expected to reach (read and validated, but the factory workflow does not use it yet). | not set (none) | yes |
+
+## Other
+
+| Setting | What it does | Default | Install again |
+|---|---|---|---|
+| `branchUpdate.auto` | The factory merges the default branch into the branch of a change by itself when it falls behind. | true | no |
+| `telemetry.optIn` | Reserved: nothing reads it today. | false | no |
+| `thirdParty[].name` | The name of a reviewed third-party component, which `validate-config` checks. Example: `image:postgres`. | not set | no |
+| `thirdParty[].version` | Its exact version. | not set | no |
+| `thirdParty[].license` | Its licence. Example: `MIT`. | not set | no |
+| `thirdParty[].reviewedAt` | The day it was reviewed, after which `validate-config` fails once 180 days have passed. Example: `2026-12-09`. | not set | no |
+| `thirdParty[].source` | The https address it comes from. | not set | no |
+
+## Secrets
+
+The command asks for the value; never put it on the command line. You only need the sign-in secret of your `auth`.
+
+| Secret | Needed when | Command |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | `auth: anthropic-key` | `gh secret set ANTHROPIC_API_KEY --repo <owner>/<repo>` |
+| `CLAUDE_CODE_OAUTH_TOKEN` | `auth: claude-licence` | `gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner>/<repo>` |
+| `OPENROUTER_API_KEY` | `auth: openrouter-key` | `gh secret set OPENROUTER_API_KEY --repo <owner>/<repo>` |
+| `COPILOT_GITHUB_TOKEN` | `auth: copilot-licence` | `gh secret set COPILOT_GITHUB_TOKEN --repo <owner>/<repo>` |
+| `JIRA_API_TOKEN` | `jira.tickets: true` | `gh secret set JIRA_API_TOKEN --repo <owner>/<repo>` |
+| `JIRA_EMAIL` | `jira.tickets: true` without `jira.email` | `gh secret set JIRA_EMAIL --repo <owner>/<repo>` |
+| the name in `agents[].secret` | `auth: openai-compatible` | `gh secret set <NAME> --repo <owner>/<repo>` |
+| each name in `deploy.secrets` | your deploy command needs it | `gh secret set <NAME> --env <environment> --repo <owner>/<repo>` |
+
+`auth: copilot-org` needs no secret.
+
+## Labels
+
+| Label | Needed when | Command |
+|---|---|---|
+| `factory` | always: it starts a change | `gh label create factory --repo <owner>/<repo>` |
+| `factory:spec-approved` | a gate list has `spec` | `gh label create factory:spec-approved --repo <owner>/<repo>` |
+| `factory:plan-approved` | a gate list has `plan` | `gh label create factory:plan-approved --repo <owner>/<repo>` |
+| `factory:deploy-approved` | `deploy.approval: label` | `gh label create factory:deploy-approved --repo <owner>/<repo>` |
+| `factory:local` | `localHarnesses` is not empty | `gh label create factory:local --repo <owner>/<repo>` |
+| `factory:ai-review-override` | optional: a person accepts an AI review as it is | `gh label create factory:ai-review-override --repo <owner>/<repo>` |
+
+## Repository settings
+
+- **Allow GitHub Actions to create and approve pull requests.** Open `https://github.com/<owner>/<repo>/settings/actions` and turn it on under "Workflow permissions". Without it the factory cannot open its pull request.
+- **Deploy environment.** Open `https://github.com/<owner>/<repo>/settings/environments` and create the environment named in `deploy.environment`. With `deploy.approval: environment`, add required reviewers to it, or every deploy is refused.
+- **Branch protection.** Open `https://github.com/<owner>/<repo>/settings/branches` and protect the default branch: require a pull request with code-owner review, require status checks, and block direct pushes. See "Prerequisites" in [onboarding.md](onboarding.md).

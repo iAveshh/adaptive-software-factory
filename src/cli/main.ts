@@ -25,6 +25,7 @@ import { jiraCheck, jiraReport } from './jira.js';
 import { ciResultsCmd, ciWaitCmd } from './ci.js';
 import { netProxy, netReport, netSelfcheck } from './net.js';
 import { clientCiRead } from './client-ci.js';
+import { settingsCmd } from './settings.js';
 
 type Handler = (argv: string[]) => Promise<number>;
 
@@ -87,6 +88,7 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'net selfcheck': netSelfcheck,
   'net report': netReport,
   'client-ci read': (argv: string[]) => clientCiRead(argv),
+  settings: settingsCmd,
 };
 
 export async function main(argv: string[]): Promise<number> {
