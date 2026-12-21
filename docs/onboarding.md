@@ -180,8 +180,9 @@ It runs only on Claude Code. `validate-config` refuses `aiReview.enabled: true` 
 Fields:
 
 - `enabled`: `true` or `false`. Absent: `true` when every harness the reviewer would run on is Claude Code, else `false`.
-- `depth`: `balanced` (one reviewer pass per round, the default) or `thorough` (two passes, merged). `thorough` is the old name of `level: max`; use `level` in new files. `validate-config` refuses `depth: thorough` together with a `level`.
+- `depth`: `balanced` (one reviewer pass per round, the default) or `thorough` (two passes, merged). `thorough` is the old name of `level: max`; use `level` in new files. `validate-config` refuses `depth: thorough` together with a `level` or a `levelByTier`.
 - `level`: `low`, `balanced` or `max`. The level of every review. Default: `max` when `depth` is `thorough`, else `balanced`. `low` and `balanced` are one pass; `max` runs two passes. They differ in the model you name for them.
+- `levelByTier`: the review level by the change's risk tier. Each of `low`, `medium` and `high` is optional and takes `low`, `balanced` or `max`. The level of a change is `levelByTier[tier]`, else `level`, else `max` when `depth` is `thorough`, else `balanced`. The tier comes only from the factory's own risk rules, never from the change or an agent. The second look follows the tier's level, unless `secondLook.level` is set. An empty `levelByTier: {}` counts as set. Install again after you set or remove it (see below).
 - `levels.<level>.model`: the reviewer's model at that level. The factory keeps no list of model names; it passes the id to the harness. Use an id your harness or provider accepts.
 - `secondLook.enabled`: `false` by default. When `true`, one more short run checks each new high and medium finding, and closes the ones it does not confirm (they are shown on the pull request with the reason, and the review body and the approved comment count them by severity; when a finding got no verdict, the body says it stands). `secondLook.level` (optional) picks the level whose model it uses; default: the level of the review.
 - `model`: the reviewer's model; default is the agent entry's. A model in `levels` for the review's level wins over it.
@@ -202,6 +203,18 @@ aiReview:
     balanced: { model: claude-sonnet-5-5 }
     max:      { model: claude-opus-5-5 }
 ```
+
+The review level by risk tier (install again after you set or remove `levelByTier`, also `{}`; the next run reads `level` and `levels` from the default branch as before, but a workflow rendered without `levelByTier` does not pass the tier, so `sign-in-check` stops the run and says so):
+
+```yaml
+aiReview:
+  level: balanced
+  levelByTier:               # optional; each tier optional
+    low: low
+    high: max
+```
+
+Here a low-risk change gets the `low` level, a medium one gets `balanced` (the `level`), and a high-risk one gets `max`. The model of each level is found as before: `levels.<level>.model`, else `aiReview.model`, else the agent entry's. The record shows the level and model the change got, not the tier. A local run uses the tier it computes itself; it can differ from the tier CI computes, and the record keeps CI's level.
 
 The second look, off by default (install again after you turn it on; `sign-in-check` says so when you do not):
 
@@ -266,7 +279,14 @@ Browser checks need a Playwright installed outside the repository. In CI the wor
 
 The app is the change's own code. It runs on the runner as the same user as the reviewer, which holds the agent credential. Use credentials with low limits, and do not point `ready` at a real service.
 
-How decisions are answered. When the reviewer cannot judge something it posts a `decision` finding. The change is not green until a person has answered every one. Reply in the decision's thread on the pull request. For a decision about the pull-request description, comment `/decide <id> <answer>` (the id is in the comment; a line break after the id is fine). Only people with write, maintain or admin access count; bots do not. An answer starts a run by itself (no `/factory` needed). When the change was waiting for answers (`await-decision`) or paused (`await-ai-review-help`), that run reads and records the answers and goes on; once every decision is answered it runs one more review round, which turns green when nothing else is open. At any other stage that run ends at once, and the run that is working on the change (or the next one) reads the answers at its next step.
+How decisions are answered. When the reviewer cannot judge something it posts a `decision` finding. The change is not green until a person has answered every one. **A plain reply no longer answers a decision. Write `/decide`. Do not edit the comment; write a new one.** There are two forms:
+
+- In the decision's thread, reply with `/decide <answer>`. The id may be left out; if you write it, it must be the thread's own id. Example: `/decide keep the old name`.
+- As a new comment on the pull request, write `/decide <id> <answer>` (a line break after the id is fine). This works for every decision, also one posted in a thread. Example: `/decide d-1 keep the old name`.
+
+The comment must start with `/decide`, come from a person with write, maintain or admin access (bots do not count), be written after the decision was posted, give a real answer, and never be edited. The latest valid comment wins. A recorded answer is replaced only by a later one. If the factory cannot check who wrote a comment (the access lookup fails), it records no answer in that run and reads again in the next one.
+
+When a comment is not recorded, the factory answers it with one short note, once, and only to people with write access: a plain reply in a decision's thread (one hint for each thread), an edited `/decide`, a `/decide` with no answer, a `/decide` for a decision the latest review does not have, or a reply that names another decision. Each note says what to do. A `/dismiss` or `/factory` reply is a command and gets no note. An answer starts a run by itself (no `/factory` needed). When the change was waiting for answers (`await-decision`) or paused (`await-ai-review-help`), that run reads and records the answers and goes on; once every decision is answered it runs one more review round, which turns green when nothing else is open. At any other stage that run ends at once, and the run that is working on the change (or the next one) reads the answers at its next step.
 
 How a finding is dismissed. A person with write, maintain or admin access can close one finding of the reviewer that is a false alarm. They comment `/dismiss <id> <reason>` on the pull request; the id is shown under each open finding. Write one finding per comment, as a new comment (not a reply in the finding's thread and not an edit of an old comment). A decision and the factory's own findings (for example `criteria-unmet`) cannot be dismissed; for those, add the label `factory:ai-review-override`. A dismissal cannot be taken back. With a CI agent the dismissal is only recorded: when it turns the review green, comment `/factory` and the change goes on. A client must install again to get the new workflow.
 
@@ -275,6 +295,18 @@ Pause and override. When the same open findings stand on unchanged code, the sam
 What the review record holds: each finding has an optional `evidence` line, the round it was raised and closed, and how it was closed. The reviewer also gives a verdict (met, not met or unverified) with evidence for each numbered acceptance criterion of the spec; the posted review shows them as a table. A round is not green while a criterion has no verdict, or while the factory dropped something it could not read. A high or medium the reviewer marks fixed counts only when the code changed; on unchanged code only the override label or a person's `/dismiss` closes it. The spec's acceptance criteria must be a numbered list for this check to run.
 
 The records `ai-review.json`, `ai-review-replies.json` and `ai-review-decisions.json` are written by CI only. See `docs/workflow.md`, "AI review".
+
+## The known-bug set (for a maintainer of the factory, not for a client)
+
+A fixed set of 25 small changes for a toy app: 20 with one seeded bug each and 5 clean ones. A runner runs only the AI reviewer on each and counts what it found and what it wrongly reported. It lives in `test/bench/review/` (the set in `test/bench/review/set/`). It is test support: nothing of it is in the CLI or in a client's install, and the set is left out of the normal test run and the type check.
+
+- `npm run bench:review:set` checks the set itself (each case applies, typechecks and passes its own tests). It costs nothing.
+- `npm run bench:review` runs the reviewer on the set. Every pass needs `REVIEW_BENCH_OUT` (the output folder), `REVIEW_BENCH_TRIALS` (repeats per case) and `REVIEW_BENCH_CEILING_USD`. The stub pass needs `BENCH_STUB=1` and `REVIEW_BENCH_FAKE` (a JSON file for the fake reviewer): its numbers are no result. `REVIEW_BENCH_CASES` (a comma list of case ids) and `REVIEW_BENCH_MATRIX` (a JSON list of cells) are optional.
+- A paid pass needs `REVIEW_BENCH_REAL_CLAUDE=<path of claude>` and `REVIEW_BENCH_PAID=1` (and no `BENCH_STUB`), exactly one of `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in the environment, `REVIEW_BENCH_MODEL` and `REVIEW_BENCH_CEILING_USD` above 0. No run gets more than 1 USD. Before the first run the runner prints the number of runs and the most the pass can cost.
+- The pilot is run twice: once with the API key and once with the licence token, each into its own output folder (3 cases, 1 repeat). Both must end `Complete`. Say the expected cost first.
+- A key is never written into a file, a chat or a command line. The runner reads it from the environment by name only.
+- Scoring rules: they are in `test/bench/review/match.ts` and its tests (not described here).
+- No real-model pass has been run yet.
 
 ## Network limits (`network`, Claude Code only, not yet in the workflow)
 
@@ -363,7 +395,7 @@ A person with write access comments one of these as the first line of a comment 
 - `/factory fix`: once the change is built and verified (at any later stage, also after a deploy, with or without the AI reviewer; a change deploys once, so a fix made after the deploy is verified but not deployed, and the factory's last comment says so), one fix run for the unresolved review threads and change requests of people with write access. Leave your comments as normal review comments, then comment `/factory fix`. The factory replies in each thread it passed on with the commit that followed; resolve the threads yourself. Verification and approvals then go round again as for any new code. It is refused while the spec or plan waits for approval again (approve it first) and when there is nothing to fix.
 - `/factory update`: merge the default branch into the change's branch now, at any stage (a merge, never a rebase). The factory does it by itself before drafting the plan, building or verifying when the branch is behind, and at any stage when the default branch changed the factory's own files (workflows, `factory.yaml`, `.claude`, ...); after verification only on request, because the merged code is tested and verified again and approvals of the code (reviews, the deploy approval) are given again. Spec and plan approvals stay. When the merge conflicts, the factory lists the files in one comment and runs no agent: merge the default branch into `factory/<id>` yourself, resolve, push. GitHub does not let the factory's job token push a merge that brings workflow-file changes: after a factory re-install (or any change to `.github/workflows/` on the default branch), each open change needs one person to run `gh pr update-branch <n>` (a merge) or merge the default branch in by hand; the factory says so once in a comment and runs nothing until then.
 
-Each command runs once: if its run fails, the factory says so and you comment it again.
+Each command runs once: if its run fails, the factory says so and you comment it again. An edited `/factory revise` or `/factory fix` is refused once (its text goes to an agent): write the command again as a new comment.
 
 Anything else after `/factory` gets one comment listing the commands and runs nothing. For a local change (`factory:local`) the factory comments that the member answers it: run `node .factory/factory.mjs run <id>` after the comment, and the command is answered there, the same way.
 
@@ -428,6 +460,8 @@ For `ai-review` the command does what CI's trusted step does. It writes the diff
 For `ai-fix` the builder runs as for a build. Its replies to low findings (`factory-work/review/replies.json`) are committed as `review-replies-input.json`, and CI records them in its next run, whatever stage comes next. Until it has, the command waits. A fix run that commits no fix and writes no replies pushes only `review-fix-empty.json` (the code sig and the time). CI's next run treats it as an empty fix run, as it does in CI mode: it marks it (`review fix-noop`), removes the file from the branch, and the review pauses (`await-ai-review-help`, one comment) instead of asking for `ai-fix` again.
 
 Browser checks (`aiReview.e2e.use: [browser]`) need a Playwright the reviewer cannot change. Install it outside the repository and point `FACTORY_PLAYWRIGHT_DIR` at its package, for example `npm install --prefix ~/factory-tools playwright` and `npx --prefix ~/factory-tools playwright install chromium`, then `export FACTORY_PLAYWRIGHT_DIR=~/factory-tools/node_modules/playwright`. Without it, or when it points inside the repository, the reviewer runs without browser checks, and the command says so.
+
+A review made with an older factory has no factory facts in its `review-findings.json`, and CI refuses it. Pull the default branch so `.factory/` is current, then run the stage locally again (`node .factory/factory.mjs run <id>`). This is needed once.
 
 ### Hand the change back to CI
 

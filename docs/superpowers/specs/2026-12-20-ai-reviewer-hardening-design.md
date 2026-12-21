@@ -217,7 +217,7 @@ An independent review of those fixes (2026-12-20, verdict CONCERNS; its notes ar
 
 Open for the next batch, in the audit's rank order:
 
-1. SC1: trusted lifecycle for `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files` (reserve the ids; trusted code opens and closes them). Needs `src/ci/script.ts`.
+1. SC1: trusted lifecycle for `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files` (reserve the ids; trusted code opens and closes them). Needs `src/ci/script.ts`. _(Note 2026-12-21: done in round 3, see `2026-12-21-ai-reviewer-round3-design.md`, part A.)_
 2. PO2 (b): count a thread reply as an answer only when it starts with `/decide`. **PROPOSAL - needs the owner** (changes the documented way to answer).
 3. PO3 + PO4: per-comment fallback when GitHub refuses an inline line; show the reply of a low without a thread.
 4. PO5: name the commit in the approved comment.

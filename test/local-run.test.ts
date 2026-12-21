@@ -1723,6 +1723,9 @@ exit \${SL_EXIT:-0} ;; esac
 });
 
 describe('waiting texts', () => {
+  it('a waiting decision says how to answer: /decide as a new comment', () => {
+    expect(WAITS_ON['await-decision']).toBe('It waits for answers to the AI reviewer\'s decision questions on the pull request: a person with write access writes /decide <id> <answer> as a new comment; then comment /factory.');
+  });
   it('the AI review pause names both causes: no progress, or the reviewer\'s output was incomplete (F11)', () => {
     expect(WAITS_ON['await-ai-review-help']).toBe('The AI review is paused (no progress, or the reviewer\'s output was incomplete): a person with write access comments /factory to resume it, closes one finding with /dismiss <id> <reason>, or adds the label factory:ai-review-override.');
   });

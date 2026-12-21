@@ -750,6 +750,7 @@ describe('AI review on the cards', () => {
     expect(strip().map((e) => e.dataset['decision'])).toEqual(['33']);
     expect(strip()[0]?.textContent).toContain('Decision needed on #33');
     expect(strip()[0]?.textContent).toContain('asked of @me');
+    expect(strip()[0]?.textContent).toContain('answer with /decide');
     await vi.advanceTimersByTimeAsync(5000);
     expect(strip()[0]?.textContent).toContain('Expiry limit: spec says 30 days, config allows 90');
     expect(q('.kpi').map((e) => e.dataset['tile'])).toEqual(['merged', 'lead', 'waiting', 'clean', 'spend', 'rounds']);

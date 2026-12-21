@@ -175,3 +175,44 @@ An Opus validator decided the 14 points the owner's words do not settle, because
 14. The app is stopped before the second look.
 
 Also taken from the validator: the second look's cost is recorded after the tamper check; a factory-computed finding is never closed by a reply; `level` and `model` are in the record only when a level setting is used; only the `{ "verdicts": [...] }` shape is read; the reviewer-on workflow is pinned in its own commit before round 2.
+
+## 2026-12-21: AI reviewer round 3 (factory findings, `/decide` only, level by tier, a known-bug set)
+
+Design `docs/superpowers/specs/2026-12-21-ai-reviewer-round3-design.md`, plan `docs/superpowers/plans/2026-12-21-ai-reviewer-round3.md`. Built, tested offline only. Nothing of it has run on real GitHub or with a paid agent, except the free comment-time check (`docs/status.md`). The owner said "go ahead" on 2026-12-21 to the four items below. The builder disputing a high or medium still waits (decided 2026-12-21): it waits for the known-bug figures.
+
+- **A. The four factory findings (SC1).** `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files` are opened and closed by trusted code alone, from the facts of the round. Cost if wrong: a round that wrongly says the app did not start, or that files changed, is not green until a person runs the reviewer again. Whether the app started is taken from the trusted command's own output, not from a file the change's code can delete.
+- **B. Only `/decide` answers a decision; an edited comment is refused.** A plain reply no longer answers a decision: write `/decide`, and do not edit the comment; write a new one. An edited `/decide`, `/factory revise` or `/factory fix` is refused. Cost if wrong: a person who answers with a plain reply gets a short note and must write the answer again. A person who edits a typo must write it again.
+- **C. `aiReview.levelByTier`.** The review level follows the risk tier (the owner's earlier ask, dropped from round 2 only because it was not yet asked for). Cost if wrong: a risky change in a path the rules call low gets the low level. Setting or removing it needs a fresh install.
+- **D. A known-bug set for the reviewer.** Built and tested with a fake reviewer. Running it with a real model is a separate step.
+
+**Owner decision of 2026-12-21 on cost.** The owner said: "dont worry about cost, use claude API as well as licence.. both should be tested and work properly e2e". This lifts the 40 USD cap on trial API spend (handoff, section 8) for the AI reviewer's first real runs and the passes of the known-bug set. An explicit ceiling (`REVIEW_BENCH_CEILING_USD`) is still required for every pass, and the expected cost is still said before a run. Both ways of paying are to be tested end to end: the API key (`ANTHROPIC_API_KEY`, as in CI) and the licence (`CLAUDE_CODE_OAUTH_TOKEN`, as in a local run). Cost if wrong: money spent, up to the ceiling of a pass.
+
+**An Opus validator decided the 25 points** the owner's words do not settle (the table is at the end of the design, "Decided (Opus, 2026-12-21)"). One line each:
+
+1. A call of `review record` without the facts opens and closes nothing, and a file with one of the four ids stops it.
+2. Only `reviewer-changed-files` is reviewer-owed.
+3. The start finding's id and body come from the trusted step; the title, severity and file are fixed in code.
+4. A local round carries its facts in a `factory` object of `review-findings.json`; a file without it is refused.
+5. The fingerprint gets no new part for A (the install writes the CLI and the workflow together).
+6. The id may be left out in a thread reply; the thread's own id is dropped; another decision's id is refused with a pointer.
+7. `/decide <id> <answer>` as an issue comment works for a decision posted in a thread too.
+8. Notes for refused comments, with the access lookup read strictly and the read stopping at a failed lookup; the "unknown decision" note only for comments after the latest record; a comment with a factory marker is never an answer.
+9. A recorded answer is replaced only by a later one.
+10. An edited `/factory revise` or `/factory fix` is refused once; nothing else is checked.
+11. Edited review replies: REST `updated_at`, after a free check on the trial repository. The check found that a reply sent through a pending review gets `updated_at` equal to the review's `submitted_at`, so that counts as unedited too.
+12. A comment with no `updated_at` counts as edited.
+13. An empty `levelByTier: {}` counts as set.
+14. The tier is not recorded and not shown.
+15. The second look's level is `secondLook.level`, else the level of the change.
+16. A local run uses the tier it computes; CI records its own.
+17. The known-bug set lives in this repository, `test/bench/review/set/`, synthetic.
+18. A case runs the reviewer step built from the trusted functions, with no GitHub.
+19. Matching by file, line region and keywords; no LLM judge; near misses are listed.
+20. The key is hidden by a `PATH` with no entry inside the checkout, a neutral temp folder and neutral commit messages; the same-user limit is accepted.
+21. A paid pass may run on any machine with `REVIEW_BENCH_PAID=1`; a cloud container is preferred to the owner's laptop.
+22. The runner gives each case the trusted test results (changed from the first draft).
+23. Money per run: the shared wrapper's 1 USD share; look again after the pilot.
+24. Counts only, no percent sign; both numbers in the JSON.
+25. The cases are tier `low` with no app.
+
+Round 2's decision 5 (level by tier dropped) is replaced by C above.

@@ -108,7 +108,7 @@ export const WAITS_ON: Readonly<Record<string, string>> = {
   'await-plan-approval': 'It waits for a person with write access to add the label factory:plan-approved.',
   'await-review': 'It waits for a configured reviewer to approve the pull request; then comment /factory.',
   'await-deploy-approval': 'It waits for the deploy approval (a person with write access adds the label factory:deploy-approved).',
-  'await-decision': 'It waits for answers to the AI reviewer\'s decision questions on the pull request; then comment /factory.',
+  'await-decision': 'It waits for answers to the AI reviewer\'s decision questions on the pull request: a person with write access writes /decide <id> <answer> as a new comment; then comment /factory.',
   'await-ai-review-help': 'The AI review is paused (no progress, or the reviewer\'s output was incomplete): a person with write access comments /factory to resume it, closes one finding with /dismiss <id> <reason>, or adds the label factory:ai-review-override.',
   deploy: 'It waits for CI to deploy it after the deploy approval.',
   done: 'It is done.',
