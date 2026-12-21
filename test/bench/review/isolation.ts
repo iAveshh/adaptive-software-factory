@@ -1,0 +1,135 @@
+// The agent as another OS account (review 13, H4). Test support, never bundled.
+// Two ways to run a command as that account: the runner is root (spawn with uid and gid), or it is not and `sudo -n` works
+// (`sudo -n -u <user> --preserve-env=<names> -- env PATH=.. HOME=.. command`). Files the agent works in are handed over by
+// `chown -hR` before a run and taken back after it, so the runner can read, check and delete them.
+import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export interface AgentAccount { name: string; uid: number; gid: number; home: string; mode: 'root' | 'sudo' }
+
+const NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
+const PROBE_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'probe-agent.mjs');
+
+/**
+ * The account named, from `getent passwd`. Refused: a name that is not an account, root, the runner's own account, and a
+ * runner that is neither root nor able to run `sudo -n -u <name>`. `mode` forces the way (the tests use it).
+ */
+export function agentAccount(name: string, mode?: 'root' | 'sudo'): AgentAccount {
+  if (!NAME.test(name)) throw new Error('review bench: REVIEW_BENCH_AGENT_USER is not an account name (letters, digits, . _ -)');
+  const r = spawnSync('getent', ['passwd', name], { encoding: 'utf8' });
+  const f = (r.stdout ?? '').trim().split(':');
+  if (r.status !== 0 || f.length < 6) throw new Error(`review bench: REVIEW_BENCH_AGENT_USER ${name} is not an account on this machine`);
+  const uid = Number(f[2]);
+  const gid = Number(f[3]);
+  if (uid === 0) throw new Error('review bench: REVIEW_BENCH_AGENT_USER must not be root');
+  if (uid === process.getuid?.()) throw new Error('review bench: REVIEW_BENCH_AGENT_USER is the runner\'s own account; the agent must run as another account');
+  const how = mode ?? (process.getuid?.() === 0 ? 'root' : 'sudo');
+  if (how === 'sudo') {
+    const t = spawnSync('sudo', ['-n', '-u', name, '/usr/bin/true'], { encoding: 'utf8' });
+    if (t.status !== 0) throw new Error(`review bench: the runner is not root and \`sudo -n -u ${name}\` does not work; run as root or give the runner passwordless sudo`);
+  }
+  return { name, uid, gid, home: f[5] ?? '/', mode: how };
+}
+
+/** Runs `command` as the account. `env` is all the agent gets (names are passed to sudo by --preserve-env, values never on a command line except PATH and HOME). */
+export function agentSpawn(a: AgentAccount, command: string, args: string[], o: SpawnSyncOptions & { env: NodeJS.ProcessEnv }): ReturnType<typeof spawnSync> {
+  if (a.mode === 'root') return spawnSync(command, args, { ...o, uid: a.uid, gid: a.gid });
+  const { PATH, HOME, ...rest } = o.env;
+  const names = Object.keys(rest).filter((k) => rest[k] !== undefined);
+  const wrapped = ['-n', '-u', a.name, ...(names.length > 0 ? [`--preserve-env=${names.join(',')}`] : []), '--', '/usr/bin/env', `PATH=${PATH ?? '/usr/bin:/bin'}`, `HOME=${HOME ?? a.home}`, command, ...args];
+  return spawnSync('sudo', wrapped, { ...o, env: { ...rest, PATH: '/usr/bin:/bin' } });
+}
+
+const asRoot = (a: AgentAccount, command: string, args: string[]): { status: number | null; stderr: string } => {
+  const r = a.mode === 'root' ? spawnSync(command, args, { encoding: 'utf8' }) : spawnSync('sudo', ['-n', command, ...args], { encoding: 'utf8' });
+  return { status: r.status, stderr: r.stderr ?? '' };
+};
+
+/** Gives the account the folders (and all they hold). Throws when it cannot: the run must not start half-prepared. */
+export function handOver(a: AgentAccount, paths: string[]): void {
+  const r = asRoot(a, 'chown', ['-hR', `${a.uid}:${a.gid}`, '--', ...paths]);
+  if (r.status !== 0) throw new Error(`review bench: could not give ${paths.length} folders to ${a.name}: ${r.stderr.trim().split('\n').pop()}`);
+}
+
+/** Takes them back for the runner's own account, so it can read, check and delete what the agent made. */
+export function takeBack(a: AgentAccount, paths: string[]): void {
+  const r = asRoot(a, 'chown', ['-hR', `${process.getuid!()}:${process.getgid!()}`, '--', ...paths]);
+  if (r.status !== 0) throw new Error(`review bench: could not take back ${paths.length} folders from ${a.name}: ${r.stderr.trim().split('\n').pop()}`);
+  // Modes the agent chose (a folder with no write bit) must not stop the runner from deleting them later.
+  spawnSync('chmod', ['-R', 'u+rwX', '--', ...paths], { encoding: 'utf8' });
+}
+
+/** A folder the account can enter and read (the agent's own bin folder): the runner stays the owner, so the agent cannot change it. */
+export function openForAgent(dir: string): void {
+  chmodSync(dir, 0o755);
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) openForAgent(p);
+    else if (e.isFile()) chmodSync(p, statSync(p).mode & 0o111 ? 0o755 : 0o644);
+  }
+}
+
+/** A folder the account can pass through but not list (the temp root that holds the case folders). */
+export const passThrough = (dir: string): void => chmodSync(dir, 0o711);
+
+export interface ProbeResult { ok: boolean; uid: number | null; readable: string[]; checked: string[]; problem?: string }
+
+/**
+ * Proves, as the account, that the runner's private paths cannot be read. For each path: a folder is listed and its first
+ * file read; a file is read. Any success is named. The control is a file the account must be able to read (the probe
+ * would otherwise "pass" by failing to run at all), and the account's uid must differ from the runner's.
+ */
+export function runProbe(a: AgentAccount, o: { binDir: string; paths: string[]; control: string }): ProbeResult {
+  const script = join(o.binDir, 'probe-agent.mjs');
+  copyFileSync(PROBE_SCRIPT, script);
+  openForAgent(o.binDir);
+  const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin', HOME: o.binDir };
+  const r = agentSpawn(a, process.execPath, [script, JSON.stringify({ paths: o.paths, control: o.control })], { cwd: o.binDir, env, encoding: 'utf8', timeout: 60_000 });
+  const out = String(r.stdout ?? '');
+  let parsed: { uid?: number; readable?: string[]; controlOk?: boolean } = {};
+  try {
+    parsed = JSON.parse(out.trim().split('\n').pop() ?? '') as typeof parsed;
+  } catch {
+    return { ok: false, uid: null, readable: [], checked: o.paths, problem: `the probe did not run as ${a.name}: ${String(r.stderr ?? '').trim().split('\n').pop() ?? 'no output'}` };
+  }
+  const readable = parsed.readable ?? [];
+  if (parsed.controlOk !== true) return { ok: false, uid: parsed.uid ?? null, readable, checked: o.paths, problem: `${a.name} cannot read its own bin folder ${o.control}, so the probe proves nothing` };
+  if (parsed.uid === process.getuid?.()) return { ok: false, uid: parsed.uid ?? null, readable, checked: o.paths, problem: 'the probe ran as the runner\'s own account' };
+  return { ok: readable.length === 0, uid: parsed.uid ?? null, readable, checked: o.paths, ...(readable.length > 0 ? { problem: `${a.name} can read ${readable.join(', ')}` } : {}) };
+}
+
+/** The folders and files the probe tries, from the set's folder and the pass's own folders. Each one that exists. */
+export function probePaths(setDir: string, extra: string[]): string[] {
+  const out = [join(setDir, 'keys'), join(setDir, 'fixtures'), join(setDir, 'cases')];
+  try {
+    const first = readdirSync(join(setDir, 'cases')).sort()[0];
+    if (first !== undefined) out.push(join(setDir, 'cases', first, 'case.json'));
+  } catch {
+    // no cases folder: the others still count
+  }
+  return [...out, ...extra];
+}
+
+/** Used by the tests and the runner: a private folder for the agent's bin, opened for it. */
+export function agentBinDir(): string {
+  const d = mkdtempSync(join(tmpdir(), 'agent-'));
+  mkdirSync(d, { recursive: true });
+  return d;
+}
+
+export const ISOLATION_FILE = 'ISOLATION.txt';
+export const SAME_USER_NOTE = 'WARNING: keys were readable by the agent\'s account (REVIEW_BENCH_SAME_USER_OK=1); the agent could have read the answer keys. These numbers are no result.';
+
+/** The note a pass carries: the isolation proof, or the same-user warning. */
+export function isolationText(o: { account: AgentAccount | null; probe: ProbeResult | null }): string {
+  if (o.account === null || o.probe === null) return `${SAME_USER_NOTE}\n`;
+  return `The agent ran as the account ${o.account.name} (uid ${o.probe.uid}, started by ${o.account.mode === 'root' ? 'uid/gid' : 'sudo'}).\nBefore the first run that account was probed and could read none of these paths:\n${o.probe.checked.map((p) => `- ${p}`).join('\n')}\n`;
+}
+
+/** Puts a warning field first in a JSON file's text. */
+export function flagJsonText(text: string, note: string): string {
+  return `${JSON.stringify({ isolation: note.trim(), ...(JSON.parse(text) as Record<string, unknown>) }, null, 2)}\n`;
+}

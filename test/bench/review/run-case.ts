@@ -2,12 +2,13 @@
 // The reviewer gets a temporary repository that never held the key, with a neutral folder name, neutral commit messages,
 // an environment of its own and a PATH with no entry inside this checkout.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
+import { agentSpawn, handOver, passThrough, takeBack, type AgentAccount } from './isolation.js';
 import { reviewerCommand } from '../../../src/cli/harness-args.js';
 import { stackCommandPrefixes } from '../../../src/ci/prefixes.js';
 import { loadConfig } from '../../../src/config/load.js';
@@ -92,15 +93,26 @@ const GIT_ENV: NodeJS.ProcessEnv = {
   GIT_AUTHOR_DATE: '2020-01-01T00:00:00+00:00', GIT_COMMITTER_DATE: '2020-01-01T00:00:00+00:00',
   GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
 };
-const ENV_OF_RUNNER = (): NodeJS.ProcessEnv => ({ ...process.env, ...GIT_ENV });
+/**
+ * (L3) The environment of every command the runner itself starts in a case repository (git, `run-tests`, `review record`):
+ * PATH, a HOME of its own, the locale and the fixed git settings. Never the model credential or any other variable of this
+ * process: the app's test output is committed into the repository the agent reads.
+ */
+let trustedHome: string | undefined;
+export const trustedEnv = (): NodeJS.ProcessEnv => {
+  trustedHome ??= mkdtempSync(join(tmpdir(), 'trusted-home-'));
+  const e: NodeJS.ProcessEnv = { PATH: process.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin', HOME: trustedHome };
+  for (const k of ['LANG', 'LC_ALL']) if (process.env[k] !== undefined) e[k] = process.env[k];
+  return { ...e, ...GIT_ENV };
+};
 
 const must = (what: string, r: { status: number | null; stdout: string; stderr: string }): string => {
   if (r.status !== 0) throw new Error(`review bench: ${what} failed (exit ${r.status}): ${(r.stdout + r.stderr).trim().split('\n').slice(-8).join('\n')}`);
   return r.stdout;
 };
-const git = (cwd: string, args: string[]): string => must(`git ${args[0]}`, spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'core.quotePath=false', ...args], { cwd, env: ENV_OF_RUNNER(), encoding: 'utf8' }));
+const git = (cwd: string, args: string[]): string => must(`git ${args[0]}`, spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'core.quotePath=false', '-c', 'core.fsmonitor=false', '-c', 'safe.directory=*', ...args], { cwd, env: trustedEnv(), encoding: 'utf8' }));
 const cliCall = (cli: string, cwd: string, args: string[]): { status: number | null; stdout: string; stderr: string } =>
-  spawnSync(process.execPath, [cli, ...args], { cwd, env: ENV_OF_RUNNER(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  spawnSync(process.execPath, [cli, ...args], { cwd, env: trustedEnv(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 
 const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -192,13 +204,36 @@ const regular = (path: string): boolean => {
   }
 };
 
+/**
+ * (H4) After an agent run, before the runner runs git or the CLI in the repository: the agent's account could have written
+ * anything in `.git`, and git runs programs named in `.git/config` (fsmonitor, filter drivers, a pager), hooks and
+ * attributes. The configuration, the hooks, the attributes and the exclude file are written again, and the index is read
+ * again from HEAD (so `update-index --assume-unchanged` hides nothing from the tamper check).
+ */
+export function scrubRepo(repo: string): void {
+  const dot = join(repo, '.git');
+  if (!lstatSync(dot).isDirectory()) throw new Error('review bench: .git is not a folder after the agent run');
+  // Remove first, write after: a link the agent left at one of these names must not carry the write to another file.
+  for (const p of ['config', 'info', 'hooks', 'config.worktree', 'commondir', 'objects/info/alternates', 'objects/info/http-alternates', 'index.lock']) rmSync(join(dot, p), { recursive: true, force: true });
+  writeFileSync(join(dot, 'config'), '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n');
+  mkdirSync(join(dot, 'info'));
+  writeFileSync(join(dot, 'info', 'exclude'), '/factory-work/\n');
+  git(repo, ['read-tree', 'HEAD']);
+}
+
 /** Design D3 steps 4 to 8: the reviewer run, the tamper check, the record, and the second look when the cell has it. */
-export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }): CaseRun {
+export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; agentUser?: AgentAccount | null }): CaseRun {
   const { repo, changeId, code } = prepareCaseRepo(o);
   const cfg = loadConfig(join(repo, 'factory.yaml'));
   const adapter = getAdapter('claude-code');
   const results = mkdtempSync(join(o.root, 'o-'));
   const home = mkdtempSync(join(o.root, 'h-'));
+  const acct = o.agentUser ?? null;
+  // With an account of its own the agent gets the repository and its home folder (handed over for each run) and a folder for
+  // the wrapper's ceiling mark; everything else under the root stays the runner's, and the root can only be passed through.
+  const markDir = acct === null ? null : mkdtempSync(join(o.root, 'm-'));
+  if (acct !== null) passThrough(o.root);
+  const markFile = markDir === null ? o.env?.['BENCH_CEILING_MARK'] : join(markDir, 'ceiling');
   const resultFiles: string[] = [];
   const started = Date.now();
   const timeoutMs = o.timeoutMs ?? TIMEOUT_MS;
@@ -218,15 +253,36 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const agentEnv = (command: { env: Record<string, string> }): NodeJS.ProcessEnv => {
     const e: NodeJS.ProcessEnv = {};
     for (const k of AGENT_ENV_NAMES) if (process.env[k] !== undefined) e[k] = process.env[k];
-    return { ...e, PATH: agentPath(o.agentDir), HOME: home, ...command.env, ...(o.env ?? {}) };
+    return { ...e, PATH: agentPath(o.agentDir), HOME: home, ...command.env, ...(o.env ?? {}), ...(markFile === undefined ? {} : { BENCH_CEILING_MARK: markFile }) };
   };
-  const ceiling = (): boolean => typeof o.env?.['BENCH_CEILING_MARK'] === 'string' && existsSync(o.env['BENCH_CEILING_MARK']);
+  const ceiling = (): boolean => typeof markFile === 'string' && existsSync(markFile);
   // One agent run: stdout to a result file under the root. Null when it ended well, else the end.
   const agent = (command: { command: string; args: string[]; env: Record<string, string> }): CaseEnd | null => {
     // In its own process group, which is killed at the timeout: the wrapper and the real claude die together.
     const runner = join(o.agentDir, 'run-group.mjs');
-    if (!existsSync(runner)) copyFileSync(GROUP_RUN, runner);
-    const r = spawnSync(process.execPath, [runner, String(timeoutMs), command.command, ...command.args], { cwd: repo, env: agentEnv(command), encoding: 'utf8', timeout: timeoutMs + 30_000, maxBuffer: 256 * 1024 * 1024 });
+    if (!existsSync(runner)) {
+      copyFileSync(GROUP_RUN, runner);
+      chmodSync(runner, 0o644);
+    }
+    const spawnOpts = { cwd: repo, env: agentEnv(command), encoding: 'utf8' as const, timeout: timeoutMs + 30_000, maxBuffer: 256 * 1024 * 1024 };
+    const argv = [runner, String(timeoutMs), command.command, ...command.args];
+    let r: { status: number | null; stdout?: string | null; error?: Error };
+    if (acct === null) r = spawnSync(process.execPath, argv, spawnOpts);
+    else {
+      // The agent runs as its own account on the repository and its home; afterwards the runner owns them again, then trusts nothing in .git.
+      const mine = [repo, home, ...(markDir === null ? [] : [markDir])];
+      handOver(acct, mine);
+      try {
+        r = agentSpawn(acct, process.execPath, argv, spawnOpts) as typeof r;
+      } finally {
+        takeBack(acct, mine);
+      }
+    }
+    try {
+      scrubRepo(repo);
+    } catch {
+      return 'changed-files'; // a repository the agent left in a state git cannot read is a changed repository
+    }
     const file = join(results, `run-${resultFiles.length + 1}.json`);
     writeFileSync(file, r.stdout ?? '');
     resultFiles.push(file);
@@ -240,7 +296,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const failed = agent(first);
   if (failed !== null) return done(failed);
   const findings = join(repo, 'factory-work', 'review', 'findings.json');
-  if (!regular(findings)) return done('no-findings');
+  if (!regular(findings) || !realpathSync(findings).startsWith(realpathSync(repo) + sep)) return done('no-findings');
   try {
     raw = rawFindings(JSON.parse(readFileSync(findings, 'utf8')));
   } catch {
@@ -283,4 +339,20 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   if (rec.status !== 0) return done('record-failed');
   const record = readReviewRecord(join(repo, 'factory-evidence', changeId));
   return record === null ? done('record-failed') : done('done', record);
+}
+
+/**
+ * The result files live under the case's root, which is deleted when the case is done; the pass loop reads the costs after
+ * runOne, so keep a copy: only `total_cost_usd` and `num_turns`, never the run's text (L1). An unreadable result keeps
+ * nothing, and the pass loop then counts the run's whole share.
+ */
+export function keepResult(file: string, dir: string): string {
+  const target = join(mkdtempSync(join(dir, 'r-')), 'result.json');
+  try {
+    const r = JSON.parse(readFileSync(file, 'utf8')) as { total_cost_usd?: unknown; num_turns?: unknown };
+    writeFileSync(target, JSON.stringify({ ...(typeof r.total_cost_usd === 'number' ? { total_cost_usd: r.total_cost_usd } : {}), ...(typeof r.num_turns === 'number' ? { num_turns: r.num_turns } : {}) }));
+  } catch {
+    writeFileSync(target, '{}');
+  }
+  return target;
 }

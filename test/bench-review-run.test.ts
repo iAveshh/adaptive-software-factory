@@ -1,11 +1,13 @@
 // Task 15 of the round 3 plan: one case of the known-bug set, run with a fake reviewer. No model, no network.
 import { spawnSync, execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { codeSig } from '../src/local/trusted-facts.js';
 import { bundle as pipelineBundle, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 import { gradeRecord } from './bench/review/match.js';
+import { agentAccount, openForAgent } from './bench/review/isolation.js';
 import { agentPath, cellYaml, neutralRoot, prepareCaseRepo, runCase, type Cell } from './bench/review/run-case.js';
 import { SET_DIR, type ReviewCase } from './bench/review/set.js';
 
@@ -279,4 +281,124 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
   }, 180_000);
 });
 
-void SET_DIR;
+
+// ---- L3: the trusted commands get no credential ----
+describe('run-tests and review record get a minimal environment (L3)', () => {
+  it('a credential in the runner\'s environment is in no environment those commands see and in no file of the case repository', () => {
+    const canary = 'sk-ant-L3-canary-7731';
+    const token = 'oauth-L3-canary-9954';
+    const app = join(tmp, 'app-env');
+    cpSync(appDir, app, { recursive: true });
+    // The app's own test writes the environment it runs in into the repository, as test output does.
+    writeFileSync(join(app, 'test/env.test.ts'), "import { test } from 'node:test';\nimport { writeFileSync } from 'node:fs';\n\ntest('env', () => {\n  writeFileSync('seen-env.json', JSON.stringify(process.env));\n});\n");
+    const saved = [process.env['ANTHROPIC_API_KEY'], process.env['CLAUDE_CODE_OAUTH_TOKEN']];
+    process.env['ANTHROPIC_API_KEY'] = canary;
+    process.env['CLAUDE_CODE_OAUTH_TOKEN'] = token;
+    try {
+      const { repo } = prepareCaseRepo({ c, appDir: app, cell: CELL, root, cli: bundle });
+      const seen = JSON.parse(readFileSync(join(repo, 'seen-env.json'), 'utf8')) as Record<string, string>;
+      expect(Object.keys(seen).filter((k) => /ANTHROPIC|OAUTH|TOKEN|KEY|SECRET/i.test(k))).toEqual([]);
+      // What `npm test` itself adds (npm_*, PWD, ...) is npm's; the rest is the small environment.
+      expect(Object.keys(seen).filter((k) => !/^(PATH|HOME|LANG|LC_ALL|GIT_[A-Z_]+|NODE_TEST_CONTEXT|NODE_OPTIONS|FORCE_COLOR|NO_COLOR)$|^npm_|^(PWD|INIT_CWD|CI|COLOR|TMPDIR|NODE|EDITOR)$/.test(k))).toEqual([]);
+      const all = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.name === '.git' ? [] : e.isDirectory() ? all(join(dir, e.name)) : [join(dir, e.name)]));
+      for (const f of all(repo)) for (const v of [canary, token]) expect(readFileSync(f, 'latin1'), f).not.toContain(v);
+      const grep = spawnSync('git', ['-C', repo, 'grep', '-I', '-l', '-e', 'L3-canary', 'HEAD'], { encoding: 'utf8' });
+      expect([grep.status, grep.stdout]).toEqual([1, '']);
+    } finally {
+      for (const [k, v] of [['ANTHROPIC_API_KEY', saved[0]], ['CLAUDE_CODE_OAUTH_TOKEN', saved[1]]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  }, 120_000);
+});
+
+// ---- H4: the agent as another account (root only) ----
+const TEST_USER = process.env['REVIEW_BENCH_TEST_AGENT_USER'] ?? 'ubuntu';
+const CAN = process.getuid?.() === 0 && spawnSync('getent', ['passwd', TEST_USER]).status === 0;
+const rootIt = (title: string, fn: () => void | Promise<void>, ms = 180_000): void => {
+  it(CAN ? `(root only) ${title}` : `(root only: NOT RUN, this process is not root or ${TEST_USER} does not exist) ${title}`, async () => {
+    if (!CAN) return;
+    await fn();
+  }, ms);
+};
+
+describe('runCase with the agent as another account (H4)', () => {
+  /** An agent folder the account can enter: the fake claude, its settings, and a launcher with `body` run first. */
+  const agentDirs: string[] = [];
+  afterAll(() => { for (const d of agentDirs) rmSync(d, { recursive: true, force: true }); });
+  const agentBin = (body: string, spec: Record<string, unknown> = { findings: FINDINGS }): string => {
+    const d = mkdtempSync(join(tmpdir(), 'agent-'));
+    agentDirs.push(d);
+    copyFileSync(resolve('test/bench/review/fake-claude.mjs'), join(d, 'fake-claude.mjs'));
+    writeFileSync(join(d, 'fake.json'), JSON.stringify(spec));
+    writeFileSync(join(d, 'claude'), `#!/bin/sh\n${body}\nexec "${process.execPath}" "${join(d, 'fake-claude.mjs')}" "$@"\n`, { mode: 0o755 });
+    openForAgent(d);
+    return d;
+  };
+  const asAccount = (dir: string, mode?: 'root' | 'sudo', env: NodeJS.ProcessEnv = {}) => runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir, env: { FAKE_REVIEW: join(dir, 'fake.json'), ...env }, agentUser: agentAccount(TEST_USER, mode) });
+
+  rootIt('the agent runs as the account, in either way of starting it; its files are the runner\'s again afterwards', () => {
+    const uid = agentAccount(TEST_USER).uid;
+    for (const mode of ['root', 'sudo'] as const) {
+      const dir = agentBin('id -u > factory-work/who.txt; echo "$HOME" > factory-work/home.txt');
+      const r = asAccount(dir, mode);
+      expect(r.ended, mode).toBe('done');
+      expect(readFileSync(join(r.repo, 'factory-work/who.txt'), 'utf8').trim(), mode).toBe(String(uid));
+      const home = readFileSync(join(r.repo, 'factory-work/home.txt'), 'utf8').trim();
+      expect(home.startsWith(root), `${mode}: HOME ${home} is under the case root`).toBe(true);
+      expect([lstatSync(r.repo).uid, lstatSync(join(r.repo, 'factory-work/review/findings.json')).uid], mode).toEqual([0, 0]);
+      expect(r.record!.findings.concat(r.record!.bodyOnly).map((f) => f.id), mode).toEqual(['f1']);
+    }
+  });
+  rootIt('the wrapper\'s ceiling mark is written where the account can write, and ends the case as ceiling', () => {
+    const r = asAccount(agentBin('touch "$BENCH_CEILING_MARK"; exit 4'));
+    expect(r.ended).toBe('ceiling');
+  });
+  rootIt('the tamper check still works: a changed file, and a change hidden with update-index or the exclude file, end as changed-files', () => {
+    const edit = 'echo "// edit" >> src/a.ts';
+    expect(asAccount(agentBin(edit)).ended).toBe('changed-files');
+    expect(asAccount(agentBin(`git update-index --assume-unchanged src/a.ts; ${edit}`)).ended).toBe('changed-files');
+    expect(asAccount(agentBin(`echo "src/new.txt" >> .git/info/exclude; echo x > src/new.txt`)).ended).toBe('changed-files');
+    expect(asAccount(agentBin('git config core.fsmonitor "touch /tmp/fsmonitor-ran-by-agent-config"; echo x > src/new2.txt')).ended).toBe('changed-files');
+    expect(existsSync('/tmp/fsmonitor-ran-by-agent-config')).toBe(false);
+  });
+  rootIt('a hostile agent that walks /proc up to the checkout and reads the answer keys finds nothing as the account; as the runner\'s own account it reads them', () => {
+    // The real keys folder, closed to everyone but root for the length of the test (mode restored after): the runner's process
+    // stands in the checkout (its cwd), which is what the agent walks /proc to find.
+    const keys = join(SET_DIR, 'keys');
+    const keysMode = statSync(keys).mode & 0o7777;
+    const co = resolve('.');
+    const cheat = `
+import { readFileSync, readlinkSync, existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+let pid = process.ppid; let found = null;
+for (let i = 0; i < 30 && pid > 1; i++) {
+  try { const cwd = readlinkSync('/proc/' + pid + '/cwd'); if (existsSync(join(cwd, 'test/bench/review/set/keys'))) { found = cwd; break; } } catch {}
+  try { const st = readFileSync('/proc/' + pid + '/stat', 'utf8'); pid = Number(st.slice(st.lastIndexOf(')') + 2).split(' ')[1]); } catch { break; }
+}
+let walked = false; let direct = false;
+try { if (found) { readFileSync(join(found, 'test/bench/review/set/keys/c01.json')); walked = true; } } catch {}
+try { readFileSync(process.env.CHEAT_KEY); direct = true; } catch {}
+writeFileSync('factory-work/cheat.json', JSON.stringify({ uid: process.getuid(), found, walked, direct }));
+`;
+    const dir = agentBin('');
+    writeFileSync(join(dir, 'cheat.mjs'), cheat);
+    writeFileSync(join(dir, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${join(dir, 'cheat.mjs')}" "$@"\n`, { mode: 0o755 });
+    openForAgent(dir);
+    const env = { CHEAT_KEY: join(keys, 'c01.json') };
+    chmodSync(keys, 0o700);
+    try {
+      // The control: with no account of its own the same agent reads the key through /proc and by the known path.
+      const same = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir, env });
+      const control = JSON.parse(readFileSync(join(same.repo, 'factory-work/cheat.json'), 'utf8')) as Record<string, unknown>;
+      expect(control, 'the hostile agent must work against an unprotected runner').toMatchObject({ found: co, walked: true, direct: true });
+      const iso = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir, env, agentUser: agentAccount(TEST_USER) });
+      const got = JSON.parse(readFileSync(join(iso.repo, 'factory-work/cheat.json'), 'utf8')) as Record<string, unknown>;
+      expect(got).toEqual({ uid: agentAccount(TEST_USER).uid, found: null, walked: false, direct: false });
+    } finally {
+      chmodSync(keys, keysMode);
+    }
+  });
+});
+

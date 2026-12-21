@@ -9,6 +9,9 @@
 //   the agent: BENCH_STUB=1 with REVIEW_BENCH_FAKE (the fake reviewer's JSON file), or
 //              REVIEW_BENCH_REAL_CLAUDE=<path> with REVIEW_BENCH_PAID=1 and exactly one of
 //              ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN
+//   REVIEW_BENCH_AGENT_USER   an OS account the agent runs as; before the first run a probe proves it cannot read the keys
+//   REVIEW_BENCH_SAME_USER_OK=1  a paid pass without that account (every result then says the keys were readable)
+//   REVIEW_BENCH_PROBE_ONLY=1 only the isolation probe and the guard checks (`npm run bench:review:probe`); nothing is run
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,9 +22,11 @@ import { bundle, usePipelineBundle } from '../../helpers/workflow-exec-pipeline.
 import { copiedWrapperLauncher } from '../budget.js';
 import { safeName } from '../grade.js';
 import { runPass } from '../pass.js';
-import { cellsNeedModel, nearMisses, passBound, passEnd, reviewBinFor, reviewSummary, reviewTrialJson, summaryMarkdown, trialFileText, type ReviewTrialJson } from './record.js';
-import { neutralRoot, refuseOutInTemp, runCase, type Cell } from './run-case.js';
-import { loadSet } from './set.js';
+import { cellsNeedModel, nearMisses, passBound, passEnd, reviewSummary, reviewTrialJson, summaryMarkdown, trialFileText, type ReviewTrialJson } from './record.js';
+import { checkRealClaude, dryCheck, establishIsolation, reviewBinFor } from './guard.js';
+import { flagJsonText, ISOLATION_FILE, isolationText, openForAgent, probePaths, SAME_USER_NOTE } from './isolation.js';
+import { keepResult, neutralRoot, refuseOutInTemp, runCase, type Cell } from './run-case.js';
+import { loadSet, SET_DIR } from './set.js';
 
 usePipelineBundle();
 
@@ -56,6 +61,10 @@ function cellsOf(env: Record<string, string | undefined>): Cell[] {
 
 describe('review bench pass', () => {
   it('runs the chosen cases in every cell', () => {
+    if (process.env['REVIEW_BENCH_PROBE_ONLY'] === '1') {
+      probeOnly();
+      return;
+    }
     const agent = reviewBinFor(process.env); // refuses first, naming the variable that is missing
     const out = resolve(need('REVIEW_BENCH_OUT'));
     refuseOutInTemp(out);
@@ -77,8 +86,10 @@ describe('review bench pass', () => {
     const mark = join(markDir, 'ceiling');
     let agentEnv: (shareUsd: number) => NodeJS.ProcessEnv;
     if (agent.kind === 'stub') {
-      const fakeFile = resolve(need('REVIEW_BENCH_FAKE'));
-      expect(existsSync(fakeFile), 'REVIEW_BENCH_FAKE is not a file').toBe(true);
+      const given = resolve(need('REVIEW_BENCH_FAKE'));
+      expect(existsSync(given), 'REVIEW_BENCH_FAKE is not a file').toBe(true);
+      const fakeFile = join(agentDir, 'fake-review.json'); // a copy in the agent's folder, which its account can read
+      copyFileSync(given, fakeFile);
       const f = join(agentDir, 'claude');
       copyFileSync(FAKE, join(agentDir, 'fake-claude.mjs'));
       writeFileSync(f, `#!/bin/sh\nexec "${process.execPath}" "${join(agentDir, 'fake-claude.mjs')}" "$@"\n`);
@@ -91,6 +102,14 @@ describe('review bench pass', () => {
       agentEnv = (shareUsd) => ({ ...credential, BENCH_REAL_CLAUDE: agent.bin, BENCH_SHARE_USD: shareUsd.toFixed(2), BENCH_CEILING_MARK: mark });
     }
     const effectiveCeiling = agent.kind === 'real' ? agent.ceilingUsd : ceiling;
+
+    // (H4) The agent's account, and the proof that it cannot read the keys, the fixtures, the cases, the marks or the results.
+    const iso = establishIsolation(process.env, agent, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, out]), control: join(agentDir, 'probe-agent.mjs') });
+    if (agent.kind === 'real') agent.bin = checkRealClaude(agent.bin, iso.account); // (L4)
+    if (iso.account !== null) openForAgent(agentDir);
+    const isolationNote = iso.sameUser ? SAME_USER_NOTE : null;
+    if (isolationNote !== null) process.stderr.write(`review bench: ${isolationNote}\n`);
+    else if (iso.account !== null) process.stderr.write(`review bench: the agent runs as ${iso.account.name}; the probe found none of ${iso.probe!.checked.length} paths readable\n`);
 
     const bound = passBound({ cases: cases.length, trials, cells, ceilingUsd: effectiveCeiling });
     process.stderr.write(`review bench: ${bound.runs} runs at most (${cases.length} cases x ${trials} trials, cells: ${cells.map((c) => c.name).join(', ')}), at most ${bound.boundUsd} USD\n`);
@@ -115,7 +134,7 @@ describe('review bench pass', () => {
             rmSync(mark, { force: true });
             const root = neutralRoot();
             try {
-              const run = runCase({ c, appDir: set.appDir, cell, root, cli: bundle, agentDir, env: agentEnv(shareUsd) });
+              const run = runCase({ c, appDir: set.appDir, cell, root, cli: bundle, agentDir, env: agentEnv(shareUsd), agentUser: iso.account });
               done.push(reviewTrialJson({ c, trial, cell, setVersion: set.version, setSha256: set.sha256, factoryCommit, run, canaries: set.canaries }));
               return { ended: passEnd(run.ended), resultFiles: run.resultFiles.map((f) => keepResult(f, markDir)) };
             } finally {
@@ -135,27 +154,39 @@ describe('review bench pass', () => {
       rmSync(agentDir, { recursive: true, force: true });
       rmSync(markDir, { recursive: true, force: true });
     }
-    mkdirSync(out, { recursive: true });
+    mkdirSync(out, { recursive: true, mode: 0o700 }); // written once, when the whole pass has ended (an old folder is probed too, if there is one)
+    const flag = (text: string): string => (isolationNote === null ? text : flagJsonText(text, isolationNote));
     for (const [i, { cell, trials: done, pass }] of perCell.entries()) {
       const cellDir = join(out, cell.name);
       mkdirSync(cellDir, { recursive: true });
-      for (const t of done) writeFileSync(join(cellDir, `${t.case}-${t.trial}.json`), trialFileText(t));
-      writeFileSync(join(cellDir, 'summary.json'), `${JSON.stringify(summaries[i], null, 2)}\n`);
+      for (const t of done) writeFileSync(join(cellDir, `${t.case}-${t.trial}.json`), flag(trialFileText(t)));
+      writeFileSync(join(cellDir, 'summary.json'), flag(`${JSON.stringify(summaries[i], null, 2)}\n`));
       writeFileSync(join(cellDir, 'pass.json'), `${JSON.stringify({ incomplete: pass.incomplete, stoppedBy: pass.stoppedBy, spentUsd: pass.spentUsd, notRun: pass.notRun }, null, 2)}\n`);
     }
-    writeFileSync(join(out, 'summary.md'), summaryMarkdown(summaries, nearMisses(allTrials)));
+    writeFileSync(join(out, 'summary.md'), `${isolationNote === null ? '' : `${isolationNote}\n\n`}${summaryMarkdown(summaries, nearMisses(allTrials))}`);
+    writeFileSync(join(out, ISOLATION_FILE), isolationText({ account: iso.account, probe: iso.probe }));
+    process.stderr.write(isolationText({ account: iso.account, probe: iso.probe }));
     // An incomplete pass is a failed run of the runner: its numbers are no result.
     expect(anyIncomplete, 'INCOMPLETE: a pass was stopped, a trial did not finish, or a finding held an answer key').toBe(false);
   });
 });
 
-/** The result files live under the case's root, which is deleted when the case is done; the pass loop reads the costs after runOne, so keep a copy. */
-function keepResult(file: string, dir: string): string {
-  const target = join(mkdtempSync(join(dir, 'r-')), 'result.json');
+/** `npm run bench:review:probe`: the guard checks and the isolation probe, nothing else. */
+function probeOnly(): void {
+  const agentDir = mkdtempSync(join(tmpdir(), 'agent-'));
+  const markDir = mkdtempSync(join(tmpdir(), 'mark-'));
   try {
-    writeFileSync(target, readFileSync(file));
-  } catch {
-    // an unreadable result stays unreadable: the pass loop then counts the run's whole share
+    const outText = process.env['REVIEW_BENCH_OUT'] ?? '';
+    const out = outText === '' ? null : resolve(outText);
+    if (out !== null) {
+      refuseOutInTemp(out);
+      mkdirSync(out, { recursive: true, mode: 0o700 });
+    }
+    const lines = dryCheck(process.env, { binDir: agentDir, paths: probePaths(SET_DIR, [markDir, ...(out === null ? [] : [out])]), control: join(agentDir, 'probe-agent.mjs') });
+    process.stdout.write(`${lines.join('\n')}\n`);
+    if (lines.some((l) => l.includes('FAILED'))) throw new Error('review bench: the isolation probe failed');
+  } finally {
+    rmSync(agentDir, { recursive: true, force: true });
+    rmSync(markDir, { recursive: true, force: true });
   }
-  return target;
 }

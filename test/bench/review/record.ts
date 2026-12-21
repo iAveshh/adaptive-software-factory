@@ -2,7 +2,6 @@
 // medians; no percent sign is ever printed. No credential value is ever read here: only the NAMES of two variables.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
 import type { Severity } from '../../../src/review/findings.js';
 import type { TicketLine } from '../record.js';
 import type { TrialEnd } from '../trial.js';
@@ -263,33 +262,8 @@ export function summaryMarkdown(summaries: ReviewSummary[], near: NearMiss[]): s
   return `${lines.join('\n')}\n`;
 }
 
-export type ReviewBin =
-  | { kind: 'stub' }
-  | { kind: 'real'; bin: string; credential: 'ANTHROPIC_API_KEY' | 'CLAUDE_CODE_OAUTH_TOKEN'; ceilingUsd: number; model: string };
-
-/**
- * Exactly one of the stub (BENCH_STUB=1) and the paid real binary. A paid pass also needs a ceiling above 0, a model, and
- * exactly one of the two model credentials in the environment. The texts name variables, never values.
- */
-export function reviewBinFor(env: Record<string, string | undefined>): ReviewBin {
-  const real = env['REVIEW_BENCH_REAL_CLAUDE'] ?? '';
-  const stubWanted = env['BENCH_STUB'] === '1';
-  if (real && stubWanted) throw new Error('review bench: both REVIEW_BENCH_REAL_CLAUDE and BENCH_STUB=1 are set; pick one');
-  if (!real) {
-    if (stubWanted) return { kind: 'stub' };
-    throw new Error('review bench: REVIEW_BENCH_REAL_CLAUDE is not set (the path of the real claude); for a run with the fake reviewer set BENCH_STUB=1');
-  }
-  if (!isAbsolute(real)) throw new Error('review bench: REVIEW_BENCH_REAL_CLAUDE must be an absolute path');
-  if (env['REVIEW_BENCH_PAID'] !== '1') throw new Error('review bench: a pass with the real claude needs REVIEW_BENCH_PAID=1');
-  const ceilingText = env['REVIEW_BENCH_CEILING_USD'] ?? '';
-  const ceilingUsd = Number(ceilingText);
-  if (ceilingText === '' || !Number.isFinite(ceilingUsd) || !(ceilingUsd > 0)) throw new Error('review bench: a paid pass needs REVIEW_BENCH_CEILING_USD above 0');
-  const model = env['REVIEW_BENCH_MODEL'] ?? '';
-  if (model === '') throw new Error('review bench: a paid pass needs REVIEW_BENCH_MODEL');
-  const have = (['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'] as const).filter((k) => (env[k] ?? '') !== '');
-  if (have.length !== 1) throw new Error(`review bench: a paid pass needs exactly one of ANTHROPIC_API_KEY and CLAUDE_CODE_OAUTH_TOKEN in the environment (${have.length === 0 ? 'neither is set' : 'both are set'})`);
-  return { kind: 'real', bin: real, credential: have[0]!, ceilingUsd, model };
-}
+import type { ReviewBin } from './guard.js';
+export { reviewBinFor, type ReviewBin } from './guard.js';
 
 /** A paid pass runs every cell with a model named: a cell without one would run the account's default (L2). */
 export function cellsNeedModel(cells: Cell[], bin: ReviewBin): void {

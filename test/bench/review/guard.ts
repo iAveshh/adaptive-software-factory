@@ -1,0 +1,101 @@
+// The paid-pass guard of the review bench (moved out of record.ts; record.ts re-exports reviewBinFor and ReviewBin).
+// A paid pass runs the real claude, so it is allowed only when the real binary is a usable file and the agent cannot
+// read the answer keys: it runs as another account and a probe proved it, or the person said so (REVIEW_BENCH_SAME_USER_OK=1).
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
+import { agentAccount, agentSpawn, runProbe, type AgentAccount, type ProbeResult } from './isolation.js';
+
+export type ReviewBin =
+  | { kind: 'stub' }
+  | { kind: 'real'; bin: string; credential: 'ANTHROPIC_API_KEY' | 'CLAUDE_CODE_OAUTH_TOKEN'; ceilingUsd: number; model: string };
+
+/**
+ * Exactly one of the stub (BENCH_STUB=1) and the paid real binary. A paid pass also needs a ceiling above 0, a model, and
+ * exactly one of the two model credentials in the environment. The texts name variables, never values.
+ */
+export function reviewBinFor(env: Record<string, string | undefined>): ReviewBin {
+  const real = env['REVIEW_BENCH_REAL_CLAUDE'] ?? '';
+  const stubWanted = env['BENCH_STUB'] === '1';
+  if (real && stubWanted) throw new Error('review bench: both REVIEW_BENCH_REAL_CLAUDE and BENCH_STUB=1 are set; pick one');
+  if (!real) {
+    if (stubWanted) return { kind: 'stub' };
+    throw new Error('review bench: REVIEW_BENCH_REAL_CLAUDE is not set (the path of the real claude); for a run with the fake reviewer set BENCH_STUB=1');
+  }
+  if (!isAbsolute(real)) throw new Error('review bench: REVIEW_BENCH_REAL_CLAUDE must be an absolute path');
+  if (env['REVIEW_BENCH_PAID'] !== '1') throw new Error('review bench: a pass with the real claude needs REVIEW_BENCH_PAID=1');
+  const ceilingText = env['REVIEW_BENCH_CEILING_USD'] ?? '';
+  const ceilingUsd = Number(ceilingText);
+  if (ceilingText === '' || !Number.isFinite(ceilingUsd) || !(ceilingUsd > 0)) throw new Error('review bench: a paid pass needs REVIEW_BENCH_CEILING_USD above 0');
+  const model = env['REVIEW_BENCH_MODEL'] ?? '';
+  if (model === '') throw new Error('review bench: a paid pass needs REVIEW_BENCH_MODEL');
+  const have = (['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'] as const).filter((k) => (env[k] ?? '') !== '');
+  if (have.length !== 1) throw new Error(`review bench: a paid pass needs exactly one of ANTHROPIC_API_KEY and CLAUDE_CODE_OAUTH_TOKEN in the environment (${have.length === 0 ? 'neither is set' : 'both are set'})`);
+  return { kind: 'real', bin: real, credential: have[0]!, ceilingUsd, model };
+}
+
+
+/**
+ * (L4) REVIEW_BENCH_REAL_CLAUDE after its symlinks are resolved: an existing regular file the runner can execute and, when
+ * the agent has an account of its own, that account can execute (checked as that account). Returns the resolved path,
+ * which the pass then uses (a link swapped later does not change what runs).
+ */
+export function checkRealClaude(bin: string, account: AgentAccount | null = null): string {
+  if (!isAbsolute(bin)) throw new Error('review bench: REVIEW_BENCH_REAL_CLAUDE must be an absolute path');
+  let real: string;
+  try {
+    real = realpathSync(bin);
+  } catch {
+    throw new Error(`review bench: REVIEW_BENCH_REAL_CLAUDE ${bin} does not exist`);
+  }
+  if (!statSync(real).isFile()) throw new Error(`review bench: REVIEW_BENCH_REAL_CLAUDE ${bin} is not a regular file (it resolves to ${real})`);
+  try {
+    accessSync(real, constants.X_OK);
+  } catch {
+    throw new Error(`review bench: REVIEW_BENCH_REAL_CLAUDE ${real} is not executable`);
+  }
+  if (account !== null) {
+    const r = agentSpawn(account, '/usr/bin/test', ['-f', real, '-a', '-x', real], { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`review bench: the agent account ${account.name} cannot execute REVIEW_BENCH_REAL_CLAUDE ${real}`);
+  }
+  return real;
+}
+
+export interface Isolation { account: AgentAccount | null; probe: ProbeResult | null; sameUser: boolean }
+
+/**
+ * (H4) The agent account and the proof. REVIEW_BENCH_AGENT_USER set: the account is checked, the probe runs, and a probe that
+ * reads any of the paths refuses the pass (in every mode). Not set: a paid pass is refused unless REVIEW_BENCH_SAME_USER_OK=1;
+ * a stub pass runs as before. `bin` is the result of reviewBinFor.
+ */
+export function establishIsolation(env: Record<string, string | undefined>, bin: ReviewBin, o: { binDir: string; paths: string[]; control: string }): Isolation {
+  const user = env['REVIEW_BENCH_AGENT_USER'] ?? '';
+  if (user === '') {
+    if (bin.kind === 'real' && env['REVIEW_BENCH_SAME_USER_OK'] !== '1') {
+      throw new Error('review bench: a paid pass needs REVIEW_BENCH_AGENT_USER (an account the agent runs as, which cannot read the answer keys), or REVIEW_BENCH_SAME_USER_OK=1 to run as the runner\'s own account; the keys are then readable by the agent');
+    }
+    return { account: null, probe: null, sameUser: bin.kind === 'real' };
+  }
+  const account = agentAccount(user);
+  const probe = runProbe(account, o);
+  if (!probe.ok) throw new Error(`review bench: the isolation probe failed, no run started: ${probe.problem ?? 'unknown'}`);
+  return { account, probe, sameUser: false };
+}
+
+/** What `bench:review:probe` runs: the real claude check when one is named, and the isolation probe. No pass, no model, no cost. */
+export function dryCheck(env: Record<string, string | undefined>, o: { binDir: string; paths: string[]; control: string }): string[] {
+  const lines: string[] = [];
+  const user = env['REVIEW_BENCH_AGENT_USER'] ?? '';
+  const account = user === '' ? null : agentAccount(user);
+  const real = env['REVIEW_BENCH_REAL_CLAUDE'] ?? '';
+  if (real !== '') lines.push(`real claude: ${checkRealClaude(real, account)} (a regular file${account === null ? '' : `, ${account.name} can execute it`})`);
+  else lines.push('real claude: REVIEW_BENCH_REAL_CLAUDE is not set (not needed for the probe)');
+  if (account === null) {
+    lines.push(env['REVIEW_BENCH_SAME_USER_OK'] === '1' ? 'isolation: none (REVIEW_BENCH_SAME_USER_OK=1): a paid pass would carry the warning that keys were readable by the agent\'s account' : 'isolation: REVIEW_BENCH_AGENT_USER is not set: a paid pass would be refused');
+    return lines;
+  }
+  const probe = runProbe(account, o);
+  lines.push(`isolation: account ${account.name} (${account.mode}), uid ${probe.uid ?? '?'}: ${probe.ok ? 'PASSED, none of the probed paths can be read' : `FAILED: ${probe.problem ?? 'unknown'}`}`);
+  for (const p of probe.checked) lines.push(`  probed ${p}`);
+  return lines;
+}
+

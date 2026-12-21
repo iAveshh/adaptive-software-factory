@@ -8,6 +8,7 @@
     "bundle": "node scripts/bundle.mjs",
     "bench": "vitest run --config vitest.bench.config.ts test/bench/run.bench.ts",
     "bench:review": "vitest run --config vitest.bench.config.ts test/bench/review/run.bench.ts",
+    "bench:review:probe": "REVIEW_BENCH_PROBE_ONLY=1 vitest run --config vitest.bench.config.ts test/bench/review/run.bench.ts",
     "bench:review:hash": "tsx test/bench/review/set-hash.ts --write",
     "bench:review:set": "vitest run --config vitest.bench.config.ts test/bench/review/set-runs.bench.ts",
     "bench:review:confirm": "tsx test/bench/review/confirm-cli.ts",
