@@ -30,6 +30,19 @@ describe('GhCliClient', () => {
     ]);
   });
 
+  it('listReviewComments gives the update time; a comment without one has no updatedAt key', async () => {
+    const page = [
+      { id: 1, pull_request_review_id: 9, user: { login: 'a' }, created_at: '2026-12-20T10:00:00Z', updated_at: '2026-12-20T10:00:00Z', body: 'x', path: 'p', line: 3 },
+      { id: 2, in_reply_to_id: 1, user: { login: 'b' }, created_at: '2026-12-20T10:01:00Z', body: 'y', path: 'p' },
+      { id: 3, in_reply_to_id: 1, user: { login: 'c' }, created_at: '2026-12-20T10:02:00Z', updated_at: 5, body: 'z', path: 'p' },
+    ];
+    const { run } = fake(JSON.stringify([page]));
+    const out = await new GhCliClient(run, 'o/r').listReviewComments(7);
+    expect(out[0]).toEqual({ id: 1, reviewId: 9, login: 'a', at: '2026-12-20T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z', body: 'x', path: 'p', line: 3 });
+    expect('updatedAt' in out[1]!).toBe(false);
+    expect('updatedAt' in out[2]!).toBe(false);
+  });
+
   it('labelEvents parses actor and action from paginated gh api output', async () => {
     const pages = [
       [

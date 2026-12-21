@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { sliceSafe, unmention } from '../cli/pr-body.js';
-import { approverCheck, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
+import { APPROVER_ROLES, isBotLogin, WORKFLOW_BOT, type IssueComment, type ReviewClient, type ReviewComment, type ReviewThread } from '../github/client.js';
 import type { CriterionVerdict } from './criteria.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
@@ -58,14 +58,13 @@ const MAX_ROWS = 50;
 
 /**
  * The factory's own line under a posted decision that says how to answer it, by where it is posted: a thread (inline or
- * file-level comment: the latest reply there by a person with write access is the answer, a command reply excepted, see `answersFrom`) or an issue
- * comment (answered by `/decide <id> <answer>`). Trusted text; the id is a plain token (ID_RE). A reply that starts
- * with `/dismiss` or `/factory` is a command and is never taken as the answer (`answersFrom`).
+ * file-level comment) or an issue comment. Only a new comment that starts with `/decide` is an answer (`readDecide`);
+ * an edited comment is not accepted. Trusted text; the id is a plain token (ID_RE).
  */
 export function howToAnswer(id: string, form: 'thread' | 'issue'): string {
   return form === 'thread'
-    ? `To answer, reply in this thread with only your answer: the latest reply here by a person with write access is recorded as the answer of \`${id}\`, a question back included.`
-    : `Answer with a comment starting \`/decide ${id} \` followed by your answer.`;
+    ? `To answer, a person with write access replies in this thread with \`/decide <answer>\`, or comments \`/decide ${id} <answer>\` on the pull request. A reply without \`/decide\` is not recorded, and an edited comment is not accepted.`
+    : `Answer with a new comment starting \`/decide ${id} \` followed by your answer. An edited comment is not accepted.`;
 }
 
 /** The factory's line under an open finding of the reviewer that a person can dismiss: the exact command, the id included. */
@@ -467,46 +466,233 @@ export function decideAnswer(body: string, id: string): string | null {
   return body.slice(prefix.length).trim();
 }
 
-/**
- * Per decision of the record, the latest answer by an approver: a reply in its thread, or, for a decision posted as an
- * issue comment, a later issue comment `/decide <id> <answer>` (any white space after the id).
- */
-async function answersFrom(rec: ReviewRecord, threads: Map<string, FindingThread[]>, comments: IssueComment[],
-  posts: Map<string, IssueComment>, isApprover: (login: string) => Promise<boolean>): Promise<Answers> {
-  const out = Object.create(null) as Answers;
-  for (const f of all(rec)) {
-    if (f.severity !== 'decision') continue;
-    const candidates: { login: string; at: string; text: string }[] = [];
-    for (const t of threads.get(f.id) ?? []) for (const r of t.replies) if (!COMMAND_REPLY.test(r.body)) candidates.push({ login: r.login, at: r.at, text: r.body });
-    // A posted builder reply is never an answer (in local runs it is posted by the person running the factory).
-    const post = posts.get(f.id);
-    if (post !== undefined) {
-      for (const c of comments) {
-        const text = decideAnswer(c.body, f.id);
-        if (text !== null && Date.parse(c.at) > Date.parse(post.at)) candidates.push({ login: c.login, at: c.at, text });
-      }
-    }
-    let best: { login: string; at: string; text: string } | undefined;
-    for (const a of candidates) {
-      if (Number.isNaN(Date.parse(a.at)) || a.text.trim() === '' || a.text.includes(REPLY_MARKER_PREFIX) || !(await isApprover(a.login))) continue;
-      if (best === undefined || Date.parse(a.at) > Date.parse(best.at)) best = a;
-    }
-    if (best !== undefined) out[f.id] = best;
-  }
-  return out;
+/** A REST updated_at that equals created_at: the comment was never edited (issue comments, spec B4). */
+export function unedited(c: { at: string; updatedAt?: string }): boolean {
+  if (c.updatedAt === undefined) return false;
+  const a = Date.parse(c.at);
+  return !Number.isNaN(a) && Date.parse(c.updatedAt) === a;
 }
 
 /**
- * The decision answers on the pull request: per decision of the record, the latest answer (a reply in its thread, or
- * `/decide <id> <answer>` for a decision posted as an issue comment) by a non-bot login with write, maintain or admin
- * access (the approval-label check). Only threads and comments the factory posted (`posted`) count. The text is raw:
- * `review decisions` cleans it.
+ * Whether a review comment is unedited. A reply sent through a pending review gets an `updated_at` equal to the
+ * submit time of its review (seen on the trial repository), so a review comment also counts as unedited when its
+ * `updated_at` equals the `submitted_at` of the review it belongs to (`submittedAt`: review id to submitted time).
+ * A review that is missing, has no submitted time, or a comment with no review id: edited (fail closed).
+ */
+export function reviewCommentUnedited(c: { at: string; updatedAt?: string; reviewId?: number }, submittedAt: ReadonlyMap<number, string | undefined>): boolean {
+  if (unedited(c)) return true;
+  if (c.updatedAt === undefined || c.reviewId === undefined) return false;
+  const sub = submittedAt.get(c.reviewId);
+  if (sub === undefined) return false;
+  const t = Date.parse(sub);
+  return !Number.isNaN(t) && Date.parse(c.updatedAt) === t;
+}
+
+export const DECIDE_HELP = 'To answer a decision of the AI reviewer, a person with write access writes `/decide <id> <answer>` as a new comment on the pull request, or `/decide <answer>` as a reply in the decision\'s thread. An edited comment is not accepted.';
+export const DECIDE_NOTES_MAX = 20;
+
+/**
+ * A reply in a decision's thread: `null` unless it starts with `/decide` and white space. The thread's own id as first
+ * word is dropped; the id of another decision (`others`) as first word gives `{ other }`; `text` is trimmed, maybe empty.
+ */
+export function threadDecide(body: string, id: string, others: readonly string[]): { text: string } | { other: string } | null {
+  if (!/^\/decide\s/.test(body)) return null;
+  const rest = body.slice('/decide'.length).trim();
+  const first = /^\S+/.exec(rest)?.[0];
+  if (first === undefined) return { text: '' };
+  if (first === id) return { text: rest.slice(first.length).trim() };
+  if (others.includes(first)) return { other: first };
+  return { text: rest };
+}
+
+export interface DecideNote {
+  kind: 'hint' | 'edited' | 'empty' | 'unknown' | 'other-thread';
+  where: 'issue' | 'thread';
+  comment: number;
+  login: string;
+  id?: string;
+  named?: string;
+  replyTo?: number;
+}
+
+const decideHintMarker = (id: string): string => `<!-- factory:decide-hint ${id} -->`;
+
+/** The text of one note: a hidden marker, then the sentence of spec B3; every refusal ends with DECIDE_HELP. */
+export function decideNoteText(n: DecideNote): string {
+  if (n.kind === 'hint') {
+    return `${decideHintMarker(n.id ?? '')}\nFactory: this reply is not recorded as the answer of \`${n.id}\`. To answer, reply here with \`/decide <answer>\` (a new reply, not an edit).`;
+  }
+  const who = PLAIN_LOGIN.test(n.login) ? `@${n.login}` : 'a person';
+  const why: Record<Exclude<DecideNote['kind'], 'hint'>, string> = {
+    edited: 'the comment was edited; write it again as a new comment.',
+    empty: 'it gives no answer.',
+    unknown: `the latest review has no decision \`${n.named}\`.`,
+    'other-thread': `this thread is for decision \`${n.id}\`; answer \`${n.named}\` in its own thread or with a comment \`/decide ${n.named} <answer>\`.`,
+  };
+  return `<!-- factory:decide-answered ${n.where} ${n.comment} -->\nFactory: the \`/decide\` of ${who} (comment ${n.comment}) was not recorded: ${why[n.kind]}\n\n${DECIDE_HELP}`;
+}
+
+const ID_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/**
+ * The decision answers on the pull request, and the notes to post about comments that were not recorded (spec B1, B3).
+ * Only `/decide` answers: an issue comment `/decide <id> <answer>` (any decision of the record, later than the decision's
+ * post), or a reply in the decision's thread `/decide <answer>`; by a non-bot with write, maintain or admin access, at the
+ * very start of an unedited comment, never one that holds a factory marker. The latest wins. A failed permission lookup
+ * stops the read of that kind of comment at that comment, and then no answer is recorded this time (`cut`).
+ */
+export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord, posted: PostedIds = emptyPosted(), decisions: Decisions = {}): Promise<{ answers: Answers; notes: DecideNote[]; cut?: true }> {
+  const log = new PostedLog(posted);
+  const [{ threads }, comments, reviews] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr), gh.reviewBodies(pr)]);
+  const submitted = new Map<number, string | undefined>(reviews.map((r) => [r.id, r.at]));
+  const posts = decisionIssueComments(comments, rec, log);
+  const decisionFindings = all(rec).filter((f) => f.severity === 'decision');
+  const ids = decisionFindings.map((f) => f.id);
+  const byId = new Map(decisionFindings.map((f) => [f.id, f]));
+  const candidates = new Map<string, { login: string; at: string; text: string }[]>();
+  const add = (id: string, a: { login: string; at: string; text: string }): void => {
+    const l = candidates.get(id) ?? [];
+    l.push(a);
+    candidates.set(id, l);
+  };
+  const roles = new Map<string, string | null>();
+  const role = async (login: string): Promise<string | null> => {
+    if (!roles.has(login)) roles.set(login, await gh.permissionStrict(login));
+    return roles.get(login) ?? null;
+  };
+  const person = (login: string): boolean => login !== '' && login !== WORKFLOW_BOT && !isBotLogin(login) && PLAIN_LOGIN.test(login);
+  const notes: DecideNote[] = [];
+  const room = (): boolean => notes.length < DECIDE_NOTES_MAX;
+  let cut = false;
+  const recAt = Date.parse(rec.at);
+  const postTime = (id: string): number => {
+    const times = [
+      ...(posts.has(id) ? [Date.parse(posts.get(id)!.at)] : []),
+      ...(threads.get(id) ?? []).map((t) => Date.parse(t.root.at)),
+    ].filter((t) => !Number.isNaN(t));
+    return times.length === 0 ? NaN : Math.min(...times);
+  };
+
+  // Issue comments, in id order.
+  const issueMark = rec.decideReadTo?.issue ?? 0;
+  const issue = comments.filter((c): c is IssueComment & { id: number } => c.id !== undefined && /^\/decide\s/.test(c.body))
+    .sort((a, b) => a.id - b.id);
+  for (const c of issue) {
+    if (c.bot === true || !person(c.login) || c.body.includes('<!-- factory:')) continue;
+    const m = /^\/decide\s+(\S+)([\s\S]*)$/.exec(c.body);
+    if (m === null || !ID_TOKEN.test(m[1]!)) continue;
+    const named = m[1]!;
+    let r: string | null;
+    try {
+      r = await role(c.login);
+    } catch {
+      cut = true;
+      break;
+    }
+    if (r === null || !APPROVER_ROLES.has(r)) continue;
+    const known = byId.has(named);
+    const note = (kind: DecideNote['kind'], extra: Partial<DecideNote> = {}): void => {
+      if (c.id > issueMark && room()) notes.push({ kind, where: 'issue', comment: c.id, login: c.login, ...extra });
+    };
+    if (!unedited(c)) { note('edited', known ? { id: named } : {}); continue; }
+    if (!known) {
+      if (Date.parse(c.at) > recAt) note('unknown', { named });
+      continue;
+    }
+    const t = Date.parse(c.at);
+    const post = postTime(named);
+    if (Number.isNaN(t) || Number.isNaN(post) || t <= post) continue;
+    const text = m[2]!.trim();
+    if (text === '') { note('empty', { id: named }); continue; }
+    add(named, { login: c.login, at: c.at, text });
+  }
+
+  // Thread replies, in id order (across the decisions' threads).
+  const reviewMark = rec.decideReadTo?.review ?? 0;
+  const replies = decisionFindings.flatMap((f) => (threads.get(f.id) ?? []).map((t) => ({ f, t })))
+    .flatMap(({ f, t }) => t.replies.map((r) => ({ f, t, r }))).sort((a, b) => a.r.id - b.r.id);
+  const plain: { f: Finding; t: FindingThread; r: ReviewComment }[] = [];
+  for (const { f, t, r } of replies) {
+    if (cut) break;
+    if (!person(r.login) || r.body.includes('<!-- factory:') || COMMAND_REPLY.test(r.body)) continue;
+    let rl: string | null;
+    try {
+      rl = await role(r.login);
+    } catch {
+      cut = true;
+      break;
+    }
+    if (rl === null || !APPROVER_ROLES.has(rl)) continue;
+    const d = threadDecide(r.body, f.id, ids.filter((x) => x !== f.id));
+    if (d === null) { plain.push({ f, t, r }); continue; }
+    const note = (kind: DecideNote['kind'], extra: Partial<DecideNote> = {}): void => {
+      if (r.id > reviewMark && room()) notes.push({ kind, where: 'thread', comment: r.id, login: r.login, id: f.id, replyTo: t.root.id, ...extra });
+    };
+    if (!reviewCommentUnedited(r, submitted)) { note('edited'); continue; }
+    if ('other' in d) { note('other-thread', { named: d.other }); continue; }
+    if (d.text === '') { note('empty'); continue; }
+    add(f.id, { login: r.login, at: r.at, text: d.text });
+  }
+
+  if (cut) {
+    process.stderr.write('warning: a permission lookup failed; no decision answer was read this time\n');
+    return { answers: Object.create(null) as Answers, notes, cut: true };
+  }
+
+  const answers = Object.create(null) as Answers;
+  for (const f of decisionFindings) {
+    let best: { login: string; at: string; text: string } | undefined;
+    for (const a of candidates.get(f.id) ?? []) {
+      if (Number.isNaN(Date.parse(a.at)) || a.text.trim() === '' || a.text.includes(REPLY_MARKER_PREFIX)) continue;
+      if (best === undefined || Date.parse(a.at) > Date.parse(best.at)) best = a;
+    }
+    if (best !== undefined) answers[f.id] = best;
+  }
+
+  // A plain reply gets the hint once per thread, when it is later than the recorded answer and no valid answer follows it.
+  const hinted = new Set<FindingThread>();
+  for (const { f, t, r } of plain) {
+    if (r.id <= reviewMark || hinted.has(t) || !room()) continue;
+    const at = Date.parse(r.at);
+    if (Number.isNaN(at)) continue;
+    const old = Object.hasOwn(decisions, f.id) && decisions[f.id]!.fingerprint === fingerprint(f) ? Date.parse(decisions[f.id]!.at) : NaN;
+    if (!Number.isNaN(old) && at <= old) continue;
+    if ((candidates.get(f.id) ?? []).some((a) => Date.parse(a.at) > at)) continue;
+    const marker = decideHintMarker(f.id);
+    if (t.replies.some((c) => c.body.includes(marker) && log.isComment(c))) continue;
+    hinted.add(t);
+    notes.push({ kind: 'hint', where: 'thread', comment: r.id, login: r.login, id: f.id, replyTo: t.root.id });
+  }
+  notes.sort((a, b) => (a.where === b.where ? a.comment - b.comment : a.where === 'issue' ? -1 : 1));
+  return { answers, notes: notes.slice(0, DECIDE_NOTES_MAX) };
+}
+
+/**
+ * The decision answers on the pull request (`readDecide`'s answers; the notes are read by `review answers`). The text is
+ * raw: `review decisions` cleans it.
  */
 export async function readDecisionAnswers(gh: ReviewClient, pr: number, rec: ReviewRecord, posted: PostedIds = emptyPosted()): Promise<Answers> {
-  const isApprover = approverCheck((l) => gh.permission(l));
-  const log = new PostedLog(posted);
-  const [{ threads }, comments] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr)]);
-  return answersFrom(rec, threads, comments, decisionIssueComments(comments, rec, log), isApprover);
+  return (await readDecide(gh, pr, rec, posted)).answers;
+}
+
+/**
+ * Posts each note (a thread note as a reply to its thread) and records it in `log`. Returns the highest comment id per
+ * kind over all notes, also of a note whose post failed (it is not tried again).
+ */
+export async function postDecideNotes(gh: Pick<ReviewClient, 'postComment' | 'replyToReviewComment'>, pr: number, notes: DecideNote[], log: PostedLog): Promise<{ issue?: number; review?: number }> {
+  const to: { issue?: number; review?: number } = {};
+  for (const n of notes) {
+    const body = decideNoteText(n);
+    try {
+      if (n.where === 'issue') log.issueComment(await gh.postComment(pr, body), body);
+      else log.comment(await gh.replyToReviewComment(pr, n.replyTo!, body), body);
+    } catch (e) {
+      process.stderr.write(`review answers: could not post a note on comment ${n.comment} (${(e as Error).message.split('\n', 1)[0]})\n`);
+    }
+    const key = n.where === 'issue' ? 'issue' : 'review';
+    to[key] = Math.max(to[key] ?? 0, n.comment);
+  }
+  return to;
 }
 
 /**
@@ -528,7 +714,6 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
   posted: boolean; resolved: number; replied: number; approved: boolean; answers: Answers;
 }> {
   const log = o.log ?? new PostedLog();
-  const isApprover = approverCheck((l) => gh.permission(l));
   const [{ threads, stale }, comments] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr)]);
   const posts = decisionIssueComments(comments, rec, log);
   // Ids with a visible (unresolved) thread: an open finding whose threads are all resolved is posted again.
@@ -668,7 +853,7 @@ export async function postReview(gh: ReviewClient, pr: number, rec: ReviewRecord
     }
   }
 
-  const answers = await answersFrom(rec, threads, comments, posts, isApprover);
+  const { answers } = await readDecide(gh, pr, rec, log.ids, o.decisions);
   return { posted, resolved, replied, approved, answers };
 }
 

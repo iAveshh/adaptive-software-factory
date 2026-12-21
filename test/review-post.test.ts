@@ -4,13 +4,13 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli/main.js';
 import { reviewAnswers, reviewPost } from '../src/cli/review.js';
-import { GhCliClient, type CommandRunner, type IssueComment, type ReviewClient, type ReviewComment, type ReviewSubmission, type ReviewThread } from '../src/github/client.js';
+import { GhCliClient, type CommandRunner, type ReviewComment } from '../src/github/client.js';
+import { BOT, FakePr } from './helpers/fake-pr.js';
 import type { Finding } from '../src/review/findings.js';
-import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, LOW_REPLIES_MAX, lowRepliesComment, notConfirmedList, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload, secondLookLine } from '../src/review/post.js';
-import type { Decisions, ReviewRecord } from '../src/review/records.js';
+import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, LOW_REPLIES_MAX, lowRepliesComment, notConfirmedList, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload, secondLookLine, DECIDE_HELP, decideNoteText, howToAnswer, postDecideNotes, readDecide, reviewCommentUnedited, threadDecide, unedited } from '../src/review/post.js';
+import { parseReviewRecord, type Decisions, type ReviewRecord } from '../src/review/records.js';
 
 const SHA = 'c'.repeat(40);
-const BOT = 'github-actions[bot]';
 
 const f = (over: Partial<Finding> = {}): Finding => ({
   id: 'h1', severity: 'high', file: 'src/a.ts', line: 11, title: 'Null dereference', body: 'the body', status: 'open', ...over,
@@ -19,79 +19,6 @@ const record = (over: Partial<ReviewRecord> = {}): ReviewRecord => ({
   round: 1, codeSig: 'a'.repeat(64), at: '2026-12-16T10:00:00.000Z', depth: 'balanced', restarts: 0,
   findings: [f()], bodyOnly: [], e2e: { passed: 3, failed: 1 }, green: false, history: [], ...over,
 });
-
-/** An in-memory pull request: posting a review creates one thread per inline comment. */
-class FakePr implements ReviewClient {
-  /** What the factory posted on this pull request (ai-review-posted.json). */
-  log = new PostedLog();
-  reviewsPosted: ReviewSubmission[] = [];
-  reviewList: { id: number; login: string; body: string }[] = [];
-  comments: ReviewComment[] = [];
-  threads: ReviewThread[] = [];
-  issue: IssueComment[] = [];
-  resolved: string[] = [];
-  replies: { commentId: number; body: string }[] = [];
-  fileComments: { commitId: string; path: string; body: string; subjectType: 'file' }[] = [];
-  roles: Record<string, string> = { alice: 'write', bob: 'read', carol: 'admin' };
-  private nextId = 100;
-
-  async permission(login: string): Promise<string | null> { return this.roles[login] ?? null; }
-  async permissionStrict(login: string): Promise<string | null> { return this.permission(login); }
-  async postComment(_pr: number, body: string): Promise<number> {
-    const id = this.nextId++;
-    this.issue.push({ id, login: BOT, at: '2026-12-16T12:00:00Z', body });
-    return id;
-  }
-  edits: { id: number; body: string }[] = [];
-  failUpdate = false;
-  async updateComment(id: number, body: string): Promise<void> {
-    if (this.failUpdate) throw new Error('HTTP 500');
-    const c = this.issue.find((x) => x.id === id);
-    if (c === undefined) throw new Error('no such comment');
-    c.body = body;
-    this.edits.push({ id, body });
-  }
-  async issueComments(): Promise<IssueComment[]> { return this.issue; }
-  async headSha(): Promise<string> { return SHA; }
-  async reviewBodies(): Promise<{ id: number; login: string; body: string }[]> { return this.reviewList; }
-  async createReview(_pr: number, r: ReviewSubmission): Promise<number> {
-    const id = this.nextId++;
-    this.reviewsPosted.push(r);
-    this.reviewList.push({ id, login: BOT, body: r.body });
-    for (const c of r.comments) this.addRoot(BOT, c.path, c.line, c.body, id);
-    return id;
-  }
-  async createFileComment(_pr: number, c: { commitId: string; path: string; body: string }): Promise<number> {
-    this.fileComments.push({ ...c, subjectType: 'file' });
-    const root: ReviewComment = { id: this.nextId++, login: BOT, at: '2026-12-16T10:30:00Z', body: c.body, path: c.path };
-    this.comments.push(root);
-    this.threads.push({ id: `T_${root.id}`, isResolved: false, rootCommentId: root.id });
-    return root.id;
-  }
-  async listReviewComments(): Promise<ReviewComment[]> { return this.comments; }
-  async listReviewThreads(): Promise<ReviewThread[]> { return this.threads; }
-  async resolveThread(id: string): Promise<void> {
-    this.resolved.push(id);
-    const t = this.threads.find((x) => x.id === id);
-    if (t) t.isResolved = true;
-  }
-  async replyToReviewComment(_pr: number, commentId: number, body: string): Promise<number> {
-    const id = this.nextId++;
-    this.replies.push({ commentId, body });
-    this.comments.push({ id, inReplyTo: commentId, login: BOT, at: '2026-12-16T12:00:00Z', body, path: '' });
-    return id;
-  }
-  addRoot(login: string, path: string, line: number, body: string, reviewId?: number): ReviewComment {
-    const c: ReviewComment = { id: this.nextId++, login, at: '2026-12-16T10:30:00Z', body, path, line, ...(reviewId === undefined ? {} : { reviewId }) };
-    this.comments.push(c);
-    this.threads.push({ id: `T_${c.id}`, isResolved: false, rootCommentId: c.id });
-    return c;
-  }
-  reply(to: ReviewComment, login: string, body: string, at = '2026-12-16T11:00:00Z'): void {
-    this.comments.push({ id: this.nextId++, inReplyTo: to.id, login, at, body, path: to.path });
-  }
-}
-
 
 /** postReview, readDecisionAnswers and postPaused with the pull request's record of what the factory posted. */
 const post = (gh: FakePr, pr: number, rec: ReviewRecord, replies: Parameters<typeof postReview>[3], o: { headSha?: string; code?: string; decisions?: Decisions } = {}) =>
@@ -474,26 +401,26 @@ describe('readDecisionAnswers', () => {
 
   it('records a reply from a write login with its login and time', async () => {
     const { gh, root, rec } = await posted();
-    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
     expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
   });
 
   it('never takes a posted builder reply as an answer', async () => {
     const { gh, root, rec } = await posted();
-    gh.reply(root, 'alice', 'fine\n\n<!-- factory:reply d1 2026-12-16T11:00:00.000Z -->', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'alice', '/decide fine\n\n<!-- factory:reply d1 2026-12-16T11:00:00.000Z -->', '2026-12-16T11:05:00Z');
     expect(await answers(gh, 7, rec)).toEqual({});
   });
 
   it('keeps the latest answer', async () => {
     const { gh, root, rec } = await posted();
-    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
-    gh.reply(root, 'carol', 'no, v1', '2026-12-16T11:09:00Z');
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'carol', '/decide no, v1', '2026-12-16T11:09:00Z');
     expect((await answers(gh, 7, rec))['d1']).toMatchObject({ login: 'carol', text: 'no, v1' });
   });
 
   it('still reads the answer of a decision whose line moved to the review body', async () => {
     const { gh, root } = await posted();
-    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
     const moved = record({ round: 2, findings: [], bodyOnly: [{ ...decision, line: undefined }] });
     expect(await answers(gh, 7, moved)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
   });
@@ -505,15 +432,15 @@ describe('readDecisionAnswers', () => {
     gh.reply(root, 'alice', '  /factory fix', '2026-12-16T11:07:00Z');
     expect(await answers(gh, 7, rec)).toEqual({});
     // A command written after a real answer does not replace it.
-    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:08:00Z');
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T11:08:00Z');
     gh.reply(root, 'alice', '/dismiss h1 false alarm', '2026-12-16T11:09:00Z');
     expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:08:00Z', text: 'use v2' } });
-    // /decide in the thread keeps working as it does today: the reply is the answer, as written.
+    // /decide in the thread is the answer, without its command and the thread's own id.
     gh.reply(root, 'alice', '/decide d1 use v3', '2026-12-16T11:10:00Z');
-    expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:10:00Z', text: '/decide d1 use v3' } });
-    // Not commands: the word must end after /dismiss or /factory.
+    expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:10:00Z', text: 'use v3' } });
+    // Not commands: the word must end after /dismiss or /factory; /dismissed is a plain reply, so no answer.
     gh.reply(root, 'alice', '/dismissed is fine', '2026-12-16T11:11:00Z');
-    expect((await answers(gh, 7, rec))['d1']!.text).toBe('/dismissed is fine');
+    expect((await answers(gh, 7, rec))['d1']!.text).toBe('use v3');
   });
 
   it('ignores a thread whose root was not posted by the factory', async () => {
@@ -527,7 +454,7 @@ describe('readDecisionAnswers', () => {
 
 describe('a decision thread says how to answer (audit 2 PO2a)', () => {
   const decision = f({ id: 'd1', severity: 'decision', title: 'Which API?', body: 'v1 or v2?' });
-  const HINT = 'To answer, reply in this thread with only your answer: the latest reply here by a person with write access is recorded as the answer of `d1`, a question back included.';
+  const HINT = 'To answer, a person with write access replies in this thread with `/decide <answer>`, or comments `/decide d1 <answer>` on the pull request. A reply without `/decide` is not recorded, and an edited comment is not accepted.';
 
   it('an inline and a file-level decision comment carry the trusted line; its first line and marker stay as before', async () => {
     const gh = new FakePr();
@@ -546,7 +473,7 @@ describe('a decision thread says how to answer (audit 2 PO2a)', () => {
     const gh3 = new FakePr();
     await post(gh3, 7, record({ findings: [], bodyOnly: [{ ...decision, file: 'PR description', line: undefined }] }), {});
     const issue = gh3.issue.find((c) => c.body.includes('<!-- factory:finding d1 -->'))!;
-    expect(issue.body).toContain('Answer with a comment starting `/decide d1 ` followed by your answer.');
+    expect(issue.body).toContain('Answer with a new comment starting `/decide d1 ` followed by your answer.');
     expect(issue.body).not.toContain('reply in this thread');
   });
 
@@ -557,7 +484,7 @@ describe('a decision thread says how to answer (audit 2 PO2a)', () => {
     gh.reviewList.push({ id: rid, login: BOT, body: 'AI review · round 1\n\n<!-- factory:ai-review-round 1 -->' });
     gh.log.review(rid, gh.reviewList[0]!.body, [old]);
     const root = gh.addRoot(BOT, 'src/a.ts', 11, old, rid);
-    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
     const r = await post(gh, 7, record({ round: 2, findings: [decision] }), {});
     expect(r.posted).toBe(true);
     expect(gh.reviewsPosted.at(-1)!.comments).toHaveLength(0);
@@ -567,7 +494,7 @@ describe('a decision thread says how to answer (audit 2 PO2a)', () => {
 });
 
 describe('a finding that becomes a decision, or a decision raised to high, gets a thread of its own (review 5 finding 1)', () => {
-  const HINT = 'To answer, reply in this thread with only your answer';
+  const HINT = 'To answer, a person with write access replies in this thread with `/decide <answer>`';
   const roots = (gh: FakePr) => gh.comments.filter((c) => c.inReplyTo === undefined);
 
   it('a medium re-sent as a decision: the earlier reply is no answer, the question is posted once, green only after a reply in the new thread', async () => {
@@ -596,7 +523,7 @@ describe('a finding that becomes a decision, or a decision raised to high, gets 
     expect(gh.issue.filter((c) => c.body.includes('<!-- factory:finding m1 -->'))).toHaveLength(0);
     expect(await answers(gh, 7, record({ round: 4, findings: [d] }))).toEqual({});
     // A reply in the new thread is the answer.
-    gh.reply(fresh, 'alice', 'yes, leave it', '2026-12-16T14:00:00Z');
+    gh.reply(fresh, 'alice', '/decide yes, leave it', '2026-12-16T14:00:00Z');
     const r5 = await post(gh, 7, record({ round: 5, findings: [d] }), {});
     expect(r5.answers).toEqual({ m1: { login: 'alice', at: '2026-12-16T14:00:00Z', text: 'yes, leave it' } });
   });
@@ -687,7 +614,7 @@ describe('decisions without a line', () => {
     expect(gh.fileComments[0]).toMatchObject({ commitId: SHA, path: 'src/a.ts', subjectType: 'file' });
     expect(gh.fileComments[0]!.body).toContain('<!-- factory:finding d1 -->');
     const root = gh.comments.find((c) => c.body === gh.fileComments[0]!.body)!;
-    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
     expect(await answers(gh, 7, rec)).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
   });
 
@@ -971,7 +898,7 @@ describe('factory review post', () => {
     const gh = new FakePr();
     expect(await reviewPost([...common(), '--pr', '7'], gh)).toBe(0);
     expect(gh.reviewsPosted).toHaveLength(1);
-    gh.reply(gh.comments[0]!, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    gh.reply(gh.comments[0]!, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
     expect(await reviewPost([...common(), '--pr', '7'], gh)).toBe(0);
     expect(gh.reviewsPosted).toHaveLength(1);
     const d = JSON.parse(readFileSync(join(ev, ID, 'ai-review-decisions.json'), 'utf8')) as Record<string, unknown>;
@@ -1058,8 +985,8 @@ describe('factory review post', () => {
     const gh = new FakePr();
     expect(await reviewPost([...common(), '--pr', '7'], gh)).toBe(0);
     const posted = { reviews: gh.reviewsPosted.length, issue: gh.issue.length, replies: gh.replies.length, resolved: gh.resolved.length };
-    gh.reply(gh.comments[0]!, 'alice', 'use v2', '2026-12-16T11:05:00Z');
-    gh.reply(gh.comments[0]!, 'bob', 'read-only says v1', '2026-12-16T11:06:00Z');
+    gh.reply(gh.comments[0]!, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
+    gh.reply(gh.comments[0]!, 'bob', '/decide read-only says v1', '2026-12-16T11:06:00Z');
     expect(await reviewAnswers([...common(), '--pr', '7'], gh)).toBe(0);
     expect({ reviews: gh.reviewsPosted.length, issue: gh.issue.length, replies: gh.replies.length, resolved: gh.resolved.length }).toEqual(posted);
     const d = JSON.parse(readFileSync(join(ev, ID, 'ai-review-decisions.json'), 'utf8')) as Record<string, unknown>;
@@ -1589,5 +1516,210 @@ describe('the second look on the pull request (C5)', () => {
     const lines = notConfirmedList(rec)!.full.split('\n');
     expect(lines.filter((l) => l.startsWith('- `'))).toHaveLength(20);
     expect(lines[lines.length - 1]).toBe('and 3 more in the review record ai-review.json');
+  });
+});
+
+describe('only /decide answers a decision (B1 to B3)', () => {
+  const d1 = f({ id: 'd1', severity: 'decision', title: 'Which API?' });
+  const d2 = f({ id: 'd2', severity: 'decision', title: 'Keep v1?', line: 12 });
+  const read = (gh: FakePr, rec: ReviewRecord, decisions: Decisions = {}) => readDecide(gh, 7, rec, gh.log.ids, decisions);
+  async function posted(findings = [d1]): Promise<{ gh: FakePr; root: ReviewComment; rec: ReviewRecord }> {
+    const gh = new FakePr();
+    const rec = record({ findings });
+    await post(gh, 7, rec, {});
+    return { gh, root: gh.comments[0]!, rec };
+  }
+  const last = (gh: FakePr): ReviewComment => gh.comments[gh.comments.length - 1]!;
+
+  it('threadDecide: the id may be left out, the own id is dropped, another id is named', () => {
+    expect(threadDecide('/decide use v2', 'd1', ['d2'])).toEqual({ text: 'use v2' });
+    expect(threadDecide('/decide d1 use v2', 'd1', ['d2'])).toEqual({ text: 'use v2' });
+    expect(threadDecide('/decide\nd1\nuse v2', 'd1', [])).toEqual({ text: 'use v2' });
+    expect(threadDecide('/decide d2 no', 'd1', ['d2'])).toEqual({ other: 'd2' });
+    expect(threadDecide('/decide d10 is fine', 'd1', ['d2'])).toEqual({ text: 'd10 is fine' });
+    expect(threadDecide('/decide ', 'd1', [])).toEqual({ text: '' });
+    for (const b of ['use v2', ' /decide x', '/decided x', '/decide']) expect(threadDecide(b, 'd1', []), b).toBeNull();
+  });
+  it('unedited: updated_at equals created_at (plain rule, issue comments)', () => {
+    expect(unedited({ at: '2026-12-16T11:00:00Z', updatedAt: '2026-12-16T11:00:00Z' })).toBe(true);
+    expect(unedited({ at: '2026-12-16T11:00:00Z', updatedAt: '2026-12-16T11:00:01Z' })).toBe(false);
+    expect(unedited({ at: '2026-12-16T11:00:00Z' })).toBe(false);
+  });
+  it('reviewCommentUnedited: plain, equal to the review submit time, edited after submit, review missing', () => {
+    const at = '2026-12-16T11:00:00Z';
+    const reviews = new Map<number, string | undefined>([[9, '2026-12-16T11:01:09Z'], [10, undefined]]);
+    // unedited, plain
+    expect(reviewCommentUnedited({ at, updatedAt: at, reviewId: 9 }, reviews)).toBe(true);
+    expect(reviewCommentUnedited({ at, updatedAt: at }, reviews)).toBe(true);
+    // unedited, sent through a pending review: updated_at is the review's submitted_at
+    expect(reviewCommentUnedited({ at, updatedAt: '2026-12-16T11:01:09Z', reviewId: 9 }, reviews)).toBe(true);
+    // edited after the submit
+    expect(reviewCommentUnedited({ at, updatedAt: '2026-12-16T11:05:00Z', reviewId: 9 }, reviews)).toBe(false);
+    // the time of another review is no excuse
+    expect(reviewCommentUnedited({ at, updatedAt: '2026-12-16T11:01:09Z', reviewId: 11 }, reviews)).toBe(false);
+    // review missing, no submitted time, no review id, no updated_at: edited (fail closed)
+    expect(reviewCommentUnedited({ at, updatedAt: '2026-12-16T11:01:09Z', reviewId: 10 }, reviews)).toBe(false);
+    expect(reviewCommentUnedited({ at, updatedAt: '2026-12-16T11:01:09Z' }, reviews)).toBe(false);
+    expect(reviewCommentUnedited({ at, reviewId: 9 }, reviews)).toBe(false);
+  });
+  it('a reply sent through a pending review is read as unedited; one edited after the submit is refused', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reviewList.push({ id: 77, login: 'alice', body: '', at: '2026-12-16T11:06:09Z' });
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
+    Object.assign(last(gh), { reviewId: 77, updatedAt: '2026-12-16T11:06:09Z' });
+    gh.reply(root, 'carol', '/decide use v9', '2026-12-16T11:05:30Z');
+    Object.assign(last(gh), { reviewId: 77, updatedAt: '2026-12-16T11:30:00Z' });
+    const r = await read(gh, rec);
+    expect(r.answers).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
+    expect(r.notes.map((n) => [n.kind, n.login])).toEqual([['edited', 'carol']]);
+  });
+  it('a plain reply is no answer and gets the hint once per thread', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    const first = last(gh).id;
+    gh.reply(root, 'alice', 'I mean v2', '2026-12-16T11:06:00Z');
+    const r = await read(gh, rec);
+    expect(r.answers).toEqual({});
+    expect(r.notes).toEqual([{ kind: 'hint', where: 'thread', comment: first, login: 'alice', id: 'd1', replyTo: root.id }]);
+    expect(decideNoteText(r.notes[0]!)).toBe('<!-- factory:decide-hint d1 -->\nFactory: this reply is not recorded as the answer of `d1`. To answer, reply here with `/decide <answer>` (a new reply, not an edit).');
+    const to = await postDecideNotes(gh, 7, r.notes, gh.log);
+    expect(to).toEqual({ review: first });
+    // The hint is in the thread: a later plain reply gets none, with or without the watermark.
+    expect((await read(gh, rec)).notes).toEqual([]);
+    expect((await read(gh, { ...rec, decideReadTo: to })).notes).toEqual([]);
+  });
+  it('nothing is said to a reader, a bot or a command reply', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'bob', 'use v2');
+    gh.reply(root, 'bob', '/decide use v2');
+    gh.reply(root, BOT, 'use v3');
+    gh.reply(root, 'alice', '/factory fix');
+    gh.reply(root, 'alice', '/dismiss d1 x');
+    expect(await read(gh, rec)).toEqual({ answers: {}, notes: [] });
+  });
+  it('/decide in the thread is the answer, without its command and id', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', '/decide d1 use v2', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'carol', '/decide\nno, v1', '2026-12-16T11:09:00Z');
+    gh.reply(root, 'carol', 'thanks', '2026-12-16T11:08:00Z');
+    const r = await read(gh, rec);
+    expect(r.answers).toEqual({ d1: { login: 'carol', at: '2026-12-16T11:09:00Z', text: 'no, v1' } });
+    // A plain reply before a valid answer gets no hint.
+    expect(r.notes).toEqual([]);
+  });
+  it('an edited /decide is refused with one note, in the thread and as an issue comment', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
+    last(gh).updatedAt = '2026-12-16T11:20:00Z';
+    const reply = last(gh).id;
+    gh.issue.push({ id: 900, login: 'alice', at: '2026-12-16T11:30:00Z', updatedAt: '2026-12-16T11:31:00Z', body: '/decide d1 use v3' });
+    const r = await read(gh, rec);
+    expect(r.answers).toEqual({});
+    expect(r.notes).toEqual([
+      { kind: 'edited', where: 'issue', comment: 900, login: 'alice', id: 'd1' },
+      { kind: 'edited', where: 'thread', comment: reply, login: 'alice', id: 'd1', replyTo: root.id },
+    ]);
+    expect(decideNoteText(r.notes[0]!)).toBe(`<!-- factory:decide-answered issue 900 -->\nFactory: the \`/decide\` of @alice (comment 900) was not recorded: the comment was edited; write it again as a new comment.\n\n${DECIDE_HELP}`);
+    expect(await postDecideNotes(gh, 7, r.notes, gh.log)).toEqual({ issue: 900, review: reply });
+    expect((await read(gh, { ...rec, decideReadTo: { issue: 900, review: reply } })).notes).toEqual([]);
+  });
+  it('an edited comment never hides an older valid answer, and never becomes one', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'carol', '/decide use v9', '2026-12-16T11:09:00Z');
+    last(gh).updatedAt = '2026-12-16T11:10:00Z';
+    expect((await read(gh, rec)).answers).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:05:00Z', text: 'use v2' } });
+  });
+  it('the issue form answers a decision posted in a thread; an unknown id and an empty answer get a note', async () => {
+    const { gh, rec } = await posted();
+    gh.issue.push({ id: 901, login: 'alice', at: '2026-12-16T11:30:00Z', body: '/decide d1 use v3' });
+    gh.issue.push({ id: 902, login: 'alice', at: '2026-12-16T11:31:00Z', body: '/decide d7 yes' });
+    gh.issue.push({ id: 903, login: 'alice', at: '2026-12-16T11:29:00Z', body: '/decide d1 ' });
+    gh.issue.push({ id: 904, login: 'bob', at: '2026-12-16T11:32:00Z', body: '/decide d7 yes' });
+    gh.issue.push({ id: 905, login: 'alice', at: '2026-12-16T09:00:00Z', body: '/decide d1 before the post' });
+    const r = await read(gh, rec);
+    expect(r.answers).toEqual({ d1: { login: 'alice', at: '2026-12-16T11:30:00Z', text: 'use v3' } });
+    expect(r.notes).toEqual([
+      { kind: 'unknown', where: 'issue', comment: 902, login: 'alice', named: 'd7' },
+      { kind: 'empty', where: 'issue', comment: 903, login: 'alice', id: 'd1' },
+    ]);
+    expect(decideNoteText(r.notes[0]!)).toContain('was not recorded: the latest review has no decision `d7`.');
+    expect(decideNoteText(r.notes[1]!)).toContain('was not recorded: it gives no answer.');
+  });
+  it('a reply that names another decision is refused with a pointer', async () => {
+    const { gh, rec } = await posted([d1, d2]);
+    const root1 = gh.comments.find((c) => c.body.includes('factory:finding d1'))!;
+    gh.reply(root1, 'alice', '/decide d2 keep it');
+    const r = await read(gh, rec);
+    expect(r.answers).toEqual({});
+    expect(r.notes).toEqual([{ kind: 'other-thread', where: 'thread', comment: last(gh).id, login: 'alice', id: 'd1', named: 'd2', replyTo: root1.id }]);
+    expect(decideNoteText(r.notes[0]!)).toContain('this thread is for decision `d1`; answer `d2` in its own thread or with a comment `/decide d2 <answer>`.');
+  });
+  it('a plain reply older than the recorded answer gets no hint (answers recorded before this rule stay)', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', 'use v2', '2026-12-16T11:05:00Z');
+    const old: Decisions = { d1: { login: 'alice', at: '2026-12-16T11:05:00.000Z', text: 'use v2', fingerprint: 'src/a.ts\u0000Which API?' } };
+    expect(await read(gh, rec, old)).toEqual({ answers: {}, notes: [] });
+    gh.reply(root, 'alice', 'on reflection, v3', '2026-12-16T12:00:00Z');
+    expect((await read(gh, rec, old)).notes.map((n) => n.kind)).toEqual(['hint']);
+  });
+  it('at most 20 notes per read', async () => {
+    const { gh, rec } = await posted();
+    for (let i = 0; i < 25; i++) gh.issue.push({ id: 1000 + i, login: 'alice', at: '2026-12-16T11:30:00Z', body: '/decide nope yes' });
+    const r = await read(gh, rec);
+    expect(r.notes.map((n) => n.comment)).toEqual(Array.from({ length: 20 }, (_, i) => 1000 + i));
+  });
+  it('(V3) a failed permission lookup stops the read at that comment: no answer, no note past it, the watermark stays below', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T11:05:00Z');
+    gh.roles['dave'] = 'write';
+    gh.reply(root, 'dave', '/decide use v9', '2026-12-16T11:09:00Z');
+    const dave = last(gh).id;
+    // Written before dave's answer (so it earns no hint later), but read after it: thread replies are walked in id order.
+    gh.reply(root, 'alice', 'thanks', '2026-12-16T11:08:00Z');
+    gh.issue.push({ id: 950, login: 'dave', at: '2026-12-16T11:30:00Z', body: '/decide d7 yes' });
+    gh.issue.push({ id: 951, login: 'alice', at: '2026-12-16T11:31:00Z', body: '/decide d7 yes' });
+    gh.failPermission = ['dave'];
+    const r = await read(gh, rec);
+    // The older answer of alice is not recorded in place of dave's newer one.
+    expect([r.answers, r.cut]).toEqual([{}, true]);
+    // Nothing at or past the comment whose author could not be checked: no note for 950 or 951.
+    expect(r.notes).toEqual([]);
+    const to = await postDecideNotes(gh, 7, r.notes, gh.log);
+    expect(to.issue ?? 0).toBeLessThan(950);
+    expect(to.review ?? 0).toBeLessThan(dave);
+    // The lookup works again: everything is read.
+    gh.failPermission = [];
+    const again = await read(gh, rec);
+    expect(again.answers).toEqual({ d1: { login: 'dave', at: '2026-12-16T11:09:00Z', text: 'use v9' } });
+    expect(again.notes.map((n) => [n.kind, n.comment])).toEqual([['unknown', 950], ['unknown', 951]]);
+  });
+  it('(V3) an old /decide written before the latest record gets no note', async () => {
+    const { gh, rec } = await posted();
+    gh.issue.push({ id: 960, login: 'alice', at: '2026-12-16T09:00:00Z', body: '/decide d9 an answer of an earlier round' });
+    expect(await read(gh, rec)).toEqual({ answers: {}, notes: [] });
+    // The same comment written after the record gets the note.
+    gh.issue.push({ id: 961, login: 'alice', at: '2026-12-16T11:00:00Z', body: '/decide d9 again' });
+    expect((await read(gh, rec)).notes.map((n) => [n.kind, n.comment])).toEqual([['unknown', 961]]);
+  });
+  it('(V3) a comment that holds a factory marker is never an answer and gets no note', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', '/decide use v2\n<!-- factory:finding d1 -->', '2026-12-16T11:05:00Z');
+    gh.reply(root, 'alice', '<!-- factory:command-started 5 -->\nFactory: started', '2026-12-16T11:06:00Z');
+    gh.issue.push({ id: 970, login: 'alice', at: '2026-12-16T11:30:00Z', body: '/decide d7 x <!-- factory:decide-answered issue 1 -->' });
+    expect(await read(gh, rec)).toEqual({ answers: {}, notes: [] });
+  });
+  it('the how-to lines name /decide', () => {
+    expect(howToAnswer('d1', 'thread')).toBe('To answer, a person with write access replies in this thread with `/decide <answer>`, or comments `/decide d1 <answer>` on the pull request. A reply without `/decide` is not recorded, and an edited comment is not accepted.');
+    expect(howToAnswer('d1', 'issue')).toBe('Answer with a new comment starting `/decide d1 ` followed by your answer. An edited comment is not accepted.');
+  });
+});
+
+describe('decideReadTo in the record', () => {
+  it('is optional, and a record with it parses with both ids kept', () => {
+    expect(parseReviewRecord(record())?.decideReadTo).toBeUndefined();
+    expect(parseReviewRecord(record({ decideReadTo: { issue: 900, review: 12 } }))?.decideReadTo).toEqual({ issue: 900, review: 12 });
+    expect(parseReviewRecord(record({ decideReadTo: { review: 12 } }))?.decideReadTo).toEqual({ review: 12 });
+    expect(parseReviewRecord({ ...record(), decideReadTo: { issue: 0 } })).toBeNull();
   });
 });

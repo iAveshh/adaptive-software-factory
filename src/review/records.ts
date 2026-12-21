@@ -50,6 +50,8 @@ export interface ReviewRecord {
   criteria?: CriterionVerdict[];
   /** The highest id of a `/dismiss` comment already handled (set by trusted code). */
   dismissReadTo?: number;
+  /** The highest issue-comment and review-comment id already answered with a `/decide` note (set by trusted code). */
+  decideReadTo?: { issue?: number; review?: number };
   /** What the second look did in this round; written only when aiReview.secondLook is on. */
   secondLook?: SecondLookSummary | undefined;
 }
@@ -107,6 +109,7 @@ const recordSchema = z.object({
     criterion: z.number().int().positive(), verdict: z.enum(['met', 'not-met', 'unverified']), evidence: z.string(),
   })).optional(),
   dismissReadTo: z.number().int().positive().optional(),
+  decideReadTo: z.object({ issue: z.number().int().positive().optional(), review: z.number().int().positive().optional() }).optional(),
   secondLook: z.object({
     state: z.enum(['done', 'failed', 'skipped']),
     checked: z.number().int().nonnegative(), confirmed: z.number().int().nonnegative(), rejected: z.number().int().nonnegative(),
@@ -330,6 +333,7 @@ export function nextRecord(prev: ReviewRecord | null, input: {
     ...(input.dropped !== undefined && input.dropped > 0 ? { dropped: input.dropped } : {}),
     ...(input.criteria !== undefined ? { criteria: input.criteria } : {}),
     ...(prev?.dismissReadTo !== undefined ? { dismissReadTo: prev.dismissReadTo } : {}),
+    ...(prev?.decideReadTo !== undefined ? { decideReadTo: prev.decideReadTo } : {}),
     ...(input.secondLook !== undefined ? { secondLook: input.secondLook } : {}),
   };
 }
