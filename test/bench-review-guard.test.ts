@@ -191,6 +191,20 @@ describe('the probe and the account (H4)', () => {
     const dry = dryCheck({ REVIEW_BENCH_AGENT_USER: TEST_USER, REVIEW_BENCH_AGENT_USER_DEDICATED: '1' }, { binDir: bin, paths, control, tools: [node] }).join('\n');
     expect(dry).toMatch(new RegExp(`FAILED: .*can write ${nodeDir.replace(/[/.]/g, '.')}`));
   });
+  rootIt('(M-A) in the sudo way the account changes into the working folder itself: a folder handed over to it (which a runner that is not root cannot enter) works, and so does one with a space', () => {
+    const acct = agentAccount(TEST_USER, 'sudo');
+    const dir = join(tmp(), 'a folder');
+    mkdirSync(dir);
+    chmodSync(join(dir, '..'), 0o755);
+    handOver(acct, [dir]);
+    chmodSync(dir, 0o700);
+    try {
+      const r = agentSpawn(acct, '/bin/pwd', [], { cwd: dir, env: { PATH: '/usr/bin:/bin', HOME: dir, KEPT: 'yes' }, encoding: 'utf8' });
+      expect([r.status, String(r.stdout).trim()]).toEqual([0, dir]);
+    } finally {
+      takeBack(acct, [dir]);
+    }
+  });
   it('(M-C) REVIEW_BENCH_NODE: not set is this process\'s node; a relative path, a missing file or a folder is refused', () => {
     expect(nodeFor({})).toBe(process.execPath);
     expect(nodeFor({ REVIEW_BENCH_NODE: process.execPath })).toBe(process.execPath);
@@ -436,10 +450,11 @@ describe('.github/workflows/review-bench.yml', () => {
       expect(j.if, `${name}: the job-level if skips an unrelated event before a slot is taken`).toBeTruthy();
     }
   });
-  it('(M1) every job sets a time limit for the pass (300 for a full pass, 40 for a pilot) with the job timeout above it', () => {
+  it('(M1, L-4) every job sets a time limit for the pass (300 for a full pass, 35 for a pilot) with the job timeout above it (345 and 75)', () => {
     for (const [name, j] of Object.entries(wf.jobs)) {
       const wall = Number((j.env as Record<string, string>)['WALL_MINUTES']);
-      expect(wall, name).toBe(name.startsWith('pilot') ? 40 : 300);
+      expect(wall, name).toBe(name.startsWith('pilot') ? 35 : 300);
+      expect(j['timeout-minutes'], name).toBe(name.startsWith('pilot') ? 75 : 345);
       expect(j['timeout-minutes'], name).toBeGreaterThanOrEqual(wall + 20);
     }
     const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
@@ -449,15 +464,48 @@ describe('.github/workflows/review-bench.yml', () => {
   it('(L2) ci.sh says what is wrong when the version cannot be read or claude is not installed', () => {
     const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
     expect(ci).toMatch(/version="\$\(grep.*\|\| true\)"/);
-    expect(ci).toContain("fail 'claude is not on the PATH");
+    expect(ci).toContain('claude is not on the PATH: it is not installed in');
     expect(ci).not.toContain('REVIEW_BENCH_REAL_CLAUDE="$(command -v claude)"');
     const dir = tmp();
     mkdirSync(join(dir, 'src/harness'), { recursive: true });
     writeFileSync(join(dir, 'src/harness/claude-code.ts'), '// no version here\n');
     const r = spawnSync('bash', [resolve('.github/review-bench/ci.sh'), 'setup'], { cwd: dir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
     expect([r.status, r.stdout]).toEqual([1, expect.stringContaining('could not read CLAUDE_CODE_VERSION')]);
-    const p = spawnSync('/bin/bash', [resolve('.github/review-bench/ci.sh'), 'probe'], { cwd: dir, encoding: 'utf8', env: { PATH: '/nonexistent', RUNNER_TEMP: dir } });
+    const tools = tmp();
+    mkdirSync(join(tools, 'node'));
+    symlinkSync(process.execPath, join(tools, 'node', 'node'));
+    const p = spawnSync('/bin/bash', [resolve('.github/review-bench/ci.sh'), 'probe'], { cwd: dir, encoding: 'utf8', env: { PATH: '/nonexistent', RUNNER_TEMP: dir, BENCH_TOOLS: tools } });
     expect([p.status, p.stdout]).toEqual([1, expect.stringContaining('claude is not on the PATH')]);
+    const q = spawnSync('/bin/bash', [resolve('.github/review-bench/ci.sh'), 'stubpass'], { cwd: dir, encoding: 'utf8', env: { PATH: '/nonexistent', RUNNER_TEMP: dir, BENCH_TOOLS: join(dir, 'none') } });
+    expect([q.status, q.stdout]).toEqual([1, expect.stringContaining('node is not installed')]);
+  });
+  it('(M-A) every job runs `ci.sh stubpass` right after the probe and before the paid step, with no secret and only when the secret exists', () => {
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      const runs = j.steps.map((s) => s.run ?? '');
+      const at = (cmd: string): number => runs.indexOf(`bash .github/review-bench/ci.sh ${cmd}`);
+      expect([at('setup'), at('probe'), at('stubpass'), at('pass')].every((i) => i >= 0), name).toBe(true);
+      expect(at('stubpass'), name).toBe(at('probe') + 1);
+      expect(at('pass'), name).toBe(at('stubpass') + 1);
+      const stub = j.steps[at('stubpass')]!;
+      expect(stub.if, name).toContain("steps.secret.outputs.have == 'true'");
+      expect(stub.env, name).toBeUndefined();
+      expect(secretsIn(stub), name).toEqual([]);
+      expect(stub.id, name).toBeUndefined(); // the paid step is skipped by a failure of this one: no `continue-on-error`
+      expect((stub as Record<string, unknown>)['continue-on-error'], name).toBeUndefined();
+    }
+  });
+  it('(M-A, M-C) ci.sh stubpass: the fake reviewer, c01, one trial, the dedicated account, the node copy, no credential, an own folder deleted afterwards, and a check of the result', () => {
+    const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
+    const stub = ci.slice(ci.indexOf('  stubpass)'), ci.indexOf('  pass)'));
+    for (const want of ['BENCH_STUB=1', 'REVIEW_BENCH_AGENT_USER="$AGENT_USER"', 'REVIEW_BENCH_AGENT_USER_DEDICATED=1', 'REVIEW_BENCH_CASES=c01', 'REVIEW_BENCH_TRIALS=1', 'unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN', "install -d -m 700 \"$out\"", "trap 'rm -rf \"$out\" \"$fake\"' EXIT", 'cases/c01/change.patch', 'summary.incomplete', 'trial.grade === null', 'the paid step is skipped']) expect(stub, want).toContain(want);
+    expect(stub).not.toMatch(/REVIEW_BENCH_PAID=|REVIEW_BENCH_REAL_CLAUDE=/);
+    // The pass and the probe run the safe node's vitest directly (not npm), and the tools are copied into a root-owned folder.
+    expect(ci).toContain('"$REVIEW_BENCH_NODE" node_modules/vitest/vitest.mjs run --config vitest.bench.config.ts test/bench/review/run.bench.ts');
+    expect(ci).not.toMatch(/npm run bench:review/);
+    expect(ci).toContain('REVIEW_BENCH_REAL_CLAUDE="$TOOLS/bin/claude"');
+    expect(ci).toMatch(/sudo chmod -R go-w,a\+rX "\$TOOLS"/);
+    expect(ci).toMatch(/npm install -g --prefix "\$stage"/);
+    expect(ci).not.toMatch(/npm install -g "@anthropic/);
   });
   it('(L5) upload-artifact is pinned to the commit of the tag v7.0.1 (git ls-remote refs/tags/v7.0.1), named in the comment', () => {
     expect(readFileSync(WF, 'utf8')).toContain('actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1');
@@ -488,5 +536,61 @@ describe('.github/workflows/review-bench.yml', () => {
     const upload = allSteps().find(({ step }) => step.uses?.includes('upload-artifact'))!.step;
     expect(upload.with!['path']).toBe('${{ runner.temp }}/bench-out');
     expect(readdirSync('.github/review-bench')).toEqual(['ci.sh']);
+  });
+});
+
+describe('.github/workflows/ci.yml: the bench job (M-A)', () => {
+  const ciYml = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as { jobs: Record<string, Job & { needs?: string }> };
+  it('one cheap job runs the root-only tests as root through sudo with a real account, then the stub pass as the runner; only when the bench files changed or on the full-tests label', () => {
+    const j = ciYml.jobs['bench']!;
+    expect(j.needs).toBe('changes');
+    expect(j.if).toBe("needs.changes.outputs.bench == 'true'");
+    expect(j['timeout-minutes']).toBeLessThanOrEqual(20);
+    const runs = j.steps.map((s) => s.run ?? '');
+    const account = readFileSync('.github/review-bench/ci.sh', 'utf8').match(/BENCH_AGENT_USER:-([a-z]+)\}/)![1]!;
+    expect(runs.findIndex((r) => r === 'bash .github/review-bench/ci.sh stubsetup')).toBeGreaterThan(-1);
+    const rootStep = runs.findIndex((r) => r.includes('sudo -E env "PATH=$PATH"'));
+    expect(runs[rootStep]).toContain(`REVIEW_BENCH_TEST_AGENT_USER=${account} npx vitest run test/bench-review-guard.test.ts test/bench-review-run.test.ts`);
+    expect(runs[rootStep]).toContain('sudo chown -R'); // root's files in the checkout go back to the runner
+    expect(runs.indexOf('bash .github/review-bench/ci.sh stubsetup')).toBeLessThan(rootStep);
+    expect(runs.indexOf('bash .github/review-bench/ci.sh stubpass')).toBeGreaterThan(rootStep);
+    expect(runs.indexOf('bash .github/review-bench/ci.sh stubpass')).toBe(runs.length - 1);
+    // No secret, the same pins as the other jobs.
+    expect(JSON.stringify(j)).not.toContain('secrets.');
+    for (const s of j.steps) if (s.uses !== undefined) expect(s.uses).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
+    const decide = (ciYml.jobs['changes']!.steps.find((s) => s.id === 'decide')!).run!;
+    expect(decide).toContain('bench=true');
+    expect(decide).toContain('bench=false');
+    expect(decide).toMatch(/test\/bench\/\|test\/bench-\|\\\.github\/review-bench\/\|\\\.github\/workflows\/\(ci\|review-bench\)\\\.yml\$/);
+    // On a push, a schedule, a dispatch or the full-tests label the first branch sets both to true.
+    expect(decide.slice(0, decide.indexOf('exit 0'))).toMatch(/pipeline=true[\s\S]*bench=true/);
+    expect((ciYml.jobs['changes'] as unknown as { outputs: Record<string, string> }).outputs['bench']).toBe('${{ steps.decide.outputs.bench }}');
+  });
+  it('the decision script, run on a pull request that changes only a bench file, turns the bench on and the pipeline off (and the reverse)', () => {
+    const decide = (ciYml.jobs['changes']!.steps.find((s) => s.id === 'decide')!).run!;
+    const run = (files: string[], env: Record<string, string>): string => {
+      const d = tmp();
+      const out = join(d, 'out');
+      writeFileSync(out, '');
+      const git = (...a: string[]): void => { spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: d, encoding: 'utf8' }); };
+      git('init', '-q', '-b', 'main');
+      writeFileSync(join(d, 'README.md'), 'x');
+      git('add', '.');
+      git('commit', '-q', '-m', 'base');
+      for (const f of files) { mkdirSync(join(d, f, '..'), { recursive: true }); writeFileSync(join(d, f), 'y'); }
+      git('add', '.');
+      git('commit', '-q', '-m', 'change');
+      // HEAD^1 is the base, as in GitHub's merge checkout.
+      const r = spawnSync('bash', ['-c', decide], { cwd: d, encoding: 'utf8', env: { PATH: process.env['PATH'] ?? '', GITHUB_OUTPUT: out, ...env } });
+      expect(r.status, r.stderr).toBe(0);
+      return readFileSync(out, 'utf8').trim().split('\n').sort().join(' ');
+    };
+    const pr = { EVENT: 'pull_request', FULL_TESTS: 'false' };
+    expect(run(['test/bench/review/run-case.ts'], pr)).toBe('bench=true pipeline=false');
+    expect(run(['.github/review-bench/ci.sh'], pr)).toBe('bench=true pipeline=false');
+    expect(run(['docs/onboarding.md'], pr)).toBe('bench=false pipeline=false');
+    expect(run(['src/cli/x.ts'], pr)).toBe('bench=false pipeline=true');
+    expect(run(['docs/onboarding.md'], { ...pr, FULL_TESTS: 'true' })).toBe('bench=true pipeline=true');
+    expect(run(['docs/onboarding.md'], { EVENT: 'schedule', FULL_TESTS: 'false' })).toBe('bench=true pipeline=true');
   });
 });

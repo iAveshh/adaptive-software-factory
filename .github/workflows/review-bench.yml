@@ -3,7 +3,8 @@
 # or labels a pull request of this repository `review-bench-pilot` (3 cases, once with each credential, at most 3 USD each)
 # or `review-bench-full` (all cases, 3 repeats, at most 75 USD, API key). Pull requests from forks never run it.
 # Secrets, set by the owner with `gh secret set`: ANTHROPIC_API_KEY and/or CLAUDE_CODE_OAUTH_TOKEN. A job whose secret is
-# empty says so and does nothing. The agent runs as its own account, `benchagent`, with the checkout closed to it.
+# empty says so and does nothing. The agent runs as its own account, `benchagent`, with the checkout closed to it. Each job runs the pass with the fake reviewer
+# first (`ci.sh stubpass`, no secret): the real account, `sudo -n` and node copy, before any money is spent.
 name: review-bench
 
 on:
@@ -90,6 +91,9 @@ jobs:
       - if: steps.secret.outputs.have == 'true'
         run: bash .github/review-bench/ci.sh probe
       - if: steps.secret.outputs.have == 'true'
+        # The paid path with the fake reviewer and no secret in this step: if it fails, the paid step is skipped.
+        run: bash .github/review-bench/ci.sh stubpass
+      - if: steps.secret.outputs.have == 'true'
         id: pass
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -150,6 +154,9 @@ jobs:
       - if: steps.secret.outputs.have == 'true'
         run: bash .github/review-bench/ci.sh probe
       - if: steps.secret.outputs.have == 'true'
+        # The paid path with the fake reviewer and no secret in this step: if it fails, the paid step is skipped.
+        run: bash .github/review-bench/ci.sh stubpass
+      - if: steps.secret.outputs.have == 'true'
         id: pass
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -173,9 +180,9 @@ jobs:
       group: review-bench
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 75
     env:
-      WALL_MINUTES: '40'
+      WALL_MINUTES: '35'
       CASES: c01,c02,c05
       TRIALS: '1'
       MODEL: claude-sonnet-5-5
@@ -210,6 +217,9 @@ jobs:
       - if: steps.secret.outputs.have == 'true'
         run: bash .github/review-bench/ci.sh probe
       - if: steps.secret.outputs.have == 'true'
+        # The paid path with the fake reviewer and no secret in this step: if it fails, the paid step is skipped.
+        run: bash .github/review-bench/ci.sh stubpass
+      - if: steps.secret.outputs.have == 'true'
         id: pass
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -233,10 +243,10 @@ jobs:
       group: review-bench
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 75
     needs: pilot-api-key
     env:
-      WALL_MINUTES: '40'
+      WALL_MINUTES: '35'
       CASES: c01,c02,c05
       TRIALS: '1'
       MODEL: claude-sonnet-5-5
@@ -270,6 +280,9 @@ jobs:
         run: bash .github/review-bench/ci.sh setup
       - if: steps.secret.outputs.have == 'true'
         run: bash .github/review-bench/ci.sh probe
+      - if: steps.secret.outputs.have == 'true'
+        # The paid path with the fake reviewer and no secret in this step: if it fails, the paid step is skipped.
+        run: bash .github/review-bench/ci.sh stubpass
       - if: steps.secret.outputs.have == 'true'
         id: pass
         env:
