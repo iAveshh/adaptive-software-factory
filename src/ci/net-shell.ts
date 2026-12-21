@@ -11,6 +11,8 @@
 
 /** The proxy's code port on 127.0.0.1 (version 1 has one port). */
 export const NET_PORT = 8899;
+/** The agent's own proxy port on 127.0.0.1: its list is the model provider and GitHub; factory-code may not use it, nor factory-agent the code port. */
+export const NET_AGENT_PORT = 8898;
 
 /** The text only the failure paths say. The plan fixes it word for word. */
 export const NET_STOP_COMMENT = 'Factory stopped: could not set the network limit. The agent was not run.';
@@ -21,8 +23,10 @@ export const NET_LATE_COMMENT = 'Factory stopped: could not set the network limi
 export const NET_FUNCTIONS = `# Network limits. Needs the prelude's comment(), PROTECTED, WORKTREE, TDIR and the trusted tool paths.
 NETD="$RUNNER_TEMP/factory-net"
 NET_PORT=${NET_PORT}
+NET_AGENT_PORT=${NET_AGENT_PORT}
 NET_HELD=""
 NET_ARGS=()
+AGENT_CMD=()
 # The runner's home, and the two Unix sockets through which any name can be looked up (systemd-resolved over D-Bus and over
 # varlink; both srw-rw-rw-, and an owner rule cannot match a socket). Set here so a test can point them elsewhere.
 NET_RHOME=/home/runner
@@ -104,28 +108,40 @@ net_take() {
   net_harden || return 1
   NET_HELD=""
 }
+# The proxy's list file: the phase, the mode and the hosts of a list file (one per line), replaced as a whole.
+net_list_write() {
+  local list="" h out="$3"
+  if [ -n "$2" ]; then
+    while IFS= read -r h; do list="$list\${list:+,}\\"$h\\""; done < "$2"
+  fi
+  printf '{"phase":"%s","mode":"%s","hosts":[%s]}\\n' "$1" "$(cat -- "$NETD/mode")" "$list" > "$out.tmp" || return 1
+  mv -f -- "$out.tmp" "$out"
+}
 # net_phase <deps|tests|build|format|baseline|review>: the proxy's list for this kind of run, replaced as a whole.
 net_phase() {
   net_active || return 0
-  local list="" h f
+  local f
   case "$1" in
     deps) f="$NETD/deps" ;;
     tests | build | format | baseline) f="$NETD/tests" ;;
     review | none) f="" ;;
     *) return 1 ;;
   esac
-  if [ -n "$f" ]; then
-    while IFS= read -r h; do list="$list\${list:+,}\\"$h\\""; done < "$f"
-  fi
-  printf '{"phase":"%s","mode":"%s","hosts":[%s]}\\n' "$1" "$(cat -- "$NETD/mode")" "$list" > "$NETD/list.tmp" || return 1
-  mv -f -- "$NETD/list.tmp" "$NETD/list.json"
+  net_list_write "$1" "$f" "$NETD/list.json"
+}
+# The agent's list (its own proxy port): the model provider and GitHub, from the render. It does not change by phase.
+net_agent_phase() {
+  net_active || return 0
+  net_list_write agent "$NETD/agent" "$NETD/agent-list.json"
 }
 # net_check <account>: the account's own view: a direct call is refused, and the proxy refuses a host that is not listed.
 # In report mode nothing is refused by design, so there is nothing to check.
 net_check() {
   net_active || return 0
   [ "$(cat -- "$NETD/mode")" = enforce ] || return 0
-  sudo -n -u "$1" -- env -i HOME="$RUNNER_TEMP/home-$1" PATH="$PATH" "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net selfcheck --proxy "http://127.0.0.1:$NET_PORT" --refused-host selfcheck.invalid
+  local port="$NET_PORT"
+  if [ "$1" = factory-agent ]; then port="$NET_AGENT_PORT"; fi
+  sudo -n -u "$1" -- env -i HOME="$RUNNER_TEMP/home-$1" PATH="$PATH" "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net selfcheck --proxy "http://127.0.0.1:$port" --refused-host selfcheck.invalid
 }
 # net_begin <phase>: before a trusted run of the client's code: its list, the tree to factory-code, the self-check. Sets
 # NET_ARGS for run-tests and run-format (empty when the limit is off). Any failure stops the step.
@@ -146,15 +162,56 @@ net_end() {
   net_active || return 0
   net_take || { echo "::error::could not take the work tree back from the network account; stopping"; exit 1; }
 }
+# The names (never the values) of the variables the agent's step holds, for sudo --preserve-env: its model credential and
+# GH_TOKEN among them (the values reach the account through sudo, not through a command line, N10). Left out: what sudo or the
+# next line sets (the path, the home), the step's own command files and startup files, and the loader's variables.
+net_agent_names() {
+  local n out=""
+  while IFS= read -r n; do
+    [[ "$n" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    case "$n" in
+      PATH | HOME | USER | LOGNAME | SHELL | MAIL | PWD | OLDPWD | SHLVL | _ | TMPDIR | IFS | BASHOPTS | SHELLOPTS | GH_CONFIG_DIR) continue ;;
+      GITHUB_ENV | GITHUB_PATH | GITHUB_OUTPUT | GITHUB_STATE | GITHUB_STEP_SUMMARY | BASH_ENV | ENV | LD_* | BASH_FUNC_* | ACTIONS_*) continue ;;
+    esac
+    out="$out\${out:+,}$n"
+  done < <(compgen -e)
+  printf '%s' "$out"
+}
+# net_agent_begin: before the agent: its list, the tree to factory-agent, the self-check as that account, gh as the git
+# credential helper in the account's own home (as the prelude does for the runner's user), then AGENT_CMD: the words that
+# start a command as the account. Names only on the line; the proxy variables and the home are not secret. Empty when the
+# limit is off. Any failure gives the tree back, says so, and returns 1 before the agent is started.
+net_agent_begin() {
+  AGENT_CMD=()
+  net_active || return 0
+  local ah="$RUNNER_TEMP/home-factory-agent" names px="http://127.0.0.1:$NET_AGENT_PORT"
+  names="$(net_agent_names)" || names=""
+  if ! { net_agent_phase && net_give factory-agent && net_check factory-agent \
+    && sudo -n --preserve-env=GH_TOKEN -u factory-agent -- env PATH="$PATH" HOME="$ah" GH_CONFIG_DIR="$ah/.config/gh" gh auth setup-git; }; then
+    net_take || true
+    comment "${NET_STOP_COMMENT}"
+    return 1
+  fi
+  AGENT_CMD=(sudo -n --preserve-env="$names" -u factory-agent -- env PATH="$PATH" HOME="$ah" GH_CONFIG_DIR="$ah/.config/gh" HTTPS_PROXY="$px" HTTP_PROXY="$px" https_proxy="$px" http_proxy="$px" NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1)
+}
+# net_agent_end: after the agent: its processes are killed and the tree is the runner's user's again. 1 when that failed.
+net_agent_end() {
+  AGENT_CMD=()
+  net_active || return 0
+  net_take || { echo "::error::could not take the work tree back from the agent's account"; return 1; }
+}
 # One family's rules, matched by the sending account. factory-code: loopback open (the trial's tests start servers of their
 # own, N8) except the two resolver addresses; everything else logged (FXNET) and, in enforce mode, refused. factory-agent
-# never reaches the proxy's code port. Report mode logs and refuses nothing for factory-code.
+# never reaches the proxy's code port, and has the same loopback and resolver rules, with its own proxy port as its way out;
+# factory-code never reaches the agent's port. Report mode logs and refuses nothing for either account.
 net_rules() {
   local ipt="$1" a rej=1
   [ "$2" = enforce ] || rej=""
   # Our own chain, entered first (-I) once it is complete: runner rules that came before are not reordered, and nothing of ours is appended after a catch-all.
   sudo -n "$ipt" -N FXNET_OUT || return 1
   sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -o lo -p tcp --dport "$NET_PORT" -j REJECT || return 1
+  # The agent's proxy is the agent's: the code account may not borrow its list (it reaches GitHub and the model provider).
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -o lo -p tcp --dport "$NET_AGENT_PORT" -j REJECT || return 1
   if [ "$ipt" = iptables ]; then
     for a in 127.0.0.53 127.0.0.54; do
       sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -d "$a" -j LOG --log-prefix "FXNET " || return 1
@@ -164,20 +221,36 @@ net_rules() {
   sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -o lo -j ACCEPT || return 1
   sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -j LOG --log-prefix "FXNET " || return 1
   if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-code -j REJECT || return 1; fi
+  # factory-agent: loopback (its own tools start servers) except the two resolver addresses and the code port; the rest is
+  # logged and, in enforce mode, refused. Its way out is the agent's proxy port.
+  if [ "$ipt" = iptables ]; then
+    for a in 127.0.0.53 127.0.0.54; do
+      sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -d "$a" -j LOG --log-prefix "FXNET " || return 1
+      if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -d "$a" -j REJECT || return 1; fi
+    done
+  fi
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -o lo -j ACCEPT || return 1
+  sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -j LOG --log-prefix "FXNET " || return 1
+  if [ -n "$rej" ]; then sudo -n "$ipt" -A FXNET_OUT -m owner --uid-owner factory-agent -j REJECT || return 1; fi
   sudo -n "$ipt" -I OUTPUT 1 -j FXNET_OUT || return 1
 }
-# The proxy: the default branch's CLI, run by the runner's user in its own session and with no secret in its environment.
-net_proxy_start() {
+# A proxy: the default branch's CLI, run by the runner's user in its own session and with no secret in its environment.
+# net_proxy_run <port> <list file> <stem>: the files $NETD/<stem>.log, .out and .pid.
+net_proxy_run() {
   local i
   # Only the runner's user reads them (the report step): 600, also when the files were there before.
-  : > "$NETD/proxy.log" && : > "$NETD/proxy.out" && chmod 600 "$NETD/proxy.log" "$NETD/proxy.out" || return 1
-  env -i PATH="$PATH" HOME="$HOME" setsid "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net proxy --port "$NET_PORT" --list "$NETD/list.json" --log "$NETD/proxy.log" > "$NETD/proxy.out" 2>&1 < /dev/null &
-  echo "$!" > "$NETD/proxy.pid"
+  : > "$NETD/$3.log" && : > "$NETD/$3.out" && chmod 600 "$NETD/$3.log" "$NETD/$3.out" || return 1
+  env -i PATH="$PATH" HOME="$HOME" setsid "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net proxy --port "$1" --list "$2" --log "$NETD/$3.log" > "$NETD/$3.out" 2>&1 < /dev/null &
+  echo "$!" > "$NETD/$3.pid"
   for i in $(seq 1 50); do
-    if grep -q '^listening ' "$NETD/proxy.out" 2> /dev/null; then return 0; fi
+    if grep -q '^listening ' "$NETD/$3.out" 2> /dev/null; then return 0; fi
     sleep 0.2
   done
   return 1
+}
+net_proxy_start() {
+  net_proxy_run "$NET_PORT" "$NETD/list.json" proxy || return 1
+  net_proxy_run "$NET_AGENT_PORT" "$NETD/agent-list.json" agent-proxy
 }
 # What the accounts could still read or use once they pass through the runner's home (AN3, AN4): the resolver sockets are
 # closed to them with an ACL (connect() needs write permission; the runner's user and the proxy are not named, so they are not
@@ -208,6 +281,9 @@ net_setup_run() {
   for h in "\${hosts[@]}"; do [[ "$h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || return 1; printf '%s\\n' "$h" >> "$NETD/deps"; done
   read -r -a hosts <<< "\${FACTORY_NET_TESTS:-}"
   for h in "\${hosts[@]}"; do [[ "$h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || return 1; printf '%s\\n' "$h" >> "$NETD/tests"; done
+  : > "$NETD/agent" || return 1
+  read -r -a hosts <<< "\${FACTORY_NET_AGENT:-}"
+  for h in "\${hosts[@]}"; do [[ "$h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || return 1; printf '%s\\n' "$h" >> "$NETD/agent"; done
   for u in factory-agent factory-code; do
     sudo -n useradd -m -d "$RUNNER_TEMP/home-$u" -s /usr/sbin/nologin "$u" || return 1
     sudo -n chmod 700 "$RUNNER_TEMP/home-$u" || return 1
@@ -221,6 +297,7 @@ net_setup_run() {
   net_rules iptables "$m" || return 1
   net_rules ip6tables "$m" || return 1
   net_phase none || return 1
+  net_agent_phase || return 1
   net_proxy_start || return 1
 }
 # The set-up step: accounts, rules, proxy. Any failure stops before repository code, and says so.

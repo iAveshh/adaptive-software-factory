@@ -6,7 +6,7 @@ import {
   STEP_SHELL, type AiReviewRender, type LoopMode, deployHarnessScript, restoreStepScript, deployStepScript, depsScript, harnessCommand, predeployScript, gateScript,
   resolveScript, runHarnessScript, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256, netSetupScript,
 } from './script.js';
-import { networkLists } from '../net/hosts.js';
+import { agentHosts, networkLists } from '../net/hosts.js';
 import { stackCommandPrefixes } from './prefixes.js';
 import { commandsFingerprint, signInFingerprint } from './sign-in.js';
 
@@ -331,7 +331,7 @@ function netStep(config: FactoryConfig): Step[] {
 function netEnv(config: FactoryConfig): Record<string, string> {
   if (!netOn(config)) return {};
   const lists = networkLists(config);
-  return { FACTORY_NET_MODE: config.network!.mode, FACTORY_NET_DEPS: lists.deps.join(' '), FACTORY_NET_TESTS: lists.tests.join(' ') };
+  return { FACTORY_NET_MODE: config.network!.mode, FACTORY_NET_DEPS: lists.deps.join(' '), FACTORY_NET_TESTS: lists.tests.join(' '), FACTORY_NET_AGENT: agentHosts(config).join(' ') };
 }
 
 /** Uploads the evidence files the trusted persist step staged (never the agent-writable workspace folder). */

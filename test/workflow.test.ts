@@ -13,6 +13,7 @@ import { claudeCodeAdapter, CLAUDE_CODE_VERSION } from '../src/harness/claude-co
 import type { HarnessAdapter } from '../src/harness/types.js';
 import { PINNED_ACTIONS, renderWorkflow, stackCommandPrefixes, WORKFLOW_MAX_BYTES } from '../src/ci/workflow.js';
 import { commandsFingerprint, signInFingerprint } from '../src/ci/sign-in.js';
+import { agentHosts } from '../src/net/hosts.js';
 import { CONFIG_SCRIPT, MAX_ITERATIONS, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256 } from '../src/ci/script.js';
 import { createHash } from 'node:crypto';
 import { main } from '../src/cli/main.js';
@@ -1388,9 +1389,9 @@ describe('AI review in the workflow', () => {
     // output, not from a file. With levelByTier unset, nothing else of round 3 may move them.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '86eada357f934502e23ae5403fd1bed767cf861e0d8345b6e1dcfedf649bde79'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '08c12e1f31c46b6c90eb78c7caf4aa26b9a4c75bb9fd8eb57b4cd0efeb0c74db'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '302d4f39e156c1d402c78db4713c9f7899f5ae58f014fbb39c017aff3f41727b'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '0632784fe1a2c18a6bac37769972a791332c628c7001b0dc6434d379995822ef'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '546fb4a6f6315de16c9aefc2c626b0221dea83f218e8e3a7c73e8873e7edc79e'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'ddd3e103e6a34a7c08a8eb9feb8ee9386fe9faf1fae1a39770ffc189b591bf33'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1447,13 +1448,15 @@ describe('AI review in the workflow', () => {
     // masked, these six renders are byte for byte (same bytes, same size) the ones of the commit before.
     // Real-runner fixes (2026-12-21, AN1, AN3, AN4): re-pinned a fifth time (net_close, proxy file modes, the hard-link warning). Checked
     // before re-pinning: the off render pin (prelude hash masked) stayed green, so the off renders differ only in the prelude's sha256.
+    // Task 13 (2026-12-21): re-pinned a sixth time (the agent's proxy port and rules, net_agent_begin and net_agent_end). Checked before
+    // re-pinning: the off render pin (prelude hash masked) stayed green, so the off renders differ only in the prelude's sha256.
     // Review fixes (2026-12-19): the pull-request diff is made with --text; review_open counts the trusted review diff
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '0fe5631d60ff98a0e8e47dcefe9f54ff266aaecc3930273e5bc588e47ee9f19e'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '39b54027b89d1bc11b32a9037dd380216bc49dfe36a13bb1d984c3a900e037b6'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '880f69b265e74e218aba1efc9dcc0b408d0e5df94a76265b338986da9239e1e5'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '13b83c95d35ac5465fcc7976fcba33e388b5cca72969a0d0c47aa4240350e5f8'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'fd3372d54a6ebc2471e72b4b11e4f0241cde4981b2889f81dd5f1643211882a6'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '88fce3bb889d9afd230f5390097d3d09157defac3f4084d42543abbb5073a8b3'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2223,6 +2226,42 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
     expect(t.indexOf('net_begin')).toBeLessThan(t.indexOf('tcli run-tests'));
     expect(t.indexOf('net_end')).toBeGreaterThan(t.indexOf('tcli run-tests'));
     expect(t.indexOf('net_end')).toBeLessThan(t.lastIndexOf('unhide_evidence ||'));
+  });
+  it('Task 13: the agent runs as factory-agent: begin before the launch, the account prefix in front of setsid, the take before the session kill', () => {
+    const o = w(NET, {}, true);
+    for (const job of ['run', 'deploy']) {
+      const h = stepOf(o, job, 'harness')!['run'] as string;
+      const launch = h.indexOf('"${AGENT_CMD[@]}" setsid -w timeout -k 30 "$HARNESS_TIMEOUT" claude ');
+      expect(launch, job).toBeGreaterThan(-1);
+      // The reviewer's own command (stage ai-review) is not this task's: it keeps its line.
+      if (job === 'run') expect(h).toContain('setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_CMD[@]}"');
+      const begin = h.indexOf('if [ "$stage" != ai-review ]; then net_agent_begin || return 1; fi');
+      expect(begin, job).toBeGreaterThan(h.indexOf('work_open || return 1'));
+      expect(begin, job).toBeLessThan(launch);
+      const end = h.indexOf('net_agent_end || viol=1', launch);
+      expect(end, job).toBeGreaterThan(launch);
+      // The account's processes are gone and the tree is the runner's before the trusted checks of the run begin.
+      expect(end, job).toBeLessThan(h.indexOf('kill_session "$pid" || viol=1', launch));
+      expect(end, job).toBeLessThan(h.indexOf('work_close || viol=1', launch));
+    }
+    // The set-up step and predeploy carry the agent's host list as a literal of the render.
+    const net = stepOf(o, 'run', 'net')!['env'] as Record<string, string>;
+    expect(net['FACTORY_NET_AGENT']).toBe('api.anthropic.com github.com api.github.com');
+    expect((stepOf(o, 'deploy', 'predeploy')!['env'] as Record<string, string>)['FACTORY_NET_AGENT']).toBe(net['FACTORY_NET_AGENT']);
+  });
+  it('Task 13: with the mode off the agent\'s command line is the one of today (no prefix, no begin or end)', () => {
+    for (const net of [undefined, { mode: 'off' }]) {
+      const text = renderWorkflow(mk({ ...WIDE, ...(net === undefined ? {} : { network: net }) }), adapter);
+      for (const f of ['net_agent', 'AGENT_CMD', 'FACTORY_NET_AGENT', 'setsid -w']) expect(text, `${JSON.stringify(net)} ${f}`).not.toContain(f);
+      expect(text).toContain('setsid timeout -k 30 "$HARNESS_TIMEOUT" claude ');
+    }
+  });
+  it('Task 13: the agent\'s host list: the model provider, GitHub, and OpenRouter instead of Anthropic for an OpenRouter key', () => {
+    expect(agentHosts(mk({ ...WIDE, network: NET }))).toEqual(['api.anthropic.com', 'github.com', 'api.github.com']);
+    expect(agentHosts(mk({ ...WIDE, network: NET, harness: undefined, agents: [{ harness: 'claude-code', auth: 'claude-licence' }] }))).toEqual(['api.anthropic.com', 'github.com', 'api.github.com']);
+    expect(agentHosts(mk({ ...WIDE, network: NET, harness: undefined, agents: [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4.5' }] }))).toEqual(['openrouter.ai', 'github.com', 'api.github.com']);
+    // Telemetry hosts are not on it: Claude Code answers without them (row N13).
+    expect(agentHosts(mk({ ...WIDE, network: NET })).join(' ')).not.toMatch(/datadog|statsig|sentry/);
   });
   it('size: the largest render with the limit on is at most 4,000 bytes larger than the same config with the mode off', () => {
     for (const a of [adapter]) {

@@ -2328,23 +2328,23 @@ ${rv.secondLook === true ? '    SL_FROZEN=""\n    SL_OUT=""\n    SL_RESULT=""\n'
     FIX_REPLIES="$(cat -- "$EV/ai-review-replies.json" 2> /dev/null || true)"
   fi
 `}  # Own session (setsid) under a timeout, so everything it started can be killed afterwards.
-  rf_snap
+${net ? '  # The network limit: the agent runs as factory-agent (no sudo, its way out is its own proxy port); the reviewer is not this one.\n  if [ "$stage" != ai-review ]; then net_agent_begin || return 1; fi\n' : ''}  rf_snap
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
   REWIND_PENDING=1
 ${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ]; then review_prompt || viol=1; fi\n'}  set +e
-${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
+${rv === null ? `  ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then
     # No GitHub token and no git credential helper reach the reviewer: it never talks to GitHub.
     setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "\${REVIEW_CMD[@]}" > "$result" &
   else
-    setsid timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
+    ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
   fi
 `}  pid=$!
   wait "$pid"
   rc=$?
   set -e
-  kill_session "$pid" || viol=1
+${net ? '  # Its processes are killed (by account) and the tree is the runner\'s user\'s again, before any trusted check of the run.\n  if [ "$stage" != ai-review ]; then net_agent_end || viol=1; fi\n' : ''}  kill_session "$pid" || viol=1
 ${rv === null || rv.secondLook !== true ? '' : `  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e '${outputCheck()}' "$result" 2> /dev/null; then second_look || viol=1; fi\n`}${rv === null ? '' : '  if [ "$stage" = ai-review ] || [ "$stage" = ai-fix ]; then review_take "$stage" || viol=1; fi\n'}  work_close || viol=1
   tools_dirty
   # The agent's writes to GITHUB_ENV / GITHUB_PATH / GITHUB_OUTPUT never reach a later step.

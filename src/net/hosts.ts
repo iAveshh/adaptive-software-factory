@@ -28,3 +28,14 @@ export function networkLists(c: Pick<FactoryConfig, 'stack' | 'network'>): { dep
   if (hasDefaultRegistry(c) && !deps.includes('registry.npmjs.org')) deps.unshift('registry.npmjs.org');
   return { deps, tests: [...(n?.tests ?? [])], deploy: [...(n?.deploy ?? [])] };
 }
+
+/**
+ * The hosts the CI agent may reach through its own proxy port (version 1: not a `factory.yaml` list, so a repository cannot
+ * widen it). The model provider of its sign-in (Claude Code: Anthropic; OpenRouter for an OpenRouter key), then GitHub, which
+ * the agent pushes to and comments through. Claude Code's telemetry host is not on it: row N13 saw the call succeed without
+ * it. Only a Claude Code agent has a list (the network section is refused for any other).
+ */
+export function agentHosts(c: Pick<FactoryConfig, 'agents'>): string[] {
+  const model = c.agents[0]?.auth === 'openrouter-key' ? 'openrouter.ai' : 'api.anthropic.com';
+  return [model, 'github.com', 'api.github.com'];
+}

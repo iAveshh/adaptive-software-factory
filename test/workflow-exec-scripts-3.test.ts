@@ -405,7 +405,8 @@ ${body}
     const r = b.run('net_setup', { ...SETUP_ENV, FACTORY_NET_MODE: 'report' });
     stopProxy(b);
     expect(r.status, r.out).toBe(0);
-    const code = b.calls().filter((l) => /--uid-owner factory-code/.test(l));
+    // (The agent's proxy port stays shut to the code account in every mode: it is not a limit being reported, it is the agent's.)
+    const code = b.calls().filter((l) => /--uid-owner factory-code/.test(l) && !/--dport 8898/.test(l));
     expect(code.some((l) => /-j LOG /.test(l))).toBe(true);
     expect(code.some((l) => /-j REJECT/.test(l))).toBe(false);
     expect(readFileSync(join(b.rt, 'factory-net/mode'), 'utf8')).toBe('report\n');
@@ -669,6 +670,141 @@ ${body}
     const b = box('rcheck');
     const r = b.run('mkdir -p "$NETD"; echo report > "$NETD/mode"\nexport FACTORY_NET=on\nnet_check factory-code');
     expect(r.status, r.out).toBe(0);
+    expect(b.calls()).toEqual([]);
+  });
+
+  // Task 13: the agent as factory-agent. Its model traffic goes through its own proxy port; nothing else leaves.
+  const AGENT_HOSTS = 'api.anthropic.com github.com api.github.com';
+  it('Task 13, net_setup: a second proxy for the agent (own port, own list, own log), and the agent account has no way out but that port', () => {
+    const b = box('agentset');
+    const r = b.run('net_setup', { ...SETUP_ENV, FACTORY_NET_AGENT: AGENT_HOSTS });
+    stopProxy(b);
+    expect(r.status, r.out).toBe(0);
+    const c = b.calls();
+    expect(c.some((l) => /^node .* net proxy --port 8899 --list \S+\/list\.json --log \S+\/proxy\.log$/.test(l))).toBe(true);
+    expect(c.some((l) => /^node .* net proxy --port 8898 --list \S+\/agent-list\.json --log \S+\/agent-proxy\.log$/.test(l))).toBe(true);
+    expect(readFileSync(join(b.rt, 'factory-net/agent-list.json'), 'utf8')).toBe('{"phase":"agent","mode":"enforce","hosts":["api.anthropic.com","github.com","api.github.com"]}\n');
+    for (const f of ['agent-proxy.log', 'agent-proxy.out']) expect(modeOf(join(b.rt, 'factory-net', f)), f).toBe('600');
+    for (const ipt of ['iptables', 'ip6tables']) {
+      const mine = c.filter((l) => new RegExp(` -n ${ipt} .*--uid-owner factory-agent`).test(l)).map((l) => l.replace(/^.* -A FXNET_OUT /, ''));
+      // The code port stays shut to the agent; loopback is open (its own tools start servers), everything else is logged and refused.
+      expect(mine[0], ipt).toMatch(/--dport 8899 -j REJECT$/);
+      expect(mine.some((l) => /^-m owner --uid-owner factory-agent -o lo -j ACCEPT$/.test(l)), ipt).toBe(true);
+      expect(mine.some((l) => /^-m owner --uid-owner factory-agent -j LOG --log-prefix FXNET $/.test(l) || /-j LOG --log-prefix FXNET$/.test(l)), ipt).toBe(true);
+      expect(mine.at(-1), ipt).toMatch(/--uid-owner factory-agent -j REJECT$/);
+    }
+    // The resolver addresses are closed to the agent too, before loopback is opened to it.
+    const v4 = c.filter((l) => / -n iptables .*--uid-owner factory-agent/.test(l));
+    for (const a of ['127.0.0.53', '127.0.0.54']) {
+      expect(v4.findIndex((l) => l.includes(`-d ${a} -j REJECT`)), a).toBeGreaterThan(-1);
+      expect(v4.findIndex((l) => l.includes(`-d ${a} -j REJECT`)), a).toBeLessThan(v4.findIndex((l) => l.includes('-o lo -j ACCEPT')));
+    }
+    // The agent's port is the agent's: the code account may not use it (it would reach GitHub and the model provider), and the
+    // rule comes before the loopback it would otherwise match. The same for both families.
+    for (const ipt of ['iptables', 'ip6tables']) {
+      const code = c.filter((l) => new RegExp(` -n ${ipt} .*--uid-owner factory-code`).test(l));
+      const iDeny = code.findIndex((l) => / -o lo -p tcp --dport 8898 -j REJECT$/.test(l));
+      expect(iDeny, ipt).toBeGreaterThan(-1);
+      expect(iDeny, ipt).toBeLessThan(code.findIndex((l) => / -o lo -j ACCEPT$/.test(l)));
+    }
+  });
+  it('Task 13, net_setup in report mode: the agent account is logged and refused nothing; a bad agent host stops the step', () => {
+    const b = box('agentreport');
+    const r = b.run('net_setup', { ...SETUP_ENV, FACTORY_NET_MODE: 'report', FACTORY_NET_AGENT: AGENT_HOSTS });
+    stopProxy(b);
+    expect(r.status, r.out).toBe(0);
+    const agent = b.calls().filter((l) => /--uid-owner factory-agent/.test(l) && !/--dport 8899/.test(l));
+    expect(agent.some((l) => /-j LOG /.test(l))).toBe(true);
+    expect(agent.some((l) => /-j REJECT/.test(l))).toBe(false);
+    expect(readFileSync(join(b.rt, 'factory-net/agent-list.json'), 'utf8')).toContain('"mode":"report"');
+    const bad = box('agentbad');
+    const r2 = bad.run('net_setup\necho AFTER', { ...SETUP_ENV, FACTORY_NET_AGENT: 'api.anthropic.com $(touch pwned)' });
+    expect(r2.status).toBe(1);
+    expect(r2.out).not.toContain('AFTER');
+    expect(bad.calls().filter((l) => / useradd /.test(l))).toEqual([]);
+  });
+  it('net_setup with no agent list (an older render) starts no second proxy and changes nothing for the code account', () => {
+    const b = box('noagent');
+    const r = b.run('net_setup', SETUP_ENV);
+    stopProxy(b);
+    expect(r.status, r.out).toBe(0);
+    // No list means an empty one: the agent's proxy then refuses every host (it fails closed; it never opens).
+    expect(readFileSync(join(b.rt, 'factory-net/agent'), 'utf8')).toBe('');
+  });
+
+  /** What net_agent_begin needs: the mode and the lists, as net_setup leaves them. */
+  const AGENT_PRE = `mkdir -p "$NETD"; echo enforce > "$NETD/mode"; : > "$NETD/deps"; : > "$NETD/tests"; printf 'api.anthropic.com\\ngithub.com\\n' > "$NETD/agent"\nexport FACTORY_NET=on\n`;
+  const SECRETS = { GH_TOKEN: 'canary-gh-token-5555', ANTHROPIC_API_KEY: 'canary-model-key-6666', CLAUDE_CODE_DISABLE_CRON: '1' };
+  it('Task 13, net_agent_begin: the agent list, the tree to factory-agent, a self-check as that account, then a sudo prefix with NAMES only', () => {
+    const b = box('abegin');
+    const r = b.run(`${AGENT_PRE}net_agent_begin\nprintf '%s\\n' "\${AGENT_CMD[*]}" > "$RUNNER_TEMP/agent-cmd"\n"\${AGENT_CMD[@]}" setsid -w timeout -k 30 600 claude -p hi`, { ...SECRETS, BASH_ENV: '/tmp/evil', GITHUB_ENV: '/tmp/ghenv' });
+    expect(r.status, r.out).toBe(0);
+    expect(readFileSync(join(b.rt, 'factory-net/agent-list.json'), 'utf8')).toBe('{"phase":"agent","mode":"enforce","hosts":["api.anthropic.com","github.com"]}\n');
+    const c = b.calls();
+    const iGive = c.findIndex((l) => / chown -h -- factory-agent: /.test(l));
+    const iCheck = c.findIndex((l) => / net selfcheck --proxy http:\/\/127\.0\.0\.1:8898 --refused-host selfcheck\.invalid$/.test(l) && / -n -u factory-agent -- env -i /.test(l));
+    const iRun = c.findIndex((l) => / -u factory-agent -- env PATH=/.test(l) && / setsid -w timeout -k 30 600 claude -p hi$/.test(l));
+    expect(iGive).toBeGreaterThan(-1);
+    expect(iCheck).toBeGreaterThan(iGive);
+    expect(iRun).toBeGreaterThan(iCheck);
+    // The kill comes before the hand-over, as for every account.
+    expect(c.findIndex((l) => / pkill -KILL -u factory-agent/.test(l))).toBeLessThan(iGive);
+    const run = c[iRun]!;
+    const names = /--preserve-env=(\S+) /.exec(run)![1]!.split(',');
+    expect(names).toEqual(expect.arrayContaining(['GH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_DISABLE_CRON']));
+    // The step's own command files and startup files never go to the agent; nor the variables sudo sets or the path.
+    for (const n of ['GITHUB_ENV', 'BASH_ENV', 'HOME', 'PATH', 'GH_CONFIG_DIR', 'LD_PRELOAD']) expect(names, n).not.toContain(n);
+    expect(names.every((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n))).toBe(true);
+    expect(run).toContain(` HOME=${b.rt}/home-factory-agent `);
+    expect(run).toContain(' HTTPS_PROXY=http://127.0.0.1:8898 ');
+    expect(run).toContain(' https_proxy=http://127.0.0.1:8898 ');
+    expect(run).toContain(' NO_PROXY=localhost,127.0.0.1 ');
+    // No value of a secret is on any command line.
+    for (const v of Object.values(SECRETS).filter((x) => x.startsWith('canary'))) expect(c.join('\n')).not.toContain(v);
+    expect(c.join('\n')).not.toContain('/tmp/evil');
+    // The agent's git signs in the way the prelude's does: gh as the credential helper, in the agent's own home, token by name.
+    expect(c.some((l) => / --preserve-env=GH_TOKEN -u factory-agent -- env PATH=/.test(l) && / gh auth setup-git$/.test(l) && l.includes(`HOME=${b.rt}/home-factory-agent`))).toBe(true);
+  });
+  it('Task 13, net_agent_begin: a failing self-check stops with the exact set-up comment, the agent is never started and the tree is given back', () => {
+    const b = box('acheck');
+    const r = b.run(`${AGENT_PRE}net_agent_begin && echo STARTED || echo "STOPPED rc=$?"\necho "CMD=[\${AGENT_CMD[*]-}]"`, { FAKE_FAIL: 'selfcheck' });
+    expect(r.out).toContain('STOPPED');
+    expect(r.out).toContain('CMD=[]');
+    const c = b.calls();
+    expect(c).toContain(`COMMENT: ${NET_STOP_COMMENT}`);
+    expect(c.some((l) => / -u factory-agent -- env PATH=/.test(l) && / claude /.test(l))).toBe(false);
+    const owner = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim();
+    expect(c.findIndex((l) => new RegExp(` chown -h -- ${owner}: `).test(l))).toBeGreaterThan(c.findIndex((l) => / chown -h -- factory-agent: /.test(l)));
+  });
+  it('Task 13, net_agent_begin: a hand-over that fails also stops it, and a failing sign-in setup too', () => {
+    const b = box('agive');
+    expect(b.run(`${AGENT_PRE}net_agent_begin && echo STARTED || echo STOPPED`, { FAKE_FAIL: 'chown' }).out).toContain('STOPPED');
+    expect(b.calls()).toContain(`COMMENT: ${NET_STOP_COMMENT}`);
+    const s = box('asign');
+    expect(s.run(`${AGENT_PRE}net_agent_begin && echo STARTED || echo STOPPED`, { FAKE_FAIL: 'setup-git' }).out).toContain('STOPPED');
+    expect(s.calls()).toContain(`COMMENT: ${NET_STOP_COMMENT}`);
+  });
+  it('Task 13, net_agent_end: the agent account is killed, then the tree is the runner\'s again; a survivor makes it fail', () => {
+    const b = box('aend');
+    const r = b.run(`${AGENT_PRE}net_agent_begin\nnet_agent_end\necho "CMD=[\${AGENT_CMD[*]-}]"`);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('CMD=[]');
+    const c = b.calls();
+    const iGive = c.findIndex((l) => / chown -h -- factory-agent: /.test(l));
+    const iKill = c.findIndex((l, i) => i > iGive && / pkill -KILL -u factory-agent/.test(l));
+    const owner = spawnSync('id', ['-un'], { encoding: 'utf8' }).stdout.trim();
+    const iBack = c.findIndex((l, i) => i > iKill && new RegExp(` chown -h -- ${owner}: `).test(l));
+    expect(iKill).toBeGreaterThan(iGive);
+    expect(iBack).toBeGreaterThan(iKill);
+    const s = box('asurv');
+    // pgrep (the real one) finds nothing; a crontab left by the account fails the take closed, and the step is told.
+    expect(s.run(`${AGENT_PRE}net_agent_begin\nexport FAKE_CRON=1\nnet_agent_end && echo OK || echo "FAILED"`).out).toContain('FAILED');
+  });
+  it('Task 13: with FACTORY_NET unset net_agent_begin and net_agent_end do nothing and leave AGENT_CMD empty', () => {
+    const b = box('aoff');
+    const r = b.run('unset FACTORY_NET\nnet_agent_begin\nnet_agent_end\necho "CMD=[${AGENT_CMD[*]-}]"');
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('CMD=[]');
     expect(b.calls()).toEqual([]);
   });
 });
