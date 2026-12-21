@@ -167,10 +167,9 @@ A member runs `factory` and asks: "use Sonnet 5.6 for reviews", "why is change 3
 
 | Piece | Thread |
 |---|---|
-| Project type detection, the settings page and list, simpler model switching, the warning when a model needs a newer Claude Code | "Make the factory portable across projects" |
+| Project type detection (`detectStack`), the settings page and list (`factory settings`, with a read-only `--remote` look at secrets, labels, the environment and the pull-request switch, which `check` extends), one top-level `model`, the warning when a model needs a newer Claude Code | "Make the factory portable across projects" |
 | Reading `.github` for suggestions; install collisions | "Make installs respect existing .github files" |
-| F2 to F5, `check`, `setup`, `settings set`, `update`, the assistant | this thread |
-| F1, as part of simpler model switching, to the rules in 4.1 | the portability thread. If its pull request merges without it, F1 is the first task here |
+| F1 to F5, `check`, `setup`, `settings set`, `update`, the assistant | this thread |
 
 This work starts after both of those are merged, because all three change `src/install/install.ts`. `setup` calls their detection and does not repeat it.
 

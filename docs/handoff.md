@@ -129,7 +129,7 @@ Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged
 
 ### Front door: hide the factory's complexity (2026-12-21, design only)
 
-The owner wants the factory easy to adopt, with its complexity hidden, and chose "commands plus an AI assistant": `factory setup`, `check`, `settings`, `update`, and an assistant on top that can prepare pull requests but never approves, merges or changes GitHub settings. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`, reviewed twice by Opus. The owner approved it on 2026-12-21; nothing is built yet. It starts after the portability work and the `.github` install fixes, because all three change `src/install/install.ts`. Two faults found on the way, not fixed: a re-install without `--pins` turns pinned actions back into tags (it warns), and a changed `advisor.model` is not applied by a re-install (no warning).
+The owner wants the factory easy to adopt, with its complexity hidden, and chose "commands plus an AI assistant": `factory setup`, `check`, `settings`, `update`, and an assistant on top that can prepare pull requests but never approves, merges or changes GitHub settings. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`, reviewed twice by Opus. The owner approved it on 2026-12-21; nothing is built yet. Plan for batch 1: `docs/superpowers/plans/2026-12-21-front-door-foundation.md`. It starts after the portability work and the `.github` install fixes, because all three change `src/install/install.ts`. Two faults found on the way, not fixed: a re-install without `--pins` turns pinned actions back into tags (it warns), and a changed `advisor.model` is not applied by a re-install (no warning).
 
 ### When everything works: update the docs
 
