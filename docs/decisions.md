@@ -235,3 +235,5 @@ Claude decided this on 2026-12-21 under the owner's "go ahead" (option A). Plan:
 4. **Hard limits** (260 changed lines, `base.patch` at most 150). Cost if wrong: a case may be too large for a fair read; the proof step would show it.
 5. **Workflow labels and ceilings** (`review-bench-hard` 48 USD; `review-bench-full` 125 USD). Cost if wrong: a pass can cost up to its ceiling; the expected cost is much lower (5 to 10 USD for the hard pass).
 6. **The low-tier warning is a warning only.** Cost if wrong: an owner who sets `levelByTier.low` may not see it apply; the tier rules are not changed.
+
+Seen 2026-12-21: still at the ceiling for Sonnet 5.5 at balanced (first hard pass, 12 of 12 confirmed in every repeat, 3.90 USD); builder dispute stays not built (still no false alarms).
