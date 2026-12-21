@@ -1,0 +1,43 @@
+diff --git a/src/search.ts b/src/search.ts
+new file mode 100644
+index 0000000..7f3ba27
+--- /dev/null
++++ b/src/search.ts
+@@ -0,0 +1,9 @@
++import { listOrders, type Order } from './orders.ts';
++import { clampSize } from './pagination.ts';
++
++// One page of an owner's orders: the first `size` of them. The size comes from the query string of the request.
++export async function ordersPage(owner: string, query: Record<string, string | undefined>): Promise<Order[]> {
++  const size = clampSize(Number(query['size']));
++  const mine = (await listOrders()).filter((o) => o.owner === owner);
++  return mine.slice(0, size);
++}
+diff --git a/test/search.test.ts b/test/search.test.ts
+new file mode 100644
+index 0000000..231a9de
+--- /dev/null
++++ b/test/search.test.ts
+@@ -0,0 +1,22 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { saveOrder, type Order } from '../src/orders.ts';
++import { ordersPage } from '../src/search.ts';
++import { reset } from '../src/store.ts';
++
++const order = (id: string, owner: string): Order => ({ id, owner, items: [], totalCents: 0, status: 'placed' });
++
++beforeEach(async () => {
++  reset();
++  for (const [id, owner] of [['o1', 'ann'], ['o2', 'ann'], ['o3', 'ann'], ['o4', 'bob']] as const) await saveOrder(order(id, owner));
++});
++
++test('a page holds the first orders of the owner, as many as the size says', async () => {
++  const page = await ordersPage('ann', { size: '2' });
++  assert.equal(page.length, 2);
++  assert.ok(page.every((o) => o.owner === 'ann'));
++});
++
++test('a page of an owner without orders is empty', async () => {
++  assert.deepEqual(await ordersPage('cy', { size: '5' }), []);
++});

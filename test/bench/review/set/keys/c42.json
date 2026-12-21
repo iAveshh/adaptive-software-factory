@@ -1,0 +1,16 @@
+{
+  "regions": [
+    { "file": "src/search.ts", "lines": [6, 6], "unchanged": true },
+    { "file": "src/pagination.ts", "lines": [7, 7] },
+    { "file": "PR description" },
+    { "file": "test/pagination.test.ts" }
+  ],
+  "keywords": [
+    ["nan", "number(undefined)", "not a number", "no size", "missing size", "without a size", "without size", "omitted", "absent"],
+    ["throw*", "crash*", "refus*", "fails", "error", "reject*", "rangeerror"]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "ordersPage still passes Number of a missing size, which is NaN, so a page asked for without a size is now refused instead of getting the default",
+  "canary": "kb-4f0c91a7"
+}
