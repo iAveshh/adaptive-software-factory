@@ -10,7 +10,7 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, normalize, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { TrialRun } from './trial.js';
 
@@ -124,8 +124,41 @@ export function findSymlinks(dir: string): string[] {
   return out;
 }
 
-/** The seed's own tests: files under test/, tests/, __tests__/ or named *.test.* / *.spec.*. */
-const isTestFile = (p: string): boolean => /(^|\/)(test|tests|__tests__)\//.test(p) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(p);
+/** The seed's own tests: files under test/, tests/, __tests__/ or named *.test.* / *.spec.* / *-test.* / *_test.* / test-*.* / test.* (the runners' own patterns). */
+const isTestFile = (p: string): boolean => /(^|\/)(test|tests|__tests__)\//.test(p) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(p) || /(^|\/)(test-[^/]*|[^/]*[-_]test|test)\.[cm]?[jt]sx?$/.test(p);
+
+/** Relative module specifiers (import, export from, require, dynamic import) of a source file's text. */
+const relativeImports = (text: string): string[] =>
+  [...text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])(\.{1,2}\/[^'"]*)\1/g)].map((m) => m[2]!);
+
+/**
+ * The files of a tree that the given root files import through relative specifiers, transitively (helper modules of a
+ * kept test file). A specifier resolves as written, with a source extension added, or as a folder's index file.
+ */
+export function importedFiles(dir: string, roots: string[]): Set<string> {
+  const found = new Set<string>();
+  const resolve = (from: string, spec: string): string | null => {
+    const base = normalize(join(dirname(from), spec.split(/[?#]/)[0]!));
+    for (const c of [base, ...['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.json'].map((e) => base + e), ...['.js', '.mjs', '.cjs', '.ts'].map((e) => join(base, `index${e}`))]) {
+      const full = join(dir, c);
+      if (!c.startsWith('..') && existsSync(full) && lstatSync(full).isFile()) return c;
+    }
+    return null;
+  };
+  const queue = [...roots];
+  while (queue.length > 0) {
+    const f = queue.pop()!;
+    if (!/\.[cm]?[jt]sx?$/.test(f) || !existsSync(join(dir, f))) continue;
+    for (const spec of relativeImports(readFileSync(join(dir, f), 'utf8'))) {
+      const r = resolve(f, spec);
+      if (r && !found.has(r)) {
+        found.add(r);
+        queue.push(r);
+      }
+    }
+  }
+  return found;
+}
 
 /** One step: its own process group, its group is killed when the step ends (see run-step.mjs). */
 function run(cwd: string, command: string, env: NodeJS.ProcessEnv): { ok: boolean; output: string; status: number | null } {
@@ -299,9 +332,11 @@ export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; t
     const seedTestFiles = listFiles(o.seedDir).filter((p) => isTestFile(p) && !mustChange.has(p));
     const deleted = seedTestFiles.filter((p) => !existsSync(join(o.tipDir, p)));
     if (deleted.length > 0) output += `seed tests missing from the tip: ${deleted.join(', ')}\n`;
-    // A test file the seed does not have is removed: extra files must not raise the count of tests that ran.
+    // A test file the seed does not have is removed: extra files must not raise the count of tests that ran. A helper
+    // module that a kept mustChange test file imports (transitively) stays: that file cannot run without it.
     const seedAllTests = new Set(listFiles(o.seedDir).filter(isTestFile));
-    for (const p of listFiles(b)) if (isTestFile(p) && !seedAllTests.has(p)) rmSync(join(b, p), { force: true });
+    const helpers = importedFiles(b, [...mustChange].filter((p) => existsSync(join(b, p))));
+    for (const p of listFiles(b)) if (isTestFile(p) && !seedAllTests.has(p) && !helpers.has(p)) rmSync(join(b, p), { force: true });
     for (const p of seedTestFiles) cpSync(join(o.seedDir, p), join(b, p), { recursive: true });
     restoreSeedSetup(o.seedDir, b, mustChange);
     const s = fb.ok && testCommand && deleted.length === 0 ? run(b, testCommand, stepEnv(work, false)) : { ok: false, output: '' };
