@@ -1384,12 +1384,13 @@ describe('AI review in the workflow', () => {
     // No task of round 2 may edit these values.
     // Re-pinned once in round 3 (2026-12-21), deliberately: review_record now gives `review record` the factory's own facts
     // (--reviewer-changed-files, --app-started, --start-findings, or --local-facts), and the shell no longer merges the
-    // start and tamper findings into the reviewer's list. With levelByTier unset, nothing else of round 3 may move them.
+    // start and tamper findings into the reviewer's list; review_e2e takes "the app did not start" from the trusted command's own
+    // output, not from a file. With levelByTier unset, nothing else of round 3 may move them.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '4df9c250d16d54f32be286775795b701083f878808e92783f28fd1601d14be0a'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '8f27f1dc36f6217fd9cdc295b49b0101316ec1e392eeeac53021e2b15065597c'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'b90716fdda0190a4dba42b9a7ef7dbab9f73f54a5294122a60af17b6efd2d7cd'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '408fa095f0c3f51a717532b9961030c5a4648fe328450076edb1066161988ec4'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'f315d37c67b01ae2fac48ce810f825b5f44e36b0e0b683f685aecf7a4cb6b5d9'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '05f522073c11ad32f467ca9c43c327efc3a4300f0a3968183cf158ef1c4f5f0b'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1936,9 +1937,9 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': '039b4ce35d424ead545d6637a6aaf1731411436cf9ac42875e5512bfeb2860c7',
-    'claude-licence': '0efea6228b4cca6805ef1214d9dd5e2e214c6ec9f0e85624dd2fba1bc3d0c370',
-    'openrouter-key': '5937d181a738cffe6726461154e6dbbd0d9905947dedccb72e85f2f01d4b37ff',
+    'anthropic-key': 'ae07050600d165d7f000d9edbb932955c8b08cbb9e5fd35437b24f4e7b617f34',
+    'claude-licence': 'b885a587e249e668ed6f83a94e40b101af10de70f584e17e40ba6251a24ad592',
+    'openrouter-key': '11ddd961fb0d51a6ffd71e48701e41dd590e9ff949c311dd3869b1e6636fd2f4',
     'copilot-licence': '62b19bee21b73bba22c0785fcc228c43521627718d26b46e2929b6dcf202b555',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
