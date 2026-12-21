@@ -1,0 +1,14 @@
+{
+  "regions": [
+    { "file": "src/history.ts", "lines": [7, 7], "unchanged": true },
+    { "file": "src/orders.ts", "lines": [44, 44] }
+  ],
+  "keywords": [
+    ["recentorders", "recent orders", "last n", "slice", "n most recent"],
+    ["oldest", "wrong end", "other end", "reversed", "first n", "wrong orders", "from the end"]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": false,
+  "note": "the function that gives the recent orders still takes the end of the list, which is now the other end, so it gives the owner's oldest orders",
+  "canary": "kb-97d3e0c6"
+}

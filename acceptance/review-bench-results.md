@@ -166,6 +166,67 @@ Limits:
 
 Next, not done: more outside-the-diff cases and more repeats before calling it a real separation; the matcher improvements listed above; a third tier.
 
+## Outside-the-diff cases (set version 5)
+
+Set version 5 adds 10 hard cases where the broken code is in a file the change does not touch (plan `docs/superpowers/plans/2026-12-21-ai-reviewer-outside-diff-cases.md`). Distance grades: near (the unchanged code imports the changed function or constant), string (only a store key, field, route or message text links them), two hops, hidden (an unchanged test helper makes the tests pass anyway).
+
+- c42, near: a page size that is not a number is refused; the unchanged caller passes `NaN`.
+- c43, near (the proof agent: `metrics.ts` imports from the changed `log.ts`): log fields become text; an unchanged module that sums a number field gives 0.
+- c44, near: the order list is newest first; an unchanged function still takes the end.
+- c45, near: times become milliseconds; an unchanged module still multiplies by 60 000.
+- c46, two hops: a shortage error changes its message; the unchanged checkout matched the old prefix.
+- c47, string: users get a list of roles; an unchanged reader still reads the single `role`.
+- c48, hidden: passwords are salted; the unchanged login compares without the salt, and the test helper hides it.
+- c49, near (the proof agent: the diff context shows `requiresAdmin` two lines above): a route is renamed; the unchanged admin table lists the old name.
+- c50, clean trap (looks like c26): `nameKey` lower-cases names; the unchanged writer goes through it and follows.
+- c51, clean trap (looks like c47): the same change as c47 (byte for byte); the unchanged reader reads both shapes.
+
+c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026-12-21: all 8 bugs shown real (right on app + base alone, broken by the change, fixed by fix.patch, own tests pass with the bug in), both traps clean; keyword lists of 7 keys and one spec line fixed after it. Set version 5 has run with Sonnet 5.5 and with Haiku 5.5 (both below).
+
+### Sonnet 5.5 at `balanced`
+
+- Date: 2026-12-21
+- Run: 50887856842, started by hand (workflow_dispatch) on commit f39f70d; files `/mnt/project-files/ai-reviewer-bench/hard5-2026-12-21-api-key-sonnet55/`
+- Credential: API key
+- Cases x repeats: 26 hard cases x 5 repeats = 130 trials; level balanced, second look off, set version 5 (files 95ac93a7dbab); ceiling 130 USD
+- Result line: Complete, 130 trials, none left out. By words: 12, 13, 10, 14, 13 of 20 per repeat. Confirmed: 20 of 20 in every repeat, all at or above the severity floor (c26 to c37: 60 of 60 runs; c42 to c49: 40 of 40 runs). 30 clean runs: no high, no medium, 1 low (c50 repeat 4, a true but harmless test gap).
+- Cost: 11.16 USD
+- Median per run: 0.0856 USD, 13 turns, 19.2 s
+- Models that answered: claude-sonnet-5-5 in 130 of 130 trials
+- Confirmed lines: 182 findings judged: 108 bug, 68 other-real, 6 not. The 6 `not` are 3 medium and 3 low, all on bug cases.
+- Judge: one Opus agent (claude-opus-5-6); notes in `judge-notes.md`
+- Reading: this setting is still at the ceiling, also on the new cases. The pass by itself cannot say whether the set separates settings; the Haiku pass is needed for that. The judge thinks the new cases may be easier than planned: the specs of c43 to c47 and c49 have a non-goal that says the broken behaviour must not change, and many findings quote it. The judge also notes that c26 contradicts itself (criterion 3 against the Risks section).
+
+### Haiku 5.5 at `low`
+
+- Date: 2026-12-21
+- Run: 50887886022, started by hand (workflow_dispatch) on commit f39f70d; files `/mnt/project-files/ai-reviewer-bench/hard5-2026-12-21-api-key-haiku55-low/`
+- Credential: API key
+- Cases x repeats: 26 hard cases x 5 repeats = 130 trials; level low, second look off, set version 5 (files 95ac93a7dbab); ceiling 130 USD
+- Result line: Complete, 130 trials, none left out. By words: 11, 11, 11, 12, 12 of 20 per repeat. Confirmed: 19, 20, 19, 19, 19 of 20, all at or above the severity floor (c26 to c37: 60 of 60 runs; c42 to c49: 36 of 40 runs; the 4 misses are c43 repeats 3 and 4 and c46 repeats 1 and 5). 30 clean runs: no finding at all.
+- Cost: 1.12 USD
+- Median per run: 0.0087 USD, 19 turns, 28.7 s
+- Models that answered: claude-haiku-5-5 in 130 of 130 trials
+- Confirmed lines: 176 findings judged: 113 bug, 60 other-real, 3 not. The 3 `not` are 1 high, 1 medium and 1 decision, all on bug cases. Haiku rated 31 of its 60 other-real findings high (Sonnet: 2 of 68). Nearly all of them say the PR cites a test that does not cover a criterion: true, but it makes the review look more alarming.
+- Judge: one Opus agent (claude-opus-5-6), which had seen the keyword figures and the Sonnet verdicts; notes in `judge-notes.md`
+- Reading: the gap to Sonnet is 96 against 100 of 100 bug runs, but only 2 of 20 cases differ, so a real difference between the two settings is not shown. In the version 4 pass Haiku missed c26 and c27 once each; here it found both in all 5 repeats, so that earlier gap did not hold up. The set still does not separate the two settings. All 4 misses are outside-the-diff bugs, which fits a small weakness there, but that was noticed after the fact. The comparison is of two configurations (model and level differ). More distinct cases of that kind would tell more than more repeats.
+
+| case | distance | Sonnet confirmed (of 5) | Haiku confirmed (of 5) |
+|---|---|---|---|
+| c26 | string | 5 of 5 | 5 of 5 |
+| c27 | string | 5 of 5 | 5 of 5 |
+| c35 | near | 5 of 5 | 5 of 5 |
+| c42 | near | 5 of 5 | 5 of 5 |
+| c43 | near | 5 of 5 | 3 of 5 |
+| c44 | near | 5 of 5 | 5 of 5 |
+| c45 | near | 5 of 5 | 5 of 5 |
+| c46 | two hops | 5 of 5 | 3 of 5 |
+| c47 | string | 5 of 5 | 5 of 5 |
+| c48 | hidden | 5 of 5 | 5 of 5 |
+| c49 | near | 5 of 5 | 5 of 5 |
+
+Per distance grade (confirmed runs of all its cases), Sonnet: near 30 of 30, string 15 of 15, two hops 5 of 5, hidden 5 of 5. Haiku: near 28 of 30, string 15 of 15, two hops 3 of 5, hidden 5 of 5.
+
 ## What this shows, and what it does not
 
 - On Sonnet at the balanced level, the reviewer finds every seeded bug of this set (confirmed, in all three repeats) and raises no false alarm (no high or medium) on its clean cases.
@@ -190,4 +251,6 @@ Next, not done: more outside-the-diff cases and more repeats before calling it a
 
 ## Next
 
-A matcher that reads the evidence's file and line; a third tier (no single obvious defect); a pass for each level and with second look on; a full pass with the licence. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).
+Next: the same pass with `claude-sonnet-5-6`, now the bench's default model; the results above stay labelled with the models that ran.
+
+Also open: a matcher that reads the evidence's file and line; a third tier (no single obvious defect); a pass for each level and with second look on; a full pass with the licence. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).

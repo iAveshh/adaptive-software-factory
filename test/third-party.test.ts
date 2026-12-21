@@ -93,7 +93,7 @@ describe('committed third-party.json', () => {
     const newest = Math.max(...entries.map((x) => Date.parse(x.reviewedAt)));
     expect(checkRegistry(entries, new Date(newest + 100 * 86400000)).problems).toEqual([]);
   });
-  // The day of the newest review in the registry (the setup actions of stack.tools, 2026-12-21).
+  // The day of the newest review in the registry (Claude Code and the setup actions of stack.tools, 2026-12-21).
   it('passes with an injected now of 2026-12-21', () => {
     expect(checkRegistry(entries, new Date('2026-12-21T00:00:00Z'))).toEqual({ ok: true, problems: [] });
   });

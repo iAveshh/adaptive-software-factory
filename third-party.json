@@ -11,7 +11,7 @@
   { "name": "preact", "version": "11.3.0", "license": "MIT", "reviewedAt": "2026-12-14", "source": "https://www.npmjs.com/package/preact/v/11.3.0" },
   { "name": "@opentelemetry/api", "version": "1.9.1", "license": "Apache-2.0", "reviewedAt": "2026-12-14", "source": "https://www.npmjs.com/package/@opentelemetry/api/v/1.9.1" },
   { "name": "@standard-schema/spec", "version": "1.1.0", "license": "MIT", "reviewedAt": "2026-12-14", "source": "https://www.npmjs.com/package/@standard-schema/spec/v/1.1.0" },
-  { "name": "@anthropic-ai/claude-code", "version": "2.1.319", "license": "LicenseRef-Anthropic-Commercial-Terms", "reviewedAt": "2026-12-19", "source": "https://github.com/anthropics/claude-code/blob/main/LICENSE.md" },
+  { "name": "@anthropic-ai/claude-code", "version": "2.1.354", "license": "LicenseRef-Anthropic-Commercial-Terms", "reviewedAt": "2026-12-21", "source": "https://github.com/anthropics/claude-code/blob/main/LICENSE.md" },
   { "name": "actions/checkout", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/checkout" },
   { "name": "actions/setup-node", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/setup-node" },
   { "name": "actions/upload-artifact", "version": "v7", "license": "MIT", "reviewedAt": "2026-12-11", "source": "https://github.com/actions/upload-artifact" },

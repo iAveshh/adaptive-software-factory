@@ -1,8 +1,8 @@
 # The known-bug set run with the real reviewer model (design D of docs/superpowers/specs/2026-12-21-ai-reviewer-round3-design.md).
 # Costs money: it never runs on its own. A person with write access starts it by hand (Actions, "review-bench", Run workflow)
 # or labels a pull request of this repository `review-bench-pilot` (3 cases, once with each credential, at most 3 USD each),
-# `review-bench-full` (all 41 cases, 3 repeats, at most 125 USD, API key) or `review-bench-hard` (the 16 hard cases, 3 repeats,
-# at most 48 USD, API key). Pull requests from forks never run it.
+# `review-bench-full` (all 51 cases, 3 repeats, at most 155 USD, API key) or `review-bench-hard` (the 26 hard cases, 3 repeats,
+# at most 78 USD, API key). Pull requests from forks never run it.
 # Secrets, set by the owner with `gh secret set`: ANTHROPIC_API_KEY and/or CLAUDE_CODE_OAUTH_TOKEN. A job whose secret is
 # empty says so and does nothing. The agent runs as its own account, `benchagent`, with the checkout closed to it. Each job runs the pass with the fake reviewer
 # first (`ci.sh stubpass`, no secret): the real account, `sudo -n` and node copy, before any money is spent.
@@ -64,8 +64,8 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: ${{ github.event_name == 'workflow_dispatch' && inputs.cases || github.event.label.name == 'review-bench-hard' && 'hard' || 'all' }}
       TRIALS: ${{ github.event_name == 'workflow_dispatch' && inputs.trials || '3' }}
-      MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || 'claude-sonnet-5-5' }}
-      CEILING: ${{ github.event_name == 'workflow_dispatch' && inputs.ceiling_usd || github.event.label.name == 'review-bench-hard' && '48' || '125' }}
+      MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || 'claude-sonnet-5-6' }}
+      CEILING: ${{ github.event_name == 'workflow_dispatch' && inputs.ceiling_usd || github.event.label.name == 'review-bench-hard' && '78' || '155' }}
       LEVEL: ${{ github.event_name == 'workflow_dispatch' && inputs.level || 'balanced' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -232,7 +232,7 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: c01,c02,c05
       TRIALS: '1'
-      MODEL: claude-sonnet-5-5
+      MODEL: claude-sonnet-5-6
       CEILING: '3'
       LEVEL: balanced
     steps:
@@ -317,7 +317,7 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: c01,c02,c05
       TRIALS: '1'
-      MODEL: claude-sonnet-5-5
+      MODEL: claude-sonnet-5-6
       CEILING: '3'
       LEVEL: balanced
     steps:

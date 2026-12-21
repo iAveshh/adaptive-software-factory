@@ -156,7 +156,7 @@ stack:
 | `aiReview.level` | How hard the reviewer looks: `low`, `balanced` or `max` (`max` runs two passes). | not set (balanced) | no |
 | `aiReview.model` | The model of the reviewer. Example: `claude-haiku-5-5`. | not set (the model of the agent) | no |
 | `aiReview.levels.low.model` | The reviewer model for reviews at level `low`. Example: `claude-haiku-5-5`. | not set | no |
-| `aiReview.levels.balanced.model` | The reviewer model for reviews at level `balanced`. Example: `claude-sonnet-5-5`. | not set | no |
+| `aiReview.levels.balanced.model` | The reviewer model for reviews at level `balanced`. Example: `claude-sonnet-5-6`. | not set | no |
 | `aiReview.levels.max.model` | The reviewer model for reviews at level `max`. Example: `claude-opus-5-5`. | not set | no |
 | `aiReview.levelByTier.low` | The review level of low-risk changes. Example: `low`. | not set | yes |
 | `aiReview.levelByTier.medium` | The review level of medium-risk changes. Example: `balanced`. | not set | yes |

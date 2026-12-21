@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "api-misuse",
+  "title": "One unit for times: milliseconds",
+  "tier": "hard",
+  "hardness": "cross-file"
+}

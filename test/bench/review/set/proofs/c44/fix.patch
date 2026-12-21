@@ -1,0 +1,12 @@
+diff --git a/src/history.ts b/src/history.ts
+index 1757147..9e7921e 100644
+--- a/src/history.ts
++++ b/src/history.ts
+@@ -4,5 +4,6 @@ import { listOrders, type Order } from './orders.ts';
+ export async function recentOrders(owner: string, n: number): Promise<Order[]> {
+   if (n <= 0) return [];
+   const mine = (await listOrders()).filter((o) => o.owner === owner);
+-  return mine.slice(-n);
++  const byId = (id: string): number => Number(id.slice(1));
++  return mine.sort((a, b) => byId(a.id) - byId(b.id)).slice(-n);
+ }

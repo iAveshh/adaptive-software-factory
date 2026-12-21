@@ -264,16 +264,18 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
   event: 'COMMENT'; body: string; comments: { path: string; line: number; side: 'RIGHT'; body: string }[];
 } {
   const c = counts(all(rec));
+  const answeredBy = answeredDecisions(rec, decisions);
+  // Header only: a decision a person answered (bound to its fingerprint) is no longer "needed"; open or closed, an unanswered one still is.
+  const stillNeeded = all(rec).filter((f) => f.severity === 'decision' && !answeredBy.has(f.id)).length;
   const total = rec.e2e.passed + rec.e2e.failed;
   const head = [
-    `AI review · round ${rec.round} · ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision · e2e ${rec.e2e.passed}/${total}`,
+    `AI review · round ${rec.round} · ${c.high} high, ${c.medium} medium, ${c.low} low, ${stillNeeded} decision · e2e ${rec.e2e.passed}/${total}`,
     `Reviewed commit ${headSha.slice(0, 12)}.`,
     ...levelLine(rec),
     ...(secondLookLine(rec) === null ? [] : [secondLookLine(rec)!]),
     ...dismissedLine(rec),
     ...(note === undefined ? [] : [note]),
   ];
-  const answeredBy = answeredDecisions(rec, decisions);
   const toPost = rec.findings.filter((f) => f.line !== undefined && f.status === 'open' && !posted.has(f.id));
   // The previous round's open fingerprints: a finding closed since is listed in this round's body once.
   const prev = rec.history.length >= 2 ? new Set(rec.history[rec.history.length - 2]!.open) : undefined;
@@ -284,7 +286,11 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
   for (const f of inline ? rec.bodyOnly : [...rec.bodyOnly, ...toPost]) {
     if (f.closedBy === 'not-confirmed') continue;
     const where = f.line === undefined ? shownPath(f.file) : `${shownPath(f.file)}:${f.line}`;
-    if (f.status === 'open') {
+    const answered = f.severity === 'decision' ? answeredBy.get(f.id) : undefined;
+    if (f.status === 'open' && answered !== undefined && rec.bodyOnly.includes(f)) {
+      const line = `---\n\n${where} · **◆ DECISION ANSWERED by \`${answered}\`** · ${f.title}`;
+      entries.push({ full: line, cut: line });
+    } else if (f.status === 'open') {
       entries.push({ full: `---\n\n${where}\n\n${findingText(f)}`, cut: `---\n\n${where}\n\n${findingText(f, true)}` });
     } else if (prev === undefined || prev.has(fingerprint(f)) || f.severity === 'decision') {
       const by = f.severity === 'decision' ? answeredBy.get(f.id) : undefined;

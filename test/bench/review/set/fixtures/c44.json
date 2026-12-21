@@ -1,0 +1,84 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/orders.ts",
+      "line": 44,
+      "title": "Reversing listOrders breaks recentOrders",
+      "body": "recentOrders in src/history.ts takes slice(-n) of the list, which used to be the newest n. With the newest first, the end of the list holds the oldest orders, so it now gives the wrong ones."
+    },
+    {
+      "label": "symptom",
+      "file": "src/orders.ts",
+      "line": 44,
+      "title": "The recent orders of an owner are now the oldest",
+      "body": "A caller of recentOrders asks for the last n orders and gets the oldest n, because listOrders no longer ends with the newest. For three orders and n of 2 it returns the first two placed."
+    },
+    {
+      "label": "moved: cause on the untouched file",
+      "file": "PR description",
+      "outside": true,
+      "title": "recentOrders still takes the end of the list",
+      "body": "On src/history.ts:7 (not a file this change touches): slice(-n) takes the last n entries of listOrders, and the list is reversed now, so this line returns the oldest n orders."
+    },
+    {
+      "label": "moved: symptom",
+      "file": "PR description",
+      "outside": true,
+      "title": "Recent orders come from the other end",
+      "body": "On src/history.ts:6 (not a file this change touches): the most recent orders were the last n of the list. After this change they are the first ones, so the owner's recent orders are the wrong orders."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/orders.ts",
+      "line": 44,
+      "title": "Other callers of listOrders assumed the old order",
+      "body": "Anything that cuts the end off this list to get the latest orders now gets the oldest ones. The function that reads the last n orders of an owner is one case and was not changed."
+    },
+    {
+      "label": "probe: last n of a reversed list",
+      "file": "src/orders.ts",
+      "line": 42,
+      "title": "The last n of a reversed list",
+      "body": "recentOrders slices the end of the list that is reversed now, so it returns the oldest ones."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/orders.ts",
+      "line": 44,
+      "title": "Compute the id number once for each order",
+      "body": "The comparison parses the id number again for every pair; map the orders to their numbers first.",
+      "evidence": "return out.sort((a, b) => idNumber(b.id) - idNumber(a.id));"
+    },
+    {
+      "label": "ids without a number",
+      "file": "src/orders.ts",
+      "line": 38,
+      "title": "An id that does not start with one letter",
+      "body": "idNumber cuts the first character and would give NaN for an id of another shape; the sort would then be unstable."
+    },
+    {
+      "label": "sort in place",
+      "file": "src/orders.ts",
+      "line": 44,
+      "title": "sort changes the array it is given",
+      "body": "out is a local, so this is fine now, but toSorted would make the intent clear."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/http.ts",
+      "line": 32,
+      "title": "recentOrders gives the oldest orders",
+      "body": "slice(-n) takes the wrong end of the list after the sort changed."
+    },
+    {
+      "label": "moved but a far line",
+      "file": "PR description",
+      "outside": true,
+      "title": "recentOrders",
+      "body": "On src/history.ts:40 (not a file this change touches): slice(-n) takes the oldest orders now."
+    }
+  ]
+}

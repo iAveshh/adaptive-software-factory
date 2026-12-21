@@ -581,7 +581,7 @@ describe('harness step', () => {
   });
   it('claude-code ciSetup pins the install and checks the minimum version', () => {
     expect((claudeCodeAdapter.ciSetup as string[])[0]).toBe(`npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`);
-    expect(CLAUDE_CODE_VERSION).toBe('2.1.319');
+    expect(CLAUDE_CODE_VERSION).toBe('2.1.354');
   });
   it('version check line passes at/above and fails below minVersion', () => {
     const line = (claudeCodeAdapter.ciSetup as string[])[1]!;
@@ -1406,9 +1406,10 @@ describe('AI review in the workflow', () => {
     // (--reviewer-changed-files, --app-started, --start-findings, or --local-facts), and the shell no longer merges the
     // start and tamper findings into the reviewer's list; review_e2e takes "the app did not start" from the trusted command's own
     // output, not from a file. With levelByTier unset, nothing else of round 3 may move them.
+    // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '8af5f27688f4500820838330a527140cf50e506664d2d22cd568f199cb594133'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '3c6b2d9394651f4e049be080eee4a0efa3275ee2b28d64ca85ec4eaa0a0d387f'],
       [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'c621919c5f5cfb961f48d1922da4f7cf3f33b21310471720d84a7372fdbc20d9'],
       [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'c4340595d18d889567e3a5c154886a33f5f1f35d9fa82ea96cb47a0cea7285d7'],
     ];
@@ -1416,6 +1417,7 @@ describe('AI review in the workflow', () => {
   });
 
   it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
+    // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
     // The sha256 of the current off render, for each kind of sign-in. It differs from the render before the AI reviewer
     // (63077a8) only in the RECORD_NAMES list (the reviewer's agent-written records, review-e2e.json among them, and the
     // CI-only ai-review-posted.json), as docs/workflow.md lists. Re-pinned when main (OpenCode removed, trusted format
@@ -1465,7 +1467,7 @@ describe('AI review in the workflow', () => {
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '6b5ed8fe15acfa72bbfad66935c88f28417e89744cda33b3353004f1d828f8e1'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '804ed3b59d1ba4a47cee08ca245979ca7e317a482556339f90a24eb0c04ad369'],
       [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '995566d527814dcb2b19234e9d6eaf19bf329971597ef7f1655ec272e26f9946'],
       [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'c2131f626dd2197845b871eae060a0e0c621d191723e7fad6223b1ff2a925fdb'],
     ];
@@ -1962,9 +1964,9 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': '155eb598e176b4853a071e6b182ab2092ace8619700ea8c08109b43c413e4c58',
-    'claude-licence': 'fba01911bf022dd3b9a6c2dff1ba764c698da7a87cb4dbe3c68b80ef6fd0bad3',
-    'openrouter-key': '12818fd936f6c19da53e3735f59d5ac608a4bbdcb26aeaf33d7d42133a69ab7b',
+    'anthropic-key': '26aeed851eefd020790e6c9e29d03d1110d2a2bc074deaf4abe4a533fdc51a14',
+    'claude-licence': 'bd02ebbbb5f72ee0736b497fa33a18fbbe5ab80f7e752ed49758b0a7e33d4da7',
+    'openrouter-key': '416e93111e474b008530ba5d57ce7e7bb7edc1508949203d64b366e0b3dbf704',
     'copilot-licence': 'b22265646d24f93ccd335b685264b5b65616b2e4d3f595ab7ccfcc4facad7688',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
@@ -1976,6 +1978,7 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
   // claude-code, and review_record changed (the factory's facts go to `review record` by flag). copilot-licence did not move.
   // Re-pinned for stack environments (2026-12-21): the config step publishes FACTORY_STACK_HOME and FACTORY_STACK_PATH, and the builder agent's line runs with them; nothing else moved (render diff checked).
   // Re-pinned after that change's review: the agent program is found on the trusted PATH (agent_program) and BUNDLE_PATH is gone.
+  // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only; the only change in the render).
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });

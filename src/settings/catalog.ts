@@ -98,7 +98,7 @@ export const SETTINGS: readonly Setting[] = [
     ['aiReview.level', 'not set (balanced)', 'How hard the reviewer looks: `low`, `balanced` or `max` (`max` runs two passes).'],
     ['aiReview.model', 'not set (the model of the agent)', 'The model of the reviewer.', { example: 'claude-haiku-5-5' }],
     ['aiReview.levels.low.model', 'not set', 'The reviewer model for reviews at level `low`.', { example: 'claude-haiku-5-5' }],
-    ['aiReview.levels.balanced.model', 'not set', 'The reviewer model for reviews at level `balanced`.', { example: 'claude-sonnet-5-5' }],
+    ['aiReview.levels.balanced.model', 'not set', 'The reviewer model for reviews at level `balanced`.', { example: 'claude-sonnet-5-6' }],
     ['aiReview.levels.max.model', 'not set', 'The reviewer model for reviews at level `max`.', { example: 'claude-opus-5-5' }],
     ['aiReview.levelByTier.low', 'not set', 'The review level of low-risk changes.', { ...R, example: 'low' }],
     ['aiReview.levelByTier.medium', 'not set', 'The review level of medium-risk changes.', { ...R, example: 'balanced' }],

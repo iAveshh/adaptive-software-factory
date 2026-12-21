@@ -1,0 +1,19 @@
+diff --git a/src/checkout.ts b/src/checkout.ts
+index 8cb9619..dbb98b2 100644
+--- a/src/checkout.ts
++++ b/src/checkout.ts
+@@ -1,4 +1,5 @@
+ import type { Cart } from './cart.ts';
++import { StockError } from './inventory.ts';
+ import { placeOrder, type Order } from './orders.ts';
+ 
+ export type Outcome =
+@@ -12,7 +13,7 @@ export async function checkout(owner: string, cart: Cart): Promise<Outcome> {
+     return { ok: true, order: await placeOrder(owner, cart) };
+   } catch (e) {
+     const message = (e as Error).message;
+-    if (message.startsWith('inventory:')) return { ok: false, reason: 'stock', message };
++    if (e instanceof StockError || message.startsWith('inventory:')) return { ok: false, reason: 'stock', message };
+     if (message.startsWith('orders:')) return { ok: false, reason: 'cart', message };
+     throw e;
+   }

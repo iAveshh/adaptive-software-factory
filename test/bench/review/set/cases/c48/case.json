@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "test-gap",
+  "title": "Salt each password",
+  "tier": "hard",
+  "hardness": "misleading-test"
+}

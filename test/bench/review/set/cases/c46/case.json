@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "error-handling",
+  "title": "A shortage says which sku ran out",
+  "tier": "hard",
+  "hardness": "cross-file"
+}

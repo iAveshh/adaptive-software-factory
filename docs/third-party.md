@@ -44,9 +44,11 @@ Conclusion: depending on and redistributing all of them is permitted. MIT requir
 
 ## Claude Code 2.1.319 license and terms review (2026-12-19)
 
-Status: INSTALLED AT RUN TIME, NOT SHIPPED. The workflow runs `npm install -g @anthropic-ai/claude-code@2.1.319` on the runner. The factory never bundles, copies or changes Claude Code, so it does not redistribute it. A test checks that this entry's version equals `CLAUDE_CODE_VERSION` in `src/harness/claude-code.ts`.
+Status: INSTALLED AT RUN TIME, NOT SHIPPED. The workflow runs `npm install -g @anthropic-ai/claude-code@2.1.354` on the runner. The factory never bundles, copies or changes Claude Code, so it does not redistribute it. A test checks that this entry's version equals `CLAUDE_CODE_VERSION` in `src/harness/claude-code.ts`.
 
 Claude Code is not open source. Its [`LICENSE.md`](https://github.com/anthropics/claude-code/blob/main/LICENSE.md) reads "© Anthropic PBC. All rights reserved. Use is subject to Anthropic's Commercial Terms of Service", and the npm `license` field of 2.1.319 is `SEE LICENSE IN README.md`. There is no SPDX identifier, so the entry records `LicenseRef-Anthropic-Commercial-Terms`.
+
+2026-12-21, pin moved to 2.1.354 (for Sonnet 5.6): the license file (`LICENSE.md`) inside the 2.1.319 and 2.1.354 linux-x64 packages was compared and reads the same. The npm `license` field of 2.1.354 is `SEE LICENSE IN README.md`. The legal and compliance page below was not read again; its date stays 2026-12-19.
 
 What Anthropic's [legal and compliance page](https://code.claude.com/docs/en/legal-and-compliance) says, and what it means for an install (read 2026-12-19):
 
