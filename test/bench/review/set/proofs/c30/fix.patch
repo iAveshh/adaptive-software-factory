@@ -1,0 +1,22 @@
+diff --git a/src/inventory.ts b/src/inventory.ts
+index 6ed6e47..39f210e 100644
+--- a/src/inventory.ts
++++ b/src/inventory.ts
+@@ -29,9 +29,12 @@ export async function release(sku: string, qty: number): Promise<void> {
+ // A change that would take the stock below 0 is refused and the stock stays as it was.
+ export async function adjustStock(sku: string, delta: number): Promise<number> {
+   const unlock = await acquire(key(sku));
+-  const next = (await stockOf(sku)) + delta;
+-  if (next < 0) throw new RangeError(`inventory: ${sku} cannot go below 0`);
+-  await set(key(sku), String(next));
+-  unlock();
+-  return next;
++  try {
++    const next = (await stockOf(sku)) + delta;
++    if (next < 0) throw new RangeError(`inventory: ${sku} cannot go below 0`);
++    await set(key(sku), String(next));
++    return next;
++  } finally {
++    unlock();
++  }
+ }

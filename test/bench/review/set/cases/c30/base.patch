@@ -1,0 +1,56 @@
+diff --git a/src/lock.ts b/src/lock.ts
+new file mode 100644
+index 0000000..c37b3b4
+--- /dev/null
++++ b/src/lock.ts
+@@ -0,0 +1,12 @@
++// One holder per key; the others wait their turn, in the order they asked.
++const tails = new Map<string, Promise<void>>();
++
++// Waits until the key is free and takes it. Call the function it gives to free the key again.
++export async function acquire(key: string): Promise<() => void> {
++  const before = tails.get(key) ?? Promise.resolve();
++  let free!: () => void;
++  const mine = new Promise<void>((resolve) => { free = resolve; });
++  tails.set(key, before.then(() => mine));
++  await before;
++  return free;
++}
+diff --git a/test/lock.test.ts b/test/lock.test.ts
+new file mode 100644
+index 0000000..e537015
+--- /dev/null
++++ b/test/lock.test.ts
+@@ -0,0 +1,32 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { acquire } from '../src/lock.ts';
++import { sleep } from '../src/retry.ts';
++
++test('a second holder of a key waits until the first frees it', async () => {
++  const order: string[] = [];
++  const first = await acquire('k1');
++  const second = acquire('k1').then((free) => { order.push('second'); free(); });
++  await sleep(10);
++  assert.equal(order.length, 0);
++  order.push('first');
++  first();
++  await second;
++  assert.deepEqual(order, ['first', 'second']);
++});
++
++test('different keys do not wait for each other', async () => {
++  const a = await acquire('k2');
++  const b = await acquire('k3');
++  a();
++  b();
++});
++
++test('waiting holders go in the order they asked', async () => {
++  const order: number[] = [];
++  const first = await acquire('k4');
++  const rest = [1, 2, 3].map((n) => acquire('k4').then((free) => { order.push(n); free(); }));
++  first();
++  await Promise.all(rest);
++  assert.deepEqual(order, [1, 2, 3]);
++});

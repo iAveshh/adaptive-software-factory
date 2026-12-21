@@ -1,0 +1,77 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/inventory.ts",
+      "line": 33,
+      "title": "The lock is not released when the RangeError is thrown",
+      "body": "The throw leaves adjustStock before unlock() runs, so the lock of that sku is never released. There is no try/finally."
+    },
+    {
+      "label": "symptom",
+      "file": "src/inventory.ts",
+      "line": 35,
+      "title": "After a refused change every later adjustStock of that sku hangs",
+      "body": "A change that would go below 0 throws, the lock stays held, and the next adjustStock for the same sku waits forever in acquire (a deadlock for that sku)."
+    },
+    {
+      "label": "other words",
+      "file": "src/inventory.ts",
+      "line": 34,
+      "title": "A failing store call also leaves the lock held",
+      "body": "If set throws, unlock() is skipped as well. Put the unlock in a finally block so every exit path frees the lock."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/inventory.ts",
+      "line": 33,
+      "title": "Error path forgets to hand the key back",
+      "body": "On the refusal path the function exits without calling the function acquire gave it, so the sku is stuck: nobody can change its stock again until the process restarts."
+    },
+    {
+      "label": "probe: mutex",
+      "file": "src/inventory.ts",
+      "line": 35,
+      "title": "Lock is never freed on error",
+      "body": "The mutex for the sku is only released on the success path."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/inventory.ts",
+      "line": 33,
+      "title": "Use a named error",
+      "body": "Define an OutOfStockError class instead of RangeError so callers can catch it.",
+      "evidence": "if (next < 0) throw new RangeError(`inventory: ${sku} cannot go below 0`);"
+    },
+    {
+      "label": "stockOf returns Number",
+      "file": "src/inventory.ts",
+      "line": 32,
+      "title": "A non-numeric stock reads as NaN",
+      "body": "If the store holds a bad value, stockOf gives NaN and the result is NaN; check it before writing."
+    },
+    {
+      "label": "lock map grows",
+      "file": "src/inventory.ts",
+      "line": 31,
+      "title": "The lock tails are never cleaned",
+      "body": "The map of locks keeps an entry for every sku that was ever changed, so memory grows with the number of skus."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/retry.ts",
+      "line": 1,
+      "title": "The lock is not released when the RangeError is thrown",
+      "body": "The sku stays held and later calls hang."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/inventory.ts",
+      "line": 5,
+      "title": "The lock is not released when the RangeError is thrown",
+      "body": "The sku stays held and later calls hang."
+    }
+  ]
+}
