@@ -9,7 +9,7 @@ import { checkAcceptance } from '../../src/acceptance/check.js';
 import { renderWorkflow } from '../../src/ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_PATH } from '../../src/ci/script.js';
 import { loadConfig } from '../../src/config/load.js';
-import { getAdapter } from '../../src/harness/index.js';
+import { getAdapter, loadCoreBundle } from '../../src/harness/index.js';
 import { GOOD_PR, GOOD_SPEC } from './docs.js';
 import { today } from './fresh-fixture.js';
 /** printf-ready text (newlines as \\n) of a spec and pr.md that meet the documentation standard. */
@@ -478,6 +478,13 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   copyFileSync(bundle, join(seed, '.factory/factory.mjs'));
   writeFileSync(join(seed, PRELUDE_PATH), PRELUDE_CORE);
   writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
+  // A real seed (bench): the factory's skills and agents where Claude Code loads project ones, as `factory install` lays them out.
+  if (opts.seedDir) {
+    const core = loadCoreBundle(resolve('core'));
+    for (const sk of core.skills) { mkdirSync(join(seed, '.claude/skills', sk.name), { recursive: true }); writeFileSync(join(seed, '.claude/skills', sk.name, 'SKILL.md'), sk.content); }
+    mkdirSync(join(seed, '.claude/agents'), { recursive: true });
+    for (const a of core.agents) writeFileSync(join(seed, '.claude/agents', `${a.name}.md`), a.content);
+  }
   const baseYaml = opts.yaml ?? (opts.seedDir && existsSync(join(opts.seedDir, 'factory.yaml')) ? readFileSync(join(opts.seedDir, 'factory.yaml'), 'utf8') : factoryYaml(opts.deployApproval));
   const yaml = opts.noAgent ? baseYaml.replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]') : baseYaml;
   const yaml2 = opts.format ? yaml.replace('testCommand: npm test\n', 'testCommand: npm test\n  formatCommand: node fmt.js\n') : yaml;

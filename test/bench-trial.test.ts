@@ -1,6 +1,6 @@
 // Row T1 (offline): the bench's trial runner on the pipeline helper, with the stub agent.
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runTrial, splitTicket } from './bench/trial.js';
@@ -39,6 +39,13 @@ describe('runTrial (row T1)', { timeout: 600_000 }, () => {
     expect(r.refusedGh).toEqual([]);
     // The seed folder and the yaml given are the ones used, not the built-in ones.
     expect(JSON.parse(readFileSync(join(r.tipDir, 'factory-evidence/issue-1/deploy.json'), 'utf8'))).toMatchObject({ command: 'node deploy2.js', success: true });
+  });
+  it('the trial repo carries the factory skills and agents where Claude Code looks for them', () => {
+    const r = runTrial({ ...base(), approve: 'none' });
+    for (const f of ['.claude/skills/factory-intake/SKILL.md', '.claude/skills/factory-build/SKILL.md', '.claude/agents/reviewer.md']) {
+      expect(existsSync(join(r.tipDir, f)), f).toBe(true);
+    }
+    expect(readFileSync(join(r.tipDir, '.claude/skills/factory-intake/SKILL.md'), 'utf8')).toContain('factory-intake');
   });
   it('approve none ends at the first wait, await-spec-approval', () => {
     const r = runTrial({ ...base(), approve: 'none' });
