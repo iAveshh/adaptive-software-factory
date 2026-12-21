@@ -6,6 +6,23 @@ import { join } from 'node:path';
 import { saveRun } from './bench/save.js';
 
 describe('saveRun', () => {
+  it('keeps the tip runnable: a test file that sends an Authorization / Bearer header is not rewritten (real run 50867214082: it became a SyntaxError)', () => {
+    const d = mkdtempSync(join(tmpdir(), 'bench-save-'));
+    const tip = join(d, 'tip');
+    mkdirSync(tip);
+    const code = "const auth = { authorization: 'Bearer ' + TOKEN };\nconst h = { Authorization: `Bearer ${TOKEN}` };\nconst k = \"canary-credential-value-123\"; const t = \"ghp_abcdefghijklmnopqrstuvwx\";\n";
+    writeFileSync(join(tip, 'server.test.js'), code);
+    const res = join(d, 'run-1.json');
+    writeFileSync(res, '{"total_cost_usd":0.01}');
+    const out = join(d, 'out');
+    saveRun(out, '1', 1, { stage: 'done', jobs: 1, ended: 'done', resultFiles: [res], tipDir: tip }, { model: 'm' }, ['canary-credential-value-123']);
+    const saved = readFileSync(join(out, 'runs', '1-1', 'tip', 'server.test.js'), 'utf8');
+    expect(saved).toContain("authorization: 'Bearer ' + TOKEN");
+    expect(saved).toContain('Authorization: `Bearer ${TOKEN}`');
+    expect(saved).not.toContain('canary-credential-value-123');
+    expect(saved).not.toContain('ghp_abcdefghijklmnopqrstuvwx');
+  });
+
   it('copies the tip without .git and node_modules, scrubs the credential and token patterns, writes run.json', () => {
     const d = mkdtempSync(join(tmpdir(), 'bench-save-'));
     const tip = join(d, 'tip');

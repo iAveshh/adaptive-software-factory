@@ -1,18 +1,18 @@
 // Saves one bench trial for the grade job (bench.yml of factory-bench). Test support only, never bundled.
 import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { scrubSecrets } from '../../src/evidence/scrub.js';
+import { scrubSecrets, scrubValuesAndTokens } from '../../src/evidence/scrub.js';
 
-/** Text files of a tip are scrubbed of the credential values and of token patterns; a file that is not text is left. */
-export function scrubTree(dir: string, secrets: string[]): void {
+/** Text files are scrubbed of the credential values and token patterns (code = true: no header-syntax rules, so the tip still runs); a file that is not text is left. */
+export function scrubTree(dir: string, secrets: string[], code = false): void {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const f = join(dir, e.name);
-    if (e.isDirectory()) scrubTree(f, secrets);
+    if (e.isDirectory()) scrubTree(f, secrets, code);
     else if (e.isFile()) {
       const buf = readFileSync(f);
       if (buf.includes(0)) continue;
       const text = buf.toString('utf8');
-      const clean = scrubSecrets(text, secrets);
+      const clean = code ? scrubValuesAndTokens(text, secrets) : scrubSecrets(text, secrets);
       if (clean !== text) writeFileSync(f, clean);
     }
   }
@@ -60,7 +60,7 @@ export function saveRun(out: string, id: string, trial: number, r: { stage: stri
     results.push(name);
   }
   dropped += copyRegular(r.tipDir, join(dir, 'tip'), SKIP_TIP);
-  scrubTree(join(dir, 'tip'), secrets);
+  scrubTree(join(dir, 'tip'), secrets, true);
   scrubTree(join(dir, 'results'), secrets);
   writeFileSync(join(dir, 'run.json'), JSON.stringify({ id, trial, stage: r.stage, jobs: r.jobs, ended: r.ended, results, dropped, ...meta }, null, 2));
   return dropped;

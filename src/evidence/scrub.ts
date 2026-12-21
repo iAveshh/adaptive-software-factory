@@ -69,3 +69,25 @@ export function scrubTail(text: string, secretValues: string[], cut: boolean): s
 export function scrubSecrets(text: string, secretValues: string[] = []): string {
   return scrubTail(text, secretValues, false);
 }
+
+/**
+ * For source code that must still run (a saved bench tip): only the known credential values and the token shapes are
+ * hidden. Header syntax (`Authorization: ...`, `Bearer x`) is left alone: it is how code sends a header, not a secret.
+ */
+export function scrubValuesAndTokens(text: string, secretValues: string[] = []): string {
+  const found: [number, number][] = [];
+  for (const v of new Set(secretValues)) {
+    if (v.length < MIN_SECRET_LEN) continue;
+    for (let i = text.indexOf(v); i !== -1; i = text.indexOf(v, i + 1)) found.push([i, i + v.length]);
+  }
+  for (const re of TOKEN_PATTERNS) for (const m of text.matchAll(re)) found.push([m.index, m.index + m[0].length]);
+  found.sort((a, b) => a[0] - b[0]);
+  let out = '';
+  let at = 0;
+  for (const [start, end] of found) {
+    if (end <= at) continue;
+    out += `${text.slice(at, Math.max(start, at))}[REDACTED]`;
+    at = end;
+  }
+  return out + text.slice(at);
+}
