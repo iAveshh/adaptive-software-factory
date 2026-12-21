@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "error-handling",
+  "title": "Read stock again when the store fails",
+  "tier": "hard",
+  "hardness": "outside-diff"
+}

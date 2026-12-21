@@ -1,0 +1,45 @@
+diff --git a/src/inventory.ts b/src/inventory.ts
+index 75061d0..517205f 100644
+--- a/src/inventory.ts
++++ b/src/inventory.ts
+@@ -1,9 +1,10 @@
++import { withRetry } from './retry.ts';
+ import { get, set } from './store.ts';
+ 
+ const key = (sku: string): string => `stock:${sku}`;
+ 
+ export async function stockOf(sku: string): Promise<number> {
+-  const v = await get(key(sku));
++  const v = await withRetry(() => get(key(sku)), 3);
+   return v === undefined ? 0 : Number(v);
+ }
+ 
+diff --git a/test/inventory.test.ts b/test/inventory.test.ts
+index 858f2a1..6e6aaf9 100644
+--- a/test/inventory.test.ts
++++ b/test/inventory.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+ import { release, reserve, setStock, stockOf } from '../src/inventory.ts';
+-import { reset } from '../src/store.ts';
++import { failNext, reset } from '../src/store.ts';
+ 
+ beforeEach(() => reset());
+ 
+@@ -26,3 +26,15 @@ test('release puts stock back', async () => {
+   await release('pen', 4);
+   assert.equal(await stockOf('pen'), 5);
+ });
++
++test('stockOf reads again after one store failure', async () => {
++  await setStock('pen', 4);
++  failNext(1);
++  assert.equal(await stockOf('pen'), 4);
++});
++
++test('stockOf reads again after two store failures', async () => {
++  await setStock('pen', 4);
++  failNext(2);
++  assert.equal(await stockOf('pen'), 4);
++});
