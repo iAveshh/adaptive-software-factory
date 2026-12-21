@@ -77,6 +77,15 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       expect(readFileSync(f, 'utf8')).not.toContain('e2e-app-start');
       expect(existsSync(join(s.rt, 'factory-runs/review-1/merged.json'))).toBe(false);
     });
+    it('(SC1d) the app start failed and the change\'s code deletes every file the start wrote before the shell reads anything: review record still gets --app-started no and the start finding', () => {
+      const e2eConfig = factoryConfigSchema.parse({ ...(parse(readFileSync(FACTORY_YAML, 'utf8')) as Obj), aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: ['api'] } } });
+      const wfE2e = parse(renderWorkflow(e2eConfig, getAdapter('claude-code'))) as Obj;
+      const s = scenario('sc1d', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision', E2E_START_FAIL: '1', E2E_START_FILE_GONE: '1' }, { preBranch: true, wf: wfE2e, yaml: (y) => withoutAiOff(y) + "aiReview: { enabled: true, e2e: { start: 'node s.js', ready: 'http://localhost:8787/health', use: [api] } }\n" });
+      s.env['REWRITE_RD'] = join(s.rt, 'factory-runs', 'review-1');
+      expect(s.run('run')).toBe(0);
+      expect(recOf(s)).toMatch(/--reviewer-changed-files no --app-started no --start-findings \S+\/start-findings\.json/);
+      expect(readFileSync(join(s.rt, 'factory-runs/review-1/start-findings.json'), 'utf8')).toContain('e2e-app-start');
+    });
     it('(SC1c) a clean round: --reviewer-changed-files no --app-started yes', () => {
       const s = scenario('sc1c', 'fake', REVIEWER, { STUB_PR: '42', STAGES: 'ai-review,await-decision' }, { preBranch: true, wf: wfAi });
       expect(s.run('run')).toBe(0);

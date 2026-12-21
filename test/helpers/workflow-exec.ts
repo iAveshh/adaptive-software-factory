@@ -37,7 +37,7 @@ const wfCopilot = parse(renderWorkflow(
 
 /** Fake trusted CLI: logs calls, cycles next-stage over $STAGES. Used where the real CLI would need GitHub. */
 const FAKE_CLI = `
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 const a = process.argv.slice(2);
 appendFileSync(process.env.LOG, 'cli ' + a.join(' ') + '\\n');
 const flag = (n) => a[a.indexOf(n) + 1];
@@ -91,9 +91,18 @@ else if (a[0] === 'review' && a[1] === 'answers' && process.env.DISMISS) writeFi
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.ANSWERS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.ANSWERS);
 else if (a[0] === 'review' && (a[1] === 'paused' || a[1] === 'post') && process.env.POSTED) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-posted.json', process.env.POSTED + a[1]);
 else if (a[0] === 'review' && a[1] === 'e2e' && a[2] === 'start' && process.env.E2E_START_FAIL) {
-  // E2E_START_FAIL: the app did not start; as the real CLI, the trusted start writes its finding file.
+  // E2E_START_FAIL: the app did not start; as the real CLI, the trusted start prints the finding and the fixed last line
+  // on stdout (the shell takes the fact from there) and keeps a copy under factory-work/. E2E_START_FILE_GONE: the app (PR
+  // code) deletes that copy and the one in the run directory before the shell reads anything.
   mkdirSync('factory-work/review', { recursive: true });
-  writeFileSync('factory-work/review/e2e-start-findings.json', '{"findings":[{"id":"e2e-app-start"}]}');
+  writeFileSync('factory-work/review/e2e-start-findings.json', '[{"id":"e2e-app-start"}]');
+  console.log('the app did not start (finding in factory-work/review/e2e-start-findings.json)');
+  console.log('start-finding=[{"id":"e2e-app-start"}]');
+  console.log('app-started=no');
+  if (process.env.E2E_START_FILE_GONE) {
+    rmSync('factory-work/review/e2e-start-findings.json', { force: true });
+    if (process.env.REWRITE_RD) rmSync(process.env.REWRITE_RD + '/start-findings.json', { force: true });
+  }
 }
 else if (a[0] === 'review' && a[1] === 'e2e' && a[2] === 'start' && process.env.REWRITE_RD) {
   // The app is PR code: it rewrites the files of the run directory the trusted step wrote before it started.

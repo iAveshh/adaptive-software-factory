@@ -944,6 +944,7 @@ SL_RESULT=""
 REVIEW_HARNESS=""
 REVIEW_INTEGRITY=unknown
 REVIEW_APP_STARTED=yes
+REVIEW_START_FINDING=""
 RD=""
 # Content signature of the work tree outside factory-work/ (tracked and untracked files; ignored files are not seen).
 tree_sig() {
@@ -1000,6 +1001,7 @@ review_open() {
   j="$(tcli harness-args --stage ai-review --harness ${ai.harness} --config "$FACTORY_CONFIG"${tier} \${FACTORY_CREDENTIAL_ENV:+--secret-env "$FACTORY_CREDENTIAL_ENV"})" || return 1
   REVIEW_HARNESS="$j"
   REVIEW_APP_STARTED=yes
+  REVIEW_START_FINDING=""
   printf '%s' "$j" | FACTORY_PROMPT="$FACTORY_PROMPT" node -e '${REVIEW_ARGV}' > "$RD/argv" || { echo "::error::harness-args gave no usable reviewer command"; return 1; }
   mapfile -d '' -t REVIEW_CMD < "$RD/argv"
   REVIEW_TREE="$(tree_sig)" || return 1
@@ -1019,9 +1021,17 @@ review_prompt() {
 }
 ${ai.e2eStart || ai.e2eCommand ? `# The app (PR code) and the e2e command start inside the runner-file bracket, before the reviewer; a failure is data.
 review_e2e() {
-${ai.e2eStart ? `  tcli review e2e start || echo "::warning::the app could not be started"
-  # Kept where the reviewer cannot change them: the app-start finding and the app's pid.
-  if [ -f factory-work/review/e2e-start-findings.json ] && [ ! -L factory-work/review/e2e-start-findings.json ]; then cp -- factory-work/review/e2e-start-findings.json "$RD/start-findings.json"; REVIEW_APP_STARTED=no; fi
+${ai.e2eStart ? `  local so rc=0
+  so="$(tcli review e2e start)" || rc=$?
+  [ -z "$so" ] || printf '%s\\n' "$so"
+  if [ "$rc" -ne 0 ]; then echo "::warning::the app could not be started"
+  # The fact comes from the trusted command's own stdout (its fixed last line), held in memory: the app is PR code and can
+  # delete or rewrite any file the command wrote under the work tree or $RD.
+  elif [ "$(printf '%s\\n' "$so" | tail -n 1)" = app-started=no ]; then
+    REVIEW_APP_STARTED=no
+    REVIEW_START_FINDING="$(printf '%s\\n' "$so" | sed -n 's/^start-finding=//p' | head -n 1)"
+  fi
+  # Kept where the reviewer cannot change it: the app's pid.
   if [ -f factory-work/e2e/app.pid ] && [ ! -L factory-work/e2e/app.pid ]; then cp -- factory-work/e2e/app.pid "$RD/app.pid"; fi
 ` : ''}${ai.e2eCommand ? '  tcli review e2e command || echo "::warning::the e2e command could not be run"\n' : ''}  tools_dirty
 }
@@ -1118,7 +1128,7 @@ ${ai.secondLook === true ? '    SL_OUT=""\n' : ''}    printf '%s\\n' '{"findings
   # The factory's own findings (the app start, the reviewer's changes outside factory-work/) are opened and closed by
   # review record from these facts, never from the reviewer's file. A round a member ran carries them in its findings file.
   # $1 = local: a round a member ran (local_review). Else: the agent run of this job.
-  if [ "\${1:-}" = local ]; then facts=(--local-facts); else facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json"); fi
+  if [ "\${1:-}" = local ]; then facts=(--local-facts); else facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json"); rm -f -- "$RD/start-findings.json"; if [ "$REVIEW_APP_STARTED" = no ] && [ -n "$REVIEW_START_FINDING" ]; then printf '%s\\n' "$REVIEW_START_FINDING" > "$RD/start-findings.json" || return 1; fi; fi
   [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no CODE SIG of the reviewed code"; return 1; }
   # The e2e that ran, from the trusted log (a local run's, taken from its commit; none when absent): never the agent's counts.
   tcli review record --change "$ID" --findings "$f" --e2e "$RD/e2e.json" --diff "$RD/diff.patch" --changed-files "$RD/changed-files.txt" --code "$TIP_CODE" --config "$FACTORY_CONFIG"${tier} --e2e-log "$RD/review-log.jsonl" "\${facts[@]}"${ai.secondLook === true ? ' \${SL_OUT:+--second-look "$SL_OUT"}' : ''}

@@ -805,8 +805,10 @@ function e2eConfig(): NonNullable<ReturnType<typeof config>['aiReview']['e2e']> 
  * `factory review e2e start|stop|command`: the trusted step's app runner. Reads ./factory.yaml only.
  * - `start`: starts `aiReview.e2e.start` in its own process group with the run-tests minimal environment and waits for
  *   `ready`. Writes factory-work/e2e/app.pid and app.log; when the app is not ready in `readyTimeoutSeconds` it is
- *   stopped and the single high finding is written to factory-work/review/e2e-start-findings.json (exit 0: the CI
- *   step merges that list into the reviewer's findings).
+ *   stopped and the single high finding is written to factory-work/review/e2e-start-findings.json (a copy, for a
+ *   person; nothing reads it back) and printed on stdout as `start-finding=<one-line JSON list>`, then the fixed last
+ *   line `app-started=no` (exit 0). The CI step takes the fact from that stdout, never from a file the change's code
+ *   can reach; review record gets it as --app-started no and --start-findings.
  * - `stop`: kills the app's process group (pid from app.pid).
  * - `command`: runs `aiReview.e2e.command` (minimal environment) and writes its scrubbed output and exit code to
  *   factory-work/e2e/command.txt; a failing command is data, not an error (exit 0).
@@ -853,5 +855,6 @@ export async function reviewE2e(argv: string[]): Promise<number> {
   mkdirSync(resolve('factory-work/review'), { recursive: true });
   writeFileSync(resolve(START_FINDINGS), JSON.stringify([r.finding], null, 2));
   process.stdout.write(`the app did not start (finding in ${START_FINDINGS})\n`);
+  process.stdout.write(`start-finding=${JSON.stringify([r.finding])}\napp-started=no\n`);
   return 0;
 }
