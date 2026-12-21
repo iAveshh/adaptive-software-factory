@@ -37,7 +37,9 @@ With `aiReview` on, the change card also shows the AI review:
 - a review stage on the stage bar (purple) and a decisions stage (orange, with a diamond mark);
 - the counts of open findings by severity and the round number;
 - a comments panel for the change (the findings as posted on the pull request, switching with the change you pick);
-- a decision strip listing the decisions waiting for an answer;
+- a decision strip listing the decisions waiting for an answer, with the words "answer with /decide". A decision is answered only with `/decide`: a reply in its thread that starts with `/decide <answer>`, or a new comment `/decide <id> <answer>`. A plain reply is not an answer. The button "Reply on GitHub" only opens the comment; the app writes nothing;
+- the review level next to the round (`level max`), only when the record has one (`aiReview.level`, `aiReview.levels` or `aiReview.levelByTier` is set; it is the level the change got, the tier is not shown);
+- the state `not confirmed` for a finding the second look did not confirm (only with `aiReview.secondLook`);
 - on the board, an `AI review · avg rounds` figure for the last 14 days.
 - The AI approval shown here comes from the review record (`green` for the tip's code), never from the text of a pull request comment: an approved comment the factory later marks as superseded (`<!-- factory:ai-review-approved-superseded <n> -->`) cannot count.
 
@@ -98,6 +100,7 @@ Restart the host after you change its config.
 ## Limits
 
 - The card can be up to about 20 seconds behind GitHub.
+- Without `aiReview.enabled` in `factory.yaml`, the card can show the AI reviewer as on or off when the repository's workflow does the other: the default changed on 2026-12-19. It is right once the repository has re-installed and the status app is the same version; setting the key removes the doubt.
 - The median ticket-to-merge time and the waiting share need 3 merged changes in the last 14 days; the merged count and cost always show. The wait at each approval and the extra agent runs need the same 3 merged changes. One approval's median can cover fewer changes, so the number is always shown.
 - The extra agent runs are a lower bound ("at least"): a run that failed or was undone before it left an evidence commit is not seen. A change with no evidence commits, or with 250 or more commits (GitHub lists no more than 250), is not counted.
 - With `deploy.approval: environment`, waits for changes that were closed are not counted.

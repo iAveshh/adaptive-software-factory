@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { environmentsSchema, safeText } from '../env/schema.js';
+import { isHostName } from '../net/hosts.js';
 
 export type Harness = 'claude-code' | 'copilot' | 'cursor';
 export type Tier = 'low' | 'medium' | 'high';
@@ -37,6 +38,34 @@ export const HARNESS_IDS = harness.options;
  * module cannot import without a cycle; test/config.test.ts keeps the two equal).
  */
 export const LOCAL_HARNESS_IDS = ['claude-code', 'copilot'] as const satisfies readonly Harness[];
+/**
+ * Harnesses whose adapter has the reviewer allowance (`HeadlessOpts.reviewer`); src/harness/index.ts re-exports it.
+ * OpenCode support was removed (2026-12-16), so it has no adapter at all. Copilot has none: it documents no
+ * path-scoped read deny, so its reviewer could read /proc/self/environ (the credential).
+ */
+export const REVIEWER_HARNESSES = ['claude-code'] as const satisfies readonly Harness[];
+
+/**
+ * The harnesses the AI reviewer would run on: the CI agent's (the workflow's reviewer) and every local harness (a
+ * member's `factory run` of ai-review). One list for CI, local runs, validate-config, the installer and the status app.
+ */
+export function reviewerHarnesses(c: { agents: readonly Pick<AgentEntry, 'harness'>[]; localHarnesses: readonly Harness[] }): Harness[] {
+  return [...new Set<Harness>([...c.agents.map((a) => a.harness), ...c.localHarnesses])];
+}
+
+/** The CI reviewer's harness: the CI agent's, else (agents: []) the first local harness; undefined when there is none. */
+export function ciReviewerHarness(c: { agents: readonly Pick<AgentEntry, 'harness'>[]; localHarnesses: readonly Harness[] }): Harness | undefined {
+  return c.agents[0]?.harness ?? c.localHarnesses[0];
+}
+
+/**
+ * `aiReview.enabled` when factory.yaml does not set it (owner, 2026-12-19): on when every harness the reviewer would
+ * run on can run it (REVIEWER_HARNESSES), off when one cannot or there is none. An explicit value always wins.
+ */
+export function aiReviewDefault(c: { agents: readonly Pick<AgentEntry, 'harness'>[]; localHarnesses: readonly Harness[] }): boolean {
+  const hs = reviewerHarnesses(c);
+  return hs.length > 0 && hs.every((h) => (REVIEWER_HARNESSES as readonly Harness[]).includes(h));
+}
 const tier = z.enum(['low', 'medium', 'high']);
 const gate = z.enum(['spec', 'plan', 'deploy']);
 
@@ -62,6 +91,9 @@ const RESERVED_SECRET = /^(?:(?:GITHUB_|GH_|ACTIONS_|RUNNER_|LD_)|(?:PATH|HOME|S
 
 /** `model` is interpolated into the workflow and passed to a harness CLI, so its characters are restricted. */
 export const modelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/, 'must be a model id of letters, digits and . _ : / - starting with a letter or digit (128 at most)');
+
+const reviewLevelSchema = z.enum(['low', 'balanced', 'max']);
+const levelEntry = z.strictObject({ model: modelId });
 
 const agentEntry = z.strictObject({
   harness,
@@ -101,6 +133,11 @@ const AUTH_BY_HARNESS: Record<Harness, readonly AuthKind[]> = {
   copilot: ['copilot-licence', 'copilot-org', 'openrouter-key', 'openai-compatible'],
   cursor: [],
 };
+
+/** One network allow-list entry: an exact host name, nothing else (see src/net/hosts.ts). */
+const hostEntry = z.string().refine(isHostName, { error: (iss) => `${JSON.stringify(iss.input)} is not an exact host name (lower-case, with a dot; no wildcard, port, path or IP address)` });
+
+export type NetworkMode = 'off' | 'report' | 'enforce';
 
 export const factoryConfigSchema = z.strictObject({
   client: z.string().min(1),
@@ -194,6 +231,38 @@ export const factoryConfigSchema = z.strictObject({
   /** Local stand-ins for outside services (design: cloud environments, step E1). Absent stays absent. */
   environments: environmentsSchema.optional(),
   /**
+   * Network limits for the code the agent writes (docs/superpowers/specs/2026-12-20-network-limits-design.md). Absent:
+   * nothing changes. `off` is the default mode; `report` logs what would be refused; `enforce` refuses. Exact host names
+   * only. There is no `agent` list in version 1.
+   */
+  network: z
+    .strictObject({
+      mode: z.enum(['off', 'report', 'enforce']).default('off'),
+      deps: z.array(hostEntry).default([]),
+      tests: z.array(hostEntry).default([]),
+      deploy: z.array(hostEntry).default([]),
+    })
+    .optional(),
+  /**
+   * The client's own CI inside the loop (docs/superpowers/specs/2026-12-20-client-ci-in-the-loop-design.md). Absent: off,
+   * nothing changes. Each check is a job of one of the client's workflow files, by file name and job name. The names are
+   * data from this protected file, never from a pull request. `reenter` adds the workflow_run trigger (a later task).
+   */
+  clientCi: z
+    .strictObject({
+      checks: z
+        .array(
+          z.strictObject({
+            workflow: z.string().regex(/^[A-Za-z0-9._-]+\.ya?ml$/, 'must be a workflow file name under .github/workflows (letters, digits, . _ -; ending in .yml or .yaml)'),
+            job: z.string().regex(/^[^\u0000-\u001f\u007f]{1,100}$/, 'must be a job name of 1 to 100 characters with no control character'),
+          }),
+        )
+        .min(1, 'needs at least one check')
+        .max(20, 'at most 20 checks'),
+      reenter: z.boolean().optional(),
+    })
+    .optional(),
+  /**
    * Optional Jira: when set, specs, pull requests and tickets carry an id of this project. With `tickets: true` a Jira
    * Cloud ticket of this project starts a change by its key (docs/superpowers/specs/2026-12-19-jira-tickets-design.md).
    * The new fields have no defaults, so a config with only `projectKey` parses exactly as before.
@@ -210,14 +279,25 @@ export const factoryConfigSchema = z.strictObject({
     })
     .optional(),
   /**
-   * The AI pull-request reviewer. Off by default. Values that validate-config checks (ready host, empty check, timeout)
-   * are accepted here and reported by validateConfigProblems so the message names the field.
+   * The AI pull-request reviewer. `enabled` absent: on where the harness can run it, else off (aiReviewDefault,
+   * resolved in the transform below, so FactoryConfig always carries a boolean). Values that validate-config checks
+   * (ready host, empty check, timeout) are accepted here and reported by validateConfigProblems so the message names
+   * the field.
    */
   aiReview: z
     .strictObject({
-      enabled: z.boolean().default(false),
+      enabled: z.boolean().optional(),
       depth: z.enum(['balanced', 'thorough']).default('balanced'),
       model: modelId.optional(),
+      // The review level (low, balanced, max) and the reviewer's model for each level. Without them: depth and model as before.
+      level: reviewLevelSchema.optional(),
+      levels: z
+        .strictObject({ low: levelEntry.optional(), balanced: levelEntry.optional(), max: levelEntry.optional() })
+        .optional(),
+      // The review level by risk tier; each tier optional. A tier without an entry gets `level` (else depth).
+      levelByTier: z.strictObject({ low: reviewLevelSchema.optional(), medium: reviewLevelSchema.optional(), high: reviewLevelSchema.optional() }).optional(),
+      // The second look: one more short agent run that checks each new high and medium finding. Default off.
+      secondLook: z.strictObject({ enabled: z.boolean().default(false), level: reviewLevelSchema.optional() }).optional(),
       e2e: z
         .strictObject({
           start: z.string().optional(),
@@ -324,7 +404,8 @@ export const factoryConfigSchema = z.strictObject({
   const first = agents[0];
   const id: Harness = first?.harness ?? c.localHarnesses[0]!;
   const version: string | undefined = first?.version;
-  return { ...c, agents, harness: id, harnessVersion: version };
+  const enabled = c.aiReview.enabled ?? aiReviewDefault({ agents, localHarnesses: c.localHarnesses });
+  return { ...c, agents, harness: id, harnessVersion: version, aiReview: { ...c.aiReview, enabled } };
 });
 
 export type ThirdPartyEntry = z.infer<typeof thirdPartyEntry>;

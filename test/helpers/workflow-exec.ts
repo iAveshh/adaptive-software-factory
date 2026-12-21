@@ -19,6 +19,8 @@ const config = factoryConfigSchema.parse({
   stack: { language: 'ts', testCommand: 'npm test', buildCommand: 'npm run build' },
   codeHost: { kind: 'github', defaultBranch: 'main' },
   deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
+  // The default scenarios run without the AI reviewer (absent, it would be on for claude-code since 2026-12-19).
+  aiReview: { enabled: false },
 });
 const wf = parse(renderWorkflow(config, getAdapter('claude-code'))) as Obj;
 const stepRunIn = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
@@ -35,7 +37,7 @@ const wfCopilot = parse(renderWorkflow(
 
 /** Fake trusted CLI: logs calls, cycles next-stage over $STAGES. Used where the real CLI would need GitHub. */
 const FAKE_CLI = `
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 const a = process.argv.slice(2);
 appendFileSync(process.env.LOG, 'cli ' + a.join(' ') + '\\n');
 const flag = (n) => a[a.indexOf(n) + 1];
@@ -58,6 +60,8 @@ else if ((a[0] === 'gate' || a[0] === 'update' || a[0] === 'pr-body' || (a[0] ==
   const { spawnSync } = await import('node:child_process');
   process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
 }
+else if (a[0] === 'ticket' && a[1] === 'starter' && process.env.STARTER === 'fail') process.exit(3);
+else if (a[0] === 'ticket' && a[1] === 'starter') { if (process.env.STARTER === 'stop') { writeFileSync(flag('--out'), '<!-- factory:stopped -->\\nno write access'); console.log('stop'); } else console.log('go'); }
 else if (a[0] === 'ticket' && a[1] === 'guard' && process.env.GUARD === 'fail') process.exit(3);
 else if (a[0] === 'ticket' && a[1] === 'guard') { if (process.env.GUARD === 'stop') { writeFileSync(flag('--out'), '<!-- factory:stopped -->\\nalready delivered'); console.log('stop'); } else console.log('go'); }
 else if (a[0] === 'run-tests' && a.includes('--install')) process.exit(Number(process.env.INSTALL_EXIT ?? 0));
@@ -77,15 +81,38 @@ else if (a[0] === 'next-stage') {
   const n = existsSync(f) ? Number(readFileSync(f, 'utf8')) : 0;
   writeFileSync(f, String(n + 1));
   console.log(stages[Math.min(n, stages.length - 1)]);
-} else if (a[0] === 'cost') { if (process.env.COST_FAIL) process.exit(1); }
+} else if (a[0] === 'cost') {
+  if (process.env.COST_FAIL) process.exit(1);
+  // COST_FAIL_SL: only the second look's cost record is refused.
+  if (process.env.COST_FAIL_SL && /second-look-result\\.json$/.test(flag('--from'))) process.exit(1);
+  // COST_WRITES: as the real CLI, it writes cost.json into the evidence folder (inside the work tree).
+  if (process.env.COST_WRITES) { const dir = 'factory-evidence/' + flag('--change'); mkdirSync(dir, { recursive: true }); writeFileSync(dir + '/cost.json', JSON.stringify({ costUsd: 1, from: flag('--from').split('/').pop() })); }
+}
 else if (a[0] === 'review' && a[1] === 'post' && process.env.DECIDE) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.DECIDE);
+else if (a[0] === 'review' && a[1] === 'answers' && process.env.DISMISS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review.json', process.env.DISMISS);
 else if (a[0] === 'review' && a[1] === 'answers' && process.env.ANSWERS) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-decisions.json', process.env.ANSWERS);
 else if (a[0] === 'review' && (a[1] === 'paused' || a[1] === 'post') && process.env.POSTED) writeFileSync('factory-evidence/' + flag('--change') + '/ai-review-posted.json', process.env.POSTED + a[1]);
+else if (a[0] === 'review' && a[1] === 'e2e' && a[2] === 'start' && process.env.E2E_START_FAIL) {
+  // E2E_START_FAIL: the app did not start; as the real CLI, the trusted start prints the finding and the fixed last line
+  // on stdout (the shell takes the fact from there) and keeps a copy under factory-work/. E2E_START_FILE_GONE: the app (PR
+  // code) deletes that copy and the one in the run directory before the shell reads anything.
+  mkdirSync('factory-work/review', { recursive: true });
+  writeFileSync('factory-work/review/e2e-start-findings.json', '[{"id":"e2e-app-start"}]');
+  console.log('the app did not start (finding in factory-work/review/e2e-start-findings.json)');
+  console.log('start-finding=[{"id":"e2e-app-start"}]');
+  console.log('app-started=no');
+  if (process.env.E2E_START_FILE_GONE) {
+    rmSync('factory-work/review/e2e-start-findings.json', { force: true });
+    if (process.env.REWRITE_RD) rmSync(process.env.REWRITE_RD + '/start-findings.json', { force: true });
+  }
+}
 else if (a[0] === 'review' && a[1] === 'e2e' && a[2] === 'start' && process.env.REWRITE_RD) {
   // The app is PR code: it rewrites the files of the run directory the trusted step wrote before it started.
   writeFileSync(process.env.REWRITE_RD + '/harness.json', JSON.stringify({ command: 'sh', args: ['-c', 'echo HIJACKED >> "$LOG"'], env: {} }));
   writeFileSync(process.env.REWRITE_RD + '/start-findings.json', '[]');
 }
+else if (a[0] === 'review' && a[1] === 'second-look') { if (process.env.SL_FAIL) process.exit(1); const n = process.env.SL_COUNT ?? '0'; if (n !== '0') writeFileSync(flag('--out'), '{"findings":[{"id":"f1"}]}'); console.log(n); }
+else if (a[0] === 'harness-args' && flag('--stage') === 'second-look') console.log(JSON.stringify(process.env.SL_BAD_CMD ? { command: '', args: [] } : { command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--second-look-allowance'], env: { REVIEWER_RUN: '2' } }));
 else if (a[0] === 'harness-args') console.log(JSON.stringify({ command: 'claude', args: ['-p', '__FACTORY_PROMPT__', '--reviewer-allowance'], env: { REVIEWER_RUN: '1' } }));
 else if (a[0] === 'review' && process.env.REAL_CLI && process.env.REAL_REVIEW && process.env.REAL_REVIEW.split(',').includes(a[1])) {
   const { spawnSync } = await import('node:child_process');
@@ -149,7 +176,7 @@ case "$*" in
   "api repos/"*"/reviews"*) echo '[[]]' ;;
   "api repos/"*"/events"*) echo '[[]]' ;;
   "api repos/"*"/comments"*) echo "\${COMMENTS_JSON:-[[]]}" ;;
-  "api repos/"*"/permission") echo '{"permission":"write"}' ;;
+  "api repos/"*"/permission") if [ "\${PERM:-}" = fail ]; then exit 1; fi; echo '{"permission":"'"\${PERM:-write}"'"}' ;;
   *".head.repo.full_name"*) if [ -n "\${GATE_FAIL:-}" ]; then exit 1; fi; echo "\${GATE_INFO-o/r factory/issue-1}" ;;
   "api repos/"*"/pulls?state=all"*) echo "\${JIRA_PRS:-0}" ;;
   "api repos/"*/pulls/[0-9]*) echo '{"user":{"login":"'"\${PR_AUTHOR:-someone}"'"}}' ;;
@@ -173,6 +200,8 @@ exit 0
     ANTHROPIC_API_KEY: 'agent-credential-for-tests', COPILOT_GITHUB_TOKEN: 'agent-credential-for-tests',
     ORIGIN_PATH: origin, DEFAULT_BRANCH: 'main', FACTORY_CONFIG: join(rt, 'factory.yaml'), FACTORY_STATE_DIR: rt, FACTORY_TICKET: join(rt, 'ticket.md'),
     EVENT_NAME: 'issues', ISSUE_NUMBER: '1', PR_NUMBER: '', PR_HEAD_REF: '', STUB_PR: '', FIXTURE,
+    // The person who added the label (the stub gh gives everyone write access unless PERM says otherwise).
+    SENDER_LOGIN: 'amy',
     // The ticket step's signature of the live ticket (a readable issue); no snapshot file unless a test writes one.
     FACTORY_TICKET_SIG: 'e'.repeat(64), FACTORY_TICKET_AT: '2026-01-02T00:00:00Z',
     ...extraEnv,
@@ -202,11 +231,11 @@ exit 0
       // The literal values of a step's env that its script depends on.
       if (step === 'config' && !('FACTORY_COMMANDS' in over)) cur['FACTORY_COMMANDS'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'config')!['env']['FACTORY_COMMANDS']);
       if (step === 'harness' && !('FACTORY_SIGN_IN' in over)) cur['FACTORY_SIGN_IN'] = String((rendered['jobs'][id].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_SIGN_IN']);
-      const text = step === 'harness' ? (mutate === undefined ? stepRunIn(rendered, id, step) : mutate(stepRunIn(rendered, id, step).replace(PRELUDE_LOADER, () => PRELUDE_CORE))) : stepRunIn(rendered, id, step);
-      // A script with the prelude inlined can pass the 128 KiB limit of one argument (MAX_ARG_STRLEN): such a script runs from a file.
-      const file = join(dir, `${step}-script.sh`);
-      if (Buffer.byteLength(text) > 100_000) writeFileSync(file, text);
-      const r = spawnSync('bash', Buffer.byteLength(text) > 100_000 ? [file] : ['-c', text], { cwd: work, env: cur, encoding: 'utf8' });
+      // From a file, as the runner does: a harness step with the prelude inlined is over the kernel's 128 KiB limit on
+      // one argument, so `bash -c <script>` would fail to start.
+      const file = join(dir, `${step}.sh`);
+      writeFileSync(file, step === 'harness' ? (mutate === undefined ? stepRunIn(rendered, id, step) : mutate(stepRunIn(rendered, id, step).replace(PRELUDE_LOADER, () => PRELUDE_CORE))) : stepRunIn(rendered, id, step));
+      const r = spawnSync('bash', [file], { cwd: work, env: cur, encoding: 'utf8' });
       writeFileSync(join(dir, `${step}.out`), r.stdout + r.stderr);
       if (r.status !== 0) { if (process.env['WFDEBUG']) console.log(step, r.stdout, r.stderr); return r.status ?? 99; }
     }

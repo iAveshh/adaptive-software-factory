@@ -52,7 +52,7 @@ The spec title line is `# <title> (<id>, #<issue>)`, for example `# Trim trailin
 ## Assumptions
 ## Open questions
 
-All but Assumptions and Open questions need real content (`N/A`, `None`, `-` and `TBD` count as empty; those two may say `None`). `###` and deeper headings are free inside a section. `evidence write` refuses a spec that breaks this and prints the problems; fix them and write again. Acceptance criteria are testable statements. Under Design and Risks and rollback cover what applies to the repository type (see factory-build, "Repository type").
+All but Assumptions and Open questions need real content (`N/A`, `None`, `-` and `TBD` count as empty; those two may say `None`). `###` and deeper headings are free inside a section. `evidence write` refuses a spec that breaks this and prints the problems; fix them and write again. Acceptance criteria are testable statements. Write the acceptance criteria as a list, one testable statement per item. They are numbered in order, from 1 (the reviewer numbers them the same way), and the pull request description refers to them as AC1, AC2, ...; keep the order when you revise. Under Design and Risks and rollback cover what applies to the repository type (see factory-build, "Repository type").
 
 Also write the pull-request description `pr.md` now, with `node .factory/factory.mjs evidence write --change <id> --name pr.md --from <tmp-file>`. Same rule, except that the `pr.md` title line has no Jira id (the factory adds it to the pull-request title; only the spec title carries it): a title line, these headings in this order, real content:
 

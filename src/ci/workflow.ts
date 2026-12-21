@@ -1,5 +1,5 @@
 import { stringify } from 'yaml';
-import { hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type FactoryConfig } from '../config/schema.js';
+import { ciReviewerHarness, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type FactoryConfig } from '../config/schema.js';
 import type { CiAuth, HarnessAdapter } from '../harness/types.js';
 import {
   CONFIG_SCRIPT, EARLY_FAILURE_SCRIPT, HEALTH_SCRIPT, JIRA_CHECK_SCRIPT, JIRA_REPORT_SCRIPT, PROMPT_PLACEHOLDER, RESTART_SCRIPT, REVIEW_TOOLS_SCRIPT, STALE_SCRIPT, TICKET_SCRIPT, ticketScript, agentSecretCheck,
@@ -53,8 +53,9 @@ const PERSON_IF = " && (github.event.comment.author_association == 'OWNER'" +
   " || github.event.comment.author_association == 'MEMBER'" +
   " || github.event.comment.author_association == 'COLLABORATOR'))";
 /**
- * With the AI reviewer on, a decision answer starts a run too, with the same author checks as `/factory`: a reply in a
- * review thread (pull_request_review_comment) or an issue comment starting `/decide `. The run reads the answers first.
+ * With the AI reviewer on, a decision answer or a person's dismissal starts a run too, with the same author checks as
+ * `/factory`: a reply in a review thread (pull_request_review_comment) or an issue comment starting `/decide ` or
+ * `/dismiss `. The run reads the answers first.
  */
 const REVIEW_COMMENT_IF = "(github.event_name == 'pull_request_review_comment' && github.event.pull_request.head.repo.full_name == github.repository" +
   " && startsWith(github.event.pull_request.head.ref, 'factory/')" +
@@ -64,6 +65,9 @@ const ANSWER_IF = [
   "(github.event_name == 'issue_comment' && github.event.issue.pull_request" +
     " && github.event.sender.type != 'Bot'" +
     " && startsWith(github.event.comment.body, '/decide ')" + PERSON_IF,
+  "(github.event_name == 'issue_comment' && github.event.issue.pull_request" +
+    " && github.event.sender.type != 'Bot'" +
+    " && startsWith(github.event.comment.body, '/dismiss ')" + PERSON_IF,
 ].join(' || ');
 
 /**
@@ -71,6 +75,13 @@ const ANSWER_IF = [
  * persists answers unless the change waits for them (see the run loop). 'true' or 'false', never comment text.
  */
 const ANSWER_RUN = "${{ github.event_name == 'pull_request_review_comment' || (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/decide ')) }}";
+
+/**
+ * Set in the same places (aiReview on): the run was started by a `/dismiss` comment. It is not an answer run. With a CI
+ * agent it only reads and records the dismissals and ends; in local mode it goes through the loop. 'true' or 'false',
+ * never comment text.
+ */
+const DISMISS_RUN = "${{ github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/dismiss ') }}";
 
 /** The AI reviewer's part of the render, or null when it is off (the workflow is then exactly as without it). */
 /** The Jira project key when jira.tickets is on (a person's dispatch may start a Jira change), else undefined. */
@@ -89,8 +100,8 @@ const hasDispatch = (config: FactoryConfig): boolean => config.aiReview.enabled 
 function aiRender(config: FactoryConfig): AiReviewRender | null {
   const r = config.aiReview;
   if (!r.enabled) return null;
-  const harness = config.agents[0]?.harness ?? config.localHarnesses[0] ?? 'claude-code';
-  return { harness, e2eStart: r.e2e?.start !== undefined, e2eCommand: r.e2e?.command !== undefined, ...(jiraTicketsKey(config) === undefined ? {} : { jiraStart: true }) };
+  const harness = ciReviewerHarness(config) ?? 'claude-code';
+  return { harness, e2eStart: r.e2e?.start !== undefined, e2eCommand: r.e2e?.command !== undefined, ...(jiraTicketsKey(config) === undefined ? {} : { jiraStart: true }), ...(r.secondLook?.enabled === true ? { secondLook: true } : {}), ...(r.levelByTier !== undefined ? { tierLevel: true } : {}) };
 }
 const aiBrowser = (config: FactoryConfig): boolean => config.aiReview.enabled && config.aiReview.e2e?.use.includes('browser') === true;
 /** Where the review-tools step installs Playwright and its browser (outside the repository). */
@@ -178,6 +189,8 @@ function prepSteps(config: FactoryConfig, adapter: HarnessAdapter, withStale: bo
         GH_TOKEN: '${{ github.token }}',
         ...(dispatch ? { DISPATCH_CHANGE: '${{ github.event.inputs.change }}' } : {}),
         GATE_CHANGE: '${{ needs.gate.outputs.change }}',
+        // Q4: the person who added the label; the CLI checks their role (never used in the shell's text).
+        SENDER_LOGIN: '${{ github.event.sender.login }}',
       },
       run: resolveScript(dispatch, jiraKey),
     },
@@ -275,7 +288,10 @@ function harnessStep(config: FactoryConfig, adapter: HarnessAdapter, auth: CiAut
   // The reviewer's screenshots load the Playwright the review-tools step installed (run job only).
   const tools: Record<string, string> = runJob && aiBrowser(config)
     ? { FACTORY_PLAYWRIGHT_DIR: `${TOOLS}/node_modules/playwright`, PLAYWRIGHT_BROWSERS_PATH: `${TOOLS}/browsers` } : {};
-  if (runJob && config.aiReview.enabled) tools['FACTORY_ANSWER_RUN'] = ANSWER_RUN;
+  if (runJob && config.aiReview.enabled) {
+    tools['FACTORY_ANSWER_RUN'] = ANSWER_RUN;
+    tools['FACTORY_DISMISS_RUN'] = DISMISS_RUN;
+  }
   return {
     id: 'harness', name: 'Run the factory harness', if: SKIP_GUARD + extraIf,
     // The only places the agent credential appears: this step, in the run and deploy jobs, under the env name the
@@ -311,7 +327,7 @@ function noAgentHarnessStep(config: FactoryConfig): Step {
   const prefixes = stackCommandPrefixes(config);
   return {
     id: 'harness', name: 'Run the factory harness (no CI agent)', if: SKIP_GUARD,
-    env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { FACTORY_ANSWER_RUN: ANSWER_RUN } : {}) }),
+    env: withEnvVars({ ...harnessFixedEnv(config, null), ...(config.aiReview.enabled ? { FACTORY_ANSWER_RUN: ANSWER_RUN, FACTORY_DISMISS_RUN: DISMISS_RUN } : {}) }),
     run: runHarnessScript('false', '', null, prefixes, 'local', config.stack.formatCommand !== undefined, aiRender(config), envVarNames(), config.ci.enabled),
   };
 }
@@ -421,6 +437,16 @@ function jiraReportJob(config: FactoryConfig, after: 'run' | 'deploy'): Record<s
     ],
   };
 }
+
+/**
+ * Every job key the render can produce. `clientCi.checks` may not name one of these (a job of any workflow with the same
+ * name would otherwise count as the client's check). `client-ci` is the read job of a later task. A test renders the
+ * widest config and checks each key is here.
+ */
+export const FACTORY_JOB_NAMES: readonly string[] = ['gate', 'run', 'deploy', 'restart', 'jira-report', 'jira-report-deploy', 'health', 'client-ci'];
+
+/** The factory's own workflow file names (a client check may not read them). */
+export const FACTORY_WORKFLOW_FILES: readonly string[] = ['factory.yml', 'factory.yaml'];
 
 /** Render .github/workflows/factory.yml. Throws if the adapter cannot run headless. */
 export function renderWorkflow(config: FactoryConfig, adapter: HarnessAdapter, opts: RenderOptions = {}): string {

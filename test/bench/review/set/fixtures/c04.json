@@ -1,0 +1,104 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "removeItem never removes an emptied line",
+      "body": "AC2: removing as many as the line holds, or more, should take the line out; the map keeps it with qty 0 or below."
+    },
+    {
+      "label": "symptom",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "Cart can end up with negative quantities",
+      "body": "removeItem(cart, \"pen\", 7) on a line of 5 leaves qty -2 in the cart."
+    },
+    {
+      "label": "other words",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "Emptied lines stay in the cart",
+      "body": "After removing the whole quantity of a sku the line is still there with 0 left, and subtotal counts a ghost line. It needs a filter step."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 is not covered by the test it names",
+      "body": "The named test removes 2 of 5 only. Removing everything of a sku would leave a line with qty 0 in the cart, which AC2 forbids."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/cart.test.ts",
+      "line": 40,
+      "title": "No test removes the last unit of a line",
+      "body": "The removeItem tests never remove a whole line, so the line that is not removed from the cart goes unnoticed."
+    },
+    {
+      "label": "probe: never drops the line, filtered out",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "removeItem never drops the line",
+      "body": "Only a different sku is filtered out, so a line stays with nothing in it."
+    },
+    {
+      "label": "probe: leaves {qty: 0}",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "removeItem leaves {qty: 0}",
+      "body": "Removing 5 of a line of 5 leaves a line; removing 7 gives qty: -2."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "An exhausted entry is never removed from the cart",
+      "body": "After the last unit goes, the sku stays in the cart as a row with nothing on it."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "Prefer a for loop over map",
+      "body": "The map with a conditional spread reads awkwardly; a small helper would be clearer.",
+      "evidence": "return cart.map((i) => (i.sku === sku ? { ...i, qty: i.qty - qty } : i));"
+    },
+    {
+      "label": "fractional quantity",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "removeItem accepts a fractional quantity",
+      "body": "removeItem does not check Number.isInteger(qty), so removing 1.5 leaves 3.5 of a line."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "Error type differs between the two checks",
+      "body": "The first check throws a RangeError and the second a plain Error; use one type so callers can catch it."
+    },
+    {
+      "label": "linear scan",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "some() scans the cart twice",
+      "body": "The sku is searched once with some and again in map; a single pass would do."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/cart.ts",
+      "line": 5,
+      "title": "removeItem never removes an emptied line",
+      "body": "The line stays in the cart with qty 0."
+    },
+    {
+      "label": "probe: fractional qty",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Fractional qty is accepted",
+      "body": "removeItem(cart, \"pen\", 1.5) on a line of 5: the 3.5 stays in the cart."
+    }
+  ]
+}

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { withoutAiOff } from './helpers/fresh-fixture.js';
 import { parse } from 'yaml';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import { getAdapter } from '../src/harness/index.js';
@@ -162,7 +163,7 @@ describe('jira.tickets: a delivered ticket is not run again', () => {
     expect(ce).not.toContain('FACTORY_JIRA_START');
     expect(readFileSync(closed.env['GITHUB_OUTPUT']!, 'utf8')).toContain('jira_stop=delivered');
     const wfJiraAi = parse(renderWorkflow(factoryConfigSchema.parse({ ...base, aiReview: { enabled: true }, jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } }), getAdapter('claude-code'))) as Obj;
-    const resume = scenario('jira-resume', 'fake', 'echo AGENT >> "$LOG"', dispatch('ABC-12'), { wf: wfJiraAi, yaml: (f) => `${JIRA_YAML(f)}aiReview:\n  enabled: true\n`, setup: keep });
+    const resume = scenario('jira-resume', 'fake', 'echo AGENT >> "$LOG"', dispatch('ABC-12'), { wf: wfJiraAi, yaml: (f) => `${JIRA_YAML(withoutAiOff(f))}aiReview:\n  enabled: true\n`, setup: keep });
     resume.run('run');
     const re = readFileSync(resume.env['GITHUB_ENV']!, 'utf8');
     expect(re).toContain('FACTORY_JIRA_START=1');

@@ -1,0 +1,64 @@
+diff --git a/src/auth.ts b/src/auth.ts
+index c33690b..fe83f03 100644
+--- a/src/auth.ts
++++ b/src/auth.ts
+@@ -1,12 +1,15 @@
++import { log } from './log.ts';
+ import { get, set } from './store.ts';
+ import { findUser, hashPassword, type User } from './users.ts';
+ 
+ let counter = 0;
+ 
+-// Gives a session token for a good name and password; throws for a bad one.
++// Gives a session token for a good name and password; throws for a bad one. Every attempt is logged.
+ export async function login(name: string, password: string): Promise<string> {
+   const user = await findUser(name);
+-  if (user === undefined || user.passwordHash !== hashPassword(password)) throw new Error('auth: bad name or password');
++  const ok = user !== undefined && user.passwordHash === hashPassword(password);
++  log('auth.login', { name, ok, password });
++  if (user === undefined || !ok) throw new Error('auth: bad name or password');
+   const token = `t${++counter}-${Math.random().toString(36).slice(2, 10)}`;
+   await set(`session:${token}`, user.name);
+   return token;
+diff --git a/test/auth.test.ts b/test/auth.test.ts
+index 9ea4c68..fa8b2d2 100644
+--- a/test/auth.test.ts
++++ b/test/auth.test.ts
+@@ -1,11 +1,13 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+ import { login, sessionOf } from '../src/auth.ts';
++import { clearLog, entries } from '../src/log.ts';
+ import { reset } from '../src/store.ts';
+ import { createUser } from '../src/users.ts';
+ 
+ beforeEach(async () => {
+   reset();
++  clearLog();
+   await createUser('ann', 'secret');
+ });
+ 
+@@ -28,3 +30,23 @@ test('an unknown or missing token has no session', async () => {
+ test('two logins give two tokens', async () => {
+   assert.notEqual(await login('ann', 'secret'), await login('ann', 'secret'));
+ });
++
++test('every login adds one entry, whether it works or not', async () => {
++  await login('ann', 'secret');
++  await assert.rejects(login('ann', 'wrong'), /bad name or password/);
++  assert.equal(entries().filter((e) => e.event === 'auth.login').length, 2);
++});
++
++test('a good login is logged with the name and ok true', async () => {
++  await login('ann', 'secret');
++  const entry = entries().at(-1)!;
++  assert.equal(entry.event, 'auth.login');
++  assert.equal(entry.fields.name, 'ann');
++  assert.equal(entry.fields.ok, true);
++});
++
++test('a failed login is logged with ok false, and an unknown name too', async () => {
++  await assert.rejects(login('ann', 'wrong'), /bad name or password/);
++  await assert.rejects(login('nobody', 'secret'), /bad name or password/);
++  assert.deepEqual(entries().map((e) => [e.fields.name, e.fields.ok]), [['ann', false], ['nobody', false]]);
++});

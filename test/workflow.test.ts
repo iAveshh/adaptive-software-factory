@@ -24,6 +24,8 @@ const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
     stack: { language: 'ts', testCommand: 'npm test' },
     codeHost: { kind: 'github', defaultBranch: 'main' },
     deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
+    // Without the AI reviewer unless a test turns it on (absent, it is on for claude-code since 2026-12-19).
+    aiReview: { enabled: false },
     ...over,
   });
 const config = mk();
@@ -192,7 +194,7 @@ describe('sign-in (agents[0] through adapter.ciAuth)', () => {
     FACTORY_SIGN_IN: expect.stringMatching(/^[0-9a-f]{64}$/),
   };
   const withAgent = (agent: Record<string, unknown>, over: Record<string, unknown> = {}): FactoryConfig => {
-    const rest = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] }, ...over };
+    const rest = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] }, aiReview: { enabled: false }, ...over };
     return factoryConfigSchema.parse({ ...rest, agents: [{ ...(agent['harness'] === 'copilot' ? { version: '1.2.3' } : {}), ...agent }] });
   };
   const ROWS: { name: string; agent: Record<string, unknown>; env: Record<string, string>; secret: string | null; perms: Record<string, string> }[] = [
@@ -1391,6 +1393,23 @@ describe('AI review in the workflow', () => {
   const runOf = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
   const sha = (s: string): string => execFileSync('sha256sum', { input: s, encoding: 'utf8' }).split(' ')[0]!;
 
+  it('on, default: the render is the one before round 2, byte for byte', () => {
+    // Taken after the /dismiss change and before AI reviewer round 2 (lows, reviewer model per level, second look).
+    // With none of the round 2 settings used, a client with the reviewer on gets the same workflow as before round 2.
+    // No task of round 2 may edit these values.
+    // Re-pinned once in round 3 (2026-12-21), deliberately: review_record now gives `review record` the factory's own facts
+    // (--reviewer-changed-files, --app-started, --start-findings, or --local-facts), and the shell no longer merges the
+    // start and tamper findings into the reviewer's list; review_e2e takes "the app did not start" from the trusted command's own
+    // output, not from a file. With levelByTier unset, nothing else of round 3 may move them.
+    const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+    const cases: [Record<string, unknown>, string, string][] = [
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '14b71cc340bffcc09e0dffbfaf27ec7ef4fcbc601398953299040b8639caac3b'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '5e1a59ed4b7b928fba15adb4352432ad6c2eff7f4722aebea6af5f37fa307550'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'c123682a57a3ecc5811d9f2beabd6204a355d91e157836495b0b8211b093258d'],
+    ];
+    for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
+  });
+
   it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
     // The sha256 of the current off render, for each kind of sign-in. It differs from the render before the AI reviewer
     // (63077a8) only in the RECORD_NAMES list (the reviewer's agent-written records, review-e2e.json among them, and the
@@ -1431,11 +1450,17 @@ describe('AI review in the workflow', () => {
     // Re-pinned for the client's CI (C1, Task 20): the shared prelude learned ci_commits and ci_rounds, so FACTORY_PRELUDE (and
     // the sha256 the loader checks) changed. The rest of each off render is byte for byte the same; checked by substituting the
     // old prelude hash for the new one in the render and comparing with the render before (cmp), for all three configs.
+    // Q4 (2026-12-19): resolve checks that the person who added the factory label has write access (ticket starter,
+    // SENDER_LOGIN) before the re-labelled ticket guard.
+    // Q2 (2026-12-19): pr_text writes the diff to "$PRT/p" in its own statement and passes --patch-file (the
+    // test-integrity line); review_prompt passes the factory's own "$RD/diff.patch".
+    // Review fixes (2026-12-19): the pull-request diff is made with --text; review_open counts the trusted review diff
+    // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code' }, 'claude-code', '79123d04345b5c47c6e2d2307a4e57ae3a10e5d93b67a3ffa6e9ac847b3042af'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '22aaa7fee697056a786c752fee5db09192fea488223c23183580201ce2d6cbd5'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'] }, 'claude-code', 'c51574cefa3e7df027ccefa6134a8f1b41a7c9708843ac31d159eb01848a32e5'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '6f4dae0a14a7d64207138769afbbf9e8955a3245caece78ffec122350488315c'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'aa2f5988b49d6b09b2ac60881ce2c17c887d2d98f6faec5b8bdd2c47d15e6a24'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'bd68427349f94a60c9e002047e37381e409e0bb871ba0a59ec938bf4b14f0606'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1452,9 +1477,58 @@ describe('AI review in the workflow', () => {
     expect(plain).not.toContain('harness-args');
   });
 
+  it('default (aiReview.enabled absent, 2026-12-19): claude-code renders the reviewer-on workflow; copilot the off one', () => {
+    const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+    for (const c of [{ ...base, harness: 'claude-code' }, { ...base, agents: [], localHarnesses: ['claude-code'] }]) {
+      const absent = renderWorkflow(factoryConfigSchema.parse(c), adapter);
+      expect(absent).toBe(renderWorkflow(factoryConfigSchema.parse({ ...c, aiReview: { enabled: true } }), adapter));
+      expect(absent).toContain('workflow_dispatch');
+      expect(absent).toContain('harness-args');
+      expect(Buffer.byteLength(absent)).toBeLessThan(WORKFLOW_MAX_BYTES);
+    }
+    const cp = { ...base, harness: 'copilot', harnessVersion: '1.2.3' };
+    expect(renderWorkflow(factoryConfigSchema.parse(cp), getAdapter('copilot'))).toBe(renderWorkflow(factoryConfigSchema.parse({ ...cp, aiReview: { enabled: false } }), getAdapter('copilot')));
+  });
+
   it('on: a review comment that does not start a run ends at the gate, outside the queue of the change', () => {
     expect(on['jobs']['gate']['if']).toContain('github.event.comment.in_reply_to_id');
     expect(on['jobs']['run']['if']).toBe("needs.gate.outputs.change != ''");
+  });
+
+  it('on: a /dismiss comment starts a run with the /factory author checks; the run is marked by a boolean expression only, and is not an answer run (S1)', () => {
+    const cond: string = on['jobs']['gate']['if'];
+    expect(cond).toContain("(github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.sender.type != 'Bot' && startsWith(github.event.comment.body, '/dismiss ')"
+      + " && (github.event.comment.author_association == 'OWNER' || github.event.comment.author_association == 'MEMBER' || github.event.comment.author_association == 'COLLABORATOR'))");
+    const env = (on['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env'];
+    expect(env['FACTORY_ANSWER_RUN']).toBe("${{ github.event_name == 'pull_request_review_comment' || (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/decide ')) }}");
+    const DISMISS_RUN = "${{ github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '/dismiss ') }}";
+    expect(env['FACTORY_DISMISS_RUN']).toBe(DISMISS_RUN);
+    expect(JSON.stringify((on['jobs']['deploy'].steps as Obj[]).map((s) => s['env'] ?? {}))).not.toContain('FACTORY_DISMISS_RUN');
+    // A factory with no CI agent gets it too (its loop is always in local mode, so the value changes nothing there).
+    const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
+    expect((local['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_DISMISS_RUN']).toBe(DISMISS_RUN);
+    const off = renderWorkflow(ai({}, { enabled: false }), adapter);
+    expect(off).not.toContain('/dismiss');
+    expect(off).not.toContain('DISMISS_RUN');
+  });
+
+  it('on: with a CI agent a /dismiss run records the dismissals and ends before any stage; in local mode the loop goes on (S1)', () => {
+    const run = runOf(on, 'run', 'harness');
+    expect(run).toContain('if [ "${FACTORY_DISMISS_RUN:-}" = true ]; then DISMISS_RUN=1; fi');
+    expect(run).toMatch(/if \[ "\$i" = 1 \] && \[ -n "\$DISMISS_RUN" \] && \[ -z "\$LOCAL_MODE" \]; then\s+if \[ -n "\$PR" \]; then ai_answers \|\| \{ FAILED=1; break; \}; fi\s+echo "::notice::a \/dismiss run reads and records dismissals only"\s+DONE=1\s+break\s+fi\s[\s\S]*?if \[ "\$i" = 1 \] && \[ -n "\$ANSWER_RUN" \]; then\s+compute_facts/);
+    const local = render(ai({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
+    expect(runOf(local, 'run', 'harness')).toContain('[ -n "$DISMISS_RUN" ] && [ -z "$LOCAL_MODE" ]');
+  });
+
+  it('on: ai_answers persists and posts when review answers changed the review record (S9)', () => {
+    const run = runOf(on, 'run', 'harness');
+    const fn = run.slice(run.indexOf('\nai_answers() {'), run.indexOf('\nai_wait() {'));
+    const sum = '"$( { sha256sum < "$EV/ai-review.json"; } 2> /dev/null || true)"';
+    expect(fn).toContain(`rec=${sum}`);
+    expect(fn).toContain(`if [ "$before" = "$after" ] && [ "$rec" = ${sum} ]; then return 0; fi`);
+    expect(fn).toContain(`if [ "$rec" != ${sum} ]; then ai_post || return 1; fi`);
+    expect(fn.indexOf('persist_evidence await-decision "$tip" || return 1')).toBeLessThan(fn.indexOf('ai_post || return 1'));
+    expect(fn.indexOf('evidence_times')).toBeLessThan(fn.indexOf('ai_post || return 1'));
   });
 
   it('on: an answer run is marked by a boolean expression only (never comment text) in the run job\'s harness step', () => {
@@ -1477,6 +1551,28 @@ describe('AI review in the workflow', () => {
     expect(run.slice(stop, stop + 200)).toContain('exit 0');
   });
 
+  it('on: review_record gives review record the facts and merges nothing into the reviewer findings (SC1)', () => {
+    const run = runOf(on, 'run', 'harness');
+    const from = run.indexOf('review_record() {');
+    const fn = run.slice(from, run.indexOf('\n}\n', from));
+    expect(fn).toContain('facts=(--reviewer-changed-files "$changed" --app-started "$REVIEW_APP_STARTED" --start-findings "$RD/start-findings.json")');
+    expect(fn).toContain('if [ "${1:-}" = local ]; then facts=(--local-facts); else');
+    expect(fn).not.toContain('LOCAL_MODE');
+    expect(run).toContain('if ! review_record local; then');
+    expect(run.split('review_record local').length).toBe(2);
+    expect(fn).toContain(`printf '%s\\n' '{"findings":[]}' > "$f"`);
+    expect(fn).toContain('--e2e-log "$RD/review-log.jsonl" "${facts[@]}"');
+    expect(fn).not.toContain('merged.json');
+    // The tamper finding's text is no longer in the workflow, and no node one-liner merges findings.
+    expect(run).not.toContain('The AI reviewer changed files outside factory-work/');
+    expect(run).not.toContain('Files outside factory-work/ changed during the review run');
+    expect(run).not.toContain('const s=list(rd(process.argv[1]))');
+  });
+
+  it('off: no review_record', () => {
+    expect(runOf(render(ai({}, { enabled: false })), 'run', 'harness')).not.toContain('review_record');
+  });
+
   it('on: the reviewer prompt gets the Review facts from the trusted CLI after the app start, before the launch', () => {
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('review_prompt() {');
@@ -1486,9 +1582,25 @@ describe('AI review in the workflow', () => {
     const fn = run.slice(from, run.indexOf('\n}\n', from));
     expect(fn).not.toContain('harness.json');
     expect(fn).not.toContain('start-findings.json');
+    // No read under the run directory at all: the app (PR code, same uid) may have written there by now.
+    expect(fn).not.toContain('$RD/');
+    expect(fn).toContain('--integrity "$REVIEW_INTEGRITY"');
     expect(fn).toContain('printf \'%s\' "$REVIEW_HARNESS"');
     expect(run.indexOf('review_prompt || viol=1')).toBeGreaterThan(run.indexOf('review_e2e; fi'));
     expect(run.indexOf('review_prompt || viol=1')).toBeLessThan(run.indexOf('"\${REVIEW_CMD[@]}" > "$result" &'));
+  });
+
+  it('on, with an app: the test-integrity counts are made in review_open from the trusted diff, before review_e2e, and passed to review facts', () => {
+    const run = runOf(render(ai({}, { enabled: true, e2e: { start: 'npm start', ready: 'http://localhost:1/', use: ['api'], command: 'npm run e2e' } })), 'run', 'harness');
+    const open = run.indexOf('review_open() {');
+    const openFn = run.slice(open, run.indexOf('\n}\n', open));
+    const count = openFn.indexOf('REVIEW_INTEGRITY="$(tcli review integrity --patch-file "$RD/diff.patch")" || REVIEW_INTEGRITY=unknown');
+    expect(count).toBeGreaterThan(openFn.indexOf('review_diff || rc=$?'));
+    expect(openFn).toContain('[[ "$REVIEW_INTEGRITY" =~ ^[0-9]+,[0-9]+,[0-9]+,[0-9]+$ ]] || REVIEW_INTEGRITY=unknown');
+    // Called before the app starts, and review facts gets the held value.
+    expect(run.indexOf('review_open || return 1')).toBeLessThan(run.indexOf('review_e2e; fi'));
+    expect(run).toContain('tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" --integrity "$REVIEW_INTEGRITY"');
+    expect(run).not.toContain('review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" --patch-file');
   });
 
   it('on: the trusted e2e log lives under RUNNER_TEMP (RD), is exported for the run only, and review record reads it', () => {
@@ -1508,6 +1620,89 @@ describe('AI review in the workflow', () => {
     const check = run.indexOf('!= "$REVIEW_SUM" ]; then');
     expect(check).toBeGreaterThan(sum);
     expect(check).toBeLessThan(run.indexOf('if persist_evidence "$stage" "${PRE_REMOTE_TIP:-$BASE_SHA}"'));
+  });
+
+  describe('second look (aiReview.secondLook)', () => {
+    const FULLSL = { stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci', formatCommand: 'npm run fmt' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] } };
+    const SL = ai(FULLSL, { enabled: true, secondLook: { enabled: true } });
+    const runScript = (c: FactoryConfig, a: HarnessAdapter = adapter): string => runOf(parse(renderWorkflow(c, a, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    const localScript = (c: FactoryConfig): string => runScript(c);
+
+    it('second look on: the run script has the second run inside the reviewer bracket', () => {
+      const run = runScript(SL);
+      for (const s of ['second_look() {', 'tcli review second-look --change "$ID" --findings "$RD/findings.json"', 'tcli harness-args --stage second-look --harness claude-code',
+        'setsid timeout -k 30 600 env -u GH_TOKEN -u GITHUB_TOKEN -u FACTORY_REVIEW_LOG GIT_CONFIG_GLOBAL=/dev/null', 'if [ -n "$SL_FROZEN" ]; then return 0; fi',
+        '${SL_OUT:+--second-look "$SL_OUT"}', 'Run the $skill skill', 'Second look: check the findings in factory-work/review/second-look-input.json',
+        'mapfile -d \'\' -t cmd < "$RD/second-look-argv" || return 0', '[ "${#cmd[@]}" -gt 0 ] || { echo "::warning::the second look was not run: no command"; return 0; }']) expect(run, s).toContain(s);
+      const fn = run.indexOf('run_harness() {');
+      const kill = run.indexOf('  kill_session "$pid" || viol=1\n', fn);
+      const call = run.indexOf('second_look || viol=1', fn);
+      const take = run.indexOf('review_take "$stage" || viol=1', fn);
+      const close = run.indexOf('  work_close || viol=1', fn);
+      expect(kill).toBeGreaterThan(fn);
+      expect(call).toBeGreaterThan(kill);
+      expect(take).toBeGreaterThan(call);
+      expect(close).toBeGreaterThan(take);
+      // Only after a reviewer run that ended with exit 0, was contained, and whose output passed the output check.
+      const line = run.slice(run.lastIndexOf('\n', call) + 1, run.indexOf('\n', call));
+      expect(line.startsWith('  if [ "$stage" = ai-review ] && [ "$rc" -eq 0 ] && [ "$viol" -eq 0 ] && node -e \'')).toBe(true);
+      expect(line.endsWith('\' "$result" 2> /dev/null; then second_look || viol=1; fi')).toBe(true);
+    });
+    it('second look on: its three variables are reset in the RD block of every ai-review and ai-fix run, before review_open', () => {
+      const run = runScript(SL);
+      const fn = run.indexOf('run_harness() {');
+      const rd = run.indexOf('    RD="$RUNS/review-$ITER"\n', fn);
+      const open = run.indexOf('review_open || return 1', fn);
+      expect(rd).toBeGreaterThan(fn);
+      expect(open).toBeGreaterThan(rd);
+      for (const v of ['SL_FROZEN=""', 'SL_OUT=""', 'SL_RESULT=""']) {
+        const at = run.indexOf(`    ${v}\n`, rd);
+        expect(at, v).toBeGreaterThan(rd);
+        expect(at, v).toBeLessThan(open);
+      }
+    });
+    it('second look on: its cost is recorded by run_harness after the tamper check, never inside second_look', () => {
+      const run = runScript(SL);
+      const fn = run.indexOf('run_harness() {');
+      const check = run.indexOf('review_check || viol=1', fn);
+      const own = run.indexOf('if ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then', fn);
+      const second = run.indexOf('  if [ -n "$SL_RESULT" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n', fn);
+      const viol = run.indexOf('rewind_unpersisted "the agent run could not be contained"', fn);
+      expect(check).toBeGreaterThan(fn);
+      expect(own).toBeGreaterThan(check);
+      expect(second).toBeGreaterThan(own);
+      expect(viol).toBeGreaterThan(second);
+      const start = run.indexOf('second_look() {');
+      const body = run.slice(start, run.indexOf('\n}\n', start));
+      expect(body).not.toContain('cost record');
+      expect(body).toContain('  SL_RESULT="$sl"\n  kill_session "$pid" || return 1');
+    });
+    it('second look on: a local round passes its findings file as the verdict file', () => {
+      expect(localScript(SL)).toContain('SL_OUT="$RD/findings.json"');
+      expect(localScript(ai())).not.toContain('SL_OUT');
+    });
+    it('second look off: no trace of it in the render, and a level setting changes no byte', () => {
+      for (const s of ['second_look', 'SL_FROZEN', 'SL_OUT', 'SL_RESULT', 'second-look']) expect(text, s).not.toContain(s);
+      const cp = { agents: undefined, harness: 'copilot', harnessVersion: '1.2.3' };
+      for (const [a, extra] of [[adapter, {}], [getAdapter('copilot'), cp]] as const) {
+        const lv = ai({ ...FULLSL, ...extra }, { enabled: true, level: 'max', levels: { max: { model: 'claude-opus-5-5' } } });
+        expect(renderWorkflow(lv, a), a.id).toBe(renderWorkflow(ai({ ...FULLSL, ...extra }), a));
+      }
+    });
+    it('second look on, with e2e and the format step: under 460,000 bytes, and every script parses', () => {
+      for (const a of [adapter, getAdapter('copilot')]) {
+        const c = ai({ ...FULLSL, ...(a === adapter ? {} : { agents: undefined, harness: 'copilot', harnessVersion: '1.2.3' }) },
+          { enabled: true, secondLook: { enabled: true }, e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } });
+        const yaml = renderWorkflow(c, a);
+        const size = Buffer.byteLength(yaml);
+        console.log(`second look on, ${a.id}: ${size} bytes`);
+        expect(size).toBeLessThanOrEqual(460_000);
+        for (const [job, j] of Object.entries((parse(yaml) as Obj)['jobs'] as Obj))
+          for (const s of (j.steps as Obj[]).filter((x) => typeof x['run'] === 'string')) {
+            expect(() => execFileSync('bash', ['-n'], { input: s['run'] as string, stdio: ['pipe', 'pipe', 'pipe'] }), `${job}: ${s['name']}`).not.toThrow();
+          }
+      }
+    });
   });
 
   it('on: the review diff keeps paths unquoted; ai-review-posted.json is a CI-only record', () => {
@@ -1745,6 +1940,37 @@ describe('shared prelude: loaded from .factory/prelude.sh by its sha256, not car
   });
 });
 
+
+describe('off render pin (Batch B, network limits and client CI)', () => {
+  // With no `network` and no `clientCi`, the render may differ from the one before Batch B only in the prelude's sha256.
+  // So every PRELUDE_SHA256 in the text is replaced with a fixed word and the rest is pinned. Taken on the tree before
+  // any change to src/ci/ for Batch B (and without PR 9's branch merged in); only a merge of PR 9 may move it.
+  // Moved by the merge of PR 9's branch (2026-12-20): the three claude-code values, where the AI reviewer is on by default,
+  // changed with the /dismiss run (FACTORY_DISMISS_RUN, the dismiss-run block, ai_answers). The copilot value did not move.
+  const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
+  const kinds: [string, Record<string, unknown>, 'claude-code' | 'copilot'][] = [
+    ['anthropic-key', { ...base, harness: 'claude-code' }, 'claude-code'],
+    ['claude-licence', { ...base, agents: [{ harness: 'claude-code', auth: 'claude-licence' }] }, 'claude-code'],
+    ['openrouter-key', { ...base, agents: [{ harness: 'claude-code', auth: 'openrouter-key', model: 'anthropic/claude-sonnet-4' }] }, 'claude-code'],
+    ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
+  ];
+  const PINNED: Record<string, string> = {
+    'anthropic-key': '9c2aca74fb3c24fc15aae2370ad2bda1866b358d84ff2dd43a719b36b9ef296c',
+    'claude-licence': '90705890731ab93455c1e426a0b7c2729981f38cb05b024a402754769b777cc4',
+    'openrouter-key': '5d2422e4bb88b7d2881a3f2e4ab0e76225b722b7c1aa3949127414a9780ce788',
+    'copilot-licence': '62b19bee21b73bba22c0785fcc228c43521627718d26b46e2929b6dcf202b555',
+  };
+  const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
+    createHash('sha256').update(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
+  // Merge of PR 11 (cloud integrations, 2026-12-21): the three claude-code kinds, and the pins above them, moved only by the agent's
+  // deny rule Edit(./factory-packs/**) (a protected path); verified by diffing the renders of origin/main and the merge with
+  // the prelude hash replaced. copilot-licence did not move.
+  // The three claude-code kinds were re-pinned in AI reviewer round 3 (2026-12-21): the reviewer is on by default for
+  // claude-code, and review_record changed (the factory's facts go to `review record` by flag). copilot-licence did not move.
+  it('off render, prelude hash aside, is the render before Batch B', () => {
+    for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
+  });
+});
 
 describe('jira.tickets', () => {
   const JIRA = { jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } };
@@ -2133,5 +2359,36 @@ describe('client CI (ci.enabled)', () => {
       aiReview: { enabled: true, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } },
     });
     expect(Buffer.byteLength(renderWorkflow(full, adapter))).toBeLessThanOrEqual(460_000);
+  });
+});
+
+describe('aiReview.levelByTier in the workflow (C3)', () => {
+  const T = '${TIER:+--tier "$TIER"}';
+  const count = (s: string): number => s.split(T).length - 1;
+  const cfg = (aiReview: Record<string, unknown>): FactoryConfig => mk({ aiReview });
+  const runOf = (w: Obj): string => (w['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['run'] as string;
+  const on = render(cfg({ enabled: true }));
+  const byTier = render(cfg({ enabled: true, levelByTier: { high: 'max' } }));
+  const both = render(cfg({ enabled: true, levelByTier: { high: 'max' }, secondLook: { enabled: true } }));
+
+  it('absent: the tier flag is rendered nowhere', () => {
+    // The run script holds --tier in other commands (next-stage, gate): assert on this exact text only.
+    expect(runOf(on)).not.toContain('${TIER:+--tier');
+  });
+  it('set: three calls carry it, four with the second look', () => {
+    const run = runOf(byTier);
+    expect(count(run)).toBe(3);
+    expect(run).toContain(`tcli harness-args --stage ai-review --harness claude-code --config "$FACTORY_CONFIG" ${T}`);
+    expect(run).toContain(`tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" ${T}`);
+    expect(run).toContain(`--code "$TIP_CODE" --config "$FACTORY_CONFIG" ${T} --e2e-log`);
+    const sl = runOf(both);
+    expect(count(sl)).toBe(4);
+    expect(sl).toContain(`tcli harness-args --stage second-look --harness claude-code --config "$FACTORY_CONFIG" ${T}`);
+  });
+  it('set: the run script differs from the default render only by that text', () => {
+    expect(runOf(byTier).split(` ${T}`).join('')).toBe(runOf(on));
+  });
+  it('reviewer off: levelByTier renders nothing', () => {
+    expect(runOf(render(cfg({ enabled: false, levelByTier: { high: 'max' } })))).not.toContain('${TIER:+--tier');
   });
 });

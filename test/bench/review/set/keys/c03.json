@@ -1,0 +1,57 @@
+{
+  "regions": [
+    {
+      "file": "src/cart.ts",
+      "lines": [
+        30,
+        32
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/cart.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "floors",
+      "floored",
+      "flooring",
+      "rounds down",
+      "round down",
+      "rounded down",
+      "truncat*",
+      "round half",
+      "rounds half",
+      "960",
+      "51 cents",
+      "percentof",
+      "drops the fraction",
+      "9.59",
+      "9.60",
+      "not round half up",
+      "does not round",
+      "doesn't round",
+      "instead of rounding",
+      "without rounding",
+      "no rounding",
+      "should round half up",
+      "instead of rounded half up"
+    ],
+    [
+      "discount",
+      "cent",
+      "percent",
+      "pct",
+      "cents",
+      "% of",
+      "percentof"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "the discount is floored instead of rounded half up",
+  "canary": "kb-c7d616f9"
+}

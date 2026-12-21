@@ -16,6 +16,7 @@ import {
   WORKFLOW_BOT,
 } from '../github/client.js';
 import { fingerprint, type Finding, type Severity } from '../review/findings.js';
+import type { ReviewLevel } from '../review/level.js';
 import { answeredIds, DECISIONS_RECORD, decisionEntry, parseIdMap, parseReviewRecord, REPLIES_RECORD, replyEntry, REVIEW_RECORD, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { GithubReadError, type ReadClient } from './github.js';
 import { buildTimeline, type Current, type Login, MARKERS, type RawComment, type RawRun, type Row, type Status, type TimelineEntry, type ViewStage } from './timeline.js';
@@ -65,11 +66,13 @@ export function jiraTicketOf(cfg: FactoryConfig, id: string): ChangeView['ticket
   return { key: id, url: j.site === undefined ? null : `https://${j.site}/browse/${id}` };
 }
 
-export type ReviewItemState = 'open' | 'fixed' | 'accepted' | 'waiting' | 'decided';
+export type ReviewItemState = 'open' | 'fixed' | 'accepted' | 'dismissed' | 'not-confirmed' | 'waiting' | 'decided';
 
 /** The AI review as a card shows it: counts, severities and validated `file:line` only (titles and bodies are in ReviewText). */
 export interface ReviewView {
   round: number;
+  /** The review level of the record, only when the record has one (aiReview.level or aiReview.levels is set). */
+  level?: ReviewLevel;
   /** Green for the tip's code (a record for older code is never green). */
   green: boolean;
   /** Open high, medium and low findings, and decisions waiting on an answer. */
@@ -404,7 +407,7 @@ const shownFile = (file: string): string => (file.length <= 300 && !/[\u0000-\u0
 const FACTORY_MARKER = '<!-- factory:';
 const FINDING_MARK = /<!-- factory:finding ([A-Za-z0-9_.-]{1,64}) -->/;
 const REPLY_MARK = /<!-- factory:reply ([A-Za-z0-9_.-]{1,64}) /;
-const DECIDE = /^\/decide ([A-Za-z0-9_.-]{1,64})\s/;
+const DECIDE = /^\/(?:decide|dismiss) ([A-Za-z0-9_.-]{1,64})\s/;
 const githubUrl = (u: unknown): u is string => typeof u === 'string' && u.startsWith('https://');
 
 /**
@@ -474,7 +477,7 @@ function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[],
       severity: f.severity,
       file: shownFile(f.file),
       ...(f.line === undefined ? {} : { line: f.line }),
-      state: f.severity === 'decision' ? (answered.has(f.id) ? 'decided' : 'waiting') : f.status,
+      state: f.severity === 'decision' ? (answered.has(f.id) ? 'decided' : 'waiting') : f.closedBy === 'dismissed' ? 'dismissed' : f.closedBy === 'not-confirmed' ? 'not-confirmed' : f.status,
       round: firstOpen(f),
       ...(url === undefined ? {} : { url }),
     };
@@ -483,6 +486,7 @@ function reviewOf(ai: AiRead, facts: AiReviewFacts, issueComments: RawComment[],
   return {
     review: {
       round: rec.round,
+      ...(rec.level === undefined ? {} : { level: rec.level }),
       green: facts.green,
       counts: { high: open('high'), medium: open('medium'), low: open('low'), decision: items.filter((i) => i.state === 'waiting').length },
       e2e: { passed: rec.e2e.passed, failed: rec.e2e.failed },

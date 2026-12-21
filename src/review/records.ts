@@ -1,7 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { counts, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
+import { CRITERIA_UNVERIFIED_ID, type CriterionVerdict } from './criteria.js';
+import { counts, DROPPED_ID, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
+import { CHANGED_FILES_ID } from './factory-findings.js';
+import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
+import { modelId } from '../config/schema.js';
+import type { ReviewLevel } from './level.js';
+import type { SecondLookSummary } from './second-look.js';
 
 export const REVIEW_RECORD = 'ai-review.json';
 export const REPLIES_RECORD = 'ai-review-replies.json';
@@ -27,6 +33,10 @@ export interface ReviewRecord {
   codeSig: string;
   at: string;
   depth: Depth;
+  /** The review level, written only when aiReview.level or aiReview.levels is set. */
+  level?: ReviewLevel | undefined;
+  /** The reviewer's model, written only with a level setting. */
+  model?: string | undefined;
   restarts: number;
   findings: Finding[];
   bodyOnly: Finding[];
@@ -35,6 +45,16 @@ export interface ReviewRecord {
   history: ReviewRound[];
   /** Set by `review fix-noop`: an ai-fix run on this code changed no code and wrote no replies. A new round drops it. */
   fixNoop?: { codeSig: string; at: string } | undefined;
+  /** How many entries of the reviewer's file this round could not be read (computed by trusted code). */
+  dropped?: number;
+  /** The checked verdict per acceptance criterion of this round (computed by trusted code). */
+  criteria?: CriterionVerdict[];
+  /** The highest id of a `/dismiss` comment already handled (set by trusted code). */
+  dismissReadTo?: number;
+  /** The highest issue-comment and review-comment id already answered with a `/decide` note (set by trusted code). */
+  decideReadTo?: { issue?: number; review?: number };
+  /** What the second look did in this round; written only when aiReview.secondLook is on. */
+  secondLook?: SecondLookSummary | undefined;
 }
 
 export type Replies = Record<string, { text: string; at: string }>;
@@ -50,7 +70,18 @@ const findingSchema = z.object({
   title: z.string(),
   body: z.string(),
   suggestion: z.string().optional(),
+  suggestionAsText: z.literal(true).optional(),
   status: z.enum(['open', 'fixed', 'accepted']),
+  evidence: z.string().optional(),
+  outside: z.literal(true).optional(),
+  raisedRound: z.number().int().positive().optional(),
+  closedRound: z.number().int().positive().optional(),
+  closedBy: z.enum(['fix', 'reply', 'left-change', 'trusted', 'dismissed', 'not-confirmed']).optional(),
+  closedAt: z.string().optional(),
+  secondLook: z.object({ verdict: z.enum(['confirmed', 'rejected']), reason: z.string().optional() }).optional(),
+  dismissed: z.object({
+    login: z.string(), at: z.string(), reason: z.string(), comment: z.number().int().positive(), url: z.string().optional(),
+  }).optional(),
 });
 const countsSchema = z.object({ high: z.number(), medium: z.number(), low: z.number(), decision: z.number() });
 const recordSchema = z.object({
@@ -58,6 +89,8 @@ const recordSchema = z.object({
   codeSig: z.string(),
   at: z.string(),
   depth: z.enum(['balanced', 'thorough']),
+  level: z.enum(['low', 'balanced', 'max']).optional(),
+  model: modelId.optional(),
   restarts: z.number().int().nonnegative(),
   findings: z.array(findingSchema),
   bodyOnly: z.array(findingSchema),
@@ -72,6 +105,17 @@ const recordSchema = z.object({
     counts: countsSchema,
   })),
   fixNoop: z.object({ codeSig: z.string(), at: z.string() }).optional(),
+  dropped: z.number().int().nonnegative().optional(),
+  criteria: z.array(z.object({
+    criterion: z.number().int().positive(), verdict: z.enum(['met', 'not-met', 'unverified']), evidence: z.string(),
+  })).optional(),
+  dismissReadTo: z.number().int().positive().optional(),
+  decideReadTo: z.object({ issue: z.number().int().positive().optional(), review: z.number().int().positive().optional() }).optional(),
+  secondLook: z.object({
+    state: z.enum(['done', 'failed', 'skipped']),
+    checked: z.number().int().nonnegative(), confirmed: z.number().int().nonnegative(), rejected: z.number().int().nonnegative(),
+    model: modelId.optional(),
+  }).optional(),
 });
 
 function readJson(path: string): unknown {
@@ -162,6 +206,45 @@ export function answeredIds(decisions: Decisions, current: Finding[]): Set<strin
 }
 
 /**
+ * A low that is open and has a builder reply (a text that is not blank) is closed by the reply: `accepted`, closed in
+ * this record's round by `reply`; green is computed again with no decision answered. Only a recorded low counts, and
+ * never a factory-computed finding. A reply counts only when it was written after the record (`reply.at` parses and is
+ * later than `rec.at`): the builder answers the latest record, so an older reply is a leftover from an earlier round.
+ * `now` (ISO time, from trusted code) is stamped as `closedAt` on each low closed. `rec` is not mutated; with nothing
+ * to close the given object comes back.
+ */
+export function closeRepliedLows(rec: ReviewRecord, replies: Replies, now?: string): { rec: ReviewRecord; closed: string[] } {
+  const closed: string[] = [];
+  const close = (f: Finding): Finding => {
+    if (f.severity !== 'low' || f.status !== 'open' || TRUSTED_FINDING_IDS.includes(f.id)) return f;
+    if (!Object.hasOwn(replies, f.id) || replies[f.id]!.text.trim() === '') return f;
+    const written = Date.parse(replies[f.id]!.at);
+    if (Number.isNaN(written) || !(written > Date.parse(rec.at))) return f;
+    closed.push(f.id);
+    return { ...f, status: 'accepted', closedRound: rec.round, closedBy: 'reply', ...(now === undefined ? {} : { closedAt: now }) };
+  };
+  const findings = rec.findings.map(close);
+  const bodyOnly = rec.bodyOnly.map(close);
+  if (closed.length === 0) return { rec, closed };
+  return { rec: { ...rec, findings, bodyOnly, green: isGreen([...findings, ...bodyOnly], new Set()) }, closed };
+}
+
+/**
+ * The factory's findings that only another reviewer round clears: the reviewer's own omissions, and a round spoiled by
+ * files that changed during the review run. The start findings are not here: the builder can fix a failed start.
+ */
+export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID, CHANGED_FILES_ID];
+
+/**
+ * At least one finding blocks green and every blocking one, decisions aside, is in REVIEWER_OWED_IDS: only another
+ * review round can clear it, not a builder run. Blocking as in isGreen: a low that is open, a high or medium not fixed.
+ */
+export function reviewerOwed(rec: ReviewRecord): boolean {
+  const blocking = [...rec.findings, ...rec.bodyOnly].filter((f) => f.severity !== 'decision' && (f.severity === 'low' ? f.status === 'open' : f.status !== 'fixed'));
+  return blocking.length > 0 && blocking.every((f) => REVIEWER_OWED_IDS.includes(f.id));
+}
+
+/**
  * A previous finding the new round left out, checked against the current change: a file the change no longer touches
  * makes it fixed; a line outside the file's current hunks moves it to the review body without its line.
  */
@@ -197,12 +280,37 @@ export function roundFindings(prev: ReviewRecord | null, validated: { findings: 
  * answered decisions, never taken from the agent. Restarts carry over: they are counted by the self-restart step.
  */
 export function nextRecord(prev: ReviewRecord | null, input: {
-  codeSig: string; at: string; depth: Depth; validated: ReturnType<typeof validateFindings>;
+  codeSig: string; at: string; depth: Depth; level?: ReviewLevel | undefined; model?: string | undefined; validated: ReturnType<typeof validateFindings>;
   current: { changedFiles: string[]; hunks: Record<string, [number, number][]> };
   e2e: { passed: number; failed: number }; answered: ReadonlySet<string>;
+  dropped?: number | undefined; criteria?: CriterionVerdict[] | undefined; secondLook?: SecondLookSummary | undefined;
 }): ReviewRecord {
   const round = (prev?.round ?? 0) + 1;
-  const { findings, bodyOnly } = roundFindings(prev, input.validated, input.current);
+  const rf = roundFindings(prev, input.validated, input.current);
+  const was = new Map([...(prev?.findings ?? []), ...(prev?.bodyOnly ?? [])].map((f) => [f.id, f]));
+  const validatedIds = new Set([...input.validated.findings, ...input.validated.bodyOnly].map((f) => f.id));
+  const stamp = (f: Finding): Finding => {
+    const w = was.get(f.id);
+    const { raisedRound: _r, closedRound: _c, closedBy: _b, ...rest } = f;
+    const out: Finding = { ...rest };
+    const raised = w === undefined ? round : w.raisedRound;
+    if (raised !== undefined) out.raisedRound = raised;
+    if (f.status === 'open') return out;
+    if (w !== undefined && w.status !== 'open') {
+      if (w.closedRound !== undefined) out.closedRound = w.closedRound;
+      if (w.closedBy !== undefined) out.closedBy = w.closedBy;
+      return out;
+    }
+    out.closedRound = round;
+    if (w === undefined && f.secondLook?.verdict === 'rejected') {
+      out.closedBy = 'not-confirmed';
+      return out;
+    }
+    out.closedBy = TRUSTED_FINDING_IDS.includes(f.id) ? 'trusted' : f.status === 'accepted' ? 'reply' : !validatedIds.has(f.id) ? 'left-change' : 'fix';
+    return out;
+  };
+  const findings = rf.findings.map(stamp);
+  const bodyOnly = rf.bodyOnly.map(stamp);
   const all = [...findings, ...bodyOnly];
   const open = all.filter((f) => f.status === 'open' && f.severity !== 'decision');
   const entry: ReviewRound = {
@@ -218,11 +326,18 @@ export function nextRecord(prev: ReviewRecord | null, input: {
     codeSig: input.codeSig,
     at: input.at,
     depth: input.depth,
+    ...(input.level !== undefined ? { level: input.level } : {}),
+    ...(input.model !== undefined ? { model: input.model } : {}),
     restarts: prev?.restarts ?? 0,
     findings,
     bodyOnly,
     e2e: { passed: input.e2e.passed, failed: input.e2e.failed },
     green: isGreen(all, input.answered),
     history: [...(prev?.history ?? []), entry],
+    ...(input.dropped !== undefined && input.dropped > 0 ? { dropped: input.dropped } : {}),
+    ...(input.criteria !== undefined ? { criteria: input.criteria } : {}),
+    ...(prev?.dismissReadTo !== undefined ? { dismissReadTo: prev.dismissReadTo } : {}),
+    ...(prev?.decideReadTo !== undefined ? { decideReadTo: prev.decideReadTo } : {}),
+    ...(input.secondLook !== undefined ? { secondLook: input.secondLook } : {}),
   };
 }

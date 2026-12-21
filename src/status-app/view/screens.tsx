@@ -295,7 +295,7 @@ export function ChangeScreen(p: {
 
 type Item = NonNullable<ChangeView['review']>['items'][number];
 const TAG: Record<Item['severity'], string> = { decision: '◆ DECISION', high: 'HIGH', medium: 'MEDIUM', low: 'LOW' };
-const STATE_TEXT: Record<Item['state'], string> = { waiting: 'waiting on you', open: 'open', fixed: 'fixed', accepted: 'accepted', decided: 'decided' };
+const STATE_TEXT: Record<Item['state'], string> = { waiting: 'waiting on you', open: 'open', fixed: 'fixed', accepted: 'accepted', dismissed: 'dismissed', 'not-confirmed': 'not confirmed', decided: 'decided' };
 const SEV_RANK: Record<Item['severity'], number> = { decision: 0, high: 1, medium: 2, low: 3 };
 /** Decisions waiting first, then open findings, then the settled ones; within each, by severity. */
 const itemRank = (i: Item): number => (i.state === 'waiting' ? 0 : i.state === 'open' ? 1 : 2);
@@ -331,6 +331,7 @@ export function ReviewPanel(p: { v: ChangeView; text: ReviewText | undefined }) 
         <span>
           <span class="num">#{v.pr}</span> · {n === 0 ? 'no comments yet' : `comments (${n})`}
           {roundsText(v) !== '' ? <span class="num tone-mut" data-rounds=""> · {roundsText(v)}</span> : null}
+          {v.review?.level !== undefined ? <span class="num tone-mut" data-level=""> · level {v.review.level}</span> : null}
           {e2e !== undefined && e2e.passed + e2e.failed > 0 ? (
             <span class="num tone-mut" data-e2e="">
               {' '}· e2e {e2e.passed}/{e2e.passed + e2e.failed}
@@ -363,7 +364,7 @@ export function ReviewPanel(p: { v: ChangeView; text: ReviewText | undefined }) 
                 <button type="button" class={i.state === 'waiting' ? 'btn pri' : 'btn'} data-action="reply" onClick={go(i.url)}>
                   Reply on GitHub ↗
                 </button>
-                {i.state === 'waiting' ? <span class="st">only a person can answer this</span> : null}
+                {i.state === 'waiting' ? <span class="st">a person answers with /decide &lt;answer&gt; as a new reply</span> : null}
               </div>
             ) : null}
             {answers.map((c) => (
@@ -402,6 +403,7 @@ export function DecisionStrip(p: { list: readonly ChangeView[]; reviewText: Read
             <span class="attn-d">◆</span> <b>Decision needed</b> on <span class="num">#{v.pr}</span>
             {title !== undefined && title !== '' ? <span class="attn-t"> · {title}</span> : null}
             {v.owner !== null ? <span class="tone-mut"> · asked of @{v.owner}</span> : null}
+            <span class="tone-mut"> · answer with /decide</span>
             {item?.url !== undefined ? (
               <button type="button" class="btn pri" data-action="reply" onClick={go(item.url)}>
                 Reply on GitHub ↗

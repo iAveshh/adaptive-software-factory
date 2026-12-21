@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { isResume } from './command.js';
+import type { CheckOutput, JobInfo, RunInfo } from '../client-ci/read.js';
 import type { RelationsClient, RelIssue } from './relations.js';
 
 export type CommandRunner = (cmd: string, args: string[]) => Promise<{ stdout: string; exitCode: number }>;
@@ -62,6 +63,10 @@ export interface IssueComment {
   association?: string;
   /** REST user.type is Bot. */
   bot?: boolean;
+  /** REST updated_at, when the API gave one. */
+  updatedAt?: string;
+  /** REST html_url, when the API gave one. */
+  url?: string;
 }
 
 /** An issue as REST `GET /repos/{o}/{r}/issues/{n}` gives it, the fields the factory reads. */
@@ -106,6 +111,8 @@ export interface ReviewComment {
   inReplyTo?: number;
   login: string;
   at: string;
+  /** REST updated_at, when the API gave one (read it with `reviewCommentUnedited`, not on its own). */
+  updatedAt?: string;
   body: string;
   path: string;
   line?: number;
@@ -133,6 +140,8 @@ export interface ReviewSubmission {
  */
 export interface ReviewClient {
   permission(login: string): Promise<string | null>;
+  /** Like `permission`, but null only means "this login has no access" (a 404); any other failure throws. */
+  permissionStrict(login: string): Promise<string | null>;
   /** Posts an issue comment on the pull request; resolves to its id. */
   postComment(pr: number, body: string): Promise<number>;
   issueComments(pr: number): Promise<IssueComment[]>;
@@ -341,6 +350,24 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     }
   }
 
+  /**
+   * The role of a login, null when the login has no access (REST 404 or a login that is not a plain login). Any other
+   * failure throws, so the caller can tell "no access" from "the lookup failed". gh api writes the error body to stdout
+   * (stderr is dropped by the runner), so 404 is read from its JSON status.
+   */
+  async permissionStrict(login: string): Promise<string | null> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) return null;
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/collaborators/${login}/permission`]);
+    if (exitCode !== 0) {
+      if (isNotFound(stdout)) return null;
+      throw new Error('the permission lookup failed');
+    }
+    let o: { permission?: unknown; role_name?: unknown } | null;
+    try { o = JSON.parse(stdout) as typeof o; } catch { throw new Error('the permission lookup gave an unreadable answer'); }
+    const role = typeof o?.role_name === 'string' && o.role_name !== '' ? o.role_name : o?.permission;
+    return typeof role === 'string' ? role.toLowerCase() : null;
+  }
+
   private async restReviews(pr: number): Promise<RestReview[]> {
     const out = await this.gh(['api', `repos/${this.repo}/pulls/${pr}/reviews`, '--paginate', '--slurp']);
     return (JSON.parse(out) as unknown[]).flat() as RestReview[];
@@ -410,12 +437,13 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
   async listReviewComments(pr: number): Promise<ReviewComment[]> {
     const out = await this.gh(['api', `repos/${this.repo}/pulls/${pr}/comments`, '--paginate', '--slurp']);
     const raw = (JSON.parse(out) as unknown[]).flat() as Array<{
-      id?: unknown; pull_request_review_id?: unknown; in_reply_to_id?: unknown; user?: { login?: string } | null; created_at?: unknown; body?: unknown; path?: unknown; line?: unknown;
+      id?: unknown; pull_request_review_id?: unknown; in_reply_to_id?: unknown; user?: { login?: string } | null; created_at?: unknown; updated_at?: unknown; body?: unknown; path?: unknown; line?: unknown;
     }>;
     const out2: ReviewComment[] = [];
     for (const c of raw) {
       if (typeof c.id !== 'number' || typeof c.created_at !== 'string' || typeof c.body !== 'string') continue;
       const v: ReviewComment = { id: c.id, login: c.user?.login ?? '', at: c.created_at, body: c.body, path: typeof c.path === 'string' ? c.path : '' };
+      if (typeof c.updated_at === 'string') v.updatedAt = c.updated_at;
       if (typeof c.pull_request_review_id === 'number') v.reviewId = c.pull_request_review_id;
       if (typeof c.in_reply_to_id === 'number') v.inReplyTo = c.in_reply_to_id;
       if (typeof c.line === 'number') v.line = c.line;
@@ -664,13 +692,51 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
    */
   async issueComments(pr: number): Promise<IssueComment[]> {
     const out = await this.gh(['api', `repos/${this.repo}/issues/${pr}/comments`, '--paginate', '--slurp']);
-    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ id?: unknown; body?: string; user?: { login?: string; type?: unknown } | null; created_at?: string; author_association?: unknown }>;
+    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ id?: unknown; body?: string; user?: { login?: string; type?: unknown } | null; created_at?: string; author_association?: unknown; updated_at?: unknown; html_url?: unknown }>;
     return raw
       .filter((c) => typeof c.body === 'string' && typeof c.created_at === 'string' && !Number.isNaN(Date.parse(c.created_at)))
       .map((c) => ({
         ...(typeof c.id === 'number' ? { id: c.id } : {}), login: c.user?.login ?? '', at: c.created_at as string, body: c.body as string,
         ...(typeof c.author_association === 'string' ? { association: c.author_association } : {}), ...(c.user?.type === 'Bot' ? { bot: true } : {}),
+        ...(typeof c.updated_at === 'string' ? { updatedAt: c.updated_at } : {}), ...(typeof c.html_url === 'string' ? { url: c.html_url } : {}),
       }));
+  }
+
+  /**
+   * Workflow runs whose head commit is `sha`, every page (client CI, Task 17). Throws on an API error, on a body that is
+   * not the documented shape, and when fewer runs came than `total_count` says (a cut list is never an answer).
+   */
+  async workflowRuns(sha: string): Promise<RunInfo[]> {
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) throw new Error('workflowRuns: not a full commit sha');
+    const pages = pagesOf(await this.gh(['api', `repos/${this.repo}/actions/runs?head_sha=${sha}&per_page=100`, '--paginate', '--slurp']), 'workflow_runs');
+    const raw = pages.items as Array<{ id?: unknown; path?: unknown; event?: unknown; status?: unknown; conclusion?: unknown; head_repository?: { full_name?: unknown } | null; html_url?: unknown }>;
+    return raw.map((r) => {
+      if (typeof r.id !== 'number' || typeof r.path !== 'string' || typeof r.event !== 'string' || typeof r.status !== 'string') throw new Error('workflowRuns: a run has an unexpected shape');
+      return { id: r.id, workflowPath: r.path, event: r.event, status: r.status, conclusion: typeof r.conclusion === 'string' ? r.conclusion : null, headRepo: typeof r.head_repository?.full_name === 'string' ? r.head_repository.full_name : '', url: typeof r.html_url === 'string' ? r.html_url : null };
+    });
+  }
+
+  /** The latest attempt's jobs of a workflow run, every page; the same rules as workflowRuns. */
+  async runJobs(runId: number): Promise<JobInfo[]> {
+    if (!Number.isSafeInteger(runId) || runId <= 0) throw new Error('runJobs: bad run id');
+    const pages = pagesOf(await this.gh(['api', `repos/${this.repo}/actions/runs/${runId}/jobs?per_page=100`, '--paginate', '--slurp']), 'jobs');
+    const raw = pages.items as Array<{ id?: unknown; name?: unknown; status?: unknown; conclusion?: unknown; html_url?: unknown; started_at?: unknown }>;
+    return raw.map((j) => {
+      if (typeof j.id !== 'number' || typeof j.name !== 'string' || typeof j.status !== 'string') throw new Error('runJobs: a job has an unexpected shape');
+      return { id: j.id, name: j.name, status: j.status, conclusion: typeof j.conclusion === 'string' ? j.conclusion : null, url: typeof j.html_url === 'string' ? j.html_url : null, startedAt: typeof j.started_at === 'string' ? j.started_at : null };
+    });
+  }
+
+  /** A check run's title and summary, and every page of its annotations (the client-CI read). Throws on an API error. */
+  async checkOutput(checkRunId: number): Promise<CheckOutput> {
+    if (!Number.isSafeInteger(checkRunId) || checkRunId <= 0) throw new Error('annotations: bad check run id');
+    const run = JSON.parse(await this.gh(['api', `repos/${this.repo}/check-runs/${checkRunId}`])) as { output?: { title?: unknown; summary?: unknown } | null } | null;
+    const list = (JSON.parse(await this.gh(['api', `repos/${this.repo}/check-runs/${checkRunId}/annotations?per_page=100`, '--paginate', '--slurp'])) as unknown[]).flat() as Array<{ path?: unknown; start_line?: unknown; message?: unknown } | null>;
+    return {
+      title: typeof run?.output?.title === 'string' ? run.output.title : '',
+      summary: typeof run?.output?.summary === 'string' ? run.output.summary : '',
+      annotations: list.map((a) => ({ path: typeof a?.path === 'string' ? a.path : '', line: typeof a?.start_line === 'number' ? a.start_line : 1, message: typeof a?.message === 'string' ? a.message : '' })),
+    };
   }
 
   async revocations(pr: number): Promise<string[]> {
@@ -693,6 +759,25 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
       (r) => r?.type === 'required_reviewers' && Array.isArray(r.reviewers) && r.reviewers.length > 0,
     );
   }
+}
+
+/**
+ * The items of a `gh api --paginate --slurp` answer of the shape `{ total_count, <key>: [...] }` per page. Throws when a
+ * page is not that shape or when fewer items came than `total_count` says.
+ */
+function pagesOf(out: string, key: string): { items: unknown[] } {
+  const pages = JSON.parse(out) as unknown;
+  if (!Array.isArray(pages) || pages.length === 0) throw new Error(`unexpected answer: no pages of ${key}`);
+  const items: unknown[] = [];
+  let total = 0;
+  for (const p of pages as Array<Record<string, unknown> | null>) {
+    const list = p?.[key];
+    if (!Array.isArray(list) || typeof p?.['total_count'] !== 'number') throw new Error(`unexpected answer: a page has no ${key} list or total_count`);
+    items.push(...list);
+    total = Math.max(total, p['total_count']);
+  }
+  if (items.length < total) throw new Error(`the list of ${key} is cut: ${items.length} of ${total} came`);
+  return { items };
 }
 
 /** A REST issue event (`/issues/{n}/events`), the fields label events use. */
@@ -843,4 +928,11 @@ export function reviewApproved(reviews: Review[], reviewers: string[], currentCo
   }
   const states = [...last.values()];
   return states.includes('APPROVED') && !states.includes('CHANGES_REQUESTED');
+}
+
+/** A REST updated_at that equals created_at: the comment was never edited (issue comments, spec B4). */
+export function unedited(c: { at: string; updatedAt?: string }): boolean {
+  if (c.updatedAt === undefined) return false;
+  const a = Date.parse(c.at);
+  return !Number.isNaN(a) && Date.parse(c.updatedAt) === a;
 }

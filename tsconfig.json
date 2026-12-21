@@ -12,5 +12,6 @@
     "jsx": "react-jsx",
     "jsxImportSource": "preact"
   },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  "exclude": ["test/bench/review/set"]
 }

@@ -18,6 +18,31 @@ function fake(stdout: string, exitCode = 0) {
 const ev = (action: 'labeled' | 'unlabeled', label: string, actor: string): LabelEvent => ({ label, actor, action });
 
 describe('GhCliClient', () => {
+  it('issueComments gives the update time and the link of each comment', async () => {
+    const page = [
+      { id: 5, body: '/dismiss h1 x', user: { login: 'alice', type: 'User' }, created_at: '2026-12-20T10:00:00Z', updated_at: '2026-12-20T10:00:00Z', html_url: 'https://github.com/o/r/pull/7#issuecomment-5' },
+      { id: 6, body: 'old api', user: { login: 'bob' }, created_at: '2026-12-20T10:01:00Z' },
+    ];
+    const { run } = fake(JSON.stringify([page]));
+    expect(await new GhCliClient(run, 'o/r').issueComments(7)).toEqual([
+      { id: 5, login: 'alice', at: '2026-12-20T10:00:00Z', body: '/dismiss h1 x', updatedAt: '2026-12-20T10:00:00Z', url: 'https://github.com/o/r/pull/7#issuecomment-5' },
+      { id: 6, login: 'bob', at: '2026-12-20T10:01:00Z', body: 'old api' },
+    ]);
+  });
+
+  it('listReviewComments gives the update time; a comment without one has no updatedAt key', async () => {
+    const page = [
+      { id: 1, pull_request_review_id: 9, user: { login: 'a' }, created_at: '2026-12-20T10:00:00Z', updated_at: '2026-12-20T10:00:00Z', body: 'x', path: 'p', line: 3 },
+      { id: 2, in_reply_to_id: 1, user: { login: 'b' }, created_at: '2026-12-20T10:01:00Z', body: 'y', path: 'p' },
+      { id: 3, in_reply_to_id: 1, user: { login: 'c' }, created_at: '2026-12-20T10:02:00Z', updated_at: 5, body: 'z', path: 'p' },
+    ];
+    const { run } = fake(JSON.stringify([page]));
+    const out = await new GhCliClient(run, 'o/r').listReviewComments(7);
+    expect(out[0]).toEqual({ id: 1, reviewId: 9, login: 'a', at: '2026-12-20T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z', body: 'x', path: 'p', line: 3 });
+    expect('updatedAt' in out[1]!).toBe(false);
+    expect('updatedAt' in out[2]!).toBe(false);
+  });
+
   it('labelEvents parses actor and action from paginated gh api output', async () => {
     const pages = [
       [

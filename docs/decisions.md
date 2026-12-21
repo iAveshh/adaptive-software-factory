@@ -118,3 +118,101 @@ Decided by the agent while the owner was away (owner: "finish whatever is pendin
 - Every event of a change queues under its change id. A small `gate` job finds the id, and the `run` and `deploy` jobs share the group `factory/<id>` with `queue: max`. Before, a comment run was keyed on the pull request number and could run beside a push run of the same change: each took the other's commits for tampering and rewound them (trial PR 57). Alternatives: keying everything on the pull request number (the run started by the ticket label has none yet), or waiting inside the job (two runs can both see a free slot). Cost if wrong: a few seconds and one small job more per event; a GitHub Enterprise Server without `queue: max` refuses the workflow.
 - CI records `pre-deploy` in the verify stage, as local runs do. Before, the deploy job's agent recorded it, so evidence was pushed between a reviewer's approval and the deploy; with "dismiss stale approvals" on, GitHub then dropped the approval and the deploy refused (trial PR 60). The deploy job's agent stays as the fallback when the record is missing. Cost if wrong: one more checkpoint for a change that is never deployed.
 - Known limit: the deploy writes `deploy.json` to the branch, so with "dismiss stale approvals" on, the merge needs one more approval after the deploy.
+
+## 2026-12-19: who may start a run (Q4)
+
+Asked by the owner (the quality must-haves plan, Task 1).
+
+- Only a person with write, maintain or admin access starts a run with the `factory` label. Before, anyone who could label an issue (the triage role) could start the agent, which costs money and runs repository code. The check runs in `resolve`, first for an `issues` event, through the trusted CLI (`ticket starter`) with the same rule as approval labels. A failed lookup or a failed CLI stops the run with one comment (fail closed). Alternatives: a check in the `gate` job (it has no CLI and runs on every event), or `author_association` from the event (MEMBER is not write access). Cost if wrong: a person with write access whose lookup fails must add the label again.
+- Known limits: the `gate` job queues the event before the check, so such a label still takes a place in the change's queue; a custom organisation role based on write is refused, as for approvals.
+
+## 2026-12-19: the AI reviewer is on by default where the harness can run it
+
+Decided by the owner ("ai reviewer will be on"). Replaces "off by default" of the AI reviewer design (2026-12-16).
+
+- When `factory.yaml` does not set `aiReview.enabled`, the reviewer is on if every harness it would run on can run it, else off. Those harnesses are the CI agent's and every local harness (`reviewerHarnesses` in `src/config/schema.ts`); the ones that can run it are `REVIEWER_HARNESSES` (Claude Code only). So Claude Code alone: on. Copilot as the CI agent or as a local harness: off. No harness at all: off. An explicit `true` or `false` always wins; an explicit `true` with Copilot is still refused by `validate-config`.
+- The value is worked out when the config is parsed, so every reader of the same factory version (CI render, CLI, local runs, installer, status app) sees the same value. Across versions it can differ: each copy of the schema has its own default. A new status app reading a Claude Code repository that has not re-installed (no `aiReview` key) shows the reviewer as on while that repository's workflow runs without it; an old status app against a new install shows it as off. The status card is right once the repository has re-installed and the status app is the same version. Setting `aiReview.enabled` explicitly removes the doubt.
+- The installer writes the value into a new `factory.yaml` with a comment (`true` for Claude Code, `false` for Copilot).
+- No switch per tier.
+- Cost if wrong: an existing Claude Code install without the key gets the reviewer on its next install: more agent runs (cost) per change, a `workflow_dispatch` trigger and the restart job. Set `aiReview.enabled: false` to keep it off.
+- Changes in flight when updating a Claude Code install without the key: the commands fingerprint changes with no edit to `factory.yaml`, so a run of the old workflow with the new CLI stops at the commands check (fails closed). With the new workflow, a change that is verified but not yet deployed gets `ai-review` next, and a high-tier review approval or a `factory:deploy-approved` label given before then counts only after the green AI review record, so people may need to approve again. Before updating: let runs finish, approve or cancel waiting deploys, then re-install; set `aiReview.enabled: false` first to keep the reviewer off.
+- Not yet seen on real GitHub with the new default.
+
+## 2026-12-20: a person's `/dismiss` of an AI reviewer finding
+
+An Opus agent decided these points on 2026-12-20, because the owner asked for that where they left no comment. The full list of nine decisions is at the top of `docs/superpowers/specs/2026-12-20-ai-reviewer-dismiss-design.md`.
+
+- A dismissal survives code changes. Cost if wrong: a later real problem at the same place needs the reviewer to raise a new finding.
+- With a CI agent a `/dismiss` run only reads and records dismissals and never starts an agent stage; in local mode it goes through the loop. Cost if wrong: a dismissal that turns the review green does not move the change on by itself; a person comments `/factory`, and until then nothing new says what the change waits for.
+- A dismissal cannot be taken back (no `/undismiss`). Cost if wrong: `/factory fix` is the way to have the problem looked at again.
+
+## 2026-12-20: AI reviewer round 2 (lows, a reviewer model per level, the second look)
+
+Design `docs/superpowers/specs/2026-12-20-ai-reviewer-round2-design.md`, plan `docs/superpowers/plans/2026-12-20-ai-reviewer-round2.md`. Built, tested offline only, not run on real GitHub.
+
+Owner decisions on 2026-12-20:
+
+- Lows: "sure middle it is." A low the builder replied to is closed by the reply; the reviewer cannot keep it open. Cost if wrong: a thin reason can close a nit; a real defect has to be raised as a new medium or high.
+- Reviewer model: "there should be an option to choose the reviewer model for each review type - low effort review, medium/balanced effort review and max effort review". Done as `aiReview.level` and `aiReview.levels.<level>.model`. Cost if wrong: none while unset.
+- Second look: "add an option in the factory settings, defaults to off". Done as `aiReview.secondLook`. Cost if wrong: when it is on, one more agent run in each round that has a new high or medium finding.
+- Owner rule for all threads: plan with Fable 5.2, build with Sonnet, review and validate with Opus.
+
+An Opus validator decided the 14 points the owner's words do not settle, because the owner asked for that where they left no comment (the table is in the round 2 design, "Decisions (Opus validator, 2026-12-20)"). Twelve keep the planner's default; two changed (2 and 5).
+
+1. A low closes at the next `review answers`, not at the next reviewer round. A reply-only fix then needs no reviewer round.
+2. Changed: no matching of a new low to a replied one. A new low is open, whatever its file and title. Cost if wrong: the same nit under a new id needs a new reply; the five-round backstop limits a loop.
+3. The reviewer may escalate a replied low only as a new medium or high with a new id, never by reopening the old id.
+4. `closedBy` stays `'reply'`.
+5. Changed: choosing the level by risk tier (`levelByTier`) is dropped. `aiReview.level` alone. It waits for the owner's word.
+6. Model only, no effort value (an effort value needs `src/harness/*`).
+7. `low` does nothing beyond its model: one pass, as `balanced`.
+8. The level line in the review is shown only when a level setting is used.
+9. The second look uses the review's level for its model; `secondLook.level` overrides.
+10. A finding with a `criterion` is not a candidate for the second look.
+11. The reviewer may reopen a not-confirmed finding once, with the same id.
+12. The second look's output file is `factory-work/review/data/second-look.json`, inside the reviewer's existing write paths.
+13. The second look's limits: 20 candidates, 600 seconds, 60 turns, 5 USD. Guesses until a first real run.
+14. The app is stopped before the second look.
+
+Also taken from the validator: the second look's cost is recorded after the tamper check; a factory-computed finding is never closed by a reply; `level` and `model` are in the record only when a level setting is used; only the `{ "verdicts": [...] }` shape is read; the reviewer-on workflow is pinned in its own commit before round 2.
+
+## 2026-12-21: AI reviewer round 3 (factory findings, `/decide` only, level by tier, a known-bug set)
+
+Design `docs/superpowers/specs/2026-12-21-ai-reviewer-round3-design.md`, plan `docs/superpowers/plans/2026-12-21-ai-reviewer-round3.md`. Built, tested offline only. Nothing of it has run on real GitHub or with a paid agent, except the free comment-time check (`docs/status.md`). The owner said "go ahead" on 2026-12-21 to the four items below. The builder disputing a high or medium still waits (decided 2026-12-21): it waits for the known-bug figures.
+
+- **A. The four factory findings (SC1).** `e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed` and `reviewer-changed-files` are opened and closed by trusted code alone, from the facts of the round. Cost if wrong: a round that wrongly says the app did not start, or that files changed, is not green until a person runs the reviewer again. Whether the app started is taken from the trusted command's own output, not from a file the change's code can delete.
+- **B. Only `/decide` answers a decision; an edited comment is refused.** A plain reply no longer answers a decision: write `/decide`, and do not edit the comment; write a new one. An edited `/decide`, `/factory revise` or `/factory fix` is refused. Cost if wrong: a person who answers with a plain reply gets a short note and must write the answer again. A person who edits a typo must write it again.
+- **C. `aiReview.levelByTier`.** The review level follows the risk tier (the owner's earlier ask, dropped from round 2 only because it was not yet asked for). Cost if wrong: a risky change in a path the rules call low gets the low level. Setting or removing it needs a fresh install.
+- **D. A known-bug set for the reviewer.** Built and tested with a fake reviewer. Running it with a real model is a separate step.
+
+**Owner decision of 2026-12-21 on cost.** The owner said: "dont worry about cost, use claude API as well as licence.. both should be tested and work properly e2e". This lifts the 40 USD cap on trial API spend (handoff, section 8) for the AI reviewer's first real runs and the passes of the known-bug set. An explicit ceiling (`REVIEW_BENCH_CEILING_USD`) is still required for every pass, and the expected cost is still said before a run. Both ways of paying are to be tested end to end: the API key (`ANTHROPIC_API_KEY`, as in CI) and the licence (`CLAUDE_CODE_OAUTH_TOKEN`, as in a local run). Cost if wrong: money spent, up to the ceiling of a pass.
+
+**An Opus validator decided the 25 points** the owner's words do not settle (the table is at the end of the design, "Decided (Opus, 2026-12-21)"). One line each:
+
+1. A call of `review record` without the facts opens and closes nothing, and a file with one of the four ids stops it.
+2. Only `reviewer-changed-files` is reviewer-owed.
+3. The start finding's id and body come from the trusted step; the title, severity and file are fixed in code.
+4. A local round carries its facts in a `factory` object of `review-findings.json`; a file without it is refused.
+5. The fingerprint gets no new part for A (the install writes the CLI and the workflow together).
+6. The id may be left out in a thread reply; the thread's own id is dropped; another decision's id is refused with a pointer.
+7. `/decide <id> <answer>` as an issue comment works for a decision posted in a thread too.
+8. Notes for refused comments, with the access lookup read strictly and the read stopping at a failed lookup; the "unknown decision" note only for comments after the latest record; a comment with a factory marker is never an answer.
+9. A recorded answer is replaced only by a later one.
+10. An edited `/factory revise` or `/factory fix` is refused once; nothing else is checked.
+11. Edited review replies: REST `updated_at`, after a free check on the trial repository. The check found that a reply sent through a pending review gets `updated_at` equal to the review's `submitted_at`, so that counts as unedited too.
+12. A comment with no `updated_at` counts as edited.
+13. An empty `levelByTier: {}` counts as set.
+14. The tier is not recorded and not shown.
+15. The second look's level is `secondLook.level`, else the level of the change.
+16. A local run uses the tier it computes; CI records its own.
+17. The known-bug set lives in this repository, `test/bench/review/set/`, synthetic.
+18. A case runs the reviewer step built from the trusted functions, with no GitHub.
+19. Matching by file, line region and keywords; no LLM judge; near misses are listed.
+20. The key is hidden by a `PATH` with no entry inside the checkout, a neutral temp folder and neutral commit messages; the same-user limit is accepted.
+21. A paid pass may run on any machine with `REVIEW_BENCH_PAID=1`; a cloud container is preferred to the owner's laptop.
+22. The runner gives each case the trusted test results (changed from the first draft).
+23. Money per run: the shared wrapper's 1 USD share; look again after the pilot.
+24. Counts only, no percent sign; both numbers in the JSON.
+25. The cases are tier `low` with no app.
+
+Round 2's decision 5 (level by tier dropped) is replaced by C above.

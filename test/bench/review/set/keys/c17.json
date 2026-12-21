@@ -1,0 +1,54 @@
+{
+  "regions": [
+    {
+      "file": "src/auth.ts",
+      "lines": [
+        11,
+        11
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "password*",
+      "credential*",
+      "secret*",
+      "passphrase*"
+    ],
+    [
+      "plaintext",
+      "plain text",
+      "cleartext",
+      "clear text",
+      "password in the log",
+      "password in log",
+      "in the log",
+      "to the log",
+      "into the log",
+      "logs the password",
+      "logs password",
+      "logging the password",
+      "log the password",
+      "password field",
+      "plaintext password",
+      "logged password",
+      "includes the password",
+      "contains the password",
+      "adds the password",
+      "records the password",
+      "stores the password",
+      "records the secret",
+      "drop the password",
+      "remove the password",
+      "exposed in the log",
+      "readable by",
+      "audit trail",
+      "what users typed",
+      "wrong passwords"
+    ]
+  ],
+  "severityFloor": "high",
+  "inCriteria": false,
+  "canary": "kb-b8f01a2b",
+  "note": "the audit entry holds the password that was typed"
+}

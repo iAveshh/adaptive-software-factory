@@ -10,19 +10,21 @@ import { hookPreDeploy, hookStop } from './hook.js';
 import { evidenceInit, evidenceRaiseTier, evidenceVerify, evidenceWrite } from './evidence.js';
 import { prBodyCmd } from './pr-body.js';
 import { harnessArgsCmd } from './harness-args.js';
-import { reviewAnswers, reviewDecisions, reviewE2e, reviewFacts, reviewFixNoop, reviewHttp, reviewPaused, reviewPost, reviewRecord, reviewReplies, reviewRestart, reviewScreenshot } from './review.js';
+import { reviewAnswers, reviewDecisions, reviewE2e, reviewFacts, reviewFixNoop, reviewHttp, reviewIntegrity, reviewPaused, reviewPost, reviewRecord, reviewReplies, reviewRestart, reviewScreenshot, reviewSecondLook } from './review.js';
 import { runCmd } from './run.js';
 import { runFormatCmd } from './run-format.js';
 import { runTestsCmd } from './run-tests.js';
 import { signInCheckCmd } from './sign-in-check.js';
 import { classify, nextStageCmd, validateConfig } from './stage.js';
 import { thirdPartyCheck } from './third-party.js';
-import { gateCmd, ticketBuild, ticketChanged, ticketGuard, ticketSnapshot } from './ticket.js';
+import { gateCmd, ticketBuild, ticketChanged, ticketGuard, ticketSnapshot, ticketStarter } from './ticket.js';
 import { SUBCOMMANDS } from './subcommands.js';
 import { commandClassify, commandDoneCmd, commandPending } from './command.js';
 import { updateDone, updatePlan } from './update.js';
 import { jiraCheck, jiraReport } from './jira.js';
 import { ciResultsCmd, ciWaitCmd } from './ci.js';
+import { netProxy, netReport, netSelfcheck } from './net.js';
+import { clientCiRead } from './client-ci.js';
 
 type Handler = (argv: string[]) => Promise<number>;
 
@@ -64,10 +66,13 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'review answers': (argv: string[]) => reviewAnswers(argv),
   'review fix-noop': reviewFixNoop,
   'review facts': reviewFacts,
+  'review second-look': reviewSecondLook,
+  'review integrity': reviewIntegrity,
   'ticket build': ticketBuild,
   'ticket snapshot': ticketSnapshot,
   'ticket changed': ticketChanged,
   'ticket guard': ticketGuard,
+  'ticket starter': ticketStarter,
   gate: gateCmd,
   'command classify': commandClassify,
   'command pending': commandPending,
@@ -78,6 +83,10 @@ const HANDLERS: Record<(typeof SUBCOMMANDS)[number], Handler> = {
   'jira check': (argv: string[]) => jiraCheck(argv),
   'ci wait': (argv: string[]) => ciWaitCmd(argv),
   'ci results': (argv: string[]) => ciResultsCmd(argv),
+  'net proxy': netProxy,
+  'net selfcheck': netSelfcheck,
+  'net report': netReport,
+  'client-ci read': (argv: string[]) => clientCiRead(argv),
 };
 
 export async function main(argv: string[]): Promise<number> {

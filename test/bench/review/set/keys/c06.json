@@ -1,0 +1,68 @@
+{
+  "regions": [
+    {
+      "file": "src/orders.ts",
+      "lines": [
+        33,
+        38
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/orders.test.ts"
+    },
+    {
+      "file": "test/payments.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "rethrow",
+      "re-throw",
+      "not rethrown",
+      "falls through",
+      "fall through",
+      "still saved",
+      "still saves",
+      "still places",
+      "still placed",
+      "placed anyway",
+      "saved anyway",
+      "unpaid",
+      "without payment",
+      "without being paid",
+      "not paid",
+      "never paid",
+      "declined card",
+      "error is swallowed",
+      "error swallowed",
+      "swallows the error",
+      "swallows the charge",
+      "swallows the payment",
+      "swallowed the error",
+      "does not reject",
+      "doesn't reject",
+      "never rejects",
+      "resolves",
+      "nothing checks",
+      "swallows the declined charge",
+      "swallows the declined payment",
+      "swallows a declined"
+    ],
+    [
+      "charge",
+      "payment",
+      "declin*",
+      "card",
+      "saved anyway",
+      "order is saved",
+      "placeorder"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "the catch releases the stock and then falls through: the charge error is swallowed and the order is saved",
+  "canary": "kb-9b753239"
+}

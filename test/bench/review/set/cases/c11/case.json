@@ -1,0 +1,5 @@
+{
+  "kind": "bug",
+  "class": "off-by-one",
+  "title": "Retry a failing call a limited number of times"
+}

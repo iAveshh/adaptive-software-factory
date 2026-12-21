@@ -750,6 +750,7 @@ describe('AI review on the cards', () => {
     expect(strip().map((e) => e.dataset['decision'])).toEqual(['33']);
     expect(strip()[0]?.textContent).toContain('Decision needed on #33');
     expect(strip()[0]?.textContent).toContain('asked of @me');
+    expect(strip()[0]?.textContent).toContain('answer with /decide');
     await vi.advanceTimersByTimeAsync(5000);
     expect(strip()[0]?.textContent).toContain('Expiry limit: spec says 30 days, config allows 90');
     expect(q('.kpi').map((e) => e.dataset['tile'])).toEqual(['merged', 'lead', 'waiting', 'clean', 'spend', 'rounds']);
@@ -814,6 +815,17 @@ describe('AI review on the cards', () => {
     await start(changeScreen(aiChange(33)));
     expect(q('[data-ai-review]')[0]?.textContent).toContain('round 2');
     expect(q('[data-ai-review]')[0]?.textContent).not.toContain('running');
+  });
+
+  it('the review card shows the review level and a not-confirmed finding; with no level it shows neither word', async () => {
+    const withLevel = aiChange(33, { review: review(33, { level: 'max', items: [{ key: 'x1', severity: 'high', file: 'a.ts', state: 'not-confirmed', round: 2 }] }) });
+    await start(changeScreen(withLevel), [quiet({ cursor: 3, changed: [withLevel], reviewText: { 33: reviewText() } })]);
+    expect(q('[data-comments] [data-level]')[0]?.textContent).toBe(' · level max');
+    expect(q('[data-comments] [data-item="x1"] .state')[0]?.textContent).toBe('not confirmed');
+    unmount?.();
+    await start(changeScreen(aiChange(33)), [quiet({ cursor: 3, changed: [aiChange(33)], reviewText: { 33: reviewText() } })]);
+    expect(q('[data-comments] [data-level]')).toHaveLength(0);
+    expect(q('[data-comments]')[0]?.textContent).not.toContain('level');
   });
 
   it('toastsFrom: a review round, waiting on your decision, decided, AI approved', () => {

@@ -4,21 +4,31 @@ import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
 import { readSpecText, reviewFactsText } from '../review/prompt-facts.js';
+import { depthOf, levelModel, levelsInUse, reviewLevel, secondLookLevel, type ReviewLevel } from '../review/level.js';
+import { ciReviewerHarness, modelId, type FactoryConfig } from '../config/schema.js';
+import { countsText, integrityCounts, parseCounts, testIntegrity } from '../evidence/test-integrity.js';
+import { readPatch } from './pr-body.js';
 import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
 import { forwardedEnv, minimalEnv } from './run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { z } from 'zod';
-import { clean, fingerprint, hunksFromDiff, validateFindings, type Finding } from '../review/findings.js';
+import { applyDroppedFinding, clean, fingerprint, hunksFromDiff, validateFindings, type Finding } from '../review/findings.js';
+import { applySecondLook, type SecondLookSummary, candidatesFromRaw, parseSecondLook, secondLookCandidates, secondLookInput } from '../review/second-look.js';
+import { applyFactoryFindings, FACTORY_STATE_IDS, localFacts, startFindingFrom, type FactoryFacts } from '../review/factory-findings.js';
+import { applyCriteriaFindings, parseCriteria } from '../review/criteria.js';
+import { criteriaCount } from '../evidence/document.js';
 import {
-  answeredIds, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
+  answeredIds, closeRepliedLows, DECISIONS_RECORD, nextRecord, POSTED_RECORD, readDecisions, readPosted, readReplies, readReviewRecord, REPLIES_RECORD, REVIEW_RECORD,
   roundFindings, type Decisions, type PostedIds, type Replies, type ReviewRecord,
 } from '../review/records.js';
-import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, UsageError } from './context.js';
+import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, tierFlag, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
-import { PostedLog, postPaused, postReview, readDecisionAnswers } from '../review/post.js';
+import { nextReadTo, PostedLog, postDecideNotes, postPaused, postReview, readDecide, readDecisionAnswers } from '../review/post.js';
+import { dismissReply, readDismissals } from '../review/dismiss.js';
+import { TRUSTED_FINDING_IDS } from '../review/prompt-facts.js';
 import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
 import { STAGES, type Stage } from '../gates/gates.js';
 import { spawnRunner } from './runner.js';
@@ -91,6 +101,77 @@ function byId(rec: ReviewRecord, severity: Finding['severity']): Map<string, Fin
   return new Map([...rec.findings, ...rec.bodyOnly].filter((f) => f.severity === severity).map((f) => [f.id, f]));
 }
 
+/** True when a member ran the round locally (or CI has no agent to name a model). */
+function localRound(cfg: FactoryConfig): boolean {
+  return process.env['FACTORY_LOCAL'] === '1' || ciReviewerHarness(cfg) === undefined || (cfg.agents ?? []).length === 0;
+}
+
+/**
+ * The model recorded for a round, only used with a level setting: CI's round has the level's model, else the agent entry's;
+ * a round a member ran locally has the model of meta.json's localRun, when it is a model id.
+ */
+export function recordedModel(cfg: FactoryConfig, level: ReviewLevel, root: string): string | undefined {
+  const local = localRound(cfg);
+  if (!local) return levelModel(cfg.aiReview, level) ?? cfg.agents?.[0]?.model;
+  try {
+    const meta = JSON.parse(readFileSync(join(root, 'meta.json'), 'utf8')) as { localRun?: { model?: unknown } };
+    const m = meta.localRun?.model;
+    return typeof m === 'string' && modelId.safeParse(m).success ? m : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The reviewer's findings file, as `review record` and `review second-look` read it: parsed, and refused when it holds no list. */
+function readFindingsFile(path: string, folder: EvidenceFolder): unknown {
+  const raw = parseJson(readInput(path, folder), 'the findings file');
+  // An unreadable shape must never pass as "no findings" (that would be green).
+  if (!Array.isArray(raw) && !(isObject(raw) && Array.isArray(raw['findings']))) {
+    throw new Blocked('the findings file holds no findings list', ['the findings file holds no findings list']);
+  }
+  return raw;
+}
+
+/** The changed files, one per line, as `review record` reads them. */
+function readChangedFiles(path: string, folder: EvidenceFolder): string[] {
+  return readInput(path, folder).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '');
+}
+
+/**
+ * `factory review second-look --change id --findings f --diff f --changed-files f --out f`: writes the findings the
+ * second look is asked about (see candidatesFromRaw) to `--out` and prints how many. Prints 0 and writes nothing with
+ * `aiReview.secondLook.enabled` not true or with no candidate. Trusted, called by the workflow only.
+ *
+ * The workflow calls it inside the reviewer's bracket, before `records_restore`, so the previous record and the replies
+ * record it reads may be files the reviewer's run changed. That is harmless: its output only chooses what the second run
+ * is asked about, `review record` chooses the candidates again after the records were restored, and a changed record
+ * file makes the round the tamper finding.
+ */
+export async function reviewSecondLook(argv: string[]): Promise<number> {
+  const v = parse(argv, { ...COMMON_OPTS, findings: { type: 'string' }, diff: { type: 'string' }, 'changed-files': { type: 'string' }, out: { type: 'string' } });
+  const folder = folderFor(v);
+  const findingsPath = required(v, 'findings');
+  const diffPath = required(v, 'diff');
+  const changedPath = required(v, 'changed-files');
+  const outPath = required(v, 'out');
+  requireInitialised(folder);
+  if (config(v).aiReview.secondLook?.enabled !== true) {
+    process.stdout.write('0\n');
+    return 0;
+  }
+  const raw = readFindingsFile(findingsPath, folder);
+  const candidates = candidatesFromRaw(raw, {
+    changedFiles: readChangedFiles(changedPath, folder), diff: readInput(diffPath, folder), prev: latestRecord(folder),
+    replies: replies(folder), secrets: secretValuesFrom(),
+  });
+  if (candidates.length > 0) {
+    mkdirSync(resolve(outPath, '..'), { recursive: true });
+    writeFileSync(outPath, secondLookInput(candidates));
+  }
+  process.stdout.write(`${candidates.length}\n`);
+  return 0;
+}
+
 /**
  * `factory review record`: validates the reviewer's findings against the change (changed files, diff hunks), and writes
  * the next round of ai-review.json bound to the given CODE SIG, with green computed here.
@@ -98,8 +179,20 @@ function byId(rec: ReviewRecord, severity: Finding['severity']): Map<string, Fin
 export async function reviewRecord(argv: string[]): Promise<number> {
   const v = parse(argv, {
     ...COMMON_OPTS, findings: { type: 'string' }, e2e: { type: 'string' }, diff: { type: 'string' },
-    'changed-files': { type: 'string' }, code: { type: 'string' }, 'e2e-log': { type: 'string' },
+    'changed-files': { type: 'string' }, code: { type: 'string' }, 'e2e-log': { type: 'string' }, 'second-look': { type: 'string' },
+    tier: { type: 'string' }, 'reviewer-changed-files': { type: 'string' }, 'app-started': { type: 'string' }, 'start-findings': { type: 'string' }, 'local-facts': { type: 'boolean' },
   });
+  const yesNo = (name: string): boolean | undefined => {
+    const x = v[name];
+    if (x === undefined) return undefined;
+    if (x !== 'yes' && x !== 'no') throw new UsageError(`--${name} must be yes or no`);
+    return x === 'yes';
+  };
+  const changedFlag = yesNo('reviewer-changed-files');
+  const startedFlag = yesNo('app-started');
+  if ((changedFlag === undefined) !== (startedFlag === undefined)) throw new UsageError('--reviewer-changed-files and --app-started come together');
+  const localFlag = v['local-facts'] === true;
+  if (localFlag && changedFlag !== undefined) throw new UsageError('--local-facts cannot be used with --reviewer-changed-files or --app-started');
   const folder = folderFor(v);
   const codeSig = required(v, 'code');
   if (!/^[0-9a-f]{64}$/.test(codeSig)) throw new UsageError('--code must be a CODE SIG (64 lowercase hex characters)');
@@ -108,13 +201,12 @@ export async function reviewRecord(argv: string[]): Promise<number> {
   const diffPath = required(v, 'diff');
   const changedPath = required(v, 'changed-files');
   requireInitialised(folder);
-  const depth = config(v).aiReview.depth;
+  const cfgAll = config(v);
+  const tier = tierFlag(v['tier']);
+  const level = reviewLevel(cfgAll.aiReview, tier);
+  const depth = depthOf(level);
 
-  const raw = parseJson(readInput(findingsPath, folder), 'the findings file');
-  // An unreadable shape must never pass as "no findings" (that would be green).
-  if (!Array.isArray(raw) && !(isObject(raw) && Array.isArray(raw['findings']))) {
-    throw new Blocked('the findings file holds no findings list', ['the findings file holds no findings list']);
-  }
+  const rawFile = readFindingsFile(findingsPath, folder);
   const e2eRaw = parseJson(readInput(e2ePath, folder), 'the e2e file');
   const count = (k: string): number | undefined => {
     const n = isObject(e2eRaw) ? e2eRaw[k] : undefined;
@@ -136,25 +228,95 @@ export async function reviewRecord(argv: string[]): Promise<number> {
     }
   }
   const hunks = hunksFromDiff(readInput(diffPath, folder));
-  const changedFiles = readInput(changedPath, folder).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l !== '');
-
-  const prev = latestRecord(folder);
+  const changedFiles = readChangedFiles(changedPath, folder);
   const secrets = secretValuesFrom();
+
+  // The facts of the round (A2): from the flags (CI) or from the findings file's factory object (a local run). Without
+  // either, nothing is opened or closed.
+  let facts: FactoryFacts | null = null;
+  if (changedFlag !== undefined && startedFlag !== undefined) {
+    let startFinding: Finding | null = null;
+    if (!startedFlag) {
+      let startRaw: unknown;
+      const startPath = v['start-findings'];
+      if (typeof startPath === 'string') {
+        try {
+          startRaw = JSON.parse(readInput(startPath, folder)) as unknown;
+        } catch {
+          startRaw = undefined;
+        }
+      }
+      startFinding = startFindingFrom(startRaw, secrets);
+    }
+    facts = { reviewerChangedFiles: changedFlag, startFinding };
+  } else if (localFlag) {
+    facts = localFacts(rawFile, secrets);
+    if (facts === null) {
+      const msg = `review-findings.json carries no factory facts (it was written by an older factory): pull the default branch so .factory/ is current, then run the stage locally again: node .factory/factory.mjs run ${typeof v['change'] === 'string' ? v['change'] : '<id>'}`;
+      throw new Blocked(msg, [msg]);
+    }
+  }
+  // A round the reviewer changed files in: its findings, its criteria and the second look are not read.
+  const raw: unknown = facts?.reviewerChangedFiles === true ? [] : rawFile;
+
+  const latest = latestRecord(folder);
+  const prev = latest === null ? null : closeRepliedLows(latest, replies(folder), new Date().toISOString()).rec;
   const previous = prev === null ? [] : [...prev.findings, ...prev.bodyOnly];
   const aiCfg = config(v).aiReview;
-  const validated = applyNoE2eFinding(validateFindings(raw, {
+  const recordedAnswers = decisions(folder);
+  const v00 = validateFindings(raw, {
     changedFiles, hunks, secrets, previous,
     replies: new Set(Object.keys(replies(folder))),
-  }), { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
+    codeChanged: prev === null || prev.codeSig !== codeSig,
+  });
+  // The second look (off by default): trusted code picks the candidates again and reads only a verdict per candidate id.
+  // A missing or unreadable verdict file is a failed second look: every finding stands.
+  let secondLook: SecondLookSummary | undefined;
+  let v0 = v00;
+  if (aiCfg.secondLook?.enabled === true) {
+    const given = facts?.reviewerChangedFiles === true ? undefined : v['second-look'];
+    let verdicts: ReturnType<typeof parseSecondLook> = null;
+    if (typeof given === 'string') {
+      try {
+        verdicts = parseSecondLook(JSON.parse(readInput(given, folder)) as unknown, secrets);
+      } catch {
+        verdicts = null;
+      }
+    }
+    const applied = applySecondLook(v00, secondLookCandidates(v00, previous), verdicts);
+    v0 = applied.validated;
+    const model = applied.summary.state === 'skipped' || localRound(cfgAll) ? undefined : recordedModel(cfgAll, secondLookLevel(aiCfg, tier), folder.root);
+    secondLook = { ...applied.summary, ...(model !== undefined ? { model } : {}) };
+  }
+  // Only validateFindings' own drops count: an entry the reviewer copied forward with a factory-computed id is not one.
+  const dropped = v0.dropped;
+  if (v00.putAside !== undefined) process.stderr.write(`put aside (closed by a person or a reply, cannot be reopened): ${v00.putAside.join(', ')}\n`);
+  const stood = (v00.reserved ?? []).filter((id) => FACTORY_STATE_IDS.includes(id));
+  if (facts === null && stood.length > 0) {
+    const msg = `the findings file holds an id only the factory writes (${stood.join(', ')}) and review record got no facts: this workflow is older than the factory; install the factory again`;
+    throw new Blocked(msg, [msg]);
+  }
+  if (stood.length > 0) process.stderr.write(`put aside (ids only the factory writes): ${stood.join(', ')}\n`);
+  const v0f = facts === null ? v0 : applyFactoryFindings(v0, { previous, facts });
+  const v1 = applyNoE2eFinding(v0f, { use: aiCfg.e2e?.use ?? [], command: aiCfg.e2e?.command, ran, previous, secrets });
   const current = { changedFiles, hunks };
+  const spec = readSpecText(folder.root);
+  const r1 = roundFindings(prev, v1, current);
+  const checked = applyCriteriaFindings(v1, {
+    n: spec === undefined ? undefined : criteriaCount(spec), entries: parseCriteria(raw, secrets), previous, round: [...r1.findings, ...r1.bodyOnly],
+  });
+  const validated = applyDroppedFinding(checked.validated, { dropped, previous });
   const round = roundFindings(prev, validated, current);
   const rec = nextRecord(prev, {
-    codeSig, at: new Date().toISOString(), depth, validated, current, e2e: { passed, failed },
-    answered: answeredIds(decisions(folder), [...round.findings, ...round.bodyOnly]),
+    codeSig, at: new Date().toISOString(), depth,
+    ...(levelsInUse(cfgAll.aiReview) ? { level, model: recordedModel(cfgAll, level, folder.root) } : {}),
+    validated, current, e2e: { passed, failed },
+    answered: answeredIds(recordedAnswers, [...round.findings, ...round.bodyOnly]),
+    dropped, criteria: checked.criteria, secondLook,
   });
   writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secrets);
   const c = rec.history[rec.history.length - 1]!.counts;
-  process.stdout.write(`round ${rec.round}: ${rec.green ? 'green' : 'not green'} (open: ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision; ${validated.dropped} dropped)\n`);
+  process.stdout.write(`round ${rec.round}: ${rec.green ? 'green' : 'not green'} (open: ${c.high} high, ${c.medium} medium, ${c.low} low, ${c.decision} decision; ${dropped} dropped)\n`);
   return 0;
 }
 
@@ -171,7 +333,8 @@ export async function reviewReplies(argv: string[]): Promise<number> {
   if (rec === null) throw new Blocked(`no ${REVIEW_RECORD}: nothing to reply to`, [`no ${REVIEW_RECORD}: nothing to reply to`]);
   const input = parseJson(readInput(from, folder), 'the replies file');
   if (!isObject(input)) throw new Blocked('the replies file must map finding ids to reply text', ['the replies file must map finding ids to reply text']);
-  const lows = byId(rec, 'low');
+  // Only a low that is open in the latest record takes a reply: an older reply must not close it when it is reopened.
+  const lows = new Map([...byId(rec, 'low')].filter(([, f]) => f.status === 'open'));
   const secrets = secretValuesFrom();
   const at = new Date().toISOString();
   const out: Replies = replies(folder);
@@ -179,7 +342,7 @@ export async function reviewReplies(argv: string[]): Promise<number> {
   let ignored = 0;
   for (const [id, value] of Object.entries(input)) {
     const text = typeof value === 'string' ? value : isObject(value) && typeof value['text'] === 'string' ? value['text'] : undefined;
-    if (!FINDING_ID.test(id) || !lows.has(id) || text === undefined || text.trim() === '') {
+    if (!FINDING_ID.test(id) || !lows.has(id) || TRUSTED_FINDING_IDS.includes(id) || text === undefined || text.trim() === '') {
       ignored++;
       continue;
     }
@@ -205,6 +368,12 @@ function recordDecisions(folder: EvidenceFolder, rec: ReviewRecord, input: Recor
     const p = answerInput.safeParse(value);
     const d = open.get(id);
     if (!FINDING_ID.test(id) || d === undefined || !p.success || !LOGIN.test(p.data.login) || Number.isNaN(Date.parse(p.data.at))) {
+      ignored++;
+      continue;
+    }
+    const old = out[id];
+    // A recorded answer for the same decision is replaced only by a later one.
+    if (old !== undefined && old.fingerprint === fingerprint(d) && Date.parse(p.data.at) <= Date.parse(old.at)) {
       ignored++;
       continue;
     }
@@ -265,39 +434,106 @@ export async function reviewPost(argv: string[], gh?: ReviewClient): Promise<num
 
 /**
  * `factory review answers --change id --pr n [--repo o/r]`: reads the decision answers on the pull request (approvers
- * only, as `review post` does) and records them in ai-review-decisions.json; posts nothing. The run loop calls it at the
- * start of every iteration, so the facts and the reviewer see answers given since the last post. No record, or a
- * record without decisions: nothing is read. `gh` is for tests.
+ * only, as `review post` does) and records them in ai-review-decisions.json, then reads the `/dismiss` comments of
+ * people with write access (src/review/dismiss.ts), writes the changed ai-review.json and posts one answer per handled
+ * comment. The run loop calls it at the start of every iteration, so the facts and the reviewer see answers and
+ * dismissals given since the last post. No record: nothing is read. `gh` is for tests.
  */
 export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<number> {
   const v = parse(argv, { ...COMMON_OPTS, pr: { type: 'string' }, repo: { type: 'string' } });
   const folder = folderFor(v);
   const pr = parsePr(required(v, 'pr'));
   requireInitialised(folder);
-  const rec = latestRecord(folder);
-  if (rec === null || ![...rec.findings, ...rec.bodyOnly].some((f) => f.severity === 'decision')) {
+  const stored = latestRecord(folder);
+  if (stored === null) {
     process.stdout.write('no decisions to read\n');
     return 0;
   }
-  // A corrupt decisions or posted record stops here, before the pull request is read.
-  decisions(folder);
-  const answers = await readDecisionAnswers(gh ?? ghClient(v), pr, rec, posted(folder));
-  const kept = Object.keys(answers).length > 0 ? recordDecisions(folder, rec, answers).kept : 0;
-  process.stdout.write(`decisions: ${kept} answers read\n`);
+  const closedLows = closeRepliedLows(stored, replies(folder), new Date().toISOString());
+  let rec = closedLows.rec;
+  if (closedLows.closed.length > 0) {
+    writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secretValuesFrom());
+    process.stdout.write(`lows: ${closedLows.closed.length} closed by a builder reply\n`);
+  }
+  let client: ReviewClient | undefined = gh;
+  const api = (): ReviewClient => (client ??= ghClient(v));
+  if (![...rec.findings, ...rec.bodyOnly].some((f) => f.severity === 'decision')) {
+    process.stdout.write('no decisions to read\n');
+  } else {
+    // A corrupt decisions or posted record stops here, before the pull request is read.
+    decisions(folder);
+    const read = await readDecide(api(), pr, rec, posted(folder), decisions(folder));
+    // A cut read (a failed access lookup) records no answer; the recorded ones stay.
+    const kept = !read.cut && Object.keys(read.answers).length > 0 ? recordDecisions(folder, rec, read.answers).kept : 0;
+    let sent = 0;
+    const to = read.notes.length > 0 ? await postDecideNotes(api(), pr, read.notes, postedLog(folder)) : {};
+    sent = read.notes.length;
+    const was = rec.decideReadTo ?? {};
+    const next = nextReadTo(was, read, to);
+    if (next.issue !== was.issue || next.review !== was.review) {
+      rec = { ...rec, decideReadTo: next };
+      writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secretValuesFrom());
+    }
+    process.stdout.write(`decisions: ${kept} answers read, ${sent} notes posted\n`);
+  }
+  // A corrupt posted record stops here, before the pull request is read.
+  posted(folder);
+  const secrets = secretValuesFrom();
+  let read: Awaited<ReturnType<typeof readDismissals>>;
+  try {
+    read = await readDismissals(api(), pr, rec, secrets);
+  } catch (e) {
+    const why = scrubSecrets((e as Error).message).split('\n')[0]!.slice(0, 200);
+    process.stderr.write(`dismissals could not be read: ${why}; the next run reads them again\n`);
+    return 0;
+  }
+  if (read.outcomes.length === 0) return 0;
+  writeEvidence(folder, REVIEW_RECORD, JSON.stringify(read.rec, null, 2), secrets);
+  const log = postedLog(folder);
+  for (const o of read.outcomes) {
+    const body = dismissReply(o, read.rec);
+    if (body === null) continue;
+    try {
+      log.issueComment(await api().postComment(pr, body), body);
+    } catch (e) {
+      process.stderr.write(`dismiss answer for comment ${o.comment} not posted: ${(e as Error).message}\n`);
+    }
+  }
+  const n = (r: string): number => read.outcomes.filter((o) => (r === 'refused' ? o.result !== 'dismissed' && o.result !== 'ignored' : o.result === r)).length;
+  process.stdout.write(`dismissals: ${n('dismissed')} applied, ${n('refused')} refused, ${n('ignored')} ignored\n`);
   return 0;
 }
 
 /**
- * `factory review facts --change id --app-started yes|no`: prints the "Review facts" sentence of the reviewer's run
- * prompt (see reviewFactsText) from the config and the change's last ai-review.json. Trusted data only.
+ * `factory review integrity --patch-file f`: prints the test-integrity counts of the diff file as `d,r,s,b` (test files
+ * deleted, renamed, skip or focus markers added, test files changed as binary), or `unknown` when the file cannot be
+ * read or has READ_MAX bytes or more. The workflow runs it before the app (PR code) starts and keeps the answer in memory.
+ */
+export async function reviewIntegrity(argv: string[]): Promise<number> {
+  const v = parse(argv, { 'patch-file': { type: 'string' } });
+  process.stdout.write(`${countsText(integrityCounts(testIntegrity(readPatch(required(v, 'patch-file')))))}\n`);
+  return 0;
+}
+
+/**
+ * `factory review facts --change id --app-started yes|no [--integrity d,r,s,b|unknown]`: prints the "Review facts"
+ * sentence of the reviewer's run prompt (see reviewFactsText) from the config, the change's last ai-review.json and the
+ * test-integrity counts `--integrity` (as `review integrity` printed them; absent: no sentence). Trusted data only.
  */
 export async function reviewFacts(argv: string[]): Promise<number> {
-  const v = parse(argv, { ...COMMON_OPTS, 'app-started': { type: 'string' } });
+  const v = parse(argv, { ...COMMON_OPTS, 'app-started': { type: 'string' }, integrity: { type: 'string' }, tier: { type: 'string' } });
   const folder = folderFor(v);
   const started = required(v, 'app-started');
   if (started !== 'yes' && started !== 'no') throw new UsageError('--app-started must be yes or no');
+  const given = v['integrity'];
+  const counts = typeof given === 'string' ? parseCounts(given) : undefined;
+  if (typeof given === 'string' && counts === undefined) throw new UsageError('--integrity must be four non-negative integers d,r,s,b or unknown');
+  const tier = tierFlag(v['tier']);
   const e2e = config(v).aiReview.e2e;
-  const text = reviewFactsText({ e2e, appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root) });
+  const text = reviewFactsText({
+    e2e, level: reviewLevel(config(v).aiReview, tier), appStarted: started === 'yes', previous: readReviewRecord(folder.root), spec: readSpecText(folder.root),
+    ...(typeof given === 'string' ? { integrity: counts ?? null } : {}),
+  });
   if (text !== '') process.stdout.write(`${text}\n`);
   return 0;
 }
@@ -567,8 +803,10 @@ function e2eConfig(): NonNullable<ReturnType<typeof config>['aiReview']['e2e']> 
  * `factory review e2e start|stop|command`: the trusted step's app runner. Reads ./factory.yaml only.
  * - `start`: starts `aiReview.e2e.start` in its own process group with the run-tests minimal environment and waits for
  *   `ready`. Writes factory-work/e2e/app.pid and app.log; when the app is not ready in `readyTimeoutSeconds` it is
- *   stopped and the single high finding is written to factory-work/review/e2e-start-findings.json (exit 0: the CI
- *   step merges that list into the reviewer's findings).
+ *   stopped and the single high finding is written to factory-work/review/e2e-start-findings.json (a copy, for a
+ *   person; nothing reads it back) and printed on stdout as `start-finding=<one-line JSON list>`, then the fixed last
+ *   line `app-started=no` (exit 0). The CI step takes the fact from that stdout, never from a file the change's code
+ *   can reach; review record gets it as --app-started no and --start-findings.
  * - `stop`: kills the app's process group (pid from app.pid).
  * - `command`: runs `aiReview.e2e.command` (minimal environment) and writes its scrubbed output and exit code to
  *   factory-work/e2e/command.txt; a failing command is data, not an error (exit 0).
@@ -615,5 +853,6 @@ export async function reviewE2e(argv: string[]): Promise<number> {
   mkdirSync(resolve('factory-work/review'), { recursive: true });
   writeFileSync(resolve(START_FINDINGS), JSON.stringify([r.finding], null, 2));
   process.stdout.write(`the app did not start (finding in ${START_FINDINGS})\n`);
+  process.stdout.write(`start-finding=${JSON.stringify([r.finding])}\napp-started=no\n`);
   return 0;
 }

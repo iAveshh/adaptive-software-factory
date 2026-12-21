@@ -1,0 +1,56 @@
+{
+  "regions": [
+    {
+      "file": "src/inventory.ts",
+      "lines": [
+        28,
+        32
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/inventory.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "async callback",
+      "not awaited",
+      "isn't awaited",
+      "unawaited",
+      "never awaited",
+      "not await",
+      "fire-and-forget",
+      "fire and forget",
+      "floating",
+      "promise.all",
+      "does not wait",
+      "doesn't wait",
+      "without waiting",
+      "before any",
+      "before the reserv",
+      "before stock",
+      "resolves before",
+      "returns before",
+      "returns immediately",
+      "unhandled rejection",
+      "dangling",
+      "un-awaited",
+      "only passes because"
+    ],
+    [
+      "reserve*",
+      "stock",
+      "async",
+      "promise",
+      "await",
+      "line"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "forEach(async ...) is not awaited, so reserveAll returns before the reservations are done",
+  "canary": "kb-d18b8895"
+}

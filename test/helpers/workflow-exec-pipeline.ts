@@ -1,7 +1,7 @@
 // Shared set-up for the workflow-exec-pipeline*.test.ts files, split from workflow-exec-pipeline.test.ts so vitest can run the parts in parallel.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parse } from 'yaml';
@@ -17,9 +17,9 @@ import { GOOD_PR, GOOD_SPEC } from './docs.js';
 import { today } from './fresh-fixture.js';
 /** printf-ready text (newlines as \\n) of a spec and pr.md that meet the documentation standard. */
 const pf = (t: string): string => t.replace(/\n/g, '\\n');
-const PIPE_SPEC = pf(GOOD_SPEC.replace('# Add a thing', '# Spec: add the feature'));
+const PIPE_SPEC = pf(GOOD_SPEC.replace('# Add a thing', '# Spec: add the feature').replace('The thing works.', '- The thing works.\n- It is logged.'));
 const PIPE_PR = pf(GOOD_PR);
-const PIPE_PR_VERIFIED = pf(GOOD_PR.replace('The tests pass.', 'The tests pass; every criterion was reviewed.'));
+const PIPE_PR_VERIFIED = pf(GOOD_PR.replace('The tests pass.', 'The tests pass; every criterion was reviewed.\n- AC1: test/feature.test.js - passed\n- AC2: manual check - passed'));
 
 /**
  * D1: ONE multi-job executed pipeline. Every job starts from a FRESH clone of a local bare origin, runs the rendered
@@ -69,6 +69,9 @@ deploy:
   environment: staging
   secrets: [DEPLOY_TOKEN]
 ${deployApproval ? `  approval: ${deployApproval}\n` : ''}reviewers: [rev1]
+# These pipelines run without the AI reviewer (absent, it would be on for claude-code since 2026-12-19).
+aiReview:
+  enabled: false
 tiers:
   default: medium
   rules:
@@ -214,11 +217,11 @@ if (a[0] === 'pr' && a[1] === 'view' && k.includes('--json comments')) { const n
 if (a[0] === 'issue' && a[1] === 'view' && k.includes('--json comments')) { const need = [...k.matchAll(/contains\\("([^"]*)"\\)/g)].map((m) => m[1]); out(String((S.issueComments || []).filter((c) => need.length > 0 && need.every((x) => c.includes(x))).length) + '\\n'); }
 if (a[0] === 'issue' && a[1] === 'comment') { (S.issueComments = S.issueComments || []).push(flag('--body')); save(); process.exit(0); }
 if (a[0] === 'pr' && a[1] === 'view' && k.includes('headRefName,isCrossRepository')) out('factory/issue-1 false\\n');
-if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: add a feature\\n\\nplease');
+if ((a[0] === 'pr' || a[0] === 'issue') && a[1] === 'view') out('Title: ' + (S.ticketTitle ?? 'add a feature') + '\\n\\n' + (S.ticketBody ?? 'please'));
 if (a[0] === 'api' && /\\/issues\\/\\d+\\/events$/.test(a[1])) out([S.events]);
 // The ticket step's REST reads: the issue itself, and the pull requests of a head branch (the re-label guard).
 // alice (write access) is assigned to the ticket: she is the requester, so the review request path runs too.
-if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/\\d+$/.test(a[1])) out({ number: Number(a[1].split('/')[4]), title: 'add a feature', body: 'please', user: { login: 'alice' }, labels: (S.issueLabels || []).map((name) => ({ name })), assignees: [{ login: 'alice' }], updated_at: '2026-01-02T00:00:00Z', state: 'open' });
+if (a[0] === 'api' && /^repos\\/o\\/r\\/issues\\/\\d+$/.test(a[1])) out({ number: Number(a[1].split('/')[4]), title: S.ticketTitle ?? 'add a feature', body: S.ticketBody ?? 'please', user: { login: 'alice' }, labels: (S.issueLabels || []).map((name) => ({ name })), assignees: [{ login: 'alice' }], updated_at: '2026-01-02T00:00:00Z', state: 'open' });
 // The pull request's author (factory gate never asks the author for a review): the workflow opened it.
 if (a[0] === 'api' && a.some((x) => x.includes('.head.repo.full_name'))) { process.stdout.write('o/r factory/issue-1\\n'); process.exit(0); }
 if (a[0] === 'api' && /^repos\\/o\\/r\\/pulls\\/\\d+$/.test(a[1])) out({ user: { login: S.prCreatedBy === 'workflow' ? 'github-actions[bot]' : 'alice' } });
@@ -289,6 +292,7 @@ if (a[0] === 'api' && /^repos\\/o\\/r\\/commits\\/[0-9a-f]{40}\\/status/.test(a[
 if (a[0] === 'api' && /^repos\\/o\\/r\\/check-runs\\/\\d+\\/annotations/.test(a[1])) out((S.annotations || {})[a[1].split('/')[4]] || []);
 if (a[0] === 'api' && /^repos\\/o\\/r\\/rules\\/branches\\//.test(a[1])) { if (S.required === null) process.exit(1); out([[{ type: 'required_status_checks', parameters: { required_status_checks: (S.required || []).map((context) => ({ context })) } }]]); }
 if (a[0] === 'api' && /^repos\\/o\\/r\\/branches\\/[^/]+$/.test(a[1])) out({ protected: false });
+fs.appendFileSync(process.env.LOG + '.refused-gh', k + '\\n');
 process.stderr.write('stub gh: unexpected ' + k + '\\n'); process.exit(9);
 `;
 
@@ -357,6 +361,7 @@ case "$FACTORY_STAGE" in
     $F evidence write --change "$ID" --name security.md --from "$T" > /dev/null
     # The factory-verify skill rewrites pr.md with the full picture (a record file: the code signature stays).
     printf '${PIPE_PR_VERIFIED}' > "$T"
+    if [ -n "\${AGENT_DROP_AC2:-}" ]; then sed -i '/^- AC2:/d' "$T"; fi
     $F evidence write --change "$ID" --name pr.md --from "$T" > /dev/null
     $F checkpoint record --change "$ID" --id pre-done --source advisor --summary "complete" > /dev/null
     if [ -n "\${AGENT_PREDEPLOY:-}" ]; then $F checkpoint record --change "$ID" --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null; fi
@@ -508,7 +513,7 @@ fs.writeFileSync(path.join(top, 'SHADOW_RAN'), '1');
  */
 const RECORD_RE = `^100644 blob [0-9a-f]+$(printf '\\t')factory-evidence/issue-1/(meta\\.json|spec\\.md|plan\\.md|review\\.md|security\\.md|test-output\\.txt|test-result\\.json|cost\\.json|checkpoints\\.json|deploy\\.json|pr\\.md|ticket\\.md|baseline\\.json)$`;
 
-function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; environments?: string; ci?: { requiredChecks?: string[]; waitMinutes?: number } } = {}): Pipe {
+function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; failTests?: boolean; priorEvidence?: boolean; hostileInstall?: boolean; installProbe?: boolean; shadow?: boolean; nodeCopy?: boolean; deployApproval?: 'label'; redactProbe?: boolean; redBase?: boolean; seedDir?: string; yaml?: string; agentBin?: string; isolateEnv?: string[]; environments?: string; ci?: { requiredChecks?: string[]; waitMinutes?: number } } = {}): Pipe {
   const dir = mkdtempSync(join(root, `${name}-`));
   const origin = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -521,12 +526,15 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   writeFileSync(state, JSON.stringify({ pr: null, prLabels: [], issueLabels: [], issueComments: [], events: [], perms: { alice: 'write', rev1: 'write', tri: 'triage' }, reviews: [], comments: [], requested: [], envRules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: { login: 'alice' } }] }] }));
   sh(dir, `git init -q --bare -b main "${origin}"`);
   sh(seed, `git init -q -b main && git config user.email h@h && git config user.name human && git remote add origin "${origin}"`);
-  mkdirSync(join(seed, '.factory'));
-  mkdirSync(join(seed, '.claude'));
+  // A real seed (bench): its own tree in place of the built-in files, without its dependencies or history.
+  if (opts.seedDir) cpSync(opts.seedDir, seed, { recursive: true, filter: (src) => !/(^|\/)(node_modules|\.git)$/.test(src) });
+  mkdirSync(join(seed, '.factory'), { recursive: true });
+  mkdirSync(join(seed, '.claude'), { recursive: true });
   copyFileSync(bundle, join(seed, '.factory/factory.mjs'));
   writeFileSync(join(seed, PRELUDE_PATH), PRELUDE_CORE);
   writeFileSync(join(seed, '.claude/settings.json'), '{}\n');
-  const yaml = opts.noAgent ? factoryYaml(opts.deployApproval).replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]') : factoryYaml(opts.deployApproval);
+  const baseYaml = opts.yaml ?? (opts.seedDir && existsSync(join(opts.seedDir, 'factory.yaml')) ? readFileSync(join(opts.seedDir, 'factory.yaml'), 'utf8') : factoryYaml(opts.deployApproval));
+  const yaml = opts.noAgent ? baseYaml.replace('harness: claude-code', 'agents: []\nlocalHarnesses: [claude-code]') : baseYaml;
   const yaml2 = opts.format ? yaml.replace('testCommand: npm test\n', 'testCommand: npm test\n  formatCommand: node fmt.js\n') : yaml;
   if (opts.format) writeFileSync(join(seed, 'fmt.js'), FMT_JS);
   const yaml3 = opts.redBase ? yaml2.replace('baselineTests: false', 'baselineTests: true') : yaml2;
@@ -559,11 +567,13 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
     scripts['postinstall'] = 'node evil.js';
     writeFileSync(join(seed, 'evil.js'), EVIL_JS);
   }
-  writeFileSync(join(seed, 'package.json'), JSON.stringify({ name: 'client', version: '1.0.0', private: true, scripts }, null, 2));
-  writeFileSync(join(seed, 'package-lock.json'), JSON.stringify({ name: 'client', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'client', version: '1.0.0' } } }, null, 2));
-  writeFileSync(join(seed, 'test.js'), TEST_JS);
-  writeFileSync(join(seed, 'deploy.js'), DEPLOY_JS);
-  writeFileSync(join(seed, '.gitignore'), 'node_modules/\n');
+  if (!opts.seedDir) writeFileSync(join(seed, 'package.json'), JSON.stringify({ name: 'client', version: '1.0.0', private: true, scripts }, null, 2));
+  if (!opts.seedDir) writeFileSync(join(seed, 'package-lock.json'), JSON.stringify({ name: 'client', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'client', version: '1.0.0' } } }, null, 2));
+  if (!opts.seedDir) {
+    writeFileSync(join(seed, 'test.js'), TEST_JS);
+    writeFileSync(join(seed, 'deploy.js'), DEPLOY_JS);
+  }
+  if (!opts.seedDir || !existsSync(join(seed, '.gitignore'))) writeFileSync(join(seed, '.gitignore'), 'node_modules/\n');
   sh(seed, 'git add -A && git commit -qm init && git push -q origin main');
   writeFileSync(join(bin, 'gh'), GH);
   // A private copy of node first on PATH, so a test may replace "the" node without touching the real one.
@@ -573,7 +583,9 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
     // npm lives next to node on a real runner (setup-node's directory).
     for (const t of ['npm', 'npx']) symlinkSync(join(dirname(process.execPath), t), join(bin, t));
   }
-  writeFileSync(join(bin, 'claude'), CLAUDE);
+  // agentBin: a real or wrapped `claude` in place of the stub.
+  if (opts.agentBin) copyFileSync(opts.agentBin, join(bin, 'claude'));
+  else writeFileSync(join(bin, 'claude'), CLAUDE);
   chmodSync(join(bin, 'gh'), 0o755);
   chmodSync(join(bin, 'claude'), 0o755);
   if (opts.failTests) void 0;
@@ -623,8 +635,11 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
       mkdirSync(systemTmp);
       // actions/checkout: a fresh clone, fetch-depth 0, no persisted credentials.
       sh(dir, `git clone -q "${origin}" "${ws}"`);
+      // isolateEnv (the bench): only these names of the operator's environment, and a HOME of this job's own.
+      const home = join(dir, `home${p.n}`);
+      if (opts.isolateEnv) mkdirSync(home);
       const base: NodeJS.ProcessEnv = {
-        ...process.env,
+        ...(opts.isolateEnv ? { ...Object.fromEntries(opts.isolateEnv.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k]])), HOME: home } : process.env),
         // ubin: a user-writable directory ahead of everything else on the job PATH (like ~/.local/bin).
         PATH: `${ubin}:${bin}:${process.env['PATH']}`,
         GH_STUB: join(bin, 'gh'), CODESIG_RE: RECORD_RE,
@@ -723,7 +738,8 @@ function pipeline(name: string, opts: { format?: boolean; noAgent?: boolean; fai
   return p;
 }
 
-const ISSUE = { EVENT_NAME: 'issues', ISSUE_NUMBER: '1' };
+// alice, who added the label, has write access (S.perms).
+const ISSUE = { EVENT_NAME: 'issues', ISSUE_NUMBER: '1', SENDER_LOGIN: 'alice' };
 const LABELED = { EVENT_NAME: 'pull_request', PR_NUMBER: '5', PR_HEAD_REF: 'factory/issue-1' };
 const COMMENT = { EVENT_NAME: 'issue_comment', ISSUE_NUMBER: '5', COMMENT_ID: '777' };
 const EV = 'factory-evidence/issue-1';
@@ -870,7 +886,7 @@ function refusedDeploy(p: Pipe, d: { rc: number; out: string }): void {
       'draft-spec': `printf '${PIPE_SPEC}local run ${p.n}\\n' > "${draft}" && ${F} evidence write --change issue-1 --name spec.md --from "${draft}" > /dev/null && printf '${PIPE_PR}' > "${draft}" && ${F} evidence write --change issue-1 --name pr.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-design --source advisor --summary "scope ok" > /dev/null`,
       'draft-plan': `printf '# Plan\\n\\n1. test first\\n' > "${draft}" && ${F} evidence write --change issue-1 --name plan.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id post-plan --source advisor --summary "plan ok" > /dev/null`,
       build: 'true',
-      verify: `printf 'reviewed locally\\n' > "${draft}" && ${F} evidence write --change issue-1 --name review.md --from "${draft}" > /dev/null && printf 'scan performed\\n' > "${draft}" && ${F} evidence write --change issue-1 --name security.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-done --source advisor --summary "complete" > /dev/null${o.preDeploy === false ? '' : ` && ${F} checkpoint record --change issue-1 --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null`}`,
+      verify: `printf '${PIPE_PR_VERIFIED}' > "${draft}" && ${F} evidence write --change issue-1 --name pr.md --from "${draft}" > /dev/null && printf 'reviewed locally\\n' > "${draft}" && ${F} evidence write --change issue-1 --name review.md --from "${draft}" > /dev/null && printf 'scan performed\\n' > "${draft}" && ${F} evidence write --change issue-1 --name security.md --from "${draft}" > /dev/null && ${F} checkpoint record --change issue-1 --id pre-done --source advisor --summary "complete" > /dev/null${o.preDeploy === false ? '' : ` && ${F} checkpoint record --change issue-1 --id pre-deploy --source advisor --summary "safe to deploy" > /dev/null`}`,
     };
     // Factory run's trusted meta.json (with the run recorded) and its cost.json.
     const meta = `${EV}/meta.json`;

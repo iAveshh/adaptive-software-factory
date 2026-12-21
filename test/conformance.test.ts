@@ -30,6 +30,8 @@ const configFor = (harness: Harness): FactoryConfig =>
     stack: { language: 'ts', testCommand: 'npm test' },
     codeHost: { kind: 'github', defaultBranch: 'main' },
     deploy: { adapter: 'command', command: 'echo', environment: 'staging' },
+    // The shared guarantees are checked on the render without the AI reviewer, the same for every harness.
+    aiReview: { enabled: false },
   });
 
 /** How each adapter spells its flags and rules. A new adapter must add a row here (the test fails loudly otherwise). */
@@ -115,8 +117,8 @@ describe.each(IMPLEMENTED_HARNESSES)('conformance: %s', (id) => {
   describe('(a) installFiles', () => {
     const files = adapter.installFiles(core, config);
     const byPath = new Map(files.map((f) => [f.path, f.content]));
-    it('contains all seven core skills, byte-identical to core (factory-ship deleted: its duties are trusted workflow code)', () => {
-      expect(SKILLS).toHaveLength(7);
+    it('contains all eight core skills, byte-identical to core (factory-ship deleted: its duties are trusted workflow code)', () => {
+      expect(SKILLS).toHaveLength(8);
       for (const s of core.skills) {
         const hit = files.filter((f) => f.path.endsWith(`/${s.name}/SKILL.md`));
         expect(hit, s.name).toHaveLength(1);

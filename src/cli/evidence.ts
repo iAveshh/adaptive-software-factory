@@ -14,7 +14,7 @@ import { resolve } from 'node:path';
 const FLAT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const RESERVED = new Set([
   'meta.json', 'checkpoints.json', 'deploy.json', 'test-result.json', 'ai-review.json', 'ai-review-replies.json', 'ai-review-decisions.json',
-  'ai-review-posted.json', 'ticket.md', 'baseline.json',
+  'ai-review-posted.json', 'ticket.md', 'baseline.json', 'network.json',
 ]);
 
 /** Evidence names are flat file names; reserved trust-anchor files are written only by their own commands. */
@@ -52,7 +52,7 @@ export async function evidenceInit(argv: string[]): Promise<number> {
     ...metaSignIn(cfg),
     tier,
     gates: requiredGates(cfg, tier),
-    docStandard: 1,
+    docStandard: 2,
   });
   process.stdout.write(`${folder.root}\n`);
   return 0;
@@ -67,7 +67,7 @@ export async function evidenceWrite(argv: string[]): Promise<number> {
   const content =
     typeof v['from'] === 'string' ? readFromFile(v['from'], resolve(folder.root, '..')) : await readStdin();
   // The documentation standard (changes opened under it only): refuse a malformed spec or pull-request description.
-  if ((name === 'spec.md' || name === 'pr.md') && folderDocStandard(folder) === 1) {
+  if ((name === 'spec.md' || name === 'pr.md') && folderDocStandard(folder) >= 1) {
     const jiraKey = name === 'spec.md' ? config(v).jira?.projectKey : undefined;
     const problems = checkDocument(name === 'spec.md' ? 'spec' : 'pr', content, docOpts(jiraKey, folder.changeId, config(v).jira?.tickets === true));
     if (problems.length > 0) throw new Blocked(`${name} does not meet the documentation standard`, problems.map((p) => `${name}: ${p}`));
@@ -117,7 +117,7 @@ export async function evidenceRaiseTier(argv: string[]): Promise<number> {
     ...metaSignIn(cfg),
     tier,
     gates: requiredGates(cfg, tier),
-    ...(docStandardOf(old) === 1 ? { docStandard: 1 } : {}),
+    ...(docStandardOf(old) === 0 ? {} : { docStandard: docStandardOf(old) }),
   };
   writeEvidence(folder, 'meta.json', JSON.stringify(meta, null, 2));
   process.stdout.write(`${tier}\n`);

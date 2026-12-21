@@ -252,9 +252,9 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
 
 /** The stable id of the finding the factory adds when a configured end-to-end check ran nothing. */
 export const NO_E2E_ID = 'e2e-none-ran';
-const APP_START_ID = 'e2e-app-start';
+export const APP_START_ID = 'e2e-app-start';
 export const PORT_IN_USE_ID = 'e2e-port-in-use';
-const INSTALL_FAILED_ID = 'e2e-install-failed';
+export const INSTALL_FAILED_ID = 'e2e-install-failed';
 /**
  * The trusted log of the e2e that ran: the wrappers (`review http`, `review screenshot`) and the trusted step's e2e
  * command run append one JSON line per call to the file this variable names. The trusted step points it outside the
@@ -291,7 +291,7 @@ export function logEntries(text: string): number {
 /**
  * The trusted record step's check that a configured end-to-end check actually ran. When `aiReview.e2e` has a `use` or a
  * `command` and the trusted log holds no entry (`ran` is false: the agent's own passed/failed counts never decide it),
- * and the app did start (that has its own finding), one open high finding is added, computed here; the same text each
+ * and the app did start (that has its own finding, an open high), one open high finding is added, computed here; the same text each
  * round keeps its fingerprint, so the no-progress pause catches it. An agent finding with the same id is discarded.
  * When checks ran, an earlier open one is carried as fixed.
  */
@@ -300,7 +300,9 @@ export function applyNoE2eFinding(validated: { findings: Finding[]; bodyOnly: Fi
   const findings = validated.findings.filter((f) => f.id !== NO_E2E_ID);
   const bodyOnly = validated.bodyOnly.filter((f) => f.id !== NO_E2E_ID);
   const configured = o.use.length > 0 || o.command !== undefined;
-  const appFailedToStart = [...findings, ...bodyOnly].some((f) => (f.id === APP_START_ID || f.id === PORT_IN_USE_ID || f.id === INSTALL_FAILED_ID) && f.status === 'open');
+  // Only an open high counts: the factory's own are always open highs, and the reviewer may write the same id itself.
+  const appFailedToStart = [...findings, ...bodyOnly].some((f) => (f.id === APP_START_ID || f.id === PORT_IN_USE_ID || f.id === INSTALL_FAILED_ID)
+    && f.severity === 'high' && f.status === 'open');
   const dropped = validated.dropped + (findings.length + bodyOnly.length === validated.findings.length + validated.bodyOnly.length ? 0 : 1);
   const what = o.use.length > 0 ? `use: ${o.use.join(', ')}` : `command: ${clean(oneLine(o.command ?? ''), 200, o.secrets)}`;
   const base: Finding = {

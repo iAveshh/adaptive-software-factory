@@ -36,10 +36,13 @@ export const SUBCOMMANDS = [
   'review answers',
   'review fix-noop',
   'review facts',
+  'review second-look',
+  'review integrity',
   'ticket build',
   'ticket snapshot',
   'ticket changed',
   'ticket guard',
+  'ticket starter',
   'gate',
   'command classify',
   'command pending',
@@ -50,5 +53,9 @@ export const SUBCOMMANDS = [
   'jira check',
   'ci wait',
   'ci results',
+  'net proxy',
+  'net selfcheck',
+  'net report',
+  'client-ci read',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

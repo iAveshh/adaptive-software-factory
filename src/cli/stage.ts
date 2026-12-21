@@ -1,12 +1,18 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
-import type { FactoryConfig, Harness } from '../config/schema.js';
+import { reviewerHarnesses, type FactoryConfig } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
 import { REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
+import { hasDefaultRegistry } from '../net/hosts.js';
+import { missingOnDefaultWarnings } from '../client-ci/read.js';
+import { FACTORY_JOB_NAMES, FACTORY_WORKFLOW_FILES } from '../ci/workflow.js';
 import { spawnRunner } from './runner.js';
 import { checkRegistry } from '../third-party/registry.js';
 import { folderHash } from '../env/packs.js';
 import { configImages, imageEntryKey } from '../env/resolve.js';
+import { REVIEW_LEVELS } from '../review/level.js';
 import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
 
 /** Problems beyond the schema: a configured high tier needs at least one human reviewer (A4). */
@@ -20,7 +26,7 @@ export function configProblems(cfg: FactoryConfig): string[] {
 
 /** Everything validate-config checks beyond the schema; `now` is injectable so tests never depend on the wall clock. */
 export function validateConfigProblems(cfg: FactoryConfig, now: Date = new Date()): string[] {
-  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg), ...environmentsProblems(cfg)];
+  return [...checkRegistry(cfg.thirdParty, now).problems.map((p) => `thirdParty: ${p}`), ...configProblems(cfg), ...aiReviewProblems(cfg), ...environmentsProblems(cfg), ...networkProblems(cfg), ...clientCiProblems(cfg)];
 }
 
 /** An image written in `environments` needs a thirdParty entry of its name and digest (its age is checked with the registry). */
@@ -31,6 +37,68 @@ export function environmentsProblems(cfg: FactoryConfig): string[] {
   }).map((image) => `environments: image ${image} has no thirdParty entry`);
 }
 
+/** network checks beyond the schema: Claude Code only for now, and a registry for a language with no default. */
+export function networkProblems(cfg: FactoryConfig): string[] {
+  const n = cfg.network;
+  if (n === undefined || n.mode === 'off') return [];
+  const out: string[] = [];
+  if (reviewerHarnesses(cfg).some((h) => h !== 'claude-code')) {
+    out.push('network limits work with Claude Code only for now; set network.mode to off or use claude-code');
+  }
+  if (!hasDefaultRegistry(cfg) && n.deps.length === 0) {
+    out.push(`network.deps: stack.language ${JSON.stringify(cfg.stack.language)} has no default package registry; name it under network.deps (for example registry.npmjs.org) or set network.mode to off`);
+  }
+  return out;
+}
+
+/** clientCi checks beyond the schema: Claude Code only for now, and never the factory's own workflow or job names. */
+export function clientCiProblems(cfg: FactoryConfig): string[] {
+  const c = cfg.clientCi;
+  if (c === undefined) return [];
+  const out: string[] = [];
+  if (reviewerHarnesses(cfg).some((h) => h !== 'claude-code')) {
+    out.push('clientCi works with Claude Code only for now; remove clientCi or use claude-code');
+  }
+  c.checks.forEach((k, i) => {
+    if (FACTORY_WORKFLOW_FILES.includes(k.workflow)) out.push(`clientCi.checks[${i}].workflow: ${JSON.stringify(k.workflow)} is the factory's own workflow; name one of the client's files`);
+    if (FACTORY_JOB_NAMES.includes(k.job)) out.push(`clientCi.checks[${i}].job: ${JSON.stringify(k.job)} is a job name of the factory's own workflow; a check must not share it`);
+  });
+  return out;
+}
+
+/**
+ * Warnings (never errors), each its own sentence naming the file: a named workflow file uses a secret other than
+ * GITHUB_TOKEN (`secrets.X`, `secrets['X']`, `toJSON(secrets)`), `secrets: inherit`, `id-token: write`, or a
+ * self-hosted runner. The client's CI runs agent-written code once a person approves it, with whatever that CI can
+ * reach. A text search cannot tell where a secret is defined (repository, environment or organisation level), nor what
+ * a reusable workflow from another repository uses. `read` gets a file name under .github/workflows and answers its
+ * text or null.
+ */
+export function clientCiSecretWarnings(cfg: FactoryConfig, read: (workflow: string) => string | null): string[] {
+  const c = cfg.clientCi;
+  if (c === undefined) return [];
+  const out: string[] = [];
+  const limit = 'A text search cannot tell where a secret is defined (repository, environment or organisation level), or what a reusable workflow from another repository uses.';
+  const runs = 'once a person approves the client\'s CI, agent-written code runs there with it';
+  for (const w of [...new Set(c.checks.map((k) => k.workflow))]) {
+    const text = read(w);
+    if (text === null) continue;
+    const found = [
+      ...[...text.matchAll(/secrets\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]!),
+      ...[...text.matchAll(/secrets\[\s*(['"])([^'"\]]+)\1\s*\]/g)].map((m) => m[2]!),
+    ];
+    const names = [...new Set(found)].filter((n) => n !== 'GITHUB_TOKEN');
+    if (names.length > 0) {
+      out.push(`clientCi: ${w} uses secrets (${names.slice(0, 5).join(', ')}${names.length > 5 ? ', ...' : ''}); ${runs} with them. ${limit}`);
+    }
+    if (/toJSON\(\s*secrets\s*\)/i.test(text)) out.push(`clientCi: ${w} passes all secrets on with toJSON(secrets); ${runs} with every secret it can reach. ${limit}`);
+    if (/^[^#\n]*\bsecrets\s*:\s*inherit\b/m.test(text)) out.push(`clientCi: ${w} has \`secrets: inherit\`, which hands every secret to a called workflow; ${runs} with them. ${limit}`);
+    if (/^[^#\n]*\bid-token\s*:\s*write\b/m.test(text)) out.push(`clientCi: ${w} has \`id-token: write\` (cloud access with no stored secret); ${runs} with that access.`);
+    if (/^[^#\n]*\bruns-on\s*:.*self-hosted/m.test(text) || /^[^#\n]*\bruns-on\s*:\s*\n(?:\s*-.*\n)*?\s*-\s*self-hosted/m.test(text)) out.push(`clientCi: ${w} runs on a self-hosted runner; ${runs} on a machine of the client's, with whatever it can reach.`);
+  }
+  return out;
+}
+
 /** aiReview checks beyond the schema (only when the reviewer is enabled). */
 export function aiReviewProblems(cfg: FactoryConfig): string[] {
   const r = cfg.aiReview;
@@ -38,11 +106,16 @@ export function aiReviewProblems(cfg: FactoryConfig): string[] {
   const out: string[] = [];
   // The reviewer runs on the CI agent's harness and on each local harness: every one must be able to hold the reviewer
   // to its allowance (REVIEWER_HARNESSES), whatever aiReview.e2e allows.
-  const harnesses = new Set<Harness>(cfg.localHarnesses);
-  if (cfg.harness !== undefined) harnesses.add(cfg.harness);
-  for (const a of cfg.agents ?? []) harnesses.add(a.harness);
-  for (const h of harnesses) {
+  for (const h of reviewerHarnesses(cfg)) {
     if (!reviewerCanLimitHttp(h)) out.push(`aiReview.enabled: the AI reviewer needs a harness that can hold it to its allowance (${REVIEWER_HARNESSES.join(', ')}); ${h} cannot`);
+  }
+  if (r.depth === 'thorough' && (r.level !== undefined || r.levelByTier !== undefined)) out.push('aiReview.depth: thorough is the old name of level max; remove depth and set aiReview.level: max');
+  const first = cfg.agents[0];
+  if (first?.harness === 'claude-code' && first.auth === 'openrouter-key') {
+    for (const l of REVIEW_LEVELS) {
+      const m = r.levels?.[l]?.model;
+      if (m !== undefined && !m.startsWith('anthropic/')) out.push(`aiReview.levels.${l}.model: claude-code on OpenRouter runs Claude models only: set model to an anthropic/ id`);
+    }
   }
   r.rules.forEach((rule, i) => {
     if (rule.check.trim() === '') out.push(`aiReview.rules[${i}].check: must not be empty`);
@@ -73,6 +146,14 @@ export function staleApprovalWarning(branch: string, r: { classic: 'yes' | 'no' 
   return `${branch} does not dismiss stale pull request approvals: an approval given early also covers code pushed later. ${fix[0]!.toUpperCase()}${fix.slice(1)}`;
 }
 
+function readWorkflowFile(name: string): string | null {
+  try {
+    return readFileSync(join('.github', 'workflows', name), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 export async function validateConfig(argv: string[]): Promise<number> {
   const v = parse(argv, { reviewers: { type: 'boolean' }, 'deploy-approval': { type: 'boolean' }, 'baseline-tests': { type: 'boolean' }, 'ci-wait-minutes': { type: 'boolean' }, remote: { type: 'boolean' }, repo: { type: 'string' }, 'pack-hash': { type: 'string' } });
   // --pack-hash <dir>: the folder hash a person writes into environments.packs.<id>; needs no config.
@@ -83,6 +164,8 @@ export async function validateConfig(argv: string[]): Promise<number> {
   const cfg = config(v);
   const problems = validateConfigProblems(cfg);
   if (problems.length > 0) throw new Blocked('invalid config', problems);
+  // clientCi: a named workflow file that holds secrets (warning only; the file is read from the checked-out default branch).
+  for (const w of clientCiSecretWarnings(cfg, readWorkflowFile)) process.stderr.write(`warning: ${w}\n`);
   // --remote [--repo o/r]: the repository settings the factory relies on, read with the caller's gh (warnings only).
   if (v['remote'] === true) {
     const branch = cfg.codeHost.defaultBranch;
@@ -93,6 +176,16 @@ export async function validateConfig(argv: string[]): Promise<number> {
       w = `could not check the protection of ${branch}: ${(e as Error).message}`;
     }
     if (w !== null) process.stderr.write(`warning: ${w}\n`);
+    if (cfg.clientCi !== undefined) {
+      try {
+        const tip = (await spawnRunner('git', ['rev-parse', '--verify', '-q', `refs/remotes/origin/${branch}^{commit}`])).stdout.trim();
+        if (!/^[0-9a-f]{40,64}$/.test(tip)) throw new Error(`could not read origin/${branch}; run git fetch first`);
+        const repo = typeof v['repo'] === 'string' ? v['repo'] : (process.env['GITHUB_REPOSITORY'] ?? '');
+        for (const m of await missingOnDefaultWarnings({ checks: cfg.clientCi.checks, defaultTip: tip, repo, gh: ghClient(v) })) process.stderr.write(`warning: ${m}\n`);
+      } catch (e) {
+        process.stderr.write(`warning: could not check the clientCi names against ${branch}: ${(e as Error).message.split('\n')[0]!.slice(0, 200)}\n`);
+      }
+    }
   }
   // --reviewers: print the configured reviewer logins (comma-separated) for the trusted workflow.
   // --deploy-approval: print deploy.approval, so the workflow's comments name the right human step.
@@ -187,6 +280,8 @@ function parseAiReview(x: unknown): void {
   if (typeof x !== 'object' || x === null || Array.isArray(x)) throw new UsageError('--facts.aiReview must be an object');
   const a = x as Record<string, unknown>;
   for (const k of AI_BOOLS) if (typeof a[k] !== 'boolean') throw new UsageError(`--facts.aiReview.${k} must be a boolean`);
+  // Optional (an older caller leaves it out): when given, a boolean.
+  if (a['reviewerOwed'] !== undefined && typeof a['reviewerOwed'] !== 'boolean') throw new UsageError('--facts.aiReview.reviewerOwed must be a boolean');
   if (a['greenAt'] !== undefined && (typeof a['greenAt'] !== 'string' || Number.isNaN(Date.parse(a['greenAt'])))) {
     throw new UsageError('--facts.aiReview.greenAt must be an ISO timestamp string');
   }

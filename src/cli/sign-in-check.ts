@@ -13,7 +13,7 @@ export async function signInCheckCmd(argv: string[]): Promise<number> {
     if (v['commands'] !== commandsFingerprint(cfg)) {
       const m =
         'this workflow was not installed for the stack commands factory.yaml configures now (testCommand, buildCommand, ' +
-        'installCommand or formatCommand, aiReview: on, e2e start, command or browser, environments, or ci.enabled); ' +
+        'installCommand or formatCommand, aiReview: on, e2e start, command, browser, secondLook or levelByTier, environments, or ci.enabled), or the factory was updated since; ' +
         're-run the factory install and commit the workflow';
       throw new Blocked(m, [m]);
     }

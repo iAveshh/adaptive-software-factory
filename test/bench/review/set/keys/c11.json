@@ -1,0 +1,56 @@
+{
+  "regions": [
+    {
+      "file": "src/retry.ts",
+      "lines": [
+        10,
+        10
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/retry.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "one more",
+      "extra call",
+      "extra attempt",
+      "extra iteration",
+      "extra try",
+      "too many",
+      "one too",
+      "maxattempts + 1",
+      "max + 1",
+      "n + 1",
+      "n+1",
+      "plus one",
+      "more than maxattempts",
+      "more than max",
+      "four times",
+      "4 times",
+      "one time too",
+      "inclusive",
+      "off by one",
+      "off-by-one",
+      "exceed*",
+      "maxattempts+1"
+    ],
+    [
+      "attempt*",
+      "call*",
+      "loop*",
+      "iteration*",
+      "times",
+      "retry*",
+      "runs"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-e7723629",
+  "note": "the loop runs maxAttempts + 1 times, so fn is called one time too many"
+}

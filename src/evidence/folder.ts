@@ -18,15 +18,17 @@ function within(base: string, target: string): string {
 }
 
 /**
- * The documentation-standard marker of a parsed meta.json: 1 when the change was opened under the standard
- * (`evidence init` writes `docStandard: 1`), else 0 (changes opened before it keep working unchecked).
+ * The documentation-standard marker of a parsed meta.json: 1 or 2 when the change was opened under that standard
+ * (`evidence init` writes `docStandard: 2`; 2 adds a pr.md line per acceptance criterion), else 0 (changes opened
+ * before it keep working unchecked).
  */
-export function docStandardOf(meta: unknown): 0 | 1 {
-  return typeof meta === 'object' && meta !== null && (meta as { docStandard?: unknown }).docStandard === 1 ? 1 : 0;
+export function docStandardOf(meta: unknown): 0 | 1 | 2 {
+  const v = typeof meta === 'object' && meta !== null ? (meta as { docStandard?: unknown }).docStandard : undefined;
+  return v === 1 || v === 2 ? v : 0;
 }
 
 /** The marker of a folder's meta.json (0 when missing or unreadable). */
-export function folderDocStandard(folder: EvidenceFolder): 0 | 1 {
+export function folderDocStandard(folder: EvidenceFolder): 0 | 1 | 2 {
   try {
     return docStandardOf(JSON.parse(readFileSync(resolve(folder.root, 'meta.json'), 'utf8')));
   } catch {
@@ -37,7 +39,7 @@ export function folderDocStandard(folder: EvidenceFolder): 0 | 1 {
 export function createEvidenceFolder(
   baseDir: string,
   changeId: string,
-  meta: { factoryVersion: string; harness: Harness | null; auth?: AuthKind | null; model?: string; tier: Tier; gates?: Gate[]; docStandard?: 1 },
+  meta: { factoryVersion: string; harness: Harness | null; auth?: AuthKind | null; model?: string; tier: Tier; gates?: Gate[]; docStandard?: 1 | 2 },
 ): EvidenceFolder {
   if (/[\\/]/.test(changeId)) throw new Error(`Invalid changeId: ${changeId}`);
   const root = within(baseDir, changeId);
