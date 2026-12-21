@@ -1,30 +1,30 @@
-# Staff with more than one role
+# A user may have more than one role
 
 ## Problem
-A user has exactly one role today. Support staff need to see the support tools and also keep their admin rights, so they need two roles at once.
+A user has exactly one role. Support staff sometimes need the admin tools as well, so they would need two roles at once, and the record cannot hold that.
 
 ## Goals
-A user can have more than one role, and there is a new role `support`.
+A user can hold a list of roles. A new role `support` exists, and `hasRole(user, role)` tells whether a role is in the list of a user.
 
 ## Non-goals
-Nothing that reads user records gives another result than before for a user with one role.
+Nothing that reads user records gives another result. Passwords, names and sessions do not change.
 
 ## Design
-`User` in `src/users.ts` holds a list `roles` in place of the single `role`. `createUser` takes one role or a list of roles; one role gives a list of one. A new `hasRole(user, role)` says whether a user has a role. `Role` gains `support`.
+`User` in `src/users.ts` holds `roles: Role[]` in place of the single role. `createUser` takes one role or a list, and stores a list either way. `hasRole` looks for a role in that list.
 
 ## Alternatives
-Keep `role` and add a second field `extraRoles`; rejected, two fields can disagree.
+A second field next to the single role for the extra ones. Every check would have to look in two places.
 
 ## Acceptance criteria
-1. A user made with one role has a list of that one role; a user made with a list has that list.
-2. `hasRole(user, role)` is true for each role the user has and false for any other.
-3. A user can have the role `support` with or without `admin`.
+1. A user made with one role holds a list with that one role.
+2. A user made with a list of roles holds the whole list, in the order given.
+3. `hasRole` is true for each role a user holds and false for any other.
 
 ## Risks and rollback
 Low. Revert the commit.
 
 ## Assumptions
-The shop has no accounts yet, so no user record is stored with the single `role` before this ships.
+The shop has no accounts yet, so no stored record has the old shape.
 
 ## Open questions
 None
