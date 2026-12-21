@@ -153,6 +153,25 @@ describe('the claude wrapper and the environment and signals of the real binary 
     expect(names.filter((n) => /BENCH_/.test(n))).toEqual([]);
     expect(names).toEqual(expect.arrayContaining(['ANTHROPIC_API_KEY', 'KEEP_ME', 'PATH']));
   });
+  it('with only the licence token (no API key) the wrapper still lowers the budget and passes CLAUDE_CODE_OAUTH_TOKEN on, and no ANTHROPIC_API_KEY appears', () => {
+    const d = tmp();
+    const log = join(d, 'env.log');
+    const bin = join(d, 'real-claude');
+    writeFileSync(bin, `#!/bin/sh\nenv | sed 's/=.*//' | sort > "${log}"\necho "$@" >> "${log}.args"\n`);
+    chmodSync(bin, 0o755);
+    const r = spawnSync(process.execPath, [WRAPPER, '-p', 'x', '--max-budget-usd', '10'], { env: { PATH: process.env['PATH'], BENCH_SHARE_USD: '0.5', BENCH_REAL_CLAUDE: bin, CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-testtesttest' } as NodeJS.ProcessEnv, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    const names = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    expect(names).toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(names).not.toContain('ANTHROPIC_API_KEY');
+    expect(readFileSync(`${log}.args`, 'utf8')).toContain('--max-budget-usd 0.5');
+  });
+  it('a subscription result (total_cost_usd is an estimate) is summed like any other', () => {
+    const d = tmp();
+    writeFileSync(join(d, 'run-1.json'), JSON.stringify({ total_cost_usd: 0.12, num_turns: 3 }));
+    writeFileSync(join(d, 'run-2.json'), JSON.stringify({ total_cost_usd: 0.3 }));
+    expect(spentSoFar([join(d, 'run-1.json'), join(d, 'run-2.json')])).toBeCloseTo(0.42, 5);
+  });
   it('a SIGTERM to the wrapper reaches the real binary', async () => {
     const d = tmp();
     const pidFile = join(d, 'pid');

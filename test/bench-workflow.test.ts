@@ -29,11 +29,11 @@ describe.skipIf(!present)('bench.yml', () => {
     for (const j of Object.values(wf.jobs)) expect(j.permissions).toEqual({ contents: 'read' });
   });
 
-  it('is started by hand with the five inputs and a stub input that defaults to true', () => {
+  it('is started by hand with the inputs and a stub input that defaults to true', () => {
     const { wf } = load();
     expect(Object.keys(wf.on)).toEqual(['workflow_dispatch']);
     const inputs = wf.on.workflow_dispatch.inputs;
-    for (const n of ['factory_commit', 'model', 'tickets', 'trials', 'ceiling', 'stub']) expect(inputs[n], n).toBeDefined();
+    for (const n of ['factory_commit', 'model', 'tickets', 'trials', 'ceiling', 'stub', 'credential']) expect(inputs[n], n).toBeDefined();
     expect(inputs['stub']!.default).toBe(true);
   });
 
@@ -64,31 +64,98 @@ describe.skipIf(!present)('bench.yml', () => {
     const { wf } = load();
     const text = JSON.stringify(wf.jobs['grade']);
     expect(text).not.toContain('BENCH_ANTHROPIC_API_KEY');
+    expect(text).not.toMatch(/BENCH_CLAUDE_CODE_OAUTH_TOKEN\b(?![ ;])/);
     expect(text).not.toMatch(/secrets\./);
   });
 
-  it('secrets appear only where they are needed: no read key (the factory is public, fetched over https), the model key in one paid step', () => {
+  it('secrets appear only where they are needed: no read key (the factory is public, fetched over https), each model credential in exactly one paid step', () => {
     const { wf, text } = load();
     const uses = Object.entries(wf.jobs).flatMap(([jn, j]) => j.steps.flatMap((s) => Object.entries(s.env ?? {}).filter(([, v]) => /secrets\./.test(String(v))).map(([k, v]) => ({ jn, step: s, k, v: String(v) }))));
-    expect(uses.map((u) => `${u.jn}:${u.k}`).sort()).toEqual(['run:BENCH_ANTHROPIC_API_KEY']);
+    expect(uses.map((u) => `${u.jn}:${u.k}`).sort()).toEqual(['run:BENCH_ANTHROPIC_API_KEY', 'run:BENCH_CLAUDE_CODE_OAUTH_TOKEN']);
     // No expression with secrets outside an env mapping of a step (not in a run script, not in `with`, not in a job env).
-    expect((text.match(/\$\{\{\s*secrets\./g) ?? []).length).toBe(1);
-    const paid = uses.find((u) => u.k === 'BENCH_ANTHROPIC_API_KEY')!;
-    expect(paid.step.if).toMatch(/!inputs\.stub/);
-    // The stub path never sees the key; the paid-only variables are set only in the paid step.
-    for (const s of wf.jobs['run']!.steps) {
-      const body = `${s.run ?? ''}${JSON.stringify(s.env ?? {})}`;
-      if (s !== paid.step) {
-        expect(body, s.name).not.toMatch(/--preserve-env|GITHUB_ACTIONS=true|BENCH_PAID=1/);
-      }
+    expect((text.match(/\$\{\{\s*secrets\./g) ?? []).length).toBe(2);
+    const key = uses.find((u) => u.k === 'BENCH_ANTHROPIC_API_KEY')!;
+    const lic = uses.find((u) => u.k === 'BENCH_CLAUDE_CODE_OAUTH_TOKEN')!;
+    expect(key.step).not.toBe(lic.step);
+    expect(key.step.if).toMatch(/!inputs\.stub/);
+    expect(key.step.if).toMatch(/inputs\.credential == 'api-key'/);
+    expect(lic.step.if).toMatch(/!inputs\.stub/);
+    expect(lic.step.if).toMatch(/inputs\.credential == 'licence'/);
+    // Each paid step names only its own secret anywhere (env, script), and hands it on by name only.
+    const body = (s: Step): string => `${s.run ?? ''}${JSON.stringify(s.env ?? {})}`;
+    expect(body(key.step)).not.toMatch(/OAUTH_TOKEN/);
+    expect(body(lic.step)).not.toMatch(/ANTHROPIC_API_KEY/);
+    expect(key.step.run).toMatch(/--preserve-env=BENCH_ANTHROPIC_API_KEY\b(?!,)/);
+    expect(lic.step.run).toMatch(/--preserve-env=BENCH_CLAUDE_CODE_OAUTH_TOKEN\b(?!,)/);
+    for (const s of [key.step, lic.step]) {
+      expect(s.run).toMatch(/GITHUB_ACTIONS=true/);
+      expect(s.run).toMatch(/BENCH_PAID=1/);
     }
-    expect(paid.step.run).toMatch(/--preserve-env=BENCH_ANTHROPIC_API_KEY/);
-    expect(paid.step.run).toMatch(/GITHUB_ACTIONS=true/);
-    expect(paid.step.run).toMatch(/BENCH_PAID=1/);
+    // An empty chosen secret fails with a clear error.
+    expect(key.step.run).toMatch(/::error::[^\n]*BENCH_ANTHROPIC_API_KEY/);
+    expect(lic.step.run).toMatch(/\[ -n "\$\{BENCH_CLAUDE_CODE_OAUTH_TOKEN:-\}" \]/);
+    expect(lic.step.run).toMatch(/::error::[^\n]*BENCH_CLAUDE_CODE_OAUTH_TOKEN/);
+    // The stub path (and every other step) sees neither secret nor any paid-only variable.
+    for (const s of wf.jobs['run']!.steps) {
+      if (s === key.step || s === lic.step) continue;
+      expect(body(s), s.name).not.toMatch(/--preserve-env|GITHUB_ACTIONS=true|BENCH_PAID=1/);
+      if (s.name !== 'Check, before any trial') expect(body(s), s.name).not.toMatch(/OAUTH_TOKEN|ANTHROPIC_API_KEY/);
+    }
     // By name only: the value is never expanded onto a command line.
     expect(text).not.toMatch(/BENCH_ANTHROPIC_API_KEY="\$/);
     expect(text).not.toMatch(/ANTHROPIC_API_KEY="\$\{?BENCH_ANTHROPIC_API_KEY/);
-    expect(text).not.toMatch(/echo[^\n]*(ANTHROPIC_API_KEY|FACTORY_READ_KEY)\b(?!.*is)/);
+    expect(text).not.toMatch(/OAUTH_TOKEN="\$/);
+    expect(text).not.toMatch(/echo[^\n]*(ANTHROPIC_API_KEY|OAUTH_TOKEN|FACTORY_READ_KEY)\b(?!.*is)/);
+  });
+
+  it('has a credential input (choice: api-key default, licence), checked with the other inputs', () => {
+    const { wf } = load();
+    const c = wf.on.workflow_dispatch.inputs['credential'] as { default?: unknown; type?: string; options?: string[]; required?: boolean };
+    expect(c.type).toBe('choice');
+    expect(c.options).toEqual(['api-key', 'licence']);
+    expect(c.default).toBe('api-key');
+    const chk = wf.jobs['run']!.steps.find((s) => s.name === 'Check the inputs')!;
+    expect(chk.env?.['IN_CREDENTIAL']).toBe('${{ inputs.credential }}');
+    expect(chk.run).toMatch(/IN_CREDENTIAL/);
+  });
+
+  it('the licence token is checked as a name that must not be in the agent environment before the trial, and the grade job holds none', () => {
+    const { wf } = load();
+    const step = wf.jobs['run']!.steps.find((s) => /^Check, before any trial/.test(s.name ?? ''))!;
+    for (const n of ['CLAUDE_CODE_OAUTH_TOKEN', 'BENCH_CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'BENCH_ANTHROPIC_API_KEY']) expect(step.run, n).toContain(n);
+    const gstep = wf.jobs['grade']!.steps.find((x) => /^Check, before the grade/.test(x.name ?? ''))!;
+    for (const n of ['CLAUDE_CODE_OAUTH_TOKEN', 'BENCH_CLAUDE_CODE_OAUTH_TOKEN']) expect(gstep.run, n).toContain(n);
+    for (const st of wf.jobs['grade']!.steps) expect(JSON.stringify(st.env ?? {}), st.name).not.toMatch(/OAUTH|secrets\./);
+  });
+
+  it('bench-as.sh hands the licence token on as CLAUDE_CODE_OAUTH_TOKEN, never with ANTHROPIC_API_KEY, and refuses both secrets together', () => {
+    const run = (env: Record<string, string>): { status: number | null; out: string } => {
+      const r = bash(`bash "${AS}" "" env`, env);
+      return { status: r.status, out: r.out };
+    };
+    const names = (o: string): string[] => o.split('\n').map((l) => l.split('=')[0]!).filter(Boolean);
+    const lic = run({ BENCH_CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-testtesttest', ANTHROPIC_API_KEY: 'x' });
+    expect(lic.status).toBe(0);
+    expect(lic.out).toMatch(/^CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-testtesttest$/m);
+    expect(names(lic.out)).not.toContain('BENCH_CLAUDE_CODE_OAUTH_TOKEN');
+    expect(names(lic.out)).not.toContain('ANTHROPIC_API_KEY');
+    expect(names(lic.out)).not.toContain('BENCH_ANTHROPIC_API_KEY');
+    const key = run({ BENCH_ANTHROPIC_API_KEY: 'sk-ant-api03-testtesttest', CLAUDE_CODE_OAUTH_TOKEN: 'x' });
+    expect(key.status).toBe(0);
+    expect(key.out).toMatch(/^ANTHROPIC_API_KEY=sk-ant-api03-testtesttest$/m);
+    expect(names(key.out)).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(names(key.out)).not.toContain('BENCH_ANTHROPIC_API_KEY');
+    const none = run({});
+    expect(names(none.out)).not.toEqual(expect.arrayContaining(['CLAUDE_CODE_OAUTH_TOKEN']));
+    const both = run({ BENCH_CLAUDE_CODE_OAUTH_TOKEN: 'a', BENCH_ANTHROPIC_API_KEY: 'b' });
+    expect(both.status).not.toBe(0);
+    expect(both.out).not.toMatch(/ANTHROPIC_API_KEY|OAUTH/);
+  });
+
+  it('bench_key_scan finds a licence token (sk-ant-oat01-) in a file', () => {
+    const d = mkdtempSync(join(tmpdir(), 'bench-oat-'));
+    writeFileSync(join(d, 'a.txt'), 'x sk-ant-oat01-AbCdEfGhIjKlMnOp y');
+    expect(bash(`source "${CLEAN}"; bench_key_scan "${d}"`).status).toBe(1);
   });
 
   it('the factory is fetched over https with no key and no secret, once per job', () => {
