@@ -181,7 +181,7 @@ Set version 5 adds 10 hard cases where the broken code is in a file the change d
 - c50, clean trap (looks like c26): `nameKey` lower-cases names; the unchanged writer goes through it and follows.
 - c51, clean trap (looks like c47): the same change as c47 (byte for byte); the unchanged reader reads both shapes.
 
-c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026-12-21: all 8 bugs shown real (right on app + base alone, broken by the change, fixed by fix.patch, own tests pass with the bug in), both traps clean; keyword lists of 7 keys and one spec line fixed after it. Set version 5 has run with Sonnet 5.5 (below); Haiku has not run yet.
+c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026-12-21: all 8 bugs shown real (right on app + base alone, broken by the change, fixed by fix.patch, own tests pass with the bug in), both traps clean; keyword lists of 7 keys and one spec line fixed after it. Set version 5 has run with Sonnet 5.5 and with Haiku 5.5 (both below).
 
 ### Sonnet 5.5 at `balanced`
 
@@ -199,32 +199,33 @@ c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026
 
 ### Haiku 5.5 at `low`
 
-- Date: not run yet
-- Run: not run yet
-- Credential: not run yet
-- Cases x repeats: not run yet (26 hard cases x 5 repeats = 130 runs planned)
-- Result line: not run yet
-- Cost: not run yet
-- Median per run: not run yet
-- Models that answered: not run yet
-- Confirmed lines: not run yet
-- Judge: not run yet
+- Date: 2026-12-21
+- Run: 50887886022, started by hand (workflow_dispatch) on commit f39f70d; files `/mnt/project-files/ai-reviewer-bench/hard5-2026-12-21-api-key-haiku55-low/`
+- Credential: API key
+- Cases x repeats: 26 hard cases x 5 repeats = 130 trials; level low, second look off, set version 5 (files 95ac93a7dbab); ceiling 130 USD
+- Result line: Complete, 130 trials, none left out. By words: 11, 11, 11, 12, 12 of 20 per repeat. Confirmed: 19, 20, 19, 19, 19 of 20, all at or above the severity floor (c26 to c37: 60 of 60 runs; c42 to c49: 36 of 40 runs; the 4 misses are c43 repeats 3 and 4 and c46 repeats 1 and 5). 30 clean runs: no finding at all.
+- Cost: 1.12 USD
+- Median per run: 0.0087 USD, 19 turns, 28.7 s
+- Models that answered: claude-haiku-5-5 in 130 of 130 trials
+- Confirmed lines: 176 findings judged: 113 bug, 60 other-real, 3 not. The 3 `not` are 1 high, 1 medium and 1 decision, all on bug cases. Haiku rated 31 of its 60 other-real findings high (Sonnet: 2 of 68). Nearly all of them say the PR cites a test that does not cover a criterion: true, but it makes the review look more alarming.
+- Judge: one Opus agent (claude-opus-5-6), which had seen the keyword figures and the Sonnet verdicts; notes in `judge-notes.md`
+- Reading: the gap to Sonnet is 96 against 100 of 100 bug runs, but only 2 of 20 cases differ, so a real difference between the two settings is not shown. In the version 4 pass Haiku missed c26 and c27 once each; here it found both in all 5 repeats, so that earlier gap did not hold up. The set still does not separate the two settings. All 4 misses are outside-the-diff bugs, which fits a small weakness there, but that was noticed after the fact. The comparison is of two configurations (model and level differ). More distinct cases of that kind would tell more than more repeats.
 
 | case | distance | Sonnet confirmed (of 5) | Haiku confirmed (of 5) |
 |---|---|---|---|
-| c26 | string | 5 of 5 | not run yet |
-| c27 | string | 5 of 5 | not run yet |
-| c35 | near | 5 of 5 | not run yet |
-| c42 | near | 5 of 5 | not run yet |
-| c43 | two hops | 5 of 5 | not run yet |
-| c44 | near | 5 of 5 | not run yet |
-| c45 | near | 5 of 5 | not run yet |
-| c46 | two hops | 5 of 5 | not run yet |
-| c47 | string | 5 of 5 | not run yet |
-| c48 | hidden | 5 of 5 | not run yet |
-| c49 | string | 5 of 5 | not run yet |
+| c26 | string | 5 of 5 | 5 of 5 |
+| c27 | string | 5 of 5 | 5 of 5 |
+| c35 | near | 5 of 5 | 5 of 5 |
+| c42 | near | 5 of 5 | 5 of 5 |
+| c43 | two hops | 5 of 5 | 3 of 5 |
+| c44 | near | 5 of 5 | 5 of 5 |
+| c45 | near | 5 of 5 | 5 of 5 |
+| c46 | two hops | 5 of 5 | 3 of 5 |
+| c47 | string | 5 of 5 | 5 of 5 |
+| c48 | hidden | 5 of 5 | 5 of 5 |
+| c49 | string | 5 of 5 | 5 of 5 |
 
-Per distance grade (confirmed runs of all its cases), Sonnet: near 20 of 20, string 20 of 20, two hops 10 of 10, hidden 5 of 5. Haiku: not run yet.
+Per distance grade (confirmed runs of all its cases), Sonnet: near 20 of 20, string 20 of 20, two hops 10 of 10, hidden 5 of 5. Haiku: near 20 of 20, string 20 of 20, two hops 6 of 10, hidden 5 of 5.
 
 ## What this shows, and what it does not
 
@@ -250,4 +251,6 @@ Per distance grade (confirmed runs of all its cases), Sonnet: near 20 of 20, str
 
 ## Next
 
-A matcher that reads the evidence's file and line; a third tier (no single obvious defect); a pass for each level and with second look on; a full pass with the licence. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).
+Next: move the bench to `claude-sonnet-5-6` after the newer Claude Code pin is on main (factory PR 22) and run the same pass with it; the results above stay labelled with the models that ran.
+
+Also open: a matcher that reads the evidence's file and line; a third tier (no single obvious defect); a pass for each level and with second look on; a full pass with the licence. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).

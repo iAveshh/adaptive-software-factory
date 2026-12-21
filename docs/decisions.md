@@ -248,3 +248,5 @@ Claude decided this on 2026-12-21 under the owner's standing "go ahead". Plan: `
 4. **Model and tokens kept per trial (`modelUsage`, names and counts only).** Cost if wrong: a trial file holds a model name the pattern lets through; the pattern is strict and a credential is redacted.
 5. **Paid runs by hand, 5 repeats, one setting at a time.** Cost if wrong: 5 repeats are still weak evidence for a gap of a few runs; if both settings find every bug, the cases did not separate them.
 6. **c47 and c51 share one change; c50 is c26's change on its own base.** Cost if wrong: the twins may differ in more than the unchanged reader (c50's base already has `nameKey`, so its change is not c26's byte for byte); a gap between a bug case and its twin is then not purely the reader.
+
+Seen 2026-12-21: Haiku 5.5 at `low` (run 50887886022, 1.12 USD): confirmed 96 of 100 bug runs, only 2 of 20 cases differ from Sonnet, so no real difference is shown. The set does not separate the two settings. Next: move the bench to `claude-sonnet-5-6` once factory PR 22 (newer Claude Code pin) is on main, and run the same pass.
