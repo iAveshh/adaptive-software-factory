@@ -3,10 +3,10 @@
 // No sudo here: a fake runner records the calls (and, where a real step must run, executes the command that sudo would).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { grade, type TicketMeta } from './bench/grade.js';
+import { grade, gradeRoot, hiddenLeftBehind, type GradeAs, type TicketMeta } from './bench/grade.js';
 import { gradeAsFromEnv, sudoGradeAs, type Spawn } from './bench/grade-as.js';
 import { gradePass } from './bench/grade-pass.js';
 
@@ -122,6 +122,31 @@ describe('grade with the hook', { timeout: 300_000 }, () => {
     expect(kinds.slice(first, first + 6)).toContain('kill');
     expect(kinds[kinds.findIndex((k, i) => i > first && k === 'take')]).toBe('take');
   });
+  // The folder is closed (mode 000) while "given", as a folder owned by the account is to the grader.
+  const closing = (o: { reapFails?: boolean; giveFails?: boolean } = {}): GradeAs => ({
+    give: (d) => { if (o.giveFails) { chmodSync(d, 0o000); throw new Error('bench: could not hand it over'); } chmodSync(d, 0o000); },
+    take: (d) => { chmodSync(d, 0o700); },
+    reap: () => { if (o.reapFails) throw new Error('bench: processes of the account bench-grade survived'); },
+    network: () => {},
+    launch: (argv, env) => { chmodSync(argv[2]!, 0o700); const r = spawnSync(argv[0]!, argv.slice(1), { env, encoding: 'utf8' }); return r; },
+  });
+  for (const [name, o] of [['a surviving process', { reapFails: true }], ['a failed hand-over', { giveFails: true }]] as const) {
+    it(`${name}: the grade folder is taken back and removed, and the real error is the one that surfaces (not EACCES)`, () => {
+      const root = mkdtempSync(join(tmpdir(), 'bench-as-root-'));
+      const saved = process.env['BENCH_GRADE_ROOT'];
+      process.env['BENCH_GRADE_ROOT'] = root;
+      try {
+        const s = seed();
+        const hid = tmp();
+        put(hid, 'hidden.check.js', 'process.exit(0);\n');
+        expect(() => grade({ tipDir: s, hiddenDir: hid, seedDir: s, ticket: meta }, { as: closing(o) })).toThrow(/survived|could not hand/);
+        expect(hiddenLeftBehind(gradeRoot())).toEqual([]);
+      } finally {
+        if (saved === undefined) delete process.env['BENCH_GRADE_ROOT']; else process.env['BENCH_GRADE_ROOT'] = saved;
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
   it('a tip that tries to write the results folder through its command is not given it: no argument, name or value of the launch holds the results path', () => {
     const s = seed();
     const hid = tmp();

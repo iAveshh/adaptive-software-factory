@@ -185,14 +185,19 @@ function run(cwd: string, command: string, env: NodeJS.ProcessEnv, online = fals
   if (as) {
     // Handed to the account for the step, killed and taken back after it (a setsid child would otherwise outlive the step
     // and write into a folder the grader is about to copy from). The registry is open for the install step only.
-    as.give(activeWork);
-    as.network(online);
+    // The folder is taken back whatever happens (a failed hand-over, a surviving process): left with the account it could
+    // neither be scanned nor removed, and that error would hide the real one.
     try {
+      as.give(activeWork);
+      as.network(online);
       r = as.launch(argv, env);
     } finally {
-      as.network(false);
-      as.reap();
-      as.take(activeWork);
+      try {
+        as.network(false);
+        as.reap();
+      } finally {
+        as.take(activeWork);
+      }
     }
   } else r = spawnSync(argv[0]!, argv.slice(1), { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   let status: number | null = null;
@@ -394,7 +399,11 @@ export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; t
     const hidden = h.ok;
     return { pass: hidden && seedTests && format !== false, hidden, seedTests, format, output };
   } finally {
+    const as = activeAs;
     activeAs = undefined;
+    // A failure above (the hand-over, a surviving process) may have left the folder with the account: taken back here, so
+    // that the removal below does not fail with EACCES and hide that failure. Best effort; the original error propagates.
+    if (as) { try { as.take(work); } catch { /* the removal below reports it */ } }
     rmSync(work, { recursive: true, force: true });
     if (existsSync(work)) throw new Error(`bench: the grade folder ${work} could not be removed; hidden files may be left behind`);
   }
