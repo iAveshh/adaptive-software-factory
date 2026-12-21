@@ -26,6 +26,10 @@ Steps:
 - [ ] **Step 3:** Remove or mark as done every "not yet seen", "not built" or "behind" note that is no longer true, and keep a short list of what is still untested and why.
 - [ ] **Step 4:** Have a different agent review the docs against the code, then open one docs pull request; the owner merges.
 
+## Models: Sonnet 5.6 and Haiku 5.5 (2026-12-21)
+
+Owner decision of 2026-12-21 (`docs/decisions.md`). Built on branch, not merged: the Claude Code pin is 2.1.354, the onboarding guide names Sonnet 5.6, and the trial repository's `localModel` becomes `claude-sonnet-5-6`. Not run on real GitHub. The review bench and past figures stay on the models they were measured on.
+
 ## AI reviewer hardening (2026-12-20)
 
 **What was reviewed.** A Fable 5.2 agent audited the AI reviewer's code and ran probes against it (`docs/superpowers/specs/2026-12-20-ai-reviewer-audit.md`); an Opus agent with web research wrote a study of how the industry reviews pull requests with AI (`docs/superpowers/specs/2026-12-20-ai-reviewer-industry-research.md`). The decisions made from them are in the design `docs/superpowers/specs/2026-12-20-ai-reviewer-hardening-design.md`; the plan is `docs/superpowers/plans/2026-12-20-ai-reviewer-hardening.md`.

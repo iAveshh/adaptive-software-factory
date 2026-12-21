@@ -249,7 +249,7 @@ From the owner. They still apply.
 
 **Secrets and money**
 - The owner stores secrets with `gh secret set`. No key goes into a chat, a file or a command line.
-- Prefer a small model (Haiku) for test runs. Sonnet 5.5 is allowed on the licence and for API trials. Total API spend for trials stays under 40 USD. Say the expected cost before a run. **Owner decision of 2026-12-21** ("dont worry about cost, use claude API as well as licence.. both should be tested and work properly e2e"): this lifts the 40 USD cap for the AI reviewer's first real runs and the passes of the known-bug set. Every paid pass still needs an explicit ceiling (`REVIEW_BENCH_CEILING_USD`), and the expected cost is still said before a run. Both ways of paying (the API key in CI, the licence in a local run) are to be tested end to end.
+- Prefer a small model (Haiku) for test runs. Sonnet 5.6 is allowed on the licence and for API trials (owner, 2026-12-21: the factory's models are Sonnet 5.6 and Haiku 5.5, built on branch, not merged; it was Sonnet 5.5 before). Total API spend for trials stays under 40 USD. Say the expected cost before a run. **Owner decision of 2026-12-21** ("dont worry about cost, use claude API as well as licence.. both should be tested and work properly e2e"): this lifts the 40 USD cap for the AI reviewer's first real runs and the passes of the known-bug set. Every paid pass still needs an explicit ceiling (`REVIEW_BENCH_CEILING_USD`), and the expected cost is still said before a run. Both ways of paying (the API key in CI, the licence in a local run) are to be tested end to end.
 
 **Honesty of results**
 - Record a result only if you saw it. An empty cell stays empty. "Not testable" needs a reason and is never a pass.
@@ -270,6 +270,8 @@ From the owner. They still apply.
 | `iAveshh/factory-acceptance-opencode` | private | history only |
 
 **State of the trial repository (2026-12-19):** CI agent off (`agents: []`), local runs on with Sonnet 5.5, AI review on, deploy approval by label, deploy is a sandbox build that publishes nothing. No factory pull request is open. The open pull requests are Dependabot's and one CI baseline. Six old trial issues are still open: 9, 15 and 19 were delivered (pull requests 11, 16 and 20 merged) and were never closed, so they can be closed; 35, 38 and 42 were not, because their pull requests (36, 39, 43) were closed without merging.
+
+**Models (2026-12-21):** once the trial pull request that sets `localModel: claude-sonnet-5-6` merges, local runs use Sonnet 5.6. The member's Claude Code must be 2.1.354 or later (`claude update`).
 
 To try the CI agent again: put an entry back in `agents`, run the install again, and merge the result into the default branch through a reviewed pull request.
 

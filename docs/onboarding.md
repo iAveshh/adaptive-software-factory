@@ -354,7 +354,7 @@ aiReview:
   level: balanced
   levels:
     low:      { model: claude-haiku-5-5 }
-    balanced: { model: claude-sonnet-5-5 }
+    balanced: { model: claude-sonnet-5-6 }
     max:      { model: claude-opus-5-5 }
 ```
 
@@ -622,6 +622,8 @@ localHarnesses: [claude-code]
 Allowed values: `claude-code`, `copilot`. The first one is the default for `factory run`. A team with no model credential in GitHub sets `agents: []` and lists at least one local harness. Then every change is run locally: CI never starts an agent. Re-run the factory install after changing `agents`.
 
 `localModel` sets the model local runs use, for example `localModel: claude-haiku-5-5`. Without it (and without a `model` on an `agents` entry for the same harness) the harness runs with your own default model, which may be an expensive one for every stage. Set a small model to save licence usage. `factory run --model <id>` overrides it for one run. Order: `--model`, then `localModel`, then the `model` of the `agents` entry for the same harness, then the harness's default. The model is recorded in `meta.json` (`localRun.model`). Create the label once: `gh label create factory:local --repo <owner>/<repo>`. Run `node .factory/factory.mjs validate-config` to check the file.
+
+Sonnet 5.6 (`claude-sonnet-5-6`) needs Claude Code 2.1.354 or later on the member's machine. Check with `claude --version` and update with `claude update`. CI installs the pinned version. With Sonnet 5.6 as the main model, the advisor (`advisor.model`) must be Sonnet 5.6, or a newer Opus (5 or later) or Fable; a Haiku advisor is refused.
 
 ### Run a change
 
