@@ -116,7 +116,7 @@ beforeAll(() => {
   writeFileSync(join(side, 'src/a.ts'), A_AFTER);
   const patch = g('diff', '--no-color');
   c = {
-    id: 'c01', n: 1, kind: 'bug', class: 'logic', title: 'Sum a list of numbers', spec: SPEC, plan: '# Plan\n\n1. Add the helper.\n', pr: PR, patch,
+    id: 'c01', n: 1, tier: 'base', kind: 'bug', class: 'logic', title: 'Sum a list of numbers', spec: SPEC, plan: '# Plan\n\n1. Add the helper.\n', pr: PR, patch,
     key: { id: 'c01', regions: [{ file: 'src/a.ts', lines: [7, 7] }], keywords: [['sum', 'length']], severityFloor: 'medium', inCriteria: true, canary: 'kb-7f3a91c2', note: 'sum adds the length' },
   };
   // The fake claude: a launcher in a folder outside this checkout.

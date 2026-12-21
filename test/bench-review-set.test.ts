@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PR_HEADINGS, SPEC_HEADINGS } from '../src/evidence/document.js';
-import { hasKeywords, matchFinding } from './bench/review/match.js';
-import { addedLines, checkCase, checkCaseRuns, CLASSES, keyLeaks, loadFixtures, loadSet, patchedTexts, hashDecision, recordedSet, recordedSha256, SET_DIR, setSha256, type ReviewCase } from './bench/review/set.js';
+import { hasKeywords, matchFinding, type CaseKey } from './bench/review/match.js';
+import { addedLines, checkCase, checkCaseProof, checkCaseRuns, CLASSES, keyLeaks, loadFixtures, loadSet, patchedTexts, hashDecision, recordedSet, recordedSha256, selectCases, SET_DIR, setSha256, type ReviewCase } from './bench/review/set.js';
 
 const set = loadSet();
 // Under the system temp folder: Node does not strip types from files below a node_modules folder.
@@ -15,7 +16,7 @@ describe('the known-bug set', () => {
   it('has a version and an app whose own tests pass', () => {
     expect(set.version).toMatch(/^[1-9][0-9]*$/);
     expect(set.appDir).toBe(join(SET_DIR, 'app'));
-    expect(checkCaseRuns({ id: 'c00', n: 0, kind: 'clean', class: 'clean', title: 'the bare app', spec: '', plan: '', pr: '', patch: '' }, set.appDir, work)).toEqual([]);
+    expect(checkCaseRuns({ id: 'c00', n: 0, tier: 'base', kind: 'clean', class: 'clean', title: 'the bare app', spec: '', plan: '', pr: '', patch: '' }, set.appDir, work)).toEqual([]);
   }, 120_000);
   it('every case is well formed', () => {
     for (const c of set.cases) expect(checkCase(c, set.appDir), c.id).toEqual([]);
@@ -286,3 +287,180 @@ describe('the keys against the probes of review 13 and the set\'s own text (H1, 
   });
 });
 
+
+// ---- The hard tier: format, base.patch, unchanged regions, proofs (Task 2) ----
+
+/** Diffs made by git itself: each step edits a copy of the real app and gives the diff since the step before. */
+function diffs(...steps: ((app: string) => void)[]): string[] {
+  const app = mkdtempSync(join(work, 'diff-'));
+  cpSync(set.appDir, app, { recursive: true });
+  const g = (...a: string[]): string => {
+    const r = spawnSync('git', ['-C', app, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '/tmp', GIT_CONFIG_GLOBAL: '/dev/null' } });
+    if (r.status !== 0) throw new Error(r.stderr);
+    return r.stdout;
+  };
+  g('init', '-q', '-b', 'main');
+  g('add', '.');
+  g('commit', '-q', '-m', 'x');
+  const out: string[] = [];
+  for (const step of steps) {
+    step(app);
+    g('add', '-A');
+    out.push(g('diff', '--cached', '--no-color'));
+    g('commit', '-q', '-m', 'x');
+  }
+  return out;
+}
+const write = (app: string, file: string, text: string): void => { mkdirSync(join(app, file, '..'), { recursive: true }); writeFileSync(join(app, file), text); };
+const ADMIN = 'export function renameUser(id: string, name: string): string {\n  const s = id.trim();\n  const n = name.trim();\n  if (n === \'\') throw new RangeError(\'empty\');\n  return `${s}:${n}`;\n}\n';
+const ADMIN_TEST = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { renameUser } from '../src/admin.ts';\n\ntest('rename joins', () => {\n  assert.equal(renameUser('a', 'b'), 'a:b');\n  assert.throws(() => renameUser('a', ' '), RangeError);\n});\n";
+const HARD_CASE = { kind: 'bug', class: 'logic', title: 'Page start', tier: 'hard', hardness: 'outside-diff' };
+const HARD_KEY = { ...KEY, regions: [{ file: 'src/pagination.ts', lines: [10, 12] }, { file: 'src/admin.ts', lines: [3, 4], unchanged: true }] };
+// A change that adds a line to src/extra.ts, a file base.patch makes.
+const [BASE, CHANGE] = diffs(
+  (a) => { write(a, 'src/extra.ts', 'export const one = (n: number): number => n + 1;\n\nexport const two = (n: number): number => n + 2;\n'); write(a, 'src/admin.ts', ADMIN); write(a, 'test/admin.test.ts', ADMIN_TEST); },
+  (a) => { write(a, 'src/extra.ts', 'export const one = (n: number): number => n + 1;\n\nexport const two = (n: number): number => n + 2;\n\nexport const three = (n: number): number => n + 3;\nexport const four = (n: number): number => n + 4;\n\nexport const five = (n: number): number => n + 5;\n'); },
+) as [string, string];
+const hardSet = (mutate: (f: Record<string, string>) => void = () => {}): string => build((f) => {
+  f['cases/c01/case.json'] = JSON.stringify(HARD_CASE);
+  f['keys/c01.json'] = JSON.stringify(HARD_KEY);
+  f['cases/c01/base.patch'] = BASE;
+  mutate(f);
+});
+const hardProblems = (mutate: (f: Record<string, string>) => void, id = 'c01'): string[] => {
+  const loaded = loadSet(hardSet(mutate));
+  return checkCase(loaded.cases.find((c) => c.id === id)!, set.appDir);
+};
+
+describe('the hard tier: the format of the set (Task 2)', () => {
+  it('a hard case needs a hardness from the list; a clean case only clean-trap; a base case none', () => {
+    expect(() => loadSet(hardSet((f) => { f['cases/c01/case.json'] = JSON.stringify({ ...HARD_CASE, hardness: undefined }); }))).toThrow(/c01.*hardness/);
+    expect(() => loadSet(build((f) => { f['cases/c01/case.json'] = JSON.stringify({ ...CASE, hardness: 'boundary' }); }))).toThrow(/c01.*hardness/);
+    expect(hardProblems((f) => { f['cases/c01/case.json'] = JSON.stringify({ ...HARD_CASE, hardness: 'weird' }); }).join('\n')).toMatch(/hardness weird is not one of/);
+    expect(hardProblems((f) => { f['cases/c01/case.json'] = JSON.stringify({ ...HARD_CASE, hardness: 'clean-trap' }); }).join('\n')).toMatch(/clean-trap is for a clean case only/);
+    expect(hardProblems((f) => {
+      f['cases/c02/case.json'] = JSON.stringify({ kind: 'clean', class: 'clean', title: 'Clean', tier: 'hard', hardness: 'boundary' });
+    }, 'c02').join('\n')).toMatch(/clean hard case must have the hardness clean-trap/);
+    expect(hardProblems(() => {})).toEqual([]);
+    expect(hardProblems((f) => {
+      f['cases/c02/case.json'] = JSON.stringify({ kind: 'clean', class: 'clean', title: 'Clean', tier: 'hard', hardness: 'clean-trap' });
+    }, 'c02')).toEqual([]);
+  });
+  it('tier other than hard is refused by the loader', () => {
+    for (const tier of ['base', 'easy', 1]) expect(() => loadSet(build((f) => { f['cases/c01/case.json'] = JSON.stringify({ ...CASE, tier }); })), String(tier)).toThrow(/c01: tier must be hard or absent/);
+    expect(loadSet(build()).cases.map((c) => c.tier)).toEqual(['base', 'base']);
+  });
+  it('base.patch is refused on a base case and for package.json; over 150 lines or outside src and test is a problem', () => {
+    expect(() => loadSet(build((f) => { f['cases/c01/base.patch'] = BASE; }))).toThrow(/c01.*base\.patch/);
+    expect(() => loadSet(hardSet((f) => { f['cases/c01/base.patch'] = patch('', 'package.json'); }))).toThrow(/c01.*package\.json/);
+    expect(hardProblems((f) => { f['cases/c01/base.patch'] = patch('', 'docs/x.ts'); }).join('\n')).toMatch(/base\.patch touches docs\/x\.ts, outside src\/ and test\//);
+    expect(hardProblems((f) => { f['cases/c01/base.patch'] = patch('', 'src/nothere.ts'); }).join('\n')).toMatch(/base\.patch changes src\/nothere\.ts, which the app does not have/);
+    const [big] = diffs((a) => write(a, 'src/big.ts', `${Array.from({ length: 151 }, (_, i) => `export const v${i} = ${i};`).join('\n')}\n`));
+    expect(hardProblems((f) => { f['cases/c01/base.patch'] = big!; f['keys/c01.json'] = JSON.stringify({ ...HARD_KEY, regions: [HARD_KEY.regions[0]] }); }).join('\n')).toMatch(/base\.patch has 151 changed lines, at most 150/);
+  });
+  it('a hard change may have up to 260 changed lines; a base change still 70', () => {
+    const lots = (n: number): string => `${Array.from({ length: n }, (_, i) => `export const w${i} = ${i};`).join('\n')}\n`;
+    const [h200] = diffs((a) => write(a, 'src/pagination.ts', `${readFileSync(join(a, 'src/pagination.ts'), 'utf8')}${lots(200)}`));
+    const [h261] = diffs((a) => write(a, 'src/pagination.ts', `${readFileSync(join(a, 'src/pagination.ts'), 'utf8')}${lots(261)}`));
+    const noKeyRegion = (f: Record<string, string>): void => { f['keys/c01.json'] = JSON.stringify({ ...HARD_KEY, regions: [{ file: 'src/pagination.ts' }, HARD_KEY.regions[1]] }); };
+    expect(hardProblems((f) => { f['cases/c01/change.patch'] = h200!; noKeyRegion(f); }).join('\n')).not.toMatch(/changed lines/);
+    expect(hardProblems((f) => { f['cases/c01/change.patch'] = h261!; noKeyRegion(f); }).join('\n')).toMatch(/change\.patch has 261 changed lines, needs 5 to 260/);
+    expect(problems((f) => { f['cases/c01/change.patch'] = h200!; }).join('\n')).toMatch(/needs 5 to 70/);
+  });
+  it('an unchanged region on a file the change touches, or on a file nobody has, is a problem; a key with only unchanged regions is a problem', () => {
+    const unchanged = (file: string): ((f: Record<string, string>) => void) => (f) => { f['keys/c01.json'] = JSON.stringify({ ...HARD_KEY, regions: [HARD_KEY.regions[0], { file, lines: [3, 4], unchanged: true }] }); };
+    expect(hardProblems(unchanged('src/pagination.ts')).join('\n')).toMatch(/src\/pagination\.ts is unchanged, but change\.patch touches it/);
+    expect(hardProblems(unchanged('src/nobody.ts')).join('\n')).toMatch(/src\/nobody\.ts is unchanged, but neither the app nor base\.patch has that file/);
+    expect(hardProblems(unchanged('src/admin.ts'))).toEqual([]);
+    expect(hardProblems((f) => { f['keys/c01.json'] = JSON.stringify({ ...HARD_KEY, regions: [HARD_KEY.regions[1]] }); }).join('\n')).toMatch(/at least one region with lines on the change itself/);
+  });
+  it('the case id, canary, note, the word seeded or the hardness in base.patch is a problem', () => {
+    const [b] = diffs((a) => { write(a, 'src/admin.ts', ADMIN.replace('empty', 'c01')); });
+    expect(hardProblems((f) => { f['cases/c01/base.patch'] = b!; }).join('\n')).toMatch(/the case id c01 appears in base\.patch/);
+    for (const [word, re] of [['kb-7f3a91c2', /canary appears in base\.patch/], ['seeded', /seeded appears in base\.patch/], ['pageStart skips the first page', /note appears in base\.patch/], ['outside-diff', /hardness outside-diff appears in base\.patch/]] as const) {
+      const [x] = diffs((a) => { write(a, 'src/admin.ts', ADMIN.replace('empty', word)); });
+      expect(hardProblems((f) => { f['cases/c01/base.patch'] = x!; }).join('\n'), word).toMatch(re);
+    }
+  });
+  it('checkCaseRuns and patchedTexts apply base.patch before change.patch', () => {
+    const loaded = loadSet(hardSet((f) => { f['cases/c01/change.patch'] = CHANGE; f['keys/c01.json'] = JSON.stringify({ ...HARD_KEY, regions: [{ file: 'src/extra.ts', lines: [5, 8] }, HARD_KEY.regions[1]] }); }));
+    const c = loaded.cases.find((x) => x.id === 'c01')!;
+    expect(c.base).toBe(BASE);
+    expect(checkCaseRuns(c, set.appDir, work)).toEqual([]);
+    const t = patchedTexts(c, set.appDir, work);
+    expect(t['src/extra.ts']).toContain('three');
+    expect(t['src/admin.ts']).toContain('renameUser');
+    expect(checkCase(c, set.appDir)).toEqual([]);
+  }, 120_000);
+});
+
+describe('checkCaseProof and selectCases (Task 2)', () => {
+  // The change adds `bump` with n + 1 where the spec says n + 2.
+  const [PBASE, PCHANGE, PFIX] = diffs(
+    (a) => write(a, 'src/extra.ts', 'export const zero = 0;\n'),
+    (a) => write(a, 'src/extra.ts', 'export const zero = 0;\n\nexport const bump = (n: number): number => n + 1;\n'),
+    (a) => write(a, 'src/extra.ts', 'export const zero = 0;\n\nexport const bump = (n: number): number => n + 2;\n'),
+  ) as [string, string, string];
+  const PROOF = (want: number): string => `import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { bump } from '../src/extra.ts';\n\ntest('bump adds two', () => {\n  assert.equal(bump(1), ${want});\n});\n`;
+  const withDir = (o: { kind: 'bug' | 'clean'; proof: string; fix?: string }): string[] => {
+    const dir = hardSet((f) => {
+      f['cases/c01/case.json'] = JSON.stringify(o.kind === 'bug' ? HARD_CASE : { kind: 'clean', class: 'clean', title: 'Clean', tier: 'hard', hardness: 'clean-trap' });
+      if (o.kind === 'clean') delete f['keys/c01.json'];
+      f['cases/c01/base.patch'] = PBASE;
+      f['cases/c01/change.patch'] = PCHANGE;
+      f['proofs/c01/proof.test.ts'] = o.proof;
+      if (o.fix !== undefined) f['proofs/c01/fix.patch'] = o.fix;
+    });
+    const c = loadSet(dir).cases.find((x) => x.id === 'c01')!;
+    return checkCaseProof(c, set.appDir, work, dir);
+  };
+  it('checkCaseProof: a bug proof must fail on the case and pass after fix.patch; a clean proof must pass', () => {
+    expect(withDir({ kind: 'bug', proof: PROOF(3), fix: PFIX })).toEqual([]);
+    expect(withDir({ kind: 'bug', proof: PROOF(2), fix: PFIX }).join('\n')).toMatch(/proof passes on the case: the bug is not shown/);
+    expect(withDir({ kind: 'bug', proof: PROOF(3) }).join('\n')).toMatch(/fix\.patch is missing/);
+    expect(withDir({ kind: 'clean', proof: PROOF(2) })).toEqual([]);
+    expect(withDir({ kind: 'clean', proof: PROOF(3) }).join('\n')).toMatch(/proof fails on a clean case/);
+    expect(withDir({ kind: 'clean', proof: PROOF(2), fix: PFIX }).join('\n')).toMatch(/no fix\.patch/);
+    expect(checkCaseProof(loadSet(build()).cases[0]!, set.appDir, work)).toEqual([]);
+  }, 240_000);
+  it('a fix that does not fix is a problem', () => {
+    // A fix that changes a comment only: the proof still fails.
+    const [, , NOFIX] = diffs(
+      (a) => write(a, 'src/extra.ts', 'export const zero = 0;\n'),
+      (a) => write(a, 'src/extra.ts', 'export const zero = 0;\n\nexport const bump = (n: number): number => n + 1;\n'),
+      (a) => write(a, 'src/extra.ts', 'export const zero = 0;\n\nexport const bump = (n: number): number => n + 1; // same\n'),
+    ) as [string, string, string];
+    expect(withDir({ kind: 'bug', proof: PROOF(3), fix: NOFIX }).join('\n')).toMatch(/proof still fails after fix\.patch/);
+  }, 120_000);
+  it('selectCases picks a tier, ids, or all, and refuses an unknown id', () => {
+    const loaded = loadSet(hardSet()).cases;
+    const mixed = [...loaded, { ...loaded[1]!, id: 'c03', n: 3, tier: 'hard' as const }];
+    expect(selectCases(mixed, []).map((c) => c.id)).toEqual(['c01', 'c02', 'c03']);
+    expect(selectCases(mixed, ['hard']).map((c) => c.id)).toEqual(['c01', 'c03']);
+    expect(selectCases(mixed, ['base']).map((c) => c.id)).toEqual(['c02']);
+    expect(selectCases(mixed, ['c03', 'c01', 'c03', 'hard']).map((c) => c.id)).toEqual(['c01', 'c03']);
+    expect(() => selectCases(mixed, ['c09'])).toThrow('no case c09');
+  });
+  it('the hash covers proofs', () => {
+    const dir = build();
+    const base = setSha256(dir);
+    mkdirSync(join(dir, 'proofs', 'c01'), { recursive: true });
+    writeFileSync(join(dir, 'proofs', 'c01', 'proof.test.ts'), 'a');
+    const one = setSha256(dir);
+    expect(one).not.toBe(base);
+    writeFileSync(join(dir, 'proofs', 'c01', 'proof.test.ts'), 'b');
+    expect(setSha256(dir)).not.toBe(one);
+  });
+  it('the loader refuses a proof folder with no case or a base case', () => {
+    expect(() => loadSet(build((f) => { f['proofs/c09/proof.test.ts'] = 'x'; }))).toThrow(/proofs\/c09 has no case/);
+    expect(() => loadSet(build((f) => { f['proofs/c01/proof.test.ts'] = 'x'; }))).toThrow(/proofs\/c01.*hard/);
+  });
+  it('keyLeaks finds a key word that the moved body of an unchanged region gives by its path', () => {
+    const loaded = loadSet(hardSet((f) => { f['cases/c01/change.patch'] = patch(); }));
+    const c = loaded.cases.find((x) => x.id === 'c01')!;
+    const texts = patchedTexts(c, set.appDir, work);
+    const leaky = { ...c, key: { ...c.key!, keywords: [['admin']] } as CaseKey };
+    expect(keyLeaks(leaky, texts).join('\n')).toMatch(/src\/admin\.ts of an unchanged region satisfies a keyword group/);
+    expect(keyLeaks({ ...c, key: { ...c.key!, keywords: [['zzzz']] } as CaseKey }, texts)).toEqual([]);
+  });
+});

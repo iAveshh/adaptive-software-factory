@@ -95,7 +95,7 @@ describe('reviewSummary (D5)', () => {
 });
 
 describe('reviewTrialJson, stream-json results', () => {
-  const c = { id: 'c02', n: 2, kind: 'clean' as const, class: 'clean', title: 'x', spec: '', plan: '', pr: '', patch: '' };
+  const c = { id: 'c02', n: 2, tier: 'base' as const, kind: 'clean' as const, class: 'clean', title: 'x', spec: '', plan: '', pr: '', patch: '' };
   it('reads cost, turns, subtype and is_error from the last result line of a stream-json run, and records that a result was seen', () => {
     const dir = mkdtempSync(join(tmpdir(), 'rec-test-'));
     try {
@@ -151,7 +151,7 @@ describe('reviewTrialJson', () => {
       const b = join(dir, 'b.json');
       writeFileSync(a, '{"total_cost_usd":0.25,"num_turns":4}');
       writeFileSync(b, 'not json');
-      const c = { id: 'c02', n: 2, kind: 'clean' as const, class: 'clean', title: 'x', spec: '', plan: '', pr: '', patch: '' };
+      const c = { id: 'c02', n: 2, tier: 'base' as const, kind: 'clean' as const, class: 'clean', title: 'x', spec: '', plan: '', pr: '', patch: '' };
       const run = { ended: 'failed-run' as const, record: null, resultFiles: [a, b], wallMs: 5, repo: '/x', raw: [] };
       const j = reviewTrialJson({ c, trial: 2, cell: CELL, setVersion: '1', setSha256: 'h1', factoryCommit: 'abc', run, canaries: [] });
       expect([j.ended, j.grade, j.cost, j.turns, j.wallMs]).toEqual(['failed-run', null, { total: null, perRun: [0.25, null] }, 4, 5]);
