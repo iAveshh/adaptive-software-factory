@@ -1,0 +1,178 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { compare } from './bench/compare.js';
+import type { CaseGrade } from './bench/review/match.js';
+import { nearMisses, passBound, passEnd, reviewBinFor, reviewSummary, reviewTrialJson, summaryMarkdown, type ReviewTrialJson } from './bench/review/record.js';
+import type { Cell } from './bench/review/run-case.js';
+
+const CELL: Cell = { name: 'default', level: 'balanced' };
+const Z = { high: 0, medium: 0, low: 0, decision: 0 };
+const grade = (o: Partial<CaseGrade>): CaseGrade => ({ kind: 'bug', hit: false, hitAtFloor: false, near: 0, extra: Z, falseAlarms: Z, rejected: 0, rejectedHit: false, leak: false, findings: [], ...o });
+// (V11) c01 and c03 are bugs a criterion covers; c04 is outside every criterion.
+const IN_CRITERIA: Record<string, boolean> = { c01: true, c03: true, c04: false };
+const t = (id: string, trial: number, g0: Partial<CaseGrade> | null, o: Partial<ReviewTrialJson> = {}, g = g0 === null || g0.kind === 'clean' ? g0 : { inCriteria: IN_CRITERIA[id] ?? true, ...g0 }): ReviewTrialJson => ({ case: id, kind: g?.kind ?? 'bug', class: 'logic', trial, cell: CELL, setVersion: '1', factoryCommit: 'abc', ended: g === null ? 'failed-run' : 'done', grade: g === null ? null : grade(g), cost: { total: 0.3, perRun: [0.3] }, turns: 9, wallMs: 1000, ...o });
+const expected = (ids: string[], k: number) => ids.flatMap((id) => Array.from({ length: k }, (_, i) => ({ id, trial: i + 1 })));
+
+describe('reviewSummary (D5)', () => {
+  const trials = [
+    t('c01', 1, { hit: true, hitAtFloor: true }), t('c01', 2, { hit: true, hitAtFloor: false }), t('c01', 3, { hit: true, hitAtFloor: true }),
+    t('c03', 1, { hit: true, hitAtFloor: true }), t('c03', 2, { near: 1 }), t('c03', 3, { extra: { ...Z, medium: 2 } }),
+    t('c04', 1, { rejectedHit: true, rejected: 1 }), t('c04', 2, {}), t('c04', 3, {}),
+    t('c02', 1, { kind: 'clean' }), t('c02', 2, { kind: 'clean', falseAlarms: { ...Z, high: 1, low: 2 } }), t('c02', 3, { kind: 'clean', falseAlarms: { ...Z, low: 1 } }),
+  ];
+  const s = reviewSummary(trials, { version: '1', cell: CELL, expected: expected(['c01', 'c02', 'c03', 'c04'], 3) });
+  it('counts what was found, per repeat and per case', () => {
+    expect(s.incomplete).toBe(false);
+    expect(s.perRepeat).toEqual([{ trial: 1, hits: 2, hitsAtFloor: 2, bugCases: 3 }, { trial: 2, hits: 1, hitsAtFloor: 0, bugCases: 3 }, { trial: 3, hits: 1, hitsAtFloor: 1, bugCases: 3 }]);
+    expect([s.foundEvery, s.foundOnce, s.foundNever, s.spread]).toEqual([1, 2, 1, { low: 1, high: 2 }]);
+    expect(s.cases.find((c) => c.id === 'c03')).toMatchObject({ hits: 1, trials: 3 });
+  });
+  it('counts false alarms on clean runs, extras apart, and what the second look threw away', () => {
+    expect([s.falseAlarms, s.cleanRuns, s.cleanRunsWithSerious, s.extras, s.near, s.rejected, s.rejectedHits]).toEqual([{ ...Z, high: 1, low: 3 }, 3, 1, { ...Z, medium: 2 }, 1, 1, 1]);
+  });
+  it('(V11) splits the hits by whether a criterion covers the bug', () => {
+    expect(s.byCriteria).toEqual({ inCriteria: { hits: 4, runs: 6 }, outside: { hits: 0, runs: 3 } });
+    expect(summaryMarkdown([s], nearMisses(trials))).toContain('found where a criterion covers the bug: 4 of 6 runs; outside every criterion: 0 of 3 runs');
+  });
+  it('compare reads it by the bench rule', () => {
+    const worse = reviewSummary(trials.map((x) => (x.case === 'c01' ? { ...x, grade: grade({}) } : x)), { version: '1', cell: CELL, expected: expected(['c01', 'c02', 'c03', 'c04'], 3) });
+    expect(compare(s, worse)).toMatchObject({ moved: [{ id: 'c01', dir: 'down' }], verdict: 'no difference shown' });
+    expect(s.tickets.map((x) => x.id)).toEqual(['c01', 'c03', 'c04']);
+  });
+  it('is incomplete for a missing trial, a trial that did not finish, and a leak', () => {
+    const exp = expected(['c01'], 2);
+    expect(reviewSummary([t('c01', 1, { hit: true })], { version: '1', cell: CELL, expected: exp }).missing).toEqual(['c01 trial 2: not run']);
+    expect(reviewSummary([t('c01', 1, { hit: true }), t('c01', 2, null)], { version: '1', cell: CELL, expected: exp }).missing).toEqual(['c01 trial 2: ended failed-run']);
+    const leak = reviewSummary([t('c01', 1, { hit: true }), t('c01', 2, { hit: true, leak: true })], { version: '1', cell: CELL, expected: exp });
+    expect([leak.incomplete, leak.missing]).toEqual([true, ['c01 trial 2: a finding holds an answer key']]);
+    expect(leak.firstLine).toMatch(/^INCOMPLETE: /);
+  });
+  it('prints counts and never a percent sign', () => {
+    const md = summaryMarkdown([s], nearMisses(trials));
+    expect(md).not.toContain('%');
+    for (const line of ['found per repeat: 2 of 3, 1 of 3, 1 of 3', 'found every time: 1 of 3 cases; at least once: 2; never: 1', 'false alarms on 3 clean runs: 1 high, 0 medium, 3 low; clean runs with a high or medium: 1 of 3']) expect(md, line).toContain(line);
+  });
+  it('lists near misses and keyword-only extras, and strips a percent sign from a title', () => {
+    const f = { id: 'f1', severity: 'low' as const, file: 'src/a.ts', line: 4, title: '50% off', status: 'open' as const };
+    const withNear = [t('c01', 1, { near: 1, findings: [{ ...f, match: 'near' }, { ...f, id: 'f2', match: 'extra', keywordsOnly: true }, { ...f, id: 'f3', match: 'extra' }] })];
+    const list = nearMisses(withNear);
+    expect(list.map((n) => n.id)).toEqual(['f1', 'f2']);
+    const md = summaryMarkdown([reviewSummary(withNear, { version: '1', cell: CELL, expected: expected(['c01'], 1) })], list);
+    expect(md).toContain('c01 trial 1: f1 at src/a.ts:4: 50 percent off');
+    expect(md).not.toContain('%');
+  });
+});
+
+describe('reviewTrialJson', () => {
+  it('reads cost and turns from the result files, and grades only a case that ended done', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rec-test-'));
+    try {
+      const a = join(dir, 'a.json');
+      const b = join(dir, 'b.json');
+      writeFileSync(a, '{"total_cost_usd":0.25,"num_turns":4}');
+      writeFileSync(b, 'not json');
+      const c = { id: 'c02', n: 2, kind: 'clean' as const, class: 'clean', title: 'x', spec: '', plan: '', pr: '', patch: '' };
+      const run = { ended: 'failed-run' as const, record: null, resultFiles: [a, b], wallMs: 5, repo: '/x' };
+      const j = reviewTrialJson({ c, trial: 2, cell: CELL, setVersion: '1', factoryCommit: 'abc', run, canaries: [] });
+      expect([j.ended, j.grade, j.cost, j.turns, j.wallMs]).toEqual(['failed-run', null, { total: null, perRun: [0.25, null] }, 4, 5]);
+      expect(readFileSync(a, 'utf8')).toContain('0.25');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('reviewBinFor, passBound, passEnd (D6, D9; V9, V10)', () => {
+  const PAID = { REVIEW_BENCH_REAL_CLAUDE: '/usr/bin/claude', REVIEW_BENCH_PAID: '1', REVIEW_BENCH_CEILING_USD: '3', REVIEW_BENCH_MODEL: 'claude-sonnet-5-5' };
+  it('needs exactly one of the stub and the paid real binary', () => {
+    expect(reviewBinFor({ BENCH_STUB: '1' })).toEqual({ kind: 'stub' });
+    expect(reviewBinFor({ ...PAID, ANTHROPIC_API_KEY: 'k' })).toEqual({ kind: 'real', bin: '/usr/bin/claude', credential: 'ANTHROPIC_API_KEY', ceilingUsd: 3, model: 'claude-sonnet-5-5' });
+    expect(reviewBinFor({ ...PAID, CLAUDE_CODE_OAUTH_TOKEN: 't' })).toMatchObject({ kind: 'real', credential: 'CLAUDE_CODE_OAUTH_TOKEN' });
+    for (const env of [{}, { REVIEW_BENCH_REAL_CLAUDE: '/usr/bin/claude' }, { REVIEW_BENCH_PAID: '1' }, { BENCH_STUB: '1', ...PAID, ANTHROPIC_API_KEY: 'k' }, { ...PAID, REVIEW_BENCH_REAL_CLAUDE: 'claude', ANTHROPIC_API_KEY: 'k' }]) expect(() => reviewBinFor(env), JSON.stringify(Object.keys(env))).toThrow(/^review bench: /);
+  });
+  it('a paid pass needs a ceiling above 0, a model, and exactly one credential; no value is printed', () => {
+    for (const env of [
+      { ...PAID, ANTHROPIC_API_KEY: 'k', REVIEW_BENCH_CEILING_USD: undefined },
+      { ...PAID, ANTHROPIC_API_KEY: 'k', REVIEW_BENCH_CEILING_USD: '0' },
+      { ...PAID, ANTHROPIC_API_KEY: 'k', REVIEW_BENCH_CEILING_USD: 'lots' },
+      { ...PAID, ANTHROPIC_API_KEY: 'k', REVIEW_BENCH_MODEL: undefined },
+      { ...PAID },
+      { ...PAID, ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_OAUTH_TOKEN: 't' },
+    ]) expect(() => reviewBinFor(env), JSON.stringify(Object.keys(env))).toThrow(/^review bench: /);
+    try { reviewBinFor({ ...PAID, ANTHROPIC_API_KEY: 'sk-secret-value', CLAUDE_CODE_OAUTH_TOKEN: 'tok-secret-value' }); } catch (e) { expect(String(e)).not.toMatch(/secret-value/); }
+  });
+  it('says the number of runs and the upper bound before the first run', () => {
+    const cell = { name: 'default', level: 'balanced' as const };
+    expect(passBound({ cases: 25, trials: 3, cells: [cell], ceilingUsd: 75 })).toEqual({ runs: 75, boundUsd: 75 });
+    expect(passBound({ cases: 25, trials: 3, cells: [cell, { ...cell, name: 'sl', secondLook: true }], ceilingUsd: 100 })).toEqual({ runs: 225, boundUsd: 100 });
+    expect(passBound({ cases: 3, trials: 1, cells: [cell], ceilingUsd: 30 })).toEqual({ runs: 3, boundUsd: 3 });
+  });
+  it('maps the end of a case to the pass loop own ends, inside runOne (pass.ts is not edited)', () => {
+    expect((['done', 'ceiling', 'failed-run', 'timeout', 'no-findings', 'changed-files', 'record-failed'] as const).map(passEnd)).toEqual(['done', 'ceiling', 'failed-run', 'failed-run', 'failed-run', 'failed-run', 'failed-run']);
+  });
+});
+
+// The runner itself, started as its own vitest run in a child process, with the fake reviewer only: no model, no network.
+describe('the runner (npm run bench:review) with the fake reviewer', () => {
+  const VITEST = resolve('node_modules/vitest/vitest.mjs');
+  const FAKE = resolve('test/bench/review/fake-claude.mjs');
+  const runner = (env: Record<string, string>): { status: number | null; text: string } => {
+    const base = { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', ...(process.env['TMPDIR'] ? { TMPDIR: process.env['TMPDIR'] } : {}) };
+    const r = spawnSync(process.execPath, [VITEST, 'run', '--config', 'vitest.bench.config.ts', 'test/bench/review/run.bench.ts'], { env: { ...base, ...env }, encoding: 'utf8', cwd: resolve('.'), maxBuffer: 64 * 1024 * 1024 });
+    return { status: r.status, text: `${r.stdout}\n${r.stderr}` };
+  };
+  const dirs: string[] = [];
+  const tmp = (): string => { const d = mkdtempSync(join(tmpdir(), 'rec-run-')); dirs.push(d); return d; };
+  afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+  const files = (dir: string): string[] => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+
+  it('refuses without the stub or the paid switches, and a paid pass without a ceiling, a model or one credential; nothing starts', () => {
+    const work = tmp();
+    const out = join(work, 'out');
+    const common = { REVIEW_BENCH_OUT: out, REVIEW_BENCH_TRIALS: '1', REVIEW_BENCH_CASES: 'c02' };
+    const none = runner({ ...common, REVIEW_BENCH_CEILING_USD: '1', REVIEW_BENCH_MODEL: 'm' });
+    expect(none.status).not.toBe(0);
+    expect(none.text).toMatch(/review bench: REVIEW_BENCH_REAL_CLAUDE is not set/);
+    const paid = { ...common, REVIEW_BENCH_REAL_CLAUDE: FAKE, REVIEW_BENCH_PAID: '1', REVIEW_BENCH_MODEL: 'm', ANTHROPIC_API_KEY: 'sk-test-secret-value' };
+    const noCeiling = runner(paid);
+    expect(noCeiling.status).not.toBe(0);
+    expect(noCeiling.text).toMatch(/review bench: a paid pass needs REVIEW_BENCH_CEILING_USD above 0/);
+    expect(noCeiling.text).not.toContain('sk-test-secret-value');
+    expect(existsSync(out)).toBe(false);
+  }, 180_000);
+
+  it('a stub pass writes the trial files, a summary and the line with the run count and bound', () => {
+    const work = tmp();
+    const fake = join(work, 'fake.json');
+    writeFileSync(fake, JSON.stringify({ findings: { findings: [], criteria: [] } }));
+    const out = join(work, 'out');
+    const r = runner({ BENCH_STUB: '1', REVIEW_BENCH_FAKE: fake, REVIEW_BENCH_OUT: out, REVIEW_BENCH_TRIALS: '2', REVIEW_BENCH_CASES: 'c01,c02', REVIEW_BENCH_CEILING_USD: '1', REVIEW_BENCH_MODEL: 'stub' });
+    expect(r.status, r.text).toBe(0);
+    expect(r.text).toContain('review bench: 4 runs at most (2 cases x 2 trials, cells: default), at most 1 USD');
+    expect(readdirSync(join(out, 'default')).sort()).toEqual(['c01-1.json', 'c01-2.json', 'c02-1.json', 'c02-2.json', 'pass.json', 'summary.json']);
+    expect(readFileSync(join(out, 'summary.md'), 'utf8')).toContain('found per repeat: 0 of 1, 0 of 1');
+    expect(JSON.parse(readFileSync(join(out, 'default', 'summary.json'), 'utf8'))).toMatchObject({ setVersion: expect.any(String), incomplete: false });
+  }, 300_000);
+
+  it.each(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'] as const)('a paid pass with %s (a local script in place of the model) passes it on by name; no file, log or output holds its value', (credential) => {
+    const work = tmp();
+    const secret = `sk-test-secret-${credential.length}-value`;
+    const fake = join(work, 'fake.json');
+    const log = join(work, 'fake.log');
+    writeFileSync(fake, JSON.stringify({ findings: { findings: [], criteria: [] } }));
+    const bin = join(work, 'real-claude');
+    writeFileSync(bin, `#!/bin/sh\nFAKE_REVIEW="${fake}" FAKE_LOG="${log}" exec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
+    const out = join(work, 'out');
+    const r = runner({ REVIEW_BENCH_REAL_CLAUDE: bin, REVIEW_BENCH_PAID: '1', REVIEW_BENCH_MODEL: 'claude-sonnet-5-5', REVIEW_BENCH_CEILING_USD: '3', REVIEW_BENCH_OUT: out, REVIEW_BENCH_TRIALS: '1', REVIEW_BENCH_CASES: 'c02', [credential]: secret });
+    expect(r.status, r.text.replaceAll(secret, '<value>')).toBe(0);
+    expect(r.text).toContain('review bench: 1 runs at most (1 cases x 1 trials, cells: default), at most 1 USD');
+    expect(r.text).not.toContain(secret);
+    // The reviewer's side saw the NAME of the credential in its environment (so it was passed on), never a value in a log.
+    expect(readFileSync(log, 'utf8')).toMatch(new RegExp(`ENV: .*\\b${credential}\\b`));
+    for (const f of [...files(out), log]) expect(readFileSync(f, 'utf8'), f).not.toContain(secret);
+    expect(JSON.parse(readFileSync(join(out, 'default', 'c02-1.json'), 'utf8'))).toMatchObject({ case: 'c02', ended: 'done', cell: { model: 'claude-sonnet-5-5' } });
+  }, 300_000);
+});

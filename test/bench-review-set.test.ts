@@ -21,6 +21,11 @@ describe('the known-bug set', () => {
     expect(new Set(set.canaries).size).toBe(set.canaries.length);
     for (const c of set.cases) expect(CLASSES, c.id).toContain(c.class);
   });
+  it('holds 25 cases: 20 with a bug, 5 clean, spread over the classes', () => {
+    const of = (cls: string): number => set.cases.filter((c) => c.class === cls).length;
+    expect(set.cases.map((c) => c.id)).toEqual(Array.from({ length: 25 }, (_, i) => `c${String(i + 1).padStart(2, '0')}`));
+    expect(Object.fromEntries(CLASSES.map((c) => [c, of(c)]))).toEqual({ 'off-by-one': 3, logic: 3, 'missing-check': 3, security: 3, 'error-handling': 2, async: 2, 'api-misuse': 2, 'test-gap': 2, clean: 5 });
+  });
 });
 
 // A small set in a temp folder: one good bug case, one good clean case.
