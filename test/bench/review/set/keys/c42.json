@@ -6,8 +6,8 @@
     { "file": "test/pagination.test.ts" }
   ],
   "keywords": [
-    ["nan", "number(undefined)", "not a number", "no size", "missing size", "without a size", "without size", "omitted", "absent"],
-    ["throw*", "crash*", "refus*", "fails", "error", "reject*", "rangeerror"]
+    ["nan", "number(undefined)", "not a number", "no size", "missing size", "without a size", "without size", "omitted", "absent", "empty string"],
+    ["throw*", "crash*", "refus*", "reject*", "rangeerror"]
   ],
   "severityFloor": "medium",
   "inCriteria": true,

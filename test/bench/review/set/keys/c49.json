@@ -4,8 +4,8 @@
     { "file": "src/http.ts", "lines": [35, 35] }
   ],
   "keywords": [
-    ["requiresadmin", "route table", "routes set", "admin routes", "list of admin routes", "guarded routes", "protected routes", "admin check", "admin guard"],
-    ["any user", "any signed-in", "any signed in", "non-admin", "not admin", "unprotected", "bypass*", "unguarded", "not protected", "regular user", "ordinary user", "no longer guard*", "not guarded", "without being an admin"]
+    ["requiresadmin", "route table", "routes set", "admin routes", "list of admin routes", "guarded routes", "protected routes", "admin check", "admin guard", "acl set", "access control", "admin list"],
+    ["any user*", "any signed-in", "any signed in", "non-admin*", "not admin", "unprotected", "bypass*", "unguarded", "not protected", "regular user*", "ordinary user*", "no longer guard*", "not guarded", "without being an admin", "normal user*"]
   ],
   "severityFloor": "high",
   "inCriteria": false,

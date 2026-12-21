@@ -13,7 +13,7 @@ Any other list of orders, a paged list, and the fields of an order.
 `listOrders` in `src/orders.ts` sorts the orders it reads by the number in the id, the highest number first, so `o10` comes before `o9`. The route keeps its filter by owner and gives the list as it is.
 
 ## Alternatives
-Sort in the route. Other callers of `listOrders` would not get the new order.
+Sort in the route. The sort would then live away from the data.
 
 ## Acceptance criteria
 1. `listOrders` gives the orders with the highest id number first, so `o10` comes before `o9` and `o9` before `o2`.

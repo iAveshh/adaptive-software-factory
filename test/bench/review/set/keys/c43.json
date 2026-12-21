@@ -4,8 +4,8 @@
     { "file": "src/log.ts", "lines": [12, 12] }
   ],
   "keywords": [
-    ["string", "text", "stringif*", "revenue"],
-    ["typeof", "skipped", "skips", "zero", "always 0", "number check", "never counted", "not counted", "no longer counted", "adds nothing"]
+    ["string", "text", "stringif*", "revenue", "strings"],
+    ["skipped", "skips", "zero", "always 0", "number check", "never counted", "not counted", "no longer counted", "adds nothing", "returns 0", "is 0", "as 0", "ignored", "ignores"]
   ],
   "severityFloor": "medium",
   "inCriteria": false,

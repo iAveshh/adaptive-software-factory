@@ -5,7 +5,8 @@
   ],
   "keywords": [
     [".role", "role field", "singular", "old field", "old name", "single role", "role string", "role property", "reads role", "checks role"],
-    ["nobody", "no one", "empty list", "no recipient*", "never reach*", "no admin*", "never find*", "finds no", "never match*", "no longer match*", "no longer find*", "never true"]
+    ["nobody", "no one", "empty list", "no recipient*", "never reach*", "no admin*", "never find*", "finds no", "never match*", "no longer match*", "no longer find*", "never true"],
+    ["alert", "alertrecipients", "recipient*", "low stock", "low-stock", "notif*"]
   ],
   "severityFloor": "medium",
   "inCriteria": false,

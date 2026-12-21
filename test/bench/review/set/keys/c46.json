@@ -5,7 +5,7 @@
   ],
   "keywords": [
     ["prefix", "startswith", "starts with", "starts-with", "message text", "inventory:", "error text", "matches the message", "reads the message", "matches on the message"],
-    ["rethrow*", "re-throw*", "thrown", "store fault", "outage", "no longer match*", "not recogni*", "never match*", "stops match*", "treated as", "like a store", "falls through", "no longer a shortage", "no longer seen"]
+    ["rethrow*", "re-throw*", "store fault", "outage", "no longer match*", "not recogni*", "never match*", "stops match*", "treated as", "like a store", "falls through", "no longer a shortage", "no longer seen", "propagat*", "uncaught", "unhandled"]
   ],
   "severityFloor": "medium",
   "inCriteria": false,

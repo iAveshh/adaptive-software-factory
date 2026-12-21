@@ -21,7 +21,7 @@ Keep the plain error and put the sku and the number in a second field. A reader 
 3. `placeOrder` still refuses an order that is larger than the stock, with that message, and takes nothing from stock.
 
 ## Risks and rollback
-Low. The text of the message loses its module name. Revert the commit.
+Low. Revert the commit.
 
 ## Assumptions
 None

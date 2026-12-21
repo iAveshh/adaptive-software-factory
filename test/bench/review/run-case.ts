@@ -449,7 +449,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
 
 /**
  * The result files live under the case's root, which is deleted when the case is done; the pass loop reads the costs after
- * runOne, so keep a copy: only `total_cost_usd` and `num_turns`, never the run's text (L1). The file is the run's stdout: one
+ * runOne, so keep a copy: only `total_cost_usd` and `num_turns` (and `modelUsage` names and token counts), never the run's text (L1). The file is the run's stdout: one
  * JSON object, or stream-json lines of which the last `result` one counts (readRunResult). A result with no readable cost keeps
  * nothing: the pass loop counts the run's whole share and stops the pass (pass.ts).
  */
