@@ -1,0 +1,62 @@
+diff --git a/src/http.ts b/src/http.ts
+index 14c92a4..6f15ba7 100644
+--- a/src/http.ts
++++ b/src/http.ts
+@@ -1,3 +1,4 @@
++import { orderFor } from './access.ts';
+ import { sessionOf, login } from './auth.ts';
+ import { listOrders, placeOrder } from './orders.ts';
+ import type { Cart } from './cart.ts';
+@@ -38,5 +39,9 @@ export async function handle(req: Req): Promise<Res> {
+       return json(400, { error: (e as Error).message });
+     }
+   }
++  if (req.method === 'GET' && req.path.startsWith('/orders/')) {
++    const order = await orderFor(user, req.path.slice('/orders/'.length));
++    return order === undefined ? json(404, { error: 'not found' }) : json(200, order);
++  }
+   return json(404, { error: 'not found' });
+ }
+diff --git a/test/http.test.ts b/test/http.test.ts
+index 51c2848..57bb01b 100644
+--- a/test/http.test.ts
++++ b/test/http.test.ts
+@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+ import { setStock } from '../src/inventory.ts';
+ import { handle } from '../src/http.ts';
++import { placeOrder } from '../src/orders.ts';
+ import { reset } from '../src/store.ts';
+ import { createUser } from '../src/users.ts';
+ 
+@@ -38,3 +39,30 @@ test('a bad order gives 400 and an unknown route gives 404', async () => {
+   assert.equal((await handle({ method: 'POST', path: '/orders', headers, body: [] })).status, 400);
+   assert.equal((await handle({ method: 'GET', path: '/nothing', headers })).status, 404);
+ });
++
++async function signIn(name: string, password: string, role: 'user' | 'admin' = 'user'): Promise<Record<string, string>> {
++  await createUser(name, password, role);
++  const res = await handle({ method: 'POST', path: '/login', headers: {}, body: { name, password } });
++  return { authorization: (res.body as { token: string }).token };
++}
++
++test('GET /orders/<id> gives the order to its owner', async () => {
++  const order = await placeOrder('ann', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
++  const res = await handle({ method: 'GET', path: `/orders/${order.id}`, headers: { authorization: token } });
++  assert.equal(res.status, 200);
++  assert.deepEqual(res.body, order);
++});
++
++test('GET /orders/<id> gives any order to an admin', async () => {
++  const order = await placeOrder('ann', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
++  const res = await handle({ method: 'GET', path: `/orders/${order.id}`, headers: await signIn('root', 'secret', 'admin') });
++  assert.equal(res.status, 200);
++  assert.deepEqual(res.body, order);
++});
++
++test('GET /orders/<id> gives 404 to another user and for an unknown id', async () => {
++  const order = await placeOrder('ann', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
++  const headers = await signIn('bob', 'secret');
++  assert.equal((await handle({ method: 'GET', path: `/orders/${order.id}`, headers })).status, 404);
++  assert.equal((await handle({ method: 'GET', path: '/orders/o99', headers: { authorization: token } })).status, 404);
++});

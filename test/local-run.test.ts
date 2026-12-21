@@ -7,7 +7,8 @@ import { runHarnessScript } from '../src/ci/script.js';
 import type { IssueComment, LabelEvent, LocalGithubClient, ReviewComment, ReviewThread } from '../src/github/client.js';
 import type { RelIssue } from '../src/github/relations.js';
 import { stagePrompt } from '../src/local/prompt.js';
-import { gitRunner, nextStep, runLocal, WAITS_ON, type RunDeps, type RunOptions, type SpawnHarness } from '../src/local/run.js';
+import { gitRunner, nextStep, runLocal, SKILLS, WAITS_ON, type RunDeps, type RunOptions, type SpawnHarness } from '../src/local/run.js';
+import { STAGES } from '../src/gates/gates.js';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import { codeSig } from '../src/local/trusted-facts.js';
 import { GOOD_PR, GOOD_SPEC } from './helpers/docs.js';
@@ -971,6 +972,18 @@ printf '%s' "$FACTORY_PROMPT"`);
     expect(withNote).toContain("the factory formats the change's files");
     expect(stagePrompt({ ...o, pr: 12, local: false, format: true })).toBe(withNote);
     expect(stagePrompt({ ...o, pr: 12, local: false, format: false })).toBe(shellText('12'));
+    // With local resources: the workflow puts the note after the format note in the same slot.
+    const names = ['FACTORY_DB_HOST', 'FACTORY_DB_URL'];
+    const escript = runHarnessScript('cmd', '', null, ['npm test', `it's "quoted"`], 'agent', true, null, names);
+    const enote = /\nFORMAT_NOTE=(.*)\n/.exec(escript)![1]!;
+    const withEnv = sh(root, `PROJECT_COMMANDS=${cmds}
+FORMAT_NOTE=${enote}
+skill=factory-plan; ID=issue-1; stage=draft-plan; PR='12'; TIER=high; FACTS='${JSON.stringify(facts)}'
+${prompt}
+printf '%s' "$FACTORY_PROMPT"`);
+    expect(withEnv).toContain('Local services: the tests run with these variables set: FACTORY_DB_HOST, FACTORY_DB_URL.');
+    expect(stagePrompt({ ...o, pr: 12, local: false, format: true, envNames: names })).toBe(withEnv);
+    expect(stagePrompt({ ...o, pr: 12, local: false, envNames: [] })).toBe(shellText('12'));
     // A person's command (items 4 and 6): the loop's CMD_NOTE for each kind is stagePrompt's note.
     const loop = runHarnessScript('cmd', '', null, ['npm test', `it's "quoted"`]);
     for (const kind of ['revise-spec', 'revise-plan', 'fix'] as const) {
@@ -1851,4 +1864,18 @@ env > "$DIR/agent-env"`;
     expect(r.err).toContain('does not have the label factory');
     expect(s.ran()).toBe(false);
   }, 60_000);
+});
+
+describe('the texts of the stages a local run cannot run', () => {
+  it('ci and await-ci say what CI does and what a person does', () => {
+    const text = "It waits for your own CI's required checks. CI reads them: push an empty commit or comment /factory on the pull request when they have finished.";
+    expect(WAITS_ON['ci']).toBe(text);
+    expect(WAITS_ON['await-ci']).toBe(text);
+  });
+  it('every stage has a skill or a waiting text, except the CI fix round, which never reaches a local run', () => {
+    for (const st of STAGES) {
+      if (st === 'ci-fix') continue;
+      expect(SKILLS[st] !== undefined || WAITS_ON[st] !== undefined, st).toBe(true);
+    }
+  });
 });

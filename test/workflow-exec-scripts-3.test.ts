@@ -902,7 +902,7 @@ ${body}
 
 // Network limits (plan Task 12): the real trusted_tests of the prelude, with the trusted CLI and the evidence helpers stubbed.
 describe('network limits: network.json is a CI-owned record (Task 14)', { timeout: 60_000 }, () => {
-  const text = runHarnessScript('cmd', '', null, [], 'agent', false, null, true);
+  const text = runHarnessScript('cmd', '', null, [], 'agent', false, null, [], false, true);
   // The two lines of the render that decide it, and the functions that save and put back the records.
   const recLine = /\nTRUSTED_RECORDS=\([^\n]*\)\n/.exec(text)![0];
   const funcs = text.slice(text.indexOf('REC_HOLD=""'), text.indexOf('\n}\n', text.indexOf('\nrecords_restore() {')) + 3);

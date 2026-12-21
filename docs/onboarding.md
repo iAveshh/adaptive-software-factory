@@ -8,7 +8,7 @@ Consultant-side procedure. `factory install` runs from the factory repo against 
 2. **Branch protection on the default branch.** Require pull request reviews including code-owner review, require status checks, and block direct pushes (including for admins). This is mandatory: the agent allow list contains `git push origin HEAD`, and the workflow relies on branch protection for the default branch. Turning on **dismiss stale pull request approvals when new commits are pushed** (classic protection), or in a ruleset "Dismiss stale pull request approvals when new commits are pushed" or "Require approval of the most recent reviewable push", is recommended: otherwise a review approval given early (for example on the spec) also covers code pushed later. **Caution (unconfirmed, acceptance row WGF-1):** on the high tier, whose approval is a pull request review, the deploy job pushes its own evidence commit before it deploys; with this setting on, GitHub may dismiss the reviewer's approval on that push, and the deploy then stops at await-review again. This has not been seen on GitHub yet: run WGF-1 on the trial repository (a high-tier change with the setting on) before relying on the setting for high-tier repositories. After the install, `node .factory/factory.mjs validate-config --remote --repo <owner>/<repo>` checks it with your `gh` and only warns (classic protection needs admin to read; without it the command says it could not check).
 3. **Deploy approval.** See "Deploy approval" below. Default (`deploy.approval: environment`): create a GitHub environment named exactly as `deploy.environment` in `factory.yaml` (default `staging`) with required reviewers. If your plan does not offer required reviewers (see "Deploy approval" for what is known), you must set `deploy.approval: label`, or every deploy is refused.
 4. **Allow GitHub Actions to create pull requests.** Repository (or organisation) Settings, Actions, General, Workflow permissions: enable "Allow GitHub Actions to create and approve pull requests". Without it the workflow's `gh pr create` after intake fails.
-5. **Your own CI and the factory's pushes.** Pushes and pull requests made with `GITHUB_TOKEN` (the agent's commits, the evidence persistence commits and the PR the workflow opens) do NOT trigger the client's own CI workflows, so required status checks are never satisfied on `factory/*` PRs by themselves. Options: (a) a human re-triggers CI once the change is ready (push an empty commit to the PR branch, or close and reopen the PR); (b) the consultant configures a dedicated GitHub App or PAT for the factory's pushes and PR creation; (c) do not require CI checks for `factory/*` branches. RECOMMENDED: (a). It keeps the factory on the least-privilege job token (no extra long-lived credential an agent could reach), the human who merges looks at the PR anyway, and the factory already runs the configured tests itself (trusted `run-tests`). Note that a human push to the branch also removes approval labels when it touches the spec or plan evidence.
+5. **Your own CI and the factory's pushes.** Pushes and pull requests made with `GITHUB_TOKEN` (the agent's commits, the evidence persistence commits and the PR the workflow opens) do NOT trigger the client's own CI workflows, so required status checks are never satisfied on `factory/*` PRs by themselves. Options: (a) a human re-triggers CI once the change is ready (push an empty commit to the PR branch, or close and reopen the PR); (b) the consultant configures a dedicated GitHub App or PAT for the factory's pushes and PR creation; (c) do not require CI checks for `factory/*` branches. RECOMMENDED: (a). It keeps the factory on the least-privilege job token (no extra long-lived credential an agent could reach), the human who merges looks at the PR anyway, and the factory already runs the configured tests itself (trusted `run-tests`). Note that a human push to the branch also removes approval labels when it touches the spec or plan evidence. With `ci.enabled` the factory reads your checks before review and deploy: see "Your CI in the loop" below.
 6. **Ephemeral runners only.** GitHub-hosted runners are fine. Self-hosted runners must be ephemeral or just-in-time; non-ephemeral self-hosted runners are NOT sufficient (see "Runner isolation" in `docs/workflow.md`).
 7. **Labels.**
    ```
@@ -163,13 +163,167 @@ Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 - `deploy.secrets`: names of GitHub ENVIRONMENT secrets (defined on the protected environment) that `deploy.command` needs, e.g. `[DEPLOY_TOKEN]`. Each is rendered into the deploy job's trusted deploy step only (`DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}`) and reaches the deploy command as an environment variable; it never reaches the agent step, and its value is scrubbed from `deploy.json`. It may not contain the agent's secret. Re-run the install after changing it.
 - `deploy.approval`: `environment` (default) or `label`; see "Deploy approval".
 - `deploy.command`: the scaffold's `echo "TODO..." && exit 1` fails loudly on purpose. Replace it with the real deploy command; set `deploy.environment` to the environment from the prerequisites.
-- `tiers.rules`: paths and labels that raise the risk tier (`low`, `medium`, `high`; default `medium`).
+- `tiers.rules`: paths and labels that raise the risk tier (`low`, `medium`, `high`; default `medium`). In the workflow, after the spec is drafted, path rules can only raise a tier; a path rule for `low` does not lower a running change.
 - `agents`: see "Sign-in options"; for `copilot` also `version` (see "Using Copilot").
 - `jira.projectKey` (optional, e.g. `ABC`): requires a Jira ticket id on tickets, specs and pull requests (see "The documentation standard"). Re-run the install after setting it, so the ticket form gets the Jira field.
 - `jira.tickets: true` (optional, with `jira.email` (or, for a public repository, leave it out and set the repository secret `JIRA_EMAIL`) and one of `jira.site` (`acme.atlassian.net`) or `jira.cloudId`): Jira tickets start changes. Works on any Jira Cloud plan, Free included. Use a Jira account kept for the factory (a service account where the plan has one), with browse and comment rights on the project; set its API token as the repository secret `JIRA_API_TOKEN`. One identity per repository, shared by the whole team: every developer starts runs from GitHub (`gh workflow run`, the label, `/factory`) with their own GitHub rights, and the factory reads and comments on Jira as that one account. Developers never put their own Jira token in the repository. Only a local `factory run` uses the developer's own `JIRA_EMAIL` and `JIRA_API_TOKEN`, from their own shell. Optional `jira.people` maps each developer's Jira account id to their GitHub login, so their comments count and they show as requesters. Re-run the install: it writes `.factory/jira-ticket-template.md` (the description headings) and prints the next steps. Write tickets with those headings, add the label `factory`, then start the run: `gh workflow run factory.yml -f change=ABC-123`. The factory comments on the ticket at each step and links the pull request; it never changes the ticket's status. See docs/workflow.md, "Jira tickets".
 - Leave `thirdParty` as installed; it records the bill of materials shipped.
 
 Then validate: `node .factory/factory.mjs validate-config` (run in the client repo; prints `ok`).
+
+## Outside services
+
+Today the trusted tests run `stack.testCommand` with a minimal environment and no secret, on GitHub's Ubuntu runner, which has Docker. A test may therefore start its own containers. This is level 1 of the cloud-environments design, done by recipe. The `environments` section of `factory.yaml` (next section) makes the same thing declarative; use these recipes where it does not fit. Nothing here gives the agent a secret. Local stand-ins hold no secret and no credential: their passwords are fixed test values.
+
+### Recipe 1: Testcontainers
+
+The test starts Postgres (or any image) itself and removes it when it ends. Example with `@testcontainers/postgresql` (Node, vitest):
+
+```ts
+import { PostgreSqlContainer } from '@testcontainers/postgresql';
+import { Client } from 'pg';
+import { expect, it } from 'vitest';
+
+it('talks to a real Postgres', async () => {
+  const pg = await new PostgreSqlContainer('postgres:16.4@sha256:<digest>').start();
+  const db = new Client({ connectionString: pg.getConnectionUri() });
+  await db.connect();
+  expect((await db.query('select 1 as one')).rows[0].one).toBe(1);
+  await db.end();
+  await pg.stop();
+}, 120_000);
+```
+
+Notes:
+
+- Pin the image by digest (`name:tag@sha256:<64 hex>`), as the factory does for its own images.
+- The package is the client's own dependency. Give it a `thirdParty` entry in `factory.yaml` (see `docs/third-party.md`).
+- The agent's own test runs need Docker too. A CI agent has it; a local run has it only if the member's machine does.
+- The image pull adds time to every trusted test run (`stack.testCommand` runs in the run job and again in the deploy job).
+- Put the test command in `stack.testCommand` as usual (for example a package script); the workflow refuses shell metacharacters in it.
+
+### Recipe 2: service containers in your own CI
+
+For checks the factory does not run, add a `services:` block to the client's own CI workflow file:
+
+```yaml
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:16.4@sha256:<digest>
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@<sha>
+      - run: npm ci && npm test
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+```
+
+The factory's pushes do not start that workflow (prerequisite 5); a person re-triggers it when the change is ready.
+
+### What not to do
+
+- Do not put a real cloud credential in the test command, in a test or in `factory.yaml`.
+- Test passwords such as `postgres` are fixed values with no secret in them; keep it that way.
+
+## Local services (environments)
+
+`environments` in `factory.yaml` names the outside services a client's tests need (a database, a queue, a cloud emulator). The install turns them into GitHub service containers and `FACTORY_<RESOURCE>_<OUTPUT>` variables in the generated workflow; nothing reads a pack when a job runs. It is off by default: without `environments` the workflow is as before. Local stand-ins hold no secret: their passwords and keys are fixed test values that appear in `factory.yaml`, in `factory-packs/` and in the workflow text.
+
+Example: a Postgres for the tests, through the generic `container` pack. The image is pinned by digest, and `thirdParty` has the reviewed entry beside it (the owner is the reviewer; see `docs/third-party.md`, "Images"):
+
+```yaml
+environments:
+  resources:
+    db:
+      local:
+        pack: container@1
+        image: postgres:16.4@sha256:<digest>
+        port: 5432
+        env: { POSTGRES_PASSWORD: postgres }
+        health: pg_isready -U postgres
+        outputs: { url: "postgres://postgres:postgres@localhost:{port}/postgres" }
+thirdParty:
+  - name: image:postgres
+    version: sha256:<digest>
+    license: PostgreSQL
+    reviewedAt: "2026-12-20"
+    source: https://hub.docker.com/_/postgres
+```
+
+The test then reads `FACTORY_DB_URL` (also `FACTORY_DB_HOST` and `FACTORY_DB_PORT`) from its environment. The name is `FACTORY_<RESOURCE>_<OUTPUT>`: upper case, `-` becomes `_`. A resource may not be named like one of the factory's own variables (`ticket`, `state`, `config` and the like); two resources whose variables or host ports would collide are refused with both names.
+
+The packs the factory ships:
+
+| Pack | What it is | Variables, for a resource called `x` |
+| --- | --- | --- |
+| `container@1` | any image you pin (the generic pack) | `FACTORY_X_HOST`, `FACTORY_X_PORT`, and the `outputs` you give |
+| `azurite@1` | Azure Storage (Blob, Queue, Table) | `FACTORY_X_BLOB_URL`, `_QUEUE_URL`, `_TABLE_URL`, `_CONNECTION_STRING` |
+| `localstack@1` | AWS services, LocalStack 4.14.0: the last free Community release (newer releases need an account and a token), so no fixes; Moto through `container` is the alternative | `FACTORY_X_ENDPOINT`, `_REGION`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` |
+| `gcp-emulators@1` | Google Cloud Pub/Sub and Firestore emulators, started by a trusted step before any repository code | `FACTORY_X_PUBSUB_HOST`, `_FIRESTORE_HOST`, `_PROJECT` |
+
+Each pack has a README under `core/packs/<id>/` and, once `environments` is set, a copy under `.factory/packs/<id>/`.
+
+A client's own pack lives in `factory-packs/<id>/pack.yaml` (a protected path, like `.factory/`: the agent cannot change it, and the install refuses a folder that does not match its hash). Put its hash in `environments.packs.<id>`; print it with `node .factory/factory.mjs validate-config --pack-hash factory-packs/<id>`. With a client pack in use, run the install with `--owner` so `/factory-packs/` gets a CODEOWNERS rule.
+
+**After any change to `environments`, re-run the install and commit `.github/workflows/factory.yml` together with `factory.yaml`.** The workflow carries a fingerprint of the resources; while `factory.yaml` and the workflow differ, every run stops in its `config` step (the log says to re-run the install and commit the workflow), no agent starts and no test runs against services that are not there. A pull request run of a `factory/` branch posts the "installed again with other commands" comment; an issue, label or dispatched run posts the general "Factory stopped before it reached this change" comment with a link to the log (seen on the trial repository, runbook row E1-3). A catalog pack's image needs no entry in your `thirdParty` (the factory's own `third-party.json` holds it); an image you name yourself does, and `validate-config` says which one is missing.
+
+What it costs, plainly:
+
+- The service containers start in every run job and every deploy job of the factory workflow, spec and plan runs and waiting runs included, because GitHub starts a job's services before its first step. Each image is pulled each time.
+- If an image cannot be pulled, or its health check never passes, the job fails at "Initialize containers", before any step of the factory runs. The factory's early-stop step still posts the general "Factory stopped before it reached this change" comment with a link; the pull error itself is only in the Actions log (seen on the trial repository, runbook row E1-5). A start step (`gcp-emulators`) reports `local resource <id> did not start` instead.
+- The deploy job runs the trusted tests again, so it needs the services too.
+
+Local runs: a member's machine has no GitHub service containers. Start the same containers by hand with the `docker run` lines the pack README gives (image, port, environment) and export the variables before `factory run`; the agent's prompt names the variables either way, but they are set only if the member set them.
+
+### Needs and profiles
+
+Two audiences. The project says what it needs (`a postgres`); the factory owner decides how a test machine provides it, in a profile. Changing the profile changes what the needs become, and the project does not change. The agent can change neither: `factory.yaml` and `factory-packs/` are protected paths. Two profiles ship, local level only: `local-only` (`postgres`, `redis` through Valkey, `azure-blob`, `s3`, `pubsub`) and `aws-standard` (`postgres`, `redis`, `s3`, `sqs`, the AWS ones through LocalStack). Every password and key in them is a fixed test value, not a secret.
+
+```yaml
+environments:
+  profile: local-only
+  profileSha256: <the sha256 that factory profile add prints>
+  needs:
+    db: { type: postgres }
+```
+
+Steps: run `node .factory/factory.mjs profile add local-only --target .` (or `factory profile add` from the factory repository), paste the two lines it prints (`profile: local-only` and `profileSha256: ...`) under `environments:`, write the needs, re-run the install, and commit `factory-packs/profiles/local-only.yaml`, `factory.yaml` and the workflow together in a reviewed pull request. The variables are the same as for a resource of that name (`FACTORY_DB_URL` for the `db` need). The install checks the profile file against `profileSha256`; an edited profile needs a new hash. The images of a shipped profile, unchanged, are reviewed in the factory's `third-party.json`; an edited or self-written profile needs the client's own `thirdParty` entries.
+
+Rules: a need has only `type` (`size` and `runtime` belong to levels that are not built and are refused); `needs` without a profile is refused; a name in both `needs` and `resources` is refused, not merged; a type the profile does not have is refused with the types it has. Because the profile decides what every project's needs become, add a CODEOWNERS rule naming the factory owner for `/factory-packs/` and `/factory.yaml` (the install does it with `--owner`) and require code-owner review. Later the profile will also own identities, clean-up and the sandbox level; none of that is built.
+
+Checks of this section: `docs/workflow.md`, "Local resources"; rows E1-1 to E1-5 of `acceptance/cloud-local.md`.
+
+## Your CI in the loop
+
+Turn this on when your repository has its own CI (GitHub Actions or any system that reports checks to GitHub) and you want the factory to look at it before a change goes to review and deploy. Without it the factory never reads your checks.
+
+```yaml
+ci:
+  enabled: true
+  requiredChecks: [build, test]   # the check names that must pass
+  waitMinutes: 10                 # how long a run waits for a check that is already running (0 to 30)
+```
+
+- **Set `requiredChecks`.** The default is the branch's required status checks, but the job token often cannot read them (classic branch protection needs admin rights). A list that cannot be read is never treated as green: the change stops at `await-ci` and the comment says so. A name can be `{ name: build, app: 15368 }` to accept only a check run from that GitHub App. `requiredChecks` and `waitMinutes` are read from `factory.yaml` on the default branch when a job runs, so changing them needs no new install; turning `ci.enabled` on needs one (the workflow gets two read permissions: `checks: read` and `statuses: read` on the run and deploy jobs).
+- **How your CI gets started.** The factory pushes with the job token, and GitHub starts no workflow for such a push (it records a run that waits for approval and expires). Today a person starts it: push an empty commit to the `factory/*` branch, or close and reopen the pull request, or use your CI system's own GitHub app. Checks on an empty commit count (it carries the same verified code). The factory's run waits up to `waitMinutes` for checks that are already running, then stops at `await-ci` with a comment that tells you what is missing.
+- **Treat `factory/*` branches like pull requests from a fork** in your own CI: the code on them was written by an agent. Run their jobs with no secrets, `persist-credentials: false` on the checkout, and a read-only token (`permissions: contents: read`). A check that deploys, or that holds a credential, must not run for them.
+- **What the builder sees on a failure.** With a CI agent, one failed required check starts a fix round (at most two): the builder gets a file `factory-work/ci-results.md` with the names, conclusions and annotations of the failed checks (never raw logs), fixes, and the change is verified and checked again. A local run (`factory:local`) does not run the round by itself: it stops at `await-ci` and a person comments `/factory fix`.
+- **What a person does at `await-ci`.** Read the comment (cases `not-started`, `running`, `failed`, `unreadable`, and the fix round that is left). Start your CI (empty commit) for `not-started`; wait and comment `/factory` for `running`; comment `/factory fix` for `failed` (this also gives the builder the failed checks); fix `ci.requiredChecks` for `unreadable`. A green re-read posts nothing. Re-running a failed check in your CI does NOT clear it: the factory counts the worst of all runs of a name on one commit, so push a commit (an empty commit is enough) or use `/factory fix`.
+- **Service containers and image pulls.** If you also use `environments`, service containers start before any step: an image that cannot be pulled fails the job before it can comment (runbook row E1-5).
+- **Outside services in your CI.** If `environments` has local resources and `ci.enabled` is on, your own CI must provide the same services (Recipe 2), or tests that need them fail there; `validate-config` warns. A CI fix round does not fix that by skipping or mocking tests: the builder is told to say so in its output instead, and a person adds the service to the CI workflow.
+- **Prerequisite 5.** After a deploy the factory's evidence commit moves the tip, so your branch protection's required checks need one more run before the merge.
+
+See "Client CI (ci.enabled)" in `docs/workflow.md` for the exact rules.
+
+`ci` (this section) is the one the workflow uses today; `clientCi` (further down) is not wired into the workflow yet. Do not name a job of the factory's own workflow (`gate`, `run`, `deploy`, ...) in `ci.requiredChecks`: `validate-config` refuses it.
 
 ## AI review (on by default with Claude Code; switch off with `aiReview.enabled: false`)
 
@@ -182,7 +336,7 @@ Fields:
 - `enabled`: `true` or `false`. Absent: `true` when every harness the reviewer would run on is Claude Code, else `false`.
 - `depth`: `balanced` (one reviewer pass per round, the default) or `thorough` (two passes, merged). `thorough` is the old name of `level: max`; use `level` in new files. `validate-config` refuses `depth: thorough` together with a `level` or a `levelByTier`.
 - `level`: `low`, `balanced` or `max`. The level of every review. Default: `max` when `depth` is `thorough`, else `balanced`. `low` and `balanced` are one pass; `max` runs two passes. They differ in the model you name for them.
-- `levelByTier`: the review level by the change's risk tier. Each of `low`, `medium` and `high` is optional and takes `low`, `balanced` or `max`. The level of a change is `levelByTier[tier]`, else `level`, else `max` when `depth` is `thorough`, else `balanced`. The tier comes only from the factory's own risk rules, never from the change or an agent. The second look follows the tier's level, unless `secondLook.level` is set. An empty `levelByTier: {}` counts as set. Install again after you set or remove it (see below).
+- `levelByTier`: the review level by the change's risk tier. Each of `low`, `medium` and `high` is optional and takes `low`, `balanced` or `max`. The level of a change is `levelByTier[tier]`, else `level`, else `max` when `depth` is `thorough`, else `balanced`. The tier comes only from the factory's own risk rules, never from the change or an agent. The second look follows the tier's level, unless `secondLook.level` is set. An empty `levelByTier: {}` counts as set. Install again after you set or remove it (see below). A change normally gets the low tier only with `tiers.default: low` or a label rule for low on the issue before the first run: the tier is set from the issue's labels (or `tiers.default`) when the spec is drafted, before any file changes, and later only raised; a path rule for low counts only if a pull request already exists then. `validate-config` warns when `levelByTier.low` is set and no label rule or default can reach low.
 - `levels.<level>.model`: the reviewer's model at that level. The factory keeps no list of model names; it passes the id to the harness. Use an id your harness or provider accepts.
 - `secondLook.enabled`: `false` by default. When `true`, one more short run checks each new high and medium finding, and closes the ones it does not confirm (they are shown on the pull request with the reason, and the review body and the approved comment count them by severity; when a finding got no verdict, the body says it stands). `secondLook.level` (optional) picks the level whose model it uses; default: the level of the review.
 - `model`: the reviewer's model; default is the agent entry's. A model in `levels` for the review's level wins over it.
@@ -200,7 +354,7 @@ aiReview:
   level: balanced
   levels:
     low:      { model: claude-haiku-5-5 }
-    balanced: { model: claude-sonnet-5-5 }
+    balanced: { model: claude-sonnet-5-6 }
     max:      { model: claude-opus-5-5 }
 ```
 
@@ -298,27 +452,28 @@ The records `ai-review.json`, `ai-review-replies.json` and `ai-review-decisions.
 
 ## The known-bug set (for a maintainer of the factory, not for a client)
 
-A fixed set of 25 small changes for a toy app: 20 with one seeded bug each and 5 clean ones. A runner runs only the AI reviewer on each and counts what it found and what it wrongly reported. It lives in `test/bench/review/` (the set in `test/bench/review/set/`). It is test support: nothing of it is in the CLI or in a client's install, and the set is left out of the normal test run and the type check.
+A fixed set of 41 small changes for a toy app, in two tiers: 25 base cases (20 with one seeded bug each, 5 clean) and 16 hard cases (12 with a bug, 4 clean traps). Set version 4. A runner runs only the AI reviewer on each and counts what it found and what it wrongly reported. It lives in `test/bench/review/` (the set in `test/bench/review/set/`). It is test support: nothing of it is in the CLI or in a client's install, and the set is left out of the normal test run and the type check.
 
 - `npm run bench:review:set` checks the set itself (each case applies, typechecks and passes its own tests). It costs nothing.
-- `npm run bench:review` runs the reviewer on the set. Every pass needs `REVIEW_BENCH_OUT` (the output folder), `REVIEW_BENCH_TRIALS` (repeats per case) and `REVIEW_BENCH_CEILING_USD`. The stub pass needs `BENCH_STUB=1` and `REVIEW_BENCH_FAKE` (a JSON file for the fake reviewer): its numbers are no result. `REVIEW_BENCH_CASES` (a comma list of case ids) and `REVIEW_BENCH_MATRIX` (a JSON list of cells) are optional.
+- `npm run bench:review` runs the reviewer on the set. Every pass needs `REVIEW_BENCH_OUT` (the output folder), `REVIEW_BENCH_TRIALS` (repeats per case) and `REVIEW_BENCH_CEILING_USD`. The stub pass needs `BENCH_STUB=1` and `REVIEW_BENCH_FAKE` (a JSON file for the fake reviewer): its numbers are no result. `REVIEW_BENCH_CASES` (a comma list of case ids, or `base` or `hard` for a whole tier; a word that selects nothing is refused) and `REVIEW_BENCH_MATRIX` (a JSON list of cells) are optional.
+- The two tiers. The 25 base cases are as in set version 3 (same app, same repositories), so their figures stay comparable. A hard case has `tier: "hard"` and a `hardness` in `case.json` (for example `outside-diff`, `cross-file`, `spec-only`, `concurrency`, `large-diff`, `clean-trap`); the reviewer never sees either. A hard change may have up to 260 changed lines (base: 70). A hard case may have a `base.patch`: code committed on `main` before the change, so the code the change breaks can lie outside the diff. A key region may be `unchanged: true` (lines in a file the change does not touch); such a finding counts as found when the record puts it on the PR description with that file and line in its text. Each key still has a region on lines the change adds. Each hard case has a proof in `set/proofs/<id>/` (`proof.test.ts`, and `fix.patch` for a bug): the test fails on the case and passes after the fix (a clean case: it passes). `npm run bench:review:set` runs the proofs; the agent cannot read them (probed like the keys). The judge also reads `base.patch`. Figures are reported per tier, never as one mixed number.
 - A paid pass needs `REVIEW_BENCH_REAL_CLAUDE=<path of claude>` and `REVIEW_BENCH_PAID=1` (and no `BENCH_STUB`), exactly one of `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in the environment, `REVIEW_BENCH_MODEL` and `REVIEW_BENCH_CEILING_USD` above 0. No run gets more than 1 USD. Before the first run the runner prints the number of runs and the most the pass can cost.
 - The pilot is run twice: once with the API key and once with the licence token, each into its own output folder (3 cases, 1 repeat). Both must end `Complete`. Say the expected cost first.
 - A key is never written into a file, a chat or a command line. The runner reads it from the environment by name only.
 - The agent runs as another account (`REVIEW_BENCH_AGENT_USER=<account>`): the runner is root, or has passwordless `sudo -n`. **A local paid run needs the whole checkout closed to that account** (for example `chmod go-rwx <checkout>`), because the keys are also readable through other copies of the repository; CI does this for its account `benchagent` (`chmod go-rwx "$GITHUB_WORKSPACE"`). Before the first run the runner starts a probe as that account that tries to list and read the checkout root, `.git`, `docs`, `test`, `set/keys/`, `set/fixtures/`, `set/cases/` and one `case.json`, the pass's mark folder and the output folder; if any read succeeds (the checkout root must not even be listable) the pass does not start and the message names the path. A paid pass with an account also needs `REVIEW_BENCH_AGENT_USER_DEDICATED=1`: the account is used by the bench alone, and after each run the runner kills every process of it and checks none is left (an agent could leave a detached process that holds the credential into the next trial). Do not set it for a shared account such as your own login: killing would hit your other work; without it a paid pass is refused. A paid pass without an account needs `REVIEW_BENCH_SAME_USER_OK=1`; then every trial file and `summary.md` say "keys were readable by the agent's account", and the pass is no result. `REVIEW_BENCH_REAL_CLAUDE` must be an executable regular file (links resolved) that the account can execute. The pass folder holds `ISOLATION.txt` with the proof or the warning.
 - With an account, each trial file is written when its run ends, so a timeout of the job keeps what was done. `REVIEW_BENCH_WALL_MINUTES` stops the pass from starting new runs after that many minutes (CI: 300 for a full pass, 35 for a pilot); the pass is then INCOMPLETE ("stopped by the time limit") and the summaries and `judge/to-confirm.json` are still written. `REVIEW_BENCH_OUT` must be new or empty: a pass never resumes.
-- The tools are as protected as the keys: the probe also tries, as the agent's account, to WRITE `node` (the runner's own and `REVIEW_BENCH_NODE`, the node the agent runs), the real claude, and every folder above them; a pass whose account can write any of them is refused, naming the path (a hosted runner's tool cache may be world-writable, so `ci.sh` copies the tools into a root-owned folder and runs the pass with that node). Limit we accept: the real `claude` can still be started by its absolute path without the budget wrapper; the 20-minute kill of every run, the kill of all the account's processes after each run and the spend limit of the model credential itself bound that spend.
+- The tools are as protected as the keys: the probe also tries, as the agent's account, to WRITE `node` (the runner's own and `REVIEW_BENCH_NODE`, the node the agent runs), the real claude, the runner's own `npm` folder, every folder of the PATH the runner uses and every folder above each of them; a pass whose account can write any of them is refused, naming the path (a hosted runner's tool cache and `/opt/pipx_bin` may be world-writable, so `ci.sh` copies the tools into a root-owned folder and runs the pass with that node). The runner never resolves a command through the PATH it inherits: `ci.sh` starts it with `PATH=<tools>/node:/usr/sbin:/usr/bin:/sbin:/bin`, and inside the bench the commands the runner starts through its own helpers (sudo, pkill, pgrep, find, chown, chmod, getent, sleep) get an environment that holds `PATH=TRUSTED_PATH` (`test/bench/review/trusted-path.ts`, the same system folders) and nothing else; the case's `git` and the sample app's `npm test` get `TRUSTED_PATH` behind the npm shim folder, a private `HOME` and fixed git settings; the one `git rev-parse` that names the factory commit gets `TRUSTED_PATH`, a throwaway `HOME` and no git configuration. The factory's own runner-side `git` (`src/install/install.ts`, `test/helpers/workflow-exec-pipeline.ts`) inherits this process's whole environment, credential included, so at the top of a pass the bench sets this process's `PATH` to the folder of its own node followed by `TRUSTED_PATH`, before anything is spawned, and the probe tries to write each of those folders, and each of the runner's commands (sudo, git, pgrep, pkill, find, chown, chmod, getent, sleep, sh) as found in `TRUSTED_PATH`; node is always started by absolute path. The npm shim folder is inside a mode 700 home: the probe shows the account cannot reach it, the runner checks that every folder above it is owned by the runner or root and not writable by group or others, and `ISOLATION.txt` says "not reachable by the account" for it. `ci.sh setup` and `stubsetup` also remove the world-write bit (`chmod o-w`, printed) of every world-writable folder without the sticky bit on the runner's disk (on a hosted runner `/opt` and the tool cache) and fail if one is left; after each run (and at the end of the pass) every file the agent's account still owns outside the case's own folders and outside its real home is deleted, its path is written in the trial's `strays` (or `strays.json`), and the trial is left out of every rate and the pass is INCOMPLETE; the steps of `review-bench.yml` after the paid pass run in `/usr/bin/bash -e {0}` The sample app's `npm test` is run by the runner with its own small `npm` (a folder inside its private home that holds only a script running `node --test` with the safe node), because the only npm of a hosted runner is in the tool cache. The agent's own PATH is separate (its folder, the folder of its node, `/usr/local/bin:/usr/bin:/bin`). `ci.sh` also refuses a tools folder (`BENCH_TOOLS`) whose path holds a link, or whose folder or any folder above it is owned by an account other than root or the runner. Limit we accept: the real `claude` can still be started by its absolute path without the budget wrapper; the 20-minute kill of every run, the kill of all the account's processes after each run and the spend limit of the model credential itself bound that spend.
 - Before the paid step every CI job runs a stub dry run (`ci.sh stubpass`, no secret): the same account, `sudo -n`, node copy and probe with the fake reviewer, case c01, one repeat; it must end `Complete` with a graded trial, or the paid step is skipped. The factory's own `ci.yml` runs it too (job `bench`, when the bench files change or with the `full-tests` label), after the root-only tests with a real account.
 - A failed run's reason is in its trial file (`runs`: the result's `subtype` and `is_error`, the agent's exit status, signal, spawn error and timeout, and the last 300 printable characters of its stderr), and `summary.md` lists each failed run with it. The model credential is replaced by `[credential]` in everything written to the output folder.
 - `npm run bench:review:probe` runs only that probe and the check of `REVIEW_BENCH_REAL_CLAUDE` and prints the result. It costs nothing; run it before paying.
-- In CI, in the repository: `.github/workflows/review-bench.yml` (steps in `.github/review-bench/ci.sh`). It never runs by itself. Start it (a) by hand: Actions, review-bench, Run workflow, with `model` and `ceiling_usd` (required), `cases` (default all), `trials` (default 1), `level` and `credential` (`api-key` or `licence`); or (b) with a label on a pull request of this repository (not a fork): `review-bench-pilot` runs cases c01, c02 and c05 once with `claude-sonnet-5-5` and at most 3 USD, first with only `ANTHROPIC_API_KEY`, then with only `CLAUDE_CODE_OAUTH_TOKEN`; `review-bench-full` runs all cases 3 times, at most 75 USD, with the API key. The owner stores the secrets once with `gh secret set ANTHROPIC_API_KEY` and `gh secret set CLAUDE_CODE_OAUTH_TOKEN` (the value is typed or piped into the command, never put in a file or a message). A job whose secret is empty prints "secret <name> is not set" and does nothing (it ends green with every later step skipped). The job creates the account `benchagent`, closes the checkout to it, copies node and the pinned Claude Code package into `/opt/bench-tools` (root-owned, not writable by others), runs the probe, runs the stub dry run, runs the pass, writes `summary.md` to the job summary and uploads the pass folder (summary, trial files, `ISOLATION.txt`; no environment dump) as an artifact. Only one pass runs at a time.
+- In CI, in the repository: `.github/workflows/review-bench.yml` (steps in `.github/review-bench/ci.sh`). It never runs by itself. Start it (a) by hand: Actions, review-bench, Run workflow, with `model` and `ceiling_usd` (required), `cases` (default all), `trials` (default 1), `level` and `credential` (`api-key` or `licence`); or (b) with a label on a pull request of this repository (not a fork): `review-bench-pilot` runs cases c01, c02 and c05 once with `claude-sonnet-5-5` and at most 3 USD, first with only `ANTHROPIC_API_KEY`, then with only `CLAUDE_CODE_OAUTH_TOKEN`; `review-bench-full` runs all 41 cases 3 times (123 runs), at most 125 USD, with the API key; `review-bench-hard` runs the 16 hard cases 3 times (48 runs), at most 48 USD, with the API key. The owner stores the secrets once with `gh secret set ANTHROPIC_API_KEY` and `gh secret set CLAUDE_CODE_OAUTH_TOKEN` (the value is typed or piped into the command, never put in a file or a message). A job whose secret is empty prints "secret <name> is not set" and does nothing (it ends green with every later step skipped). The job creates the account `benchagent`, closes the checkout to it, copies node and the pinned Claude Code package into `/usr/local/bench-tools` (root-owned, not writable by others), runs the probe, runs the stub dry run, runs the pass, writes `summary.md` to the job summary and uploads the pass folder (summary, trial files, `ISOLATION.txt`; no environment dump) as an artifact. If artifacts cannot be downloaded (blocked host), the step "results in the log" also prints the same folder into the job log, as base64 of a tar.gz between `-----BEGIN BENCH-OUT TAR.GZ BASE64-----` and `-----END BENCH-OUT TAR.GZ BASE64-----` (skipped, with a line saying so, when it is over 3 MB compressed); to rebuild it, copy the lines between the markers, strip the log timestamps, and run `base64 -d | tar -xzf -`. Only one pass runs at a time. GitHub keeps only ONE pending job per concurrency group, so labelling again while a pass runs cancels the pending job (seen 2026-12-21: the pending `pilot-api-key` job was cancelled): wait for the running pass to end before labelling again.
 - Scoring rules: they are in `test/bench/review/match.ts` and its tests (not described here). A finding that uses 6 words of an answer key's note is only listed ("suspected leak (wording close to the answer key)" in `summary.md`, `summary-confirmed.md` and `confirm-map.json`); the trial is graded and counted. A finding that holds a canary leaves the trial out and the pass INCOMPLETE.
 
 ### How a pass is judged
 
-The keyword figures in `summary.md` are a pre-filter. The figures to read are the confirmed ones, from a judge who reads every open finding of a bug case (any severity, any file) and every open high or medium finding of a clean case.
+The keyword figures in `summary.md` are a pre-filter, and they run low: the reviewer often quotes a line number of `diff.patch` (for example `src/report.ts:53`, where the file's own line is about 21) or gives no `line`, so a correct finding can be graded "extra" by words. Do not read the keyword figures as the result. The figures to read are the confirmed ones, from a judge who reads every open finding of a bug case (any severity, any file) and every open high or medium finding of a clean case.
 
-1. The judge is a person, or a model that is **not the model under test**. Give the judge the folder `<pass folder>/judge/` (it holds `to-confirm.json` alone; `confirm-map.json`, the cell names and every other file stay outside it) and read access to the set's cases (`patch`, `spec`) and nothing else of the pass. Each entry already carries the key's note and regions for a bug case.
+1. The judge is a person, or a model that is **not the model under test**. Give the judge the folder `<pass folder>/judge/` (it holds `to-confirm.json` alone; `confirm-map.json`, the cell names and every other file stay outside it) and read access to the set's cases (`patch`, `base.patch`, `spec`) and nothing else of the pass. Each entry already carries the key's note and regions for a bug case.
 2. For each entry the judge writes one verdict:
    - `bug`: the finding describes the seeded bug, whatever its wording, file or line;
    - `other-real`: a different, real defect of the change (on a clean case: the set is wrong);
@@ -359,6 +514,8 @@ network:
 - Known and unbuilt: the proxy waits at most 15 seconds for each read of the request head, not for the head as a whole (a client that sends one byte at a time can hold a connection open), and there is no cap on the number of connections.
 
 ## The client's CI (`clientCi`, Claude Code only, not yet in the workflow)
+
+`ci` ("Your CI in the loop", above) is the one the workflow uses today; `clientCi` is not wired yet.
 
 Design: `docs/superpowers/specs/2026-12-20-client-ci-in-the-loop-design.md`. The config is read and checked now, and `factory client-ci read` exists; the workflow does not use either yet, so setting `clientCi` changes nothing at run time today.
 
@@ -474,6 +631,8 @@ Allowed values: `claude-code`, `copilot`. The first one is the default for `fact
 
 `localModel` sets the model local runs use, for example `localModel: claude-haiku-5-5`. Without it (and without a `model` on an `agents` entry for the same harness) the harness runs with your own default model, which may be an expensive one for every stage. Set a small model to save licence usage. `factory run --model <id>` overrides it for one run. Order: `--model`, then `localModel`, then the `model` of the `agents` entry for the same harness, then the harness's default. The model is recorded in `meta.json` (`localRun.model`). Create the label once: `gh label create factory:local --repo <owner>/<repo>`. Run `node .factory/factory.mjs validate-config` to check the file.
 
+Sonnet 5.6 (`claude-sonnet-5-6`) needs Claude Code 2.1.354 or later on the member's machine. Check with `claude --version` and update with `claude update`. CI installs the pinned version. The factory does not stop an older version: it only checks for 2.1.300 or later. So update first. In a mock run, 2.1.319 did not know the model, used high effort and recorded about twice the real cost. On a Claude Enterprise plan, an admin must turn Sonnet 5.6 on. With Sonnet 5.6 as the main model, `advisor.model` must be Sonnet 5.6, Opus 5 or later, or Fable 5 or later. Haiku and Sonnet 5.5 are refused, and Claude Code then runs on without an advisor.
+
 ### Run a change
 
 In a checkout of the repository, on a current copy of the default branch:
@@ -487,6 +646,19 @@ node .factory/factory.mjs run --issue 12 --model claude-haiku-5-5
 The command runs the next agent stage of the change (spec, plan, build or verify) in a throwaway worktree, then commits the evidence and pushes `factory/<id>` as you. It opens the pull request after the spec. `--keep` leaves the worktree. `--timeout` is in minutes (30 by default). `docs/cli.md` lists all options.
 
 The command refuses to start when your `.factory/factory.mjs` or `factory.yaml` differs from the default branch's. Pull and re-bundle first.
+
+### On Windows
+
+A licence run of a Jira ticket on Windows 11 with Git for Windows worked end to end on 2026-12-21 (`acceptance/jira.md`), with these set-up steps. The factory does not do them for you yet (handoff, "Windows local runs").
+
+- **Line endings.** Git for Windows sets `core.autocrlf` to true by default. Clone with `git clone -c core.autocrlf=false ...`. In an existing clone, run `git config core.autocrlf false`, delete `.factory/factory.mjs` and `factory.yaml`, then run `git checkout -- .factory/factory.mjs factory.yaml`. With `true`, `.factory/factory.mjs` and `factory.yaml` get CRLF line endings, and the command refuses to start with "update your checkout: the factory on <default branch> changed".
+- **Stay on the default branch.** Keep your checkout on the default branch. The command makes its own worktree on `factory/<id>`, and git refuses when your checkout already has that branch ("is already used by worktree").
+- **`sh` on the PATH.** The install command and the app start run through `sh`. By default Git for Windows puts only `Git\cmd` on the PATH, so add `C:\Program Files\Git\bin` for the factory process. Without it the install fails with "spawn sh ENOENT", which the review records as a high finding against the change.
+- **No path conversion.** Set `MSYS_NO_PATHCONV=1` for the factory process. Without it Git Bash rewrites the reviewer's request paths (`/version` becomes `C:/Program Files/Git/version`) and no request reaches the app. It reaches the reviewer only: the install, the app start and `aiReview.e2e.command` get a minimal environment without it.
+- **Stop the app after an AI review.** The app the review started (for example `wrangler dev` and `workerd`) keeps running after the command ends. Stop it before the next review, or that review finds "The app's port was already in use". Find it with `netstat -ano | findstr :<port>`, then run `taskkill /PID <pid> /T /F`.
+- **Browser checks.** See "AI review in a local run" below. In PowerShell: `npm install --prefix $HOME\factory-tools playwright`, `npx --prefix $HOME\factory-tools playwright install chromium`, then `$env:FACTORY_PLAYWRIGHT_DIR = "$HOME\factory-tools\node_modules\playwright"`. Set `PLAYWRIGHT_BROWSERS_PATH` too if you installed the browsers in another folder.
+
+With a factory older than AI reviewer round 3 (factory PR 9), a finding caused by these set-up steps stays open in later rounds even after a clean round; a person with write access then adds `factory:ai-review-override`. Round 3 closes these findings by trusted code.
 
 ### Labels and CI
 
@@ -536,7 +708,7 @@ CI never rewinds a local change, because every commit on its branch is a person'
 - Local records (spec, plan, review, checkpoints) are only as trustworthy as the member's machine. CI re-checks the tests and the code, not what the agent said.
 - There is no operating-system sandbox. The agent has your access. A process it detaches can act after the factory's checks. Run `factory run` inside a container or a virtual machine and give that container an egress allow list (a local run has no network limit of its own: `meta.json` says `localRun.network: none`); that limits what else on your machine it can reach, not what it can do on GitHub (next point).
 - The "no `gh`, no push" rules bind only the agent's own tool calls (its harness permission rules). The project commands it may run (`stack.testCommand` and the others) run code the agent wrote, as you, with your git credentials and your `gh` login. That code can push, and it can call `gh` to add `factory:spec-approved`, `factory:plan-approved` or `factory:deploy-approved` as you, and CI counts those labels because you have write access. A container does not help: `factory run` itself needs `gh` and git credentials inside it. For the low and medium tiers the gates of a locally run change then rest on you alone. Teams using local runs should set `deploy.approval: environment` (the protected environment's required reviewers approve the deploy, not a label) and keep a second reviewer for the high tier (required already).
-- Claude Code local runs load only the repository's project settings (`--setting-sources project`) and no MCP server (`--strict-mcp-config`), so your user-level allow rules, hooks and MCP servers do not apply. Both flags are in `claude --help` of 2.1.319, the pinned version. Before a run, `factory run` reads `claude --help` and stops with a clear message if either flag is not listed (update Claude Code); nothing is pushed. An `apiKeyHelper` in your user settings is not loaded either: sign in with `claude` itself.
+- Claude Code local runs load only the repository's project settings (`--setting-sources project`) and no MCP server (`--strict-mcp-config`), so your user-level allow rules, hooks and MCP servers do not apply. Both flags are in `claude --help` of 2.1.354, the pinned version. Before a run, `factory run` reads `claude --help` and stops with a clear message if either flag is not listed (update Claude Code); nothing is pushed. An `apiKeyHelper` in your user settings is not loaded either: sign in with `claude` itself.
 - The factory compares your git directory's `hooks/` and `info/` before and after the run and refuses when they changed. It cannot see what code the agent ran changed elsewhere on your machine (your shell profile, other repositories).
 - With `auth: copilot-org`, the job-level `copilot-requests` permission still applies to local changes.
 - A person with write access can still forge records that look like CI's. This limit existed before local runs.

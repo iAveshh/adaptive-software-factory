@@ -1,0 +1,46 @@
+diff --git a/src/users.ts b/src/users.ts
+index cf0d346..6a4104d 100644
+--- a/src/users.ts
++++ b/src/users.ts
+@@ -18,8 +18,11 @@ export function hashPassword(password: string): string {
+   return h.toString(16);
+ }
+ 
++// A name is found whatever letters are capital: the name index is kept under the name in lower case.
++const nameKey = (name: string): string => `user-name:${name.toLowerCase()}`;
++
+ export async function findUser(name: string): Promise<User | undefined> {
+-  const id = await get(`user-name:${name}`);
++  const id = await get(nameKey(name));
+   if (id === undefined) return undefined;
+   const raw = await get(`user:${id}`);
+   return raw === undefined ? undefined : (JSON.parse(raw) as User);
+@@ -30,6 +33,6 @@ export async function createUser(name: string, password: string, role: Role = 'u
+   if (await findUser(name)) throw new Error(`users: ${name} is taken`);
+   const user: User = { id: `u${++counter}`, name, role, passwordHash: hashPassword(password) };
+   await set(`user:${user.id}`, JSON.stringify(user));
+-  await set(`user-name:${name}`, user.id);
++  await set(nameKey(name), user.id);
+   return user;
+ }
+diff --git a/test/users.test.ts b/test/users.test.ts
+index f5611a6..8893290 100644
+--- a/test/users.test.ts
++++ b/test/users.test.ts
+@@ -27,3 +27,16 @@ test('the password is not stored as it was typed', async () => {
+   assert.notEqual(user.passwordHash, 'secret');
+   assert.equal(user.passwordHash, hashPassword('secret'));
+ });
++
++test('findUser finds a name in any letter case, and the user keeps the name as it was typed', async () => {
++  const made = await createUser('Ann', 'secret');
++  assert.equal(made.name, 'Ann');
++  for (const typed of ['Ann', 'ann', 'ANN', 'aNn']) assert.equal((await findUser(typed))?.id, made.id);
++  assert.equal(await findUser('Anna'), undefined);
++});
++
++test('two names that differ only in letter case are the same name', async () => {
++  await createUser('Ann', 'pw');
++  await assert.rejects(createUser('ann', 'other'), /taken/);
++  await assert.rejects(createUser('ANN', 'other'), /taken/);
++});

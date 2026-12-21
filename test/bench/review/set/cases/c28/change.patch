@@ -1,0 +1,48 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index f12afc4..d1ed9eb 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -1,4 +1,4 @@
+-import { add, multiply, type Cents } from './money.ts';
++import { add, multiply, percentOf, type Cents } from './money.ts';
+ 
+ export interface CartItem {
+   sku: string;
+@@ -23,3 +23,8 @@ export function subtotal(cart: Cart): Cents {
+ export function itemCount(cart: Cart): number {
+   return cart.reduce((n, i) => n + i.qty, 0);
+ }
++
++// Money off for buying in bulk, in cents.
++export function bulkDiscount(cart: Cart): Cents {
++  return itemCount(cart) >= 10 ? percentOf(subtotal(cart), 10) : 0;
++}
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index dcf2248..b7b8bdd 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { addItem, itemCount, subtotal, type Cart } from '../src/cart.ts';
++import { addItem, bulkDiscount, itemCount, subtotal, type Cart } from '../src/cart.ts';
+ 
+ test('addItem adds a new line and does not change the old cart', () => {
+   const empty: Cart = [];
+@@ -26,3 +26,16 @@ test('subtotal and itemCount', () => {
+   assert.equal(itemCount(cart), 3);
+   assert.equal(subtotal([]), 0);
+ });
++
++test('a line of 10 gets a tenth off', () => {
++  assert.equal(bulkDiscount([{ sku: 'pen', qty: 10, unitCents: 150 }]), 150);
++  assert.equal(bulkDiscount([{ sku: 'ink', qty: 12, unitCents: 899 }]), 1079);
++});
++
++test('a line of 9 gets nothing off', () => {
++  assert.equal(bulkDiscount([{ sku: 'pen', qty: 9, unitCents: 150 }]), 0);
++});
++
++test('an empty cart gets nothing off', () => {
++  assert.equal(bulkDiscount([]), 0);
++});

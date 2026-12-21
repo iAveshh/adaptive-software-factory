@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "logic",
+  "title": "Find a user by name in any letter case",
+  "tier": "hard",
+  "hardness": "outside-diff"
+}

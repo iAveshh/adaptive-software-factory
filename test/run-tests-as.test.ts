@@ -129,6 +129,15 @@ describe('run-tests --as', () => {
     // The account's home is the one set-up made: it is not removed.
     expect(existsSync(join(rt, 'home-factory-code'))).toBe(true);
   });
+  it('the local resources\' variables listed in FACTORY_ENV_NAMES reach the account\'s command too, and nothing else does', () => {
+    writeFileSync(join(dir, 'e.js'), "console.log('db=' + process.env.FACTORY_DB_URL + ' leak=' + (process.env.LEAK_TOKEN || 'none'))");
+    setStack('node e.js');
+    run(['evidence', 'init', '--change', 'a5', '--tier', 'low']);
+    const r = run(['run-tests', '--change', 'a5', '--as', 'factory-code'], { FACTORY_ENV_NAMES: 'FACTORY_DB_URL', FACTORY_DB_URL: 'postgres://localhost/x', LEAK_TOKEN: CANARY });
+    expect(r.code, r.err).toBe(0);
+    expect(readFileSync(join(dir, 'factory-evidence/a5/test-output.txt'), 'utf8')).toContain('db=postgres://localhost/x leak=none');
+    expect(sudoArgs()).toContain('FACTORY_DB_URL=postgres://localhost/x');
+  });
   it('--install runs the install command the same way; the build command too', () => {
     writeFileSync(join(dir, 'i.js'), "console.log('installed as ' + process.env.HOME)");
     setStack('node t.js', '  installCommand: node i.js\n');

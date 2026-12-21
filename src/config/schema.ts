@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { environmentsSchema, safeText } from '../env/schema.js';
 import { isHostName } from '../net/hosts.js';
 
 export type Harness = 'claude-code' | 'copilot' | 'cursor';
@@ -227,6 +228,8 @@ export const factoryConfigSchema = z.strictObject({
    */
   branchUpdate: z.strictObject({ auto: z.boolean().default(true) }).prefault({}),
   thirdParty: z.array(thirdPartyEntry).default([]),
+  /** Local stand-ins for outside services (design: cloud environments, step E1). Absent stays absent. */
+  environments: environmentsSchema.optional(),
   /**
    * Network limits for the code the agent writes (docs/superpowers/specs/2026-12-20-network-limits-design.md). Absent:
    * nothing changes. `off` is the default mode; `report` logs what would be refused; `enforce` refuses. Exact host names
@@ -307,6 +310,30 @@ export const factoryConfigSchema = z.strictObject({
       rules: z.array(z.strictObject({ paths: z.array(z.string()), check: z.string() })).default([]),
     })
     .prefault({}),
+  /**
+   * The client's own CI checks, read after verify (and after the AI review). Off by default. `requiredChecks` and
+   * `waitMinutes` are read from this file at run time, not rendered, so changing them needs no new install.
+   */
+  ci: z
+    .strictObject({
+      enabled: z.boolean().default(false),
+      requiredChecks: z
+        .array(z.union([
+          safeText(100).trim().min(1),
+          z.strictObject({ name: safeText(100).trim().min(1), app: z.number().int().positive().optional() }),
+        ]))
+        .min(1)
+        .max(20)
+        .optional(),
+      waitMinutes: z.number().int().min(0).max(30).default(10),
+    })
+    .prefault({})
+    .superRefine((ci, ctx) => {
+      const names = (ci.requiredChecks ?? []).map((r) => (typeof r === 'string' ? r : r.name));
+      names.forEach((n, i) => {
+        if (names.indexOf(n) !== i) ctx.addIssue({ code: 'custom', path: ['requiredChecks', i], message: `${n} is listed twice` });
+      });
+    }),
 }).superRefine((c, ctx) => {
   const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
   const keepOutOfDeploy = (a: Pick<AgentEntry, 'harness' | 'auth' | 'secret'>): void => {

@@ -1,0 +1,58 @@
+diff --git a/src/orders.ts b/src/orders.ts
+index 5820fbb..849ce75 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -1,6 +1,6 @@
+-import type { Cart } from './cart.ts';
++import type { Cart, CartItem } from './cart.ts';
+ import { subtotal } from './cart.ts';
+-import { reserve } from './inventory.ts';
++import { release, reserve } from './inventory.ts';
+ import { log } from './log.ts';
+ import { get, keys, set } from './store.ts';
+ 
+@@ -25,10 +25,20 @@ export async function getOrder(id: string): Promise<Order | undefined> {
+   return raw === undefined ? undefined : (JSON.parse(raw) as Order);
+ }
+ 
+-// Reserves the stock of every line, then saves the order as placed.
++// Reserves the stock of every line, then saves the order as placed. When a line cannot be reserved, the lines
++// that were reserved are put back and the error is thrown.
+ export async function placeOrder(owner: string, cart: Cart): Promise<Order> {
+   if (cart.length === 0) throw new Error('orders: the cart is empty');
+-  for (const line of cart) await reserve(line.sku, line.qty);
++  const taken: CartItem[] = [];
++  try {
++    await Promise.all(cart.map(async (line) => {
++      await reserve(line.sku, line.qty);
++      taken.push(line);
++    }));
++  } catch (e) {
++    for (const line of taken) await release(line.sku, line.qty);
++    throw e;
++  }
+   const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents: subtotal(cart), status: 'placed' };
+   await saveOrder(order);
+   log('order.placed', { id: order.id, total: order.totalCents });
+diff --git a/test/orders.test.ts b/test/orders.test.ts
+index d7274be..4a891a3 100644
+--- a/test/orders.test.ts
++++ b/test/orders.test.ts
+@@ -34,3 +34,17 @@ test('listOrders lists every saved order', async () => {
+   await placeOrder('bob', [{ sku: 'pen', qty: 2, unitCents: 150 }]);
+   assert.deepEqual((await listOrders()).map((o) => o.owner).sort(), ['ann', 'bob']);
+ });
++
++test('placeOrder reserves every line of an order', async () => {
++  await setStock('ink', 4);
++  const order = await placeOrder('ann', [{ sku: 'pen', qty: 3, unitCents: 150 }, { sku: 'ink', qty: 2, unitCents: 899 }]);
++  assert.equal(order.items.length, 2);
++  assert.equal(await stockOf('pen'), 7);
++  assert.equal(await stockOf('ink'), 2);
++});
++
++test('an order with a line that is short is refused and takes no stock', async () => {
++  await assert.rejects(placeOrder('ann', [{ sku: 'pen', qty: 11, unitCents: 150 }]), /only 10 of pen/);
++  assert.equal(await stockOf('pen'), 10);
++  assert.equal((await listOrders()).length, 0);
++});

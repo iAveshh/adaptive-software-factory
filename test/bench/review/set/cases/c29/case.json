@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "async",
+  "title": "Reserve the lines of an order faster",
+  "tier": "hard",
+  "hardness": "concurrency"
+}

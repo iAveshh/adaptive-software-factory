@@ -4,10 +4,11 @@ import type { FactoryConfig, Tier } from '../config/schema.js';
 import { checkDocument, docOpts } from '../evidence/document.js';
 import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
-import { approverCheck, reviewApproved, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
+import { readCi } from '../checks/read.js';
+import { approverCheck, reviewApproved, type ChecksClient, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
 import { answeredIds, readDecisions, readReplies, readReviewRecord, reviewerOwed, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { fingerprint, noProgress } from '../review/findings.js';
-import { requiredGates, type AiReviewFacts, type RunFacts } from './gates.js';
+import { requiredGates, type AiReviewFacts, type CiFacts, type RunFacts } from './gates.js';
 
 function nonBlank(path: string): boolean {
   try {
@@ -56,6 +57,16 @@ export interface FactsInput {
   code?: string | undefined;
   /** Trusted: the live ticket differs from the snapshot taken at the spec (Factory-Ticket-Sig); the issue's updatedAt. */
   ticketChangedAt?: string | undefined;
+  /** The client's CI: the commits whose CODE SIG is the verified one (newest first), the fix rounds spent, and whether the wait ran. */
+  ci?: { gh: ChecksClient; commits: readonly string[]; rounds: number; waited: boolean } | undefined;
+}
+
+/** The CI fact: absent with ci off; `unknown` (never green) without input, without a commit or when a read fails. */
+export async function ciFacts(config: FactoryConfig, input: FactsInput['ci']): Promise<CiFacts | undefined> {
+  if (!config.ci.enabled) return undefined;
+  if (input === undefined || input.commits.length === 0) return { enabled: true, state: 'unknown', fixRounds: input?.rounds ?? 0, waited: input?.waited ?? false };
+  const report = await readCi(input.gh, config, input.commits);
+  return { enabled: true, state: report.state, fixRounds: input.rounds, waited: input.waited };
 }
 
 /** A JSON object from an evidence file, or null when it is missing or not an object. */
@@ -212,5 +223,7 @@ export async function deriveFacts(o: FactsInput): Promise<RunFacts> {
       if (facts.deployUpdatedAt !== undefined) facts.deployUpdatedAt = later(facts.deployUpdatedAt, newest);
     }
   }
+  const ci = await ciFacts(o.config, o.ci);
+  if (ci !== undefined) facts.ci = ci;
   return facts;
 }

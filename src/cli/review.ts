@@ -9,7 +9,7 @@ import { ciReviewerHarness, modelId, type FactoryConfig } from '../config/schema
 import { countsText, integrityCounts, parseCounts, testIntegrity } from '../evidence/test-integrity.js';
 import { readPatch } from './pr-body.js';
 import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
-import { minimalEnv } from './run-tests.js';
+import { forwardedEnv, minimalEnv } from './run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
@@ -833,7 +833,7 @@ export async function reviewE2e(argv: string[]): Promise<number> {
   mkdirSync(resolve(E2E_DIR), { recursive: true });
   if (sub === 'command') {
     if (e2e.command === undefined) throw new UsageError('aiReview.e2e.command is not configured');
-    const r = await runCheck(e2e.command, cwd, minimalEnv(resolve(E2E_DIR, 'home'), process.env));
+    const r = await runCheck(e2e.command, cwd, { ...minimalEnv(resolve(E2E_DIR, 'home'), process.env), ...forwardedEnv(process.env) });
     writeFileSync(resolve(COMMAND_OUT), scrubSecrets(`$ ${e2e.command}\n${r.output}\n[exit ${r.exitCode}]\n`, secrets));
     appendReviewLog({ kind: 'command', exit: r.exitCode });
     process.stdout.write(`e2e command exited ${r.exitCode}\n`);

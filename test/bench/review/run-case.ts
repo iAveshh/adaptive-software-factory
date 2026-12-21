@@ -8,8 +8,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
+import { readRunResult } from '../budget.js';
 import { agentSpawn, cleanAccountFiles, handOver, killAccountProcesses, passThrough, takeBack, type AgentAccount } from './isolation.js';
 import { credentialValues, redactCredential } from './out.js';
+import { TRUSTED_PATH } from './trusted-path.js';
 import { reviewerCommand } from '../../../src/cli/harness-args.js';
 import { stackCommandPrefixes } from '../../../src/ci/prefixes.js';
 import { loadConfig } from '../../../src/config/load.js';
@@ -84,6 +86,10 @@ export interface CaseRun {
   raw: RawFinding[];
   /** (M-B) How each agent run ended, one entry for each file of `resultFiles`. */
   agentRuns?: AgentRunInfo[];
+  /** (M-stray) Files the agent's account left outside the case's own folders (deleted by the runner): the paths (the first ones) and how many there were. Absent when none. */
+  strays?: { paths: string[]; count: number };
+  /** (M-expected) The one folder the account is expected to leave (Claude Code's `/tmp/cc-socks-<uid>`, only sockets in it): deleted and named; not a stray, no effect on any rate. Absent when none. */
+  expected?: string[];
 }
 
 /** (M-B) Why an agent run ended as it did: the exit status, the signal, whether the runner's timeout killed it, and the last words on its stderr. */
@@ -102,7 +108,7 @@ const errorCode = (e: Error | undefined): string | null => {
  * (so a value an agent split with a control character is still found).
  */
 export function stderrTail(text: string | null | undefined, values: string[]): string {
-  const t = redactCredential((text ?? '').slice(-65_536), values);
+  const t = redactCredential((text ?? '').slice(-65_536), values, false);
   const printable = t.replace(/\s/g, ' ').replace(/\p{C}/gu, '');
   return redactCredential(printable, values).slice(-STDERR_TAIL_CHARS);
 }
@@ -129,9 +135,28 @@ const GIT_ENV: NodeJS.ProcessEnv = {
  * process: the app's test output is committed into the repository the agent reads.
  */
 let trustedHome: string | undefined;
+/**
+ * The runner's own `npm`: the sample app's test command is `npm test` (set/app/factory.yaml), run by the runner (`run-tests`), and
+ * the only npm a hosted runner has lives in the world-writable tool cache, which the runner's PATH must not hold. This folder is
+ * made by the runner inside its private home (mode 700), holds only an `npm` that runs the app's `test` script with this
+ * process's node by its absolute path, and is the first entry of the PATH of the commands the runner starts. The probe
+ * checks, as the agent's account, that it cannot be written (run.bench.ts gives it as a tool).
+ */
+export const APP_TEST_ARGS = ['--test', 'test/*.test.ts'] as const;
+export function trustedBinDir(): string {
+  trustedHome ??= mkdtempSync(join(tmpdir(), 'trusted-home-'));
+  const dir = join(trustedHome, 'bin');
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { mode: 0o755 });
+    const q = (t: string): string => `'${t.replace(/'/g, `'\\''`)}'`;
+    writeFileSync(join(dir, 'npm'), `#!/bin/sh\n[ "$1" = test ] || { echo "npm: the review bench's npm runs \`npm test\` only" >&2; exit 127; }\nexec ${q(process.execPath)} ${APP_TEST_ARGS.map(q).join(' ')}\n`, { mode: 0o755 });
+    chmodSync(join(dir, 'npm'), 0o755);
+  }
+  return dir;
+}
 export const trustedEnv = (): NodeJS.ProcessEnv => {
   trustedHome ??= mkdtempSync(join(tmpdir(), 'trusted-home-'));
-  const e: NodeJS.ProcessEnv = { PATH: process.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin', HOME: trustedHome };
+  const e: NodeJS.ProcessEnv = { PATH: `${trustedBinDir()}:${TRUSTED_PATH}`, HOME: trustedHome };
   for (const k of ['LANG', 'LC_ALL']) if (process.env[k] !== undefined) e[k] = process.env[k];
   return { ...e, ...GIT_ENV };
 };
@@ -168,7 +193,7 @@ function codeSigSync(repo: string, commit: string, changeId: string): string {
  * The app's factory.yaml as the repository gets it: a client name that says nothing of this set, and the one setting the
  * config schema needs (`deploy.environment`) when the app's file lacks it (the set's app/factory.yaml does not name it).
  */
-function neutralApp(appYaml: string): string {
+export function neutralApp(appYaml: string): string {
   const doc = (parse(appYaml.replace(/^client:.*$/m, 'client: "shelf"')) ?? {}) as Record<string, Record<string, unknown> | undefined>;
   if (doc['deploy'] !== undefined && doc['deploy']['environment'] === undefined) doc['deploy']['environment'] = 'staging';
   return stringify(doc);
@@ -192,6 +217,11 @@ export function prepareCaseRepo(o: { c: ReviewCase; appDir: string; cell: Cell; 
   const side = mkdtempSync(join(o.root, 'p-')); // the registry and the patch live next to the repository, never in it
   git(repo, ['init', '-q', '-b', 'main']);
   cpSync(o.appDir, repo, { recursive: true });
+  // A hard case may bring base code: committed on main with the app, before the change (apply with the runner's own git).
+  if (o.c.base !== undefined) {
+    writeFileSync(join(side, 'base.patch'), o.c.base);
+    git(repo, ['apply', '--whitespace=nowarn', join(side, 'base.patch')]);
+  }
   writeFileSync(join(repo, 'factory.yaml'), cellYaml(neutralApp(readFileSync(join(o.appDir, 'factory.yaml'), 'utf8')), o.cell));
   installFactory({ target: repo, harness: 'claude-code', client: 'shelf', cliPath: o.cli, registryPath: freshRegistry(side), defaultBranch: 'main' });
   git(repo, ['add', '-A']);
@@ -260,14 +290,14 @@ export function scrubRepo(repo: string): void {
 }
 
 /** Design D3 steps 4 to 8: the reviewer run, the tamper check, the record, and the second look when the cell has it. */
-export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; agentUser?: AgentAccount | null; /** (M-C) the node binary the agent runs (REVIEW_BENCH_NODE); the runner's own when not given */ nodeBin?: string; /** (M4) the account is the bench's alone: all its processes are killed after each agent run */ agentUserDedicated?: boolean }): CaseRun {
+export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; agentUser?: AgentAccount | null; /** (M-C) the node binary the agent runs (REVIEW_BENCH_NODE); the runner's own when not given */ nodeBin?: string; /** (M4) the account is the bench's alone: all its processes are killed after each agent run */ agentUserDedicated?: boolean; /** (M2) the folders the account can write in (agentWritableFolders, computed once per pass): the per-run sweep looks only at these (they hold /tmp, /var/tmp, /dev/shm); the full walk when not given */ sweepFolders?: readonly string[] }): CaseRun {
   const { repo, changeId, code } = prepareCaseRepo(o);
   const cfg = loadConfig(join(repo, 'factory.yaml'));
   const adapter = getAdapter('claude-code');
   const results = mkdtempSync(join(o.root, 'o-'));
   const home = mkdtempSync(join(o.root, 'h-'));
   // (L-3) The agent's temp and XDG folders are in the case's own home: a repeat cannot see what another one left in /tmp or in the account's home.
-  const agentDirs = { TMPDIR: join(home, 'tmp'), XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state') };
+  const agentDirs = { TMPDIR: join(home, 'tmp'), CLAUDE_CODE_TMPDIR: join(home, 'tmp'), XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state') };
   for (const d of Object.values(agentDirs)) mkdirSync(d, { recursive: true });
   const secrets = credentialValues(o.env, process.env);
   const agentRuns: AgentRunInfo[] = [];
@@ -282,7 +312,9 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const started = Date.now();
   const timeoutMs = o.timeoutMs ?? TIMEOUT_MS;
   let raw: RawFinding[] = [];
-  const done = (ended: CaseEnd, record: ReviewRecord | null = null): CaseRun => ({ ended, record, resultFiles, wallMs: Date.now() - started, repo, raw, agentRuns });
+  const strays = { paths: [] as string[], count: 0 };
+  const expected: string[] = [];
+  const done = (ended: CaseEnd, record: ReviewRecord | null = null): CaseRun => ({ ended, record, resultFiles, wallMs: Date.now() - started, repo, raw, agentRuns, ...(strays.count > 0 ? { strays } : {}), ...(expected.length > 0 ? { expected } : {}) });
 
   // The prompt, every input named (V8): the real stage prompt of the reviewer, then the Review facts.
   const projectCommands = projectCommandsText(stackCommandPrefixes(cfg));
@@ -311,6 +343,12 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
     const spawnOpts = { cwd: repo, env: agentEnv(command), encoding: 'utf8' as const, timeout: timeoutMs + 30_000, maxBuffer: 256 * 1024 * 1024 };
     const argv = [runner, String(timeoutMs), command.command, ...command.args];
     let r: { status: number | null; signal?: string | null; stdout?: string | null; stderr?: string | null; error?: Error };
+    // (L-2) The result is kept before anything else can throw (the per-run sweep below included): the run's spend counts even when the sweep fails or the repository is then refused.
+    const keepResult = (): void => {
+      const file = join(results, `run-${resultFiles.length + 1}.json`);
+      writeFileSync(file, r.stdout ?? '');
+      resultFiles.push(file);
+    };
     if (acct === null) r = spawnSync(nodeBin, argv, spawnOpts);
     else {
       // The agent runs as its own account on the repository and its home; afterwards the runner owns them again, then trusts nothing in .git.
@@ -318,6 +356,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
       handOver(acct, mine);
       try {
         r = agentSpawn(acct, nodeBin, argv, spawnOpts) as typeof r;
+        keepResult();
       } finally {
         try {
           // (M4) Whatever the agent left running (setsid, nohup) dies before the folders are taken back and before the next run.
@@ -326,16 +365,20 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
           try {
             takeBack(acct, mine);
           } finally {
-            // (L-3) What the account left in /tmp and in its real home (after the take-back, so the case's folders are the runner's again and stay).
-            if (o.agentUserDedicated === true) cleanAccountFiles(acct);
+            // (L-3, M-stray) What the account left anywhere outside the case's folders (after the take-back, so they are the runner's again and stay): deleted and recorded.
+            if (o.agentUserDedicated === true) {
+              const swept = cleanAccountFiles(acct, [o.root], undefined, o.sweepFolders);
+              strays.paths.push(...swept.strays.filter((p) => !strays.paths.includes(p)));
+              strays.count += swept.count;
+              expected.push(...swept.expected.filter((p) => !expected.includes(p)));
+              // (M3) Files that could not be deleted stay for the next step of the workflow to run: no later run may start.
+              if (swept.remaining.length > 0) throw new Error(`review bench: ${swept.remaining.length} file(s) of ${acct.name} could not be deleted (${swept.remaining.slice(0, 5).join(', ')}); the pass is stopped, nothing more runs`);
+            }
           }
         }
       }
     }
-    // (L-2) The result is kept before anything else can throw: the run's spend counts even when the repository is then refused.
-    const file = join(results, `run-${resultFiles.length + 1}.json`);
-    writeFileSync(file, r.stdout ?? '');
-    resultFiles.push(file);
+    if (acct === null) keepResult();
     const timedOut = r.status === TIMEOUT_STATUS || (r.error !== undefined && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT');
     agentRuns.push({ exit: r.status ?? null, signal: r.signal ?? null, timedOut, error: errorCode(r.error), stderrTail: stderrTail(r.stderr, secrets) });
     try {
@@ -406,14 +449,15 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
 
 /**
  * The result files live under the case's root, which is deleted when the case is done; the pass loop reads the costs after
- * runOne, so keep a copy: only `total_cost_usd` and `num_turns`, never the run's text (L1). An unreadable result keeps
- * nothing, and the pass loop then counts the run's whole share.
+ * runOne, so keep a copy: only `total_cost_usd` and `num_turns`, never the run's text (L1). The file is the run's stdout: one
+ * JSON object, or stream-json lines of which the last `result` one counts (readRunResult). A result with no readable cost keeps
+ * nothing: the pass loop counts the run's whole share and stops the pass (pass.ts).
  */
 export function keepResult(file: string, dir: string): string {
   const target = join(mkdtempSync(join(dir, 'r-')), 'result.json');
   try {
-    const r = JSON.parse(readFileSync(file, 'utf8')) as { total_cost_usd?: unknown; num_turns?: unknown };
-    writeFileSync(target, JSON.stringify({ ...(typeof r.total_cost_usd === 'number' ? { total_cost_usd: r.total_cost_usd } : {}), ...(typeof r.num_turns === 'number' ? { num_turns: r.num_turns } : {}) }));
+    const r = readRunResult(readFileSync(file, 'utf8'));
+    writeFileSync(target, JSON.stringify({ ...(r.cost !== null ? { total_cost_usd: r.cost } : {}), ...(r.turns !== null ? { num_turns: r.turns } : {}) }));
   } catch {
     writeFileSync(target, '{}');
   }

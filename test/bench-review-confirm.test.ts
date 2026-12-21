@@ -44,11 +44,11 @@ const cellTrials = (cell: string): ReviewTrialJson[] => [
 ];
 
 /** A pass folder as the runner leaves it: a folder per cell with the trial files, summary.json and pass.json. */
-function makePass(cells: string[], o: { dropTrial?: boolean } = {}): string {
+function makePass(cells: string[], o: { dropTrial?: boolean; hard?: string[] } = {}): string {
   const dir = mkdtempSync(join(work, 'pass-'));
   const all: ReviewTrialJson[] = [];
   for (const c of cells) {
-    let ts = cellTrials(c);
+    let ts = cellTrials(c).map((t) => (o.hard?.includes(t.case) === true ? { ...t, tier: 'hard' as const } : t));
     if (o.dropTrial === true) ts = ts.filter((t) => !(t.case === 'c04' && t.trial === 2));
     mkdirSync(join(dir, c));
     for (const t of ts) writeFileSync(join(dir, c, `${t.case}-${t.trial}.json`), trialFileText(t));
@@ -253,5 +253,29 @@ describe('summary.md says that its hit figures are by words', () => {
     expect(top).toContain('every open finding of a bug case');
     expect(top).toContain('npm run bench:review:confirm');
     expect(top).toContain('--judge');
+  });
+});
+
+describe('confirmed figures per tier', () => {
+  it('confirmed figures per tier add up to the cell figures and print one block per tier', () => {
+    const dir = makePass(['opus-high'], { hard: ['c04'] });
+    const refs = (id: string, n: number, f: string): string => refFor(dir, 'opus-high', id, n, f);
+    const verdicts = all(dir, 'not', [{ ref: refs('c01', 1, 'f1'), verdict: 'bug' }, { ref: refs('c04', 1, 'f1'), verdict: 'bug' }]);
+    const r = confirmSummary(dir, verdicts);
+    const c = r.cells[0]!;
+    const b = c.byTier.base!;
+    const h = c.byTier.hard!;
+    expect([b.bugCases, h.bugCases]).toEqual([1, 1]);
+    for (let i = 0; i < c.perRepeat.length; i++) expect(b.perRepeat[i]!.found + h.perRepeat[i]!.found).toBe(c.perRepeat[i]!.found);
+    expect(b.every + h.every).toBe(c.cases.filter((k) => k.kind === 'bug' && k.trials > 0 && k.found === k.trials).length);
+    expect(h.falseAlarms.cleanRuns).toBe(0);
+    expect(b.falseAlarms.confirmedHigh).toBe(c.falseAlarms.confirmedHigh);
+    const md = readFileSync(join(dir, 'summary-confirmed.md'), 'utf8');
+    expect(md).toContain('### tier base');
+    expect(md).toContain('### tier hard');
+    expect(md).toContain('confirmed found every time: 0 of 1 cases; at least once: 1');
+    expect(md).not.toContain('%');
+    const only = makePass(['opus-high']);
+    expect(readFileSync(join(confirmSummary(only, all(only, 'not')).passDir, 'summary-confirmed.md'), 'utf8')).not.toContain('### tier hard');
   });
 });

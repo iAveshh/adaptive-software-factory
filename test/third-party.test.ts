@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ThirdPartyEntry } from '../src/config/schema.js';
 import { freshFixture, freshRegistry } from './helpers/fresh-fixture.js';
 import { checkRegistry, loadRegistry } from '../src/third-party/registry.js';
+import { loadPack } from '../src/env/packs.js';
 import { CLAUDE_CODE_VERSION } from '../src/harness/claude-code.js';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
@@ -62,6 +63,28 @@ describe('checkRegistry', () => {
   });
 });
 
+describe('image entries', () => {
+  it('an image entry is pinned by digest', () => {
+    const today = NOW.toISOString().slice(0, 10);
+    const img = (version: string) => e({ name: 'image:postgres', version, license: 'PostgreSQL', reviewedAt: today, source: 'https://hub.docker.com/_/postgres' });
+    expect(problems(img(`sha256:${'a'.repeat(64)}`))).toEqual([]);
+    expect(problems(img('16.4')).join()).toMatch(/image entries are pinned by digest \(sha256:<64 hex>\)/);
+  });
+  it('every image in core/packs and core/profiles is in third-party.json', () => {
+    const entries = loadRegistry(resolve('third-party.json'));
+    const images = [
+      ...readdirSync('core/packs').flatMap((id) => loadPack(`core/packs/${id}`).units.map((u) => u.image)),
+      ...readdirSync('core/profiles').filter((f) => f.endsWith('.yaml')).flatMap((f) => [...readFileSync(`core/profiles/${f}`, 'utf8').matchAll(/^\s*image:\s*(\S+)\s*$/gm)].map((m) => m[1]!)),
+    ];
+    expect(images.length).toBeGreaterThanOrEqual(8);
+    for (const image of images) {
+      const [repo] = image.split('@')[0]!.split(/:(?=[^/]*$)/);
+      const digest = image.split('@')[1]!;
+      expect(entries.some((x) => x.name === `image:${repo}` && x.version === digest), image).toBe(true);
+    }
+  });
+});
+
 describe('committed third-party.json', () => {
   const file = resolve('third-party.json');
   const entries = loadRegistry(file);
@@ -69,9 +92,9 @@ describe('committed third-party.json', () => {
     const newest = Math.max(...entries.map((x) => Date.parse(x.reviewedAt)));
     expect(checkRegistry(entries, new Date(newest + 100 * 86400000)).problems).toEqual([]);
   });
-  // The day the Claude Code terms were reviewed (the newest reviewedAt in the registry).
-  it('passes with an injected now of 2026-12-19', () => {
-    expect(checkRegistry(entries, new Date('2026-12-19T00:00:00Z'))).toEqual({ ok: true, problems: [] });
+  // The day of the newest review in the registry (Claude Code, 2026-12-21).
+  it('passes with an injected now of 2026-12-21', () => {
+    expect(checkRegistry(entries, new Date('2026-12-21T00:00:00Z'))).toEqual({ ok: true, problems: [] });
   });
   it('the Claude Code entry is the version the workflow installs, under Anthropic\'s terms', () => {
     const cc = entries.filter((x) => x.name === '@anthropic-ai/claude-code');

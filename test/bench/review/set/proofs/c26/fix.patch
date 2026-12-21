@@ -1,0 +1,15 @@
+diff --git a/src/admin.ts b/src/admin.ts
+index 6e7a6dc..055b263 100644
+--- a/src/admin.ts
++++ b/src/admin.ts
+@@ -8,8 +8,8 @@ export async function renameUser(id: string, newName: string): Promise<User> {
+   if (raw === undefined) throw new Error(`admin: no user ${id}`);
+   const user = JSON.parse(raw) as User;
+   if (await findUser(newName)) throw new Error(`admin: ${newName} is taken`);
+-  await del(`user-name:${user.name}`);
+-  await set(`user-name:${newName}`, user.id);
++  await del(`user-name:${user.name.toLowerCase()}`);
++  await set(`user-name:${newName.toLowerCase()}`, user.id);
+   const renamed: User = { ...user, name: newName };
+   await set(`user:${id}`, JSON.stringify(renamed));
+   return renamed;

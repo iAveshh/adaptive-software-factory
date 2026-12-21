@@ -1,0 +1,329 @@
+diff --git a/src/http.ts b/src/http.ts
+index 14c92a4..ea315da 100644
+--- a/src/http.ts
++++ b/src/http.ts
+@@ -1,42 +1,14 @@
+-import { sessionOf, login } from './auth.ts';
+-import { listOrders, placeOrder } from './orders.ts';
+-import type { Cart } from './cart.ts';
++import { ordersRoute } from './routes/orders.ts';
++import { loginRoute, requireUser } from './routes/session.ts';
++import { json, type Req, type Res } from './routes/types.ts';
+ 
+-export interface Req {
+-  method: string;
+-  path: string;
+-  headers: Record<string, string>;
+-  body?: unknown;
+-}
+-export interface Res {
+-  status: number;
+-  body: unknown;
+-}
+-
+-const json = (status: number, body: unknown): Res => ({ status, body });
++export type { Req, Res };
+ 
+ // A router as a plain function. The session token comes from the authorization header.
+ export async function handle(req: Req): Promise<Res> {
+-  const route = `${req.method} ${req.path}`;
+-  if (route === 'POST /login') {
+-    const b = req.body as { name?: string; password?: string } | undefined;
+-    try {
+-      return json(200, { token: await login(b?.name ?? '', b?.password ?? '') });
+-    } catch {
+-      return json(401, { error: 'bad name or password' });
+-    }
+-  }
+-  const user = await sessionOf(req.headers['authorization']);
++  const signedIn = await loginRoute(req);
++  if (signedIn !== undefined) return signedIn;
++  const user = await requireUser(req);
+   if (user === undefined) return json(401, { error: 'sign in first' });
+-  if (route === 'GET /orders') {
+-    return json(200, (await listOrders()).filter((o) => o.owner === user.name));
+-  }
+-  if (route === 'POST /orders') {
+-    try {
+-      return json(201, await placeOrder(user.name, req.body as Cart));
+-    } catch (e) {
+-      return json(400, { error: (e as Error).message });
+-    }
+-  }
+-  return json(404, { error: 'not found' });
++  return (await ordersRoute(req, user)) ?? json(404, { error: 'not found' });
+ }
+diff --git a/src/orders.ts b/src/orders.ts
+index 5820fbb..683ada6 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -1,6 +1,6 @@
+ import type { Cart } from './cart.ts';
+ import { subtotal } from './cart.ts';
+-import { reserve } from './inventory.ts';
++import { release, reserve } from './inventory.ts';
+ import { log } from './log.ts';
+ import { get, keys, set } from './store.ts';
+ 
+@@ -40,3 +40,14 @@ export async function listOrders(): Promise<Order[]> {
+   for (const k of await keys('order:')) out.push(JSON.parse((await get(k))!) as Order);
+   return out;
+ }
++
++// Cancels an order: the stock of its lines is returned and the order is saved as cancelled.
++export async function cancelOrder(id: string): Promise<Order> {
++  const order = await getOrder(id);
++  if (order === undefined) throw new Error(`orders: no order ${id}`);
++  for (const line of order.items) await release(line.sku, line.qty);
++  const done: Order = { ...order, status: 'cancelled' };
++  await saveOrder(done);
++  log('order.cancelled', { id });
++  return done;
++}
+diff --git a/src/routes/orders.ts b/src/routes/orders.ts
+new file mode 100644
+index 0000000..2035233
+--- /dev/null
++++ b/src/routes/orders.ts
+@@ -0,0 +1,28 @@
++import type { Cart } from '../cart.ts';
++import { cancelOrder, getOrder, listOrders, placeOrder } from '../orders.ts';
++import type { User } from '../users.ts';
++import { json, type Route } from './types.ts';
++
++const ORDER_PATH = /^\/orders\/([^/]+)$/;
++
++// The orders routes of a signed-in user: list, place and cancel.
++export const ordersRoute: Route<User> = async (req, user) => {
++  const route = `${req.method} ${req.path}`;
++  if (route === 'GET /orders') {
++    return json(200, (await listOrders()).filter((o) => o.owner === user.name));
++  }
++  if (route === 'POST /orders') {
++    try {
++      return json(201, await placeOrder(user.name, req.body as Cart));
++    } catch (e) {
++      return json(400, { error: (e as Error).message });
++    }
++  }
++  const m = ORDER_PATH.exec(req.path);
++  if (req.method === 'DELETE' && m !== null) {
++    const order = await getOrder(m[1]!);
++    if (order === undefined || order.owner !== user.name) return json(404, { error: 'not found' });
++    return json(200, await cancelOrder(order.id));
++  }
++  return undefined;
++};
+diff --git a/src/routes/session.ts b/src/routes/session.ts
+new file mode 100644
+index 0000000..2392b1f
+--- /dev/null
++++ b/src/routes/session.ts
+@@ -0,0 +1,19 @@
++import { login, sessionOf } from '../auth.ts';
++import type { User } from '../users.ts';
++import { json, type Req, type Route } from './types.ts';
++
++// POST /login: a token for a good name and password, 401 for a bad one.
++export const loginRoute: Route = async (req) => {
++  if (`${req.method} ${req.path}` !== 'POST /login') return undefined;
++  const b = req.body as { name?: string; password?: string } | undefined;
++  try {
++    return json(200, { token: await login(b?.name ?? '', b?.password ?? '') });
++  } catch {
++    return json(401, { error: 'bad name or password' });
++  }
++};
++
++// The signed-in user of a request, from its authorization header, or undefined.
++export function requireUser(req: Req): Promise<User | undefined> {
++  return sessionOf(req.headers['authorization']);
++}
+diff --git a/src/routes/types.ts b/src/routes/types.ts
+new file mode 100644
+index 0000000..0122a9a
+--- /dev/null
++++ b/src/routes/types.ts
+@@ -0,0 +1,15 @@
++export interface Req {
++  method: string;
++  path: string;
++  headers: Record<string, string>;
++  body?: unknown;
++}
++export interface Res {
++  status: number;
++  body: unknown;
++}
++
++export const json = (status: number, body: unknown): Res => ({ status, body });
++
++// A route gives its answer, or undefined when the request is not for it.
++export type Route<Ctx = void> = (req: Req, ctx: Ctx) => Promise<Res | undefined>;
+diff --git a/test/http.test.ts b/test/http.test.ts
+index 51c2848..c10c89e 100644
+--- a/test/http.test.ts
++++ b/test/http.test.ts
+@@ -25,16 +25,8 @@ test('the orders routes need a session', async () => {
+   assert.equal((await handle({ method: 'GET', path: '/orders', headers: { authorization: 'nope' } })).status, 401);
+ });
+ 
+-test('POST /orders places an order and GET /orders lists it', async () => {
++test('an unknown route gives 404', async () => {
+   const headers = { authorization: token };
+-  const made = await handle({ method: 'POST', path: '/orders', headers, body: [{ sku: 'pen', qty: 2, unitCents: 150 }] });
+-  assert.equal(made.status, 201);
+-  const list = await handle({ method: 'GET', path: '/orders', headers });
+-  assert.equal((list.body as unknown[]).length, 1);
+-});
+-
+-test('a bad order gives 400 and an unknown route gives 404', async () => {
+-  const headers = { authorization: token };
+-  assert.equal((await handle({ method: 'POST', path: '/orders', headers, body: [] })).status, 400);
+   assert.equal((await handle({ method: 'GET', path: '/nothing', headers })).status, 404);
++  assert.equal((await handle({ method: 'DELETE', path: '/orders', headers })).status, 404);
+ });
+diff --git a/test/orders.test.ts b/test/orders.test.ts
+index d7274be..bfdef55 100644
+--- a/test/orders.test.ts
++++ b/test/orders.test.ts
+@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+ import { setStock, stockOf } from '../src/inventory.ts';
+ import { clearLog, entries } from '../src/log.ts';
+-import { getOrder, listOrders, placeOrder } from '../src/orders.ts';
++import { cancelOrder, getOrder, listOrders, placeOrder } from '../src/orders.ts';
+ import { reset } from '../src/store.ts';
+ 
+ beforeEach(async () => {
+@@ -34,3 +34,17 @@ test('listOrders lists every saved order', async () => {
+   await placeOrder('bob', [{ sku: 'pen', qty: 2, unitCents: 150 }]);
+   assert.deepEqual((await listOrders()).map((o) => o.owner).sort(), ['ann', 'bob']);
+ });
++
++test('cancelOrder saves the order as cancelled, returns the stock and logs it', async () => {
++  const order = await placeOrder('ann', [{ sku: 'pen', qty: 4, unitCents: 150 }]);
++  assert.equal(await stockOf('pen'), 6);
++  const done = await cancelOrder(order.id);
++  assert.equal(done.status, 'cancelled');
++  assert.equal((await getOrder(order.id))!.status, 'cancelled');
++  assert.equal(await stockOf('pen'), 10);
++  assert.equal(entries().at(-1)!.event, 'order.cancelled');
++});
++
++test('cancelOrder refuses an id that does not exist', async () => {
++  await assert.rejects(cancelOrder('o404'), /no order o404/);
++});
+diff --git a/test/routes-orders.test.ts b/test/routes-orders.test.ts
+new file mode 100644
+index 0000000..79064c8
+--- /dev/null
++++ b/test/routes-orders.test.ts
+@@ -0,0 +1,71 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { setStock, stockOf } from '../src/inventory.ts';
++import { handle } from '../src/http.ts';
++import type { Order } from '../src/orders.ts';
++import { reset } from '../src/store.ts';
++import { createUser } from '../src/users.ts';
++
++const tokens: Record<string, string> = {};
++const as = (name: string): Record<string, string> => ({ authorization: tokens[name]! });
++
++beforeEach(async () => {
++  reset();
++  await createUser('ann', 'secret');
++  await createUser('bob', 'hunter22');
++  await setStock('pen', 5);
++  for (const [name, password] of [['ann', 'secret'], ['bob', 'hunter22']] as const) {
++    const res = await handle({ method: 'POST', path: '/login', headers: {}, body: { name, password } });
++    tokens[name] = (res.body as { token: string }).token;
++  }
++});
++
++const place = async (name: string, qty: number): Promise<Order> => {
++  const res = await handle({ method: 'POST', path: '/orders', headers: as(name), body: [{ sku: 'pen', qty, unitCents: 150 }] });
++  assert.equal(res.status, 201);
++  return res.body as Order;
++};
++
++test('POST /orders places an order and GET /orders lists it', async () => {
++  await place('ann', 2);
++  const list = await handle({ method: 'GET', path: '/orders', headers: as('ann') });
++  assert.equal((list.body as unknown[]).length, 1);
++});
++
++test('GET /orders lists only the orders of the signed-in user', async () => {
++  await place('ann', 1);
++  await place('bob', 2);
++  const list = await handle({ method: 'GET', path: '/orders', headers: as('bob') });
++  assert.deepEqual((list.body as Order[]).map((o) => o.owner), ['bob']);
++});
++
++test('a bad order gives 400', async () => {
++  assert.equal((await handle({ method: 'POST', path: '/orders', headers: as('ann'), body: [] })).status, 400);
++  assert.equal((await handle({ method: 'POST', path: '/orders', headers: as('ann'), body: [{ sku: 'pen', qty: 9, unitCents: 150 }] })).status, 400);
++});
++
++test('the owner cancels a placed order and the stock comes back', async () => {
++  const order = await place('ann', 3);
++  assert.equal(await stockOf('pen'), 2);
++  const res = await handle({ method: 'DELETE', path: `/orders/${order.id}`, headers: as('ann') });
++  assert.equal(res.status, 200);
++  assert.equal((res.body as Order).status, 'cancelled');
++  assert.equal(await stockOf('pen'), 5);
++});
++
++test('another user gets 404 and the order stays as it was', async () => {
++  const order = await place('ann', 3);
++  const res = await handle({ method: 'DELETE', path: `/orders/${order.id}`, headers: as('bob') });
++  assert.equal(res.status, 404);
++  assert.equal(await stockOf('pen'), 2);
++  const list = await handle({ method: 'GET', path: '/orders', headers: as('ann') });
++  assert.equal((list.body as Order[])[0]!.status, 'placed');
++});
++
++test('an unknown order id gives 404', async () => {
++  assert.equal((await handle({ method: 'DELETE', path: '/orders/o999', headers: as('ann') })).status, 404);
++});
++
++test('the orders routes need a session', async () => {
++  assert.equal((await handle({ method: 'DELETE', path: '/orders/o1', headers: {} })).status, 401);
++});
+diff --git a/test/routes-session.test.ts b/test/routes-session.test.ts
+new file mode 100644
+index 0000000..11dd1fd
+--- /dev/null
++++ b/test/routes-session.test.ts
+@@ -0,0 +1,30 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { loginRoute, requireUser } from '../src/routes/session.ts';
++import { reset } from '../src/store.ts';
++import { createUser } from '../src/users.ts';
++
++beforeEach(async () => {
++  reset();
++  await createUser('ann', 'secret');
++});
++
++test('loginRoute answers only POST /login', async () => {
++  assert.equal(await loginRoute({ method: 'GET', path: '/login', headers: {} }), undefined);
++  assert.equal(await loginRoute({ method: 'POST', path: '/orders', headers: {} }), undefined);
++});
++
++test('loginRoute gives a token for a good login and 401 for a bad one', async () => {
++  const good = await loginRoute({ method: 'POST', path: '/login', headers: {}, body: { name: 'ann', password: 'secret' } });
++  assert.equal(good!.status, 200);
++  const bad = await loginRoute({ method: 'POST', path: '/login', headers: {}, body: { name: 'ann', password: 'nope' } });
++  assert.equal(bad!.status, 401);
++});
++
++test('requireUser gives the user of a token and nobody for a missing or a wrong one', async () => {
++  const res = await loginRoute({ method: 'POST', path: '/login', headers: {}, body: { name: 'ann', password: 'secret' } });
++  const token = (res!.body as { token: string }).token;
++  assert.equal((await requireUser({ method: 'GET', path: '/orders', headers: { authorization: token } }))!.name, 'ann');
++  assert.equal(await requireUser({ method: 'GET', path: '/orders', headers: {} }), undefined);
++  assert.equal(await requireUser({ method: 'GET', path: '/orders', headers: { authorization: 'nope' } }), undefined);
++});

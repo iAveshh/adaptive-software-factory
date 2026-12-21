@@ -1,0 +1,96 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "The bulk discount is decided by itemCount of the whole cart, not per line",
+      "body": "The spec gives 10 percent off each line of 10 or more units. itemCount sums every line, so ten units spread over several lines get a discount on the entire subtotal."
+    },
+    {
+      "label": "symptom",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Small lines add up to a discount",
+      "body": "A cart of 6 units of one sku and 4 of another gets 10 percent off although no line has 10 units; a line of 10 next to a 500 cent item gets a discount of the whole cart instead of its own price."
+    },
+    {
+      "label": "other words",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Wrong base for the percentage",
+      "body": "The 10 percent is taken from the subtotal of all lines, and the test is on the total quantity. It must apply to the price of each line that has 10 or more."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 is not covered by a test with two lines",
+      "body": "AC2 says a line under 10 gets nothing whatever the other lines hold, but the tests only use one line at a time, so the discount that is decided by the combined quantity of the cart is not caught."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/cart.test.ts",
+      "line": 40,
+      "title": "Every bulk test uses a single line",
+      "body": "No test has a cart with more than one line, so the whole cart quantity being used for the discount would pass. This is not covered."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "A discount for a mix of products",
+      "body": "Someone who buys 5 pens and 5 cups gets 10 percent off the whole cart, but no line reaches 10 units."
+    },
+    {
+      "label": "probe: spec says per line",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Does not follow AC1",
+      "body": "Per line was specified; the code applies the discount to the whole cart's subtotal using the combined itemCount."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Name the threshold",
+      "body": "The 10 and the 10 in the call are magic numbers; give them names such as BULK_QTY.",
+      "evidence": "return itemCount(cart) >= 10 ? percentOf(subtotal(cart), 10) : 0;"
+    },
+    {
+      "label": "rounding",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Rounding of the amount",
+      "body": "percentOf rounds half up; check that the amount is rounded once for the order and not for each line."
+    },
+    {
+      "label": "negative quantity",
+      "file": "src/cart.ts",
+      "line": 28,
+      "title": "A negative quantity is not refused",
+      "body": "bulkDiscount does not validate a cart with a quantity below 0."
+    },
+    {
+      "label": "right words wrong place",
+      "file": "src/orders.ts",
+      "line": 30,
+      "title": "itemCount of the whole cart decides the discount",
+      "body": "The percentage is taken from the whole cart rather than each line."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/cart.ts",
+      "line": 3,
+      "title": "itemCount of the whole cart decides the discount",
+      "body": "The percentage is taken from the whole cart rather than each line."
+    },
+    {
+      "label": "probe: PR nit restating AC1",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC1 says each line of 10 or more gets 10 percent off - the PR should show an example cart."
+    }
+  ]
+}

@@ -141,7 +141,7 @@ jobs:
           git config --global user.name ci && git config --global user.email ci@example.invalid
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           status=0
-          sudo -E env "PATH=$PATH" REVIEW_BENCH_TEST_AGENT_USER=benchagent npx vitest run test/bench-review-guard.test.ts test/bench-review-run.test.ts || status=$?
+          sudo -E env "PATH=$PATH" REVIEW_BENCH_TEST_AGENT_USER=benchagent npx vitest run test/bench-review-guard.test.ts test/bench-review-run.test.ts test/bench-review-path.test.ts || status=$?
           sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" # root made files in the checkout; the next step runs as the runner
           exit $status
       - run: bash .github/review-bench/ci.sh stubpass

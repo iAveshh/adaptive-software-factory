@@ -399,4 +399,32 @@ describe('localStage', () => {
     const r2 = await localStage({ git, gh: fakeGh({ events, reviews: [{ login: 'octocat', state: 'APPROVED', commitId: b }] }), tip, base: b, changeId: ID, pr: 5, config: cfg(), evidenceDir: ev });
     expect(r2.stage).toBe('await-review');
   });
+
+  it('localStage: with ci.enabled a local run skips the CI fact (CI gates on it), so it never computes ci or await-ci', async () => {
+    const b = base();
+    const ev = join(dir, 'factory-evidence');
+    const files = {
+      [`${EV}/meta.json`]: '{"tier":"low"}',
+      [`${EV}/spec.md`]: 's',
+      [`${EV}/plan.md`]: 'p',
+      [`${EV}/test-output.txt`]: 'ok',
+      [`${EV}/test-result.json`]: '{"exitCode":0}',
+      [`${EV}/review.md`]: 'r',
+      [`${EV}/security.md`]: 's',
+      [`${EV}/cost.json`]: '{"costUsd":1}',
+      [`${EV}/checkpoints.json`]: JSON.stringify(['pre-design', 'post-plan', 'pre-done'].map((id) => ({ id, source: 'reviewer-subagent', summary: 'ok', at: '2026-01-01T00:00:00Z' }))),
+    };
+    const built = commit('build', { ...files, 'src/a.ts': 'b' });
+    const later = new Date((clock + 1000) * 1000).toISOString();
+    const events: LabelEvent[] = [
+      { label: 'factory:spec-approved', actor: 'alice', action: 'labeled', createdAt: later },
+      { label: 'factory:plan-approved', actor: 'alice', action: 'labeled', createdAt: later },
+    ];
+    const tip = commit(`verify\n\nFactory-Verified-Code: ${await codeSig(git, built, ID)}`);
+    const config = { ...cfg(), tiers: { ...cfg().tiers, default: 'low' as const }, ci: { ...cfg().ci, enabled: true } };
+    const r = await localStage({ git, gh: fakeGh({ events }), tip, base: b, changeId: ID, pr: 5, config, evidenceDir: ev });
+    expect(r.facts.verified).toBe(true);
+    expect(r.facts.ci).toBeUndefined();
+    expect(['ci', 'ci-fix', 'await-ci']).not.toContain(r.stage);
+  });
 });

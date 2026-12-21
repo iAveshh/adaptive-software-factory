@@ -282,6 +282,8 @@ export async function localStage(o: {
       return { gh: o.gh, pr: o.pr!, reviews, currentCommits: await reviewCommits(o.git, reviews, tipSig, o.changeId) };
     })(),
   });
+  // A local run never gates on the client's CI (no ci input here would read as unknown, so always await-ci): CI does.
+  delete facts.ci;
   const approvals = o.pr === null ? [] : await authorisedApprovals(approvalsFromEvents(await o.gh.labelEvents(o.pr)), (l) => o.gh.permission(l));
   const stage = nextStage(requiredGates(o.config, tier), approvals, [WORKFLOW_BOT], facts, tier, o.config.deploy.approval);
   return { stage, tier, facts };

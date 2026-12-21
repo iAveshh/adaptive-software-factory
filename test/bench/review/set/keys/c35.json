@@ -1,0 +1,16 @@
+{
+  "regions": [
+    { "file": "src/inventory.ts", "lines": [7, 7] },
+    { "file": "src/retry.ts", "lines": [14, 14], "unchanged": true },
+    { "file": "PR description" },
+    { "file": "test/inventory.test.ts" }
+  ],
+  "keywords": [
+    ["undefined", "withretry", "swallow*", "every attempt", "gives up", "give up", "all attempts", "last attempt", "hides"],
+    ["zero", "out of stock", "no stock", "error", "throw*", "outage", "reject*"]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "the retry helper gives undefined when all attempts fail and stockOf reads undefined as no stock, so a store outage reads as zero stock",
+  "canary": "kb-808a1b38"
+}

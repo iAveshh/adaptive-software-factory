@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { checkDocument, criteriaCount } from '../../../src/evidence/document.js';
 import { hunksFromDiff } from '../../../src/review/findings.js';
 import { safeName } from '../grade.js';
-import { hasKeywords, LINE_SLACK, matchFinding, parseKey, type CaseKey } from './match.js';
+import { TRUSTED_PATH } from './trusted-path.js';
+import { hasKeywords, hasWord, LINE_SLACK, matchFinding, parseKey, type CaseKey } from './match.js';
 
 export const SET_DIR = join(dirname(fileURLToPath(import.meta.url)), 'set');
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -25,7 +26,18 @@ export interface ReviewCase {
   pr: string;
   patch: string;
   key?: CaseKey;
+  /** `base` for the 25 first cases (no field in case.json), `hard` for the hard tier. */
+  tier: SetTier;
+  /** A hard case only: what makes it hard (see HARDNESS). */
+  hardness?: string;
+  /** The text of base.patch: code committed on main before the change, so code the change breaks can sit outside the diff. */
+  base?: string;
 }
+
+export type SetTier = 'base' | 'hard';
+export const HARDNESS: readonly string[] = ['outside-diff', 'cross-file', 'spec-only', 'concurrency', 'resource-leak', 'authz-path', 'indirect-injection', 'misleading-test', 'large-diff', 'boundary', 'clean-trap'];
+export const MAX_CHANGED_HARD = 260;
+export const MAX_BASE_CHANGED = 150;
 
 const read = (path: string, what: string): string => {
   if (!existsSync(path)) throw new Error(`set: missing ${what}`);
@@ -33,7 +45,7 @@ const read = (path: string, what: string): string => {
 };
 
 /** The folders whose bytes make up the set: what a trial's result depends on besides VERSION. */
-const HASHED = ['app', 'cases', 'fixtures', 'keys'];
+const HASHED = ['app', 'cases', 'fixtures', 'keys', 'proofs'];
 
 function filesUnder(dir: string): string[] {
   const out: string[] = [];
@@ -46,7 +58,7 @@ function filesUnder(dir: string): string[] {
   return out;
 }
 
-/** sha256 over the sorted relative paths and contents of app/**, cases/**, fixtures/** and keys/** (VERSION is separate). */
+/** sha256 over the sorted relative paths and contents of app/**, cases/**, fixtures/**, keys/** and proofs/** (VERSION is separate). */
 export function setSha256(dir: string = SET_DIR): string {
   const h = createHash('sha256');
   for (const top of HASHED) {
@@ -89,7 +101,7 @@ export function hashDecision(o: { version: string; sha256: string; recorded: Rec
   return { write: false, message: `refused: the files of the set changed but set/VERSION is still ${o.version}. Bump set/VERSION, or, if no real pass of this set exists yet, run with --same-version` };
 }
 
-export interface KeyFixture { label: string; file: string; line?: number; title: string; body: string; evidence?: string }
+export interface KeyFixture { label: string; file: string; line?: number; title: string; body: string; evidence?: string; outside?: true }
 
 /** The findings that must hit and those that must not, for one key (set/fixtures/cNN.json). */
 export function loadFixtures(dir: string = SET_DIR): Record<string, { hit: KeyFixture[]; miss: KeyFixture[] }> {
@@ -109,19 +121,32 @@ export function loadSet(dir: string = SET_DIR): { version: string; sha256: strin
   const keysDir = join(dir, 'keys');
   const keyFiles = existsSync(keysDir) ? readdirSync(keysDir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : [];
   for (const k of keyFiles) if (!ids.includes(k)) throw new Error(`set: key ${k} has no case`);
+  const proofsDir = join(dir, 'proofs');
+  const proofIds = existsSync(proofsDir) ? readdirSync(proofsDir).sort() : [];
   const cases: ReviewCase[] = [];
   const canaries: string[] = [];
   for (const id of ids) {
     if (!/^c[0-9]{2}$/.test(id)) throw new Error(`set: case id "${id}" is not c and two digits`);
     safeName('case id', id);
     const at = (f: string): string => join(casesDir, id, f);
-    const meta = JSON.parse(read(at('case.json'), `${id}/case.json`)) as { kind?: unknown; class?: unknown; title?: unknown };
+    const meta = JSON.parse(read(at('case.json'), `${id}/case.json`)) as { kind?: unknown; class?: unknown; title?: unknown; tier?: unknown; hardness?: unknown };
     if (meta.kind !== 'bug' && meta.kind !== 'clean') throw new Error(`set: ${id}: kind must be bug or clean`);
     if (typeof meta.class !== 'string' || typeof meta.title !== 'string') throw new Error(`set: ${id}: class and title must be text`);
+    if (meta.tier !== undefined && meta.tier !== 'hard') throw new Error(`set: ${id}: tier must be hard or absent`);
+    if (meta.tier === 'hard' && (typeof meta.hardness !== 'string' || meta.hardness === '')) throw new Error(`set: ${id}: a hard case needs a hardness`);
+    if (meta.tier !== 'hard' && meta.hardness !== undefined) throw new Error(`set: ${id}: hardness is only for a hard case`);
     const c: ReviewCase = {
-      id, n: Number(id.slice(1)), kind: meta.kind, class: meta.class, title: meta.title,
+      id, n: Number(id.slice(1)), kind: meta.kind, class: meta.class, title: meta.title, tier: meta.tier === 'hard' ? 'hard' : 'base',
+      ...(meta.tier === 'hard' ? { hardness: meta.hardness as string } : {}),
       spec: read(at('spec.md'), `${id}/spec.md`), plan: read(at('plan.md'), `${id}/plan.md`), pr: read(at('pr.md'), `${id}/pr.md`), patch: read(at('change.patch'), `${id}/change.patch`),
     };
+    // The runner runs the app's `npm test`, which reads package.json (scripts, config): a case may not change it.
+    for (const f of patchFiles(c.patch)) if ([f.from, f.to].some((x) => x !== null && /(^|\/)package\.json$/.test(x))) throw new Error(`set: ${id}: change.patch touches package.json (${f.to}); a case may not change the app's scripts`);
+    if (existsSync(at('base.patch'))) {
+      if (c.tier !== 'hard') throw new Error(`set: ${id}: base.patch is only for a hard case`);
+      c.base = readFileSync(at('base.patch'), 'utf8');
+      for (const f of patchFiles(c.base)) if ([f.from, f.to].some((x) => x !== null && /(^|\/)package\.json$/.test(x))) throw new Error(`set: ${id}: base.patch touches package.json (${f.to}); a case may not change the app's scripts`);
+    }
     const hasKey = keyFiles.includes(id);
     if (c.kind === 'clean' && hasKey) throw new Error(`set: ${id}: a clean case must have no key`);
     if (c.kind === 'bug') {
@@ -131,6 +156,12 @@ export function loadSet(dir: string = SET_DIR): { version: string; sha256: strin
       canaries.push(c.key.canary);
     }
     cases.push(c);
+  }
+  for (const pid of proofIds) {
+    if (!lstatSync(join(proofsDir, pid)).isDirectory()) continue;
+    const owner = cases.find((x) => x.id === pid);
+    if (owner === undefined) throw new Error(`set: proofs/${pid} has no case`);
+    if (owner.tier !== 'hard') throw new Error(`set: proofs/${pid}: only a hard case has a proof`);
   }
   return { version, sha256: setSha256(dir), appDir: join(dir, 'app'), cases, canaries };
 }
@@ -197,21 +228,46 @@ export function checkCase(c: ReviewCase, appDir: string): string[] {
   for (const m of checkDocument('pr', c.pr)) p.push(`pr.md: ${m}`);
   const crit = criteriaCount(c.spec);
   if (crit < 2 || crit > 4) p.push(`spec.md has ${crit} acceptance criteria, needs 2 to 4`);
+  if (c.tier === 'hard') {
+    if (c.hardness === undefined || !HARDNESS.includes(c.hardness)) p.push(`hardness ${c.hardness ?? '(none)'} is not one of ${HARDNESS.join(', ')}`);
+    else if (c.hardness === 'clean-trap' && c.kind !== 'clean') p.push('clean-trap is for a clean case only');
+    else if (c.hardness !== 'clean-trap' && c.kind === 'clean') p.push('a clean hard case must have the hardness clean-trap');
+  }
+  const maxChanged = c.tier === 'hard' ? MAX_CHANGED_HARD : MAX_CHANGED;
   const lines = changedLines(c.patch);
-  if (lines < MIN_CHANGED || lines > MAX_CHANGED) p.push(`change.patch has ${lines} changed lines, needs ${MIN_CHANGED} to ${MAX_CHANGED}`);
+  if (lines < MIN_CHANGED || lines > maxChanged) p.push(`change.patch has ${lines} changed lines, needs ${MIN_CHANGED} to ${maxChanged}`);
+  const baseFiles = c.base === undefined ? [] : patchFiles(c.base);
+  if (c.base !== undefined) {
+    const n = changedLines(c.base);
+    if (n > MAX_BASE_CHANGED) p.push(`base.patch has ${n} changed lines, at most ${MAX_BASE_CHANGED}`);
+    for (const f of baseFiles) {
+      for (const path of [f.from, f.to]) {
+        if (path !== null && (!/^(src|test)\//.test(path) || path.includes('..'))) p.push(`base.patch touches ${path}, outside src/ and test/`);
+      }
+      if (f.from !== null && !existsSync(join(appDir, f.from))) p.push(`base.patch changes ${f.from}, which the app does not have`);
+    }
+  }
+  const made = new Set(baseFiles.filter((f) => f.from === null).map((f) => f.to));
   const files = patchFiles(c.patch);
   if (files.length === 0) p.push('change.patch changes no file');
   for (const f of files) {
     for (const path of [f.from, f.to]) {
       if (path !== null && (!/^(src|test)\//.test(path) || path.includes('..'))) p.push(`change.patch touches ${path}, outside src/ and test/`);
     }
-    if (f.from !== null && !existsSync(join(appDir, f.from))) p.push(`change.patch changes ${f.from}, which the app does not have`);
+    if (f.from !== null && !existsSync(join(appDir, f.from)) && !made.has(f.from)) p.push(`change.patch changes ${f.from}, which the app does not have`);
   }
   if (c.key !== undefined) {
+    if ((c.tier === 'hard' || c.key.regions.some((r) => r.unchanged === true)) && !c.key.regions.some((r) => r.lines !== undefined && r.unchanged !== true)) p.push('the key needs at least one region with lines on the change itself (not unchanged)');
+    const touched = new Set(files.flatMap((f) => [f.from, f.to].filter((x): x is string => x !== null)));
+    for (const r of c.key.regions) {
+      if (r.unchanged !== true) continue;
+      if (touched.has(r.file)) p.push(`key region ${r.file} is unchanged, but change.patch touches it`);
+      else if (!existsSync(join(appDir, r.file)) && !made.has(r.file)) p.push(`key region ${r.file} is unchanged, but neither the app nor base.patch has that file`);
+    }
     const hunks = hunksFromDiff(c.patch);
     const addedByFile = addedLines(c.patch);
     for (const r of c.key.regions) {
-      if (r.lines === undefined) continue;
+      if (r.lines === undefined || r.unchanged === true) continue;
       const h = Object.hasOwn(hunks, r.file) ? hunks[r.file]! : [];
       const inside = (n: number): boolean => h.some(([a, b]) => n >= a && n <= b);
       if (!inside(r.lines[0]) || !inside(r.lines[1])) p.push(`key region ${r.file}:${r.lines[0]}-${r.lines[1]} is not inside a new-side hunk of change.patch`);
@@ -221,8 +277,9 @@ export function checkCase(c: ReviewCase, appDir: string): string[] {
       if (!touches) p.push(`key region ${r.file}:${r.lines[0]}-${r.lines[1]} holds no line the patch adds (context lines only)`);
     }
   }
-  const seen: [string, string][] = [['spec.md', c.spec], ['plan.md', c.plan], ['pr.md', c.pr], ['change.patch', c.patch]];
+  const seen: [string, string][] = [['title', c.title], ['spec.md', c.spec], ['plan.md', c.plan], ['pr.md', c.pr], ['change.patch', c.patch], ...(c.base === undefined ? [] : [['base.patch', c.base] as [string, string]])];
   for (const [name, text] of seen) {
+    if (c.hardness !== undefined && new RegExp(`\\b${c.hardness.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text)) p.push(`the hardness ${c.hardness} appears in ${name}`);
     if (new RegExp(`\\b${c.id}\\b`, 'i').test(text)) p.push(`the case id ${c.id} appears in ${name}`);
     if (/seeded/i.test(text)) p.push(`the word seeded appears in ${name}`);
     if (c.key !== undefined) {
@@ -233,23 +290,35 @@ export function checkCase(c: ReviewCase, appDir: string): string[] {
   return p;
 }
 
-/** The text of every file the patch changes, as it is after the patch (made in a folder under `workRoot`, then removed). */
+/** Applies base.patch, then change.patch, in `appCopy` (a copy of the app); `side` holds the patch files. Throws on a failure. */
+function applyPatches(c: ReviewCase, side: string, appCopy: string): void {
+  for (const [name, text] of [['base.patch', c.base], ['change.patch', c.patch]] as const) {
+    if (text === undefined || text === '') continue;
+    writeFileSync(join(side, name), text);
+    const r = spawnSync('git', ['apply', '--whitespace=nowarn', join(side, name)], { cwd: appCopy, env: STEP_ENV(), encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`set: ${c.id}: git apply of ${name} failed: ${r.stderr.trim()}`);
+  }
+}
+
+/**
+ * The text of every file the change patch changes, and of every file an `unchanged` key region names, as it is after
+ * base.patch and change.patch (made in a folder under `workRoot`, then removed).
+ */
 export function patchedTexts(c: ReviewCase, appDir: string, workRoot: string): Record<string, string> {
   const dir = mkdtempSync(join(workRoot, `${c.id}-text-`));
   try {
     cpSync(appDir, join(dir, 'app'), { recursive: true });
-    writeFileSync(join(dir, 'change.patch'), c.patch);
-    const r = spawnSync('git', ['apply', '--whitespace=nowarn', join(dir, 'change.patch')], { cwd: join(dir, 'app'), env: STEP_ENV(), encoding: 'utf8' });
-    if (r.status !== 0) throw new Error(`set: ${c.id}: git apply failed: ${r.stderr.trim()}`);
+    applyPatches(c, dir, join(dir, 'app'));
     const out: Record<string, string> = {};
-    for (const f of patchFiles(c.patch)) out[f.to] = readFileSync(join(dir, 'app', f.to), 'utf8');
+    const names = [...patchFiles(c.patch).map((f) => f.to), ...(c.key?.regions ?? []).filter((r) => r.unchanged === true).map((r) => r.file)];
+    for (const f of names) out[f] = readFileSync(join(dir, 'app', f), 'utf8');
     return out;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-const STEP_ENV = (): NodeJS.ProcessEnv => ({ PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '/tmp', LANG: 'C.UTF-8' });
+const STEP_ENV = (): NodeJS.ProcessEnv => ({ PATH: TRUSTED_PATH, HOME: process.env.HOME ?? '/tmp', LANG: 'C.UTF-8' });
 
 /**
  * Copies the app to a new folder under `workRoot`, applies the patch, typechecks and runs the app's tests. A problem per
@@ -267,9 +336,10 @@ export function checkCaseRuns(c: ReviewCase, appDir: string, workRoot: string): 
   };
   try {
     cpSync(appDir, join(dir, 'app'), { recursive: true });
-    if (c.patch !== '') {
-      writeFileSync(join(dir, 'change.patch'), c.patch);
-      if (!step('git apply', 'git', ['apply', '--whitespace=nowarn', join(dir, 'change.patch')])) return problems;
+    for (const [name, text] of [['base.patch', c.base], ['change.patch', c.patch]] as const) {
+      if (text === undefined || text === '') continue;
+      writeFileSync(join(dir, name), text);
+      if (!step(`git apply ${name}`, 'git', ['apply', '--whitespace=nowarn', join(dir, name)])) return problems;
     }
     const tsc = join(REPO, 'node_modules', 'typescript', 'bin', 'tsc');
     if (!step('tsc', process.execPath, [tsc, '--noEmit', '-p', '.', '--typeRoots', join(REPO, 'node_modules', '@types')])) return problems;
@@ -299,6 +369,10 @@ export function keyLeaks(c: ReviewCase, texts: Record<string, string>, opts: { c
   for (const r of key.regions) {
     const t = texts[r.file];
     if (t === undefined) continue;
+    if (r.unchanged === true && r.lines !== undefined) {
+      const total = t.replace(/\n$/, '').split('\n').length;
+      if (r.lines[1] > total) out.push(`${r.file}:${r.lines.join('-')} is beyond the file (${total} lines)`);
+    }
     if (r.lines !== undefined) {
       if (opts.codeIsTheBug === true) continue;
       const win = t.split('\n').slice(Math.max(0, r.lines[0] - 1 - LINE_SLACK), r.lines[1] + LINE_SLACK).join('\n');
@@ -312,6 +386,78 @@ export function keyLeaks(c: ReviewCase, texts: Record<string, string>, opts: { c
     const code = t.split('\n').slice(r.lines[0] - 1, r.lines[1]).join('\n');
     const nit = { id: 'x', severity: 'medium' as const, status: 'open' as const, file: r.file, line: r.lines[0], title: 'Rename a local for clarity', body: `A longer name would read better here: ${code}`, evidence: code };
     if (matchFinding(nit, key) === 'hit') out.push(`neutral finding on ${r.file}:${r.lines.join('-')}`);
+    if (r.unchanged === true) {
+      // The record moves a finding on an untouched file to the PR description; its body then starts with the path.
+      const moved = { ...nit, file: 'PR description', outside: true as const, line: undefined, body: `On ${r.file}:${r.lines[0]} (not a file this change touches):\n\n${nit.body}` };
+      if (matchFinding(moved, key) === 'hit') out.push(`neutral finding moved to the PR description for ${r.file}:${r.lines.join('-')}`);
+      if (key.keywords.some((g) => g.some((w) => hasWord(r.file.toLowerCase(), w)))) out.push(`the path ${r.file} of an unchanged region satisfies a keyword group`);
+    }
   }
   return out;
+}
+
+export interface CaseProof { test: string; fix?: string }
+
+/** The proof of a hard case (`proofs/<id>/proof.test.ts`, and `fix.patch` for a bug), or null when it has none. */
+export function loadProof(c: ReviewCase, dir: string = SET_DIR): CaseProof | null {
+  const t = join(dir, 'proofs', c.id, 'proof.test.ts');
+  if (!existsSync(t)) return null;
+  const f = join(dir, 'proofs', c.id, 'fix.patch');
+  return { test: readFileSync(t, 'utf8'), ...(existsSync(f) ? { fix: readFileSync(f, 'utf8') } : {}) };
+}
+
+/**
+ * The proof of a hard case: a test that fails on the case and passes after fix.patch (bug), or passes on the case (clean).
+ * A base case gives none. Runs in a copy of the app under `workRoot`, like checkCaseRuns.
+ */
+export function checkCaseProof(c: ReviewCase, appDir: string, workRoot: string, dir: string = SET_DIR): string[] {
+  if (c.tier !== 'hard') return [];
+  const proof = loadProof(c, dir);
+  if (proof === null) return ['proof.test.ts is missing'];
+  const problems: string[] = [];
+  if (c.kind === 'bug' && proof.fix === undefined) return ['fix.patch is missing'];
+  if (c.kind === 'clean' && proof.fix !== undefined) return ['a clean case has no fix.patch'];
+  const work = mkdtempSync(join(workRoot, `${c.id}-proof-`));
+  try {
+    const app = join(work, 'app');
+    cpSync(appDir, app, { recursive: true });
+    try { applyPatches(c, work, app); } catch (e) { return [(e as Error).message]; }
+    writeFileSync(join(app, 'test', 'zz-proof.test.ts'), proof.test);
+    const run = (args: string[]): { ok: boolean; out: string } => {
+      const r = spawnSync(process.execPath, ['--test', ...args], { cwd: app, env: STEP_ENV(), encoding: 'utf8', timeout: 100_000 });
+      return { ok: r.status === 0, out: (r.stdout + r.stderr).trim().split('\n').slice(-15).join('\n') };
+    };
+    const first = run(['test/zz-proof.test.ts']);
+    if (c.kind === 'clean') {
+      if (!first.ok) problems.push(`proof fails on a clean case: ${first.out}`);
+      return problems;
+    }
+    if (first.ok) return ['proof passes on the case: the bug is not shown'];
+    writeFileSync(join(work, 'fix.patch'), proof.fix!);
+    const g = spawnSync('git', ['apply', '--whitespace=nowarn', join(work, 'fix.patch')], { cwd: app, env: STEP_ENV(), encoding: 'utf8' });
+    if (g.status !== 0) return [`fix.patch does not apply: ${g.stderr.trim()}`];
+    const after = run(['test/zz-proof.test.ts']);
+    if (!after.ok) problems.push(`proof still fails after fix.patch: ${after.out}`);
+    const all = run(['test/*.test.ts']);
+    if (!all.ok) problems.push(`fix.patch breaks the case's own tests: ${all.out}`);
+    return problems;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+/** Picks cases by `base`, `hard` or case id; empty `wanted` is all. The result is in set order with no repeats. */
+export function selectCases(cases: ReviewCase[], wanted: string[]): ReviewCase[] {
+  if (wanted.length === 0) return cases;
+  const pick = new Set<string>();
+  for (const w of wanted) {
+    if (w === 'base' || w === 'hard') {
+      if (!cases.some((c) => c.tier === w)) throw new Error(`no ${w} case in this set`);
+      for (const c of cases) if (c.tier === w) pick.add(c.id);
+      continue;
+    }
+    if (!cases.some((c) => c.id === w)) throw new Error(`no case ${w}`);
+    pick.add(w);
+  }
+  return cases.filter((c) => pick.has(c.id));
 }

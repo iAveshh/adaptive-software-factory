@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { realBinFor, share, spentSoFar, wrapperLauncher, WRAPPER } from './bench/budget.js';
+import { costUnknown, readRunResult, realBinFor, share, spentSoFar, wrapperLauncher, WRAPPER } from './bench/budget.js';
 import { runPass } from './bench/pass.js';
 import { runTrial } from './bench/trial.js';
 import { CLAUDE, factoryYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
@@ -29,6 +29,64 @@ describe('share', () => {
     expect(share(1, 0, 7)).toBe(0.14);
     expect(share(0.5, 0, 0)).toBe(0.5);
     expect(share(0, 0, 3)).toBe(0);
+  });
+});
+
+/** What the real CLI prints for `--output-format stream-json --verbose`: one JSON object per line, the result record last. */
+const STREAM = [
+  { type: 'system', subtype: 'init', session_id: 's', model: 'm' },
+  { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'looking' }] } },
+  { type: 'result', subtype: 'success', is_error: false, duration_ms: 25000, num_turns: 9, total_cost_usd: 0.4321, result: 'done', usage: {} },
+].map((o) => JSON.stringify(o)).join('\n') + '\n';
+
+describe('readRunResult (a stream-json run, the first paid pilot: cost null, turns 0)', () => {
+  it('reads the last result line of stream-json output, and the one object of json output', () => {
+    expect(readRunResult(STREAM)).toEqual({ seen: true, cost: 0.4321, turns: 9, subtype: 'success', isError: false, keys: expect.arrayContaining(['type', 'subtype', 'total_cost_usd', 'num_turns']), resultCount: 1, foreignResults: 0 });
+    expect(readRunResult(JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, num_turns: 3, total_cost_usd: 0.5 }))).toMatchObject({ seen: true, cost: 0.5, turns: 3, subtype: 'error_max_turns', isError: true });
+    // The old test shape: an object with a cost and no type.
+    expect(readRunResult('{"total_cost_usd":0.25,"num_turns":4}')).toMatchObject({ seen: true, cost: 0.25, turns: 4 });
+  });
+  it('an output with no result record: seen false, cost null, and the NAMES of the last object\'s keys, never a value', () => {
+    const cut = STREAM.split('\n').slice(0, 2).join('\n');
+    const r = readRunResult(cut);
+    expect(r).toMatchObject({ seen: false, cost: null, turns: null, subtype: null, isError: null });
+    expect(r.keys).toEqual(['type', 'message']);
+    expect(JSON.stringify(r)).not.toContain('looking');
+    // Names that are not plain identifiers (a value in a key's place) are dropped; the list is capped.
+    const odd = JSON.stringify({ ['sk-ant-api03-' + 'x'.repeat(60)]: 1, 'a b': 2, ok_name: 3, ...Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`k${i}`, i])) });
+    const keys = readRunResult(odd).keys!;
+    expect(keys[0]).toBe('ok_name');
+    expect(keys).toHaveLength(40);
+    expect(keys.join(',')).not.toMatch(/sk-ant|a b/);
+    expect(readRunResult('')).toEqual({ seen: false, cost: null, turns: null, subtype: null, isError: null, keys: null, resultCount: 0, foreignResults: 0 });
+    expect(readRunResult('not json\nat all').keys).toBeNull();
+  });
+  it('several result lines: the cost is the largest (a lower later one never hides a higher), turns and subtype are the last one\'s', () => {
+    const lines = [
+      { type: 'system', subtype: 'init', session_id: 'a' },
+      { type: 'result', subtype: 'success', is_error: false, num_turns: 3, total_cost_usd: 0.9, result_index: 0, session_id: 'a' },
+      { type: 'result', subtype: 'error_max_turns', is_error: true, num_turns: 7, total_cost_usd: 0.4, result_index: 1, model_usage_since_last_result: {}, session_id: 'a' },
+    ].map((o) => JSON.stringify(o)).join('\n');
+    expect(readRunResult(lines)).toMatchObject({ seen: true, cost: 0.9, turns: 7, subtype: 'error_max_turns', isError: true, resultCount: 2, foreignResults: 0 });
+  });
+  it('a result line of another session than the init line\'s is ignored and counted', () => {
+    const lines = [
+      { type: 'system', subtype: 'init', session_id: 'a' },
+      { type: 'result', subtype: 'success', is_error: false, num_turns: 3, total_cost_usd: 0.2, session_id: 'a' },
+      { type: 'result', subtype: 'success', is_error: false, num_turns: 1, total_cost_usd: 5, session_id: 'other' },
+    ].map((o) => JSON.stringify(o)).join('\n');
+    expect(readRunResult(lines)).toMatchObject({ cost: 0.2, turns: 3, resultCount: 1, foreignResults: 1 });
+    // No init line: nothing can be foreign.
+    expect(readRunResult(lines.split('\n').slice(1).join('\n'))).toMatchObject({ cost: 5, resultCount: 2, foreignResults: 0 });
+  });
+  it('a result whose cost is not a number is seen but costs unknown; spentSoFar reads stream files and still counts the share for an unknown one', () => {
+    const d = tmp();
+    writeFileSync(join(d, 'stream.json'), STREAM);
+    writeFileSync(join(d, 'nocost.json'), STREAM.replace('"total_cost_usd":0.4321', '"total_cost_usd":"x"'));
+    expect(readRunResult(readFileSync(join(d, 'nocost.json'), 'utf8'))).toMatchObject({ seen: true, cost: null });
+    expect(spentSoFar([join(d, 'stream.json')])).toBeCloseTo(0.4321, 10);
+    expect(spentSoFar([join(d, 'nocost.json')], 0.3)).toBe(0.3);
+    expect([costUnknown(join(d, 'stream.json')), costUnknown(join(d, 'nocost.json')), costUnknown(join(d, 'missing.json'))]).toEqual([false, true, true]);
   });
 });
 
@@ -228,14 +286,22 @@ describe('runPass', () => {
     expect(r.notRun).toEqual([{ id: '2', trial: 1 }, { id: '2', trial: 2 }, { id: '3', trial: 1 }, { id: '3', trial: 2 }]);
     expect(r.spentUsd).toBeCloseTo(1.2, 10);
   });
-  it('a cost-less result counts as the trial\'s whole share, so the ceiling still holds', () => {
+  it('(cost unknown) the pass stops after the first run whose cost is unknown, counts its share, and says why', () => {
     let calls = 0;
-    // The runs per trial were guessed as 1; each trial makes 3 runs with no readable cost.
-    const r = runPass({ ids: ['1', '2', '3', '4'], trials: 1, ceilingUsd: 1, runsPerTrial: 1, runOne: (id, t, s) => { calls += 1; return trialOf(null, 'done', 3)(id, t, s); } });
-    expect(calls).toBe(2);
+    const r = runPass({ ids: ['1', '2', '3', '4'], trials: 1, ceilingUsd: 8, runsPerTrial: 1, runOne: (id, t, s) => { calls += 1; return trialOf(null, 'done', 3)(id, t, s); } });
+    expect(calls).toBe(1);
+    expect(r.stoppedBy).toBe('cost-unknown');
+    expect(r.incomplete).toBe(true);
+    expect(r.notRun).toEqual([{ id: '2', trial: 1 }, { id: '3', trial: 1 }, { id: '4', trial: 1 }]);
+    // Each of the 3 runs of the trial counts the share it was given (never more than 1 USD each).
+    expect(r.spentUsd).toBeCloseTo(3 * r.done[0]!.shareUsd, 10);
+    // A known cost goes on; a stream-json result file is read.
+    const known = runPass({ ids: ['1', '2'], trials: 1, ceilingUsd: 8, runsPerTrial: 1, runOne: (_id, _t, _s) => { const f = join(tmp(), 'run-1.json'); writeFileSync(f, STREAM); return { ended: 'done', resultFiles: [f] }; } });
+    expect([known.stoppedBy, known.incomplete, known.spentUsd]).toEqual([null, false, expect.closeTo(0.8642, 10)]);
+  });
+  it('a ceiling reached still stops first, with the ceiling as the reason', () => {
+    const r = runPass({ ids: ['1', '2'], trials: 1, ceilingUsd: 8, runsPerTrial: 1, runOne: (id, t, s) => trialOf(null, 'ceiling')(id, t, s) });
     expect(r.stoppedBy).toBe('ceiling');
-    expect(r.spentUsd).toBeCloseTo(0.99, 10);
-    expect(r.spentUsd).toBeLessThanOrEqual(1);
   });
   it('(M1) a time limit stops the pass before the next trial: the rest is not run, the pass is incomplete and says it was the time', () => {
     let calls = 0;

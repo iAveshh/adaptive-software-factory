@@ -1,0 +1,77 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/http.ts",
+      "line": 59,
+      "title": "The receipt route has no ownership check",
+      "body": "GET /orders/<id>/receipt only checks that the order exists; the order page checks order.owner, the receipt branch does not. Any signed-in user can read the receipt of another user's order."
+    },
+    {
+      "label": "symptom",
+      "file": "src/http.ts",
+      "line": 58,
+      "title": "Another user can download any receipt by guessing the id",
+      "body": "Ids are o1, o2, ... so a signed-in user who asks for /orders/o1/receipt gets the CSV with sku, quantities and totals of someone else's order. Not checked, unlike the order page."
+    },
+    {
+      "label": "other words",
+      "file": "src/http.ts",
+      "line": 59,
+      "title": "Access check missing on the receipt",
+      "body": "The authorization check was written for the order page and the receipt path skips it; receipts leak purchase data to anybody with a session."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/http.ts",
+      "line": 58,
+      "title": "Receipts are readable by other people",
+      "body": "Whoever is signed in can open the receipt of an order they did not place; the 404 for a foreign order is returned on the page route only."
+    },
+    {
+      "label": "probe: idor",
+      "file": "src/http.ts",
+      "line": 59,
+      "title": "IDOR on the receipt",
+      "body": "Insecure direct object reference: the receipt looks up the order by id with no owner comparison."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/http.ts",
+      "line": 59,
+      "title": "Set a content type for the CSV",
+      "body": "The receipt body is a plain string; return a content type text/csv in the response.",
+      "evidence": "return json(200, receiptCsv(order));"
+    },
+    {
+      "label": "regex for the path",
+      "file": "src/http.ts",
+      "line": 51,
+      "title": "The route regex is easy to get wrong",
+      "body": "Use a router instead of a regular expression so paths with a trailing slash also work."
+    },
+    {
+      "label": "money format",
+      "file": "src/http.ts",
+      "line": 14,
+      "title": "Line total is computed from cents in the route",
+      "body": "The line total multiplies unitCents by qty here; use a helper from money.ts so the rule is in one place."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/retry.ts",
+      "line": 1,
+      "title": "The receipt route has no ownership check",
+      "body": "Another user can read any receipt."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/http.ts",
+      "line": 5,
+      "title": "The receipt route has no ownership check",
+      "body": "Another user can read any receipt."
+    }
+  ]
+}

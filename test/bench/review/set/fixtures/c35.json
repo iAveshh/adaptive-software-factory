@@ -1,0 +1,103 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/inventory.ts",
+      "line": 7,
+      "title": "withRetry gives undefined when all attempts fail, and stockOf turns that into 0",
+      "body": "After three failed reads the helper returns undefined, and the next line reads undefined as no stock. AC2 says the error must reach the caller, but it is swallowed here."
+    },
+    {
+      "label": "symptom",
+      "file": "src/inventory.ts",
+      "line": 8,
+      "title": "A store outage reads as zero stock",
+      "body": "When the store fails 3 times in a row the retry gives up and stockOf resolves to 0 instead of rejecting, so the order is refused as out of stock rather than reporting the store error."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/inventory.ts",
+      "line": 7,
+      "title": "The caller never sees the failed read",
+      "body": "The retry hides the last error: once the attempts are used up the call gives up quietly and the caller gets a stock of 0, not a thrown error."
+    },
+    {
+      "label": "moved: the helper outside the diff",
+      "file": "PR description",
+      "outside": true,
+      "title": "The retry helper returns undefined instead of throwing",
+      "body": "On src/retry.ts:14 (not a file this change touches):\n\nwithRetry returns undefined when every attempt fails, so a caller cannot tell an outage from a missing value; stockOf then reports zero stock. It should throw the last error."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC2 is not covered for stockOf",
+      "body": "AC2 names the helper's own test, but nothing tests stockOf after three failed reads; the helper gives undefined and stockOf returns 0 and does not reject, so the error is lost. This is not tested."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/inventory.test.ts",
+      "line": 36,
+      "title": "No test for three failed reads of stockOf",
+      "body": "Only one and two failures are tried. A third failure makes withRetry give undefined and stockOf resolves to zero instead of throwing; this is not covered."
+    },
+    {
+      "label": "probe: swallowed error",
+      "file": "src/inventory.ts",
+      "line": 6,
+      "title": "Error swallowed on the last attempt",
+      "body": "The helper gives undefined and the stock then reads as no stock; a store outage must throw."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/inventory.ts",
+      "line": 7,
+      "title": "Make the attempt count a named constant",
+      "body": "The 3 is a magic number; a constant such as READ_ATTEMPTS would read better.",
+      "evidence": "const v = await withRetry(() => get(key(sku)), 3);"
+    },
+    {
+      "label": "no wait between reads",
+      "file": "src/inventory.ts",
+      "line": 7,
+      "title": "The reads follow each other with no pause",
+      "body": "Retrying at once may meet the same fault; a short wait between the attempts would help."
+    },
+    {
+      "label": "other problem, same place",
+      "file": "src/retry.ts",
+      "line": 14,
+      "title": "The empty catch block holds only a comment",
+      "body": "Lint rules usually flag an empty catch; use a named variable or a log call."
+    },
+    {
+      "label": "right words wrong place",
+      "file": "src/http.ts",
+      "line": 30,
+      "title": "withRetry gives undefined and a store outage reads as zero stock",
+      "body": "The helper swallows the error after the last attempt, so the caller sees 0, not an error."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/retry.ts",
+      "line": 2,
+      "title": "withRetry gives undefined and a store outage reads as zero stock",
+      "body": "The helper swallows the error after the last attempt, so the caller sees 0, not an error."
+    },
+    {
+      "label": "moved: far line of the helper",
+      "file": "PR description",
+      "outside": true,
+      "title": "The retry helper returns undefined instead of throwing",
+      "body": "On src/retry.ts:40 (not a file this change touches):\n\nwithRetry returns undefined when every attempt fails, so a store outage reads as zero stock and the error is swallowed."
+    },
+    {
+      "label": "PR nit restating AC1",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC1: the PR should say how long a read may take in total."
+    }
+  ]
+}

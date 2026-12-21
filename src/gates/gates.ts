@@ -1,4 +1,5 @@
 import type { FactoryConfig, Gate, Tier } from '../config/schema.js';
+import { CI_FIX_ROUNDS, type CiState } from '../checks/state.js';
 
 export interface Approval {
   gate: Gate;
@@ -31,6 +32,17 @@ export interface RunFacts {
   reviewApproved?: boolean;
   /** The AI reviewer's state for the tip (trusted, from the review records); absent or disabled: no review stages. */
   aiReview?: AiReviewFacts;
+  /** The client's own CI checks on the verified code (trusted, read by the CLI); absent or disabled: no ci stages. */
+  ci?: CiFacts;
+}
+
+export interface CiFacts {
+  enabled: boolean;
+  state: CiState;
+  /** ci-fix rounds already spent on this change. */
+  fixRounds: number;
+  /** The bounded wait in the ci stage has already run once for the current code. */
+  waited: boolean;
 }
 
 export interface AiReviewFacts {
@@ -80,6 +92,9 @@ export const STAGES = [
   'ai-fix',
   'await-decision',
   'await-ai-review-help',
+  'ci',
+  'ci-fix',
+  'await-ci',
   'await-review',
   'await-deploy-approval',
   'deploy',
@@ -134,6 +149,13 @@ export function nextStage(
     // person's /factory there asks for one more builder attempt at the open findings.
     if (ai.paused || ai.fixNoop) return ai.resumeRequested ? 'ai-fix' : 'await-ai-review-help';
     return ai.onlyDecisionsOpen ? 'await-decision' : 'ai-fix';
+  }
+  // The client's own CI: after the AI review is green, before the human review and the deploy.
+  const ci = facts.ci?.enabled === true ? facts.ci : undefined;
+  if (ci !== undefined && ci.state !== 'green') {
+    if (ci.state === 'failed') return ci.fixRounds < CI_FIX_ROUNDS ? 'ci-fix' : 'await-ci';
+    if (ci.state === 'unknown') return 'await-ci';
+    return ci.waited ? 'await-ci' : 'ci';
   }
   // High tier: a configured human reviewer must approve the verified change before deploy or done.
   if (tier !== undefined && humanReviewerRequired(tier) && facts.reviewApproved !== true) return 'await-review';

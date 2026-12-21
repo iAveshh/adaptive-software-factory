@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "security",
+  "title": "Sessions end after eight hours",
+  "tier": "hard",
+  "hardness": "cross-file"
+}

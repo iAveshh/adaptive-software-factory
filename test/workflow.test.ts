@@ -17,6 +17,7 @@ import { agentHosts } from '../src/net/hosts.js';
 import { CONFIG_SCRIPT, MAX_ITERATIONS, PRELUDE_CORE, PRELUDE_LOADER, PRELUDE_SHA256 } from '../src/ci/script.js';
 import { createHash } from 'node:crypto';
 import { main } from '../src/cli/main.js';
+import type { ResolvedEnv } from '../src/env/resolve.js';
 
 const mk = (over: Record<string, unknown> = {}): FactoryConfig =>
   factoryConfigSchema.parse({
@@ -444,6 +445,22 @@ describe('jobs', () => {
       for (const x of spies) x.mockRestore();
     }
   });
+  it('sign-in-check --commands names environments and ci.enabled among what a re-install covers', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cmds-msg-'));
+    writeFileSync(join(dir, 'factory.yaml'), 'client: acme\nharness: claude-code\nstack:\n  language: ts\n  testCommand: npm test\ncodeHost:\n  kind: github\n  defaultBranch: main\ndeploy:\n  adapter: command\n  command: x\n  environment: staging\n');
+    let out = '';
+    const grab = (x: unknown): boolean => { out += String(x); return true; };
+    const spies = [vi.spyOn(process.stdout, 'write').mockImplementation(grab), vi.spyOn(process.stderr, 'write').mockImplementation(grab)];
+    try {
+      expect(await main(['sign-in-check', '--config', join(dir, 'factory.yaml'), '--commands=stale'])).toBe(1);
+      expect(out).toContain('environments');
+      expect(out).toContain('ci.enabled');
+      expect(out).toContain('network');
+      expect(out).toContain('clientCi');
+    } finally {
+      for (const x of spies) x.mockRestore();
+    }
+  });
   it('resolve step enforces the change-id and branch rules', () => {
     const r = steps('run').find((x) => x['id'] === 'resolve')!['run'] as string;
     expect(r).toContain('^factory/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$');
@@ -564,7 +581,7 @@ describe('harness step', () => {
   });
   it('claude-code ciSetup pins the install and checks the minimum version', () => {
     expect((claudeCodeAdapter.ciSetup as string[])[0]).toBe(`npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}`);
-    expect(CLAUDE_CODE_VERSION).toBe('2.1.319');
+    expect(CLAUDE_CODE_VERSION).toBe('2.1.354');
   });
   it('version check line passes at/above and fails below minVersion', () => {
     const line = (claudeCodeAdapter.ciSetup as string[])[1]!;
@@ -1387,16 +1404,20 @@ describe('AI review in the workflow', () => {
     // (--reviewer-changed-files, --app-started, --start-findings, or --local-facts), and the shell no longer merges the
     // start and tamper findings into the reviewer's list; review_e2e takes "the app did not start" from the trusted command's own
     // output, not from a file. With levelByTier unset, nothing else of round 3 may move them.
+    // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
+    // Re-pinned 2026-12-21 (main merged into the network limits branch): with the prelude's sha256 masked, these renders are byte
+    // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '95595e8a6dac1830369696e8682e6cb7ac2be7b2186c01a1092c60dfcd145cab'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '6a63f5904ca789254cb277a053724462a167a5e3fd8b1c8307bfcb981d318361'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'd35bb0a25c17f544c74dc8dfed80929ad1636ed0accf82d444bcf01041d79418'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'b79289c7c26c78c4fb85dc5be25007e13b18e2a59bf08bfbf60b1f9dc108eae0'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', 'dfacc76acfaaeb99199b159e321fac57ab8db8fa9e14444bcca9568770e166cb'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'a93fb8809946ce36048911211d2651049f36ba71199e7b5684195f0ab9f510f8'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
 
   it('off: equals the workflow rendered before the AI reviewer, byte for byte', () => {
+    // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only).
     // The sha256 of the current off render, for each kind of sign-in. It differs from the render before the AI reviewer
     // (63077a8) only in the RECORD_NAMES list (the reviewer's agent-written records, review-e2e.json among them, and the
     // CI-only ai-review-posted.json), as docs/workflow.md lists. Re-pinned when main (OpenCode removed, trusted format
@@ -1433,6 +1454,9 @@ describe('AI review in the workflow', () => {
     // CI agent trial 2026-12-18: fgit tries a fetch or ls-remote that fails on the network three times.
     // Workflow size (2026-12-19): the trusted steps load the shared prelude from .factory/prelude.sh by its sha256 instead of
     // carrying it (the config step checks the copy too), and its two reviewer-only parts are switched by FX_AI at run time.
+    // Re-pinned for the client's CI (C1, Task 20): the shared prelude learned ci_commits and ci_rounds, so FACTORY_PRELUDE (and
+    // the sha256 the loader checks) changed. The rest of each off render is byte for byte the same; checked by substituting the
+    // old prelude hash for the new one in the render and comparing with the render before (cmp), for all three configs.
     // Q4 (2026-12-19): resolve checks that the person who added the factory label has write access (ticket starter,
     // SENDER_LOGIN) before the re-labelled ticket guard.
     // Q2 (2026-12-19): pr_text writes the diff to "$PRT/p" in its own statement and passes --patch-file (the
@@ -1454,11 +1478,13 @@ describe('AI review in the workflow', () => {
     // before re-pinning: the off render pin (prelude hash masked) stayed green, so the off renders differ only in the prelude's sha256.
     // Review fixes (2026-12-19): the pull-request diff is made with --text; review_open counts the trusted review diff
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
+    // Re-pinned 2026-12-21 (main merged into the network limits branch): with the prelude's sha256 masked, these renders are byte
+    // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'fd459209d11f85c8f03b168d022daead89040295a0372885ffb1bd083b57750c'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '488804cabc51492dd6754dd022b5fae26285bc735cb378eb73fcee2b6fde187f'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '9a76ebb5fdfb8a90a6e7d6ca4a20b6341333683ff72248934b0c0567fe490bc0'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'e005f80b0d0e4f6b738162566c72167942784bfa41833192a99dafdeae97b932'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '7c525ceef8890bc8943b1b96b04ac70543c3c954eaf25e4e47a712abe83979d5'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '8e22d18a413cc4d53f96944f3cd94aa29e9fb0cd5135c6b8dbaa301749e32603'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1953,15 +1979,19 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': 'ae07050600d165d7f000d9edbb932955c8b08cbb9e5fd35437b24f4e7b617f34',
-    'claude-licence': 'b885a587e249e668ed6f83a94e40b101af10de70f584e17e40ba6251a24ad592',
-    'openrouter-key': '11ddd961fb0d51a6ffd71e48701e41dd590e9ff949c311dd3869b1e6636fd2f4',
+    'anthropic-key': '8b444ae7c4bbc19cd837dc5424755931189fa04433d9c981fe4a48ac1f358de2',
+    'claude-licence': 'd97c6ca1fcc20bd22186525aee2b69b46a756f814967bc5f3a7a7523f20b697c',
+    'openrouter-key': '004010400f47c2c8e5a791612c821e0b3508c56e549e8c6212d5ef1109fbc763',
     'copilot-licence': '62b19bee21b73bba22c0785fcc228c43521627718d26b46e2929b6dcf202b555',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
+  // Merge of PR 11 (cloud integrations, 2026-12-21): the three claude-code kinds, and the pins above them, moved only by the agent's
+  // deny rule Edit(./factory-packs/**) (a protected path); verified by diffing the renders of origin/main and the merge with
+  // the prelude hash replaced. copilot-licence did not move.
   // The three claude-code kinds were re-pinned in AI reviewer round 3 (2026-12-21): the reviewer is on by default for
   // claude-code, and review_record changed (the factory's facts go to `review record` by flag). copilot-licence did not move.
+  // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only; the only change in the render).
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
@@ -2090,6 +2120,265 @@ describe('jira.tickets', () => {
   it('stays under 460,000 bytes with everything on', () => {
     const full = mk({
       ...JIRA,
+      stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci', formatCommand: 'npm run fmt' },
+      deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] },
+      aiReview: { enabled: true, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } },
+    });
+    expect(Buffer.byteLength(renderWorkflow(full, adapter))).toBeLessThanOrEqual(460_000);
+  });
+});
+
+describe('local resources (environments)', () => {
+  const D = `sha256:${'a'.repeat(64)}`;
+  const PG = `postgres:16.4@${D}`;
+  const GCLOUD = `gcr.io/google.com/cloudsdktool/google-cloud-cli:500.0.0-emulators@${D}`;
+  const ENV: ResolvedEnv = {
+    services: [{ id: 'fx-db', image: PG, ports: ['5432:5432'], env: { POSTGRES_PASSWORD: 'postgres' }, options: '--health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20' }],
+    steps: [{ id: 'fx-events-pubsub', image: GCLOUD, ports: ['8085:8085'], env: {}, command: ['gcloud', 'beta', 'emulators', 'pubsub', 'start', '--host-port=0.0.0.0:8085', '--project=factory-local'], waitPort: 8085 }],
+    vars: { FACTORY_DB_URL: 'postgres://postgres:postgres@localhost:5432/postgres', FACTORY_EVENTS_PUBSUB_HOST: 'localhost:8085' },
+    images: [GCLOUD, PG],
+  };
+  const withEnv = (over: Record<string, unknown> = {}): FactoryConfig => mk({
+    environments: { resources: { db: { local: { pack: 'container@1', image: PG, port: 5432 } }, events: { local: { pack: 'gcp-emulators@1' } } } }, ...over,
+  });
+  const renderEnv = (c: FactoryConfig = withEnv(), env: ResolvedEnv = ENV): Obj => parse(renderWorkflow(c, adapter, { inlinePrelude: true, env })) as Obj;
+  const stepOf = (w: Obj, job: string, id: string): Obj => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!;
+
+  it('renders the services into run and deploy only', () => {
+    const w = renderEnv();
+    expect(w['jobs']['run'].services['fx-db']).toEqual({ image: PG, ports: ['5432:5432'], env: { POSTGRES_PASSWORD: 'postgres' }, options: ENV.services[0]!.options });
+    expect(w['jobs']['deploy'].services['fx-db']).toEqual(w['jobs']['run'].services['fx-db']);
+    for (const job of Object.keys(w['jobs']).filter((j) => j !== 'run' && j !== 'deploy')) expect(w['jobs'][job].services, job).toBeUndefined();
+  });
+
+  it('the variables reach the harness step and the deploy step, with the list of names, and no other step', () => {
+    const w = renderEnv(withEnv({ stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci' } }));
+    const names = 'FACTORY_DB_URL FACTORY_EVENTS_PUBSUB_HOST';
+    const holders: string[] = [];
+    for (const [job, j] of Object.entries(w['jobs'] as Obj)) {
+      for (const s of (j.steps ?? []) as Obj[]) if (s['env']?.['FACTORY_ENV_NAMES'] !== undefined) holders.push(`${job}.${s['id']}`);
+    }
+    expect(holders.sort()).toEqual(['deploy.deploy', 'deploy.harness', 'run.harness']);
+    for (const [job, id] of [['run', 'harness'], ['deploy', 'harness'], ['deploy', 'deploy']]) {
+      const e = stepOf(w, job!, id!)['env'];
+      expect(e['FACTORY_ENV_NAMES']).toBe(names);
+      expect(e['FACTORY_DB_URL']).toBe(ENV.vars['FACTORY_DB_URL']);
+    }
+  });
+
+  it('the no-agent form carries the variables on its harness step too', () => {
+    const w = renderEnv(withEnv({ harness: undefined, agents: [], localHarnesses: ['claude-code'] }));
+    expect(stepOf(w, 'run', 'harness')['env']['FACTORY_ENV_NAMES']).toBe('FACTORY_DB_URL FACTORY_EVENTS_PUBSUB_HOST');
+    expect(stepOf(w, 'deploy', 'deploy')['env']['FACTORY_DB_URL']).toBeDefined();
+  });
+
+  it('the start step runs before resolve, holds no secret, and its script parses', () => {
+    const w = renderEnv();
+    for (const job of ['run', 'deploy']) {
+      const ids = (w['jobs'][job].steps as Obj[]).map((s) => s['id']);
+      expect(ids.indexOf('env-start'), job).toBeGreaterThan(ids.indexOf('config'));
+      expect(ids.indexOf('env-start'), job).toBeLessThan(ids.indexOf('resolve'));
+      const s = stepOf(w, job, 'env-start');
+      expect(JSON.stringify(s['env'] ?? {})).not.toMatch(/secrets\.|GH_TOKEN|github\.token/);
+      expect(s['run']).toContain('docker run -d --name fx-events-pubsub -p 8085:8085');
+      expect(s['run']).toContain('::error::local resource fx-events-pubsub did not start');
+      expect(spawnSync('bash', ['-n'], { input: s['run'], encoding: 'utf8' }).status).toBe(0);
+    }
+  });
+
+  it('without start steps there is no env-start step', () => {
+    const w = renderEnv(withEnv(), { ...ENV, steps: [] });
+    expect((w['jobs']['run'].steps as Obj[]).some((s) => s['id'] === 'env-start')).toBe(false);
+  });
+
+  it('throws without the resolved environments, and on a name the step already has', () => {
+    expect(() => renderWorkflow(withEnv(), adapter)).toThrow(/needs the resolved environments/);
+    expect(() => renderEnv(withEnv(), { ...ENV, vars: { ...ENV.vars, FACTORY_SIGN_IN: 'x' } })).toThrow(/FACTORY_SIGN_IN/);
+  });
+
+  it('a config without resources renders exactly as before, with no FACTORY_ENV_NAMES', () => {
+    const plain = renderWorkflow(config, adapter, { inlinePrelude: true });
+    expect(plain).not.toContain('FACTORY_ENV_NAMES');
+    expect(plain).not.toContain('env-start');
+    expect(renderWorkflow(mk({ environments: { resources: {} } }), adapter, { inlinePrelude: true })).toBe(plain);
+  });
+
+  it('commandsFingerprint: unchanged without environments, different with, and different again when a value changes', () => {
+    const base = commandsFingerprint(config);
+    expect(commandsFingerprint(mk({ environments: { resources: {} } }))).toBe(base);
+    const a = commandsFingerprint(withEnv());
+    expect(a).not.toBe(base);
+    expect(commandsFingerprint(withEnv())).toBe(a);
+    const other = mk({ environments: { resources: { db: { local: { pack: 'container@1', image: PG, port: 5433 } }, events: { local: { pack: 'gcp-emulators@1' } } } } });
+    expect(commandsFingerprint(other)).not.toBe(a);
+    // key order of the YAML does not matter
+    const swapped = mk({ environments: { resources: { events: { local: { pack: 'gcp-emulators@1' } }, db: { local: { port: 5432, image: PG, pack: 'container@1' } } } } });
+    expect(commandsFingerprint(swapped)).toBe(a);
+  });
+
+  it('size: everything on plus three resources stays under 460,000 bytes', () => {
+    const full = withEnv({
+      jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' },
+      stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci', formatCommand: 'npm run fmt' },
+      deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] },
+      aiReview: { enabled: true, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } },
+    });
+    const bigger: ResolvedEnv = { ...ENV, services: [...ENV.services, { ...ENV.services[0]!, id: 'fx-q', ports: ['6379:6379'] }, { ...ENV.services[0]!, id: 'fx-z', ports: ['6380:6379'] }] };
+    expect(Buffer.byteLength(renderWorkflow(full, adapter, { env: bigger }))).toBeLessThanOrEqual(460_000);
+  });
+});
+
+describe('client CI (ci.enabled)', () => {
+  const CI = { enabled: true, requiredChecks: ['build'], waitMinutes: 10 };
+  const off = mk();
+  const on = mk({ ci: CI });
+  const onAi = mk({ ci: CI, aiReview: { enabled: true } });
+  const noAgent = mk({ ci: CI, harness: undefined, agents: [], localHarnesses: ['claude-code'] });
+  const runOf = (w: Obj, job: string, id: string): string => (w['jobs'][job].steps as Obj[]).find((s) => s['id'] === id)!['run'];
+  const wOff = parse(renderWorkflow(off, adapter)) as Obj;
+  const wOn = parse(renderWorkflow(on, adapter)) as Obj;
+  const READ = { checks: 'read', statuses: 'read' };
+
+  it('off: no checks permission, no FACTORY_CI, no ci case in the loop', () => {
+    const yaml = renderWorkflow(off, adapter);
+    expect(wOff['jobs']['run']['permissions']).toBeUndefined();
+    expect(yaml).not.toContain('FACTORY_CI');
+    expect(yaml).not.toContain('ci wait');
+    expect(yaml).not.toContain('Factory-Ci-Fix');
+    expect(yaml).not.toContain('checks: read');
+    // ci settings that are present but off change nothing.
+    expect(renderWorkflow(mk({ ci: { enabled: false, requiredChecks: ['x'], waitMinutes: 3 } }), adapter)).toBe(yaml);
+  });
+
+  it('on: run and deploy get checks: read and statuses: read; gate, health, restart and jira-report do not', () => {
+    for (const j of ['run', 'deploy']) expect(wOn['jobs'][j]['permissions'], j).toMatchObject({ contents: 'write', 'pull-requests': 'write', issues: 'write', ...READ });
+    expect(wOn['jobs']['deploy']['permissions']['actions']).toBe('read');
+    const full = parse(renderWorkflow(mk({ ci: CI, aiReview: { enabled: true }, jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } }), adapter)) as Obj;
+    for (const j of ['gate', 'health', 'restart', 'jira-report', 'jira-report-deploy']) expect(JSON.stringify(full['jobs'][j]['permissions']), j).not.toMatch(/checks|statuses/);
+    expect(JSON.stringify(full['permissions'])).not.toMatch(/checks|statuses/);
+  });
+
+  it('on: FACTORY_CI is in the harness step and the trusted deploy steps, and the job start is recorded', () => {
+    expect((wOn['jobs']['run'].steps as Obj[]).find((s) => s['id'] === 'harness')!['env']['FACTORY_CI']).toBe('1');
+    for (const id of ['predeploy', 'restore', 'deploy']) expect((wOn['jobs']['deploy'].steps as Obj[]).find((s) => s['id'] === id)!['env']['FACTORY_CI'], id).toBe('1');
+    expect(runOf(wOn, 'run', 'config')).toContain('factory-job-start');
+    expect(runOf(wOff, 'run', 'config')).not.toContain('factory-job-start');
+  });
+
+  it('on: the loop has the three cases and every script parses', () => {
+    for (const c of [on, onAi, noAgent]) {
+      const w = parse(renderWorkflow(c, adapter)) as Obj;
+      for (const [job, j] of Object.entries(w['jobs'] as Obj)) {
+        for (const s of (j.steps as Obj[]).filter((x) => typeof x['run'] === 'string')) {
+          const r = spawnSync('bash', ['-n'], { input: s['run'], encoding: 'utf8' });
+          expect(r.status, `${job} ${s['name']}: ${r.stderr}`).toBe(0);
+        }
+      }
+      const run = runOf(w, 'run', 'harness');
+      expect(run).toContain('    ci)');
+      expect(run).toContain('    ci-fix)');
+      expect(run).toContain('    await-ci)');
+      expect(run).toContain('ci wait');
+      expect(run).toContain('ci results');
+    }
+  });
+
+  it('the ci-fix case: claim, results, the human-fix settings, the builder skill, and a reset afterwards', () => {
+    const run = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    const at = run.indexOf('    ci-fix)');
+    const arm = run.slice(at, run.indexOf(';;', at));
+    expect(arm).toContain('SKILL=factory-build');
+    expect(arm).toContain('STAGE=ai-fix');
+    expect(arm).toContain('HUMAN_FIX=1');
+    expect(arm).toContain('CMD_NOTE=');
+    expect(arm).toContain('CMD_IN=');
+    expect(arm).toContain('ci_claim');
+    expect(arm).toContain('gate ci');
+    // The fix has no review replies and no no-op check (HUMAN_FIX), and the settings are reset after the run.
+    const after = run.slice(run.indexOf('run_harness "$STAGE" "$SKILL"'));
+    expect(after.slice(0, 600)).toMatch(/HUMAN_FIX=""[\s\S]*CMD_IN=""|CMD_IN=""[\s\S]*HUMAN_FIX=""/);
+    expect(runOf(parse(renderWorkflow(on, adapter, { keepComments: true })) as Obj, 'run', 'harness')).toContain('that is intended');
+  });
+
+  it('the last pass of the loop at ci posts the gate, and ci-fix ends at await-ci when the results do not read as failed twice', () => {
+    for (const c of [on, onAi]) {
+      const run = runOf(parse(renderWorkflow(c, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+      const at = run.indexOf('    ci)');
+      expect(run.slice(at, run.indexOf(';;', at))).toMatch(/"\$i" -ge \d+ \]; then\n\s+gate ci /);
+      expect(run).toContain('CI_REREAD');
+    }
+  });
+
+  it('the CI grace follows "verify ran in this job" (also with the AI reviewer, where LAST is ai-review)', () => {
+    for (const c of [on, onAi]) {
+      const run = runOf(parse(renderWorkflow(c, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+      expect(run).toContain('if [ -n "$VERIFY_RAN" ]; then CI_GRACE=90; fi');
+      expect(run).not.toContain('"$LAST" = verify ]; then CI_GRACE');
+      expect(run).toContain('if [ "$STAGE" = verify ]; then VERIFY_RAN=1; fi');
+    }
+  });
+
+  it('time: a fix starts only with at least 20 minutes of job time left, from the job start; else it ends at await-ci and spends no round', () => {
+    const run = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    expect(run).toContain('ci_time_left');
+    expect(run).toContain('-lt 1200');
+    expect(run).toContain('factory-job-start');
+    const at = run.indexOf('    ci-fix)');
+    const arm = run.slice(at, run.indexOf(';;', at));
+    expect(arm.indexOf('ci_time_left')).toBeGreaterThan(-1);
+    expect(arm.indexOf('ci_time_left')).toBeLessThan(arm.indexOf('ci_claim'));
+    expect(arm).toContain('--no-time');
+    // 60-minute job without the AI reviewer, 90 with it.
+    expect(run).toContain('CI_JOB_SECONDS=3600');
+    expect(runOf(parse(renderWorkflow(onAi, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness')).toContain('CI_JOB_SECONDS=5400');
+  });
+
+  it('the claim commit carries only the Factory-Ci-Fix line, in one commit-tree call', () => {
+    const run = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    expect(run.split('Factory-Ci-Fix: ').length - 1).toBeGreaterThanOrEqual(2); // the count in the prelude, the claim here
+    const claim = run.slice(run.indexOf('ci_claim() {'));
+    expect(claim.slice(0, claim.indexOf('\n}\n'))).toContain('commit-tree');
+    expect(claim.slice(0, claim.indexOf('\n}\n')).split('Factory-Ci-Fix: ').length - 1).toBe(1);
+  });
+
+  it('the pass past the cap may act on ci, an await stage, deploy or done only; two more passes', () => {
+    const run = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    expect(run).toMatch(/for i in 1 2 3 4 5 6 7 8; do/);
+    expect(run).toContain('ci | await-* | deploy | done) ;;');
+    const withAi = runOf(parse(renderWorkflow(onAi, adapter, { inlinePrelude: true })) as Obj, 'run', 'harness');
+    expect(withAi).toMatch(/for i in 1 2 3 4 5 6 7 8 9; do/);
+    expect(runOf(wOff, 'run', 'harness')).toMatch(/for i in 1 2 3 4 5 6; do/);
+  });
+
+  it('never pull_request_target or workflow_run, and no new trigger', () => {
+    expect(Object.keys(wOn['on'])).toEqual(Object.keys(wOff['on']));
+    expect(renderWorkflow(on, adapter)).not.toMatch(/pull_request_target|workflow_run/);
+  });
+
+  it('the deploy job re-reads the checks and never waits', () => {
+    const pre = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'deploy', 'predeploy');
+    expect(pre).toContain('CI_WAITED=yes');
+    expect(pre).not.toContain('ci wait');
+    expect(runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'deploy', 'deploy')).toContain('CI_WAITED=yes');
+  });
+
+  it('prelude: ci_commits and ci_rounds exist and facts get the flags only with FACTORY_CI=1', () => {
+    expect(PRELUDE_CORE).toContain('ci_commits() {');
+    expect(PRELUDE_CORE).toContain('ci_rounds() {');
+    expect(PRELUDE_CORE).toContain('--ci-commits "$CI_COMMITS"');
+    expect(PRELUDE_CORE).toMatch(/FACTORY_CI:-\}" = 1/);
+  });
+
+  it('commandsFingerprint differs with ci on, and only ci.enabled counts', () => {
+    expect(commandsFingerprint(on)).not.toBe(commandsFingerprint(off));
+    expect(commandsFingerprint(mk({ ci: { ...CI, waitMinutes: 3, requiredChecks: ['a', 'b'] } }))).toBe(commandsFingerprint(on));
+    expect(commandsFingerprint(mk({ ci: { enabled: false, waitMinutes: 3 } }))).toBe(commandsFingerprint(off));
+  });
+
+  it('size: everything on with ci stays at or under 460,000 bytes', () => {
+    const full = mk({
+      ci: CI,
+      jira: { projectKey: 'ABC', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' },
       stack: { language: 'ts', testCommand: 'npm test', installCommand: 'npm ci', formatCommand: 'npm run fmt' },
       deploy: { adapter: 'command', command: 'echo', environment: 'staging', secrets: ['DEPLOY_TOKEN'] },
       aiReview: { enabled: true, depth: 'thorough', e2e: { start: 'npm start', ready: 'http://localhost:8787/', use: ['api', 'browser'], command: 'npm run e2e' } },
@@ -2320,6 +2609,20 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
       expect(on - off).toBeGreaterThan(0);
       expect(on - off).toBeLessThanOrEqual(4000);
       expect(on).toBeLessThan(460_000);
+    }
+  });
+  it.each(['report', 'enforce'])('mode %s together with the client\'s CI and local resources: all three reach the render and every script parses', (mode) => {
+    const image = `postgres:16.4@sha256:${'a'.repeat(64)}`;
+    const env: ResolvedEnv = { services: [{ id: 'fx-db', image, ports: ['5432:5432'], env: {} }], steps: [], vars: { FACTORY_DB_URL: 'postgres://localhost:5432/x' }, images: [image] };
+    const c = mk({ ...WIDE, network: { ...NET, mode }, ci: { enabled: true }, environments: { resources: { db: { local: { pack: 'container@1', image, port: 5432 } } } } });
+    const o = parse(renderWorkflow(c, adapter, { env })) as Obj;
+    const h = stepOf(o, 'run', 'harness')!;
+    expect(h['env']).toMatchObject({ FACTORY_CI: '1', FACTORY_ENV_NAMES: 'FACTORY_DB_URL' });
+    expect(h['run']).toContain('\nFX_NET=1\n');
+    expect(h['run']).toContain('ci_claim() {');
+    for (const id of ['predeploy', 'restore', 'deploy']) expect(stepOf(o, 'deploy', id)!['run'], id).toContain('\nFX_NET=1\n');
+    for (const job of Object.values(o['jobs'] as Obj)) {
+      for (const st of (job.steps ?? []) as Obj[]) if (st['run'] !== undefined) execFileSync('bash', ['-n'], { input: st['run'] as string });
     }
   });
   it('the shipped render loads the prelude and carries none of the net functions itself', () => {

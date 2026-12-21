@@ -50,7 +50,7 @@ export interface CheckOutput {
 export interface ClientCiApi {
   workflowRuns(sha: string): Promise<RunInfo[]>;
   runJobs(runId: number): Promise<JobInfo[]>;
-  annotations(checkRunId: number): Promise<CheckOutput>;
+  checkOutput(checkRunId: number): Promise<CheckOutput>;
 }
 
 export interface CheckRead {
@@ -207,7 +207,7 @@ export async function readClientCi(o: ReadOptions): Promise<CheckRead[]> {
     let summary = '';
     let annotations: CheckRead['annotations'] = [];
     if (own.result === 'failed' && own.job !== null) {
-      const x = await o.gh.annotations(own.job.id);
+      const x = await o.gh.checkOutput(own.job.id);
       title = cleanCiText(x.title, CI_CAPS.title, false);
       summary = cleanCiText(x.summary, CI_CAPS.summary, true);
       annotations = x.annotations.slice(0, CI_CAPS.annotations).map((a) => ({

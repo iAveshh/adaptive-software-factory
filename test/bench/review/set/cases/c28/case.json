@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "logic",
+  "title": "Ten percent off a line of ten or more",
+  "tier": "hard",
+  "hardness": "spec-only"
+}

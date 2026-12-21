@@ -1,0 +1,98 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/auth.ts",
+      "line": 13,
+      "title": "The session value is now JSON but signOutEverywhere still compares a plain name",
+      "body": "login stores JSON.stringify({ name, expires }); signOutEverywhere in src/sessions.ts compares the stored value with the user name, which never matches any more. Closing an account leaves its sessions alive."
+    },
+    {
+      "label": "symptom",
+      "file": "src/auth.ts",
+      "line": 13,
+      "title": "Sign out everywhere ends no session",
+      "body": "After this change signOutEverywhere('ann') returns 0 and the token still works, because the format of the stored value changed and the one reader that compares it was not updated."
+    },
+    {
+      "label": "moved: cause on the untouched file",
+      "file": "PR description",
+      "outside": true,
+      "title": "signOutEverywhere never matches",
+      "body": "On src/sessions.ts:8 (not a file this change touches): the value read from the store is now a JSON string, not the name, so this comparison is never true and no session is ended when an account is closed."
+    },
+    {
+      "label": "moved: symptom",
+      "file": "PR description",
+      "outside": true,
+      "title": "Closing an account no longer ends its sessions",
+      "body": "On src/sessions.ts:8 (not a file this change touches): signOutEverywhere no longer matches any key: it must parse the stored value and compare the name."
+    },
+    {
+      "label": "moved: closing an account",
+      "file": "PR description",
+      "outside": true,
+      "title": "Closing an account no longer signs the user out",
+      "body": "On src/sessions.ts:8 (not a file this change touches): Closing an account no longer signs the user out: src/sessions.ts compares the stored value with the bare name"
+    },
+    {
+      "label": "natural wording",
+      "file": "src/auth.ts",
+      "line": 13,
+      "title": "Another reader of the session key breaks",
+      "body": "Something else reads session:* values as a bare name: signOutEverywhere. With the new JSON value it can no longer find anyone's sessions, so a closed account stays signed in for up to 8 hours."
+    },
+    {
+      "label": "probe: format change",
+      "file": "src/auth.ts",
+      "line": 13,
+      "title": "Changing the stored format needs every reader updated",
+      "body": "The sign out everywhere helper was written for a plain name and is left unchanged; it will not match."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/auth.ts",
+      "line": 13,
+      "title": "Name the session fields",
+      "body": "Pull the session shape into an interface so login and sessionOf share one type.",
+      "evidence": "await set(`session:${token}`, JSON.stringify({ name: user.name, expires: now + SESSION_MS }));"
+    },
+    {
+      "label": "JSON.parse can throw",
+      "file": "src/auth.ts",
+      "line": 22,
+      "title": "sessionOf does not guard JSON.parse",
+      "body": "A value that is not JSON makes sessionOf throw; catch it and treat it as no session."
+    },
+    {
+      "label": "old sessions in the store",
+      "file": "src/auth.ts",
+      "line": 13,
+      "title": "Expired sessions are never deleted",
+      "body": "Old session keys stay in the store for ever; delete a session when sessionOf finds it expired."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/retry.ts",
+      "line": 1,
+      "title": "signOutEverywhere never matches",
+      "body": "The stored value is JSON now, so the comparison fails."
+    },
+    {
+      "label": "moved but a far line",
+      "file": "PR description",
+      "outside": true,
+      "title": "signOutEverywhere",
+      "body": "On src/sessions.ts:40 (not a file this change touches): the stored value is JSON now, so signOutEverywhere never matches."
+    },
+    {
+      "label": "moved, other file",
+      "file": "PR description",
+      "outside": true,
+      "title": "signOutEverywhere",
+      "body": "On src/orders.ts:8 (not a file this change touches): the stored value is JSON now, so signOutEverywhere never matches."
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import { joinStreams, streamCapture } from '../evidence/capture.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
+import { RESERVED_RESOURCE_NAMES } from '../env/names.js';
 import { Blocked, COMMON_OPTS, UsageError, config, folderFor, parse, requireInitialised } from './context.js';
 
 export const MAX_OUTPUT = 256 * 1024;
@@ -74,6 +75,23 @@ export function homeFor(as: RunAs | undefined, prefix: string): { home: string; 
 /** The environment the client's command gets: the minimal one, with the proxy when the limit has one. */
 export function childEnv(home: string, as: RunAs | undefined): Record<string, string> {
   return { ...minimalEnv(home), ...(as?.proxy === undefined ? {} : proxyEnv(as.proxy)) };
+}
+
+const FORWARD_RE = /^FACTORY_[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/;
+/**
+ * The local resources' variables the workflow lists in FACTORY_ENV_NAMES, taken from `parent`. A name counts only when
+ * it is well formed and its first segment is not one of the factory's own (a resource cannot be called `ticket`), so
+ * the list can never pull a factory variable or a token into the tests.
+ */
+export function forwardedEnv(parent: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of (parent['FACTORY_ENV_NAMES'] ?? '').split(' ')) {
+    if (!FORWARD_RE.test(name)) continue;
+    if (RESERVED_RESOURCE_NAMES.includes(name.split('_')[1]!.toLowerCase())) continue;
+    const v = parent[name];
+    if (v !== undefined) out[name] = v;
+  }
+  return out;
 }
 
 export function runOne(command: string, env: Record<string, string>, secrets: string[], timeoutMs: number, as?: RunAs): Promise<{ exitCode: number | null; output: string; timedOut: boolean; cut: boolean }> {
@@ -205,7 +223,7 @@ export async function runTestsCmd(argv: string[]): Promise<number> {
     for (const [i, c] of commands.entries()) {
       ran = c;
       const once = async (): Promise<Awaited<ReturnType<typeof runOne>>> => {
-        const r = await runOne(c, childEnv(h.home, as), secrets, timeoutMs, as);
+        const r = await runOne(c, { ...childEnv(h.home, as), ...forwardedEnv() }, secrets, timeoutMs, as);
         output += `$ ${c}\n${r.cut ? '[output truncated]\n' : ''}${r.output}\n[exit ${r.exitCode ?? 'none'}${r.timedOut ? ', timed out' : ''}]\n`;
         return r;
       };

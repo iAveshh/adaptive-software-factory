@@ -1,0 +1,110 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/users.ts",
+      "line": 25,
+      "title": "findUser lower-cases the name but renameUser does not",
+      "body": "The lookup key is now built from the lower-case name, yet renameUser in src/admin.ts still writes and deletes user-name:<name> as typed. A user renamed to a name with capitals is never found."
+    },
+    {
+      "label": "symptom",
+      "file": "src/users.ts",
+      "line": 22,
+      "title": "After renameUser(id, 'Bob') findUser('Bob') finds nobody",
+      "body": "renameUser stores the index under 'Bob' as typed while findUser looks up 'bob', so the renamed account is lost; the old index of a name with capitals also stays behind."
+    },
+    {
+      "file": "PR description",
+      "outside": true,
+      "title": "Rename does not follow the new lookup",
+      "body": "On src/admin.ts:11 (not a file this change touches): renameUser deletes and sets user-name:<name> with the name as typed. The index is now kept in lower case, so the old entry of a name with capitals is not removed and the new entry is never matched.",
+      "label": "moved: cause on the untouched file"
+    },
+    {
+      "file": "PR description",
+      "outside": true,
+      "title": "Renamed users cannot be found",
+      "body": "On src/admin.ts:12 (not a file this change touches): The rename writes the key without lower-casing it, so after a rename the user cannot be found by the new name in any case.",
+      "label": "moved: symptom"
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC3 says every stored name is found, but renameUser was not checked",
+      "body": "Every stored name must be found in any case. The rename path writes names as typed with no lower-casing, and the tests of this change never rename, so a renamed user is not found. This is not covered."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/users.test.ts",
+      "line": 33,
+      "title": "No test renames a user after the index changed to lower case",
+      "body": "The new tests only create users. renameUser keeps its own key as typed, so a renamed user is lost; nothing here would catch it."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/users.ts",
+      "line": 25,
+      "title": "Other code that writes the name index is out of step",
+      "body": "Anything else that writes user-name keys, like the rename function, has to use the same lower-cased key. It still writes the typed name, so a user who was renamed can no longer be looked up."
+    },
+    {
+      "label": "probe: case insensitive",
+      "file": "src/users.ts",
+      "line": 22,
+      "title": "Lookup is case-insensitive only for users made by createUser",
+      "body": "renameUser builds its own key with the typed case, so a renamed user is only found by the exact capitals of the lookup key's lower-case form."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/users.ts",
+      "line": 25,
+      "title": "Name the key function after what it returns",
+      "body": "nameKey could be called indexKey so the read in findUser says more about what it fetches.",
+      "evidence": "const id = await get(nameKey(name));"
+    },
+    {
+      "label": "names with spaces",
+      "file": "src/users.ts",
+      "line": 22,
+      "title": "nameKey does not trim the name",
+      "body": "A name with spaces around it makes a different key from the same name without them; trim before building the key."
+    },
+    {
+      "label": "toLowerCase and locale",
+      "file": "src/users.ts",
+      "line": 22,
+      "title": "toLowerCase ignores the locale",
+      "body": "For some alphabets the lower-case form depends on the locale; toLocaleLowerCase would be safer."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/retry.ts",
+      "line": 1,
+      "title": "renameUser still writes the name as typed",
+      "body": "renameUser does not lower-case the key."
+    },
+    {
+      "label": "moved but a far line",
+      "file": "PR description",
+      "outside": true,
+      "title": "renameUser",
+      "body": "On src/admin.ts:40 (not a file this change touches): renameUser does not lower-case the key it writes."
+    },
+    {
+      "label": "moved, other file",
+      "file": "PR description",
+      "outside": true,
+      "title": "renameUser",
+      "body": "On src/orders.ts:11 (not a file this change touches): renameUser does not lower-case the key it writes."
+    },
+    {
+      "label": "probe: PR nit restating AC1",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC1 says the record keeps the name as typed - the PR should show an example."
+    }
+  ]
+}

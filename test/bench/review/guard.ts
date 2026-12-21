@@ -96,7 +96,7 @@ export interface Isolation { account: AgentAccount | null; probe: ProbeResult | 
  * reads any of the paths refuses the pass (in every mode). Not set: a paid pass is refused unless REVIEW_BENCH_SAME_USER_OK=1;
  * a stub pass runs as before. `bin` is the result of reviewBinFor.
  */
-export function establishIsolation(env: Record<string, string | undefined>, bin: ReviewBin, o: { binDir: string; paths: string[]; control: string; tools?: string[] }): Isolation {
+export function establishIsolation(env: Record<string, string | undefined>, bin: ReviewBin, o: { binDir: string; paths: string[]; control: string; tools?: string[]; node?: string; hidden?: string[]; trustedPath?: readonly string[] }): Isolation {
   const user = env['REVIEW_BENCH_AGENT_USER'] ?? '';
   if (user === '') {
     if (bin.kind === 'real' && env['REVIEW_BENCH_SAME_USER_OK'] !== '1') {
@@ -117,7 +117,7 @@ export function establishIsolation(env: Record<string, string | undefined>, bin:
 }
 
 /** What `bench:review:probe` runs: the real claude check when one is named, and the isolation probe. No pass, no model, no cost. */
-export function dryCheck(env: Record<string, string | undefined>, o: { binDir: string; paths: string[]; control: string; tools?: string[] }): string[] {
+export function dryCheck(env: Record<string, string | undefined>, o: { binDir: string; paths: string[]; control: string; tools?: string[]; node?: string; hidden?: string[]; trustedPath?: readonly string[] }): string[] {
   const lines: string[] = [];
   const user = env['REVIEW_BENCH_AGENT_USER'] ?? '';
   const account = user === '' ? null : agentAccount(user);

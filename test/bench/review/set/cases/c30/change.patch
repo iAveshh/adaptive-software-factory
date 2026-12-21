@@ -1,0 +1,59 @@
+diff --git a/src/inventory.ts b/src/inventory.ts
+index 75061d0..6ed6e47 100644
+--- a/src/inventory.ts
++++ b/src/inventory.ts
+@@ -1,3 +1,4 @@
++import { acquire } from './lock.ts';
+ import { get, set } from './store.ts';
+ 
+ const key = (sku: string): string => `stock:${sku}`;
+@@ -23,3 +24,14 @@ export async function release(sku: string, qty: number): Promise<void> {
+   const have = await stockOf(sku);
+   await set(key(sku), String(have + qty));
+ }
++
++// Adds delta (it may be negative) to the stock of a sku. Changes of one sku go one at a time.
++// A change that would take the stock below 0 is refused and the stock stays as it was.
++export async function adjustStock(sku: string, delta: number): Promise<number> {
++  const unlock = await acquire(key(sku));
++  const next = (await stockOf(sku)) + delta;
++  if (next < 0) throw new RangeError(`inventory: ${sku} cannot go below 0`);
++  await set(key(sku), String(next));
++  unlock();
++  return next;
++}
+diff --git a/test/inventory.test.ts b/test/inventory.test.ts
+index 858f2a1..4d28d9c 100644
+--- a/test/inventory.test.ts
++++ b/test/inventory.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+-import { release, reserve, setStock, stockOf } from '../src/inventory.ts';
++import { adjustStock, release, reserve, setStock, stockOf } from '../src/inventory.ts';
+ import { reset } from '../src/store.ts';
+ 
+ beforeEach(() => reset());
+@@ -26,3 +26,22 @@ test('release puts stock back', async () => {
+   await release('pen', 4);
+   assert.equal(await stockOf('pen'), 5);
+ });
++
++test('adjustStock adds to the stock and takes from it', async () => {
++  await setStock('ink', 5);
++  assert.equal(await adjustStock('ink', 3), 8);
++  assert.equal(await adjustStock('ink', -8), 0);
++  assert.equal(await stockOf('ink'), 0);
++});
++
++test('adjustStock refuses a change that would take the stock below 0', async () => {
++  await setStock('cap', 2);
++  await assert.rejects(adjustStock('cap', -3), RangeError);
++  assert.equal(await stockOf('cap'), 2);
++});
++
++test('changes made at the same time are all counted', async () => {
++  await setStock('pad', 0);
++  await Promise.all([1, 2, 3, 4, 5].map(() => adjustStock('pad', 2)));
++  assert.equal(await stockOf('pad'), 10);
++});

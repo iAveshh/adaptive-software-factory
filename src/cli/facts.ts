@@ -9,6 +9,7 @@ import { spawnRunner } from './runner.js';
 import { raiseOnly } from '../risk/tier.js';
 import { deriveFacts, later, type FactsInput } from '../gates/facts.js';
 import { ghClient as ghClientFor } from './stage.js';
+import { parseCommits } from './ci.js';
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, parseTier, required, requireInitialised, tierFromMeta, UsageError } from './context.js';
 
 /**
@@ -55,6 +56,9 @@ export async function factsCmd(argv: string[]): Promise<number> {
     'review-commits': { type: 'string' },
     code: { type: 'string' },
     'ticket-changed-at': { type: 'string' },
+    'ci-commits': { type: 'string' },
+    'ci-rounds': { type: 'string' },
+    'ci-waited': { type: 'string' },
   });
   // --code (workflow, trusted): the CODE SIG of the tip; the AI review records count only when bound to it.
   const code = v['code'];
@@ -94,7 +98,16 @@ export async function factsCmd(argv: string[]): Promise<number> {
   }
   // --ticket-changed-at (workflow, trusted): the live ticket differs from the snapshot at the spec; a spec approval must be later.
   const ticketChangedAt = isoFlag(v, 'ticket-changed-at');
-  const facts = await deriveFacts({ folder, tier, config: cfg, codeVerified: codeVerified === 'yes', specUpdatedAt, planUpdatedAt, codeVerifiedAt, review, code, ticketChangedAt });
+  // --ci-commits, --ci-rounds, --ci-waited (workflow, trusted): the commits with the verified CODE SIG (newest first), the
+  // fix rounds spent and whether the wait ran. Only with --pr; without them the CI fact is `unknown` (never green).
+  const rounds = v['ci-rounds'];
+  if (rounds !== undefined && (typeof rounds !== 'string' || !/^[0-9]{1,2}$/.test(rounds))) throw new UsageError('--ci-rounds must be a whole number from 0 to 99');
+  const waited = v['ci-waited'];
+  if (waited !== undefined && waited !== 'yes' && waited !== 'no') throw new UsageError('--ci-waited must be yes or no');
+  const ciCommits = typeof v['ci-commits'] === 'string' ? parseCommits(v['ci-commits'], 'ci-commits') : undefined;
+  if (v['ci-commits'] !== undefined && ciCommits === undefined) throw new UsageError('--ci-commits must be a comma-separated list of 40-hex commit SHAs');
+  const ci: FactsInput['ci'] = review !== undefined && ciCommits !== undefined ? { gh: ghClientFor(v), commits: ciCommits, rounds: Number(rounds ?? 0), waited: waited === 'yes' } : undefined;
+  const facts = await deriveFacts({ folder, tier, config: cfg, codeVerified: codeVerified === 'yes', specUpdatedAt, planUpdatedAt, codeVerifiedAt, review, code, ticketChangedAt, ci });
   process.stdout.write(JSON.stringify(facts) + '\n');
   return 0;
 }

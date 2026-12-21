@@ -1,0 +1,23 @@
+diff --git a/src/http.ts b/src/http.ts
+index 518de51..e725614 100644
+--- a/src/http.ts
++++ b/src/http.ts
+@@ -1,7 +1,7 @@
+ import { sessionOf, login } from './auth.ts';
+ import { listOrders, placeOrder } from './orders.ts';
+ import type { Cart } from './cart.ts';
+-import { setPassword } from './users.ts';
++import { hashPassword, setPassword } from './users.ts';
+ 
+ export interface Req {
+   method: string;
+@@ -40,7 +40,8 @@ export async function handle(req: Req): Promise<Res> {
+     }
+   }
+   if (route === 'POST /password') {
+-    const b = req.body as { next?: string } | undefined;
++    const b = req.body as { current?: string; next?: string } | undefined;
++    if (user.passwordHash !== hashPassword(b?.current ?? '')) return json(403, { error: 'the current password is wrong' });
+     try {
+       await setPassword(user.name, b?.next ?? '');
+       return json(204, null);

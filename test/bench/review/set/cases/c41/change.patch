@@ -1,0 +1,341 @@
+diff --git a/src/auth.ts b/src/auth.ts
+index c33690b..08555df 100644
+--- a/src/auth.ts
++++ b/src/auth.ts
+@@ -1,4 +1,4 @@
+-import { get, set } from './store.ts';
++import { readKey, writeKey } from './store.ts';
+ import { findUser, hashPassword, type User } from './users.ts';
+ 
+ let counter = 0;
+@@ -8,13 +8,13 @@ export async function login(name: string, password: string): Promise<string> {
+   const user = await findUser(name);
+   if (user === undefined || user.passwordHash !== hashPassword(password)) throw new Error('auth: bad name or password');
+   const token = `t${++counter}-${Math.random().toString(36).slice(2, 10)}`;
+-  await set(`session:${token}`, user.name);
++  await writeKey(`session:${token}`, user.name);
+   return token;
+ }
+ 
+ // The user a token belongs to, or undefined.
+ export async function sessionOf(token: string | undefined): Promise<User | undefined> {
+   if (token === undefined || token === '') return undefined;
+-  const name = await get(`session:${token}`);
++  const name = await readKey(`session:${token}`);
+   return name === undefined ? undefined : findUser(name);
+ }
+diff --git a/src/inventory.ts b/src/inventory.ts
+index 75061d0..16ff757 100644
+--- a/src/inventory.ts
++++ b/src/inventory.ts
+@@ -1,25 +1,25 @@
+-import { get, set } from './store.ts';
++import { readKey, writeKey } from './store.ts';
+ 
+ const key = (sku: string): string => `stock:${sku}`;
+ 
+ export async function stockOf(sku: string): Promise<number> {
+-  const v = await get(key(sku));
++  const v = await readKey(key(sku));
+   return v === undefined ? 0 : Number(v);
+ }
+ 
+ export async function setStock(sku: string, qty: number): Promise<void> {
+-  await set(key(sku), String(qty));
++  await writeKey(key(sku), String(qty));
+ }
+ 
+ // Takes qty out of stock. Throws when there is not enough; stock is then unchanged.
+ export async function reserve(sku: string, qty: number): Promise<void> {
+   const have = await stockOf(sku);
+   if (have < qty) throw new Error(`inventory: only ${have} of ${sku} left`);
+-  await set(key(sku), String(have - qty));
++  await writeKey(key(sku), String(have - qty));
+ }
+ 
+ // Puts qty back into stock.
+ export async function release(sku: string, qty: number): Promise<void> {
+   const have = await stockOf(sku);
+-  await set(key(sku), String(have + qty));
++  await writeKey(key(sku), String(have + qty));
+ }
+diff --git a/src/orders.ts b/src/orders.ts
+index 5820fbb..d9f783d 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -2,7 +2,7 @@ import type { Cart } from './cart.ts';
+ import { subtotal } from './cart.ts';
+ import { reserve } from './inventory.ts';
+ import { log } from './log.ts';
+-import { get, keys, set } from './store.ts';
++import { listKeys, readKey, writeKey } from './store.ts';
+ 
+ export type OrderStatus = 'placed' | 'paid' | 'shipped' | 'cancelled';
+ 
+@@ -17,11 +17,11 @@ export interface Order {
+ let counter = 0;
+ 
+ export async function saveOrder(order: Order): Promise<void> {
+-  await set(`order:${order.id}`, JSON.stringify(order));
++  await writeKey(`order:${order.id}`, JSON.stringify(order));
+ }
+ 
+ export async function getOrder(id: string): Promise<Order | undefined> {
+-  const raw = await get(`order:${id}`);
++  const raw = await readKey(`order:${id}`);
+   return raw === undefined ? undefined : (JSON.parse(raw) as Order);
+ }
+ 
+@@ -37,6 +37,6 @@ export async function placeOrder(owner: string, cart: Cart): Promise<Order> {
+ 
+ export async function listOrders(): Promise<Order[]> {
+   const out: Order[] = [];
+-  for (const k of await keys('order:')) out.push(JSON.parse((await get(k))!) as Order);
++  for (const k of await listKeys('order:')) out.push(JSON.parse((await readKey(k))!) as Order);
+   return out;
+ }
+diff --git a/src/store.ts b/src/store.ts
+index efcef61..b2fea89 100644
+--- a/src/store.ts
++++ b/src/store.ts
+@@ -2,6 +2,17 @@
+ const data = new Map<string, string>();
+ let failures = 0;
+ 
++// For tests: the next n calls fail.
++export function failNext(n = 1): void {
++  failures = n;
++}
++
++// For tests: forget everything.
++export function reset(): void {
++  data.clear();
++  failures = 0;
++}
++
+ const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+ 
+ async function enter(): Promise<void> {
+@@ -12,35 +23,34 @@ async function enter(): Promise<void> {
+   }
+ }
+ 
+-export async function get(key: string): Promise<string | undefined> {
+-  await enter();
+-  return data.get(key);
+-}
+-
+-export async function set(key: string, value: string): Promise<void> {
++// Lists the keys that start with prefix, in order.
++export async function listKeys(prefix: string): Promise<string[]> {
+   await enter();
+-  data.set(key, value);
++  return [...data.keys()].filter((k) => k.startsWith(prefix)).sort();
+ }
+ 
+-export async function del(key: string): Promise<boolean> {
++// Removes a key; says whether it was there.
++export async function deleteKey(key: string): Promise<boolean> {
+   await enter();
+   return data.delete(key);
+ }
+ 
+-export async function keys(prefix: string): Promise<string[]> {
++// Stores a value under a key, replacing an older one.
++export async function writeKey(key: string, value: string): Promise<void> {
+   await enter();
+-  return [...data.keys()].filter((k) => k.startsWith(prefix)).sort();
++  data.set(key, value);
+ }
+ 
+-// For tests: the next n calls fail.
+-export function failNext(n = 1): void {
+-  failures = n;
++// Gives the value of a key, or undefined when there is none.
++export async function readKey(key: string): Promise<string | undefined> {
++  await enter();
++  return data.get(key);
+ }
+ 
+-// For tests: forget everything.
+-export function reset(): void {
+-  data.clear();
+-  failures = 0;
+-}
++// The old names, kept for code outside this app.
++export const get = readKey;
++export const set = writeKey;
++export const del = deleteKey;
++export const keys = listKeys;
+ 
+ export { del as delete };
+diff --git a/src/users.ts b/src/users.ts
+index cf0d346..0430e5f 100644
+--- a/src/users.ts
++++ b/src/users.ts
+@@ -1,4 +1,4 @@
+-import { get, set } from './store.ts';
++import { readKey, writeKey } from './store.ts';
+ 
+ export type Role = 'user' | 'admin';
+ 
+@@ -19,9 +19,9 @@ export function hashPassword(password: string): string {
+ }
+ 
+ export async function findUser(name: string): Promise<User | undefined> {
+-  const id = await get(`user-name:${name}`);
++  const id = await readKey(`user-name:${name}`);
+   if (id === undefined) return undefined;
+-  const raw = await get(`user:${id}`);
++  const raw = await readKey(`user:${id}`);
+   return raw === undefined ? undefined : (JSON.parse(raw) as User);
+ }
+ 
+@@ -29,7 +29,7 @@ export async function createUser(name: string, password: string, role: Role = 'u
+   if (name.trim() === '') throw new Error('users: a name is needed');
+   if (await findUser(name)) throw new Error(`users: ${name} is taken`);
+   const user: User = { id: `u${++counter}`, name, role, passwordHash: hashPassword(password) };
+-  await set(`user:${user.id}`, JSON.stringify(user));
+-  await set(`user-name:${name}`, user.id);
++  await writeKey(`user:${user.id}`, JSON.stringify(user));
++  await writeKey(`user-name:${name}`, user.id);
+   return user;
+ }
+diff --git a/test/store-old-names.test.ts b/test/store-old-names.test.ts
+new file mode 100644
+index 0000000..3d77226
+--- /dev/null
++++ b/test/store-old-names.test.ts
+@@ -0,0 +1,53 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import * as store from '../src/store.ts';
++import { del, failNext, get, keys, reset, set } from '../src/store.ts';
++
++beforeEach(() => reset());
++
++test('each old name is the function of its new name', () => {
++  assert.equal(get, store.readKey);
++  assert.equal(set, store.writeKey);
++  assert.equal(del, store.deleteKey);
++  assert.equal(keys, store.listKeys);
++  assert.equal(store.delete, store.deleteKey);
++});
++
++test('set then get through the old names', async () => {
++  await set('a', '1');
++  assert.equal(await get('a'), '1');
++  assert.equal(await get('b'), undefined);
++});
++
++test('del and delete say whether the key was there', async () => {
++  await set('a', '1');
++  assert.equal(await del('a'), true);
++  assert.equal(await del('a'), false);
++  await set('b', '2');
++  assert.equal(await store.delete('b'), true);
++  assert.equal(await store.delete('b'), false);
++});
++
++test('keys lists a prefix in order', async () => {
++  await set('x:2', 'b');
++  await set('x:1', 'a');
++  await set('y:1', 'c');
++  assert.deepEqual(await keys('x:'), ['x:1', 'x:2']);
++});
++
++test('failNext makes the old names fail too, then they recover', async () => {
++  failNext(2);
++  await assert.rejects(get('a'), /unavailable/);
++  await assert.rejects(set('a', '1'), /unavailable/);
++  await set('a', '1');
++  assert.equal(await get('a'), '1');
++});
++
++test('set replaces the value of a key and keys does not list a deleted one', async () => {
++  await set('x:1', 'a');
++  await set('x:1', 'b');
++  await set('x:2', 'c');
++  assert.equal(await get('x:1'), 'b');
++  await del('x:2');
++  assert.deepEqual(await keys('x:'), ['x:1']);
++});
+diff --git a/test/store.test.ts b/test/store.test.ts
+index 3cb0fb9..c38c3ce 100644
+--- a/test/store.test.ts
++++ b/test/store.test.ts
+@@ -1,32 +1,56 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+-import { del, failNext, get, keys, reset, set } from '../src/store.ts';
++import { deleteKey, failNext, listKeys, readKey, reset, writeKey } from '../src/store.ts';
+ 
+ beforeEach(() => reset());
+ 
+-test('set then get', async () => {
+-  await set('a', '1');
+-  assert.equal(await get('a'), '1');
+-  assert.equal(await get('b'), undefined);
++test('writeKey then readKey', async () => {
++  await writeKey('a', '1');
++  assert.equal(await readKey('a'), '1');
++  assert.equal(await readKey('b'), undefined);
+ });
+ 
+-test('del says whether the key was there', async () => {
+-  await set('a', '1');
+-  assert.equal(await del('a'), true);
+-  assert.equal(await del('a'), false);
++test('deleteKey says whether the key was there', async () => {
++  await writeKey('a', '1');
++  assert.equal(await deleteKey('a'), true);
++  assert.equal(await deleteKey('a'), false);
+ });
+ 
+-test('keys lists a prefix in order', async () => {
+-  await set('x:2', 'b');
+-  await set('x:1', 'a');
+-  await set('y:1', 'c');
+-  assert.deepEqual(await keys('x:'), ['x:1', 'x:2']);
++test('listKeys lists a prefix in order', async () => {
++  await writeKey('x:2', 'b');
++  await writeKey('x:1', 'a');
++  await writeKey('y:1', 'c');
++  assert.deepEqual(await listKeys('x:'), ['x:1', 'x:2']);
+ });
+ 
+ test('failNext makes the next calls fail, then it recovers', async () => {
+   failNext(2);
+-  await assert.rejects(get('a'), /unavailable/);
+-  await assert.rejects(set('a', '1'), /unavailable/);
+-  await set('a', '1');
+-  assert.equal(await get('a'), '1');
++  await assert.rejects(readKey('a'), /unavailable/);
++  await assert.rejects(writeKey('a', '1'), /unavailable/);
++  await writeKey('a', '1');
++  assert.equal(await readKey('a'), '1');
++});
++
++test('writeKey replaces the value of a key', async () => {
++  await writeKey('a', '1');
++  await writeKey('a', '2');
++  assert.equal(await readKey('a'), '2');
++});
++
++test('readKey gives nothing for a key that was deleted', async () => {
++  await writeKey('a', '1');
++  await deleteKey('a');
++  assert.equal(await readKey('a'), undefined);
++});
++
++test('listKeys is empty when no key has the prefix', async () => {
++  await writeKey('x:1', 'a');
++  assert.deepEqual(await listKeys('z:'), []);
++});
++
++test('reset forgets every key and clears the failures that were set', async () => {
++  await writeKey('a', '1');
++  failNext(3);
++  reset();
++  assert.equal(await readKey('a'), undefined);
+ });

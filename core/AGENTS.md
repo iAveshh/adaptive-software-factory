@@ -4,7 +4,7 @@ Shared instructions for every harness. The factory turns a ticket into a reviewe
 
 ## Stages
 
-Order: `draft-spec`, `await-spec-approval`, `draft-plan`, `await-plan-approval`, `build`, `verify`, `await-review` (high tier only), `deploy`, `done`. The workflow computes the stage with the trusted CLI (`next-stage`) and passes it in the run prompt (`Stage: <stage>`). Do only that stage and never redo earlier stages. The workflow handles every `await-*` stage itself.
+Order: `draft-spec`, `await-spec-approval`, `draft-plan`, `await-plan-approval`, `build`, `verify`, `ci` (only with `ci.enabled`: the workflow waits for the client's own checks and runs `ci-fix` and `await-ci` itself), `await-review` (high tier only), `deploy`, `done`. The workflow computes the stage with the trusted CLI (`next-stage`) and passes it in the run prompt (`Stage: <stage>`). Do only that stage and never redo earlier stages. The workflow handles every `await-*` stage itself.
 
 ## Rules
 

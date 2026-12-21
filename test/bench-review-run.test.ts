@@ -8,9 +8,12 @@ import { codeSig } from '../src/local/trusted-facts.js';
 import { bundle as pipelineBundle, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
 import { gradeRecord } from './bench/review/match.js';
 import { agentAccount, liveProcesses, openForAgent } from './bench/review/isolation.js';
-import { agentPath, cellYaml, MAX_FINDINGS_BYTES, neutralRoot, prepareCaseRepo, removeTrustedHome, runCase, trustedEnv, type Cell } from './bench/review/run-case.js';
+import { agentPath, cellYaml, MAX_FINDINGS_BYTES, neutralApp, neutralRoot, prepareCaseRepo, removeTrustedHome, runCase, trustedEnv, type Cell } from './bench/review/run-case.js';
+import { readRunResult } from './bench/budget.js';
 import { reviewSummary, reviewTrialJson, summaryMarkdown } from './bench/review/record.js';
 import { SET_DIR, type ReviewCase } from './bench/review/set.js';
+import { installFactory } from '../src/install/install.js';
+import { freshRegistry } from './helpers/fresh-fixture.js';
 
 usePipelineBundle();
 
@@ -115,7 +118,7 @@ beforeAll(() => {
   writeFileSync(join(side, 'src/a.ts'), A_AFTER);
   const patch = g('diff', '--no-color');
   c = {
-    id: 'c01', n: 1, kind: 'bug', class: 'logic', title: 'Sum a list of numbers', spec: SPEC, plan: '# Plan\n\n1. Add the helper.\n', pr: PR, patch,
+    id: 'c01', n: 1, tier: 'base', kind: 'bug', class: 'logic', title: 'Sum a list of numbers', spec: SPEC, plan: '# Plan\n\n1. Add the helper.\n', pr: PR, patch,
     key: { id: 'c01', regions: [{ file: 'src/a.ts', lines: [7, 7] }], keywords: [['sum', 'length']], severityFloor: 'medium', inCriteria: true, canary: 'kb-7f3a91c2', note: 'sum adds the length' },
   };
   // The fake claude: a launcher in a folder outside this checkout.
@@ -162,6 +165,34 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     const git = async (args: string[]): Promise<string> => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
     return codeSig(git, 'HEAD', changeId).then((sig) => expect(code).toBe(sig));
   }, 120_000);
+  it('base.patch is committed on main as base, before the change; diff.patch holds only the change', () => {
+    const base = 'diff --git a/src/extra.ts b/src/extra.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/extra.ts\n@@ -0,0 +1 @@\n+export const extra = 1;\n';
+    const hard: ReviewCase = { ...c, tier: 'hard', hardness: 'outside-diff', base };
+    const { repo } = prepareCaseRepo({ c: hard, appDir, cell: CELL, root, cli: bundle });
+    const git = (...a: string[]): string => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
+    expect(git('show', 'main:src/extra.ts')).toBe('export const extra = 1;\n');
+    expect(git('log', '-1', '--format=%s', 'main').trim()).toBe('base');
+    expect(git('log', '--all', '--format=%s').split('\n').filter(Boolean).sort()).toEqual(['base', 'issue-1']);
+    expect(readFileSync(join(repo, 'factory-work/review/diff.patch'), 'utf8')).not.toContain('src/extra.ts');
+    expect(readFileSync(join(repo, 'factory-work/changed-files.txt'), 'utf8')).toBe('src/a.ts\n');
+    const grep = spawnSync('git', ['-C', repo, 'grep', '-I', '-l', '-w', '-e', 'c01', '-e', c.key!.canary, '-e', 'outside-diff', '--', '.', ':(exclude).factory'], { encoding: 'utf8' });
+    expect([grep.status, grep.stdout.trim()]).toEqual([1, '']);
+  }, 120_000);
+  it('a case without base.patch prepares the same repository as before', () => {
+    const tree = (repo: string): string => execFileSync('git', ['-C', repo, 'rev-parse', 'main^{tree}'], { encoding: 'utf8' }).trim();
+    const { repo } = prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle });
+    // The old steps by hand: copy the app, write factory.yaml, install the factory, commit.
+    const old = mkdtempSync(join(root, 'old-'));
+    const side = mkdtempSync(join(root, 'old-side-'));
+    const g = (...a: string[]): void => { execFileSync('git', ['-C', old, ...a], { env: { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@x', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@x', GIT_CONFIG_GLOBAL: '/dev/null' } }); };
+    g('init', '-q', '-b', 'main');
+    cpSync(appDir, old, { recursive: true });
+    writeFileSync(join(old, 'factory.yaml'), cellYaml(neutralApp(readFileSync(join(appDir, 'factory.yaml'), 'utf8')), CELL));
+    installFactory({ target: old, harness: 'claude-code', client: 'shelf', cliPath: bundle, registryPath: freshRegistry(side), defaultBranch: 'main' });
+    g('add', '-A');
+    g('commit', '-q', '-m', 'base');
+    expect(tree(repo)).toBe(tree(old));
+  }, 120_000);
   it('two preparations give the same author and date', () => {
     const fmt = (repo: string): string => execFileSync('git', ['-C', repo, 'log', '--format=%an %ae %ad %cn %cd', '--date=iso-strict'], { encoding: 'utf8' });
     expect(fmt(prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle }).repo)).toBe(fmt(prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle }).repo));
@@ -183,6 +214,18 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     expect(r.resultFiles).toHaveLength(1);
     // The fake was really the one started: the log grew (no real claude can be reached).
     expect(readFileSync(log, 'utf8')).toContain('ARGV:');
+  }, 120_000);
+  it('(stream-json) a local run prints one JSON object per line like the real CLI; the trial record reads cost, turns and subtype from the last line, and a run with no result line is shown as such', () => {
+    const j = (r: ReturnType<typeof run>) => reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h', factoryCommit: 'f', run: r, canaries: [] });
+    const r = run(CELL, fake({ findings: FINDINGS, cost: 0.37 }));
+    expect(readFileSync(r.resultFiles[0]!, 'utf8').trim().split('\n')).toHaveLength(3);
+    const t = j(r);
+    expect([t.cost, t.turns]).toEqual([{ total: 0.37, perRun: [0.37] }, 1]);
+    expect(t.runs![0]).toMatchObject({ subtype: 'success', isError: false, resultSeen: true });
+    // A stream that ends without its result record (a killed run): no cost, and the keys of the last object are named.
+    const cut = j(run(CELL, fake({ findings: FINDINGS, noResult: true })));
+    expect(cut.cost).toEqual({ total: null, perRun: [null] });
+    expect(cut.runs![0]).toMatchObject({ resultSeen: false, lastKeys: ['type', 'message', 'session_id'] });
   }, 120_000);
   it('the reviewer is started with the real reviewer command, the review skill and the Review facts', () => {
     writeFileSync(log, '');
@@ -261,7 +304,7 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
       const r = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: d, env: fake({ findings: FINDINGS, cost: 0.37 }) });
       expect(r.ended).toBe('changed-files');
       expect(r.resultFiles).toHaveLength(1);
-      expect(JSON.parse(readFileSync(r.resultFiles[0]!, 'utf8')).total_cost_usd).toBe(0.37);
+      expect(readRunResult(readFileSync(r.resultFiles[0]!, 'utf8')).cost).toBe(0.37);
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
@@ -410,6 +453,20 @@ describe('runCase with the agent as another account (H4)', () => {
   };
   const asAccount = (dir: string, mode?: 'root' | 'sudo', env: NodeJS.ProcessEnv = {}) => runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir, env: { FAKE_REVIEW: join(dir, 'fake.json'), ...env }, agentUser: agentAccount(TEST_USER, mode) });
 
+  rootIt('(C1) the agent gets CLAUDE_CODE_TMPDIR (Claude Code keeps its claude-<uid> folder there) inside the case home, in either way of starting it', () => {
+    for (const mode of ['root', 'sudo'] as const) {
+      const dir = agentBin('echo "$CLAUDE_CODE_TMPDIR|$TMPDIR|$HOME" > factory-work/ctmp.txt; test -d "$CLAUDE_CODE_TMPDIR" && echo dir >> factory-work/ctmp.txt');
+      const r = asAccount(dir, mode);
+      expect(r.ended, mode).toBe('done');
+      const [line, made] = readFileSync(join(r.repo, 'factory-work/ctmp.txt'), 'utf8').trim().split('\n');
+      const [ctmp, tmpdir_, home] = line!.split('|');
+      expect(ctmp, mode).toBeTruthy();
+      expect(ctmp!.startsWith(`${home}/`), `${ctmp} is inside the case home ${home}`).toBe(true);
+      expect(ctmp!.startsWith(`${root}/h-`), ctmp).toBe(true);
+      expect(tmpdir_!.startsWith(`${home}/`)).toBe(true);
+      expect(made, 'the folder exists').toBe('dir');
+    }
+  });
   rootIt('the agent runs as the account, in either way of starting it; its files are the runner\'s again afterwards', () => {
     const uid = agentAccount(TEST_USER).uid;
     for (const mode of ['root', 'sudo'] as const) {
@@ -477,6 +534,9 @@ describe('runCase with the agent as another account (H4)', () => {
       expect(home.every((d) => d.startsWith(root + '/h-')), home.join(' ')).toBe(true);
       expect(home[0]!.endsWith('/tmp')).toBe(true);
       for (const p of leftovers) expect(existsSync(p), `${p} is deleted`).toBe(false);
+      // (M-stray) what it left outside its own folders (not its real home) is named in the run's record; the case's folders and the home are not strays
+      expect(r.strays?.paths, 'the strays are recorded').toEqual(expect.arrayContaining([`/tmp/claude-${acct.uid}`, `/tmp/claude-${acct.uid}/session`, `/tmp/leftover-${name}`]));
+      expect(r.strays?.paths.some((p) => p.startsWith(acct.home) || p.startsWith(root))).toBe(false);
       expect(existsSync(acct.home), 'the home folder itself stays').toBe(true);
       expect([lstatSync(r.repo).uid, lstatSync(join(r.repo, 'factory-work/review/findings.json')).uid]).toEqual([0, 0]); // the case's folders are still the runner's and there
       // A shared account (no switch): nothing is deleted.
@@ -484,6 +544,7 @@ describe('runCase with the agent as another account (H4)', () => {
       const r2 = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir2, env: { FAKE_REVIEW: join(dir2, 'fake.json') }, agentUser: acct });
       expect(r2.ended).toBe('done');
       for (const p of leftovers) expect(existsSync(p), `${p} is left alone on a shared account`).toBe(true);
+      expect(r2.strays).toBeUndefined();
     } finally {
       spawnSync('pkill', ['-KILL', '-u', name]);
       spawnSync('userdel', ['-r', '-f', name]);

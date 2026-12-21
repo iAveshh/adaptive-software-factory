@@ -1,0 +1,58 @@
+{
+  "regions": [
+    {
+      "file": "src/orders.ts",
+      "lines": [
+        34,
+        41
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/orders.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "in flight",
+      "still running",
+      "still pending",
+      "pending",
+      "race*",
+      "concurren*",
+      "allsettled",
+      "before the others",
+      "other reservations",
+      "other lines",
+      "other reserves",
+      "rejects early",
+      "rejects on the first",
+      "first failure",
+      "first rejection",
+      "does not wait"
+    ],
+    [
+      "releas*",
+      "leak*",
+      "stays taken",
+      "stay taken",
+      "remain taken",
+      "remains taken",
+      "remain reserved",
+      "stays reserved",
+      "still reserved",
+      "not returned",
+      "never returned",
+      "not put back",
+      "never put back",
+      "not restored",
+      "lost stock"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "Promise.all rejects on the first failure while the other reservations still run, so the stock they take after the release loop stays taken with no order",
+  "canary": "kb-481d1843"
+}

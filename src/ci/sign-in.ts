@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { networkLists } from '../net/hosts.js';
 import { agentSecretName, hasCiAgent, type FactoryConfig } from '../config/schema.js';
+import { hasLocalResources } from '../env/schema.js';
 
 /**
  * What the workflow fixes at install from `agents[0]`: the harness step's env and secret, `--model`, the base URL and
@@ -38,5 +39,17 @@ export function commandsFingerprint(config: FactoryConfig): string {
   if (config.network !== undefined) parts.push({ network: [config.network.mode, networkLists(config)] });
   // With a clientCi section the render fixes the read job, so the checks and `reenter` are covered. Absent adds nothing.
   if (config.clientCi !== undefined) parts.push({ clientCi: [config.clientCi.checks.map((c) => [c.workflow, c.job]), config.clientCi.reenter === true] });
+  // The local resources are rendered as services and variables: with at least one, they join the fingerprint with their
+  // keys sorted, so a changed value is caught and a reordered file is not. Absent (or empty) adds nothing.
+  const env = config.environments;
+  if (env !== undefined && hasLocalResources(env)) parts.push({ environments: sortDeep(env) });
+  // The client's CI adds the ci stages and the read permissions to the render; waitMinutes and requiredChecks are read at run time.
+  if (config.ci.enabled) parts.push({ ci: true });
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+function sortDeep(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(sortDeep);
+  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sortDeep(x)]));
+  return v;
 }

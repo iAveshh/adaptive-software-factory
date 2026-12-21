@@ -1,0 +1,22 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index dfc3c37..8855338 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -27,5 +27,5 @@ export function itemCount(cart: Cart): number {
+ // The tax on the lines that are not tax exempt, in whole cents.
+ export function taxOf(cart: Cart, pct: number): Cents {
+   const taxable = cart.filter((i) => i.taxExempt !== true);
+-  return taxable.reduce((sum, i) => add(sum, percentOf(multiply(i.unitCents, i.qty), pct)), 0);
++  return percentOf(subtotal(taxable), pct);
+ }
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index 4cb9efb..193a03a 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -35,5 +35,5 @@ test('taxOf leaves out the lines that are tax exempt', () => {
+ 
+ test('tax is rounded once, half up', () => {
+   assert.equal(taxOf([{ sku: 'pen', qty: 1, unitCents: 105 }], 10), 11);
+-  assert.equal(taxOf([{ sku: 'pen', qty: 1, unitCents: 105 }, { sku: 'ink', qty: 1, unitCents: 105 }], 10), 22);
++  assert.equal(taxOf([{ sku: 'pen', qty: 1, unitCents: 105 }, { sku: 'ink', qty: 1, unitCents: 105 }], 10), 21);
+ });

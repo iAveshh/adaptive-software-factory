@@ -37,7 +37,7 @@ function fake(o: { runs?: Record<string, RunInfo[]>; jobs?: Record<number, JobIn
       f(`jobs ${id}`);
       return o.jobs?.[id] ?? [];
     },
-    async annotations(id) {
+    async checkOutput(id) {
       f(`annotations ${id}`);
       return o.out?.[id] ?? { title: '', summary: '', annotations: [] };
     },
@@ -297,14 +297,14 @@ describe('GhCliClient: workflowRuns, runJobs, annotations', () => {
       'check-runs/11/annotations': { stdout: JSON.stringify([[{ path: 'a.ts', start_line: 3, message: 'm1' }], [{ path: 'b.ts', start_line: 4, message: 'm2' }, { path: 'c.ts', message: 'no line' }]]) },
       'check-runs/11': { stdout: JSON.stringify({ output: { title: 'T', summary: 'S' } }) },
     });
-    const o = await new GhCliClient(r, REPO).annotations(11);
+    const o = await new GhCliClient(r, REPO).checkOutput(11);
     expect(o.title).toBe('T');
     expect(o.summary).toBe('S');
     expect(o.annotations).toEqual([{ path: 'a.ts', line: 3, message: 'm1' }, { path: 'b.ts', line: 4, message: 'm2' }, { path: 'c.ts', line: 1, message: 'no line' }]);
   });
   it('annotations: an API error on either call throws', async () => {
     const { run: r } = ghFake({ 'check-runs/11/annotations': { stdout: '{}', exitCode: 1 }, 'check-runs/11': { stdout: '{"output":{}}' } });
-    await expect(new GhCliClient(r, REPO).annotations(11)).rejects.toThrow(/command failed/);
+    await expect(new GhCliClient(r, REPO).checkOutput(11)).rejects.toThrow(/command failed/);
   });
 });
 

@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "error-handling",
+  "title": "Change the stock of a sku under a lock",
+  "tier": "hard",
+  "hardness": "resource-leak"
+}

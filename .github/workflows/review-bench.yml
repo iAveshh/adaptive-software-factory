@@ -1,17 +1,20 @@
 # The known-bug set run with the real reviewer model (design D of docs/superpowers/specs/2026-12-21-ai-reviewer-round3-design.md).
 # Costs money: it never runs on its own. A person with write access starts it by hand (Actions, "review-bench", Run workflow)
-# or labels a pull request of this repository `review-bench-pilot` (3 cases, once with each credential, at most 3 USD each)
-# or `review-bench-full` (all cases, 3 repeats, at most 75 USD, API key). Pull requests from forks never run it.
+# or labels a pull request of this repository `review-bench-pilot` (3 cases, once with each credential, at most 3 USD each),
+# `review-bench-full` (all 41 cases, 3 repeats, at most 125 USD, API key) or `review-bench-hard` (the 16 hard cases, 3 repeats,
+# at most 48 USD, API key). Pull requests from forks never run it.
 # Secrets, set by the owner with `gh secret set`: ANTHROPIC_API_KEY and/or CLAUDE_CODE_OAUTH_TOKEN. A job whose secret is
 # empty says so and does nothing. The agent runs as its own account, `benchagent`, with the checkout closed to it. Each job runs the pass with the fake reviewer
 # first (`ci.sh stubpass`, no secret): the real account, `sudo -n` and node copy, before any money is spent.
+# Wait for the running pass to end before labelling again: GitHub keeps only one PENDING job per concurrency group, so a second
+# label while a pass runs cancels the pending job (seen 2026-12-21: the pending pilot-api-key job was cancelled).
 name: review-bench
 
 on:
   workflow_dispatch:
     inputs:
       cases:
-        description: Case ids, comma separated, or all
+        description: Case ids, comma separated, or all, base or hard
         type: string
         default: all
       trials:
@@ -47,9 +50,9 @@ permissions:
 
 jobs:
   api-key:
-    # By hand with the API key, or the full pass (label review-bench-full).
+    # By hand with the API key, or the full pass (label review-bench-full), or the hard tier only (label review-bench-hard).
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.credential == 'api-key') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'review-bench-full')
+      (github.event_name == 'workflow_dispatch' && inputs.credential == 'api-key') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'review-bench-full') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.label.name == 'review-bench-hard')
     concurrency:
       group: review-bench
       cancel-in-progress: false
@@ -57,10 +60,12 @@ jobs:
     timeout-minutes: 345
     env:
       WALL_MINUTES: '300'
-      CASES: ${{ github.event_name == 'workflow_dispatch' && inputs.cases || 'all' }}
+      # The head commit of the pull request (empty on a manual start); GITHUB_SHA is the merge commit there.
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      CASES: ${{ github.event_name == 'workflow_dispatch' && inputs.cases || github.event.label.name == 'review-bench-hard' && 'hard' || 'all' }}
       TRIALS: ${{ github.event_name == 'workflow_dispatch' && inputs.trials || '3' }}
       MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || 'claude-sonnet-5-5' }}
-      CEILING: ${{ github.event_name == 'workflow_dispatch' && inputs.ceiling_usd || '75' }}
+      CEILING: ${{ github.event_name == 'workflow_dispatch' && inputs.ceiling_usd || github.event.label.name == 'review-bench-hard' && '48' || '125' }}
       LEVEL: ${{ github.event_name == 'workflow_dispatch' && inputs.level || 'balanced' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,9 +104,28 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: bash .github/review-bench/ci.sh pass
       - if: always() && steps.secret.outputs.have == 'true'
+        # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
+        shell: /usr/bin/bash -e {0}
         run: |
-          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: always() && steps.secret.outputs.have == 'true'
+        name: results in the log
+        # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
+        # marker lines, rebuilt from the job log with `base64 -d | tar -xzf -`. Every file of the folder went through writeOut
+        # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
+        shell: /usr/bin/bash -e {0}
+        run: |
+          set -o pipefail
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
+          if [ -d "$RUNNER_TEMP/bench-out" ]; then
+            size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)
+            if [ "$size" -gt 3145728 ]; then
+              echo "bench-out is $size bytes compressed (more than 3 MB): not printed into the log, use the artifact"
+            else
+              echo "-----BEGIN BENCH-OUT TAR.GZ BASE64-----"; /usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/base64 -w 100; echo "-----END BENCH-OUT TAR.GZ BASE64-----"
+            fi
+          fi
       - if: always() && steps.secret.outputs.have == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -120,6 +144,8 @@ jobs:
     timeout-minutes: 345
     env:
       WALL_MINUTES: '300'
+      # The head commit of the pull request (empty on a manual start); GITHUB_SHA is the merge commit there.
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: ${{ inputs.cases }}
       TRIALS: ${{ inputs.trials }}
       MODEL: ${{ inputs.model }}
@@ -162,9 +188,28 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: bash .github/review-bench/ci.sh pass
       - if: always() && steps.secret.outputs.have == 'true'
+        # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
+        shell: /usr/bin/bash -e {0}
         run: |
-          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: always() && steps.secret.outputs.have == 'true'
+        name: results in the log
+        # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
+        # marker lines, rebuilt from the job log with `base64 -d | tar -xzf -`. Every file of the folder went through writeOut
+        # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
+        shell: /usr/bin/bash -e {0}
+        run: |
+          set -o pipefail
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
+          if [ -d "$RUNNER_TEMP/bench-out" ]; then
+            size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)
+            if [ "$size" -gt 3145728 ]; then
+              echo "bench-out is $size bytes compressed (more than 3 MB): not printed into the log, use the artifact"
+            else
+              echo "-----BEGIN BENCH-OUT TAR.GZ BASE64-----"; /usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/base64 -w 100; echo "-----END BENCH-OUT TAR.GZ BASE64-----"
+            fi
+          fi
       - if: always() && steps.secret.outputs.have == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -183,6 +228,8 @@ jobs:
     timeout-minutes: 75
     env:
       WALL_MINUTES: '35'
+      # The head commit of the pull request (empty on a manual start); GITHUB_SHA is the merge commit there.
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: c01,c02,c05
       TRIALS: '1'
       MODEL: claude-sonnet-5-5
@@ -225,9 +272,28 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: bash .github/review-bench/ci.sh pass
       - if: always() && steps.secret.outputs.have == 'true'
+        # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
+        shell: /usr/bin/bash -e {0}
         run: |
-          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: always() && steps.secret.outputs.have == 'true'
+        name: results in the log
+        # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
+        # marker lines, rebuilt from the job log with `base64 -d | tar -xzf -`. Every file of the folder went through writeOut
+        # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
+        shell: /usr/bin/bash -e {0}
+        run: |
+          set -o pipefail
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
+          if [ -d "$RUNNER_TEMP/bench-out" ]; then
+            size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)
+            if [ "$size" -gt 3145728 ]; then
+              echo "bench-out is $size bytes compressed (more than 3 MB): not printed into the log, use the artifact"
+            else
+              echo "-----BEGIN BENCH-OUT TAR.GZ BASE64-----"; /usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/base64 -w 100; echo "-----END BENCH-OUT TAR.GZ BASE64-----"
+            fi
+          fi
       - if: always() && steps.secret.outputs.have == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -247,6 +313,8 @@ jobs:
     needs: pilot-api-key
     env:
       WALL_MINUTES: '35'
+      # The head commit of the pull request (empty on a manual start); GITHUB_SHA is the merge commit there.
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       CASES: c01,c02,c05
       TRIALS: '1'
       MODEL: claude-sonnet-5-5
@@ -289,9 +357,28 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: bash .github/review-bench/ci.sh pass
       - if: always() && steps.secret.outputs.have == 'true'
+        # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
+        shell: /usr/bin/bash -e {0}
         run: |
-          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: always() && steps.secret.outputs.have == 'true'
+        name: results in the log
+        # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
+        # marker lines, rebuilt from the job log with `base64 -d | tar -xzf -`. Every file of the folder went through writeOut
+        # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
+        shell: /usr/bin/bash -e {0}
+        run: |
+          set -o pipefail
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
+          if [ -d "$RUNNER_TEMP/bench-out" ]; then
+            size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)
+            if [ "$size" -gt 3145728 ]; then
+              echo "bench-out is $size bytes compressed (more than 3 MB): not printed into the log, use the artifact"
+            else
+              echo "-----BEGIN BENCH-OUT TAR.GZ BASE64-----"; /usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/base64 -w 100; echo "-----END BENCH-OUT TAR.GZ BASE64-----"
+            fi
+          fi
       - if: always() && steps.secret.outputs.have == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
