@@ -127,7 +127,7 @@ Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged
 
 ### Found in the licence run (2026-12-21, not fixed yet)
 
-- **Windows local runs.** The factory needs these set-up steps from the member today (`docs/onboarding.md`, "On Windows"). Fix ideas: find Git's `sh.exe` on win32 or stop at preflight with "sh not found"; set `MSYS_NO_PATHCONV=1` for `sh` and the harness; stop the app's process tree with `taskkill /T /F` on win32 (the process-group kill leaves `wrangler` and `workerd` running); name CRLF in the "factory changed" refusal, or ship `.gitattributes` with `eol=lf` for `.factory/**` and `factory.yaml`; refuse early, with a plain message, when the checkout is on `factory/<id>`.
+- **Windows local runs.** The factory needs these set-up steps from the member today (`docs/onboarding.md`, "On Windows"). Fix ideas: find Git's `sh.exe` on win32 or stop at preflight with "sh not found"; set `MSYS_NO_PATHCONV=1` for the harness and for the minimal environment of `sh` commands; stop the app's process tree with `taskkill /T /F` on win32 (the process-group kill leaves `wrangler` and `workerd` running); name CRLF in the "factory changed" refusal, or ship `.gitattributes` with `eol=lf` for `.factory/**` and `factory.yaml`; refuse early, with a plain message, when the checkout is on `factory/<id>`.
 - **No "spec ready" Jira notice after a local draft-spec.** The local run posts no `factory:spec-ready` marker on the pull request, so the Jira report finds nothing due. CI mode posts it.
 - **Set-up findings stay open (AI reviewer thread, SC1).** `e2e-install-failed` and `e2e-port-in-use` stayed open after a clean round. ai-fix cannot clear them and `/factory` re-runs ai-fix, so only the override label gets past them.
 
