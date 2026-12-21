@@ -46,7 +46,7 @@ describe('gate --kind ci: the await-ci comments', () => {
     const f = fake();
     await postGate(f.gh, input('pending', [check('build', 'pending', 'in_progress')], { waitMinutes: 7 }));
     expect(f.posted[0]).toContain(`factory:await-ci ${code} running -->`);
-    expect(f.posted[0]).toContain('still running after 7 minutes');
+    expect(f.posted[0]).toContain('The required checks build have not finished (the factory\'s run waits at most 7 minutes for them). Comment `/factory` when they have finished.');
   });
 
   it('fix-n: the round about to start, the failed checks, posted once per round', async () => {

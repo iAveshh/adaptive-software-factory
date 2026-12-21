@@ -139,7 +139,7 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(j.rc, j.out).toBe(0);
     expect(j.out).toContain('stage await-ci');
     expect(ciComments(p).map(caseOf)).toEqual(['running']);
-    expect(ciComments(p)[0]).toContain('still running after 1 minutes');
+    expect(ciComments(p)[0]).toContain('have not finished (the factory\'s run waits at most 1 minutes for them)');
     expect(deployed(p)).toBe(false);
   });
 
@@ -272,6 +272,21 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(ciComments(p)).toHaveLength(1);
   });
 
+  it('a check that runs again when the deploy job reads it: the deploy is refused with one true "running" comment', () => {
+    const p = pipeline('ci-deploy-running', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build')] });
+    expect(toCi(p).stage).toBe('deploy');
+    setChecks(p, { tip: [run('build', 'success', { status: 'in_progress' })] });
+    p.approve('deploy');
+    const d = p.job('deploy', LABELED);
+    refusedDeploy(p, d);
+    expect(d.out).toContain('next-stage is await-ci, not deploy');
+    expect(ciComments(p).map(caseOf)).toEqual(['running']);
+    expect(ciComments(p)[0]).toContain('have not finished');
+    // The deploy job never waited, so it says nothing about how long the check has run.
+    expect(ciComments(p)[0]).not.toContain('still running after');
+  });
+
   it('local mode (agents: []): a failure goes to await-ci with the failed list and no claim', () => {
     const p = pipeline('ci-local', { noAgent: true, ci: { requiredChecks: ['build'] } });
     setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
@@ -302,6 +317,56 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(next.out).toContain('stage ci-fix');
     expect(claimCommits(p)).toHaveLength(2);
     expect(fixRuns(p)).toBe(1);
+  });
+
+  /** The run ends right after the claim is pushed (stands for a crash there): the claim is the tip, no builder ran. */
+  const CRASH = (r: string): string => FAST(r).replace('if ! ci_claim; then', 'if ! { ci_claim; false; }; then');
+
+  it("a claim with no builder run is retried also after a person's empty commit", () => {
+    const p = pipeline('ci-crash-empty', { ci: { requiredChecks: ['build'] } });
+    setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
+    toCi(p, {}, CRASH);
+    expect(claimCommits(p)).toHaveLength(1);
+    expect(fixRuns(p)).toBe(0);
+    p.human('true', { empty: true });
+    const next = p.job('run', COMMENT, {}, FAST);
+    expect(next.rc, next.out).toBe(0);
+    expect(next.out).toContain('stage ci-fix');
+    expect(claimCommits(p)).toHaveLength(2);
+    expect(fixRuns(p)).toBe(1);
+  });
+
+  /** Round 1 fixes the first code (green on the fixed code), then a person puts the first code back. */
+  function backToFirstCode(p: Pipe): void {
+    setChecks(p, { 'code:first': [run('build', 'failure', { id: 7 })], 'code:other': [run('build')] });
+    const j = toCi(p, { AGENT_FIX_CODE: '1' });
+    expect(j.stage, j.out).toBe('deploy');
+    const claim = claimCommits(p)[0]!;
+    const before = p.codeSig(claim);
+    p.human(`git checkout -q ${claim} -- src/feature.js`);
+    expect(p.codeSig(p.tip())).toBe(before);
+  }
+
+  it('a round that changed the code is not counted as a no-op when a person returns to the earlier code: round 2 runs', () => {
+    const p = pipeline('ci-code-back', { ci: { requiredChecks: ['build'] } });
+    backToFirstCode(p);
+    const next = p.job('run', COMMENT, { AGENT_FIX_CODE: '1' }, FAST);
+    expect(next.rc, next.out).toBe(0);
+    expect(next.out).toContain('stage ci-fix');
+    expect(claimCommits(p)).toHaveLength(2);
+    expect(fixRuns(p)).toBe(2);
+  });
+
+  it("only the round's own evidence commit counts: a later ai-fix record on the same code does not use the round up", () => {
+    const p = pipeline('ci-code-back-later-fix', { ci: { requiredChecks: ['build'] } });
+    backToFirstCode(p);
+    // Stands for a later ai-fix run (the AI review's, or a person's) that changed nothing on the returned code.
+    const h = join(p.dir, 'human-empty');
+    sh(p.dir, `git clone -q -b factory/issue-1 "${p.origin}" "${h}" && cd "${h}" && git -c user.email=h@h -c user.name=h commit -q --allow-empty -m 'factory: evidence for issue-1 (ai-fix)' && git push -q origin HEAD`);
+    const next = p.job('run', COMMENT, { AGENT_FIX_CODE: '1' }, FAST);
+    expect(next.rc, next.out).toBe(0);
+    expect(claimCommits(p)).toHaveLength(2);
+    expect(fixRuns(p)).toBe(2);
   });
 
   it('ci-fix whose re-read of the results never says failed (rate limit) still ends at await-ci with a comment', () => {

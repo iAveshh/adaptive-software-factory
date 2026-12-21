@@ -221,7 +221,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
         }
       } else if (ci.state === 'pending') {
         kind = 'running';
-        text = `The required checks ${names(ci.checks.filter((c) => c.result !== 'pass'))} are still running after ${ci.waitMinutes} minutes. Comment \`/factory\` when they have finished.`;
+        text = `The required checks ${names(ci.checks.filter((c) => c.result !== 'pass'))} have not finished (the factory's run waits at most ${ci.waitMinutes} minutes for them). Comment \`/factory\` when they have finished.`;
       } else {
         kind = 'not-started';
         text = `Verified. Waiting for your own CI: the required checks ${names(ci.checks.filter((c) => c.result === 'missing'))} have not started on this code. The factory's pushes do not start GitHub Actions workflows: push an empty commit to this branch, or close and reopen the pull request (onboarding, prerequisite 5); the run that push starts reads the checks. If your CI is another system, comment \`/factory\` when it has finished.`;

@@ -1405,9 +1405,9 @@ describe('AI review in the workflow', () => {
     // output, not from a file. With levelByTier unset, nothing else of round 3 may move them.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', 'a8fade611eecd0364d390c3046f421bfff43031940271146fd9e1f6b3d2e6209'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '3f40c360b8af8df627c82d46b4e66efc751242aa239d4ca9e1d4a7d675087a74'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '1359d519609379b4cc72f151c5617c6fe53796447caacfb0ba0d658ac44f0750'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '22e84dc8a6437a56d7b57fd1c63c1a2b2303d6c585d57c77a631b8c46ba5d6ea'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '5d1056f8ead6d94c7df12db91579954a0ddf2b2ed6e46f9da44c7247d3857fad'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '03edb844c1a7b7ef7087a11edd7fefbdc6abbe22dcfa01cb063ebde6cb65e1d3'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1457,6 +1457,8 @@ describe('AI review in the workflow', () => {
     // renders of all six configs (off and on) are byte for byte the same (cmp).
     // Re-pinned for the second CI review (2026-12-21): ci_rounds counts a round that already ran on the current code as used up,
     // so only FACTORY_PRELUDE (and the loader's sha256) changed; checked the same way, all six renders, ci off.
+    // Re-pinned for the third CI review (2026-12-21): ci_rounds counts a round as used up only when its evidence commit has the
+    // same code, so only FACTORY_PRELUDE (and the loader's sha256) changed; checked the same way, all six renders, ci off.
     // Q4 (2026-12-19): resolve checks that the person who added the factory label has write access (ticket starter,
     // SENDER_LOGIN) before the re-labelled ticket guard.
     // Q2 (2026-12-19): pr_text writes the diff to "$PRT/p" in its own statement and passes --patch-file (the
@@ -1465,9 +1467,9 @@ describe('AI review in the workflow', () => {
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'fc38a4c3314dfca18a46a9f87f8f00a6e26509b6017a0a138c8e2bb4e3cc8b9a'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '83cb71cabba3416e6d4c98e6b309e88205100c78841e8874e370db29a0fa6a6c'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '3947d470182b56b0e422a8bd0dc537ed9c241eb12296587ca14b9b5617cbf8d5'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '81dc14f8155b52cba658ff5178677320a2565e4a144d9b9d8d2d6de5b30ae2d7'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'be4d475de533e58d9b6f679c2716d7d5f66a70be12a019fcf3e5ecffef50ed38'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '69db5fbd402c367a8230c14739415adf561e3c49c8375eeac9aefd7befd8f4fb'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2342,14 +2344,6 @@ describe('client CI (ci.enabled)', () => {
     expect(pre).toContain('CI_WAITED=yes');
     expect(pre).not.toContain('ci wait');
     expect(runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'deploy', 'deploy')).toContain('CI_WAITED=yes');
-  });
-
-  it('the deploy job posts the CI comment only at ci-fix and await-ci: at stage ci it never waited, so nothing true could be said', () => {
-    for (const id of ['predeploy', 'deploy']) {
-      const run = runOf(parse(renderWorkflow(on, adapter, { inlinePrelude: true })) as Obj, 'deploy', id);
-      expect(run).toContain('case "$STAGE" in ci-fix | await-ci) tcli gate');
-      expect(run).not.toContain('case "$STAGE" in ci | ci-fix');
-    }
   });
 
   it('prelude: ci_commits and ci_rounds exist and facts get the flags only with FACTORY_CI=1', () => {

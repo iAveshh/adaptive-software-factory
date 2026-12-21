@@ -1430,18 +1430,21 @@ ci_commits() {
   CI_COMMITS="\${list#,}"
 }
 # CI_ROUNDS: the Factory-Ci-Fix claims on this change's own commits (every claim counts, also two for one code; a round that
-# already ran on the current code makes it 2, see below). In local mode no round is automatic: 2 means the rounds are used up, so the stage is await-ci and /factory fix runs the round.
+# ran on the current code and left it unchanged makes it 2, see below). In local mode no round is automatic: 2 means the rounds are used up, so the stage is await-ci and /factory fix runs the round.
 ci_rounds() {
   CI_ROUNDS="$(fgit log --format=%B refs/remotes/tip --not "$BASE_SHA" 2> /dev/null | grep -Ec '^Factory-Ci-Fix: [0-9a-f]{64}$' || true)"
   [[ "$CI_ROUNDS" =~ ^[0-9]{1,6}$ ]] || CI_ROUNDS=2
   if [ "$CI_ROUNDS" -gt 99 ]; then CI_ROUNDS=99; fi
-  # A round that ran on this very code (its claim is on the branch, and the tip is a later commit) fixed nothing: it is not
-  # repeated by the next event. A claim that is still the tip never got its builder run or its evidence: that round is retried.
-  local hit rtip
-  rtip="$(fgit rev-parse -q --verify 'refs/remotes/tip^{commit}' 2> /dev/null || true)"
+  # A round that ran on this very code and left it unchanged is not repeated by the next event. Its proof is the builder's
+  # evidence commit after the claim (the first "ai-fix" one; later ones belong to later runs) with the same code. A claim
+  # without one never got its builder run or its evidence, also when other commits came after it: that round is retried.
+  local hit c
   if [[ "$TIP_CODE" =~ ^[0-9a-f]{64}$ ]]; then
     while IFS= read -r hit; do
-      if [ -n "$hit" ] && [ "$hit" != "$rtip" ]; then CI_ROUNDS=2; break; fi
+      [ -n "$hit" ] || continue
+      c=""
+      IFS= read -r c < <(fgit log --topo-order --reverse --format=%H --grep="^factory: evidence for $ID (ai-fix)\\$" "$hit..refs/remotes/tip" --not "$BASE_SHA" 2> /dev/null || true) || true
+      if [ -n "$c" ] && [ "$(code_sig "$c")" = "$TIP_CODE" ]; then CI_ROUNDS=2; break; fi
     done < <(fgit log --format=%H --grep="^Factory-Ci-Fix: $TIP_CODE\\$" refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
   fi
   if [ -n "\${LOCAL_MODE:-}" ]; then CI_ROUNDS=2; fi
@@ -3684,7 +3687,8 @@ function ciArms(ai: AiReviewRender | null): string {
       ;;
     ci-fix)
       # A round that fixed nothing (the code is the one the round was claimed for) ends at await-ci: a second round on the same
-      # code would do the same. The comment says the factory does not try again (rounds used up).
+      # code would do the same. The comment says the factory does not try again (rounds used up). ci_rounds reads this from the
+      # round's evidence commit; CI_FIX_SIG is only a backstop for when the persist made no commit.
       if [ -n "$CI_FIX_SIG" ] && [ "$CI_FIX_SIG" = "$TIP_CODE" ]; then
         echo "::notice::the fix round changed no code; this run ends at await-ci"
         gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited "$CI_WAITED"
@@ -3757,9 +3761,9 @@ if [ "$STAGE" = done ] && [ -n "\${PREDEPLOY:-}" ]; then
 fi
 if [ "$STAGE" != deploy ]; then
   echo "::error::next-stage is $STAGE, not deploy; refusing"
-${ci ? `  # The client's CI is the reason: say so on the pull request (this job starts no fix round, so the comment is the "failed"
-  # one: a person decides; once per code, as in the run job). Not at stage ci: this job never waited (CI_WAITED=yes), so a
-  # check that is running or missing would read as "still running after N minutes" and be false.
+${ci ? `  # The client's CI is the reason: say so on the pull request, once per code and case. This job never waits: with
+  # CI_WAITED=yes a running or missing check reads as await-ci, never ci, and gets the running or not-started comment. It
+  # starts no fix round, so a failure gets the "failed" comment (--rounds 2).
   case "$STAGE" in ci-fix | await-ci) tcli gate --repo "$GITHUB_REPOSITORY" --pr "$PR" --requesters "" --id "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" --kind ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited yes \${LOCAL_MODE:+--local} || echo "::warning::the CI comment could not be posted" ;; esac
 ` : ''}  exit 1
 fi
