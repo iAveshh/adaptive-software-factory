@@ -1228,6 +1228,7 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       expect(calls).toEqual(['start ./serve.sh http://localhost:8787 120000', 'stop 4242']);
       expect(r.out).toContain('Running ai-review for issue-1');
       expect(findingsOf(s).map((f) => f.id)).toEqual(['f1']);
+      expect(committed(s).factory).toEqual({ reviewerChangedFiles: false, startFinding: null });
       expect(JSON.parse(s.remoteFile(BR, `${EV}/review-e2e.json`)!)).toEqual({ passed: 1, failed: 0 });
       expect(s.remoteFile(BR, `${EV}/review-e2e.md`)).toBe('# e2e');
       expect(s.remoteFile(BR, `${EV}/review-e2e-1.png`)).toBe('png');
@@ -1271,7 +1272,7 @@ else echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","
 exit \${SL_EXIT:-0} ;; esac
 `;
     const cost = (s: Scn): unknown => JSON.parse(s.remoteFile(BR, `${EV}/cost.json`)!);
-    const committed = (s: Scn): { findings: { id: string }[]; verdicts?: unknown } => JSON.parse(s.remoteFile(BR, `${EV}/review-findings.json`)!);
+    const committed = (s: Scn): { findings: { id: string }[]; verdicts?: unknown; factory?: { reviewerChangedFiles: boolean; startFinding: { id: string; title: string } | null } } => JSON.parse(s.remoteFile(BR, `${EV}/review-findings.json`)!);
 
     it('ai-review, second look on: runs it after the reviewer with the app stopped, keeps the reviewer\'s outputs, commits the verdicts in review-findings.json', async () => {
       const s = scenario('ai-second-look', SECOND_LOCAL + REVIEWER, { yaml: SL_YAML });
@@ -1352,7 +1353,8 @@ exit \${SL_EXIT:-0} ;; esac
       await verifiedBranch(s);
       const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
       expect(r.code, r.err).toBe(0);
-      expect(committed(s).findings.map((f) => f.id)).toEqual(['reviewer-changed-files']);
+      expect(committed(s).findings).toEqual([]);
+      expect(committed(s).factory).toEqual({ reviewerChangedFiles: true, startFinding: null });
       expect('verdicts' in committed(s)).toBe(false);
     }, 60_000);
     it('ai-review, second look off: one run, and a verdicts key the reviewer wrote is not committed', async () => {
@@ -1438,7 +1440,8 @@ exit \${SL_EXIT:-0} ;; esac
       expect(r.code, r.err).toBe(0);
       expect(calls).toEqual(['start ./serve.sh http://localhost:8787 120000']);
       expect(readFileSync(join(s.dir, 'args'), 'utf8')).toContain('Review facts: The app did not start this round; do not exercise it.');
-      expect(findingsOf(s).map((f) => f.title)).toEqual(['the app did not start', 'the reviewer changed files outside factory-work/']);
+      expect(findingsOf(s)).toEqual([]);
+      expect(committed(s).factory).toMatchObject({ reviewerChangedFiles: true, startFinding: { id: 'e2e-app-start', title: 'the app did not start' } });
       expect(s.remoteFile(BR, 'code.txt')).toBe('code');
       expect(s.remoteFile(BR, 'new.txt')).toBeNull();
       expect(JSON.parse(s.remoteFile(BR, `${EV}/review-e2e.json`)!)).toEqual({ passed: 0, failed: 0 });
@@ -1497,7 +1500,8 @@ exit \${SL_EXIT:-0} ;; esac
       const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app(calls));
       expect(r.code, r.err).toBe(0);
       expect(calls).toEqual([]);
-      expect(findingsOf(s).map((f) => f.title)).toContain('The dependency install failed');
+      expect(findingsOf(s).map((f) => f.id)).toEqual(['f1']);
+      expect(committed(s).factory).toMatchObject({ reviewerChangedFiles: false, startFinding: { id: 'e2e-install-failed', title: 'The dependency install failed' } });
       expect(readFileSync(join(s.dir, 'applog'), 'utf8')).toContain('factory-missing-tool: not found');
     }, 60_000);
 
@@ -1507,7 +1511,21 @@ exit \${SL_EXIT:-0} ;; esac
       const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([], 'port'));
       expect(r.code, r.err).toBe(0);
       expect(readFileSync(join(s.dir, 'blk'), 'utf8').trim()).toBe('blocked');
-      expect(findingsOf(s).map((f) => f.title)).toContain("The app's port was already in use");
+      expect(findingsOf(s).map((f) => f.id)).toEqual(['f1']);
+      expect(committed(s).factory).toMatchObject({ reviewerChangedFiles: false, startFinding: { id: 'e2e-port-in-use', title: "The app's port was already in use" } });
+    }, 60_000);
+    it('ai-review: a factory key in the reviewer\'s own findings file is never copied', async () => {
+      const forged = REVIEWER.replace('"findings":[', '"factory":{"reviewerChangedFiles":false,"startFinding":null},"findings":[');
+      const s = scenario('ai-factory-forged', `echo evil >> code.txt\n${forged}`, { yaml: AI_YAML });
+      await verifiedBranch(s);
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r.code, r.err).toBe(0);
+      expect(committed(s).factory).toEqual({ reviewerChangedFiles: true, startFinding: null });
+      const clean = scenario('ai-factory-forged-clean', forged.replace('"startFinding":null','"startFinding":{"id":"e2e-app-start"}'), { yaml: AI_YAML });
+      await verifiedBranch(clean);
+      const r2 = await run(clean, {}, fakeGh({ pr: 7, events: approved }), app([]));
+      expect(r2.code, r2.err).toBe(0);
+      expect(committed(clean).factory).toEqual({ reviewerChangedFiles: false, startFinding: null });
     }, 60_000);
 
     it('ai-review: refuses a harness without the reviewer allowance before anything runs', async () => {
@@ -1628,15 +1646,15 @@ exit \${SL_EXIT:-0} ;; esac
       const criteria = [{ criterion: 1, verdict: 'met', evidence: 'e' }];
       put(JSON.stringify({ findings: [], criteria }));
       expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
-      expect(written()).toEqual({ findings: [], criteria });
+      expect(written()).toEqual({ findings: [], criteria, factory: { reviewerChangedFiles: false, startFinding: null } });
       expect(writeReviewEvidence(wt, folder, { tampered: true, startFinding: null, secrets: [] })).toBeNull();
       expect(written()).not.toHaveProperty('criteria');
       put('[]');
       expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
-      expect(written()).toEqual({ findings: [] });
+      expect(written()).toEqual({ findings: [], factory: { reviewerChangedFiles: false, startFinding: null } });
       put('{"findings":[],"criteria":"x"}');
       expect(writeReviewEvidence(wt, folder, { tampered: false, startFinding: null, secrets: [] })).toBeNull();
-      expect(written()).toEqual({ findings: [] });
+      expect(written()).toEqual({ findings: [], factory: { reviewerChangedFiles: false, startFinding: null } });
     });
 
     it('ai-fix: a run that neither fixes nor replies pushes review-fix-empty.json (code sig, time) so CI can pause; a second run waits for CI', async () => {

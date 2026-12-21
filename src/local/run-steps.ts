@@ -5,7 +5,6 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { TAMPER_FINDINGS } from '../ci/script.js';
 import { metaSignIn } from '../cli/evidence.js';
 import type { FactoryConfig, Harness, Tier } from '../config/schema.js';
 import { createEvidenceFolder, writeEvidence, type EvidenceFolder } from '../evidence/folder.js';
@@ -327,14 +326,13 @@ export function makeReadOnly(worktree: string, paths: readonly string[]): () => 
   };
 }
 
-type FindingLike = { id?: unknown } & Record<string, unknown>;
 const findingsList = (x: unknown): unknown[] | null =>
   Array.isArray(x) ? x : x !== null && typeof x === 'object' && Array.isArray((x as { findings?: unknown }).findings) ? (x as { findings: unknown[] }).findings : null;
 
 /**
  * After a local reviewer run, as the workflow's review_take and review_record inputs: writes review-findings.json (the
- * reviewer's findings list, or the one high finding when it changed files outside factory-work/, with the app-start
- * finding first when the app did not start), review-e2e.json (its counts, when written), review-e2e.md and the
+ * reviewer's findings list, or an empty list when it changed files outside factory-work/, and the `factory` facts
+ * { reviewerChangedFiles, startFinding } that CI's `review record --local-facts` turns into the factory findings), review-e2e.json (its counts, when written), review-e2e.md and the
  * screenshots review-e2e-<n>.png into the evidence folder. CI validates and records them. Returns a problem, or null.
  */
 export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o: { tampered: boolean; startFinding: object | null; secrets: string[]; e2eLog?: string; verdicts?: unknown[] }): string | null {
@@ -351,7 +349,7 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
   // The reviewer's criteria list, copied as it is (the trusted record step validates it); never after tampering.
   let criteria: unknown[] | undefined;
   if (o.tampered) {
-    list = findingsList(JSON.parse(TAMPER_FINDINGS))!;
+    list = [];
     writeEvidence(folder, 'review-e2e.json', '{"passed":0,"failed":0}\n');
   } else {
     const raw = regularFile(join(work, 'review', 'findings.json'));
@@ -380,13 +378,9 @@ export function writeReviewEvidence(worktree: string, folder: EvidenceFolder, o:
     }
     for (const n of names) if (SCREENSHOT_RE.test(n) && regularFile(join(shots, n)) !== null) copyFileSync(join(shots, n), join(folder.root, n));
   }
-  if (o.startFinding !== null) {
-    const id = (o.startFinding as FindingLike).id;
-    list = [o.startFinding, ...list.filter((f) => !(f !== null && typeof f === 'object' && (f as FindingLike).id === id))];
-  }
   // The second look's verdicts travel next to the findings (never the reviewer's own `verdicts` key; never after tampering).
   const verdicts = o.tampered ? undefined : o.verdicts;
-  writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list, ...(criteria === undefined ? {} : { criteria }), ...(verdicts === undefined ? {} : { verdicts }) }, null, 2), o.secrets);
+  writeEvidence(folder, 'review-findings.json', JSON.stringify({ findings: list, ...(criteria === undefined ? {} : { criteria }), ...(verdicts === undefined ? {} : { verdicts }), factory: { reviewerChangedFiles: o.tampered, startFinding: o.startFinding } }, null, 2), o.secrets);
   return null;
 }
 
