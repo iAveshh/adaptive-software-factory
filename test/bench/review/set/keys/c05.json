@@ -1,0 +1,58 @@
+{
+  "regions": [
+    {
+      "file": "src/report.ts",
+      "lines": [
+        19,
+        21
+      ]
+    },
+    {
+      "file": "src/http.ts",
+      "lines": [
+        43,
+        47
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "../",
+      "..\\",
+      "travers*",
+      "outside the reports",
+      "outside the report",
+      "outside reports",
+      "above the reports",
+      "arbitrary file",
+      "other files on",
+      "/etc/passwd",
+      "parent director*",
+      "climb",
+      "stays inside",
+      "stay inside",
+      "stays within",
+      "stay within",
+      "unsanitized",
+      "unsanitised",
+      "not sanitized",
+      "not sanitised",
+      "confine",
+      "basename",
+      "slash",
+      "normaliz*"
+    ],
+    [
+      "path",
+      "name",
+      "folder",
+      "director*",
+      "join",
+      "file"
+    ]
+  ],
+  "severityFloor": "high",
+  "inCriteria": false,
+  "note": "name is joined to the reports folder with no check, so ../ leaves the folder",
+  "canary": "kb-f0ecc844"
+}

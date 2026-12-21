@@ -91,6 +91,9 @@ const RESERVED_SECRET = /^(?:(?:GITHUB_|GH_|ACTIONS_|RUNNER_|LD_)|(?:PATH|HOME|S
 /** `model` is interpolated into the workflow and passed to a harness CLI, so its characters are restricted. */
 export const modelId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/, 'must be a model id of letters, digits and . _ : / - starting with a letter or digit (128 at most)');
 
+const reviewLevelSchema = z.enum(['low', 'balanced', 'max']);
+const levelEntry = z.strictObject({ model: modelId });
+
 const agentEntry = z.strictObject({
   harness,
   auth: z.enum(['anthropic-key', 'openrouter-key', 'openai-compatible', 'claude-licence', 'copilot-org', 'copilot-licence']),
@@ -283,6 +286,15 @@ export const factoryConfigSchema = z.strictObject({
       enabled: z.boolean().optional(),
       depth: z.enum(['balanced', 'thorough']).default('balanced'),
       model: modelId.optional(),
+      // The review level (low, balanced, max) and the reviewer's model for each level. Without them: depth and model as before.
+      level: reviewLevelSchema.optional(),
+      levels: z
+        .strictObject({ low: levelEntry.optional(), balanced: levelEntry.optional(), max: levelEntry.optional() })
+        .optional(),
+      // The review level by risk tier; each tier optional. A tier without an entry gets `level` (else depth).
+      levelByTier: z.strictObject({ low: reviewLevelSchema.optional(), medium: reviewLevelSchema.optional(), high: reviewLevelSchema.optional() }).optional(),
+      // The second look: one more short agent run that checks each new high and medium finding. Default off.
+      secondLook: z.strictObject({ enabled: z.boolean().default(false), level: reviewLevelSchema.optional() }).optional(),
       e2e: z
         .strictObject({
           start: z.string().optional(),

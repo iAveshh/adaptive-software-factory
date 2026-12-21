@@ -69,6 +69,12 @@ export function parseTier(v: string, flag = 'tier'): Tier {
   throw new UsageError(`--${flag} must be low, medium or high`);
 }
 
+/** The optional `--tier` of a trusted command: undefined when absent, else low, medium or high. */
+export function tierFlag(v: unknown): Tier | undefined {
+  if (v === undefined) return undefined;
+  return parseTier(typeof v === 'string' ? v : '');
+}
+
 export function parseChangeId(v: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(v)) throw new UsageError(`invalid --change id "${v}"`);
   return v;

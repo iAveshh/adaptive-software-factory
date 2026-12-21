@@ -21,11 +21,12 @@ concurrency:
 
 jobs:
   changes:
-    # Decides whether the pipeline tests run.
+    # Decides whether the pipeline tests and the known-bug set's runner checks run.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       pipeline: ${{ steps.decide.outputs.pipeline }}
+      bench: ${{ steps.decide.outputs.bench }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,18 +39,26 @@ jobs:
         run: |
           if [ "$EVENT" != pull_request ] || [ "$FULL_TESTS" = true ]; then
             echo pipeline=true >> "$GITHUB_OUTPUT"
+            echo bench=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # The checkout is GitHub's merge of the pull request: its first parent is the current base. When the list
           # of changed files cannot be read, run the pipeline tests (fail closed).
           if ! files="$(git diff --name-only HEAD^1 HEAD)"; then
             echo pipeline=true >> "$GITHUB_OUTPUT"
+            echo bench=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if printf '%s\n' "$files" | grep -vE '^src/status-app/' | grep -qE '^(src/|core/|scripts/bundle\.mjs$|package(-lock)?\.json$|vitest\.config\.ts$|test/(setup-env\.ts|helpers/|fixtures/|workflow-exec-pipeline-)|\.github/workflows/ci\.yml$)'; then
             echo pipeline=true >> "$GITHUB_OUTPUT"
           else
             echo pipeline=false >> "$GITHUB_OUTPUT"
+          fi
+          # The known-bug set's runner: its code and tests, its CI script and the two workflow files.
+          if printf '%s\n' "$files" | grep -qE '^(test/bench/|test/bench-|\.github/review-bench/|\.github/workflows/(ci|review-bench)\.yml$|src/harness/claude-code\.ts$|package(-lock)?\.json$)'; then
+            echo bench=true >> "$GITHUB_OUTPUT"
+          else
+            echo bench=false >> "$GITHUB_OUTPUT"
           fi
 
   checks:
@@ -109,3 +118,30 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: git config --global user.name ci && git config --global user.email ci@example.invalid
       - run: npx vitest run test/workflow-exec-pipeline- --shard=${{ matrix.shard }}/4 --maxWorkers=2 --passWithNoTests
+
+  bench:
+    # The known-bug set's runner as the real review-bench job runs it, on a hosted runner (not root, passwordless sudo):
+    # the root-only tests with a real second account, then the stub pass (the paid path with the fake reviewer, no secret).
+    needs: changes
+    if: needs.changes.outputs.bench == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: bash .github/review-bench/ci.sh stubsetup
+      - name: root-only tests with the account benchagent
+        run: |
+          git config --global user.name ci && git config --global user.email ci@example.invalid
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          status=0
+          sudo -E env "PATH=$PATH" REVIEW_BENCH_TEST_AGENT_USER=benchagent npx vitest run test/bench-review-guard.test.ts test/bench-review-run.test.ts || status=$?
+          sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" # root made files in the checkout; the next step runs as the runner
+          exit $status
+      - run: bash .github/review-bench/ci.sh stubpass

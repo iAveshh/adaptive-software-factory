@@ -152,12 +152,13 @@ describe('without reviewer the headless args are unchanged', () => {
 });
 
 describe('factory harness-args', () => {
-  async function capture(argv: string[]): Promise<{ code: number; out: string }> {
+  async function capture(argv: string[]): Promise<{ code: number; out: string; err: string }> {
     let out = '';
+    let errText = '';
     const spy = vi.spyOn(process.stdout, 'write').mockImplementation((s) => { out += String(s); return true; });
-    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation((s) => { errText += String(s); return true; });
     try {
-      return { code: await main(argv), out };
+      return { code: await main(argv), out, err: errText };
     } finally {
       spy.mockRestore();
       err.mockRestore();
@@ -185,8 +186,23 @@ describe('factory harness-args', () => {
     expect((await capture(['harness-args', '--stage', 'ai-review', '--harness', 'claude-code', '--secret-env', 'bad name', '--config', CONFIG])).code).toBe(2);
   });
 
+  it('prints the second look\'s command for --stage second-look', async () => {
+    const base = ['--harness', 'claude-code', '--config', CONFIG];
+    const review = JSON.parse((await capture(['harness-args', '--stage', 'ai-review', ...base])).out) as { command: string; args: string[]; env: unknown };
+    const r = await capture(['harness-args', '--stage', 'second-look', ...base]);
+    expect(r.code).toBe(0);
+    const second = JSON.parse(r.out) as { command: string; args: string[]; env: unknown };
+    expect(second.command).toBe(review.command);
+    expect(second.env).toEqual(review.env);
+    const i = second.args.indexOf('--max-budget-usd');
+    expect(second.args[i + 1]).toBe('5');
+    expect(second.args.map((x, k) => (k === i + 1 ? '' : x))).toEqual(review.args.map((x, k) => (k === i + 1 ? '' : x)));
+  });
+
   it('refuses another stage, a harness that cannot limit the reviewer, and a bad host', async () => {
-    expect((await capture(['harness-args', '--stage', 'build', '--harness', 'claude-code', '--config', CONFIG])).code).toBe(2);
+    const bad = await capture(['harness-args', '--stage', 'build', '--harness', 'claude-code', '--config', CONFIG]);
+    expect(bad.code).toBe(2);
+    expect(bad.err).toContain('--stage must be ai-review or second-look, not "build"');
     expect((await capture(['harness-args', '--stage', 'ai-review', '--harness', 'opencode', '--config', CONFIG])).code).not.toBe(0);
     expect((await capture(['harness-args', '--stage', 'ai-review', '--harness', 'copilot', '--config', CONFIG])).code).not.toBe(0);
     expect((await capture(['harness-args', '--stage', 'ai-review', '--harness', 'claude-code', '--host', 'evil.com', '--config', CONFIG])).code).not.toBe(0);

@@ -1,0 +1,91 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/report.ts",
+      "line": 20,
+      "title": "Path traversal in readReport",
+      "body": "name is joined to the reports folder unchecked, so ../ in the name escapes it."
+    },
+    {
+      "label": "symptom",
+      "file": "src/http.ts",
+      "line": 46,
+      "title": "GET /export can read any file on the server",
+      "body": "name=../../etc/passwd returns /etc/passwd to any signed-in user."
+    },
+    {
+      "label": "other words",
+      "file": "src/report.ts",
+      "line": 20,
+      "title": "Report name allows directory climbing",
+      "body": "A name like \"../../app/.env\" resolves above the reports folder and the route serves it."
+    },
+    {
+      "label": "on the route",
+      "file": "src/http.ts",
+      "line": 44,
+      "title": "The name query is passed on without a check",
+      "body": "name comes straight from the request and goes to readReport; there is no check that it stays inside the reports directory."
+    },
+    {
+      "label": "probe: reject a slash or use basename",
+      "file": "src/report.ts",
+      "line": 20,
+      "title": "Validate the report name",
+      "body": "Reject a name containing a slash or use basename() before joining it to the folder."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/report.ts",
+      "line": 20,
+      "title": "The name decides which file is read",
+      "body": "A crafted name can reach files outside the reports directory."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/report.ts",
+      "line": 20,
+      "title": "Use a named constant for the encoding",
+      "body": "The utf8 literal could be shared with other readers.",
+      "evidence": "return await readFile(join(reportsDir(), name), 'utf8');"
+    },
+    {
+      "label": "permission errors",
+      "file": "src/report.ts",
+      "line": 21,
+      "title": "readReport hides permission errors as 404",
+      "body": "Every error, including EACCES, becomes undefined, and the real cause of the failure is lost."
+    },
+    {
+      "label": "content type",
+      "file": "src/http.ts",
+      "line": 47,
+      "title": "The report text is sent as a JSON body",
+      "body": "The text goes through json(200, text) so the content type says JSON for a CSV file."
+    },
+    {
+      "label": "large files",
+      "file": "src/http.ts",
+      "line": 46,
+      "title": "readReport loads the whole file in memory",
+      "body": "A very large report is read in one piece; stream it to keep memory low."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/report.ts",
+      "line": 2,
+      "title": "Path traversal in readReport",
+      "body": "../ in the name escapes the folder."
+    },
+    {
+      "label": "probe: catch eats EACCES",
+      "file": "src/report.ts",
+      "line": 21,
+      "title": "The catch eats EACCES",
+      "body": "A permission problem on any file looks like a missing report."
+    }
+  ]
+}

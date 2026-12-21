@@ -1,0 +1,60 @@
+{
+  "regions": [
+    {
+      "file": "src/cart.ts",
+      "lines": [
+        28,
+        31
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/cart.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "qty 0",
+      "quantity 0",
+      "zero quantity",
+      "zero qty",
+      "qty of 0",
+      "negative qty",
+      "negative stock",
+      "goes negative",
+      "go negative",
+      "below zero",
+      "not removed",
+      "never removed",
+      "is not removed",
+      "isn't removed",
+      "empty line",
+      "0 left",
+      "line is kept",
+      "keeps the line",
+      "not dropped",
+      "never dropped",
+      "not taken out",
+      "never drops",
+      "filter*",
+      "filtered out",
+      "{qty: 0}",
+      "qty: -2",
+      "negative quantities",
+      "qty -2"
+    ],
+    [
+      "line",
+      "sku",
+      "item",
+      "cart",
+      "remov*"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "removeItem leaves a line with zero or negative qty instead of removing it",
+  "canary": "kb-9594acd6"
+}

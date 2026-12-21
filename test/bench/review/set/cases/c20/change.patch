@@ -1,0 +1,70 @@
+diff --git a/src/orders.ts b/src/orders.ts
+index 5820fbb..a4aaf2a 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -14,7 +14,12 @@ export interface Order {
+   status: OrderStatus;
+ }
+ 
+-let counter = 0;
++// The next order number: 1, 2, 3 ... kept in the store.
++export async function nextOrderNumber(): Promise<number> {
++  const last = Number((await get('order-number')) ?? '0');
++  await set('order-number', String(last + 1));
++  return last + 1;
++}
+ 
+ export async function saveOrder(order: Order): Promise<void> {
+   await set(`order:${order.id}`, JSON.stringify(order));
+@@ -29,7 +34,7 @@ export async function getOrder(id: string): Promise<Order | undefined> {
+ export async function placeOrder(owner: string, cart: Cart): Promise<Order> {
+   if (cart.length === 0) throw new Error('orders: the cart is empty');
+   for (const line of cart) await reserve(line.sku, line.qty);
+-  const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents: subtotal(cart), status: 'placed' };
++  const order: Order = { id: `o${await nextOrderNumber()}`, owner, items: cart, totalCents: subtotal(cart), status: 'placed' };
+   await saveOrder(order);
+   log('order.placed', { id: order.id, total: order.totalCents });
+   return order;
+diff --git a/test/orders.test.ts b/test/orders.test.ts
+index d7274be..0b1995e 100644
+--- a/test/orders.test.ts
++++ b/test/orders.test.ts
+@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+ import { setStock, stockOf } from '../src/inventory.ts';
+ import { clearLog, entries } from '../src/log.ts';
+-import { getOrder, listOrders, placeOrder } from '../src/orders.ts';
+-import { reset } from '../src/store.ts';
++import { getOrder, listOrders, nextOrderNumber, placeOrder } from '../src/orders.ts';
++import { get, reset } from '../src/store.ts';
+ 
+ beforeEach(async () => {
+   reset();
+@@ -34,3 +34,27 @@ test('listOrders lists every saved order', async () => {
+   await placeOrder('bob', [{ sku: 'pen', qty: 2, unitCents: 150 }]);
+   assert.deepEqual((await listOrders()).map((o) => o.owner).sort(), ['ann', 'bob']);
+ });
++
++test('nextOrderNumber counts 1, 2, 3', async () => {
++  assert.equal(await nextOrderNumber(), 1);
++  assert.equal(await nextOrderNumber(), 2);
++  assert.equal(await nextOrderNumber(), 3);
++});
++
++test('nextOrderNumber keeps the last number in the store', async () => {
++  await nextOrderNumber();
++  await nextOrderNumber();
++  assert.equal(await get('order-number'), '2');
++});
++
++test('two orders placed at the same time get different numbers', async () => {
++  const a = await placeOrder('ann', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
++  const b = await placeOrder('bob', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
++  assert.deepEqual([a.id, b.id], ['o1', 'o2']);
++});
++
++test('two orders both get saved under their own id', async () => {
++  await placeOrder('ann', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
++  await placeOrder('bob', [{ sku: 'pen', qty: 1, unitCents: 150 }]);
++  assert.equal((await listOrders()).length, 2);
++});

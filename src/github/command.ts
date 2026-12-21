@@ -9,7 +9,7 @@
  * against LOGIN_RE), commit ids and fixed sentences. Authority is a permission lookup (write, maintain, admin), never
  * the author association alone (M4).
  */
-import { approverCheck, isBotLogin, WORKFLOW_BOT, type IssueComment, type ReviewComment, type ReviewThread } from './client.js';
+import { approverCheck, isBotLogin, unedited, WORKFLOW_BOT, type IssueComment, type ReviewComment, type ReviewThread } from './client.js';
 import { LOGIN_RE } from './ticket.js';
 import type { RunFacts, Stage } from '../gates/gates.js';
 
@@ -88,6 +88,8 @@ export interface CommandComment {
   at: string;
   kind: 'revise' | 'fix' | 'update';
   text: string;
+  /** B5: the comment has no `updatedAt` or it differs from `at` (it was edited after it was written). */
+  edited: boolean;
 }
 
 type IsPerson = (login: string) => Promise<boolean>;
@@ -115,7 +117,7 @@ export async function newestCommand(comments: IssueComment[], isPerson: IsPerson
       if (seen.size >= COMMAND_LOOKUPS) continue;
       seen.add(key);
     }
-    if (await isPerson(c.login)) return { id: c.id, login: c.login, at: c.at, kind: p.kind, text: p.text };
+    if (await isPerson(c.login)) return { id: c.id, login: c.login, at: c.at, kind: p.kind, text: p.text, edited: !unedited(c) };
   }
   return null;
 }
@@ -182,7 +184,7 @@ function cut(s: string, n: number, note: string): string {
 }
 const lf = (s: string): string => s.replace(/\r\n?/g, '\n');
 const oneLine = (s: string, max: number): string => s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
-const factoryText = (s: string): boolean => s.includes('<!-- factory:') || /^\s*\/(factory|decide)\b/.test(s);
+const factoryText = (s: string): boolean => s.includes('<!-- factory:') || /^\s*\/(factory|decide|dismiss)\b/.test(s);
 
 /** A review as `reviewBodies` reads it, with its state and time when the API gave them. */
 export interface ReviewBody {
@@ -399,6 +401,11 @@ export async function pendingCommand(gh: CommandClient, o: { pr: number; issue: 
   }
   // /factory update: the caller merges (src/git/branch-update.ts) and answers; any stage, no agent.
   if (cmd.kind === 'update') return { line: `update ${cmd.id}` };
+  // B5: the text of a revise or fix goes to an agent; an edited one is refused once (the check and the text come from this read).
+  if (cmd.edited) {
+    await refuseOnce(`${handledMarker(cmd.id)}\nFactory: the \`/factory ${cmd.kind}\` of @${cmd.login} was not run: the comment was edited after it was written. Write the command again as a new comment.`);
+    return { line: `refused ${cmd.id}` };
+  }
   // c4: a ticket stopped before the agent (blocked, or a feature's parent) runs no revise or fix: one refusal, no "started".
   if (o.blocked !== undefined) {
     const why = o.blocked === 'blocked' ? 'the ticket is blocked by an issue that is not closed (see the comment on the ticket)' : 'the ticket is a feature with open parts (label the parts, not the parent)';

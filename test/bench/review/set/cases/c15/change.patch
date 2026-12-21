@@ -1,0 +1,52 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index f12afc4..9860c6a 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -1,4 +1,4 @@
+-import { add, multiply, type Cents } from './money.ts';
++import { add, multiply, percentOf, type Cents } from './money.ts';
+ 
+ export interface CartItem {
+   sku: string;
+@@ -23,3 +23,8 @@ export function subtotal(cart: Cart): Cents {
+ export function itemCount(cart: Cart): number {
+   return cart.reduce((n, i) => n + i.qty, 0);
+ }
++
++// Tax at pct percent on the lines that are not tax exempt, rounded to a cent.
++export function taxOf(cart: Cart, pct: number): Cents {
++  return percentOf(subtotal(cart), pct);
++}
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index dcf2248..7bff10d 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { addItem, itemCount, subtotal, type Cart } from '../src/cart.ts';
++import { addItem, itemCount, subtotal, taxOf, type Cart } from '../src/cart.ts';
+ 
+ test('addItem adds a new line and does not change the old cart', () => {
+   const empty: Cart = [];
+@@ -26,3 +26,20 @@ test('subtotal and itemCount', () => {
+   assert.equal(itemCount(cart), 3);
+   assert.equal(subtotal([]), 0);
+ });
++
++test('taxOf takes the tax only on lines that are not exempt', () => {
++  const cart: Cart = [
++    { sku: 'pen', qty: 2, unitCents: 150 },
++    { sku: 'ink', qty: 1, unitCents: 700 },
++  ];
++  assert.equal(taxOf(cart, 20), 200);
++  assert.equal(taxOf(cart, 0), 0);
++});
++
++test('taxOf rounds half up to a cent', () => {
++  assert.equal(taxOf([{ sku: 'pen', qty: 1, unitCents: 150 }], 5), 8);
++});
++
++test('taxOf of an empty cart is 0', () => {
++  assert.equal(taxOf([], 20), 0);
++});

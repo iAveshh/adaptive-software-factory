@@ -1,0 +1,45 @@
+diff --git a/src/quantity.ts b/src/quantity.ts
+new file mode 100644
+index 0000000..396c56b
+--- /dev/null
++++ b/src/quantity.ts
+@@ -0,0 +1,10 @@
++export const MAX_QUANTITY = 999;
++
++// Reads a quantity typed by a customer: a whole number from 1 to MAX_QUANTITY, spaces around it allowed.
++export function parseQuantity(text: string): number {
++  const t = text.trim();
++  if (!/^[0-9]+$/.test(t)) throw new RangeError(`quantity: "${t}" is not a whole number`);
++  const n = Number(t);
++  if (n < 1 || n > MAX_QUANTITY) throw new RangeError(`quantity: ${n} is not from 1 to ${MAX_QUANTITY}`);
++  return n;
++}
+diff --git a/test/quantity.test.ts b/test/quantity.test.ts
+new file mode 100644
+index 0000000..4ebee5e
+--- /dev/null
++++ b/test/quantity.test.ts
+@@ -0,0 +1,23 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { parseQuantity } from '../src/quantity.ts';
++
++test('parseQuantity reads whole numbers from 1 to 999', () => {
++  assert.equal(parseQuantity('1'), 1);
++  assert.equal(parseQuantity('42'), 42);
++  assert.equal(parseQuantity('999'), 999);
++});
++
++test('parseQuantity ignores spaces around the number', () => {
++  assert.equal(parseQuantity('  7 '), 7);
++});
++
++test('parseQuantity refuses 0 and numbers above 999', () => {
++  assert.throws(() => parseQuantity('0'), RangeError);
++  assert.throws(() => parseQuantity('1000'), RangeError);
++});
++
++test('parseQuantity refuses text', () => {
++  assert.throws(() => parseQuantity(''), RangeError);
++  assert.throws(() => parseQuantity('many'), RangeError);
++});

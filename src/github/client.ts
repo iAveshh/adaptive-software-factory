@@ -52,6 +52,10 @@ export interface IssueComment {
   association?: string;
   /** REST user.type is Bot. */
   bot?: boolean;
+  /** REST updated_at, when the API gave one. */
+  updatedAt?: string;
+  /** REST html_url, when the API gave one. */
+  url?: string;
 }
 
 /** An issue as REST `GET /repos/{o}/{r}/issues/{n}` gives it, the fields the factory reads. */
@@ -96,6 +100,8 @@ export interface ReviewComment {
   inReplyTo?: number;
   login: string;
   at: string;
+  /** REST updated_at, when the API gave one (read it with `reviewCommentUnedited`, not on its own). */
+  updatedAt?: string;
   body: string;
   path: string;
   line?: number;
@@ -123,6 +129,8 @@ export interface ReviewSubmission {
  */
 export interface ReviewClient {
   permission(login: string): Promise<string | null>;
+  /** Like `permission`, but null only means "this login has no access" (a 404); any other failure throws. */
+  permissionStrict(login: string): Promise<string | null>;
   /** Posts an issue comment on the pull request; resolves to its id. */
   postComment(pr: number, body: string): Promise<number>;
   issueComments(pr: number): Promise<IssueComment[]>;
@@ -282,6 +290,24 @@ export class GhCliClient implements LocalGithubClient, ReviewClient, TicketClien
     }
   }
 
+  /**
+   * The role of a login, null when the login has no access (REST 404 or a login that is not a plain login). Any other
+   * failure throws, so the caller can tell "no access" from "the lookup failed". gh api writes the error body to stdout
+   * (stderr is dropped by the runner), so 404 is read from its JSON status.
+   */
+  async permissionStrict(login: string): Promise<string | null> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login)) return null;
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/collaborators/${login}/permission`]);
+    if (exitCode !== 0) {
+      if (isNotFound(stdout)) return null;
+      throw new Error('the permission lookup failed');
+    }
+    let o: { permission?: unknown; role_name?: unknown } | null;
+    try { o = JSON.parse(stdout) as typeof o; } catch { throw new Error('the permission lookup gave an unreadable answer'); }
+    const role = typeof o?.role_name === 'string' && o.role_name !== '' ? o.role_name : o?.permission;
+    return typeof role === 'string' ? role.toLowerCase() : null;
+  }
+
   private async restReviews(pr: number): Promise<RestReview[]> {
     const out = await this.gh(['api', `repos/${this.repo}/pulls/${pr}/reviews`, '--paginate', '--slurp']);
     return (JSON.parse(out) as unknown[]).flat() as RestReview[];
@@ -351,12 +377,13 @@ export class GhCliClient implements LocalGithubClient, ReviewClient, TicketClien
   async listReviewComments(pr: number): Promise<ReviewComment[]> {
     const out = await this.gh(['api', `repos/${this.repo}/pulls/${pr}/comments`, '--paginate', '--slurp']);
     const raw = (JSON.parse(out) as unknown[]).flat() as Array<{
-      id?: unknown; pull_request_review_id?: unknown; in_reply_to_id?: unknown; user?: { login?: string } | null; created_at?: unknown; body?: unknown; path?: unknown; line?: unknown;
+      id?: unknown; pull_request_review_id?: unknown; in_reply_to_id?: unknown; user?: { login?: string } | null; created_at?: unknown; updated_at?: unknown; body?: unknown; path?: unknown; line?: unknown;
     }>;
     const out2: ReviewComment[] = [];
     for (const c of raw) {
       if (typeof c.id !== 'number' || typeof c.created_at !== 'string' || typeof c.body !== 'string') continue;
       const v: ReviewComment = { id: c.id, login: c.user?.login ?? '', at: c.created_at, body: c.body, path: typeof c.path === 'string' ? c.path : '' };
+      if (typeof c.updated_at === 'string') v.updatedAt = c.updated_at;
       if (typeof c.pull_request_review_id === 'number') v.reviewId = c.pull_request_review_id;
       if (typeof c.in_reply_to_id === 'number') v.inReplyTo = c.in_reply_to_id;
       if (typeof c.line === 'number') v.line = c.line;
@@ -605,12 +632,13 @@ export class GhCliClient implements LocalGithubClient, ReviewClient, TicketClien
    */
   async issueComments(pr: number): Promise<IssueComment[]> {
     const out = await this.gh(['api', `repos/${this.repo}/issues/${pr}/comments`, '--paginate', '--slurp']);
-    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ id?: unknown; body?: string; user?: { login?: string; type?: unknown } | null; created_at?: string; author_association?: unknown }>;
+    const raw = (JSON.parse(out) as unknown[]).flat() as Array<{ id?: unknown; body?: string; user?: { login?: string; type?: unknown } | null; created_at?: string; author_association?: unknown; updated_at?: unknown; html_url?: unknown }>;
     return raw
       .filter((c) => typeof c.body === 'string' && typeof c.created_at === 'string' && !Number.isNaN(Date.parse(c.created_at)))
       .map((c) => ({
         ...(typeof c.id === 'number' ? { id: c.id } : {}), login: c.user?.login ?? '', at: c.created_at as string, body: c.body as string,
         ...(typeof c.author_association === 'string' ? { association: c.author_association } : {}), ...(c.user?.type === 'Bot' ? { bot: true } : {}),
+        ...(typeof c.updated_at === 'string' ? { updatedAt: c.updated_at } : {}), ...(typeof c.html_url === 'string' ? { url: c.html_url } : {}),
       }));
   }
 
@@ -840,4 +868,11 @@ export function reviewApproved(reviews: Review[], reviewers: string[], currentCo
   }
   const states = [...last.values()];
   return states.includes('APPROVED') && !states.includes('CHANGES_REQUESTED');
+}
+
+/** A REST updated_at that equals created_at: the comment was never edited (issue comments, spec B4). */
+export function unedited(c: { at: string; updatedAt?: string }): boolean {
+  if (c.updatedAt === undefined) return false;
+  const a = Date.parse(c.at);
+  return !Number.isNaN(a) && Date.parse(c.updatedAt) === a;
 }

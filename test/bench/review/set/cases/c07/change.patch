@@ -1,0 +1,45 @@
+diff --git a/src/inventory.ts b/src/inventory.ts
+index 75061d0..f02a10a 100644
+--- a/src/inventory.ts
++++ b/src/inventory.ts
+@@ -23,3 +23,10 @@ export async function release(sku: string, qty: number): Promise<void> {
+   const have = await stockOf(sku);
+   await set(key(sku), String(have + qty));
+ }
++
++// Reserves every line; when it returns, the stock of all of them is taken out.
++export async function reserveAll(lines: { sku: string; qty: number }[]): Promise<void> {
++  lines.forEach(async (line) => {
++    await reserve(line.sku, line.qty);
++  });
++}
+diff --git a/test/inventory.test.ts b/test/inventory.test.ts
+index 858f2a1..5cecae2 100644
+--- a/test/inventory.test.ts
++++ b/test/inventory.test.ts
+@@ -1,6 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+-import { release, reserve, setStock, stockOf } from '../src/inventory.ts';
++import { release, reserve, reserveAll, setStock, stockOf } from '../src/inventory.ts';
++import { sleep } from '../src/retry.ts';
+ import { reset } from '../src/store.ts';
+ 
+ beforeEach(() => reset());
+@@ -26,3 +27,16 @@ test('release puts stock back', async () => {
+   await release('pen', 4);
+   assert.equal(await stockOf('pen'), 5);
+ });
++
++test('reserveAll takes the stock of every line', async () => {
++  await setStock('pen', 5);
++  await setStock('ink', 3);
++  await reserveAll([{ sku: 'pen', qty: 2 }, { sku: 'ink', qty: 1 }]);
++  await sleep(20);
++  assert.equal(await stockOf('pen'), 3);
++  assert.equal(await stockOf('ink'), 2);
++});
++
++test('reserveAll with no lines does nothing', async () => {
++  await reserveAll([]);
++});

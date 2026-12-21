@@ -1,0 +1,32 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index f12afc4..652bda0 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -10,7 +10,7 @@ export type Cart = CartItem[];
+ 
+ // Adding a sku that is already in the cart raises its quantity.
+ export function addItem(cart: Cart, item: CartItem): Cart {
+-  if (item.qty <= 0) throw new RangeError('qty must be more than 0');
++  if (!(Number.isInteger(item.qty) && item.qty > 0)) throw new RangeError('qty must be a whole number above 0');
+   const same = cart.find((i) => i.sku === item.sku);
+   if (same === undefined) return [...cart, { ...item }];
+   return cart.map((i) => (i === same ? { ...i, qty: i.qty + item.qty } : i));
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index dcf2248..2e42f02 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -18,6 +18,14 @@ test('addItem raises the quantity of a sku already in the cart', () => {
+ 
+ test('addItem refuses a quantity of 0 or less', () => {
+   assert.throws(() => addItem([], { sku: 'pen', qty: 0, unitCents: 150 }), RangeError);
++  assert.throws(() => addItem([], { sku: 'pen', qty: -2, unitCents: 150 }), RangeError);
++});
++
++test('addItem is strict about the quantity', () => {
++  for (const qty of [1.5, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
++    assert.throws(() => addItem([], { sku: 'pen', qty, unitCents: 150 }), /whole number above 0/);
++  }
++  assert.deepEqual(addItem([], { sku: 'pen', qty: 1, unitCents: 150 }), [{ sku: 'pen', qty: 1, unitCents: 150 }]);
+ });
+ 
+ test('subtotal and itemCount', () => {

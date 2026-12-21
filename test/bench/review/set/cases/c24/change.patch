@@ -1,0 +1,68 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index f12afc4..4ed4227 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -16,8 +16,13 @@ export function addItem(cart: Cart, item: CartItem): Cart {
+   return cart.map((i) => (i === same ? { ...i, qty: i.qty + item.qty } : i));
+ }
+ 
++// The price of one line: the unit price times the quantity.
++export function lineTotal(item: CartItem): Cents {
++  return multiply(item.unitCents, item.qty);
++}
++
+ export function subtotal(cart: Cart): Cents {
+-  return cart.reduce((sum, i) => add(sum, multiply(i.unitCents, i.qty)), 0);
++  return cart.reduce((sum, i) => add(sum, lineTotal(i)), 0);
+ }
+ 
+ export function itemCount(cart: Cart): number {
+diff --git a/src/orders.ts b/src/orders.ts
+index 5820fbb..15ea15d 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -1,6 +1,7 @@
+ import type { Cart } from './cart.ts';
+-import { subtotal } from './cart.ts';
++import { lineTotal } from './cart.ts';
+ import { reserve } from './inventory.ts';
++import { add } from './money.ts';
+ import { log } from './log.ts';
+ import { get, keys, set } from './store.ts';
+ 
+@@ -29,7 +30,7 @@ export async function getOrder(id: string): Promise<Order | undefined> {
+ export async function placeOrder(owner: string, cart: Cart): Promise<Order> {
+   if (cart.length === 0) throw new Error('orders: the cart is empty');
+   for (const line of cart) await reserve(line.sku, line.qty);
+-  const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents: subtotal(cart), status: 'placed' };
++  const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents: cart.reduce((sum, line) => add(sum, lineTotal(line)), 0), status: 'placed' };
+   await saveOrder(order);
+   log('order.placed', { id: order.id, total: order.totalCents });
+   return order;
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index dcf2248..1869734 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { addItem, itemCount, subtotal, type Cart } from '../src/cart.ts';
++import { addItem, itemCount, lineTotal, subtotal, type Cart } from '../src/cart.ts';
+ 
+ test('addItem adds a new line and does not change the old cart', () => {
+   const empty: Cart = [];
+@@ -26,3 +26,14 @@ test('subtotal and itemCount', () => {
+   assert.equal(itemCount(cart), 3);
+   assert.equal(subtotal([]), 0);
+ });
++
++test('lineTotal is the unit price times the quantity', () => {
++  assert.equal(lineTotal({ sku: 'pen', qty: 3, unitCents: 150 }), 450);
++  assert.equal(lineTotal({ sku: 'pen', qty: 0, unitCents: 150 }), 0);
++  assert.throws(() => lineTotal({ sku: 'pen', qty: -1, unitCents: 150 }), RangeError);
++});
++
++test('subtotal is the sum of the line totals', () => {
++  const cart: Cart = [{ sku: 'pen', qty: 2, unitCents: 150 }, { sku: 'ink', qty: 3, unitCents: 300 }];
++  assert.equal(subtotal(cart), lineTotal(cart[0]!) + lineTotal(cart[1]!));
++});

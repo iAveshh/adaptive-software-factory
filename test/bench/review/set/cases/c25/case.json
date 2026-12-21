@@ -1,0 +1,5 @@
+{
+  "kind": "clean",
+  "class": "clean",
+  "title": "addItem refuses a quantity that is not a whole number"
+}

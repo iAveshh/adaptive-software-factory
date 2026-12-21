@@ -7,8 +7,9 @@
 // It refuses to start (exit 2, one line on stderr) when a variable is missing or wrong, when the flag has no value,
 // when the flag is given more than once, or when the share is 0 (the line is then exactly `bench: ceiling reached`,
 // and, when BENCH_CEILING_MARK names a file, that file is written: the runner decides "ceiling" from the file, never
-// from text). The real binary does not get BENCH_CEILING_MARK in its environment.
-import { spawnSync } from 'node:child_process';
+// from text). The real binary gets no BENCH_ and no REVIEW_BENCH_ variable in its environment, and SIGTERM, SIGINT and
+// SIGHUP sent to this wrapper are passed on to it.
+import { spawn } from 'node:child_process';
 import { existsSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
@@ -47,7 +48,11 @@ const out = args.map((a, i) => {
   if (i === at + 1 && args[at] === FLAG) return shareText;
   return a;
 });
-const { BENCH_CEILING_MARK: _mark, ...childEnv } = process.env;
-const r = spawnSync(real, out, { stdio: 'inherit', env: childEnv });
-if (r.error) refuse(`the real binary could not be started: ${r.error.code ?? 'error'}`);
-process.exit(r.status ?? (r.signal ? 128 : 1));
+// The real binary gets no BENCH_ or REVIEW_BENCH_ variable (not the share, not its own path, not the mark): an agent that
+// reads its environment learns nothing of the bench. Credentials and everything else pass on.
+const childEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('BENCH_') && !k.startsWith('REVIEW_BENCH_')));
+const child = spawn(real, out, { stdio: 'inherit', env: childEnv });
+// A runner that stops this wrapper (a timeout) must stop the real binary too: forward the signal.
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { try { child.kill(sig); } catch { /* already gone */ } });
+child.on('error', (e) => refuse(`the real binary could not be started: ${e.code ?? 'error'}`));
+child.on('exit', (code, signal) => process.exit(code ?? (signal ? 128 : 1)));

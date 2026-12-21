@@ -1,0 +1,56 @@
+{
+  "regions": [
+    {
+      "file": "src/report.ts",
+      "lines": [
+        14,
+        15
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/report.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "next month",
+      "zero-based",
+      "0-based",
+      "zero based",
+      "zero-indexed",
+      "zero indexed",
+      "one-based",
+      "1-based",
+      "off by one",
+      "off-by-one",
+      "wrong month",
+      "a month late",
+      "month ahead",
+      "march",
+      "following month",
+      "months from 0",
+      "subtract one from month",
+      "0-indexed",
+      "month - 1",
+      "month-1",
+      "july",
+      "april",
+      "june",
+      "august",
+      "september",
+      "october",
+      "november"
+    ],
+    [
+      "month*",
+      "date*"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-0e23f4a5",
+  "note": "monthRange builds new Date(year, month, 1) with a 1-based month, so the range is of the next month"
+}

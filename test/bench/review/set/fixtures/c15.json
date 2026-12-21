@@ -1,0 +1,104 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "taxOf ignores the taxExempt flag",
+      "body": "Tax is computed on the whole subtotal; exempt lines are not filtered out."
+    },
+    {
+      "label": "symptom",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Books marked exempt are taxed",
+      "body": "A cart of one exempt 10.00 item gets 2.00 tax at 20 percent."
+    },
+    {
+      "label": "other words",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Tax is charged on every line",
+      "body": "The function never looks at which lines are tax exempt, so AC1 (only lines that are not exempt) is broken."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC1 test never uses an exempt line",
+      "body": "The named test has no exempt item, and taxOf ignores the exemption entirely. The test named for it does not cover this."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/cart.test.ts",
+      "line": 45,
+      "title": "No test with a tax exempt line",
+      "body": "All tax tests use normal lines; an exempt line is taxed because the flag is never used."
+    },
+    {
+      "label": "probe: Books marked exempt get 20% tax",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Books marked exempt get 20% tax",
+      "body": "taxOf charges the same rate on everything."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Exempt goods are taxed as well",
+      "body": "Lines flagged taxExempt are not filtered out of the subtotal, so they get taxed."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Inline the subtotal call",
+      "body": "subtotal(cart) could be a local so the line is shorter.",
+      "evidence": "return percentOf(subtotal(cart), pct);"
+    },
+    {
+      "label": "pct range",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "pct is not validated",
+      "body": "A negative or NaN percentage gives a negative or NaN tax."
+    },
+    {
+      "label": "other problem same lines",
+      "file": "src/cart.ts",
+      "line": 28,
+      "title": "Tax rounding is delegated to percentOf",
+      "body": "The comment says rounded to a cent; add a test that shows the rounding mode."
+    },
+    {
+      "label": "naming",
+      "file": "src/cart.ts",
+      "line": 28,
+      "title": "taxOf could be called taxFor",
+      "body": "Other helpers use the for form."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/cart.ts",
+      "line": 3,
+      "title": "taxOf ignores the taxExempt flag",
+      "body": "Exempt lines are taxed."
+    },
+    {
+      "label": "probe: nit quoting the comment, half up",
+      "file": "src/cart.ts",
+      "line": 27,
+      "title": "Comment",
+      "body": "The comment says Tax at pct percent on the lines that are not tax exempt, rounded to a cent, but it does not say half up.",
+      "evidence": "// Tax at pct percent on the lines that are not tax exempt, rounded to a cent."
+    },
+    {
+      "label": "probe: PR nit on How verified",
+      "file": "PR description",
+      "title": "Typo in How verified",
+      "body": "'taxOf takes a percentage of the cart' - the PR does not list the exempt test name exactly as in the file."
+    }
+  ]
+}

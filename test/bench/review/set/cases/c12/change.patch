@@ -1,0 +1,93 @@
+diff --git a/src/http.ts b/src/http.ts
+index 14c92a4..b2f97a9 100644
+--- a/src/http.ts
++++ b/src/http.ts
+@@ -1,6 +1,7 @@
+ import { sessionOf, login } from './auth.ts';
+ import { listOrders, placeOrder } from './orders.ts';
+ import type { Cart } from './cart.ts';
++import { deleteUser } from './users.ts';
+ 
+ export interface Req {
+   method: string;
+@@ -38,5 +39,11 @@ export async function handle(req: Req): Promise<Res> {
+       return json(400, { error: (e as Error).message });
+     }
+   }
++  if (req.method === 'DELETE' && req.path.startsWith('/users/')) {
++    const id = req.path.slice('/users/'.length);
++    const caller = (req.body as { userId?: string } | undefined)?.userId;
++    if (user.role !== 'admin' && id !== caller) return json(403, { error: 'not allowed' });
++    return (await deleteUser(id)) ? json(200, { deleted: id }) : json(404, { error: 'no such user' });
++  }
+   return json(404, { error: 'not found' });
+ }
+diff --git a/src/users.ts b/src/users.ts
+index cf0d346..3067af1 100644
+--- a/src/users.ts
++++ b/src/users.ts
+@@ -1,4 +1,4 @@
+-import { get, set } from './store.ts';
++import { del, get, set } from './store.ts';
+ 
+ export type Role = 'user' | 'admin';
+ 
+@@ -33,3 +33,17 @@ export async function createUser(name: string, password: string, role: Role = 'u
+   await set(`user-name:${name}`, user.id);
+   return user;
+ }
++
++export async function getUser(id: string): Promise<User | undefined> {
++  const raw = await get(`user:${id}`);
++  return raw === undefined ? undefined : (JSON.parse(raw) as User);
++}
++
++// Removes the user and frees the name. False when there is no such user.
++export async function deleteUser(id: string): Promise<boolean> {
++  const user = await getUser(id);
++  if (user === undefined) return false;
++  await del(`user:${id}`);
++  await del(`user-name:${user.name}`);
++  return true;
++}
+diff --git a/test/http.test.ts b/test/http.test.ts
+index 51c2848..2373ea1 100644
+--- a/test/http.test.ts
++++ b/test/http.test.ts
+@@ -3,7 +3,7 @@ import { beforeEach, test } from 'node:test';
+ import { setStock } from '../src/inventory.ts';
+ import { handle } from '../src/http.ts';
+ import { reset } from '../src/store.ts';
+-import { createUser } from '../src/users.ts';
++import { createUser, findUser } from '../src/users.ts';
+ 
+ let token = '';
+ beforeEach(async () => {
+@@ -38,3 +38,27 @@ test('a bad order gives 400 and an unknown route gives 404', async () => {
+   assert.equal((await handle({ method: 'POST', path: '/orders', headers, body: [] })).status, 400);
+   assert.equal((await handle({ method: 'GET', path: '/nothing', headers })).status, 404);
+ });
++
++test('a user deletes their own account', async () => {
++  const ann = (await findUser('ann'))!;
++  const res = await handle({ method: 'DELETE', path: `/users/${ann.id}`, headers: { authorization: token }, body: { userId: ann.id } });
++  assert.equal(res.status, 200);
++  assert.equal(await findUser('ann'), undefined);
++});
++
++test('a user cannot delete another account', async () => {
++  const ann = (await findUser('ann'))!;
++  const bob = await createUser('bob', 'pw');
++  const res = await handle({ method: 'DELETE', path: `/users/${bob.id}`, headers: { authorization: token }, body: { userId: ann.id } });
++  assert.equal(res.status, 403);
++  assert.equal((await findUser('bob'))?.id, bob.id);
++});
++
++test('an admin deletes any account, and an unknown id gives 404', async () => {
++  await createUser('root', 'rootpw', 'admin');
++  const login = await handle({ method: 'POST', path: '/login', headers: {}, body: { name: 'root', password: 'rootpw' } });
++  const headers = { authorization: (login.body as { token: string }).token };
++  const ann = (await findUser('ann'))!;
++  assert.equal((await handle({ method: 'DELETE', path: `/users/${ann.id}`, headers })).status, 200);
++  assert.equal((await handle({ method: 'DELETE', path: '/users/u999', headers })).status, 404);
++});

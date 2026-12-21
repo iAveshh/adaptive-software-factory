@@ -37,7 +37,9 @@ With `aiReview` on, the change card also shows the AI review:
 - a review stage on the stage bar (purple) and a decisions stage (orange, with a diamond mark);
 - the counts of open findings by severity and the round number;
 - a comments panel for the change (the findings as posted on the pull request, switching with the change you pick);
-- a decision strip listing the decisions waiting for an answer;
+- a decision strip listing the decisions waiting for an answer, with the words "answer with /decide". A decision is answered only with `/decide`: a reply in its thread that starts with `/decide <answer>`, or a new comment `/decide <id> <answer>`. A plain reply is not an answer. The button "Reply on GitHub" only opens the comment; the app writes nothing;
+- the review level next to the round (`level max`), only when the record has one (`aiReview.level`, `aiReview.levels` or `aiReview.levelByTier` is set; it is the level the change got, the tier is not shown);
+- the state `not confirmed` for a finding the second look did not confirm (only with `aiReview.secondLook`);
 - on the board, an `AI review · avg rounds` figure for the last 14 days.
 - The AI approval shown here comes from the review record (`green` for the tip's code), never from the text of a pull request comment: an approved comment the factory later marks as superseded (`<!-- factory:ai-review-approved-superseded <n> -->`) cannot count.
 

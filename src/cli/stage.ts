@@ -10,6 +10,7 @@ import { missingOnDefaultWarnings } from '../client-ci/read.js';
 import { FACTORY_JOB_NAMES, FACTORY_WORKFLOW_FILES } from '../ci/workflow.js';
 import { spawnRunner } from './runner.js';
 import { checkRegistry } from '../third-party/registry.js';
+import { REVIEW_LEVELS } from '../review/level.js';
 import { Blocked, config, csv, parse, parsePr, parseTier, required, UsageError } from './context.js';
 
 /** Problems beyond the schema: a configured high tier needs at least one human reviewer (A4). */
@@ -97,6 +98,14 @@ export function aiReviewProblems(cfg: FactoryConfig): string[] {
   // to its allowance (REVIEWER_HARNESSES), whatever aiReview.e2e allows.
   for (const h of reviewerHarnesses(cfg)) {
     if (!reviewerCanLimitHttp(h)) out.push(`aiReview.enabled: the AI reviewer needs a harness that can hold it to its allowance (${REVIEWER_HARNESSES.join(', ')}); ${h} cannot`);
+  }
+  if (r.depth === 'thorough' && (r.level !== undefined || r.levelByTier !== undefined)) out.push('aiReview.depth: thorough is the old name of level max; remove depth and set aiReview.level: max');
+  const first = cfg.agents[0];
+  if (first?.harness === 'claude-code' && first.auth === 'openrouter-key') {
+    for (const l of REVIEW_LEVELS) {
+      const m = r.levels?.[l]?.model;
+      if (m !== undefined && !m.startsWith('anthropic/')) out.push(`aiReview.levels.${l}.model: claude-code on OpenRouter runs Claude models only: set model to an anthropic/ id`);
+    }
   }
   r.rules.forEach((rule, i) => {
     if (rule.check.trim() === '') out.push(`aiReview.rules[${i}].check: must not be empty`);
@@ -244,6 +253,8 @@ function parseAiReview(x: unknown): void {
   if (typeof x !== 'object' || x === null || Array.isArray(x)) throw new UsageError('--facts.aiReview must be an object');
   const a = x as Record<string, unknown>;
   for (const k of AI_BOOLS) if (typeof a[k] !== 'boolean') throw new UsageError(`--facts.aiReview.${k} must be a boolean`);
+  // Optional (an older caller leaves it out): when given, a boolean.
+  if (a['reviewerOwed'] !== undefined && typeof a['reviewerOwed'] !== 'boolean') throw new UsageError('--facts.aiReview.reviewerOwed must be a boolean');
   if (a['greenAt'] !== undefined && (typeof a['greenAt'] !== 'string' || Number.isNaN(Date.parse(a['greenAt'])))) {
     throw new UsageError('--facts.aiReview.greenAt must be an ISO timestamp string');
   }

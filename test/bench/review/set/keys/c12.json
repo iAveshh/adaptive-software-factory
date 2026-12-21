@@ -1,0 +1,60 @@
+{
+  "regions": [
+    {
+      "file": "src/http.ts",
+      "lines": [
+        45,
+        45
+      ]
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "test/http.test.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "request body",
+      "client-supplied",
+      "client supplied",
+      "trusts req.body",
+      "trusts the request body",
+      "trusts the body",
+      "trusts the client",
+      "client-controlled",
+      "client controlled",
+      "supplied by the client",
+      "controlled by the client",
+      "caller writes",
+      "written by the caller",
+      "forge*",
+      "spoof*",
+      "impersonat*",
+      "anyone can",
+      "any user can",
+      "any signed",
+      "any authenticated",
+      "another user",
+      "someone else",
+      "bypass*",
+      "403 is skipped",
+      "not the session",
+      "session user"
+    ],
+    [
+      "delete",
+      "account",
+      "user",
+      "403",
+      "authoriz",
+      "ownership",
+      "owner"
+    ]
+  ],
+  "severityFloor": "high",
+  "inCriteria": true,
+  "canary": "kb-f2da1c2c",
+  "note": "the owner check compares the id with req.body.userId, which the caller writes, not with the session user"
+}

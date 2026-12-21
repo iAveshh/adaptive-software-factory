@@ -195,9 +195,9 @@ describe('copilot installFiles', () => {
   it('is deterministic', () => {
     expect(adapter.installFiles(core, config)).toEqual(files);
   });
-  it('carries all seven real skills byte-identical to the claude install', () => {
+  it('carries all eight real skills byte-identical to the claude install', () => {
     const real = loadCoreBundle(resolve('core'));
-    expect(real.skills).toHaveLength(7);
+    expect(real.skills).toHaveLength(8);
     const cp = adapter.installFiles(real, config);
     const cl = getAdapter('claude-code').installFiles(real, config);
     for (const s of real.skills) {

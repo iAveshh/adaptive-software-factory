@@ -1,0 +1,5 @@
+{
+  "kind": "bug",
+  "class": "off-by-one",
+  "title": "Free shipping from 50.00"
+}

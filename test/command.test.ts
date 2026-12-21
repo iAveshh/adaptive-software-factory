@@ -41,7 +41,7 @@ describe('factoryComments (M4): subcommands never count as a resume', () => {
   });
 });
 
-const cmd = (o: Partial<CommandComment> = {}): CommandComment => ({ id: 900, login: 'alice', at: '2026-12-17T10:00:00Z', kind: 'revise', text: '', ...o });
+const cmd = (o: Partial<CommandComment> = {}): CommandComment => ({ id: 900, login: 'alice', at: '2026-12-17T10:00:00Z', kind: 'revise', text: '', edited: false, ...o });
 const facts = (o: Partial<RunFacts> = {}): RunFacts => ({ specDrafted: true, planDrafted: false, built: false, verified: false, deployed: false, ...o });
 
 describe('decide (M5, M7, cap)', () => {
@@ -83,7 +83,7 @@ describe('trailers', () => {
   });
 });
 
-const ic = (id: number, login: string, body: string, at: string, more: Partial<IssueComment> = {}): IssueComment => ({ id, login, body, at, ...more });
+const ic = (id: number, login: string, body: string, at: string, more: Partial<IssueComment> = {}): IssueComment => ({ id, login, body, at, updatedAt: at, ...more });
 const perms: Record<string, string> = { alice: 'write', bob: 'admin', tri: 'triage', reader: 'read' };
 const isPerson = async (l: string): Promise<boolean> => ['write', 'maintain', 'admin'].includes(perms[l] ?? '');
 
@@ -97,8 +97,13 @@ describe('newestCommand', () => {
       ic(5, 'evil[bot]', '/factory revise', '2026-12-17T10:04:00Z'),
       ic(6, 'alice', '/factory go', '2026-12-17T10:05:00Z'),
     ];
-    expect(await newestCommand(comments, isPerson)).toEqual({ id: 2, login: 'bob', at: '2026-12-17T10:01:00Z', kind: 'fix', text: '' });
+    expect(await newestCommand(comments, isPerson)).toEqual({ id: 2, login: 'bob', at: '2026-12-17T10:01:00Z', kind: 'fix', text: '', edited: false });
     expect(await newestCommand(comments.slice(2), isPerson)).toBeNull();
+  });
+  it('newestCommand marks an edited command', async () => {
+    const person = async (): Promise<boolean> => true;
+    expect((await newestCommand([ic(1, 'alice', '/factory fix x', '2026-12-17T10:00:00Z')], person))?.edited).toBe(false);
+    expect((await newestCommand([ic(1, 'alice', '/factory fix x', '2026-12-17T10:00:00Z', { updatedAt: '2026-12-17T10:00:01Z' })], person))?.edited).toBe(true);
   });
 });
 
@@ -119,6 +124,28 @@ function client(o: { comments?: IssueComment[]; issueComments?: IssueComment[]; 
 
 describe('pendingCommand (M6)', () => {
   const ctx = { pr: 7, issue: 1, changeId: 'issue-1', log: '' };
+  it('a command whose updated_at is the same instant as its created_at in another spelling is not edited', async () => {
+    const person = async () => true;
+    expect((await newestCommand([ic(1, 'alice', '/factory fix x', '2026-12-17T10:00:00Z', { updatedAt: '2026-12-17T10:00:00.000Z' })], person))?.edited).toBe(false);
+  });
+  it('an edited revise or fix is refused once and claimed; update and an unedited command are not', async () => {
+    for (const kind of ['revise', 'fix'] as const) {
+      const edited = ic(14, 'alice', `/factory ${kind} do it my way`, '2026-12-17T10:00:00Z', { updatedAt: '2026-12-17T10:05:00Z' });
+      const gh = client({ comments: [edited] });
+      const o = { ...ctx, stage: kind === 'revise' ? 'await-spec-approval' as const : 'await-review' as const, facts: facts({ built: kind === 'fix', verified: kind === 'fix' }) };
+      const r = await pendingCommand(gh, o);
+      expect(r, kind).toEqual({ line: 'refused 14' });
+      expect(gh.posted, kind).toEqual([`<!-- factory:command-handled 14 -->\nFactory: the \`/factory ${kind}\` of @alice was not run: the comment was edited after it was written. Write the command again as a new comment.`]);
+      // The bot's comment is now on the pull request: the refusal is not posted twice.
+      const again = client({ comments: [edited, ic(99, 'github-actions[bot]', gh.posted[0]!, '2026-12-17T10:06:00Z')] });
+      expect(await pendingCommand(again, o), kind).toEqual({ line: 'refused 14' });
+      expect(again.posted, kind).toEqual([]);
+    }
+    const noStamp = client({ comments: [{ id: 15, login: 'alice', at: '2026-12-17T10:00:00Z', body: '/factory revise x' }] });
+    expect((await pendingCommand(noStamp, { ...ctx, stage: 'await-spec-approval', facts: facts({}) })).line).toBe('refused 15');
+    const upd = client({ comments: [ic(16, 'alice', '/factory update', '2026-12-17T10:00:00Z', { updatedAt: '2026-12-17T10:05:00Z' })] });
+    expect((await pendingCommand(upd, { ...ctx, stage: 'build', facts: facts({}) })).line).toBe('update 16');
+  });
   it('a revise at the spec wait: feedback with the command text and later comments of people with write access', async () => {
     const gh = client({
       comments: [
@@ -252,6 +279,21 @@ describe('feedbackFile', () => {
     expect(r.text).toContain('(5 older or unchecked comments left out)');
     expect(r.text).not.toContain('remark 4\n');
     expect(r.text.indexOf('remark 5')).toBeLessThan(r.text.indexOf('remark 24'));
+  });
+});
+
+describe('feedbackFile and /dismiss (S8)', () => {
+  it('leaves a /dismiss comment out of the feedback for a redraft, as a /decide answer', async () => {
+    const prComments = [
+      ic(2, 'alice', '/dismiss h1 not a bug', '2026-12-17T09:00:00Z'),
+      ic(3, 'alice', '/decide d1 use v2', '2026-12-17T09:01:00Z'),
+      ic(4, 'alice', 'please add a limit', '2026-12-17T09:02:00Z'),
+    ];
+    const out = await feedbackFile({ cmd: cmd(), doc: 'spec', prComments, issueComments: [], reviewComments: [], reviews: [], isPerson });
+    expect(out.text).toContain('please add a limit');
+    expect(out.text).not.toContain('not a bug');
+    expect(out.text).not.toContain('use v2');
+    expect(out.count).toBe(1);
   });
 });
 

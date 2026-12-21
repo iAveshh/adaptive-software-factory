@@ -1,0 +1,60 @@
+diff --git a/src/inventory.ts b/src/inventory.ts
+index 75061d0..5181d58 100644
+--- a/src/inventory.ts
++++ b/src/inventory.ts
+@@ -1,4 +1,4 @@
+-import { get, set } from './store.ts';
++import { get, keys, set } from './store.ts';
+ 
+ const key = (sku: string): string => `stock:${sku}`;
+ 
+@@ -23,3 +23,13 @@ export async function release(sku: string, qty: number): Promise<void> {
+   const have = await stockOf(sku);
+   await set(key(sku), String(have + qty));
+ }
++
++// The skus with this much stock or less, in sku order.
++export async function listLowStock(threshold: number): Promise<string[]> {
++  const low: string[] = [];
++  for (const k of await keys(key(''))) {
++    const sku = k.slice(key('').length);
++    if ((await stockOf(sku)) <= threshold) low.push(sku);
++  }
++  return low;
++}
+diff --git a/test/inventory.test.ts b/test/inventory.test.ts
+index 858f2a1..c23b3c9 100644
+--- a/test/inventory.test.ts
++++ b/test/inventory.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+-import { release, reserve, setStock, stockOf } from '../src/inventory.ts';
++import { listLowStock, release, reserve, setStock, stockOf } from '../src/inventory.ts';
+ import { reset } from '../src/store.ts';
+ 
+ beforeEach(() => reset());
+@@ -26,3 +26,23 @@ test('release puts stock back', async () => {
+   await release('pen', 4);
+   assert.equal(await stockOf('pen'), 5);
+ });
++
++test('listLowStock picks the low skus', async () => {
++  await setStock('pen', 5);
++  await setStock('ink', 4);
++  await setStock('gum', 6);
++  await setStock('cap', 0);
++  assert.deepEqual(await listLowStock(5), ['cap', 'ink', 'pen']);
++});
++
++test('listLowStock is empty when every sku has more', async () => {
++  await setStock('pen', 5);
++  assert.deepEqual(await listLowStock(4), []);
++  assert.deepEqual(await listLowStock(0), []);
++});
++
++test('listLowStock lists a sku with no stock left for a threshold of 0', async () => {
++  await setStock('pen', 0);
++  await setStock('ink', 1);
++  assert.deepEqual(await listLowStock(0), ['pen']);
++});
