@@ -1,6 +1,6 @@
 # A front door for the factory: four commands and an assistant. Design (2026-12-21)
 
-Status: **draft, waits for the owner's approval.** The owner chose "Commands plus an AI assistant" on 2026-12-21 (the options and reasons: https://claude.ai/artifact/2kYjU7pgrLhFUfSAEqX5pE). Nothing here is built. Points marked **Call** were decided by the planner and can be changed. "Seen" means run for this design on `main` at `25fe3a9`.
+Status: **approved by the owner on 2026-12-21 (decision card), all five batches, the assistant included.** The owner chose "Commands plus an AI assistant" on 2026-12-21 (the options and reasons: https://claude.ai/artifact/2kYjU7pgrLhFUfSAEqX5pE). Nothing here is built. Points marked **Call** were decided by the planner and can be changed. "Seen" means run for this design on `main` at `25fe3a9`.
 
 ## 1. Intent
 
@@ -205,5 +205,5 @@ The exact wording of messages, the names of internal modules, the YAML editing m
 
 ## 10. For the owner
 
-1. Approve this design.
+1. Approve this design. **Approved 2026-12-21.**
 2. Before batch 2: may the factory repository publish releases? It is public and its package says `UNLICENSED`, so anyone could download a release, as they can the code today, but nobody else has the right to use it. A client would need written permission or a licence.

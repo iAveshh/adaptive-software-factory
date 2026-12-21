@@ -242,11 +242,11 @@ The owner asked how the factory handles client apps that depend on outside servi
 
 Open: the twenty-five owner decisions at the end of the general design (they absorb PR 10's eleven). Decision 14 makes the sandbox stage wait for the network-limits work; decision 16 is Q3's open question. Owner asked on 2026-12-20 when the build starts: proposed first build E0, E1, E1b and C1 (no cloud account needed), waiting on the owner's yes.
 
-## Next: the front door (design of 2026-12-21, waits for the owner's approval)
+## Next: the front door (design approved 2026-12-21)
 
-Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the factory's parts from the teams that use it. The owner chose this shape on 2026-12-21. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`. Not built; an implementation plan follows the approval.
+Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the factory's parts from the teams that use it. The owner chose this shape on 2026-12-21. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`. Not built; the implementation plan for batch 1 comes next.
 
-- [ ] Owner: approve the design
+- [x] Owner: approve the design (2026-12-21)
 - [ ] Owner, before batch 2: may this repository publish releases?
 - [ ] Batch 1, foundation: CI model read at run time, advisor model applied, a package that carries everything, an install that remembers its answers
 - [ ] Batch 2: releases and `factory check`

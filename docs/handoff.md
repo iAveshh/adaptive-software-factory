@@ -125,11 +125,11 @@ Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged
 4. **A Copilot licence,** needed for every Copilot test (`acceptance/phase1b.md`).
 5. **Batch B, still to do (2026-12-20):** your private repository `factory-bench` and a low-limit key (Tasks 9 and 10); the `clientCi` rows C1 to C14 (no "Approve workflows" click turned out to be needed for the `ci` rows: job-token runs expire with no check run); merge of PR 8 and PR 9 before Phases 3 and 4. Copilot parts of batch B wait until Claude works.
 
-6. **The front door design (2026-12-21):** approve `docs/superpowers/specs/2026-12-21-front-door-design.md`, and say before its batch 2 whether this repository may publish releases. See "Front door" below.
+6. **The front door design (2026-12-21):** the design `docs/superpowers/specs/2026-12-21-front-door-design.md` is approved (2026-12-21). Still open, before its batch 2: may this repository publish releases? See "Front door" below.
 
 ### Front door: hide the factory's complexity (2026-12-21, design only)
 
-The owner wants the factory easy to adopt, with its complexity hidden, and chose "commands plus an AI assistant": `factory setup`, `check`, `settings`, `update`, and an assistant on top that can prepare pull requests but never approves, merges or changes GitHub settings. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`, reviewed twice by Opus. Nothing is built, and nothing may be built before the owner approves it. It starts after the portability work and the `.github` install fixes, because all three change `src/install/install.ts`. Two faults found on the way, not fixed: a re-install without `--pins` turns pinned actions back into tags (it warns), and a changed `advisor.model` is not applied by a re-install (no warning).
+The owner wants the factory easy to adopt, with its complexity hidden, and chose "commands plus an AI assistant": `factory setup`, `check`, `settings`, `update`, and an assistant on top that can prepare pull requests but never approves, merges or changes GitHub settings. Design: `docs/superpowers/specs/2026-12-21-front-door-design.md`, reviewed twice by Opus. The owner approved it on 2026-12-21; nothing is built yet. It starts after the portability work and the `.github` install fixes, because all three change `src/install/install.ts`. Two faults found on the way, not fixed: a re-install without `--pins` turns pinned actions back into tags (it warns), and a changed `advisor.model` is not applied by a re-install (no warning).
 
 ### When everything works: update the docs
 
@@ -221,7 +221,7 @@ Outside services (2026-12-20): a draft design answers how the agents can build a
 3. Decide which proposed quality items (Q1 to Q5) to design.
 4. The "before a first client" list, when a client is in sight.
 5. Design Phase 2 as its own project.
-6. The front door, once approved (see "Front door").
+6. The front door, approved 2026-12-21 (see "Front door").
 7. When everything above works: update the factory docs (see "When everything works: update the docs").
 
 ## 7. Decisions already made
