@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { classifyRisk, raiseOnly } from '../risk/tier.js';
 import { humanReviewerRequired, nextStage, requiredGates, type Approval, type RunFacts } from '../gates/gates.js';
@@ -99,6 +99,30 @@ export function clientCiSecretWarnings(cfg: FactoryConfig, read: (workflow: stri
   return out;
 }
 
+/**
+ * Warnings (never errors) when `ci.enabled`: a workflow of the client's (not the factory's own) that can post check runs
+ * or commit statuses (`checks: write`, `statuses: write`, `write-all`) or sets no `permissions:` at all (the repository
+ * default may be write). Agent-written code runs in the client's CI once a person approves it, so it could post a
+ * report under a required name. `workflows` are the files under .github/workflows with their text.
+ */
+export function ciWorkflowPermissionWarnings(cfg: FactoryConfig, workflows: readonly { name: string; text: string }[]): string[] {
+  if (!cfg.ci.enabled) return [];
+  const out: string[] = [];
+  const fix = 'give the workflow `permissions: contents: read`; agent-written code that runs there could post a report under a required check name';
+  for (const { name, text } of workflows) {
+    if (FACTORY_WORKFLOW_FILES.includes(name)) continue;
+    const has = (re: RegExp): boolean => re.test(text);
+    const found = [
+      has(/^[^#\n]*\bchecks\s*:\s*write\b/m) ? 'checks: write' : null,
+      has(/^[^#\n]*\bstatuses\s*:\s*write\b/m) ? 'statuses: write' : null,
+      has(/^[^#\n]*\bpermissions\s*:\s*write-all\b/m) ? 'write-all' : null,
+    ].filter((x): x is string => x !== null);
+    if (found.length > 0) out.push(`ci.enabled: ${name} grants ${found.join(', ')}; ${fix}.`);
+    else if (!has(/^[^#\n]*\bpermissions\s*:/m)) out.push(`ci.enabled: ${name} has no \`permissions:\` key, so it gets the repository default (possibly write); ${fix}.`);
+  }
+  return out;
+}
+
 /** aiReview checks beyond the schema (only when the reviewer is enabled). */
 export function aiReviewProblems(cfg: FactoryConfig): string[] {
   const r = cfg.aiReview;
@@ -154,6 +178,18 @@ function readWorkflowFile(name: string): string | null {
   }
 }
 
+/** Every .yml/.yaml file under .github/workflows of the checked-out repository (none when the folder is missing). */
+function readWorkflowFiles(): { name: string; text: string }[] {
+  try {
+    return readdirSync(join('.github', 'workflows')).filter((n) => /\.ya?ml$/.test(n)).sort().flatMap((name) => {
+      const text = readWorkflowFile(name);
+      return text === null ? [] : [{ name, text }];
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function validateConfig(argv: string[]): Promise<number> {
   const v = parse(argv, { reviewers: { type: 'boolean' }, 'deploy-approval': { type: 'boolean' }, 'baseline-tests': { type: 'boolean' }, 'ci-wait-minutes': { type: 'boolean' }, remote: { type: 'boolean' }, repo: { type: 'string' }, 'pack-hash': { type: 'string' } });
   // --pack-hash <dir>: the folder hash a person writes into environments.packs.<id>; needs no config.
@@ -166,6 +202,7 @@ export async function validateConfig(argv: string[]): Promise<number> {
   if (problems.length > 0) throw new Blocked('invalid config', problems);
   // clientCi: a named workflow file that holds secrets (warning only; the file is read from the checked-out default branch).
   for (const w of clientCiSecretWarnings(cfg, readWorkflowFile)) process.stderr.write(`warning: ${w}\n`);
+  for (const w of ciWorkflowPermissionWarnings(cfg, readWorkflowFiles())) process.stderr.write(`warning: ${w}\n`);
   // --remote [--repo o/r]: the repository settings the factory relies on, read with the caller's gh (warnings only).
   if (v['remote'] === true) {
     const branch = cfg.codeHost.defaultBranch;

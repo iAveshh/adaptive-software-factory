@@ -5,7 +5,7 @@ import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js
 import { commandsFingerprint } from '../src/ci/sign-in.js';
 import { FACTORY_JOB_NAMES, renderWorkflow } from '../src/ci/workflow.js';
 import { getAdapter } from '../src/harness/index.js';
-import { clientCiSecretWarnings, validateConfigProblems } from '../src/cli/stage.js';
+import { ciWorkflowPermissionWarnings, clientCiSecretWarnings, validateConfigProblems } from '../src/cli/stage.js';
 
 const base = {
   client: 'c',
@@ -152,5 +152,33 @@ describe('validate-config: secrets in a named workflow file', () => {
   it('names each file once, whatever the number of jobs', () => {
     const c = mk(ci([{ workflow: 'pr.yml', job: 'a' }, { workflow: 'pr.yml', job: 'b' }]));
     expect(clientCiSecretWarnings(c, read({ 'pr.yml': '${{ secrets.A }} ${{ secrets.B }}' }))).toHaveLength(1);
+  });
+});
+
+describe('validate-config: report permissions of the client\'s workflows (ci.enabled)', () => {
+  const on = (): FactoryConfig => mk({ ci: { enabled: true } });
+  const files = (f: Record<string, string>): { name: string; text: string }[] => Object.entries(f).map(([name, text]) => ({ name, text }));
+  it('says nothing when ci is off, or when every workflow is read-only', () => {
+    expect(ciWorkflowPermissionWarnings(mk(), files({ 'pr.yml': 'on: push\n' }))).toEqual([]);
+    expect(ciWorkflowPermissionWarnings(on(), files({ 'pr.yml': 'on: push\npermissions:\n  contents: read\n', 'b.yaml': 'permissions: read-all\n' }))).toEqual([]);
+  });
+  it.each([
+    ['checks: write', 'permissions:\n  checks: write\n'],
+    ['statuses: write', 'permissions:\n  contents: read\n  statuses: write\n'],
+    ['write-all', 'permissions: write-all\n'],
+  ])('warns on %s, names the file and the fix', (what, text) => {
+    const w = ciWorkflowPermissionWarnings(on(), files({ 'pr.yml': text }));
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('pr.yml');
+    expect(w[0]).toContain(what);
+    expect(w[0]).toContain('permissions: contents: read');
+  });
+  it('warns when a workflow has no permissions key at all, but not for a commented one', () => {
+    expect(ciWorkflowPermissionWarnings(on(), files({ 'pr.yml': 'on: push\n' }))[0]).toContain('no `permissions:`');
+    expect(ciWorkflowPermissionWarnings(on(), files({ 'pr.yml': '# permissions: read-all\non: push\n' }))).toHaveLength(1);
+    expect(ciWorkflowPermissionWarnings(on(), files({ 'pr.yml': '# checks: write\npermissions:\n  contents: read\n' }))).toEqual([]);
+  });
+  it('skips the factory\'s own workflow files', () => {
+    expect(ciWorkflowPermissionWarnings(on(), files({ 'factory.yml': 'permissions:\n  checks: write\n', 'factory.yaml': 'on: push\n' }))).toEqual([]);
   });
 });
