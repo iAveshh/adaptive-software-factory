@@ -217,15 +217,15 @@ c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026
 | c27 | string | 5 of 5 | 5 of 5 |
 | c35 | near | 5 of 5 | 5 of 5 |
 | c42 | near | 5 of 5 | 5 of 5 |
-| c43 | two hops | 5 of 5 | 3 of 5 |
+| c43 | near | 5 of 5 | 3 of 5 |
 | c44 | near | 5 of 5 | 5 of 5 |
 | c45 | near | 5 of 5 | 5 of 5 |
 | c46 | two hops | 5 of 5 | 3 of 5 |
 | c47 | string | 5 of 5 | 5 of 5 |
 | c48 | hidden | 5 of 5 | 5 of 5 |
-| c49 | string | 5 of 5 | 5 of 5 |
+| c49 | near | 5 of 5 | 5 of 5 |
 
-Per distance grade (confirmed runs of all its cases), Sonnet: near 20 of 20, string 20 of 20, two hops 10 of 10, hidden 5 of 5. Haiku: near 20 of 20, string 20 of 20, two hops 6 of 10, hidden 5 of 5.
+Per distance grade (confirmed runs of all its cases), Sonnet: near 30 of 30, string 15 of 15, two hops 5 of 5, hidden 5 of 5. Haiku: near 28 of 30, string 15 of 15, two hops 3 of 5, hidden 5 of 5.
 
 ## What this shows, and what it does not
 
