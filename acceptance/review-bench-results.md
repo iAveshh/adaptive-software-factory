@@ -106,13 +106,65 @@ Reading:
 
 Next, not done:
 
-- Run the hard tier at level `low` and with a smaller model.
+- Run the hard tier at level `low` and with a smaller model: done 2026-12-21 (see the next section).
 - Make the matcher read the evidence's file and line and accept a finding without a line when the file matches, so the pre-filter is useful again.
 - Cases with no single obvious defect (two interacting changes, longer diffs, bugs needing a run of the app) for a third tier.
 
 The free stub pass of the hard tier (fake reviewer, no model) ended `Complete: 16 trials of 16 cases` on 2026-12-21; its numbers are no result. It was a local stub run without the separate account (same-user mode), seen by the builder agent on 2026-12-21.
 
 Opus proof 2026-12-21: all 12 hard bugs shown real (proof fails with the bug, passes after fix.patch, own tests pass with the bug in), all 4 clean traps found clean; old 25 cases byte-identical.
+
+## Hard tier at level low with a smaller model
+
+- Date: 2026-12-21, run by hand on GitHub Actions (workflow_dispatch on main d56ec9d, run 50844432106).
+- Credential: API key. Model `claude-haiku-5-5`, level `low`, second look off. Set version 4 (files 97fe29cfc426). Cases hard, 3 repeats, ceiling 48 USD.
+- Result: Complete, 48 trials of 16 cases, 0 runs left out. Cost 0.40 USD. Median per run: 0.0084 USD, 17 turns, 27.9 s.
+- Files (cloud session, not in the repository): `/mnt/project-files/ai-reviewer-bench/hard-2026-12-21-api-key-haiku-low/` (`summary.md`, `summary-confirmed.md`, `judge-notes.md`, `verdicts.json`, `ISOLATION.txt`). The Sonnet pass is in `hard-2026-12-21-api-key-sonnet/`.
+
+Judge: one Claude Opus agent (not the model under test), same rules as the Sonnet pass. 72 findings judged: 42 bug, 26 other-real, 4 not.
+
+Key lines:
+
+```
+found per repeat, by words: 9 of 12, 10 of 12, 8 of 12
+found per repeat, confirmed: 12 of 12, 12 of 12, 10 of 12; at or above the severity floor: 12 of 12, 12 of 12, 10 of 12
+confirmed found every time: 10 of 12 cases; at least once: 12
+false alarms on 12 clean runs: 0 high, 0 medium, 0 low (the reviewer filed no finding at all on the clean runs)
+```
+
+By case (of 3 repeats):
+
+| case | class | Haiku by words | Haiku confirmed | Sonnet confirmed |
+| --- | --- | --- | --- | --- |
+| c26 | logic | 2 of 3 | 2 of 3 | 3 of 3 |
+| c27 | security | 0 of 3 | 2 of 3 | 3 of 3 |
+| c28 | logic | 3 of 3 | 3 of 3 | 3 of 3 |
+| c29 | async | 3 of 3 | 3 of 3 | 3 of 3 |
+| c30 | error-handling | 3 of 3 | 3 of 3 | 3 of 3 |
+| c31 | security | 3 of 3 | 3 of 3 | 3 of 3 |
+| c32 | security | 1 of 3 | 3 of 3 | 3 of 3 |
+| c33 | test-gap | 3 of 3 | 3 of 3 | 3 of 3 |
+| c34 | missing-check | 1 of 3 | 3 of 3 | 3 of 3 |
+| c35 | error-handling | 3 of 3 | 3 of 3 | 3 of 3 |
+| c36 | api-misuse | 3 of 3 | 3 of 3 | 3 of 3 |
+| c37 | security | 2 of 3 | 3 of 3 | 3 of 3 |
+
+Clean cases c38 to c41: no finding in any run.
+
+Reading:
+
+- The hard tier separates the two settings only a little: 34 of 36 runs against 36 of 36.
+- Both misses (c26 trial 3, c27 trial 3) are the outside-the-diff cases, where the broken code is in a file the change does not touch.
+- With 3 repeats, a gap of 2 runs is weak evidence.
+- Haiku filed more findings per run than Sonnet but no invented defect. The 4 "not" are c26 findings about names stored before the change, a risk the spec accepts (a doubtful call; it changes no figure).
+
+Limits:
+
+- One Opus judge run, not a person.
+- The trial files do not store which model answered (only the configured name) nor token counts. Follow-up: store the run's `modelUsage`.
+- Level only selects the model today (no effort setting per level), so "level low" here means the smaller model.
+
+Next, not done: more outside-the-diff cases and more repeats before calling it a real separation; the matcher improvements listed above; a third tier.
 
 ## What this shows, and what it does not
 
@@ -138,4 +190,4 @@ Opus proof 2026-12-21: all 12 hard bugs shown real (proof fails with the bug, pa
 
 ## Next
 
-The hard tier at level `low` and with a smaller model; a matcher that reads the evidence's file and line; a third tier (no single obvious defect); a pass for each level and with second look on; a full pass with the licence. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).
+A matcher that reads the evidence's file and line; a third tier (no single obvious defect); a pass for each level and with second look on; a full pass with the licence. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).
