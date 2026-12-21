@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve, sep } from 'node:path';
+import { closeSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, isAbsolute, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { holdsSecret, HTTP_METHODS, httpRequest, parseHeader, ReviewHttpRefused, reviewOrigin, reviewUrl, runScreenshot, screenshotPath, type FetchLike, type HttpMethod, type SpawnLike } from '../review/http.js';
@@ -8,8 +8,9 @@ import { depthOf, levelModel, levelsInUse, reviewLevel, secondLookLevel, type Re
 import { ciReviewerHarness, modelId, type FactoryConfig } from '../config/schema.js';
 import { countsText, integrityCounts, parseCounts, testIntegrity } from '../evidence/test-integrity.js';
 import { readPatch } from './pr-body.js';
-import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
-import { forwardedEnv, minimalEnv } from './run-tests.js';
+import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp, type OtherAccount } from '../review/e2e.js';
+import { openOutput } from '../review/outputs.js';
+import { forwardedEnv, homeFor, minimalEnv, proxyEnv, runAsFrom } from './run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
@@ -799,6 +800,18 @@ function e2eConfig(): NonNullable<ReturnType<typeof config>['aiReview']['e2e']> 
   return cfg.aiReview.e2e;
 }
 
+/** `--as`, `--proxy`, `--tree` and `--out` of `review e2e`: all four or none, and none with `stop`. */
+function otherAccount(v: Record<string, unknown>, sub: 'start' | 'stop' | 'command'): OtherAccount | undefined {
+  const given = ['as', 'proxy', 'tree', 'out'].filter((k) => v[k] !== undefined).length;
+  if (given === 0) return undefined;
+  if (sub === 'stop') throw new UsageError('review e2e stop takes no --as, --proxy, --tree or --out');
+  const tree = v['tree'];
+  const out = v['out'];
+  if (given !== 4 || typeof tree !== 'string' || typeof out !== 'string') throw new UsageError('--as, --proxy, --tree and --out go together');
+  if (!isAbsolute(tree) || !isAbsolute(out)) throw new UsageError('--tree and --out must be absolute paths');
+  return { as: runAsFrom(v)!, tree, out };
+}
+
 /**
  * `factory review e2e start|stop|command`: the trusted step's app runner. Reads ./factory.yaml only.
  * - `start`: starts `aiReview.e2e.start` in its own process group with the run-tests minimal environment and waits for
@@ -810,11 +823,17 @@ function e2eConfig(): NonNullable<ReturnType<typeof config>['aiReview']['e2e']> 
  * - `stop`: kills the app's process group (pid from app.pid).
  * - `command`: runs `aiReview.e2e.command` (minimal environment) and writes its scrubbed output and exit code to
  *   factory-work/e2e/command.txt; a failing command is data, not an error (exit 0).
+ *
+ * `start` and `command` with `--as <account> --proxy <url> --tree <abs> --out <abs>` (network limits; all four or none):
+ * the app or command runs as that account in `--tree` (passed on, never opened here), app.log and command.txt are
+ * opened in `--out` by openOutput, and nothing is written under factory-work/ (no app.pid, no start-findings copy).
+ * factory.yaml is still the one of the current folder.
  */
 export async function reviewE2e(argv: string[]): Promise<number> {
-  const { positionals } = parseAppArgs(argv, {});
+  const { values, positionals } = parseAppArgs(argv, { as: { type: 'string' }, proxy: { type: 'string' }, tree: { type: 'string' }, out: { type: 'string' } });
   const sub = positionals[0];
-  if (positionals.length !== 1 || (sub !== 'start' && sub !== 'stop' && sub !== 'command')) throw new UsageError('usage: factory review e2e start|stop|command');
+  if (positionals.length !== 1 || (sub !== 'start' && sub !== 'stop' && sub !== 'command')) throw new UsageError('usage: factory review e2e start|command [--as <account> --proxy <url> --tree <dir> --out <dir>] | stop');
+  const other = otherAccount(values, sub);
   const cwd = process.cwd();
   if (sub === 'stop') {
     const pidFile = resolve(APP_PID);
@@ -830,29 +849,41 @@ export async function reviewE2e(argv: string[]): Promise<number> {
   }
   const e2e = e2eConfig();
   const secrets = secretValuesFrom();
-  mkdirSync(resolve(E2E_DIR), { recursive: true });
+  if (other === undefined) mkdirSync(resolve(E2E_DIR), { recursive: true });
   if (sub === 'command') {
     if (e2e.command === undefined) throw new UsageError('aiReview.e2e.command is not configured');
-    const r = await runCheck(e2e.command, cwd, { ...minimalEnv(resolve(E2E_DIR, 'home'), process.env), ...forwardedEnv(process.env) });
-    writeFileSync(resolve(COMMAND_OUT), scrubSecrets(`$ ${e2e.command}\n${r.output}\n[exit ${r.exitCode}]\n`, secrets));
+    const home = other === undefined ? resolve(E2E_DIR, 'home') : homeFor(other.as, 'factory-app-').home;
+    const env = { ...minimalEnv(home, process.env), ...(other?.as.proxy === undefined ? {} : proxyEnv(other.as.proxy)), ...forwardedEnv(process.env) };
+    // Opened before the command runs: a folder or file that cannot be trusted stops it first.
+    const fd = other === undefined ? undefined : openOutput(other.out, 'command.txt');
+    const r = await runCheck(e2e.command, cwd, env, undefined, other);
+    const text = scrubSecrets(`$ ${e2e.command}\n${r.output}\n[exit ${r.exitCode}]\n`, secrets);
+    if (fd === undefined) writeFileSync(resolve(COMMAND_OUT), text);
+    else {
+      writeFileSync(fd, text);
+      closeSync(fd);
+    }
     appendReviewLog({ kind: 'command', exit: r.exitCode });
     process.stdout.write(`e2e command exited ${r.exitCode}\n`);
     return 0;
   }
   if (e2e.start === undefined || e2e.ready === undefined) throw new UsageError('aiReview.e2e.start and aiReview.e2e.ready must be configured');
   refused(() => assertLocalReady(e2e.ready!));
-  rmSync(resolve(START_FINDINGS), { force: true });
-  const r = await startApp({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd, env: process.env });
+  if (other === undefined) rmSync(resolve(START_FINDINGS), { force: true });
+  const r = await startApp({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd, env: process.env, ...(other === undefined ? {} : { other }) });
   if (r.ok) {
-    writeFileSync(resolve(APP_PID), `${r.pid}\n`);
-    process.stdout.write(`app ready (pid ${r.pid}; log ${APP_LOG})\n`);
+    // As another account the trusted step stops the app by account, so no pid file.
+    if (other === undefined) writeFileSync(resolve(APP_PID), `${r.pid}\n`);
+    process.stdout.write(`app ready (pid ${r.pid}${other === undefined ? `; log ${APP_LOG}` : ''})\n`);
     return 0;
   }
   const marker = blockedMarker();
-  if (r.portInUse === true && marker !== '') writeFileSync(marker, 'port in use\n');
-  mkdirSync(resolve('factory-work/review'), { recursive: true });
-  writeFileSync(resolve(START_FINDINGS), JSON.stringify([r.finding], null, 2));
-  process.stdout.write(`the app did not start (finding in ${START_FINDINGS})\n`);
+  if (r.portInUse === true && marker !== '') writeFileSync(marker, 'port in use\n', other === undefined ? {} : { flag: 'wx' });
+  if (other === undefined) {
+    mkdirSync(resolve('factory-work/review'), { recursive: true });
+    writeFileSync(resolve(START_FINDINGS), JSON.stringify([r.finding], null, 2));
+  }
+  process.stdout.write(other === undefined ? `the app did not start (finding in ${START_FINDINGS})\n` : 'the app did not start\n');
   process.stdout.write(`start-finding=${JSON.stringify([r.finding])}\napp-started=no\n`);
   return 0;
 }
