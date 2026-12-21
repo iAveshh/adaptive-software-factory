@@ -34,6 +34,7 @@ import { flagJsonText, ISOLATION_FILE, isolationText, openForAgent, probePaths, 
 import { keepResult, neutralRoot, refuseOutInTemp, removeTrustedHome, runCase, type Cell } from './run-case.js';
 import { loadSet, SET_DIR } from './set.js';
 import { writeToConfirm } from './confirm.js';
+import { writeOut } from './out.js';
 
 usePipelineBundle();
 
@@ -143,7 +144,7 @@ describe('review bench pass', () => {
     const writeTrial = (cell: Cell, t: ReviewTrialJson): void => {
       const cellDir = join(out, cell.name);
       mkdirSync(cellDir, { recursive: true });
-      writeFileSync(join(cellDir, `${t.case}-${t.trial}.json`), flag0(trialFileText(t)));
+      writeOut(join(cellDir, `${t.case}-${t.trial}.json`), flag0(trialFileText(t)));
     };
     if (agent.kind === 'real') agent.bin = checkRealClaude(agent.bin, iso.account); // (L4)
     if (iso.account !== null) openForAgent(agentDir);
@@ -204,13 +205,13 @@ describe('review bench pass', () => {
       const cellDir = join(out, cell.name);
       mkdirSync(cellDir, { recursive: true });
       if (!incremental) for (const t of done) writeTrial(cell, t);
-      writeFileSync(join(cellDir, 'summary.json'), flag(`${JSON.stringify(summaries[i], null, 2)}\n`));
-      writeFileSync(join(cellDir, 'pass.json'), `${JSON.stringify({ incomplete: pass.incomplete, stoppedBy: pass.stoppedBy, spentUsd: pass.spentUsd, notRun: pass.notRun }, null, 2)}\n`);
+      writeOut(join(cellDir, 'summary.json'), flag(`${JSON.stringify(summaries[i], null, 2)}\n`));
+      writeOut(join(cellDir, 'pass.json'), `${JSON.stringify({ incomplete: pass.incomplete, stoppedBy: pass.stoppedBy, spentUsd: pass.spentUsd, notRun: pass.notRun }, null, 2)}\n`);
     }
-    writeFileSync(join(out, 'summary.md'), `${isolationNote === null ? '' : `${isolationNote}\n\n`}${summaryMarkdown(summaries, nearMisses(allTrials))}`);
+    writeOut(join(out, 'summary.md'), `${isolationNote === null ? '' : `${isolationNote}\n\n`}${summaryMarkdown(summaries, nearMisses(allTrials))}`);
     // The candidates a judge confirms (confirm.ts): keywords are only a pre-filter, the owner's figures are the confirmed ones.
     writeToConfirm(out, allTrials, Object.fromEntries(set.cases.flatMap((x) => (x.key ? [[x.id, x.key] as const] : []))));
-    writeFileSync(join(out, ISOLATION_FILE), isolationText({ account: iso.account, probe: iso.probe }));
+    writeOut(join(out, ISOLATION_FILE), isolationText({ account: iso.account, probe: iso.probe }));
     process.stderr.write(isolationText({ account: iso.account, probe: iso.probe }));
     // An incomplete pass is a failed run of the runner: its numbers are no result.
     expect(anyIncomplete, 'INCOMPLETE: a pass was stopped, a trial did not finish, or a finding held an answer key').toBe(false);

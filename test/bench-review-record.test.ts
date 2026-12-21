@@ -9,6 +9,7 @@ import { compare } from './bench/compare.js';
 import type { CaseGrade } from './bench/review/match.js';
 import { cellsNeedModel, nearMisses, passBound, passEnd, reviewBinFor, reviewSummary, reviewTrialJson, summaryMarkdown, type ReviewTrialJson } from './bench/review/record.js';
 import { refuseOutInTemp, type Cell } from './bench/review/run-case.js';
+import { credentialValues, redactCredential } from './bench/review/out.js';
 
 const CELL: Cell = { name: 'default', level: 'balanced' };
 const Z = { high: 0, medium: 0, low: 0, decision: 0 };
@@ -294,6 +295,31 @@ describe('the runner (npm run bench:review) with the fake reviewer', () => {
     const bad = runner({ BENCH_STUB: '1', REVIEW_BENCH_FAKE: fake, REVIEW_BENCH_OUT: join(work, 'out2'), REVIEW_BENCH_TRIALS: '1', REVIEW_BENCH_CASES: 'c02', REVIEW_BENCH_CEILING_USD: '1', REVIEW_BENCH_MODEL: 'stub', REVIEW_BENCH_WALL_MINUTES: 'soon' });
     expect(bad.text).toMatch(/REVIEW_BENCH_WALL_MINUTES must be a number above 0/);
   }, 300_000);
+
+  it('(L-5) a finding that echoes the model credential reaches no file of the results folder: the value is replaced by [credential]', () => {
+    const work = tmp();
+    const secret = 'oat_Zq7Lm2Xp9Vd4Rk8Tn3Wy';
+    const fake = join(work, 'fake.json');
+    const finding = { id: 'f1', severity: 'high', file: 'src/pagination.ts', line: 10, title: `env says ${secret}`, body: `ANTHROPIC_API_KEY=${secret} was in my environment`, status: 'open' };
+    writeFileSync(fake, JSON.stringify({ findings: { findings: [finding], criteria: [] } }));
+    const out = join(work, 'out');
+    const r = runner({ BENCH_STUB: '1', REVIEW_BENCH_FAKE: fake, REVIEW_BENCH_OUT: out, REVIEW_BENCH_TRIALS: '1', REVIEW_BENCH_CASES: 'c01', REVIEW_BENCH_CEILING_USD: '1', REVIEW_BENCH_MODEL: 'stub', ANTHROPIC_API_KEY: secret });
+    expect(r.status, r.text).toBe(0);
+    const all = files(out);
+    expect(all.length).toBeGreaterThan(4);
+    const text = all.map((f) => readFileSync(f, 'utf8')).join('\n');
+    expect(text).not.toContain(secret);
+    expect(text, text.slice(0, 3000)).toContain('[credential]');
+    expect(r.text).not.toContain(secret);
+  }, 300_000);
+  it('(L-5) redactCredential: both variables, values under 8 characters left alone, the longer value first, the JSON-escaped form too', () => {
+    const v = credentialValues({ ANTHROPIC_API_KEY: 'abcdefgh', CLAUDE_CODE_OAUTH_TOKEN: '' });
+    expect(redactCredential('x abcdefgh y abcdefgh', v)).toBe('x [credential] y [credential]');
+    expect(credentialValues({ ANTHROPIC_API_KEY: 'short' })).toEqual([]);
+    expect(redactCredential('tok-1234567890', credentialValues({ CLAUDE_CODE_OAUTH_TOKEN: 'tok-1234567890' }))).toBe('[credential]');
+    const odd = 'ab"cd\\ef-12345';
+    expect(redactCredential(JSON.stringify({ a: odd }), credentialValues({ ANTHROPIC_API_KEY: odd }))).toBe('{"a":"[credential]"}');
+  });
 
   // The agent as an account: needs root and the account `ubuntu` (or REVIEW_BENCH_TEST_AGENT_USER). The checkout is a COPY made
   // unreadable to the account, so the real checkout's modes are not touched.

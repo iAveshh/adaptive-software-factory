@@ -9,7 +9,8 @@
 // `confirmSummary(passDir, verdicts, { judge, ... })` (npm run bench:review:confirm -- <passDir> <verdicts.json> --judge "<who>")
 // writes summary-confirmed.json and summary-confirmed.md next to each cell's own summary, and the same two files for the pass.
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { writeOut } from './out.js';
 import { join } from 'node:path';
 import { RANK, type Severity } from '../../../src/review/findings.js';
 import type { CaseKey, KeyRegion } from './match.js';
@@ -79,8 +80,8 @@ export function toConfirmFiles(trials: ReviewTrialJson[], keys: Record<string, C
 export function writeToConfirm(passDir: string, trials: ReviewTrialJson[], keys: Record<string, CaseKey>, salt?: string): number {
   const { toConfirm, map } = toConfirmFiles(trials, keys, salt);
   mkdirSync(join(passDir, JUDGE_DIR), { recursive: true });
-  writeFileSync(toConfirmPath(passDir), `${JSON.stringify(toConfirm, null, 2)}\n`);
-  writeFileSync(join(passDir, CONFIRM_MAP_FILE), `${JSON.stringify(map, null, 2)}\n`);
+  writeOut(toConfirmPath(passDir), `${JSON.stringify(toConfirm, null, 2)}\n`);
+  writeOut(join(passDir, CONFIRM_MAP_FILE), `${JSON.stringify(map, null, 2)}\n`);
   return toConfirm.length;
 }
 
@@ -169,11 +170,11 @@ export function confirmSummary(passDir: string, verdicts: VerdictEntry[], opts: 
     candidates: toConfirm.length, verdictCounts, passDir, allowedIncomplete: reasons.length > 0, incompleteReasons: reasons, cells,
   };
   for (const c of cells) {
-    writeFileSync(join(passDir, c.cell, 'summary-confirmed.json'), `${JSON.stringify({ ...c, incompleteReasons: reasons }, null, 2)}\n`);
-    writeFileSync(join(passDir, c.cell, 'summary-confirmed.md'), confirmedMarkdown({ ...result, cells: [c] }));
+    writeOut(join(passDir, c.cell, 'summary-confirmed.json'), `${JSON.stringify({ ...c, incompleteReasons: reasons }, null, 2)}\n`);
+    writeOut(join(passDir, c.cell, 'summary-confirmed.md'), confirmedMarkdown({ ...result, cells: [c] }));
   }
-  writeFileSync(join(passDir, 'summary-confirmed.json'), `${JSON.stringify(result, null, 2)}\n`);
-  writeFileSync(join(passDir, 'summary-confirmed.md'), confirmedMarkdown(result));
+  writeOut(join(passDir, 'summary-confirmed.json'), `${JSON.stringify(result, null, 2)}\n`);
+  writeOut(join(passDir, 'summary-confirmed.md'), confirmedMarkdown(result));
   return result;
 }
 
