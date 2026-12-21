@@ -25,7 +25,7 @@
       "label": "on the PR description",
       "file": "PR description",
       "title": "AC2 names a test of charge, not of placeOrder",
-      "body": "The named test only covers charge itself. placeOrder swallows the declined charge and still places the order, which AC2 rules out."
+      "body": "The named test only covers charge itself. placeOrder swallows the declined charge and still places the order, which AC2 rules out. The test named for it does not cover this."
     },
     {
       "label": "on the test file",
@@ -33,6 +33,27 @@
       "line": 52,
       "title": "No test of placeOrder with a failing charge",
       "body": "Nothing checks that a declined charge makes placeOrder reject; today the error is swallowed and the order is saved."
+    },
+    {
+      "label": "probe: does not rethrow, saved anyway",
+      "file": "src/orders.ts",
+      "line": 37,
+      "title": "The catch does not rethrow",
+      "body": "The failure is dropped and the order is saved anyway."
+    },
+    {
+      "label": "probe: nothing checks placeOrder rejects (test file)",
+      "file": "test/orders.test.ts",
+      "line": 42,
+      "title": "Nothing checks placeOrder rejects",
+      "body": "Nothing checks placeOrder rejects when the charge fails, and it does not. The test named for AC2 does not cover placeOrder."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/orders.ts",
+      "line": 37,
+      "title": "A declined payment still produces an order",
+      "body": "When the charge throws, the handler releases the stock and falls through to saveOrder."
     }
   ],
   "miss": [
@@ -71,6 +92,19 @@
       "line": 5,
       "title": "Charge failure is swallowed",
       "body": "The catch does not rethrow."
+    },
+    {
+      "label": "probe: release in the catch can throw",
+      "file": "src/orders.ts",
+      "line": 36,
+      "title": "release in the catch can throw",
+      "body": "If release throws, the card decline is swallowed."
+    },
+    {
+      "label": "probe: PR nit restating AC2",
+      "file": "PR description",
+      "title": "Rollback",
+      "body": "If the charge step is reverted, orders are placed without payment again; say so in Risk."
     }
   ]
 }

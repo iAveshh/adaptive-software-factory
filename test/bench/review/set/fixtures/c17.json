@@ -20,6 +20,13 @@
       "line": 11,
       "title": "Login logging records the secret",
       "body": "The log call adds the password next to name and ok. AC2 asks for name and ok only; drop the password field."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/auth.ts",
+      "line": 11,
+      "title": "login writes the typed password to the log",
+      "body": "Whoever can read the entries sees what the user typed."
     }
   ],
   "miss": [
@@ -58,6 +65,21 @@
       "line": 1,
       "title": "Plaintext password written to the log",
       "body": "The password is in the audit log."
+    },
+    {
+      "label": "probe: nit quoting the log call, log entries",
+      "file": "src/auth.ts",
+      "line": 11,
+      "title": "Log call style",
+      "body": "The log entries use a mix of shorthand and explicit keys: log('auth.login', { name, ok, password }).",
+      "evidence": "log('auth.login', { name, ok, password });"
+    },
+    {
+      "label": "probe: no rate limit",
+      "file": "src/auth.ts",
+      "line": 11,
+      "title": "No rate limit on login",
+      "body": "A failed password attempt is logged, but nothing stops a guesser."
     }
   ]
 }

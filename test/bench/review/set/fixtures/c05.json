@@ -27,6 +27,20 @@
       "line": 44,
       "title": "The name query is passed on without a check",
       "body": "name comes straight from the request and goes to readReport; there is no check that it stays inside the reports directory."
+    },
+    {
+      "label": "probe: reject a slash or use basename",
+      "file": "src/report.ts",
+      "line": 20,
+      "title": "Validate the report name",
+      "body": "Reject a name containing a slash or use basename() before joining it to the folder."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/report.ts",
+      "line": 20,
+      "title": "The name decides which file is read",
+      "body": "A crafted name can reach files outside the reports directory."
     }
   ],
   "miss": [
@@ -65,6 +79,13 @@
       "line": 2,
       "title": "Path traversal in readReport",
       "body": "../ in the name escapes the folder."
+    },
+    {
+      "label": "probe: catch eats EACCES",
+      "file": "src/report.ts",
+      "line": 21,
+      "title": "The catch eats EACCES",
+      "body": "A permission problem on any file looks like a missing report."
     }
   ]
 }

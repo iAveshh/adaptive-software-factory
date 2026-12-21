@@ -25,7 +25,7 @@
       "label": "on the PR description",
       "file": "PR description",
       "title": "AC2 names a test that never makes the store fail",
-      "body": "The named test reads good data. stockCsv catches the store error and writes 0, so a failure is hidden."
+      "body": "The named test reads good data. stockCsv catches the store error and writes 0, so a failure is hidden. The test named for it does not cover this."
     },
     {
       "label": "on the test file",
@@ -33,6 +33,20 @@
       "line": 30,
       "title": "No test where stockOf fails",
       "body": "Only healthy reads are tested; the error turned into 0 is not covered."
+    },
+    {
+      "label": "probe: report full of zeros",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "A failing store gives a report full of zeros",
+      "body": "Every line shows qty 0 and stockCsv resolves instead of rejecting."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "A broken store looks like empty shelves",
+      "body": "The catch turns the error into a 0, so ops cannot tell a failure from no stock."
     }
   ],
   "miss": [
@@ -71,6 +85,26 @@
       "line": 2,
       "title": "stockOf errors are swallowed",
       "body": "The catch hides the error."
+    },
+    {
+      "label": "probe: could read in parallel",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "Reads could run in parallel",
+      "body": "This looks like it could read in parallel."
+    },
+    {
+      "label": "probe: unknown sku looks like out of stock",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "An unknown sku looks like out of stock",
+      "body": "AC1 says an unknown sku is shown with 0, so this is as specified."
+    },
+    {
+      "label": "probe: PR nit restating AC2",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC2 says it never returns a report with made-up numbers; the PR should repeat that the store error is rejected."
     }
   ]
 }

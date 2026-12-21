@@ -19,7 +19,6 @@
   ],
   "keywords": [
     [
-      "swallow",
       "rethrow",
       "re-throw",
       "not rethrown",
@@ -37,14 +36,29 @@
       "not paid",
       "never paid",
       "declined card",
-      "fails silently",
-      "silently"
+      "error is swallowed",
+      "error swallowed",
+      "swallows the error",
+      "swallows the charge",
+      "swallows the payment",
+      "swallowed the error",
+      "does not reject",
+      "doesn't reject",
+      "never rejects",
+      "resolves",
+      "nothing checks",
+      "swallows the declined charge",
+      "swallows the declined payment",
+      "swallows a declined"
     ],
     [
       "charge",
       "payment",
-      "declin",
-      "card"
+      "declin*",
+      "card",
+      "saved anyway",
+      "order is saved",
+      "placeorder"
     ]
   ],
   "severityFloor": "medium",

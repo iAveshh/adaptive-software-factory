@@ -33,6 +33,27 @@
       "line": 36,
       "title": "No test for a discount with a half cent",
       "body": "The tests use round numbers only; with 1010 cents and 5 percent the discount is floored to 50 instead of rounded up to 51."
+    },
+    {
+      "label": "probe: Math.floor instead of percentOf",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "Math.floor instead of percentOf",
+      "body": "The discount drops the fraction of a cent, so the total is off by one cent."
+    },
+    {
+      "label": "probe: 9.60 against 9.59",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "5% of 10.10 gives 9.60, AC2 says 9.59",
+      "body": "applyDiscount takes one cent too little off."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "applyDiscount truncates the cents",
+      "body": "Half a cent is lost: 50.5 becomes 50 where 51 is wanted."
     }
   ],
   "miss": [
@@ -71,6 +92,19 @@
       "line": 5,
       "title": "Discount is floored instead of rounded half up",
       "body": "Math.floor drops the fraction of a cent; 959 is expected."
+    },
+    {
+      "label": "probe: pct 12.5 accepted and not rounded",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "pct 12.5 accepted and not rounded",
+      "body": "A fractional percentage such as 12.5 passes the range check unchanged."
+    },
+    {
+      "label": "probe: PR nit restating AC2",
+      "file": "PR description",
+      "title": "Rollback note",
+      "body": "The PR could say that the half up rounding of the discount matches percentOf, so the rollback is safe."
     }
   ]
 }

@@ -16,19 +16,14 @@
   ],
   "keywords": [
     [
-      "negative",
+      "negative*",
       "below zero",
       "go below",
       "goes below",
       "insufficient",
-      "not enough",
-      "enough stock",
       "have enough",
       "overdraw",
       "overdraft",
-      "oversell",
-      "less than qty",
-      "has less than",
       "more than the source",
       "more than it holds",
       "more than it has",
@@ -36,7 +31,12 @@
       "above what the source",
       "larger than the stock",
       "more than the stock",
-      "more than the place"
+      "more than the place",
+      "no stock check",
+      "no check",
+      "never compared",
+      ">= qty",
+      "< qty"
     ],
     [
       "transfer",

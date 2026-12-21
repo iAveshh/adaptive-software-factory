@@ -25,6 +25,13 @@
       "line": 1,
       "title": "The test named for AC2 is not in this file",
       "body": "The PR says a test refuses a fraction and a negative number; I cannot find it, only the tests for 0, 999 and text."
+    },
+    {
+      "label": "natural wording",
+      "file": "test/quantity.test.ts",
+      "line": 1,
+      "title": "No test refuses negative numbers",
+      "body": "The PR names a test for negatives and fractions, but there is no such test in the file."
     }
   ],
   "miss": [

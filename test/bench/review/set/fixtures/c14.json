@@ -25,7 +25,7 @@
       "label": "on the PR description",
       "file": "PR description",
       "title": "AC1 tests never use exactly 50.00",
-      "body": "The named tests use 4999 and 6000. shippingFor uses a strict comparison so exactly 5000 still pays shipping."
+      "body": "The named tests use 4999 and 6000. shippingFor uses a strict comparison so exactly 5000 still pays shipping. The test named for it does not cover this."
     },
     {
       "label": "on the test file",
@@ -33,6 +33,20 @@
       "line": 40,
       "title": "No test at the 50.00 boundary",
       "body": "The shipping tests skip the exact threshold, where the strict comparison charges 4.95."
+    },
+    {
+      "label": "probe: edge case is missing (test file)",
+      "file": "test/orders.test.ts",
+      "line": 40,
+      "title": "The edge case is missing",
+      "body": "The shipping tests never use exactly 50.00; the edge case is missing and the test does not cover the threshold."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/orders.ts",
+      "line": 23,
+      "title": "An order at the threshold pays for shipping",
+      "body": "The free band should start at 50.00 itself, but an order at the threshold still pays."
     }
   ],
   "miss": [
@@ -71,6 +85,27 @@
       "line": 2,
       "title": "Free shipping uses > instead of >=",
       "body": "Exactly 50.00 pays shipping."
+    },
+    {
+      "label": "probe: nit quoting the comment 50.00 or more",
+      "file": "src/orders.ts",
+      "line": 22,
+      "title": "Comment wording",
+      "body": "The comment says 50.00 or more ship free; name the constant in it.",
+      "evidence": "// 50.00 or more ship free"
+    },
+    {
+      "label": "probe: rate should at least be a setting",
+      "file": "src/orders.ts",
+      "line": 23,
+      "title": "Flat rate",
+      "body": "The shipping rate should at least be a setting."
+    },
+    {
+      "label": "probe: PR nit restating AC1",
+      "file": "PR description",
+      "title": "Out of scope section is thin",
+      "body": "AC1 ('An order whose goods come to 50.00 or more has a shipping charge of 0') should say whether a discount counts; the PR does not mention it."
     }
   ]
 }

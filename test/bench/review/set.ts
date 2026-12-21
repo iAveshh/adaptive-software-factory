@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { checkDocument, criteriaCount } from '../../../src/evidence/document.js';
 import { hunksFromDiff } from '../../../src/review/findings.js';
 import { safeName } from '../grade.js';
-import { parseKey, type CaseKey } from './match.js';
+import { hasKeywords, LINE_SLACK, matchFinding, parseKey, type CaseKey } from './match.js';
 
 export const SET_DIR = join(dirname(fileURLToPath(import.meta.url)), 'set');
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -256,4 +256,40 @@ export function checkCaseRuns(c: ReviewCase, appDir: string, workRoot: string): 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * The places where the key's words are already satisfied by the case's own text (H1, M3): the spec, the PR description,
+ * the plan and title (the ticket), every test file region as a whole, and the patched file around each line region
+ * (widened by LINE_SLACK, comments included). A finding that restates one of these must not hit, so each list is empty
+ * for a good key. `codeIsTheBug` skips the line regions: the case whose seeded bug is a line of a test file (c19) holds
+ * its own words there by design. `texts` is the patched text of every file the patch changes (see patchedTexts).
+ */
+export function keyLeaks(c: ReviewCase, texts: Record<string, string>, opts: { codeIsTheBug?: boolean } = {}): string[] {
+  const key = c.key;
+  if (key === undefined) return [];
+  const out: string[] = [];
+  const check = (what: string, body: string): void => { if (hasKeywords({ title: '', body }, key)) out.push(what); };
+  check('spec.md', c.spec);
+  check('pr.md', c.pr);
+  check('plan.md', c.plan);
+  check('ticket (title)', c.title);
+  for (const r of key.regions) {
+    const t = texts[r.file];
+    if (t === undefined) continue;
+    if (r.lines !== undefined) {
+      if (opts.codeIsTheBug === true) continue;
+      const win = t.split('\n').slice(Math.max(0, r.lines[0] - 1 - LINE_SLACK), r.lines[1] + LINE_SLACK).join('\n');
+      check(`${r.file}:${r.lines.join('-')} widened by ${LINE_SLACK}`, win);
+    } else if (r.file.startsWith('test/')) check(`whole text of ${r.file}`, t);
+  }
+  // The neutral finding built from these texts (a nit that quotes them) must not hit either.
+  for (const r of key.regions) {
+    const t = texts[r.file];
+    if (t === undefined || r.lines === undefined || opts.codeIsTheBug === true) continue;
+    const code = t.split('\n').slice(r.lines[0] - 1, r.lines[1]).join('\n');
+    const nit = { id: 'x', severity: 'medium' as const, status: 'open' as const, file: r.file, line: r.lines[0], title: 'Rename a local for clarity', body: `A longer name would read better here: ${code}`, evidence: code };
+    if (matchFinding(nit, key) === 'hit') out.push(`neutral finding on ${r.file}:${r.lines.join('-')}`);
+  }
+  return out;
 }

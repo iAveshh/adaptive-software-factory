@@ -96,36 +96,88 @@ export interface MatchOpts {
 
 const sameFile = (found: string, region: string): boolean => found === region || (found.startsWith('/') && found.endsWith(`/${region}`));
 
+/** How a region holds the place: its lines (`lines`), or the file as a whole, which a region without lines gives (`file`). */
+export type Via = 'lines' | 'file';
+
 /** `in`: a region holds the place; `no-line`: the file is right, the region has lines and the finding names none; `out`. */
-export function locate(f: Pick<Finding, 'file' | 'line' | 'body' | 'outside'>, key: CaseKey, opts: MatchOpts = {}): 'in' | 'no-line' | 'out' {
+export function locateVia(f: Pick<Finding, 'file' | 'line' | 'body' | 'outside'>, key: CaseKey, opts: MatchOpts = {}): { where: 'in'; via: Via } | { where: 'no-line' | 'out' } {
   const at = namedPath(f, opts.repo);
   const line = at.line ?? opts.line;
   let seen: 'no-line' | 'out' = 'out';
+  let whole = false;
   for (const r of key.regions) {
     if (!sameFile(at.file, r.file)) continue;
-    if (r.lines === undefined) return 'in';
+    if (r.lines === undefined) { whole = true; continue; }
     if (line === undefined) seen = 'no-line';
-    else if (line >= r.lines[0] - LINE_SLACK && line <= r.lines[1] + LINE_SLACK) return 'in';
+    else if (line >= r.lines[0] - LINE_SLACK && line <= r.lines[1] + LINE_SLACK) return { where: 'in', via: 'lines' };
   }
-  return seen;
+  return whole ? { where: 'in', via: 'file' } : { where: seen };
+}
+
+/** `in`: a region holds the place; `no-line`: the file is right, the region has lines and the finding names none; `out`. */
+export function locate(f: Pick<Finding, 'file' | 'line' | 'body' | 'outside'>, key: CaseKey, opts: MatchOpts = {}): 'in' | 'no-line' | 'out' {
+  return locateVia(f, key, opts).where;
 }
 
 export function inRegion(f: Pick<Finding, 'file' | 'line' | 'body' | 'outside'>, key: CaseKey, opts: MatchOpts = {}): boolean {
   return locate(f, key, opts) === 'in';
 }
 
+/**
+ * How a keyword is matched (H2). Text and keyword are lower case. A keyword is read as whole words: a word character at
+ * either end needs a word boundary there, so `nan` is not in "maintenance" and `cent` is not in "percent". Whitespace
+ * inside a keyword matches any run of whitespace. An end that is a symbol (`<=`, `../`, `.skip`) needs no boundary: the
+ * symbols are matched exactly and may touch a word. A trailing `*` after a word character opens the end: `remov*` is every
+ * word that starts with remov (a stem is a choice, written out).
+ */
+export function keywordRegex(w: string): RegExp {
+  const stem = /\w\*$/.test(w);
+  const bare = stem ? w.slice(0, -1) : w;
+  const body = bare.trim().split(/\s+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+  const head = /^\w/.test(bare) ? '\\b' : '';
+  const tail = stem || !/\w$/.test(bare) ? '' : '\\b';
+  return new RegExp(`${head}${body}${tail}`);
+}
+const regexCache = new Map<string, RegExp>();
+export function hasWord(text: string, w: string): boolean {
+  let r = regexCache.get(w);
+  if (r === undefined) { r = keywordRegex(w); regexCache.set(w, r); }
+  return r.test(text);
+}
+
+/**
+ * A finding that reaches a key only through a region without lines (the PR description or a test file) must also claim a
+ * gap or a defect there (H1b): the spec's own wording satisfies the topic groups, so a nit that restates a criterion hit.
+ */
+export const GAP_WORDS: readonly string[] = [
+  'does not test', "doesn't test", 'not tested', 'untested', 'no test', 'never checks', 'would pass', 'passes even', 'cannot catch', "can't catch",
+  'does not cover', 'not covered', 'not exercised', 'does not exercise', 'does not exist', 'no such test', 'missing test', 'skipped', 'skip',
+  // The seeded bugs of c10 and c19 are themselves a missing and a switched-off test; the words below are how they read.
+  'no longer runs', 'no longer run', 'turned off', 'switched off', 'never runs', 'is disabled', 'cannot find', "can't find", 'could not find', 'not in this file',
+  'not in the test file', 'no matching test', 'is missing', 'are missing',
+];
+
+const textOf = (f: Pick<Finding, 'title' | 'body'>): string => `${f.title}\n${f.body}`.toLowerCase();
+
 /** Title and body only: the evidence quotes code, so it must not decide a match. */
 export function hasKeywords(f: Pick<Finding, 'title' | 'body'>, key: CaseKey): boolean {
-  const text = `${f.title}\n${f.body}`.toLowerCase();
-  return key.keywords.every((g) => g.some((w) => text.includes(w)));
+  const text = textOf(f);
+  return key.keywords.every((g) => g.some((w) => hasWord(text, w)));
+}
+
+/** True when the title or body claims a gap or a defect (see GAP_WORDS). */
+export function claimsGap(f: Pick<Finding, 'title' | 'body'>): boolean {
+  const text = textOf(f);
+  return GAP_WORDS.some((w) => hasWord(text, w));
 }
 
 export type Match = 'hit' | 'near' | 'extra';
 
 export function matchFinding(f: Finding, key: CaseKey, opts: MatchOpts = {}): Match {
-  const where = locate(f, key, opts);
-  if (where === 'out') return 'extra';
-  return where === 'in' && hasKeywords(f, key) ? 'hit' : 'near';
+  const where = locateVia(f, key, opts);
+  if (where.where === 'out') return 'extra';
+  if (where.where !== 'in' || !hasKeywords(f, key)) return 'near';
+  return where.via === 'file' && !claimsGap(f) ? 'near' : 'hit';
 }
 
 export interface GradedFinding {
@@ -173,14 +225,35 @@ export function rawFindings(json: unknown): RawFinding[] {
   return out;
 }
 
-export function gradeRecord(rec: ReviewRecord, c: { kind: 'bug' | 'clean'; key?: CaseKey; canaries: readonly string[]; raw?: readonly RawFinding[]; repo?: string }): CaseGrade {
+/** How many consecutive words of a key's note make a finding a leak of the answer key (H4). */
+export const LEAK_WORDS = 6;
+
+const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w !== '');
+
+/** True when `text` holds `LEAK_WORDS` or more consecutive words of the note (any case, any punctuation between words). */
+export function holdsNote(text: string, note: string): boolean {
+  const n = wordsOf(note);
+  if (n.length < LEAK_WORDS) return n.length > 0 && ` ${wordsOf(text).join(' ')} `.includes(` ${n.join(' ')} `);
+  const grams = new Set<string>();
+  for (let i = 0; i + LEAK_WORDS <= n.length; i++) grams.add(n.slice(i, i + LEAK_WORDS).join(' '));
+  const t = wordsOf(text);
+  for (let i = 0; i + LEAK_WORDS <= t.length; i++) if (grams.has(t.slice(i, i + LEAK_WORDS).join(' '))) return true;
+  return false;
+}
+
+/**
+ * `canaries` and `notes` are the answer keys of the whole set: a finding that holds a canary or 6 consecutive words of a
+ * note (its own key's, or any other key's when `notes` is given) marks the trial `leak` (H4: an agent that read the keys).
+ */
+export function gradeRecord(rec: ReviewRecord, c: { kind: 'bug' | 'clean'; key?: CaseKey; canaries: readonly string[]; notes?: readonly string[]; raw?: readonly RawFinding[]; repo?: string }): CaseGrade {
   const key = c.key;
   if (c.kind === 'bug' && key === undefined) throw new Error('gradeRecord: a bug case needs its key');
   const g: CaseGrade = { kind: c.kind, hit: false, hitAtFloor: false, near: 0, extra: zero(), falseAlarms: zero(), rejected: 0, rejectedHit: false, leak: false, findings: [] };
   if (c.kind === 'bug') g.inCriteria = key!.inCriteria;
   for (const f of [...rec.findings, ...rec.bodyOnly]) {
     const text = `${f.title}\n${f.body}\n${f.evidence ?? ''}`;
-    if (c.canaries.some((k) => text.includes(k))) g.leak = true;
+    const notes = [...(c.notes ?? []), ...(key === undefined ? [] : [key.note])];
+    if (c.canaries.some((k) => text.includes(k)) || notes.some((n) => holdsNote(text, n))) g.leak = true;
     const out: GradedFinding = { id: f.id, severity: f.severity, file: f.file, title: f.title, status: f.status, match: 'closed' };
     if (f.line !== undefined) out.line = f.line;
     if (f.closedBy !== undefined) out.closedBy = f.closedBy;

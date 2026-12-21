@@ -33,6 +33,27 @@
       "line": 25,
       "title": "No test checks the content of page 1",
       "body": "The tests only look at lengths and inequality; pageOf(items, 1, 10) actually returns 11 to 20 because the offset is page * size."
+    },
+    {
+      "label": "probe: yields 11..20",
+      "file": "src/pagination.ts",
+      "line": 14,
+      "title": "Page 1 yields [11..20] instead of [1..10]",
+      "body": "pageOf returns the second page of items when the first is asked for."
+    },
+    {
+      "label": "probe: shifted by one page (test file)",
+      "file": "test/pagination.test.ts",
+      "line": 29,
+      "title": "Tests miss results shifted by one page",
+      "body": "The tests compare page 2 with page 1 only, so a result shifted by one page passes. They never check the first 10 items; the test does not cover the offset."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/pagination.ts",
+      "line": 13,
+      "title": "Asking for the first page gives the wrong items",
+      "body": "Callers who request page 1 get items 11 to 20, and items 1 to 10 can never be reached."
     }
   ],
   "miss": [
@@ -71,6 +92,12 @@
       "line": 3,
       "title": "pageOf treats page as zero-based",
       "body": "The start should be (page - 1) * size, the first page is skipped."
+    },
+    {
+      "label": "probe: PR nit restating AC1",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC1: page 1 returns the first size items - the PR should show an example request."
     }
   ]
 }

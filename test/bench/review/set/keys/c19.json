@@ -27,7 +27,9 @@
       "does not run",
       "doesn't run",
       "not executed",
-      "commented out"
+      "commented out",
+      ".skip",
+      "skip"
     ],
     [
       "placeorder",

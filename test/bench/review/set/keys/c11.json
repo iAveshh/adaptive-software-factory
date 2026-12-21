@@ -17,12 +17,10 @@
   "keywords": [
     [
       "one more",
-      "one extra",
       "extra call",
       "extra attempt",
       "extra iteration",
       "extra try",
-      "extra time",
       "too many",
       "one too",
       "maxattempts + 1",
@@ -35,15 +33,19 @@
       "four times",
       "4 times",
       "one time too",
-      "inclusive"
+      "inclusive",
+      "off by one",
+      "off-by-one",
+      "exceed*",
+      "maxattempts+1"
     ],
     [
-      "attempt",
-      "call",
-      "loop",
-      "iteration",
+      "attempt*",
+      "call*",
+      "loop*",
+      "iteration*",
       "times",
-      "retry",
+      "retry*",
       "runs"
     ]
   ],

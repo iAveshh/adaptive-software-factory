@@ -25,6 +25,20 @@
       "file": "PR description",
       "title": "Why was the stock test disabled?",
       "body": "One test in orders.test.ts is skipped in this patch and the description is silent about it."
+    },
+    {
+      "label": "probe: Why .skip here?",
+      "file": "test/orders.test.ts",
+      "line": 27,
+      "title": "Why .skip here?",
+      "body": "The placeOrder stock test no longer runs."
+    },
+    {
+      "label": "natural wording",
+      "file": "test/orders.test.ts",
+      "line": 27,
+      "title": "The oversell test is switched off",
+      "body": "The check that placeOrder refuses more than the stock is not executed any more."
     }
   ],
   "miss": [

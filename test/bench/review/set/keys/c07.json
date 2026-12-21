@@ -35,10 +35,13 @@
       "resolves before",
       "returns before",
       "returns immediately",
-      "unhandled rejection"
+      "unhandled rejection",
+      "dangling",
+      "un-awaited",
+      "only passes because"
     ],
     [
-      "reserve",
+      "reserve*",
       "stock",
       "async",
       "promise",

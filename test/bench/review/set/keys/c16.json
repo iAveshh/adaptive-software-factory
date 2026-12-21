@@ -24,10 +24,7 @@
       "pre-discount",
       "pre discount",
       "undiscounted",
-      "gross",
       "full price",
-      "after the discount",
-      "after discount",
       "not the total",
       "not on the total",
       "instead of the total",
@@ -39,11 +36,14 @@
       "overaward",
       "earns too",
       "earn too",
-      "either way",
-      "the discount crosses"
+      "the discount crosses",
+      "still earns",
+      "should be 2",
+      "ignores the discount",
+      "ignore the discount"
     ],
     [
-      "point",
+      "point*",
       "loyalty"
     ]
   ],

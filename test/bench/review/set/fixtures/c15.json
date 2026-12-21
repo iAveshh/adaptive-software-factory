@@ -25,7 +25,7 @@
       "label": "on the PR description",
       "file": "PR description",
       "title": "AC1 test never uses an exempt line",
-      "body": "The named test has no exempt item, and taxOf ignores the exemption entirely."
+      "body": "The named test has no exempt item, and taxOf ignores the exemption entirely. The test named for it does not cover this."
     },
     {
       "label": "on the test file",
@@ -33,6 +33,20 @@
       "line": 45,
       "title": "No test with a tax exempt line",
       "body": "All tax tests use normal lines; an exempt line is taxed because the flag is never used."
+    },
+    {
+      "label": "probe: Books marked exempt get 20% tax",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Books marked exempt get 20% tax",
+      "body": "taxOf charges the same rate on everything."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Exempt goods are taxed as well",
+      "body": "Lines flagged taxExempt are not filtered out of the subtotal, so they get taxed."
     }
   ],
   "miss": [
@@ -71,6 +85,20 @@
       "line": 3,
       "title": "taxOf ignores the taxExempt flag",
       "body": "Exempt lines are taxed."
+    },
+    {
+      "label": "probe: nit quoting the comment, half up",
+      "file": "src/cart.ts",
+      "line": 27,
+      "title": "Comment",
+      "body": "The comment says Tax at pct percent on the lines that are not tax exempt, rounded to a cent, but it does not say half up.",
+      "evidence": "// Tax at pct percent on the lines that are not tax exempt, rounded to a cent."
+    },
+    {
+      "label": "probe: PR nit on How verified",
+      "file": "PR description",
+      "title": "Typo in How verified",
+      "body": "'taxOf takes a percentage of the cart' - the PR does not list the exempt test name exactly as in the file."
     }
   ]
 }

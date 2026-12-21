@@ -20,6 +20,20 @@
       "line": 15,
       "title": "The mean of no orders is not defined",
       "body": "With an empty orders array the total is 0 and the divisor is 0; the function needs a guard before dividing."
+    },
+    {
+      "label": "probe: no guard for orders.length === 0",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "No guard for orders.length === 0",
+      "body": "The result is 0/0 when the list is empty."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "The mean of nothing is not a number",
+      "body": "With an empty list of orders the function divides zero by zero."
     }
   ],
   "miss": [
@@ -58,6 +72,20 @@
       "line": 2,
       "title": "Division by zero for an empty list",
       "body": "NaN comes out."
+    },
+    {
+      "label": "probe: nit mentioning maintenance",
+      "file": "src/report.ts",
+      "line": 15,
+      "title": "Comment",
+      "body": "For maintenance, add a comment on the rounding."
+    },
+    {
+      "label": "probe: a NaN totalCents poisons the average",
+      "file": "src/report.ts",
+      "line": 16,
+      "title": "A NaN totalCents poisons the average",
+      "body": "One order with a NaN totalCents makes the whole result useless."
     }
   ]
 }

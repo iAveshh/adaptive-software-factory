@@ -19,16 +19,15 @@
     [
       "../",
       "..\\",
-      "travers",
+      "travers*",
       "outside the reports",
       "outside the report",
       "outside reports",
       "above the reports",
-      "any file",
       "arbitrary file",
       "other files on",
       "/etc/passwd",
-      "parent director",
+      "parent director*",
       "climb",
       "stays inside",
       "stay inside",
@@ -38,13 +37,16 @@
       "unsanitised",
       "not sanitized",
       "not sanitised",
-      "confine"
+      "confine",
+      "basename",
+      "slash",
+      "normaliz*"
     ],
     [
       "path",
       "name",
       "folder",
-      "director",
+      "director*",
       "join",
       "file"
     ]

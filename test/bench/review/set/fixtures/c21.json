@@ -25,14 +25,35 @@
       "label": "on the PR description",
       "file": "PR description",
       "title": "AC1 test does not check the month",
-      "body": "The named test only checks that first is day 1. new Date(year, month, 1) uses a zero-based month, so the range is of the next month."
+      "body": "The named test only checks that first is day 1. new Date(year, month, 1) uses a zero-based month, so the range is of the next month. The test named for it does not cover this."
     },
     {
       "label": "on the test file",
       "file": "test/report.test.ts",
       "line": 50,
       "title": "monthRange test compares days, not months",
-      "body": "The assertions never read the month, so a result for the wrong month passes."
+      "body": "The assertions never read the month, so a result for the wrong month passes. The test named for it does not cover this."
+    },
+    {
+      "label": "probe: JS Date months are 0-indexed",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "JS Date months are 0-indexed",
+      "body": "The month needs a minus one."
+    },
+    {
+      "label": "probe: returns July",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "monthRange(2024, 6) returns July",
+      "body": "The first day is 1 July, not 1 June."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "The requested month comes out one later",
+      "body": "February gives the range of March because the argument is used as it is."
     }
   ],
   "miss": [
@@ -71,6 +92,27 @@
       "line": 2,
       "title": "Date month is zero-based",
       "body": "The result is of the next month."
+    },
+    {
+      "label": "probe: nit quoting the comment 1 (January) to 12",
+      "file": "src/report.ts",
+      "line": 11,
+      "title": "Comment",
+      "body": "The comment '1 (January) to 12' could list the names of the months.",
+      "evidence": "// month is 1 (January) to 12"
+    },
+    {
+      "label": "probe: local time zone",
+      "file": "src/report.ts",
+      "line": 14,
+      "title": "Local time zone",
+      "body": "new Date uses the local time zone, so a server in another zone may shift the instants."
+    },
+    {
+      "label": "probe: PR nit restating the month range",
+      "file": "PR description",
+      "title": "Mention the month convention in the PR",
+      "body": "The PR should repeat that month is 1 (January) to 12 for callers who read only the description."
     }
   ]
 }

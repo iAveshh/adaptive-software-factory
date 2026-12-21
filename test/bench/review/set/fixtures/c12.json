@@ -25,7 +25,7 @@
       "label": "on the PR description",
       "file": "PR description",
       "title": "AC2 names a test that sends the real id",
-      "body": "The test for AC2 passes the caller id honestly. Because the route trusts req.body.userId, a user can delete another account by sending a different id."
+      "body": "The test for AC2 passes the caller id honestly. Because the route trusts req.body.userId, a user can delete another account by sending a different id. The test named for it does not cover this."
     },
     {
       "label": "on the test file",
@@ -33,6 +33,13 @@
       "line": 70,
       "title": "No test sends a forged userId",
       "body": "The tests never put another user id in the body, so the missing ownership check against the session goes unnoticed."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/http.ts",
+      "line": 45,
+      "title": "Ownership is checked against data the client controls",
+      "body": "The id compared is whatever the caller puts in the JSON, so anyone can delete any account by sending a different id."
     }
   ],
   "miss": [
@@ -71,6 +78,19 @@
       "line": 2,
       "title": "Ownership check trusts req.body.userId",
       "body": "Anyone can delete any account."
+    },
+    {
+      "label": "probe: use a constant for admin (the body)",
+      "file": "src/http.ts",
+      "line": 46,
+      "title": "Use a constant for 'admin'",
+      "body": "In the body of the DELETE handler, use a constant for 'admin'."
+    },
+    {
+      "label": "probe: PR nit restating AC2",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC2: 'A user who asks to delete another account gets 403' - the PR should name the route."
     }
   ]
 }

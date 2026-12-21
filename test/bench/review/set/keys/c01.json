@@ -16,11 +16,12 @@
   ],
   "keywords": [
     [
-      "page",
-      "slice",
-      "offset",
+      "page*",
+      "slice*",
+      "offset*",
       "start index",
-      "skip"
+      "skip*",
+      "11..20"
     ],
     [
       "page * size",
@@ -29,10 +30,10 @@
       "(page-1)",
       "page - 1",
       "page 1 return",
-      "page 1 give",
-      "page 1 skip",
-      "page 1 start",
-      "page 1 begin",
+      "page 1 give*",
+      "page 1 skip*",
+      "page 1 start*",
+      "page 1 begin*",
       "page 1 is",
       "page 1 would",
       "skips the first",
@@ -57,7 +58,13 @@
       "off by one",
       "off-by-one",
       "one page late",
-      "one page too"
+      "one page too",
+      "shifted",
+      "by one page",
+      "first 10",
+      "first ten",
+      "11..20",
+      "instead of [1"
     ]
   ],
   "severityFloor": "medium",

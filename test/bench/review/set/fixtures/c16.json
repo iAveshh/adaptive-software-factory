@@ -25,14 +25,28 @@
       "label": "on the PR description",
       "file": "PR description",
       "title": "AC2 test does not combine a discount with points",
-      "body": "The named test has no discount, so it passes. The code computes points on the goods before the discount."
+      "body": "The named test has no discount, so it passes. The code computes points on the goods before the discount. The test named for it does not cover this."
     },
     {
       "label": "on the test file",
       "file": "test/orders.test.ts",
       "line": 55,
       "title": "The discount test cannot show the points error",
-      "body": "With 4500 cents and 10 percent the points are 4 either way; use an amount where the discount crosses a 10.00 step."
+      "body": "With 4500 cents and 10 percent the points are 4 either way; use an amount where the discount crosses a 10.00 step. The test named for it does not cover this."
+    },
+    {
+      "label": "probe: still earns 3 points, should be 2",
+      "file": "src/orders.ts",
+      "line": 40,
+      "title": "10% off 30.00 still earns 3 points, should be 2",
+      "body": "pointsFor is called with the goods."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/orders.ts",
+      "line": 40,
+      "title": "Loyalty points are worked out on the undiscounted goods",
+      "body": "A customer who got a discount earns as if they paid full price."
     }
   ],
   "miss": [
@@ -71,6 +85,19 @@
       "line": 2,
       "title": "Points use the pre-discount amount",
       "body": "Too many points are earned."
+    },
+    {
+      "label": "probe: pointsFor floors either way",
+      "file": "src/orders.ts",
+      "line": 40,
+      "title": "pointsFor floors either way",
+      "body": "Math.floor rounds down for any total."
+    },
+    {
+      "label": "probe: PR nit restating the points rule",
+      "file": "PR description",
+      "title": "Describe the points in the PR",
+      "body": "Say in Why that points are on the total after the discount, as the spec does."
     }
   ]
 }

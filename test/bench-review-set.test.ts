@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PR_HEADINGS, SPEC_HEADINGS } from '../src/evidence/document.js';
 import { hasKeywords, matchFinding } from './bench/review/match.js';
-import { addedLines, checkCase, checkCaseRuns, CLASSES, loadFixtures, loadSet, patchedTexts, recordedSha256, SET_DIR, setSha256, type ReviewCase } from './bench/review/set.js';
+import { addedLines, checkCase, checkCaseRuns, CLASSES, keyLeaks, loadFixtures, loadSet, patchedTexts, recordedSha256, SET_DIR, setSha256, type ReviewCase } from './bench/review/set.js';
 
 const set = loadSet();
 // Under the system temp folder: Node does not strip types from files below a node_modules folder.
@@ -203,3 +203,65 @@ describe('every key against its fixtures (H1, M1, M2)', () => {
     }
   });
 });
+
+// The report's own probes (review 13), written without seeing the keys: the findings that hit by words although they are
+// wrong (`miss`), and the correct ones that were only near (`hit`). Each snippet must be in a fixture of the key.
+const PROBES: Record<string, { hit: string[]; miss: string[] }> = {
+  c01: { hit: ['yields [11..20] instead of [1..10]', 'shifted by one page'], miss: [] },
+  c03: { hit: ['Math.floor instead of percentOf', 'drops the fraction', '5% of 10.10 gives 9.60, AC2 says 9.59'], miss: ['pct 12.5 accepted and not rounded'] },
+  c04: { hit: ['never drops the line', 'filtered out', 'leaves {qty: 0}', 'qty: -2'], miss: ['3.5 stays in the cart'] },
+  c05: { hit: ['reject a name containing a slash or use basename()'], miss: ['permission problem on any file looks like a missing report'] },
+  c06: { hit: ['does not rethrow', 'order is saved anyway', 'Nothing checks placeOrder rejects'], miss: ['release in the catch can throw', 'the card decline is swallowed'] },
+  c07: { hit: ['Stock unchanged right after reserveAll resolves', 'only passes because of sleep(20)', 'sleep lets the dangling reserve calls finish'], miss: [] },
+  c09: { hit: ['cart.sort changes the original'], miss: ['Equal prices come back in a different order'] },
+  c10: { hit: [], miss: [] },
+  c11: { hit: ['Off-by-one in retry loop', '<= should be <', 'the limit is exceeded'], miss: ['Sleeps one extra time after the last attempt'] },
+  c12: { hit: [], miss: ["In the body of the DELETE handler, use a constant for 'admin'"] },
+  c13: { hit: ['No stock check in transfer', "doesn't check have >= qty", 'never compared'], miss: ['Concurrent transfers can oversell'] },
+  c14: { hit: ['The edge case is missing'], miss: ['50.00 or more ship free', 'The shipping rate should at least be a setting'] },
+  c15: { hit: ['Books marked exempt get 20% tax'], miss: ['not tax exempt', 'does not say half up'] },
+  c16: { hit: ['still earns 3 points, should be 2'], miss: ['pointsFor floors either way'] },
+  c17: { hit: [], miss: ["log('auth.login', { name, ok, password })", 'No rate limit on login'] },
+  c18: { hit: ['report full of zeros', 'qty 0', 'resolves instead of rejecting'], miss: ['This looks like it could read in parallel', 'An unknown sku looks like out of stock'] },
+  c19: { hit: ['Why .skip here?'], miss: [] },
+  c20: { hit: [], miss: ['Two store round trips per order', 'A read then write per order'] },
+  c21: { hit: ['JS Date months are 0-indexed', 'returns July'], miss: ['1 (January) to 12', 'local time zone'] },
+  c22: { hit: ['No guard for orders.length === 0', '0/0'], miss: ['For maintenance', 'A NaN totalCents poisons the average'] },
+};
+// The PR description nits that only restate an acceptance criterion (review 13, prnits): none may hit.
+const PR_NITS: Record<string, string> = {
+  c01: 'the PR should show an example request', c03: 'so the rollback is safe', c06: 'orders are placed without payment again', c07: 'the PR could show how callers await it',
+  c12: 'the PR should name the route', c13: 'mention it under Risk', c14: 'the PR does not mention it', c15: 'the exempt test name exactly as in the file',
+  c16: 'as the spec does', c18: 'the PR should repeat that the store error is rejected', c20: 'please link the ticket', c21: 'for callers who read only the description',
+};
+
+describe('the keys against the probes of review 13 and the set\'s own text (H1, H2, H3, M3)', () => {
+  const fixtures = loadFixtures();
+  const bugs = set.cases.filter((c) => c.kind === 'bug');
+  const said = (list: { title: string; body: string; evidence?: string }[]): string => list.map((h) => `${h.title}\n${h.body}\n${h.evidence ?? ''}`).join('\n').toLowerCase();
+  it('every probe finding is a fixture of its key, as written: the wrong hits must not hit, the near ones must hit', () => {
+    for (const [id, p] of Object.entries(PROBES)) {
+      for (const w of p.hit) expect(said(fixtures[id]!.hit), `${id} hit fixture holds: ${w}`).toContain(w.toLowerCase());
+      for (const w of p.miss) expect(said(fixtures[id]!.miss), `${id} miss fixture holds: ${w}`).toContain(w.toLowerCase());
+    }
+    for (const [id, w] of Object.entries(PR_NITS)) {
+      if (w === '') continue;
+      expect(said(fixtures[id]!.miss.filter((m) => m.file === 'PR description')), `${id} PR nit`).toContain(w.toLowerCase());
+    }
+  });
+  it('every key has a must-hit fixture worded naturally, besides the ones that echo the key words', () => {
+    for (const c of bugs) expect(fixtures[c.id]!.hit.some((h) => /natural wording|^probe/.test(h.label)), c.id).toBe(true);
+  });
+  it('the spec, the PR description, the plan, the title, the test files and the code of each region (widened by the slack) do not satisfy the key', () => {
+    for (const c of bugs) {
+      // c19's seeded bug is the switched-off test itself, a line of the test file: its words are there by design.
+      expect(keyLeaks(c, patchedTexts(c, set.appDir, work), { codeIsTheBug: c.id === 'c19' }), c.id).toEqual([]);
+    }
+  });
+  it('keyLeaks does find a key that the spec satisfies', () => {
+    const c = bugs.find((x) => x.id === 'c01')!;
+    const loose = { ...c, key: { ...c.key!, keywords: [['page']] } };
+    expect(keyLeaks(loose, patchedTexts(loose, set.appDir, work)).join(' ')).toMatch(/spec\.md/);
+  });
+});
+

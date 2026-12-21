@@ -17,22 +17,20 @@
   "keywords": [
     [
       ">=",
-      "at least",
-      "or more",
       "exactly 50",
       "exactly 5000",
       "exactly the threshold",
       "boundary",
       "off by one",
       "off-by-one",
-      "inclusive",
-      "strict",
       "greater than or equal",
       "at the threshold",
       "equal to the threshold",
       "equals the threshold",
       "exactly equal",
-      "exactly at"
+      "exactly at",
+      "edge",
+      "exact*"
     ],
     [
       "50",

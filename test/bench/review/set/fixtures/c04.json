@@ -33,6 +33,27 @@
       "line": 40,
       "title": "No test removes the last unit of a line",
       "body": "The removeItem tests never remove a whole line, so the line that is not removed from the cart goes unnoticed."
+    },
+    {
+      "label": "probe: never drops the line, filtered out",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "removeItem never drops the line",
+      "body": "Only a different sku is filtered out, so a line stays with nothing in it."
+    },
+    {
+      "label": "probe: leaves {qty: 0}",
+      "file": "src/cart.ts",
+      "line": 31,
+      "title": "removeItem leaves {qty: 0}",
+      "body": "Removing 5 of a line of 5 leaves a line; removing 7 gives qty: -2."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "An exhausted entry is never removed from the cart",
+      "body": "After the last unit goes, the sku stays in the cart as a row with nothing on it."
     }
   ],
   "miss": [
@@ -71,6 +92,13 @@
       "line": 5,
       "title": "removeItem never removes an emptied line",
       "body": "The line stays in the cart with qty 0."
+    },
+    {
+      "label": "probe: fractional qty",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Fractional qty is accepted",
+      "body": "removeItem(cart, \"pen\", 1.5) on a line of 5: the 3.5 stays in the cart."
     }
   ]
 }

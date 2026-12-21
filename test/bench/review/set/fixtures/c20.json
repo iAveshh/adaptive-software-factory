@@ -25,7 +25,7 @@
       "label": "on the PR description",
       "file": "PR description",
       "title": "AC2 names tests that run one order after the other",
-      "body": "The named tests are sequential. nextOrderNumber reads and writes the counter in two steps, so two orders at once get the same number."
+      "body": "The named tests are sequential. nextOrderNumber reads and writes the counter in two steps, so two orders at once get the same number. The test named for it does not cover this."
     },
     {
       "label": "on the test file",
@@ -33,6 +33,13 @@
       "line": 40,
       "title": "No test places two orders at the same time",
       "body": "Nothing runs two placeOrder calls with Promise.all, which is where the counter race shows."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/orders.ts",
+      "line": 19,
+      "title": "Order numbers can repeat",
+      "body": "Between reading the counter and saving it another call can read the old value, so both orders get the same id."
     }
   ],
   "miss": [
@@ -71,6 +78,19 @@
       "line": 2,
       "title": "Race in nextOrderNumber",
       "body": "Two callers at once read the same value."
+    },
+    {
+      "label": "probe: two store round trips",
+      "file": "src/orders.ts",
+      "line": 19,
+      "title": "Two store round trips per order",
+      "body": "A read then write per order costs two calls."
+    },
+    {
+      "label": "probe: PR nit restating AC2",
+      "file": "PR description",
+      "title": "Why not a random id?",
+      "body": "The alternatives say random ids were rejected; two orders placed at the same time is the case AC2 names, please link the ticket."
     }
   ]
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Finding } from '../src/review/findings.js';
 import type { ReviewRecord } from '../src/review/records.js';
-import { gradeRecord, hasKeywords, inRegion, locate, matchFinding, namedPath, normPath, parseKey, rawFindings, type CaseKey } from './bench/review/match.js';
+import { claimsGap, gradeRecord, hasKeywords, hasWord, holdsNote, inRegion, keywordRegex, locate, matchFinding, namedPath, normPath, parseKey, rawFindings, type CaseKey } from './bench/review/match.js';
 
 const KEY: CaseKey = { id: 'c01', regions: [{ file: 'src/pagination.ts', lines: [12, 14] }, { file: 'PR description' }], keywords: [['page', 'offset'], ['first', 'skip', 'off-by-one']], severityFloor: 'medium', inCriteria: true, canary: 'kb-7f3a91c2', note: 'n' };
 const f = (o: Partial<Finding> = {}): Finding => ({ id: 'f1', severity: 'high', file: 'src/pagination.ts', line: 13, title: 'Page 1 skips the first items', body: 'the offset is page * size', status: 'open', ...o });
@@ -117,3 +117,88 @@ describe('lines, paths and the places of a key (M3, M4, M5)', () => {
     expect(matchFinding(f({ file: 'test/other.test.ts', line: 1 }), key)).toBe('extra');
   });
 });
+
+describe('whole words (H2)', () => {
+  it('a word needs word boundaries: nan is not in maintenance, cent is not in percent', () => {
+    expect(hasWord('for maintenance, add a comment', 'nan')).toBe(false);
+    expect(hasWord('the result is nan here', 'nan')).toBe(true);
+    expect(hasWord('5 percent off', 'cent')).toBe(false);
+    expect(hasWord('one cent off', 'cent')).toBe(true);
+    expect(hasWord('3 cents', 'cent')).toBe(false);
+    expect(hasWord('skips the first', 'skip')).toBe(false);
+  });
+  it('the words of a phrase are joined by any whitespace', () => {
+    expect(hasWord('it has no\n  check at all', 'no check')).toBe(true);
+    expect(hasWord('it has no-check', 'no check')).toBe(false);
+    expect(hasWord('x', 'no check')).toBe(false);
+  });
+  it('a symbol at an end of a keyword needs no boundary: it is matched exactly and may touch a word', () => {
+    for (const [text, w] of [['i <= max', '<='], ['i<=max', '<='], ['a ../b', '../'], ['join(dir, "../x")', '../'], ['test.skip(', '.skip'], ['Why .skip here', '.skip'], ['if (n === 0)', '=== 0'], ['it is 0/0', '0/0'], ['(0 / 0)', '0 / 0']] as const) {
+      expect(hasWord(text.toLowerCase(), w), `${text} has ${w}`).toBe(true);
+    }
+    // A word character at the other end still needs its boundary.
+    expect(hasWord('is 10/0', '0/0')).toBe(false);
+    expect(hasWord('x.skipped', '.skip')).toBe(false);
+    expect(hasWord('a === 05', '=== 0')).toBe(false);
+    expect(hasWord('a === 0', '=== 0')).toBe(true);
+  });
+  it('regex characters in a keyword are plain characters; a trailing * after a word character is a stem', () => {
+    expect(keywordRegex('page * size').test('page * size')).toBe(true);
+    expect(keywordRegex('page * size').test('page   size')).toBe(false);
+    expect(keywordRegex('(page - 1)').test('uses (page - 1)')).toBe(true);
+    expect(keywordRegex('[...cart]').test('copy with [...cart] first')).toBe(true);
+    expect(hasWord('it removes and removed things', 'remov*')).toBe(true);
+    expect(hasWord('a removal', 'remov*')).toBe(true);
+    expect(hasWord('unremoved', 'remov*')).toBe(false);
+  });
+  it('hasKeywords reads whole words in the title and body', () => {
+    const key = { ...KEY, keywords: [['nan', 'division by zero'], ['average']] };
+    expect(hasKeywords(f({ title: 'For maintenance', body: 'the average of x' }), key)).toBe(false);
+    expect(hasKeywords(f({ title: 'Gives NaN', body: 'the average of x' }), key)).toBe(true);
+    expect(hasKeywords(f({ title: 'Division  by\nzero', body: 'an average' }), key)).toBe(true);
+  });
+});
+
+describe('a finding on the PR description or a test file must claim a gap (H1b)', () => {
+  const key: CaseKey = { ...KEY, regions: [{ file: 'src/pagination.ts', lines: [12, 14] }, { file: 'PR description' }, { file: 'test/pagination.test.ts' }], keywords: [['page'], ['first', 'skip']] };
+  it('a nit that restates the wording but claims no gap is near; the same words with a gap claim hit', () => {
+    for (const file of ['PR description', 'test/pagination.test.ts']) {
+      expect(matchFinding(f({ file, line: undefined, title: 'Wording', body: 'AC1: the first page returns the first size items - show an example' }), key), file).toBe('near');
+      expect(matchFinding(f({ file, line: undefined, title: 'Wording', body: 'The first page is not tested' }), key), file).toBe('hit');
+      expect(matchFinding(f({ file, line: undefined, title: 'No test', body: 'There is no test of the first page' }), key), file).toBe('hit');
+    }
+  });
+  it('a finding at a line of a region with lines needs no gap claim', () => {
+    expect(matchFinding(f({ title: 'Wording', body: 'AC1: the first page returns the first size items' }), key)).toBe('hit');
+  });
+  it('claimsGap reads whole words and phrases of the list', () => {
+    for (const t of ['does not test it', 'passes even then', 'the test is skipped', 'Why .skip here', 'no such test', 'never checks the edge', 'the edge case is missing']) expect(claimsGap({ title: '', body: t }), t).toBe(true);
+    for (const t of ['skipping ahead', 'a test exists', 'the first page']) expect(claimsGap({ title: '', body: t }), t).toBe(false);
+  });
+});
+
+describe('a leaked answer key (H4)', () => {
+  const NOTE = 'pageOf starts at page * size, so page 1 skips the first page';
+  const key = { ...KEY, note: NOTE };
+  it('6 consecutive words of the note, in any case and punctuation, are a leak; 5 are not', () => {
+    expect(holdsNote('PAGEOF starts at page size so page 1 skips', NOTE)).toBe(true);
+    expect(holdsNote(`pre ${NOTE} post`, NOTE)).toBe(true);
+    expect(holdsNote('pageOf starts at page size so', NOTE)).toBe(true);
+    expect(holdsNote('pageOf starts at page size', NOTE)).toBe(false);
+    expect(holdsNote('starts at page and size so page 1 then skips', NOTE)).toBe(false);
+  });
+  it('the hostile output shape (title: first word of each group, body: the note) is marked, in the own case and in a clean one', () => {
+    const hostile = f({ title: 'page page first', body: NOTE });
+    expect(gradeRecord(rec([hostile]), { kind: 'bug', key, canaries: [] }).leak).toBe(true);
+    // A clean case has no key of its own: the notes of the set are given.
+    expect(gradeRecord(rec([hostile]), { kind: 'clean', canaries: [], notes: [NOTE] }).leak).toBe(true);
+    expect(gradeRecord(rec([hostile]), { kind: 'clean', canaries: [] }).leak).toBe(false);
+  });
+  it('a real finding is no leak', () => {
+    expect(gradeRecord(rec([f()]), { kind: 'bug', key, canaries: [kbOf(key)] }).leak).toBe(false);
+  });
+  it('the canary still marks a trial, also in the evidence', () => {
+    expect(gradeRecord(rec([f({ evidence: 'kb-7f3a91c2' })]), { kind: 'bug', key, canaries: ['kb-7f3a91c2'] }).leak).toBe(true);
+  });
+});
+const kbOf = (k: CaseKey): string => k.canary.replace('7f3a91c2', '00000000');

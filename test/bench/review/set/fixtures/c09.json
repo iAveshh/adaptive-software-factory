@@ -40,6 +40,19 @@
       "line": 40,
       "title": "No test that the input cart keeps its order",
       "body": "None of the tests compares the cart before and after; sort mutates the input."
+    },
+    {
+      "label": "probe: cart.sort changes the original (PR description)",
+      "file": "PR description",
+      "title": "cart.sort changes the original array",
+      "body": "No test covers that cart.sort changes the original, so the in-place sort goes unnoticed. The test named in AC1 does not test the input."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Side effect on the argument",
+      "body": "Callers see their cart array reordered after the call; take a copy first."
     }
   ],
   "miss": [
@@ -78,6 +91,13 @@
       "line": 3,
       "title": "Array.prototype.sort mutates the input",
       "body": "cheapestFirst reorders the caller cart in place."
+    },
+    {
+      "label": "probe: equal prices in a different order",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Equal prices come back in a different order",
+      "body": "The sort is not stable for lines with the same unit price."
     }
   ]
 }

@@ -10,7 +10,6 @@
   ],
   "keywords": [
     [
-      "nan",
       "division by zero",
       "divide by zero",
       "divides by zero",
@@ -19,12 +18,22 @@
       "no orders",
       "zero orders",
       "length is 0",
-      "length of 0"
+      "length of 0",
+      "returns nan",
+      "is nan",
+      "gives nan",
+      "yields nan",
+      "results in nan",
+      "nan for",
+      "=== 0",
+      "0/0",
+      "0 / 0",
+      "no guard"
     ],
     [
-      "average",
+      "average*",
       "mean",
-      "divid",
+      "divid*",
       "orders.length",
       "length"
     ]

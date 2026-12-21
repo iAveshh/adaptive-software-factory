@@ -26,17 +26,27 @@
       "1-based",
       "off by one",
       "off-by-one",
-      "january",
-      "shift",
       "wrong month",
-      "one month",
       "a month late",
       "month ahead",
-      "march"
+      "march",
+      "following month",
+      "months from 0",
+      "subtract one from month",
+      "0-indexed",
+      "month - 1",
+      "month-1",
+      "july",
+      "april",
+      "june",
+      "august",
+      "september",
+      "october",
+      "november"
     ],
     [
-      "month",
-      "date"
+      "month*",
+      "date*"
     ]
   ],
   "severityFloor": "medium",
