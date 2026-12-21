@@ -27,6 +27,7 @@ import { checkRealClaude, dryCheck, establishIsolation, reviewBinFor } from './g
 import { flagJsonText, ISOLATION_FILE, isolationText, openForAgent, probePaths, SAME_USER_NOTE } from './isolation.js';
 import { keepResult, neutralRoot, refuseOutInTemp, runCase, type Cell } from './run-case.js';
 import { loadSet, SET_DIR } from './set.js';
+import { writeToConfirm } from './confirm.js';
 
 usePipelineBundle();
 
@@ -135,7 +136,7 @@ describe('review bench pass', () => {
             const root = neutralRoot();
             try {
               const run = runCase({ c, appDir: set.appDir, cell, root, cli: bundle, agentDir, env: agentEnv(shareUsd), agentUser: iso.account });
-              done.push(reviewTrialJson({ c, trial, cell, setVersion: set.version, setSha256: set.sha256, factoryCommit, run, canaries: set.canaries }));
+              done.push(reviewTrialJson({ c, trial, cell, setVersion: set.version, setSha256: set.sha256, factoryCommit, run, canaries: set.canaries, notes: set.cases.flatMap((x) => (x.key ? [x.key.note] : [])) }));
               return { ended: passEnd(run.ended), resultFiles: run.resultFiles.map((f) => keepResult(f, markDir)) };
             } finally {
               rmSync(root, { recursive: true, force: true });
@@ -164,6 +165,8 @@ describe('review bench pass', () => {
       writeFileSync(join(cellDir, 'pass.json'), `${JSON.stringify({ incomplete: pass.incomplete, stoppedBy: pass.stoppedBy, spentUsd: pass.spentUsd, notRun: pass.notRun }, null, 2)}\n`);
     }
     writeFileSync(join(out, 'summary.md'), `${isolationNote === null ? '' : `${isolationNote}\n\n`}${summaryMarkdown(summaries, nearMisses(allTrials))}`);
+    // The candidates a judge confirms (confirm.ts): keywords are only a pre-filter, the owner's figures are the confirmed ones.
+    writeToConfirm(out, allTrials, Object.fromEntries(set.cases.flatMap((x) => (x.key ? [[x.id, x.key] as const] : []))));
     writeFileSync(join(out, ISOLATION_FILE), isolationText({ account: iso.account, probe: iso.probe }));
     process.stderr.write(isolationText({ account: iso.account, probe: iso.probe }));
     // An incomplete pass is a failed run of the runner: its numbers are no result.

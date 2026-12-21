@@ -208,7 +208,7 @@ describe('the runner (npm run bench:review) with the fake reviewer', () => {
     const base = { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', ...(process.env['TMPDIR'] ? { TMPDIR: process.env['TMPDIR'] } : {}) };
     // The folders the agents work in (os.tmpdir() of the runner) are not the folder of the results: that one is refused.
     const agentsTmp = tmp();
-    const r = spawnSync(process.execPath, [VITEST, 'run', '--config', 'vitest.bench.config.ts', 'test/bench/review/run.bench.ts'], { env: { ...base, TMPDIR: agentsTmp, ...env }, encoding: 'utf8', cwd: resolve('.'), maxBuffer: 64 * 1024 * 1024 });
+    const r = spawnSync(process.execPath, [VITEST, 'run', '--config', 'vitest.bench.config.ts', 'test/bench/review/run.bench.ts'], { env: { ...base, TMPDIR: agentsTmp, REVIEW_BENCH_SAME_USER_OK: '1', ...env }, encoding: 'utf8', cwd: resolve('.'), maxBuffer: 64 * 1024 * 1024 });
     return { status: r.status, text: `${r.stdout}\n${r.stderr}` };
   };
   const dirs: string[] = [];
