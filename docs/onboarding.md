@@ -480,6 +480,19 @@ The command runs the next agent stage of the change (spec, plan, build or verify
 
 The command refuses to start when your `.factory/factory.mjs` or `factory.yaml` differs from the default branch's. Pull and re-bundle first.
 
+### On Windows
+
+A licence run of a Jira ticket on Windows 11 with Git for Windows worked end to end on 2026-12-21 (`acceptance/jira.md`), with these set-up steps. The factory does not do them for you yet (handoff, "Windows local runs").
+
+- **Line endings.** Git for Windows sets `core.autocrlf` to true by default. Clone with `git clone -c core.autocrlf=false ...`. In an existing clone, run `git config core.autocrlf false`, delete `.factory/factory.mjs` and `factory.yaml`, then run `git checkout -- .factory/factory.mjs factory.yaml`. With `true`, `.factory/factory.mjs` and `factory.yaml` get CRLF line endings, and the command refuses to start with "update your checkout: the factory on <default branch> changed".
+- **Stay on the default branch.** Keep your checkout on the default branch. The command makes its own worktree on `factory/<id>`, and git refuses when your checkout already has that branch ("is already used by worktree").
+- **`sh` on the PATH.** The install command and the app start run through `sh`. By default Git for Windows puts only `Git\cmd` on the PATH, so add `C:\Program Files\Git\bin` for the factory process. Without it the install fails with "spawn sh ENOENT", which the review records as a high finding against the change.
+- **No path conversion.** Set `MSYS_NO_PATHCONV=1` for the factory process. Without it Git Bash rewrites the reviewer's request paths (`/version` becomes `C:/Program Files/Git/version`) and no request reaches the app. It reaches the reviewer only: the install, the app start and `aiReview.e2e.command` get a minimal environment without it.
+- **Stop the app after an AI review.** The app the review started (for example `wrangler dev` and `workerd`) keeps running after the command ends. Stop it before the next review, or that review finds "The app's port was already in use". Find it with `netstat -ano | findstr :<port>`, then run `taskkill /PID <pid> /T /F`.
+- **Browser checks.** See "AI review in a local run" below. In PowerShell: `npm install --prefix $HOME\factory-tools playwright`, `npx --prefix $HOME\factory-tools playwright install chromium`, then `$env:FACTORY_PLAYWRIGHT_DIR = "$HOME\factory-tools\node_modules\playwright"`. Set `PLAYWRIGHT_BROWSERS_PATH` too if you installed the browsers in another folder.
+
+With a factory older than AI reviewer round 3 (factory PR 9), a finding caused by these set-up steps stays open in later rounds even after a clean round; a person with write access then adds `factory:ai-review-override`. Round 3 closes these findings by trusted code.
+
 ### Labels and CI
 
 The command adds the label `factory:local` to the issue and the pull request. CI sees the label, starts no agent and uses an empty credential in its agent step. It does the trusted part after your push: it runs the tests after a build, records the verified code after a verify, and stamps the spec and plan. When a stage still waits for a local run, CI posts one comment per branch tip with the command to run (it starts with `<!-- factory:local-ready -->`).
