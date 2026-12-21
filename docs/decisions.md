@@ -243,6 +243,6 @@ Seen 2026-12-21: still at the ceiling for Sonnet 5.5 at balanced (first hard pas
 Owner decision of 2026-12-21: Sonnet 5.6 (`claude-sonnet-5-6`) and Haiku 5.5 (`claude-haiku-5-5`). Built on branch, not merged.
 
 1. **The Claude Code pin is 2.1.354** (was 2.1.319): the first release whose changelog and binary list Sonnet 5.6. The minimum version stays 2.1.300; a member who uses Sonnet 5.6 in a local run needs 2.1.354 or later.
-2. **Past figures keep the model they were measured on.** Results, evidence and the review bench stay on Sonnet 5.5.
+2. **Past figures keep the model they were measured on.** Results, evidence and the review bench stay on Sonnet 5.5. The bench's default model stays Sonnet 5.5 until its own change. But it reads the Claude Code pin from the source, so its later runs use 2.1.354 and differ from old figures in that too.
 3. **Clients still choose any model.** The factory forces none.
 4. **Effort.** The default effort is medium on Sonnet 5.6 where Sonnet 5.5 used high. The factory sets no effort, so cost and depth can differ from old figures.
