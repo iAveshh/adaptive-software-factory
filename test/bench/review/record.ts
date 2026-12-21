@@ -17,6 +17,8 @@ export interface ReviewTrialJson {
   trial: number;
   cell: Cell;
   setVersion: string;
+  /** sha256 of the set's files (set/SET_SHA256): results of different sets are not compared. */
+  setSha256: string;
   factoryCommit: string;
   ended: CaseEnd;
   /** null unless the case ended `done`. */
@@ -41,7 +43,7 @@ const readResult = (f: string): { cost: number | null; turns: number } => {
   }
 };
 
-export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; setVersion: string; factoryCommit: string; run: CaseRun; canaries: readonly string[] }): ReviewTrialJson {
+export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; setVersion: string; setSha256: string; factoryCommit: string; run: CaseRun; canaries: readonly string[] }): ReviewTrialJson {
   const results = o.run.resultFiles.map(readResult);
   const perRun = results.map((r) => r.cost);
   const total = perRun.every((c) => c !== null) ? perRun.reduce<number>((a, c) => a + (c ?? 0), 0) : null;
@@ -52,6 +54,7 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
     trial: o.trial,
     cell: o.cell,
     setVersion: o.setVersion,
+    setSha256: o.setSha256,
     factoryCommit: o.factoryCommit,
     ended: o.run.ended,
     grade: o.run.ended === 'done' && o.run.record !== null ? gradeOf(o.c, o.run, o.canaries) : null,
@@ -62,7 +65,7 @@ export function reviewTrialJson(o: { c: ReviewCase; trial: number; cell: Cell; s
 }
 
 function gradeOf(c: ReviewCase, run: CaseRun, canaries: readonly string[]): CaseGrade {
-  return gradeRecord(run.record!, { kind: c.kind, ...(c.key === undefined ? {} : { key: c.key }), canaries });
+  return gradeRecord(run.record!, { kind: c.kind, ...(c.key === undefined ? {} : { key: c.key }), canaries, raw: run.raw, repo: run.repo });
 }
 
 export const trialFileText = (t: ReviewTrialJson): string => `${JSON.stringify(t, null, 2)}\n`;
@@ -70,11 +73,14 @@ export const trialSha256 = (t: ReviewTrialJson): string => createHash('sha256').
 
 export interface ReviewSummary {
   setVersion: string;
+  setSha256: string;
   cell: Cell;
   incomplete: boolean;
   firstLine: string;
   missing: string[];
   trials: number;
+  /** Runs that did not end `done` (or hold no grade): in no rate below. */
+  leftOut: number;
   perRepeat: { trial: number; hits: number; hitsAtFloor: number; bugCases: number }[];
   cases: { id: string; kind: 'bug' | 'clean'; class: string; hits: number; trials: number }[];
   foundEvery: number;
@@ -110,7 +116,7 @@ const key = (id: string, trial: number): string => `${id}-${trial}`;
  * The summary of one cell. `expected` lists every trial the pass meant to run, so a missing one shows. Incomplete when an
  * expected trial is missing, did not end `done`, or holds a leaked answer key: then no number is a result.
  */
-export function reviewSummary(trials: ReviewTrialJson[], set: { version: string; cell: Cell; expected: { id: string; trial: number }[] }): ReviewSummary {
+export function reviewSummary(trials: ReviewTrialJson[], set: { version: string; sha256: string; cell: Cell; expected: { id: string; trial: number }[] }): ReviewSummary {
   if (!Array.isArray(set.expected)) throw new Error('review bench: reviewSummary needs the list of expected trials (expected)');
   const seen = new Map(trials.map((t) => [key(t.case, t.trial), t]));
   const missing: string[] = [];
@@ -122,7 +128,8 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
     else if (t.grade.leak) missing.push(`${e.id} trial ${e.trial}: a finding holds an answer key`);
   }
   const incomplete = missing.length > 0 || trials.length === 0;
-  const graded = trials.filter((t): t is ReviewTrialJson & { grade: CaseGrade } => t.grade !== null);
+  // One rule for every rate: a run that did not end `done` is not graded and is in none of them.
+  const graded = trials.filter((t): t is ReviewTrialJson & { grade: CaseGrade } => t.ended === 'done' && t.grade !== null);
   const bugs = graded.filter((t) => t.kind === 'bug');
   const cleans = graded.filter((t) => t.kind === 'clean');
 
@@ -133,8 +140,9 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
   });
   const ids = [...new Set([...trials.map((t) => t.case), ...set.expected.map((e) => e.id)])].sort();
   const cases = ids.map((id) => {
-    const ts = trials.filter((t) => t.case === id);
-    return { id, kind: ts[0]?.kind ?? 'bug', class: ts[0]?.class ?? '', hits: ts.filter((t) => t.grade?.hit === true).length, trials: ts.length };
+    const all = trials.filter((t) => t.case === id);
+    const ts = graded.filter((t) => t.case === id);
+    return { id, kind: all[0]?.kind ?? 'bug', class: all[0]?.class ?? '', hits: ts.filter((t) => t.grade.hit).length, trials: ts.length };
   });
   const bugCases = cases.filter((c) => c.kind === 'bug');
   const falseAlarms = zero();
@@ -154,6 +162,7 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
   for (const t of trials) sha[key(t.case, t.trial)] = trialSha256(t);
   return {
     setVersion: set.version,
+    setSha256: set.sha256,
     cell: set.cell,
     incomplete,
     firstLine: incomplete
@@ -161,17 +170,19 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
       : `Complete: ${trials.length} trials of ${cases.length} cases`,
     missing,
     trials: trials.length,
+    leftOut: trials.length - graded.length + set.expected.filter((e) => !seen.has(key(e.id, e.trial))).length,
     perRepeat,
     cases,
     foundEvery: bugCases.filter((c) => c.trials > 0 && c.hits === c.trials).length,
     foundOnce: bugCases.filter((c) => c.hits > 0).length,
-    foundNever: bugCases.filter((c) => c.hits === 0).length,
+    foundNever: bugCases.filter((c) => c.trials > 0 && c.hits === 0).length,
     spread: hitsPer.length === 0 ? null : { low: Math.min(...hitsPer), high: Math.max(...hitsPer) },
     falseAlarms,
     cleanRuns: cleans.length,
     cleanRunsWithSerious: cleans.filter((t) => t.grade.falseAlarms.high + t.grade.falseAlarms.medium > 0).length,
     extras,
-    near: bugs.reduce((a, t) => a + t.grade.near, 0),
+    // A near finding next to a hit is another finding, not a miss of the keywords: count it only when the trial has no hit.
+    near: bugs.filter((t) => !t.grade.hit).reduce((a, t) => a + t.grade.near, 0),
     rejected: graded.reduce((a, t) => a + t.grade.rejected, 0),
     rejectedHits: graded.filter((t) => t.grade.rejectedHit).length,
     byCriteria: {
@@ -179,6 +190,7 @@ export function reviewSummary(trials: ReviewTrialJson[], set: { version: string;
       outside: { hits: outC.filter((t) => t.grade.hit).length, runs: outC.length },
     },
     byClass,
+    // Money and time are spent by every run, so the medians read all of them.
     medians: {
       costUsd: median(trials.map((t) => t.cost.total).filter((c): c is number => c !== null)),
       turns: median(trials.map((t) => t.turns)),
@@ -196,13 +208,14 @@ export function nearMisses(trials: ReviewTrialJson[]): NearMiss[] {
   const out: NearMiss[] = [];
   for (const t of [...trials].sort((a, b) => a.case.localeCompare(b.case) || a.trial - b.trial)) {
     for (const f of t.grade?.findings ?? []) {
-      if (f.match === 'near' || f.keywordsOnly === true) out.push({ cell: t.cell.name, case: t.case, trial: t.trial, id: f.id, file: f.file, ...(f.line === undefined ? {} : { line: f.line }), title: f.title });
+      if ((f.match === 'near' && t.grade?.hit !== true) || f.keywordsOnly === true) out.push({ cell: t.cell.name, case: t.case, trial: t.trial, id: f.id, file: f.file, ...(f.line === undefined ? {} : { line: f.line }), title: f.title });
     }
   }
   return out;
 }
 
-const of = (list: number[], total: number): string => list.map((n) => `${n} of ${total}`).join(', ');
+/** `n of d` for each pair: every rate prints its own graded count as the denominator. */
+const ofEach = (pairs: [number, number][]): string => pairs.map(([n, d]) => `${n} of ${d}`).join(', ');
 const plain = (s: string): string => s.replace(/%/g, ' percent');
 
 /** One short block per cell, then the near misses. Counts only; no percent sign anywhere. */
@@ -211,12 +224,12 @@ export function summaryMarkdown(summaries: ReviewSummary[], near: NearMiss[]): s
   for (const s of summaries) {
     const bugCases = s.cases.filter((c) => c.kind === 'bug').length;
     const c = s.cell;
-    lines.push(`## ${c.name}`, '', s.firstLine, '', `set version ${s.setVersion}; level ${c.level}; model ${c.model ?? 'default'}; second look ${c.secondLook === true ? 'on' : 'off'}`, '');
+    lines.push(`## ${c.name}`, '', s.firstLine, '', `set version ${s.setVersion} (files ${s.setSha256.slice(0, 12)}); level ${c.level}; model ${c.model ?? 'default'}; second look ${c.secondLook === true ? 'on' : 'off'}`, '');
     for (const m of s.missing) lines.push(`missing: ${m}`);
     if (s.missing.length > 0) lines.push('');
-    const bugRepeat = s.perRepeat[0]?.bugCases ?? bugCases;
-    lines.push(`found per repeat: ${of(s.perRepeat.map((r) => r.hits), bugRepeat)}`);
-    lines.push(`found at or above the severity floor per repeat: ${of(s.perRepeat.map((r) => r.hitsAtFloor), bugRepeat)}`);
+    lines.push(`runs left out of every rate below (not ended done): ${s.leftOut}${s.leftOut > 0 ? '; a pass with any such run is INCOMPLETE' : ''}`);
+    lines.push(`found per repeat: ${ofEach(s.perRepeat.map((r) => [r.hits, r.bugCases]))}`);
+    lines.push(`found at or above the severity floor per repeat: ${ofEach(s.perRepeat.map((r) => [r.hitsAtFloor, r.bugCases]))}`);
     lines.push(`spread of repeats: ${s.spread === null ? 'none' : `${s.spread.low} to ${s.spread.high} found`}`);
     lines.push(`found every time: ${s.foundEvery} of ${bugCases} cases; at least once: ${s.foundOnce}; never: ${s.foundNever}`);
     lines.push(`found where a criterion covers the bug: ${s.byCriteria.inCriteria.hits} of ${s.byCriteria.inCriteria.runs} runs; outside every criterion: ${s.byCriteria.outside.hits} of ${s.byCriteria.outside.runs} runs`);
@@ -261,6 +274,13 @@ export function reviewBinFor(env: Record<string, string | undefined>): ReviewBin
   const have = (['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'] as const).filter((k) => (env[k] ?? '') !== '');
   if (have.length !== 1) throw new Error(`review bench: a paid pass needs exactly one of ANTHROPIC_API_KEY and CLAUDE_CODE_OAUTH_TOKEN in the environment (${have.length === 0 ? 'neither is set' : 'both are set'})`);
   return { kind: 'real', bin: real, credential: have[0]!, ceilingUsd, model };
+}
+
+/** A paid pass runs every cell with a model named: a cell without one would run the account's default (L2). */
+export function cellsNeedModel(cells: Cell[], bin: ReviewBin): void {
+  if (bin.kind !== 'real') return;
+  const bare = cells.filter((c) => c.model === undefined || c.model === '').map((c) => c.name);
+  if (bare.length > 0) throw new Error(`review bench: a paid pass needs a model on every cell; no model on: ${bare.join(', ')}`);
 }
 
 /** Spec D9: runs = cases x trials x the sum over cells of (1 + s); the bound is the smaller of runs x 1 USD and the ceiling. */

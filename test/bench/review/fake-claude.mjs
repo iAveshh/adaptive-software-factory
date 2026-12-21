@@ -2,8 +2,10 @@
 // A fake `claude` for the review bench's tests (design D6). It never reaches a model or the network.
 // FAKE_REVIEW names a JSON file: { findings, verdicts?, touch?, exit?, cost? }. It writes factory-work/review/findings.json
 // (or, for the second look, factory-work/review/data/second-look.json), prints one result line and appends to FAKE_LOG:
-// its argv, the NAMES of its environment variables and the value of its PATH (no other value).
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// its argv, the NAMES of its environment variables and the value of its PATH (no other value). Test hooks: `watch`,
+// `orphanMark`, `hang`, `staleVerdicts` (left in data/ by the first run).
+import { spawn } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const spec = JSON.parse(readFileSync(process.env.FAKE_REVIEW, 'utf8'));
@@ -16,6 +18,12 @@ if (process.env.FAKE_LOG) {
   );
 }
 
+// `watch` names a folder: the log says whether it exists now (a test that no result is on disk while the pass runs).
+if (process.env.FAKE_LOG && typeof spec.watch === 'string') appendFileSync(process.env.FAKE_LOG, `WATCH: ${existsSync(spec.watch)}\n`);
+// A test of the timeout: `orphanMark` starts a helper that writes that file after 3 s unless it is killed, `hang` never ends.
+if (typeof spec.orphanMark === 'string') spawn('sh', ['-c', `sleep 3; touch "${spec.orphanMark}"`], { stdio: 'ignore' });
+if (spec.hang === true) await new Promise(() => setInterval(() => {}, 1000));
+
 if (secondLook) {
   if (spec.verdicts !== undefined && spec.verdicts !== null) {
     mkdirSync('factory-work/review/data', { recursive: true });
@@ -25,6 +33,10 @@ if (secondLook) {
   if (spec.findings !== undefined && spec.findings !== null) {
     mkdirSync('factory-work/review', { recursive: true });
     writeFileSync('factory-work/review/findings.json', JSON.stringify(spec.findings));
+  }
+  if (spec.staleVerdicts !== undefined && spec.staleVerdicts !== null) {
+    mkdirSync('factory-work/review/data', { recursive: true });
+    writeFileSync('factory-work/review/data/second-look.json', JSON.stringify(spec.staleVerdicts));
   }
   if (typeof spec.touch === 'string') appendFileSync(spec.touch, '\n// touched\n');
 }

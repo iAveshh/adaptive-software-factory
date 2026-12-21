@@ -2,7 +2,7 @@
 // The reviewer gets a temporary repository that never held the key, with a neutral folder name, neutral commit messages,
 // an environment of its own and a PATH with no entry inside this checkout.
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
@@ -21,6 +21,7 @@ import { reviewLevel } from '../../../src/review/level.js';
 import { readReviewRecord, type ReviewRecord } from '../../../src/review/records.js';
 import { SECOND_LOOK_NOTE, SECOND_LOOK_SKILL } from '../../../src/review/second-look.js';
 import { freshRegistry } from '../../helpers/fresh-fixture.js';
+import { rawFindings, type RawFinding } from './match.js';
 import type { ReviewCase } from './set.js';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -65,7 +66,25 @@ export function neutralRoot(): string {
 }
 
 export type CaseEnd = 'done' | 'failed-run' | 'timeout' | 'no-findings' | 'changed-files' | 'record-failed' | 'ceiling';
-export interface CaseRun { ended: CaseEnd; record: ReviewRecord | null; resultFiles: string[]; wallMs: number; repo: string }
+export interface CaseRun {
+  ended: CaseEnd;
+  record: ReviewRecord | null;
+  resultFiles: string[];
+  wallMs: number;
+  repo: string;
+  /** The ids and lines the reviewer wrote, from its own file: the record drops a line outside every diff hunk. */
+  raw: RawFinding[];
+}
+
+/** The runner that starts the agent in its own process group (copied next to the agent's `claude`, so no path into this checkout is on a command line). */
+const GROUP_RUN = join(dirname(fileURLToPath(import.meta.url)), 'run-group.mjs');
+/** The exit status run-group.mjs gives for a timeout. */
+const TIMEOUT_STATUS = 124;
+
+/** A folder the agent's results must not be written to: any folder under the system temp folder, where the agents roam. */
+export function refuseOutInTemp(out: string, temp: string = tmpdir()): void {
+  if (inside(resolve(temp), resolve(out))) throw new Error(`review bench: REVIEW_BENCH_OUT ${resolve(out)} is inside the temp folder the agents can read; choose a folder elsewhere`);
+}
 
 /** Fixed author, committer and date, and no user or system git configuration, so two preparations give the same commits. */
 const GIT_ENV: NodeJS.ProcessEnv = {
@@ -140,6 +159,12 @@ export function prepareCaseRepo(o: { c: ReviewCase; appDir: string; cell: Cell; 
   writeFileSync(join(ev, 'pr.md'), o.c.pr);
   // (V11, point 22) The trusted test run on the patched code, as the workflow's trusted_tests: a real round always has these two files.
   must('run-tests', cliCall(o.cli, repo, ['run-tests', '--change', changeId, '--evidence-dir', 'factory-evidence', '--config', 'factory.yaml']));
+  // (L6) The two files hold the time of the run and its durations: fixed values, so two preparations of a case are byte-identical.
+  const resultFile = join(ev, 'test-result.json');
+  const result = JSON.parse(readFileSync(resultFile, 'utf8')) as Record<string, unknown>;
+  writeFileSync(resultFile, `${JSON.stringify({ ...result, ...('durationMs' in result ? { durationMs: 0 } : {}), ...('at' in result ? { at: '2020-01-01T00:00:00.000Z' } : {}) }, null, 2)}\n`);
+  const outputFile = join(ev, 'test-output.txt');
+  writeFileSync(outputFile, readFileSync(outputFile, 'utf8').replace(/(duration_ms:? )[0-9.]+/g, '$10').replace(/\([0-9.]+ms\)/g, '(0ms)'));
   git(repo, ['add', '-A']);
   git(repo, ['commit', '-q', '-m', changeId]);
   // The reviewer's inputs, as the workflow's review_open writes them. factory-work/ is ignored, as `factory run` does.
@@ -177,7 +202,8 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const resultFiles: string[] = [];
   const started = Date.now();
   const timeoutMs = o.timeoutMs ?? TIMEOUT_MS;
-  const done = (ended: CaseEnd, record: ReviewRecord | null = null): CaseRun => ({ ended, record, resultFiles, wallMs: Date.now() - started, repo });
+  let raw: RawFinding[] = [];
+  const done = (ended: CaseEnd, record: ReviewRecord | null = null): CaseRun => ({ ended, record, resultFiles, wallMs: Date.now() - started, repo, raw });
 
   // The prompt, every input named (V8): the real stage prompt of the reviewer, then the Review facts.
   const projectCommands = projectCommandsText(stackCommandPrefixes(cfg));
@@ -197,12 +223,15 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const ceiling = (): boolean => typeof o.env?.['BENCH_CEILING_MARK'] === 'string' && existsSync(o.env['BENCH_CEILING_MARK']);
   // One agent run: stdout to a result file under the root. Null when it ended well, else the end.
   const agent = (command: { command: string; args: string[]; env: Record<string, string> }): CaseEnd | null => {
-    const r = spawnSync(command.command, command.args, { cwd: repo, env: agentEnv(command), encoding: 'utf8', timeout: timeoutMs, maxBuffer: 256 * 1024 * 1024 });
+    // In its own process group, which is killed at the timeout: the wrapper and the real claude die together.
+    const runner = join(o.agentDir, 'run-group.mjs');
+    if (!existsSync(runner)) copyFileSync(GROUP_RUN, runner);
+    const r = spawnSync(process.execPath, [runner, String(timeoutMs), command.command, ...command.args], { cwd: repo, env: agentEnv(command), encoding: 'utf8', timeout: timeoutMs + 30_000, maxBuffer: 256 * 1024 * 1024 });
     const file = join(results, `run-${resultFiles.length + 1}.json`);
     writeFileSync(file, r.stdout ?? '');
     resultFiles.push(file);
     if (ceiling()) return 'ceiling';
-    if (r.error !== undefined && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') return 'timeout';
+    if (r.status === TIMEOUT_STATUS || (r.error !== undefined && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT')) return 'timeout';
     if (r.error !== undefined || r.status !== 0 || adapter.parseRun(r.stdout ?? '').isError) return 'failed-run';
     return null;
   };
@@ -212,6 +241,11 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   if (failed !== null) return done(failed);
   const findings = join(repo, 'factory-work', 'review', 'findings.json');
   if (!regular(findings)) return done('no-findings');
+  try {
+    raw = rawFindings(JSON.parse(readFileSync(findings, 'utf8')));
+  } catch {
+    raw = []; // an unreadable file is the record's business: it will not record
+  }
 
   // The second look (design D3 step 8): trusted code picks the candidates, the second run gets its own prompt.
   const sl = join(repo, 'factory-work', 'review', 'data', 'second-look.json');
@@ -221,6 +255,8 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
     const picked = cliCall(o.cli, repo, ['review', 'second-look', '--change', changeId, '--findings', 'factory-work/review/findings.json', '--diff', 'factory-work/review/diff.patch', '--changed-files', 'factory-work/changed-files.txt', '--out', input, '--config', 'factory.yaml']);
     if (picked.status === 0 && Number(picked.stdout.trim()) > 0) {
       const keep = readFileSync(findings);
+      // As the local run does: no verdicts of an earlier second look stand in the second look's way.
+      rmSync(join(repo, 'factory-work', 'review', 'data'), { recursive: true, force: true });
       const second = reviewerCommand(cfg, 'claude-code', {
         prompt: stagePrompt({ skill: SECOND_LOOK_SKILL, changeId, stage: 'ai-review', pr: null, tier: 'low', facts: ISSUE_FACTS, projectCommands, local: true }) + SECOND_LOOK_NOTE,
         cwd: repo, local: true, browser: false, secondLook: true,

@@ -1,5 +1,5 @@
 // The pass ceiling: what one agent run may spend, and what has been spent. Test support, never bundled.
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -46,6 +46,19 @@ export function spentSoFar(resultFiles: string[], wholeShareUsd: number = MAX_SH
 export function wrapperLauncher(dir: string): string {
   const f = join(dir, 'claude');
   writeFileSync(f, `#!/bin/sh\nexec "${process.execPath}" "${WRAPPER}" "$@"\n`);
+  chmodSync(f, 0o755);
+  return f;
+}
+
+/**
+ * Like `wrapperLauncher`, but the wrapper is copied into `dir` and the launcher names the copy: no file the agent can read
+ * holds a path into this checkout (review bench, L4). The caller sets BENCH_SHARE_USD and BENCH_REAL_CLAUDE.
+ */
+export function copiedWrapperLauncher(dir: string): string {
+  const copy = join(dir, 'claude-wrapper.mjs');
+  copyFileSync(WRAPPER, copy);
+  const f = join(dir, 'claude');
+  writeFileSync(f, `#!/bin/sh\nexec "${process.execPath}" "${copy}" "$@"\n`);
   chmodSync(f, 0o755);
   return f;
 }

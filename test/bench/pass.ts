@@ -29,8 +29,12 @@ export function runPass(o: {
   /** How many agent runs one trial is expected to make (the share is the money left divided by the runs left). */
   runsPerTrial: number;
   runOne: (id: string, trial: number, shareUsd: number) => { ended: TrialEnd; resultFiles: string[] };
+  /** `case` (default): every trial of one case, then the next case. `trial`: all cases of repeat 1, then repeat 2, and so on. */
+  order?: 'case' | 'trial';
 }): PassResult {
-  const all = o.ids.flatMap((id) => Array.from({ length: o.trials }, (_, i) => ({ id, trial: i + 1 })));
+  const all = o.order === 'trial'
+    ? Array.from({ length: o.trials }, (_, i) => o.ids.map((id) => ({ id, trial: i + 1 }))).flat()
+    : o.ids.flatMap((id) => Array.from({ length: o.trials }, (_, i) => ({ id, trial: i + 1 })));
   const done: PassTrial[] = [];
   let spent = 0;
   // The index of the first trial that was not started, when the pass was stopped.

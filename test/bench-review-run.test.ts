@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { codeSig } from '../src/local/trusted-facts.js';
 import { bundle as pipelineBundle, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
+import { gradeRecord } from './bench/review/match.js';
 import { agentPath, cellYaml, neutralRoot, prepareCaseRepo, runCase, type Cell } from './bench/review/run-case.js';
 import { SET_DIR, type ReviewCase } from './bench/review/set.js';
 
@@ -162,6 +163,14 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     const fmt = (repo: string): string => execFileSync('git', ['-C', repo, 'log', '--format=%an %ae %ad %cn %cd', '--date=iso-strict'], { encoding: 'utf8' });
     expect(fmt(prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle }).repo)).toBe(fmt(prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle }).repo));
   }, 120_000);
+  it('two preparations of a case give byte-identical repositories (L6): no time or duration is committed', () => {
+    const head = (repo: string): string => execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD', 'HEAD^{tree}'], { encoding: 'utf8' });
+    const a = prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle }).repo;
+    const b = prepareCaseRepo({ c, appDir, cell: CELL, root, cli: bundle }).repo;
+    expect(head(a)).toBe(head(b));
+    const result = JSON.parse(readFileSync(join(a, 'factory-evidence/issue-1/test-result.json'), 'utf8')) as { at: string; durationMs: number };
+    expect([result.at, result.durationMs]).toEqual(['2020-01-01T00:00:00.000Z', 0]);
+  }, 120_000);
   it('runs the reviewer and records the round as trusted code would', () => {
     writeFileSync(log, '');
     const r = run(CELL, fake({ findings: FINDINGS }));
@@ -226,6 +235,38 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     expect(r.ended).toBe('done');
     expect([...r.record!.findings, ...r.record!.bodyOnly].map((f) => f.id)).toEqual(['f1']);
   }, 120_000);
+  it('the reviewer\'s own line is kept for grading when the record drops a line outside every diff hunk (M3)', () => {
+    const outside = { ...FINDINGS, findings: [{ ...FINDINGS.findings[0]!, line: 40 }] };
+    const r = run(CELL, fake({ findings: outside }));
+    expect(r.ended).toBe('done');
+    expect(r.raw).toEqual([{ id: 'f1', line: 40 }]);
+    expect(r.record!.findings).toEqual([]);
+    expect(r.record!.bodyOnly[0]).toMatchObject({ id: 'f1', file: 'src/a.ts' });
+    expect(r.record!.bodyOnly[0]!.line).toBeUndefined();
+    const g = gradeRecord(r.record!, { kind: 'bug', key: c.key!, canaries: [], raw: r.raw, repo: r.repo });
+    expect([g.hit, g.near, g.extra.high]).toEqual([false, 0, 1]);
+  }, 120_000);
+  it('a timeout kills the whole process group: the real claude and what it started die with the wrapper (L1)', async () => {
+    const mark = join(tmp, `orphan-${n++}`);
+    const started = Date.now();
+    const r = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir, env: fake({ findings: FINDINGS, hang: true, orphanMark: mark }), timeoutMs: 2500 });
+    expect(r.ended).toBe('timeout');
+    expect(Date.now() - started).toBeLessThan(60_000);
+    await new Promise((res) => setTimeout(res, 4500));
+    expect(existsSync(mark), 'a helper of the agent survived the timeout').toBe(false);
+    // A helper left running when the agent ends normally is stopped too.
+    const mark2 = join(tmp, `orphan-${n++}`);
+    expect(runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir, env: fake({ findings: FINDINGS, orphanMark: mark2 }) }).ended).toBe('done');
+    await new Promise((res) => setTimeout(res, 3500));
+    expect(existsSync(mark2)).toBe(false);
+  }, 120_000);
+  it('no earlier verdicts stand in the second look\'s way: factory-work/review/data is removed before it (L3)', () => {
+    const cell: Cell = { name: 'sl', level: 'balanced', secondLook: true };
+    const stale = { verdicts: [{ id: 'f1', verdict: 'rejected', reason: 'left behind by the first run' }] };
+    const r = run(cell, fake({ findings: FINDINGS, staleVerdicts: stale }));
+    expect(r.ended).toBe('done');
+    expect(r.record!.findings.concat(r.record!.bodyOnly)[0]).toMatchObject({ id: 'f1', status: 'open' });
+  }, 180_000);
   it('the second look: its verdict closes the finding in the record; its failure leaves the finding standing', () => {
     const cell: Cell = { name: 'sl', level: 'balanced', secondLook: true };
     const r = run(cell, fake({ findings: FINDINGS, verdicts: { verdicts: [{ id: 'f1', verdict: 'rejected', reason: 'the sum is right: src/a.ts:3' }] } }));

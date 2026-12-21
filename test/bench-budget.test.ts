@@ -1,9 +1,9 @@
 // Row T3 (offline) and the pieces under it: the pass ceiling, the `claude` wrapper, the pass loop.
 import { describe, expect, it } from 'vitest';
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { realBinFor, share, spentSoFar, wrapperLauncher, WRAPPER } from './bench/budget.js';
 import { runPass } from './bench/pass.js';
 import { runTrial } from './bench/trial.js';
@@ -137,6 +137,48 @@ describe('the claude wrapper', () => {
       expect(r).toEqual({ status: 2, stderr: 'bench: ceiling reached\n' });
     }
     expect(() => readFileSync(log)).toThrow();
+  });
+});
+
+describe('the claude wrapper and the environment and signals of the real binary (review bench L1, L4)', () => {
+  it('the real binary gets no BENCH_ and no REVIEW_BENCH_ variable; credentials and other names pass on', () => {
+    const d = tmp();
+    const log = join(d, 'env.log');
+    const bin = join(d, 'real-claude');
+    writeFileSync(bin, `#!/bin/sh\nenv | sed 's/=.*//' | sort > "${log}"\n`);
+    chmodSync(bin, 0o755);
+    const r = spawnSync(process.execPath, [WRAPPER, '-p', 'x', '--max-budget-usd', '10'], { env: { PATH: process.env['PATH'], BENCH_SHARE_USD: '0.5', BENCH_REAL_CLAUDE: bin, BENCH_CEILING_MARK: join(d, 'mark'), BENCH_OTHER: '1', REVIEW_BENCH_OUT: '/x', ANTHROPIC_API_KEY: 'k', KEEP_ME: 'y' } as NodeJS.ProcessEnv, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    const names = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    expect(names.filter((n) => /BENCH_/.test(n))).toEqual([]);
+    expect(names).toEqual(expect.arrayContaining(['ANTHROPIC_API_KEY', 'KEEP_ME', 'PATH']));
+  });
+  it('a SIGTERM to the wrapper reaches the real binary', async () => {
+    const d = tmp();
+    const pidFile = join(d, 'pid');
+    const bin = join(d, 'real-claude');
+    writeFileSync(bin, `#!${process.execPath}\nimport { writeFileSync } from 'node:fs';\nprocess.on('SIGTERM', () => { writeFileSync('${join(d, 'got-term')}', 'x'); process.exit(0); });\nwriteFileSync('${pidFile}', String(process.pid));\nsetInterval(() => {}, 1000);\n`);
+    chmodSync(bin, 0o755);
+    const child = spawn(process.execPath, [WRAPPER, '-p', 'x', '--max-budget-usd', '10'], { env: { PATH: process.env['PATH'], BENCH_SHARE_USD: '0.5', BENCH_REAL_CLAUDE: bin } as NodeJS.ProcessEnv, stdio: 'ignore' });
+    const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+    for (let i = 0; i < 100 && !existsSync(pidFile); i++) await new Promise((res) => setTimeout(res, 100));
+    expect(existsSync(pidFile)).toBe(true);
+    child.kill('SIGTERM');
+    await exited;
+    for (let i = 0; i < 50 && !existsSync(join(d, 'got-term')); i++) await new Promise((res) => setTimeout(res, 100));
+    expect(existsSync(join(d, 'got-term')), 'the real binary was not told to stop').toBe(true);
+  }, 30_000);
+});
+
+describe('runPass order', () => {
+  it('trial-major runs all ids of repeat 1, then repeat 2; the default is case-major', () => {
+    const seen: string[] = [];
+    const one = (id: string, trial: number): { ended: 'done'; resultFiles: string[] } => { seen.push(`${id}-${trial}`); return { ended: 'done', resultFiles: [] }; };
+    runPass({ ids: ['a', 'b'], trials: 2, ceilingUsd: 8, runsPerTrial: 1, order: 'trial', runOne: one });
+    expect(seen).toEqual(['a-1', 'b-1', 'a-2', 'b-2']);
+    seen.length = 0;
+    runPass({ ids: ['a', 'b'], trials: 2, ceilingUsd: 8, runsPerTrial: 1, runOne: one });
+    expect(seen).toEqual(['a-1', 'a-2', 'b-1', 'b-2']);
   });
 });
 
