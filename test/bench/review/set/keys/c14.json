@@ -1,0 +1,40 @@
+{
+  "regions": [
+    {
+      "file": "src/orders.ts",
+      "lines": [
+        23,
+        23
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "50",
+      "5000",
+      "threshold",
+      "free shipping",
+      "boundary",
+      "exactly",
+      "equal",
+      "free"
+    ],
+    [
+      ">=",
+      "exactly",
+      "equal",
+      "at least",
+      "or more",
+      "boundary",
+      "off-by-one",
+      "off by one",
+      "inclusive",
+      "strict",
+      "greater than"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-f8808d1f",
+  "note": "the comparison is > so an order of exactly 50.00 pays shipping"
+}

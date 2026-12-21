@@ -1,0 +1,31 @@
+{
+  "regions": [
+    {
+      "file": "src/orders.ts",
+      "lines": [
+        38,
+        40
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "discount"
+    ],
+    [
+      "before",
+      "subtotal",
+      "pre-discount",
+      "undiscounted",
+      "gross",
+      "instead",
+      "goods",
+      "full price",
+      "not the total"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-5a004c04",
+  "note": "points are computed from the goods before the discount, not from the total after it"
+}

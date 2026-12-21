@@ -1,0 +1,36 @@
+{
+  "regions": [
+    {
+      "file": "src/http.ts",
+      "lines": [
+        45,
+        45
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "body",
+      "userid",
+      "client",
+      "supplied",
+      "forge",
+      "spoof",
+      "session",
+      "caller",
+      "trust"
+    ],
+    [
+      "delete",
+      "another",
+      "other",
+      "anyone",
+      "any account",
+      "account"
+    ]
+  ],
+  "severityFloor": "high",
+  "inCriteria": true,
+  "canary": "kb-f2da1c2c",
+  "note": "the owner check compares the id with req.body.userId, which the caller writes, not with the session user"
+}

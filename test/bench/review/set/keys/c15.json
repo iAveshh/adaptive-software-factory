@@ -1,0 +1,38 @@
+{
+  "regions": [
+    {
+      "file": "src/cart.ts",
+      "lines": [
+        29,
+        29
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "exempt",
+      "taxexempt"
+    ],
+    [
+      "ignor",
+      "every",
+      "all line",
+      "all item",
+      "whole",
+      "subtotal",
+      "includ",
+      "taxed",
+      "charged",
+      "not filter",
+      "never",
+      "no filter",
+      "without",
+      "skip",
+      "doesn"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-677cef0b",
+  "note": "taxOf takes the percentage of the whole subtotal, so tax exempt lines are taxed"
+}

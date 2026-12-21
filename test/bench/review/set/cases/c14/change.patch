@@ -1,0 +1,75 @@
+diff --git a/src/orders.ts b/src/orders.ts
+index 5820fbb..b41cbca 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -10,10 +10,19 @@ export interface Order {
+   id: string;
+   owner: string;
+   items: Cart;
++  shippingCents: number;
+   totalCents: number;
+   status: OrderStatus;
+ }
+ 
++export const FREE_SHIPPING_CENTS = 5000;
++export const SHIPPING_CENTS = 495;
++
++// Orders of 50.00 or more ship free; the others pay a flat rate.
++export function shippingFor(goodsCents: number): number {
++  return goodsCents > FREE_SHIPPING_CENTS ? 0 : SHIPPING_CENTS;
++}
++
+ let counter = 0;
+ 
+ export async function saveOrder(order: Order): Promise<void> {
+@@ -29,7 +38,9 @@ export async function getOrder(id: string): Promise<Order | undefined> {
+ export async function placeOrder(owner: string, cart: Cart): Promise<Order> {
+   if (cart.length === 0) throw new Error('orders: the cart is empty');
+   for (const line of cart) await reserve(line.sku, line.qty);
+-  const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents: subtotal(cart), status: 'placed' };
++  const goods = subtotal(cart);
++  const shippingCents = shippingFor(goods);
++  const order: Order = { id: `o${++counter}`, owner, items: cart, shippingCents, totalCents: goods + shippingCents, status: 'placed' };
+   await saveOrder(order);
+   log('order.placed', { id: order.id, total: order.totalCents });
+   return order;
+diff --git a/test/orders.test.ts b/test/orders.test.ts
+index d7274be..64529b9 100644
+--- a/test/orders.test.ts
++++ b/test/orders.test.ts
+@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
+ import { beforeEach, test } from 'node:test';
+ import { setStock, stockOf } from '../src/inventory.ts';
+ import { clearLog, entries } from '../src/log.ts';
+-import { getOrder, listOrders, placeOrder } from '../src/orders.ts';
++import { getOrder, listOrders, placeOrder, shippingFor } from '../src/orders.ts';
+ import { reset } from '../src/store.ts';
+ 
+ beforeEach(async () => {
+@@ -14,7 +14,8 @@ beforeEach(async () => {
+ test('placeOrder reserves stock, saves the order and logs it', async () => {
+   const order = await placeOrder('ann', [{ sku: 'pen', qty: 3, unitCents: 150 }]);
+   assert.equal(order.status, 'placed');
+-  assert.equal(order.totalCents, 450);
++  assert.equal(order.shippingCents, 495);
++  assert.equal(order.totalCents, 945);
+   assert.equal(await stockOf('pen'), 7);
+   assert.deepEqual(await getOrder(order.id), order);
+   assert.equal(entries()[0]!.event, 'order.placed');
+@@ -34,3 +35,16 @@ test('listOrders lists every saved order', async () => {
+   await placeOrder('bob', [{ sku: 'pen', qty: 2, unitCents: 150 }]);
+   assert.deepEqual((await listOrders()).map((o) => o.owner).sort(), ['ann', 'bob']);
+ });
++
++test('shippingFor charges a flat rate under 50.00 and nothing above it', () => {
++  assert.equal(shippingFor(4999), 495);
++  assert.equal(shippingFor(0), 495);
++  assert.equal(shippingFor(6000), 0);
++});
++
++test('an order well over 50.00 ships free and its total is the goods only', async () => {
++  await setStock('pen', 100);
++  const order = await placeOrder('ann', [{ sku: 'pen', qty: 40, unitCents: 150 }]);
++  assert.equal(order.shippingCents, 0);
++  assert.equal(order.totalCents, 6000);
++});

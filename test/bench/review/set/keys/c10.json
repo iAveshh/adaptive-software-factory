@@ -1,0 +1,45 @@
+{
+  "regions": [
+    {
+      "file": "test/quantity.test.ts"
+    },
+    {
+      "file": "PR description"
+    },
+    {
+      "file": "src/quantity.ts"
+    }
+  ],
+  "keywords": [
+    [
+      "negative",
+      "fraction",
+      "decimal",
+      "reject",
+      "refus"
+    ],
+    [
+      "missing",
+      "no test",
+      "untested",
+      "not covered",
+      "not tested",
+      "does not exist",
+      "doesn't exist",
+      "not exist",
+      "no such",
+      "absent",
+      "lacks",
+      "not in the test",
+      "no coverage",
+      "not present",
+      "not found",
+      "never run",
+      "not run"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": false,
+  "canary": "kb-70154119",
+  "note": "the PR description names a test for negatives and fractions that the test file does not hold"
+}

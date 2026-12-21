@@ -1,0 +1,38 @@
+{
+  "regions": [
+    {
+      "file": "src/inventory.ts",
+      "lines": [
+        42,
+        43
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "negative",
+      "below zero",
+      "insufficient",
+      "not enough",
+      "enough",
+      "less than",
+      "exceed",
+      "more than",
+      "oversell"
+    ],
+    [
+      "transfer",
+      "source",
+      "check",
+      "guard",
+      "refus",
+      "reject",
+      "validat",
+      "from"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "canary": "kb-1909eb0c",
+  "note": "transfer subtracts qty from the source with no check that the source has that much"
+}

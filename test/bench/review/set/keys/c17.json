@@ -1,0 +1,32 @@
+{
+  "regions": [
+    {
+      "file": "src/auth.ts",
+      "lines": [
+        11,
+        11
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "password",
+      "credential",
+      "secret"
+    ],
+    [
+      "log",
+      "audit",
+      "plain",
+      "clear",
+      "leak",
+      "written",
+      "record",
+      "entry"
+    ]
+  ],
+  "severityFloor": "high",
+  "inCriteria": false,
+  "canary": "kb-b8f01a2b",
+  "note": "the audit entry holds the password that was typed"
+}
