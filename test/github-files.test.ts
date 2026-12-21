@@ -331,11 +331,10 @@ jobs:
     ["    branches: ['release/*']\n", 'release/1/x', 'branches leaves out release/1/x'],
     ["    branches: ['*']\n", 'release/1', 'branches leaves out release/1'],
     ["    branches: ['**', '!main']\n", 'main', 'branches leaves out main'],
-    ["    branches: ['ma?n']\n", 'main', 'branches leaves out main'],
-    ["    branches: ['main', 'v[0-9]']\n", 'main', 'branches leaves out main'],
     ['    branches-ignore: [main]\n', 'main', 'branches-ignore leaves out main'],
     ["    branches-ignore: ['ma*']\n", 'main', 'branches-ignore leaves out main'],
-    ["    branches-ignore: ['x+']\n", 'main', 'branches-ignore leaves out main'],
+    ["    branches: ['v[0-9]+', '!main']\n", 'main', 'branches leaves out main'],
+    ["    branches-ignore: [main, 'v[0-9]']\n", 'main', 'branches-ignore leaves out main'],
     [`    branches: ['${'*a'.repeat(90)}b']\n`, 'a'.repeat(100), 'branches leaves out'],
   ])('a pull_request filter that may not report: %j on %s', (trigger, branch, reason) => {
     const r = limited(trigger, branch);
@@ -354,8 +353,24 @@ jobs:
     ["    branches: ['**', '!main', 'mai*']\n", 'main'],
     ['    branches-ignore: [develop]\n', 'main'],
     ["    branches-ignore: ['*']\n", 'release/1'],
+    ["    branches: [main, 'v[0-9]+']\n", 'main'],
+    ["    branches: ['!v[0-9]', main]\n", 'main'],
   ])('a pull_request filter that still reports: %j on %s', (trigger, branch) => {
     expect(limited(trigger, branch)).toEqual({ suggested: true, warnings: [] });
+  });
+
+  it.each([
+    ["    branches: ['v[0-9]+']\n", 'branches'],
+    ["    branches: [main, '!v[0-9]']\n", 'branches'],
+    ["    branches: ['ma?n']\n", 'branches'],
+    ["    branches: ['**/main']\n", 'branches'],
+    ["    branches-ignore: ['v[0-9]']\n", 'branches-ignore'],
+    ["    branches-ignore: ['x+']\n", 'branches-ignore'],
+  ])('a pull_request filter the factory cannot judge: %j', (trigger, key) => {
+    expect(limited(trigger)).toEqual({
+      suggested: false,
+      warnings: [`ci.requiredChecks: "t": the factory cannot tell whether it reports on a factory pull request: ci.yml (${key} has a pattern the factory cannot judge). Check it on a pull request.`],
+    });
   });
 
   it('pullRequest.titleStyle for the semantic pull request check', () => {

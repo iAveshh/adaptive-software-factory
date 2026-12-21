@@ -13,7 +13,7 @@ import type { FactoryConfig } from '../config/schema.js';
 export interface ClientJob { id: string; checkName: string | null; usesCheckout: boolean; conditional: boolean; continueOnError?: boolean }
 /** The `pull_request` filters besides paths. null: an entry that is not a string. */
 export interface Limits { types?: (string | null)[]; branches?: (string | null)[]; branchesIgnore?: (string | null)[] }
-/** `everyPush`: also runs on a `push` without any filter, so its checks report on every commit of every branch. */
+/** `everyPush`: also runs on a `push` without any filter, so its checks report on every commit of every branch; pushes made with GITHUB_TOKEN start no workflow. */
 export interface ClientWorkflow { file: string; pullRequest: boolean; pathFiltered: boolean; limits?: Limits; everyPush?: boolean; credentials: boolean; jobs: ClientJob[]; actions: { name: string; with: Record<string, unknown> }[]; images: string[] }
 /** `dependabotActions`: Dependabot updates github-actions and does not exclude the factory's workflow. */
 export interface GithubFiles { workflows: ClientWorkflow[]; unreadable: string[]; issueForms: string[]; dependabotActions: boolean }
@@ -231,9 +231,8 @@ export function readGithubFiles(root: string): GithubFiles {
 
 // ---------- warnings ----------
 
-/** Whether GitHub's branch pattern matches: `*` is any run without `/`, `**` any run. null: syntax not supported here. */
-function branchMatches(pattern: string, branch: string): boolean | null {
-  if (pattern.length > 200 || /[?+[\]\\]/.test(pattern)) return null;
+/** `*` is any run without `/`, `**` any run, every other character itself. */
+function globMatches(pattern: string, branch: string): boolean {
   // at[i]: the pattern read so far can match the first i characters of the branch.
   let at = Array.from({ length: branch.length + 1 }, (_, i) => i === 0);
   for (const part of pattern.match(/\*\*|\*|[^*]/g) ?? []) {
@@ -247,26 +246,47 @@ function branchMatches(pattern: string, branch: string): boolean | null {
   return at[branch.length]!;
 }
 
-/** The last pattern that matches decides; `!` takes the branch out again. null: a pattern that cannot be judged. */
+/** Whether GitHub's branch pattern matches. null: not known here (unsupported syntax, or a `**\/` that may match nothing). */
+function branchMatches(pattern: string, branch: string): boolean | null {
+  if (pattern.length > 200 || /[?+[\]\\]/.test(pattern)) return null;
+  if (globMatches(pattern, branch)) return true;
+  return pattern.includes('**/') && globMatches(pattern.replaceAll('**/', ''), branch) ? null : false;
+}
+
+/**
+ * The last pattern that matches decides; `!` takes the branch out again. A pattern that cannot be judged leaves the
+ * answer open (null) only if it could change it; a later sure match decides again.
+ */
 function lastMatch(patterns: readonly (string | null)[], branch: string): boolean | null {
-  let hit = false;
+  let hit: boolean | null = false;
   for (const p of patterns) {
-    if (p === null) return null;
+    if (p === null) {
+      hit = null;
+      continue;
+    }
     const not = p.startsWith('!');
     const m = branchMatches(not ? p.slice(1) : p, branch);
-    if (m === null) return null;
-    if (m) hit = !not;
+    if (m === true) hit = !not;
+    else if (m === null && hit !== !not) hit = null;
   }
   return hit;
 }
 
-/** Why the workflow's `pull_request` trigger may not report on a factory pull request, or null when it does. */
-function mayNotReport(w: ClientWorkflow, branch: string): string | null {
-  if (w.pathFiltered) return 'path filter';
+/**
+ * Why the workflow's `pull_request` trigger may not report on a factory pull request, or null when it does. `undecided`:
+ * the factory cannot judge the filter, so it may well report.
+ */
+function mayNotReport(w: ClientWorkflow, branch: string): { reason: string; undecided?: true } | null {
+  if (w.pathFiltered) return { reason: 'path filter' };
   const { types, branches, branchesIgnore } = w.limits ?? {};
-  if (types !== undefined && !types.includes('synchronize')) return 'types without synchronize';
-  if (branches !== undefined && lastMatch(branches, branch) !== true) return `branches leaves out ${clean(branch)}`;
-  if (branchesIgnore !== undefined && lastMatch(branchesIgnore, branch) !== false) return `branches-ignore leaves out ${clean(branch)}`;
+  if (types !== undefined && !types.includes('synchronize')) return { reason: 'types without synchronize' };
+  // `wanted`: what lastMatch says when the filter lets the branch through.
+  for (const [key, patterns, wanted] of [['branches', branches, true], ['branches-ignore', branchesIgnore, false]] as const) {
+    if (patterns === undefined) continue;
+    const hit = lastMatch(patterns, branch);
+    if (hit === null) return { reason: `${key} has a pattern the factory cannot judge`, undecided: true };
+    if (hit !== wanted) return { reason: `${key} leaves out ${clean(branch)}` };
+  }
   return null;
 }
 
@@ -300,10 +320,12 @@ export function githubRunWarnings(g: GithubFiles, config: FactoryConfig): string
   if (config.ci.enabled) {
     for (const name of (config.ci.requiredChecks ?? []).map(requiredName)) {
       const owners = g.workflows.filter((w) => (w.pullRequest || w.everyPush) && w.jobs.some((j) => j.checkName === name))
-        .map((w) => ({ file: w.file, reason: w.everyPush ? null : mayNotReport(w, config.codeHost.defaultBranch) }));
-      if (owners.length > 0 && owners.every((o) => o.reason !== null)) {
-        out.push(`ci.requiredChecks: ${JSON.stringify(name)} may never report on a factory pull request: ${some(owners.map((o) => `${o.file} (${o.reason})`))}. Leave it out.`);
-      }
+        .map((w) => ({ file: w.file, silent: w.everyPush ? null : mayNotReport(w, config.codeHost.defaultBranch) }));
+      if (owners.length === 0 || owners.some((o) => o.silent === null)) continue;
+      const why = some(owners.map((o) => `${o.file} (${o.silent!.reason})`));
+      out.push(owners.some((o) => o.silent!.undecided)
+        ? `ci.requiredChecks: ${JSON.stringify(name)}: the factory cannot tell whether it reports on a factory pull request: ${why}. Check it on a pull request.`
+        : `ci.requiredChecks: ${JSON.stringify(name)} may never report on a factory pull request: ${why}. Leave it out.`);
     }
   }
   return [...out, ...staleWarnings(g)];
@@ -337,7 +359,7 @@ function ciSuggestion(g: GithubFiles, config: FactoryConfig): Suggestion[] {
       else if (!j.usesCheckout) leave('does not check out the code', name);
       else if (j.conditional) leave('has an if', name);
       else if (j.continueOnError) leave('continue-on-error', name);
-      else if (silent !== null) leave(silent, name);
+      else if (silent !== null) leave(silent.reason, name);
       else if (w.credentials) leave('holds credentials', name);
       else checks.add(name);
     }
