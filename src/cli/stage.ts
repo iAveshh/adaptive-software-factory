@@ -5,6 +5,7 @@ import { humanReviewerRequired, nextStage, requiredGates, type Approval, type Ru
 import { reviewerHarnesses, type FactoryConfig } from '../config/schema.js';
 import { approvalsFromEvents, authorisedApprovals, GhCliClient } from '../github/client.js';
 import { REVIEWER_HARNESSES, reviewerCanLimitHttp } from '../harness/index.js';
+import { hasLocalResources } from '../env/schema.js';
 import { hasDefaultRegistry } from '../net/hosts.js';
 import { missingOnDefaultWarnings } from '../client-ci/read.js';
 import { FACTORY_JOB_NAMES, FACTORY_WORKFLOW_FILES } from '../ci/workflow.js';
@@ -107,6 +108,12 @@ export function clientCiSecretWarnings(cfg: FactoryConfig, read: (workflow: stri
     if (/^[^#\n]*\bruns-on\s*:.*self-hosted/m.test(text) || /^[^#\n]*\bruns-on\s*:\s*\n(?:\s*-.*\n)*?\s*-\s*self-hosted/m.test(text)) out.push(`clientCi: ${w} runs on a self-hosted runner; ${runs} on a machine of the client's, with whatever it can reach.`);
   }
   return out;
+}
+
+/** Warning (never an error) when `ci.enabled` and `environments` asks for local resources: the client's CI does not start them. */
+export function ciEnvironmentWarnings(cfg: FactoryConfig): string[] {
+  if (!cfg.ci.enabled || !hasLocalResources(cfg.environments)) return [];
+  return ['ci.enabled with environments: your own CI must provide the same services (onboarding, Recipe 2), or tests that need them fail there'];
 }
 
 /**
@@ -212,6 +219,7 @@ export async function validateConfig(argv: string[]): Promise<number> {
   if (problems.length > 0) throw new Blocked('invalid config', problems);
   // clientCi: a named workflow file that holds secrets (warning only; the file is read from the checked-out default branch).
   for (const w of clientCiSecretWarnings(cfg, readWorkflowFile)) process.stderr.write(`warning: ${w}\n`);
+  for (const w of ciEnvironmentWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
   for (const w of ciWorkflowPermissionWarnings(cfg, readWorkflowFiles())) process.stderr.write(`warning: ${w}\n`);
   // --remote [--repo o/r]: the repository settings the factory relies on, read with the caller's gh (warnings only).
   if (v['remote'] === true) {

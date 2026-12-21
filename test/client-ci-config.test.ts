@@ -5,7 +5,8 @@ import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js
 import { commandsFingerprint } from '../src/ci/sign-in.js';
 import { FACTORY_JOB_NAMES, renderWorkflow } from '../src/ci/workflow.js';
 import { getAdapter } from '../src/harness/index.js';
-import { ciWorkflowPermissionWarnings, clientCiSecretWarnings, validateConfigProblems } from '../src/cli/stage.js';
+import { COMMAND_NOTES } from '../src/local/prompt.js';
+import { ciEnvironmentWarnings, ciWorkflowPermissionWarnings, clientCiSecretWarnings, validateConfigProblems } from '../src/cli/stage.js';
 
 const base = {
   client: 'c',
@@ -193,5 +194,25 @@ describe('validate-config: ci.requiredChecks and the factory\'s own job names', 
   it('refuses the object form, and accepts other names', () => {
     expect(validateConfigProblems(mk({ ci: { enabled: true, requiredChecks: [{ name: 'gate', app: 1 }] } }))[0]).toContain('ci.requiredChecks[0]');
     expect(validateConfigProblems(mk({ ci: { enabled: true, requiredChecks: ['build', { name: 'test' }] } }))).toEqual([]);
+  });
+});
+
+describe('ci with environments: the client\'s CI needs the same services', () => {
+  const env = { resources: { db: { local: { pack: 'container@1', image: 'postgres:16' } } } };
+  it('warns when ci is on and environments has a local resource or a need', () => {
+    const w = ciEnvironmentWarnings(mk({ ci: { enabled: true }, environments: env }));
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('your own CI must provide the same services (onboarding, Recipe 2), or tests that need them fail there');
+    expect(ciEnvironmentWarnings(mk({ ci: { enabled: true }, environments: { profile: 'owner', profileSha256: 'a'.repeat(64), needs: { cache: { type: 'redis' } } } }))).toHaveLength(1);
+  });
+  it('says nothing with ci off, no environments, or none of them local', () => {
+    expect(ciEnvironmentWarnings(mk({ environments: env }))).toEqual([]);
+    expect(ciEnvironmentWarnings(mk({ ci: { enabled: true } }))).toEqual([]);
+    expect(ciEnvironmentWarnings(mk({ ci: { enabled: true }, environments: {} }))).toEqual([]);
+  });
+  it('the ci-fix prompt note says a missing outside service is not fixed by skipping or mocking tests', () => {
+    expect(COMMAND_NOTES['ci-fix']).toContain('missing outside service');
+    expect(COMMAND_NOTES['ci-fix']).toContain('not fixed by skipping or mocking tests');
+    expect(COMMAND_NOTES['ci-fix']).toContain('say so in the output');
   });
 });
