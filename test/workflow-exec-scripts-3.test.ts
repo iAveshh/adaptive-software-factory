@@ -419,6 +419,12 @@ ${body}
     expect(s.calls().filter((l) => / chown /.test(l))).toEqual([]);
   });
 
+  it('a hand-over that stops half way is still held, so net_stop takes the tree back', () => {
+    const b = box('half');
+    const r = b.run('export FACTORY_NET=on\nnet_give factory-code && echo BAD || echo "failed HELD=$NET_HELD"', { FAKE_FAIL: 'chown' });
+    expect(r.out).toContain('failed HELD=factory-code');
+  });
+
   it('with FACTORY_NET unset every function returns at once and calls no tool', () => {
     const b = box('off');
     const r = b.run('unset FACTORY_NET\nfor f in net_kill net_give net_phase net_check net_begin; do $f factory-code deps || echo "FAILED $f"; done\nnet_end\nnet_take\necho "ARGS=[${NET_ARGS[*]-}]"');

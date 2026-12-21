@@ -64,8 +64,9 @@ net_give() {
   net_active || return 0
   case "$1" in factory-agent | factory-code) ;; *) return 1 ;; esac
   net_kill "$1" || return 1
-  net_chown "$1" give || return 1
+  # Held before the change of owners: a hand-over that stops half way is still taken back (net_stop).
   NET_HELD="$1"
+  net_chown "$1" give || return 1
 }
 # net_take: the account that holds the tree is killed first, then the tree is the runner's user's again.
 net_take() {
