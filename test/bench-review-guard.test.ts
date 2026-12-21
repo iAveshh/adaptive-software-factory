@@ -97,10 +97,13 @@ describe('the paid guard moved to guard.ts (L4)', () => {
     expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER }, real, o)).toThrow(/REVIEW_BENCH_AGENT_USER_DEDICATED=1/);
     expect(() => establishIsolation({ REVIEW_BENCH_AGENT_USER: TEST_USER, REVIEW_BENCH_AGENT_USER_DEDICATED: '0' }, real, o)).toThrow(/REVIEW_BENCH_AGENT_USER_DEDICATED=1/);
     expect(establishIsolation({}, { kind: 'stub' }, o).dedicated).toBe(false);
-    // The dry check needs an account the runner can really switch to: as root any account will do; a runner that is
-    // not root and has no passwordless sudo is refused earlier (its own message), so this line is checked as root only.
-    if (process.getuid?.() === 0) expect(dryCheck({ REVIEW_BENCH_AGENT_USER: 'nobody' }, { binDir: binDir(), paths: [], control: '' }).join('\n')).toContain('a paid pass would be refused');
-    else expect(() => dryCheck({ REVIEW_BENCH_AGENT_USER: 'nobody' }, { binDir: binDir(), paths: [], control: '' })).toThrow(/sudo -n -u nobody|a paid pass would be refused/);
+    // The dry check reports instead of refusing: with an account it can switch to (root, or a runner with passwordless sudo,
+    // such as a hosted runner) it prints "a paid pass would be refused"; a runner that is not root and has no passwordless
+    // sudo is refused earlier by agentAccount (its own message). Either is right, so the test accepts exactly these two.
+    const dry = (): string => dryCheck({ REVIEW_BENCH_AGENT_USER: 'nobody' }, { binDir: binDir(), paths: [], control: '' }).join('\n');
+    let text: string;
+    try { text = dry(); } catch (e) { text = (e as Error).message; }
+    expect(text).toMatch(/a paid pass would be refused|sudo -n -u nobody/);
   });
   it('the same-user note and the files that carry it', () => {
     expect(SAME_USER_NOTE).toContain("keys were readable by the agent's account");
@@ -510,7 +513,7 @@ describe('.github/workflows/review-bench.yml', () => {
     const dir = tmp();
     mkdirSync(join(dir, 'src/harness'), { recursive: true });
     writeFileSync(join(dir, 'src/harness/claude-code.ts'), '// no version here\n');
-    const r = spawnSync('bash', [resolve('.github/review-bench/ci.sh'), 'setup'], { cwd: dir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
+    const r = spawnSync('bash', [resolve('.github/review-bench/ci.sh'), 'setup'], { cwd: dir, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', BENCH_SWEEP_ROOT: dir } }); // setup sweeps the disk before it reads the version: a hosted runner's disk takes over a minute, so the sweep is pointed at the throwaway folder
     expect([r.status, r.stdout]).toEqual([1, expect.stringContaining('could not read CLAUDE_CODE_VERSION')]);
     const tools = tmp();
     mkdirSync(join(tools, 'node'));

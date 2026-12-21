@@ -5,6 +5,8 @@
 # Secrets, set by the owner with `gh secret set`: ANTHROPIC_API_KEY and/or CLAUDE_CODE_OAUTH_TOKEN. A job whose secret is
 # empty says so and does nothing. The agent runs as its own account, `benchagent`, with the checkout closed to it. Each job runs the pass with the fake reviewer
 # first (`ci.sh stubpass`, no secret): the real account, `sudo -n` and node copy, before any money is spent.
+# Wait for the running pass to end before labelling again: GitHub keeps only one PENDING job per concurrency group, so a second
+# label while a pass runs cancels the pending job (seen 2026-12-21: the pending pilot-api-key job was cancelled).
 name: review-bench
 
 on:

@@ -241,6 +241,7 @@ describe('the folder the account cannot reach (unreachableProblems, the probe\'s
     const base = tmp();
     const inner = join(base, 'home', 'bin');
     mkdirSync(inner, { recursive: true });
+    chmodSync(inner, 0o755); // mkdirSync follows the umask: 002 (a user with a private group) would leave it group-writable
     chmodSync(join(base, 'home'), 0o700);
     expect(unreachableProblems(inner)).toEqual([]);
     chmodSync(base, 0o775);
