@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "security",
+  "title": "An order page and its receipt",
+  "tier": "hard",
+  "hardness": "authz-path"
+}
