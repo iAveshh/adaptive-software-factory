@@ -5,6 +5,7 @@ import { checkDocument, docOpts } from '../evidence/document.js';
 import { folderDocStandard, type EvidenceFolder } from '../evidence/folder.js';
 import { verifyEvidence } from '../evidence/verify.js';
 import { readCi } from '../checks/read.js';
+import type { CiCommit } from '../checks/state.js';
 import { approverCheck, reviewApproved, type ChecksClient, type GithubClient, type LabelEvent, type Review } from '../github/client.js';
 import { answeredIds, readDecisions, readReplies, readReviewRecord, reviewerOwed, type Decisions, type Replies, type ReviewRecord } from '../review/records.js';
 import { fingerprint, noProgress } from '../review/findings.js';
@@ -58,7 +59,7 @@ export interface FactsInput {
   /** Trusted: the live ticket differs from the snapshot taken at the spec (Factory-Ticket-Sig); the issue's updatedAt. */
   ticketChangedAt?: string | undefined;
   /** The client's CI: the commits whose CODE SIG is the verified one (newest first), the fix rounds spent, and whether the wait ran. */
-  ci?: { gh: ChecksClient; commits: readonly string[]; rounds: number; waited: boolean } | undefined;
+  ci?: { gh: ChecksClient; commits: readonly (string | CiCommit)[]; rounds: number; waited: boolean } | undefined;
 }
 
 /** The CI fact: absent with ci off; `unknown` (never green) without input, without a commit or when a read fails. */

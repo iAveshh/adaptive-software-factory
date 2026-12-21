@@ -96,6 +96,31 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(j.stage, j.out).toBe('deploy');
   });
 
+  it("a red check is cleared by a person's commit, never by the factory's own commits with the same code", () => {
+    const p = pipeline('ci-factory-green', { ci: { requiredChecks: ['build'] } });
+    expect(toCi(p).stage).toBe('');
+    const isFactory = (c: string): boolean => /^Factory-[A-Za-z-]+: /m.test(git(p, `log -1 --format=%B ${c}`));
+    const all = git(p, 'rev-list --first-parent main..refs/heads/factory/issue-1').split('\n').filter(Boolean);
+    // The commit that built the code: the newest one the factory did not make.
+    const built = all.find((c) => !isFactory(c) && !git(p, `log -1 --format=%s ${c}`).startsWith('factory: '))!;
+    expect(built).toBeTruthy();
+    // The check failed on the build commit; every later commit of the factory (evidence, claim) ran green.
+    const greenOnFactory = Object.fromEntries(all.filter((c) => c !== built).map((c) => [c, [run('build')]]));
+    setChecks(p, { ...greenOnFactory, [built]: [run('build', 'failure', { id: 7 })] });
+    const j = p.job('run', COMMENT, {}, FAST);
+    expect(j.rc, j.out).toBe(0);
+    expect(j.stage, j.out).toBe('');
+    expect(j.out).toContain('the fix round changed no code');
+    expect(ciComments(p).at(-1)).toContain('build: failure');
+    expect(deployed(p)).toBe(false);
+    // A person's empty commit with a green run clears it.
+    p.human('true', { empty: true });
+    setChecks(p, { ...greenOnFactory, [built]: [run('build', 'failure', { id: 7 })], [p.tip()]: [run('build')] });
+    const d = p.job('run', COMMENT, {}, FAST);
+    expect(d.rc, d.out).toBe(0);
+    expect(d.stage, d.out).toBe('deploy');
+  });
+
   it('running: the job polls and goes on when the checks finish', () => {
     const p = pipeline('ci-running', { ci: { requiredChecks: ['build'] } });
     setChecks(p, { tip: [run('build', 'success', { status: 'in_progress' })] }, { checkFlip: 2 });
@@ -164,19 +189,17 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     expect(ciComments(p)).toHaveLength(3);
   });
 
-  it('a fix that changes nothing uses a round and does not loop', () => {
+  it('a fix that changes nothing uses one round and ends at await-ci (no second claim)', () => {
     const p = pipeline('ci-failed-same', { ci: { requiredChecks: ['build'] } });
     setChecks(p, { tip: [run('build', 'failure', { id: 7 })] });
     const j = toCi(p);
     expect(j.rc, j.out).toBe(0);
-    const commits = claimCommits(p);
-    expect(commits).toHaveLength(2);
-    // Both claims are for the same code.
-    const sigs = commits.map((c) => /Factory-Ci-Fix: ([0-9a-f]{64})/.exec(git(p, `log -1 --format=%B ${c}`))![1]);
-    expect(sigs[0]).toBe(sigs[1]);
-    expect(fixRuns(p)).toBe(2);
-    expect(ciComments(p).map(caseOf)).toEqual(['fix-1', 'fix-2', 'failed']);
-    expect(j.out).toContain('stage await-ci');
+    expect(claimCommits(p)).toHaveLength(1);
+    expect(fixRuns(p)).toBe(1);
+    expect(ciComments(p).map(caseOf)).toEqual(['fix-1', 'failed']);
+    expect(ciComments(p)[1]).toContain('does not try again by itself');
+    expect(j.out).toContain('the fix round changed no code');
+    expect(deployed(p)).toBe(false);
   });
 
   it('the required list cannot be read: await-ci, "unreadable" comment, never green', () => {
@@ -226,6 +249,13 @@ describe('client CI in the loop', { timeout: 600_000 }, () => {
     const d = p.job('deploy', LABELED);
     refusedDeploy(p, d);
     expect(d.out).toContain('next-stage is ci-fix, not deploy');
+    // The refusal says why on the pull request (one comment per code).
+    expect(ciComments(p).map(caseOf)).toEqual(['failed']);
+    expect(ciComments(p)[0]).toContain('Your CI failed on the verified code: build: failure');
+    expect(claimCommits(p)).toHaveLength(0);
+    const again = p.job('deploy', LABELED);
+    refusedDeploy(p, again);
+    expect(ciComments(p)).toHaveLength(1);
   });
 
   it('local mode (agents: []): a failure goes to await-ci with the failed list and no claim', () => {

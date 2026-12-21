@@ -1,7 +1,7 @@
 import { FACTORY_JOB_NAMES } from '../ci/workflow.js';
 import type { FactoryConfig } from '../config/schema.js';
 import type { ChecksClient } from '../github/client.js';
-import { ciReport, type CheckReport, type CiReport, type RequiredCheck } from './state.js';
+import { ciReport, type CheckReport, type CiCommit, type CiReport, type RequiredCheck } from './state.js';
 
 const UNKNOWN: CiReport = { state: 'unknown', checks: [] };
 const nameOf = (r: RequiredCheck): string => (typeof r === 'string' ? r : r.name);
@@ -14,12 +14,19 @@ const nameOf = (r: RequiredCheck): string => (typeof r === 'string' ? r : r.name
 export class CiReader {
   private required: readonly RequiredCheck[] | null | undefined;
   private readonly seen = new Map<string, CheckReport[]>();
+  private readonly list: readonly CiCommit[];
+  private readonly commits: readonly string[];
 
+  /** `commits` newest first: a sha, or a sha with the factory flag (a commit the factory made). */
   constructor(
     private readonly gh: ChecksClient,
     private readonly cfg: FactoryConfig,
-    private readonly commits: readonly string[],
-  ) {}
+    commits: readonly (string | CiCommit)[],
+    private readonly warn: (message: string) => void = (m) => void process.stderr.write(`${m}\n`),
+  ) {
+    this.list = commits.map((c) => (typeof c === 'string' ? { sha: c } : c));
+    this.commits = this.list.map((c) => c.sha);
+  }
 
   private settled(sha: string, names: readonly string[]): boolean {
     const reports = this.seen.get(sha);
@@ -45,15 +52,15 @@ export class CiReader {
           this.seen.set(sha, await this.gh.checkReports(sha));
         }),
       );
-      return ciReport(required, this.commits.map((sha) => ({ sha, reports: this.seen.get(sha) ?? [] })));
+      return ciReport(required, this.list.map((c) => ({ ...c, reports: this.seen.get(c.sha) ?? [] })));
     } catch (e) {
-      process.stderr.write(`warning: the CI checks could not be read: ${(e as Error).message.split('\n')[0]}\n`);
+      this.warn(`warning: the CI checks could not be read: ${(e as Error).message.split('\n')[0]}`);
       return UNKNOWN;
     }
   }
 }
 
 /** One read of the required checks on `commits` (newest first); shared by facts, ci wait, ci results and the gate comment. */
-export function readCi(gh: ChecksClient, cfg: FactoryConfig, commits: readonly string[]): Promise<CiReport> {
-  return new CiReader(gh, cfg, commits).read();
+export function readCi(gh: ChecksClient, cfg: FactoryConfig, commits: readonly (string | CiCommit)[], warn?: (message: string) => void): Promise<CiReport> {
+  return new CiReader(gh, cfg, commits, warn).read();
 }

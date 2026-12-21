@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { ChecksClient } from '../github/client.js';
 import { defang, sliceSafe, unmention } from '../cli/pr-body.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import type { CiReport } from './state.js';
@@ -52,4 +55,22 @@ export function ciResultsText(report: CiReport, annotations: ReadonlyMap<string,
   if (parts.length > 0) lines.push('', parts.join(', '));
   const text = lines.join('\n') + '\n';
   return text.length <= CI_RESULTS_MAX ? text : sliceSafe(text, CI_RESULTS_MAX - 1) + '\n';
+}
+
+/**
+ * Writes `<out>/ci-results.md` (mode 0600) for a report: the annotations of the failed checks (at most 10, a failed read of
+ * one is skipped: the names and conclusions are still listed) and the text of `ciResultsText`, secret values scrubbed.
+ * Shared by `factory ci results` (the workflow) and the local run's /factory fix.
+ */
+export async function writeCiResults(gh: Pick<ChecksClient, 'annotations'>, report: CiReport, out: string, secrets: readonly string[]): Promise<void> {
+  const annotations = new Map<string, readonly Annotation[]>();
+  for (const c of report.checks.filter((x) => x.result === 'fail' && x.checkRunId !== undefined).slice(0, 10)) {
+    try {
+      annotations.set(c.name, await gh.annotations(c.checkRunId!));
+    } catch {
+      // The names and conclusions are still listed; the annotations are a help, not a gate.
+    }
+  }
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, 'ci-results.md'), ciResultsText(report, annotations, secrets), { mode: 0o600 });
 }

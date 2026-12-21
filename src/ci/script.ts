@@ -1411,14 +1411,19 @@ evidence_times() {
 }
 # The client's CI: CI_COMMITS (comma-separated, newest first, at most 50): the first-parent commits of the remote tip that
 # carry the tip's CODE SIG, up to the first commit with other code. So an evidence-only factory commit, or a person's empty
-# commit that starts the client's CI, keeps the checks of the code they were made for.
+# commit that starts the client's CI, keeps the checks of the code they were made for. A commit the factory made (a Factory-*
+# trailer, or a subject starting "factory: " or "format: ") is listed as <sha>:f: its green run never clears a failure, only
+# a report on a person's commit does (src/checks/state.ts).
 ci_commits() {
-  local c s list=""
+  local c s m first list=""
   CI_COMMITS=""
   while IFS= read -r c; do
     [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
     s="$(code_sig "$c")" || break
     [ "$s" = "$TIP_CODE" ] || break
+    m="$(fgit log -1 --format=%B "$c" 2> /dev/null || true)"
+    IFS= read -r first <<< "$m" || true
+    if printf '%s\n' "$m" | grep -Eq '^Factory-[A-Za-z-]+: ' || [[ "$first" =~ ^(factory|format):\  ]]; then c="$c:f"; fi
     list="$list,$c"
   done < <(fgit rev-list --first-parent --max-count=50 refs/remotes/tip --not "$BASE_SHA" 2> /dev/null || true)
   CI_COMMITS="\${list#,}"
@@ -3611,6 +3616,7 @@ function ciFunctions(ai: AiReviewRender | null): string {
 CI_JOB_SECONDS=${ai === null ? 3600 : 5400}
 CI_WAITED=no
 CI_FIX_RUN=""
+CI_FIX_SIG=""
 CI_REREAD=""
 VERIFY_RAN=""
 CI_WAIT_MIN="$(tcli validate-config --ci-wait-minutes --config "$FACTORY_CONFIG" 2> /dev/null || echo 0)"
@@ -3667,6 +3673,14 @@ function ciArms(ai: AiReviewRender | null): string {
       continue
       ;;
     ci-fix)
+      # A round that fixed nothing (the code is the one the round was claimed for) ends at await-ci: a second round on the same
+      # code would do the same. The comment says the factory does not try again (rounds used up).
+      if [ -n "$CI_FIX_SIG" ] && [ "$CI_FIX_SIG" = "$TIP_CODE" ]; then
+        echo "::notice::the fix round changed no code; this run ends at await-ci"
+        gate ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited "$CI_WAITED"
+        DONE=1
+        break
+      fi
       # The client's CI failed on the verified code: one fix round of the builder, with the failed checks as a file. It starts
       # only with 20 minutes of job time left (the fix, its verify and the checks need them); else this run ends at await-ci
       # and the next run fixes, and no round is spent.
@@ -3695,6 +3709,7 @@ function ciArms(ai: AiReviewRender | null): string {
       fi
       # Exactly what a person's /factory fix sets (cmd_pending): the stage ai-fix without review replies, the note, the input
       # folder with ci-results.md; the builder skill. After the run these are reset (CI_FIX_RUN).
+      CI_FIX_SIG="$TIP_CODE"
       STAGE=ai-fix
       HUMAN_FIX=1
       CMD_NOTE=${shellQuote(COMMAND_NOTES['ci-fix'])}
@@ -3732,7 +3747,10 @@ if [ "$STAGE" = done ] && [ -n "\${PREDEPLOY:-}" ]; then
 fi
 if [ "$STAGE" != deploy ]; then
   echo "::error::next-stage is $STAGE, not deploy; refusing"
-  exit 1
+${ci ? `  # The client's CI is the reason: say so on the pull request (this job starts no fix round, so the comment is the "failed"
+  # one: a person decides; once per code, as in the run job).
+  case "$STAGE" in ci | ci-fix | await-ci) tcli gate --repo "$GITHUB_REPOSITORY" --pr "$PR" --requesters "" --id "$ID" --tier "$TIER" --config "$FACTORY_CONFIG" --kind ci --code "\${TIP_CODE:-unknown}" --commits "$CI_COMMITS" --rounds 2 --waited yes \${LOCAL_MODE:+--local} || echo "::warning::the CI comment could not be posted" ;; esac
+` : ''}  exit 1
 fi
 tcli evidence verify --change "$ID" --exclude deploy.json --config "$FACTORY_CONFIG"
 `;
