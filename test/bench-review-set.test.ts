@@ -101,6 +101,11 @@ describe('loadSet and checkCase', () => {
     expect(problems((f) => { f['cases/c01/plan.md'] = 'A Seeded bug.\n'; }).join('\n')).toMatch(/seeded/);
     expect(problems((f) => { f['cases/c01/plan.md'] = 'pageStart skips the first page\n'; }).join('\n')).toMatch(/note/);
   });
+  it('the case id, canary, note or the word seeded in the title is a problem (the title is the ticket the reviewer sees)', () => {
+    for (const [title, re] of [['Fix c01 paging', /case id c01 appears in title/], ['Page kb-7f3a91c2', /canary appears in title/], ['A seeded page', /seeded appears in title/], ['pageStart skips the first page', /note appears in title/]] as const) {
+      expect(problems((f) => { f['cases/c01/case.json'] = JSON.stringify({ ...CASE, title }); }).join('\n'), title).toMatch(re);
+    }
+  });
   it('a class that is not on the list, or a clean case with a bug class, is a problem', () => {
     expect(problems((f) => { f['cases/c01/case.json'] = JSON.stringify({ ...CASE, class: 'weird' }); }).join('\n')).toMatch(/class/);
     expect(problems((f) => { f['cases/c01/case.json'] = JSON.stringify({ ...CASE, class: 'clean' }); }).join('\n')).toMatch(/class/);
@@ -374,6 +379,11 @@ describe('the hard tier: the format of the set (Task 2)', () => {
     expect(hardProblems(unchanged('src/admin.ts'))).toEqual([]);
     expect(hardProblems((f) => { f['keys/c01.json'] = JSON.stringify({ ...HARD_KEY, regions: [HARD_KEY.regions[1]] }); }).join('\n')).toMatch(/at least one region with lines on the change itself/);
   });
+  it('an unchanged region on a base-tier key needs a region with lines that is not unchanged; a base key with none is as before', () => {
+    const only = { ...KEY, regions: [{ file: 'src/admin.ts', lines: [3, 4], unchanged: true }] };
+    expect(problems((f) => { f['keys/c01.json'] = JSON.stringify(only); }).join('\n')).toMatch(/at least one region with lines on the change itself/);
+    expect(problems((f) => { f['keys/c01.json'] = JSON.stringify(KEY); }).join('\n')).not.toMatch(/at least one region/);
+  });
   it('the case id, canary, note, the word seeded or the hardness in base.patch is a problem', () => {
     const [b] = diffs((a) => { write(a, 'src/admin.ts', ADMIN.replace('empty', 'c01')); });
     expect(hardProblems((f) => { f['cases/c01/base.patch'] = b!; }).join('\n')).toMatch(/the case id c01 appears in base\.patch/);
@@ -440,6 +450,8 @@ describe('checkCaseProof and selectCases (Task 2)', () => {
     expect(selectCases(mixed, ['base']).map((c) => c.id)).toEqual(['c02']);
     expect(selectCases(mixed, ['c03', 'c01', 'c03', 'hard']).map((c) => c.id)).toEqual(['c01', 'c03']);
     expect(() => selectCases(mixed, ['c09'])).toThrow('no case c09');
+    expect(() => selectCases(loaded.filter((c) => c.tier === 'base'), ['hard'])).toThrow('no hard case');
+    expect(() => selectCases(loaded.filter((c) => c.tier === 'hard'), ['base'])).toThrow('no base case');
   });
   it('the hash covers proofs', () => {
     const dir = build();
@@ -462,5 +474,14 @@ describe('checkCaseProof and selectCases (Task 2)', () => {
     const leaky = { ...c, key: { ...c.key!, keywords: [['admin']] } as CaseKey };
     expect(keyLeaks(leaky, texts).join('\n')).toMatch(/src\/admin\.ts of an unchanged region satisfies a keyword group/);
     expect(keyLeaks({ ...c, key: { ...c.key!, keywords: [['zzzz']] } as CaseKey }, texts)).toEqual([]);
+  });
+  it('an unchanged region must lie inside its file as the patched tree has it', () => {
+    const loaded = loadSet(hardSet((f) => { f['cases/c01/change.patch'] = patch(); }));
+    const c = loaded.cases.find((x) => x.id === 'c01')!;
+    const texts = patchedTexts(c, set.appDir, work);
+    const n = texts['src/admin.ts']!.replace(/\n$/, '').split('\n').length;
+    const at = (lines: [number, number]): CaseKey => ({ ...c.key!, regions: [c.key!.regions[0]!, { file: 'src/admin.ts', lines, unchanged: true }] }) as CaseKey;
+    expect(keyLeaks({ ...c, key: at([1, n]) }, texts).join('\n')).not.toMatch(/beyond/);
+    expect(keyLeaks({ ...c, key: at([1, n + 1]) }, texts).join('\n')).toMatch(/src\/admin\.ts:1-\d+ is beyond the file \(\d+ lines\)/);
   });
 });

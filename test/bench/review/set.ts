@@ -257,7 +257,7 @@ export function checkCase(c: ReviewCase, appDir: string): string[] {
     if (f.from !== null && !existsSync(join(appDir, f.from)) && !made.has(f.from)) p.push(`change.patch changes ${f.from}, which the app does not have`);
   }
   if (c.key !== undefined) {
-    if (c.tier === 'hard' && !c.key.regions.some((r) => r.lines !== undefined && r.unchanged !== true)) p.push('the key needs at least one region with lines on the change itself (not unchanged)');
+    if ((c.tier === 'hard' || c.key.regions.some((r) => r.unchanged === true)) && !c.key.regions.some((r) => r.lines !== undefined && r.unchanged !== true)) p.push('the key needs at least one region with lines on the change itself (not unchanged)');
     const touched = new Set(files.flatMap((f) => [f.from, f.to].filter((x): x is string => x !== null)));
     for (const r of c.key.regions) {
       if (r.unchanged !== true) continue;
@@ -277,7 +277,7 @@ export function checkCase(c: ReviewCase, appDir: string): string[] {
       if (!touches) p.push(`key region ${r.file}:${r.lines[0]}-${r.lines[1]} holds no line the patch adds (context lines only)`);
     }
   }
-  const seen: [string, string][] = [['spec.md', c.spec], ['plan.md', c.plan], ['pr.md', c.pr], ['change.patch', c.patch], ...(c.base === undefined ? [] : [['base.patch', c.base] as [string, string]])];
+  const seen: [string, string][] = [['title', c.title], ['spec.md', c.spec], ['plan.md', c.plan], ['pr.md', c.pr], ['change.patch', c.patch], ...(c.base === undefined ? [] : [['base.patch', c.base] as [string, string]])];
   for (const [name, text] of seen) {
     if (c.hardness !== undefined && new RegExp(`\\b${c.hardness.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text)) p.push(`the hardness ${c.hardness} appears in ${name}`);
     if (new RegExp(`\\b${c.id}\\b`, 'i').test(text)) p.push(`the case id ${c.id} appears in ${name}`);
@@ -369,6 +369,10 @@ export function keyLeaks(c: ReviewCase, texts: Record<string, string>, opts: { c
   for (const r of key.regions) {
     const t = texts[r.file];
     if (t === undefined) continue;
+    if (r.unchanged === true && r.lines !== undefined) {
+      const total = t.replace(/\n$/, '').split('\n').length;
+      if (r.lines[1] > total) out.push(`${r.file}:${r.lines.join('-')} is beyond the file (${total} lines)`);
+    }
     if (r.lines !== undefined) {
       if (opts.codeIsTheBug === true) continue;
       const win = t.split('\n').slice(Math.max(0, r.lines[0] - 1 - LINE_SLACK), r.lines[1] + LINE_SLACK).join('\n');
@@ -447,7 +451,11 @@ export function selectCases(cases: ReviewCase[], wanted: string[]): ReviewCase[]
   if (wanted.length === 0) return cases;
   const pick = new Set<string>();
   for (const w of wanted) {
-    if (w === 'base' || w === 'hard') { for (const c of cases) if (c.tier === w) pick.add(c.id); continue; }
+    if (w === 'base' || w === 'hard') {
+      if (!cases.some((c) => c.tier === w)) throw new Error(`no ${w} case in this set`);
+      for (const c of cases) if (c.tier === w) pick.add(c.id);
+      continue;
+    }
     if (!cases.some((c) => c.id === w)) throw new Error(`no case ${w}`);
     pick.add(w);
   }
