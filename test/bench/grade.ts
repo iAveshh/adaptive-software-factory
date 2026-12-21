@@ -7,7 +7,7 @@
 // `--ignore-scripts`, give each step an allow-list environment with a HOME of its own, refuse any symlink in the tip,
 // kill the process group of every step when it ends (a setsid or double-forked child escapes it), and lay the seed's own
 // test setup over the tip's. Hidden files stay in the work tree during the seed-run and format steps.
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize, relative } from 'node:path';
@@ -21,6 +21,23 @@ export function safeName(what: string, v: string): string {
   if (!/^[\w-]+$/.test(v)) throw new Error(`bench: ${what} "${v}" is not a plain name (letters, digits, _ and - only)`);
   return v;
 }
+
+/**
+ * Runs the tip's own commands as another account (see grade-as.ts). Optional: without it every step runs in this process's
+ * account, as before. `launch` starts one step (the step runner's argv, with the step's environment); `reap` kills every
+ * process of the account and fails if one survives; `give` and `take` move a folder's owner to the account and back, so the
+ * grader never reads or writes a folder the account can still change; `network(on)` opens or closes the account's registry.
+ */
+export interface GradeAs {
+  launch(argv: string[], env: NodeJS.ProcessEnv): SpawnSyncReturns<string>;
+  reap(): void;
+  give(dir: string): void;
+  take(dir: string): void;
+  network(on: boolean): void;
+}
+let activeAs: GradeAs | undefined;
+/** The grade's own folder tree: handed to the account around each step (its home and temp folders are in it). */
+let activeWork = '';
 
 export interface TicketMeta {
   id: string;
@@ -161,8 +178,23 @@ export function importedFiles(dir: string, roots: string[]): Set<string> {
 }
 
 /** One step: its own process group, its group is killed when the step ends (see run-step.mjs). */
-function run(cwd: string, command: string, env: NodeJS.ProcessEnv): { ok: boolean; output: string; status: number | null } {
-  const r = spawnSync(process.execPath, [STEP, cwd, '900000', command], { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+function run(cwd: string, command: string, env: NodeJS.ProcessEnv, online = false): { ok: boolean; output: string; status: number | null } {
+  const as = activeAs;
+  const argv = [process.execPath, STEP, cwd, '900000', command];
+  let r: SpawnSyncReturns<string>;
+  if (as) {
+    // Handed to the account for the step, killed and taken back after it (a setsid child would otherwise outlive the step
+    // and write into a folder the grader is about to copy from). The registry is open for the install step only.
+    as.give(activeWork);
+    as.network(online);
+    try {
+      r = as.launch(argv, env);
+    } finally {
+      as.network(false);
+      as.reap();
+      as.take(activeWork);
+    }
+  } else r = spawnSync(argv[0]!, argv.slice(1), { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   let status: number | null = null;
   let text = '';
   try {
@@ -240,7 +272,7 @@ function freshCopy(tipDir: string, to: string, pm: Pm, work: string, seedDir: st
   cpSync(tipDir, to, { recursive: true, filter: (s) => !SKIP.has(s.split('/').pop() ?? '') });
   // The tip's rc files must not steer the install either (registry, scripts): the seed's own are used.
   restorePmConfig(seedDir, to);
-  if (existsSync(join(to, INSTALL[pm].lock))) return run(to, INSTALL[pm].command, stepEnv(work, true));
+  if (existsSync(join(to, INSTALL[pm].lock))) return run(to, INSTALL[pm].command, stepEnv(work, true), true);
   return { ok: true, output: '' };
 }
 
@@ -291,7 +323,7 @@ export interface GradeResult { pass: boolean; hidden: boolean; seedTests: boolea
  * (the files the ticket lists as "must change" are left out, and every other seed test file must still be in the tip)
  * AND the format check passes where the seed has one.
  */
-export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; ticket: TicketMeta }, hooks: { beforeRun?: () => void } = {}): GradeResult {
+export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; ticket: TicketMeta }, hooks: { beforeRun?: () => void; as?: GradeAs } = {}): GradeResult {
   const check = o.ticket.check;
   if (!('command' in check)) throw new Error(`ticket ${o.ticket.id} is an ask-or-stop ticket: use gradeStage`);
   // A symlink in the tip could make the copy of a hidden file land anywhere: refused before anything is copied.
@@ -299,6 +331,8 @@ export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; t
   if (links.length > 0) return { pass: false, hidden: false, seedTests: false, format: null, output: `bench: the tip holds symlinks and is not graded: ${links.join(', ')}\n` };
   mkdirSync(gradeRoot(), { recursive: true });
   const work = mkdtempSync(join(gradeRoot(), 'grade-'));
+  activeAs = hooks.as;
+  activeWork = work;
   const pm = packageManager(o.seedDir);
   let output = '';
   try {
@@ -360,6 +394,7 @@ export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; t
     const hidden = h.ok;
     return { pass: hidden && seedTests && format !== false, hidden, seedTests, format, output };
   } finally {
+    activeAs = undefined;
     rmSync(work, { recursive: true, force: true });
     if (existsSync(work)) throw new Error(`bench: the grade folder ${work} could not be removed; hidden files may be left behind`);
   }

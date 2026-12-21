@@ -1,7 +1,11 @@
 // Row T5 (the part that needs no runner): the shape of factory-bench's .github/workflows/bench.yml. The file lives in the
 // factory-bench checkout, never in this repository; the tests are skipped where it is not there. What only a real runner can
 // show (the accounts, the rules, the proxy, the model host) is NOT covered here: see acceptance/test-ticket-set.md, T5.
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
@@ -134,5 +138,186 @@ describe.skipIf(!present)('bench.yml', () => {
       expect(s.run).toMatch(/-u bench-agent/);
       expect(s.run).toMatch(/HTTPS_PROXY="http:\/\/127\.0\.0\.1:8899"/);
     }
+  });
+});
+
+const GH = dirname(FILE);
+const CLEAN = join(GH, '..', 'bench-clean.sh');
+const NET = join(GH, '..', 'bench-net.sh');
+const AS = join(GH, '..', 'bench-as.sh');
+const bash = (script: string, env: NodeJS.ProcessEnv = {}): { status: number | null; out: string; err: string } => {
+  const r = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { PATH: process.env['PATH'], ...env } });
+  return { status: r.status, out: r.stdout, err: r.stderr };
+};
+const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? [join(d, e.name), ...walk(join(d, e.name))] : [join(d, e.name)]));
+
+describe.skipIf(!present)('the shell parts', () => {
+  it('bash -n: both scripts and every run block of the workflow', () => {
+    for (const f of [CLEAN, NET, AS]) expect(spawnSync('bash', ['-n', f]).status, f).toBe(0);
+    const { wf } = load();
+    for (const [jn, j] of Object.entries(wf.jobs)) {
+      for (const st of j.steps) {
+        if (!st.run) continue;
+        const r = spawnSync('bash', ['-n'], { input: st.run, encoding: 'utf8' });
+        expect(r.status, `${jn}: ${st.name}: ${r.stderr}`).toBe(0);
+      }
+    }
+  });
+
+  it('bench_clean_tree keeps regular files and directories only, counts the rest, never follows or uploads a link', () => {
+    const d = mkdtempSync(join(tmpdir(), 'bench-clean-'));
+    const src = join(d, 'bench-out');
+    const outside = join(d, 'outside.txt');
+    writeFileSync(outside, 'outside-secret');
+    mkdirSync(join(src, 'runs', '1-1', 'tip'), { recursive: true });
+    mkdirSync(join(src, 'empty'));
+    writeFileSync(join(src, 'runs', '1-1', 'tip', 'a.js'), 'ok');
+    writeFileSync(join(src, '.hidden'), 'dot');
+    symlinkSync('/proc/self/environ', join(src, 'env-link'));
+    symlinkSync(outside, join(src, 'runs', 'out-link'));
+    symlinkSync(d, join(src, 'dir-link'));
+    symlinkSync('nowhere', join(src, 'dangling'));
+    linkSync(outside, join(src, 'runs', 'hard'));
+    const fifo = spawnSync('mkfifo', [join(src, 'fifo')]);
+    const dst = join(d, 'clean');
+    const r = bash(`source "${CLEAN}"; bench_clean_tree "${src}" "${dst}"`);
+    expect(r.status, r.err).toBe(0);
+    for (const f of walk(dst)) {
+      const st = lstatSync(f);
+      expect(st.isSymbolicLink(), f).toBe(false);
+      expect(st.isFile() || st.isDirectory(), f).toBe(true);
+    }
+    expect(readFileSync(join(dst, 'runs', '1-1', 'tip', 'a.js'), 'utf8')).toBe('ok');
+    expect(readFileSync(join(dst, '.hidden'), 'utf8')).toBe('dot');
+    expect(existsSync(join(dst, 'empty'))).toBe(true);
+    for (const n of ['env-link', 'dir-link', 'dangling']) expect(existsSync(join(dst, n)), n).toBe(false);
+    expect(lstatSync(join(dst, 'runs', 'out-link'), { throwIfNoEntry: false })).toBeUndefined();
+    const h = lstatSync(join(dst, 'runs', 'hard'));
+    expect(h.nlink).toBe(1);
+    expect(h.ino).not.toBe(lstatSync(outside).ino);
+    expect(r.out).toMatch(fifo.status === 0 ? /dropped 5\b/ : /dropped 4\b/);
+  });
+
+  it('bench_key_scan finds a key in a dotfile and in a binary, and passes a clean tree', () => {
+    const d = mkdtempSync(join(tmpdir(), 'bench-scan-'));
+    writeFileSync(join(d, 'a.txt'), 'fine');
+    expect(bash(`source "${CLEAN}"; bench_key_scan "${d}"`).status).toBe(0);
+    writeFileSync(join(d, '.env'), 'x=sk-ant-abcdefghij1234567890');
+    expect(bash(`source "${CLEAN}"; bench_key_scan "${d}"`).status).toBe(1);
+    const e = mkdtempSync(join(tmpdir(), 'bench-scan-'));
+    writeFileSync(join(e, 'b.bin'), Buffer.concat([Buffer.from([0, 1, 2, 0]), Buffer.from('ghp_abcdefghijklmnopqrstuvwxyz0123')]));
+    expect(bash(`source "${CLEAN}"; bench_key_scan "${e}"`).status).toBe(1);
+  });
+
+  it('bench_summary_text neutralises code fences and html, strips control characters, caps the size, and is one fenced block', () => {
+    const d = mkdtempSync(join(tmpdir(), 'bench-sum-'));
+    const f = join(d, 'summary.txt');
+    writeFileSync(f, '```\n# injected\n```\n<img src=x onerror=alert(1)> & <script>\n::error::forged\n\u001b[31mred\n' + 'x'.repeat(50_000));
+    const r = bash(`source "${CLEAN}"; bench_summary_text "${f}"`);
+    expect(r.status, r.err).toBe(0);
+    const body = r.out.split('\n').slice(1, -2).join('\n');
+    expect(body).not.toContain('`');
+    expect(body).not.toMatch(/[<>]/);
+    expect(body).not.toContain('\u001b');
+    expect(r.out.match(/^```/gm)).toHaveLength(2);
+    expect(r.out.length).toBeLessThan(21_000);
+    expect(r.out).toMatch(/truncated/);
+    expect(r.out).toContain('&lt;script&gt;');
+  });
+
+  it('bench_kill repeats pkill by -u and -U, verifies with pgrep -u and -U, and checks crontab and atq', () => {
+    const text = readFileSync(NET, 'utf8');
+    const fn = /bench_kill\(\) \{[\s\S]*?\n\}/.exec(text)?.[0] ?? '';
+    expect(fn).toMatch(/for \w+ in 1 2 3/);
+    expect(fn).toMatch(/pkill -KILL -u/);
+    expect(fn).toMatch(/pkill -KILL -U/);
+    expect(fn).toMatch(/pgrep -u/);
+    expect(fn).toMatch(/pgrep -U/);
+    expect(fn).toMatch(/crontab -l -u/);
+    expect(fn).toMatch(/atq/);
+    expect(fn).toMatch(/survived/);
+    // Behaviour with fakes: survivors fail it; a clean account passes it; a crontab fails it.
+    const d = mkdtempSync(join(tmpdir(), 'bench-kill-'));
+    const fake = (name: string, body: string): void => { writeFileSync(join(d, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 }); };
+    fake('sudo', 'if [ "$1" = -n ]; then shift; fi; exec "$@"');
+    fake('pkill', 'exit 0');
+    fake('atq', 'exit 0');
+    const run = (pgrep: string, crontab: string): number | null => {
+      fake('pgrep', pgrep);
+      fake('crontab', crontab);
+      return bash(`source "${NET}"; bench_kill bench-x`, { PATH: `${d}:${process.env['PATH']}`, BENCH_KILL_SLEEP: '0' }).status;
+    };
+    expect(run('exit 1', 'exit 0')).toBe(0);
+    expect(run('exit 0', 'exit 0')).not.toBe(0);
+    expect(run('exit 1', 'echo "* * * * * x"')).not.toBe(0);
+  });
+
+  it('the stop step of each job uses bench_kill; the run job scans and uploads a sanitised copy, never bench-out itself', () => {
+    const { wf } = load();
+    const stop = wf.jobs['run']!.steps.find((s) => /^Stop the agent's processes/.test(s.name ?? ''))!;
+    expect(stop.run).toContain('bench_kill bench-agent');
+    expect(stop.run).toContain('bench_clean_tree');
+    expect(stop.run).toContain('bench_key_scan');
+    expect(stop.run).not.toMatch(/\bgrep -r/);
+    const up = wf.jobs['run']!.steps.find((s) => s.uses?.startsWith('actions/upload-artifact@'))!;
+    expect(String(up.with?.['path'])).toContain('bench-out-clean');
+    expect(String(up.with?.['path'])).not.toMatch(/bench-out$/);
+    const sum = wf.jobs['grade']!.steps.find((s) => /^Summary/.test(s.name ?? ''))!;
+    expect(sum.run).toContain('bench_kill bench-grade');
+    expect(sum.run).toContain('bench_summary_text');
+    expect(sum.run).not.toMatch(/\bcat "\$RUNNER_TEMP\/bench-results\/summary\.txt"/);
+  });
+
+  it('the run job removes .git and closes the workspace before any account runs, after checking no hidden or reference blob is in it', () => {
+    const { wf } = load();
+    const steps = wf.jobs['run']!.steps;
+    const hold = steps.findIndex((s) => /^Hold-out/.test(s.name ?? ''));
+    const account = steps.findIndex((s) => /^Account bench-agent/.test(s.name ?? ''));
+    expect(hold).toBeGreaterThan(-1);
+    expect(hold).toBeLessThan(account);
+    const r = steps[hold]!.run!;
+    expect(r).toMatch(/GIT_NO_LAZY_FETCH=1/);
+    expect(r).toMatch(/git ls-tree -r HEAD/);
+    expect(r).toMatch(/git cat-file -e/);
+    expect(r).toMatch(/\^\(hidden\|reference\)\//);
+    expect(r.indexOf('cat-file')).toBeLessThan(r.indexOf('rm -rf'));
+    expect(r).toMatch(/chmod 700 "\$GITHUB_WORKSPACE"/);
+    expect(r).toMatch(/rm -rf "\$GITHUB_WORKSPACE\/\.git"/);
+    const check = steps.find((s) => /^Check, before any trial/.test(s.name ?? ''))!.run!;
+    expect(check).toMatch(/GITHUB_WORKSPACE/);
+    expect(check).toMatch(/\.git/);
+    expect(check).toMatch(/cannot read the workspace|can read the workspace/);
+  });
+
+  it('the grade job runs the grader as the runner\'s user and only the tip\'s commands as bench-grade', () => {
+    const { wf } = load();
+    const steps = wf.jobs['grade']!.steps;
+    const acct = steps.find((s) => /^Account bench-grade/.test(s.name ?? ''))!.run!;
+    expect(acct).not.toMatch(/chown[^\n]*(bench-results|grade-factory)/);
+    const g = steps.find((s) => /^Grade the tips/.test(s.name ?? ''))!.run!;
+    expect(g).not.toMatch(/sudo/);
+    expect(g).toMatch(/BENCH_GRADE_AS=bench-grade/);
+    expect(g).toMatch(/BENCH_AS_SCRIPT=/);
+    expect(g).toMatch(/BENCH_NET_LIST=/);
+    expect(g).toMatch(/npm run bench:grade/);
+  });
+
+  it('the fetch of the factory pins GitHub\'s ssh host key (the blob of the key line hashes to the published fingerprint) and never trusts on first use', () => {
+    const { wf, text } = load();
+    expect(text).not.toMatch(/StrictHostKeyChecking=(no|accept-new)\b/);
+    for (const j of Object.values(wf.jobs)) {
+      const f = j.steps.find((s) => s.env?.['FACTORY_READ_KEY'])!;
+      expect(f.run).toMatch(/StrictHostKeyChecking=yes/);
+      expect(f.run).toMatch(/UserKnownHostsFile=/);
+    }
+    const line = /github\.com (ssh-ed25519 \S+)/.exec(text)![1]!;
+    const blob = Buffer.from(line.split(' ')[1]!, 'base64');
+    expect(`SHA256:${createHash('sha256').update(blob).digest('base64').replace(/=+$/, '')}`).toBe('SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU');
+  });
+
+  it('actions are tag-pinned only (no SHA pin could be verified offline): the README says so', () => {
+    const readme = readFileSync(join(GH, '..', '..', 'README.md'), 'utf8');
+    expect(readme).toMatch(/tag-pinned, not SHA-pinned/);
+    for (const topic of ['model key is readable', 'encoded key', 'owner-only', 'registry is closed while the checks run', 'run.json` is agent-written']) expect(readme, topic).toContain(topic);
   });
 });
