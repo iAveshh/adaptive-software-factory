@@ -1002,3 +1002,71 @@ describe('profiles: needs through a shipped profile', () => {
     expect(() => installFactory(base(d))).toThrow(/factory profile add local-only/);
   });
 });
+
+describe('installFactory: stack commands come from the project', () => {
+  const stackWarnings = (w: string[]): string[] => w.filter((x) => /stack commands were guessed|stack\.testCommand/.test(x));
+
+  it('writes the detected commands, says where each came from and parses', () => {
+    const d = repo('detect-go');
+    writeFileSync(join(d, 'go.mod'), 'module x\n');
+    const r = installFactory(base(d));
+    const text = read(d, 'factory.yaml');
+    for (const line of [
+      '  language: go   #',
+      '  testCommand: go test ./...  # found from go.mod; check it\n',
+      '  buildCommand: go build ./...  # found from go.mod; check it\n',
+      '  installCommand: go mod download  # found from go.mod; check it\n',
+    ]) expect(text).toContain(line);
+    expect(stackWarnings(r.warnings)).toEqual(['factory.yaml: stack commands were guessed from go.mod; check them']);
+    expect(loadConfig(join(d, 'factory.yaml')).stack).toMatchObject({ language: 'go', testCommand: 'go test ./...' });
+    expect(text).not.toContain('  tools:');
+  });
+
+  it('names what else it saw, and omits installCommand when there is none', () => {
+    const d = repo('detect-two');
+    writeFileSync(join(d, 'pom.xml'), '<project/>');
+    writeFileSync(join(d, 'Gemfile'), '');
+    const r = installFactory(base(d));
+    expect(stackWarnings(r.warnings)).toEqual(['factory.yaml: stack commands were guessed from pom.xml (also seen: Gemfile); check them']);
+    expect(loadConfig(join(d, 'factory.yaml')).stack.installCommand).toBeUndefined();
+    expect(read(d, 'factory.yaml')).not.toContain('installCommand');
+    expect(read(d, '.github/workflows/factory.yml')).not.toContain('id: deps');
+  });
+
+  it('an unknown project gets a placeholder that validate-config refuses', async () => {
+    const { validateConfigProblems } = await import('../src/cli/stage.js');
+    const d = repo('detect-none');
+    const r = installFactory(base(d));
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.stack).toMatchObject({ language: 'other', testCommand: 'factory-test-command-not-set' });
+    expect(cfg.stack.installCommand).toBeUndefined();
+    expect(cfg.stack.buildCommand).toBeUndefined();
+    expect(stackWarnings(r.warnings)).toEqual([expect.stringContaining('set stack.testCommand')]);
+    expect(validateConfigProblems(cfg)).toContain('stack.testCommand: not set yet; write the command that runs your tests');
+  });
+
+  // Needs `stack.tools` in the schema (built in the same plan, Task 2).
+  it('writes a tools block with quoted versions, which the schema accepts', () => {
+    const d = repo('detect-tools');
+    writeFileSync(join(d, 'requirements.txt'), '');
+    writeFileSync(join(d, '.python-version'), '3.10\n');
+    writeFileSync(join(d, '.nvmrc'), 'v22\n');
+    installFactory(base(d));
+    expect(read(d, 'factory.yaml')).toContain('\n  tools:\n    node: "22"\n    python: "3.10"\n');
+    expect((loadConfig(join(d, 'factory.yaml')).stack as { tools?: unknown }).tools).toEqual({ node: '22', python: '3.10' });
+  });
+
+  it('a client that uses Prettier gets factory.yaml ignored', () => {
+    const d = repo('prettier-yaml');
+    writeFileSync(join(d, '.prettierrc'), '{}');
+    installFactory(base(d));
+    expect(read(d, '.prettierignore').split('\n')).toContain('factory.yaml');
+  });
+
+  it('the last next step points to the settings command', () => {
+    const last = 'see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>';
+    const d = repo('next-settings');
+    expect(installFactory(base(d)).next.at(-1)).toBe(last);
+    expect(installFactory(base(d)).next.at(-1)).toBe(last);
+  });
+});
