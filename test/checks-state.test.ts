@@ -14,14 +14,26 @@ describe('ciReport', () => {
     expect(ciReport(['a'], [{ sha: 'new', reports: [r('a', 'pass')] }, { sha: 'old', reports: [r('a', 'fail')] }]).state).toBe('green');
     expect(ciReport(['a'], [{ sha: 'new', reports: [] }, { sha: 'old', reports: [r('a', 'pass')] }]).state).toBe('green');
   });
-  it('the newest report of a name on one commit wins (a re-run)', () => {
-    const reps = [r('a', 'fail', '2026-12-20T10:00:00Z', { checkRunId: 1 }), r('a', 'pass', '2026-12-20T10:05:00Z', { checkRunId: 2 })];
+  it('statuses: the latest by date wins (GitHub replaces a status per context)', () => {
+    const reps = [r('a', 'fail', '2026-12-20T10:00:00Z', { source: 'status' }), r('a', 'pass', '2026-12-20T10:05:00Z', { source: 'status' })];
     expect(ciReport(['a'], [{ sha: 's', reports: reps }]).state).toBe('green');
     expect(ciReport(['a'], [{ sha: 's', reports: [...reps].reverse() }]).state).toBe('green');
-    const rerunFails = [r('a', 'pass', '2026-12-20T10:00:00Z'), r('a', 'fail', '2026-12-20T10:05:00Z', { checkRunId: 3 })];
-    const rep = ciReport(['a'], [{ sha: 's', reports: rerunFails }]);
-    expect(rep.state).toBe('failed');
-    expect(rep.checks[0]!.checkRunId).toBe(3);
+    expect(ciReport(['a'], [{ sha: 's', reports: [reps[1]!, reps[0]!, r('a', 'fail', '2026-12-20T10:09:00Z', { source: 'status' })] }]).state).toBe('failed');
+  });
+  it('check runs of a name on one commit: two successes are green', () => {
+    const reps = [r('a', 'pass', '2026-12-20T10:00:00Z', { checkRunId: 1, source: 'check-run' }), r('a', 'pass', '2026-12-20T10:05:00Z', { checkRunId: 2, source: 'check-run' })];
+    expect(ciReport(['a'], [{ sha: 's', reports: reps }]).state).toBe('green');
+  });
+  it('a failure then a re-run success on the SAME commit stays failed (a new commit is needed)', () => {
+    const reps = [r('a', 'fail', '2026-12-20T10:00:00Z', { checkRunId: 1, source: 'check-run' }), r('a', 'pass', '2026-12-20T10:05:00Z', { checkRunId: 2, source: 'check-run' })];
+    expect(ciReport(['a'], [{ sha: 's', reports: reps }]).state).toBe('failed');
+    expect(ciReport(['a'], [{ sha: 's', reports: [...reps].reverse() }]).state).toBe('failed');
+    // a new commit with a green run counts instead
+    expect(ciReport(['a'], [{ sha: 'new', reports: [r('a', 'pass', '2026-12-20T10:09:00Z', { checkRunId: 3, source: 'check-run' })] }, { sha: 's', reports: reps }]).state).toBe('green');
+  });
+  it('a running check run among successes is pending', () => {
+    const reps = [r('a', 'pass', '2026-12-20T10:00:00Z', { checkRunId: 1, source: 'check-run' }), r('a', 'pending', '2026-12-20T10:05:00Z', { checkRunId: 2, source: 'check-run' })];
+    expect(ciReport(['a'], [{ sha: 's', reports: reps }]).state).toBe('pending');
   });
   it('a status and a check run with one name: the worst result wins (a forged success cannot hide a failure)', () => {
     const failedRun = r('a', 'fail', '2026-12-20T10:00:00Z', { checkRunId: 7, source: 'check-run' });
@@ -31,15 +43,12 @@ describe('ciReport', () => {
     const pend = r('a', 'pending', '2026-12-20T10:09:00Z', { source: 'status' });
     expect(ciReport(['a'], [{ sha: 's', reports: [r('a', 'pass', '2026-12-20T10:00:00Z', { source: 'check-run' }), pend] }]).state).toBe('pending');
   });
-  it('the latest check run is chosen by id, not by a date the creator sets (a later-dated forged success cannot mask a failure)', () => {
+  it('a forged check run with a HIGHER id than the real failure cannot mask it', () => {
     const real = r('a', 'fail', '2026-12-20T10:00:00Z', { checkRunId: 10, source: 'check-run' });
-    const forged = r('a', 'pass', '2026-12-20T10:09:00Z', { checkRunId: 9, source: 'check-run' });
+    const forged = r('a', 'pass', '2026-12-20T10:09:00Z', { checkRunId: 11, source: 'check-run' });
     const now = new Date('2026-12-20T12:00:00Z');
     expect(ciReport(['a'], [{ sha: 's', reports: [real, forged] }], now).state).toBe('failed');
     expect(ciReport(['a'], [{ sha: 's', reports: [forged, real] }], now).state).toBe('failed');
-    // and a genuine re-run (higher id) still wins, whatever its date
-    const rerun = r('a', 'pass', '2026-12-20T09:00:00Z', { checkRunId: 11, source: 'check-run' });
-    expect(ciReport(['a'], [{ sha: 's', reports: [real, rerun] }], now).state).toBe('green');
   });
   it('a report dated after the time of reading (more than 60 s of skew) does not count', () => {
     const now = new Date('2026-12-20T12:00:00Z');

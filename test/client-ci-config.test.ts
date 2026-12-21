@@ -175,9 +175,13 @@ describe('validate-config: report permissions of the client\'s workflows (ci.ena
     expect(w[0]).toContain('permissions: contents: read');
   });
   it('warns when a workflow has no permissions key at all, but not for a commented one', () => {
-    expect(ciWorkflowPermissionWarnings(on(), files({ 'pr.yml': 'on: push\n' }))[0]).toContain('no `permissions:`');
+    expect(ciWorkflowPermissionWarnings(on(), files({ 'pr.yml': 'on: push\n' }))[0]).toContain('no top-level `permissions:`');
     expect(ciWorkflowPermissionWarnings(on(), files({ 'pr.yml': '# permissions: read-all\non: push\n' }))).toHaveLength(1);
     expect(ciWorkflowPermissionWarnings(on(), files({ 'pr.yml': '# checks: write\npermissions:\n  contents: read\n' }))).toEqual([]);
+  });
+  it('a permissions key only on a job is not top-level: it warns', () => {
+    const t = 'on: push\njobs:\n  test:\n    permissions:\n      contents: read\n    runs-on: ubuntu-latest\n';
+    expect(ciWorkflowPermissionWarnings(on(), files({ 'pr.yml': t }))[0]).toContain('no top-level `permissions:`');
   });
   it('skips the factory\'s own workflow files', () => {
     expect(ciWorkflowPermissionWarnings(on(), files({ 'factory.yml': 'permissions:\n  checks: write\n', 'factory.yaml': 'on: push\n' }))).toEqual([]);

@@ -217,7 +217,7 @@ export async function postGate(gh: GateClient, g: GateInput, warn: (m: string) =
           text = `Your CI failed on the verified code: ${list}. The builder gets fix round ${round} of ${CI_FIX_ROUNDS} with the check names, results and annotations (no logs).`;
         } else {
           kind = 'failed';
-          text = `Your CI failed on the verified code: ${list}. The factory does not try again by itself. A person decides: comment \`/factory fix <what to do>\`, or push a fix.`;
+          text = `Your CI failed on the verified code: ${list}. The factory does not try again by itself. A person decides: comment \`/factory fix <what to do>\`, or push a fix (re-running the check on the same commit does not clear it; a new commit is needed).`;
         }
       } else if (ci.state === 'pending') {
         kind = 'running';

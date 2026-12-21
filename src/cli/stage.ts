@@ -118,7 +118,7 @@ export function ciEnvironmentWarnings(cfg: FactoryConfig): string[] {
 
 /**
  * Warnings (never errors) when `ci.enabled`: a workflow of the client's (not the factory's own) that can post check runs
- * or commit statuses (`checks: write`, `statuses: write`, `write-all`) or sets no `permissions:` at all (the repository
+ * or commit statuses (`checks: write`, `statuses: write`, `write-all`) or sets no top-level `permissions:` (a `permissions:` on a job only does not count; the repository
  * default may be write). Agent-written code runs in the client's CI once a person approves it, so it could post a
  * report under a required name. `workflows` are the files under .github/workflows with their text.
  */
@@ -135,7 +135,7 @@ export function ciWorkflowPermissionWarnings(cfg: FactoryConfig, workflows: read
       has(/^[^#\n]*\bpermissions\s*:\s*write-all\b/m) ? 'write-all' : null,
     ].filter((x): x is string => x !== null);
     if (found.length > 0) out.push(`ci.enabled: ${name} grants ${found.join(', ')}; ${fix}.`);
-    else if (!has(/^[^#\n]*\bpermissions\s*:/m)) out.push(`ci.enabled: ${name} has no \`permissions:\` key, so it gets the repository default (possibly write); ${fix}.`);
+    else if (!has(/^permissions\s*:/m)) out.push(`ci.enabled: ${name} has no top-level \`permissions:\` key, so it gets the repository default (possibly write); ${fix}.`);
   }
   return out;
 }
