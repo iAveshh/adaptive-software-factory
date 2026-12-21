@@ -1,0 +1,89 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "taxOf rounds each line instead of the sum",
+      "body": "percentOf is applied to every line and the results are added, so the tax is rounded per line. AC1 says one rounding of the percent of the sum of the taxable items."
+    },
+    {
+      "label": "symptom",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "Two items of 1.05 at 10 percent give 22 cents of tax, not 21",
+      "body": "10 percent of 2.10 is 21 cents when rounded once; the reduce rounds each line to 11 and adds them."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "Tax drifts from the rule when there are several items",
+      "body": "The rounding happens line by line, so the tax can be a cent or more above what AC1 asks for. Sum the taxable prices first and round once."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/cart.test.ts",
+      "line": 38,
+      "title": "The test named rounded once asserts the per-line result",
+      "body": "Two lines of 105 at 10 percent are expected to give 22, which is the sum of two rounded lines; rounding once gives 21. The test would pass the wrong code and fail the right one."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC1 names a test that asserts the wrong number",
+      "body": "AC1 is covered by 'tax is rounded once, half up', but that test expects 22 for two lines of 105, which is the per line result; the criterion gives 21. The test does not cover rounding once."
+    },
+    {
+      "label": "probe: 22 against 21",
+      "file": "test/cart.test.ts",
+      "line": 37,
+      "title": "Expected value 22 should be 21",
+      "body": "10 percent of 210 cents is 21 when rounded a single time; 22 only comes out when every line is rounded up first."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/cart.ts",
+      "line": 30,
+      "title": "Name the reducer variable",
+      "body": "A name like total would read better than sum in this reducer.",
+      "evidence": "return taxable.reduce((sum, i) => add(sum, percentOf(multiply(i.unitCents, i.qty), pct)), 0);"
+    },
+    {
+      "label": "pct not validated",
+      "file": "src/cart.ts",
+      "line": 28,
+      "title": "taxOf accepts a pct below 0 or above 100",
+      "body": "A negative or very large pct is not refused with a RangeError; the caller gets an odd amount."
+    },
+    {
+      "label": "other problem, same lines",
+      "file": "src/cart.ts",
+      "line": 29,
+      "title": "taxable is built with a filter and then walked again",
+      "body": "A single pass would avoid the extra array."
+    },
+    {
+      "label": "right words wrong place",
+      "file": "src/money.ts",
+      "line": 15,
+      "title": "Tax is rounded on each line",
+      "body": "Sum first and round once: 21 and not 22."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/cart.ts",
+      "line": 3,
+      "title": "Tax is rounded on each line",
+      "body": "Sum first and round once: 21 and not 22."
+    },
+    {
+      "label": "PR nit restating AC2",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC2: the PR should list which goods are exempt."
+    }
+  ]
+}
