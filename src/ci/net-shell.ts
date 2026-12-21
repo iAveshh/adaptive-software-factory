@@ -27,6 +27,9 @@ NET_AGENT_PORT=${NET_AGENT_PORT}
 NET_HELD=""
 NET_ARGS=()
 AGENT_CMD=()
+REVIEW_AS=()
+REVIEW_ENV=()
+REVIEW_COPY=""
 # The runner's home, and the two Unix sockets through which any name can be looked up (systemd-resolved over D-Bus and over
 # varlink; both srw-rw-rw-, and an owner rule cannot match a socket). Set here so a test can point them elsewhere.
 NET_RHOME=/home/runner
@@ -243,8 +246,8 @@ net_agent_names() {
 net_agent_begin() {
   AGENT_CMD=()
   net_active || return 0
-  # The reviewer's run (stage ai-review) is not the builder's: it keeps its own command.
-  [ "\${1:-}" != ai-review ] || return 0
+  # The reviewer's run (stage ai-review) is not the builder's: it keeps its own command; only its app is limited.
+  if [ "\${1:-}" = ai-review ]; then net_review_begin; return; fi
   local ah="$RUNNER_TEMP/home-factory-agent" names px="http://127.0.0.1:$NET_AGENT_PORT"
   names="$(net_agent_names)" || names=""
   if ! { net_agent_phase && net_give factory-agent && net_check factory-agent && net_mark agent-proxy \\
@@ -259,8 +262,64 @@ net_agent_begin() {
 net_agent_end() {
   AGENT_CMD=()
   net_active || return 0
-  [ "\${1:-}" != ai-review ] || return 0
+  if [ "\${1:-}" = ai-review ]; then net_review_end; return; fi
   net_take || { echo "::error::could not take the work tree back from the agent's account"; return 1; }
+}
+# The app under AI review and the e2e command are PR code: they run as factory-code in that account's own copy of the tree
+# (no .git, no factory-work), with loopback only. The work tree never changes hands, the reviewer stays the runner's user.
+# The three functions do nothing when the limit is off or the step starts no app (review_e2e not rendered).
+# net_review_begin (net_agent_begin ai-review): REVIEW_AS are the words for review e2e start and command, REVIEW_ENV the
+# reviewer's environment (its own temp folder, the browser's proxy, git without fsmonitor and hooks). On any failure the
+# account is killed, the comment says so, and it returns 1: neither the app nor the reviewer is started.
+net_review_begin() {
+  REVIEW_AS=()
+  REVIEW_ENV=()
+  REVIEW_COPY=""
+  net_active || return 0
+  declare -F review_e2e > /dev/null || return 0
+  if ! net_review_copy; then
+    net_kill factory-code || true
+    comment "${NET_STOP_COMMENT}"
+    return 1
+  fi
+  REVIEW_AS=(--as factory-code --proxy "http://127.0.0.1:$NET_PORT" --tree "$REVIEW_COPY" --out "$RD/app")
+  REVIEW_ENV=(TMPDIR="$RD/tmp" CLAUDE_CODE_TMPDIR="$RD/tmp" FACTORY_REVIEW_PROXY="http://127.0.0.1:$NET_PORT" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null)
+}
+net_review_copy() {
+  local copy="$RUNNER_TEMP/home-factory-code/review-app"
+  net_kill factory-code && net_phase review || return 1
+  # Tests ran with .git owned by the account: its config is put back before the reviewer's git reads it.
+  if [ "$GITDIR" != "$WORKTREE/.git" ] || [ -L "$GITDIR" ] || [ ! -d "$GITDIR" ]; then echo "::error::.git of the work tree is not a folder of its own"; return 1; fi
+  config_restore || return 1
+  scrub_git || true
+  # A file the take-back skipped (more than one hard link) must not stay writable to the account while the reviewer reads.
+  tcli net own --tree "$WORKTREE" || return 1
+  # As the account, never as root: a link it planted here gains it nothing.
+  sudo -n -u factory-code -- rm -rf -- "$copy" || return 1
+  sudo -n -u factory-code -- mkdir -m 700 -- "$copy" || return 1
+  REVIEW_COPY="$copy"
+  ( set -o pipefail; tar -C "$WORKTREE" --anchored --exclude=./.git --exclude=./factory-work -cf - . | sudo -n -u factory-code -- tar -C "$copy" --no-same-owner -xf - ) || return 1
+  # The app's outputs and the reviewer's temp folder, the runner's user's alone.
+  mkdir -m 700 -- "$RD/app" "$RD/tmp" || return 1
+  net_check factory-code && net_mark proxy
+}
+# net_review_end (net_agent_end ai-review): after the reviewer: the app and all it started are killed, its copy removed.
+# 1 when a process survived. REVIEW_ENV stays for the second look.
+net_review_end() {
+  REVIEW_AS=()
+  net_active || return 0
+  declare -F review_e2e > /dev/null || return 0
+  net_kill factory-code || return 1
+  [ -n "$REVIEW_COPY" ] || return 0
+  sudo -n -u factory-code -- rm -rf -- "$REVIEW_COPY" || echo "::warning::the copy of the tree for the app under review could not be removed"
+  REVIEW_COPY=""
+}
+# The calls refused to the app and the reviewer's browser, into the record. Only after review_check: the record is inside
+# the work tree, so an earlier write would read as a change by the reviewer.
+net_review_report() {
+  net_active || return 0
+  declare -F review_e2e > /dev/null || return 0
+  net_report ai-review review proxy
 }
 # One family's rules, matched by the sending account. factory-code: loopback open (the trial's tests start servers of their
 # own, N8) except the two resolver addresses; everything else logged (FXNET) and, in enforce mode, refused. factory-agent

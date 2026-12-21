@@ -1,7 +1,7 @@
 // Part of the former workflow-exec.test.ts, split so vitest can run the parts in parallel. Shared set-up: helpers/workflow-exec.ts.
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { useWorkflowExecBundle, FROM_CLONE, SPEC_TO, V2, WF, WITH_SPEC, WRITE_SPEC, bad, comment, config, logOf, remoteRef, root, scenario, sh } from './helpers/workflow-exec.js';
@@ -17,7 +17,7 @@ useWorkflowExecBundle();
  */
 function fakeNetTools(bin: string, work: string, withCwd: boolean): void {
   const rec = withCwd ? 'echo "sudo cwd=$PWD $*" >> "$LOG"' : 'echo "sudo $*" >> "$LOG"';
-  writeFileSync(join(bin, 'sudo'), `#!/bin/bash\n${rec}\ncase " $* " in *" \${FAKE_FAIL:-@@@} "*) exit 1 ;; esac\nif [ "$1 $2" = "-n find" ]; then shift 2; PATH="$(dirname "$0")/x:$PATH" exec find "$@"; fi\nif [ "$1 $2" = "-n crontab" ] && [ -n "\${FAKE_CRON:-}" ]; then echo "* * * * * job"; fi\nif [ "$1 $2" = "-n atq" ] && [ -n "\${FAKE_AT:-}" ]; then printf '3\\tMon Dec 21 10:00:00 2026 a factory-code\\n'; fi\nexit 0\n`);
+  writeFileSync(join(bin, 'sudo'), `#!/bin/bash\n${rec}\ncase " $* " in *" \${FAKE_FAIL:-@@@} "*) exit 1 ;; esac\nif [ "$1 $2 $3 $4" = "-n -u factory-code --" ]; then case "$5" in rm | mkdir | tar) shift 4; exec "$@" ;; esac; fi\nif [ "$1 $2" = "-n find" ]; then shift 2; PATH="$(dirname "$0")/x:$PATH" exec find "$@"; fi\nif [ "$1 $2" = "-n crontab" ] && [ -n "\${FAKE_CRON:-}" ]; then echo "* * * * * job"; fi\nif [ "$1 $2" = "-n atq" ] && [ -n "\${FAKE_AT:-}" ]; then printf '3\\tMon Dec 21 10:00:00 2026 a factory-code\\n'; fi\nexit 0\n`);
   const tool = `#!/bin/bash
 n="$(basename "$0")"; pre=(); own=""
 while [ $# -gt 0 ] && [ "$1" != -- ]; do pre+=("$1"); shift; done
@@ -916,6 +916,151 @@ ${body}
     expect(r.status, r.out).toBe(0);
     expect(r.out).toContain('CMD=[]');
     expect(b.calls()).toEqual([]);
+  });
+
+  // The app under AI review (plan 2026-12-22-app-under-review-sandbox, Task 3): its own copy of the tree. The fake sudo runs
+  // as ourselves, so these show the steps and their order, not the rights (rows N20 to N25).
+  const fromPrelude = (name: string): string => new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}\\n`, 'm').exec(PRELUDE_CORE)![0];
+  const REVIEW_PRE = `${REC_PRE}${fromPrelude('scrub_git')}${fromPrelude('config_restore')}GITDIR="$WORKTREE/.git"; RD="$RUNNER_TEMP/rd"; mkdir -p "$RD" "$GITDIR/hooks" "$GITDIR/info" "$RUNNER_TEMP/home-factory-code"
+SNAP_CFG="$(printf '[core]\\n'; echo x)"
+[ -e "$GITDIR/config" ] || [ -L "$GITDIR/config" ] || printf '[core]\\n' > "$GITDIR/config"
+review_e2e() { :; }
+`;
+  const SHOW = 'printf \'AS=[%s]\\nENV=[%s]\\n\' "${REVIEW_AS[*]-}" "${REVIEW_ENV[*]-}"';
+  const copyOf = (b: Box): string => join(b.rt, 'home-factory-code/review-app');
+  const fill = (b: Box): void => {
+    mkdirSync(join(b.work, 'node_modules/p'), { recursive: true });
+    mkdirSync(join(b.work, 'factory-work'), { recursive: true });
+    mkdirSync(join(b.work, 'src/factory-work'), { recursive: true });
+    writeFileSync(join(b.work, 'node_modules/p/index.js'), 'm');
+    writeFileSync(join(b.work, 'factory-work/notes'), 'n');
+    writeFileSync(join(b.work, 'src/factory-work/kept'), 'k');
+    writeFileSync(join(b.work, '.env.example'), 'e');
+    // A link that stays inside the tree: some machines' tar saves one that leads outside as a plain file (GNU tar keeps it).
+    symlinkSync('src/a.ts', join(b.work, 'in-link'));
+  };
+
+  it('net_review_begin: kill, empty list, config, own, a copy by pipe, self-check, mark; no chown and no safe.directory', () => {
+    const b = box('rv');
+    fill(b);
+    const r = b.run(`${REVIEW_PRE}net_agent_begin ai-review\n${SHOW}\ncat "$NETD/list.json"\ntest -f "$NETD/proxy.from" && echo MARKED`);
+    expect(r.status, r.out).toBe(0);
+    const c = b.calls();
+    const at = (re: RegExp): number => { const i = c.findIndex((l) => re.test(l)); expect(i, String(re)).toBeGreaterThan(-1); return i; };
+    const order = [at(/ pkill -KILL -u factory-code/), at(/^tcli net own --tree \S+\/work$/), at(/ -n -u factory-code -- rm -rf -- \S+\/review-app$/),
+      at(/ -n -u factory-code -- mkdir -m 700 -- \S+\/review-app$/), at(/ -n -u factory-code -- tar -C \S+\/review-app --no-same-owner -xf -$/), at(/ net selfcheck /)];
+    expect([...order].sort((x, y) => x - y)).toEqual(order);
+    expect(c.filter((l) => /chown|safe\.directory/.test(l))).toEqual([]);
+    expect(r.out).toContain('{"phase":"review","mode":"enforce","hosts":[]}');
+    expect(r.out).toContain('MARKED');
+    expect(r.out).toContain(`AS=[--as factory-code --proxy http://127.0.0.1:8899 --tree ${copyOf(b)} --out ${b.rt}/rd/app]`);
+    expect(r.out).toContain(`ENV=[TMPDIR=${b.rt}/rd/tmp CLAUDE_CODE_TMPDIR=${b.rt}/rd/tmp FACTORY_REVIEW_PROXY=http://127.0.0.1:8899 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null]`);
+    for (const d of ['app', 'tmp']) expect(modeOf(join(b.rt, 'rd', d)), d).toBe('700');
+    const copy = copyOf(b);
+    expect(readFileSync(join(copy, 'node_modules/p/index.js'), 'utf8')).toBe('m');
+    for (const f of ['.env.example', '.factory/prelude.sh', 'src/a.ts', 'src/factory-work/kept']) expect(existsSync(join(copy, f)), f).toBe(true);
+    expect(existsSync(join(copy, '.git'))).toBe(false);
+    expect(existsSync(join(copy, 'factory-work'))).toBe(false);
+    expect(readlinkSync(join(copy, 'in-link'))).toBe('src/a.ts');
+  });
+
+  it('net_review_begin puts .git/config back, also over a hard link or a link, never through it (H2, H5)', () => {
+    for (const how of ['changed', 'hard', 'link']) {
+      const b = box(`rvcfg-${how}`);
+      const outside = join(b.dir, 'outside');
+      writeFileSync(outside, '[core]\n\tfsmonitor = /tmp/evil\n');
+      mkdirSync(join(b.work, '.git'), { recursive: true });
+      const cfg = join(b.work, '.git/config');
+      if (how === 'changed') writeFileSync(cfg, readFileSync(outside));
+      else if (how === 'hard') linkSync(outside, cfg);
+      else symlinkSync(outside, cfg);
+      const r = b.run(`${REVIEW_PRE}net_agent_begin ai-review`);
+      expect(r.status, r.out).toBe(0);
+      expect(readFileSync(cfg, 'utf8'), how).toBe('[core]\n');
+      expect(lstatSync(cfg).isFile(), how).toBe(true);
+      expect(lstatSync(cfg).nlink, how).toBe(1);
+      expect(readFileSync(outside, 'utf8'), how).toContain('fsmonitor');
+    }
+  });
+
+  it('net_review_begin: each step that fails gives the comment, a kill and 1, and no words for the app', () => {
+    const cases: [string, string, NodeJS.ProcessEnv][] = [
+      ['kill', 'pgrep() { return 0; }\n', {}],
+      ['list', 'mkdir -p "$NETD/list.json.tmp"\n', {}],
+      ['gitlink', 'mv "$GITDIR" "$GITDIR.real"; ln -s "$GITDIR.real" "$GITDIR"\n', {}],
+      ['config', 'rm "$GITDIR/config"; mkdir "$GITDIR/config"\n', {}],
+      ['own', '', { TCLI_FAIL: 'never-in-the-arguments' }],
+      ['rm', '', { FAKE_FAIL: 'rm' }],
+      ['mkdir', '', { FAKE_FAIL: 'mkdir' }],
+      ['unpack', '', { FAKE_FAIL: '--no-same-owner' }],
+      ['read', 'tar() { command tar "$@"; return 2; }\n', {}],
+      ['rd', 'mkdir "$RD/app"\n', {}],
+      ['check', '', { FAKE_FAIL: 'selfcheck' }],
+      ['mark', 'mkdir -p "$NETD/proxy.from"\n', {}],
+    ];
+    for (const [name, prep, env] of cases) {
+      const b = box(`rvfail-${name}`);
+      const r = b.run(`${REVIEW_PRE}${prep}net_agent_begin ai-review && echo STARTED || echo "STOPPED rc=$?"\n${SHOW}`, env);
+      expect(r.status, `${name}: ${r.out}`).toBe(0);
+      expect(r.out, name).toContain('STOPPED rc=1');
+      expect(r.out, name).toContain('AS=[]');
+      expect(r.out, name).toContain('ENV=[]');
+      const c = b.calls();
+      expect(c.filter((l) => l === `COMMENT: ${NET_STOP_COMMENT}`), name).toHaveLength(1);
+      expect(c.filter((l) => / pkill -KILL -u factory-code/.test(l)).length, name).toBeGreaterThan(1);
+    }
+  });
+
+  it('net_review_end kills the account before it removes the copy; REVIEW_ENV stays for the second look (H7)', () => {
+    const b = box('rvend');
+    const r = b.run(`${REVIEW_PRE}net_agent_begin ai-review\necho MID >> "$LOG"\nnet_agent_end ai-review\n${SHOW}`);
+    expect(r.status, r.out).toBe(0);
+    const c = b.calls().slice(b.calls().indexOf('MID') + 1);
+    const kill = c.findIndex((l) => / pkill -KILL -u factory-code/.test(l));
+    const rm = c.findIndex((l) => / -u factory-code -- rm -rf -- /.test(l));
+    expect(kill).toBeGreaterThan(-1);
+    expect(rm).toBeGreaterThan(kill);
+    expect(existsSync(copyOf(b))).toBe(false);
+    expect(r.out).toContain('AS=[]');
+    expect(r.out).toContain('ENV=[TMPDIR=');
+    const s = box('rvend-surv');
+    const x = s.run(`${REVIEW_PRE}net_agent_begin ai-review\npgrep() { return 0; }\nnet_agent_end ai-review || echo "END rc=$?"`);
+    expect(x.out).toContain('END rc=1');
+  });
+
+  it('net_review_report records the app\'s refused calls as a review run; off, or with no app rendered, nothing is called', () => {
+    const b = box('rvrep');
+    const r = b.run(`${REVIEW_PRE}net_review_report`);
+    expect(r.status, r.out).toBe(0);
+    expect(b.calls().some((l) => /^tcli net report --proxy-log \S+\/proxy\.log .* --stage ai-review --kind review /.test(l))).toBe(true);
+    for (const [name, prep] of [['off', 'unset FACTORY_NET\n'], ['noapp', 'unset -f review_e2e\n']] as const) {
+      const o = box(`rv${name}`);
+      const x = o.run(`${REVIEW_PRE}${prep}net_agent_begin ai-review\nnet_agent_end ai-review\nnet_review_report\n${SHOW}`);
+      expect(x.status, x.out).toBe(0);
+      expect(x.out).toContain('AS=[]');
+      expect(o.calls(), name).toEqual([]);
+    }
+  });
+
+  it('guard_before puts a changed .git/config back with a warning, and does not write through a link', () => {
+    const stubs = 'rm_locks() { :; }; no_replace_refs() { :; }; fresh_repo() { :; }; worktree_clean() { :; }; remote_refs() { :; }; ref_sha() { :; }; tgit() { echo abc; }; chmod_protected() { :; }\n';
+    const pre = `${REVIEW_PRE}${fromPrelude('guard_before')}${stubs}`;
+    for (const how of ['same', 'changed', 'link']) {
+      const b = box(`guard-${how}`);
+      const outside = join(b.dir, 'outside');
+      writeFileSync(outside, '[core]\n\tfsmonitor = /tmp/evil\n');
+      mkdirSync(join(b.work, '.git'), { recursive: true });
+      const cfg = join(b.work, '.git/config');
+      if (how === 'changed') writeFileSync(cfg, readFileSync(outside));
+      if (how === 'link') symlinkSync(outside, cfg);
+      const r = b.run(`${pre}guard_before && echo OK`);
+      expect(r.status, r.out).toBe(0);
+      expect(r.out, how).toContain('OK');
+      expect(r.out.includes('.git/config differs'), how).toBe(how !== 'same');
+      expect(readFileSync(cfg, 'utf8'), how).toBe('[core]\n');
+      expect(lstatSync(cfg).isFile(), how).toBe(true);
+      expect(readFileSync(outside, 'utf8'), how).toContain('fsmonitor');
+    }
   });
 });
 

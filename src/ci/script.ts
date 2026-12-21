@@ -1929,6 +1929,13 @@ scrub_git() {
   mkdir "$GITDIR/hooks" "$GITDIR/info"
   return $found
 }
+# .git/config as it was at the start of this step (SNAP_CFG), written to a new file that is moved over the old one: a link
+# or a second name of the file there is replaced, never written through.
+config_restore() {
+  local t
+  t="$(mktemp "$GITDIR/config.XXXXXX")" || return 1
+  printf '%s' "\${SNAP_CFG%x}" > "$t" && chmod 644 -- "$t" && mv -fT -- "$t" "$GITDIR/config" || { rm -f -- "$t"; return 1; }
+}
 # Stale lock files would make the local rewind fail.
 rm_locks() {
   find "$GITDIR" -name '*.lock' -type f -delete
@@ -2016,6 +2023,12 @@ own_sha() {
 guard_before() {
   scrub_git || true
   rm_locks
+  # Code of the change may have run since the step began (trusted tests): the agent's git must not read what it left in
+  # .git/config (core.fsmonitor and the like run programs). guard_after compares with the same snapshot.
+  if [ -L "$GITDIR/config" ] || [ "$(cat "$GITDIR/config" 2> /dev/null; echo x)" != "$SNAP_CFG" ]; then
+    echo "::warning::.git/config differs from what it was when this step began; it was put back"
+    if ! config_restore; then comment "Factory stopped: could not put .git/config back. The agent was not run."; return 1; fi
+  fi
   if ! no_replace_refs; then
     tgit for-each-ref --format='%(refname)' refs/replace | while read -r r; do tgit update-ref -d "$r"; done
     comment "Factory stopped: unexpected replace refs were found and removed. The agent was not run."
