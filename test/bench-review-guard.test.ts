@@ -325,6 +325,9 @@ describe('the results kept for the ceiling (L1)', () => {
     const out = keepResult(file, kept);
     expect(JSON.parse(readFileSync(out, 'utf8'))).toEqual({ total_cost_usd: 0.42, num_turns: 7 });
     expect(readFileSync(out, 'utf8')).not.toMatch(/reviewer wrote|src\/a\.ts|session/);
+    // The run's stdout of a local run is stream-json: the last result line counts, the rest of the stream is not kept.
+    writeFileSync(file, [{ type: 'system', subtype: 'init' }, { type: 'assistant', message: { content: [{ type: 'text', text: 'secret text' }] } }, { type: 'result', subtype: 'success', is_error: false, num_turns: 4, total_cost_usd: 0.17, result: 'final words' }].map((o) => JSON.stringify(o)).join('\n') + '\n');
+    expect(readFileSync(keepResult(file, kept), 'utf8')).toBe(JSON.stringify({ total_cost_usd: 0.17, num_turns: 4 }));
     // An unreadable result keeps nothing, and the pass loop then counts the run's whole share (spentSoFar).
     writeFileSync(file, 'not json at all: the final text');
     expect(readFileSync(keepResult(file, kept), 'utf8')).toBe('{}');

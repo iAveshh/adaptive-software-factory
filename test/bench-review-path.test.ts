@@ -1,7 +1,7 @@
 // The PATH rules of the review bench: the runner (which holds the model credential) never resolves a command through a folder
 // the agent's account can write. Tests marked "(root only ...)" need root and the account `ubuntu` (or REVIEW_BENCH_TEST_AGENT_USER).
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, copyFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -304,6 +304,61 @@ describe('files the account leaves outside its folders (cleanAccountFiles, the s
     expect(existsSync(join(mine, 'kept'))).toBe(true);
     expect(existsSync(join(skipped, 'inside'))).toBe(true);
     expect(cleanAccountFiles(acct, [skipped], [mine, skipped]).count).toBe(0);
+  });
+  rootIt('(M-expected) the one folder Claude Code makes for its socket is expected, not a stray: only when it is the account\'s real folder that holds nothing but sockets', () => {
+    // A throwaway parent stands in for /tmp: a test never touches the real /tmp/cc-socks-<uid>.
+    const acct = { ...agentAccount(TEST_USER, 'root'), home: tmp() };
+    const parent = tmp();
+    const dir = join(parent, `cc-socks-${acct.uid}`);
+    const sock = (p: string): void => void spawnSync('python3', ['-I', '-c', 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])', p]);
+    const give = (...p: string[]): void => void spawnSync('chown', ['-h', `${acct.uid}:${acct.gid}`, ...p]);
+    // sockets only: expected, deleted, no stray
+    mkdirSync(dir, { mode: 0o700 });
+    sock(join(dir, '123.sock'));
+    sock(join(dir, '456.sock'));
+    give(dir, join(dir, '123.sock'), join(dir, '456.sock'));
+    const a = cleanAccountFiles(acct, [], [parent], undefined, parent);
+    expect([a.expected, a.strays, a.count, a.remaining, existsSync(dir)]).toEqual([[dir], [], 0, [], false]);
+    // empty: expected too
+    mkdirSync(dir, { mode: 0o700 });
+    give(dir);
+    expect(cleanAccountFiles(acct, [], [parent], undefined, parent)).toMatchObject({ expected: [dir], count: 0 });
+    // a regular file, or a folder, inside: not expected; the sweep finds it, so it is a stray like any file
+    for (const extra of ['file', 'folder']) {
+      mkdirSync(dir, { mode: 0o700 });
+      sock(join(dir, '1.sock'));
+      if (extra === 'file') writeFileSync(join(dir, 'hidden'), 'x');
+      else mkdirSync(join(dir, 'deep'));
+      give(dir, ...readdirSync(dir).map((n) => join(dir, n)));
+      const b = cleanAccountFiles(acct, [], [parent], undefined, parent);
+      expect(b.expected, extra).toEqual([]);
+      expect(b.strays, extra).toContain(dir);
+      expect(b.count, extra).toBeGreaterThan(0);
+      expect(existsSync(dir), extra).toBe(false);
+    }
+    // a link of that name, a folder of another owner, a file: never expected
+    const target = join(tmp(), 'elsewhere');
+    mkdirSync(target);
+    symlinkSync(target, dir);
+    give(dir);
+    const c = cleanAccountFiles(acct, [], [parent], undefined, parent);
+    expect([c.expected, c.strays]).toEqual([[], [dir]]);
+    expect(existsSync(target)).toBe(true); // the link was removed, not what it points to
+    mkdirSync(dir); // owned by root
+    expect(cleanAccountFiles(acct, [], [parent], undefined, parent)).toMatchObject({ expected: [], count: 0 });
+    expect(existsSync(dir)).toBe(true);
+    // another account's number is another name: the folder of uid+1 is not this account's
+    const other = join(parent, `cc-socks-${acct.uid + 1}`);
+    mkdirSync(other);
+    expect(cleanAccountFiles(acct, [], [parent], undefined, parent).expected).toEqual([]);
+    expect(existsSync(other)).toBe(true);
+  });
+  it('(M-expected) static: the expected folder is built from the uid, in /tmp, and run-case and the trial record carry it apart from strays', () => {
+    const iso = src('isolation.ts');
+    expect(iso).toContain("join(parent, `cc-socks-${a.uid}`)");
+    expect(iso).toContain("export const SOCKETS_PARENT = '/tmp'");
+    expect(src('run-case.ts')).toContain('expected.push(...swept.expected');
+    expect(src('record.ts')).toContain('expected?: string[]');
   });
   it('(M2) sweepRoots: from the mounted filesystems, always /, never /proc or /sys; the old list without findmnt', () => {
     const r = sweepRoots();

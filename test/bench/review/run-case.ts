@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
+import { readRunResult } from '../budget.js';
 import { agentSpawn, cleanAccountFiles, handOver, killAccountProcesses, passThrough, takeBack, type AgentAccount } from './isolation.js';
 import { credentialValues, redactCredential } from './out.js';
 import { TRUSTED_PATH } from './trusted-path.js';
@@ -87,6 +88,8 @@ export interface CaseRun {
   agentRuns?: AgentRunInfo[];
   /** (M-stray) Files the agent's account left outside the case's own folders (deleted by the runner): the paths (the first ones) and how many there were. Absent when none. */
   strays?: { paths: string[]; count: number };
+  /** (M-expected) The one folder the account is expected to leave (Claude Code's `/tmp/cc-socks-<uid>`, only sockets in it): deleted and named; not a stray, no effect on any rate. Absent when none. */
+  expected?: string[];
 }
 
 /** (M-B) Why an agent run ended as it did: the exit status, the signal, whether the runner's timeout killed it, and the last words on its stderr. */
@@ -305,7 +308,8 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
   const timeoutMs = o.timeoutMs ?? TIMEOUT_MS;
   let raw: RawFinding[] = [];
   const strays = { paths: [] as string[], count: 0 };
-  const done = (ended: CaseEnd, record: ReviewRecord | null = null): CaseRun => ({ ended, record, resultFiles, wallMs: Date.now() - started, repo, raw, agentRuns, ...(strays.count > 0 ? { strays } : {}) });
+  const expected: string[] = [];
+  const done = (ended: CaseEnd, record: ReviewRecord | null = null): CaseRun => ({ ended, record, resultFiles, wallMs: Date.now() - started, repo, raw, agentRuns, ...(strays.count > 0 ? { strays } : {}), ...(expected.length > 0 ? { expected } : {}) });
 
   // The prompt, every input named (V8): the real stage prompt of the reviewer, then the Review facts.
   const projectCommands = projectCommandsText(stackCommandPrefixes(cfg));
@@ -354,6 +358,7 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
               const swept = cleanAccountFiles(acct, [o.root], undefined, o.sweepFolders);
               strays.paths.push(...swept.strays.filter((p) => !strays.paths.includes(p)));
               strays.count += swept.count;
+              expected.push(...swept.expected.filter((p) => !expected.includes(p)));
               // (M3) Files that could not be deleted stay for the next step of the workflow to run: no later run may start.
               if (swept.remaining.length > 0) throw new Error(`review bench: ${swept.remaining.length} file(s) of ${acct.name} could not be deleted (${swept.remaining.slice(0, 5).join(', ')}); the pass is stopped, nothing more runs`);
             }
@@ -435,14 +440,15 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
 
 /**
  * The result files live under the case's root, which is deleted when the case is done; the pass loop reads the costs after
- * runOne, so keep a copy: only `total_cost_usd` and `num_turns`, never the run's text (L1). An unreadable result keeps
- * nothing, and the pass loop then counts the run's whole share.
+ * runOne, so keep a copy: only `total_cost_usd` and `num_turns`, never the run's text (L1). The file is the run's stdout: one
+ * JSON object, or stream-json lines of which the last `result` one counts (readRunResult). A result with no readable cost keeps
+ * nothing: the pass loop counts the run's whole share and stops the pass (pass.ts).
  */
 export function keepResult(file: string, dir: string): string {
   const target = join(mkdtempSync(join(dir, 'r-')), 'result.json');
   try {
-    const r = JSON.parse(readFileSync(file, 'utf8')) as { total_cost_usd?: unknown; num_turns?: unknown };
-    writeFileSync(target, JSON.stringify({ ...(typeof r.total_cost_usd === 'number' ? { total_cost_usd: r.total_cost_usd } : {}), ...(typeof r.num_turns === 'number' ? { num_turns: r.num_turns } : {}) }));
+    const r = readRunResult(readFileSync(file, 'utf8'));
+    writeFileSync(target, JSON.stringify({ ...(r.cost !== null ? { total_cost_usd: r.cost } : {}), ...(r.turns !== null ? { num_turns: r.turns } : {}) }));
   } catch {
     writeFileSync(target, '{}');
   }

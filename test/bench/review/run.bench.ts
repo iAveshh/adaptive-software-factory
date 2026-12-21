@@ -187,7 +187,7 @@ describe('review bench pass', () => {
     const perCell: { cell: Cell; trials: ReviewTrialJson[]; pass: ReturnType<typeof runPass> }[] = [];
     let spent = 0;
     let anyIncomplete = false;
-    let endStrays: { strays: string[]; count: number; remaining: string[] } = { strays: [], count: 0, remaining: [] };
+    let endStrays: { strays: string[]; count: number; remaining: string[]; expected: string[] } = { strays: [], count: 0, remaining: [], expected: [] };
     try {
       for (const cell of cells) {
         const done: ReviewTrialJson[] = [];

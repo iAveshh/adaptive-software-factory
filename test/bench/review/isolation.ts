@@ -151,6 +151,34 @@ export function agentWritableFolders(a: AgentAccount, skip: readonly string[] = 
   return all.filter((p) => !all.some((q) => q !== p && under(p, q))).sort();
 }
 
+/** The folder Claude Code 2.1.319 uses for its cross-session socket when the sockets folder under CLAUDE_CODE_TMPDIR is refused: `/tmp/cc-socks-<uid>` (hard-coded `/tmp`). */
+export const SOCKETS_PARENT = '/tmp';
+
+/**
+ * (M-expected) The one folder of the agent's account that is expected, not a stray: `<parent>/cc-socks-<uid>` (the uid of the account),
+ * when it is a real folder owned by the account that holds nothing but sockets (or nothing at all). Claude Code 2.1.319 makes it
+ * for its cross-session messaging socket `<pid>.sock` whenever the folder it would use under CLAUDE_CODE_TMPDIR is refused (every
+ * folder of the path must be owned by the account or by root, and the case's temp root belongs to the runner) or too long, and
+ * no variable moves the fallback (it is `/tmp` in the code). It is deleted and named in `expected`. This is not a whitelist: the
+ * name is built from the account's uid, a link, a file, a folder inside it or anything that is not a socket makes it a stray
+ * like any other file (the sweep finds and deletes it, and the trial is left out). Only for a dedicated account, after the run
+ * (its processes are dead), like the sweep itself.
+ */
+function takeExpectedSockets(a: AgentAccount, parent: string): string[] {
+  const dir = join(parent, `cc-socks-${a.uid}`);
+  let st;
+  try {
+    st = lstatSync(dir);
+  } catch {
+    return [];
+  }
+  if (!st.isDirectory() || st.uid !== a.uid) return [];
+  // As root (the folder is the account's, mode 700): anything under it that is not a socket makes it a stray.
+  if (findList(a, [dir, '-mindepth', '1', '!', '-type', 's', '-print0']).length > 0) return [];
+  asRoot(a, 'find', [dir, '-depth', '-uid', String(a.uid), '-delete']);
+  return existsSync(dir) ? [] : [dir];
+}
+
 /**
  * (L-3, M-stray) Deletes every file the account owns outside the case's own folders, and returns the paths it found (the
  * folders themselves stay). Only for an account DEDICATED to the bench, and only after the case's own folders were taken back
@@ -165,10 +193,11 @@ export function agentWritableFolders(a: AgentAccount, skip: readonly string[] = 
  * length limit and no option-looking name); the search is repeated after the delete, and what is still there comes back in
  * `remaining` (and in `count`): the caller must not go on.
  */
-export function cleanAccountFiles(a: AgentAccount, skip: readonly string[] = [], searchRoots?: readonly string[], only?: readonly string[]): { strays: string[]; count: number; remaining: string[] } {
+export function cleanAccountFiles(a: AgentAccount, skip: readonly string[] = [], searchRoots?: readonly string[], only?: readonly string[], socketsParent: string = SOCKETS_PARENT): { strays: string[]; count: number; remaining: string[]; expected: string[] } {
   const uid = String(a.uid);
   const home = homeOf(a);
   if (home !== null) asRoot(a, 'find', [home, '-xdev', '-mindepth', '1', '-uid', uid, '-delete']);
+  const expected = takeExpectedSockets(a, socketsParent);
   const wanted = searchRoots ?? only ?? sweepRoots();
   const roots = [...new Set(wanted)].filter((p) => existsSync(p));
   const search = (): string[] => (roots.length === 0 ? [] : findList(a, [...roots, '-xdev', ...pruneArgs(home, skip), '-uid', uid, '-print0']));
@@ -179,7 +208,7 @@ export function cleanAccountFiles(a: AgentAccount, skip: readonly string[] = [],
     void r; // the second search decides, not the status (a path that vanished is fine)
   }
   const remaining = found.length === 0 ? [] : search();
-  return { strays: found.slice(0, MAX_STRAY_PATHS), count: found.length, remaining: remaining.slice(0, MAX_STRAY_PATHS) };
+  return { strays: found.slice(0, MAX_STRAY_PATHS), count: found.length, remaining: remaining.slice(0, MAX_STRAY_PATHS), expected };
 }
 
 /** Gives the account the folders (and all they hold). Throws when it cannot: the run must not start half-prepared. */

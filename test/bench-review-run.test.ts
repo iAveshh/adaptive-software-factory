@@ -9,6 +9,7 @@ import { bundle as pipelineBundle, usePipelineBundle } from './helpers/workflow-
 import { gradeRecord } from './bench/review/match.js';
 import { agentAccount, liveProcesses, openForAgent } from './bench/review/isolation.js';
 import { agentPath, cellYaml, MAX_FINDINGS_BYTES, neutralRoot, prepareCaseRepo, removeTrustedHome, runCase, trustedEnv, type Cell } from './bench/review/run-case.js';
+import { readRunResult } from './bench/budget.js';
 import { reviewSummary, reviewTrialJson, summaryMarkdown } from './bench/review/record.js';
 import { SET_DIR, type ReviewCase } from './bench/review/set.js';
 
@@ -184,6 +185,18 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
     // The fake was really the one started: the log grew (no real claude can be reached).
     expect(readFileSync(log, 'utf8')).toContain('ARGV:');
   }, 120_000);
+  it('(stream-json) a local run prints one JSON object per line like the real CLI; the trial record reads cost, turns and subtype from the last line, and a run with no result line is shown as such', () => {
+    const j = (r: ReturnType<typeof run>) => reviewTrialJson({ c, trial: 1, cell: CELL, setVersion: '1', setSha256: 'h', factoryCommit: 'f', run: r, canaries: [] });
+    const r = run(CELL, fake({ findings: FINDINGS, cost: 0.37 }));
+    expect(readFileSync(r.resultFiles[0]!, 'utf8').trim().split('\n')).toHaveLength(3);
+    const t = j(r);
+    expect([t.cost, t.turns]).toEqual([{ total: 0.37, perRun: [0.37] }, 1]);
+    expect(t.runs![0]).toMatchObject({ subtype: 'success', isError: false, resultSeen: true });
+    // A stream that ends without its result record (a killed run): no cost, and the keys of the last object are named.
+    const cut = j(run(CELL, fake({ findings: FINDINGS, noResult: true })));
+    expect(cut.cost).toEqual({ total: null, perRun: [null] });
+    expect(cut.runs![0]).toMatchObject({ resultSeen: false, lastKeys: ['type', 'message', 'session_id'] });
+  }, 120_000);
   it('the reviewer is started with the real reviewer command, the review skill and the Review facts', () => {
     writeFileSync(log, '');
     run(CELL, fake({ findings: FINDINGS }));
@@ -261,7 +274,7 @@ describe('prepareCaseRepo and runCase (Task 15)', () => {
       const r = runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: d, env: fake({ findings: FINDINGS, cost: 0.37 }) });
       expect(r.ended).toBe('changed-files');
       expect(r.resultFiles).toHaveLength(1);
-      expect(JSON.parse(readFileSync(r.resultFiles[0]!, 'utf8')).total_cost_usd).toBe(0.37);
+      expect(readRunResult(readFileSync(r.resultFiles[0]!, 'utf8')).cost).toBe(0.37);
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
