@@ -10,6 +10,7 @@ import { PINNED_ACTIONS, renderWorkflow } from '../ci/workflow.js';
 import { PRELUDE_CORE, PRELUDE_PATH } from '../ci/script.js';
 import { loadConfig } from '../config/load.js';
 import { configProblems } from '../cli/stage.js';
+import { detectStack, TEST_COMMAND_UNSET, type DetectedStack } from './detect.js';
 import { loadProfile, type Profile } from '../env/profile.js';
 import { NAME_RE } from '../env/names.js';
 import { imageEntryKey, resolveEnvironments, type ResolvedEnv } from '../env/resolve.js';
@@ -316,7 +317,20 @@ export function mergeSettings(existing: Record<string, unknown>, ours: Record<st
 
 // ---------- scaffold ----------
 
-function scaffold(client: string, harness: Harness, auth: AuthKind, model: string | undefined, branch: string, entries: ThirdPartyEntry[]): string {
+/** The `stack:` block: the detected commands, or a placeholder that validate-config refuses. */
+function stackBlock(found: DetectedStack | null): string {
+  const note = found === null ? '' : `  # found from ${found.from}; check it`;
+  const optional = (key: string, value: string | undefined): string => (value === undefined ? '' : `  ${key}: ${value}${note}\n`);
+  const tools = Object.entries(found?.tools ?? {}).map(([k, v]) => `    ${k}: ${JSON.stringify(v)}\n`).join('');
+  return `stack:
+  language: ${found?.language ?? 'other'}   # the project's primary language
+  testCommand: ${found === null ? `${TEST_COMMAND_UNSET}  # TODO: the command that runs the full test suite` : `${found.testCommand}${note}`}
+  # formatCommand: npm run format   # optional: the factory formats the agent's changes with it
+${found?.buildCommand === undefined ? '  # buildCommand: npm run build   # TODO: optional build command\n' : optional('buildCommand', found.buildCommand)}  # Dependency install, run by the workflow's trusted deps step with NO secrets (install scripts run repo code).
+${optional('installCommand', found?.installCommand)}${tools === '' ? '' : `  tools:\n${tools}`}`;
+}
+
+function scaffold(client: string, harness: Harness, auth: AuthKind, model: string | undefined, branch: string, entries: ThirdPartyEntry[], stack: DetectedStack | null): string {
   const q = (s: string): string => JSON.stringify(s);
   const tp = stringifyYaml(entries.map((e) => ({ name: e.name, version: e.version, license: e.license, reviewedAt: e.reviewedAt, source: e.source })), { lineWidth: 0 })
     .trimEnd().split('\n').map((l) => `  ${l}`).join('\n');
@@ -330,14 +344,7 @@ agents:
 ${model === undefined ? '' : `    model: ${q(model)}
 `}${harness === 'copilot' ? `    # TODO: pin the Copilot CLI version you tested (exact semver). validate-config fails until you do; then re-run \`factory install\` to refresh the workflow.
     version: "TODO-pin-the-version"
-` : ''}stack:
-  language: typescript   # TODO: the client's primary language
-  testCommand: npm test  # TODO: the command that runs the full test suite
-  # formatCommand: npm run format   # optional: the factory formats the agent's changes with it
-  # buildCommand: npm run build   # TODO: optional build command
-  # Dependency install, run by the workflow's trusted deps step with NO secrets (install scripts run repo code).
-  installCommand: npm ci
-codeHost:
+` : ''}${stackBlock(stack)}codeHost:
   kind: github
   defaultBranch: ${q(branch)}
 deploy:
@@ -492,7 +499,11 @@ export function installFactory(opts: InstallOptions): InstallResult {
     if (auth === 'openai-compatible') {
       throw new Error('auth openai-compatible needs baseUrl, secret and model: write the agents entry in factory.yaml by hand (docs/onboarding.md), then re-run the install');
     }
-    const text = scaffold(opts.client, opts.harness, auth, opts.model, branch, shipped);
+    const stack = detectStack(root);
+    const text = scaffold(opts.client, opts.harness, auth, opts.model, branch, shipped, stack);
+    result.warnings.push(stack === null
+      ? 'factory.yaml: could not tell the project type; set stack.testCommand (and stack.installCommand if dependencies must be installed); validate-config fails until you do'
+      : `factory.yaml: stack commands were guessed from ${stack.from}${stack.also.length > 0 ? ` (also seen: ${stack.also.join(', ')})` : ''}; check them`);
     if (found === undefined) result.warnings.push("factory.yaml: could not find the default branch, wrote 'main'; check codeHost.defaultBranch or re-run with --default-branch");
     const parsed = parseYaml(text) as { agents: Record<string, unknown>[] } & Record<string, unknown>;
     if (opts.harness === 'copilot') {
@@ -640,7 +651,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
   if (usesPrettier(root)) {
     const ignorePath = '.prettierignore';
     const existing = readExisting(safePath(root, ignorePath), ignorePath);
-    const entries = ['.factory/', 'factory-evidence/', ...installFiles.map((f) => f.path).filter((x) => x !== 'CLAUDE.md')];
+    const entries = ['.factory/', 'factory-evidence/', 'factory.yaml', ...installFiles.map((f) => f.path).filter((x) => x !== 'CLAUDE.md')];
     const content = applyBlock(existing?.toString('utf8'), BEGIN_HASH, END_HASH, entries, ignorePath);
     ops.push({ path: ignorePath, content: Buffer.from(content), managed: false });
   }
@@ -815,6 +826,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
       result.skipped.push(d.op.path);
     }
   }
+  result.next.push('see every setting and what is still missing: node .factory/factory.mjs settings --remote --repo <owner>/<repo>');
   return result;
 }
 

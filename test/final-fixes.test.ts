@@ -541,6 +541,9 @@ describe('scaffold and registry for the new config fields', async () => {
     const t = join(dir, 'target');
     mkdirSync(t);
     spawnSync('git', ['init', '-q', t]);
+    // An npm project: the installer takes its commands from the files it finds.
+    writeFileSync(join(t, 'package.json'), '{}');
+    writeFileSync(join(t, 'package-lock.json'), '{}');
     const cli = join(dir, 'factory.mjs');
     writeFileSync(cli, '// cli');
     const r = installFactory({ target: t, harness: 'claude-code', client: 'acme', cliPath: cli, registryPath: freshRegistry(dir) });
