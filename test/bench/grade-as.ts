@@ -27,6 +27,7 @@ export function sudoGradeAs(o: {
   const sudoEnv = { PATH: process.env['PATH'] ?? '/usr/bin:/bin' };
   const sudo = (args: string[]): SpawnSyncReturns<string> => runner('sudo', ['-n', ...args], { env: sudoEnv, encoding: 'utf8', maxBuffer: 1 << 20 });
   const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+  const gid = typeof process.getgid === 'function' ? process.getgid() : 0;
   return {
     launch(argv, env) {
       // NAME=value of non-secret settings on the command line (the step environment is built from a fixed list of names);
@@ -50,7 +51,7 @@ export function sudoGradeAs(o: {
       if (r.status !== 0) throw new Error(`bench: could not hand ${dir} to ${o.account}: ${String(r.stderr ?? '').slice(0, 300)}`);
     },
     take(dir) {
-      const r = sudo(['chown', '-hR', `${uid}:`, dir]);
+      const r = sudo(['chown', '-hR', `${uid}:${gid}`, dir]);
       if (r.status !== 0) throw new Error(`bench: could not take ${dir} back: ${String(r.stderr ?? '').slice(0, 300)}`);
     },
     network(on) {

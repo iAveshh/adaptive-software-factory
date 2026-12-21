@@ -84,7 +84,7 @@ describe('sudoGradeAs', () => {
     a.give('/w/x');
     a.take('/w/x');
     expect(calls[0]!.args.join(' ')).toBe(`-n chown -hR bench-grade: /w/x`);
-    expect(calls[1]!.args.join(' ')).toBe(`-n chown -hR ${process.getuid!()}: /w/x`);
+    expect(calls[1]!.args.join(' ')).toBe(`-n chown -hR ${process.getuid!()}:${process.getgid!()} /w/x`);
   });
   it('network(on) writes the registry list, network(off) an empty one (the proxy reads the file on every request)', () => {
     const d = tmp();
