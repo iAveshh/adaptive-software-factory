@@ -1,0 +1,52 @@
+diff --git a/src/config.ts b/src/config.ts
+new file mode 100644
+index 0000000..451d3d5
+--- /dev/null
++++ b/src/config.ts
+@@ -0,0 +1,2 @@
++// Settings of the shop.
++export const HOLD_TIME = 15; // minutes the stock of a cart stays held at checkout
+diff --git a/src/holds.ts b/src/holds.ts
+new file mode 100644
+index 0000000..dde69e2
+--- /dev/null
++++ b/src/holds.ts
+@@ -0,0 +1,15 @@
++import { HOLD_TIME } from './config.ts';
++import { get, set } from './store.ts';
++
++// Holds the stock of an owner's cart at checkout. Gives the time the hold ends.
++export async function holdCart(owner: string, now = Date.now()): Promise<number> {
++  const ends = now + HOLD_TIME * 60_000;
++  await set(`hold:${owner}`, String(ends));
++  return ends;
++}
++
++// True while the hold of an owner has not ended.
++export async function holdActive(owner: string, now = Date.now()): Promise<boolean> {
++  const raw = await get(`hold:${owner}`);
++  return raw !== undefined && now < Number(raw);
++}
+diff --git a/test/holds.test.ts b/test/holds.test.ts
+new file mode 100644
+index 0000000..268e51d
+--- /dev/null
++++ b/test/holds.test.ts
+@@ -0,0 +1,17 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { holdActive, holdCart } from '../src/holds.ts';
++import { reset } from '../src/store.ts';
++
++beforeEach(() => reset());
++
++test('a hold is active right after it is made', async () => {
++  const ends = await holdCart('ann', 1_000);
++  assert.ok(ends > 1_000);
++  assert.equal(await holdActive('ann', 1_000), true);
++});
++
++test('a hold of one owner does not hold another owner', async () => {
++  await holdCart('ann', 1_000);
++  assert.equal(await holdActive('bob', 1_000), false);
++});

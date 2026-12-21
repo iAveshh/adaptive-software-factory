@@ -1,0 +1,61 @@
+diff --git a/src/config.ts b/src/config.ts
+index 451d3d5..91ec09b 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -1,2 +1,3 @@
+-// Settings of the shop.
+-export const HOLD_TIME = 15; // minutes the stock of a cart stays held at checkout
++// Settings of the shop. Every time is in milliseconds.
++export const HOLD_TIME = 15 * 60 * 1000; // the stock of a cart stays held at checkout
++export const CART_TIME = 2 * 60 * 60 * 1000; // a saved cart is kept
+diff --git a/src/saved-carts.ts b/src/saved-carts.ts
+new file mode 100644
+index 0000000..66eed68
+--- /dev/null
++++ b/src/saved-carts.ts
+@@ -0,0 +1,16 @@
++import type { Cart } from './cart.ts';
++import { CART_TIME } from './config.ts';
++import { get, set } from './store.ts';
++
++// Keeps the cart of an owner for CART_TIME after `now`.
++export async function saveCart(owner: string, cart: Cart, now = Date.now()): Promise<void> {
++  await set(`cart:${owner}`, JSON.stringify({ cart, ends: now + CART_TIME }));
++}
++
++// The saved cart of an owner, or undefined when there is none or it has ended.
++export async function savedCart(owner: string, now = Date.now()): Promise<Cart | undefined> {
++  const raw = await get(`cart:${owner}`);
++  if (raw === undefined) return undefined;
++  const saved = JSON.parse(raw) as { cart: Cart; ends: number };
++  return now < saved.ends ? saved.cart : undefined;
++}
+diff --git a/test/saved-carts.test.ts b/test/saved-carts.test.ts
+new file mode 100644
+index 0000000..63804ea
+--- /dev/null
++++ b/test/saved-carts.test.ts
+@@ -0,0 +1,23 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { saveCart, savedCart } from '../src/saved-carts.ts';
++import { reset } from '../src/store.ts';
++
++const HOUR = 60 * 60 * 1000;
++const cart = [{ sku: 'pen', qty: 2, unitCents: 150 }];
++
++beforeEach(() => reset());
++
++test('a saved cart is there after 1 hour 59 minutes', async () => {
++  await saveCart('ann', cart, 0);
++  assert.deepEqual(await savedCart('ann', 2 * HOUR - 60_000), cart);
++});
++
++test('a saved cart is gone after 2 hours', async () => {
++  await saveCart('ann', cart, 0);
++  assert.equal(await savedCart('ann', 2 * HOUR), undefined);
++});
++
++test('an owner without a saved cart has none', async () => {
++  assert.equal(await savedCart('bob', 0), undefined);
++});
