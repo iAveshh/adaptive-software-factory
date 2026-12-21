@@ -1388,9 +1388,9 @@ describe('AI review in the workflow', () => {
     // output, not from a file. With levelByTier unset, nothing else of round 3 may move them.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '107396725834cfd144ac75e3e6b30253ca0577efa2be2da65a1e286f3f584327'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '0e01830cd475804a505156488d1f6694e22964513c560d0f78be6645ce4f14c0'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'db967a94e974478328eee070b5011b102be8965465d1e5de487d6b1fad546df3'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '86eada357f934502e23ae5403fd1bed767cf861e0d8345b6e1dcfedf649bde79'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '08c12e1f31c46b6c90eb78c7caf4aa26b9a4c75bb9fd8eb57b4cd0efeb0c74db'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '302d4f39e156c1d402c78db4713c9f7899f5ae58f014fbb39c017aff3f41727b'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1445,13 +1445,15 @@ describe('AI review in the workflow', () => {
     // Security review of Tasks 11 and 12 (2026-12-21): re-pinned a fourth time (the prelude's text moved: one find by handle for
     // the hand-over, cron and at, -U, the FXNET_OUT chain, a late stop line). Checked before re-pinning: with the prelude hash
     // masked, these six renders are byte for byte (same bytes, same size) the ones of the commit before.
+    // Real-runner fixes (2026-12-21, AN1, AN3, AN4): re-pinned a fifth time (net_close, proxy file modes, the hard-link warning). Checked
+    // before re-pinning: the off render pin (prelude hash masked) stayed green, so the off renders differ only in the prelude's sha256.
     // Review fixes (2026-12-19): the pull-request diff is made with --text; review_open counts the trusted review diff
     // before the app starts (review integrity, REVIEW_INTEGRITY) and review_prompt passes only that (--integrity).
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '1c167d0d6a050b9015a91f272fe50553f042a145b03eb20b08189c69573a1a9b'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'e912b52b812cc0ad3687a946a0d4a8295ac31c113e105e7cd17e87400d259f21'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'a7bb6f32eb35320b28703185e170f06ac04fe1e9da31c7a92d7dadca67a5ab5a'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '0fe5631d60ff98a0e8e47dcefe9f54ff266aaecc3930273e5bc588e47ee9f19e'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', '39b54027b89d1bc11b32a9037dd380216bc49dfe36a13bb1d984c3a900e037b6'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '880f69b265e74e218aba1efc9dcc0b408d0e5df94a76265b338986da9239e1e5'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);

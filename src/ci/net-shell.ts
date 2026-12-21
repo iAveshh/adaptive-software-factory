@@ -23,6 +23,10 @@ NETD="$RUNNER_TEMP/factory-net"
 NET_PORT=${NET_PORT}
 NET_HELD=""
 NET_ARGS=()
+# The runner's home, and the two Unix sockets through which any name can be looked up (systemd-resolved over D-Bus and over
+# varlink; both srw-rw-rw-, and an owner rule cannot match a socket). Set here so a test can point them elsewhere.
+NET_RHOME=/home/runner
+NET_SOCKETS=(/run/systemd/resolve/io.systemd.Resolve /run/dbus/system_bus_socket)
 # 0 when the limit is on. Off (FACTORY_NET unset) and not rendered for this step: 1, and the caller does nothing. Rendered
 # for this step (FX_NET) but FACTORY_NET lost: stop, before any repository code.
 net_active() {
@@ -73,7 +77,7 @@ net_chown() {
   fi
   mkdir -p -- "$NETD" && rm -f -- "$NETD/skipped" || return 1
   ( cd "$WORKTREE" && sudo -n find -P . -xdev \\( "\${prune[@]}" -false \\) -prune -o \\( ! -type d -links +1 -fprintf "$NETD/skipped" '%p\\0' \\) -o \\( "\${only[@]}" -execdir chown -h -- "$own:" {} + \\) ) || return 1
-  if [ -s "$NETD/skipped" ]; then echo "::warning::not changed, more than one hard link: $(tr '\\0\\n\\r' '   ' < "$NETD/skipped" | head -c 2000)"; fi
+  if [ -s "$NETD/skipped" ]; then echo "::warning::not changed, more than one hard link: $(head -c 2000 < "$NETD/skipped" | tr '\\0\\n\\r' '   ')"; fi
 }
 # Take only: group and other may not write (a chmod 777 by the account must not outlive its run) and ACLs go. Same walk.
 net_harden() {
@@ -165,7 +169,8 @@ net_rules() {
 # The proxy: the default branch's CLI, run by the runner's user in its own session and with no secret in its environment.
 net_proxy_start() {
   local i
-  : > "$NETD/proxy.log" && : > "$NETD/proxy.out" || return 1
+  # Only the runner's user reads them (the report step): 600, also when the files were there before.
+  : > "$NETD/proxy.log" && : > "$NETD/proxy.out" && chmod 600 "$NETD/proxy.log" "$NETD/proxy.out" || return 1
   env -i PATH="$PATH" HOME="$HOME" setsid "$FACTORY_NODE" "$TDIR/factory-trusted.mjs" net proxy --port "$NET_PORT" --list "$NETD/list.json" --log "$NETD/proxy.log" > "$NETD/proxy.out" 2>&1 < /dev/null &
   echo "$!" > "$NETD/proxy.pid"
   for i in $(seq 1 50); do
@@ -173,6 +178,26 @@ net_proxy_start() {
     sleep 0.2
   done
   return 1
+}
+# What the accounts could still read or use once they pass through the runner's home (AN3, AN4): the resolver sockets are
+# closed to them with an ACL (connect() needs write permission; the runner's user and the proxy are not named, so they are not
+# affected), and the runner's own folders that hold credentials or step files are closed to everyone but the runner's user.
+# Fails closed: no setfacl, or one that fails, is a failure.
+net_close() {
+  local u s d
+  for s in "\${NET_SOCKETS[@]}"; do
+    [ -S "$s" ] || continue
+    command -v setfacl > /dev/null 2>&1 || { echo "::error::setfacl is not installed, so the resolver socket $s cannot be closed"; return 1; }
+    for u in factory-agent factory-code; do sudo -n setfacl -m "u:$u:---" "$s" || return 1; done
+  done
+  for d in "$NET_RHOME/.docker" "$NET_RHOME/.config"; do
+    if [ -d "$d" ]; then chmod 700 "$d" || return 1; fi
+  done
+  # The accounts reach their homes and the trusted tools by exact name; they may not list or read the rest.
+  chmod 711 "$RUNNER_TEMP" || return 1
+  for d in _github_workflow _runner_file_commands _github_home; do
+    if [ -d "$RUNNER_TEMP/$d" ]; then chmod 700 "$RUNNER_TEMP/$d" || return 1; fi
+  done
 }
 net_setup_run() {
   local m="$1" u h hosts
@@ -191,7 +216,8 @@ net_setup_run() {
     sudo -n tee -a /etc/at.deny <<< "$u" > /dev/null || return 1
   done
   # The one grant the accounts need to reach the work tree and the tools (N4); execute only, nothing readable.
-  sudo -n chmod o+x /home/runner || return 1
+  sudo -n chmod o+x "$NET_RHOME" || return 1
+  net_close || return 1
   net_rules iptables "$m" || return 1
   net_rules ip6tables "$m" || return 1
   net_phase none || return 1

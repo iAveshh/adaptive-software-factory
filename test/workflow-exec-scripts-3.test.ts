@@ -1,7 +1,7 @@
 // Part of the former workflow-exec.test.ts, split so vitest can run the parts in parallel. Shared set-up: helpers/workflow-exec.ts.
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
 import { useWorkflowExecBundle, FROM_CLONE, SPEC_TO, V2, WF, WITH_SPEC, WRITE_SPEC, bad, comment, config, logOf, remoteRef, root, scenario, sh } from './helpers/workflow-exec.js';
@@ -303,6 +303,101 @@ ${body}
     expect(readFileSync(join(b.rt, 'factory-net/deps'), 'utf8')).toBe('registry.npmjs.org\n');
     // No secret reaches a command line.
     expect(b.calls().join('\n')).not.toContain('canary-token-value-1234');
+  });
+
+  /** A real Unix socket file (the server is killed, the file stays), so the script's `-S` test sees one. */
+  const makeSocket = (path: string): void => {
+    mkdirSync(join(path, '..'), { recursive: true });
+    const r = spawnSync(process.execPath, ['-e', 'const s=require("net").createServer().listen(process.argv[1],()=>process.kill(process.pid,"SIGKILL"))', path], { encoding: 'utf8' });
+    void r;
+    if (!existsSync(path)) throw new Error('no socket made');
+  };
+  const HARDEN_PRE = (b: Box): string => `NET_RHOME="${b.dir}/rhome"; NET_SOCKETS=("${b.dir}/s/resolve.sock" "${b.dir}/s/bus.sock")\n`;
+  const withHome = (b: Box): void => {
+    for (const d of ['.docker', '.config/configstore', '.cache']) mkdirSync(join(b.dir, 'rhome', d), { recursive: true });
+    for (const d of ['_github_workflow', '_runner_file_commands', '_github_home']) mkdirSync(join(b.rt, d), { recursive: true });
+    chmodSync(b.rt, 0o755);
+  };
+  const modeOf = (p: string): string => (statSync(p).mode & 0o777).toString(8);
+
+  it('net_setup (AN3 fix): both accounts are denied on both resolver sockets with an ACL, before the accounts run anything', () => {
+    const b = box('acl');
+    makeSocket(join(b.dir, 's/resolve.sock'));
+    makeSocket(join(b.dir, 's/bus.sock'));
+    const r = b.run(`${HARDEN_PRE(b)}net_setup`, SETUP_ENV);
+    stopProxy(b);
+    expect(r.status, r.out).toBe(0);
+    const c = b.calls();
+    for (const s of ['resolve.sock', 'bus.sock']) for (const u of ['factory-agent', 'factory-code']) expect(c, `${s} ${u}`).toContain(`sudo cwd=${b.work} -n setfacl -m u:${u}:--- ${b.dir}/s/${s}`);
+    expect(c.filter((l) => / setfacl /.test(l))).toHaveLength(4);
+    // No other account is named, and the ACLs are set before the proxy starts.
+    expect(c.filter((l) => / setfacl /.test(l)).every((l) => /u:factory-(agent|code):---/.test(l))).toBe(true);
+    expect(c.findIndex((l) => / setfacl /.test(l))).toBeLessThan(c.findIndex((l) => l.startsWith('node ')));
+  });
+  it('net_setup (AN3 fix): a socket that is not there is skipped; a failing setfacl or a missing setfacl stops the step (fail closed)', () => {
+    const none = box('acl-none');
+    const r0 = none.run(`${HARDEN_PRE(none)}net_setup`, SETUP_ENV);
+    stopProxy(none);
+    expect(r0.status, r0.out).toBe(0);
+    expect(none.calls().filter((l) => / setfacl /.test(l))).toEqual([]);
+    const f = box('acl-fail');
+    makeSocket(join(f.dir, 's/resolve.sock'));
+    const r1 = f.run(`${HARDEN_PRE(f)}net_setup\necho AFTER`, { ...SETUP_ENV, FAKE_FAIL: 'setfacl' });
+    stopProxy(f);
+    expect(r1.status).toBe(1);
+    expect(r1.out).not.toContain('AFTER');
+    expect(f.calls()).toContain(`COMMENT: ${NET_STOP_COMMENT}`);
+    expect(f.calls().some((l) => l.startsWith('node '))).toBe(false);
+    // setfacl not installed: the function stops although a socket exists (PATH holds only the fakes' folder minus setfacl).
+    const m = box('acl-missing');
+    makeSocket(join(m.dir, 's/bus.sock'));
+    rmSync(join(m.dir, 'bin/setfacl'));
+    const r2 = m.run(`${HARDEN_PRE(m)}command() { if [ "$1 $2" = "-v setfacl" ]; then return 1; fi; builtin command "$@"; }\nnet_setup\necho AFTER`, SETUP_ENV);
+    stopProxy(m);
+    expect(r2.status).toBe(1);
+    expect(r2.out).not.toContain('AFTER');
+  });
+  it('net_setup (AN4 fix): the runner\'s .docker and .config, and the runner temp folder, the workflow and file-command folders are closed to the accounts', () => {
+    const b = box('an4');
+    withHome(b);
+    chmodSync(join(b.dir, 'rhome/.docker'), 0o755);
+    const r = b.run(`${HARDEN_PRE(b)}net_setup`, SETUP_ENV);
+    stopProxy(b);
+    expect(r.status, r.out).toBe(0);
+    for (const d of ['.docker', '.config']) expect(modeOf(join(b.dir, 'rhome', d)), d).toBe('700');
+    expect(modeOf(join(b.dir, 'rhome/.cache'))).not.toBe('700');
+    expect(modeOf(b.rt)).toBe('711');
+    for (const d of ['_github_workflow', '_runner_file_commands', '_github_home']) expect(modeOf(join(b.rt, d)), d).toBe('700');
+    // The proxy folder stays reachable by name, and the accounts' homes stay theirs.
+    expect(modeOf(join(b.rt, 'factory-net'))).toBe('755');
+  });
+  it('net_setup (AN4 fix): folders that are not there are skipped', () => {
+    const b = box('an4-none');
+    const r = b.run(`${HARDEN_PRE(b)}net_setup`, SETUP_ENV);
+    stopProxy(b);
+    expect(r.status, r.out).toBe(0);
+    expect(existsSync(join(b.rt, '_github_workflow'))).toBe(false);
+    expect(existsSync(join(b.dir, 'rhome/.docker'))).toBe(false);
+  });
+  it('net_setup (AN1 fix): proxy.log and proxy.out are 600, also when they were there before', () => {
+    const b = box('an1');
+    mkdirSync(join(b.rt, 'factory-net'), { recursive: true });
+    writeFileSync(join(b.rt, 'factory-net/proxy.log'), 'old', { mode: 0o644 });
+    const r = b.run(`${HARDEN_PRE(b)}net_setup`, SETUP_ENV);
+    stopProxy(b);
+    expect(r.status, r.out).toBe(0);
+    for (const f of ['proxy.log', 'proxy.out']) expect(modeOf(join(b.rt, 'factory-net', f)), f).toBe('600');
+  });
+  it('net_chown: a long list of skipped files warns without "Broken pipe"', () => {
+    const b = box('pipe');
+    for (let i = 0; i < 1500; i++) { writeFileSync(join(b.work, `file-with-a-long-name-${i}-${'x'.repeat(40)}`), 'x'); linkSync(join(b.work, `file-with-a-long-name-${i}-${'x'.repeat(40)}`), join(b.work, `link-${i}`)); }
+    const r = b.run('net_chown factory-code give', { FACTORY_NET: 'on' });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('::warning::not changed, more than one hard link');
+    expect(r.out).not.toMatch(/Broken pipe/i);
+    // The runner's bash printed it when `tr` wrote into a closed `head`; offline it is silent, so the order is pinned: head first, on the file.
+    expect(NET_FUNCTIONS).not.toMatch(/\| head -c/);
+    expect(NET_FUNCTIONS).toContain('head -c 2000 < "$NETD/skipped" | tr');
   });
 
   it('net_setup in report mode logs and refuses nothing for factory-code', () => {
