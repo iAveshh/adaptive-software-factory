@@ -105,7 +105,7 @@ const errorCode = (e: Error | undefined): string | null => {
  * (so a value an agent split with a control character is still found).
  */
 export function stderrTail(text: string | null | undefined, values: string[]): string {
-  const t = redactCredential((text ?? '').slice(-65_536), values);
+  const t = redactCredential((text ?? '').slice(-65_536), values, false);
   const printable = t.replace(/\s/g, ' ').replace(/\p{C}/gu, '');
   return redactCredential(printable, values).slice(-STDERR_TAIL_CHARS);
 }
@@ -282,14 +282,14 @@ export function scrubRepo(repo: string): void {
 }
 
 /** Design D3 steps 4 to 8: the reviewer run, the tamper check, the record, and the second look when the cell has it. */
-export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; agentUser?: AgentAccount | null; /** (M-C) the node binary the agent runs (REVIEW_BENCH_NODE); the runner's own when not given */ nodeBin?: string; /** (M4) the account is the bench's alone: all its processes are killed after each agent run */ agentUserDedicated?: boolean }): CaseRun {
+export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: string; cli: string; agentDir: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; agentUser?: AgentAccount | null; /** (M-C) the node binary the agent runs (REVIEW_BENCH_NODE); the runner's own when not given */ nodeBin?: string; /** (M4) the account is the bench's alone: all its processes are killed after each agent run */ agentUserDedicated?: boolean; /** (M2) the folders the account can write in (agentWritableFolders, computed once per pass): the per-run sweep looks only at these (they hold /tmp, /var/tmp, /dev/shm); the full walk when not given */ sweepFolders?: readonly string[] }): CaseRun {
   const { repo, changeId, code } = prepareCaseRepo(o);
   const cfg = loadConfig(join(repo, 'factory.yaml'));
   const adapter = getAdapter('claude-code');
   const results = mkdtempSync(join(o.root, 'o-'));
   const home = mkdtempSync(join(o.root, 'h-'));
   // (L-3) The agent's temp and XDG folders are in the case's own home: a repeat cannot see what another one left in /tmp or in the account's home.
-  const agentDirs = { TMPDIR: join(home, 'tmp'), XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state') };
+  const agentDirs = { TMPDIR: join(home, 'tmp'), CLAUDE_CODE_TMPDIR: join(home, 'tmp'), XDG_CONFIG_HOME: join(home, '.config'), XDG_CACHE_HOME: join(home, '.cache'), XDG_DATA_HOME: join(home, '.local', 'share'), XDG_STATE_HOME: join(home, '.local', 'state') };
   for (const d of Object.values(agentDirs)) mkdirSync(d, { recursive: true });
   const secrets = credentialValues(o.env, process.env);
   const agentRuns: AgentRunInfo[] = [];
@@ -351,9 +351,11 @@ export function runCase(o: { c: ReviewCase; appDir: string; cell: Cell; root: st
           } finally {
             // (L-3, M-stray) What the account left anywhere outside the case's folders (after the take-back, so they are the runner's again and stay): deleted and recorded.
             if (o.agentUserDedicated === true) {
-              const swept = cleanAccountFiles(acct, [o.root]);
+              const swept = cleanAccountFiles(acct, [o.root], undefined, o.sweepFolders);
               strays.paths.push(...swept.strays.filter((p) => !strays.paths.includes(p)));
               strays.count += swept.count;
+              // (M3) Files that could not be deleted stay for the next step of the workflow to run: no later run may start.
+              if (swept.remaining.length > 0) throw new Error(`review bench: ${swept.remaining.length} file(s) of ${acct.name} could not be deleted (${swept.remaining.slice(0, 5).join(', ')}); the pass is stopped, nothing more runs`);
             }
           }
         }

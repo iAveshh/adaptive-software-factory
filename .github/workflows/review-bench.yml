@@ -102,8 +102,8 @@ jobs:
         # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
         shell: /usr/bin/bash -e {0}
         run: |
-          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
       - if: always() && steps.secret.outputs.have == 'true'
         name: results in the log
         # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
@@ -111,6 +111,7 @@ jobs:
         # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
         shell: /usr/bin/bash -e {0}
         run: |
+          set -o pipefail
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
           if [ -d "$RUNNER_TEMP/bench-out" ]; then
             size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)
@@ -183,8 +184,8 @@ jobs:
         # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
         shell: /usr/bin/bash -e {0}
         run: |
-          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
       - if: always() && steps.secret.outputs.have == 'true'
         name: results in the log
         # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
@@ -192,6 +193,7 @@ jobs:
         # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
         shell: /usr/bin/bash -e {0}
         run: |
+          set -o pipefail
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
           if [ -d "$RUNNER_TEMP/bench-out" ]; then
             size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)
@@ -264,8 +266,8 @@ jobs:
         # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
         shell: /usr/bin/bash -e {0}
         run: |
-          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
       - if: always() && steps.secret.outputs.have == 'true'
         name: results in the log
         # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
@@ -273,6 +275,7 @@ jobs:
         # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
         shell: /usr/bin/bash -e {0}
         run: |
+          set -o pipefail
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
           if [ -d "$RUNNER_TEMP/bench-out" ]; then
             size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)
@@ -346,8 +349,8 @@ jobs:
         # After the pass step: an absolute shell, so no folder of PATH (which the agent's account may have written to) is searched.
         shell: /usr/bin/bash -e {0}
         run: |
-          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
       - if: always() && steps.secret.outputs.have == 'true'
         name: results in the log
         # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
@@ -355,6 +358,7 @@ jobs:
         # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
         shell: /usr/bin/bash -e {0}
         run: |
+          set -o pipefail
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
           if [ -d "$RUNNER_TEMP/bench-out" ]; then
             size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)

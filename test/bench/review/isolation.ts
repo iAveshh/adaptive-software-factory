@@ -56,6 +56,13 @@ const asRoot = (a: AgentAccount, command: string, args: string[]): { status: num
   return { status: r.status, stderr: r.stderr ?? '' };
 };
 
+/** (M3) As `asRoot`, with `input` on the command's stdin. */
+const asRootIn = (a: AgentAccount, command: string, args: string[], input: string): { status: number | null; stderr: string } => {
+  const o = { encoding: 'utf8', env: TRUSTED_ENV, input, maxBuffer: 64 * 1024 * 1024 } as const;
+  const r = a.mode === 'root' ? spawnSync(command, args, o) : spawnSync('sudo', ['-n', command, ...args], o);
+  return { status: r.status, stderr: r.stderr ?? '' };
+};
+
 /** The processes of the account that are alive (a zombie, which is dead and waits for its parent, is not). */
 export function liveProcesses(a: AgentAccount): number[] {
   const r = spawnSync('pgrep', ['-u', String(a.uid)], { encoding: 'utf8', env: TRUSTED_ENV });
@@ -86,36 +93,93 @@ export function killAccountProcesses(a: AgentAccount): void {
 }
 
 /** Runs a command as root (or through `sudo -n`) and returns its stdout too. */
-const asRootOut = (a: AgentAccount, command: string, args: string[]): { status: number | null; stdout: string; stderr: string } => {
-  const r = a.mode === 'root' ? spawnSync(command, args, { encoding: 'utf8', env: TRUSTED_ENV, maxBuffer: 64 * 1024 * 1024 }) : spawnSync('sudo', ['-n', command, ...args], { encoding: 'utf8', env: TRUSTED_ENV, maxBuffer: 64 * 1024 * 1024 });
-  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+const asRootOut = (a: AgentAccount, command: string, args: string[]): { status: number | null; stdout: string; stderr: string; error?: Error } => {
+  const r = a.mode === 'root' ? spawnSync(command, args, { encoding: 'utf8', env: TRUSTED_ENV, maxBuffer: 256 * 1024 * 1024 }) : spawnSync('sudo', ['-n', command, ...args], { encoding: 'utf8', env: TRUSTED_ENV, maxBuffer: 256 * 1024 * 1024 });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', ...(r.error === undefined ? {} : { error: r.error }) };
 };
+
+/** (M3) `find` as root, its NUL-separated output. Fails closed: a spawn error, a signal or a status other than 0 (done) or 1 (done, some entry vanished or could not be read) throws, so "nothing found" never means "could not look". */
+function findList(a: AgentAccount, args: string[]): string[] {
+  const r = asRootOut(a, 'find', args);
+  if (r.error !== undefined || (r.status !== 0 && r.status !== 1)) throw new Error(`review bench: the search for ${a.name}'s files failed (${r.error?.message ?? `status ${String(r.status)}`}): ${r.stderr.trim().split('\n').pop() ?? ''}`);
+  return [...new Set(r.stdout.split('\0').filter((p) => p !== ''))].sort();
+}
+
+/** Folders that are never searched: kernel views, and the container stores of a runner. */
+const NEVER_SEARCHED = ['/proc', '/sys', '/var/lib/docker', '/var/lib/containerd'];
+const FALLBACK_ROOTS = ['/', '/tmp', '/var/tmp', '/dev/shm', '/run'];
+const under = (p: string, dir: string): boolean => p === dir || p.startsWith(`${dir}/`);
+
+/**
+ * (M2) The roots of the full walk: every mounted filesystem a file can be created on (`findmnt`: ext4, xfs, btrfs, tmpfs, overlay
+ * and mqueue, so /run/lock, /dev/mqueue, /dev/shm and /mnt are in), `/` always, never /proc or /sys (nor the container stores).
+ * `-xdev` keeps each walk on its own mount. Without findmnt (or when it fails) the fixed list of earlier versions.
+ */
+export function sweepRoots(findmnt = 'findmnt'): string[] {
+  const r = spawnSync(findmnt, ['-rn', '-o', 'TARGET', '-t', 'ext4,xfs,tmpfs,btrfs,overlay,mqueue'], { encoding: 'utf8', env: TRUSTED_ENV });
+  if (r.error !== undefined || r.status !== 0) return [...FALLBACK_ROOTS];
+  // `-r` escapes a space or other odd byte as \xNN
+  const targets = r.stdout.split('\n').map((l) => l.trim().replace(/\\x([0-9a-fA-F]{2})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))).filter((l) => l.startsWith('/'));
+  const roots = new Set(['/', ...targets.filter((p) => !NEVER_SEARCHED.some((n) => under(p, n)))]);
+  return [...roots].sort();
+}
 
 /** The most strays a record names; the count is always the real one. */
 export const MAX_STRAY_PATHS = 200;
+
+const EXTRA_RUN_FOLDERS = ['/tmp', '/var/tmp', '/dev/shm'];
+
+/** The `find` expression that leaves out the kernel views, the account's real home and `skip`. */
+function pruneArgs(home: string | null, skip: readonly string[]): string[] {
+  const pruned = [...NEVER_SEARCHED, ...(home === null ? [] : [home]), ...skip];
+  return ['(', ...pruned.flatMap((p, i) => (i === 0 ? ['-path', p] : ['-o', '-path', p])), ')', '-prune', '-o'];
+}
+const homeOf = (a: AgentAccount): string | null => (a.home.startsWith('/') && a.home !== '/' && existsSync(a.home) ? a.home : null);
+
+/**
+ * (M2) Done once at the start of a pass (after the probe): the folders the account could create a file in, found by ONE walk of
+ * the full roots: every folder that is writable by everybody (the sticky ones such as /tmp, and the ones the setup step could not
+ * close) and every folder the account owns, outside its home and `skip`. A folder inside another one of the list is dropped (the
+ * search of the outer one reaches it), and /tmp, /var/tmp and /dev/shm are always in it. The per-run sweep then looks only at these.
+ * `searchRoots` is for the tests only. Throws when the walk fails.
+ */
+export function agentWritableFolders(a: AgentAccount, skip: readonly string[] = [], searchRoots?: readonly string[]): string[] {
+  const roots = (searchRoots ?? sweepRoots()).filter((p) => existsSync(p));
+  const found = findList(a, [...roots, '-xdev', ...pruneArgs(homeOf(a), skip), '-type', 'd', '(', '-perm', '-0002', '-o', '-uid', String(a.uid), ')', '-print0']);
+  // /tmp, /var/tmp and /dev/shm are always swept (not with the test roots: a test never looks at the machine it runs on).
+  const all = [...new Set([...found, ...(searchRoots === undefined ? EXTRA_RUN_FOLDERS.filter((p) => existsSync(p)) : [])])];
+  return all.filter((p) => !all.some((q) => q !== p && under(p, q))).sort();
+}
 
 /**
  * (L-3, M-stray) Deletes every file the account owns outside the case's own folders, and returns the paths it found (the
  * folders themselves stay). Only for an account DEDICATED to the bench, and only after the case's own folders were taken back
  * (they are the runner's again, so `-uid` does not match them; `skip` names any further folder to leave alone).
  * Two parts: what the account left in its real home is deleted without a word (a fresh account owns its skeleton files there,
- * and the agent's HOME is the case's own folder); everything else on the machine (`find / -xdev -uid`, and the separate mounts
- * /tmp, /var/tmp, /dev/shm and /run, but not /proc or /sys) is a STRAY: a file the agent planted outside its folders (a `sudo`
- * in a folder of PATH, a script in /usr/local/bin) outlives the run, and a later step of the workflow could run it as the runner.
- * The caller records the paths and marks the trial left out. Best effort on the deleting (the paths are returned either way).
+ * and the agent's HOME is the case's own folder); everything else is a STRAY: a file the agent planted outside its folders (a
+ * `sudo` in a folder of PATH, a script in /usr/local/bin) outlives the run, and a later step of the workflow could run it as the runner.
+ * The caller records the paths and marks the trial left out.
+ * Where it looks: `only` (M2, the per-run sweep) is the list of `agentWritableFolders`, used as it is; without
+ * it the full walk of `sweepRoots()` (the end of the pass). `searchRoots` replaces both and is for the tests only.
+ * Fails closed (M3): a search that cannot run throws; the paths are given to the delete on stdin (never on a command line, so no
+ * length limit and no option-looking name); the search is repeated after the delete, and what is still there comes back in
+ * `remaining` (and in `count`): the caller must not go on.
  */
-export function cleanAccountFiles(a: AgentAccount, skip: readonly string[] = [], searchRoots?: readonly string[]): { strays: string[]; count: number } {
+export function cleanAccountFiles(a: AgentAccount, skip: readonly string[] = [], searchRoots?: readonly string[], only?: readonly string[]): { strays: string[]; count: number; remaining: string[] } {
   const uid = String(a.uid);
-  const home = a.home.startsWith('/') && a.home !== '/' && existsSync(a.home) ? a.home : null;
+  const home = homeOf(a);
   if (home !== null) asRoot(a, 'find', [home, '-xdev', '-mindepth', '1', '-uid', uid, '-delete']);
-  // `searchRoots` is for the tests only (a throwaway folder, so a test never sweeps the machine it runs on).
-  const roots = (searchRoots ?? ['/', '/tmp', '/var/tmp', '/dev/shm', '/run']).filter((p) => existsSync(p));
-  const pruned = ['/proc', '/sys', ...(home === null ? [] : [home]), ...skip];
-  const prune = ['(', ...pruned.flatMap((p, i) => (i === 0 ? ['-path', p] : ['-o', '-path', p])), ')', '-prune', '-o'];
-  const listed = asRootOut(a, 'find', [...roots, '-xdev', ...prune, '-uid', uid, '-print0']);
-  const found = [...new Set(listed.stdout.split('\0').filter((p) => p !== ''))].sort();
-  for (let i = 0; i < found.length; i += 500) asRoot(a, 'find', [...found.slice(i, i + 500), '-xdev', '-depth', '-uid', uid, '-delete']);
-  return { strays: found.slice(0, MAX_STRAY_PATHS), count: found.length };
+  const wanted = searchRoots ?? only ?? sweepRoots();
+  const roots = [...new Set(wanted)].filter((p) => existsSync(p));
+  const search = (): string[] => (roots.length === 0 ? [] : findList(a, [...roots, '-xdev', ...pruneArgs(home, skip), '-uid', uid, '-print0']));
+  const found = search();
+  if (found.length > 0) {
+    // One sh per batch of 500 paths from stdin: `find <paths> -depth -uid -delete` (a folder goes after what it holds).
+    const r = asRootIn(a, 'xargs', ['-0', '-r', '-n', '500', '/bin/sh', '-c', 'exec find "$@" -xdev -depth -uid "$0" -delete', uid], `${found.join('\0')}\0`);
+    void r; // the second search decides, not the status (a path that vanished is fine)
+  }
+  const remaining = found.length === 0 ? [] : search();
+  return { strays: found.slice(0, MAX_STRAY_PATHS), count: found.length, remaining: remaining.slice(0, MAX_STRAY_PATHS) };
 }
 
 /** Gives the account the folders (and all they hold). Throws when it cannot: the run must not start half-prepared. */

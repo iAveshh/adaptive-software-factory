@@ -33,7 +33,7 @@ import { safeName } from '../grade.js';
 import { runPass } from '../pass.js';
 import { cellsNeedModel, nearMisses, passBound, passEnd, reviewSummary, reviewTrialJson, summaryMarkdown, trialFileText, type ReviewTrialJson } from './record.js';
 import { checkRealClaude, dryCheck, establishIsolation, nodeFor, reviewBinFor } from './guard.js';
-import { cleanAccountFiles, flagJsonText, ISOLATION_FILE, isolationText, openForAgent, probePaths, SAME_USER_NOTE } from './isolation.js';
+import { agentWritableFolders, cleanAccountFiles, flagJsonText, ISOLATION_FILE, isolationText, openForAgent, probePaths, SAME_USER_NOTE } from './isolation.js';
 import { keepResult, neutralRoot, refuseOutInTemp, removeTrustedHome, runCase, trustedBinDir, type Cell } from './run-case.js';
 import { loadSet, SET_DIR } from './set.js';
 import { writeToConfirm } from './confirm.js';
@@ -162,6 +162,8 @@ describe('review bench pass', () => {
     // With an account whose probe found the results folder unreadable, each trial file is written when its run ends; without
     // one the agent could read it, so everything stays in memory until the pass has ended.
     const incremental = iso.account !== null;
+    // (M2) Once, after the probe: the folders the account could create a file in. The sweep after each run looks at these (and /tmp, /var/tmp, /dev/shm); the end of the pass walks everything.
+    const sweepFolders = iso.account !== null && iso.dedicated ? agentWritableFolders(iso.account) : undefined;
     const flag0 = (text: string): string => (iso.sameUser ? flagJsonText(text, SAME_USER_NOTE) : text);
     const writeTrial = (cell: Cell, t: ReviewTrialJson): void => {
       const cellDir = join(out, cell.name);
@@ -185,7 +187,7 @@ describe('review bench pass', () => {
     const perCell: { cell: Cell; trials: ReviewTrialJson[]; pass: ReturnType<typeof runPass> }[] = [];
     let spent = 0;
     let anyIncomplete = false;
-    let endStrays: { strays: string[]; count: number } = { strays: [], count: 0 };
+    let endStrays: { strays: string[]; count: number; remaining: string[] } = { strays: [], count: 0, remaining: [] };
     try {
       for (const cell of cells) {
         const done: ReviewTrialJson[] = [];
@@ -201,7 +203,7 @@ describe('review bench pass', () => {
             rmSync(mark, { force: true });
             const root = neutralRoot();
             try {
-              const run = runCase({ c, appDir: set.appDir, cell, root, cli: bundle, agentDir, nodeBin, env: agentEnv(shareUsd), agentUser: iso.account, agentUserDedicated: iso.dedicated });
+              const run = runCase({ c, appDir: set.appDir, cell, root, cli: bundle, agentDir, nodeBin, env: agentEnv(shareUsd), agentUser: iso.account, agentUserDedicated: iso.dedicated, ...(sweepFolders === undefined ? {} : { sweepFolders }) });
               const t = reviewTrialJson({ c, trial, cell, setVersion: set.version, setSha256: set.sha256, factoryCommit, run, canaries: set.canaries, notes: set.cases.flatMap((x) => (x.key ? [x.key.note] : [])) });
               done.push(t);
               if (incremental) writeTrial(cell, t);
@@ -226,9 +228,10 @@ describe('review bench pass', () => {
       // (M-stray) The last sweep of the pass: whatever the account still owns outside its folders is deleted and named.
       if (iso.account !== null && iso.dedicated) endStrays = cleanAccountFiles(iso.account);
     }
+    if (endStrays.remaining.length > 0) process.stderr.write(`review bench: FAILED: ${endStrays.remaining.length} file(s) of the agent's account could not be deleted at the end of the pass: ${endStrays.remaining.slice(0, 20).join(', ')}\n`);
     if (endStrays.count > 0) {
       anyIncomplete = true;
-      writeOut(join(out, 'strays.json'), `${JSON.stringify({ note: 'Files the agent account owned outside its own folders at the end of the pass; they were deleted.', ...endStrays }, null, 2)}\n`);
+      writeOut(join(out, 'strays.json'), `${JSON.stringify({ note: 'Files the agent account owned outside its own folders at the end of the pass; they were deleted, except those named in remaining.', ...endStrays }, null, 2)}\n`);
     }
     const flag = (text: string): string => (isolationNote === null ? text : flagJsonText(text, isolationNote));
     for (const [i, { cell, trials: done, pass }] of perCell.entries()) {
@@ -238,7 +241,7 @@ describe('review bench pass', () => {
       writeOut(join(cellDir, 'summary.json'), flag(`${JSON.stringify(summaries[i], null, 2)}\n`));
       writeOut(join(cellDir, 'pass.json'), `${JSON.stringify({ incomplete: pass.incomplete, stoppedBy: pass.stoppedBy, spentUsd: pass.spentUsd, notRun: pass.notRun }, null, 2)}\n`);
     }
-    writeOut(join(out, 'summary.md'), `${isolationNote === null ? '' : `${isolationNote}\n\n`}${endStrays.count === 0 ? '' : `STRAY FILES: at the end of the pass the agent's account owned ${endStrays.count} file(s) outside its own folders (deleted; see strays.json): INCOMPLETE.\n\n`}${summaryMarkdown(summaries, nearMisses(allTrials))}`);
+    writeOut(join(out, 'summary.md'), `${isolationNote === null ? '' : `${isolationNote}\n\n`}${endStrays.count === 0 ? '' : `STRAY FILES: at the end of the pass the agent's account owned ${endStrays.count} file(s) outside its own folders (deleted unless strays.json names them under remaining; see strays.json): INCOMPLETE.${endStrays.remaining.length === 0 ? '' : ` ${endStrays.remaining.length} COULD NOT BE DELETED.`}\n\n`}${summaryMarkdown(summaries, nearMisses(allTrials))}`);
     // The candidates a judge confirms (confirm.ts): keywords are only a pre-filter, the owner's figures are the confirmed ones.
     writeToConfirm(out, allTrials, Object.fromEntries(set.cases.flatMap((x) => (x.key ? [[x.id, x.key] as const] : []))));
     writeOut(join(out, ISOLATION_FILE), isolationText({ account: iso.account, probe: iso.probe }));

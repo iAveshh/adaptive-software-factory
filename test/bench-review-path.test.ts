@@ -1,11 +1,11 @@
 // The PATH rules of the review bench: the runner (which holds the model credential) never resolves a command through a folder
 // the agent's account can write. Tests marked "(root only ...)" need root and the account `ubuntu` (or REVIEW_BENCH_TEST_AGENT_USER).
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { agentAccount, cleanAccountFiles, handOver, ISOLATION_FILE, isolationText, killAccountProcesses, liveProcesses, probePaths, runProbe, takeBack, unreachableProblems } from './bench/review/isolation.js';
+import { agentAccount, agentWritableFolders, cleanAccountFiles, handOver, ISOLATION_FILE, isolationText, killAccountProcesses, liveProcesses, probePaths, runProbe, takeBack, sweepRoots, unreachableProblems } from './bench/review/isolation.js';
 import { APP_TEST_ARGS, removeTrustedHome, trustedBinDir, trustedEnv } from './bench/review/run-case.js';
 import { resolveTools, RUNNER_COMMANDS, TRUSTED_PATH, TRUSTED_PATH_ENTRIES } from './bench/review/trusted-path.js';
 import { reviewSummary, type ReviewTrialJson } from './bench/review/record.js';
@@ -305,6 +305,58 @@ describe('files the account leaves outside its folders (cleanAccountFiles, the s
     expect(existsSync(join(skipped, 'inside'))).toBe(true);
     expect(cleanAccountFiles(acct, [skipped], [mine, skipped]).count).toBe(0);
   });
+  it('(M2) sweepRoots: from the mounted filesystems, always /, never /proc or /sys; the old list without findmnt', () => {
+    const r = sweepRoots();
+    expect(r).toContain('/');
+    expect(r.filter((p) => p === '/proc' || p.startsWith('/proc/') || p === '/sys' || p.startsWith('/sys/'))).toEqual([]);
+    expect(sweepRoots('/nonexistent/findmnt')).toEqual(['/', '/tmp', '/var/tmp', '/dev/shm', '/run']);
+  });
+  rootIt('(M2) agentWritableFolders lists world-writable folders and folders the account owns (not nested ones, not skipped ones); the per-run sweep with `only` looks nowhere else', () => {
+    const acct = { ...agentAccount(TEST_USER, 'root'), home: tmp() };
+    const root = tmp();
+    const open = join(root, 'open');
+    const nested = join(open, 'deep');
+    const owned = join(root, 'owned');
+    const closed = join(root, 'closed');
+    const skipped = join(root, 'skipped');
+    for (const d of [nested, owned, closed, skipped]) mkdirSync(d, { recursive: true });
+    chmodSync(root, 0o755);
+    chmodSync(open, 0o1777);
+    chmodSync(nested, 0o1777);
+    chmodSync(skipped, 0o777);
+    spawnSync('chown', [`${acct.uid}:${acct.gid}`, owned]);
+    expect(agentWritableFolders(acct, [skipped], [root])).toEqual([open, owned]);
+    // the strays are outside the list and the roots of this call: untouched by the quick sweep; inside: found
+    writeFileSync(join(open, 'in'), 'x');
+    writeFileSync(join(closed, 'out'), 'x');
+    spawnSync('chown', [`${acct.uid}`, join(open, 'in'), join(closed, 'out')]);
+    const r = cleanAccountFiles(acct, [], undefined, [open, owned]);
+    expect(r.strays).toContain(join(open, 'in'));
+    expect(existsSync(join(open, 'in'))).toBe(false);
+    expect(existsSync(join(closed, 'out'))).toBe(true);
+    expect(r.remaining).toEqual([]);
+  });
+  rootIt('(M3) a file that cannot be deleted comes back in `remaining`, not as a silent 0', () => {
+    const acct = { ...agentAccount(TEST_USER, 'root'), home: tmp() };
+    const mine = tmp();
+    const stuck = join(mine, 'stuck');
+    writeFileSync(stuck, 'x');
+    spawnSync('chown', [`${acct.uid}`, stuck]);
+    if (spawnSync('chattr', ['+i', stuck]).status !== 0) return; // no immutable bit here (some filesystems, some containers): nothing to show
+    try {
+      const r = cleanAccountFiles(acct, [], [mine]);
+      expect(r.count).toBe(1);
+      expect(r.remaining).toEqual([stuck]);
+    } finally {
+      spawnSync('chattr', ['-i', stuck]);
+    }
+  });
+  it('(M3) static: the delete reads its paths from stdin, and a search that fails throws', () => {
+    const text = src('isolation.ts');
+    expect(text).toContain("'xargs', ['-0', '-r'");
+    expect(text).toMatch(/r\.status !== 0 && r\.status !== 1/);
+    expect(text).not.toContain('...found.slice(i, i + 500)');
+  });
   const Z = (): { high: number; medium: number; low: number; decision: number } => ({ high: 0, medium: 0, low: 0, decision: 0 });
   const trial = (strays?: { paths: string[]; count: number }): ReviewTrialJson => ({
     case: 'c01', kind: 'bug', class: 'logic', trial: 1, cell: { name: 'default', level: 'balanced' }, setVersion: '1', setSha256: 'x', factoryCommit: 'y', ended: 'done',
@@ -321,10 +373,48 @@ describe('files the account leaves outside its folders (cleanAccountFiles, the s
     expect(bad.firstLine).toMatch(/^INCOMPLETE/);
   });
   it('static: run-case records the sweep of every run, run.bench.ts sweeps once more at the end of the pass', () => {
-    expect(src('run-case.ts')).toContain('cleanAccountFiles(acct, [o.root])');
+    expect(src('run-case.ts')).toContain('cleanAccountFiles(acct, [o.root], undefined, o.sweepFolders)');
+    expect(src('run.bench.ts')).toContain('agentWritableFolders(iso.account)');
     expect(src('run-case.ts')).toContain('strays.count > 0');
     expect(src('run.bench.ts')).toContain('endStrays = cleanAccountFiles(iso.account)');
     expect(src('run.bench.ts')).toContain("'strays.json'");
+  });
+});
+
+describe('ci.sh final_account_sweep (EXIT trap of pass and stubpass)', () => {
+  it('both pass and stubpass run it from an EXIT trap, and it uses absolute commands only', () => {
+    const text = ci();
+    for (const step of ['stubpass', 'pass']) expect(new RegExp(`\\n  ${step}\\)([\\s\\S]*?)\\n    ;;`).exec(text)![1]!, step).toMatch(/trap '?[^\n]*final_account_sweep'? EXIT/);
+    const fn = /\nfinal_account_sweep\(\) \{[\s\S]*?\n\}\n/.exec(text)![0];
+    expect(fn).not.toMatch(/(^|[;|&(]\s*|\$\(|\bthen\s+|"\$\{sudo\[@\]\}"\s+)(pkill|find|id|getent|findmnt|cut|sudo|xargs|mktemp|rm)\s/m);
+  });
+  const canAdd = process.getuid?.() === 0 && spawnSync('sh', ['-c', 'command -v useradd && command -v userdel']).status === 0;
+  (canAdd ? it : it.skip)('(root only) kills the account\'s processes and deletes its files outside its home; the home and other owners\' files stay (a throwaway account, never a real one)', () => {
+    const name = `benchtest-${Math.random().toString(36).slice(2, 8)}`;
+    expect(spawnSync('useradd', ['-m', '-s', '/usr/sbin/nologin', name]).status).toBe(0);
+    const stray = `/tmp/final-sweep-${name}`;
+    try {
+      const uid = Number(spawnSync('id', ['-u', name], { encoding: 'utf8' }).stdout.trim());
+      const home = spawnSync('getent', ['passwd', name], { encoding: 'utf8' }).stdout.trim().split(':')[5]!;
+      const other = join(tmp(), 'other');
+      writeFileSync(other, 'x');
+      writeFileSync(stray, 'x');
+      writeFileSync(join(home, 'mine'), 'x');
+      spawnSync('chown', [`${uid}`, stray, join(home, 'mine')]);
+      const sleeper = spawn('setsid', ['-f', '/usr/bin/sudo', '-n', '-u', name, '/bin/sleep', '300'], { stdio: 'ignore' });
+      sleeper.unref();
+      spawnSync('sleep', ['0.5']);
+      const r = spawnSync('/bin/bash', ['-c', `set -euo pipefail; source <(sed -n '/^final_account_sweep()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); AGENT_USER=${name}; final_account_sweep`], { encoding: 'utf8' });
+      expect(r.status, r.stderr).toBe(0);
+      expect(existsSync(stray)).toBe(false);
+      expect(existsSync(join(home, 'mine'))).toBe(true);
+      expect(existsSync(other)).toBe(true);
+      expect(spawnSync('pgrep', ['-u', String(uid)]).status).toBe(1);
+    } finally {
+      spawnSync('pkill', ['-KILL', '-u', name]);
+      spawnSync('userdel', ['-r', '-f', name]);
+      rmSync(stray, { force: true });
+    }
   });
 });
 
@@ -332,11 +422,13 @@ describe('ci.sh closes world-writable folders without the sticky bit (setup, stu
   it('both setup and stubsetup call close_world_writable; the find is the one the finding asked for', () => {
     const text = ci();
     for (const step of ['setup', 'stubsetup']) expect(new RegExp(`\\n  ${step}\\)([\\s\\S]*?)\\n    ;;`).exec(text)![1]!, step).toContain('close_world_writable');
-    expect(text).toContain('-type d -perm -0002 ! -perm -1000 -print0');
-    expect(text).toContain('sudo chmod o-w');
+    expect(text).toContain('-type d -perm -0002 ! -perm -1000');
+    expect(text).toContain('-type f -perm -0002');
+    expect(text).toContain('-exec chmod o-w -- {} +');
+    expect(text).not.toContain('mapfile -d');
   });
   const sweep = (root: string, env: Record<string, string> = {}): { status: number | null; stdout: string } =>
-    spawnSync('/bin/bash', ['-c', `fail() { echo "FAIL: $1"; exit 1; }; source <(sed -n '/^world_writable_dirs()/,/^}/p;/^close_world_writable()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); close_world_writable`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', ...env, ...(root === '' ? {} : { BENCH_SWEEP_ROOT: root }) } });
+    spawnSync('/bin/bash', ['-c', `fail() { echo "FAIL: $1"; exit 1; }; source <(sed -n '/^close_world_writable()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); close_world_writable`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', ...env, ...(root === '' ? {} : { BENCH_SWEEP_ROOT: root }) } });
   it('on a throwaway root: world-writable folders lose o-w (and are printed), sticky ones and others stay; a second run finds none', () => {
     const root = tmp();
     for (const d of ['a/b', 'st', 'ok']) mkdirSync(join(root, d), { recursive: true });
@@ -345,17 +437,39 @@ describe('ci.sh closes world-writable folders without the sticky bit (setup, stu
     chmodSync(join(root, 'st'), 0o1777);
     chmodSync(join(root, 'ok'), 0o755);
     chmodSync(root, 0o755);
+    writeFileSync(join(root, 'f-open'), 'x');
+    chmodSync(join(root, 'f-open'), 0o666);
+    writeFileSync(join(root, 'f-ok'), 'x');
+    chmodSync(join(root, 'f-ok'), 0o644);
     const r = sweep(root);
     expect(r.status, r.stdout).toBe(0);
-    expect(r.stdout).toContain(`chmod o-w ${join(root, 'a')} (mode was 777)`);
-    expect(r.stdout).toContain(`chmod o-w ${join(root, 'a/b')} (mode was 777)`);
+    expect(r.stdout).toContain('chmod o-w on 3 world-writable');
+    expect(r.stdout).toContain(`  ${join(root, 'a')}\n`);
+    expect(r.stdout).toContain(`  ${join(root, 'a/b')}\n`);
+    expect(r.stdout).toContain(`  ${join(root, 'f-open')}\n`);
     expect(r.stdout).not.toContain(join(root, 'st'));
+    expect(r.stdout).not.toContain(join(root, 'f-ok'));
     expect(statSync(join(root, 'a')).mode & 0o7777).toBe(0o775);
+    expect(statSync(join(root, 'f-open')).mode & 0o7777).toBe(0o664);
     expect(statSync(join(root, 'st')).mode & 0o7777).toBe(0o1777);
     expect(sweep(root).stdout).toContain('no world-writable folder');
   });
+  it('prints only the count and the first 50 paths of many', () => {
+    const root = tmp();
+    for (let i = 0; i < 120; i++) writeFileSync(join(root, `f${String(i).padStart(3, '0')}`), 'x', { mode: 0o666 });
+    for (let i = 0; i < 120; i++) chmodSync(join(root, `f${String(i).padStart(3, '0')}`), 0o666);
+    const r = sweep(root);
+    expect(r.status, r.stdout).toBe(0);
+    expect(r.stdout).toContain('chmod o-w on 120 world-writable');
+    expect(r.stdout.split('\n').filter((l) => l.startsWith('  ')).length).toBe(50);
+  });
+  it('fails when find fails (an unreadable root), instead of reporting nothing found', () => {
+    const r = sweep(join(tmp(), 'does-not-exist'));
+    expect(r.status).toBe(1);
+    expect(r.stdout).toMatch(/FAIL: find exited with status/);
+  });
   it('outside CI (no GITHUB_ACTIONS, no test root) it only prints what it would change', () => {
-    const r = spawnSync('/bin/bash', ['-c', `fail() { exit 1; }; source <(sed -n '/^world_writable_dirs()/,/^}/p;/^close_world_writable()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); BENCH_SWEEP_ROOT=; unset BENCH_SWEEP_ROOT; close_world_writable`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
+    const r = spawnSync('/bin/bash', ['-c', `fail() { exit 1; }; source <(sed -n '/^close_world_writable()/,/^}/p' "${resolve('.github/review-bench/ci.sh')}"); BENCH_SWEEP_ROOT=; unset BENCH_SWEEP_ROOT; close_world_writable`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/nothing is changed|no world-writable folder/);
   });

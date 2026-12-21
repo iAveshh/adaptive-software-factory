@@ -410,6 +410,20 @@ describe('runCase with the agent as another account (H4)', () => {
   };
   const asAccount = (dir: string, mode?: 'root' | 'sudo', env: NodeJS.ProcessEnv = {}) => runCase({ c, appDir, cell: CELL, root, cli: bundle, agentDir: dir, env: { FAKE_REVIEW: join(dir, 'fake.json'), ...env }, agentUser: agentAccount(TEST_USER, mode) });
 
+  rootIt('(C1) the agent gets CLAUDE_CODE_TMPDIR (Claude Code keeps its claude-<uid> folder there) inside the case home, in either way of starting it', () => {
+    for (const mode of ['root', 'sudo'] as const) {
+      const dir = agentBin('echo "$CLAUDE_CODE_TMPDIR|$TMPDIR|$HOME" > factory-work/ctmp.txt; test -d "$CLAUDE_CODE_TMPDIR" && echo dir >> factory-work/ctmp.txt');
+      const r = asAccount(dir, mode);
+      expect(r.ended, mode).toBe('done');
+      const [line, made] = readFileSync(join(r.repo, 'factory-work/ctmp.txt'), 'utf8').trim().split('\n');
+      const [ctmp, tmpdir_, home] = line!.split('|');
+      expect(ctmp, mode).toBeTruthy();
+      expect(ctmp!.startsWith(`${home}/`), `${ctmp} is inside the case home ${home}`).toBe(true);
+      expect(ctmp!.startsWith(`${root}/h-`), ctmp).toBe(true);
+      expect(tmpdir_!.startsWith(`${home}/`)).toBe(true);
+      expect(made, 'the folder exists').toBe('dir');
+    }
+  });
   rootIt('the agent runs as the account, in either way of starting it; its files are the runner\'s again afterwards', () => {
     const uid = agentAccount(TEST_USER).uid;
     for (const mode of ['root', 'sudo'] as const) {

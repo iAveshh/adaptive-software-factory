@@ -428,6 +428,8 @@ describe('.github/workflows/review-bench.yml', () => {
       const later = j.steps.slice(at + 1).filter((s) => s.run !== undefined);
       expect(later.length, name).toBeGreaterThan(0);
       for (const s of later) expect(s.shell, `${name}: ${s.run}`).toBe('/usr/bin/bash -e {0}');
+      // (L3) and every command in them is an absolute path, never looked up on PATH.
+      for (const s of later) expect(s.run, `${name}: ${s.run}`).not.toMatch(/(^|[;|&(]\s*|\$\(|\bthen\s+)(cat|tar|base64|wc|head|tail|grep|sed|awk|ls)\s/m);
     }
   });
   it('every job prints the results folder into the log after the summary step and before the upload, with the size cap', () => {
@@ -442,6 +444,7 @@ describe('.github/workflows/review-bench.yml', () => {
       expect(s.shell, name).toBe('/usr/bin/bash -e {0}');
       expect(s.run, name).toContain('echo "-----BEGIN BENCH-OUT TAR.GZ BASE64-----"; /usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/base64 -w 100; echo "-----END BENCH-OUT TAR.GZ BASE64-----"');
       expect(s.run, name).toContain('3145728');
+      expect(s.run, name).toContain('set -o pipefail');
       expect(s.run, name).toContain('[ -d "$RUNNER_TEMP/bench-out" ]');
       // Every command is an absolute path, never looked up on PATH.
       expect(s.run, name).not.toMatch(/(^|[;|&(]\s*|\$\()(cat|tar|base64|wc)\s/m);
@@ -542,7 +545,7 @@ describe('.github/workflows/review-bench.yml', () => {
   it('(M-A, M-C) ci.sh stubpass: the fake reviewer, c01, one trial, the dedicated account, the node copy, no credential, an own folder deleted afterwards, and a check of the result', () => {
     const ci = readFileSync('.github/review-bench/ci.sh', 'utf8');
     const stub = ci.slice(ci.indexOf('  stubpass)'), ci.indexOf('  pass)'));
-    for (const want of ['BENCH_STUB=1', 'REVIEW_BENCH_AGENT_USER="$AGENT_USER"', 'REVIEW_BENCH_AGENT_USER_DEDICATED=1', 'REVIEW_BENCH_CASES=c01', 'REVIEW_BENCH_TRIALS=1', 'unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN', "install -d -m 700 \"$out\"", "trap 'rm -rf \"$out\" \"$fake\"' EXIT", 'cases/c01/change.patch', 'summary.incomplete', 'trial.grade === null', 'the paid step is skipped']) expect(stub, want).toContain(want);
+    for (const want of ['BENCH_STUB=1', 'REVIEW_BENCH_AGENT_USER="$AGENT_USER"', 'REVIEW_BENCH_AGENT_USER_DEDICATED=1', 'REVIEW_BENCH_CASES=c01', 'REVIEW_BENCH_TRIALS=1', 'unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN', "install -d -m 700 \"$out\"", "trap 'rm -rf \"$out\" \"$fake\"; final_account_sweep' EXIT", 'cases/c01/change.patch', 'summary.incomplete', 'trial.grade === null', 'the paid step is skipped']) expect(stub, want).toContain(want);
     expect(stub).not.toMatch(/REVIEW_BENCH_PAID=|REVIEW_BENCH_REAL_CLAUDE=/);
     // The pass and the probe run the safe node's vitest directly (not npm), and the tools are copied into a root-owned folder.
     expect(ci).toContain('"$REVIEW_BENCH_NODE" node_modules/vitest/vitest.mjs run --config vitest.bench.config.ts test/bench/review/run.bench.ts');

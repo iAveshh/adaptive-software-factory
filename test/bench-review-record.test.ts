@@ -9,7 +9,7 @@ import { compare } from './bench/compare.js';
 import type { CaseGrade } from './bench/review/match.js';
 import { cellsNeedModel, nearMisses, passBound, passEnd, reviewBinFor, reviewSummary, reviewTrialJson, summaryMarkdown, type ReviewTrialJson } from './bench/review/record.js';
 import { refuseOutInTemp, type Cell } from './bench/review/run-case.js';
-import { credentialValues, redactCredential } from './bench/review/out.js';
+import { CREDENTIAL_REFUSED, credentialValues, redactCredential } from './bench/review/out.js';
 
 const CELL: Cell = { name: 'default', level: 'balanced' };
 const Z = { high: 0, medium: 0, low: 0, decision: 0 };
@@ -312,6 +312,16 @@ describe('the runner (npm run bench:review) with the fake reviewer', () => {
     expect(text, text.slice(0, 3000)).toContain('[credential]');
     expect(r.text).not.toContain(secret);
   }, 300_000);
+  it('(L4) redactCredential: the base64 and base64url forms are replaced, a string with the first or last 12 characters is refused', () => {
+    const key = 'sk-ant-api03-abcdefghij+/klmnopqrstuvwxyz0123456789-END';
+    const v = credentialValues({ ANTHROPIC_API_KEY: key });
+    for (const enc of [Buffer.from(key).toString('base64'), Buffer.from(key).toString('base64url'), Buffer.from(key).toString('base64').replace(/=+$/, '')]) {
+      expect(redactCredential(`a ${enc} b`, v), enc).toBe('a [credential] b');
+    }
+    expect(redactCredential(`head ${key.slice(0, 12)} tail`, v)).toBe(CREDENTIAL_REFUSED);
+    expect(redactCredential(`x ${key.slice(-12)}`, v)).toBe(CREDENTIAL_REFUSED);
+    expect(redactCredential('an ordinary finding about sk-ant', v)).toBe('an ordinary finding about sk-ant');
+  });
   it('(L-5) redactCredential: both variables, values under 8 characters left alone, the longer value first, the JSON-escaped form too', () => {
     const v = credentialValues({ ANTHROPIC_API_KEY: 'abcdefgh', CLAUDE_CODE_OAUTH_TOKEN: '' });
     expect(redactCredential('x abcdefgh y abcdefgh', v)).toBe('x [credential] y [credential]');
