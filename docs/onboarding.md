@@ -117,6 +117,14 @@ agents:
     version: "1.2.3"
 ```
 
+**One file that can install.** `npm pack`, run in the factory repo after `npm ci`, writes `adaptive-software-factory-<version>.tgz`. It holds `dist/factory.mjs` (built fresh by the `prepack` script), `core/`, `third-party.json`, `package.json` and `README.md`. Unpack it anywhere (`tar -xzf <file>.tgz`) and run the install from it; it needs Node 22 and git, and no `node_modules` or factory checkout:
+
+```
+node package/dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>
+```
+
+The package is not published to npm (`private: true`).
+
 Other flags: `--pins <file.json>` (action SHA pins, see below), `--default-branch main`, `--cli <path>` (default `dist/factory.mjs`), `--core <dir>`, `--registry <path>`, `--force`. Each path is printed as `written`, `unchanged` or `skipped`; warnings go to stderr. Exit 1 means refusal (stale registry, unimplemented harness such as `cursor`, missing bundle, invalid `.claude/settings.json`, symlinked path, ...) and nothing is written.
 
 What it does:
