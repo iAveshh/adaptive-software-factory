@@ -105,6 +105,22 @@ jobs:
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
       - if: always() && steps.secret.outputs.have == 'true'
+        name: results in the log
+        # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
+        # marker lines, rebuilt from the job log with `base64 -d | tar -xzf -`. Every file of the folder went through writeOut
+        # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
+        shell: /usr/bin/bash -e {0}
+        run: |
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
+          if [ -d "$RUNNER_TEMP/bench-out" ]; then
+            size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)
+            if [ "$size" -gt 3145728 ]; then
+              echo "bench-out is $size bytes compressed (more than 3 MB): not printed into the log, use the artifact"
+            else
+              echo "-----BEGIN BENCH-OUT TAR.GZ BASE64-----"; /usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/base64 -w 100; echo "-----END BENCH-OUT TAR.GZ BASE64-----"
+            fi
+          fi
+      - if: always() && steps.secret.outputs.have == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: review-bench-${{ github.run_id }}-api-key
@@ -169,6 +185,22 @@ jobs:
         run: |
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: always() && steps.secret.outputs.have == 'true'
+        name: results in the log
+        # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
+        # marker lines, rebuilt from the job log with `base64 -d | tar -xzf -`. Every file of the folder went through writeOut
+        # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
+        shell: /usr/bin/bash -e {0}
+        run: |
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
+          if [ -d "$RUNNER_TEMP/bench-out" ]; then
+            size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)
+            if [ "$size" -gt 3145728 ]; then
+              echo "bench-out is $size bytes compressed (more than 3 MB): not printed into the log, use the artifact"
+            else
+              echo "-----BEGIN BENCH-OUT TAR.GZ BASE64-----"; /usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/base64 -w 100; echo "-----END BENCH-OUT TAR.GZ BASE64-----"
+            fi
+          fi
       - if: always() && steps.secret.outputs.have == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -235,6 +267,22 @@ jobs:
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
       - if: always() && steps.secret.outputs.have == 'true'
+        name: results in the log
+        # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
+        # marker lines, rebuilt from the job log with `base64 -d | tar -xzf -`. Every file of the folder went through writeOut
+        # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
+        shell: /usr/bin/bash -e {0}
+        run: |
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
+          if [ -d "$RUNNER_TEMP/bench-out" ]; then
+            size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)
+            if [ "$size" -gt 3145728 ]; then
+              echo "bench-out is $size bytes compressed (more than 3 MB): not printed into the log, use the artifact"
+            else
+              echo "-----BEGIN BENCH-OUT TAR.GZ BASE64-----"; /usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/base64 -w 100; echo "-----END BENCH-OUT TAR.GZ BASE64-----"
+            fi
+          fi
+      - if: always() && steps.secret.outputs.have == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: review-bench-${{ github.run_id }}-pilot-api-key
@@ -300,6 +348,22 @@ jobs:
         run: |
           if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then cat "$RUNNER_TEMP/bench-out/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f "$RUNNER_TEMP/bench-out/ISOLATION.txt" ]; then cat "$RUNNER_TEMP/bench-out/ISOLATION.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: always() && steps.secret.outputs.have == 'true'
+        name: results in the log
+        # For people who cannot download artifacts (blocked host): the summary, then the whole results folder as text between two
+        # marker lines, rebuilt from the job log with `base64 -d | tar -xzf -`. Every file of the folder went through writeOut
+        # (test/bench/review/out.ts), which replaces the credential values. Not printed when larger than 3 MB compressed.
+        shell: /usr/bin/bash -e {0}
+        run: |
+          if [ -f "$RUNNER_TEMP/bench-out/summary.md" ]; then /usr/bin/cat "$RUNNER_TEMP/bench-out/summary.md"; fi
+          if [ -d "$RUNNER_TEMP/bench-out" ]; then
+            size=$(/usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/wc -c)
+            if [ "$size" -gt 3145728 ]; then
+              echo "bench-out is $size bytes compressed (more than 3 MB): not printed into the log, use the artifact"
+            else
+              echo "-----BEGIN BENCH-OUT TAR.GZ BASE64-----"; /usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/base64 -w 100; echo "-----END BENCH-OUT TAR.GZ BASE64-----"
+            fi
+          fi
       - if: always() && steps.secret.outputs.have == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

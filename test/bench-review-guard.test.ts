@@ -380,7 +380,7 @@ describe('the repository after the agent ran (H4)', () => {
 
 // ---- the workflow file ----
 const WF = resolve('.github/workflows/review-bench.yml');
-interface Step { id?: string; if?: string; uses?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, string> }
+interface Step { id?: string; name?: string; if?: string; uses?: string; run?: string; shell?: string; env?: Record<string, string>; with?: Record<string, string> }
 interface Job { if?: string; concurrency?: unknown; needs?: string; permissions?: unknown; 'timeout-minutes'?: number; steps: Step[]; env?: Record<string, string> }
 const wf = parse(readFileSync(WF, 'utf8')) as { on: Record<string, any>; permissions: Record<string, string>; concurrency: { group: string; 'cancel-in-progress': boolean }; jobs: Record<string, Job> };
 const allSteps = (): { job: string; step: Step }[] => Object.entries(wf.jobs).flatMap(([job, j]) => j.steps.map((step) => ({ job, step })));
@@ -428,6 +428,23 @@ describe('.github/workflows/review-bench.yml', () => {
       const later = j.steps.slice(at + 1).filter((s) => s.run !== undefined);
       expect(later.length, name).toBeGreaterThan(0);
       for (const s of later) expect(s.shell, `${name}: ${s.run}`).toBe('/usr/bin/bash -e {0}');
+    }
+  });
+  it('every job prints the results folder into the log after the summary step and before the upload, with the size cap', () => {
+    for (const [name, j] of Object.entries(wf.jobs)) {
+      const at = j.steps.findIndex((s) => s.name === 'results in the log');
+      const summary = j.steps.findIndex((s) => s.run?.includes('GITHUB_STEP_SUMMARY') && s.run.includes('summary.md'));
+      const upload = j.steps.findIndex((s) => s.uses?.startsWith('actions/upload-artifact'));
+      expect(at, name).toBe(summary + 1);
+      expect(at, name).toBeLessThan(upload);
+      const s = j.steps[at]!;
+      expect(s.if, name).toBe(j.steps[summary]!.if);
+      expect(s.shell, name).toBe('/usr/bin/bash -e {0}');
+      expect(s.run, name).toContain('echo "-----BEGIN BENCH-OUT TAR.GZ BASE64-----"; /usr/bin/tar -C "$RUNNER_TEMP" -czf - bench-out | /usr/bin/base64 -w 100; echo "-----END BENCH-OUT TAR.GZ BASE64-----"');
+      expect(s.run, name).toContain('3145728');
+      expect(s.run, name).toContain('[ -d "$RUNNER_TEMP/bench-out" ]');
+      // Every command is an absolute path, never looked up on PATH.
+      expect(s.run, name).not.toMatch(/(^|[;|&(]\s*|\$\()(cat|tar|base64|wc)\s/m);
     }
   });
   it('a job whose secret is empty says "secret <name> is not set" and every later step is skipped', () => {
