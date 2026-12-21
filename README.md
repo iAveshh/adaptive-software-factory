@@ -138,6 +138,9 @@ The full procedure, including pinning the actions to commit SHAs: [`docs/onboard
 
 ## Configuration
 
+Every setting, its default and where it lives (also secrets, labels and repository settings): [`docs/settings.md`](docs/settings.md).
+To see what your project set and what it still needs: `node .factory/factory.mjs settings --remote --repo <owner>/<repo>`.
+
 A complete `factory.yaml` for a TypeScript project:
 
 ```yaml

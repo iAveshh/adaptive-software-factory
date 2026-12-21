@@ -1,0 +1,254 @@
+import { readFileSync } from 'node:fs';
+import { parse as parseYaml } from 'yaml';
+import { ConfigError, parseConfig } from '../config/load.js';
+import { agentSecretName, hasCiAgent, JIRA_EMAIL_SECRET, JIRA_SECRET, type FactoryConfig, type Gate } from '../config/schema.js';
+import { scrubSecrets } from '../evidence/scrub.js';
+import type { GhCliClient } from '../github/client.js';
+import { SETTING_GROUPS, SETTINGS, settingsMarkdown, type Setting } from '../settings/catalog.js';
+import { parse, UsageError } from './context.js';
+import { ghClient, validateConfigProblems } from './stage.js';
+
+const MAX_VALUE = 200;
+/** Control characters, line separators and the characters that reorder text on a terminal. */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+const plain = (s: string): string => s.replace(CONTROL, '');
+
+function clean(v: unknown): unknown {
+  if (typeof v === 'string') return plain(v);
+  if (Array.isArray(v)) return v.map(clean);
+  if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [plain(k), clean(x)]));
+  return v;
+}
+
+/** A value of factory.yaml as one line of JSON, at most MAX_VALUE characters. */
+function shown(v: unknown): string {
+  const s = scrubSecrets(JSON.stringify(clean(v)) ?? 'null');
+  return s.length > MAX_VALUE ? `${s.slice(0, MAX_VALUE - 3)}...` : s;
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Where the file has this setting: one [path, value] per list entry or map key, or the empty list itself. */
+function present(raw: unknown, segments: string[], at = '', known: string[] = []): [string, unknown][] {
+  const [segment, ...rest] = segments as [string, ...string[]];
+  if (!isMap(raw)) return [];
+  const join = (k: string): string => (at === '' ? plain(k) : `${at}.${plain(k)}`);
+  if (segment === '<name>' || segment === '<input>') {
+    return Object.entries(raw)
+      .filter(([k]) => segment === '<name>' || !known.includes(k))
+      .flatMap(([k, v]) => (rest.length === 0 ? [[join(k), v] as [string, unknown]] : present(v, rest, join(k), known)));
+  }
+  const isList = segment.endsWith('[]');
+  const key = isList ? segment.slice(0, -2) : segment;
+  if (!Object.hasOwn(raw, key)) return [];
+  const value = raw[key];
+  if (isList) {
+    if (!Array.isArray(value) || value.length === 0) return [[join(key), value]];
+    return value.flatMap((v, i) => present(v, rest, `${join(key)}[${i}]`, known));
+  }
+  return rest.length === 0 ? [[join(key), value]] : present(value, rest, join(key), known);
+}
+
+function linesOf(raw: unknown, s: Setting, all: boolean): string[] {
+  const segments = s.path.split('.');
+  // `<input>` stands for the keys that have no entry of their own.
+  const parent = s.path.slice(0, s.path.lastIndexOf('.') + 1);
+  const siblings = SETTINGS.filter((x) => x.path.startsWith(parent) && x !== s).map((x) => x.path.slice(parent.length));
+  const found = present(raw, segments, '', siblings).map(([path, v]) => `  ${path}: ${shown(v)}`);
+  if (found.length > 0 || !all) return found;
+  const def = s.required === true ? 'missing (required)' : s.default.startsWith('not set (') ? s.default : `${s.default} (default)`;
+  return [`  ${s.path}: ${def}`];
+}
+
+/** The fields of one list entry stay together: a run of lines of one list is ordered by the entry's number (stable). */
+function byEntry(lines: string[]): string[] {
+  const entry = (l: string): [string, number] | undefined => {
+    const m = /^ {2}([^:[]*)\[(\d+)\]/.exec(l);
+    return m === null ? undefined : [m[1]!, Number(m[2])];
+  };
+  const out: string[] = [];
+  for (let i = 0; i < lines.length;) {
+    const list = entry(lines[i]!)?.[0];
+    let end = i + 1;
+    while (list !== undefined && end < lines.length && entry(lines[end]!)?.[0] === list) end += 1;
+    out.push(...lines.slice(i, end).sort((a, b) => (entry(a)?.[1] ?? 0) - (entry(b)?.[1] ?? 0)));
+    i = end;
+  }
+  return out;
+}
+
+function settingLines(raw: unknown, all: boolean): string[] {
+  const seen = new Set<string>();
+  return SETTING_GROUPS.flatMap((group) => {
+    // An empty list stands for several settings at once: show it once.
+    const lines = SETTINGS.filter((s) => s.group === group).flatMap((s) => linesOf(raw, s, all)).filter((l) => !seen.has(l) && seen.add(l) !== undefined);
+    return lines.length === 0 ? [] : [group, ...byEntry(lines), ''];
+  });
+}
+
+// ---------- what the config needs outside factory.yaml ----------
+
+type Status = 'ok' | 'missing' | 'could not check (needs admin access)';
+const UNCHECKED: Status = 'could not check (needs admin access)';
+
+interface Need {
+  /** `secret NAME`, `label NAME`, ... */
+  what: string;
+  /** The command or page that provides it. */
+  how: string;
+  optional?: true;
+  /** Reads GitHub (--remote). `note` is added after the name. */
+  check: (gh: GhCliClient) => Promise<{ status: Status; note?: string }>;
+}
+
+const state = (s: 'ok' | 'missing' | 'unreadable'): Status => (s === 'unreadable' ? UNCHECKED : s);
+const shellArg = (s: string): string => (/^[A-Za-z0-9._-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+
+async function findSecret(gh: GhCliClient, name: string, environment?: string): Promise<{ status: Status; note?: string }> {
+  const lists: (string[] | null)[] = [await gh.repoSecretNames()];
+  // A missing environment has no secrets; it is reported on its own line.
+  if (environment !== undefined && (await gh.environmentState(environment)).state !== 'missing') lists.push(await gh.environmentSecretNames(environment));
+  if (lists.some((l) => l?.includes(name))) return { status: 'ok' };
+  const org = await gh.orgSecretNames();
+  if (org?.includes(name)) return { status: 'ok' };
+  if (lists.includes(null)) return { status: UNCHECKED };
+  return org === null ? { status: 'missing', note: ' (organisation secrets could not be listed)' } : { status: 'missing' };
+}
+
+function needs(cfg: FactoryConfig, repo: string): Need[] {
+  const out: Need[] = [];
+  const environment = plain(cfg.deploy.environment);
+  const inGates = (gate: Gate): boolean => Object.values(cfg.gates).some((g) => g.includes(gate));
+  const secret = (name: string, env?: string): void => {
+    out.push({
+      what: `secret ${name}`,
+      how: `gh secret set ${name}${env === undefined ? '' : ` --env ${shellArg(env)}`} --repo ${repo}`,
+      check: (gh) => findSecret(gh, name, env === undefined ? undefined : cfg.deploy.environment),
+    });
+  };
+  const label = (name: string, optional?: true): void => {
+    out.push({
+      what: `label ${name}`,
+      how: `gh label create ${name} --repo ${repo}`,
+      ...(optional === undefined ? {} : { optional }),
+      check: async (gh) => ({ status: state(await gh.labelState(name)) }),
+    });
+  };
+
+  const agent = hasCiAgent(cfg) ? agentSecretName(cfg.agents[0]!) : null;
+  if (agent !== null) secret(agent);
+  if (cfg.jira?.tickets === true) {
+    secret(JIRA_SECRET);
+    if (cfg.jira.email === undefined) secret(JIRA_EMAIL_SECRET);
+  }
+  for (const name of cfg.deploy.secrets) secret(name, environment);
+
+  label('factory');
+  if (inGates('spec')) label('factory:spec-approved');
+  if (inGates('plan')) label('factory:plan-approved');
+  if (cfg.deploy.approval === 'label' && inGates('deploy')) label('factory:deploy-approved');
+  if (cfg.localHarnesses.length > 0) label('factory:local');
+  if (cfg.aiReview.enabled) label('factory:ai-review-override', true);
+
+  if (inGates('deploy')) {
+    const reviewed = cfg.deploy.approval === 'environment';
+    out.push({
+      what: `environment ${environment}`,
+      how: `create it ${reviewed ? 'with required reviewers ' : ''}at https://github.com/${repo}/settings/environments`,
+      // With the label approval GitHub creates the environment by itself on the first deploy.
+      ...(reviewed ? {} : { optional: true as const }),
+      check: async (gh) => {
+        const e = await gh.environmentState(cfg.deploy.environment);
+        if (e.state === 'ok' && reviewed && !e.reviewers) return { status: 'missing', note: ' (it has no required reviewers, so every deploy is refused)' };
+        return { status: state(e.state) };
+      },
+    });
+  }
+  if (hasCiAgent(cfg)) {
+    out.push({
+      what: '"Allow GitHub Actions to create and approve pull requests"',
+      how: `turn it on at https://github.com/${repo}/settings/actions`,
+      check: async (gh) => {
+        const on = await gh.actionsMayOpenPullRequests();
+        return { status: on === null ? UNCHECKED : on ? 'ok' : 'missing' };
+      },
+    });
+  }
+  return out;
+}
+
+/** The lines of the needed things; with `gh`, each marked. `failed`: something required is missing. */
+async function needLines(list: Need[], gh: GhCliClient | undefined): Promise<{ lines: string[]; failed: boolean }> {
+  const lines: string[] = [];
+  let failed = false;
+  for (const n of list) {
+    if (gh === undefined) {
+      lines.push(`  ${n.optional ? '(optional) ' : ''}${n.what}  ->  ${n.how}`);
+      continue;
+    }
+    const { status, note } = await n.check(gh);
+    const optional = n.optional === true && status === 'missing' ? ' (optional)' : '';
+    if (status === 'missing' && optional === '') failed = true;
+    lines.push(`  ${status}${optional}: ${n.what}${note ?? ''}${status === 'ok' ? '' : `  ->  ${n.how}`}`);
+  }
+  return { lines, failed };
+}
+
+/**
+ * `factory settings [--config p] [--all] [--markdown] [--remote --repo o/r]`: the settings of this factory.yaml by
+ * group, then what needs attention. Reads only. Exit 1 when something required is missing or invalid.
+ */
+export async function settingsCmd(argv: string[]): Promise<number> {
+  const v = parse(argv, { all: { type: 'boolean' }, markdown: { type: 'boolean' }, remote: { type: 'boolean' }, repo: { type: 'string' } });
+  if (v['markdown'] === true) {
+    process.stdout.write(settingsMarkdown());
+    return 0;
+  }
+  const given = typeof v['repo'] === 'string' ? v['repo'] : undefined;
+  if (given !== undefined && !/^[\w.-]+\/[\w.-]+$/.test(given)) throw new UsageError('--repo must be owner/name');
+  const gh = v['remote'] === true ? ghClient(v) : undefined;
+
+  const path = typeof v['config'] === 'string' ? v['config'] : './factory.yaml';
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (e) {
+    throw new ConfigError(`Cannot read config ${path}: ${(e as Error).message}`);
+  }
+  let raw: unknown;
+  try {
+    raw = parseYaml(text);
+  } catch {
+    parseConfig(text, path); // throws the usual "Invalid YAML" message
+  }
+  let cfg: FactoryConfig | undefined;
+  let problems: string[];
+  try {
+    cfg = parseConfig(text, path);
+    problems = validateConfigProblems(cfg);
+    if (/TODO: set the deploy command/.test(cfg.deploy.command)) problems.push('deploy.command: still the scaffold placeholder; write the command that deploys');
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    problems = e.message.split('\n').slice(1).map((l) => l.replace(/^\s*-\s*/, ''));
+  }
+
+  const out = [...settingLines(raw, v['all'] === true), 'Needs your attention', ...problems.map((p) => `  invalid: ${scrubSecrets(plain(p))}`)];
+  let failed = problems.length > 0;
+  if (cfg === undefined) {
+    out.push('  Fix these first: the secrets, labels and repository settings are listed once factory.yaml is valid.');
+  } else {
+    const list = needs(cfg, given ?? '<owner>/<repo>');
+    if (gh !== undefined && !(await gh.repoReadable())) {
+      failed = true;
+      out.push(`  could not read the repository ${plain(typeof v['repo'] === 'string' ? v['repo'] : process.env['GITHUB_REPOSITORY'] ?? '')} with gh, so nothing was checked (is gh signed in, and is the name right?)`);
+      out.push(...(await needLines(list, undefined)).lines);
+    } else {
+      const r = await needLines(list, gh);
+      failed ||= r.failed;
+      out.push(...r.lines);
+      if (gh === undefined) out.push('  To check these on GitHub: node .factory/factory.mjs settings --remote --repo ' + (given ?? '<owner>/<repo>'));
+    }
+  }
+  process.stdout.write(`${out.join('\n')}\n`);
+  return failed ? 1 : 0;
+}

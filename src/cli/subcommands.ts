@@ -57,5 +57,6 @@ export const SUBCOMMANDS = [
   'net selfcheck',
   'net report',
   'client-ci read',
+  'settings',
 ] as const;
 export type Subcommand = (typeof SUBCOMMANDS)[number];

@@ -152,6 +152,8 @@ A change in flight under OpenCode goes on with the new harness at its next run, 
 
 ## Fill in factory.yaml
 
+Every setting is listed in [`settings.md`](settings.md); `node .factory/factory.mjs settings --remote --repo <owner>/<repo>` shows yours and what is still missing.
+
 Resolve every `# TODO` in `<client-repo>/factory.yaml`:
 
 - `stack.testCommand` (and optionally `buildCommand`, `installCommand`, scaffolded as `npm ci`): the client's real commands. Each must be a plain command line without shell metacharacters (`; | & $ \` < > ( ) * ,`); the workflow refuses to render otherwise. Between them they must cover everything the client's required CI checks run (lint and format checks too, not only tests and types): the client's CI does not start on the factory's own pushes (prerequisite 5), so a check left out here fails only after the change is verified and deployed. Several steps go in one package script, for example `"check:factory": "eslint . && tsc --noEmit"`. The agent may run exactly these commands; the workflow runs `installCommand` in a no-secrets step before the agent and runs the test and build commands itself after build and verify (`run-tests`). **Re-run the install after changing any of the three:** they are written into the workflow, and it refuses to run until you do. A project that must build before it tests needs one package script doing both (`&&` is refused in the command itself).
