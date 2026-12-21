@@ -9,6 +9,7 @@ import { secretValuesFrom } from '../evidence/secrets.js';
 import { RESERVED_RESOURCE_NAMES } from '../env/names.js';
 import { stackEnv } from '../stack/env.js';
 import { removeTree } from '../stack/remove-tree.js';
+import { projectShell } from '../stack/shell.js';
 import { Blocked, COMMON_OPTS, UsageError, config, folderFor, parse, requireInitialised } from './context.js';
 
 export const MAX_OUTPUT = 256 * 1024;
@@ -64,7 +65,7 @@ export function runOne(command: string, env: Record<string, string>, secrets: st
     };
     let child;
     try {
-      child = spawn('sh', ['-c', command], { cwd: process.cwd(), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(projectShell(), ['-c', command], { cwd: process.cwd(), env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       resolve({ exitCode: null, output: `spawn failed: ${(e as Error).message}`, timedOut: false, cut: false });
       return;

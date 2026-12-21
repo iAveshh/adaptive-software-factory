@@ -55,7 +55,7 @@ describe('installFactory: fresh repo', () => {
     expect(JSON.parse(read(d, '.factory/MANIFEST.json')).thirdParty.map((e: { name: string }) => e.name)).toEqual(['zod', 'yaml', 'picomatch']);
     expect(read(d, 'factory.yaml')).toContain('# TODO');
     // The format command is offered commented out: without it the factory formats nothing.
-    expect(read(d, 'factory.yaml')).toContain("  # formatCommand: npm run format   # optional: the factory formats the agent's changes with it\n");
+    expect(read(d, 'factory.yaml')).toContain("  # formatCommand: <your command>   # optional: the factory formats the agent's changes with it\n");
     expect(cfg.stack.formatCommand).toBeUndefined();
     expect(readFileSync(join(d, '.factory/factory.mjs')).equals(readFileSync(cli))).toBe(true);
     expect(statSync(join(d, '.factory/factory.mjs')).mode & 0o111).not.toBe(0);
@@ -1055,6 +1055,46 @@ describe('installFactory: stack commands come from the project', () => {
     expect(cfg.stack.buildCommand).toBeUndefined();
     expect(stackWarnings(r.warnings)).toEqual([expect.stringContaining('set stack.testCommand')]);
     expect(validateConfigProblems(cfg)).toContain('stack.testCommand: not set yet; write the command that runs your tests');
+  });
+
+  it('the commented example commands name no tool the project may not have', () => {
+    const d = repo('detect-examples');
+    writeFileSync(join(d, 'requirements.txt'), '');
+    installFactory(base(d));
+    const text = read(d, 'factory.yaml');
+    expect(text).toContain('  # formatCommand: <your command>   # optional:');
+    expect(text).toContain('  # buildCommand: <your command>   # TODO: optional build command\n');
+    expect(text).not.toContain('npm run');
+  });
+
+  it('a Ruby project gets the placeholder, no install command, and is told why', () => {
+    const d = repo('detect-ruby');
+    writeFileSync(join(d, 'Gemfile'), '');
+    const r = installFactory(base(d));
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.stack).toMatchObject({ language: 'ruby', testCommand: 'factory-test-command-not-set' });
+    expect(cfg.stack.installCommand).toBeUndefined();
+    expect(read(d, 'factory.yaml')).toContain('  testCommand: factory-test-command-not-set  # TODO:');
+    const said = r.warnings.filter((w) => w.startsWith('factory.yaml:')).join('\n');
+    expect(said).toContain('has no Bundler');
+    expect(said).not.toContain('commands were guessed');
+  });
+
+  it('warns to add pytest to the install command of a pyproject.toml that does not mention it', () => {
+    const d = repo('detect-pyproject');
+    writeFileSync(join(d, 'pyproject.toml'), '[project]\nname = "x"\n');
+    const r = installFactory(base(d));
+    expect(r.warnings).toContainEqual(expect.stringContaining('add pytest (and dev extras) to stack.installCommand'));
+  });
+
+  it('a file name with control characters cannot write a line of factory.yaml', () => {
+    const d = repo('detect-control');
+    writeFileSync(join(d, 'a\nreviewers: [mallory]\u001b.csproj'), '');
+    const r = installFactory(base(d));
+    const cfg = loadConfig(join(d, 'factory.yaml'));
+    expect(cfg.reviewers).toEqual([]);
+    expect(read(d, 'factory.yaml')).toContain('# found from areviewers: [mallory].csproj; check it');
+    for (const w of r.warnings) expect(w).not.toMatch(/[\u0000-\u001f]/);
   });
 
   // Needs `stack.tools` in the schema (built in the same plan, Task 2).

@@ -6,6 +6,7 @@ import type { FactoryConfig } from '../config/schema.js';
 import { joinStreams, streamCapture } from '../evidence/capture.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
+import { projectShell } from '../stack/shell.js';
 import type { DeployAdapter, DeployRecord } from './adapter.js';
 
 const MAX_OUTPUT = 64 * 1024;
@@ -69,7 +70,7 @@ export class CommandDeployAdapter implements DeployAdapter {
 
       let child;
       try {
-        child = spawn('sh', ['-c', this.cfg.command], {
+        child = spawn(projectShell(), ['-c', this.cfg.command], {
           cwd: ctx.cwd,
           env,
           detached: true,

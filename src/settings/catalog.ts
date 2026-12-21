@@ -70,7 +70,7 @@ export const SETTINGS: readonly Setting[] = [
     ['stack.tools.java', 'not set (the runner image\'s version)', 'The Java version to install (Temurin), in quotes.', { ...R, example: '"21"' }],
     ['stack.tools.go', 'not set (the runner image\'s version)', 'The Go version to install, in quotes.', { ...R, example: '"1.24"' }],
     ['stack.tools.dotnet', 'not set (the runner image\'s version)', 'The .NET SDK version to install, in quotes.', { ...R, example: '"8.0.x"' }],
-    ['stack.tools.node', 'not set (22)', 'The Node version your commands use, 22 or later, in quotes.', { ...R, example: '"24"' }],
+    ['stack.tools.node', 'not set (the runner image\'s version)', 'The Node version your commands use, 22 or later, in quotes.', { ...R, example: '"24"' }],
     ['stack.testRetries', '1', 'How often a failing test command is run again (0 or 1).'],
     ['stack.baselineTests', 'true', 'Runs your tests once before the first build, so failures that were already there are not blamed on the change.'],
   ]),

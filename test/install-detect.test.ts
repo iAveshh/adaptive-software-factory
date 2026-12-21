@@ -26,22 +26,29 @@ function project(files: Record<string, string>): string {
 
 const PKG = '{"scripts":{"test":"x","build":"y"}}';
 const PNPM = 'npx --yes pnpm@10';
+const YARN = 'npx --yes corepack yarn';
 
 type Row = [string, Record<string, string>, Omit<DetectedStack, 'also'>];
 const ROWS: Row[] = [
   ['pnpm with TypeScript and a build script', { 'package.json': PKG, 'pnpm-lock.yaml': '', 'tsconfig.json': '{}' },
     { language: 'typescript', installCommand: `${PNPM} install --frozen-lockfile`, testCommand: `${PNPM} test`, buildCommand: `${PNPM} run build`, from: 'package.json and pnpm-lock.yaml' }],
-  ['yarn', { 'package.json': PKG, 'yarn.lock': '' },
+  ['yarn 1', { 'package.json': PKG, 'yarn.lock': '' },
     { language: 'javascript', installCommand: 'yarn install --frozen-lockfile', testCommand: 'yarn test', buildCommand: 'yarn build', from: 'package.json and yarn.lock' }],
+  ['yarn 1 named by packageManager', { 'package.json': '{"packageManager":"yarn@1.22.22"}', 'yarn.lock': '' },
+    { language: 'javascript', installCommand: 'yarn install --frozen-lockfile', testCommand: 'yarn test', from: 'package.json and yarn.lock' }],
+  ['yarn 4 goes through corepack', { 'package.json': '{"packageManager":"yarn@4.5.1+sha224.abc","scripts":{"build":"y"}}', 'yarn.lock': '' },
+    { language: 'javascript', installCommand: `${YARN} install --immutable`, testCommand: `${YARN} test`, buildCommand: `${YARN} run build`, from: 'package.json and yarn.lock' }],
   ['npm with a lock file', { 'package.json': '{}', 'package-lock.json': '{}' },
     { language: 'javascript', installCommand: 'npm ci', testCommand: 'npm test', from: 'package.json and package-lock.json' }],
   ['npm without a lock file', { 'package.json': PKG, 'tsconfig.json': '{}' },
     { language: 'typescript', installCommand: 'npm install', testCommand: 'npm test', buildCommand: 'npm run build', from: 'package.json' }],
-  ['poetry', { 'poetry.lock': '', 'pyproject.toml': '' }, { language: 'python', installCommand: 'poetry install', testCommand: 'poetry run pytest', from: 'poetry.lock' }],
-  ['uv', { 'uv.lock': '', 'pyproject.toml': '' }, { language: 'python', installCommand: 'uv sync', testCommand: 'uv run pytest', from: 'uv.lock' }],
+  ['poetry', { 'poetry.lock': '', 'pyproject.toml': '' }, { language: 'python', installCommand: 'pipx run poetry install', testCommand: 'pipx run poetry run pytest', from: 'poetry.lock' }],
+  ['uv', { 'uv.lock': '', 'pyproject.toml': '' }, { language: 'python', installCommand: 'pipx run uv sync', testCommand: 'pipx run uv run pytest', from: 'uv.lock' }],
   ['requirements.txt', { 'requirements.txt': '' }, { language: 'python', installCommand: 'python3 -m pip install -r requirements.txt', testCommand: 'python3 -m pytest', from: 'requirements.txt' }],
-  ['pyproject.toml', { 'pyproject.toml': '' }, { language: 'python', installCommand: 'python3 -m pip install .', testCommand: 'python3 -m pytest', from: 'pyproject.toml' }],
-  ['setup.py', { 'setup.py': '' }, { language: 'python', installCommand: 'python3 -m pip install .', testCommand: 'python3 -m pytest', from: 'setup.py' }],
+  ...['requirements-dev.txt', 'dev-requirements.txt', 'requirements-test.txt'].map((dev): Row => [`requirements.txt with ${dev}`, { 'requirements.txt': '', [dev]: '' },
+    { language: 'python', installCommand: `python3 -m pip install -r requirements.txt -r ${dev}`, testCommand: 'python3 -m pytest', from: `requirements.txt and ${dev}` }]),
+  ['pyproject.toml', { 'pyproject.toml': '[project.optional-dependencies]\ndev = ["pytest"]\n' }, { language: 'python', installCommand: 'python3 -m pip install -e .', testCommand: 'python3 -m pytest', from: 'pyproject.toml' }],
+  ['setup.py', { 'setup.py': 'tests_require=["pytest"]' }, { language: 'python', installCommand: 'python3 -m pip install -e .', testCommand: 'python3 -m pytest', from: 'setup.py' }],
   ['go', { 'go.mod': '' }, { language: 'go', installCommand: 'go mod download', testCommand: 'go test ./...', buildCommand: 'go build ./...', from: 'go.mod' }],
   ['rust', { 'Cargo.toml': '' }, { language: 'rust', installCommand: 'cargo fetch', testCommand: 'cargo test', buildCommand: 'cargo build', from: 'Cargo.toml' }],
   ['maven wrapper', { mvnw: '', 'pom.xml': '' }, { language: 'java', testCommand: 'sh mvnw -B test', from: 'mvnw' }],
@@ -52,8 +59,6 @@ const ROWS: Row[] = [
   ['a solution', { 'App.sln': '' }, { language: 'csharp', installCommand: 'dotnet restore', testCommand: 'dotnet test', from: 'App.sln' }],
   ['an xml solution', { 'App.slnx': '' }, { language: 'csharp', installCommand: 'dotnet restore', testCommand: 'dotnet test', from: 'App.slnx' }],
   ['a C# project', { 'App.csproj': '' }, { language: 'csharp', installCommand: 'dotnet restore', testCommand: 'dotnet test', from: 'App.csproj' }],
-  ['ruby with spec/', { Gemfile: '', 'spec/': '' }, { language: 'ruby', installCommand: 'bundle install', testCommand: 'bundle exec rspec', from: 'Gemfile' }],
-  ['ruby without spec/', { Gemfile: '' }, { language: 'ruby', installCommand: 'bundle install', testCommand: 'bundle exec rake test', from: 'Gemfile' }],
   ['php', { 'composer.json': '{}' }, { language: 'php', installCommand: 'composer install --no-interaction', testCommand: 'composer test', from: 'composer.json' }],
 ];
 
@@ -63,6 +68,23 @@ describe('detectStack', () => {
     expect(found).toEqual({ ...expected, also: [] });
     // Every guessed command must be one the workflow accepts.
     expect(() => stackCommandPrefixes({ stack: found } as unknown as FactoryConfig)).not.toThrow();
+  });
+
+  it('Ruby cannot run on the runner: no commands are guessed, and the warning says why', () => {
+    for (const files of [{ Gemfile: '', 'spec/': '' }, { Gemfile: '' }] as Record<string, string>[]) {
+      const found = detectStack(project(files))!;
+      expect(found).toEqual({ language: 'ruby', testCommand: TEST_COMMAND_UNSET, from: 'Gemfile', also: [], warning: expect.any(String) });
+      expect(found.warning).toContain('has no Bundler');
+      expect(found.warning).toContain('stack.tools does not cover Ruby yet');
+    }
+  });
+
+  it('warns to add pytest when pyproject.toml or setup.py does not mention it', () => {
+    for (const name of ['pyproject.toml', 'setup.py']) {
+      const found = detectStack(project({ [name]: '' }))!;
+      expect(found.installCommand).toBe('python3 -m pip install -e .');
+      expect(found.warning, name).toContain('add pytest (and dev extras) to stack.installCommand');
+    }
   });
 
   it('two project types: the first of the table wins and the others are named', () => {

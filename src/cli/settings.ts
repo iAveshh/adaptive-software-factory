@@ -14,11 +14,24 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202
 const plain = (s: string): string => s.replace(CONTROL, '');
 
 function clean(v: unknown): unknown {
-  if (typeof v === 'string') return plain(v);
+  if (typeof v === 'string') return masked(plain(v));
   if (Array.isArray(v)) return v.map(clean);
   if (v !== null && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [plain(k), clean(x)]));
   return v;
 }
+
+/** A value written into a command line: quoted, or one word. Not a variable (`$TOKEN`), which holds no password. */
+const WRITTEN = String.raw`(?!["']?\$)("[^"]*"|'[^']*'|[^\s'"&;|]+)`;
+const PASSWORDS: [RegExp, string][] = [
+  // user:password@host
+  [/([^\s:/@'"=]*):[^\s/@'"]+@(?=[\w.[-])/g, '$1:***@'],
+  // -u user:password, --user user:password
+  [/((?:^|\s)(?:-u|--user)(?:\s+|=)?["']?[^\s:'"]+:)(?!\$)[^\s'"]+/g, '$1***'],
+  // token=, password=, secret=, *_KEY=
+  [new RegExp(String.raw`((?:token|password|passwd|secret|key)[\w-]*=)${WRITTEN}`, 'gi'), '$1***'],
+];
+/** A password written inside a command is not printed. */
+const masked = (s: string): string => PASSWORDS.reduce((out, [re, to]) => out.replace(re, to), s);
 
 /** A value of factory.yaml as one line of JSON, at most MAX_VALUE characters. */
 function shown(v: unknown): string {
@@ -104,7 +117,7 @@ interface Need {
 const state = (s: 'ok' | 'missing' | 'unreadable'): Status => (s === 'unreadable' ? UNCHECKED : s);
 const shellArg = (s: string): string => (/^[A-Za-z0-9._-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
 
-async function findSecret(gh: GhCliClient, name: string, environment?: string): Promise<{ status: Status; note?: string }> {
+async function findSecret(gh: GhCliClient, organisation: boolean, name: string, environment?: string): Promise<{ status: Status; note?: string }> {
   const lists: (string[] | null)[] = [await gh.repoSecretNames()];
   // A missing environment has no secrets; it is reported on its own line.
   if (environment !== undefined && (await gh.environmentState(environment)).state !== 'missing') lists.push(await gh.environmentSecretNames(environment));
@@ -112,10 +125,12 @@ async function findSecret(gh: GhCliClient, name: string, environment?: string): 
   const org = await gh.orgSecretNames();
   if (org?.includes(name)) return { status: 'ok' };
   if (lists.includes(null)) return { status: UNCHECKED };
-  return org === null ? { status: 'missing', note: ' (organisation secrets could not be listed)' } : { status: 'missing' };
+  // A user's repository has no organisation secrets; an organisation's may get this one from a list that was not read.
+  return org === null && organisation ? { status: UNCHECKED, note: ' (organisation secrets could not be listed)' } : { status: 'missing' };
 }
 
-function needs(cfg: FactoryConfig, repo: string): Need[] {
+/** `organisation`: the repository's owner is one (only the remote checks use it). */
+function needs(cfg: FactoryConfig, repo: string, organisation: boolean): Need[] {
   const out: Need[] = [];
   const environment = plain(cfg.deploy.environment);
   const inGates = (gate: Gate): boolean => Object.values(cfg.gates).some((g) => g.includes(gate));
@@ -123,7 +138,7 @@ function needs(cfg: FactoryConfig, repo: string): Need[] {
     out.push({
       what: `secret ${name}`,
       how: `gh secret set ${name}${env === undefined ? '' : ` --env ${shellArg(env)}`} --repo ${repo}`,
-      check: (gh) => findSecret(gh, name, env === undefined ? undefined : cfg.deploy.environment),
+      check: (gh) => findSecret(gh, organisation, name, env === undefined ? undefined : cfg.deploy.environment),
     });
   };
   const label = (name: string, optional?: true): void => {
@@ -232,13 +247,14 @@ export async function settingsCmd(argv: string[]): Promise<number> {
     problems = e.message.split('\n').slice(1).map((l) => l.replace(/^\s*-\s*/, ''));
   }
 
-  const out = [...settingLines(raw, v['all'] === true), 'Needs your attention', ...problems.map((p) => `  invalid: ${scrubSecrets(plain(p))}`)];
+  const out = [...settingLines(raw, v['all'] === true), 'Needs your attention', ...problems.map((p) => `  invalid: ${scrubSecrets(masked(plain(p)))}`)];
   let failed = problems.length > 0;
   if (cfg === undefined) {
     out.push('  Fix these first: the secrets, labels and repository settings are listed once factory.yaml is valid.');
   } else {
-    const list = needs(cfg, given ?? '<owner>/<repo>');
-    if (gh !== undefined && !(await gh.repoReadable())) {
+    const repository = gh === undefined ? undefined : await gh.repository();
+    const list = needs(cfg, given ?? '<owner>/<repo>', repository?.organisation === true);
+    if (repository === null) {
       failed = true;
       out.push(`  could not read the repository ${plain(typeof v['repo'] === 'string' ? v['repo'] : process.env['GITHUB_REPOSITORY'] ?? '')} with gh, so nothing was checked (is gh signed in, and is the name right?)`);
       out.push(...(await needLines(list, undefined)).lines);

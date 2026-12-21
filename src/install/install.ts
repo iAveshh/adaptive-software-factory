@@ -317,16 +317,29 @@ export function mergeSettings(existing: Record<string, unknown>, ours: Record<st
 
 // ---------- scaffold ----------
 
+/** A file name of the project as text: no control character, so it cannot start a new line of factory.yaml. */
+const oneLine = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '');
+
+/** What the installer says about the stack commands it wrote into a new factory.yaml. */
+function stackWarnings(found: DetectedStack | null): string[] {
+  if (found === null) return ['factory.yaml: could not tell the project type; set stack.testCommand (and stack.installCommand if dependencies must be installed); validate-config fails until you do'];
+  const also = found.also.length > 0 ? ` (also seen: ${oneLine(found.also.join(', '))})` : '';
+  const warning = found.warning === undefined ? undefined : oneLine(found.warning);
+  if (found.testCommand === TEST_COMMAND_UNSET) return [`factory.yaml: ${warning}${also}; set stack.testCommand; validate-config fails until you do`];
+  return [`factory.yaml: stack commands were guessed from ${oneLine(found.from)}${also}; check them`, ...(warning === undefined ? [] : [`factory.yaml: ${warning}`])];
+}
+
 /** The `stack:` block: the detected commands, or a placeholder that validate-config refuses. */
 function stackBlock(found: DetectedStack | null): string {
-  const note = found === null ? '' : `  # found from ${found.from}; check it`;
+  const note = found === null ? '' : `  # found from ${oneLine(found.from)}; check it`;
+  const unset = found === null || found.testCommand === TEST_COMMAND_UNSET;
   const optional = (key: string, value: string | undefined): string => (value === undefined ? '' : `  ${key}: ${value}${note}\n`);
   const tools = Object.entries(found?.tools ?? {}).map(([k, v]) => `    ${k}: ${JSON.stringify(v)}\n`).join('');
   return `stack:
   language: ${found?.language ?? 'other'}   # the project's primary language
-  testCommand: ${found === null ? `${TEST_COMMAND_UNSET}  # TODO: the command that runs the full test suite` : `${found.testCommand}${note}`}
-  # formatCommand: npm run format   # optional: the factory formats the agent's changes with it
-${found?.buildCommand === undefined ? '  # buildCommand: npm run build   # TODO: optional build command\n' : optional('buildCommand', found.buildCommand)}  # Dependency install, run by the workflow's trusted deps step with NO secrets (install scripts run repo code).
+  testCommand: ${unset ? `${TEST_COMMAND_UNSET}  # TODO: the command that runs the full test suite` : `${found.testCommand}${note}`}
+  # formatCommand: <your command>   # optional: the factory formats the agent's changes with it
+${found?.buildCommand === undefined ? '  # buildCommand: <your command>   # TODO: optional build command\n' : optional('buildCommand', found.buildCommand)}  # Dependency install, run by the workflow's trusted deps step with NO secrets (install scripts run repo code).
 ${optional('installCommand', found?.installCommand)}${tools === '' ? '' : `  tools:\n${tools}`}`;
 }
 
@@ -501,9 +514,7 @@ export function installFactory(opts: InstallOptions): InstallResult {
     }
     const stack = detectStack(root);
     const text = scaffold(opts.client, opts.harness, auth, opts.model, branch, shipped, stack);
-    result.warnings.push(stack === null
-      ? 'factory.yaml: could not tell the project type; set stack.testCommand (and stack.installCommand if dependencies must be installed); validate-config fails until you do'
-      : `factory.yaml: stack commands were guessed from ${stack.from}${stack.also.length > 0 ? ` (also seen: ${stack.also.join(', ')})` : ''}; check them`);
+    result.warnings.push(...stackWarnings(stack));
     if (found === undefined) result.warnings.push("factory.yaml: could not find the default branch, wrote 'main'; check codeHost.defaultBranch or re-run with --default-branch");
     const parsed = parseYaml(text) as { agents: Record<string, unknown>[] } & Record<string, unknown>;
     if (opts.harness === 'copilot') {

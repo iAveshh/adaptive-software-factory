@@ -57,7 +57,7 @@ Out of scope: `environments`, `ci`, `clientCi`, deploy targets, model defaults (
 **Files:** create `src/stack/env.ts`, `src/stack/remove-tree.ts`; modify `src/cli/run-tests.ts`, `src/cli/run-format.ts`, `src/deploy/command.ts`, `src/env/names.ts`, `src/ci/script.ts`; test `test/stack-env.test.ts`, `test/workflow.test.ts`.
 
 **Interfaces produced:**
-- `stackEnv(parent: NodeJS.ProcessEnv): Record<string, string>`: `{}` unless `FACTORY_STACK_HOME` is an absolute path. Else, with H that path: `PATH` = `FACTORY_STACK_PATH` when set; `PYTHONUSERBASE=H/.local`, `GOMODCACHE=H/go/pkg/mod`, `CARGO_HOME=H/.cargo`, `RUSTUP_HOME=H/.rustup`, `POETRY_VIRTUALENVS_PATH=H/.cache/pypoetry/virtualenvs`, `WORKON_HOME=H/.local/share/virtualenvs`, `UV_PYTHON_INSTALL_DIR=H/.local/share/uv/python`, `BUNDLE_PATH=H/.factory-bundle`; and `JAVA_HOME`, `DOTNET_ROOT`, `GOTOOLCHAIN` copied from `parent` when set there.
+- `stackEnv(parent: NodeJS.ProcessEnv): Record<string, string>`: `{}` unless `FACTORY_STACK_HOME` is an absolute path. Else, with H that path: `PATH` = `FACTORY_STACK_PATH` when set; `PYTHONUSERBASE=H/.local`, `GOMODCACHE=H/go/pkg/mod`, `CARGO_HOME=H/.cargo`, `RUSTUP_HOME=H/.rustup`, `POETRY_VIRTUALENVS_PATH=H/.cache/pypoetry/virtualenvs`, `WORKON_HOME=H/.local/share/virtualenvs`, `UV_PYTHON_INSTALL_DIR=H/.local/share/uv/python`; and `JAVA_HOME`, `DOTNET_ROOT`, `GOTOOLCHAIN` copied from `parent` when set there.
 - `removeTree(dir: string): void`: removes the tree; on `EACCES`/`EPERM` gives the owner `rwx` on the folders inside `dir` (lstat, never through a symlink) and tries once more; a second failure writes `warning: could not remove <dir>` to stderr and never throws.
 
 - [ ] Tests first: `stackEnv({})` is `{}`; the full map for `/home/runner`; a relative `FACTORY_STACK_HOME` gives `{}`; `minimalEnv(home, {PATH:'/bin'})` equals today's five keys; `removeTree` removes a tree with a `0555` folder and leaves the target of a symlink and its mode alone; `run-tests` with a test command that leaves a `0555` folder in `$HOME` writes `test-result.json` with exit 0 and exits 0. These tests must run as a non-root user to mean anything (root ignores modes): skip the mode assertions with `process.getuid?.() === 0`.
@@ -65,7 +65,7 @@ Out of scope: `environments`, `ci`, `clientCi`, deploy targets, model defaults (
 - [ ] `deployEnv` sets `PATH` to `FACTORY_STACK_PATH` when set (HOME is already the real one).
 - [ ] Add `stack` and `tool` (if absent) to `RESERVED_RESOURCE_NAMES`.
 - [ ] `RESOLVE_TOOLS` also writes `FACTORY_STACK_HOME=$HOME` and `FACTORY_STACK_PATH=${FACTORY_TOOL_DIRS:+$FACTORY_TOOL_DIRS:}$TP:$HOME/.local/bin:$HOME/.cargo/bin` to `GITHUB_ENV` and exports them.
-- [ ] The `deps` command runs with `PATH="$FACTORY_STACK_PATH"` and `BUNDLE_PATH="$FACTORY_STACK_HOME/.factory-bundle"` (only its own process, inside the existing `env -u ...`); the builder agent's command line (not the reviewer's) gets the same two. When the variables are unset, today's PATH applies.
+- [ ] The `deps` command runs with `PATH="$FACTORY_STACK_PATH"` (only its own process, inside the existing `env -u ...`); the builder agent's command line (not the reviewer's) gets the same, with the agent program found on the trusted PATH first. When the variable is unset, today's PATH applies. Project commands are started as `/bin/sh` (`sh` on Windows).
 - [ ] `npx vitest run test/stack-env.test.ts test/cli.test.ts test/deploy.test.ts test/workflow.test.ts test/env-schema.test.ts test/format.test.ts` passes; commit.
 
 ### Task 2: `stack.tools` (batch A)
@@ -92,17 +92,18 @@ Out of scope: `environments`, `ci`, `clientCi`, deploy targets, model defaults (
 |---|---|---|---|---|
 | `package.json` + `pnpm-lock.yaml` | `typescript` if `tsconfig.json`, else `javascript` | `npx --yes pnpm@10 install --frozen-lockfile` | `npx --yes pnpm@10 test` | `npx --yes pnpm@10 run build` if the script exists |
 | `package.json` + `yarn.lock` | same | `yarn install --frozen-lockfile` | `yarn test` | `yarn build` if the script exists |
+| the same, `packageManager` yarn 2 or later | same | `npx --yes corepack yarn install --immutable` | `npx --yes corepack yarn test` | `npx --yes corepack yarn run build` if the script exists |
 | `package.json` | same | `npm ci` with a `package-lock.json`, else `npm install` | `npm test` | `npm run build` if the script exists |
-| `poetry.lock` | `python` | `poetry install` | `poetry run pytest` | |
-| `uv.lock` | `python` | `uv sync` | `uv run pytest` | |
-| `requirements.txt` | `python` | `python3 -m pip install -r requirements.txt` | `python3 -m pytest` | |
-| `pyproject.toml` or `setup.py` | `python` | `python3 -m pip install .` | `python3 -m pytest` | |
+| `poetry.lock` | `python` | `pipx run poetry install` | `pipx run poetry run pytest` | |
+| `uv.lock` | `python` | `pipx run uv sync` | `pipx run uv run pytest` | |
+| `requirements.txt` | `python` | `python3 -m pip install -r requirements.txt`, and `-r` for each of `requirements-dev.txt`, `dev-requirements.txt`, `requirements-test.txt` | `python3 -m pytest` | |
+| `pyproject.toml` or `setup.py` | `python` | `python3 -m pip install -e .` (warns to add pytest when the file does not mention it) | `python3 -m pytest` | |
 | `go.mod` | `go` | `go mod download` | `go test ./...` | `go build ./...` |
 | `Cargo.toml` | `rust` | `cargo fetch` | `cargo test` | `cargo build` |
 | `mvnw` / `pom.xml` | `java` | | `sh mvnw -B test` / `mvn -B test` | |
 | `gradlew` / `build.gradle(.kts)` | `java` | | `sh gradlew test` / `gradle test` | |
 | `*.sln`, `*.slnx`, `*.csproj` | `csharp` | `dotnet restore` | `dotnet test` | |
-| `Gemfile` | `ruby` | `bundle install` | `bundle exec rspec` with a `spec/` folder, else `bundle exec rake test` | |
+| `Gemfile` | `ruby` | none | the placeholder, with a warning: the runner has no Bundler and `stack.tools` does not cover Ruby | |
 | `composer.json` | `php` | `composer install --no-interaction` | `composer test` | |
 
 `tools.python` from a `.python-version` and `tools.node` from an `.nvmrc` or `.node-version`, only when the value (a leading `v` removed) passes the Task 2 rule; else left out.

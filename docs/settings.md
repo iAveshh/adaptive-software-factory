@@ -119,7 +119,7 @@ stack:
 | `stack.tools.java` | The Java version to install (Temurin), in quotes. Example: `"21"`. | not set (the runner image's version) | yes |
 | `stack.tools.go` | The Go version to install, in quotes. Example: `"1.24"`. | not set (the runner image's version) | yes |
 | `stack.tools.dotnet` | The .NET SDK version to install, in quotes. Example: `"8.0.x"`. | not set (the runner image's version) | yes |
-| `stack.tools.node` | The Node version your commands use, 22 or later, in quotes. Example: `"24"`. | not set (22) | yes |
+| `stack.tools.node` | The Node version your commands use, 22 or later, in quotes. Example: `"24"`. | not set (the runner image's version) | yes |
 | `stack.testRetries` | How often a failing test command is run again (0 or 1). | 1 | no |
 | `stack.baselineTests` | Runs your tests once before the first build, so failures that were already there are not blamed on the change. | true | no |
 

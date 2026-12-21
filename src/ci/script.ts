@@ -2309,7 +2309,7 @@ unset FX_PRELUDE
  * In front of a project command in a shell step: what the install step installed (RESOLVE_TOOLS). For that process
  * only; with the variables unset (an older config step) the step's own PATH applies.
  */
-const STACK_ENV = 'env PATH="${FACTORY_STACK_PATH:-$PATH}" ${FACTORY_STACK_HOME:+"BUNDLE_PATH=$FACTORY_STACK_HOME/.factory-bundle"}';
+const STACK_ENV = 'env PATH="${FACTORY_STACK_PATH:-$PATH}"';
 
 /**
  * `agent`: the script runs an agent (the run job's loop, the deploy job's harness step), so it gets run_harness and the
@@ -2319,11 +2319,23 @@ function prelude(command: string, head = '', projectCommands: string[] = [], for
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   const rv = ai !== null && loop ? ai : null;
+  // harnessCommand: the program's name, then its arguments.
+  const [program = ''] = command.split(' ');
+  const programArgs = command.slice(program.length);
   return `set -euo pipefail
 PROJECT_COMMANDS=${commands}
 ${head}FORMAT_NOTE=${shellQuote((format ? FORMAT_NOTE : '') + envNote(envNames))}
 FX_AI=${ai === null ? '""' : '1'}
-${trustedRecords(ai !== null)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? TRUSTED_FORMAT : ''}${agent ? `# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
+${trustedRecords(ai !== null)}${TRUSTED_TOOLS}${PRELUDE_CORE}${format ? TRUSTED_FORMAT : ''}${agent ? `# The agent program comes from the trusted PATH, never the stack PATH (a package install can plant one there); a node
+# script is started with the trusted node, not with the first node of the stack PATH.
+agent_program() {
+  local p l=""
+  p="$(command -v "$1")" || { echo "::error::$1 was not found on the trusted PATH"; return 1; }
+  AGENT=("$p")
+  IFS= read -r -n 128 l < "$p" 2> /dev/null || true
+  case "$l" in '#!'*node*) tool_ok NODE; AGENT=("$FACTORY_NODE" "$p") ;; esac
+}
+# factory-work/ is the agent's place inside the repository: the ticket copy and its drafts. Git ignores it, and it
 # exists only while the agent runs, so tests and deploy never see it.
 work_close() {
   # Unlock real directories only (find does not follow links), each before it is read.
@@ -2361,6 +2373,7 @@ ${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
     comment "Factory stopped: $EV/checkpoints.json on factory/$ID cannot be read as a list of checkpoints (it was changed by hand or by the agent). The agent was not run. Restore the file from an earlier commit of the branch, or delete it, and comment /factory."
     return 1
   fi
+  agent_program ${program} || return 1
   guard_before || return 1
   records_save || return 1
   work_open || return 1
@@ -2386,13 +2399,13 @@ ${rv.secondLook === true ? '    SL_FROZEN=""\n    SL_OUT=""\n    SL_RESULT=""\n'
   # From the launch until the evidence is persisted, any failure rewinds the own branch to its pre-run tip.
   REWIND_PENDING=1
 ${rv !== null && (rv.e2eStart || rv.e2eCommand) ? '  if [ "$stage" = ai-review ]; then review_e2e; fi\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ]; then review_prompt || viol=1; fi\n'}  set +e
-${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} ${command} > "$result" &
+${rv === null ? `  setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGENT[@]}"${programArgs} > "$result" &
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then
     # No GitHub token and no git credential helper reach the reviewer: it never talks to GitHub.
     setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "\${REVIEW_CMD[@]}" > "$result" &
   else
-    setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} ${command} > "$result" &
+    setsid timeout -k 30 "$HARNESS_TIMEOUT" ${STACK_ENV} "\${AGENT[@]}"${programArgs} > "$result" &
   fi
 `}  pid=$!
   wait "$pid"

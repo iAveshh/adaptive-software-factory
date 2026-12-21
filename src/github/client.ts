@@ -688,9 +688,15 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
 
   // ---- what `factory settings --remote` reads: GET only, and of secrets the NAMES only ----
 
-  /** The repository can be read at all (else a 404 below would say nothing about what is in it). */
-  async repoReadable(): Promise<boolean> {
-    return (await this.run('gh', ['api', `repos/${this.repo}`])).exitCode === 0;
+  /** The repository and whether an organisation owns it; null when it cannot be read (then a 404 below says nothing). */
+  async repository(): Promise<{ organisation: boolean } | null> {
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}`]);
+    if (exitCode !== 0) return null;
+    try {
+      return { organisation: (JSON.parse(stdout) as { owner?: { type?: unknown } } | null)?.owner?.type === 'Organization' };
+    } catch {
+      return { organisation: false };
+    }
   }
 
   /** The secret names of one list; null when it cannot be read (403 and 404: it needs admin access). */

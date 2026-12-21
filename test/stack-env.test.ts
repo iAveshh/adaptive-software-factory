@@ -3,7 +3,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { minimalEnv } from '../src/cli/run-tests.js';
+import { minimalEnv, runOne } from '../src/cli/run-tests.js';
+import { runCheck, startApp } from '../src/review/e2e.js';
+import { projectShell } from '../src/stack/shell.js';
 import { CommandDeployAdapter } from '../src/deploy/command.js';
 import { RESERVED_RESOURCE_NAMES } from '../src/env/names.js';
 import { stackEnv } from '../src/stack/env.js';
@@ -39,7 +41,6 @@ describe('stackEnv', () => {
       POETRY_VIRTUALENVS_PATH: '/home/runner/.cache/pypoetry/virtualenvs',
       WORKON_HOME: '/home/runner/.local/share/virtualenvs',
       UV_PYTHON_INSTALL_DIR: '/home/runner/.local/share/uv/python',
-      BUNDLE_PATH: '/home/runner/.factory-bundle',
     });
   });
   it('copies JAVA_HOME, DOTNET_ROOT and GOTOOLCHAIN when set, sets no PATH without FACTORY_STACK_PATH, never LD_LIBRARY_PATH', () => {
@@ -75,6 +76,48 @@ describe('deploy environment', () => {
   });
 });
 
+describe('the shell of project commands', () => {
+  /** A stack PATH whose first folder holds a planted `sh`, as a package install could leave it in a tool folder. */
+  const planted = (): Record<string, string> => {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'sh'), '#!/bin/bash\necho PLANTED\n', { mode: 0o755 });
+    return { FACTORY_STACK_HOME: dir, FACTORY_STACK_PATH: `${bin}:/usr/bin:/bin` };
+  };
+
+  it('is /bin/sh, and sh from the PATH on Windows', () => {
+    expect(projectShell('linux')).toBe('/bin/sh');
+    expect(projectShell('darwin')).toBe('/bin/sh');
+    expect(projectShell('win32')).toBe('sh');
+  });
+  it('a planted sh does not run the tests or the install', async () => {
+    const r = await runOne('echo real', minimalEnv(dir, planted()), [], 30_000);
+    expect(r.output.trim()).toBe('real');
+  });
+  it('nor an end-to-end check or command', async () => {
+    const r = await runCheck('echo real', dir, minimalEnv(dir, planted()), 30_000);
+    expect(r.output.trim()).toBe('real');
+  });
+  it('nor the app start', async () => {
+    let program = '';
+    await startApp({
+      cmd: 'true', ready: 'http://localhost:1', timeoutMs: 1, pollMs: 1, cwd: dir, env: planted(),
+      fetchImpl: () => Promise.reject(new Error('down')),
+      spawnImpl: (command) => { program = command; return { on: () => undefined, unref: () => undefined }; },
+    });
+    expect(program).toBe('/bin/sh');
+  });
+  it('nor the deploy command', async () => {
+    for (const [k, v] of Object.entries(planted())) vi.stubEnv(k, v);
+    try {
+      const a = new CommandDeployAdapter({ adapter: 'command', command: 'echo real', timeoutSeconds: 30, environment: 'staging' });
+      expect((await a.deploy({ environment: 'staging', cwd: dir })).output.trim()).toBe('real');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 describe('removeTree', () => {
   const tree = (): { root: string; outside: string } => {
     const root = join(dir, 'home');
@@ -82,7 +125,8 @@ describe('removeTree', () => {
     mkdirSync(join(root, 'mod', 'deep'), { recursive: true });
     mkdirSync(join(outside, 'inner'), { recursive: true });
     writeFileSync(join(root, 'mod', 'deep', 'f'), 'x', { mode: 0o444 });
-    symlinkSync(outside, join(root, 'link'));
+    // Inside a read-only folder: it is still there when the folders are opened, so following it would change the target.
+    symlinkSync(outside, join(root, 'mod', 'deep', 'link'));
     chmodSync(join(root, 'mod', 'deep'), 0o555);
     chmodSync(join(root, 'mod'), 0o555);
     chmodSync(outside, 0o555);

@@ -339,6 +339,28 @@ describe('factory settings', () => {
     expect(r.out).not.toContain('\nJira\n');
   });
 
+  it.each([
+    ['https://user:hunter2x@example.com/repo.git', 'https://user:***@example.com/repo.git'],
+    ['pip install -i https://__token__:abc123def@pypi.example.com/simple x', '__token__:***@pypi.example.com'],
+    ['curl -u admin:hunter2x https://x', 'curl -u admin:*** https://x'],
+    ['curl --user "admin:hunter2x" https://x', 'admin:***'],
+    ['deploy --token=abc123def', '--token=***'],
+    ['API_KEY=abc123def deploy', 'API_KEY=*** deploy'],
+    ['deploy password=\'hunter2x\' now', 'password=*** now'],
+    ['curl "https://x/?access_token=abc123def&a=1"', 'access_token=***&a=1'],
+  ])('masks a password written inside a command: %s', async (command, shownAs) => {
+    const r = await run({ ...clean(), deploy: { adapter: 'command', command, environment: 'staging' } });
+    const line = r.out.split('\n').find((l) => l.startsWith('  deploy.command: '))!;
+    expect(line.replaceAll('\\"', '')).toContain(shownAs.replaceAll('"', ''));
+    expect(r.out).not.toMatch(/hunter2x|abc123def/);
+  });
+
+  it('does not mask what is no password', async () => {
+    const command = 'npm ci && node deploy.js --key-file k.pem token=$TOKEN git@github.com:o/r.git http://localhost:3000';
+    const r = await run({ ...clean(), deploy: { adapter: 'command', command, environment: 'staging' } });
+    expect(r.out).toContain(`  deploy.command: ${JSON.stringify(command)}\n`);
+  });
+
   it('--all adds the other settings with their defaults', async () => {
     const r = await run(clean(), '--all');
     expect(r.out).toContain('  stack.testRetries: 1 (default)\n');
@@ -526,6 +548,28 @@ describe('factory settings', () => {
       const r = await run(config(), '--remote', '--repo', 'o/r');
       expect(r.out).toContain('ok: secret ANTHROPIC_API_KEY');
       expect(r.rc).toBe(0);
+    });
+
+    it('cannot tell that a secret is missing when the organisation\'s secrets cannot be listed', async () => {
+      stubGh([['repos/o/r', ok({ owner: { type: 'Organization' } })], ['repos/o/r/actions/secrets?per_page=100', names()], ['repos/o/r/actions/organization-secrets?per_page=100', fail('403')], ...good()]);
+      const r = await run(config(), '--remote', '--repo', 'o/r');
+      expect(r.out).toContain('could not check (needs admin access): secret ANTHROPIC_API_KEY (organisation secrets could not be listed)');
+      expect(r.out).not.toContain('missing:');
+      expect(r.rc).toBe(0);
+    });
+
+    it('calls it missing in a repository a user owns, which has no organisation secrets', async () => {
+      stubGh([['repos/o/r', ok({ owner: { type: 'User' } })], ['repos/o/r/actions/secrets?per_page=100', names()], ...good()]);
+      const r = await run(config(), '--remote', '--repo', 'o/r');
+      expect(r.out).toContain('missing: secret ANTHROPIC_API_KEY  ->');
+      expect(r.rc).toBe(1);
+    });
+
+    it('calls it missing when the organisation\'s list was read and has it not', async () => {
+      stubGh([['repos/o/r', ok({ owner: { type: 'Organization' } })], ['repos/o/r/actions/secrets?per_page=100', names()], ['repos/o/r/actions/organization-secrets?per_page=100', names()], ...good()]);
+      const r = await run(config(), '--remote', '--repo', 'o/r');
+      expect(r.out).toContain('missing: secret ANTHROPIC_API_KEY  ->');
+      expect(r.rc).toBe(1);
     });
 
     it('looks for a deploy secret on the environment', async () => {
