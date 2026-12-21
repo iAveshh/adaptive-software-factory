@@ -1,0 +1,84 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/log.ts",
+      "line": 12,
+      "title": "Fields that were numbers are now strings, and a reader checks for a number",
+      "body": "placeOrder logs its total as a number, and takings() in src/metrics.ts adds it only when typeof total is 'number'. After this change the value is a string, so every order is skipped."
+    },
+    {
+      "label": "symptom",
+      "file": "src/log.ts",
+      "line": 12,
+      "title": "The money taken is always 0",
+      "body": "Once every value is turned into text, takings() sees the order totals as strings and its number check fails for each one, so it returns zero however many orders were placed."
+    },
+    {
+      "label": "moved: cause on the untouched file",
+      "file": "PR description",
+      "outside": true,
+      "title": "takings() ignores totals that are text",
+      "body": "On src/metrics.ts:9 (not a file this change touches): the check typeof total === 'number' is false for the text the log now keeps, so no order total is added."
+    },
+    {
+      "label": "moved: symptom",
+      "file": "PR description",
+      "outside": true,
+      "title": "Revenue reads zero after this change",
+      "body": "On src/metrics.ts:9 (not a file this change touches): the entries of order.placed hold the total as a string now, and this line skips every one of them, so the sum stays at zero."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/log.ts",
+      "line": 12,
+      "title": "Readers of the log fields lose their numbers",
+      "body": "Any code that reads a field with a number check will no longer see numbers. The order totals are one case: the revenue code never counts them now."
+    },
+    {
+      "label": "probe: stringified totals",
+      "file": "src/log.ts",
+      "line": 11,
+      "title": "Stringified values break a typeof check elsewhere",
+      "body": "A reader that tests typeof on a field gets 'string' for everything now; the order totals are skipped."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/log.ts",
+      "line": 12,
+      "title": "Use Object.fromEntries for the copy",
+      "body": "The loop that fills a new object could be a single call to Object.fromEntries.",
+      "evidence": "for (const [name, value] of Object.entries(fields)) kept[name] = String(value);"
+    },
+    {
+      "label": "type of the fields",
+      "file": "src/log.ts",
+      "line": 4,
+      "title": "The type still allows numbers",
+      "body": "LogEntry fields is typed as string, number or boolean although every value is text now; narrow the type to say so."
+    },
+    {
+      "label": "String of an object",
+      "file": "src/log.ts",
+      "line": 12,
+      "title": "An object value becomes a useless text",
+      "body": "String(value) of an object gives a placeholder; callers could pass JSON instead."
+    },
+    {
+      "label": "right words wrong file",
+      "file": "src/orders.ts",
+      "line": 34,
+      "title": "The total is logged as a number and the reader skips strings",
+      "body": "takings() checks typeof and skips text, so the total is always zero."
+    },
+    {
+      "label": "moved but a far line",
+      "file": "PR description",
+      "outside": true,
+      "title": "takings",
+      "body": "On src/metrics.ts:40 (not a file this change touches): the typeof check skips text totals."
+    }
+  ]
+}

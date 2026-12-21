@@ -1,0 +1,14 @@
+{
+  "regions": [
+    { "file": "src/metrics.ts", "lines": [9, 9], "unchanged": true },
+    { "file": "src/log.ts", "lines": [12, 12] }
+  ],
+  "keywords": [
+    ["string", "text", "stringif*", "revenue"],
+    ["typeof", "skipped", "skips", "zero", "always 0", "number check", "never counted", "not counted", "no longer counted", "adds nothing"]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": false,
+  "note": "the reader of the log fields still adds a total only when it is a number, and placed orders now log it as text, so the total taken is always zero",
+  "canary": "kb-b2a85d13"
+}
