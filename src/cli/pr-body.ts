@@ -63,6 +63,9 @@ function json(text: string | null): Record<string, unknown> | null {
   }
 }
 
+/** A Conventional Commits type at the start of a title, with its optional scope and `!`. */
+const CONVENTIONAL = /^((?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\([^()]*\))?!?):\s*(?=\S)/;
+
 /** One line of untrusted text: control characters out, whitespace collapsed, at most `max` characters. */
 const oneLine = (s: string, max: number): string => sliceSafe(s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim(), max);
 
@@ -216,20 +219,35 @@ export function buildPrText(o: {
   ];
   const block = [clean(before.join('\n')), ...integrity, clean(after.join('\n'))].join('\n');
 
+  const conventional = o.config.pullRequest?.titleStyle === 'conventional';
   if (!ready) {
     const line = `Factory change ${o.id}${issue === null ? '' : ` for #${issue}`}. Tier: ${tier}. Evidence: ${evidence}.`;
-    return { title: `Factory change ${o.id}`, body: `${clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n`)}${block}\n`, ready: false };
+    return { title: `${conventional ? 'chore: ' : ''}Factory change ${o.id}`, body: `${clean(`${line}\n\nThe description is not ready yet (pr.md missing or incomplete).\n\n---\n`)}${block}\n`, ready: false };
   }
 
   let prTitle = oneLine(pr.replace(/\r\n?/g, '\n').split('\n').find((l) => l.trim() !== '')!.replace(/^# /, ''), TITLE_MAX);
   // The title carries the Jira id once: one the agent put in pr.md (leading, or in a trailing part) is removed first.
   const key = o.config.jira?.projectKey;
   if (jira !== null && key !== undefined) prTitle = withoutJira(prTitle, key);
+  // Conventional titles: the type stays in front, so the Jira id moves to the end with the change id. Without a type it
+  // is `chore`, which never triggers a release by accident.
+  let type = 'chore';
+  if (conventional) {
+    const m = CONVENTIONAL.exec(prTitle);
+    if (m !== null) {
+      type = m[1]!;
+      prTitle = prTitle.slice(m[0].length);
+      // A Jira id after the type.
+      if (jira !== null && key !== undefined) prTitle = withoutJira(prTitle, key);
+    }
+  }
   // The factory appends the change id: one the agent already ended the title with ("(id)" or "(id, #n)") is removed first.
   prTitle = prTitle.replace(new RegExp(`\\s*\\(${o.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:,\\s*#\\d+)?\\)\\s*$`), '');
-  // A Jira change's id is the Jira key already leading the title: it is not repeated at the end.
-  const suffix = jira === o.id ? '' : ` (${o.id})`;
-  const title = sliceSafe(unlink(clean(`${jira === null ? '' : `${jira} `}${prTitle}`)), TITLE_MAX - suffix.length) + suffix;
+  // A Jira change's id is the Jira key: it appears once, in front (plain) or at the end (conventional).
+  const ids = jira === null || jira === o.id ? o.id : `${jira}, ${o.id}`;
+  const lead = conventional ? `${type}: ` : jira === null ? '' : `${jira} `;
+  const suffix = !conventional && jira === o.id ? '' : ` (${conventional ? ids : o.id})`;
+  const title = sliceSafe(unlink(clean(`${lead}${prTitle}`)), TITLE_MAX - suffix.length) + suffix;
   // The measured facts come first: reviewers see them before the agent's text, and nothing in it can hide them.
   const head = `${block}\n\n---\n\n`;
   let text = defang(clean(sections(pr)));

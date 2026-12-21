@@ -325,6 +325,57 @@ describe('buildPrText test integrity', () => {
   });
 });
 
+describe('pullRequest.titleStyle: conventional', () => {
+  const cfg = mk({ pullRequest: { titleStyle: 'conventional' } });
+  const jiraCfg = mk({ pullRequest: { titleStyle: 'conventional' }, jira: { projectKey: 'KAN', tickets: true, email: 'f@acme.example', site: 'acme.atlassian.net' } });
+  const title = (t: string, o: { id?: string; config?: FactoryConfig; spec?: string } = {}): string =>
+    buildPrText({ id: o.id ?? 'issue-12', evidenceDir: folder({ 'pr.md': PR.replace(/^# .*$/m, `# ${t}`), ...(o.spec === undefined ? {} : { 'spec.md': o.spec }) }), numstat: NUMSTAT, config: o.config ?? cfg, secrets: [] }).title;
+
+  it('keeps the type of pr.md and puts the ids last', () => {
+    expect(title('feat: Add due dates')).toBe('feat: Add due dates (issue-12)');
+    expect(title('feat: Add due dates (issue-12)')).toBe('feat: Add due dates (issue-12)');
+    expect(title('refactor(api): Split it')).toBe('refactor(api): Split it (issue-12)');
+  });
+  it('without a type it is chore', () => {
+    expect(title('Add due dates')).toBe('chore: Add due dates (issue-12)');
+    expect(title('feature: Add due dates')).toBe('chore: feature: Add due dates (issue-12)');
+    expect(title('feat:')).toBe('chore: feat: (issue-12)');
+  });
+  it('a Jira change: the key moves to the end, once', () => {
+    expect(title('fix(api)!: KAN-6 Reject empty', { id: 'KAN-6', config: jiraCfg })).toBe('fix(api)!: Reject empty (KAN-6)');
+    expect(title('KAN-6 fix: Reject empty', { id: 'KAN-6', config: jiraCfg })).toBe('fix: Reject empty (KAN-6)');
+    expect(title('Reject empty (KAN-6)', { id: 'KAN-6', config: jiraCfg })).toBe('chore: Reject empty (KAN-6)');
+  });
+  it('a Jira id of an issue change comes before the change id', () => {
+    const config = mk({ pullRequest: { titleStyle: 'conventional' }, jira: { projectKey: 'KAN' } });
+    const o = { config, spec: jiraSpec('KAN-6') };
+    expect(title('feat: Add due dates', o)).toBe('feat: Add due dates (KAN-6, issue-12)');
+    expect(title('feat: KAN-6 Add due dates (KAN-6, issue-12)', o)).toBe('feat: Add due dates (KAN-6, issue-12)');
+  });
+  it('not ready is a chore', () => {
+    const r = buildPrText({ id: 'issue-12', evidenceDir: folder({ 'pr.md': null }), numstat: NUMSTAT, config: cfg, secrets: [] });
+    expect(r).toMatchObject({ title: 'chore: Factory change issue-12', ready: false });
+  });
+  it('the length cap, the scrub and the unlinking still apply', () => {
+    const long = title(`feat: ${'a'.repeat(400)}`);
+    expect(long).toHaveLength(256);
+    expect(long.startsWith('feat: aaa')).toBe(true);
+    expect(long.endsWith(' (issue-12)')).toBe(true);
+    expect(title('fix(@bob): Fix #5')).toBe('fix(@\u200bbob): Fix #\u200b5 (issue-12)');
+  });
+  it('plain is the same as absent', () => {
+    expect(title('feat: Add due dates', { config: mk({ pullRequest: { titleStyle: 'plain' } }) })).toBe('feat: Add due dates (issue-12)');
+    expect(title('Add due dates', { config: mk({ pullRequest: { titleStyle: 'plain' } }) })).toBe('Add due dates (issue-12)');
+  });
+  it('a ## Project template section reaches the body, and a misplaced one makes pr.md not ready', () => {
+    const build = (pr: string) => buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': pr }), numstat: NUMSTAT, config: mk(), secrets: [] });
+    const r = build(`${PR.trimEnd()}\n\n## Project template\n### Checklist\n- [x] Tests added\n`);
+    expect(r.ready).toBe(true);
+    expect(r.body).toContain('## Project template\n### Checklist\n- [x] Tests added');
+    expect(build(PR.replace('## Why', '## Project template\nNone\n\n## Why')).ready).toBe(false);
+  });
+});
+
 describe('buildPrText files', () => {
   it('reads the given texts (a local run: the committed tip) instead of the folder', () => {
     const r = buildPrText({ id: ID, evidenceDir: folder({ 'pr.md': null }), numstat: NUMSTAT, config: mk(), secrets: [], files: { 'pr.md': PR, 'meta.json': '{"tier":"high"}' } });
