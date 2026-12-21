@@ -17,10 +17,10 @@ describe('outside services: recipes and runbook', () => {
     expect(guide).toContain('stack.testCommand');
     expect(guide).toMatch(/no secret|no credential/);
   });
-  it('the runbook has the Testcontainers row for the trial repository, not yet run', () => {
+  it('the runbook has the Testcontainers row for the trial repository, with its result', () => {
     const book = readFileSync('acceptance/cloud-local.md', 'utf8');
-    expect(book).toContain('NOT YET EXECUTED');
-    expect(book).toMatch(/\| E0-1 \|[^\n]*Testcontainers[^\n]*factory-trial-pastebin/);
+    expect(book).toContain('EXECUTED 2026-12-21');
+    expect(book).toMatch(/\| E0-1 \|[^\n]*Testcontainers[^\n]*factory-trial-pastebin[^\n]*\*\*Pass\*\*/);
   });
 });
 
@@ -35,9 +35,9 @@ describe('local services (environments): guide, workflow page, runbook, skills',
   it('the workflow page has a Local resources section', () => {
     expect(readFileSync('docs/workflow.md', 'utf8')).toContain('\n## Local resources\n');
   });
-  it('the runbook has the rows E1-1 to E1-5, not yet run', () => {
+  it('the runbook has the rows E1-1 to E1-5, each with a result', () => {
     const book = readFileSync('acceptance/cloud-local.md', 'utf8');
-    for (const row of ['E1-1', 'E1-2', 'E1-3', 'E1-4', 'E1-5']) expect(book, row).toMatch(new RegExp(`\\| ${row} \\|[^\\n]*\\| \\|\\n?`));
+    for (const row of ['E1-1', 'E1-2', 'E1-3', 'E1-4', 'E1-5']) expect(book, row).toMatch(new RegExp(`\\| ${row} \\|[^\\n]*\\| (\\*\\*(Pass|Seen)|Left for the owner)[^\\n]*\\|\\n`));
     expect(book).toMatch(/\| E1-5 \|[^\n]*does not exist[^\n]*no comment is posted/);
   });
   it('the plan and build skills tell the agent to read the service variables from the environment', () => {
@@ -54,8 +54,8 @@ describe('needs and profiles (E1b): guide, workflow page, runbook', () => {
   it('the workflow page says needs are resolved at install', () => {
     expect(section(readFileSync('docs/workflow.md', 'utf8'), '## Local resources')).toContain('needs');
   });
-  it('the runbook has the row E1b-1, not yet run', () => {
-    expect(readFileSync('acceptance/cloud-local.md', 'utf8')).toMatch(/\| E1b-1 \|[^\n]*needs: \{ db: \{ type: postgres \} \}[^\n]*local-only[^\n]*\| \|/);
+  it('the runbook has the row E1b-1, with its result', () => {
+    expect(readFileSync('acceptance/cloud-local.md', 'utf8')).toMatch(/\| E1b-1 \|[^\n]*needs: \{ db: \{ type: postgres \} \}[^\n]*local-only[^\n]*\| \*\*Pass\*\*[^\n]*\|/);
   });
 });
 
@@ -75,9 +75,9 @@ describe("the client's CI (C1): workflow page, guide, runbook, agent files", () 
     expect(section(page, '## Limits')).toContain('Client CI');
     expect(section(page, '## Triggers') + '\n').toContain('checks: read');
   });
-  it('the runbook has the rows C1-1 to C1-7, not yet run', () => {
+  it('the runbook has the rows C1-1 to C1-7, each with a result or the reason it is left', () => {
     const book = readFileSync('acceptance/cloud-local.md', 'utf8');
-    for (const row of ['C1-1', 'C1-2', 'C1-3', 'C1-4', 'C1-5', 'C1-6', 'C1-7']) expect(book, row).toMatch(new RegExp(`\\| ${row} \\|[^\\n]*\\| \\|\\n?`));
+    for (const row of ['C1-1', 'C1-2', 'C1-3', 'C1-4', 'C1-5', 'C1-6', 'C1-7']) expect(book, row).toMatch(new RegExp(`\\| ${row} \\|[^\\n]*\\| (\\*\\*(Pass|Seen)|Left for the owner)[^\\n]*\\|\\n`));
   });
   it('the agent files name the ci stage and the results file', () => {
     expect(readFileSync('core/AGENTS.md', 'utf8')).toMatch(/`ci`/);
