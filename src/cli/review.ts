@@ -26,7 +26,7 @@ import {
 import { Blocked, COMMON_OPTS, config, folderFor, parse, parsePr, required, requireInitialised, tierFlag, UsageError } from './context.js';
 import { ghClient } from './stage.js';
 import type { ReviewClient } from '../github/client.js';
-import { PostedLog, postDecideNotes, postPaused, postReview, readDecide, readDecisionAnswers } from '../review/post.js';
+import { nextReadTo, PostedLog, postDecideNotes, postPaused, postReview, readDecide, readDecisionAnswers } from '../review/post.js';
 import { dismissReply, readDismissals } from '../review/dismiss.js';
 import { TRUSTED_FINDING_IDS } from '../review/prompt-facts.js';
 import { dispatchArgs, shouldRestart, type JobOutcome } from '../review/restart.js';
@@ -466,15 +466,13 @@ export async function reviewAnswers(argv: string[], gh?: ReviewClient): Promise<
     // A cut read (a failed access lookup) records no answer; the recorded ones stay.
     const kept = !read.cut && Object.keys(read.answers).length > 0 ? recordDecisions(folder, rec, read.answers).kept : 0;
     let sent = 0;
-    if (read.notes.length > 0) {
-      const to = await postDecideNotes(api(), pr, read.notes, postedLog(folder));
-      sent = read.notes.length;
-      const was = rec.decideReadTo ?? {};
-      const next = { ...was, ...(to.issue !== undefined ? { issue: Math.max(was.issue ?? 0, to.issue) } : {}), ...(to.review !== undefined ? { review: Math.max(was.review ?? 0, to.review) } : {}) };
-      if (next.issue !== was.issue || next.review !== was.review) {
-        rec = { ...rec, decideReadTo: next };
-        writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secretValuesFrom());
-      }
+    const to = read.notes.length > 0 ? await postDecideNotes(api(), pr, read.notes, postedLog(folder)) : {};
+    sent = read.notes.length;
+    const was = rec.decideReadTo ?? {};
+    const next = nextReadTo(was, read, to);
+    if (next.issue !== was.issue || next.review !== was.review) {
+      rec = { ...rec, decideReadTo: next };
+      writeEvidence(folder, REVIEW_RECORD, JSON.stringify(rec, null, 2), secretValuesFrom());
     }
     process.stdout.write(`decisions: ${kept} answers read, ${sent} notes posted\n`);
   }

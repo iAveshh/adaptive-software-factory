@@ -542,7 +542,7 @@ const ID_TOKEN = /^[A-Za-z0-9_.-]{1,64}$/;
  * very start of an unedited comment, never one that holds a factory marker. The latest wins. A failed permission lookup
  * stops the read of that kind of comment at that comment, and then no answer is recorded this time (`cut`).
  */
-export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord, posted: PostedIds = emptyPosted(), decisions: Decisions = {}): Promise<{ answers: Answers; notes: DecideNote[]; cut?: true }> {
+export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord, posted: PostedIds = emptyPosted(), decisions: Decisions = {}): Promise<{ answers: Answers; notes: DecideNote[]; cut?: true; settled?: ReadTo; owed?: ReadTo }> {
   const log = new PostedLog(posted);
   const [{ threads }, comments, reviews] = await Promise.all([findingThreads(gh, pr, rec, log), gh.issueComments(pr), gh.reviewBodies(pr)]);
   const submitted = new Map<number, string | undefined>(reviews.map((r) => [r.id, r.at]));
@@ -564,6 +564,17 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
   const person = (login: string): boolean => login !== '' && login !== WORKFLOW_BOT && !isBotLogin(login) && PLAIN_LOGIN.test(login);
   const notes: DecideNote[] = [];
   const room = (): boolean => notes.length < DECIDE_NOTES_MAX;
+  // The watermark of a kind: `settled` is the highest comment that already holds its note (a factory comment with the
+  // note's marker), `owed` the lowest comment that was owed a note this time and got none (the cap): the watermark
+  // never passes it (`nextReadTo`).
+  const settled: ReadTo = {};
+  const owed: ReadTo = {};
+  const settle = (k: keyof ReadTo, id: number): void => { settled[k] = Math.max(settled[k] ?? 0, id); };
+  const owe = (k: keyof ReadTo, id: number): void => { owed[k] = Math.min(owed[k] ?? id, id); };
+  const marks = (): { settled?: ReadTo; owed?: ReadTo } => ({
+    ...(Object.keys(settled).length > 0 ? { settled } : {}), ...(Object.keys(owed).length > 0 ? { owed } : {}),
+  });
+  const noteMarker = (where: 'issue' | 'thread', id: number): string => `<!-- factory:decide-answered ${where} ${id} -->`;
   let cut = false;
   const recAt = Date.parse(rec.at);
   const postTime = (id: string): number => {
@@ -593,9 +604,13 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
     if (r === null || !APPROVER_ROLES.has(r)) continue;
     const known = byId.has(named);
     const note = (kind: DecideNote['kind'], extra: Partial<DecideNote> = {}): void => {
-      if (c.id > issueMark && room()) notes.push({ kind, where: 'issue', comment: c.id, login: c.login, ...extra });
+      if (c.id <= issueMark) return;
+      const m = noteMarker('issue', c.id);
+      if (comments.some((x) => x.body.includes(m) && log.isIssueComment(x))) settle('issue', c.id);
+      else if (room()) notes.push({ kind, where: 'issue', comment: c.id, login: c.login, ...extra });
+      else owe('issue', c.id);
     };
-    if (!unedited(c)) { note('edited', known ? { id: named } : {}); continue; }
+    if (!unedited(c)) { if (Date.parse(c.at) > recAt) note('edited', known ? { id: named } : {}); continue; }
     if (!known) {
       if (Date.parse(c.at) > recAt) note('unknown', { named });
       continue;
@@ -627,9 +642,13 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
     const d = threadDecide(r.body, f.id, ids.filter((x) => x !== f.id));
     if (d === null) { plain.push({ f, t, r }); continue; }
     const note = (kind: DecideNote['kind'], extra: Partial<DecideNote> = {}): void => {
-      if (r.id > reviewMark && room()) notes.push({ kind, where: 'thread', comment: r.id, login: r.login, id: f.id, replyTo: t.root.id, ...extra });
+      if (r.id <= reviewMark) return;
+      const m = noteMarker('thread', r.id);
+      if (t.replies.some((x) => x.body.includes(m) && log.isComment(x))) settle('review', r.id);
+      else if (room()) notes.push({ kind, where: 'thread', comment: r.id, login: r.login, id: f.id, replyTo: t.root.id, ...extra });
+      else owe('review', r.id);
     };
-    if (!reviewCommentUnedited(r, submitted)) { note('edited'); continue; }
+    if (!reviewCommentUnedited(r, submitted)) { if (Date.parse(r.at) > recAt) note('edited'); continue; }
     if ('other' in d) { note('other-thread', { named: d.other }); continue; }
     if (d.text === '') { note('empty'); continue; }
     add(f.id, { login: r.login, at: r.at, text: d.text });
@@ -637,7 +656,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
 
   if (cut) {
     process.stderr.write('warning: a permission lookup failed; no decision answer was read this time\n');
-    return { answers: Object.create(null) as Answers, notes, cut: true };
+    return { answers: Object.create(null) as Answers, notes, cut: true, ...marks() };
   }
 
   const answers = Object.create(null) as Answers;
@@ -653,7 +672,7 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
   // A plain reply gets the hint once per thread, when it is later than the recorded answer and no valid answer follows it.
   const hinted = new Set<FindingThread>();
   for (const { f, t, r } of plain) {
-    if (r.id <= reviewMark || hinted.has(t) || !room()) continue;
+    if (r.id <= reviewMark || hinted.has(t)) continue;
     const at = Date.parse(r.at);
     if (Number.isNaN(at)) continue;
     const old = Object.hasOwn(decisions, f.id) && decisions[f.id]!.fingerprint === fingerprint(f) ? Date.parse(decisions[f.id]!.at) : NaN;
@@ -661,11 +680,31 @@ export async function readDecide(gh: ReviewClient, pr: number, rec: ReviewRecord
     if ((candidates.get(f.id) ?? []).some((a) => Date.parse(a.at) > at)) continue;
     const marker = decideHintMarker(f.id);
     if (t.replies.some((c) => c.body.includes(marker) && log.isComment(c))) continue;
+    if (!room()) { owe('review', r.id); continue; }
     hinted.add(t);
     notes.push({ kind: 'hint', where: 'thread', comment: r.id, login: r.login, id: f.id, replyTo: t.root.id });
   }
   notes.sort((a, b) => (a.where === b.where ? a.comment - b.comment : a.where === 'issue' ? -1 : 1));
-  return { answers, notes: notes.slice(0, DECIDE_NOTES_MAX) };
+  return { answers, notes: notes.slice(0, DECIDE_NOTES_MAX), ...marks() };
+}
+
+/** The highest comment id read, per kind of comment (issue comments, thread replies). */
+export interface ReadTo { issue?: number; review?: number }
+
+/**
+ * The watermark the record keeps after a read: per kind the highest comment that got its note (`to`, from
+ * `postDecideNotes`) or already had it (`read.settled`), but never past the comment before the lowest one that was
+ * owed a note and got none this time (`read.owed`: the cap of 20): it is read again next time. Never lower than `was`.
+ */
+export function nextReadTo(was: ReadTo | undefined, read: { settled?: ReadTo; owed?: ReadTo }, to: ReadTo): ReadTo {
+  const out: ReadTo = { ...(was ?? {}) };
+  for (const k of ['issue', 'review'] as const) {
+    let top = Math.max(to[k] ?? 0, read.settled?.[k] ?? 0);
+    const o = read.owed?.[k];
+    if (o !== undefined) top = Math.min(top, o - 1);
+    if (top > (was?.[k] ?? 0)) out[k] = top;
+  }
+  return out;
 }
 
 /**

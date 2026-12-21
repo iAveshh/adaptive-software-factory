@@ -7,7 +7,7 @@ import { reviewAnswers, reviewPost } from '../src/cli/review.js';
 import { GhCliClient, type CommandRunner, type ReviewComment } from '../src/github/client.js';
 import { BOT, FakePr } from './helpers/fake-pr.js';
 import type { Finding } from '../src/review/findings.js';
-import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, LOW_REPLIES_MAX, lowRepliesComment, notConfirmedList, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload, secondLookLine, DECIDE_HELP, decideNoteText, howToAnswer, postDecideNotes, readDecide, reviewCommentUnedited, threadDecide, unedited } from '../src/review/post.js';
+import { approvedComment, dismissedNote, LOW_REPLIES_HEAD, LOW_REPLIES_MAX, lowRepliesComment, notConfirmedList, pausedComment, PAUSED_MARKER,REPLY_CLOSES, PostedLog, postPaused, postReview, readDecisionAnswers, reviewPayload, secondLookLine, DECIDE_HELP, decideNoteText, howToAnswer, postDecideNotes, nextReadTo, readDecide, reviewCommentUnedited, threadDecide, unedited } from '../src/review/post.js';
 import { parseReviewRecord, type Decisions, type ReviewRecord } from '../src/review/records.js';
 
 const SHA = 'c'.repeat(40);
@@ -1676,6 +1676,48 @@ describe('only /decide answers a decision (B1 to B3)', () => {
     for (let i = 0; i < 25; i++) gh.issue.push({ id: 1000 + i, login: 'alice', at: '2026-12-16T11:30:00Z', body: '/decide nope yes' });
     const r = await read(gh, rec);
     expect(r.notes.map((n) => n.comment)).toEqual(Array.from({ length: 20 }, (_, i) => 1000 + i));
+  });
+  it('a plain reply that the note cap left without a hint is not skipped for ever: the watermark stays below it', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', 'looking into it', '2026-12-16T11:05:00Z');
+    const plainId = last(gh).id;
+    for (let i = 0; i < 20; i++) gh.reply(root, 'alice', '/decide ', '2026-12-16T11:06:00Z');
+    const lastId = last(gh).id;
+    const run1 = await read(gh, rec);
+    expect(run1.notes.map((n) => n.kind)).toEqual(Array.from({ length: 20 }, () => 'empty'));
+    const to1 = await postDecideNotes(gh, 7, run1.notes, gh.log);
+    const rec2 = { ...rec, decideReadTo: nextReadTo(rec.decideReadTo, run1, to1) };
+    expect(rec2.decideReadTo.review).toBe(plainId - 1);
+    const run2 = await read(gh, rec2);
+    expect(run2.notes.map((n) => [n.kind, n.comment])).toEqual([['hint', plainId]]);
+    const to2 = await postDecideNotes(gh, 7, run2.notes, gh.log);
+    const rec3 = { ...rec, decideReadTo: nextReadTo(rec2.decideReadTo, run2, to2) };
+    expect(rec3.decideReadTo.review).toBe(lastId);
+    expect((await read(gh, rec3)).notes).toEqual([]);
+  });
+  it('a refusal note is not posted twice when its watermark was not saved: the factory\'s own note with the marker stops it', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', '/decide ', '2026-12-16T11:05:00Z');
+    gh.issue.push({ id: 902, login: 'alice', at: '2026-12-16T11:31:00Z', body: '/decide d7 yes' });
+    const run1 = await read(gh, rec);
+    expect(run1.notes).toHaveLength(2);
+    await postDecideNotes(gh, 7, run1.notes, gh.log);
+    // The record with the new watermark was lost: the same read again, and nothing is posted a second time.
+    expect((await read(gh, rec)).notes).toEqual([]);
+    // A note someone else wrote with the marker does not count.
+    const other = new FakePr();
+    const again = await posted();
+    again.gh.issue.push({ id: 903, login: 'alice', at: '2026-12-16T11:31:00Z', body: '/decide d7 yes' });
+    again.gh.issue.push({ id: 904, login: 'alice', at: '2026-12-16T11:32:00Z', body: decideNoteText({ kind: 'unknown', where: 'issue', comment: 903, login: 'alice', named: 'd7' }) });
+    expect((await read(again.gh, again.rec)).notes.map((n) => [n.kind, n.comment])).toEqual([['unknown', 903]]);
+    expect(other.comments).toEqual([]);
+  });
+  it('an edited /decide older than the record gets no note, in the thread or as an issue comment', async () => {
+    const { gh, root, rec } = await posted();
+    gh.reply(root, 'alice', '/decide use v2', '2026-12-16T09:00:00Z');
+    last(gh).updatedAt = '2026-12-16T09:30:00Z';
+    gh.issue.push({ id: 980, login: 'alice', at: '2026-12-16T09:00:00Z', updatedAt: '2026-12-16T09:10:00Z', body: '/decide d1 use v3' });
+    expect(await read(gh, rec)).toEqual({ answers: {}, notes: [] });
   });
   it('(V3) a failed permission lookup stops the read at that comment: no answer, no note past it, the watermark stays below', async () => {
     const { gh, root, rec } = await posted();
