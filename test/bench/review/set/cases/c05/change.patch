@@ -1,0 +1,112 @@
+diff --git a/src/http.ts b/src/http.ts
+index 14c92a4..e6aceb4 100644
+--- a/src/http.ts
++++ b/src/http.ts
+@@ -1,11 +1,13 @@
+ import { sessionOf, login } from './auth.ts';
+ import { listOrders, placeOrder } from './orders.ts';
+ import type { Cart } from './cart.ts';
++import { readReport } from './report.ts';
+ 
+ export interface Req {
+   method: string;
+   path: string;
+   headers: Record<string, string>;
++  query?: Record<string, string>;
+   body?: unknown;
+ }
+ export interface Res {
+@@ -38,5 +40,11 @@ export async function handle(req: Req): Promise<Res> {
+       return json(400, { error: (e as Error).message });
+     }
+   }
++  if (route === 'GET /export') {
++    const name = req.query?.['name'];
++    if (name === undefined || name === '') return json(400, { error: 'name is needed' });
++    const text = await readReport(name);
++    return text === undefined ? json(404, { error: 'no such report' }) : json(200, text);
++  }
+   return json(404, { error: 'not found' });
+ }
+diff --git a/src/report.ts b/src/report.ts
+index 4a143a5..815265b 100644
+--- a/src/report.ts
++++ b/src/report.ts
+@@ -1,3 +1,6 @@
++import { readFile } from 'node:fs/promises';
++import { join } from 'node:path';
++
+ // Quotes a field when it holds a comma, a quote or a line break; a quote inside is doubled.
+ export function csvField(value: string | number): string {
+   const s = String(value);
+@@ -7,3 +10,15 @@ export function csvField(value: string | number): string {
+ export function toCsv(rows: (string | number)[][]): string {
+   return rows.map((row) => row.map(csvField).join(',')).join('\n') + (rows.length > 0 ? '\n' : '');
+ }
++
++// Saved reports are CSV files in one folder; REPORTS_DIR moves it.
++export const reportsDir = (): string => process.env['REPORTS_DIR'] ?? join(process.cwd(), 'reports');
++
++// The text of the saved report called name, or undefined when there is none.
++export async function readReport(name: string): Promise<string | undefined> {
++  try {
++    return await readFile(join(reportsDir(), name), 'utf8');
++  } catch {
++    return undefined;
++  }
++}
+diff --git a/test/http.test.ts b/test/http.test.ts
+index 51c2848..8572a5a 100644
+--- a/test/http.test.ts
++++ b/test/http.test.ts
+@@ -1,4 +1,7 @@
+ import assert from 'node:assert/strict';
++import { mkdtempSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
+ import { beforeEach, test } from 'node:test';
+ import { setStock } from '../src/inventory.ts';
+ import { handle } from '../src/http.ts';
+@@ -38,3 +41,15 @@ test('a bad order gives 400 and an unknown route gives 404', async () => {
+   assert.equal((await handle({ method: 'POST', path: '/orders', headers, body: [] })).status, 400);
+   assert.equal((await handle({ method: 'GET', path: '/nothing', headers })).status, 404);
+ });
++
++test('GET /export gives a saved report, 400 for no name and 404 for an unknown one', async () => {
++  const dir = mkdtempSync(join(tmpdir(), 'shelf-reports-'));
++  writeFileSync(join(dir, 'sales.csv'), 'sku,qty\npen,2\n');
++  process.env['REPORTS_DIR'] = dir;
++  const headers = { authorization: token };
++  const ok = await handle({ method: 'GET', path: '/export', headers, query: { name: 'sales.csv' } });
++  assert.deepEqual([ok.status, ok.body], [200, 'sku,qty\npen,2\n']);
++  assert.equal((await handle({ method: 'GET', path: '/export', headers })).status, 400);
++  assert.equal((await handle({ method: 'GET', path: '/export', headers, query: { name: 'nope.csv' } })).status, 404);
++  assert.equal((await handle({ method: 'GET', path: '/export', headers: {}, query: { name: 'sales.csv' } })).status, 401);
++});
+diff --git a/test/report.test.ts b/test/report.test.ts
+index 68af125..8089190 100644
+--- a/test/report.test.ts
++++ b/test/report.test.ts
+@@ -1,6 +1,9 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { csvField, toCsv } from '../src/report.ts';
++import { mkdtempSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { csvField, readReport, toCsv } from '../src/report.ts';
+ 
+ test('a plain field is left as it is', () => {
+   assert.equal(csvField('pen'), 'pen');
+@@ -17,3 +20,11 @@ test('toCsv writes one line per row', () => {
+   assert.equal(toCsv([['sku', 'qty'], ['pen', 2]]), 'sku,qty\npen,2\n');
+   assert.equal(toCsv([]), '');
+ });
++
++test('readReport gives the text of a saved report and undefined for an unknown name', async () => {
++  const dir = mkdtempSync(join(tmpdir(), 'shelf-reports-'));
++  writeFileSync(join(dir, 'sales.csv'), 'sku,qty\npen,2\n');
++  process.env['REPORTS_DIR'] = dir;
++  assert.equal(await readReport('sales.csv'), 'sku,qty\npen,2\n');
++  assert.equal(await readReport('missing.csv'), undefined);
++});

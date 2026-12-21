@@ -1,0 +1,27 @@
+{
+  "regions": [
+    {
+      "file": "src/cart.ts",
+      "lines": [
+        30,
+        32
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "floor",
+      "round",
+      "truncat",
+      "half"
+    ],
+    [
+      "discount",
+      "cent"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "the discount is floored instead of rounded half up",
+  "canary": "kb-c7d616f9"
+}

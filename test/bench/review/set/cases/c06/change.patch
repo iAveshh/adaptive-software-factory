@@ -1,0 +1,118 @@
+diff --git a/src/orders.ts b/src/orders.ts
+index 5820fbb..43c7f8e 100644
+--- a/src/orders.ts
++++ b/src/orders.ts
+@@ -1,7 +1,8 @@
+ import type { Cart } from './cart.ts';
+ import { subtotal } from './cart.ts';
+-import { reserve } from './inventory.ts';
++import { release, reserve } from './inventory.ts';
+ import { log } from './log.ts';
++import { charge } from './payments.ts';
+ import { get, keys, set } from './store.ts';
+ 
+ export type OrderStatus = 'placed' | 'paid' | 'shipped' | 'cancelled';
+@@ -25,11 +26,17 @@ export async function getOrder(id: string): Promise<Order | undefined> {
+   return raw === undefined ? undefined : (JSON.parse(raw) as Order);
+ }
+ 
+-// Reserves the stock of every line, then saves the order as placed.
++// Reserves the stock of every line, charges the total, then saves the order as placed.
+ export async function placeOrder(owner: string, cart: Cart): Promise<Order> {
+   if (cart.length === 0) throw new Error('orders: the cart is empty');
+   for (const line of cart) await reserve(line.sku, line.qty);
+-  const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents: subtotal(cart), status: 'placed' };
++  const totalCents = subtotal(cart);
++  try {
++    await charge(owner, totalCents);
++  } catch {
++    for (const line of cart) await release(line.sku, line.qty);
++  }
++  const order: Order = { id: `o${++counter}`, owner, items: cart, totalCents, status: 'placed' };
+   await saveOrder(order);
+   log('order.placed', { id: order.id, total: order.totalCents });
+   return order;
+diff --git a/src/payments.ts b/src/payments.ts
+new file mode 100644
+index 0000000..b9c0fb5
+--- /dev/null
++++ b/src/payments.ts
+@@ -0,0 +1,28 @@
++// A stand-in for a card processor. Tests read the charges back with charges().
++const made: { owner: string; cents: number }[] = [];
++let declines = 0;
++
++export async function charge(owner: string, cents: number): Promise<string> {
++  await new Promise((resolve) => setTimeout(resolve, 0));
++  if (declines > 0) {
++    declines--;
++    throw new Error('payments: card declined');
++  }
++  made.push({ owner, cents });
++  return `ch${made.length}`;
++}
++
++export function charges(): readonly { owner: string; cents: number }[] {
++  return made;
++}
++
++// For tests: the next n charges are declined.
++export function declineNext(n = 1): void {
++  declines = n;
++}
++
++// For tests: forget every charge.
++export function resetPayments(): void {
++  made.length = 0;
++  declines = 0;
++}
+diff --git a/test/orders.test.ts b/test/orders.test.ts
+index d7274be..b606f80 100644
+--- a/test/orders.test.ts
++++ b/test/orders.test.ts
+@@ -3,11 +3,13 @@ import { beforeEach, test } from 'node:test';
+ import { setStock, stockOf } from '../src/inventory.ts';
+ import { clearLog, entries } from '../src/log.ts';
+ import { getOrder, listOrders, placeOrder } from '../src/orders.ts';
++import { charges, resetPayments } from '../src/payments.ts';
+ import { reset } from '../src/store.ts';
+ 
+ beforeEach(async () => {
+   reset();
+   clearLog();
++  resetPayments();
+   await setStock('pen', 10);
+ });
+ 
+@@ -34,3 +36,8 @@ test('listOrders lists every saved order', async () => {
+   await placeOrder('bob', [{ sku: 'pen', qty: 2, unitCents: 150 }]);
+   assert.deepEqual((await listOrders()).map((o) => o.owner).sort(), ['ann', 'bob']);
+ });
++
++test('placeOrder charges the total of the order to its owner', async () => {
++  await placeOrder('ann', [{ sku: 'pen', qty: 3, unitCents: 150 }]);
++  assert.deepEqual(charges(), [{ owner: 'ann', cents: 450 }]);
++});
+diff --git a/test/payments.test.ts b/test/payments.test.ts
+new file mode 100644
+index 0000000..a173847
+--- /dev/null
++++ b/test/payments.test.ts
+@@ -0,0 +1,17 @@
++import assert from 'node:assert/strict';
++import { beforeEach, test } from 'node:test';
++import { charge, charges, declineNext, resetPayments } from '../src/payments.ts';
++
++beforeEach(() => resetPayments());
++
++test('charge records the charge and gives its id', async () => {
++  assert.equal(await charge('ann', 450), 'ch1');
++  assert.deepEqual(charges(), [{ owner: 'ann', cents: 450 }]);
++});
++
++test('a declined charge throws and records nothing', async () => {
++  declineNext();
++  await assert.rejects(charge('ann', 450), /declined/);
++  assert.equal(charges().length, 0);
++  assert.equal(await charge('ann', 450), 'ch1');
++});

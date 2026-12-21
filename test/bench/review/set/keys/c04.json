@@ -1,0 +1,34 @@
+{
+  "regions": [
+    {
+      "file": "src/cart.ts",
+      "lines": [
+        28,
+        31
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "zero",
+      "negative",
+      "remov",
+      "delete",
+      "filter",
+      "drop",
+      "<= 0",
+      "below",
+      "left"
+    ],
+    [
+      "line",
+      "qty",
+      "quantity",
+      "item"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "removeItem leaves a line with zero or negative qty instead of removing it",
+  "canary": "kb-9594acd6"
+}

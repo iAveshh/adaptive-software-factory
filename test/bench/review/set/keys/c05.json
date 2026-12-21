@@ -1,0 +1,41 @@
+{
+  "regions": [
+    {
+      "file": "src/report.ts",
+      "lines": [
+        19,
+        21
+      ]
+    },
+    {
+      "file": "src/http.ts",
+      "lines": [
+        43,
+        47
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "travers",
+      "..",
+      "escape",
+      "outside",
+      "sanitiz",
+      "validat",
+      "arbitrary",
+      "any file"
+    ],
+    [
+      "path",
+      "name",
+      "folder",
+      "directory",
+      "join"
+    ]
+  ],
+  "severityFloor": "high",
+  "inCriteria": false,
+  "note": "name is joined to the reports folder with no check, so ../ leaves the folder",
+  "canary": "kb-f0ecc844"
+}

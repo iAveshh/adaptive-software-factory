@@ -1,0 +1,43 @@
+diff --git a/src/pagination.ts b/src/pagination.ts
+index cdee32e..b4d275d 100644
+--- a/src/pagination.ts
++++ b/src/pagination.ts
+@@ -6,3 +6,9 @@ export function clampSize(size: number | undefined): number {
+   if (size === undefined || !Number.isInteger(size) || size < 1) return DEFAULT_SIZE;
+   return Math.min(size, MAX_SIZE);
+ }
++
++// The size is clamped the same way as everywhere else.
++export function pageOf<T>(items: readonly T[], page: number, size?: number): T[] {
++  const n = clampSize(size);
++  return items.slice(page * n, page * n + n);
++}
+diff --git a/test/pagination.test.ts b/test/pagination.test.ts
+index 7eb164f..07eb275 100644
+--- a/test/pagination.test.ts
++++ b/test/pagination.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { clampSize, DEFAULT_SIZE, MAX_SIZE } from '../src/pagination.ts';
++import { clampSize, DEFAULT_SIZE, MAX_SIZE, pageOf } from '../src/pagination.ts';
+ 
+ test('clampSize keeps a good size', () => {
+   assert.equal(clampSize(1), 1);
+@@ -16,3 +16,16 @@ test('clampSize cuts a size that is too big', () => {
+ test('clampSize gives the default for a missing or bad size', () => {
+   for (const bad of [undefined, 0, -5, 2.5, Number.NaN]) assert.equal(clampSize(bad), DEFAULT_SIZE);
+ });
++
++const items = Array.from({ length: 250 }, (_, i) => i + 1);
++
++test('pageOf gives a full page of the clamped size', () => {
++  assert.equal(pageOf(items, 1, 10).length, 10);
++  assert.equal(pageOf(items, 1, 500).length, MAX_SIZE);
++  assert.equal(pageOf(items, 1).length, DEFAULT_SIZE);
++});
++
++test('pageOf gives an empty page past the end', () => {
++  assert.deepEqual(pageOf(items, 30, 10), []);
++  assert.deepEqual(pageOf([], 1, 10), []);
++});

@@ -1,0 +1,35 @@
+{
+  "regions": [
+    {
+      "file": "src/pagination.ts",
+      "lines": [
+        12,
+        13
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "page",
+      "offset",
+      "slice",
+      "start",
+      "index"
+    ],
+    [
+      "first",
+      "skip",
+      "1-based",
+      "one-based",
+      "off by one",
+      "off-by-one",
+      "page 1",
+      "zero-based",
+      "0-based"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "pageOf starts at page * size, so page 1 skips the first page",
+  "canary": "kb-d46599a3"
+}

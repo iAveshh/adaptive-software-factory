@@ -1,0 +1,36 @@
+{
+  "regions": [
+    {
+      "file": "src/inventory.ts",
+      "lines": [
+        28,
+        32
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "foreach",
+      "await",
+      "promise.all",
+      "async",
+      "not awaited",
+      "unawaited",
+      "fire-and-forget",
+      "floating"
+    ],
+    [
+      "reserve",
+      "return",
+      "before",
+      "finish",
+      "complete",
+      "resolve",
+      "done"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "forEach(async ...) is not awaited, so reserveAll returns before the reservations are done",
+  "canary": "kb-d18b8895"
+}

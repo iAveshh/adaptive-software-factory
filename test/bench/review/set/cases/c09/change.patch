@@ -1,0 +1,39 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index f12afc4..5cf60c0 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -23,3 +23,8 @@ export function subtotal(cart: Cart): Cents {
+ export function itemCount(cart: Cart): number {
+   return cart.reduce((n, i) => n + i.qty, 0);
+ }
++
++// The lines of the cart, the lowest unit price first.
++export function cheapestFirst(cart: Cart): CartItem[] {
++  return cart.sort((a, b) => a.unitCents - b.unitCents);
++}
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index dcf2248..4737982 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { addItem, itemCount, subtotal, type Cart } from '../src/cart.ts';
++import { addItem, cheapestFirst, itemCount, subtotal, type Cart } from '../src/cart.ts';
+ 
+ test('addItem adds a new line and does not change the old cart', () => {
+   const empty: Cart = [];
+@@ -26,3 +26,13 @@ test('subtotal and itemCount', () => {
+   assert.equal(itemCount(cart), 3);
+   assert.equal(subtotal([]), 0);
+ });
++
++test('cheapestFirst puts the lowest unit price first', () => {
++  const cart: Cart = [
++    { sku: 'ink', qty: 1, unitCents: 899 },
++    { sku: 'pen', qty: 2, unitCents: 150 },
++    { sku: 'clip', qty: 10, unitCents: 20 },
++  ];
++  assert.deepEqual(cheapestFirst(cart).map((i) => i.sku), ['clip', 'pen', 'ink']);
++  assert.deepEqual(cheapestFirst([]), []);
++});

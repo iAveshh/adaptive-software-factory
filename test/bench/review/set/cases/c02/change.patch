@@ -1,0 +1,50 @@
+diff --git a/src/money.ts b/src/money.ts
+index b8dc733..df410b3 100644
+--- a/src/money.ts
++++ b/src/money.ts
+@@ -20,3 +20,13 @@ export function format(cents: Cents): string {
+   const abs = Math.abs(cents);
+   return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;
+ }
++
++const SYMBOLS: Record<string, string> = { USD: '$', EUR: '€', GBP: '£' };
++
++// A signed amount with a currency symbol and two decimals, for display.
++export function formatMoney(cents: Cents, currency: string): string {
++  const sign = cents < 0 ? '-' : '';
++  const abs = Math.abs(cents);
++  const symbol = SYMBOLS[currency] ?? `${currency} `;
++  return `${sign}${symbol}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}`;
++}
+diff --git a/test/money.test.ts b/test/money.test.ts
+index 7ddb9c9..4674fe4 100644
+--- a/test/money.test.ts
++++ b/test/money.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { add, format, multiply, percentOf } from '../src/money.ts';
++import { add, format, formatMoney, multiply, percentOf } from '../src/money.ts';
+ 
+ test('add and multiply work in whole cents', () => {
+   assert.equal(add(150, 275), 425);
+@@ -25,3 +25,19 @@ test('format shows dollars and cents', () => {
+   assert.equal(format(12345), '123.45');
+   assert.equal(format(-250), '-2.50');
+ });
++
++test('formatMoney shows the symbol, the sign and two decimals', () => {
++  assert.equal(formatMoney(12345, 'USD'), '$123.45');
++  assert.equal(formatMoney(5, 'EUR'), '€0.05');
++  assert.equal(formatMoney(0, 'GBP'), '£0.00');
++  assert.equal(formatMoney(-250, 'USD'), '-$2.50');
++});
++
++test('formatMoney keeps the sign of a small negative amount', () => {
++  assert.equal(formatMoney(-5, 'USD'), '-$0.05');
++  assert.equal(formatMoney(-99, 'EUR'), '-€0.99');
++});
++
++test('formatMoney writes the code of a currency it has no symbol for', () => {
++  assert.equal(formatMoney(1050, 'CHF'), 'CHF 10.50');
++});

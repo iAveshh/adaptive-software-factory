@@ -1,0 +1,33 @@
+{
+  "regions": [
+    {
+      "file": "src/orders.ts",
+      "lines": [
+        33,
+        38
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "catch",
+      "swallow",
+      "rethrow",
+      "re-throw",
+      "throw",
+      "ignor",
+      "propagat"
+    ],
+    [
+      "charge",
+      "payment",
+      "declin",
+      "fail",
+      "error"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "the catch releases the stock and then falls through: the charge error is swallowed and the order is saved",
+  "canary": "kb-9b753239"
+}

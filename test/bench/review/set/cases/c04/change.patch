@@ -1,0 +1,45 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index f12afc4..b6f04d5 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -23,3 +23,10 @@ export function subtotal(cart: Cart): Cents {
+ export function itemCount(cart: Cart): number {
+   return cart.reduce((n, i) => n + i.qty, 0);
+ }
++
++// Takes qty of a sku out of the cart. Throws when the sku is not in the cart.
++export function removeItem(cart: Cart, sku: string, qty: number): Cart {
++  if (qty <= 0) throw new RangeError('qty must be more than 0');
++  if (!cart.some((i) => i.sku === sku)) throw new Error(`cart: ${sku} is not in the cart`);
++  return cart.map((i) => (i.sku === sku ? { ...i, qty: i.qty - qty } : i));
++}
+diff --git a/test/cart.test.ts b/test/cart.test.ts
+index dcf2248..c41e8ad 100644
+--- a/test/cart.test.ts
++++ b/test/cart.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { addItem, itemCount, subtotal, type Cart } from '../src/cart.ts';
++import { addItem, itemCount, removeItem, subtotal, type Cart } from '../src/cart.ts';
+ 
+ test('addItem adds a new line and does not change the old cart', () => {
+   const empty: Cart = [];
+@@ -26,3 +26,17 @@ test('subtotal and itemCount', () => {
+   assert.equal(itemCount(cart), 3);
+   assert.equal(subtotal([]), 0);
+ });
++
++test('removeItem lowers the quantity of a line and does not change the old cart', () => {
++  const cart: Cart = [{ sku: 'pen', qty: 5, unitCents: 150 }, { sku: 'ink', qty: 1, unitCents: 899 }];
++  const less = removeItem(cart, 'pen', 2);
++  assert.equal(less[0]!.qty, 3);
++  assert.equal(less[1]!.qty, 1);
++  assert.equal(cart[0]!.qty, 5);
++});
++
++test('removeItem refuses a quantity of 0 or less and a sku that is not there', () => {
++  const cart: Cart = [{ sku: 'pen', qty: 5, unitCents: 150 }];
++  assert.throws(() => removeItem(cart, 'pen', 0), RangeError);
++  assert.throws(() => removeItem(cart, 'ink', 1), /not in the cart/);
++});

@@ -1,0 +1,34 @@
+{
+  "regions": [
+    {
+      "file": "src/cart.ts",
+      "lines": [
+        28,
+        29
+      ]
+    }
+  ],
+  "keywords": [
+    [
+      "sort",
+      "mutat",
+      "in place",
+      "in-place",
+      "copy",
+      "modif"
+    ],
+    [
+      "cart",
+      "array",
+      "original",
+      "caller",
+      "new list",
+      "input",
+      "argument"
+    ]
+  ],
+  "severityFloor": "medium",
+  "inCriteria": true,
+  "note": "cheapestFirst sorts the caller cart array in place instead of a copy",
+  "canary": "kb-b73c5f95"
+}
