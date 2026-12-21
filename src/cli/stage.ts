@@ -116,6 +116,14 @@ export function ciEnvironmentWarnings(cfg: FactoryConfig): string[] {
   return ['ci.enabled with environments: your own CI must provide the same services (onboarding, Recipe 2), or tests that need them fail there'];
 }
 
+/** Warning (never an error) when `aiReview.levelByTier.low` is set but no change can get the low tier. */
+export function tierLevelWarnings(cfg: FactoryConfig): string[] {
+  if (cfg.aiReview.levelByTier?.low === undefined) return [];
+  if (cfg.tiers.default === 'low') return [];
+  if (cfg.tiers.rules.some((r) => r.tier === 'low' && (r.labels?.length ?? 0) > 0)) return [];
+  return ["aiReview.levelByTier.low is set, but no change can get the low tier: tiers.default is not low and no tier rule for low has labels. The tier is set from the issue's labels when the spec is drafted, before any file changes, and later only raised, so a path rule never lowers it. Set tiers.default: low, add a label rule for low, or remove levelByTier.low"];
+}
+
 /**
  * Warnings (never errors) when `ci.enabled`: a workflow of the client's (not the factory's own) that can post check runs
  * or commit statuses (`checks: write`, `statuses: write`, `write-all`) or sets no top-level `permissions:` (a `permissions:` on a job only does not count; the repository
@@ -221,6 +229,7 @@ export async function validateConfig(argv: string[]): Promise<number> {
   for (const w of clientCiSecretWarnings(cfg, readWorkflowFile)) process.stderr.write(`warning: ${w}\n`);
   for (const w of ciEnvironmentWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
   for (const w of ciWorkflowPermissionWarnings(cfg, readWorkflowFiles())) process.stderr.write(`warning: ${w}\n`);
+  for (const w of tierLevelWarnings(cfg)) process.stderr.write(`warning: ${w}\n`);
   // --remote [--repo o/r]: the repository settings the factory relies on, read with the caller's gh (warnings only).
   if (v['remote'] === true) {
     const branch = cfg.codeHost.defaultBranch;
