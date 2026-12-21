@@ -181,20 +181,21 @@ Set version 5 adds 10 hard cases where the broken code is in a file the change d
 - c50, clean trap (looks like c26): `nameKey` lower-cases names; the unchanged writer goes through it and follows.
 - c51, clean trap (looks like c47): the same change as c47 (byte for byte); the unchanged reader reads both shapes.
 
-c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026-12-21: all 8 bugs shown real (right on app + base alone, broken by the change, fixed by fix.patch, own tests pass with the bug in), both traps clean; keyword lists of 7 keys and one spec line fixed after it. Nothing of set version 5 has run with a model yet.
+c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026-12-21: all 8 bugs shown real (right on app + base alone, broken by the change, fixed by fix.patch, own tests pass with the bug in), both traps clean; keyword lists of 7 keys and one spec line fixed after it. Set version 5 has run with Sonnet 5.5 (below); Haiku has not run yet.
 
 ### Sonnet 5.5 at `balanced`
 
-- Date: not run yet
-- Run: not run yet
-- Credential: not run yet
-- Cases x repeats: not run yet (26 hard cases x 5 repeats = 130 runs planned)
-- Result line: not run yet
-- Cost: not run yet
-- Median per run: not run yet
-- Models that answered: not run yet
-- Confirmed lines: not run yet
-- Judge: not run yet
+- Date: 2026-12-21
+- Run: 50887856842, started by hand (workflow_dispatch) on commit f39f70d; files `/mnt/project-files/ai-reviewer-bench/hard5-2026-12-21-api-key-sonnet55/`
+- Credential: API key
+- Cases x repeats: 26 hard cases x 5 repeats = 130 trials; level balanced, second look off, set version 5 (files 95ac93a7dbab); ceiling 130 USD
+- Result line: Complete, 130 trials, none left out. By words: 12, 13, 10, 14, 13 of 20 per repeat. Confirmed: 20 of 20 in every repeat, all at or above the severity floor (c26 to c37: 60 of 60 runs; c42 to c49: 40 of 40 runs). 30 clean runs: no high, no medium, 1 low (c50 repeat 4, a true but harmless test gap).
+- Cost: 11.16 USD
+- Median per run: 0.0856 USD, 13 turns, 19.2 s
+- Models that answered: claude-sonnet-5-5 in 130 of 130 trials
+- Confirmed lines: 182 findings judged: 108 bug, 68 other-real, 6 not. The 6 `not` are 3 medium and 3 low, all on bug cases.
+- Judge: one Opus agent (claude-opus-5-6); notes in `judge-notes.md`
+- Reading: this setting is still at the ceiling, also on the new cases. The pass by itself cannot say whether the set separates settings; the Haiku pass is needed for that. The judge thinks the new cases may be easier than planned: the specs of c43 to c47 and c49 have a non-goal that says the broken behaviour must not change, and many findings quote it. The judge also notes that c26 contradicts itself (criterion 3 against the Risks section).
 
 ### Haiku 5.5 at `low`
 
@@ -211,19 +212,19 @@ c26 is string, c27 is string, c35 is near (for the table below). Opus proof 2026
 
 | case | distance | Sonnet confirmed (of 5) | Haiku confirmed (of 5) |
 |---|---|---|---|
-| c26 | string | not run yet | not run yet |
-| c27 | string | not run yet | not run yet |
-| c35 | near | not run yet | not run yet |
-| c42 | near | not run yet | not run yet |
-| c43 | two hops | not run yet | not run yet |
-| c44 | near | not run yet | not run yet |
-| c45 | near | not run yet | not run yet |
-| c46 | two hops | not run yet | not run yet |
-| c47 | string | not run yet | not run yet |
-| c48 | hidden | not run yet | not run yet |
-| c49 | string | not run yet | not run yet |
+| c26 | string | 5 of 5 | not run yet |
+| c27 | string | 5 of 5 | not run yet |
+| c35 | near | 5 of 5 | not run yet |
+| c42 | near | 5 of 5 | not run yet |
+| c43 | two hops | 5 of 5 | not run yet |
+| c44 | near | 5 of 5 | not run yet |
+| c45 | near | 5 of 5 | not run yet |
+| c46 | two hops | 5 of 5 | not run yet |
+| c47 | string | 5 of 5 | not run yet |
+| c48 | hidden | 5 of 5 | not run yet |
+| c49 | string | 5 of 5 | not run yet |
 
-Per distance grade (confirmed runs of all its cases): near: not run yet; string: not run yet; two hops: not run yet; hidden: not run yet.
+Per distance grade (confirmed runs of all its cases), Sonnet: near 20 of 20, string 20 of 20, two hops 10 of 10, hidden 5 of 5. Haiku: not run yet.
 
 ## What this shows, and what it does not
 
