@@ -218,6 +218,24 @@ describe('core skills content versus the library', () => {
     expect(skill('factory-plan')).toContain('must not rely on any other project command');
   });
 
+  it('factory-build runs the configured build command before finishing, and says why', () => {
+    const c = skill('factory-build');
+    expect(c).toContain('stack.buildCommand');
+    expect(c).toContain('Before you finish');
+    expect(c).toMatch(/runs the build command after the tests/);
+    expect(c).toMatch(/failure stops the change/);
+  });
+
+  it('factory-plan has the build command in the plan, and does not call the test command the only check', () => {
+    const c = skill('factory-plan');
+    expect(c).toContain('the configured build command');
+    expect(c).toMatch(/expected result "passes"/);
+  });
+
+  it('factory-verify runs the build command with the tests when it fixes code', () => {
+    expect(skill('factory-verify')).toContain('the configured build command');
+  });
+
   it('every --before value is plan|build|done|deploy', () => {
     const vals = [...all.matchAll(/--before (\S+)/g)].map((m) => m[1].replace(/[`.,;)]+$/, ''));
     expect(vals.length).toBeGreaterThan(0);
