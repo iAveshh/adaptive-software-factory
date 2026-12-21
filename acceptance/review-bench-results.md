@@ -1,6 +1,6 @@
-# Known-bug set: first real results (API key)
+# Known-bug set: first real results (API key and licence)
 
-Run on GitHub Actions on 2026-12-21, from factory PR 13, through `.github/workflows/review-bench.yml`. The set is `test/bench/review/` (25 small changes: 20 with a seeded bug, 5 clean). Only the API-key half ran. The licence half (`CLAUDE_CODE_OAUTH_TOKEN`) did not run: that secret was not set on the repository.
+Run on GitHub Actions on 2026-12-21, from factory PR 13, through `.github/workflows/review-bench.yml`. The set is `test/bench/review/` (25 small changes: 20 with a seeded bug, 5 clean). Both halves of the pilot ran (API key, then licence). The full pass ran with the API key only.
 
 Judged by one Claude Opus agent (a model run, not a person). Figures that count are the confirmed ones. The keyword figures are a pre-filter and run well below the judged figures: the reviewer often gives no `line`, or quotes diff line numbers.
 
@@ -10,6 +10,17 @@ Judged by one Claude Opus agent (a model run, not a person). Figures that count 
 - Result: Complete. Cost 0.24 USD.
 - Confirmed: 2 of 2 seeded bugs found; no high or medium finding on the clean case (c02).
 - Files (cloud session, not in the repository): `/tmp/pilot4/bench-out/summary.md` and `summary-confirmed.md`.
+
+## Pilot, licence (label `review-bench-pilot`, job `pilot-licence`)
+
+- Run 2026-12-21 on GitHub Actions, on factory PR 13. Credential: `CLAUDE_CODE_OAUTH_TOKEN` only. Model `claude-sonnet-5-5`, level `balanced`. Cases c01, c02, c05, 1 repeat.
+- Result: Complete. 10 turns per run. The cost the CLI reports is about 0.10 USD per run. A licence run is not billed per token, so this figure is the CLI's own estimate, not a charge.
+- No stray files.
+- Confirmed (Claude Opus agent, 4 findings: 2 bug, 2 other-real, 0 not): 2 of 2 seeded bugs found; no high or medium finding on the clean case (c02).
+- The clean case had 1 low finding by words ("Symbol lookup also matches inherited Object properties"). It was not judged, because lows on clean cases are not sent to the judge.
+- `ISOLATION.txt` of this run shows `kernel.yama.ptrace_scope: 2`.
+- Files (cloud session, not in the repository): `/tmp/lic/bench-out/summary.md` and `summary-confirmed.md`.
+- Plainly: with the licence the reviewer found the same 2 of 2 bugs as with the API key. This is a pilot of 3 cases, one repeat.
 
 ## Full pass (label `review-bench-full`)
 
@@ -57,7 +68,7 @@ The 48 "other-real" findings are mostly test gaps next to the code bug (a test t
 
 ## Not yet run
 
-- The licence credential (secret `CLAUDE_CODE_OAUTH_TOKEN` was not set on the repository).
+- A full pass (75 runs) with the licence. Only its pilot ran.
 - Other levels (`low`, `max`) and other models.
 - Second look on.
 
@@ -72,4 +83,4 @@ The 48 "other-real" findings are mostly test gaps next to the code bug (a test t
 
 ## Next
 
-Harder cases (multi-file, subtle, larger diffs); a pass for each level and with second look on; the licence pass. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).
+Harder cases (multi-file, subtle, larger diffs); a pass for each level and with second look on; a full pass with the licence. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).
