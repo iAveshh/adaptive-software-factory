@@ -1,0 +1,75 @@
+# Known-bug set: first real results (API key)
+
+Run on GitHub Actions on 2026-12-21, from factory PR 13, through `.github/workflows/review-bench.yml`. The set is `test/bench/review/` (25 small changes: 20 with a seeded bug, 5 clean). Only the API-key half ran. The licence half (`CLAUDE_CODE_OAUTH_TOKEN`) did not run: that secret was not set on the repository.
+
+Judged by one Claude Opus agent (a model run, not a person). Figures that count are the confirmed ones. The keyword figures are a pre-filter and run well below the judged figures: the reviewer often gives no `line`, or quotes diff line numbers.
+
+## Pilot (label `review-bench-pilot`)
+
+- Credential: API key. Model `claude-sonnet-5-5`, level `balanced`. Cases c01, c02, c05, 1 repeat.
+- Result: Complete. Cost 0.24 USD.
+- Confirmed: 2 of 2 seeded bugs found; no high or medium finding on the clean case (c02).
+- Files (cloud session, not in the repository): `/tmp/pilot4/bench-out/summary.md` and `summary-confirmed.md`.
+
+## Full pass (label `review-bench-full`)
+
+- Credential: API key. Model `claude-sonnet-5-5`, level `balanced`, second look off. Set version 3. 25 cases x 3 repeats = 75 runs.
+- Result: Complete, 75 trials, 0 runs left out. Cost 5.74 USD. Median per run: 0.075 USD, 11 turns, 17 s.
+- Files (cloud session, not in the repository): `/tmp/full1/bench-out/summary.md`, `summary-confirmed.md` and `/tmp/full1/judge-notes.md`.
+
+Judge: Claude Opus agent, 2026-12-21. 109 findings judged: 61 bug, 48 other-real, 0 not.
+
+Key lines of `summary-confirmed.md`:
+
+```
+found per repeat, confirmed: 20 of 20, 20 of 20, 20 of 20; by words: 14 of 20, 13 of 20, 14 of 20
+found at or above the severity floor per repeat, confirmed: 19 of 20, 19 of 20, 19 of 20; by words: 13 of 20, 12 of 20, 13 of 20
+confirmed found every time: 20 of 20 cases; at least once: 20
+where a criterion covers the bug, confirmed: 45 of 45 runs (by words: 32); outside every criterion: 15 of 15 runs (by words: 9)
+false alarms on 15 clean runs, confirmed: 0 high, 0 medium; clean runs with one: 0 of 15 (by words: 0 high, 0 medium; 0 runs)
+```
+
+The one case below the severity floor is c22 (found as a low). By words there was 1 low false alarm on the 15 clean runs.
+
+By class (confirmed against by words):
+
+| class | found, confirmed | found, by words |
+| --- | --- | --- |
+| off-by-one | 9 of 9 | 9 of 9 |
+| logic | 9 of 9 | 3 of 9 |
+| missing-check | 9 of 9 | 8 of 9 |
+| security | 9 of 9 | 3 of 9 |
+| error-handling | 6 of 6 | 3 of 6 |
+| async | 6 of 6 | 5 of 6 |
+| api-misuse | 6 of 6 | 4 of 6 |
+| test-gap | 6 of 6 | 6 of 6 |
+
+By words, 3 cases were never found (c05, c06, c17) and 11 of 20 were found every time; the judge confirmed all 20 in every repeat.
+
+The 48 "other-real" findings are mostly test gaps next to the code bug (a test that does not exercise the criterion). None of the 109 was judged "not". Suspected leak (wording close to the answer key; graded and counted): c01-1, c16-3, c21-1, c21-2, c21-3.
+
+## What this shows, and what it does not
+
+- On Sonnet at the balanced level, the reviewer finds every seeded bug of this set (confirmed, in all three repeats) and raises no false alarm (no high or medium) on its clean cases.
+- The set is therefore too easy to tell levels or models apart: it is at a ceiling.
+- Keyword grading runs well below the judged figure (14 of 20 against 20 of 20), so only confirmed figures count.
+- The judge was one model run, not a person. The 48 "other-real" are mostly test-gap findings next to the code bug.
+
+## Not yet run
+
+- The licence credential (secret `CLAUDE_CODE_OAUTH_TOKEN` was not set on the repository).
+- Other levels (`low`, `max`) and other models.
+- Second look on.
+
+## Faults the real runner showed (fixed on PR 13 before these figures)
+
+- The tools folder was under world-writable `/opt`.
+- Runner commands were resolved through an inherited `PATH`.
+- Claude Code temp folders counted as stray files (now `CLAUDE_CODE_TMPDIR`; `/tmp/cc-socks-<uid>` is an expected folder).
+- Cost and turns were not read from the stream-json output.
+- Three tests depended on the machine.
+- Artifact download can be blocked, so the job prints the result folder into its log.
+
+## Next
+
+Harder cases (multi-file, subtle, larger diffs); a pass for each level and with second look on; the licence pass. The builder disputing a high or medium is not built now (`docs/decisions.md`, 2026-12-21: first figures).
