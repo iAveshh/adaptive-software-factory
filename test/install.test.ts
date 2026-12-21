@@ -1064,12 +1064,58 @@ describe('installFactory: the project keeps its own CODEOWNERS', () => {
     expect(existsSync(join(d, '.github/CODEOWNERS'))).toBe(false);
   });
 
-  it('refuses a symlinked CODEOWNERS that GitHub would read', () => {
+  it.each([
+    ['a symlinked root CODEOWNERS', (d: string) => {
+      put(d, 'docs/CODEOWNERS', '* @a\n');
+      symlinkSync('docs/CODEOWNERS', join(d, 'CODEOWNERS'));
+    }, 'CODEOWNERS', 'docs/CODEOWNERS'],
+    ['a symlinked docs folder', (d: string) => {
+      put(d, 'site/CODEOWNERS', '* @a\n');
+      symlinkSync('site', join(d, 'docs'));
+    }, 'docs', 'site/CODEOWNERS'],
+  ])('%s: installs, writes no CODEOWNERS through it and says what to do', (_name, setup, link, real) => {
     const d = repo('co-link');
+    setup(d);
+    const r = installFactory({ ...base(d), owner });
+    expect(r.written).toContain('.factory/factory.mjs');
+    expect(read(d, real)).toBe('* @a\n');
+    expect(existsSync(join(d, '.github/CODEOWNERS'))).toBe(false);
+    const w = r.warnings.find((x) => x.startsWith(`${link} is a symlink`));
+    expect(w).toContain('no factory rules were added');
+    expect(w).toContain('replace the link with a regular file and re-run the install with --owner');
+    expect(w).toContain('/.factory/');
+  });
+
+  it('an earlier regular file gets the block even when a later candidate is a link', () => {
+    const d = repo('co-link-later');
+    put(d, 'CODEOWNERS', '* @a\n');
+    put(d, 'site/CODEOWNERS', '* @b\n');
+    symlinkSync('site', join(d, 'docs'));
+    const r = installFactory({ ...base(d), owner });
+    expect(read(d, 'CODEOWNERS')).toContain('# BEGIN adaptive-factory');
+    expect(read(d, 'site/CODEOWNERS')).toBe('* @b\n');
+    expect(r.warnings.join('\n')).not.toContain('is a symlink');
+  });
+
+  it.each([
+    ['.github/CODEOWNERS', (d: string) => { mkdirSync(join(d, '.github')); symlinkSync('../owners', join(d, '.github/CODEOWNERS')); }],
+    ['.github', (d: string) => { mkdirSync(join(d, 'gh')); symlinkSync('gh', join(d, '.github')); }],
+  ])('a symlinked %s is still refused', (_name, setup) => {
+    const d = repo('co-gh-link');
     writeFileSync(join(d, 'owners'), '* @a\n');
-    symlinkSync('owners', join(d, 'CODEOWNERS'));
+    setup(d);
     expect(() => installFactory({ ...base(d), owner })).toThrow(/symlink/);
     expect(read(d, 'owners')).toBe('* @a\n');
+  });
+
+  it('root and docs both hidden by a block-only .github/CODEOWNERS: only the root file gets the repair hint', () => {
+    const d = repo('co-repair2');
+    installFactory({ ...base(d), owner });
+    put(d, 'CODEOWNERS', '* @acme/all\n');
+    put(d, 'docs/CODEOWNERS', '* @acme/docs\n');
+    const r = installFactory({ ...base(d), owner });
+    expect(r.warnings.filter((w) => w.includes('not in force'))).toEqual([expect.stringContaining('rules in CODEOWNERS are')]);
+    expect(r.warnings).toContainEqual(expect.stringMatching(/^docs\/CODEOWNERS: ignored by GitHub/));
   });
 
   it('a symlink or a folder further down the list never stops the install', () => {
@@ -1151,6 +1197,84 @@ describe('installFactory: action version bumps in factory.yml', () => {
     const r = installFactory(base(d));
     expect(r.skipped).toEqual([]);
     expect(read(d, WF)).toBe(rendered);
+  });
+
+  const PINNED_BY_TAG = 'pinned by tag';
+
+  it('an old manifest from a --pins install: the same --pins puts the SHAs back', () => {
+    const d = repo('bump-old-pins');
+    installFactory({ ...base(d), pins });
+    const rendered = read(d, WF);
+    const m = manifest(d);
+    delete m.workflowActions;
+    writeFileSync(join(d, MAN), JSON.stringify(m));
+    edit(d, (t) => t.replaceAll(sha('a'), sha('e')));
+    const r = installFactory({ ...base(d), pins });
+    expect(r.skipped).toEqual([]);
+    expect(read(d, WF)).toBe(rendered);
+  });
+
+  it('a re-install without --pins keeps the pinned SHAs and says so', () => {
+    const d = repo('keep-plain');
+    installFactory({ ...base(d), pins });
+    const rendered = read(d, WF);
+    const r = installFactory(base(d));
+    expect(r.skipped).toEqual([]);
+    expect(read(d, WF)).toBe(rendered);
+    expect(r.warnings).toContainEqual(expect.stringContaining(`the pinned version of actions/checkout (${sha('a')}) was kept; --pins`));
+    expect(r.warnings.join('\n')).not.toContain(PINNED_BY_TAG);
+    expect(manifest(d).workflowActions!['actions/checkout']).toBe(sha('a'));
+  });
+
+  it('a SHA bump without --pins is kept, not turned back into a tag', () => {
+    const d = repo('keep-bump');
+    installFactory(base(d));
+    edit(d, (t) => t.replaceAll('actions/checkout@v7', `actions/checkout@${sha('d')} # v7.0.1`));
+    const r = installFactory(base(d));
+    expect(r.skipped).toEqual([]);
+    expect(read(d, WF)).toContain(`actions/checkout@${sha('d')}\n`);
+    expect(read(d, WF)).not.toContain('actions/checkout@v7');
+    expect(manifest(d).workflowActions!['actions/checkout']).toBe(sha('d'));
+    const w = r.warnings.join('\n');
+    expect(w).toContain('the pinned version of actions/checkout');
+    expect(w).toContain(`the comment on actions/checkout@${sha('d')} was dropped`);
+    expect(w).not.toContain('was replaced by');
+    const tagged = r.warnings.find((x) => x.includes(PINNED_BY_TAG));
+    expect(tagged).toContain('actions/setup-node@v7');
+    expect(tagged).not.toContain('actions/checkout');
+    expect(installFactory(base(d)).written).toEqual([]);
+  });
+
+  it('--pins wins over the SHA in the file; an action it does not cover keeps its SHA', () => {
+    const d = repo('keep-pins-win');
+    installFactory({ ...base(d), pins });
+    const r = installFactory({ ...base(d), pins: { 'actions/checkout@v7': sha('f') } });
+    expect(read(d, WF)).toContain(`actions/checkout@${sha('f')}`);
+    expect(read(d, WF)).toContain(`actions/setup-node@${sha('b')}`);
+    expect(r.warnings.join('\n')).not.toContain('pinned version of actions/checkout');
+    expect(r.warnings.join('\n')).toContain('pinned version of actions/setup-node');
+  });
+
+  it('different SHAs for one action: the normal render, with the replaced warning', () => {
+    const d = repo('keep-mixed');
+    installFactory(base(d));
+    const rendered = read(d, WF);
+    let n = 0;
+    edit(d, (t) => t.replace(/actions\/checkout@v7/g, () => `actions/checkout@${sha(n++ % 2 ? 'd' : 'e')}`));
+    const r = installFactory(base(d));
+    expect(read(d, WF)).toBe(rendered);
+    expect(r.warnings.join('\n')).toContain(`actions/checkout@${sha('d')} was replaced by actions/checkout@v7`);
+    expect(r.warnings.join('\n')).not.toContain('pinned version of');
+  });
+
+  it('a comment alone on a uses: line is dropped with a warning', () => {
+    const d = repo('bump-comment');
+    installFactory(base(d));
+    const rendered = read(d, WF);
+    edit(d, (t) => t.replace('actions/checkout@v7', 'actions/checkout@v7 # keep me'));
+    const r = installFactory(base(d));
+    expect(read(d, WF)).toBe(rendered);
+    expect(r.warnings).toContainEqual(expect.stringContaining('the comment on actions/checkout@v7 was dropped'));
   });
 
   it.each([
