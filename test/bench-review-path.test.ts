@@ -205,7 +205,17 @@ describe('the probe and the PATH folders', () => {
     try {
       const a = agentAccount(TEST_USER, 'sudo'); // `sudo -n` way: the sudo and the helpers are looked up too
       expect(liveProcesses(acct)).toBeInstanceOf(Array);
-      killAccountProcesses(acct);
+      // killAccountProcesses is `pkill -KILL -u <uid>`: on the shared test account it would also kill the probe another test file
+      // runs as that account at the same moment (the three root-only files run in parallel), so the kill goes to a throwaway one.
+      const kill = spawnSync('sh', ['-c', 'command -v useradd && command -v userdel']).status === 0 ? `benchtest-${Math.random().toString(36).slice(2, 8)}` : undefined;
+      if (kill !== undefined) {
+        expect(spawnSync('useradd', ['-m', '-s', '/usr/sbin/nologin', kill]).status).toBe(0);
+        try {
+          killAccountProcesses(agentAccount(kill));
+        } finally {
+          spawnSync('userdel', ['-r', '-f', kill]);
+        }
+      }
       const dir = tmp();
       handOver(acct, [dir]);
       takeBack(acct, [dir]);
