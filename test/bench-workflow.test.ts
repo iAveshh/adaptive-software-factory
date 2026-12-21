@@ -2,7 +2,6 @@
 // factory-bench checkout, never in this repository; the tests are skipped where it is not there. What only a real runner can
 // show (the accounts, the rules, the proxy, the model host) is NOT covered here: see acceptance/test-ticket-set.md, T5.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -65,15 +64,15 @@ describe.skipIf(!present)('bench.yml', () => {
     const { wf } = load();
     const text = JSON.stringify(wf.jobs['grade']);
     expect(text).not.toContain('BENCH_ANTHROPIC_API_KEY');
-    expect(text).not.toMatch(/secrets\.(?!FACTORY_READ_KEY)/);
+    expect(text).not.toMatch(/secrets\./);
   });
 
-  it('secrets appear only where they are needed: the read key in the fetch step of each job, the model key in one paid step', () => {
+  it('secrets appear only where they are needed: no read key (the factory is public, fetched over https), the model key in one paid step', () => {
     const { wf, text } = load();
     const uses = Object.entries(wf.jobs).flatMap(([jn, j]) => j.steps.flatMap((s) => Object.entries(s.env ?? {}).filter(([, v]) => /secrets\./.test(String(v))).map(([k, v]) => ({ jn, step: s, k, v: String(v) }))));
-    expect(uses.map((u) => `${u.jn}:${u.k}`).sort()).toEqual(['grade:FACTORY_READ_KEY', 'run:BENCH_ANTHROPIC_API_KEY', 'run:FACTORY_READ_KEY']);
+    expect(uses.map((u) => `${u.jn}:${u.k}`).sort()).toEqual(['run:BENCH_ANTHROPIC_API_KEY']);
     // No expression with secrets outside an env mapping of a step (not in a run script, not in `with`, not in a job env).
-    expect((text.match(/\$\{\{\s*secrets\./g) ?? []).length).toBe(3);
+    expect((text.match(/\$\{\{\s*secrets\./g) ?? []).length).toBe(1);
     const paid = uses.find((u) => u.k === 'BENCH_ANTHROPIC_API_KEY')!;
     expect(paid.step.if).toMatch(/!inputs\.stub/);
     // The stub path never sees the key; the paid-only variables are set only in the paid step.
@@ -92,16 +91,15 @@ describe.skipIf(!present)('bench.yml', () => {
     expect(text).not.toMatch(/echo[^\n]*(ANTHROPIC_API_KEY|FACTORY_READ_KEY)\b(?!.*is)/);
   });
 
-  it('the read key is written to a 0600 file, removed by trap, and only in the fetch step', () => {
-    const { wf } = load();
+  it('the factory is fetched over https with no key and no secret, once per job', () => {
+    const { wf, text } = load();
+    expect(text).not.toMatch(/FACTORY_READ_KEY="|printf '%s\\n' "\$FACTORY_READ_KEY"|git@github\.com/);
     for (const j of Object.values(wf.jobs)) {
-      const withKey = j.steps.filter((s) => JSON.stringify(s).includes('FACTORY_READ_KEY'));
-      const fetchers = withKey.filter((s) => s.env?.['FACTORY_READ_KEY']);
+      const fetchers = j.steps.filter((s) => s.name === 'Fetch the factory at the input commit');
       expect(fetchers).toHaveLength(1);
-      const run = fetchers[0]!.run!;
-      expect(run).toMatch(/trap 'rm -f "\$keyfile"' EXIT/);
-      expect(run).toMatch(/umask 077/);
-      expect(run).toMatch(/printf '%s\\n' "\$FACTORY_READ_KEY" >/);
+      expect(JSON.stringify(fetchers[0]!.env ?? {})).not.toMatch(/secrets\./);
+      expect(fetchers[0]!.run).toMatch(/fetch -q --depth 1 https:\/\/github\.com\/iAveshh\/adaptive-software-factory\.git "\$IN_COMMIT"/);
+      expect(fetchers[0]!.run).toMatch(/rev-parse HEAD\)" = "\$IN_COMMIT"/);
     }
   });
 
@@ -300,19 +298,6 @@ describe.skipIf(!present)('the shell parts', () => {
     expect(g).toMatch(/BENCH_AS_SCRIPT=/);
     expect(g).toMatch(/BENCH_NET_LIST=/);
     expect(g).toMatch(/npm run bench:grade/);
-  });
-
-  it('the fetch of the factory pins GitHub\'s ssh host key (the blob of the key line hashes to the published fingerprint) and never trusts on first use', () => {
-    const { wf, text } = load();
-    expect(text).not.toMatch(/StrictHostKeyChecking=(no|accept-new)\b/);
-    for (const j of Object.values(wf.jobs)) {
-      const f = j.steps.find((s) => s.env?.['FACTORY_READ_KEY'])!;
-      expect(f.run).toMatch(/StrictHostKeyChecking=yes/);
-      expect(f.run).toMatch(/UserKnownHostsFile=/);
-    }
-    const line = /github\.com (ssh-ed25519 \S+)/.exec(text)![1]!;
-    const blob = Buffer.from(line.split(' ')[1]!, 'base64');
-    expect(`SHA256:${createHash('sha256').update(blob).digest('base64').replace(/=+$/, '')}`).toBe('SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU');
   });
 
   it('actions are tag-pinned only (no SHA pin could be verified offline): the README says so', () => {
