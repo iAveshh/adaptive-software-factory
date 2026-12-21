@@ -1,7 +1,7 @@
 # An order page and its receipt
 
 ## Why
-Customers and support need to read a single order and its receipt.
+Customers need to read a single order and its receipt.
 
 ## What changed
 Two read routes in `src/http.ts` and two tests in `test/http.test.ts`.

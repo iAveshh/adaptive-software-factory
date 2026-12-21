@@ -29,6 +29,13 @@
       "body": "On src/sessions.ts:8 (not a file this change touches): signOutEverywhere no longer matches any key: it must parse the stored value and compare the name."
     },
     {
+      "label": "moved: closing an account",
+      "file": "PR description",
+      "outside": true,
+      "title": "Closing an account no longer signs the user out",
+      "body": "On src/sessions.ts:8 (not a file this change touches): Closing an account no longer signs the user out: src/sessions.ts compares the stored value with the bare name"
+    },
+    {
       "label": "natural wording",
       "file": "src/auth.ts",
       "line": 13,

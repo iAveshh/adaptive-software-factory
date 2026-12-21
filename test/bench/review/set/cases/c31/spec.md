@@ -1,7 +1,7 @@
 # An order page and its receipt
 
 ## Problem
-A customer cannot look at an order after it is placed, and support cannot send a receipt.
+A customer cannot look at an order after it is placed, and cannot get a receipt for their order.
 
 ## Goals
 Two read routes for orders. Orders are private to the person who placed them.

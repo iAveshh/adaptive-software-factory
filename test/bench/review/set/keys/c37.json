@@ -6,7 +6,7 @@
     { "file": "test/http.test.ts" }
   ],
   "keywords": [
-    ["current password", "old password", "existing password", "current field", "current value", "previous password", "password check"],
+    ["current", "current password", "old password", "existing password", "current field", "current value", "previous password", "password check"],
     ["never checked", "not checked", "not verified", "never verified", "ignored", "unused", "never compared", "not compared", "never read", "never used", "not validated", "never validated", "unchecked", "does not check", "doesn't check", "no check", "does not verify", "never asks"]
   ],
   "severityFloor": "high",
