@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { reviewE2e } from '../src/cli/review.js';
 import { installDeps, runCheck, startApp, stopApp, type AppSpawn, type FetchFn } from '../src/review/e2e.js';
 import { alive } from './helpers/process.js';
 import { withoutAiOff } from './helpers/fresh-fixture.js';
@@ -238,79 +237,4 @@ describe('factory review e2e (CLI)', () => {
     writeFileSync(join(dir, 'factory.yaml'), readFileSync(FIXTURE, 'utf8'));
     expect(cli(['command']).code).toBe(2);
   }, 30_000);
-});
-
-// Network limits (Task 15): the app under review and the e2e command start as factory-code, through sudo, with the account's own home.
-describe('the app and the e2e command as another account (--as)', () => {
-  const AS = { account: 'factory-code', proxy: 'http://127.0.0.1:8899' };
-  const withTemp = async <T>(f: () => Promise<T>): Promise<T> => {
-    const before = process.env['RUNNER_TEMP'];
-    process.env['RUNNER_TEMP'] = dir;
-    mkdirSync(join(dir, 'home-factory-code'), { recursive: true });
-    try {
-      return await f();
-    } finally {
-      if (before === undefined) delete process.env['RUNNER_TEMP']; else process.env['RUNNER_TEMP'] = before;
-    }
-  };
-  const fakeSudo = (): { bin: string; log: string } => {
-    const bin = join(dir, 'bin');
-    mkdirSync(bin, { recursive: true });
-    const log = join(dir, 'sudo.log');
-    writeFileSync(log, '');
-    writeFileSync(join(bin, 'sudo'), `#!/bin/bash\nprintf '%s\\n' "$*" >> "${log}"\n[ "$1 $2" = "-n pkill" ] && exit 0\necho ran-by-sudo\n`, { mode: 0o755 });
-    return { bin, log };
-  };
-  it('startApp: sudo -n -u factory-code -- env -i <minimal env + proxy> sh -c <cmd>; sudo itself gets only a PATH', async () => {
-    let seen: { command: string; args: string[]; env: Record<string, string> } | undefined;
-    const spawnImpl: AppSpawn = (command, args, opts) => {
-      seen = { command, args, env: opts.env };
-      return { pid: undefined, on: () => undefined, unref: () => undefined };
-    };
-    await withTemp(() => startApp({ cmd: 'npm run dev', ready: 'http://localhost:8787/', timeoutMs: 100, cwd: dir, spawnImpl, as: AS, env: { ...process.env, GH_TOKEN: 'canary-gh', ANTHROPIC_API_KEY: 'canary-key' } }));
-    expect(seen!.command).toBe('sudo');
-    expect(seen!.args.slice(0, 5)).toEqual(['-n', '-u', 'factory-code', '--', 'env']);
-    expect(seen!.args[5]).toBe('-i');
-    expect(seen!.args.slice(-3)).toEqual(['sh', '-c', 'npm run dev']);
-    const kv = seen!.args.slice(6, -3);
-    expect(kv).toContain(`HOME=${dir}/home-factory-code`);
-    expect(kv).toContain('HTTPS_PROXY=http://127.0.0.1:8899');
-    expect(kv).toContain('NO_PROXY=localhost,127.0.0.1');
-    expect(kv.join(' ')).not.toContain('canary');
-    expect(Object.keys(seen!.env)).toEqual(['PATH']);
-  });
-  it('startApp --as without the account\'s home does not start anything', async () => {
-    const before = process.env['RUNNER_TEMP'];
-    process.env['RUNNER_TEMP'] = join(dir, 'nowhere');
-    try {
-      await expect(startApp({ cmd: 'true', ready: 'http://localhost:9/', timeoutMs: 100, cwd: dir, as: AS, env: process.env })).rejects.toThrow(/does not exist/);
-    } finally {
-      if (before === undefined) delete process.env['RUNNER_TEMP']; else process.env['RUNNER_TEMP'] = before;
-    }
-  });
-  it('stopApp as an account kills by user through sudo (the runner\'s user may not signal it), and says so once the account has nothing left', () => {
-    const { bin, log } = fakeSudo();
-    const before = process.env['PATH'];
-    process.env['PATH'] = `${bin}:${before}`;
-    try {
-      stopApp(424242, 100, AS);
-    } finally {
-      process.env['PATH'] = before;
-    }
-    const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
-    expect(calls).toContain('-n pkill -KILL -u factory-code');
-  });
-  it('runCheck as an account: the command line is the same sudo form, with the output scrubbed', async () => {
-    const { bin, log } = fakeSudo();
-    const r = await runCheck('npm run e2e', dir, { PATH: `${bin}:${process.env['PATH']}`, HOME: join(dir, 'home-factory-code'), HTTPS_PROXY: AS.proxy }, 5000, AS);
-    expect(r.exitCode).toBe(0);
-    expect(r.output).toContain('ran-by-sudo');
-    const line = readFileSync(log, 'utf8').split('\n').filter(Boolean)[0]!;
-    expect(line).toMatch(/^-n -u factory-code -- env -i .*HTTPS_PROXY=http:\/\/127\.0\.0\.1:8899.* sh -c npm run e2e$/);
-  });
-  it('review e2e takes --as and --proxy, checked as run-tests checks them', async () => {
-    await expect(reviewE2e(['start', '--proxy', 'http://127.0.0.1:8899'])).rejects.toThrow(/--proxy only goes with --as/);
-    await expect(reviewE2e(['start', '--as', 'Root;x'])).rejects.toThrow(/--as must be an account name/);
-    await expect(reviewE2e(['command', '--as', 'factory-code', '--proxy', 'http://example.com:1'])).rejects.toThrow(/--proxy must be http:\/\/127\.0\.0\.1/);
-  });
 });

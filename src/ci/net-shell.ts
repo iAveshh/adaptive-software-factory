@@ -242,8 +242,8 @@ net_agent_names() {
 net_agent_begin() {
   AGENT_CMD=()
   net_active || return 0
-  # The reviewer's run (stage ai-review) is not the builder's: it keeps its own command; its app is limited (net_review_begin).
-  if [ "\${1:-}" = ai-review ]; then net_review_begin; return; fi
+  # The reviewer's run (stage ai-review) is not the builder's: it keeps its own command.
+  [ "\${1:-}" != ai-review ] || return 0
   local ah="$RUNNER_TEMP/home-factory-agent" names px="http://127.0.0.1:$NET_AGENT_PORT"
   names="$(net_agent_names)" || names=""
   if ! { net_agent_phase && net_give factory-agent && net_check factory-agent && net_mark agent-proxy \\
@@ -258,37 +258,8 @@ net_agent_begin() {
 net_agent_end() {
   AGENT_CMD=()
   net_active || return 0
-  if [ "\${1:-}" = ai-review ]; then net_review_end; return; fi
+  [ "\${1:-}" != ai-review ] || return 0
   net_take || { echo "::error::could not take the work tree back from the agent's account"; return 1; }
-}
-# net_review_begin (net_agent_begin ai-review calls it): before the app under AI review and the e2e command (PR code): an empty list, so no call leaves but loopback
-# (the app's own port is loopback, open for the account), the tree to factory-code, the self-check as that account. The
-# folder factory-work goes back to the runner's user at once: the reviewer writes its notes there, and the app's log is a
-# handle opened before it starts. REVIEW_AS: the words for review e2e start and command. Any failure gives the tree back, says
-# so and returns 1 before the app is started.
-net_review_begin() {
-  REVIEW_AS=()
-  REVIEW_GIT=()
-  net_active || return 0
-  # Only where the app of an AI review is started (the function review_e2e is rendered then).
-  declare -F review_e2e > /dev/null || return 0
-  if ! { net_phase review && net_give factory-code && net_check factory-code && net_mark proxy \\
-    && { [ -L factory-work ] || [ ! -d factory-work ] || sudo -n chown -R -h -- "$(id -un):" "$WORKTREE/factory-work"; }; }; then
-    net_take || true
-    comment "${NET_STOP_COMMENT}"
-    return 1
-  fi
-  REVIEW_AS=(--as factory-code --proxy "http://127.0.0.1:$NET_PORT")
-  # The tree is another account's while the reviewer runs: its git (a read) must not refuse it as unsafe. For its own command only.
-  REVIEW_GIT=(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory "GIT_CONFIG_VALUE_0=*")
-}
-# net_review_end (net_agent_end ai-review calls it): after the reviewer: the app's account is killed (the app, and anything it started) and the tree is the
-# runner's user's again. 1 when that failed.
-net_review_end() {
-  REVIEW_AS=()
-  REVIEW_GIT=()
-  net_active || return 0
-  net_take || { echo "::error::could not take the work tree back from the app's account"; return 1; }
 }
 # One family's rules, matched by the sending account. factory-code: loopback open (the trial's tests start servers of their
 # own, N8) except the two resolver addresses; everything else logged (FXNET) and, in enforce mode, refused. factory-agent

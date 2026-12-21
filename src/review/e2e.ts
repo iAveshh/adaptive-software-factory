@@ -1,7 +1,7 @@
 import { spawn as nodeSpawn, spawnSync } from 'node:child_process';
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { homeFor, minimalEnv, proxyEnv, type RunAs } from '../cli/run-tests.js';
+import { minimalEnv } from '../cli/run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
 import { clean, oneLine, PR_DESCRIPTION, type Finding } from './findings.js';
@@ -26,20 +26,6 @@ export interface SpawnedApp {
   unref(): void;
 }
 export type AppSpawn = (command: string, args: string[], opts: { cwd: string; env: Record<string, string>; detached: true; stdio: ['ignore', number, number] }) => SpawnedApp;
-
-/**
- * Network limits: the command as another account (`sudo -n -u <account> -- env -i <environment> sh -c <cmd>`, as run-tests
- * does it). The environment is on a command line other accounts can read, so it holds no secret; sudo itself gets a PATH only.
- */
-function asSpawn(as: RunAs, env: Record<string, string | undefined>, cmd: string): { command: string; args: string[]; env: Record<string, string> } {
-  const kv = Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined).map(([k, v]) => `${k}=${v}`);
-  return { command: 'sudo', args: ['-n', '-u', as.account, '--', 'env', '-i', ...kv, 'sh', '-c', cmd], env: { PATH: env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin' } };
-}
-
-/** The runner's user may not signal another account's processes: they are killed by user, through sudo. */
-function killAccount(as: RunAs, signal: 'TERM' | 'KILL'): void {
-  spawnSync('sudo', ['-n', 'pkill', `-${signal}`, '-u', as.account], { stdio: 'ignore', timeout: 10_000 });
-}
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -120,7 +106,7 @@ function notReady(ready: string, timeoutMs: number, tail: string, secrets: strin
  */
 export async function startApp(o: {
   cmd: string; ready: string; timeoutMs: number; cwd: string; env: NodeJS.ProcessEnv;
-  fetchImpl?: FetchFn; spawnImpl?: AppSpawn; logPath?: string; pollMs?: number; as?: RunAs;
+  fetchImpl?: FetchFn; spawnImpl?: AppSpawn; logPath?: string; pollMs?: number;
 }): Promise<{ ok: true; pid: number } | { ok: false; finding: Finding; portInUse?: true }> {
   assertLocalReady(o.ready);
   const secrets = secretValuesFrom(o.env);
@@ -133,18 +119,16 @@ export async function startApp(o: {
     /* nothing answers: the port is free */
   }
   const logPath = o.logPath ?? join(o.cwd, APP_LOG);
-  // With --as the account's own home (made by the limit's set-up), the proxy variables of the limit, and sudo in front.
-  const home = o.as === undefined ? join(o.cwd, E2E_DIR, 'home') : homeFor(o.as, 'factory-app-').home;
-  if (o.as === undefined) mkdirSync(home, { recursive: true });
+  const home = join(o.cwd, E2E_DIR, 'home');
+  mkdirSync(home, { recursive: true });
   mkdirSync(join(logPath, '..'), { recursive: true });
-  const env = { ...minimalEnv(home, o.env), ...(o.as?.proxy === undefined ? {} : proxyEnv(o.as.proxy)) };
+  const env = minimalEnv(home, o.env);
   const fd = openSync(logPath, 'w');
   let child: SpawnedApp;
   let exited = false;
   let spawnError: string | undefined;
   try {
-    const w = o.as === undefined ? { command: 'sh', args: ['-c', o.cmd], env } : asSpawn(o.as, env, o.cmd);
-    child = (o.spawnImpl ?? (nodeSpawn as unknown as AppSpawn))(w.command, w.args, { cwd: o.cwd, env: w.env, detached: true, stdio: ['ignore', fd, fd] });
+    child = (o.spawnImpl ?? (nodeSpawn as unknown as AppSpawn))('sh', ['-c', o.cmd], { cwd: o.cwd, env, detached: true, stdio: ['ignore', fd, fd] });
     child.on('exit', () => { exited = true; });
     child.on('error', (e) => { exited = true; spawnError = e.message; });
   } finally {
@@ -174,7 +158,7 @@ export async function startApp(o: {
     }
     await sleep(pollMs);
   }
-  if (pid !== undefined) stopApp(pid, 500, o.as);
+  if (pid !== undefined) stopApp(pid, 500);
   return { ok: false, finding: notReady(o.ready, o.timeoutMs, logTail(logPath, secrets), secrets, why) };
 }
 
@@ -197,17 +181,8 @@ function sessionAlive(sid: number): boolean {
  * and to every process of its session (the app is a session leader: a child that moved to another process group is
  * still in the session).
  */
-export function stopApp(pid: number, graceMs = 5000, as?: RunAs): void {
+export function stopApp(pid: number, graceMs = 5000): void {
   if (!Number.isInteger(pid) || pid <= 1) return;
-  if (as !== undefined) {
-    // The app's processes are the account's only (it runs nothing else): by user, TERM, a short wait, then KILL.
-    killAccount(as, 'TERM');
-    const until = Date.now() + graceMs;
-    const wait = new Int32Array(new SharedArrayBuffer(4));
-    while (spawnSync('pgrep', ['-u', as.account], { stdio: 'ignore' }).status === 0 && Date.now() < until) Atomics.wait(wait, 0, 0, 50);
-    killAccount(as, 'KILL');
-    return;
-  }
   try {
     process.kill(-pid, 'SIGTERM');
   } catch {
@@ -228,7 +203,7 @@ export function stopApp(pid: number, graceMs = 5000, as?: RunAs): void {
 }
 
 /** Runs one check command (sh -c) in its own process group with `env` as given; the output is scrubbed and capped. */
-export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeoutMs = CHECK_TIMEOUT_MS, as?: RunAs): Promise<{ exitCode: number; output: string }> {
+export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeoutMs = CHECK_TIMEOUT_MS): Promise<{ exitCode: number; output: string }> {
   const secrets = secretValuesFrom(env);
   return new Promise((resolve) => {
     let out = '';
@@ -242,9 +217,7 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
       if (text.length > OUTPUT_CAP) text = '[output truncated]\n' + text.slice(-OUTPUT_CAP);
       resolve({ exitCode, output: text });
     };
-    // By user only on a timeout: the app the reviewer uses runs as the same account and must outlive a finished command.
-    const kill = (child: { pid?: number }, byUser = false): void => {
-      if (as !== undefined && byUser) killAccount(as, 'KILL');
+    const kill = (child: { pid?: number }): void => {
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL');
       } catch {
@@ -253,8 +226,7 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
     };
     let child;
     try {
-      const w = as === undefined ? { command: 'sh', args: ['-c', cmd], env: env as Record<string, string> } : asSpawn(as, env, cmd);
-      child = nodeSpawn(w.command, w.args, { cwd, env: w.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = nodeSpawn('sh', ['-c', cmd], { cwd, env: env as Record<string, string>, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
       finish(-1, `spawn failed: ${(e as Error).message}`);
       return;
@@ -272,7 +244,7 @@ export function runCheck(cmd: string, cwd: string, env: NodeJS.ProcessEnv, timeo
       finish(code ?? -1);
     });
     timer = setTimeout(() => {
-      kill(child, true);
+      kill(child);
       finish(-1, '\ntimed out');
     }, timeoutMs);
   });

@@ -9,7 +9,7 @@ import { ciReviewerHarness, modelId, type FactoryConfig } from '../config/schema
 import { countsText, integrityCounts, parseCounts, testIntegrity } from '../evidence/test-integrity.js';
 import { readPatch } from './pr-body.js';
 import { appendReviewLog, applyNoE2eFinding, APP_LOG, blockedMarker, logEntries, APP_PID, assertLocalReady, COMMAND_OUT, E2E_DIR, runCheck, startApp, START_FINDINGS, stopApp } from '../review/e2e.js';
-import { childEnv, homeFor, minimalEnv, runAsFrom } from './run-tests.js';
+import { minimalEnv } from './run-tests.js';
 import { scrubSecrets } from '../evidence/scrub.js';
 import { writeEvidence } from '../evidence/folder.js';
 import { secretValuesFrom } from '../evidence/secrets.js';
@@ -812,10 +812,9 @@ function e2eConfig(): NonNullable<ReturnType<typeof config>['aiReview']['e2e']> 
  *   factory-work/e2e/command.txt; a failing command is data, not an error (exit 0).
  */
 export async function reviewE2e(argv: string[]): Promise<number> {
-  const { values, positionals } = parseAppArgs(argv, { as: { type: 'string' }, proxy: { type: 'string' } });
-  const as = runAsFrom(values);
+  const { positionals } = parseAppArgs(argv, {});
   const sub = positionals[0];
-  if (positionals.length !== 1 || (sub !== 'start' && sub !== 'stop' && sub !== 'command')) throw new UsageError('usage: factory review e2e start|stop|command [--as <account> [--proxy <url>]]');
+  if (positionals.length !== 1 || (sub !== 'start' && sub !== 'stop' && sub !== 'command')) throw new UsageError('usage: factory review e2e start|stop|command');
   const cwd = process.cwd();
   if (sub === 'stop') {
     const pidFile = resolve(APP_PID);
@@ -824,7 +823,7 @@ export async function reviewE2e(argv: string[]): Promise<number> {
       return 0;
     }
     const pid = Number(readFileSync(pidFile, 'utf8').trim());
-    stopApp(pid, 5000, as);
+    stopApp(pid);
     rmSync(pidFile, { force: true });
     process.stdout.write('app stopped\n');
     return 0;
@@ -834,9 +833,7 @@ export async function reviewE2e(argv: string[]): Promise<number> {
   mkdirSync(resolve(E2E_DIR), { recursive: true });
   if (sub === 'command') {
     if (e2e.command === undefined) throw new UsageError('aiReview.e2e.command is not configured');
-    const r = as === undefined
-      ? await runCheck(e2e.command, cwd, minimalEnv(resolve(E2E_DIR, 'home'), process.env))
-      : await runCheck(e2e.command, cwd, childEnv(homeFor(as, 'factory-app-').home, as), undefined, as);
+    const r = await runCheck(e2e.command, cwd, minimalEnv(resolve(E2E_DIR, 'home'), process.env));
     writeFileSync(resolve(COMMAND_OUT), scrubSecrets(`$ ${e2e.command}\n${r.output}\n[exit ${r.exitCode}]\n`, secrets));
     appendReviewLog({ kind: 'command', exit: r.exitCode });
     process.stdout.write(`e2e command exited ${r.exitCode}\n`);
@@ -845,7 +842,7 @@ export async function reviewE2e(argv: string[]): Promise<number> {
   if (e2e.start === undefined || e2e.ready === undefined) throw new UsageError('aiReview.e2e.start and aiReview.e2e.ready must be configured');
   refused(() => assertLocalReady(e2e.ready!));
   rmSync(resolve(START_FINDINGS), { force: true });
-  const r = await startApp({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd, env: process.env, ...(as === undefined ? {} : { as }) });
+  const r = await startApp({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd, env: process.env });
   if (r.ok) {
     writeFileSync(resolve(APP_PID), `${r.pid}\n`);
     process.stdout.write(`app ready (pid ${r.pid}; log ${APP_LOG})\n`);
