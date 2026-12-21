@@ -230,10 +230,11 @@ describe('core skills content versus the library', () => {
     const c = skill('factory-plan');
     expect(c).toContain('the configured build command');
     expect(c).toMatch(/expected result "passes"/);
+    expect(c).toContain('The test command is not the only check');
   });
 
   it('factory-verify runs the build command with the tests when it fixes code', () => {
-    expect(skill('factory-verify')).toContain('the configured build command');
+    expect(skill('factory-verify')).toMatch(/test command and, when one is set, the configured build command/);
   });
 
   it('every --before value is plan|build|done|deploy', () => {
