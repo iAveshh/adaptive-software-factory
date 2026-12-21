@@ -125,6 +125,10 @@ Last test results for this code (2026-12-19, after factory PRs 3, 4 and 5 merged
 4. **A Copilot licence,** needed for every Copilot test (`acceptance/phase1b.md`).
 5. **Batch B, still to do (2026-12-20):** your private repository `factory-bench` and a low-limit key (Tasks 9 and 10); the `clientCi` rows C1 to C14 (no "Approve workflows" click turned out to be needed for the `ci` rows: job-token runs expire with no check run); merge of PR 8 and PR 9 before Phases 3 and 4. Copilot parts of batch B wait until Claude works.
 
+### When everything works: update the docs
+
+Once every open real-GitHub row is run (or written down as not testable), the licence and API-key paths are both proven, billing and secrets are settled, and the open factory pull requests are merged or closed, bring all the factory docs up to date with what was actually built and seen: `README.md`, onboarding (with the Windows set-up notes), status, this handoff, the CLI and workflow pages, the config reference, and the cloud and AI reviewer docs. Asked by the owner on 2026-12-21. Steps and the full list: the master plan, "Reminder: bring the factory docs up to date once everything works".
+
 ### Found in the licence run (2026-12-21, not fixed yet)
 
 - **Windows local runs.** The factory needs these set-up steps from the member today (`docs/onboarding.md`, "On Windows"). Fix ideas: find Git's `sh.exe` on win32 or stop at preflight with "sh not found"; set `MSYS_NO_PATHCONV=1` for the harness and for the minimal environment of `sh` commands; stop the app's process tree with `taskkill /T /F` on win32 (the process-group kill leaves `wrangler` and `workerd` running); name CRLF in the "factory changed" refusal, or ship `.gitattributes` with `eol=lf` for `.factory/**` and `factory.yaml`; refuse early, with a plain message, when the checkout is on `factory/<id>`.
@@ -211,6 +215,7 @@ Outside services (2026-12-20): a draft design answers how the agents can build a
 3. Decide which proposed quality items (Q1 to Q5) to design.
 4. The "before a first client" list, when a client is in sight.
 5. Design Phase 2 as its own project.
+6. When everything above works: update the factory docs (see "When everything works: update the docs").
 
 ## 7. Decisions already made
 
