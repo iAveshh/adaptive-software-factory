@@ -162,6 +162,21 @@ describe('answered decisions in the posts (H4)', () => {
     expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA).body).toContain('1 decision ·');
   });
 
+  it('inline=false: an answered open decision with a line keeps its full text and marker in the body (only bodyOnly entries get the one-liner)', () => {
+    const d = dec({ line: 5 });
+    const p = reviewPayload(record({ findings: [d], bodyOnly: [] }), SHA, new Set(), false, answeredBy(d));
+    expect(p.body).toContain('<!-- factory:finding d1 -->');
+    expect(p.body).toContain('Hash the IP?');
+    expect(p.body).not.toContain('DECISION ANSWERED');
+    expect(p.comments).toEqual([]);
+  });
+
+  it('the header counts every decision not answered, closed or open', () => {
+    const d = dec({ status: 'fixed' });
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA).body).toContain('1 decision ·');
+    expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, answeredBy(d)).body).toContain('0 decision ·');
+  });
+
   it('ignores an answer whose login is not a plain login, or bound to another decision', () => {
     const d = dec({ status: 'fixed' });
     expect(reviewPayload(record({ findings: [], bodyOnly: [d] }), SHA, new Set(), true, answeredBy(d, 'x y@evil')).body).toContain('(fixed) · **◆ DECISION NEEDED**');

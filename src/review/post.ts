@@ -265,8 +265,8 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
 } {
   const c = counts(all(rec));
   const answeredBy = answeredDecisions(rec, decisions);
-  // Header only: an open decision a person answered (bound to its fingerprint) is no longer "needed".
-  const stillNeeded = all(rec).filter((f) => f.severity === 'decision' && f.status === 'open' && !answeredBy.has(f.id)).length;
+  // Header only: a decision a person answered (bound to its fingerprint) is no longer "needed"; open or closed, an unanswered one still is.
+  const stillNeeded = all(rec).filter((f) => f.severity === 'decision' && !answeredBy.has(f.id)).length;
   const total = rec.e2e.passed + rec.e2e.failed;
   const head = [
     `AI review · round ${rec.round} · ${c.high} high, ${c.medium} medium, ${c.low} low, ${stillNeeded} decision · e2e ${rec.e2e.passed}/${total}`,
@@ -287,7 +287,7 @@ export function reviewPayload(rec: ReviewRecord, headSha: string, posted: Readon
     if (f.closedBy === 'not-confirmed') continue;
     const where = f.line === undefined ? shownPath(f.file) : `${shownPath(f.file)}:${f.line}`;
     const answered = f.severity === 'decision' ? answeredBy.get(f.id) : undefined;
-    if (f.status === 'open' && answered !== undefined) {
+    if (f.status === 'open' && answered !== undefined && rec.bodyOnly.includes(f)) {
       const line = `---\n\n${where} · **◆ DECISION ANSWERED by \`${answered}\`** · ${f.title}`;
       entries.push({ full: line, cut: line });
     } else if (f.status === 'open') {
