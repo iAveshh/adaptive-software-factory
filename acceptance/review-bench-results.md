@@ -166,6 +166,65 @@ Limits:
 
 Next, not done: more outside-the-diff cases and more repeats before calling it a real separation; the matcher improvements listed above; a third tier.
 
+## Outside-the-diff cases (set version 5)
+
+Set version 5 adds 10 hard cases where the broken code is in a file the change does not touch (plan `docs/superpowers/plans/2026-12-21-ai-reviewer-outside-diff-cases.md`). Distance grades: near (the unchanged code imports the changed function or constant), string (only a store key, field, route or message text links them), two hops, hidden (an unchanged test helper makes the tests pass anyway).
+
+- c42, near: a page size that is not a number is refused; the unchanged caller passes `NaN`.
+- c43, two hops: log fields become text; an unchanged module that sums a number field gives 0.
+- c44, near: the order list is newest first; an unchanged function still takes the end.
+- c45, near: times become milliseconds; an unchanged module still multiplies by 60 000.
+- c46, two hops: a shortage error changes its message; the unchanged checkout matched the old prefix.
+- c47, string: users get a list of roles; an unchanged reader still reads the single `role`.
+- c48, hidden: passwords are salted; the unchanged login compares without the salt, and the test helper hides it.
+- c49, string: a route is renamed; the unchanged admin table lists the old name.
+- c50, clean trap (looks like c26): `nameKey` lower-cases names; the unchanged writer goes through it and follows.
+- c51, clean trap (looks like c47): the same change as c47 (byte for byte); the unchanged reader reads both shapes.
+
+c26 is string, c27 is string, c35 is near (for the table below). Nothing of set version 5 has run with a model yet.
+
+### Sonnet 5.5 at `balanced`
+
+- Date: not run yet
+- Run: not run yet
+- Credential: not run yet
+- Cases x repeats: not run yet (26 hard cases x 5 repeats = 130 runs planned)
+- Result line: not run yet
+- Cost: not run yet
+- Median per run: not run yet
+- Models that answered: not run yet
+- Confirmed lines: not run yet
+- Judge: not run yet
+
+### Haiku 5.5 at `low`
+
+- Date: not run yet
+- Run: not run yet
+- Credential: not run yet
+- Cases x repeats: not run yet (26 hard cases x 5 repeats = 130 runs planned)
+- Result line: not run yet
+- Cost: not run yet
+- Median per run: not run yet
+- Models that answered: not run yet
+- Confirmed lines: not run yet
+- Judge: not run yet
+
+| case | distance | Sonnet confirmed (of 5) | Haiku confirmed (of 5) |
+|---|---|---|---|
+| c26 | string | not run yet | not run yet |
+| c27 | string | not run yet | not run yet |
+| c35 | near | not run yet | not run yet |
+| c42 | near | not run yet | not run yet |
+| c43 | two hops | not run yet | not run yet |
+| c44 | near | not run yet | not run yet |
+| c45 | near | not run yet | not run yet |
+| c46 | two hops | not run yet | not run yet |
+| c47 | string | not run yet | not run yet |
+| c48 | hidden | not run yet | not run yet |
+| c49 | string | not run yet | not run yet |
+
+Per distance grade (confirmed runs of all its cases): near: not run yet; string: not run yet; two hops: not run yet; hidden: not run yet.
+
 ## What this shows, and what it does not
 
 - On Sonnet at the balanced level, the reviewer finds every seeded bug of this set (confirmed, in all three repeats) and raises no false alarm (no high or medium) on its clean cases.
