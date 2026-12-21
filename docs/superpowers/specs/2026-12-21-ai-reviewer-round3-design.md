@@ -249,7 +249,7 @@ test/bench/review/set/
 ```
 
 - **The app** ("shelf"): a tiny order and stock library with no dependencies and no server: money, cart, pagination, inventory, orders, users and sessions, a request handler as a plain function, a CSV report, a retry helper, an in-memory async store. About 12 source files of 20 to 60 lines, each with a test file. Imports use the `.ts` suffix so Node's type stripping runs the tests without a build.
-- **A case** is one small change (a patch of 20 to 80 changed lines against `app/`), with a spec in the factory's documentation standard (2 to 4 numbered acceptance criteria, because the reviewer checks criteria), a short plan and a pull-request description. `case.json`: `{ "kind": "bug" | "clean", "class": "...", "title": "..." }`.
+- **A case** is one small change (a patch of 10 to 65 changed lines (the check allows 5 to 70) against `app/`), with a spec in the factory's documentation standard (2 to 4 numbered acceptance criteria, because the reviewer checks criteria), a short plan and a pull-request description. `case.json`: `{ "kind": "bug" | "clean", "class": "...", "title": "..." }`.
 - **20 bug cases and 5 clean ones.** Classes: off-by-one (3), logic (3), missing check (3), security (3), error handling (2), concurrency or async (2), API misuse (2), test gaps (2). The plan lists every case. A bug's own tests pass (they do not cover it). Some bugs break an acceptance criterion, some sit outside every criterion; the key says which (`inCriteria`), and the summary splits the hits by it. Each clean case holds one piece of code that looks wrong and is right, so false alarms can show.
 - **`VERSION` moves with every change to the set**, also a change to one key (a word added after a pilot). Two passes with different versions are never compared (`compare` refuses), so key tuning cannot be compared silently.
 - **Nothing in a case tells the reviewer what it is.** Ids are neutral (`c01` to `c25`, bug and clean mixed); the change id in the temp repository is `issue-<n>`; `case.json` and the key are never copied; a patch carries no comment about the bug.
@@ -335,10 +335,10 @@ Cost: at most `runs × 1 USD` (the wrapper's largest share per run), and never a
 ```bash
 # pilot, once with only ANTHROPIC_API_KEY in the environment, once with only CLAUDE_CODE_OAUTH_TOKEN (another REVIEW_BENCH_OUT)
 REVIEW_BENCH_REAL_CLAUDE="$(command -v claude)" REVIEW_BENCH_PAID=1 REVIEW_BENCH_MODEL=claude-sonnet-5-5 \
-REVIEW_BENCH_CASES=c01,c02,c05 REVIEW_BENCH_TRIALS=1 REVIEW_BENCH_CEILING_USD=3 REVIEW_BENCH_OUT=/tmp/review-bench-pilot-api npm run bench:review
+REVIEW_BENCH_CASES=c01,c02,c05 REVIEW_BENCH_TRIALS=1 REVIEW_BENCH_CEILING_USD=3 REVIEW_BENCH_OUT="$HOME/review-bench/pilot-api" npm run bench:review
 # the pass
 REVIEW_BENCH_REAL_CLAUDE="$(command -v claude)" REVIEW_BENCH_PAID=1 REVIEW_BENCH_MODEL=claude-sonnet-5-5 \
-REVIEW_BENCH_TRIALS=3 REVIEW_BENCH_CEILING_USD=75 REVIEW_BENCH_OUT=/tmp/review-bench-1 npm run bench:review
+REVIEW_BENCH_TRIALS=3 REVIEW_BENCH_CEILING_USD=75 REVIEW_BENCH_OUT="$HOME/review-bench/pass-1" npm run bench:review
 ```
 
 Run as a normal user, in a cloud container rather than on the owner's laptop, with `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` already in the environment (the reviewer gets a `HOME` of its own, so a login kept in the user's home folder is not seen). **The credential is never written into a file, a chat or a command line**: the runner passes it on by name only. Say the expected cost before the run (handoff, section 8).
@@ -398,3 +398,16 @@ The validator's ruling on every choice the owner's words do not settle. "Keep" m
 | 23 | D: money per run | Keep: the shared wrapper's 1 USD | the wrapper refuses any share above 1 USD; look again after the pilot, only for a `max` or Opus cell |
 | 24 | D: what is printed | Keep: counts, no percent sign; both numbers in the JSON | the bench's rule |
 | 25 | D: tier and e2e of the cases | Keep: tier `low`, no app | the set is about reading code; an e2e subset can come later |
+
+## Changes after the Opus review of the known-bug set (2026-12-21)
+
+An Opus review proved all 20 seeded bugs and found the scoring too easy to hit by accident. Changed in set version 2:
+
+- Keywords are matched in a finding's title and body only, never in its evidence (the skill has the reviewer quote the code there).
+- Every key names the mechanism or the wrong outcome; code words of the bug's own lines are not keywords. Each key has fixtures: findings that must hit and findings that must not. A test runs them all.
+- Each bug case has one real defect (second defects in c01, c03 and c16 were removed).
+- The reviewer's own line is graded: outside the key's lines (3 lines of slack) is no hit; no line on a key with lines is a near miss. Paths are normalised.
+- For bugs a spec criterion covers, a correct finding on the PR description or on the case's test file also counts.
+- A run that did not end `done` is in no rate; every rate prints its own count; a pass with such a run is INCOMPLETE.
+- `set/SET_SHA256` holds a hash of the app, cases, keys and fixtures; a main-suite test fails when it does not match; passes with different hashes are not compared. All 25 cases are applied, compiled and tested in the main suite.
+- Results are kept in memory until the pass ends, the order is repeat by repeat, and `REVIEW_BENCH_OUT` may not be under the temp folder. The agent's folder holds no path into the checkout; the real claude sees no `BENCH_*` name; a timeout kills the whole process group.

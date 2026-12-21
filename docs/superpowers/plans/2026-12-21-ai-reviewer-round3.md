@@ -1496,10 +1496,10 @@ it('holds 25 cases: 20 with a bug, 5 clean, spread over the classes', () => {
 - [ ] **Step 4: A stub pass, end to end** (free). Write a `FAKE_REVIEW` file with an empty findings list and run:
 
 ```bash
-BENCH_STUB=1 REVIEW_BENCH_FAKE=/tmp/fake-review.json REVIEW_BENCH_MODEL=stub REVIEW_BENCH_CASES=c01,c02 REVIEW_BENCH_TRIALS=2 REVIEW_BENCH_CEILING_USD=1 REVIEW_BENCH_OUT=/tmp/review-bench-stub npm run bench:review
+BENCH_STUB=1 REVIEW_BENCH_FAKE=/tmp/fake-review.json REVIEW_BENCH_MODEL=stub REVIEW_BENCH_CASES=c01,c02 REVIEW_BENCH_TRIALS=2 REVIEW_BENCH_CEILING_USD=1 REVIEW_BENCH_OUT="$HOME/review-bench/stub" npm run bench:review
 ```
 
-Expected: the run passes; `/tmp/review-bench-stub/default/` holds four trial files and `summary.json`; `summary.md` says `Complete` and `found per repeat: 0 of 1, 0 of 1`. Then, without `BENCH_STUB` and without the real variables: the run fails with the `review bench:` line. Then with `REVIEW_BENCH_REAL_CLAUDE=/bin/true REVIEW_BENCH_PAID=1` and no ceiling: it fails with the `review bench:` line that names `REVIEW_BENCH_CEILING_USD`, and nothing was started. Then `npm run bench` with no variable still fails as before (`bench: BENCH_SET is not set`): the older runner is untouched. `git diff --stat <the commit before Task 12> -- test/bench/pass.ts test/bench/trial.ts` is empty (V9).
+Expected: the run passes; `$HOME/review-bench/stub/default/` holds four trial files and `summary.json`; `summary.md` says `Complete` and `found per repeat: 0 of 1, 0 of 1`. Then, without `BENCH_STUB` and without the real variables: the run fails with the `review bench:` line. Then with `REVIEW_BENCH_REAL_CLAUDE=/bin/true REVIEW_BENCH_PAID=1` and no ceiling: it fails with the `review bench:` line that names `REVIEW_BENCH_CEILING_USD`, and nothing was started. Then `npm run bench` with no variable still fails as before (`bench: BENCH_SET is not set`): the older runner is untouched. `git diff --stat <the commit before Task 12> -- test/bench/pass.ts test/bench/trial.ts` is empty (V9).
 
 - [ ] **Step 5: Run.** `npx vitest run test/bench-review-record.test.ts test/bench-review-set.test.ts test/bench-review-run.test.ts test/bench-review-match.test.ts test/bench-record.test.ts test/bench-budget.test.ts`, `npm run bench:review:set` and `npm run typecheck`. Expected: PASS.
 - [ ] **Step 6: Commit**
