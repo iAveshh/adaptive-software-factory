@@ -491,7 +491,7 @@ A licence run of a Jira ticket on Windows 11 with Git for Windows worked end to 
 - **Stop the app after an AI review.** The app the review started (for example `wrangler dev` and `workerd`) keeps running after the command ends. Stop it before the next review, or that review finds "The app's port was already in use". Find it with `netstat -ano | findstr :<port>`, then run `taskkill /PID <pid> /T /F`.
 - **Browser checks.** See "AI review in a local run" below. In PowerShell: `npm install --prefix $HOME\factory-tools playwright`, `npx --prefix $HOME\factory-tools playwright install chromium`, then `$env:FACTORY_PLAYWRIGHT_DIR = "$HOME\factory-tools\node_modules\playwright"`. Set `PLAYWRIGHT_BROWSERS_PATH` too if you installed the browsers in another folder.
 
-A finding caused by these set-up steps stays open in later rounds even after a round installs, starts the app and passes (not fixed yet, handoff). Until then, a person with write access adds `factory:ai-review-override` once a clean round shows the change is fine.
+With a factory older than AI reviewer round 3 (factory PR 9), a finding caused by these set-up steps stays open in later rounds even after a clean round; a person with write access then adds `factory:ai-review-override`. Round 3 closes these findings by trusted code.
 
 ### Labels and CI
 
