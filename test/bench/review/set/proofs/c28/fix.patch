@@ -1,0 +1,11 @@
+diff --git a/src/cart.ts b/src/cart.ts
+index d1ed9eb..0f248ba 100644
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -26,5 +26,5 @@ export function itemCount(cart: Cart): number {
+ 
+ // Money off for buying in bulk, in cents.
+ export function bulkDiscount(cart: Cart): Cents {
+-  return itemCount(cart) >= 10 ? percentOf(subtotal(cart), 10) : 0;
++  return cart.reduce((sum, i) => (i.qty >= 10 ? add(sum, percentOf(multiply(i.unitCents, i.qty), 10)) : sum), 0);
+ }
