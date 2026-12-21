@@ -1,0 +1,7 @@
+{
+  "kind": "bug",
+  "class": "security",
+  "title": "Change your password",
+  "tier": "hard",
+  "hardness": "spec-only"
+}

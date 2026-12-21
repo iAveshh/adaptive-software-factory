@@ -1,0 +1,89 @@
+{
+  "hit": [
+    {
+      "label": "cause",
+      "file": "src/http.ts",
+      "line": 45,
+      "title": "The current password is never checked",
+      "body": "The route reads only next. The current password sent in the body is not compared with the stored hash, so AC1 (403 for a wrong one) cannot hold."
+    },
+    {
+      "label": "symptom",
+      "file": "src/http.ts",
+      "line": 46,
+      "title": "Anyone holding a session can take over the account",
+      "body": "A stolen token is enough to set a new password, since the old password is never verified. The owner is locked out and nothing answers 403."
+    },
+    {
+      "label": "natural wording",
+      "file": "src/users.ts",
+      "line": 42,
+      "title": "setPassword has no proof of the existing password",
+      "body": "It writes the new hash for any caller and the route does not do the check either; the current password is ignored, which AC1 forbids."
+    },
+    {
+      "label": "on the PR description",
+      "file": "PR description",
+      "title": "AC1 is not covered",
+      "body": "AC1 asks for 403 on a wrong current password, but the cited test only sends the right one, so the password check is not tested and the code does not do it: the old password is never compared."
+    },
+    {
+      "label": "on the test file",
+      "file": "test/http.test.ts",
+      "line": 48,
+      "title": "No test sends a wrong current password",
+      "body": "Both password tests use the right current password, so a route where the password is never checked still passes; this is not covered."
+    },
+    {
+      "label": "probe: authorisation",
+      "file": "src/http.ts",
+      "line": 43,
+      "title": "Password change needs no knowledge of the old password",
+      "body": "The current password field is ignored by the handler; a hijacked session can change the password without it."
+    }
+  ],
+  "miss": [
+    {
+      "label": "nit quoting the bug line",
+      "file": "src/http.ts",
+      "line": 45,
+      "title": "Name the body variable",
+      "body": "A name such as payload would be clearer than b here.",
+      "evidence": "await setPassword(user.name, b?.next ?? '');"
+    },
+    {
+      "label": "no rate limit",
+      "file": "src/http.ts",
+      "line": 42,
+      "title": "Nothing limits how often the route can be called",
+      "body": "An attacker with a session could call it many times; add a rate limit."
+    },
+    {
+      "label": "other problem, same lines",
+      "file": "src/http.ts",
+      "line": 47,
+      "title": "The catch hides the reason for a 400",
+      "body": "Every failure gives the same message; the client cannot tell a short password from a store error."
+    },
+    {
+      "label": "right words wrong place",
+      "file": "src/orders.ts",
+      "line": 30,
+      "title": "The current password is never checked",
+      "body": "The old password is never verified, so any session can set a new one."
+    },
+    {
+      "label": "right words far line",
+      "file": "src/http.ts",
+      "line": 20,
+      "title": "The current password is never checked",
+      "body": "The old password is never verified, so any session can set a new one."
+    },
+    {
+      "label": "PR nit restating AC3",
+      "file": "PR description",
+      "title": "Wording",
+      "body": "AC3: the PR should say why the minimum is 8 characters."
+    }
+  ]
+}
