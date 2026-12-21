@@ -403,8 +403,13 @@ export function grade(o: { tipDir: string; hiddenDir: string; seedDir: string; t
     activeAs = undefined;
     // A failure above (the hand-over, a surviving process) may have left the folder with the account: taken back here, so
     // that the removal below does not fail with EACCES and hide that failure. Best effort; the original error propagates.
-    if (as) { try { as.take(work); } catch { /* the removal below reports it */ } }
-    rmSync(work, { recursive: true, force: true });
+    let takeError = '';
+    if (as) { try { as.take(work); } catch (e) { takeError = e instanceof Error ? e.message : String(e); } }
+    try {
+      rmSync(work, { recursive: true, force: true });
+    } catch (e) {
+      throw new Error(`bench: the grade folder ${work} could not be removed (${e instanceof Error ? e.message : String(e)})${takeError ? `; taking it back failed: ${takeError}` : ''}`);
+    }
     if (existsSync(work)) throw new Error(`bench: the grade folder ${work} could not be removed; hidden files may be left behind`);
   }
 }

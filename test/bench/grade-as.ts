@@ -46,10 +46,12 @@ export function sudoGradeAs(o: {
       throw new Error(`bench: processes of the account ${o.account} survived`);
     },
     give(dir) {
-      if (sudo(['chown', '-hR', `${o.account}:`, dir]).status !== 0) throw new Error(`bench: could not hand ${dir} to ${o.account}`);
+      const r = sudo(['chown', '-hR', `${o.account}:`, dir]);
+      if (r.status !== 0) throw new Error(`bench: could not hand ${dir} to ${o.account}: ${String(r.stderr ?? '').slice(0, 300)}`);
     },
     take(dir) {
-      if (sudo(['chown', '-hR', `${uid}:`, dir]).status !== 0) throw new Error(`bench: could not take ${dir} back`);
+      const r = sudo(['chown', '-hR', `${uid}:`, dir]);
+      if (r.status !== 0) throw new Error(`bench: could not take ${dir} back: ${String(r.stderr ?? '').slice(0, 300)}`);
     },
     network(on) {
       if (!o.listFile) return;
