@@ -7,6 +7,7 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { isAbsolute, join } from 'node:path';
 import { metaSignIn } from '../cli/evidence.js';
 import type { FactoryConfig, Harness, Tier } from '../config/schema.js';
+import { addRuns, parseCost, type RunCost } from '../evidence/cost.js';
 import { createEvidenceFolder, writeEvidence, type EvidenceFolder } from '../evidence/folder.js';
 import { requiredGates } from '../gates/gates.js';
 import { PROTECTED_PATHS } from '../install/install.js';
@@ -146,27 +147,11 @@ export async function protectedViolations(git: Git, worktree: string, start: str
   return [...names].sort();
 }
 
-/** The trusted run record: meta.json as before the run plus localRun, and the cost added to cost.json. */
-export function recordRun(e: PreparedEvidence, localRun: { harness: Harness; version: string; model: string | null }, costUsd: number | null): void {
+/** The trusted run record: meta.json as before the run plus localRun, and the runs added to cost.json. */
+export function recordRun(e: PreparedEvidence, localRun: { harness: Harness; version: string; model: string | null }, runs: RunCost[]): void {
   writeEvidence(e.folder, 'meta.json', JSON.stringify({ ...e.meta, localRun }, null, 2));
-  let prior = 0;
-  let priorReported = true;
-  if (e.cost !== null) {
-    let c: { costUsd?: unknown; reported?: unknown } | null | undefined;
-    try {
-      c = JSON.parse(e.cost) as typeof c;
-    } catch {
-      c = undefined;
-    }
-    const v = c?.costUsd;
-    const rep = c?.reported;
-    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (rep !== undefined && typeof rep !== 'boolean')) throw new Error('cost.json is corrupt');
-    prior = v;
-    priorReported = rep !== false;
-  }
-  const total = Math.round((prior + (costUsd ?? 0)) * 1e6) / 1e6;
-  const reported = costUsd !== null || (e.cost !== null && priorReported);
-  writeEvidence(e.folder, 'cost.json', JSON.stringify(reported ? { costUsd: total } : { costUsd: total, reported: false }));
+  const prior = e.cost === null ? null : parseCost(e.cost);
+  writeEvidence(e.folder, 'cost.json', JSON.stringify(addRuns(prior, runs, runs.some((r) => r.costUsd !== null))));
 }
 
 /**

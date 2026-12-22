@@ -82,7 +82,20 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j2.rc, j2.out).not.toBe(0);
     expect(j2.out).toContain('its cost was recorded');
     // The successful intake run (the fixture's 0.0123) plus the failed run.
-    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.2623 });
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.2623, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }, { stage: 'draft-plan', model: null, costUsd: 0.25 }] });
+  });
+  it('an agent that rewrites and pushes cost.json during its run does not change the record', () => {
+    const p = pipeline('forgecost');
+    const forged = { AGENT_FORGE_COST: '1' };
+    const own = (stage: string) => ({ stage, model: null, costUsd: 0.0123 });
+    const j1 = p.job('run', ISSUE, forged);
+    expect(j1.rc, j1.out).toBe(0);
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123, runs: [own('draft-spec')] });
+    p.approve('spec');
+    const j2 = p.job('run', LABELED, forged);
+    expect(j2.rc, j2.out).toBe(0);
+    expect(readFileSync(p.log, 'utf8')).toContain('forged cost.json at draft-plan');
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0246, runs: [own('draft-spec'), own('draft-plan')] });
   });
   it('the ticket and drafts live in factory-work/, which is gone after the agent and never committed', () => {
     const p = pipeline('work');
@@ -190,7 +203,7 @@ describe('D1 multi-job pipeline (skills followed literally)', { timeout: 600_000
     expect(j1.out).toContain('tier medium stage await-spec-approval');
     // A3: the evidence reached the remote through the trusted persist commit, and the workflow opened the PR.
     expect(p.remoteFile(`${EV}/spec.md`)).toContain('# Spec');
-    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123 });
+    expect(JSON.parse(p.remoteFile(`${EV}/cost.json`))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }] });
     expect(sh(p.dir, `git --git-dir="${p.origin}" log -1 --format='%an %s' refs/heads/factory/issue-1`)).toBe('factory-bot factory: evidence for issue-1 (draft-spec)');
     expect(p.gh()['pr']).toBe(5);
     // The workflow set the title and body from pr.md and what it measured itself.

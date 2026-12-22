@@ -178,7 +178,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
     const s = scenario('fresh', 'real', WRITE_SPEC);
     expect(s.run('run')).toBe(0);
     expect(s.out()).toContain('stage await-spec-approval');
-    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123 });
+    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0.0123, runs: [{ stage: 'draft-spec', model: null, costUsd: 0.0123 }] });
     expect(readFileSync(s.env['GITHUB_OUTPUT']!, 'utf8')).not.toContain('stage=deploy');
     expect(logOf(s)).toContain('gh auth setup-git');
   });
@@ -194,7 +194,7 @@ describe('executed workflow scripts', { timeout: 120_000 }, () => {
       {}, { copilot: true });
     expect(s.run('run')).toBe(0);
     expect(s.out()).toContain('stage await-spec-approval');
-    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0, reported: false });
+    expect(JSON.parse(readFileSync(join(s.work, 'factory-evidence/issue-1/cost.json'), 'utf8'))).toEqual({ costUsd: 0, reported: false, runs: [{ stage: 'draft-spec', model: null, costUsd: null }] });
     const log = logOf(s);
     expect(log).toContain('--no-ask-user');
     expect(log).toContain('--deny-tool shell(git push --force:*)');

@@ -915,8 +915,12 @@ trusted_format() {
  */
 export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand: boolean; /** jira.tickets: a dispatch may start a Jira change. */ jiraStart?: boolean; /** aiReview.secondLook.enabled: the second look runs in the reviewer's bracket. */ secondLook?: boolean; /** aiReview.levelByTier: the review commands get --tier "$TIER" (C3). */ tierLevel?: boolean }
 
+/** aiReview.levelByTier: the trusted tier reaches the commands that pick the level; unset, the text is as before. */
+const tierArg = (ai: AiReviewRender | null): string => (ai?.tierLevel === true ? ' ${TIER:+--tier "$TIER"}' : '');
+
 /**
- * Records only trusted steps write: the ticket snapshot (ticket.md) and the baseline (baseline.json), and with the AI
+ * Records only trusted steps write: the ticket snapshot (ticket.md), the baseline (baseline.json) and the cost and runs
+ * (cost.json: restored before `cost record`, so an agent's own write is dropped), and with the AI
  * reviewer on its records (review record, replies, post, restart --count). Around every agent run they are saved and
  * put back as they were, so a record an agent wrote (a forged ticket, a forged green, a forged answer) is never
  * persisted; persist_evidence also removes one that is missing from the workspace (an agent's push).
@@ -924,7 +928,7 @@ export interface AiReviewRender { harness: string; e2eStart: boolean; e2eCommand
 /** The number of passes of the run loop: the cap, one more for the AI review's wait, two more for the client's CI. */
 const lastIteration = (ai: AiReviewRender | null, ci = true): number => MAX_ITERATIONS + (ai === null ? 0 : 1) + (ci ? 2 : 0);
 
-const trustedRecords = (ai: boolean): string => `TRUSTED_RECORDS=(ticket.md baseline.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''})
+const trustedRecords = (ai: boolean): string => `TRUSTED_RECORDS=(ticket.md baseline.json cost.json${ai ? ' ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json' : ''})
 `;
 const RECORD_FUNCTIONS = `REC_HOLD=""
 records_save() {
@@ -962,8 +966,7 @@ const REVIEW_ARGV = `const j=JSON.parse(require("fs").readFileSync(0,"utf8"));co
  */
 function reviewFunctions(ai: AiReviewRender): string {
   if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
-  // aiReview.levelByTier: the trusted tier reaches the commands that pick the level; unset, the text is as before.
-  const tier = ai.tierLevel === true ? ' ${TIER:+--tier "$TIER"}' : '';
+  const tier = tierArg(ai);
   return `REVIEW_TREE=""
 REVIEW_TAMPER=""
 REVIEW_SUM=""
@@ -2321,6 +2324,7 @@ function prelude(command: string, head = '', projectCommands: string[] = [], for
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   const rv = ai !== null && loop ? ai : null;
+  const costTier = tierArg(rv);
   return `set -euo pipefail
 PROJECT_COMMANDS=${commands}
 ${head}FORMAT_NOTE=${shellQuote((format ? FORMAT_NOTE : '') + envNote(envNames))}
@@ -2416,7 +2420,7 @@ ${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then r
     echo "::error::the $stage agent run failed (exit status $rc); what it reported follows"
     node -e '${reportSay(600)}${REPORT_ERROR}' "$result" 2> /dev/null || echo "agent: no readable output"
   fi
-  if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then
+  if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG" --stage "$stage"${costTier}; then
     if [ "$bad" -eq 0 ] && [ "$viol" -eq 0 ]; then
       echo "::error::cost record failed after a successful run"
       bad=1
@@ -2424,7 +2428,7 @@ ${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then r
       echo "::warning::cost record refused the failed run (its message says whether the cost was recorded); the failure stands"
     fi
   fi
-${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ] && [ -n "$TDIR" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n'}  if [ "$viol" -ne 0 ]; then
+${rv === null || rv.secondLook !== true ? '' : '  if [ -n "$SL_RESULT" ] && [ -n "$TDIR" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" --stage second-look' + costTier + ' || echo "::warning::the cost of the second look could not be recorded"; fi\n'}  if [ "$viol" -ne 0 ]; then
     rewind_unpersisted "the agent run could not be contained"
     return 1
   fi

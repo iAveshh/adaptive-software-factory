@@ -2,7 +2,7 @@ import type { FactoryConfig, Harness, Tier } from '../config/schema.js';
 import { PROMPT_PLACEHOLDER } from '../ci/script.js';
 import { getAdapter, REVIEWER_HARNESSES } from '../harness/index.js';
 import { parseArgs } from 'node:util';
-import { reviewLevel, levelModel, secondLookLevel, SECOND_LOOK_BUDGET_USD } from '../review/level.js';
+import { runModel, SECOND_LOOK_BUDGET_USD } from '../review/level.js';
 import { config, required, tierFlag, UsageError } from './context.js';
 
 /**
@@ -16,8 +16,7 @@ export function reviewerCommand(cfg: FactoryConfig, h: string, o: {
 }): { command: string; args: string[]; env: Record<string, string> } {
   if (!(REVIEWER_HARNESSES as readonly string[]).includes(h)) throw new Error(`harness ${h} has no reviewer allowance`);
   const adapter = getAdapter(h as Harness);
-  const level = o.secondLook === true ? secondLookLevel(cfg.aiReview, o.tier) : reviewLevel(cfg.aiReview, o.tier);
-  const model = o.model ?? levelModel(cfg.aiReview, level) ?? cfg.agents?.find((a) => a.harness === h)?.model;
+  const model = o.model ?? runModel(cfg, h, o.secondLook === true ? 'second-look' : 'ai-review', o.tier);
   return adapter.headless(o.prompt, {
     cwd: o.cwd,
     advisorEnabled: cfg.advisor.enabled && adapter.advisor === 'native',

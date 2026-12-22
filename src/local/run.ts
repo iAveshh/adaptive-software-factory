@@ -983,7 +983,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
     let result: Awaited<ReturnType<SpawnHarness>>;
     // The second look (local): its verdicts and its cost; its own result never reaches the Stop below.
     let verdicts: unknown[] | undefined;
-    let secondCost: number | null = null;
+    let secondRun: { costUsd: number | null } | null = null;
     try {
       if (reviewing) {
         unlock = makeReadOnly(path, REVIEW_READ_ONLY);
@@ -1049,7 +1049,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
             // Its stream goes through the same handler (readable lines, not raw stream-json); the verdicts are read from its stdout and its file only.
             const second = await (d.spawnHarness ?? spawnStreaming)(sh.command, sh.args, { cwd: path, env: slEnv, timeoutMs: 600_000, ...(onLine === undefined ? {} : { onLine }) });
             const sr = adapter.parseRun(second.stdout);
-            if (adapter.costReporting && sr.costUsd !== null) secondCost = sr.costUsd;
+            secondRun = { costUsd: adapter.costReporting ? sr.costUsd : null };
             if (second.exitCode !== 0 || second.timedOut || sr.isError) out('The second look did not finish; every finding stands.');
             else verdicts = readSecondLook(path) ?? undefined;
           }
@@ -1134,7 +1134,10 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
       }
     }
     try {
-      recordRun(evidence, { harness: adapter.id, version: version.found!, model: model ?? null }, adapter.costReporting ? (run.costUsd === null && secondCost === null ? null : (run.costUsd ?? 0) + (secondCost ?? 0)) : null);
+      recordRun(evidence, { harness: adapter.id, version: version.found!, model: model ?? null }, [
+        { stage, model: model ?? null, costUsd: adapter.costReporting ? run.costUsd : null },
+        ...(secondRun === null ? [] : [{ stage: 'second-look', model: secondModel ?? null, costUsd: secondRun.costUsd }]),
+      ]);
     } catch (e) {
       throw new Stop(`${firstLine(e)}; nothing was pushed; ${kept}`);
     }

@@ -1443,11 +1443,12 @@ describe('AI review in the workflow', () => {
     // returns on a failed step, so the prelude hash moved all three.
     // Re-pinned 2026-12-21 (failed re-read after the agent run): run_harness's after-run lines and model read, and the prelude
     // hash (tcli and extract_trusted), moved all three.
+    // Re-pinned 2026-12-22 (runs in cost.json): cost record takes --stage, and cost.json is one of TRUSTED_RECORDS.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '6dab54d0ac6cefaf781c217e65ecbcee747d8454b75f7606ee3ca8e3a0fb51d3'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '2454017bbac5d81be9d6f1b40941f19fb8ea9e388d8d28ee611a1b8cf01a4c1b'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '502efe1083ac51dfda2ce0af1761d4db0e6d79a5ab38775f73ab176e5c6d568e'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '4d99808aea4b5be5df8814c0c6b052ba850438f66a5edc2ad3af663c2f45cee2'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '910e71f91801f709bc928e31f1391aab39bd47baa8779d2df88f4e6b582ae7c2'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'e2a51e22b0c22408c1e38b2becbc12835596ba19cd09fdaf1e1322eab1489ce0'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1503,11 +1504,12 @@ describe('AI review in the workflow', () => {
     // claude-code render differs (the model read, --model and the sign-in fingerprint).
     // Re-pinned 2026-12-21 (failed re-read after the agent run): run_harness's after-run lines and model read, and the prelude
     // hash (tcli and extract_trusted), moved all three.
+    // Re-pinned 2026-12-22 (runs in cost.json): cost record takes --stage, and cost.json is one of TRUSTED_RECORDS.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'cf68726ba73af202c740660d04213bc0575de215247c6973d6da57791785aa8a'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'e3cdc91d9d5110a437c957e50aed516f6b3bd19b39fa5d7a5cbfd798df6a40e2'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '112952208b8578631632098f8df09d0aca4ae5a4df923f3707ca534553863571'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'a69e3c79e8c001ba5e14fcff914763bb767e8d6b9427198f3f77c6978d3dc82f'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a59431b085e1c627447adf0e09beaa567c20d9a1a76263043349d3d0d66fcc39'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '707fffaf04cb452e02455d88a54ef6a779da825afcb44e9f706e5c0ed0554cf7'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -1712,8 +1714,8 @@ describe('AI review in the workflow', () => {
       const run = runScript(SL);
       const fn = run.indexOf('run_harness() {');
       const check = run.indexOf('review_check || viol=1', fn);
-      const own = run.indexOf('if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG"; then', fn);
-      const second = run.indexOf('  if [ -n "$SL_RESULT" ] && [ -n "$TDIR" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" || echo "::warning::the cost of the second look could not be recorded"; fi\n', fn);
+      const own = run.indexOf('if [ -n "$TDIR" ] && ! tcli cost record --change "$ID" --from "$result" --config "$FACTORY_CONFIG" --stage "$stage"; then', fn);
+      const second = run.indexOf('  if [ -n "$SL_RESULT" ] && [ -n "$TDIR" ]; then tcli cost record --change "$ID" --from "$SL_RESULT" --config "$FACTORY_CONFIG" --stage second-look || echo "::warning::the cost of the second look could not be recorded"; fi\n', fn);
       const viol = run.indexOf('rewind_unpersisted "the agent run could not be contained"', fn);
       expect(check).toBeGreaterThan(fn);
       expect(own).toBeGreaterThan(check);
@@ -1723,6 +1725,12 @@ describe('AI review in the workflow', () => {
       const body = run.slice(start, run.indexOf('\n}\n', start));
       expect(body).not.toContain('cost record');
       expect(body).toContain('  SL_RESULT="$sl"\n  kill_session "$pid" || return 1');
+    });
+    it('cost record gets --tier only with aiReview.levelByTier, as the review commands do (both records)', () => {
+      expect(runScript(SL)).not.toContain('--stage "$stage" ${TIER:+--tier "$TIER"}');
+      const tiered = runScript(ai({}, { enabled: true, secondLook: { enabled: true }, levelByTier: { high: 'max' } }));
+      expect(tiered).toContain('--config "$FACTORY_CONFIG" --stage "$stage" ${TIER:+--tier "$TIER"}; then');
+      expect(tiered).toContain('--config "$FACTORY_CONFIG" --stage second-look ${TIER:+--tier "$TIER"} || echo');
     });
     it('second look on: a local round passes its findings file as the verdict file', () => {
       expect(localScript(SL)).toContain('SL_OUT="$RD/findings.json"');
@@ -1756,8 +1764,8 @@ describe('AI review in the workflow', () => {
     const run = runOf(on, 'run', 'harness');
     expect(run).toContain('fgit -c core.quotePath=false diff --no-color');
     expect(run).toContain('fgit -c core.quotePath=false diff --name-only');
-    expect(run).toContain('TRUSTED_RECORDS=(ticket.md baseline.json ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json)');
-    expect(runOf(render(config), 'run', 'harness')).toContain('TRUSTED_RECORDS=(ticket.md baseline.json)\n');
+    expect(run).toContain('TRUSTED_RECORDS=(ticket.md baseline.json cost.json ai-review.json ai-review-replies.json ai-review-decisions.json ai-review-posted.json)');
+    expect(runOf(render(config), 'run', 'harness')).toContain('TRUSTED_RECORDS=(ticket.md baseline.json cost.json)\n');
   });
 
   it('on (local mode): a review or fix commit by the workflow bot is not taken as a local run', () => {
@@ -2002,10 +2010,10 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
     ['copilot-licence', { ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot'],
   ];
   const PINNED: Record<string, string> = {
-    'anthropic-key': '1f691c21a40be49356319de825f42d4a6f2878963196b2990bbdd9a289b3dd39',
-    'claude-licence': 'c7daa14184c4756291159fc82c9de79b19f8b2ad6a04571d660905991c7f48b7',
-    'openrouter-key': '046d48e9aef1735d1f0fa4b1ad5e9f630d16035ae77788b39392448470db25de',
-    'copilot-licence': '8fef929673f26a2a69cfe293c3f0078a3cadcc1124249c549930db5d683599ad',
+    'anthropic-key': '5955a0ed67562a73b60fa3b7574478546ed5a5cb0703e2099cb82665e801bac5',
+    'claude-licence': 'a668b65528db93a75afde5b39c6aa95dd00d3bac1ae93b2798e1ca7160115a93',
+    'openrouter-key': '10f8b6398da255145682f2c84bec1e16a6ce0ab3b932c1f728a756ed18a16ffd',
+    'copilot-licence': '9d2e492fc7c92d64c60c6c34840675824ab2ecdd0ea6edda8349b08ace16b746',
   };
   const pinOf = (c: Record<string, unknown>, h: 'claude-code' | 'copilot'): string =>
     createHash('sha256').update(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h)).split(PRELUDE_SHA256).join('PRELUDE')).digest('hex');
@@ -2016,6 +2024,7 @@ describe('off render pin (Batch B, network limits and client CI)', () => {
   // claude-code, and review_record changed (the factory's facts go to `review record` by flag). copilot-licence did not move.
   // Re-pinned 2026-12-21: the Claude Code pin moved to 2.1.354 (the claude-code values only; the only change in the render).
   // Re-pinned 2026-12-21 (failed re-read after the agent run): run_harness's lines after the run and the model read; all four.
+  // Re-pinned 2026-12-22 (runs in cost.json): cost record takes --stage, and cost.json is one of TRUSTED_RECORDS; all four.
   it('off render, prelude hash aside, is the render before Batch B', () => {
     for (const [name, c, h] of kinds) expect(pinOf(c, h), name).toBe(PINNED[name]);
   });
@@ -2426,14 +2435,16 @@ describe('aiReview.levelByTier in the workflow (C3)', () => {
     // The run script holds --tier in other commands (next-stage, gate): assert on this exact text only.
     expect(runOf(on)).not.toContain('${TIER:+--tier');
   });
-  it('set: three calls carry it, four with the second look', () => {
+  it('set: four calls carry it, six with the second look', () => {
     const run = runOf(byTier);
-    expect(count(run)).toBe(3);
+    expect(count(run)).toBe(4);
+    expect(run).toContain(`--config "$FACTORY_CONFIG" --stage "$stage" ${T}; then`);
     expect(run).toContain(`tcli harness-args --stage ai-review --harness claude-code --config "$FACTORY_CONFIG" ${T}`);
     expect(run).toContain(`tcli review facts --change "$ID" --app-started "$REVIEW_APP_STARTED" --config "$FACTORY_CONFIG" ${T}`);
     expect(run).toContain(`--code "$TIP_CODE" --config "$FACTORY_CONFIG" ${T} --e2e-log`);
     const sl = runOf(both);
-    expect(count(sl)).toBe(4);
+    expect(count(sl)).toBe(6);
+    expect(sl).toContain(`--config "$FACTORY_CONFIG" --stage second-look ${T} || echo`);
     expect(sl).toContain(`tcli harness-args --stage second-look --harness claude-code --config "$FACTORY_CONFIG" ${T}`);
   });
   it('set: the run script differs from the default render only by that text', () => {

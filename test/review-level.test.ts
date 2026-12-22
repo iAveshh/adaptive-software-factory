@@ -8,7 +8,7 @@ import { factoryConfigSchema, type FactoryConfig } from '../src/config/schema.js
 import { commandsFingerprint } from '../src/ci/sign-in.js';
 import { reviewerCommand } from '../src/cli/harness-args.js';
 import { aiReviewProblems, tierLevelWarnings } from '../src/cli/stage.js';
-import { depthOf, levelModel, levelsInUse, reviewLevel, secondLookLevel, tierLevelInUse, SECOND_LOOK_BUDGET_USD } from '../src/review/level.js';
+import { depthOf, levelModel, levelsInUse, reviewLevel, secondLookLevel, tierLevelInUse, runModel, SECOND_LOOK_BUDGET_USD } from '../src/review/level.js';
 
 const cfg = (aiReview: Record<string, unknown> = {}, agent: Record<string, unknown> = { harness: 'claude-code', auth: 'anthropic-key' }): FactoryConfig => factoryConfigSchema.parse({
   client: 'c', agents: [agent], stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' },
@@ -21,6 +21,17 @@ const model = (c: FactoryConfig, o: Record<string, unknown> = {}): string | unde
   return i < 0 ? undefined : args[i + 1];
 };
 const arg = (args: string[], name: string): string => args[args.indexOf(name) + 1]!;
+
+describe('runModel: the model a run gets', () => {
+  it('is the review level\'s model for a review and its second look, else the agent entry\'s', () => {
+    const c = cfg({ level: 'max', ...LEVELS, secondLook: { enabled: true, level: 'balanced' } }, { harness: 'claude-code', auth: 'anthropic-key', model: 'm-agent' });
+    expect(runModel(c, 'claude-code', 'ai-review')).toBe('m-max');
+    expect(runModel(c, 'claude-code', 'second-look')).toBe('m-bal');
+    for (const stage of ['draft-spec', 'build', 'verify', 'ai-fix', 'deploy']) expect(runModel(c, 'claude-code', stage), stage).toBe('m-agent');
+    expect(runModel(cfg(), 'claude-code', 'build')).toBeUndefined();
+    expect(runModel(cfg(), 'claude-code', 'ai-review')).toBeUndefined();
+  });
+});
 
 describe('the aiReview level settings (B2, B3, C1)', () => {
   it('parses a config without them to the same aiReview as before', () => {
