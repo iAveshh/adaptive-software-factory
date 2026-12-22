@@ -10,6 +10,7 @@ import { plain } from '../cli/settings.js';
 import { SUBCOMMANDS } from '../cli/subcommands.js';
 import { FACTORY_VERSION } from '../version.js';
 import { CLI_PATH, exitCode, inspect, render } from './check.js';
+import { updateOpenChanges } from './open-changes.js';
 import { start } from './release.js';
 import { changeSettings, type Deps } from './set.js';
 import { update, UPDATE_USAGE, type UpdateDeps } from './update.js';
@@ -21,7 +22,7 @@ const COMMANDS: [string, string][] = [
   ['setup', `set up the factory in a project (${NOT_YET['setup']})`],
   ['check', 'list what is missing or wrong in a project, and the fix'],
   ['settings', "show the settings of the project's factory.yaml, or change one (settings set, settings unset)"],
-  ['update', 'move a project to a newer factory version, with a pull request'],
+  ['update', 'move a project to a newer factory version, with a pull request; --open-changes brings open changes up to date'],
   ['run', 'run the next stage of a change on this computer'],
 ];
 
@@ -87,7 +88,7 @@ async function check(argv: string[], cwd: string, run: Runner): Promise<number |
   }
   if (v.repo !== undefined && !validRepo(v.repo)) return undefined;
   const project = await findProject({ cwd, run, ...(v.repo === undefined ? {} : { repo: v.repo }) });
-  const { lines, projectVersion } = await inspect(project, run, new Date());
+  const { lines, projectVersion } = await inspect(project, run, new Date(), undefined, v.repo !== undefined);
   process.stdout.write(v.json === true ? `${JSON.stringify({ repo: project.repo, version: FACTORY_VERSION, projectVersion, lines }, null, 2)}\n` : render(lines, project.repo));
   return exitCode(lines);
 }
@@ -121,7 +122,10 @@ export async function memberMain(argv: string[], deps: Partial<Omit<Deps, 'run'>
       return await changeSettings(rest.slice(1), rest[0] === 'unset', { ...deps, cwd, run: deps.settingsRun ?? fullRunner });
     }
     if (command === 'settings') return await settings(argv, cwd, run);
-    if (command === 'update') return await update(rest, cwd, deps.settingsRun ?? fullRunner, deps) ?? usage(UPDATE_USAGE);
+    if (command === 'update') {
+      const act = rest.includes('--open-changes') ? updateOpenChanges : update;
+      return await act(rest, cwd, deps.settingsRun ?? fullRunner, deps) ?? usage(UPDATE_USAGE);
+    }
     if (Object.hasOwn(NOT_YET, command)) return usage(`factory ${command} is ${NOT_YET[command]!}`);
     if (SUBCOMMANDS.some((s) => s.split(' ').every((part, i) => argv[i] === part))) return await main(argv);
     return usage('usage: factory <command> [options]; factory --help lists the commands');

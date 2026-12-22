@@ -19,7 +19,7 @@ import { newestRelease, releasesBetween, runRelease, VERSION, type Release } fro
 import { checkReplace, code, cut, fenced, installedFactory, judge, openPulls, render, yamlOf, type Rendered } from './rewrite.js';
 import { FIRST_WITH_COMMANDS } from './set.js';
 
-export const UPDATE_USAGE = 'usage: factory update [--version <v>] [--yes] [--replace <file>] [--owner <@owner>] [--allow-older] [--dry-run] [--repo <owner>/<name>]';
+export const UPDATE_USAGE = 'usage: factory update [--version <v>] [--yes] [--replace <file>] [--owner <@owner>] [--allow-older] [--dry-run] [--repo <owner>/<name>] | --open-changes [--yes] [--repo <owner>/<name>]';
 
 export interface UpdateDeps {
   /** For tests only: where the clone comes from, the factory.mjs and the registry an install takes. */
@@ -36,7 +36,7 @@ const MAX_NOTES = 8000;
 const say = (line: string): boolean => process.stdout.write(`${line}\n`);
 const warn = (line: string): boolean => process.stderr.write(`warning: ${line}\n`);
 
-async function askTerminal(question: string): Promise<boolean | undefined> {
+export async function askTerminal(question: string): Promise<boolean | undefined> {
   if (!process.stdin.isTTY) return undefined;
   const line = createInterface({ input: process.stdin, output: process.stdout });
   try {
@@ -198,8 +198,8 @@ function pullText(t: Text): string {
   return lines.join('\n');
 }
 
-/** One warning line for factory runs that a merge would disturb. */
-async function warnRuns(p: Project, run: FullRunner): Promise<void> {
+/** How many factory runs are not over, in words; undefined when there are none. */
+export async function factoryRuns(p: Project, run: FullRunner): Promise<string | undefined> {
   const count = async (status: string): Promise<number> => {
     const r = await run('gh', ['api', `repos/${p.repo}/actions/runs?status=${status}&per_page=100`]);
     try {
@@ -215,7 +215,7 @@ async function warnRuns(p: Project, run: FullRunner): Promise<void> {
     ...(going === 0 ? [] : [`${going} factory run${going === 1 ? ' is' : 's are'} going`]),
     ...(waiting === 0 ? [] : [`${waiting} ${going === 0 ? `factory run${waiting === 1 ? '' : 's'} ` : ''}${waiting === 1 ? 'waits' : 'wait'} for an approval`]),
   ];
-  if (parts.length > 0) warn(`${parts.join(' and ')}: let them finish, and approve or cancel what waits, before you merge the update`);
+  return parts.length > 0 ? parts.join(' and ') : undefined;
 }
 
 interface Options { replace: string[]; owner?: string; dryRun: boolean; handedOver: boolean; announced?: boolean }
@@ -264,7 +264,8 @@ async function write(p: Project, from: string, o: Options, run: FullRunner, deps
       warnings.push(note);
     }
     const body = pullText({ from, notes, written, rendered: r, refreshed, warnings: warnings.map(shownProblem), open });
-    await warnRuns(p, run);
+    const runs = await factoryRuns(p, run);
+    if (runs !== undefined) warn(`${runs}: let them finish, and approve or cancel what waits, before you merge the update`);
     if (o.dryRun) {
       say(body);
       say('\n--dry-run: nothing was pushed, and no pull request was opened');

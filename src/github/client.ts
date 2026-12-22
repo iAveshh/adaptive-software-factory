@@ -213,6 +213,9 @@ interface Protection {
 
 /** Marker of the workflow's durable approval revocation comment (see docs/workflow.md, layer 5). */
 export const REVOKE_MARKER = '<!-- factory:revoke-approvals -->';
+/** An open pull request; `here`: its branch is in this repository, not in a fork. */
+export interface OpenPull { number: number; branch: string; sha: string; here: boolean }
+
 /** The login of the workflow's own comments and pushes. */
 export const WORKFLOW_BOT = 'github-actions[bot]';
 
@@ -726,35 +729,43 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     };
   }
 
-  /** The tree of .github/workflows at `ref` (none: the default branch); '' when there is none. */
-  private async workflowsTree(ref?: string): Promise<string> {
+  /** The id of folder `name` of `dir` ('' for the top) at `ref` (none: the default branch); '' when it is not there. */
+  private async folderId(dir: string, name: string, ref?: string): Promise<string> {
     const at = ref === undefined ? '' : `?ref=${encodeURIComponent(ref)}`;
-    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/contents/.github${at}`]);
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/contents${dir === '' ? '' : `/${dir}`}${at}`]);
     if (exitCode !== 0) {
       if (isNotFound(stdout)) return '';
-      throw new Error('could not read .github');
+      throw new Error(`could not read ${dir === '' ? 'the files' : dir}`);
     }
     const entries = JSON.parse(stdout) as { name?: unknown; sha?: unknown }[];
-    const sha = entries.find((e) => e.name === 'workflows')?.sha;
+    const sha = entries.find((e) => e.name === name)?.sha;
     return typeof sha === 'string' ? sha : '';
   }
 
+  /** The workflow files and the factory's own files at `ref`, as one text to compare. */
+  private async factoryFiles(ref?: string): Promise<string> {
+    return `${await this.folderId('.github', 'workflows', ref)} ${await this.folderId('', '.factory', ref)}`;
+  }
+
+  /** The open pull requests, of all pages. */
+  async openPullRequests(): Promise<OpenPull[]> {
+    const pages = JSON.parse(await this.gh(['api', `repos/${this.repo}/pulls?state=open&per_page=100`, '--paginate', '--slurp'])) as unknown;
+    if (!Array.isArray(pages) || !pages.every((p) => Array.isArray(p))) throw new Error('could not read the pull requests');
+    return (pages.flat() as { number: number; head: { ref: string; sha: string; repo: { full_name?: string } | null } }[])
+      .map((p) => ({ number: p.number, branch: p.head.ref, sha: p.head.sha, here: p.head.repo?.full_name?.toLowerCase() === this.repo.toLowerCase() }));
+  }
+
   /**
-   * The open pull requests of factory/* branches, at most 51 (so a caller of 50 knows there are more). `workflowBehind`:
-   * a branch of this repository whose workflow files are not the default branch's. null when they cannot be read.
+   * The open pull requests of factory/* branches, at most `max` and one more (so a caller knows there are more).
+   * `behind`: a branch of this repository whose workflow or factory files are not the default branch's. null when they
+   * cannot be read.
    */
-  async openFactoryChanges(): Promise<{ number: number; branch: string; workflowBehind: boolean }[] | null> {
+  async openFactoryChanges(max = 50): Promise<(OpenPull & { behind: boolean })[] | null> {
     try {
-      const pages = JSON.parse(await this.gh(['api', `repos/${this.repo}/pulls?state=open&per_page=100`, '--paginate', '--slurp'])) as unknown;
-      if (!Array.isArray(pages) || !pages.every((p) => Array.isArray(p))) return null;
-      type Pull = { number: number; head: { ref: string; sha: string; repo: { full_name?: string } | null } };
-      const own = (pages.flat() as Pull[]).filter((p) => p.head.ref.startsWith('factory/')).slice(0, 51);
-      const current = own.length === 0 ? '' : await this.workflowsTree();
-      const out: { number: number; branch: string; workflowBehind: boolean }[] = [];
-      for (const [i, p] of own.entries()) {
-        const here = i < 50 && p.head.repo?.full_name?.toLowerCase() === this.repo.toLowerCase();
-        out.push({ number: p.number, branch: p.head.ref, workflowBehind: here && (await this.workflowsTree(p.head.sha)) !== current });
-      }
+      const own = (await this.openPullRequests()).filter((p) => p.branch.startsWith('factory/')).slice(0, max + 1);
+      const current = own.length === 0 ? '' : await this.factoryFiles();
+      const out: (OpenPull & { behind: boolean })[] = [];
+      for (const [i, p] of own.entries()) out.push({ ...p, behind: i < max && p.here && (await this.factoryFiles(p.sha)) !== current });
       return out;
     } catch {
       return null;

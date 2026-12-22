@@ -56,7 +56,13 @@ Against a real provider these have run: `anthropic-key` and `claude-licence` (sp
 
 **Bring your own key.** With `openrouter-key` (either harness) or `openai-compatible` the model provider is a third party, and the job's `GH_TOKEN`, which is in the agent's environment, can reach it if the agent prints its environment. The Copilot CLI does not redact it (it redacts `GITHUB_TOKEN`, `COPILOT_GITHUB_TOKEN` and the provider key only); for `claude-code` the factory sets up no redaction at all.
 
-**The model.** To switch the model, change `model` in factory.yaml on the default branch. With Claude Code that is all: each agent run reads it before it starts, and needs no re-install. A job reads the default branch as it was when the job started, so a change you make while a job runs applies from the next job. If the model cannot be read, the run stops before the agent. With Copilot the model is fixed in the workflow: run [`factory install`](#install) again and commit factory.yaml together with the regenerated files. Local runs need no re-install.
+**The model.** To switch the model, run this in your clone and merge the pull request it opens:
+
+```
+factory settings set model <model id>
+```
+
+With Copilot that pull request holds the workflow too. Without the package, change `model` in factory.yaml on the default branch. With Claude Code that is all: each agent run reads it before it starts, and needs no re-install. A job reads the default branch as it was when the job started, so a change you make while a job runs applies from the next job. If the model cannot be read, the run stops before the agent. With Copilot the model is fixed in the workflow: run [`factory install`](#install) again and commit factory.yaml together with the regenerated files. Local runs need no re-install.
 
 An existing project first needs a factory version that has this setting, and one re-install with it. An older one refuses `model`.
 
@@ -64,7 +70,7 @@ An existing project first needs a factory version that has this setting, and one
 
 Where the table above says `model` is required, the top-level `model` is enough. Sonnet 5.6 limits which `advisor.model` works: see [Local runs, Set up](#set-up).
 
-**Changing the sign-in.** The workflow fixes the sign-in when it is installed. After a change to the harness, `auth`, `version`, `baseUrl` or `secret` in `agents` (or `harness` / `harnessVersion`) in `factory.yaml`, and with Copilot also after a change of the model, re-run the install and commit the workflow. With Claude Code this is also so when a new factory version installs another Claude Code (a new factory version needs a re-install anyway). Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
+**Changing the sign-in.** The workflow fixes the sign-in when it is installed. `factory settings set <name> <value>` writes the workflow again in the same pull request. By hand, after a change to the harness, `auth`, `version`, `baseUrl` or `secret` in `agents` (or `harness` / `harnessVersion`) in `factory.yaml`, and with Copilot also after a change of the model, re-run the install and commit the workflow. With Claude Code this is also so when a new factory version installs another Claude Code (a new factory version needs a re-install anyway). Until then both jobs that run an agent stop before it starts, with a "re-run the factory install" message.
 
 **OpenCode is not supported.** Its support was removed on 2026-12-16 (`docs/decisions.md`). A `factory.yaml` that names `opencode` (as `harness`, in `agents` or in `localHarnesses`) fails with "OpenCode support was removed (2026-12-16); use claude-code or copilot".
 
@@ -203,7 +209,7 @@ Changes   ok       no open factory changes
 Some things could not be read with your login: ask an admin to run factory check.
 ```
 
-`missing` and `warning` say what is wrong; `unknown` means it could not be read, or could not be judged, and is never shown as `ok`. It cannot tell whether a key works: GitHub shows only that the secret exists. Exit 1 means something that stops a run is missing.
+A fix that starts with `factory` is a command for your clone. `missing` and `warning` say what is wrong; `unknown` means it could not be read, or could not be judged, and is never shown as `ok`. It cannot tell whether a key works: GitHub shows only that the secret exists. Exit 1 means something that stops a run is missing.
 
 ### When your agent files are links
 
@@ -707,7 +713,7 @@ A person with write access comments one of these as the first line of a comment 
 - `/factory`: run the current stage again (and resume a paused AI review).
 - `/factory revise <what to change>`: while the spec (or the plan) waits for approval, the agent redrafts it with your text and the comments of people with write access posted since it was drafted. The spec can be revised only while no plan exists, the plan only before the build; later the factory answers with `/factory fix` or a follow-up ticket instead. At most 3 revisions per document; after that edit the file on the branch or approve it. The spec-ready and plan-ready comments quote the document's "Open questions": answer them on the pull request and comment `/factory revise`, or approve if they can stay open.
 - `/factory fix`: once the change is built and verified (at any later stage, also after a deploy, with or without the AI reviewer; a change deploys once, so a fix made after the deploy is verified but not deployed, and the factory's last comment says so), one fix run for the unresolved review threads and change requests of people with write access. Leave your comments as normal review comments, then comment `/factory fix`. The factory replies in each thread it passed on with the commit that followed; resolve the threads yourself. Verification and approvals then go round again as for any new code. It is refused while the spec or plan waits for approval again (approve it first) and when there is nothing to fix.
-- `/factory update`: merge the default branch into the change's branch now, at any stage (a merge, never a rebase). The factory does it by itself before drafting the plan, building or verifying when the branch is behind, and at any stage when the default branch changed the factory's own files (workflows, `factory.yaml`, `.claude`, ...); after verification only on request, because the merged code is tested and verified again and approvals of the code (reviews, the deploy approval) are given again. Spec and plan approvals stay. When the merge conflicts, the factory lists the files in one comment and runs no agent: merge the default branch into `factory/<id>` yourself, resolve, push. GitHub does not let the factory's job token push a merge that brings workflow-file changes: after a factory re-install (or any change to `.github/workflows/` on the default branch), each open change needs one person to run `gh pr update-branch <n>` (a merge) or merge the default branch in by hand; the factory says so once in a comment and runs nothing until then.
+- `/factory update`: merge the default branch into the change's branch now, at any stage (a merge, never a rebase). The factory does it by itself before drafting the plan, building or verifying when the branch is behind, and at any stage when the default branch changed the factory's own files (workflows, `factory.yaml`, `.claude`, ...); after verification only on request, because the merged code is tested and verified again and approvals of the code (reviews, the deploy approval) are given again. Spec and plan approvals stay. When the merge conflicts, the factory lists the files in one comment and runs no agent: merge the default branch into `factory/<id>` yourself, resolve, push. GitHub does not let the factory's job token push a merge that brings workflow-file changes: after a factory re-install (or any change to `.github/workflows/` on the default branch), each open change needs one person to run `factory update --open-changes` (all open changes at once), or `gh pr update-branch <n>` (a merge), or to merge the default branch in by hand; the factory says so once in a comment and runs nothing until then.
 
 Each command runs once: if its run fails, the factory says so and you comment it again. An edited `/factory revise` or `/factory fix` is refused once (its text goes to an agent): write the command again as a new comment.
 
@@ -848,7 +854,27 @@ When a release run fails: if only the green `ci` run on `main` was missing, get 
 
 ## Updating
 
+With the `factory` command ([From a release](#from-a-release)), in your clone:
+
+```
+factory update
+```
+
+It moves the project to the newest release with one pull request, after it has shown what is new and what needs your attention. It asks before it downloads a release. Before you merge, let factory runs that are going finish, and approve or cancel deploys that wait for an approval. After the merge:
+
+```
+factory update --open-changes
+```
+
+It lists the open `factory/*` pull requests whose workflow or factory files are behind the default branch, asks once, and has GitHub merge the default branch into each with your login. Each update starts a run. A change that was already verified is tested and verified again, and its review and deploy approvals are given again; spec and plan approvals stay. A branch that conflicts, or moved meanwhile, is named and left as it is. It refuses while the update's own pull request is open. Both need the `workflow` permission (`gh auth refresh -s workflow`).
+
+Release 1.1.0 has no `update`: with that package, run `npm install -g` with the address of 1.2.0 or later once.
+
 `CHANGELOG.md` lists what each version changed and what needs your attention.
+
+### By hand
+
+Without the package, update with a checkout of the factory, as below. The notes by date are for installs made before the releases.
 
 **Updating across 2026-12-21 (the CI model is read when a run starts):** re-run the install once and commit all its files. After that, a changed Claude Code `model` needs no re-install.
 

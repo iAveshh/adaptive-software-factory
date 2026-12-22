@@ -15,14 +15,13 @@ import type { Setting } from '../settings/catalog.js';
 import { SETTINGS } from '../settings/catalog.js';
 import { catalogEntry, EditError, getSetting, readValue, segmentsOf, setSetting, unsetSetting, type Segment } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
-import { ownCli, ownCliHash } from './check.js';
+import { FIRST_WITH_COMMANDS, ownCli, ownCliHash } from './check.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose } from './propose.js';
 import { runRelease } from './release.js';
 import { checkReplace, code, cut, diffOf, fenced, installedFactory, judge, openChanges, render, shownLines, yamlOf } from './rewrite.js';
 
-/** The first release with `settings set` and `update`. */
-export const FIRST_WITH_COMMANDS = '1.2.0';
+export { FIRST_WITH_COMMANDS };
 /**
  * Release 1.1.0 has no command of its own, so yours changes its factory.yaml: only these settings (a change of them
  * needs no file written again), and only models its Claude Code knows.

@@ -6,6 +6,8 @@ Each release has a section here. Read "Needs your attention" before you update a
 
 - `factory update` moves a project to a newer factory version with one pull request. It shows what is new and what needs your attention, asks before it downloads a release, and checks the release's sha256 and GitHub attestation. A factory file that was edited by hand is left alone and named; `--replace <file>` overwrites it. It also refreshes the review dates of the dependencies that the installer wrote into `factory.yaml` and that nobody changed.
 - `factory settings set <name> <value>` and `factory settings unset <name>` change settings of `factory.yaml` with one pull request.
+- `factory update --open-changes` brings the open factory changes up to date after an update, with your GitHub login. It says first what it costs and asks once.
+- `factory check` names the `factory` command that repairs a line, and also counts a change as behind when only the factory's files changed.
 - The workflow refuses to go on when its copy of the factory's tool or of `factory.yaml` was changed during a run.
 - `factory run` on Windows stops the app and removes the run folder.
 

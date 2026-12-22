@@ -6,11 +6,21 @@ Entry (source): `node --import tsx src/cli.ts <subcommand> [flags]`. Installed f
 
 ## `factory check` (the member's program only)
 
-`factory check [--repo <owner>/<name>] [--json]` lists what is missing or wrong in a project, and the fix (docs/onboarding.md, "Check the project", has a sample). The repository is that of `origin`, or `--repo`. Every file is read at the default branch with your `gh`, never from the checkout. It sends only GET requests and writes nothing; no code of the project runs. It costs one request for the file tree, one for each factory file, and a few for the settings (about 50 for a normal project with a few open changes).
+`factory check [--repo <owner>/<name>] [--json]` lists what is missing or wrong in a project, and the fix (docs/onboarding.md, "Check the project", has a sample). The repository is that of `origin`, or `--repo`. Every file is read at the default branch with your `gh`, never from the checkout. It sends only GET requests and writes nothing; no code of the project runs. It costs one request for the file tree, one for each factory file, a few for the settings, and up to two for each open factory change (about 50 for a normal project with a few open changes).
+
+Where a `factory` command repairs a line, the fix names it: `factory update` (with `--replace` for edited factory files), `factory update --open-changes`, or `factory settings set <name> <value>` where that works for the project's version; with `--repo` when you gave it. A change counts as behind when its workflow or factory files (`.github/workflows`, `.factory`) are not the default branch's.
 
 Each line is `ok`, `missing`, `warning` or `unknown`, in the groups Files, Settings, Sign-in, GitHub and Changes. What could not be read is `unknown`: with your login (the last line says to ask an admin), because of the repository's GitHub plan, or for another reason (`could not be read, try again`). When the project's factory is another version or build than yours, problems of `factory.yaml` are warnings (check them with the project's own `node .factory/factory.mjs validate-config`), and whether the workflow matches `factory.yaml` is `unknown`. `--json` prints `{"repo", "version", "projectVersion", "lines": [{"group", "mark", "what", "fix"?, "stopsRuns"?, "admin"?}]}`.
 
 Exit codes: 1 when a `missing` line stops runs, else 0; 2 for wrong use.
+
+## `factory update` (the member's program only)
+
+`factory update [--version <v>] [--yes] [--replace <file>] [--owner <@owner>] [--allow-older] [--dry-run] [--repo <owner>/<name>]` moves a project to the newest release, or to `--version`, with one pull request on the branch `factory-update/<version>`. It shows what is new and what needs your attention. A version that is not yours is downloaded after a question (`--yes` answers it), its `sha256` and GitHub attestation are checked, and that release does the update. A factory file edited by hand is left alone and named; for `factory.yml`, `prelude.sh` and `factory.mjs` the update is refused until you name them with `--replace`. An older version needs `--allow-older`. Nothing is merged and your checkout is not changed.
+
+`factory update --open-changes [--yes] [--repo <owner>/<name>]` brings the open `factory/*` pull requests of this repository (never of a fork) that are behind the default branch's workflow or factory files up to date. It lists them, says what it costs (each update starts a run; a verified change is verified again, and review and deploy approvals are given again), and asks once. Each is updated with GitHub's `PUT pulls/<n>/update-branch` and the head that was listed, so a branch that moved meanwhile is refused. A conflict or a moved branch is named, the others go on, and the exit code is 1. It refuses while a `factory-update/*` pull request of the repository is open, and needs the `workflow` permission.
+
+Exit codes: 0 done or nothing to do; 1 refused, or a change was not updated; 2 for wrong use.
 
 ## `factory settings set` and `unset` (the member's program only)
 

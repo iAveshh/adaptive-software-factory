@@ -6,13 +6,14 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commandsFingerprint, signInFingerprint } from '../ci/sign-in.js';
 import { PRELUDE_PATH } from '../ci/script.js';
-import { deployPlaceholder, needs, plain, shownProblem } from '../cli/settings.js';
+import { deployPlaceholder, needs, plain, shellArg, shownProblem } from '../cli/settings.js';
 import { validateConfigProblems } from '../cli/stage.js';
 import { ConfigError, parseConfig } from '../config/load.js';
 import { hasCiAgent, type FactoryConfig } from '../config/schema.js';
 import { GhCliClient, type Tri } from '../github/client.js';
 import { compareVersions } from '../harness/index.js';
 import { CODEOWNERS_PATHS, onlyRefsDiffer, PROTECTED_OWNED_PATHS } from '../install/install.js';
+import { catalogEntry } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
 import { trustedFile, type Project, type Runner } from './project.js';
 
@@ -25,6 +26,9 @@ export const MANIFEST = '.factory/MANIFEST.json';
 export const CLI_PATH = '.factory/factory.mjs';
 export const WORKFLOW = '.github/workflows/factory.yml';
 export const RELEASES = 'https://github.com/iAveshh/adaptive-software-factory/releases/download';
+/** The first release with `settings set` and `update`. */
+export const FIRST_WITH_COMMANDS = '1.2.0';
+/** For a project whose install record cannot be read, which `factory update` refuses. */
 const REINSTALL = 'in a clone of the project: factory install --target . (then commit what it changes)';
 export const INSTALL = 'in a clone of the project: factory install --target . --harness claude-code --client <name> --owner @<you>';
 const ANOTHER = 'your factory is another version';
@@ -137,20 +141,24 @@ async function installed(p: Project, run: Runner): Promise<Installed | 'none'> {
   return { manifest, yaml, read, files: new Map(paths.map((path, i) => [path, texts[i]])) };
 }
 
-function versionLine(version: string): CheckLine {
+/** The shortest `factory` command of this project: with --repo when check was given one. */
+type Command = (rest: string) => string;
+
+function versionLine(version: string, factory: Command): CheckLine {
   const newer = compareVersions(version, FACTORY_VERSION);
   if (newer === 0) return { group: 'Files', mark: 'ok', what: `version ${version}` };
-  if (newer < 0) return { group: 'Files', mark: 'warning', what: `the project has factory ${version}, older than yours (${FACTORY_VERSION})`, fix: REINSTALL };
+  if (newer < 0) return { group: 'Files', mark: 'warning', what: `the project has factory ${version}, older than yours (${FACTORY_VERSION})`, fix: factory('update') };
   return { group: 'Files', mark: 'warning', what: `the project has factory ${version}, newer than yours (${FACTORY_VERSION}), which may not know a new setting`, fix: `npm install -g ${RELEASES}/v${version}/factory-${version}.tgz` };
 }
 
-function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own: string | null): CheckLine[] {
+function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own: string | null, factory: Command): CheckLine[] {
   const lines: CheckLine[] = [];
-  const gone = (path: string): CheckLine => ({ group: 'Files', mark: 'missing', what: `${path} is not on ${p.defaultBranch}`, fix: REINSTALL, stopsRuns: true });
   const workflow = i.files.get(WORKFLOW);
   const m = i.manifest;
+  const repair = m === undefined ? REINSTALL : factory('update');
+  const gone = (path: string): CheckLine => ({ group: 'Files', mark: 'missing', what: `${path} is not on ${p.defaultBranch}`, fix: repair, stopsRuns: true });
   if (m === undefined) lines.push({ group: 'Files', mark: 'unknown', what: `${MANIFEST} could not be read, so the factory files were not checked` });
-  else lines.push(versionLine(m.factoryVersion));
+  else lines.push(versionLine(m.factoryVersion, factory));
   for (const path of [WORKFLOW, CLI_PATH]) if (i.files.get(path) === undefined) lines.push(gone(path));
 
   const hash = workflow === undefined ? undefined : /FACTORY_PRELUDE:\s*["']?([0-9a-f]{64})/.exec(workflow)?.[1];
@@ -158,20 +166,30 @@ function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own
   // As the workflow compares it: $(cat) drops the ending newlines.
   const preludeOk = hash === undefined || (prelude !== undefined && sha256(prelude.replace(/\n+$/, '')) === hash);
 
+  /** `factory update` with --replace for each file that is not as installed; undefined when there is none. */
+  let replace: string | undefined;
+  let edited: string[] = [];
   if (m !== undefined) {
     const expected = Object.entries({ ...m.files, [CLI_PATH]: m.cliSha256 });
+    const asInstalled = (path: string, want: string): boolean => {
+      const text = i.files.get(path);
+      return text !== undefined && (path === WORKFLOW ? onlyRefsDiffer(text, want, m.workflowActions, m.writtenPins ?? {}) : sha256(text) === want);
+    };
+    // One command for all of them: a second update would only find the first one's pull request.
+    edited = expected.filter(([path, want]) => i.files.get(path) !== undefined && !asInstalled(path, want)).map(([path]) => path);
+    if (edited.length > 0) replace = factory(`update ${edited.map((path) => `--replace ${/^[\w./-]+$/.test(path) ? path : shellArg(path)}`).join(' ')}`);
     let same = 0;
     for (const [path, want] of expected) {
       const text = i.files.get(path);
-      if (text !== undefined && (path === WORKFLOW ? onlyRefsDiffer(text, want, m.workflowActions, m.writtenPins ?? {}) : sha256(text) === want)) {
+      if (asInstalled(path, want)) {
         same += 1;
         continue;
       }
       // A line of its own says these.
       if (text === undefined && (path === WORKFLOW || path === CLI_PATH || (path === PRELUDE_PATH && !preludeOk))) continue;
       lines.push(text === undefined
-        ? { group: 'Files', mark: 'warning', what: `${path} is not on ${p.defaultBranch}`, fix: REINSTALL }
-        : { group: 'Files', mark: 'warning', what: `${path} is not as the install left it`, fix: 'to replace every edited factory file: factory install --target . --force' });
+        ? { group: 'Files', mark: 'warning', what: `${path} is not on ${p.defaultBranch}`, fix: repair }
+        : { group: 'Files', mark: 'warning', what: `${path} is not as the install left it`, fix: `to replace every edited factory file: ${replace!}` });
     }
     if (same === expected.length) lines.push({ group: 'Files', mark: 'ok', what: `${same} factory files are as the install left them` });
   }
@@ -179,7 +197,8 @@ function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own
   if (hash !== undefined) {
     lines.push(preludeOk
       ? { group: 'Files', mark: 'ok', what: 'prelude.sh matches the workflow' }
-      : { group: 'Files', mark: 'missing', what: `${PRELUDE_PATH} does not match the workflow`, fix: REINSTALL, stopsRuns: true });
+      // An edited one of the two is only overwritten when it is named.
+      : { group: 'Files', mark: 'missing', what: `${PRELUDE_PATH} does not match the workflow`, fix: edited.includes(PRELUDE_PATH) || edited.includes(WORKFLOW) ? replace! : repair, stopsRuns: true });
   }
 
   const written = (name: string): string[] => [...(workflow ?? '').matchAll(new RegExp(`${name}:\\s*["']?([0-9a-f]{64})`, 'g'))].map((x) => x[1]!);
@@ -192,16 +211,38 @@ function fileLines(p: Project, i: Installed, cfg: FactoryConfig | undefined, own
     if (m === undefined || own === null || m.cliSha256 !== own) lines.push({ group: 'Files', mark: 'unknown', what: `${whether}: ${OTHER_VERSION}` });
     else if (cfg === undefined) lines.push({ group: 'Files', mark: 'unknown', what: `${whether}: factory.yaml cannot be read` });
     else if (all(signIn, signInFingerprint(cfg)) && all(commands, commandsFingerprint(cfg))) lines.push({ group: 'Files', mark: 'ok', what: 'the workflow matches factory.yaml' });
-    else lines.push({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than factory.yaml has', fix: REINSTALL, stopsRuns: true });
+    else lines.push({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than factory.yaml has', fix: edited.includes(WORKFLOW) ? replace! : repair, stopsRuns: true });
   }
   return lines;
 }
 
-/** `other`: the project's factory is another one than this, so what this one refuses may be no problem. */
-function settingsOf(p: Project, yaml: string, other: boolean, now: Date): { cfg: FactoryConfig | undefined; lines: CheckLine[] } {
+/** Whether `factory settings set <name>` works for this project: as `set.ts` decides who does the change. */
+function settable(name: string, m: Manifest | undefined, own: string | null): boolean {
+  const entry = catalogEntry(name);
+  if (entry === undefined || m === undefined) return false;
+  const v = m.factoryVersion;
+  if (m.cliSha256 === own) return true;
+  // A release that has the command does it itself; for 1.1.0 yours changes factory.yaml alone.
+  if (compareVersions(v, FIRST_WITH_COMMANDS) >= 0) return v !== FACTORY_VERSION;
+  return v === '1.1.0' && !entry.reinstall;
+}
+
+/**
+ * `other`: the project's factory is another one than this, so what this one refuses may be no problem.
+ * `set`: the command that sets `name`, or `byHand` where that command does not work.
+ */
+function settingsOf(p: Project, yaml: string, other: boolean, now: Date, set: (name: string, value: string, byHand: string) => string, factory: Command): { cfg: FactoryConfig | undefined; lines: CheckLine[] } {
+  const byHand = `correct factory.yaml on ${p.defaultBranch}`;
+  /** What repairs a problem of validate-config, which starts with the setting it is about. */
+  const fixOf = (what: string): string => {
+    if (/^thirdParty: (?!image:).*older than/.test(what)) return `${factory('update')} (it renews the entries that the installer wrote and nobody changed)`;
+    // The schema writes `agents.0.auth`, which a person types as `agents[0].auth`.
+    const name = /^([\w.[\]-]+): /.exec(what.replace(/^factory\.yaml: /, ''))?.[1]?.replace(/\.(\d+)(?=\.|$)/g, '[$1]');
+    return name === undefined ? byHand : set(name, '<value>', byHand);
+  };
   const problem = (what: string): CheckLine => (other
     ? { group: 'Settings', mark: 'warning', what, fix: `correct factory.yaml on ${p.defaultBranch}; ${ANOTHER}, so check with the project's own: node ${CLI_PATH} validate-config` }
-    : { group: 'Settings', mark: 'missing', what, fix: `correct factory.yaml on ${p.defaultBranch}`, stopsRuns: true });
+    : { group: 'Settings', mark: 'missing', what, fix: fixOf(what), stopsRuns: true });
   let cfg: FactoryConfig;
   try {
     cfg = parseConfig(yaml, 'factory.yaml');
@@ -213,11 +254,11 @@ function settingsOf(p: Project, yaml: string, other: boolean, now: Date): { cfg:
   }
   const lines = validateConfigProblems(cfg, now).map((x) => problem(shownProblem(x)));
   if (deployPlaceholder(cfg) && Object.values(cfg.gates).some((g) => g.includes('deploy'))) {
-    lines.push({ group: 'Settings', mark: 'missing', what: 'deploy.command is still the placeholder, and a gate deploys', fix: `write the command that deploys in factory.yaml on ${p.defaultBranch}`, stopsRuns: true });
+    lines.push({ group: 'Settings', mark: 'missing', what: 'deploy.command is still the placeholder, and a gate deploys', fix: set('deploy.command', "'<the command that deploys>'", `write the command that deploys in factory.yaml on ${p.defaultBranch}`), stopsRuns: true });
   }
   const named = cfg.codeHost.defaultBranch;
   if (named !== p.defaultBranch) {
-    lines.push({ group: 'Settings', mark: 'missing', what: `codeHost.defaultBranch is ${shownProblem(named)}, but the default branch on GitHub is ${p.defaultBranch}, so \`factory run\` stops`, fix: `set codeHost.defaultBranch to ${p.defaultBranch} in factory.yaml on ${p.defaultBranch}`, stopsRuns: true });
+    lines.push({ group: 'Settings', mark: 'missing', what: `codeHost.defaultBranch is ${shownProblem(named)}, but the default branch on GitHub is ${p.defaultBranch}, so \`factory run\` stops`, fix: set('codeHost.defaultBranch', shellArg(p.defaultBranch), `set codeHost.defaultBranch to ${p.defaultBranch} in factory.yaml on ${p.defaultBranch}`), stopsRuns: true });
   }
   return { cfg, lines: lines.length > 0 ? lines : [{ group: 'Settings', mark: 'ok', what: 'factory.yaml is valid' }] };
 }
@@ -285,7 +326,7 @@ async function factoryOwners(read: Read): Promise<{ path: string; one: string[];
 /** At most three, then how many more. */
 const named = (paths: string[]): string => `${paths.slice(0, 3).join(', ')}${paths.length > 3 ? ` and ${paths.length - 3} more` : ''}`;
 
-async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: Why, read: Read | undefined): Promise<CheckLine[]> {
+async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: Why, read: Read | undefined, factory: Command): Promise<CheckLine[]> {
   const b = p.defaultBranch;
   const fix = `turn it on at https://github.com/${p.repo}/settings/branches`;
   const line = (state: Tri, why: Why, yes: string, no: string, whether: string): CheckLine => {
@@ -313,7 +354,7 @@ async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: 
     else {
       try {
         const owners = await factoryOwners(read);
-        if (owners !== undefined && owners.none.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `${named(owners.none)} ${owners.none.length === 1 ? 'has' : 'have'} no code owner`, fix: `to move the factory block back to the end of ${owners.path}, ${REINSTALL}` });
+        if (owners !== undefined && owners.none.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `${named(owners.none)} ${owners.none.length === 1 ? 'has' : 'have'} no code owner`, fix: `to move the factory block back to the end of ${owners.path}, ${factory('update')}` });
         if (owners !== undefined && owners.one.length > 0) lines.push({ group: 'GitHub', mark: 'warning', what: `one code owner cannot approve their own pull request: ${named(owners.one)}`, fix: `add a second owner, or a team, to the factory lines of ${owners.path}` });
       } catch {
         lines.push(unread('GitHub', whose, take()));
@@ -323,7 +364,7 @@ async function branchLines(p: Project, gh: GhCliClient, take: () => Why, files: 
   return lines;
 }
 
-async function changeLines(p: Project, gh: GhCliClient, take: () => Why): Promise<CheckLine[]> {
+async function changeLines(p: Project, gh: GhCliClient, take: () => Why, factory: Command): Promise<CheckLine[]> {
   take();
   const changes = await gh.openFactoryChanges();
   if (changes === null) return [unread('Changes', 'open factory changes', take())];
@@ -331,13 +372,15 @@ async function changeLines(p: Project, gh: GhCliClient, take: () => Why): Promis
   const count = shown.length === 0 ? 'no open factory changes' : `${shown.length} open factory change${shown.length === 1 ? '' : 's'}${changes.length > shown.length ? ' and more' : ''}`;
   return [
     { group: 'Changes', mark: 'ok', what: count },
-    ...shown.filter((c) => c.workflowBehind).map((c): CheckLine => ({ group: 'Changes', mark: 'warning', what: `#${c.number} (${c.branch}) is behind a changed workflow file`, fix: `gh pr update-branch ${c.number} --repo ${p.repo}` })),
+    ...shown.filter((c) => c.behind).map((c): CheckLine => ({ group: 'Changes', mark: 'warning', what: `#${c.number} (${c.branch}) is behind the workflow or factory files of ${p.defaultBranch}`, fix: factory('update --open-changes') })),
   ];
 }
 
 const clean = (l: CheckLine): CheckLine => ({ ...l, what: plain(l.what), ...(l.fix === undefined ? {} : { fix: plain(l.fix) }) });
 
-export async function inspect(p: Project, run: Runner, now: Date, own: string | null = ownCliHash()): Promise<{ lines: CheckLine[]; projectVersion: string | null }> {
+/** `repoGiven`: check was given --repo, so the factory commands it names need it too. */
+export async function inspect(p: Project, run: Runner, now: Date, own: string | null = ownCliHash(), repoGiven = false): Promise<{ lines: CheckLine[]; projectVersion: string | null }> {
+  const factory: Command = (rest) => `factory ${rest}${repoGiven ? ` --repo ${p.repo}` : ''}`;
   const watch = watched(run);
   const gh = new GhCliClient(watch.run, p.repo);
   const i = await installed(p, watch.run).catch(() => undefined);
@@ -346,13 +389,14 @@ export async function inspect(p: Project, run: Runner, now: Date, own: string | 
   const m = i?.manifest;
   const settings = i === undefined
     ? { cfg: undefined, lines: [{ group: 'Settings', mark: 'unknown', what: 'factory.yaml: not checked, the files could not be read', ...(files === 'admin' ? { admin: true as const } : {}) } as const] }
-    : settingsOf(p, i.yaml, m === undefined || m.factoryVersion !== FACTORY_VERSION || m.cliSha256 !== own, now);
+    : settingsOf(p, i.yaml, m === undefined || m.factoryVersion !== FACTORY_VERSION || m.cliSha256 !== own, now,
+      (name, value, byHand) => (settable(name, m, own) ? factory(`settings set ${shellArg(name)} ${value}`) : byHand), factory);
   const lines: CheckLine[] = [
-    ...(i === undefined ? [unread('Files', files === 'admin' ? `the files of ${p.defaultBranch} could not be read` : `the files of ${p.defaultBranch}`, files)] : fileLines(p, i, settings.cfg, own)),
+    ...(i === undefined ? [unread('Files', files === 'admin' ? `the files of ${p.defaultBranch} could not be read` : `the files of ${p.defaultBranch}`, files)] : fileLines(p, i, settings.cfg, own, factory)),
     ...settings.lines,
     ...await needLines(p, settings.cfg, gh, watch.take),
-    ...await branchLines(p, gh, watch.take, files, i?.read),
-    ...await changeLines(p, gh, watch.take),
+    ...await branchLines(p, gh, watch.take, files, i?.read, factory),
+    ...await changeLines(p, gh, watch.take, factory),
   ];
   lines.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group));
   return { lines: lines.map(clean), projectVersion: m?.factoryVersion ?? null };

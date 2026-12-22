@@ -18,7 +18,7 @@ const CLI = '// the member\'s factory.mjs\n';
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 const OWN = sha256(CLI);
 const FOOTER = 'Some things could not be read with your login: ask an admin to run factory check.';
-const REINSTALL = 'in a clone of the project: factory install --target . (then commit what it changes)';
+const UPDATE = 'factory update';
 const WORKFLOW = '.github/workflows/factory.yml';
 
 type Files = Record<string, string>;
@@ -91,6 +91,7 @@ function hub(files: Files = {}, answers: [RegExp, unknown][] = [], base: Files =
     [/^rules\/branches\/main/, paged([])],
     [/^pulls\?/, paged([])],
     [/^contents\/\.github/, [{ name: 'workflows', type: 'dir', sha: 'w1' }]],
+    [/^contents(\?|$)/, [{ name: '.factory', type: 'dir', sha: 'f1' }]],
   ];
   const answer = (path: string): unknown => {
     const own = [...answers, ...healthyAnswers].find(([re]) => re.test(path));
@@ -184,9 +185,9 @@ describe('factory check: files', () => {
     expect(exitCode(lines)).toBe(1);
   });
 
-  it('warns when the project has an older version, with the re-install command', async () => {
+  it('warns when the project has an older version, with the command that updates it', async () => {
     const lines = await check(hub(manifestWith((m) => (m.factoryVersion = '1.0.0'))));
-    expect(notOk(lines)).toEqual([{ group: 'Files', mark: 'warning', what: `the project has factory 1.0.0, older than yours (${FACTORY_VERSION})`, fix: REINSTALL }]);
+    expect(notOk(lines)).toEqual([{ group: 'Files', mark: 'warning', what: `the project has factory 1.0.0, older than yours (${FACTORY_VERSION})`, fix: UPDATE }]);
   });
 
   it('warns when the project has a newer version, with the line that installs it', async () => {
@@ -199,7 +200,7 @@ describe('factory check: files', () => {
 
   it('warns about a managed file and factory.mjs that are not as installed, and names them', async () => {
     const lines = await check(hub({ '.claude/agents/reviewer.md': 'mine\n', '.factory/factory.mjs': 'edited\n' }));
-    const fix = 'to replace every edited factory file: factory install --target . --force';
+    const fix = 'to replace every edited factory file: factory update --replace .claude/agents/reviewer.md --replace .factory/factory.mjs';
     expect(notOk(lines)).toEqual([
       { group: 'Files', mark: 'warning', what: '.claude/agents/reviewer.md is not as the install left it', fix },
       { group: 'Files', mark: 'warning', what: '.factory/factory.mjs is not as the install left it', fix },
@@ -215,15 +216,15 @@ describe('factory check: files', () => {
   it('a workflow or factory.mjs that is not there stops runs', async () => {
     const lines = await check(hub({ [WORKFLOW]: '', '.factory/factory.mjs': '' }));
     expect(notOk(lines)).toEqual([
-      { group: 'Files', mark: 'missing', what: `${WORKFLOW} is not on main`, fix: REINSTALL, stopsRuns: true },
-      { group: 'Files', mark: 'missing', what: '.factory/factory.mjs is not on main', fix: REINSTALL, stopsRuns: true },
+      { group: 'Files', mark: 'missing', what: `${WORKFLOW} is not on main`, fix: UPDATE, stopsRuns: true },
+      { group: 'Files', mark: 'missing', what: '.factory/factory.mjs is not on main', fix: UPDATE, stopsRuns: true },
     ]);
   });
 
   it('a prelude.sh without the hash written in the workflow stops runs; ending newlines do not count', async () => {
     const what = '.factory/prelude.sh does not match the workflow';
     const lines = await check(hub({ '.factory/prelude.sh': 'other\n' }));
-    expect(notOk(lines)).toContainEqual({ group: 'Files', mark: 'missing', what, fix: REINSTALL, stopsRuns: true });
+    expect(notOk(lines)).toContainEqual({ group: 'Files', mark: 'missing', what, fix: `${UPDATE} --replace .factory/prelude.sh`, stopsRuns: true });
     const more = await check(hub({ '.factory/prelude.sh': `${healthy['.factory/prelude.sh']!}\n\n` }));
     expect(more.map((l) => l.what)).not.toContain(what);
   });
@@ -238,14 +239,14 @@ describe('factory check: files', () => {
     ['command', /testCommand: npm test/, 'testCommand: npm run all'],
   ])('a workflow rendered for another %s setting stops runs', async (_name, from, to) => {
     const lines = await check(hub(yamlWith(from, to)));
-    expect(lines).toContainEqual({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than factory.yaml has', fix: 'in a clone of the project: factory install --target . (then commit what it changes)', stopsRuns: true });
+    expect(lines).toContainEqual({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than factory.yaml has', fix: UPDATE, stopsRuns: true });
   });
 
   it.each(['FACTORY_SIGN_IN', 'FACTORY_COMMANDS'])('a workflow without the %s lines stops runs', async (name) => {
     const workflow = healthy[WORKFLOW]!.replace(new RegExp(`${name}: \\S+`, 'g'), '');
     expect(workflow).not.toBe(healthy[WORKFLOW]);
     const lines = await check(hub({ [WORKFLOW]: workflow }));
-    expect(lines).toContainEqual({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than factory.yaml has', fix: REINSTALL, stopsRuns: true });
+    expect(lines).toContainEqual({ group: 'Files', mark: 'missing', what: 'the workflow was rendered for other sign-in or command settings than factory.yaml has', fix: `${UPDATE} --replace ${WORKFLOW}`, stopsRuns: true });
     expect(lines.map((l) => l.what)).not.toContain('the workflow matches factory.yaml');
   });
 
@@ -335,7 +336,7 @@ describe('factory check: settings', () => {
   it('each problem of validate-config stops runs, an old third-party review among them; with another version it warns', async () => {
     const old = yamlWith(/reviewedAt: .*/, 'reviewedAt: "2020-01-01"');
     const line = (await check(hub(old))).find((l) => l.group === 'Settings')!;
-    expect(line).toMatchObject({ mark: 'missing', stopsRuns: true, fix: 'correct factory.yaml on main' });
+    expect(line).toMatchObject({ mark: 'missing', stopsRuns: true, fix: 'factory update (it renews the entries that the installer wrote and nobody changed)' });
     expect(line.what).toMatch(/^thirdParty: \S+: reviewedAt is older than 180 days, re-review$/);
     const other = (await check(hub(old), sha256('another'))).find((l) => l.group === 'Settings')!;
     expect(other).toEqual({ group: 'Settings', mark: 'warning', what: line.what, fix: OTHER_FIX });
@@ -344,7 +345,7 @@ describe('factory check: settings', () => {
   it('the placeholder deploy command stops runs when a gate deploys, and only then', async () => {
     const placeholder = yamlWith(/command: 'node deploy.mjs'/, `command: 'echo "TODO: set the deploy command" && exit 1'`);
     const what = 'deploy.command is still the placeholder, and a gate deploys';
-    expect(await check(hub(placeholder))).toContainEqual({ group: 'Settings', mark: 'missing', what, fix: 'write the command that deploys in factory.yaml on main', stopsRuns: true });
+    expect(await check(hub(placeholder))).toContainEqual({ group: 'Settings', mark: 'missing', what, fix: "factory settings set deploy.command '<the command that deploys>'", stopsRuns: true });
     const none = { 'factory.yaml': `${placeholder['factory.yaml']!}gates:\n  low: []\n  medium: []\n  high: []\n` };
     expect((await check(hub(none))).map((l) => l.what)).not.toContain(what);
   });
@@ -352,6 +353,28 @@ describe('factory check: settings', () => {
   it('a codeHost.defaultBranch that is not GitHub\'s stops runs, also with another version', async () => {
     const lines = await check(hub(yamlWith(/defaultBranch: .*/, 'defaultBranch: "trunk"')), sha256('another'));
     expect(lines).toContainEqual({ group: 'Settings', mark: 'missing', what: 'codeHost.defaultBranch is trunk, but the default branch on GitHub is main, so `factory run` stops', fix: 'set codeHost.defaultBranch to main in factory.yaml on main', stopsRuns: true });
+  });
+
+  const branchFix = async (own: string, version = FACTORY_VERSION): Promise<string | undefined> => {
+    const files = { ...yamlWith(/defaultBranch: .*/, 'defaultBranch: "trunk"'), ...manifestWith((m) => (m.factoryVersion = version)) };
+    return (await check(hub(files), own)).find((l) => l.what.startsWith('codeHost.defaultBranch'))?.fix;
+  };
+  it('names `settings set` where that command works for the project', async () => {
+    const command = 'factory settings set codeHost.defaultBranch main';
+    expect(await branchFix(OWN)).toBe(command);
+    // Release 1.1.0 has no command of its own, and yours changes its factory.yaml; a later release does it itself.
+    expect(await branchFix(sha256('another'), '1.1.0')).toBe(command);
+    expect(await branchFix(sha256('another'), '99.0.0')).toBe(command);
+    expect(await branchFix(sha256('another'), '1.0.0')).toBe('set codeHost.defaultBranch to main in factory.yaml on main');
+  });
+
+  it.each([
+    ['a schema problem', () => yamlWith(/auth: .*/, 'auth: nothing'), "factory settings set 'agents[0].auth' <value>"],
+    ['no reviewer', () => yamlWith('reviewers: [alice]', 'reviewers: []'), 'factory settings set reviewers <value>'],
+    ['no test command', () => yamlWith(/testCommand: .*/, 'testCommand: factory-test-command-not-set'), 'factory settings set stack.testCommand <value>'],
+  ])('names the setting to change: %s', async (name, files, fix) => {
+    const lines = (await check(hub(files()))).filter((l) => l.group === 'Settings' && l.mark === 'missing');
+    expect(lines.map((l) => l.fix), name).toContain(fix);
   });
 });
 
@@ -451,7 +474,7 @@ describe('factory check: GitHub', () => {
   });
 
   it('warns when a later rule without owners leaves a factory path unowned', async () => {
-    const fix = `to move the factory block back to the end of .github/CODEOWNERS, ${REINSTALL}`;
+    const fix = `to move the factory block back to the end of .github/CODEOWNERS, ${UPDATE}`;
     expect(await github([owners], { '.github/CODEOWNERS': `${two()}/factory.yaml\n` })).toEqual([{ group: 'GitHub', mark: 'warning', what: '/factory.yaml has no code owner', fix }]);
     expect(await whats(`${two()}/factory.yaml # ours\n/AGENTS.md\n`)).toEqual(['/factory.yaml, /AGENTS.md have no code owner']);
     // Before the block it is overruled; a file GitHub does not read is not judged.
@@ -484,14 +507,22 @@ describe('factory check: open changes', () => {
     expect(await changes([pull(1, 'factory/issue-1', 'h1'), pull(2, 'feature', 'h2')])).toEqual([{ group: 'Changes', mark: 'ok', what: '1 open factory change' }]);
   });
 
-  it('warns for a change that is behind a changed workflow file, not for one of a fork', async () => {
+  it('warns for a change that is behind the workflow or factory files, not for one of a fork', async () => {
     const lines = await changes([pull(31, 'factory/issue-3', 'old'), pull(32, 'factory/issue-4', 'new'), pull(33, 'factory/x', 'old', 'me/r')], [
       [/^contents\/\.github\?ref=old/, [{ name: 'workflows', type: 'dir', sha: 'w0' }]],
     ]);
     expect(lines).toEqual([
       { group: 'Changes', mark: 'ok', what: '3 open factory changes' },
-      { group: 'Changes', mark: 'warning', what: '#31 (factory/issue-3) is behind a changed workflow file', fix: 'gh pr update-branch 31 --repo o/r' },
+      { group: 'Changes', mark: 'warning', what: '#31 (factory/issue-3) is behind the workflow or factory files of main', fix: 'factory update --open-changes' },
     ]);
+  });
+
+  it('a change behind the factory files alone is behind too', async () => {
+    const lines = await changes([pull(31, 'factory/issue-3', 'old')], [
+      [/^contents$/, [{ name: '.factory', type: 'dir', sha: 'f1' }]],
+      [/^contents\?ref=old/, [{ name: '.factory', type: 'dir', sha: 'f0' }]],
+    ]);
+    expect(lines.map((l) => l.what)).toContain('#31 (factory/issue-3) is behind the workflow or factory files of main');
   });
 
   it('looks at 50 and says there are more', async () => {
@@ -642,6 +673,12 @@ describe('factory check: the command', () => {
     expect(json).toMatchObject({ repo: 'o/r', version: FACTORY_VERSION, projectVersion: FACTORY_VERSION });
     expect(json.lines).toContainEqual({ group: 'GitHub', mark: 'missing', what: 'label factory', fix: 'gh label create factory --repo o/r', stopsRuns: true });
     expect(r.code).toBe(1);
+  });
+
+  it('with --repo, the factory commands in the fixes name it too', async () => {
+    const h = hub(manifestWith((m) => (m.factoryVersion = '1.0.0')));
+    const r = await command(['check', '--json', '--repo', 'o/r'], h, root);
+    expect((JSON.parse(r.out) as { lines: CheckLine[] }).lines.map((l) => l.fix)).toContain('factory update --repo o/r');
   });
 
   it('exits 2 for wrong use, and reads nothing', async () => {
