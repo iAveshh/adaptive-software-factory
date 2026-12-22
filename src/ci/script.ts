@@ -924,6 +924,7 @@ const tierArg = (ai: AiReviewRender | null): string => (ai?.tierLevel === true ?
  * reviewer on its records (review record, replies, post, restart --count). Around every agent run they are saved and
  * put back as they were, so a record an agent wrote (a forged ticket, a forged green, a forged answer) is never
  * persisted; persist_evidence also removes one that is missing from the workspace (an agent's push).
+ * Accepted race: a member's first local cost.json, pushed while a CI job that has none persists, is removed by that persist.
  */
 /** The number of passes of the run loop: the cap, one more for the AI review's wait, two more for the client's CI. */
 const lastIteration = (ai: AiReviewRender | null, ci = true): number => MAX_ITERATIONS + (ai === null ? 0 : 1) + (ci ? 2 : 0);

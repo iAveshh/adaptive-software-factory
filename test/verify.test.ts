@@ -82,6 +82,14 @@ describe('verifyEvidence', () => {
       rmSync(f.root, { recursive: true, force: true });
     }
   });
+  it('cost.json with a broken runs list is incomplete', () => {
+    for (const body of ['{"costUsd":1,"runs":{}}', '{"costUsd":1,"runs":[{"stage":"","model":null,"costUsd":1}]}', '{"costUsd":1,"runs":[{"stage":"build","model":null,"costUsd":-1}]}']) {
+      const f = fill('low');
+      writeFileSync(join(f.root, 'cost.json'), body);
+      expect(verifyEvidence(f, 'low', []).missing, body).toEqual(['cost.json']);
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  });
   it('corrupt checkpoints.json does not throw', () => {
     const f = fill('low');
     writeFileSync(join(f.root, 'checkpoints.json'), '{bad');

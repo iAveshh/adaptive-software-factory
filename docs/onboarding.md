@@ -123,7 +123,7 @@ agents:
 node package/dist/factory.mjs install --harness claude-code --target <client-repo> --client "<client name>" --owner @<org>/<team>
 ```
 
-The package is not published to npm (`private: true`).
+The package is not published to npm (`private: true`). Pack it from a clean checkout. A package refuses to install once the oldest `reviewedAt` in its `third-party.json` is more than 180 days old.
 
 Other flags: `--pins <file.json>` (action SHA pins, see below), `--default-branch main`, `--cli <path>` (default `dist/factory.mjs`), `--core <dir>`, `--registry <path>`, `--force`. Each path is printed as `written`, `unchanged` or `skipped`; warnings go to stderr. Exit 1 means refusal (stale registry, unimplemented harness such as `cursor`, missing bundle, invalid `.claude/settings.json`, symlinked path, ...) and nothing is written.
 
