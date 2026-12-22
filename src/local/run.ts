@@ -1024,8 +1024,7 @@ export async function runLocal(o: RunOptions, d: RunDeps): Promise<number> {
         // credential), as the workflow's review e2e start / command; a failure to start is a finding, not a stop.
         if (installFinding !== null) startFinding = installFinding;
         else if (e2e?.start !== undefined && e2e.ready !== undefined) {
-          out(`Starting the app: ${e2e.start}`);
-          const app = await (d.startApp ?? startApp)({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd: path, env });
+          const app = await (d.startApp ?? startApp)({ cmd: e2e.start, ready: e2e.ready, timeoutMs: e2e.readyTimeoutSeconds * 1000, cwd: path, env, onSpawn: () => out(`Starting the app: ${e2e.start}`) });
           if (app.ok) appPid = app.pid;
           else {
             startFinding = app.finding;

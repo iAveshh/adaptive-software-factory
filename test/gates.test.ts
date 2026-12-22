@@ -277,6 +277,18 @@ describe('ai review stages', () => {
     expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT, reviewerOwed: true })).toBe('await-deploy-approval');
     expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT, reviewerOwed: true }, [], ready, 'high')).toBe('await-review');
   });
+  it('only start findings (and reviewer-owed ones) at the pause: /factory runs the reviewer again, not the builder', () => {
+    // The first step is unchanged: an open start finding goes to ai-fix once.
+    expect(stage({ reviewedCode: true })).toBe('ai-fix');
+    for (const pause of [{ fixNoop: true }, { paused: true }]) {
+      expect(stage({ reviewedCode: true, ...pause, rerunReviewOnResume: true })).toBe('await-ai-review-help');
+    }
+    expect(stage({ reviewedCode: true, fixNoop: true, rerunReviewOnResume: true, resumeRequested: true })).toBe('ai-review');
+    // A resume ends a no-progress pause (paused is false again): the reviewer still runs.
+    expect(stage({ reviewedCode: true, rerunReviewOnResume: true, resumeRequested: true })).toBe('ai-review');
+    expect(stage({ reviewedCode: true, fixNoop: true, rerunReviewOnResume: false, resumeRequested: true })).toBe('ai-fix');
+    expect(stage({ reviewedCode: true, green: true, greenAt: GREEN_AT, rerunReviewOnResume: true, resumeRequested: true })).toBe('await-deploy-approval');
+  });
   it('paused => await-ai-review-help, before await-decision and ai-fix', () => {
     expect(stage({ reviewedCode: true, paused: true })).toBe('await-ai-review-help');
     expect(stage({ reviewedCode: true, paused: true, onlyDecisionsOpen: true })).toBe('await-ai-review-help');

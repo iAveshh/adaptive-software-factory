@@ -272,6 +272,15 @@ Owner decision of 2026-12-21: first stop the install from breaking a project's o
 6. **Conventional titles fall back to `chore`,** the type that never triggers a release.
 7. **A check that may not report is not suggested, and a filter the factory cannot judge is said to be unknown.** Cost if wrong: a good check is added by hand.
 
+## 2026-12-22: `/factory` after a failed app start runs the reviewer again
+
+Decided by Claude under the owner's "decide for yourself". Seen on the local round of 2026-12-22 (trial PR 122): the app's port was taken, the builder rightly changed no code, the review paused, and `/factory` started the builder again. The code never changed, so no review round could start and trusted code could never close the finding.
+
+1. **The builder still gets the first try.** A failed start is often the change's own fault. `REVIEWER_OWED_IDS` stays as decided on 2026-12-21.
+2. **At the pause, `/factory` runs the reviewer again** when the start findings (`e2e-app-start`, `e2e-port-in-use`, `e2e-install-failed`) block and nothing else does, except decisions and reviewer-owed findings. The paused comment says to remove the cause first. Cost if wrong: one review round before the builder's next try, when the change itself broke the start.
+
+A client gets this with a fresh install. The agent gets no new right.
+
 ## 2026-12-22: installs where agent files are links
 
 Decided by Claude, following the owner's rule that the factory drops into any project. Plan: `docs/superpowers/plans/2026-12-22-linked-agent-files.md`.

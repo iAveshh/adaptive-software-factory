@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { CRITERIA_UNVERIFIED_ID, type CriterionVerdict } from './criteria.js';
 import { counts, DROPPED_ID, fingerprint, isGreen, PR_DESCRIPTION, type Finding, type validateFindings } from './findings.js';
-import { CHANGED_FILES_ID } from './factory-findings.js';
+import { CHANGED_FILES_ID, START_IDS } from './factory-findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
 import { modelId } from '../config/schema.js';
 import type { ReviewLevel } from './level.js';
@@ -235,12 +235,25 @@ export function closeRepliedLows(rec: ReviewRecord, replies: Replies, now?: stri
  */
 export const REVIEWER_OWED_IDS: readonly string[] = [DROPPED_ID, CRITERIA_UNVERIFIED_ID, CHANGED_FILES_ID];
 
+/** The findings that block green, decisions aside, as in isGreen: a low that is open, a high or medium not fixed. */
+const blockingFindings = (rec: ReviewRecord): Finding[] =>
+  [...rec.findings, ...rec.bodyOnly].filter((f) => f.severity !== 'decision' && (f.severity === 'low' ? f.status === 'open' : f.status !== 'fixed'));
+
+/**
+ * A start finding blocks green and nothing else does but reviewer-owed ones: at a pause the app could not be tried, so
+ * once a person has removed the cause only another review round can close the finding.
+ */
+export function startBlocked(rec: ReviewRecord): boolean {
+  const blocking = blockingFindings(rec);
+  return blocking.some((f) => START_IDS.includes(f.id)) && blocking.every((f) => START_IDS.includes(f.id) || REVIEWER_OWED_IDS.includes(f.id));
+}
+
 /**
  * At least one finding blocks green and every blocking one, decisions aside, is in REVIEWER_OWED_IDS: only another
- * review round can clear it, not a builder run. Blocking as in isGreen: a low that is open, a high or medium not fixed.
+ * review round can clear it, not a builder run.
  */
 export function reviewerOwed(rec: ReviewRecord): boolean {
-  const blocking = [...rec.findings, ...rec.bodyOnly].filter((f) => f.severity !== 'decision' && (f.severity === 'low' ? f.status === 'open' : f.status !== 'fixed'));
+  const blocking = blockingFindings(rec);
   return blocking.length > 0 && blocking.every((f) => REVIEWER_OWED_IDS.includes(f.id));
 }
 

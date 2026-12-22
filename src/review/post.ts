@@ -5,7 +5,8 @@ import type { CriterionVerdict } from './criteria.js';
 import { clean, counts, fingerprint, oneLine, PR_DESCRIPTION, visibleCode, type Finding, type Severity } from './findings.js';
 import { CHANGED_FILES_ID } from './factory-findings.js';
 import { TRUSTED_FINDING_IDS } from './prompt-facts.js';
-import { answeredIds, emptyPosted, reviewerOwed, type Decisions, type PostedIds, type Replies, type ReviewRecord } from './records.js';
+import { answeredIds, emptyPosted, reviewerOwed, startBlocked, type Decisions, type PostedIds, type Replies, type ReviewRecord } from './records.js';
+import { PORT_IN_USE_ID } from './e2e.js';
 
 /*
  * Finding text in a ReviewRecord is already cleaned (scrubbed, defanged with every `<` escaped, capped) by
@@ -917,6 +918,8 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
   const noop = rec.fixNoop?.codeSig === code;
   // Only the reviewer's own omissions open: the stage never asks the builder, and /factory runs the reviewer again.
   const owed = reviewerOwed(rec);
+  // Only start findings (and reviewer-owed ones) block: the app could not be tried; /factory runs the reviewer again.
+  const untried = startBlocked(rec);
   const why = noop ? 'the builder\'s last fix run changed no code and replied to nothing' : 'the same findings stayed open without progress';
   // Criteria the reviewer said it could not check (an explicit unverified with evidence): quoted, and a person decides.
   const couldNot = open.some((f) => f.id === 'criteria-unverified') ? (rec.criteria ?? []).filter((c) => c.verdict === 'unverified' && c.evidence !== '') : [];
@@ -951,8 +954,11 @@ export function pausedComment(rec: ReviewRecord, replies: Replies, code: string)
     for (const f of answered) entries.push({ full: `- ${f.id}: ${replies[f.id]!.text}`, cut: `- ${f.id}: (cut)` });
   }
   const tail = [
+    ...(!untried ? [] : ['', open.some((f) => f.id === PORT_IN_USE_ID)
+      ? 'The app could not be tried because its port was already in use. Free the port on the machine that runs the review, then comment `/factory`.'
+      : 'The app could not be tried. Check the install and the start command, then comment `/factory`.']),
     '',
-    `Ways on: (1) push a fix to this branch; (2) comment \`/factory\` to ${owed ? 'run the reviewer again' : 'have the builder try the open findings once more'}; (3) a person with write access adds the label \`factory:ai-review-override\`, which counts as green for the current code only (the pull request's history shows who added it); (4) a person with write access closes one finding with \`/dismiss <id> <reason>\` (the id is under each finding in the review).`,
+    `Ways on: (1) push a fix to this branch; (2) comment \`/factory\` to ${owed || untried ? 'run the reviewer again' : 'have the builder try the open findings once more'}; (3) a person with write access adds the label \`factory:ai-review-override\`, which counts as green for the current code only (the pull request's history shows who added it); (4) a person with write access closes one finding with \`/dismiss <id> <reason>\` (the id is under each finding in the review).`,
     '',
     PAUSED_MARKER,
     pausedCodeMarker(code),
