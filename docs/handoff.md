@@ -141,6 +141,10 @@ Two older weaknesses seen while building (trusted commands after the reviewer in
 
 Once every open real-GitHub row is run (or written down as not testable), the licence and API-key paths are both proven, billing and secrets are settled, and the open factory pull requests are merged or closed, bring all the factory docs up to date with what was actually built and seen: `README.md`, onboarding (with the Windows set-up notes), status, this handoff, the CLI and workflow pages, the config reference, and the cloud and AI reviewer docs. Asked by the owner on 2026-12-21. Steps and the full list: the master plan, "Reminder: bring the factory docs up to date once everything works".
 
+### Later: a new repository and the name zenith-forge
+
+Asked by the owner on 2026-12-22: once the other work is closed, create a new factory repository, rename the factory to zenith-forge, and rename every bot and tag to match. Nothing is created or renamed yet. It comes before the docs update above and before a first client, and release 1.1.0 does not wait for it. What carries the old name, what breaks in a project that has the factory, the steps and the questions for the owner: the master plan, "To do later: a new repository and the name zenith-forge".
+
 ### Found in the licence run (2026-12-21, not fixed yet)
 
 - **Windows local runs.** The factory needs these set-up steps from the member today (`docs/onboarding.md`, "On Windows"). Fix ideas: find Git's `sh.exe` on win32 or stop at preflight with "sh not found"; set `MSYS_NO_PATHCONV=1` for the harness and for the minimal environment of `sh` commands; name CRLF in the "factory changed" refusal, or ship `.gitattributes` with `eol=lf` for `.factory/**` and `factory.yaml`; refuse early, with a plain message, when the checkout is on `factory/<id>`. Fixed in code (factory PR 35); `acceptance/windows-check.mjs` passed on the owner's Windows PC on 2026-12-22 with a dummy app, for stopping the app and removing the run folder only. Timeouts and Ctrl-C have unit tests on Linux with fakes and were not run on a real PC; a real AI review with this version was not seen either. What is fixed: stopping the app after an AI review (the started process and its descendants, and processes made since the start that name the run folder or listen on the ready port, and their descendants, all found in the process list by creation time and killed one pid at a time; `taskkill /T` only when the list cannot be read, because on the owner's PC the app was in a second tree whose parent was already gone); timeouts and Ctrl-C (`taskkill /T /F` in place of the process-group kill; accepted risk: `/T` ignores creation times, so it can also kill an unrelated process whose dead parent's pid was reused by the tree); removing the run folder (a removal that does not follow links, then `git worktree remove` for that one record, never `git worktree prune`; git itself removes no files on Windows). Not fixed: a process left behind by `aiReview.e2e.command`, the install or the agent after it ends normally, when it neither names the run folder nor holds the ready port; an app process that names neither is not found.
@@ -238,7 +242,8 @@ Outside services (2026-12-20): a draft design answers how the agents can build a
 4. The "before a first client" list, when a client is in sight.
 5. Design Phase 2 as its own project.
 6. The front door, approved 2026-12-21 (see "Front door").
-7. When everything above works: update the factory docs (see "When everything works: update the docs").
+7. When the other open work is closed (items 4 and 5 do not hold it up): the new repository and the name zenith-forge (see "Later: a new repository and the name zenith-forge").
+8. Then update the factory docs (see "When everything works: update the docs").
 
 ## 7. Decisions already made
 
