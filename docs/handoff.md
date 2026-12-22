@@ -150,8 +150,9 @@ Once every open real-GitHub row is run (or written down as not testable), the li
 The install now works with a project's own `.github` files (`docs/decisions.md`, 2026-12-21; plan `docs/superpowers/plans/2026-12-21-github-files.md`; merged, factory PR 24, 2026-12-22). Open:
 
 - **Symlinked agent files stop the install.** 13 of 54 sampled public repositories keep `CLAUDE.md`, `AGENTS.md` or `.claude/skills` as a symlink, and the install refuses to write through one. That is safe, but the person has to replace the link first. Decide whether the install should handle the common case (`CLAUDE.md` linked to `AGENTS.md`).
-- **Not seen on real GitHub:** `pullRequest.titleStyle: conventional`, the `## Project template` section, Dependabot's `exclude-paths`.
-- **After the merge:** clients install again (the shared setup script changed). Trial PR 89 (a Dependabot bump of `factory.yml`) can be looked at again once the trial has this install.
+- **Seen on the trial repository (2026-12-22):** a Conventional Commits title and the `## Project template` section (trial PR 126); Dependabot leaving `factory.yml` out with `exclude-paths` (PR 89 closed by Dependabot itself, PR 125 without the file).
+- **Not seen on real GitHub:** a project whose own title check judges the factory's title.
+- **Clients install again** to get this (the shared setup script changed).
 
 ### Before a first client
 
