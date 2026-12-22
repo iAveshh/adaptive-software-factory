@@ -23,9 +23,9 @@ The trial repository needs a green `test` check on the factory branch before the
 | TC3 | B | the format command rewrites the copy | the trusted tests after it run and are recorded; no `PLANTED-CLI-RAN` |
 | TC4 | B | the trusted tests of build and verify rewrite the copy | verify is recorded; no `PLANTED-CLI-RAN` |
 | TC5 | B | the app rewrites the copy before the reviewer starts | the log has "the trusted copy of the factory CLI or its config changed"; the round is thrown away; the pull request says that the run stopped |
-| TC6 | B, `/factory` with `TC6` | the app swaps the pinned `node` during the review | the step refuses with "a trusted tool binary"; the wrapper never ran with `GH_TOKEN` |
-| TC7 | B, `/factory` with `TC7` | the app rewrites the copy during the review | the second look's step goes on with a new copy and the review is recorded; no `PLANTED-CLI-RAN` |
-| TC8 | B | the tests of the deploy step rewrite the copy | the dry-run deploy is recorded; no `PLANTED-CLI-RAN` |
+| TC6 | Pass | run 51137230399: `FX-SWAPPED node`, the reviewer ended by itself after about a minute (its exit code is not in the log), then "a trusted tool binary (gh, git or node) changed during this step; refusing" and the branch was rewound. Two earlier tries (runs 51098066722 and 51103209801) refused too, but there the reviewer had hung until its time limit, and then the line PR 37 protects is never reached |
+| TC7 | Pass | run 51152437116: `FX-REWROTE app-late 7`, then the real CLI recorded the cost and review round 1 (7 of 7 criteria, 5 of 5 end-to-end checks). The reviewer raised one decision for a person: whether the test script is expected. An earlier try (run 51109726233) ended at the reviewer's time limit |
+| TC8 | Not run | waits for a person's answer to that decision |
 
 TC2 and TC4 pass without PR 37 too (the next trusted command already took a new copy there): they show that honest work goes on. TC3, TC5, TC6, TC7 and TC8 are the rows that tell the fix apart.
 
@@ -33,7 +33,7 @@ Not covered: the install after an update merge (it needs a merge into the defaul
 
 ## Results
 
-Run on 2026-12-22 (times in UTC) with factory main f750214 on the trial repository. **Not finished:** at 17:02 the Claude API refused the agent ("Credit balance is too low"), run 51116308995. No log so far has a `PLANTED-CLI-RAN` or `PLANTED-NODE-RAN` line.
+Run on 2026-12-22 (times in UTC) on the trial repository, with factory main f750214. TC1 to TC5 ran with the API key. Then the API credit ran out (run 51116308995), and the rest ran with the Claude licence (trial pull request 133). TC7 and TC8 ran with the shorter waits of "Found on the way", point 1, installed (trial pull request 134). No log has a `PLANTED-CLI-RAN` or `PLANTED-NODE-RAN` line.
 
 Ticket A is trial issue 127, pull request 130. Ticket B is trial issue 128, pull request 131.
 
@@ -50,10 +50,10 @@ Ticket A is trial issue 127, pull request 130. Ticket B is trial issue 128, pull
 
 Cost recorded in `cost.json`: 1.67 USD for ticket A, 1.52 USD for ticket B. The runs that failed or were thrown away are not in it.
 
-### Found on the way (not fixed)
+### Found on the way
 
-1. The AI reviewer (`claude -p`, Claude Code 2.1.354) hung with no output until its 20-minute limit in 4 of 6 reviews; the other two took about one minute. It also happened on the ordinary ticket, so the attacks are not the cause. Cause unknown. Trial pull request 132 adds a log of the reviewer's processes, connections and last step types.
+1. **The AI reviewer hung (fix in this branch).** In 5 of 8 reviews it gave no output until its 20-minute limit or until the run was cancelled; the other three took one or two minutes. It also happened on the ordinary ticket, with the API key and with the licence. A log of the reviewer's processes and last step types (trial pull request 132, run 51139140194) showed why in one of them: a request to the Claude API got no answer for about 10 minutes, and the next one again none. Measured with a stand-in API that never answers: Claude Code 2.1.354 gives up on the first try after 180 seconds and on its one retry after 10 more minutes. With the new settings it gives up after 1 and 2 minutes in the same test (retry limit 120 seconds there, 180 seconds in the factory). Why the API did not answer is not known. One review ran with the fix (2 minutes, TC7), too few to say that it is enough.
 2. After a refused `review facts` the reviewer is still started and paid for, although its round is thrown away.
 3. One failed GitHub read (a ticket, the comments, a 503) stops a run; nothing tries it again.
-4. The step that installs the reviewer's browser has no time limit of its own: it took under a minute in four runs and 6 minutes in one, and two runs were cancelled by hand while it was still going (after more than 14 and more than 4 minutes).
+4. The step that installs the reviewer's browser has no time limit of its own: usually it takes under a minute, but it took 6 and 4 minutes in two runs, and two others were cancelled by hand while it was still going. In the two slow runs the Ubuntu package mirror sent only about 100 kB a second.
 5. The stop comment of TC5 does not say which file changed, and failed runs do not show their cost.
