@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse as parseYaml } from 'yaml';
 import type { FullRunner } from '../cli/runner.js';
-import { plain, shellArg, shownProblem, shownWritten } from '../cli/settings.js';
+import { cut, plain, shellArg, shownProblem, shownWritten } from '../cli/settings.js';
 import { modelWarnings } from '../cli/stage.js';
 import { factoryConfigSchema, REVIEWER_HARNESSES, type FactoryConfig, type Harness, type Tier } from '../config/schema.js';
 import { compareVersions, getAdapter } from '../harness/index.js';
@@ -19,9 +19,8 @@ import { FIRST_WITH_COMMANDS, ownCli, ownCliHash } from './check.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose } from './propose.js';
 import { runRelease } from './release.js';
-import { checkReplace, code, cut, diffOf, fenced, installedFactory, judge, openChanges, render, shownLines, yamlOf } from './rewrite.js';
+import { checkReplace, code, diffOf, fenced, installedFactory, judge, openChanges, render, say, shownLines, yamlOf } from './rewrite.js';
 
-export { FIRST_WITH_COMMANDS };
 /**
  * Release 1.1.0 has no command of its own, so yours changes its factory.yaml: only these settings (a change of them
  * needs no file written again), and only models its Claude Code knows.
@@ -366,7 +365,6 @@ function titleOf(verb: string, names: string[]): string {
  */
 const safeName = (c: Change): string => (/^(?:[A-Za-z0-9_-]|\.|\[\d+\])+$/.test(c.name) ? c.name : c.entry.path);
 
-const say = (line: string): boolean => process.stdout.write(`${line}\n`);
 
 export async function changeSettings(argv: string[], unset: boolean, d: Deps, now: Date = new Date()): Promise<number> {
   const a = parseArgs(argv, unset);

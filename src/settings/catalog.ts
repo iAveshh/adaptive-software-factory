@@ -150,10 +150,10 @@ export const SETTINGS: readonly Setting[] = [
     ['environments.packs.<name>', 'not set', 'The folder hash of a pack of your own in `factory-packs/`.', R],
   ]),
   ...list('Network', [
-    ['network.mode', 'not set (off)', 'Meant to limit which hosts the code of a change can reach (`off`, `report` or `enforce`; read and validated, but the factory workflow does not use it yet).', R],
-    ['network.deps', 'not set (none)', 'Hosts the dependency install may reach (read and validated, but the factory workflow does not use it yet).', R],
-    ['network.tests', 'not set (none)', 'Hosts the tests and the build may reach (read and validated, but the factory workflow does not use it yet).', R],
-    ['network.deploy', 'not set (none)', 'Hosts a deploy is expected to reach (read and validated, but the factory workflow does not use it yet).', R],
+    ['network.mode', 'not set (off)', 'Limits which hosts the factory workflow lets the code of a change reach (Claude Code only, not in `factory run`): under `enforce` the install, tests, build and format reach only the hosts of `network.deps` and `network.tests`, the agent only its model provider and GitHub, the app under AI review only its own machine; `report` refuses no host and records what it would refuse, but the agent and these runs are already separate accounts without `sudo` or Docker; `off` is no limit.', R],
+    ['network.deps', 'not set (none)', 'Hosts the dependency install may reach under `enforce` (`registry.npmjs.org` is added for TypeScript and JavaScript).', R],
+    ['network.tests', 'not set (none)', 'Hosts the tests, build and format runs may reach under `enforce`.', R],
+    ['network.deploy', 'not set (none)', 'Hosts a deploy is expected to reach (a note for readers: the deploy is not limited and is not held to this list).', R],
   ]),
   ...list('Other', [
     ['branchUpdate.auto', 'true', 'The factory merges the default branch into the branch of a change by itself when it falls behind.'],

@@ -96,7 +96,7 @@ if (rest.startsWith('branches/')) {
   return at.status === 0 ? answer({ commit: { sha: at.stdout.toString().trim() } }) : missing();
 }
 if (rest.startsWith('pulls?state=open&head=')) return mode.noHeadPulls ? missing() : answer(mode.pulls ?? []);
-if (rest.startsWith('pulls?')) return mode.noPulls ? missing() : answer(mode.open ?? []);
+if (rest.startsWith('pulls?')) return mode.noPulls ? missing() : answer(args.includes('--slurp') ? [mode.open ?? []] : mode.open ?? []);
 if (rest.startsWith('actions/runs?status=')) return answer({ workflow_runs: (mode.runs ?? {})[/status=(\\w+)/.exec(rest)[1]] ?? [] });
 let m = /^git\\/trees\\/([0-9a-f]+)$/.exec(rest);
 if (m) return answer({ tree: git('ls-tree', m[1]).stdout.toString().split('\\n').filter(Boolean).map((l) => { const [head, name] = l.split('\\t'); const [mode, type, sha] = head.split(' '); return { path: name, mode, type, sha }; }) });
@@ -214,6 +214,7 @@ async function update(s: Scene, args: string[] = [], o: { ask?: boolean; registr
 }
 
 const BRANCH = `factory-update/${FACTORY_VERSION}`;
+const pull = (number: number, ref: string, repo = 'o/r'): unknown => ({ number, head: { ref, sha: 'abc', repo: { full_name: repo } }, base: { ref: 'main' } });
 const changed = (s: Scene): string[] => git(s.origin, 'diff', '--name-only', 'main', BRANCH).split('\n');
 function refused(s: Scene, r: Ran, code: number, message: RegExp): void {
   expect(r.code, r.err).toBe(code);
@@ -444,7 +445,7 @@ describe('factory update, in the version of this program', () => {
     const s = scene(older('1.1.0'));
     const run = { path: WF };
     s.mode({
-      open: [{ head: { ref: 'factory/issue-1' } }, { head: { ref: 'factory/issue-2' } }, { head: { ref: 'other' } }],
+      open: [pull(1, 'factory/issue-1'), pull(2, 'factory/issue-2'), pull(3, 'other')],
       runs: { in_progress: [run, { path: '.github/workflows/ci.yml' }], waiting: [run] },
     });
     const r = await update(s);
@@ -645,12 +646,22 @@ describe('factory update: review fixes', () => {
 
   it('names another open update pull request', async () => {
     const s = scene(older('1.1.0'));
-    s.mode({ open: [{ number: 7, head: { ref: 'factory-update/1.3.0' } }] });
+    s.mode({ open: [pull(7, 'factory-update/1.3.0')] });
     const r = await update(s);
     expect(r.code, r.err).toBe(0);
     const note = 'pull request #7 (factory-update/1.3.0) is also an open update of the same files: merge only one, and close the other';
     expect(r.err).toContain(`warning: ${note}\n`);
     expect(s.posted().body).toContain(note);
+  });
+
+  it('a pull request from a fork is neither another update nor an open change', async () => {
+    const s = scene(older('1.1.0'));
+    s.mode({ open: [pull(8, 'factory-update/9.9.9', 'me/r'), pull(9, 'factory/x', 'me/r')] });
+    const r = await update(s);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).not.toContain('open update');
+    expect(s.posted().body).not.toContain('open update');
+    expect(r.out).not.toContain('--open-changes');
   });
 
   it('pull requests that cannot be read are not taken for none', async () => {

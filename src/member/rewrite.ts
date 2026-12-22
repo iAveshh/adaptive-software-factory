@@ -9,6 +9,7 @@ import { shownProblem } from '../cli/settings.js';
 import { validateConfigProblems } from '../cli/stage.js';
 import { ConfigError, parseConfig } from '../config/load.js';
 import type { FactoryConfig } from '../config/schema.js';
+import { GhCliClient, type OpenPull } from '../github/client.js';
 import { installFactory, type InstallResult } from '../install/install.js';
 import { parse as parseYaml } from 'yaml';
 import { CLI_PATH, INSTALL, MANIFEST, manifestOf, ownCli, WORKFLOW } from './check.js';
@@ -218,20 +219,14 @@ export function fenced(s: string, language = ''): string[] {
   return [`${fence}${language}`, s, fence];
 }
 
-export const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 3)}...` : s);
+export const say = (line: string): boolean => process.stdout.write(`${line}\n`);
 
-/** The open pull requests (100 are read); undefined when GitHub does not say. */
-export async function openPulls(p: Project, run: FullRunner): Promise<{ number: number; branch: string }[] | undefined> {
-  const r = await run('gh', ['api', `repos/${p.repo}/pulls?state=open&per_page=100`]);
-  try {
-    const pulls = JSON.parse(r.stdout) as { number?: unknown; head?: { ref?: unknown } }[];
-    return r.exitCode === 0 ? pulls.map((x) => ({ number: Number(x.number), branch: String(x.head?.ref) })) : undefined;
-  } catch {
-    return undefined;
-  }
+/** The open pull requests of this repository's branches (never of a fork); undefined when GitHub does not say. */
+export async function openPulls(p: Project, run: FullRunner): Promise<OpenPull[] | undefined> {
+  return new GhCliClient(run, p.repo).openPullRequests().then((all) => all.filter((x) => x.here), () => undefined);
 }
 
-/** How many factory changes are being built (100 pull requests are read); undefined when GitHub does not say. */
+/** How many factory changes are being built; undefined when GitHub does not say. */
 export async function openChanges(p: Project, run: FullRunner): Promise<number | undefined> {
   return (await openPulls(p, run))?.filter((x) => x.branch.startsWith('factory/')).length;
 }

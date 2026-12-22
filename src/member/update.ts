@@ -7,18 +7,17 @@ import { join } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { isMap, isScalar, parseDocument } from 'yaml';
 import type { FullRunner } from '../cli/runner.js';
-import { plain, shellArg, shownProblem } from '../cli/settings.js';
+import { cut, plain, shellArg, shownProblem } from '../cli/settings.js';
 import type { ThirdPartyEntry } from '../config/schema.js';
 import { compareVersions } from '../harness/index.js';
 import { shippedEntries } from '../install/install.js';
 import { EditError, setSetting } from '../settings/edit.js';
 import { FACTORY_VERSION } from '../version.js';
-import { WORKFLOW } from './check.js';
+import { FIRST_WITH_COMMANDS, WORKFLOW } from './check.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { cloneDefault, needWorkflowScope, openPull, propose, type Clone } from './propose.js';
 import { FACTORY_REPO, newestRelease, NoRelease, releasesBetween, runRelease, VERSION, type Release } from './release.js';
-import { checkReplace, code, cut, fenced, installedFactory, judge, openPulls, render, yamlOf, type Rendered } from './rewrite.js';
-import { FIRST_WITH_COMMANDS } from './set.js';
+import { checkReplace, code, fenced, installedFactory, judge, openPulls, render, say, yamlOf, type Rendered } from './rewrite.js';
 
 export const UPDATE_USAGE = 'usage: factory update [--version <v>] [--yes] [--replace <file>] [--owner <@owner>] [--allow-older] [--dry-run] [--repo <owner>/<name>] | --open-changes [--yes] [--repo <owner>/<name>]';
 
@@ -34,7 +33,6 @@ export interface UpdateDeps {
 /** The release notes are cut here, so GitHub takes the text of the pull request (and Windows the command line). */
 const MAX_NOTES = 8000;
 
-const say = (line: string): boolean => process.stdout.write(`${line}\n`);
 const warn = (line: string): boolean => process.stderr.write(`warning: ${line}\n`);
 
 export async function askTerminal(question: string): Promise<boolean | undefined> {

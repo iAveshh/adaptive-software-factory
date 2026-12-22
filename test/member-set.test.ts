@@ -68,7 +68,7 @@ if (args.includes('-f')) {
 if (rest === '') return answer({ default_branch: branch });
 if (rest === 'branches/' + encodeURIComponent(branch)) return answer({ commit: { sha: git('rev-parse', 'refs/heads/' + branch).toString().trim() } });
 if (rest.startsWith('pulls?state=open&head=')) return answer(mode.pulls ?? []);
-if (rest.startsWith('pulls?')) return answer(mode.open ?? []);
+if (rest.startsWith('pulls?')) return answer(args.includes('--slurp') ? [mode.open ?? []] : mode.open ?? []);
 let m = /^git\\/trees\\/([0-9a-f]+)$/.exec(rest);
 if (m) return answer({ tree: git('ls-tree', m[1]).toString().split('\\n').filter(Boolean).map((l) => { const [head, name] = l.split('\\t'); const [mode, type, sha] = head.split(' '); return { path: name, mode, type, sha }; }) });
 m = /^git\\/blobs\\/([0-9a-f]+)$/.exec(rest);
@@ -211,7 +211,7 @@ describe('factory settings set', () => {
 
   it('a command: the workflow and the manifest are in the same pull request, and their versions stay', async () => {
     const s = scene();
-    s.mode({ scopes: 'repo, workflow', open: [{ head: { ref: 'factory/issue-1' } }] });
+    s.mode({ scopes: 'repo, workflow', open: [{ head: { ref: 'factory/issue-1', repo: { full_name: 'o/r' } } }] });
     const r = await factory(s, ['set', 'stack.testCommand', 'pnpm test']);
     expect(r.code, r.err).toBe(0);
     expect(changed(s).sort()).toEqual([MANIFEST, WF, 'factory.yaml'].sort());

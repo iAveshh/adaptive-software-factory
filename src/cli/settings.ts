@@ -48,7 +48,7 @@ const masked = (s: string): string => PASSWORDS.reduce((out, [re, to]) => out.re
 export const shownProblem = (s: string): string => scrubSecrets(masked(plain(s)));
 export const deployPlaceholder = (cfg: FactoryConfig): boolean => /TODO: set the deploy command/.test(cfg.deploy.command);
 
-const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 3)}...` : s);
+export const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 3)}...` : s);
 
 /** A value of factory.yaml as one line of JSON, at most MAX_VALUE characters. */
 export function shown(v: unknown): string {

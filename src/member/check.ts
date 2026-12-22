@@ -401,10 +401,6 @@ export async function inspect(p: Project, run: Runner, now: Date, own: string | 
   return { lines: lines.map(clean), projectVersion: m?.factoryVersion ?? null };
 }
 
-export async function checkProject(p: Project, run: Runner, now: Date, own?: string | null): Promise<CheckLine[]> {
-  return (await inspect(p, run, now, own)).lines;
-}
-
 export function render(lines: CheckLine[], repo: string): string {
   const out = [`Checked ${plain(repo)} on GitHub, its default branch.`, ''];
   let group = '';

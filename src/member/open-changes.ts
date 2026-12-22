@@ -8,10 +8,10 @@ import { compareVersions } from '../harness/index.js';
 import { MANIFEST, manifestOf } from './check.js';
 import { findProject, ProjectError, validRepo, WrongUse, type Project } from './project.js';
 import { needWorkflowScope, WORKFLOW_ADVICE } from './propose.js';
+import { say } from './rewrite.js';
 import { VERSION } from './release.js';
 import { askTerminal, factoryRuns, type UpdateDeps } from './update.js';
 
-const say = (line: string): boolean => process.stdout.write(`${line}\n`);
 const LIMIT = "GitHub's rate limit is reached";
 
 /** GitHub's message, with the reasons that `errors[]` holds; '' when there is none. */

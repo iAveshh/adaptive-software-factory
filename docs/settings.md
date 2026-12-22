@@ -217,10 +217,10 @@ stack:
 
 | Setting | What it does | Default | Install again |
 |---|---|---|---|
-| `network.mode` | Meant to limit which hosts the code of a change can reach (`off`, `report` or `enforce`; read and validated, but the factory workflow does not use it yet). | not set (off) | yes |
-| `network.deps` | Hosts the dependency install may reach (read and validated, but the factory workflow does not use it yet). | not set (none) | yes |
-| `network.tests` | Hosts the tests and the build may reach (read and validated, but the factory workflow does not use it yet). | not set (none) | yes |
-| `network.deploy` | Hosts a deploy is expected to reach (read and validated, but the factory workflow does not use it yet). | not set (none) | yes |
+| `network.mode` | Limits which hosts the factory workflow lets the code of a change reach (Claude Code only, not in `factory run`): under `enforce` the install, tests, build and format reach only the hosts of `network.deps` and `network.tests`, the agent only its model provider and GitHub, the app under AI review only its own machine; `report` refuses no host and records what it would refuse, but the agent and these runs are already separate accounts without `sudo` or Docker; `off` is no limit. | not set (off) | yes |
+| `network.deps` | Hosts the dependency install may reach under `enforce` (`registry.npmjs.org` is added for TypeScript and JavaScript). | not set (none) | yes |
+| `network.tests` | Hosts the tests, build and format runs may reach under `enforce`. | not set (none) | yes |
+| `network.deploy` | Hosts a deploy is expected to reach (a note for readers: the deploy is not limited and is not held to this list). | not set (none) | yes |
 
 ## Other
 

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { spawnRunner } from '../src/cli/runner.js';
 import type { CommandRunner } from '../src/github/client.js';
 import { installFactory, PROTECTED_OWNED_PATHS, type InstallOptions } from '../src/install/install.js';
-import { checkProject, exitCode, render, type CheckLine } from '../src/member/check.js';
+import { exitCode, inspect, render, type CheckLine } from '../src/member/check.js';
 import { memberMain } from '../src/member/main.js';
 import type { Project } from '../src/member/project.js';
 import { FACTORY_VERSION } from '../src/version.js';
@@ -138,7 +138,7 @@ function hub(files: Files = {}, answers: [RegExp, unknown][] = [], base: Files =
 const PROJECT: Project = { root: '/nowhere', repo: 'o/r', defaultBranch: 'main', sha: HEAD };
 
 async function check(h: Hub, own: string | null = OWN): Promise<CheckLine[]> {
-  const lines = await checkProject(PROJECT, h.run, NOW, own);
+  const lines = (await inspect(PROJECT, h.run, NOW, own)).lines;
   expect(h.writes).toEqual([]);
   return lines;
 }
