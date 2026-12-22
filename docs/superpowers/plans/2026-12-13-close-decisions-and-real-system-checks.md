@@ -265,7 +265,8 @@ Four commands (`setup`, `check`, `settings`, `update`) and an assistant hide the
 - [x] Owner: approve the design (2026-12-21)
 - [x] Owner, before batch 2: may this repository publish releases? Yes (2026-12-21)
 - [ ] Batch 1, foundation (built and reviewed in factory PR 28, on top of PR 24; not merged; rows FD1 to FD5 not run): CI model read at run time, advisor model applied, a package that carries everything, an install that remembers its answers
-- [ ] Batch 2: releases and `factory check`
+- [ ] Owner, before the first release: a tag rule for `v*` (only the owner creates, moves or deletes) and immutable releases, in this repository's settings
+- [ ] Batch 2: releases and `factory check` (plan written and reviewed: `docs/superpowers/plans/2026-12-22-front-door-check-and-releases.md`; not built, starts when PRs 24, 27 and 28 are merged)
 - [ ] Short test before batch 3: one shared reusable workflow
 - [ ] Batch 3: `factory update` and `factory settings set`
 - [ ] Batch 4: `factory setup`
