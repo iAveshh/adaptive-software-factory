@@ -243,7 +243,7 @@ function settingsOf(p: Project, yaml: string, other: boolean, now: Date, set: (n
     return { cfg: undefined, lines: e.message.split('\n').slice(1).map((l) => problem(`factory.yaml: ${shownProblem(l.replace(/^\s*-\s*/, ''))}`)) };
   }
   const lines = validateConfigProblems(cfg, now).map((x) => problem(shownProblem(x)));
-  if (deployPlaceholder(cfg) && Object.values(cfg.gates).some((g) => g.includes('deploy'))) {
+  if (deployPlaceholder(cfg)) {
     lines.push({ group: 'Settings', mark: 'missing', what: 'deploy.command is still the placeholder, and a gate deploys', fix: set('deploy.command', "'<the command that deploys>'", `write the command that deploys in factory.yaml on ${p.defaultBranch}`), stopsRuns: true });
   }
   const named = cfg.codeHost.defaultBranch;

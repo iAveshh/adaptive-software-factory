@@ -2134,8 +2134,9 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
         it(`${runs}, ${deploy === null ? 'no deploy' : 'deploy'}, reviewers ${reviewers!.length}, paths ${highRisk!.length}: valid, no TODO`, () => {
           const { text, cfg } = first(answers({ runs, deploy, reviewers: reviewers!, highRisk: highRisk! }));
           expect(validateConfigProblems(cfg)).toEqual([]);
-          // The stand-in command of a factory that does not deploy is no TODO either.
-          expect(text).not.toContain('TODO');
+          // Without a deploy the placeholder stays, so adding deploy to a gate later is caught.
+          expect(text.replace("'echo \"TODO: set the deploy command\" && exit 1'", '')).not.toContain('TODO');
+          expect(cfg.deploy.command.includes('TODO: set the deploy command')).toBe(deploy === null);
           expect(cfg.reviewers).toEqual(reviewers);
           expect(cfg.tiers.rules).toEqual(highRisk!.length > 0 ? [{ tier: 'high', paths: highRisk }] : []);
         });
@@ -2175,10 +2176,10 @@ describe('installFactory: a first factory.yaml from a person’s answers', () =>
     expect(cfg.gates.medium).toEqual(['spec', 'plan', 'deploy']);
   });
 
-  it('takes deploy out of the gates when the factory does not deploy, and keeps a command that fails', () => {
+  it('takes deploy out of the gates when the factory does not deploy, and keeps the placeholder command', () => {
     const { cfg, text } = first(answers());
     expect(cfg.gates).toEqual({ low: ['spec'], medium: ['spec', 'plan'], high: ['spec', 'plan'] });
-    expect(cfg.deploy.command).toContain('exit 1');
+    expect(cfg.deploy.command).toBe('echo "TODO: set the deploy command" && exit 1');
     expect(cfg.deploy.environment).toBe('staging');
     expect(text).toContain('does not deploy');
   });

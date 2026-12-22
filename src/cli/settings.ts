@@ -46,7 +46,9 @@ const masked = (s: string): string => PASSWORDS.reduce((out, [re, to]) => out.re
 
 /** A problem of factory.yaml as printed: no control characters, no password written inside it. */
 export const shownProblem = (s: string): string => scrubSecrets(masked(plain(s)));
-export const deployPlaceholder = (cfg: FactoryConfig): boolean => /TODO: set the deploy command/.test(cfg.deploy.command);
+/** The scaffold's command is still there and a gate deploys; without a deploy nothing runs it. */
+export const deployPlaceholder = (cfg: FactoryConfig): boolean =>
+  /TODO: set the deploy command/.test(cfg.deploy.command) && Object.values(cfg.gates).some((g) => g.includes('deploy'));
 
 export const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 3)}...` : s);
 

@@ -685,7 +685,7 @@ ${optional('installCommand', commands?.installCommand)}${tools === '' ? '' : `  
 const NO_DEPLOY = `# The factory does not deploy this project: no gate below lists deploy, so nothing here runs.
 deploy:
   adapter: command
-  command: 'echo "the factory does not deploy this project" && exit 1'
+  command: 'echo "TODO: set the deploy command" && exit 1'
   timeoutSeconds: 600
   environment: staging
 gates:
