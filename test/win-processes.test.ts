@@ -1,0 +1,243 @@
+/**
+ * The Windows stop logic, with fake process lists, on whatever platform runs the tests. Nothing here was run against a
+ * real taskkill, PowerShell or netstat.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { killTree, makeWinTools, parseNetstat, parseSnapshot, stopWindowsApp, winTools, type WinProcess, type WinTools } from '../src/stack/win-processes.js';
+
+const RUN = 'C:\\Users\\Ann Lee\\AppData\\Local\\Temp\\factory-run-issue-1-abc';
+const READY = 'http://localhost:8787/health';
+const START = 1_000_000;
+
+const proc = (pid: number, ppid: number, commandLine: string, created = START + 10, name = 'node.exe'): WinProcess => ({ pid, ppid, name, created, commandLine });
+
+/** A fake machine: taskkill removes the process and its descendants; `stubborn` pids survive. */
+function fake(initial: WinProcess[], o: { listeners?: number[]; stubborn?: number[]; self?: number; ppid?: number } = {}) {
+  let procs = [...initial];
+  const killed: number[] = [];
+  const ports: number[] = [];
+  let snapshots = 0;
+  const tools: WinTools = {
+    selfPid: o.self ?? 500,
+    parentPid: o.ppid ?? 400,
+    pause: () => {},
+    snapshot: () => {
+      snapshots++;
+      return [...procs];
+    },
+    listeners: (port) => {
+      ports.push(port);
+      return (o.listeners ?? []).filter((p) => procs.some((x) => x.pid === p));
+    },
+    taskkill: (pid) => {
+      killed.push(pid);
+      if (o.stubborn?.includes(pid)) return false;
+      const gone = new Set([pid]);
+      for (let i = 0; i < procs.length; i++) for (const p of procs) if (gone.has(p.ppid)) gone.add(p.pid);
+      procs = procs.filter((p) => !gone.has(p.pid));
+      return true;
+    },
+  };
+  return { tools, killed, ports, snapshots: () => snapshots };
+}
+
+const ctx = { cwd: RUN, ready: READY, startedAt: START };
+
+describe('stopWindowsApp', () => {
+  it('kills the started tree, then the orphaned tree that names the run folder, until nothing is found', () => {
+    // As measured: the parent of the real app (999) is already gone, so no chain leads from the started pid to it.
+    const f = fake([
+      proc(100, 500, 'sh -c "npm run dev"', START, 'sh.exe'),
+      proc(200, 999, 'bash npm run dev', START + 5, 'bash.exe'),
+      proc(201, 200, 'node C:\\npm\\npm-cli.js run dev'),
+      proc(202, 201, 'cmd /c wrangler dev --port 8787', START + 20, 'cmd.exe'),
+      proc(203, 202, `node "${RUN}\\node_modules\\.pnpm\\wrangler\\bin\\wrangler.js" dev --port 8787`),
+      proc(204, 203, 'workerd serve', START + 30, 'workerd.exe'),
+    ], { listeners: [204] });
+    expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
+    expect(f.killed).toEqual([100, 203, 204]);
+    expect(f.ports).toContain(8787);
+  });
+
+  it.each([
+    ['backslashes', `node ${RUN}\\a.js`],
+    ['forward slashes', `node ${RUN.replace(/\\/g, '/')}/a.js`],
+    ['the msys form', 'node "/c/Users/Ann Lee/AppData/Local/Temp/factory-run-issue-1-abc/a.js"'],
+    ['another case', `node ${RUN.toUpperCase()}`],
+    ['the folder alone, quoted', `code "${RUN}"`],
+    ['doubled backslashes', `node -e x ${RUN.replace(/\\/g, '\\\\')}\\\\a.js`],
+  ])('matches the run folder written with %s', (_what, line) => {
+    const f = fake([proc(200, 999, line)]);
+    expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
+    expect(f.killed).toContain(200);
+  });
+
+  it('matches the whole folder name only', () => {
+    const f = fake([proc(200, 999, `node ${RUN}2\\a.js`), proc(201, 999, `node ${RUN}-old\\a.js`), proc(202, 999, `node ${RUN}.bak`)]);
+    expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
+    expect(f.killed).toEqual([100]);
+  });
+
+  it('leaves a process created before the app start, by folder or by port', () => {
+    const f = fake([proc(200, 999, `tail ${RUN}\\app.log`, START - 1), proc(201, 999, 'other server', START - 1)], { listeners: [201] });
+    expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
+    expect(f.killed).toEqual([100]);
+  });
+
+  it('never kills itself or an ancestor, and never climbs to a parent', () => {
+    const f = fake([
+      proc(300, 1, `explorer ${RUN}`, START + 1),
+      proc(400, 300, `bash ${RUN}`, START + 2),
+      proc(500, 400, `node factory.mjs ${RUN}`, START + 3),
+      proc(600, 1, 'terminal', START - 5),
+      proc(601, 600, `node ${RUN}\\a.js`),
+    ], { listeners: [500] });
+    expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
+    expect(f.killed).toEqual([100, 601]);
+  });
+
+  it('does not take a later process that reuses a dead ancestor pid for an ancestor', () => {
+    const f = fake([proc(500, 400, 'node factory', START - 100), proc(400, 300, 'bash', START - 200), proc(300, 1, `node ${RUN}\\a.js`, START + 5)]);
+    expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
+    expect(f.killed).toContain(300);
+  });
+
+  it('never kills pid 0 or 4, a non-integer pid, itself or its parent', () => {
+    const f = fake([proc(0, 0, RUN), proc(4, 0, RUN), proc(12.5, 1, RUN), proc(Number.NaN, 1, RUN)], { listeners: [4, 0] });
+    for (const started of [4, 500, 400]) expect(stopWindowsApp(started, ctx, f.tools)).toBeNull();
+    expect(f.killed).toEqual([]);
+  });
+
+  it('without a start time only the started tree is killed and no process list is read', () => {
+    const f = fake([proc(200, 999, RUN)]);
+    expect(stopWindowsApp(100, {}, f.tools)).toBeNull();
+    expect(f.killed).toEqual([100]);
+    expect(f.snapshots()).toBe(0);
+  });
+
+  it('matches by command line only for a run folder, not for a checkout', () => {
+    const f = fake([proc(200, 999, 'code C:\\work\\repo'), proc(201, 999, 'srv')], { listeners: [201] });
+    expect(stopWindowsApp(100, { cwd: 'C:\\work\\repo', ready: READY, startedAt: START }, f.tools)).toBeNull();
+    expect(f.killed).toEqual([100, 201]);
+  });
+
+  it('uses port 80 when the ready URL names none', () => {
+    const f = fake([]);
+    stopWindowsApp(100, { ready: 'http://127.0.0.1/', startedAt: START }, f.tools);
+    expect(f.ports).toEqual([80]);
+  });
+
+  it('gives up after a few rounds with one warning that has pids and names, never a command line', () => {
+    const f = fake([proc(200, 999, `node ${RUN}\\a.js --token=SEEDED-SECRET`)], { stubborn: [200] });
+    const w = stopWindowsApp(100, ctx, f.tools)!;
+    expect(w).toContain('8787');
+    expect(w).toContain('node.exe 200');
+    expect(w).not.toContain('SEEDED-SECRET');
+    expect(w).not.toContain('\n');
+    expect(f.killed.filter((p) => p === 200).length).toBeGreaterThan(1);
+    expect(f.killed.filter((p) => p === 200).length).toBeLessThanOrEqual(5);
+  });
+
+  it('reports a missing PowerShell and does not throw', () => {
+    const f = fake([]);
+    f.tools.snapshot = () => {
+      throw new Error('spawn powershell ENOENT');
+    };
+    expect(stopWindowsApp(100, ctx, f.tools)).toMatch(/could not list the processes.*8787/);
+  });
+
+  it('goes on without netstat, and never throws when taskkill does', () => {
+    const f = fake([proc(200, 999, RUN)]);
+    f.tools.listeners = () => {
+      throw new Error('no netstat');
+    };
+    expect(stopWindowsApp(100, ctx, f.tools)).toBeNull();
+    expect(f.killed).toEqual([100, 200]);
+    f.tools.taskkill = () => {
+      throw new Error('boom');
+    };
+    expect(() => stopWindowsApp(100, ctx, f.tools)).not.toThrow();
+  });
+});
+
+describe('parsing', () => {
+  it('reads the process list, one object or many', () => {
+    const row = { ProcessId: 7, ParentProcessId: 1, Name: 'a.exe', CreationDate: 123, CommandLine: null };
+    const want = { pid: 7, ppid: 1, name: 'a.exe', created: 123, commandLine: '' };
+    expect(parseSnapshot(`\uFEFF${JSON.stringify(row)}\r\n`)).toEqual([want]);
+    expect(parseSnapshot(JSON.stringify([row, row]))).toEqual([want, want]);
+    expect(() => parseSnapshot('')).toThrow();
+  });
+
+  it('takes the listeners of one port from netstat -ano, in any language', () => {
+    const text = [
+      '  Proto  Local Address          Foreign Address        State           PID',
+      '  TCP    0.0.0.0:8787           0.0.0.0:0              LISTENING       11',
+      '  TCP    [::1]:8787             [::]:0                 ABHOEREN        12',
+      '  TCP    127.0.0.1:8787         0.0.0.0:0              LISTENING       11',
+      '  TCP    127.0.0.1:18787        0.0.0.0:0              LISTENING       13',
+      '  TCP    127.0.0.1:50000        127.0.0.1:8787         ESTABLISHED     14',
+      '  TCP    192.168.1.5:8787       0.0.0.0:0              LISTENING       15',
+      '  UDP    0.0.0.0:8787           *:*                                    16',
+    ].join('\r\n');
+    expect(parseNetstat(text, 8787)).toEqual([11, 12]);
+  });
+
+  it('runs the system tools by full path, with fixed arguments', () => {
+    const calls: [string, string[]][] = [];
+    const tools = makeWinTools((file, args) => {
+      calls.push([file, args]);
+      return { status: 0, stdout: '[]' };
+    }, { SystemRoot: 'D:\\Win' });
+    tools.taskkill(42);
+    tools.snapshot();
+    tools.listeners(8787);
+    expect(calls[0]).toEqual(['D:\\Win\\System32\\taskkill.exe', ['/PID', '42', '/T', '/F']]);
+    expect(calls[1]![0]).toBe('D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+    expect(calls[1]![1].slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-Command']);
+    expect(calls[1]![1][3]).toContain('Get-CimInstance Win32_Process');
+    expect(calls[1]![1][3]).not.toContain('"');
+    expect(calls[2]).toEqual(['D:\\Win\\System32\\netstat.exe', ['-ano']]);
+    const failing = makeWinTools(() => ({ status: null, stdout: '', error: new Error('ENOENT') }), {});
+    expect(failing.taskkill(42)).toBe(false);
+    expect(() => failing.snapshot()).toThrow();
+    expect(() => failing.listeners(1)).toThrow();
+  });
+});
+
+describe('killTree', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const child = (o: Partial<{ exitCode: number | null; signalCode: NodeJS.Signals | null }> = {}) => ({ pid: 4321, exitCode: null, signalCode: null, kill: vi.fn(), ...o });
+
+  it('signals the process group off Windows, as before', () => {
+    const kill = vi.spyOn(process, 'kill').mockReturnValue(true);
+    const taskkill = vi.spyOn(winTools, 'taskkill');
+    for (const p of ['linux', 'darwin'] as const) killTree(child({ exitCode: 0 }), 'SIGTERM', p);
+    expect(kill.mock.calls).toEqual([[-4321, 'SIGTERM'], [-4321, 'SIGTERM']]);
+    expect(taskkill).not.toHaveBeenCalled();
+    kill.mockImplementation(() => {
+      throw new Error('ESRCH');
+    });
+    expect(() => killTree(child(), 'SIGKILL', 'linux')).toThrow('ESRCH');
+  });
+
+  it('kills the tree with taskkill on Windows', () => {
+    const kill = vi.spyOn(process, 'kill');
+    const taskkill = vi.spyOn(winTools, 'taskkill').mockReturnValue(true);
+    const c = child();
+    killTree(c, 'SIGTERM', 'win32');
+    expect(taskkill.mock.calls).toEqual([[4321]]);
+    expect(kill).not.toHaveBeenCalled();
+    expect(c.kill).not.toHaveBeenCalled();
+  });
+
+  it('on Windows, leaves an exited child alone (its pid can be reused) and falls back to child.kill', () => {
+    const taskkill = vi.spyOn(winTools, 'taskkill').mockReturnValue(false);
+    killTree(child({ exitCode: 0 }), 'SIGKILL', 'win32');
+    killTree(child({ signalCode: 'SIGKILL' }), 'SIGKILL', 'win32');
+    expect(taskkill).not.toHaveBeenCalled();
+    const c = child();
+    killTree(c, 'SIGKILL', 'win32');
+    expect(c.kill).toHaveBeenCalledWith('SIGKILL');
+  });
+});

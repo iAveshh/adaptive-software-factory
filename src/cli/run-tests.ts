@@ -10,6 +10,7 @@ import { RESERVED_RESOURCE_NAMES } from '../env/names.js';
 import { stackEnv } from '../stack/env.js';
 import { removeTree } from '../stack/remove-tree.js';
 import { projectShell } from '../stack/shell.js';
+import { killTree } from '../stack/win-processes.js';
 import { Blocked, COMMON_OPTS, UsageError, config, folderFor, parse, requireInitialised } from './context.js';
 
 export const MAX_OUTPUT = 256 * 1024;
@@ -76,7 +77,7 @@ export function runOne(command: string, env: Record<string, string>, secrets: st
     child.on('close', (code) => {
       // Kill anything the command left running in its process group.
       try {
-        if (child.pid) process.kill(-child.pid, 'SIGKILL');
+        killTree(child, 'SIGKILL');
       } catch {
         /* group already gone */
       }
@@ -85,7 +86,7 @@ export function runOne(command: string, env: Record<string, string>, secrets: st
     const timer = setTimeout(() => {
       timedOut = true;
       try {
-        if (child.pid) process.kill(-child.pid, 'SIGKILL');
+        killTree(child, 'SIGKILL');
       } catch {
         child.kill('SIGKILL');
       }

@@ -9,6 +9,7 @@ import type { CheckReport } from '../src/checks/state.js';
 import type { RelIssue } from '../src/github/relations.js';
 import { stagePrompt } from '../src/local/prompt.js';
 import { gitRunner, nextStep, runLocal, SKILLS, WAITS_ON, type RunDeps, type RunOptions, type SpawnHarness } from '../src/local/run.js';
+import type { AppContext } from '../src/stack/win-processes.js';
 import { STAGES } from '../src/gates/gates.js';
 import { factoryConfigSchema } from '../src/config/schema.js';
 import { codeSig } from '../src/local/trusted-facts.js';
@@ -1330,6 +1331,34 @@ printf png > factory-work/e2e/review-e2e-1.png`;
       const again = await run(s, {}, fakeGh({ pr: 7, events: approved }), app([]));
       expect(again.code, again.err).toBe(0);
       expect(again.out).toContain('Waiting for CI to record and post the AI review of issue-1.');
+    }, 60_000);
+
+    it('ai-review: the stop gets the run folder, ready URL and start time; its warning is printed; a folder git leaves is removed', async () => {
+      const s = scenario('ai-stop-ctx', REVIEWER, { yaml: AI_YAML });
+      await verifiedBranch(s);
+      const seen: AppContext[] = [];
+      const before = Date.now();
+      const stuck: RunDeps['git'] = (cwd, env = s.env) => {
+        const real = gitRunner(cwd, env);
+        return (args) => (args.includes('remove') && args.includes('worktree') ? Promise.reject(new Error('Filename too long')) : real(args));
+      };
+      const r = await run(s, {}, fakeGh({ pr: 7, events: approved }), {
+        ...app([]),
+        git: stuck,
+        stopApp: (_pid, ctx) => {
+          seen.push(ctx);
+          return 'warning: the app on port 8787 may still be running (node.exe 9); stop it yourself.';
+        },
+      });
+      expect(r.code, r.err).toBe(0);
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.ready).toBe('http://localhost:8787');
+      expect(seen[0]!.cwd!.startsWith(join(s.tmp, `factory-run-${ID}-`))).toBe(true);
+      expect(seen[0]!.startedAt).toBeGreaterThanOrEqual(before);
+      expect(r.err).toContain('may still be running (node.exe 9)');
+      // git's removal failed: the folder is removed anyway and git forgets the worktree.
+      expect(s.worktrees()).toEqual([]);
+      expect(sh(s.work, 'git worktree list', s.env)).not.toContain('factory-run-');
     }, 60_000);
 
     const SL_YAML = (y: string): string => `${AI_YAML(y)}  secondLook:\n    enabled: true\n`;
