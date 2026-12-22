@@ -4,19 +4,22 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { constants, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 import { main } from '../cli/main.js';
 import { spawnRunner } from '../cli/runner.js';
 import { plain } from '../cli/settings.js';
 import { SUBCOMMANDS } from '../cli/subcommands.js';
+import { GhCliClient } from '../github/client.js';
 import { FACTORY_VERSION } from '../version.js';
-import { checkoutRoot, checkDefaultBranch, findProject, ProjectError, trustedFile, type Runner } from './project.js';
+import { exitCode, inspect, render } from './check.js';
+import { checkoutRoot, checkDefaultBranch, findProject, ProjectError, trustedFile, validRepo, type Runner } from './project.js';
 
 const CLI_PATH = '.factory/factory.mjs';
 
 const NOT_AVAILABLE = '(not available yet)';
 const COMMANDS: [string, string][] = [
   ['setup', `set up the factory in a project ${NOT_AVAILABLE}`],
-  ['check', `list what is missing or wrong in a project ${NOT_AVAILABLE}`],
+  ['check', 'list what is missing or wrong in a project, and the fix'],
   ['settings', "show the settings of the project's factory.yaml"],
   ['update', `update the factory in a project ${NOT_AVAILABLE}`],
   ['run', 'run the next stage of a change on this computer'],
@@ -85,6 +88,23 @@ async function runTrusted(argv: string[], cwd: string, run: Runner): Promise<num
   }
 }
 
+const CHECK_USAGE = 'usage: factory check [--repo <owner>/<name>] [--json]';
+
+/** `factory check`; undefined for wrong use. */
+async function check(argv: string[], cwd: string, run: Runner): Promise<number | undefined> {
+  let v: { repo?: string; json?: boolean };
+  try {
+    v = parseArgs({ args: argv, options: { repo: { type: 'string' }, json: { type: 'boolean' } } }).values;
+  } catch {
+    return undefined;
+  }
+  if (v.repo !== undefined && !validRepo(v.repo)) return undefined;
+  const project = await findProject({ cwd, run, ...(v.repo === undefined ? {} : { repo: v.repo }) });
+  const { lines, projectVersion } = await inspect(project, new GhCliClient(run, project.repo), run, new Date());
+  process.stdout.write(v.json === true ? `${JSON.stringify({ repo: project.repo, version: FACTORY_VERSION, projectVersion, lines }, null, 2)}\n` : render(lines, project.repo));
+  return exitCode(lines);
+}
+
 export async function memberMain(argv: string[], deps: { run?: Runner; cwd?: string } = {}): Promise<number> {
   const run = deps.run ?? spawnRunner;
   const cwd = deps.cwd ?? process.cwd();
@@ -106,6 +126,7 @@ export async function memberMain(argv: string[], deps: { run?: Runner; cwd?: str
     }
     // The factory would take the last one, not the one checked here.
     if (command === 'run') return rest.filter(isRepo).length > 1 ? usage('give --repo once') : await runTrusted(rest, cwd, run);
+    if (command === 'check') return await check(rest, cwd, run) ?? usage(CHECK_USAGE);
     if (command === 'settings') {
       if (rest.some((a) => a === '--config' || a.startsWith('--config='))) return await main(argv);
       const root = await checkoutRoot(cwd, run);

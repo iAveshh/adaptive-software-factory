@@ -128,8 +128,8 @@ describe('factory: help and version', () => {
       const r = await member(argv);
       expect(r.code).toBe(0);
       expect(commandLines(r.out), argv.join()).toEqual(['setup', 'check', 'settings', 'update', 'run']);
-      for (const name of ['setup', 'check', 'update']) expect(r.out).toMatch(new RegExp(`^ {2}${name} .*\\(not available yet\\)`, 'm'));
-      for (const name of ['settings', 'run']) expect(r.out).not.toMatch(new RegExp(`^ {2}${name} .*not available`, 'm'));
+      for (const name of ['setup', 'update']) expect(r.out).toMatch(new RegExp(`^ {2}${name} .*\\(not available yet\\)`, 'm'));
+      for (const name of ['check', 'settings', 'run']) expect(r.out).not.toMatch(new RegExp(`^ {2}${name} .*not available`, 'm'));
       expect(r.out).not.toContain('evidence write');
     }
   });
@@ -144,7 +144,7 @@ describe('factory: help and version', () => {
   });
 
   it('a command that is not built yet, or no command at all, is wrong use', async () => {
-    for (const argv of [['check'], ['setup'], ['update'], ['nothing'], ['--nothing']]) {
+    for (const argv of [['setup'], ['update'], ['nothing'], ['--nothing']]) {
       const r = await member(argv);
       expect(r.code, argv.join()).toBe(2);
       expect(r.err, argv.join()).toMatch(argv[0]!.startsWith('-') || argv[0] === 'nothing' ? /usage/ : /not available yet/);

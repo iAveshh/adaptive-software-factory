@@ -19,6 +19,7 @@ export class ProjectError extends Error {
 }
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
+export const validRepo = (s: string): boolean => REPO.test(s) && !s.split('/').some((p) => p === '.' || p === '..');
 const OBJECT_ID = /^[0-9a-f]{40,64}$/;
 /** spawnRunner's answer for a command that is not there. */
 const notInstalled = (stdout: string): boolean => stdout.startsWith('spawn failed') && stdout.includes('ENOENT');
@@ -51,7 +52,7 @@ async function api(path: string, repo: string, run: Runner): Promise<unknown> {
 
 /** From the folder (or a parent) and `git remote get-url origin`, or --repo. Throws ProjectError with one plain line. */
 export async function findProject(o: { cwd: string; repo?: string; run: Runner }): Promise<Project> {
-  if (o.repo !== undefined && (!REPO.test(o.repo) || o.repo.split('/').some((p) => p === '.' || p === '..'))) throw new ProjectError('--repo must be owner/name');
+  if (o.repo !== undefined && !validRepo(o.repo)) throw new ProjectError('--repo must be owner/name');
   const top = await checkoutRoot(o.cwd, o.run);
   let repo = o.repo;
   if (repo === undefined) {

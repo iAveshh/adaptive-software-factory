@@ -4,6 +4,16 @@ Entry (source): `node --import tsx src/cli.ts <subcommand> [flags]`. Installed f
 
 **CI must pass `--config` pointing at a file extracted from the BASE branch** (for example `git show origin/main:factory.yaml > $RUNNER_TEMP/factory.yaml`), never the working-tree copy, which the agent can edit. Tier, gates and policy never come from flags after `evidence init`. The agent's own calls (`evidence write/verify`, `checkpoint record/check`) run without `--config` and read the in-tree `factory.yaml`; that is safe only because the workflow guard pins every protected path, `factory.yaml` included, to the default-branch content during the run (identity check, chmod lock, rewind), and every decision that matters is re-made by the trusted CLI with the default-branch config.
 
+## `factory check` (the member's program only)
+
+`factory check [--repo <owner>/<name>] [--json]` lists what is missing or wrong in a project, and the fix (docs/onboarding.md, "Check the project", has a sample). The repository is that of `origin`, or `--repo`. Every file is read at the default branch with your `gh`, never from the checkout. It sends only GET requests and writes nothing; no code of the project runs. It costs one request for the file tree, one for each factory file, and a few for the settings (about 50 for a normal project with a few open changes).
+
+Each line is `ok`, `missing`, `warning` or `unknown`, in the groups Files, Settings, Sign-in, GitHub and Changes. What could not be read is `unknown`. When the project's factory is another version or build than yours, problems of `factory.yaml` are warnings, and whether the workflow matches `factory.yaml` is `unknown`. `--json` prints `{"repo", "version", "projectVersion", "lines": [{"group", "mark", "what", "fix"?, "stopsRuns"?}]}`.
+
+Exit codes: 1 when a `missing` line stops runs, else 0; 2 for wrong use.
+
+## Subcommands
+
 Exit codes: 0 ok; 1 blocked/invalid/missing (reasons on stderr, `{"ok":false,"reasons":[...]}` on stdout for blocked results); 2 usage error.
 
 | Subcommand | Flags | Notes |

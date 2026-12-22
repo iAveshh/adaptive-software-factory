@@ -526,7 +526,7 @@ function previousRefs(recorded: unknown, pins: Record<string, string>): Record<s
  * True when factory.yml is as the last install left it, or differs only in the refs (and trailing comments) of the
  * factory's own actions (a version bump, for example by Dependabot).
  */
-function onlyRefsDiffer(existing: string, prevHash: string, recorded: unknown, pins: Record<string, string>): boolean {
+export function onlyRefsDiffer(existing: string, prevHash: string, recorded: unknown, pins: Record<string, string>): boolean {
   if (sha256(existing) === prevHash) return true;
   return previousRefs(recorded, pins).some((was) =>
     sha256(existing.replace(usesRe(), (_m, head: string, name: string, _ref: string, _note: string, cr: string) => `${head}${was[name]}${cr}`)) === prevHash);

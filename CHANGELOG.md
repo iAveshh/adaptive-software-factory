@@ -12,7 +12,8 @@ The first numbered release: one package file, built and attested by this reposit
 - An install fits a project's own `.github` files: it suggests settings, follows linked agent files, follows your pull-request title and template, and keeps a SHA that you or Dependabot changed.
 - A re-install needs only the target: the owner and your action pins are remembered, and the action pins ship with the factory.
 - Claude Code 2.1.354, for Sonnet 5.6.
-- The `factory` command on your computer: `factory run` starts the default branch's factory, not the checkout's. It still runs your project's own commands (install, tests, formatter), by design. `factory setup`, `check` and `update` are not available yet.
+- The `factory` command on your computer: `factory run` starts the default branch's factory, not the checkout's. It still runs your project's own commands (install, tests, formatter), by design. `factory setup` and `update` are not available yet.
+- `factory check` lists what is missing or wrong in a project, and the fix. It changes nothing.
 - A local run asks GitHub for the default branch, and stops when `codeHost.defaultBranch` in your checkout names another one.
 - Install and `factory run`'s checks accept Windows paths and git's CRLF line endings.
 

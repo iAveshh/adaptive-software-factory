@@ -204,6 +204,13 @@ export interface LocalGithubClient extends GithubClient, TicketClient {
   replyToReviewComment(pr: number, commentId: number, body: string): Promise<number>;
 }
 
+export type Tri = 'yes' | 'no' | 'unreadable';
+
+/** A branch's classic protection, the fields the factory reads. */
+interface Protection {
+  required_pull_request_reviews?: { dismiss_stale_reviews?: unknown; required_approving_review_count?: unknown; require_code_owner_reviews?: unknown } | null;
+}
+
 /** Marker of the workflow's durable approval revocation comment (see docs/workflow.md, layer 5). */
 export const REVOKE_MARKER = '<!-- factory:revoke-approvals -->';
 /** The login of the workflow's own comments and pushes. */
@@ -664,28 +671,94 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     await this.gh(['pr', 'edit', String(pr), '--repo', this.repo, '--add-assignee', logins.join(',')]);
   }
 
-  /**
-   * Whether the branch's protection dismisses stale approvals: classic protection (dismiss_stale_reviews) or a ruleset
-   * (dismiss_stale_reviews_on_push or require_last_push_approval). Each source is 'yes', 'no' or 'unreadable' (classic
-   * protection needs admin: 404 and 403 read as unreadable, never as absent).
-   */
-  async staleReviewDismissal(branch: string): Promise<{ classic: 'yes' | 'no' | 'unreadable'; rules: 'yes' | 'no' | 'unreadable' }> {
-    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch)) throw new Error('invalid branch name');
-    let classic: 'yes' | 'no' | 'unreadable';
+  /** The classic protection of a branch; null when it has none ("Branch not protected", which only an admin is told). */
+  private async classicProtection(branch: string): Promise<Protection | null | 'unreadable'> {
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/branches/${branch}/protection`]);
     try {
-      const o = JSON.parse(await this.gh(['api', `repos/${this.repo}/branches/${branch}/protection`])) as { required_pull_request_reviews?: { dismiss_stale_reviews?: unknown } | null } | null;
-      classic = o?.required_pull_request_reviews?.dismiss_stale_reviews === true ? 'yes' : 'no';
+      const o = JSON.parse(stdout) as (Protection & { message?: unknown }) | null;
+      if (exitCode !== 0) return o?.message === 'Branch not protected' ? null : 'unreadable';
+      return typeof o === 'object' && o !== null ? o : 'unreadable';
     } catch {
-      classic = 'unreadable';
+      return 'unreadable';
     }
-    let rules: 'yes' | 'no' | 'unreadable';
+  }
+
+  /** The parameters of the rulesets' pull request rules on a branch. */
+  private async pullRequestRules(branch: string): Promise<Record<string, unknown>[] | 'unreadable'> {
     try {
       const raw = (JSON.parse(await this.gh(['api', `repos/${this.repo}/rules/branches/${branch}`, '--paginate', '--slurp'])) as unknown[]).flat() as Array<{ type?: unknown; parameters?: Record<string, unknown> | null } | null>;
-      rules = raw.some((r) => r?.type === 'pull_request' && (r.parameters?.['dismiss_stale_reviews_on_push'] === true || r.parameters?.['require_last_push_approval'] === true)) ? 'yes' : 'no';
+      return raw.filter((r) => r?.type === 'pull_request').map((r) => r?.parameters ?? {});
     } catch {
-      rules = 'unreadable';
+      return 'unreadable';
     }
-    return { classic, rules };
+  }
+
+  private async protection(branch: string): Promise<{ classic: Protection['required_pull_request_reviews'] | 'unreadable'; rules: Record<string, unknown>[] | 'unreadable' }> {
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(branch)) throw new Error('invalid branch name');
+    const classic = await this.classicProtection(branch);
+    return { classic: classic === 'unreadable' ? classic : classic?.required_pull_request_reviews, rules: await this.pullRequestRules(branch) };
+  }
+
+  /**
+   * Whether the default branch dismisses stale pull request approvals: in classic branch protection (needs admin to
+   * read) and in the rulesets that apply to it, where dismiss_stale_reviews_on_push or require_last_push_approval
+   * counts.
+   */
+  async staleReviewDismissal(branch: string): Promise<{ classic: Tri; rules: Tri }> {
+    const { classic, rules } = await this.protection(branch);
+    return {
+      classic: classic === 'unreadable' ? classic : classic?.dismiss_stale_reviews === true ? 'yes' : 'no',
+      rules: rules === 'unreadable' ? rules : rules.some((r) => r['dismiss_stale_reviews_on_push'] === true || r['require_last_push_approval'] === true) ? 'yes' : 'no',
+    };
+  }
+
+  /** Whether a pull request with an approval, and one of a code owner, is required: from the same two sources. */
+  async approvalRules(branch: string): Promise<{ required: Tri; codeOwners: Tri }> {
+    const { classic, rules } = await this.protection(branch);
+    const either = (inClassic: (c: NonNullable<Protection['required_pull_request_reviews']>) => boolean, inRule: (r: Record<string, unknown>) => boolean): Tri => {
+      if ((classic !== 'unreadable' && classic && inClassic(classic)) || (rules !== 'unreadable' && rules.some(inRule))) return 'yes';
+      return classic === 'unreadable' || rules === 'unreadable' ? 'unreadable' : 'no';
+    };
+    const approvals = (v: unknown): boolean => typeof v === 'number' && v > 0;
+    return {
+      required: either((c) => approvals(c.required_approving_review_count), (r) => approvals(r['required_approving_review_count'])),
+      codeOwners: either((c) => c.require_code_owner_reviews === true, (r) => r['require_code_owner_review'] === true),
+    };
+  }
+
+  /** The tree of .github/workflows at `ref` (none: the default branch); '' when there is none. */
+  private async workflowsTree(ref?: string): Promise<string> {
+    const at = ref === undefined ? '' : `?ref=${encodeURIComponent(ref)}`;
+    const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/contents/.github${at}`]);
+    if (exitCode !== 0) {
+      if (isNotFound(stdout)) return '';
+      throw new Error('could not read .github');
+    }
+    const entries = JSON.parse(stdout) as { name?: unknown; sha?: unknown }[];
+    const sha = entries.find((e) => e.name === 'workflows')?.sha;
+    return typeof sha === 'string' ? sha : '';
+  }
+
+  /**
+   * The open pull requests of factory/* branches, at most 51 (so a caller of 50 knows there are more). `workflowBehind`:
+   * a branch of this repository whose workflow files are not the default branch's. null when they cannot be read.
+   */
+  async openFactoryChanges(): Promise<{ number: number; branch: string; workflowBehind: boolean }[] | null> {
+    try {
+      const pages = JSON.parse(await this.gh(['api', `repos/${this.repo}/pulls?state=open&per_page=100`, '--paginate', '--slurp'])) as unknown;
+      if (!Array.isArray(pages) || !pages.every((p) => Array.isArray(p))) return null;
+      type Pull = { number: number; head: { ref: string; sha: string; repo: { full_name?: string } | null } };
+      const own = (pages.flat() as Pull[]).filter((p) => p.head.ref.startsWith('factory/')).slice(0, 51);
+      const current = own.length === 0 ? '' : await this.workflowsTree();
+      const out: { number: number; branch: string; workflowBehind: boolean }[] = [];
+      for (const [i, p] of own.entries()) {
+        const here = i < 50 && p.head.repo?.full_name?.toLowerCase() === this.repo.toLowerCase();
+        out.push({ number: p.number, branch: p.head.ref, workflowBehind: here && (await this.workflowsTree(p.head.sha)) !== current });
+      }
+      return out;
+    } catch {
+      return null;
+    }
   }
 
   // ---- what `factory settings --remote` reads: GET only, and of secrets the NAMES only ----
@@ -730,11 +803,16 @@ export class GhCliClient implements ChecksClient, LocalGithubClient, ReviewClien
     return this.secretNames(`environments/${encodeURIComponent(environment)}/secrets`);
   }
 
-  /** `missing` only on a 404. */
+  /** `missing` only on a 404; `ok` only when GitHub answered with an object. */
   async labelState(name: string): Promise<'ok' | 'missing' | 'unreadable'> {
     const { stdout, exitCode } = await this.run('gh', ['api', `repos/${this.repo}/labels/${encodeURIComponent(name)}`]);
-    if (exitCode === 0) return 'ok';
-    return isNotFound(stdout) ? 'missing' : 'unreadable';
+    if (exitCode !== 0) return isNotFound(stdout) ? 'missing' : 'unreadable';
+    try {
+      const label = JSON.parse(stdout) as unknown;
+      return typeof label === 'object' && label !== null ? 'ok' : 'unreadable';
+    } catch {
+      return 'unreadable';
+    }
   }
 
   /** The environment and whether it names a required reviewer; `missing` only on a 404. */

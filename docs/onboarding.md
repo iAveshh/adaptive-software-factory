@@ -173,6 +173,37 @@ What it does:
 - Harness files: `.claude/skills/*`, `.claude/agents/*` are factory-managed (hash-tracked). `.claude/settings.json` is merged and re-serialised with 2-space indentation (the client's scalar values win, except `advisorModel`, which follows `advisor.model` in `factory.yaml` when that is set and the advisor is on, and a warning lists the change; arrays are unioned with the client's entries first, objects merge recursively; each of our hooks is added unless the exact event, matcher, command and `if` already exist, and a warning is printed if the client has our command under a different matcher). `CLAUDE.md` gets one `@AGENTS.md` line; `AGENTS.md` gets a block between `<!-- BEGIN adaptive-factory -->` and `<!-- END adaptive-factory -->`.
 - With an owner (`--owner`, or the remembered one), CODEOWNERS gets a managed block in the file GitHub already reads (the first of `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`; `.github/CODEOWNERS` when there is none). If that file is `CODEOWNERS` or `docs/CODEOWNERS` and it is a symlink, or sits in a symlinked folder, no rules are written and the install says how to add them. The install warns when another of these files is ignored. The block (`# BEGIN/END adaptive-factory`; CODEOWNERS is last-match-wins, so every install moves the block to the end of the file and warns if client entries followed it) assigns the owner to `/.factory/`, `/.claude/`, `/.github/workflows/`, `/.github/actions/`, `/.github/CODEOWNERS`, `/factory.yaml`, `/CODEOWNERS`, `/docs/CODEOWNERS`, the harness customisation paths `/.github/skills/`, `/.github/agents/`, `/.github/hooks/`, `/.github/copilot/`, `/.github/copilot-instructions.md`, `/.github/instructions/`, `/.github/mcp.json`, `/.mcp.json`, `/.agents/`, `/.opencode/`, `/opencode.json`, `/opencode.jsonc`, `/AGENTS.md`, `/CLAUDE.md`, and the dependency and git configuration `/.github/dependabot.yml`, `/.github/dependabot.yaml`, `/.npmrc`, `/.gitattributes`, `/.gitmodules`, `/.yarnrc*`, `/bunfig.toml`, and the project's CI scripts and the Renovate, zizmor and actionlint config `/.github/scripts/`, `/.github/renovate.json`, `/.github/renovate.json5`, `/renovate.json`, `/renovate.json5`, `/.renovaterc`, `/.renovaterc.json`, `/.github/zizmor.yml`, `/.github/zizmor.yaml`, `/zizmor.yml`, `/zizmor.yaml`, `/.github/actionlint.yml`, `/.github/actionlint.yaml` (exactly `PROTECTED_OWNED_PATHS`, the same list the workflow guard protects). Instruction files are policy: a PR that edits them stops the factory until a human merges it; the installer rewrites only the managed block between the BEGIN/END markers, which is a consultant action outside the workflow. Without it you get a warning: protected paths then rely on the workflow guard alone. Do not skip this for a real client.
 
+### Check the project
+
+Right after the install is merged, and whenever something does not work, run this in your clone:
+
+```
+factory check
+```
+
+It changes nothing. It reads the project's default branch and your repository settings with your `gh`, and prints one line for each fact, with the fix under each line that is not `ok`:
+
+```
+Checked acme/shop on GitHub, its default branch.
+
+Files     ok       version 1.1.0
+          ok       22 factory files are as the install left them
+          ok       the workflow runs the prelude.sh it was rendered with
+          ok       the workflow matches factory.yaml
+Settings  ok       factory.yaml is valid
+Sign-in   missing  secret ANTHROPIC_API_KEY
+                   fix: gh secret set ANTHROPIC_API_KEY --repo acme/shop
+GitHub    ok       label factory
+          unknown  whether main dismisses stale pull request approvals
+                   ask an admin to run factory check
+Changes   ok       no open factory changes
+
+7 ok, 1 missing, 0 warnings, 1 unknown.
+Some things could not be read with your login: ask an admin to run factory check.
+```
+
+`missing` and `warning` say what is wrong; `unknown` means it could not be read, or could not be judged, and is never shown as `ok`. It cannot tell whether a key works: GitHub shows only that the secret exists. Exit 1 means something that stops a run is missing.
+
 ### When your agent files are links
 
 `CLAUDE.md`, `AGENTS.md` and `.github/copilot-instructions.md` may link to one another, and `.claude/skills` or `.claude/agents` may link to a folder under `.agents/`, `.claude/`, `.github/skills/` or `.github/agents/`. The install keeps the link and writes the file it points at; the output names that file. It does not follow any other link, because the agent could change the target: it stops, writes nothing, and says which link and what to do (for example, a repository with skills in `agents/skills` moves them to `.agents/skills`). `.claude/settings.json` must be a real file. If you turn a linked folder back into a real one later, the next install may report local edits; compare, then use `--force`.
