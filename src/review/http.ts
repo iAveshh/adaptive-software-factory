@@ -158,17 +158,20 @@ export function routeAllowed(url: string, origin: string): boolean {
 }
 
 /**
- * The screenshot driver, run as `node -e` with argv [playwright dir, url, origin, out]. It loads Playwright from the
+ * The screenshot driver, run as `node -e` with argv [playwright dir, url, origin, out, proxy?]. It loads Playwright from the
  * trusted install outside the repository, aborts every request and navigation that leaves the origin and every redirect
  * whose Location leaves it (service workers blocked, so none bypasses the route), and saves a full-page screenshot.
- * UNVERIFIED(cc-pw-websocket): WebSocket connections are not covered by `context.route`.
+ * UNVERIFIED(cc-pw-websocket): WebSocket connections are not covered by `context.route`. With `proxy` (network limits:
+ * FACTORY_REVIEW_PROXY, the port whose list is empty) the browser's own connections, WebSocket included (seen offline
+ * 2026-12-21 with Playwright 1.63.0 and 1.65.2: ws and wss of a page and of a worker arrive as CONNECT), go through it;
+ * loopback stays direct. The WebRTC switch is Chromium's and was not tried.
  */
 export const SCREENSHOT_SCRIPT = `"use strict";
-const [dir, url, origin, out] = process.argv.slice(1);
+const [dir, url, origin, out, proxy] = process.argv.slice(1);
 const hopAllowed = ${hopAllowed.toString()};
 const { chromium } = require(dir);
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(proxy ? { proxy: { server: proxy, bypass: "localhost,127.0.0.1" }, args: ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"] } : undefined);
   try {
     const context = await browser.newContext({ serviceWorkers: "block" });
     await context.route("**/*", async (route) => {
@@ -188,10 +191,10 @@ const { chromium } = require(dir);
 })().catch((e) => { console.error(String((e && e.message) || e)); process.exit(1); });
 `;
 
-/** The driver's argv: this node, the script, then the Playwright dir, the URL, the origin and the output path. */
-export function screenshotArgv(o: { url: string; origin: string; n: number; playwrightDir: string; node?: string }): { command: string; args: string[] } {
+/** The driver's argv: this node, the script, then the Playwright dir, the URL, the origin, the output path and, when set, the proxy. */
+export function screenshotArgv(o: { url: string; origin: string; n: number; playwrightDir: string; node?: string; proxy?: string | undefined }): { command: string; args: string[] } {
   if (!Number.isInteger(o.n) || o.n < 1 || o.n > 99) throw new ReviewHttpRefused('the screenshot number must be 1 to 99');
-  return { command: o.node ?? process.execPath, args: ['-e', SCREENSHOT_SCRIPT, o.playwrightDir, o.url, o.origin, screenshotPath(o.n)] };
+  return { command: o.node ?? process.execPath, args: ['-e', SCREENSHOT_SCRIPT, o.playwrightDir, o.url, o.origin, screenshotPath(o.n), ...(o.proxy === undefined ? [] : [o.proxy])] };
 }
 
 export type SpawnLike = (command: string, args: string[], opts: { cwd: string; env: Record<string, string>; stdio: ['ignore', 'pipe', 'pipe']; shell: false }) => {
@@ -202,11 +205,14 @@ export type SpawnLike = (command: string, args: string[], opts: { cwd: string; e
 
 /**
  * Runs the screenshot driver (argv, no shell) with a minimal environment: no token or key reaches it. Resolves to the
- * exit code and the scrubbed, capped output.
+ * exit code and the scrubbed, capped output. FACTORY_REVIEW_PROXY (set by the trusted step with the network limit) must be
+ * http://127.0.0.1:<port>, else nothing runs.
  */
 export function runScreenshot(o: { url: string; origin: string; n: number; playwrightDir: string; cwd: string; secrets: string[]; spawnImpl?: SpawnLike; parentEnv?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<{ exitCode: number | null; output: string }> {
-  const { command, args } = screenshotArgv(o);
   const parent = o.parentEnv ?? process.env;
+  const proxy = parent['FACTORY_REVIEW_PROXY'] || undefined;
+  if (proxy !== undefined && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(proxy)) throw new ReviewHttpRefused('FACTORY_REVIEW_PROXY must be http://127.0.0.1:<port>');
+  const { command, args } = screenshotArgv({ ...o, proxy });
   const env: Record<string, string> = { ...minimalEnv(parent['HOME'] ?? tmpdir(), parent), TMPDIR: tmpdir() };
   if (parent['PLAYWRIGHT_BROWSERS_PATH']) env['PLAYWRIGHT_BROWSERS_PATH'] = parent['PLAYWRIGHT_BROWSERS_PATH'];
   const sp = o.spawnImpl ?? (nodeSpawn as unknown as SpawnLike);

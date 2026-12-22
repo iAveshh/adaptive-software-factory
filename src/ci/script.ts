@@ -949,7 +949,9 @@ const REVIEW_ARGV = `const j=JSON.parse(require("fs").readFileSync(0,"utf8"));co
  * instead) and records the round. The protected paths (.factory/, factory.yaml, ...) are read-only during the run, as
  * for every agent run (guard_before).
  */
-function reviewFunctions(ai: AiReviewRender): string {
+function reviewFunctions(ai: AiReviewRender, net = false): string {
+  // Network limits: the app runs as factory-code in its own copy (net_review_begin sets REVIEW_AS), stopped by account.
+  const as = net ? ' "\${REVIEW_AS[@]}"' : '';
   if (!/^[a-z][a-z-]*$/.test(ai.harness)) throw new Error(`invalid reviewer harness ${JSON.stringify(ai.harness)}`);
   // aiReview.levelByTier: the trusted tier reaches the commands that pick the level; unset, the text is as before.
   const tier = ai.tierLevel === true ? ' ${TIER:+--tier "$TIER"}' : '';
@@ -1046,7 +1048,7 @@ review_prompt() {
 ${ai.e2eStart || ai.e2eCommand ? `# The app (PR code) and the e2e command start inside the runner-file bracket, before the reviewer; a failure is data.
 review_e2e() {
 ${ai.e2eStart ? `  local so rc=0
-  so="$(tcli review e2e start)" || rc=$?
+  so="$(tcli review e2e start${as})" || rc=$?
   [ -z "$so" ] || printf '%s\\n' "$so"
   if [ "$rc" -ne 0 ]; then echo "::warning::the app could not be started"
   # The fact comes from the trusted command's own stdout (its fixed last line), held in memory: the app is PR code and can
@@ -1055,15 +1057,22 @@ ${ai.e2eStart ? `  local so rc=0
     REVIEW_APP_STARTED=no
     REVIEW_START_FINDING="$(printf '%s\\n' "$so" | sed -n 's/^start-finding=//p' | head -n 1)"
   fi
-  # Kept where the reviewer cannot change it: the app's pid.
+${net ? '' : `  # Kept where the reviewer cannot change it: the app's pid.
   if [ -f factory-work/e2e/app.pid ] && [ ! -L factory-work/e2e/app.pid ]; then cp -- factory-work/e2e/app.pid "$RD/app.pid"; fi
-` : ''}${ai.e2eCommand ? '  tcli review e2e command || echo "::warning::the e2e command could not be run"\n' : ''}  tools_dirty
+`}` : ''}${ai.e2eCommand ? `  tcli review e2e command${as} || echo "::warning::the e2e command could not be run"\n` : ''}${net ? `  # The app's log and the command's output, where the skill names them. factory-work/ is ours: the app cannot reach it.
+  local o
+  mkdir -p factory-work/e2e || true
+  for o in app.log command.txt; do
+    rm -f -- "factory-work/e2e/$o"
+    if [ -f "$RD/app/$o" ] && [ ! -L "$RD/app/$o" ]; then ln -T -- "$RD/app/$o" "factory-work/e2e/$o" 2> /dev/null || cp -- "$RD/app/$o" "factory-work/e2e/$o" || true; fi
+  done
+` : ''}  tools_dirty
 }
 ` : ''}# After the run, before factory-work/ goes: stop the app, keep the outputs (regular files only) under RUNNER_TEMP.
 review_take() {
   local w=factory-work/review f pid
 ${ai.secondLook === true ? '  if [ -n "$SL_FROZEN" ]; then return 0; fi\n' : ''}  unset FACTORY_REVIEW_LOG
-${ai.e2eStart ? `  # The app was started in its own session (review e2e start), its pid kept in $RD: every process of that session is
+${ai.e2eStart && !net ? `  # The app was started in its own session (review e2e start), its pid kept in $RD: every process of that session is
   # killed (one that left the process group too), without writing anything through factory-work/.
   if [ "$1" = ai-review ] && [ -f "$RD/app.pid" ]; then
     pid="$(head -c 32 -- "$RD/app.pid")"
@@ -1103,7 +1112,7 @@ second_look() {
   printf '%s' "$j" | FACTORY_PROMPT="$p" node -e '${REVIEW_ARGV}' > "$RD/second-look-argv" || { echo "::warning::the second look was not run: harness-args gave no usable command"; return 0; }
   mapfile -d '' -t cmd < "$RD/second-look-argv" || return 0
   [ "\${#cmd[@]}" -gt 0 ] || { echo "::warning::the second look was not run: no command"; return 0; }
-  setsid timeout -k 30 600 env -u GH_TOKEN -u GITHUB_TOKEN -u FACTORY_REVIEW_LOG GIT_CONFIG_GLOBAL=/dev/null "\${cmd[@]}" > "$sl" &
+  setsid timeout -k 30 600 env -u GH_TOKEN -u GITHUB_TOKEN -u FACTORY_REVIEW_LOG GIT_CONFIG_GLOBAL=/dev/null${net && (ai.e2eStart || ai.e2eCommand) ? ' "\${REVIEW_ENV[@]}"' : ''} "\${cmd[@]}" > "$sl" &
   pid=$!
   wait "$pid" || code=$?
   SL_RESULT="$sl"
@@ -2320,6 +2329,8 @@ function prelude(command: string, head = '', projectCommands: string[] = [], for
   // For the agent's prompt only. Single-quoted into a variable, so a quote or backslash in a command stays text.
   const commands = shellQuote(projectCommandsText(projectCommands));
   const rv = ai !== null && loop ? ai : null;
+  // Network limits with an app under review: its own account and copy, the reviewer's environment, the report at the end.
+  const appNet = net && rv !== null && (rv.e2eStart || rv.e2eCommand);
   return `set -euo pipefail
 PROJECT_COMMANDS=${commands}
 ${head}FORMAT_NOTE=${shellQuote((format ? FORMAT_NOTE : '') + envNote(envNames))}
@@ -2349,7 +2360,7 @@ work_open() {
     return 1
   fi
 }
-${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv)}run_harness() {
+${RECORD_FUNCTIONS}${rv === null ? '' : reviewFunctions(rv, appNet)}run_harness() {
   local stage="$1" skill="$2" result rc=0 bad=0 viol=0 pid pok attempt why built raced
   result="$RUNS/run-$ITER-$stage.json"
   LAST_RESULT="$result"
@@ -2391,7 +2402,7 @@ ${rv === null ? `  ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k
 ` : `  # The reviewer's command line comes from the trusted CLI (harness-args), never from the builder's allowance.
   if [ "$stage" = ai-review ]; then
     # No GitHub token and no git credential helper reach the reviewer: it never talks to GitHub.
-    setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "\${REVIEW_CMD[@]}" > "$result" &
+    setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null${appNet ? ' "\${REVIEW_ENV[@]}"' : ''} "\${REVIEW_CMD[@]}" > "$result" &
   else
     ${net ? '"\${AGENT_CMD[@]}" setsid -w' : 'setsid'} timeout -k 30 "$HARNESS_TIMEOUT" ${command} > "$result" &
   fi
@@ -2407,7 +2418,7 @@ ${rv === null || rv.secondLook !== true ? '' : `  if [ "$stage" = ai-review ] &&
   guard_after || viol=1
   extract_trusted
   records_restore || viol=1
-${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then review_check || viol=1; fi\n'}  if [ "$rc" -ne 0 ]; then bad=1; fi
+${net ? '  net_agent_report "$stage"\n' : ''}${rv === null ? '' : '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then review_check || viol=1; fi\n'}${appNet ? '  if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then net_review_report; fi\n' : ''}  if [ "$rc" -ne 0 ]; then bad=1; fi
   # Claude: one JSON object. Copilot: JSONL (undocumented schema). Bad: no JSON object at all, or an error marker.
   if ! node -e '${outputCheck()}' "$result" 2> /dev/null; then bad=1; fi
   if [ "$bad" -ne 0 ]; then

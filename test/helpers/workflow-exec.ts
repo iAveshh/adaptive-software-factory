@@ -60,6 +60,10 @@ else if ((a[0] === 'gate' || a[0] === 'update' || a[0] === 'pr-body' || (a[0] ==
   const { spawnSync } = await import('node:child_process');
   process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
 }
+else if (a[0] === 'net' && (a[1] === 'own' || a[1] === 'report') && process.env.REAL_CLI) {
+  const { spawnSync } = await import('node:child_process');
+  process.exit(spawnSync(process.execPath, [process.env.REAL_CLI, ...a], { stdio: 'inherit' }).status ?? 1);
+}
 else if (a[0] === 'ticket' && a[1] === 'starter' && process.env.STARTER === 'fail') process.exit(3);
 else if (a[0] === 'ticket' && a[1] === 'starter') { if (process.env.STARTER === 'stop') { writeFileSync(flag('--out'), '<!-- factory:stopped -->\\nno write access'); console.log('stop'); } else console.log('go'); }
 else if (a[0] === 'ticket' && a[1] === 'guard' && process.env.GUARD === 'fail') process.exit(3);

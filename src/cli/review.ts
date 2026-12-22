@@ -786,7 +786,7 @@ export async function reviewScreenshot(argv: string[], deps: { spawnImpl?: Spawn
   const secrets = secretValuesFrom();
   refuseSecret('path', positionals[0]!, secrets);
   mkdirSync(resolve('factory-work/e2e'), { recursive: true });
-  const r = await runScreenshot({ url, origin, n, playwrightDir, cwd: process.cwd(), secrets, ...(deps.spawnImpl ? { spawnImpl: deps.spawnImpl } : {}) });
+  const r = await refused(() => runScreenshot({ url, origin, n, playwrightDir, cwd: process.cwd(), secrets, ...(deps.spawnImpl ? { spawnImpl: deps.spawnImpl } : {}) }));
   if (r.exitCode !== 0) throw new Blocked('the screenshot failed', ['the screenshot failed', ...r.output.split('\n').slice(-20)]);
   appendReviewLog({ kind: 'screenshot', path: positionals[0]!.slice(0, 200), status: null });
   process.stdout.write(`${screenshotPath(n)}\n`);

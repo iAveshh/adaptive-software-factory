@@ -285,6 +285,11 @@ net_review_begin() {
   REVIEW_AS=(--as factory-code --proxy "http://127.0.0.1:$NET_PORT" --tree "$REVIEW_COPY" --out "$RD/app")
   REVIEW_ENV=(TMPDIR="$RD/tmp" CLAUDE_CODE_TMPDIR="$RD/tmp" FACTORY_REVIEW_PROXY="http://127.0.0.1:$NET_PORT" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null)
 }
+# Removes a copy, as the account (never root). Folders that came read-only from the work tree (the protected paths are locked
+# at this point), or that the app closed, are opened first. A link the account put there is removed, not followed.
+net_review_remove() {
+  sudo -n -u factory-code -- sh -c 'if [ -d "$1" ] && [ ! -L "$1" ]; then find -P "$1" -type d ! -perm -u+rwx -exec chmod u+rwx -- {} \\; ; fi; rm -rf -- "$1"' sh "$1"
+}
 net_review_copy() {
   local copy="$RUNNER_TEMP/home-factory-code/review-app"
   net_kill factory-code && net_phase review || return 1
@@ -294,8 +299,8 @@ net_review_copy() {
   scrub_git || true
   # A file the take-back skipped (more than one hard link) must not stay writable to the account while the reviewer reads.
   tcli net own --tree "$WORKTREE" || return 1
-  # As the account, never as root: a link it planted here gains it nothing.
-  sudo -n -u factory-code -- rm -rf -- "$copy" || return 1
+  # As the account: a link it planted here gains it nothing.
+  net_review_remove "$copy" || return 1
   sudo -n -u factory-code -- mkdir -m 700 -- "$copy" || return 1
   REVIEW_COPY="$copy"
   ( set -o pipefail; tar -C "$WORKTREE" --anchored --exclude=./.git --exclude=./factory-work -cf - . | sudo -n -u factory-code -- tar -C "$copy" --no-same-owner -xf - ) || return 1
@@ -311,7 +316,7 @@ net_review_end() {
   declare -F review_e2e > /dev/null || return 0
   net_kill factory-code || return 1
   [ -n "$REVIEW_COPY" ] || return 0
-  sudo -n -u factory-code -- rm -rf -- "$REVIEW_COPY" || echo "::warning::the copy of the tree for the app under review could not be removed"
+  net_review_remove "$REVIEW_COPY" || echo "::warning::the copy of the tree for the app under review could not be removed"
   REVIEW_COPY=""
 }
 # The calls refused to the app and the reviewer's browser, into the record. Only after review_check: the record is inside

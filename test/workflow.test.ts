@@ -1409,9 +1409,9 @@ describe('AI review in the workflow', () => {
     // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '70e1d70eae57d885fc331d4eb58d01c270cc2aeb550fcc0cef986470a7268a74'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '74c87a4e89c12d5d558543dedb06601bc454fbb0e97a8175c765a305d9985dc1'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', 'ccb49b950893287c95a45f21acf9ac0c52a20fded3fa24b73dbbc6eaa8375029'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: true } }, 'claude-code', '17429038b45c5d8ebf5f880b6cd3498e27f337ad8cc1ceaf7c900624b9cf9428'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3', aiReview: { enabled: true } }, 'copilot', '91e25f9c4510cc84e39c197ec2b247202aeac726c5feefbd89556683df466921'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: true } }, 'claude-code', '39475c27afdf79ef0efe6cda560a96f51dd0fb87feb55ca19dd9b53d003037fa'],
     ];
     for (const [c, h, want] of cases) expect(sha(renderWorkflow(factoryConfigSchema.parse(c), getAdapter(h as never))), JSON.stringify(c)).toBe(want);
   });
@@ -1482,9 +1482,9 @@ describe('AI review in the workflow', () => {
     // for byte main's; against this branch's renders only main's Claude Code pin and allowed-tool path differ.
     const base = { client: 'c', stack: { language: 'ts', testCommand: 'npm test' }, codeHost: { kind: 'github', defaultBranch: 'main' }, deploy: { adapter: 'command', command: 'echo', environment: 'staging' } };
     const cases: [Record<string, unknown>, string, string][] = [
-      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', '62cded93f3e2e003ff1793abb1a87da738b5c45d7139b24822007fce25d7e6b4'],
-      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'a388a7c2148e413af3e53901d09cb52d8c8534d042d88abea97f2a260f434c2d'],
-      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', 'b6f314c7a25d4cfbf5fcc865e089e1df71421faa2e9939f3b3692d70336688a3'],
+      [{ ...base, harness: 'claude-code', aiReview: { enabled: false } }, 'claude-code', 'f18866f491f9cd2dfc43fc8653577cd852afd07cf322666aa51477bbc8b90c6c'],
+      [{ ...base, harness: 'copilot', harnessVersion: '1.2.3' }, 'copilot', 'bfac247f66181b2e562cbb74a0a7317187864daa82e7ca32ce38cb6d75330859'],
+      [{ ...base, agents: [], localHarnesses: ['claude-code'], aiReview: { enabled: false } }, 'claude-code', '3581924287f9edf62261b169ede9b97ba75aaca66e20c7e4745a7665f4067b71'],
     ];
     for (const [c, h, want] of cases) {
       const a = getAdapter(h as never);
@@ -2524,8 +2524,8 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
       const h = stepOf(o, job, 'harness')!['run'] as string;
       const launch = h.indexOf('"${AGENT_CMD[@]}" setsid -w timeout -k 30 "$HARNESS_TIMEOUT" claude ');
       expect(launch, job).toBeGreaterThan(-1);
-      // The reviewer's own command (stage ai-review) is not this task's: it keeps its line.
-      if (job === 'run') expect(h).toContain('setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_CMD[@]}"');
+      // The reviewer's own command (stage ai-review) stays the runner's user's; with an app under review it gets REVIEW_ENV.
+      if (job === 'run') expect(h).toContain('setsid timeout -k 30 "$HARNESS_TIMEOUT" env -u GH_TOKEN -u GITHUB_TOKEN GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_ENV[@]}" "${REVIEW_CMD[@]}"');
       const begin = h.indexOf('net_agent_begin "$stage" || return 1');
       expect(begin, job).toBeGreaterThan(h.indexOf('work_open || return 1'));
       expect(begin, job).toBeLessThan(launch);
@@ -2624,6 +2624,33 @@ describe('network limits in the workflow (Phase 3, Tasks 11 and 12)', () => {
     for (const job of Object.values(o['jobs'] as Obj)) {
       for (const st of (job.steps ?? []) as Obj[]) if (st['run'] !== undefined) execFileSync('bash', ['-n'], { input: st['run'] as string });
     }
+  });
+  it('the app under AI review with the limit on: its own account\'s words, no app.pid, its outputs linked in, the reviewer\'s environment, the report after the check', () => {
+    for (const secondLook of [false, true]) {
+      const over = { aiReview: { ...WIDE.aiReview, secondLook: { enabled: secondLook } } };
+      const on = stepOf(w(NET, over, true), 'run', 'harness')!['run'] as string;
+      expect(on).toContain('tcli review e2e start "${REVIEW_AS[@]}"');
+      expect(on).toContain('tcli review e2e command "${REVIEW_AS[@]}"');
+      expect(on).not.toContain('app.pid');
+      expect(on).toContain('ln -T -- "$RD/app/$o" "factory-work/e2e/$o"');
+      expect(on).toContain('GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_ENV[@]}" "${REVIEW_CMD[@]}" > "$result" &');
+      expect(on.includes('GIT_CONFIG_GLOBAL=/dev/null "${REVIEW_ENV[@]}" "${cmd[@]}" > "$sl" &')).toBe(secondLook);
+      const check = on.indexOf('review_check || viol=1; fi\n');
+      expect(check).toBeGreaterThan(-1);
+      expect(on.indexOf('if [ "$stage" = ai-review ] && [ "$viol" -eq 0 ]; then net_review_report; fi\n')).toBeGreaterThan(check);
+      // The app is stopped (net_agent_end) before the reviewer's session is killed and the second look runs.
+      expect(on.indexOf('net_agent_end "$stage"')).toBeLessThan(on.indexOf('kill_session "$pid" || viol=1'));
+      for (const net of [undefined, { mode: 'off' }]) {
+        const off = stepOf(w(net, over, true), 'run', 'harness')!['run'] as string;
+        for (const x of ['REVIEW_AS', 'REVIEW_ENV', 'net_review']) expect(off, x).not.toContain(x);
+        expect(off).toContain('cp -- factory-work/e2e/app.pid "$RD/app.pid"');
+        expect(off).toContain('tcli review e2e start)" || rc=$?');
+      }
+    }
+  });
+  it('with the limit on and no app under review, nothing of the app\'s account is rendered', () => {
+    const run = stepOf(w(NET, { aiReview: { enabled: true } }, true), 'run', 'harness')!['run'] as string;
+    for (const x of ['REVIEW_AS', 'REVIEW_ENV', 'net_review']) expect(run, x).not.toContain(x);
   });
   it('the shipped render loads the prelude and carries none of the net functions itself', () => {
     const yaml = renderWorkflow(mk({ ...WIDE, network: NET }), adapter);

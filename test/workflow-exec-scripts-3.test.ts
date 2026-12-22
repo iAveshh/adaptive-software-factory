@@ -17,7 +17,7 @@ useWorkflowExecBundle();
  */
 function fakeNetTools(bin: string, work: string, withCwd: boolean): void {
   const rec = withCwd ? 'echo "sudo cwd=$PWD $*" >> "$LOG"' : 'echo "sudo $*" >> "$LOG"';
-  writeFileSync(join(bin, 'sudo'), `#!/bin/bash\n${rec}\ncase " $* " in *" \${FAKE_FAIL:-@@@} "*) exit 1 ;; esac\nif [ "$1 $2 $3 $4" = "-n -u factory-code --" ]; then case "$5" in rm | mkdir | tar) shift 4; exec "$@" ;; esac; fi\nif [ "$1 $2" = "-n find" ]; then shift 2; PATH="$(dirname "$0")/x:$PATH" exec find "$@"; fi\nif [ "$1 $2" = "-n crontab" ] && [ -n "\${FAKE_CRON:-}" ]; then echo "* * * * * job"; fi\nif [ "$1 $2" = "-n atq" ] && [ -n "\${FAKE_AT:-}" ]; then printf '3\\tMon Dec 21 10:00:00 2026 a factory-code\\n'; fi\nexit 0\n`);
+  writeFileSync(join(bin, 'sudo'), `#!/bin/bash\n${rec}\ncase " $* " in *" \${FAKE_FAIL:-@@@} "*) exit 1 ;; esac\nif [ "$1 $2 $3 $4" = "-n -u factory-code --" ]; then case "$5" in sh | mkdir | tar) shift 4; exec "$@" ;; esac; fi\nif [ "$1 $2" = "-n find" ]; then shift 2; PATH="$(dirname "$0")/x:$PATH" exec find "$@"; fi\nif [ "$1 $2" = "-n crontab" ] && [ -n "\${FAKE_CRON:-}" ]; then echo "* * * * * job"; fi\nif [ "$1 $2" = "-n atq" ] && [ -n "\${FAKE_AT:-}" ]; then printf '3\\tMon Dec 21 10:00:00 2026 a factory-code\\n'; fi\nexit 0\n`);
   const tool = `#!/bin/bash
 n="$(basename "$0")"; pre=(); own=""
 while [ $# -gt 0 ] && [ "$1" != -- ]; do pre+=("$1"); shift; done
@@ -947,7 +947,7 @@ review_e2e() { :; }
     expect(r.status, r.out).toBe(0);
     const c = b.calls();
     const at = (re: RegExp): number => { const i = c.findIndex((l) => re.test(l)); expect(i, String(re)).toBeGreaterThan(-1); return i; };
-    const order = [at(/ pkill -KILL -u factory-code/), at(/^tcli net own --tree \S+\/work$/), at(/ -n -u factory-code -- rm -rf -- \S+\/review-app$/),
+    const order = [at(/ pkill -KILL -u factory-code/), at(/^tcli net own --tree \S+\/work$/), at(/ -n -u factory-code -- sh -c .*rm -rf -- "\$1" sh \S+\/review-app$/),
       at(/ -n -u factory-code -- mkdir -m 700 -- \S+\/review-app$/), at(/ -n -u factory-code -- tar -C \S+\/review-app --no-same-owner -xf -$/), at(/ net selfcheck /)];
     expect([...order].sort((x, y) => x - y)).toEqual(order);
     expect(c.filter((l) => /chown|safe\.directory/.test(l))).toEqual([]);
@@ -990,7 +990,7 @@ review_e2e() { :; }
       ['gitlink', 'mv "$GITDIR" "$GITDIR.real"; ln -s "$GITDIR.real" "$GITDIR"\n', {}],
       ['config', 'rm "$GITDIR/config"; mkdir "$GITDIR/config"\n', {}],
       ['own', '', { TCLI_FAIL: 'never-in-the-arguments' }],
-      ['rm', '', { FAKE_FAIL: 'rm' }],
+      ['rm', '', { FAKE_FAIL: '-rf' }],
       ['mkdir', '', { FAKE_FAIL: 'mkdir' }],
       ['unpack', '', { FAKE_FAIL: '--no-same-owner' }],
       ['read', 'tar() { command tar "$@"; return 2; }\n', {}],
@@ -1017,7 +1017,7 @@ review_e2e() { :; }
     expect(r.status, r.out).toBe(0);
     const c = b.calls().slice(b.calls().indexOf('MID') + 1);
     const kill = c.findIndex((l) => / pkill -KILL -u factory-code/.test(l));
-    const rm = c.findIndex((l) => / -u factory-code -- rm -rf -- /.test(l));
+    const rm = c.findIndex((l) => / -u factory-code -- sh -c .*rm -rf /.test(l));
     expect(kill).toBeGreaterThan(-1);
     expect(rm).toBeGreaterThan(kill);
     expect(existsSync(copyOf(b))).toBe(false);
@@ -1026,6 +1026,16 @@ review_e2e() { :; }
     const s = box('rvend-surv');
     const x = s.run(`${REVIEW_PRE}net_agent_begin ai-review\npgrep() { return 0; }\nnet_agent_end ai-review || echo "END rc=$?"`);
     expect(x.out).toContain('END rc=1');
+  });
+
+  it('a second review of the same job: the read-only protected paths of the first copy do not stop its removal', () => {
+    const b = box('rvtwice');
+    fill(b);
+    const r = b.run(`${REVIEW_PRE}chmod -R a-w .factory .github\nnet_agent_begin ai-review\nchmod 000 "${copyOf(b)}/src"\nnet_agent_end ai-review\ntest ! -e "${copyOf(b)}" && echo GONE\nRD="$RUNNER_TEMP/rd2"; mkdir -p "$RD"\nnet_agent_begin ai-review && echo AGAIN\nnet_agent_end ai-review\nchmod -R u+w .factory .github`);
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain('GONE');
+    expect(r.out).toContain('AGAIN');
+    expect(r.out).not.toContain('could not be removed');
   });
 
   it('net_review_report records the app\'s refused calls as a review run; off, or with no app rendered, nothing is called', () => {
