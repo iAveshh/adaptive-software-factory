@@ -469,7 +469,7 @@ function dependabotSuggestion(g: GithubFiles): Suggestion[] {
   if (!g.dependabotActions) return [];
   return [{
     setting: '.github/dependabot.yml',
-    why: `Dependabot updates github-actions, so it also changes ${FACTORY_WORKFLOW}, which the install writes. Add this to that update entry. GitHub's support for exclude-paths with this ecosystem is not verified.`,
+    why: `Dependabot updates github-actions, so it also changes ${FACTORY_WORKFLOW}, which the install writes. Add this to that update entry.`,
     yaml: toYaml({ 'exclude-paths': [FACTORY_WORKFLOW] }),
   }];
 }

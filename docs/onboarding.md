@@ -144,7 +144,7 @@ The install reads your workflows, issue forms and Dependabot file and prints `su
 | `environments` | a job starts a database or cache (service containers and container images only; a service started by a script or `docker compose` is not seen) |
 | high-tier `tiers.rules` | the repository has migrations, Terraform, dbt models, DAGs, Helm templates or API definitions that no high rule covers |
 
-Check each one before you use it. The install also warns when its issue form would hide your organisation's default forms, when a check in `ci.requiredChecks` may never report, and when `actions/stale` would close a pull request that waits for approval; `validate-config` repeats the last two on every run. When Dependabot updates your actions it also says how to leave out `factory.yml` (`exclude-paths`; from GitHub's documentation, not yet tried on a real repository).
+Check each one before you use it. The install also warns when its issue form would hide your organisation's default forms, when a check in `ci.requiredChecks` may never report, and when `actions/stale` would close a pull request that waits for approval; `validate-config` repeats the last two on every run. When Dependabot updates your actions it also says how to leave out `factory.yml` (`exclude-paths`; seen to work on the trial repository on 2026-12-22).
 
 ## Using Copilot
 
