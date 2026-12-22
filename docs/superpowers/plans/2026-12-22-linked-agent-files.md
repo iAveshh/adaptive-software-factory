@@ -22,7 +22,8 @@
 3. Any other link still stops the install before anything is written. The message names the link, where it points, and what to do: point it at a protected folder such as `.agents/skills`, or replace it with a real file or folder.
 4. The link itself is never changed. The file it points at is written, and output, manifest and `.prettierignore` name that real path. `prevHash` falls back to the manifest entry of the link's path, so a folder turned into a link later is not taken for a local edit.
 5. One real file gets one write. When the pointer file (`CLAUDE.md`, `.github/copilot-instructions.md`) and `AGENTS.md` are the same real file, it gets the managed block only: no `@AGENTS.md` line, which would import itself.
-6. The protected list does not change. cal.com's `agents/skills` is not protected, so cal.com still stops, with the clearer message.
+6. `CLAUDE.md` linked to `.github/copilot-instructions.md` while `AGENTS.md` is another file stops too (added after review).
+7. The protected list does not change. cal.com's `agents/skills` is not protected, so cal.com still stops, with the clearer message.
 
 ## Tests (first)
 

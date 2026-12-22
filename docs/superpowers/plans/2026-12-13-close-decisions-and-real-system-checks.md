@@ -48,7 +48,8 @@ Owner decision of 2026-12-21: fix the install's collisions with a project's own 
 - [x] Suggestions and warnings from the workflows (install and `validate-config`).
 - [x] Merge, then install on the trial repository (trial PR 123). Trial PR 89 closed itself: Dependabot now leaves `factory.yml` out (PR 125).
 - [x] See `titleStyle: conventional` and a project template on real GitHub (trial PR 126).
-- [ ] Decide on symlinked `CLAUDE.md`, `AGENTS.md` and `.claude/skills` (13 of 54 sampled repositories).
+- [x] Linked `CLAUDE.md`, `AGENTS.md` and `.claude/skills`: followed between protected agent files (`docs/superpowers/plans/2026-12-22-linked-agent-files.md`); 12 of the 13 sampled repositories that stopped now install.
+- [ ] See a whole factory change in a repository with links.
 
 ## AI reviewer hardening (2026-12-20)
 
