@@ -250,7 +250,19 @@ Source: the research write-up "Factory gaps and best-practice benchmark" (https:
 | Copilot parts | later: first build Claude, then other harnesses |
 | Paid runs | planned at most 19.05 USD (all Haiku); none spent for batch B so far |
 
-## Next: cloud integrations for any client (drafts of 2026-12-20, not approved)
+## Next: cloud integrations for any client (local level done; real cloud accounts to do later)
+
+**To do later (owner, 2026-12-22): everything that needs a real cloud account.** The local level (E0, E1, E1b) and the client's CI (C1) are built, merged and seen on real GitHub. The owner chose to skip the real-cloud part for now and keep it in this plan. No one starts it until the owner says so.
+
+- [ ] Owner, before E2: which cloud comes first (AWS, Azure or Google Cloud)
+- [ ] Owner, before E2: a monthly spending limit for cloud tests
+- [ ] E2: temporary test environments in a real cloud account, with clean-up
+- [ ] E3: the other clouds, data platforms and VMs
+- [ ] D1: deploys to app services, serverless and VMs, with previews
+- [ ] E4: read-only snapshots for the agent, infrastructure plans as evidence
+- [ ] P1 to P3: release moves from dev to QA to production
+
+The table below has the details of each step.
 
 The owner asked how the factory handles client apps that depend on outside services. A first draft covered Databricks Lakebase, bundles and Postgres (`docs/superpowers/specs/2026-12-20-outside-services-design.md`, factory PR 10, written by Fable 5.2 and reviewed by Opus). The owner then said those were examples: the factory must support any cloud service, managed database, data platform or VM, plug and play. The general design is `docs/superpowers/specs/2026-12-20-cloud-environments-design.md` (researched and written by Opus, reviewed by a separate Opus agent: CONCERNS, 15 findings, all applied). It replaces client-written scripts with **packs**: versioned folders with a fixed contract, a starter catalog, an OpenTofu pack for any other resource, split identities per GitHub environment, a ledger for clean-up, and a bootstrap module per cloud. The owner then stressed that the factory is nothing without cloud integrations (App Service, serverless, databases) and must sit beside the client's own CI. The design was widened the same day, with a second Opus review (CONCERNS, 12 findings, all applied): the project declares **needs** by type and the factory owner's **profile** maps them to packs per environment (as Score, Radius and Crossplane do); **deploy packs** for App Service, Functions, Container Apps, Lambda, ECS, Cloud Run, Kubernetes, Vercel and Databricks, with previews in the sandbox account; a `ci` stage that reads the client's checks from any CI that reports to GitHub; deploy modes `factory`, `delegate` and `after-merge`. Later the same day the owner asked about dev → QA → prod and accepted the recommendation (third Opus review, 11 findings applied): the factory takes a change up to dev after merge, building once and promoting the attested artifact by digest; the client's CD promotes to QA and production; an opt-in, dispatch-only `factory promote` later; production never automatic. Nothing is built.
 
@@ -259,16 +271,16 @@ The owner asked how the factory handles client apps that depend on outside servi
 | C1 | Read the client's checks on the verified commit (`ci` stage), send names, conclusions and annotations back to the builder; generalises Q3 | waits for the owner; depends on decision 16 (how the client's CI is started) | merged (factory PR 11, 2026-12-21, e58f2dd; Fable plan, Sonnet build, Opus reviews); seen on real GitHub 2026-12-21 (`acceptance/cloud-local.md`); licence (local) run with services passed 2026-12-21 (PR 99, deployed); C1-4 and C1-7 run 2026-12-21 night: gaps found (local fix round without CI results, no-op fix rounds, silent deploy refusal, factory commits clearing a red check) and fixed in factory PR 25; both passed on real GitHub 2026-12-22 |
 | E0 | Recipes in the onboarding guide and one Testcontainers try on the trial repository (was S1) | merged (factory PR 11, 2026-12-21, e58f2dd; Fable plan, Sonnet build, Opus reviews); seen on real GitHub 2026-12-21 (`acceptance/cloud-local.md`); licence (local) run with services passed 2026-12-21 (PR 99, deployed); C1-4 and C1-7 run 2026-12-21 night: gaps found (local fix round without CI results, no-op fix rounds, silent deploy refusal, factory commits clearing a red check) and fixed in factory PR 25; both passed on real GitHub 2026-12-22 |
 | E1 | Environment manifest with local stand-ins only (service containers, LocalStack, Azurite, Google Cloud emulators); outputs as test variables (was S2) | merged (factory PR 11, 2026-12-21, e58f2dd; Fable plan, Sonnet build, Opus reviews); seen on real GitHub 2026-12-21 (`acceptance/cloud-local.md`); licence (local) run with services passed 2026-12-21 (PR 99, deployed); C1-4 and C1-7 run 2026-12-21 night: gaps found (local fix round without CI results, no-op fix rounds, silent deploy refusal, factory commits clearing a red check) and fixed in factory PR 25; both passed on real GitHub 2026-12-22 |
-| E2 | AWS bootstrap, identity adapters, ledger, `sandbox` stage and clean-up jobs, pack runner and conformance suite; packs `opentofu-stack`, `neon-branch`, `script` (was S3) | waits for the owner; its own project; hard dependency on the network-limits design (PR 8, B2) |
+| E2 | AWS bootstrap, identity adapters, ledger, `sandbox` stage and clean-up jobs, pack runner and conformance suite; packs `opentofu-stack`, `neon-branch`, `script` (was S3) | **to do later** (owner, 2026-12-22): needs the first cloud and a monthly limit from the owner; its own project; hard dependency on the network-limits design (PR 8, B2). If the first cloud is not AWS, the bootstrap here changes to that cloud |
 | E1b | `needs` and profiles, local level only | merged (factory PR 11, 2026-12-21, e58f2dd; Fable plan, Sonnet build, Opus reviews); seen on real GitHub 2026-12-21 (`acceptance/cloud-local.md`); licence (local) run with services passed 2026-12-21 (PR 99, deployed); C1-4 and C1-7 run 2026-12-21 night: gaps found (local fix round without CI results, no-op fix rounds, silent deploy refusal, factory commits clearing a red check) and fixed in factory PR 25; both passed on real GitHub 2026-12-22 |
-| D1 | Deploy packs (first: App Service, Lambda, Cloud Run, `command`), restricted previews in the sandbox account, `delegate` deploy mode | after E2, plus E3's adapters for other clouds |
-| E3 | Azure and Google Cloud bootstraps, more adapters and packs (Lakebase, Databricks bundle, Snowflake, BigQuery, Kubernetes namespace, VM) | after E2 |
-| E4 | Read-only snapshots for the agent, IaC plans as evidence, policy baseline (was S4) | after E2 |
-| P1 | Separate post-merge workflow: re-test the merged commit, untrusted post-merge build in its own environment, attestation and release record, dev deploy through packs (absorbs old E5); the pre-merge deploy becomes the preview | after D1 and E3 |
-| P2 | Report the client's QA and production deployments on pull requests and tickets | after P1 |
-| P3 | Optional `factory promote` (dispatch only) through QA and production behind required reviewers; rollback; hotfix path | after P1; client opt-in |
+| D1 | Deploy packs (first: App Service, Lambda, Cloud Run, `command`), restricted previews in the sandbox account, `delegate` deploy mode | **to do later**; after E2, plus E3's adapters for other clouds |
+| E3 | Azure and Google Cloud bootstraps, more adapters and packs (Lakebase, Databricks bundle, Snowflake, BigQuery, Kubernetes namespace, VM) | **to do later**; after E2 |
+| E4 | Read-only snapshots for the agent, IaC plans as evidence, policy baseline (was S4) | **to do later**; after E2 |
+| P1 | Separate post-merge workflow: re-test the merged commit, untrusted post-merge build in its own environment, attestation and release record, dev deploy through packs (absorbs old E5); the pre-merge deploy becomes the preview | **to do later**; after D1 and E3 |
+| P2 | Report the client's QA and production deployments on pull requests and tickets | **to do later**; after P1 |
+| P3 | Optional `factory promote` (dispatch only) through QA and production behind required reviewers; rollback; hotfix path | **to do later**; after P1; client opt-in |
 
-Open: the twenty-five owner decisions at the end of the general design (they absorb PR 10's eleven). Decision 14 makes the sandbox stage wait for the network-limits work; decision 16 is Q3's open question. Owner asked on 2026-12-20 when the build starts: proposed first build E0, E1, E1b and C1 (no cloud account needed), waiting on the owner's yes.
+Open: the twenty-five owner decisions at the end of the general design (they absorb PR 10's eleven). Decision 14 makes the sandbox stage wait for the network-limits work; decision 16 is Q3's open question. Owner asked on 2026-12-20 when the build starts: first build E0, E1, E1b and C1 (no cloud account needed): approved, merged and seen on real GitHub by 2026-12-22. The rest is to do later (see the top of this section).
 
 ## Next: the front door (design approved 2026-12-21)
 
