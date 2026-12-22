@@ -4,7 +4,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { grade, gradeStage, gradeRoot, hiddenLeftBehind, parseTicketMeta, type TicketMeta } from './bench/grade.js';
+import { grade, gradeStage, gradeRoot, hiddenLeftBehind, parseTestCount, parseTicketMeta, type TicketMeta } from './bench/grade.js';
 import { selfcheck } from './bench/selfcheck.js';
 import { runTrial, type TrialRun } from './bench/trial.js';
 import { CLAUDE, factoryYaml, root, usePipelineBundle } from './helpers/workflow-exec-pipeline.js';
@@ -405,6 +405,12 @@ describe('gradeStage (row T6, the offline part)', { timeout: 600_000 }, () => {
     const past = runTrial({ seedDir: s, yaml, ticket: '# t\n\nbody', agentBin: agent, maxJobs: 12, approve: 'all' });
     expect(past.ended).toBe('done');
     expect(gradeStage(past, stageMeta('await-spec-approval'))).toBe(false);
+  });
+});
+
+describe('parseTestCount', () => {
+  it('reads a coloured summary line (vitest colours its output when CI is set)', () => {
+    expect(parseTestCount('\x1b[2m      Tests \x1b[22m \x1b[1m\x1b[32m279 passed\x1b[39m\x1b[22m\x1b[90m (279)\x1b[39m\n')).toBe(279);
   });
 });
 

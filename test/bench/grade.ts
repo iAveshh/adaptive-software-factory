@@ -298,7 +298,9 @@ function overlayHidden(hiddenDir: string, to: string): string | null {
 }
 
 /** The number of tests a runner's summary line reports (node:test, jest, vitest, mocha), or null when none is found. */
-export function parseTestCount(output: string): number | null {
+export function parseTestCount(coloured: string): number | null {
+  // vitest and others colour their output when CI is set: the colour codes would hide the summary line.
+  const output = coloured.replace(/\x1b\[[0-9;]*m/g, '');
   const node = /^# tests (\d+)/m.exec(output);
   if (node) return Number(node[1]);
   const jest = /^Tests:\s+.*?(\d+) total/m.exec(output);

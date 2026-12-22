@@ -29,6 +29,15 @@ describe.skipIf(!present)('bench.yml', () => {
     for (const j of Object.values(wf.jobs)) expect(j.permissions).toEqual({ contents: 'read' });
   });
 
+  it('both jobs install pnpm (a runner image has none; the trial-app seeds need it) before any account or firewall rule', () => {
+    const { wf } = load();
+    for (const [n, j] of Object.entries(wf.jobs)) {
+      const at = j.steps.findIndex((s) => /npm install -g "?pnpm@10\.\d+\.\d+/.test(s.run ?? ''));
+      expect(at, n).toBeGreaterThanOrEqual(0);
+      expect(at, n).toBeLessThan(j.steps.findIndex((s) => /^Account bench-/.test(s.name ?? '')));
+    }
+  });
+
   it('is started by hand with the inputs and a stub input that defaults to true', () => {
     const { wf } = load();
     expect(Object.keys(wf.on)).toEqual(['workflow_dispatch']);
